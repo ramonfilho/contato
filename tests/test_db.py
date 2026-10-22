@@ -31,7 +31,7 @@ def _copiar_0001(pasta):
 
 
 def test_migracao_do_zero_cria_todas_as_tabelas(banco):
-    assert db.versao_atual(banco) == 1
+    assert db.versao_atual(banco) == len(db.listar_migracoes())
     assert TABELAS_DO_DESENHO <= set(db.tabelas(banco))
     assert db.instancia_do_banco(banco) == "venda"
 
@@ -47,7 +47,7 @@ def test_reabrir_nao_reaplica_a_migracao(tmp_path):
     db.conectar("venda", caminho).close()
     con = db.conectar("venda", caminho)
     assert db.migrar(con) == []
-    assert con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == len(db.listar_migracoes())
     con.close()
 
 
