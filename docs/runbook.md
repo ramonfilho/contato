@@ -25,9 +25,16 @@ Rode `python -m contato.db versao venda`. Não altera nada.
 
 ## Trocar a tag, ou voltar para a anterior
 
-Rode `scripts/deploy.sh v0.1.0` para instalar uma versão, e `scripts/deploy.sh v0.0.1` para
-voltar. O script faz fetch, checkout da tag, pip install e as migrações das duas instâncias, e
-hoje só imprime o comando de reiniciar os timers. Leva 1 a 2 minutos [estimativa].
+Rode `scripts/deploy.sh v0.1.0 venda` para instalar uma versão, e `scripts/deploy.sh v0.0.1 venda` para
+voltar (sem o nome da instância, o script migra as duas). O script recusa três coisas antes de mexer
+em qualquer arquivo: clone com mudança não commitada, nome que não é tag, e tag cujo
+`contato/__init__.py` diz outra versão (`runs.versao` grava `v<__version__>`, e tem que ser a tag).
+Depois faz fetch, checkout da tag, pip install, as migrações de cada instância e recarrega os plists
+de `launchd/` da instância em `~/Library/LaunchAgents/` (bootout e bootstrap). Nenhuma rodada dispara
+na hora, a não ser com `--kickstart`. Leva menos de 2 minutos (o critério de aceite da 1.7).
+O launchd roda o código que estiver no clone, e o deploy deixa o clone na tag (HEAD solto): para voltar
+a trabalhar, `git checkout main`, sabendo que a rodada das 06:50 seguinte roda o que o clone tiver
+nessa hora.
 
 ## O banco disse database is locked
 

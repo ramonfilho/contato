@@ -1,6 +1,6 @@
 # Versões fixadas pelo pip freeze de 22/10/2026 no venv ~/.venvs/contato (Python 3.11.6 do pyenv).
 # Só muda por pull request (engenharia, seção 3.12). anthropic e playwright entram no PR do primeiro
-# job que os usar, com a versão fixada no mesmo dia.
+# job que os usar, com a versão fixada no mesmo dia. O pacote usa só a biblioteca padrão até lá.
 coverage==7.17.0
 iniconfig==2.3.1
 packaging==26.3
