@@ -31,7 +31,9 @@ em qualquer arquivo: clone com mudança não commitada, nome que não é tag, e 
 `contato/__init__.py` diz outra versão (`runs.versao` grava `v<__version__>`, e tem que ser a tag).
 Depois faz fetch, checkout da tag, pip install, as migrações de cada instância e recarrega os plists
 de `launchd/` da instância em `~/Library/LaunchAgents/` (bootout e bootstrap). Nenhuma rodada dispara
-na hora, a não ser com `--kickstart`. Leva menos de 2 minutos (o critério de aceite da 1.7).
+na hora, a não ser com `--kickstart`. Tempo medido às 16h43 de 22/10/2026, com as dependências já
+instaladas: 3 segundos com o fetch do GitHub e 1 segundo com `--sem-fetch`. O critério de aceite da 1.7
+é menos de 2 minutos, e uma tag com dependência nova soma o tempo do pip.
 O launchd roda o código que estiver no clone, e o deploy deixa o clone na tag (HEAD solto): para voltar
 a trabalhar, `git checkout main`, sabendo que a rodada das 06:50 seguinte roda o que o clone tiver
 nessa hora.
