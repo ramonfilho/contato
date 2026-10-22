@@ -25,8 +25,10 @@ Rode `python -m contato.db versao venda`. Não altera nada.
 
 ## Trocar a tag, ou voltar para a anterior
 
-Rode `scripts/deploy.sh v0.1.0 venda` para instalar uma versão, e `scripts/deploy.sh v0.0.1 venda` para
-voltar (sem o nome da instância, o script migra as duas). O script recusa três coisas antes de mexer
+Rode `scripts/deploy.sh v0.1.0 venda` para instalar uma versão, e o mesmo comando com a tag anterior
+para voltar (sem o nome da instância, o script migra as duas). A `v0.0.1` não serve de volta: ela não
+tem o `scripts/rodada.sh` nem o plist, o plist instalado ficaria chamando um script que não existe, e
+o batimento pararia de gravar. O script recusa três coisas antes de mexer
 em qualquer arquivo: clone com mudança não commitada, nome que não é tag, e tag cujo
 `contato/__init__.py` diz outra versão (`runs.versao` grava `v<__version__>`, e tem que ser a tag).
 Depois faz fetch, checkout da tag, pip install, as migrações de cada instância e recarrega os plists

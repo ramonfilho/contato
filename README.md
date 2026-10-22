@@ -64,7 +64,8 @@ mensagem de erro.
 
 Para pausar uma instância, crie o arquivo `PAUSADO` na pasta do banco com o motivo dentro, e
 apague o arquivo para voltar. Para rodar as migrações à mão, `python -m contato.db migrar venda`.
-Para trocar de versão, ou voltar, `scripts/deploy.sh v0.0.1`. Para rodar o batimento agora,
+Para trocar de versão, ou voltar para a anterior, `scripts/deploy.sh <tag> venda`. A `v0.0.1` não
+serve de volta, porque não tem o plist nem o `scripts/rodada.sh`. Para rodar o batimento agora,
 `launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, e o log fica em
 `~/sistemas/venda/logs/rodada_vazio_<data>.log`. Quando o banco disser `database is locked`, outro
 job da mesma instância está escrevendo: espere ele terminar. O runbook inteiro, por sintoma, está em

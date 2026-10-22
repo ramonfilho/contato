@@ -1,7 +1,9 @@
 #!/bin/bash
 # deploy.sh <tag> [venda|partido ...] [--sem-fetch] [--kickstart]: instala a tag pedida e recarrega os
-# timers (engenharia 3.12). Voltar uma versão é rodar o mesmo script com a tag anterior:
-#   scripts/deploy.sh v0.0.1
+# timers (engenharia 3.12). Voltar uma versão é rodar o mesmo script com a tag anterior, desde que ela
+# já tenha o scripts/rodada.sh e o plist de launchd/ (a v0.0.1 não tem, e voltar para ela deixaria o
+# plist instalado chamando um script que não existe):
+#   scripts/deploy.sh v0.1.0 venda
 #
 # Passos: git fetch, git checkout da tag, pip install (requirements.txt fixado e o pacote em modo
 # editável), as migrações de cada instância, e os timers. No Mac, cada plist de launchd/ da instância é
