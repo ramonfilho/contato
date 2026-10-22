@@ -15,19 +15,19 @@ parece segredo é recusado na leitura (engenharia, seção 3.11).
 """
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+from contato import segredos
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA_INSTANCIAS = RAIZ / "instancias"
 INSTANCIAS = ("venda", "partido")
 PADRAO_NOME_VARIAVEL = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 PADRAO_CHAVE_SUSPEITA = re.compile(r"(^|_)(senha|password|secret|segredo|token|api_key|apikey)(_|$)")
-SERVICO_KEYCHAIN = "contato"
+SERVICO_KEYCHAIN = segredos.SERVICO_KEYCHAIN
 
 
 class ConfigError(ValueError):
@@ -121,26 +121,12 @@ def segredo(cfg: Config, nome: str) -> str:
         variavel = cfg.dados["segredos"][nome]
     except KeyError as erro:
         raise ConfigError(f"{cfg.caminho} nao declara o segredo {nome!r} em [segredos]") from erro
-    valor = os.environ.get(variavel)
-    if valor:
-        return valor
-    valor = _keychain(cfg.instancia, nome)
-    if valor:
-        return valor
-    raise ConfigError(
-        f"segredo {nome!r} da instancia {cfg.instancia} nao encontrado: defina {variavel} "
-        f"(/etc/contato/{cfg.instancia}.env no servidor) ou grave no Keychain do Mac com "
-        f"security add-generic-password -s {SERVICO_KEYCHAIN} -a {cfg.instancia}.{nome} -w"
-    )
+    try:
+        return segredos.ler(cfg.instancia, variavel, nome, leitor_keychain=_keychain)
+    except segredos.SegredoAusente as erro:
+        raise ConfigError(str(erro)) from erro
 
 
 def _keychain(instancia: str, nome: str) -> str | None:
-    """Lê o item <instancia>.<nome> do serviço `contato` no Keychain. Fora do Mac devolve None."""
-    comando = ["security", "find-generic-password", "-s", SERVICO_KEYCHAIN, "-a", f"{instancia}.{nome}", "-w"]
-    try:
-        saida = subprocess.run(comando, capture_output=True, text=True, check=False, timeout=10)
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
-    if saida.returncode != 0:
-        return None
-    return saida.stdout.strip() or None
+    """Lê o item <instancia>.<nome> do serviço `contato` no Keychain (contato/segredos.py)."""
+    return segredos.keychain(instancia, nome)

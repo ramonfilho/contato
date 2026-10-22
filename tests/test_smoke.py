@@ -4,7 +4,7 @@ import re
 import pytest
 
 import contato
-from contato import config
+from contato import config, segredos
 
 
 def test_versao_do_pacote_tem_tres_numeros():
@@ -99,7 +99,7 @@ def test_keychain_fora_do_mac_devolve_none(monkeypatch):
     def sem_security(*args, **kwargs):
         raise FileNotFoundError("security")
 
-    monkeypatch.setattr(config.subprocess, "run", sem_security)
+    monkeypatch.setattr(segredos.subprocess, "run", sem_security)
     assert config._keychain("venda", "anthropic") is None
 
 
