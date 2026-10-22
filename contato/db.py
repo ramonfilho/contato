@@ -26,6 +26,7 @@ import datetime as dt
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 from contato import __version__, guarda
@@ -92,8 +93,8 @@ def conectar(
     destino.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(destino, isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
     con.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    _ligar_wal(con)
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA synchronous=NORMAL")
     con.executescript(BOOTSTRAP)
@@ -101,6 +102,24 @@ def conectar(
     if migrar_ao_abrir:
         migrar(con, pasta_migracoes)
     return con
+
+
+def _ligar_wal(con: sqlite3.Connection, espera_max_s: float = BUSY_TIMEOUT_MS / 1000) -> None:
+    """PRAGMA journal_mode=WAL precisa de um instante sem outra conexão no arquivo, e o busy handler não
+    cobre esse passo. Dois jobs abrindo o mesmo banco novo ao mesmo tempo colidem aqui: tenta de novo."""
+    prazo = time.monotonic() + espera_max_s
+    while True:
+        try:
+            modo = str(con.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()
+        except sqlite3.OperationalError as erro:
+            if time.monotonic() > prazo or not any(p in str(erro).lower() for p in ("locked", "busy")):
+                raise
+            modo = "erro"
+        if modo == "wal":
+            return
+        if time.monotonic() > prazo:
+            raise sqlite3.OperationalError(f"nao deu para ligar o WAL em {espera_max_s:.0f}s: journal_mode={modo}")
+        time.sleep(0.05)
 
 
 def _reivindicar(con: sqlite3.Connection, instancia: str) -> None:
@@ -145,26 +164,52 @@ def versao_atual(con: sqlite3.Connection) -> int:
     return int(con.execute("SELECT COALESCE(MAX(versao), 0) FROM schema_version").fetchone()[0])
 
 
+def _sem_comentarios(sql: str) -> str:
+    return re.sub(r"--[^\n]*", "", sql).strip()
+
+
+def declaracoes(sql: str) -> list[str]:
+    """Separa o script nas declarações completas (sqlite3.complete_statement, que entende trigger e texto
+    com ponto e vírgula dentro), para que cada uma rode por con.execute dentro da transação aberta.
+    O executescript não serve aqui: ele fecha a transação pendente antes de rodar, e a migração
+    perderia a trava do BEGIN IMMEDIATE."""
+    itens: list[str] = []
+    atual: list[str] = []
+    for linha in sql.splitlines():
+        atual.append(linha)
+        if sqlite3.complete_statement("\n".join(atual)):
+            itens.append("\n".join(atual).strip())
+            atual = []
+    resto = "\n".join(atual)
+    if _sem_comentarios(resto):
+        raise MigracaoInvalida(f"declaracao sem ponto e virgula no fim do script: {resto.strip()[:80]!r}")
+    return [item for item in itens if _sem_comentarios(item)]
+
+
 def migrar(con: sqlite3.Connection, pasta: Path = PASTA_MIGRACOES) -> list[int]:
-    """Aplica, uma a uma e cada uma na própria transação, as migrações acima da versão atual."""
+    """Aplica, uma a uma e cada uma na própria transação, as migrações acima da versão atual.
+
+    A versão é relida dentro do BEGIN IMMEDIATE: dois processos que abrem o mesmo banco novo ao mesmo
+    tempo esperam a trava um do outro, e o segundo vê a migração já aplicada e segue (engenharia 3.2)."""
     con.executescript(BOOTSTRAP)
     aplicadas: list[int] = []
-    atual = versao_atual(con)
     for numero, nome, arquivo in listar_migracoes(pasta):
-        if numero <= atual:
+        if numero <= versao_atual(con):
             continue
-        script = "\n".join(
-            [
-                "BEGIN IMMEDIATE;",
-                arquivo.read_text(encoding="utf-8"),
-                "INSERT INTO schema_version (versao, nome, aplicada_em, pacote) "
-                f"VALUES ({numero}, '{nome}', '{agora_iso()}', '{__version__}');",
-                "COMMIT;",
-            ]
-        )
+        itens = declaracoes(arquivo.read_text(encoding="utf-8"))
+        con.execute("BEGIN IMMEDIATE")
         try:
-            con.executescript(script)
-        except Exception:
+            if numero <= versao_atual(con):
+                con.execute("ROLLBACK")
+                continue
+            for item in itens:
+                con.execute(item)
+            con.execute(
+                "INSERT INTO schema_version (versao, nome, aplicada_em, pacote) VALUES (?, ?, ?, ?)",
+                (numero, nome, agora_iso(), __version__),
+            )
+            con.execute("COMMIT")
+        except BaseException:
             if con.in_transaction:
                 con.execute("ROLLBACK")
             raise
