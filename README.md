@@ -8,8 +8,11 @@ separação é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31), e
 
 O desenho fica fora deste repositório. Os caminhos estão em `docs/arquitetura.md`.
 
-Estado em 22/10/2026: esqueleto de engenharia (configuração por instância, banco em WAL com
-migração numerada, chave de envio única, testes, CI). Nenhum job envia nada ainda.
+Estado em 22/10/2026 (v0.1.0): configuração por instância, guarda de instância, banco em WAL com
+migração numerada, chave de envio única, o molde de job com `runs` e `heartbeat`, a rodada vazia no
+launchd (`com.bringdata.venda-batimento`, todo dia às 06:50), `rodada.sh`, `deploy.sh`, testes e CI.
+Nenhum job envia nada nem chama modelo ainda, e toda chamada futura de modelo passa antes pelo
+portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
 
 ## Como rodar
 
@@ -20,20 +23,31 @@ migração numerada, chave de envio única, testes, CI). Nenhum job envia nada a
     ruff check --select E9,F63,F7,F82 contato tests
     python -m pytest --cov=contato --cov-fail-under=60
     python -m contato.db migrar venda
+    python -m contato.jobs.vazio --instancia venda
 
-O último comando cria `~/sistemas/venda/venda.db` e aplica o esquema. O Python é o 3.11.6 do
-pyenv do Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull request.
+O penúltimo comando cria `~/sistemas/venda/venda.db` e aplica o esquema, e o último roda a rodada
+vazia uma vez (uma linha em `runs` e o batimento em `heartbeat`). O Python é o 3.11.6 do pyenv do
+Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull request.
 
 ## Estrutura
 
     contato/             o pacote
-      config.py          lê instancias/<nome>.toml e entrega cada segredo pelo nome da variável
-      db.py              SQLite em WAL, BEGIN IMMEDIATE, migrações numeradas, guarda de instância
+      config.py          lê instancias/<nome>.toml, o prefixo do launchd e o arquivo PAUSADO
+      guarda.py          recusa o caminho, o ambiente e o banco da outra instância (seção 4 do desenho)
+      segredos.py        o valor de cada segredo, do ambiente ou do Keychain, nunca do repositório
+      db.py              SQLite em WAL, BEGIN IMMEDIATE, migrações numeradas relidas sob a trava
       envio.py           chave de envio única (sha256) e o registro da mensagem na fila
-      migrations/        0001_init.sql e as próximas, NNNN_nome.sql, sem salto na numeração
+      heartbeat.py       o batimento por job (ultima_ok, ultima_falha, falhas_seguidas)
+      limite.py          o portão do gestor de limite, antes de toda chamada de modelo
+      jobs/base.py       o molde: guarda, PAUSADO, runs, corpo, heartbeat
+      jobs/vazio.py      a rodada vazia do batimento
+      migrations/        0001_init.sql, 0002_contato.sql e as próximas, NNNN_nome.sql, sem salto na numeração
     instancias/          venda.toml e partido.toml, sem segredo
-    tests/               pytest, roda sem rede e sem conta
-    scripts/deploy.sh    instala uma tag e reinicia os timers (esqueleto)
+    launchd/             os plists versionados, um por rodada (com.bringdata.<instancia>-<nome>)
+    tests/               pytest, roda sem rede e sem conta (os processos de verdade são locais)
+    scripts/rodada.sh    o que o launchd chama, pelo lançador do empregabilidade: trava por pasta, limite de
+                         tempo, log na pasta da instância, job e instância em CONTATO_JOB e CONTATO_INSTANCIA
+    scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
     docs/                runbook.md e arquitetura.md
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
 
@@ -50,6 +64,8 @@ mensagem de erro.
 
 Para pausar uma instância, crie o arquivo `PAUSADO` na pasta do banco com o motivo dentro, e
 apague o arquivo para voltar. Para rodar as migrações à mão, `python -m contato.db migrar venda`.
-Para trocar de versão, ou voltar, `scripts/deploy.sh v0.0.1`. Quando o banco disser
-`database is locked`, outro job da mesma instância está escrevendo: espere ele terminar. O
-runbook inteiro, por sintoma, está em `docs/runbook.md`.
+Para trocar de versão, ou voltar, `scripts/deploy.sh v0.0.1`. Para rodar o batimento agora,
+`launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, e o log fica em
+`~/sistemas/venda/logs/rodada_vazio_<data>.log`. Quando o banco disser `database is locked`, outro
+job da mesma instância está escrevendo: espere ele terminar. O runbook inteiro, por sintoma, está em
+`docs/runbook.md`.

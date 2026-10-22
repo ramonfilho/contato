@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.bringdata.venda-batimento (roadmap 1.8): a rodada vazia da instância venda, todo dia às 06:50.
+  Só grava runs e heartbeat em ~/sistemas/venda/venda.db, sem modelo e sem envio. Nenhuma variável
+  aqui é segredo (engenharia, seção 3.11).
+  O programa é o lançador do empregabilidade e não o /bin/bash: chamado direto pelo launchd, o bash
+  leva "Operation not permitted" ao ler scripts/rodada.sh, porque o clone está na Mesa (código 126,
+  visto às 16:27 de 22/10). O lançador, com a permissão da Mesa aprovada por ele em 23/09, passa só o
+  caminho do script ao bash, e por isso o job e a instância vão em CONTATO_JOB e CONTATO_INSTANCIA.
+  Instala com scripts/deploy.sh <tag> venda, ou à mão:
+    cp launchd/com.bringdata.venda-batimento.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bringdata.venda-batimento.plist
+    launchctl print gui/$(id -u)/com.bringdata.venda-batimento
+  Se o Mac estiver dormindo às 06:50, o launchd roda a rodada quando ele acordar.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.bringdata.venda-batimento</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/ramonmoreira/Library/Application Support/linkedin-diario/linkedin-diario</string>
+		<string>/Users/ramonmoreira/Desktop/contato/scripts/rodada.sh</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/Users/ramonmoreira</string>
+		<key>CONTATO_JOB</key>
+		<string>vazio</string>
+		<key>CONTATO_INSTANCIA</key>
+		<string>venda</string>
+		<key>CONTATO_REPO</key>
+		<string>/Users/ramonmoreira/Desktop/contato</string>
+		<key>CONTATO_VENV</key>
+		<string>/Users/ramonmoreira/.venvs/contato</string>
+		<key>CONTATO_LIMITE_S</key>
+		<string>300</string>
+	</dict>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>6</integer>
+		<key>Minute</key>
+		<integer>50</integer>
+	</dict>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>/Users/ramonmoreira/sistemas/venda/logs/launchd_batimento.out.txt</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/ramonmoreira/sistemas/venda/logs/launchd_batimento.err.txt</string>
+</dict>
+</plist>

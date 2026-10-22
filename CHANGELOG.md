@@ -17,6 +17,10 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `scripts/deploy.sh <tag> [venda|partido]` instala a tag: recusa clone com mudança não commitada, nome
   que não é tag e tag cujo `__version__` diz outra versão, e depois faz checkout, pip install,
   migrações e recarrega os plists de `launchd/` (1.7).
+- `launchd/com.bringdata.venda-batimento.plist`: a rodada vazia da venda às 06:50, todo dia. O plist
+  chama o lançador do empregabilidade, porque o `/bin/bash` direto leva `Operation not permitted` na
+  Mesa (código 126, visto na primeira carga), e o `scripts/rodada.sh` lê o job e a instância de
+  `CONTATO_JOB` e `CONTATO_INSTANCIA` quando os argumentos faltam e recusa nome de job com caminho (1.8).
 - `contato/migrations/0002_contato.sql`: `pessoa.uf` obrigatório com duas letras, os índices dos jobs e as
   chaves únicas de `canal_pessoa` e `porta`, que deixam a captura rodar de novo sem duplicar (2.5).
 

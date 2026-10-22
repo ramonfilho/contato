@@ -57,6 +57,55 @@ def test_rodada_roda_o_job_e_grava_log_e_batimento(tmp_path):
     con.close()
 
 
+@pytest.mark.skipif(shutil.which("bash") is None or not Path("/usr/bin/python3").exists(), reason="precisa de bash e de /usr/bin/python3")
+def test_rodada_pelo_lancador_le_job_e_instancia_das_variaveis(tmp_path):
+    """O lançador do launchd (roadmap 1.8) passa só o caminho do script, sem argumento. O job e a instância
+    vêm de CONTATO_JOB e CONTATO_INSTANCIA, como no plist com.bringdata.venda-batimento. A rodada vazia
+    só grava runs e heartbeat: modelo nulo, nenhum token e custo zero."""
+    ambiente = {**_ambiente(tmp_path), "CONTATO_JOB": "vazio", "CONTATO_INSTANCIA": "venda"}
+    proc = _roda([], ambiente)
+    assert proc.returncode == 0, proc.stderr
+    pasta = tmp_path / "casa" / "sistemas" / "venda"
+    assert "[vazio] ok" in next((pasta / "logs").glob("rodada_vazio_*.log")).read_text(encoding="utf-8")
+    con = db.conectar("venda", pasta / "venda.db")
+    assert heartbeat.ler(con, "vazio", "venda")["ultima_ok"] is not None
+    linha = con.execute("SELECT modelo, tokens_entrada, tokens_saida, custo_usd, versao FROM runs").fetchone()
+    assert (linha["modelo"], linha["tokens_entrada"], linha["tokens_saida"], linha["custo_usd"]) == (None, 0, 0, 0)
+    assert linha["versao"].startswith("v")
+    con.close()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or not Path("/usr/bin/python3").exists(), reason="precisa de bash e de /usr/bin/python3")
+def test_argumento_ganha_da_variavel_do_job(tmp_path):
+    ambiente = {**_ambiente(tmp_path), "CONTATO_JOB": "outro", "CONTATO_INSTANCIA": "venda"}
+    proc = _roda(["vazio", "venda"], ambiente)
+    assert proc.returncode == 0, proc.stderr
+    logs = tmp_path / "casa" / "sistemas" / "venda" / "logs"
+    assert len(list(logs.glob("rodada_vazio_*.log"))) == 1
+    assert not list(logs.glob("rodada_outro_*.log"))
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or not Path("/usr/bin/python3").exists(), reason="precisa de bash e de /usr/bin/python3")
+def test_variavel_que_cita_a_outra_instancia_e_recusada_pela_guarda(tmp_path):
+    """Um plist da venda com CONTATO_INSTANCIA=partido não roda: a guarda de instância sai com 3, e o motivo
+    fica no log da rodada. A venda e o partido não se misturam nem por engano de configuração."""
+    ambiente = {**_ambiente(tmp_path), "CONTATO_INSTANCIA": "partido"}
+    proc = _roda(["vazio", "venda"], ambiente)
+    assert proc.returncode == 3
+    pasta = tmp_path / "casa" / "sistemas" / "venda"
+    assert "RECUSADO" in next((pasta / "logs").glob("rodada_vazio_*.log")).read_text(encoding="utf-8")
+    assert not (pasta / "venda.db").exists()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="precisa de bash")
+@pytest.mark.parametrize("job", ["../fora", "Vazio", "va zio", "vazio.py", "a/b", "-x"])
+def test_nome_de_job_com_caminho_ou_caractere_estranho_e_recusado(tmp_path, job):
+    proc = _roda([job, "venda"], _ambiente(tmp_path))
+    assert proc.returncode == 2
+    assert "nome de job invalido" in proc.stderr
+    assert not (tmp_path / "casa").exists()
+
+
 @pytest.mark.skipif(shutil.which("bash") is None, reason="precisa de bash")
 def test_rodada_com_trava_recente_nao_roda_duas_vezes(tmp_path):
     ambiente = _ambiente(tmp_path)

@@ -22,23 +22,31 @@ lidos em 22/10/2026:
 
 | Peça (seção da engenharia) | Onde fica | Estado em 22/10/2026 |
 |---|---|---|
-| Um pacote, duas instâncias (3.1) | `contato/config.py`, `instancias/venda.toml`, `instancias/partido.toml` | feito, com a guarda de instância |
-| Banco em WAL, trava, migração numerada (3.2) | `contato/db.py`, `contato/migrations/0001_init.sql` | feito, 35 tabelas do desenho mais `schema_version` e `meta` |
+| Um pacote, duas instâncias (3.1) | `contato/config.py`, `contato/guarda.py`, `instancias/venda.toml`, `instancias/partido.toml`, `contato/jobs/base.py`, `contato/jobs/vazio.py` | feito, com a guarda de instância em módulo próprio e o molde de job |
+| Banco em WAL, trava, migração numerada (3.2) | `contato/db.py`, `contato/migrations/0001_init.sql`, `contato/migrations/0002_contato.sql`, `scripts/rodada.sh` | feito, 35 tabelas do desenho mais `schema_version` e `meta`, `pessoa.uf` obrigatório e os índices na 0002 (2.5), migração relida sob a trava, trava por pasta na rodada |
 | Envio idempotente (3.3) | `contato/envio.py`, colunas `mensagem.chave_envio` e `mensagem.estado` | a chave e o registro estão feitos, o remetente não |
 | Fila com nova tentativa (3.4) | tabela `fila_envio`, tetos em `[envio]` do TOML | a tabela e os números estão, o laço de tentativa não |
-| Log estruturado (3.5) | tabela `runs`, pasta `logs/` de cada instância | só a tabela |
+| Log estruturado (3.5) | tabela `runs` (gravada pelo `jobs/base.py` com `run_id`, versão, estado, itens e traceback), pasta `logs/` de cada instância | a tabela e a gravação por rodada estão, o JSONL por evento não |
 | Backup e teste de restauração (3.6) | caminho `backup` no TOML | a escrever |
-| Batimento e alerta (3.7) e pausa (3.8) | tabela `heartbeat`, arquivo `PAUSADO` lido por `Config.pausado` | a tabela e a leitura do PAUSADO estão, o guarda não |
-| Testes com páginas gravadas (3.9) | `tests/` | `test_smoke.py` e `test_db.py`, sem fixtures de página ainda |
-| CI (3.10) | `.github/workflows/ci.yml` e `revisao.yml` | feito |
-| Repositório e segredos (3.11) | `.gitignore`, `[segredos]` do TOML, `config.segredo` | feito |
-| Versões fixadas e release por tag (3.12) | `requirements.txt`, `scripts/deploy.sh`, `CHANGELOG.md` | o deploy é esqueleto |
-| Runbook (3.13) | `docs/runbook.md` | esqueleto, com as entradas que já têm comando |
+| Batimento e alerta (3.7) e pausa (3.8) | `contato/heartbeat.py` (gravado por todo job), arquivo `PAUSADO` lido por `Config.pausado` na primeira linha do molde, plist `launchd/com.bringdata.venda-batimento.plist` | o batimento e a pausa estão, o guarda das 07:00 com e-mail não |
+| Testes com páginas gravadas (3.9) | `tests/` | `test_smoke.py`, `test_db.py`, `test_instancia.py`, `test_migracoes.py` (processos de verdade), `test_rodada.py`, `test_segredos.py`, `test_deploy.py`, `test_launchd.py`, sem fixtures de página ainda |
+| CI (3.10) | `.github/workflows/ci.yml` e `revisao.yml` | feito, e o padrão de segredo da CI tem teste |
+| Repositório e segredos (3.11) | `.gitignore`, `[segredos]` do TOML, `contato/segredos.py`, `config.segredo` | feito, com `python -m contato.segredos conferir venda` |
+| Versões fixadas e release por tag (3.12) | `requirements.txt`, `scripts/deploy.sh`, `CHANGELOG.md`, `contato.__version__` em `runs.versao` | feito, o deploy recarrega os plists |
+| Runbook (3.13) | `docs/runbook.md` | as entradas dos jobs que existem têm comando |
+| Gestor de limite (CLAUDE.md global, 15/10) | `contato/limite.py` | feito: nenhuma chamada de modelo sem `python3 ~/.claude/limite/limite.py status` responder ok |
 
 ## Como o código se organiza
 
-O job (a escrever) roda como `python -m contato.jobs.<nome> --instancia venda`. A primeira
-linha dele carrega a `Config` e abre o banco pelo `db.conectar`, que recusa o banco de outra
-instância, e a segunda confere `Config.pausado`. Tudo o que escreve no banco passa por
-`db.escrever`, e toda mensagem nasce por `envio.registrar`, que cria a chave única antes de
-qualquer remetente ver o texto.
+O job roda como `python -m contato.jobs.<nome> --instancia venda`, sempre pelo molde
+`contato/jobs/base.py`: ele carrega a `Config`, confere `Config.pausado` (código 0 sem fazer nada),
+abre o banco pelo `db.conectar` (que chama `contato/guarda.py` e recusa o banco, o caminho e o
+ambiente de outra instância, código 3), grava a linha em `runs`, roda o corpo do job, e fecha com
+`runs` e `heartbeat` (código 1 quando o corpo falha, com o traceback em `runs.erro`). O launchd chama o
+lançador `~/Library/Application Support/linkedin-diario/linkedin-diario` (o `/bin/bash` chamado direto
+leva `Operation not permitted` na Mesa, onde o clone mora), e o lançador chama o `scripts/rodada.sh`
+com o job e a instância em `CONTATO_JOB` e `CONTATO_INSTANCIA` (à mão, são os argumentos
+`rodada.sh <job> <instancia>`). A `rodada.sh` põe a trava por pasta, o limite de tempo e o log em
+`~/sistemas/<instancia>/logs/`. Tudo o que escreve no banco passa por `db.escrever`, e toda
+mensagem nasce por `envio.registrar`, que cria a chave única antes de qualquer remetente ver o
+texto. Nenhuma chamada de modelo sai sem `contato.limite.pode_chamar_modelo` responder que pode.

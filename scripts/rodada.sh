@@ -6,19 +6,31 @@
 # (mkdir é atômico), limite de tempo e log em arquivo. O Mac não tem o binário timeout, e o limite é o
 # Python do sistema esperando o processo, o mesmo truque do molde. O rótulo do launchd de cada rodada é
 # com.bringdata.<instancia>-<nome> (plists versionados em launchd/).
+# O launchd não chama este script pelo /bin/bash: o macOS nega a Mesa (e a pasta do clone fica nela) ao
+# bash chamado direto, com "Operation not permitted" e código 126 (visto às 16:27 de 22/10). Os plists
+# chamam o lançador ~/Library/Application Support/linkedin-diario/linkedin-diario, o mesmo do
+# empregabilidade (permissão da Mesa aprovada por ele em 23/09), que passa SÓ o caminho do script ao bash.
+# Por isso o job e a instância também vêm pelas variáveis CONTATO_JOB e CONTATO_INSTANCIA, quando os
+# argumentos faltam (os argumentos ganham, para rodar à mão).
 # Variáveis que o plist pode passar, nenhuma delas segredo:
+#   CONTATO_JOB       o job, quando não vem como primeiro argumento (ex.: vazio)
+#   CONTATO_INSTANCIA a instância, quando não vem como segundo argumento (venda ou partido)
 #   CONTATO_REPO      a pasta do clone (padrão: a pasta acima desta)
 #   CONTATO_VENV      o venv com o pacote instalado (padrão: ~/.venvs/contato)
 #   CONTATO_LIMITE_S  o limite de tempo da rodada em segundos (padrão: 600)
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT
-JOB="${1:-}"
-INSTANCIA="${2:-}"
+JOB="${1:-${CONTATO_JOB:-}}"
+INSTANCIA="${2:-${CONTATO_INSTANCIA:-}}"
 if [ -z "$JOB" ] || [ -z "$INSTANCIA" ]; then
-  echo "uso: rodada.sh <job> <venda|partido>" >&2
+  echo "uso: rodada.sh <job> <venda|partido>  (ou as variaveis CONTATO_JOB e CONTATO_INSTANCIA)" >&2
   exit 2
 fi
+# O nome do job entra em caminho de arquivo e em nome de módulo: só letra minúscula, número e sublinhado.
+case "$JOB" in
+  *[![:lower:][:digit:]_]*) echo "$(date '+%F %T') nome de job invalido: $JOB" >&2; exit 2 ;;
+esac
 case "$INSTANCIA" in
   venda|partido) ;;
   *) echo "$(date '+%F %T') instancia desconhecida: $INSTANCIA" >&2; exit 2 ;;

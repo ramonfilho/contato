@@ -40,9 +40,32 @@ nessa hora.
 
 Dois processos tentaram escrever ao mesmo tempo e o segundo esperou mais de 30 segundos
 (`busy_timeout`). Veja se há dois jobs da mesma instância rodando com `ps aux | grep contato`,
-e espere o primeiro terminar. Se nenhum está rodando, o arquivo de trava da rodada ficou para
-trás: a rodada (a escrever) usa a trava por pasta do `rodada.sh` do empregabilidade, que se limpa
-sozinha depois de 120 minutos.
+e espere o primeiro terminar. Se nenhum está rodando, a pasta de trava da rodada ficou para trás:
+`~/sistemas/venda/logs/.rodada_<job>.lock`, que o `scripts/rodada.sh` limpa sozinho depois de 120
+minutos, ou que você apaga com `rmdir`. Dois escritores juntos esperam a trava do SQLite em vez de
+cair: `tests/test_migracoes.py` prova isso com processos de verdade.
+
+## Conferir os segredos
+
+Rode `python -m contato.segredos conferir venda`. A saída diz, para cada segredo do TOML, se o valor
+viria do ambiente ou do Keychain, ou `AUSENTE` com o comando `security add-generic-password` para
+gravar. Nunca imprime o valor. Sai 1 quando falta algum. Leva 2 segundos.
+
+## O batimento não gravou
+
+A tabela `heartbeat` não tem a linha de hoje para o job `vazio`. Confira o launchd com
+`launchctl print gui/$(id -u)/com.bringdata.venda-batimento` (a linha `state =` e `last exit code`),
+o log em `~/sistemas/venda/logs/rodada_vazio_<data>.log` e o `launchd_batimento.err.txt` da mesma
+pasta. Para rodar agora, `launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, ou em
+primeiro plano `bash scripts/rodada.sh vazio venda`. Se o plist não está carregado,
+`scripts/deploy.sh <tag> venda` o recarrega. Leva 1 minuto.
+
+Se o `launchd_batimento.err.txt` diz `/bin/bash: .../scripts/rodada.sh: Operation not permitted` e o
+`last exit code` é 126, o programa do plist é o `/bin/bash`, e o macOS nega a Mesa (onde o clone mora)
+ao bash chamado direto pelo launchd. O plist tem que chamar o lançador
+`~/Library/Application Support/linkedin-diario/linkedin-diario`, com a permissão da Mesa que ele
+aprovou em 23/09, e passar o job e a instância em `CONTATO_JOB` e `CONTATO_INSTANCIA`, porque o
+lançador repassa só o caminho do script. Foi o que aconteceu às 16:27 de 22/10 na primeira carga.
 
 ## Rodar os testes
 
@@ -80,8 +103,11 @@ resumo de cada rodada.
 
 ## Rodar uma rodada à mão
 
-A escrever junto com o primeiro job. O comando será
-`python -m contato.jobs.<nome> --instancia venda`.
+Em primeiro plano, com o venv ativo: `python -m contato.jobs.<nome> --instancia venda` (hoje só
+`vazio`). Pelo mesmo caminho do launchd, com trava, limite de tempo e log:
+`bash scripts/rodada.sh vazio venda`. Com o arquivo `PAUSADO` na pasta da instância, o job imprime o
+motivo e sai com código 0 sem gravar nada. Código 3 é a guarda recusando a instância (o motivo sai em
+stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `runs.erro`.
 
 ## Mudar o teto do dia
 
