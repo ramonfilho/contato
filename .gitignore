@@ -1,0 +1,34 @@
+# Banco e cópias (o dado vive em ~/sistemas/<instancia>/, nunca no repositório)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.bak
+
+# Segredos e ambientes
+*.env
+.env*
+.venv/
+venv/
+instancias/*.local.toml
+PAUSADO
+
+# Python
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+pytest.out
+
+# Logs e perfis de navegador
+*.log
+logs/
+perfis/
+
+# macOS
+.DS_Store

@@ -1,0 +1,80 @@
+# CI do pacote contato, no molde do ci.yml da V2 da Bring Data (lido em 22/10/2026).
+#
+# Três trabalhos:
+#   segredos - falha se algum arquivo versionado tiver chave da Anthropic (sk-ant-), senha ou
+#              password em texto claro, token do GitHub, chave privada ou um CPF formatado.
+#   lint     - ruff com o conjunto mínimo (E9, F63, F7, F82): só o que quebra em execução
+#              (arquivo que não compila, comparação sempre falsa, return fora de lugar, nome
+#              nunca definido).
+#   test     - pytest em Python 3.11 (a versão do pyenv do Mac), sem credencial nenhuma, com
+#              cobertura mínima de 60%. O passo usa `shell: bash` para ligar o pipefail: sem ele
+#              o exit do passo era o do `tee`, e o job da V2 ficou verde com teste falhando em
+#              17 e 18/09/2026 (anotação #287 no ci.yml da V2).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  segredos:
+    name: nenhum segredo nem dado pessoal versionado
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: grep de segredo
+        shell: bash
+        run: |
+          padrao='sk-ant-|senha=|password=|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}'
+          if git grep -n -I -E "$padrao" -- ':!.github/workflows/ci.yml'; then
+            echo "segredo ou dado pessoal em arquivo versionado (linhas acima)"
+            exit 1
+          fi
+          echo "nenhum padrao de segredo encontrado"
+
+  lint:
+    name: lint mínimo (ruff E9,F63,F7,F82)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: pip install ruff==0.16.7
+      - run: ruff check --select E9,F63,F7,F82 contato tests
+
+  test:
+    name: pytest (Python 3.11, cobertura mínima 60%)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install -e .
+      - name: pytest (com cobertura, piso 60%)
+        shell: bash
+        run: python -m pytest --cov=contato --cov-report=term --cov-report=xml --cov-fail-under=60 | tee pytest.out
+      - name: cobertura no resumo do job
+        if: always()
+        run: |
+          { echo '## Cobertura'; echo; echo '```'; grep -E '^(TOTAL|Name)' pytest.out || true; grep -E '^contato/' pytest.out | sort -k4 -n || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          retention-days: 14

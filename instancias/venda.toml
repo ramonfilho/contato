@@ -1,0 +1,36 @@
+# Instância venda: a Bring Data contata prefeito, secretário e órgão para vender o portfólio.
+# Nenhum segredo entra aqui. A seção [segredos] guarda só o NOME da variável de ambiente que
+# carrega cada valor (/etc/contato/venda.env no servidor, ou o item venda.<nome> do Keychain do
+# Mac, gravado com: security add-generic-password -s contato -a venda.<nome> -w).
+# Fonte dos números: sistemas_contato_desenho_2026-10-21.md (A.6.2, A.10, A.11) e
+# sistemas_engenharia_2026-10-21.md (3.3, 3.4, 3.11), lidos em 22/10/2026.
+
+instancia = "venda"
+uf = "MG"
+rotulo_launchd = "com.ramon.contato-venda"
+# A.6.2: texto com uma destas palavras não sai pela venda.
+palavras_barradas = ["partido", "DC", "Democracia Cristã", "comissão", "filiação", "candidato"]
+
+[caminhos]
+banco = "~/sistemas/venda/venda.db"
+logs = "~/sistemas/venda/logs"
+backup = "~/sistemas/backup/venda"
+perfil_navegador = "~/.config/venda/playwright"
+
+[envio]
+janela_inicio = "09:00"
+janela_fim = "13:00"
+teto_dia_frios = 40
+teto_semana_visitas = 10
+tentativas_max = 3
+espera_minutos = [5, 30, 120]
+enviando_vencido_minutos = 10
+
+[contas]
+email_remetente = "sales@bring-data.com"
+
+[segredos]
+anthropic = "CONTATO_VENDA_ANTHROPIC"
+gmail_app = "CONTATO_VENDA_GMAIL_APP"
+imap = "CONTATO_VENDA_IMAP"
+google_busca = "CONTATO_VENDA_GOOGLE_BUSCA"

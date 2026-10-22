@@ -1,0 +1,41 @@
+# Instância partido: a DC-MG contata candidato e liderança para fechar comissão municipal.
+# Nenhum segredo entra aqui. A seção [segredos] guarda só o NOME da variável de ambiente que
+# carrega cada valor (/etc/contato/partido.env no servidor, ou o item partido.<nome> do Keychain
+# do Mac, gravado com: security add-generic-password -s contato -a partido.<nome> -w).
+# As contas da DC-MG ainda não existem (desenho, A.7): o remetente fica vazio até ele criá-las.
+# Fonte dos números: sistemas_contato_desenho_2026-10-21.md (A.6, A.6.2, A.7, 13.6 de 19/10) e
+# sistemas_engenharia_2026-10-21.md (3.3, 3.4, 3.11), lidos em 22/10/2026.
+
+instancia = "partido"
+uf = "MG"
+rotulo_launchd = "com.ramon.contato-partido"
+# A.6.2: texto com uma destas palavras não sai pelo partido.
+palavras_barradas = ["Bring Data", "sistema", "chatbot", "proposta", "contrato", "prefeitura compra"]
+
+[caminhos]
+banco = "~/sistemas/partido/partido.db"
+logs = "~/sistemas/partido/logs"
+backup = "~/sistemas/backup/partido"
+perfil_navegador = "~/.config/dcmg/playwright"
+
+[envio]
+janela_inicio = "14:00"
+janela_fim = "18:00"
+teto_dia_frios = 40                  # [proposta] o mesmo número da venda até ele mandar outro
+teto_semana_visitas = 0
+tentativas_max = 3
+espera_minutos = [5, 30, 120]
+enviando_vencido_minutos = 10
+
+[retencao]
+guarda_dias = 90                     # 13.6 de 19/10: sem resposta em 90 dias vai para nao_contatar
+liberar_vereador_dias = 90           # A.6: vereador só 90 dias depois do fim da janela de venda da cidade
+
+[contas]
+email_remetente = ""
+
+[segredos]
+anthropic = "CONTATO_PARTIDO_ANTHROPIC"
+gmail_app = "CONTATO_PARTIDO_GMAIL_APP"
+imap = "CONTATO_PARTIDO_IMAP"
+google_busca = "CONTATO_PARTIDO_GOOGLE_BUSCA"

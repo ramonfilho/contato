@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "contato"
+dynamic = ["version"]
+description = "Sistemas de contato da Bring Data e da DC-MG: um pacote, duas instâncias"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["contato"]
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = { attr = "contato.__version__" }
+
+[tool.setuptools.package-data]
+contato = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
