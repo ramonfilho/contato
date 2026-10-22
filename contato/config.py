@@ -61,6 +61,15 @@ class Config:
     def palavras_barradas(self) -> tuple[str, ...]:
         return tuple(self.dados.get("palavras_barradas", ()))
 
+    @property
+    def prefixo_launchd(self) -> str:
+        """O prefixo dos rótulos do launchd desta instância (engenharia 3.1): com.bringdata.venda."""
+        return str(self.dados.get("prefixo_launchd") or f"com.bringdata.{self.instancia}")
+
+    def rotulo_launchd(self, job: str) -> str:
+        """O rótulo de um job no launchd: com.bringdata.venda-batimento."""
+        return f"{self.prefixo_launchd}-{job}"
+
 
 def carregar(instancia: str, pasta: Path | None = None) -> Config:
     """Lê instancias/<instancia>.toml e devolve a Config, ou levanta ConfigError."""

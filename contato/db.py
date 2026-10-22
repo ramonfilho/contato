@@ -23,14 +23,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import os
 import re
 import sqlite3
 import sys
 from pathlib import Path
 
-from contato import __version__
+from contato import __version__, guarda
 from contato.config import INSTANCIAS, Config, carregar
+from contato.guarda import BancoErrado
 
 PASTA_MIGRACOES = Path(__file__).resolve().parent / "migrations"
 BUSY_TIMEOUT_MS = 30_000
@@ -52,10 +52,6 @@ COMMIT;
 """
 
 
-class BancoErrado(RuntimeError):
-    """O banco, o caminho ou o ambiente pertencem a outra instância."""
-
-
 class MigracaoInvalida(RuntimeError):
     """Arquivo de migração fora do padrão, ou numeração com salto ou repetição."""
 
@@ -64,26 +60,12 @@ def agora_iso() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def _outras(instancia: str) -> list[str]:
-    return [outra for outra in INSTANCIAS if outra != instancia]
-
-
-def guarda_caminho(instancia: str, caminho: Path) -> None:
-    """Recusa um caminho que cite outra instância (venda abrindo partido.db, por exemplo)."""
-    texto = str(caminho).lower()
-    for outra in _outras(instancia):
-        if outra in texto:
-            raise BancoErrado(f"a instancia {instancia} nao abre um caminho que cita {outra}: {caminho}")
-
-
-def guarda_ambiente(instancia: str) -> None:
-    """Recusa rodar quando uma variável CONTATO_* do ambiente cita outra instância."""
-    for nome, valor in os.environ.items():
-        if not nome.startswith("CONTATO_"):
-            continue
-        for outra in _outras(instancia):
-            if outra in nome.lower() or outra in valor.lower():
-                raise BancoErrado(f"a instancia {instancia} nao roda com {nome} no ambiente, que cita {outra}")
+# A guarda de instância mora em contato/guarda.py (desenho, seção 4). Estes nomes ficam aqui para
+# quem já importava de db.
+guarda_caminho = guarda.conferir_caminho
+guarda_ambiente = guarda.conferir_ambiente
+caminho_do_banco = guarda.caminho_de
+instancia_do_banco = guarda.dona_do_banco
 
 
 def conectar(
@@ -119,15 +101,6 @@ def conectar(
     if migrar_ao_abrir:
         migrar(con, pasta_migracoes)
     return con
-
-
-def caminho_do_banco(con: sqlite3.Connection) -> str:
-    return str(con.execute("PRAGMA database_list").fetchone()[2])
-
-
-def instancia_do_banco(con: sqlite3.Connection) -> str | None:
-    linha = con.execute("SELECT valor FROM meta WHERE chave = 'instancia'").fetchone()
-    return None if linha is None else str(linha[0])
 
 
 def _reivindicar(con: sqlite3.Connection, instancia: str) -> None:

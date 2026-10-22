@@ -7,7 +7,7 @@
 
 instancia = "venda"
 uf = "MG"
-rotulo_launchd = "com.ramon.contato-venda"
+prefixo_launchd = "com.bringdata.venda"      # os rótulos do launchd desta instância: com.bringdata.venda-<job>
 # A.6.2: texto com uma destas palavras não sai pela venda.
 palavras_barradas = ["partido", "DC", "Democracia Cristã", "comissão", "filiação", "candidato"]
 

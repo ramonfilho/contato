@@ -10,8 +10,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 
 [tool.setuptools]
-packages = ["contato"]
 include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["contato*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "contato.__version__" }

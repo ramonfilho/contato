@@ -1,0 +1,251 @@
+"""A instância (roadmap 1.4): a guarda recusa o banco da outra, o job vazio grava runs e heartbeat sem
+chamar modelo, o PAUSADO faz o job sair sem fazer nada, e o portão do limite responde antes de todo
+modelo. Nenhum nome de teste cita uma instância, porque o caminho do tmp_path leva o nome do teste e a
+guarda leria a palavra."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from contato import __version__, config, db, guarda, heartbeat, limite
+from contato.jobs import base, vazio
+
+
+# A guarda (contato/guarda.py)
+
+
+def test_guarda_recusa_caminho_da_outra(tmp_path):
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_caminho("venda", tmp_path / "partido.db")
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_caminho("partido", "~/sistemas/venda/venda.db")
+    assert guarda.conferir_caminho("venda", tmp_path / "venda.db") == tmp_path / "venda.db"
+
+
+def test_guarda_recusa_ambiente_da_outra():
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_ambiente("partido", {"CONTATO_BANCO": "/x/venda/venda.db"})
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_ambiente("partido", {"CONTATO_VENDA_ANTHROPIC": "x"})
+    guarda.conferir_ambiente("partido", {"CONTATO_BANCO": "/x/partido/partido.db", "HOME": "/x/venda"})
+    guarda.conferir_ambiente("venda", {})
+
+
+def test_guarda_recusa_banco_reivindicado_pela_outra(tmp_path):
+    caminho = tmp_path / "dados.db"
+    db.conectar("venda", caminho).close()
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir("partido", caminho)
+    assert guarda.conferir("venda", caminho) == caminho
+    assert guarda.conferir("partido", tmp_path / "novo.db") == tmp_path / "novo.db"
+    assert not (tmp_path / "novo.db").exists()
+
+
+def test_guarda_banco_sem_meta_nao_tem_dona(tmp_path):
+    import sqlite3
+
+    caminho = tmp_path / "solto.db"
+    con = sqlite3.connect(caminho)
+    con.execute("CREATE TABLE x (id INTEGER)")
+    con.commit()
+    assert guarda.dona_do_banco(con) is None
+    assert guarda.conferir_banco(con, "venda") is None
+    con.close()
+
+
+def test_guarda_instancia_desconhecida():
+    with pytest.raises(guarda.BancoErrado):
+        guarda.outras("outra")
+
+
+def test_guarda_linha_de_comando(tmp_path, capsys):
+    caminho = tmp_path / "dados.db"
+    db.conectar("venda", caminho).close()
+    assert guarda.main(["venda", str(caminho)]) == 0
+    assert "ok:" in capsys.readouterr().out
+    assert guarda.main(["partido", str(caminho)]) == 3
+    assert "RECUSADO" in capsys.readouterr().err
+    assert guarda.main(["venda"]) == 2
+    assert "uso:" in capsys.readouterr().err
+
+
+def test_db_continua_expondo_a_guarda():
+    assert db.BancoErrado is guarda.BancoErrado
+    with pytest.raises(db.BancoErrado):
+        db.guarda_caminho("venda", "/x/partido.db")
+
+
+# A configuração por instância: o prefixo do launchd
+
+
+@pytest.mark.parametrize("nome", config.INSTANCIAS)
+def test_prefixo_do_launchd_por_instancia(nome):
+    cfg = config.carregar(nome)
+    assert cfg.prefixo_launchd == f"com.bringdata.{nome}"
+    assert cfg.rotulo_launchd("batimento") == f"com.bringdata.{nome}-batimento"
+
+
+# O job vazio (contato/jobs/vazio.py) e o molde (contato/jobs/base.py)
+
+
+def test_job_vazio_grava_runs_e_heartbeat(tmp_path, capsys):
+    caminho = tmp_path / "venda.db"
+    assert vazio.main(["--instancia", "venda", "--banco", str(caminho)]) == 0
+    assert "[vazio] ok" in capsys.readouterr().out
+    con = db.conectar("venda", caminho)
+    run = con.execute("SELECT * FROM runs").fetchone()
+    assert run["job"] == "vazio"
+    assert run["instancia"] == "venda"
+    assert run["estado"] == "ok"
+    assert run["versao"] == f"v{__version__}"
+    assert run["itens"] == 0
+    assert run["modelo"] is None
+    assert run["custo_usd"] == 0
+    assert run["fim"] is not None
+    batimento = heartbeat.ler(con, "vazio", "venda")
+    assert batimento["ultima_ok"] is not None
+    assert batimento["ultima_falha"] is None
+    assert batimento["falhas_seguidas"] == 0
+    assert heartbeat.do_dia(con, "vazio", "venda", batimento["ultima_ok"][:10])
+    assert not heartbeat.do_dia(con, "vazio", "venda", "1999-01-01")
+    assert heartbeat.ler(con, "outro", "venda") is None
+    con.close()
+
+
+def test_job_vazio_duas_rodadas_uma_linha_de_heartbeat(tmp_path):
+    caminho = tmp_path / "venda.db"
+    assert vazio.main(["--instancia", "venda", "--banco", str(caminho)]) == 0
+    assert vazio.main(["--instancia", "venda", "--banco", str(caminho)]) == 0
+    con = db.conectar("venda", caminho)
+    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(*) FROM heartbeat").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(DISTINCT run_id) FROM runs").fetchone()[0] == 2
+    con.close()
+
+
+def test_job_recusa_banco_da_outra_no_ambiente(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CONTATO_BANCO", str(tmp_path / "venda" / "venda.db"))
+    assert vazio.main(["--instancia", "partido", "--banco", str(tmp_path / "p.db")]) == 3
+    assert "RECUSADO" in capsys.readouterr().err
+    assert not (tmp_path / "p.db").exists()
+
+
+def test_job_recusa_pela_linha_de_comando(tmp_path):
+    """O aceite da 1.4: python -m contato.jobs.vazio --instancia partido recusa com o banco da venda no ambiente."""
+    ambiente = {**os.environ, "CONTATO_BANCO": str(tmp_path / "venda" / "venda.db")}
+    comando = [sys.executable, "-m", "contato.jobs.vazio", "--instancia", "partido", "--banco", str(tmp_path / "p.db")]
+    proc = subprocess.run(comando, env=ambiente, capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 3, proc.stderr
+    assert "RECUSADO" in proc.stderr
+    assert not (tmp_path / "p.db").exists()
+
+
+def test_job_pausado_sai_sem_fazer_nada(tmp_path, monkeypatch, capsys):
+    pasta = tmp_path / "inst"
+    pasta.mkdir()
+    banco = tmp_path / "dados" / "venda.db"
+    banco.parent.mkdir()
+    (pasta / "venda.toml").write_text(f'instancia = "venda"\n[caminhos]\nbanco = "{banco}"\n[segredos]\n', encoding="utf-8")
+    (banco.parent / "PAUSADO").write_text("viagem ate 30/10\n", encoding="utf-8")
+    monkeypatch.setattr(config, "PASTA_INSTANCIAS", pasta)
+    assert vazio.main(["--instancia", "venda"]) == 0
+    assert "PAUSADO (viagem ate 30/10)" in capsys.readouterr().out
+    assert not banco.exists()
+
+
+def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(tmp_path, capsys):
+    caminho = tmp_path / "venda.db"
+
+    def quebra(cfg, con):
+        raise RuntimeError("boom")
+
+    argv = ["--instancia", "venda", "--banco", str(caminho)]
+    assert base.executar("teste", quebra, argv) == 1
+    assert "boom" in capsys.readouterr().err
+    assert base.executar("teste", quebra, argv) == 1
+    con = db.conectar("venda", caminho)
+    estados = [linha[0] for linha in con.execute("SELECT estado FROM runs ORDER BY id").fetchall()]
+    assert estados == ["falhou", "falhou"]
+    assert "boom" in con.execute("SELECT erro FROM runs ORDER BY id LIMIT 1").fetchone()[0]
+    batimento = heartbeat.ler(con, "teste", "venda")
+    assert batimento["falhas_seguidas"] == 2
+    assert batimento["ultima_falha"] is not None
+    assert batimento["ultima_ok"] is None
+    con.close()
+    assert base.executar("teste", lambda cfg, con: 3, argv) == 0
+    con = db.conectar("venda", caminho)
+    batimento = heartbeat.ler(con, "teste", "venda")
+    assert batimento["falhas_seguidas"] == 0
+    assert batimento["ultima_ok"] is not None
+    assert con.execute("SELECT itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()[0] == 3
+    con.close()
+
+
+def test_job_sem_instancia_e_recusado():
+    with pytest.raises(SystemExit):
+        vazio.main([])
+    with pytest.raises(SystemExit):
+        vazio.main(["--instancia", "outra"])
+
+
+# O portão do limite (contato/limite.py)
+
+
+def _gestor_falso(tmp_path, corpo: str):
+    caminho = tmp_path / "limite.py"
+    caminho.write_text(corpo, encoding="utf-8")
+    return caminho
+
+
+def test_limite_ok_libera(tmp_path):
+    caminho = _gestor_falso(tmp_path, "import json\nprint(json.dumps({'situacao': 'ok', 'motivo': ''}))\n")
+    assert limite.pode_chamar_modelo("teste", caminho) == (True, "")
+    assert limite.status(caminho)["situacao"] == "ok"
+
+
+def test_limite_acima_segura(tmp_path):
+    corpo = "import json\nprint(json.dumps({'situacao': 'acima', 'motivo': 'uso em 25%, e o teto de hoje e 20%'}))\n"
+    pode, motivo = limite.pode_chamar_modelo("teste", _gestor_falso(tmp_path, corpo))
+    assert pode is False
+    assert "teto de hoje" in motivo
+    assert "[teste]" in motivo
+
+
+def test_limite_sem_leitura_segura(tmp_path):
+    corpo = "import json\nprint(json.dumps({'situacao': 'sem_leitura', 'motivo': ''}))\n"
+    pode, motivo = limite.pode_chamar_modelo("teste", _gestor_falso(tmp_path, corpo))
+    assert pode is False
+    assert "sem_leitura" in motivo
+
+
+def test_limite_ausente_segura(tmp_path):
+    pode, motivo = limite.pode_chamar_modelo("teste", tmp_path / "nao_existe.py")
+    assert pode is False
+    assert "nao encontrado" in motivo
+
+
+def test_limite_saida_invalida_segura(tmp_path):
+    pode, motivo = limite.pode_chamar_modelo("teste", _gestor_falso(tmp_path, "print('isto nao e json')\n"))
+    assert pode is False
+    assert "nao e JSON" in motivo
+    pode, motivo = limite.pode_chamar_modelo("teste", _gestor_falso(tmp_path, "import sys\nsys.exit(4)\n"))
+    assert pode is False
+    assert "codigo 4" in motivo
+    pode, motivo = limite.pode_chamar_modelo("teste", _gestor_falso(tmp_path, "print('[1, 2]')\n"))
+    assert pode is False
+    assert "situacao" in motivo
+
+
+def test_limite_de_verdade_responde_json_quando_existe():
+    """No Mac dele o gestor existe e responde. Fora dele (CI) o portão fecha com o motivo."""
+    pode, motivo = limite.pode_chamar_modelo("teste")
+    if limite.CAMINHO.exists():
+        dados = limite.status()
+        assert dados["situacao"] in ("ok", "acima", "sem_leitura")
+        assert pode is (dados["situacao"] == "ok")
+    else:
+        assert pode is False
+        assert "nao encontrado" in motivo
+    assert json.dumps({"pode": pode})

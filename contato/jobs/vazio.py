@@ -1,0 +1,26 @@
+"""A rodada vazia (roadmap 1.8): não chama modelo, não envia nada e não lê rede.
+
+Ela prova o caminho inteiro do launchd até o banco: a guarda de instância, o arquivo PAUSADO, a linha
+em runs e o batimento em heartbeat. É o job do rótulo com.bringdata.venda-batimento, às 06:50 de todo
+dia, chamado por scripts/rodada.sh.
+
+    python -m contato.jobs.vazio --instancia venda
+"""
+from __future__ import annotations
+
+from contato.jobs import base
+
+NOME = "vazio"
+
+
+def corpo(cfg, con) -> int:
+    """Nada a tratar: o molde grava runs e heartbeat sozinho."""
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    return base.executar(NOME, corpo, argv, descricao="a rodada vazia, que so grava runs e heartbeat")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,7 +8,7 @@
 
 instancia = "partido"
 uf = "MG"
-rotulo_launchd = "com.ramon.contato-partido"
+prefixo_launchd = "com.bringdata.partido"    # os rótulos do launchd desta instância: com.bringdata.partido-<job>
 # A.6.2: texto com uma destas palavras não sai pelo partido.
 palavras_barradas = ["Bring Data", "sistema", "chatbot", "proposta", "contrato", "prefeitura compra"]
 
