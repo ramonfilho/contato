@@ -1,4 +1,4 @@
-"""A instância (roadmap 1.4): a guarda recusa o banco da outra, o job vazio grava runs e heartbeat sem
+"""A instância (roadmap 1.4): a guarda recusa o banco da outra, o job vazio grava runs (e a visão heartbeat lê) sem
 chamar modelo, o PAUSADO faz o job sair sem fazer nada, e o portão do limite responde antes de todo
 modelo. Nenhum nome de teste cita uma instância, porque o caminho do tmp_path leva o nome do teste e a
 guarda leria a palavra."""
@@ -11,7 +11,6 @@ import pytest
 
 from contato import __version__, config, db, guarda, heartbeat, limite
 from contato.jobs import base, vazio
-
 
 # A guarda (contato/guarda.py)
 
@@ -97,7 +96,7 @@ def test_job_vazio_grava_runs_e_heartbeat(tmp_path, capsys):
     con = db.conectar("venda", caminho)
     run = con.execute("SELECT * FROM runs").fetchone()
     assert run["job"] == "vazio"
-    assert run["instancia"] == "venda"
+    assert "instancia" not in dict(run)  # a dona do banco mora em meta, uma vez só
     assert run["estado"] == "ok"
     assert run["versao"] == f"v{__version__}"
     assert run["itens"] == 0
@@ -136,7 +135,7 @@ def test_job_recusa_pela_linha_de_comando(tmp_path):
     """O aceite da 1.4: python -m contato.jobs.vazio --instancia partido recusa com o banco da venda no ambiente."""
     ambiente = {**os.environ, "CONTATO_BANCO": str(tmp_path / "venda" / "venda.db")}
     comando = [sys.executable, "-m", "contato.jobs.vazio", "--instancia", "partido", "--banco", str(tmp_path / "p.db")]
-    proc = subprocess.run(comando, env=ambiente, capture_output=True, text=True, timeout=120)
+    proc = subprocess.run(comando, env=ambiente, capture_output=True, text=True, timeout=120, check=False)
     assert proc.returncode == 3, proc.stderr
     assert "RECUSADO" in proc.stderr
     assert not (tmp_path / "p.db").exists()

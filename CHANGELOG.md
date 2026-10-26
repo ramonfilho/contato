@@ -2,6 +2,28 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 23/10/2026 (branch banco-revisao-2026-10-23)
+
+- O banco é refeito: das 37 tabelas ficam 15, mais 4 visões (`destino`, `heartbeat`,
+  `calendario_cidade`, `gargalo`). A 0001 nova substitui a 0001 e a 0002 antigas, guardadas em
+  `docs/revisao_banco/arquivo/`. O antes e depois está em `docs/revisao_banco/03_o_que_mudou.md`.
+- `docs/banco_de_dados.md` descreve cada tabela, coluna e visão, com exemplo e consultas, e
+  `tests/test_documentacao_banco.py` falha quando o documento e o esquema divergem.
+- `contato/nao_contatar.py` entra, e `envio.registrar` recebe `porta_id` e recusa a porta barrada.
+- `runs` perde `instancia`, `heartbeat` vira visão, e o `db.py` recusa banco do esquema antigo.
+- Conserto da tarde (23/10): `oportunidade` passa a ser por órgão e produto (catálogo
+  `instancias/produtos.toml`), a chave de envio do passo `resposta` leva o número da resposta, entram
+  `interacao_instagram` e `seguidores_dia` (17 tabelas), o perfil lido (`porta.bio`, `link_externo`,
+  `cidade_lida`), `orgao.site`, `portal_url`, `portal_fornecedor` e `horario_atendimento`, o Message-ID e o
+  remetente da resposta, o gatilho que apaga a resposta solta da pessoa apagada, `mensagem.run_id`, o fuso
+  fixo em -03:00 (`db.agora_iso`), `contato/instagram.py` e o comando `python -m contato.nao_contatar`.
+- Ajuste final (23/10, depois das duas conferências): endereço normalizado por CHECK em `porta` e
+  `resposta`, horas em -03:00 e datas válidas por CHECK, `idx_pessoa_fonte`, `idx_conta_unica`, os
+  gatilhos que prendem a resposta à porta da mensagem, `envio.marcar_enviando` e `marcar_enviada` com
+  a conferência repetida, a linha legal e a conta no `registrar`, `nao_contatar.apagar_pessoa`,
+  `conferir` e o telefone normalizado, `contato/oportunidade.py`, SAVEPOINT no `db.escrever` e 144
+  testes. A lista dos 41 pontos está em `docs/revisao_banco/04_conferencia.md`, seção 7.
+
 ## v0.1.0, 22/10/2026
 
 - A guarda de instância sai do `db.py` para `contato/guarda.py`, com linha de comando (roadmap 1.4).

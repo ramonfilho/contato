@@ -5,7 +5,8 @@ A ordem é fixa, a mesma do sistema/run.py do empregabilidade:
 2- PAUSADO: com o arquivo na pasta da instância o job sai sem fazer nada, código 0;
 3- runs: uma linha com run_id, versão do pacote e estado rodando, antes do corpo;
 4- corpo: a função do job, que recebe (cfg, con) e devolve o número de itens tratados;
-5- runs e heartbeat: ok ou falhou (código 1), com o traceback inteiro em runs.erro.
+5- runs: ok ou falhou (código 1), com o traceback inteiro em runs.erro. O batimento é a visão
+   heartbeat, calculada dessas linhas (contato/heartbeat.py), e por isso não há segunda gravação.
 
 Nenhum job chama modelo por aqui. O que precisar passa antes por contato.limite.pode_chamar_modelo.
 """
@@ -19,7 +20,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from contato import __version__, config, db, guarda, heartbeat
+from contato import __version__, config, db, guarda
 
 Corpo = Callable[[config.Config, Any], int | None]
 CODIGO_OK = 0
@@ -53,7 +54,7 @@ def executar(nome: str, corpo: Corpo, argv: list[str] | None = None, *, descrica
             print(f"[{nome}] {cfg.instancia} PAUSADO ({motivo}): nada feito")
             return CODIGO_OK
         con = db.conectar(cfg, caminho=args.banco)
-    except (config.ConfigError, guarda.BancoErrado) as erro:
+    except (config.ConfigError, guarda.BancoErrado, db.MigracaoInvalida) as erro:
         print(f"[{nome}] RECUSADO: {erro}", file=sys.stderr)
         return CODIGO_RECUSADO
     run_id = uuid.uuid4().hex
@@ -62,8 +63,8 @@ def executar(nome: str, corpo: Corpo, argv: list[str] | None = None, *, descrica
     try:
         with db.escrever(con):
             con.execute(
-                "INSERT INTO runs (instancia, job, run_id, versao, inicio, estado) VALUES (?, ?, ?, ?, ?, 'rodando')",
-                (cfg.instancia, nome, run_id, versao, inicio),
+                "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES (?, ?, ?, ?, 'rodando')",
+                (nome, run_id, versao, inicio),
             )
         try:
             itens = int(corpo(cfg, con) or 0)
@@ -74,7 +75,6 @@ def executar(nome: str, corpo: Corpo, argv: list[str] | None = None, *, descrica
                     "UPDATE runs SET fim = ?, estado = 'falhou', erro = ? WHERE run_id = ?",
                     (db.agora_iso(), erro, run_id),
                 )
-            heartbeat.registrar(con, nome, cfg.instancia, ok=False)
             print(f"[{nome}] ERRO em {time.monotonic() - t0:.1f}s, run {run_id[:8]}:\n{erro}", file=sys.stderr)
             return CODIGO_FALHOU
         with db.escrever(con):
@@ -82,7 +82,6 @@ def executar(nome: str, corpo: Corpo, argv: list[str] | None = None, *, descrica
                 "UPDATE runs SET fim = ?, estado = 'ok', itens = ? WHERE run_id = ?",
                 (db.agora_iso(), itens, run_id),
             )
-        heartbeat.registrar(con, nome, cfg.instancia, ok=True)
         print(
             f"[{nome}] ok em {time.monotonic() - t0:.1f}s, {itens} itens, {versao}, run {run_id[:8]}, "
             f"banco {guarda.caminho_de(con)}"

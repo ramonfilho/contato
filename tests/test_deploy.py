@@ -57,7 +57,7 @@ def _deploy(pasta, *args):
         "CONTATO_VENV": str(pasta.parent / "venv"),
     }
     return subprocess.run(
-        ["bash", str(pasta / "scripts" / "deploy.sh"), *args], env=ambiente, capture_output=True, text=True, timeout=60
+        ["bash", str(pasta / "scripts" / "deploy.sh"), *args], env=ambiente, capture_output=True, text=True, timeout=60, check=False
     )
 
 
@@ -100,5 +100,5 @@ def test_caminho_feliz_instala_a_tag_e_diz_o_tempo(clone):
     assert "5/5 timers" in proc.stdout
     assert "instalada: v0.1.0 (" in proc.stdout
     assert proc.stdout.strip().endswith("s")
-    solta = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=clone, capture_output=True, text=True)
+    solta = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=clone, capture_output=True, text=True, check=False)
     assert solta.returncode == 1, "o clone fica na tag, com o HEAD solto"

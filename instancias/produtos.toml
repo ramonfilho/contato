@@ -1,0 +1,71 @@
+# Catálogo de produtos da venda: o identificador de cada produto é o valor de oportunidade.produto.
+# Fonte: seção 3 e tabela de preços (seção 4) de OFF/portfolio/portfolio_prefeituras_v2_2026-10-21.md,
+# lida em 23/10/2026. O preço não mora aqui: a tabela de preço por cidade é da tarefa 3.1.
+# Regra: o identificador nunca muda depois que existe oportunidade com ele. Produto novo entra no fim.
+# Só a venda usa este arquivo. No partido, oportunidade.produto é sempre nulo.
+
+[produtos.atendimento]
+nome = "Atendimento ao cidadão no WhatsApp e no portal"
+secao_v2 = "3.1"
+quem_compra = ["prefeitura"]
+
+[produtos.ouvidoria]
+nome = "Ouvidoria, e-SIC e pesquisa de satisfação"
+secao_v2 = "3.2"
+quem_compra = ["prefeitura"]
+
+[produtos.contribuinte]
+nome = "Módulo do contribuinte (Fazenda)"
+secao_v2 = "3.3"
+quem_compra = ["prefeitura"]
+
+[produtos.lembrete_consulta]
+nome = "Lembrete e confirmação de consulta (Saúde)"
+secao_v2 = "3.4"
+quem_compra = ["fundo_saude"]
+
+[produtos.saae]
+nome = "Atendimento do SAAE (água e esgoto)"
+secao_v2 = "3.5"
+quem_compra = ["saae"]
+
+[produtos.camara]
+nome = "Atendimento da Câmara Municipal"
+secao_v2 = "3.6"
+quem_compra = ["camara"]
+
+[produtos.rpps]
+nome = "Atendimento do instituto de previdência (RPPS)"
+secao_v2 = "3.7"
+quem_compra = ["rpps"]
+
+[produtos.transitolandia]
+nome = "Transitolândia (produto da Engetran, representado pela Bring Data)"
+secao_v2 = "3.8"
+quem_compra = ["prefeitura"]
+no_roadmap = false                   # A.12 do desenho de 21/10: fora do roadmap, fica no catálogo
+
+[produtos.central_voz]
+nome = "Central de voz com IA (telefone)"
+secao_v2 = "3.9"
+quem_compra = ["prefeitura", "camara", "saae", "fundo_saude"]
+
+[produtos.ata_legislativa]
+nome = "Ata, transcrição e redação legislativa da Câmara por IA"
+secao_v2 = "3.10"
+quem_compra = ["camara"]
+
+[produtos.protocolo]
+nome = "Plataforma de atendimento, protocolo e processo digital"
+secao_v2 = "3.11"
+quem_compra = ["prefeitura", "camara"]
+
+[produtos.plataforma_contribuinte]
+nome = "Plataforma do contribuinte e cobrança (IPTU, ISS e dívida ativa)"
+secao_v2 = "3.12"
+quem_compra = ["prefeitura"]
+
+[produtos.assistente_servidor]
+nome = "Assistente do servidor (IA interna)"
+secao_v2 = "3.13"
+quem_compra = ["prefeitura", "camara"]
