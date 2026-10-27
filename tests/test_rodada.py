@@ -35,7 +35,7 @@ def _ambiente(tmp_path):
 
 
 def _roda(args, ambiente):
-    return subprocess.run(["bash", str(RODADA), *args], env=ambiente, capture_output=True, text=True, timeout=240)
+    return subprocess.run(["bash", str(RODADA), *args], env=ambiente, capture_output=True, text=True, timeout=240, check=False)
 
 
 @pytest.mark.skipif(shutil.which("bash") is None or not Path("/usr/bin/python3").exists(), reason="precisa de bash e de /usr/bin/python3")

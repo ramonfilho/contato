@@ -16,6 +16,9 @@ Regras (engenharia, seção 3.2, e desenho, seção 4):
   em vez de falhar, e BEGIN IMMEDIATE em toda escrita, para que só um escreva por vez.
 - O esquema vive em contato/migrations/NNNN_nome.sql, aplicado na ordem, sem salto, e o número
   fica em schema_version. Cada migração roda inteira numa transação: ou entra, ou não entra.
+- Um banco com versão acima do número de migrações do código foi feito por outro esquema (o de 37
+  tabelas, antes da revisão de 23/10/2026, tinha versão 2) e é recusado, em vez de rodar o código novo
+  sobre as tabelas velhas. O runbook diz como guardar o banco antigo e recriar.
 - A tabela meta guarda a instância dona do banco. Abrir o banco de uma instância em nome da
   outra é recusado, e um caminho ou uma variável CONTATO_* que cite a outra instância também.
 """
@@ -57,8 +60,14 @@ class MigracaoInvalida(RuntimeError):
     """Arquivo de migração fora do padrão, ou numeração com salto ou repetição."""
 
 
+# A regra única de fuso (docs/banco_de_dados.md, seção 2): toda data e hora é gravada no fuso de Brasília,
+# fixo em -03:00 (o Brasil não tem horário de verão desde 2019), qualquer que seja o fuso da máquina. Assim
+# o dia é sempre substr(coluna, 1, 10), e o "hoje" do SQL é date('now', '-3 hours') no Mac e no servidor.
+FUSO = dt.timezone(dt.timedelta(hours=-3), "BRT")
+
+
 def agora_iso() -> str:
-    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    return dt.datetime.now(FUSO).isoformat(timespec="seconds")
 
 
 # A guarda de instância mora em contato/guarda.py (desenho, seção 4). Estes nomes ficam aqui para
@@ -136,7 +145,21 @@ def _reivindicar(con: sqlite3.Connection, instancia: str) -> None:
 
 @contextlib.contextmanager
 def escrever(con: sqlite3.Connection):
-    """BEGIN IMMEDIATE no começo, COMMIT no fim, ROLLBACK quando o bloco levanta exceção."""
+    """BEGIN IMMEDIATE no começo, COMMIT no fim, ROLLBACK quando o bloco levanta exceção.
+
+    Aninha: dentro de outra transação aberta (um escrever chamando envio.registrar ou nao_contatar.gravar),
+    o bloco de dentro vira um SAVEPOINT. Um erro nele desfaz só o que ele fez, e o COMMIT fica com o de fora."""
+    if con.in_transaction:
+        nome = f"sp_{id(con)}_{_contador_savepoint()}"
+        con.execute(f"SAVEPOINT {nome}")
+        try:
+            yield con
+        except BaseException:
+            con.execute(f"ROLLBACK TO {nome}")
+            con.execute(f"RELEASE {nome}")
+            raise
+        con.execute(f"RELEASE {nome}")
+        return
     con.execute("BEGIN IMMEDIATE")
     try:
         yield con
@@ -144,6 +167,13 @@ def escrever(con: sqlite3.Connection):
         con.execute("ROLLBACK")
         raise
     con.execute("COMMIT")
+
+
+_savepoints = iter(range(1, 1 << 62))
+
+
+def _contador_savepoint() -> int:
+    return next(_savepoints)
 
 
 def listar_migracoes(pasta: Path = PASTA_MIGRACOES) -> list[tuple[int, str, Path]]:
@@ -193,7 +223,13 @@ def migrar(con: sqlite3.Connection, pasta: Path = PASTA_MIGRACOES) -> list[int]:
     tempo esperam a trava um do outro, e o segundo vê a migração já aplicada e segue (engenharia 3.2)."""
     con.executescript(BOOTSTRAP)
     aplicadas: list[int] = []
-    for numero, nome, arquivo in listar_migracoes(pasta):
+    migracoes = listar_migracoes(pasta)
+    if versao_atual(con) > len(migracoes):
+        raise MigracaoInvalida(
+            f"o banco {caminho_do_banco(con)} esta na versao {versao_atual(con)} e o codigo so tem "
+            f"{len(migracoes)} migracoes: e um banco do esquema antigo (veja docs/runbook.md, banco do esquema antigo)"
+        )
+    for numero, nome, arquivo in migracoes:
         if numero <= versao_atual(con):
             continue
         itens = declaracoes(arquivo.read_text(encoding="utf-8"))

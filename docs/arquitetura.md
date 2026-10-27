@@ -23,13 +23,14 @@ lidos em 22/10/2026:
 | Peça (seção da engenharia) | Onde fica | Estado em 22/10/2026 |
 |---|---|---|
 | Um pacote, duas instâncias (3.1) | `contato/config.py`, `contato/guarda.py`, `instancias/venda.toml`, `instancias/partido.toml`, `contato/jobs/base.py`, `contato/jobs/vazio.py` | feito, com a guarda de instância em módulo próprio e o molde de job |
-| Banco em WAL, trava, migração numerada (3.2) | `contato/db.py`, `contato/migrations/0001_init.sql`, `contato/migrations/0002_contato.sql`, `scripts/rodada.sh` | feito, 35 tabelas do desenho mais `schema_version` e `meta`, `pessoa.uf` obrigatório e os índices na 0002 (2.5), migração relida sob a trava, trava por pasta na rodada |
-| Envio idempotente (3.3) | `contato/envio.py`, colunas `mensagem.chave_envio` e `mensagem.estado` | a chave e o registro estão feitos, o remetente não |
-| Fila com nova tentativa (3.4) | tabela `fila_envio`, tetos em `[envio]` do TOML | a tabela e os números estão, o laço de tentativa não |
+| Banco em WAL, trava, migração numerada (3.2) | `contato/db.py`, `contato/migrations/0001_init.sql`, `scripts/rodada.sh`, `docs/banco_de_dados.md` | feito, refeito em 23/10, consertado na mesma tarde e ajustado no fim dela: 15 tabelas na 0001 mais `schema_version` e `meta` (17), 3 gatilhos e 4 visões (`destino`, `heartbeat`, `calendario_cidade`, `gargalo`), descritas coluna por coluna em `docs/banco_de_dados.md`. As migrações antigas estão em `docs/revisao_banco/arquivo/`. Migração relida sob a trava, trava por pasta na rodada |
+| Envio idempotente (3.3) | `contato/envio.py`, `contato/nao_contatar.py`, `contato/oportunidade.py`, colunas `mensagem.chave_envio` e `mensagem.estado` | a chave, o registro, a conferência de `nao_contatar` (no registro e de novo em `marcar_enviando` e `marcar_enviada`), a linha legal e a conferência da conta estão feitos, o remetente não. `contato/oportunidade.py` cria a oportunidade conferindo instância e catálogo |
+| Fila com nova tentativa (3.4) | colunas `agendada_para`, `tentativas`, `erro` e `classe_erro` de `mensagem`, tetos em `[envio]` do TOML | as colunas e os números estão, o laço de tentativa não |
 | Log estruturado (3.5) | tabela `runs` (gravada pelo `jobs/base.py` com `run_id`, versão, estado, itens e traceback), pasta `logs/` de cada instância | a tabela e a gravação por rodada estão, o JSONL por evento não |
 | Backup e teste de restauração (3.6) | caminho `backup` no TOML | a escrever |
-| Batimento e alerta (3.7) e pausa (3.8) | `contato/heartbeat.py` (gravado por todo job), arquivo `PAUSADO` lido por `Config.pausado` na primeira linha do molde, plist `launchd/com.bringdata.venda-batimento.plist` | o batimento e a pausa estão, o guarda das 07:00 com e-mail não |
-| Testes com páginas gravadas (3.9) | `tests/` | `test_smoke.py`, `test_db.py`, `test_instancia.py`, `test_migracoes.py` (processos de verdade), `test_rodada.py`, `test_segredos.py`, `test_deploy.py`, `test_launchd.py`, sem fixtures de página ainda |
+| Batimento e alerta (3.7) e pausa (3.8) | visão `heartbeat` (calculada de `runs`), lida por `contato/heartbeat.py`, arquivo `PAUSADO` lido por `Config.pausado` na primeira linha do molde, plist `launchd/com.bringdata.venda-batimento.plist` | o batimento e a pausa estão, o guarda das 07:00 com e-mail não |
+| Instagram em aquecimento (3.9 e tarefa 6.1, `envio_instagram`) | `contato/instagram.py`, tabelas `interacao_instagram` e `seguidores_dia` | o registro e as regras do aquecimento (14 dias, sem deixar de seguir antes de 30) estão feitos, o remetente não |
+| Testes com páginas gravadas (3.9) | `tests/` | `test_smoke.py`, `test_db.py`, `test_instancia.py`, `test_migracoes.py` (processos de verdade), `test_nao_contatar.py`, `test_documentacao_banco.py`, `test_conserto_banco.py`, `test_ajuste_final.py`, `test_rodada.py`, `test_segredos.py`, `test_deploy.py`, `test_launchd.py`, sem fixtures de página ainda |
 | CI (3.10) | `.github/workflows/ci.yml` e `revisao.yml` | feito, e o padrão de segredo da CI tem teste |
 | Repositório e segredos (3.11) | `.gitignore`, `[segredos]` do TOML, `contato/segredos.py`, `config.segredo` | feito, com `python -m contato.segredos conferir venda` |
 | Versões fixadas e release por tag (3.12) | `requirements.txt`, `scripts/deploy.sh`, `CHANGELOG.md`, `contato.__version__` em `runs.versao` | feito, o deploy recarrega os plists |
@@ -42,7 +43,7 @@ O job roda como `python -m contato.jobs.<nome> --instancia venda`, sempre pelo m
 `contato/jobs/base.py`: ele carrega a `Config`, confere `Config.pausado` (código 0 sem fazer nada),
 abre o banco pelo `db.conectar` (que chama `contato/guarda.py` e recusa o banco, o caminho e o
 ambiente de outra instância, código 3), grava a linha em `runs`, roda o corpo do job, e fecha com
-`runs` e `heartbeat` (código 1 quando o corpo falha, com o traceback em `runs.erro`). O launchd chama o
+`runs` (código 1 quando o corpo falha, com o traceback em `runs.erro`). O launchd chama o
 lançador `~/Library/Application Support/linkedin-diario/linkedin-diario` (o `/bin/bash` chamado direto
 leva `Operation not permitted` na Mesa, onde o clone mora), e o lançador chama o `scripts/rodada.sh`
 com o job e a instância em `CONTATO_JOB` e `CONTATO_INSTANCIA` (à mão, são os argumentos

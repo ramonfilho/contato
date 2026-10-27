@@ -1,6 +1,7 @@
 """Banco: a migração roda do zero e em cima de banco antigo, a guarda de instância recusa o banco
 errado, a escrita é atômica, e a chave de envio não entra duas vezes."""
 import shutil
+import sqlite3
 
 import pytest
 
@@ -8,13 +9,11 @@ from contato import db, envio
 
 TABELAS_DO_DESENHO = {
     "schema_version", "meta",
-    "municipio", "orgao", "produto", "compra", "situacao", "pessoa", "oportunidade", "contato",
-    "proposta", "descadastro", "documento_empresa", "plataforma", "ata", "emenda", "marca",
-    "conta_envio", "canal_pessoa", "mensagem", "fila_envio", "resposta", "bloqueio", "ligacao",
-    "porta", "varredura", "gargalo", "calendario_cidade", "post_instagram", "onda", "onda_estado",
-    "nao_contatar", "orgao_partidario", "forca_local", "comissao",
-    "runs", "heartbeat",
+    "municipio", "orgao", "pessoa", "porta", "oportunidade",
+    "conta_envio", "mensagem", "resposta", "bloqueio", "nao_contatar",
+    "varredura", "post_instagram", "interacao_instagram", "seguidores_dia", "runs",
 }
+VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino"}
 
 
 @pytest.fixture
@@ -30,9 +29,31 @@ def _copiar_0001(pasta):
     return pasta
 
 
-def test_migracao_do_zero_cria_todas_as_tabelas(banco):
+def _porta(con, pessoa_id=7, endereco="ana@exemplo.mg.gov.br"):
+    """Uma cidade, um órgão, uma pessoa e uma porta de e-mail dela, para as mensagens dos testes."""
+    with db.escrever(con):
+        con.execute("INSERT OR IGNORE INTO municipio (ibge, nome, uf) VALUES ('3106200', 'Belo Horizonte', 'MG')")
+        con.execute(
+            "INSERT OR IGNORE INTO orgao (cnpj, ibge, tipo, razao) "
+            "VALUES ('11111111000111', '3106200', 'prefeitura', 'Prefeitura Exemplo')"
+        )
+        con.execute(
+            "INSERT OR IGNORE INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte) "
+            "VALUES (?, '11111111000111', 'Ana Exemplo', 'secretario', 'dom_amm')",
+            (pessoa_id,),
+        )
+        cursor = con.execute(
+            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (?, 'email', ?, 'dom_amm')",
+            (pessoa_id, endereco),
+        )
+    return int(cursor.lastrowid)
+
+
+def test_migracao_do_zero_cria_exatamente_as_tabelas_do_desenho(banco):
     assert db.versao_atual(banco) == len(db.listar_migracoes())
-    assert TABELAS_DO_DESENHO <= set(db.tabelas(banco))
+    assert set(db.tabelas(banco)) == TABELAS_DO_DESENHO
+    visoes = {linha[0] for linha in banco.execute("SELECT name FROM sqlite_master WHERE type = 'view'")}
+    assert visoes == VISOES_DO_DESENHO
     assert db.instancia_do_banco(banco) == "venda"
 
 
@@ -95,7 +116,7 @@ def test_migracao_com_erro_nao_deixa_metade(tmp_path):
         "CREATE TABLE metade (id INTEGER PRIMARY KEY);\nCREATE TABLE metade (id INTEGER PRIMARY KEY);\n",
         encoding="utf-8",
     )
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.OperationalError):
         db.migrar(con, pasta)
     assert not con.in_transaction
     assert db.versao_atual(con) == 1
@@ -118,10 +139,9 @@ def test_nome_fora_do_padrao_e_recusado(tmp_path):
 
 
 def test_escrever_desfaz_tudo_quando_o_bloco_falha(banco):
-    with pytest.raises(RuntimeError):
-        with db.escrever(banco):
-            banco.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('3106200', 'Belo Horizonte', 'MG')")
-            raise RuntimeError("falha no meio")
+    with pytest.raises(RuntimeError), db.escrever(banco):
+        banco.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('3106200', 'Belo Horizonte', 'MG')")
+        raise RuntimeError("falha no meio")
     assert banco.execute("SELECT COUNT(*) FROM municipio").fetchone()[0] == 0
     with db.escrever(banco):
         banco.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('3106200', 'Belo Horizonte', 'MG')")
@@ -141,20 +161,36 @@ def test_chave_de_envio_e_deterministica_e_sensivel_a_cada_parte():
 
 
 def test_a_mesma_chave_nao_entra_duas_vezes(banco):
-    primeiro = envio.registrar(banco, pessoa_id=7, canal="email", passo="primeira", texto="Bom dia")
+    porta = _porta(banco)
+    primeiro = envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia")
     assert primeiro > 0
     with pytest.raises(envio.EnvioDuplicado):
-        envio.registrar(banco, pessoa_id=7, canal="email", passo="primeira", texto="Bom dia de novo")
+        envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia de novo")
     assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 1
-    assert banco.execute("SELECT COUNT(*) FROM fila_envio").fetchone()[0] == 1
-    assert banco.execute("SELECT estado FROM mensagem WHERE id = ?", (primeiro,)).fetchone()[0] == "fila"
+    linha = banco.execute("SELECT estado, tentativas, agendada_para FROM mensagem WHERE id = ?", (primeiro,)).fetchone()
+    assert (linha["estado"], linha["tentativas"]) == ("fila", 0)
+    assert linha["agendada_para"] is not None
     assert not banco.in_transaction
 
 
+def test_dois_emails_da_mesma_pessoa_nao_recebem_a_primeira_duas_vezes(banco):
+    envio.registrar(banco, porta_id=_porta(banco), passo="primeira", texto="Bom dia")
+    outra = _porta(banco, endereco="ana.exemplo@exemplo.mg.gov.br")
+    with pytest.raises(envio.EnvioDuplicado):
+        envio.registrar(banco, porta_id=outra, passo="primeira", texto="Bom dia")
+
+
 def test_passo_diferente_gera_mensagem_nova(banco):
-    envio.registrar(banco, pessoa_id=7, canal="email", passo="primeira", texto="Bom dia")
-    envio.registrar(banco, pessoa_id=7, canal="email", passo="cobranca_1", texto="Passando de novo")
+    porta = _porta(banco)
+    envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia")
+    envio.registrar(banco, porta_id=porta, passo="cobranca_1", texto="Passando de novo")
     assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 2
+
+
+def test_porta_que_nao_existe_nao_vira_mensagem(banco):
+    with pytest.raises(LookupError):
+        envio.registrar(banco, porta_id=999, passo="primeira", texto="Bom dia")
+    assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 0
 
 
 def test_linha_de_comando_recusa_uso_errado(capsys):

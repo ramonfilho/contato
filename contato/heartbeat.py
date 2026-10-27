@@ -1,34 +1,15 @@
-"""Batimento por job (engenharia, seção 3.7): a tabela heartbeat guarda, por job e instância, a hora da
-última rodada boa, a hora da última falha e quantas falhas seguidas.
+"""Batimento por job (engenharia, seção 3.7): por job, a hora da última rodada boa, a hora da última
+falha e quantas falhas seguidas.
 
-Todo job grava uma linha ao terminar, pelo contato.jobs.base. O guarda das 07:00 (tarefa 4.5 do
-roadmap) lê a tabela para avisar falha dupla (falhas_seguidas >= 2) e silêncio (job que deveria ter
-rodado ontem e não tem ultima_ok de ontem).
+Desde a revisão do banco de 23/10/2026 o batimento não é mais uma tabela. É a visão heartbeat da
+migração 0001, calculada das linhas de runs que o molde (contato/jobs/base.py) grava em toda rodada.
+Uma fonte só: a rodada que ficou em runs é a rodada que o batimento enxerga. O guarda das 07:00
+(tarefa 4.5 do roadmap) lê esta visão para avisar falha dupla (falhas_seguidas >= 2) e silêncio (job
+que deveria ter rodado ontem e não tem ultima_ok de ontem).
 """
 from __future__ import annotations
 
 import sqlite3
-
-from contato import db
-
-
-def registrar(con: sqlite3.Connection, job: str, instancia: str, *, ok: bool, quando: str | None = None) -> None:
-    """Rodada boa zera as falhas seguidas e grava ultima_ok. Falha grava ultima_falha e soma uma."""
-    quando = quando or db.agora_iso()
-    with db.escrever(con):
-        if ok:
-            con.execute(
-                "INSERT INTO heartbeat (job, instancia, ultima_ok, falhas_seguidas) VALUES (?, ?, ?, 0) "
-                "ON CONFLICT(job, instancia) DO UPDATE SET ultima_ok = excluded.ultima_ok, falhas_seguidas = 0",
-                (job, instancia, quando),
-            )
-        else:
-            con.execute(
-                "INSERT INTO heartbeat (job, instancia, ultima_falha, falhas_seguidas) VALUES (?, ?, ?, 1) "
-                "ON CONFLICT(job, instancia) DO UPDATE SET ultima_falha = excluded.ultima_falha, "
-                "falhas_seguidas = heartbeat.falhas_seguidas + 1",
-                (job, instancia, quando),
-            )
 
 
 def ler(con: sqlite3.Connection, job: str, instancia: str) -> sqlite3.Row | None:

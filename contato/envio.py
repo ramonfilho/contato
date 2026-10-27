@@ -1,83 +1,269 @@
 """Envio idempotente (engenharia, seção 3.3): a chave única nasce antes de a mensagem sair.
 
-A chave é sha256(instancia, pessoa_id, canal, passo), gravada em mensagem.chave_envio e em
-fila_envio.chave_envio, as duas UNIQUE. Registrar a mesma mensagem duas vezes falha na restrição
-antes de chegar a qualquer remetente. Os estados de mensagem.estado são fila, enviando, enviada e
-falhou. O remetente (a escrever) marca enviando antes de enviar e enviada depois, com a
-referência da plataforma, e um enviando com mais de 10 minutos é conferido na plataforma antes
-de qualquer repetição.
+O cálculo da chave, por escrito (o mesmo de docs/banco_de_dados.md, ficha de mensagem):
+
+1- O destino é o id da pessoa dona da porta (o texto "7"), ou "porta:<id>" quando a porta é de equipe
+   (o atendimento de um órgão). Assim a mesma pessoa não recebe a primeira mensagem duas vezes por dois
+   e-mails dela, e duas portas de equipe do mesmo órgão podem ser tentadas uma depois da outra (A.1).
+2- Nos passos fixos (primeira, cobranca_1, cobranca_2) o texto que entra no sha256 é
+   instancia, destino, canal e passo, separados pelo caractere 0x1F. Cada passo sai uma vez só.
+3- No passo resposta entra um quinto pedaço: o número da resposta (resposta.id) que esta mensagem
+   responde. Cada mensagem que chega pode ser respondida uma vez, e uma conversa pode ter quantas
+   respostas o robô precisar. Responder de novo a mesma mensagem que chegou dá a mesma chave e é recusado.
+
+4- A segunda porta da mesma pessoa no mesmo canal só entra quando todas as mensagens anteriores daquele
+   passo falharam de vez (estado falhou com classe permanente, porta falhou ou desatualizada, ou resposta
+   devolvido). Ela leva um sexto pedaço, porta:<id>, para não colidir com a chave da primeira.
+5- O mesmo endereço com dois donos (a porta de equipe e a porta pessoal com o mesmo e-mail) recebe cada
+   passo uma vez só: o registro procura o endereço normalizado em outras portas do mesmo canal.
+
+Antes de gravar, o registro recusa (erro EnvioRecusado ou NaoContatar), nos dois bancos:
+- a porta, o endereço, outra porta da mesma pessoa ou a própria pessoa em nao_contatar;
+- a linha legal (Lei 9.504, art. 57-E, e desenho A.6): no partido, porta de equipe de órgão, os oito papéis
+  de agente público (prefeito, vice, secretario, chefe_gabinete, diretor, controlador, procurador, servidor)
+  e quem ainda não tem liberado_em vencido (o vereador só 90 dias depois da janela de venda). Na venda,
+  nao_eleito, suplente e lideranca;
+- a porta falhou ou desatualizada, e a pessoa com cargo_ate até hoje (saiu do cargo);
+- a conta que não está ativa, a conta de outro canal, e a DM de Instagram antes de 14 dias de aquecimento.
+
+O remetente (a escrever) chama marcar_enviando antes de enviar e marcar_enviada depois. As duas conferem
+nao_contatar e a conta de novo, dentro da transação, porque o pedido de sair pode chegar entre a fila e o
+envio. Os estados de mensagem.estado são fila, enviando, enviada e falhou. A nova tentativa (engenharia 3.4)
+usa as colunas tentativas, agendada_para, erro e classe_erro da própria mensagem, e um enviando com mais de
+10 minutos é conferido na plataforma antes de qualquer repetição. Todas as funções rodam também dentro de
+um db.escrever de fora (o de dentro vira SAVEPOINT).
 """
 from __future__ import annotations
 
 import hashlib
 import sqlite3
 
-from contato import db
+from contato import db, guarda, nao_contatar
 
 ESTADOS = ("fila", "enviando", "enviada", "falhou")
 SEPARADOR = "\x1f"
+PASSO_RESPOSTA = "resposta"
+PAPEIS_NUNCA_NO_PARTIDO = (
+    "prefeito", "vice", "secretario", "chefe_gabinete", "diretor", "controlador", "procurador", "servidor",
+)
+PAPEIS_NUNCA_NA_VENDA = ("nao_eleito", "suplente", "lideranca")
+AQUECIMENTO_DIAS = {"instagram": 14}
+PORTA_MORTA = ("falhou", "desatualizada")
 
 
 class EnvioDuplicado(RuntimeError):
-    """A mesma pessoa, canal e passo já têm mensagem registrada nesta instância."""
+    """O mesmo destino, canal e passo (e, no passo resposta, a mesma resposta) já têm mensagem nesta instância."""
 
 
-def chave_envio(instancia: str, pessoa_id: int, canal: str, passo: str) -> str:
+class NaoContatar(RuntimeError):
+    """O endereço ou a pessoa da porta estão em nao_contatar."""
+
+
+class EnvioRecusado(RuntimeError):
+    """A linha legal, o estado da porta, da pessoa ou da conta não deixam esta mensagem sair."""
+
+
+def chave_envio(
+    instancia: str,
+    destino: int | str,
+    canal: str,
+    passo: str,
+    resposta_id: int | None = None,
+    porta_reserva: int | None = None,
+) -> str:
+    """destino é o id da pessoa (inteiro) ou o texto porta:<id> de uma porta de equipe. resposta_id é
+    obrigatório no passo resposta e proibido nos outros."""
     partes = {"instancia": instancia, "canal": canal, "passo": passo}
     for nome, valor in partes.items():
         if not isinstance(valor, str) or not valor.strip():
             raise ValueError(f"{nome} vazio na chave de envio")
-    bruto = SEPARADOR.join([instancia, str(int(pessoa_id)), canal, passo])
+    alvo = str(int(destino)) if isinstance(destino, int) else str(destino)
+    if not alvo.strip():
+        raise ValueError("destino vazio na chave de envio")
+    pedacos = [instancia, alvo, canal, passo]
+    if passo == PASSO_RESPOSTA:
+        if resposta_id is None:
+            raise ValueError("o passo resposta precisa do numero da resposta respondida")
+        pedacos.append(str(int(resposta_id)))
+    elif resposta_id is not None:
+        raise ValueError(f"o passo {passo} nao leva numero de resposta")
+    if porta_reserva is not None:
+        pedacos.append(f"porta:{int(porta_reserva)}")
+    bruto = SEPARADOR.join(pedacos)
     return hashlib.sha256(bruto.encode("utf-8")).hexdigest()
+
+
+def destino_da_porta(pessoa_id: int | None, porta_id: int) -> int | str:
+    return int(pessoa_id) if pessoa_id is not None else f"porta:{int(porta_id)}"
+
+
+def _hoje() -> str:
+    return db.agora_iso()[:10]
+
+
+def conferir_linha_legal(con: sqlite3.Connection, instancia: str, porta_id: int) -> None:
+    """A Lei 9.504, art. 57-E, e o desenho A.6: quem cada instância pode contatar (EnvioRecusado)."""
+    linha = con.execute(
+        "SELECT pessoa_id, papel_publico, porta_estado, cargo_ate FROM destino WHERE porta_id = ?", (porta_id,)
+    ).fetchone()
+    pessoa = None
+    if linha["pessoa_id"] is not None:
+        pessoa = con.execute("SELECT liberado_em FROM pessoa WHERE id = ?", (linha["pessoa_id"],)).fetchone()
+    papel = linha["papel_publico"]
+    if instancia == "partido":
+        if pessoa is None:
+            raise EnvioRecusado(f"porta {porta_id}: o partido nao escreve para porta de equipe de orgao")
+        if papel in PAPEIS_NUNCA_NO_PARTIDO:
+            raise EnvioRecusado(f"porta {porta_id}: o partido nunca contata {papel} (Lei 9.504, art. 57-E)")
+        if pessoa["liberado_em"] is None or pessoa["liberado_em"] > _hoje():
+            raise EnvioRecusado(f"porta {porta_id}: {papel} ainda nao liberado pelo quem_quando ({pessoa['liberado_em']})")
+    elif papel in PAPEIS_NUNCA_NA_VENDA:
+        raise EnvioRecusado(f"porta {porta_id}: a venda nunca contata {papel} (Lei 9.504, art. 57-E)")
+    if linha["porta_estado"] in PORTA_MORTA:
+        raise EnvioRecusado(f"porta {porta_id}: a porta esta {linha['porta_estado']}")
+    if linha["cargo_ate"] is not None and linha["cargo_ate"] <= _hoje():
+        raise EnvioRecusado(f"porta {porta_id}: a pessoa deixou o cargo em {linha['cargo_ate']}")
+
+
+def conferir_conta(con: sqlite3.Connection, conta_id: int | None, canal: str) -> None:
+    """A conta precisa existir, estar ativa, ser do canal da porta e ter passado do aquecimento."""
+    if conta_id is None:
+        return
+    conta = con.execute("SELECT canal, estado, aquecimento_inicio FROM conta_envio WHERE id = ?", (conta_id,)).fetchone()
+    if conta is None:
+        raise LookupError(f"conta {conta_id} nao existe")
+    if conta["estado"] != "ativa":
+        raise EnvioRecusado(f"conta {conta_id} esta {conta['estado']}")
+    if conta["canal"] != canal:
+        raise EnvioRecusado(f"conta {conta_id} e do canal {conta['canal']}, e a porta e de {canal}")
+    dias = AQUECIMENTO_DIAS.get(canal)
+    if dias is not None:
+        inicio = conta["aquecimento_inicio"]
+        passados = None if inicio is None else con.execute("SELECT julianday(?) - julianday(?)", (_hoje(), inicio)).fetchone()[0]
+        if passados is None or passados < dias:
+            raise EnvioRecusado(f"conta {conta_id}: {canal} so manda mensagem depois de {dias} dias de aquecimento")
+
+
+def _conferir_barrada(con: sqlite3.Connection, porta_id: int) -> None:
+    if nao_contatar.barrada(con, porta_id):
+        raise NaoContatar(f"porta {porta_id}: o endereco ou a pessoa pediram para nao ser contatados")
+
+
+FALHOU_DE_VEZ = (
+    "(m.estado = 'falhou' AND m.classe_erro = 'permanente') OR t.estado IN ('falhou', 'desatualizada') "
+    "OR EXISTS (SELECT 1 FROM resposta r WHERE r.mensagem_id = m.id AND r.classe = 'devolvido')"
+)
+
+
+def _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id) -> str:
+    """A chave da mensagem nova, com as regras 4 e 5 da chave (EnvioDuplicado quando o passo já saiu)."""
+    destino = destino_da_porta(porta["pessoa_id"], porta_id)
+    chave = chave_envio(instancia, destino, canal, passo, resposta_id)
+    if passo == PASSO_RESPOSTA:
+        return chave
+    endereco = nao_contatar.normalizar_endereco(porta["endereco"], canal).lower()
+    mesmo_endereco = con.execute(
+        "SELECT m.id FROM mensagem m JOIN porta t ON t.id = m.porta_id "
+        "WHERE t.canal = ? AND lower(t.endereco) = ? AND t.id <> ? AND m.passo = ? LIMIT 1",
+        (canal, endereco, porta_id, passo),
+    ).fetchone()
+    if mesmo_endereco is not None:
+        raise EnvioDuplicado(f"o endereco da porta {porta_id} ja recebeu o passo {passo} por outra porta (mensagem {mesmo_endereco[0]})")
+    if porta["pessoa_id"] is None:
+        return chave
+    anteriores = con.execute(
+        f"SELECT m.id, ({FALHOU_DE_VEZ}) AS morta FROM mensagem m JOIN porta t ON t.id = m.porta_id "
+        "WHERE t.pessoa_id = ? AND t.canal = ? AND m.passo = ?",
+        (porta["pessoa_id"], canal, passo),
+    ).fetchall()
+    if not anteriores:
+        return chave
+    if all(linha["morta"] for linha in anteriores):
+        return chave_envio(instancia, destino, canal, passo, resposta_id, porta_reserva=porta_id)
+    return chave
 
 
 def registrar(
     con: sqlite3.Connection,
     *,
-    pessoa_id: int,
-    canal: str,
+    porta_id: int,
     passo: str,
     texto: str,
     conta_id: int | None = None,
-    oportunidade_id: int | None = None,
-    canal_pessoa_id: int | None = None,
     gerado_por: str = "molde",
     agendada_para: str | None = None,
+    resposta_id: int | None = None,
+    run_id: str | None = None,
 ) -> int:
-    """Grava a mensagem no estado fila e a põe em fila_envio. Devolve o id da mensagem."""
+    """Grava a mensagem no estado fila, pronta para o remetente. Devolve o id da mensagem.
+
+    No passo resposta, resposta_id é a resposta que esta mensagem responde (chave de envio, item 3)."""
     instancia = db.instancia_do_banco(con)
     if instancia is None:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
-    chave = chave_envio(instancia, pessoa_id, canal, passo)
+    guarda.conferir_caminho(instancia, guarda.caminho_de(con))
+    porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = ?", (porta_id,)).fetchone()
+    if porta is None:
+        raise LookupError(f"porta {porta_id} nao existe")
+    _conferir_barrada(con, porta_id)
+    if resposta_id is not None and con.execute("SELECT 1 FROM resposta WHERE id = ?", (resposta_id,)).fetchone() is None:
+        raise LookupError(f"resposta {resposta_id} nao existe")
+    canal = str(porta["canal"])
+    conferir_linha_legal(con, instancia, porta_id)
+    conferir_conta(con, conta_id, canal)
     agora = db.agora_iso()
     try:
         with db.escrever(con):
+            chave = _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id)
             cursor = con.execute(
-                "INSERT INTO mensagem (chave_envio, oportunidade_id, pessoa_id, canal_pessoa_id, conta_id, "
-                "canal, passo, texto, gerado_por, estado, agendada_para, criada_em) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'fila', ?, ?)",
-                (
-                    chave,
-                    oportunidade_id,
-                    pessoa_id,
-                    canal_pessoa_id,
-                    conta_id,
-                    canal,
-                    passo,
-                    texto,
-                    gerado_por,
-                    agendada_para,
-                    agora,
-                ),
+                "INSERT INTO mensagem (chave_envio, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, "
+                "estado, agendada_para, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fila', ?, ?)",
+                (chave, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, agendada_para or agora, agora),
             )
             mensagem_id = int(cursor.lastrowid)
-            con.execute(
-                "INSERT INTO fila_envio (chave_envio, mensagem_id, canal, proxima_em, criada_em) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (chave, mensagem_id, canal, agendada_para or agora, agora),
-            )
     except sqlite3.IntegrityError as erro:
+        if "mensagem.chave_envio" not in str(erro):
+            raise
         raise EnvioDuplicado(
-            f"ja existe mensagem para pessoa {pessoa_id}, canal {canal}, passo {passo} (chave {chave[:12]})"
+            f"ja existe mensagem para a porta {porta_id}, canal {canal}, passo {passo}"
+            f"{'' if resposta_id is None else f', resposta {resposta_id}'} (chave {chave[:12]})"
         ) from erro
     return mensagem_id
+
+
+def marcar_enviando(con: sqlite3.Connection, mensagem_id: int, conta_id: int | None = None) -> None:
+    """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo."""
+    with db.escrever(con):
+        linha = con.execute(
+            "SELECT m.porta_id, m.estado, m.conta_id, t.canal FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.id = ?",
+            (mensagem_id,),
+        ).fetchone()
+        if linha is None:
+            raise LookupError(f"mensagem {mensagem_id} nao existe")
+        if linha["estado"] != "fila":
+            raise EnvioRecusado(f"mensagem {mensagem_id} esta {linha['estado']}, e so a fila vai para enviando")
+        conta = conta_id if conta_id is not None else linha["conta_id"]
+        _conferir_barrada(con, int(linha["porta_id"]))
+        conferir_linha_legal(con, str(db.instancia_do_banco(con)), int(linha["porta_id"]))
+        conferir_conta(con, conta, str(linha["canal"]))
+        con.execute(
+            "UPDATE mensagem SET estado = 'enviando', enviando_em = ?, conta_id = ? WHERE id = ?",
+            (db.agora_iso(), conta, mensagem_id),
+        )
+
+
+def marcar_enviada(con: sqlite3.Connection, mensagem_id: int, referencia: str | None = None) -> None:
+    """O remetente chama depois que a plataforma aceitou. Um bloqueio gravado no meio do envio é recusado."""
+    with db.escrever(con):
+        linha = con.execute("SELECT porta_id, estado FROM mensagem WHERE id = ?", (mensagem_id,)).fetchone()
+        if linha is None:
+            raise LookupError(f"mensagem {mensagem_id} nao existe")
+        if linha["estado"] != "enviando":
+            raise EnvioRecusado(f"mensagem {mensagem_id} esta {linha['estado']}, e so o enviando vira enviada")
+        _conferir_barrada(con, int(linha["porta_id"]))
+        agora = db.agora_iso()
+        con.execute(
+            "UPDATE mensagem SET estado = 'enviada', enviada_em = ?, referencia = ? WHERE id = ?",
+            (agora, referencia, mensagem_id),
+        )
+        con.execute("UPDATE porta SET estado = 'tentada', tentada_em = ? WHERE id = ? AND estado = 'por_tentar'", (agora, linha["porta_id"]))

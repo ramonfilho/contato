@@ -57,7 +57,7 @@ gravar. Nunca imprime o valor. Sai 1 quando falta algum. Leva 2 segundos.
 
 ## O batimento não gravou
 
-A tabela `heartbeat` não tem a linha de hoje para o job `vazio`. Confira o launchd com
+A visão `heartbeat` não mostra uma `ultima_ok` de hoje para o job `vazio` (ela é calculada das linhas de `runs`, então confira também `SELECT * FROM runs ORDER BY id DESC LIMIT 5`). Confira o launchd com
 `launchctl print gui/$(id -u)/com.bringdata.venda-batimento` (a linha `state =` e `last exit code`),
 o log em `~/sistemas/venda/logs/rodada_vazio_<data>.log` e o `launchd_batimento.err.txt` da mesma
 pasta. Para rodar agora, `launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, ou em
@@ -70,6 +70,22 @@ ao bash chamado direto pelo launchd. O plist tem que chamar o lançador
 `~/Library/Application Support/linkedin-diario/linkedin-diario`, com a permissão da Mesa que ele
 aprovou em 23/09, e passar o job e a instância em `CONTATO_JOB` e `CONTATO_INSTANCIA`, porque o
 lançador repassa só o caminho do script. Foi o que aconteceu às 16:27 de 22/10 na primeira carga.
+
+## O banco é do esquema antigo
+
+O job sai com código 3 (RECUSADO) e o erro diz que o banco tem versão acima das migrações do código.
+É o banco das 37 tabelas de antes de 23/10/2026 (versão 2), aberto pelo código do esquema novo, que
+tem uma migração só. O dado não passa de um esquema para o outro. Pare os jobs (arquivo `PAUSADO`),
+mova `venda.db`, `venda.db-wal` e `venda.db-shm` para `~/sistemas/backup/venda/` com a data no nome,
+rode `python -m contato.db migrar venda` e depois `python -m contato.jobs.vazio --instancia venda`
+para conferir. Para voltar ao código antigo (o `main` de antes da revisão), devolva o backup para
+`~/sistemas/venda/venda.db`. O que mudou está em `docs/revisao_banco/03_o_que_mudou.md`. Leva 2 minutos.
+
+O mesmo caminho vale para um banco criado entre a revisão da manhã de 23/10 e o conserto da tarde.
+Ele está na versão 1, mas sem as colunas novas (`oportunidade.produto`, `mensagem.resposta_id`,
+`resposta.referencia`, as tabelas do Instagram), porque a 0001 foi editada antes de existir dado. O
+sinal é `no such column` ou `no such table` num job. O `venda.db` real foi recriado às 16h de 23/10
+(backup em `~/sistemas/backup/venda/venda_antes_conserto_2026-10-23.db`).
 
 ## Rodar os testes
 
@@ -87,7 +103,7 @@ para conferir.
 ## O WhatsApp Web perdeu o vínculo
 
 A escrever junto com o remetente do WhatsApp. O sinal é o estado `falhou` com `classe_erro`
-permanente em `fila_envio` e uma linha em `bloqueio`. O vínculo novo é peça dele (QR na tela).
+permanente em `mensagem` e uma linha em `bloqueio`. O vínculo novo é peça dele (QR na tela).
 
 ## O Instagram pediu código
 
@@ -96,7 +112,7 @@ horas e escreve a linha BLOQUEIO para a gestora. O código é peça dele.
 
 ## A fila travou
 
-A escrever junto com o laço de tentativa. O sinal é `fila_envio` com `proxima_em` no passado e
+A escrever junto com o laço de tentativa. O sinal é `mensagem` no estado `fila` com `agendada_para` no passado e
 `tentativas` abaixo de 3 sem mudar entre duas rodadas.
 
 ## Ler o log de uma rodada

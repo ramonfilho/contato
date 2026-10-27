@@ -8,8 +8,8 @@ separação é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31), e
 
 O desenho fica fora deste repositório. Os caminhos estão em `docs/arquitetura.md`.
 
-Estado em 22/10/2026 (v0.1.0): configuração por instância, guarda de instância, banco em WAL com
-migração numerada, chave de envio única, o molde de job com `runs` e `heartbeat`, a rodada vazia no
+Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco refeito, com 17 tabelas, 4 visões e 3 gatilhos, e `oportunidade` por órgão e produto. Configuração por instância, guarda de instância, banco em WAL com
+migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no
 launchd (`com.bringdata.venda-batimento`, todo dia às 06:50), `rodada.sh`, `deploy.sh`, testes e CI.
 Nenhum job envia nada nem chama modelo ainda, e toda chamada futura de modelo passa antes pelo
 portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
@@ -26,7 +26,7 @@ portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
     python -m contato.jobs.vazio --instancia venda
 
 O penúltimo comando cria `~/sistemas/venda/venda.db` e aplica o esquema, e o último roda a rodada
-vazia uma vez (uma linha em `runs` e o batimento em `heartbeat`). O Python é o 3.11.6 do pyenv do
+vazia uma vez (uma linha em `runs`, que a visão `heartbeat` mostra como batimento). O Python é o 3.11.6 do pyenv do
 Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull request.
 
 ## Estrutura
@@ -36,19 +36,22 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       guarda.py          recusa o caminho, o ambiente e o banco da outra instância (seção 4 do desenho)
       segredos.py        o valor de cada segredo, do ambiente ou do Keychain, nunca do repositório
       db.py              SQLite em WAL, BEGIN IMMEDIATE, migrações numeradas relidas sob a trava
-      envio.py           chave de envio única (sha256) e o registro da mensagem na fila
-      heartbeat.py       o batimento por job (ultima_ok, ultima_falha, falhas_seguidas)
+      envio.py           chave de envio única (sha256), o registro na fila e a conferência antes de enviar
+      instagram.py       o registro do aquecimento do Instagram e os comentários a responder
+      oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
+      heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
       limite.py          o portão do gestor de limite, antes de toda chamada de modelo
-      jobs/base.py       o molde: guarda, PAUSADO, runs, corpo, heartbeat
+      jobs/base.py       o molde: guarda, PAUSADO, runs, corpo
+      nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
-      migrations/        0001_init.sql, 0002_contato.sql e as próximas, NNNN_nome.sql, sem salto na numeração
+      migrations/        0001_init.sql e as próximas, NNNN_nome.sql, sem salto na numeração
     instancias/          venda.toml e partido.toml, sem segredo
     launchd/             os plists versionados, um por rodada (com.bringdata.<instancia>-<nome>)
     tests/               pytest, roda sem rede e sem conta (os processos de verdade são locais)
     scripts/rodada.sh    o que o launchd chama, pelo lançador do empregabilidade: trava por pasta, limite de
                          tempo, log na pasta da instância, job e instância em CONTATO_JOB e CONTATO_INSTANCIA
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
-    docs/                runbook.md e arquitetura.md
+    docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
 
 ## Segredos

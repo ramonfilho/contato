@@ -24,6 +24,8 @@ from contato import segredos
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA_INSTANCIAS = RAIZ / "instancias"
+CATALOGO_PRODUTOS = PASTA_INSTANCIAS / "produtos.toml"
+PADRAO_PRODUTO = re.compile(r"^[a-z0-9_]{2,}$")
 INSTANCIAS = ("venda", "partido")
 PADRAO_NOME_VARIAVEL = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 PADRAO_CHAVE_SUSPEITA = re.compile(r"(^|_)(senha|password|secret|segredo|token|api_key|apikey)(_|$)")
@@ -88,6 +90,20 @@ def carregar(instancia: str, pasta: Path | None = None) -> Config:
         if secao not in dados:
             raise ConfigError(f"{caminho} sem a secao [{secao}]")
     return Config(instancia=instancia, caminho=caminho, dados=dados)
+
+
+def produtos(caminho: Path | None = None) -> dict[str, dict]:
+    """O catálogo instancias/produtos.toml: {identificador: {nome, secao_v2, quem_compra, ...}}.
+
+    O identificador é o valor de oportunidade.produto na venda (docs/banco_de_dados.md, oportunidade)."""
+    arquivo = Path(caminho or CATALOGO_PRODUTOS)
+    with open(arquivo, "rb") as aberto:
+        dados = tomllib.load(aberto)
+    itens = dados.get("produtos", {})
+    for ident, item in itens.items():
+        if not PADRAO_PRODUTO.match(ident) or not item.get("nome"):
+            raise ConfigError(f"{arquivo}: produto {ident!r} fora do padrao (minusculas, digitos e _) ou sem nome")
+    return itens
 
 
 def _recusar_segredo(dados: dict, origem: str) -> None:
