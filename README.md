@@ -44,6 +44,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       jobs/base.py       o molde: guarda, PAUSADO, runs, corpo
       nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
+      jobs/carga_fontes.py  a carga das fontes públicas no banco (ibge, receita, tse, sapl), sem rede
+      fontes/            um módulo por fonte pública da fase 0: baixar, ler e carregar (comum, ibge, receita, tse, sapl)
       migrations/        0001_init.sql e as próximas, NNNN_nome.sql, sem salto na numeração
     instancias/          venda.toml e partido.toml, sem segredo
     launchd/             os plists versionados, um por rodada (com.bringdata.<instancia>-<nome>)
@@ -53,6 +55,23 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
+
+## Carga das fontes públicas (fase 0)
+
+Os módulos de `contato/fontes/` baixam e leem o IBGE, o Siconfi, o cadastro de CNPJ da Receita, os candidatos do
+TSE 2024 e os vereadores dos SAPL das câmaras. O job `contato/jobs/carga_fontes.py` grava tudo no banco da
+instância, sem rede, e rodar de novo atualiza as linhas sem duplicar. Os arquivos baixados ficam fora do
+repositório, em `~/sistemas/dados_fontes` (ou na pasta de `CONTATO_DADOS`).
+
+    python -m contato.fontes.ibge baixar --uf MG
+    python -m contato.fontes.tse baixar
+    CONTATO_RECEITA_COMPARTILHAMENTO=<identificador do link público> python -m contato.fontes.receita baixar
+    python -m contato.fontes.receita filtrar --uf MG
+    python -m contato.fontes.sapl coletar --uf MG
+    python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG
+
+A venda carrega órgãos, prefeito, vice e vereador. O partido carrega vereador, suplente e não eleito, e nenhum órgão.
+Os passos e as contagens esperadas estão em `docs/runbook.md`.
 
 ## Segredos
 
