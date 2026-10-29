@@ -35,6 +35,7 @@ lidos em 22/10/2026:
 | Repositório e segredos (3.11) | `.gitignore`, `[segredos]` do TOML, `contato/segredos.py`, `config.segredo` | feito, com `python -m contato.segredos conferir venda` |
 | Versões fixadas e release por tag (3.12) | `requirements.txt`, `scripts/deploy.sh`, `CHANGELOG.md`, `contato.__version__` em `runs.versao` | feito, o deploy recarrega os plists |
 | Runbook (3.13) | `docs/runbook.md` | as entradas dos jobs que existem têm comando |
+| Fase 0 da busca de contatos (roadmap 2.4) | `contato/fontes/`, `contato/jobs/carga_fontes.py`, `tests/conftest.py`, `tests/test_fontes_*.py`, `tests/test_carga_fontes.py` | feito em 29/10/2026: IBGE e Siconfi, Receita, TSE 2024 e SAPL gravados em `municipio`, `orgao`, `pessoa` e `porta` das duas instâncias, com o papel público filtrado pela lista de `contato/envio.py` |
 | Gestor de limite (CLAUDE.md global, 15/10) | `contato/limite.py` | feito: nenhuma chamada de modelo sem `python3 ~/.claude/limite/limite.py status` responder ok |
 
 ## Como o código se organiza

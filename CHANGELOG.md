@@ -2,6 +2,14 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 29/10/2026 (branch captura/fase0)
+
+- Roadmap 2.4, a fase 0 do método de busca de contatos: `contato/fontes/` (`comum`, `ibge`, `receita`, `tse`, `sapl`)
+  e o job `contato/jobs/carga_fontes.py`, que grava municípios, órgãos, pessoas e portas nas duas instâncias, sem rede
+  e sem duplicar. A venda carrega prefeito, vice, vereador e os órgãos da Receita. O partido carrega vereador,
+  suplente e não eleito, e nenhum órgão. A filiação partidária não é gravada.
+- O esquema não muda. Entram `tests/conftest.py` (dados sintéticos das quatro fontes) e seis arquivos de teste novos.
+
 ## Sem tag, 23/10/2026 (branch banco-revisao-2026-10-23)
 
 - O banco é refeito: das 37 tabelas ficam 15, mais 4 visões (`destino`, `heartbeat`,

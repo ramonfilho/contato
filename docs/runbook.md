@@ -93,6 +93,27 @@ Com o venv ativo, `ruff check --select E9,F63,F7,F82 contato tests` e depois
 `python -m pytest --cov=contato --cov-fail-under=60`. Os testes rodam sem rede e sem conta.
 Leva uns 5 segundos [estimativa].
 
+## Carregar as fontes públicas (fase 0)
+
+Quando usar: a primeira carga de um estado, ou a atualização mensal do cadastro de CNPJ. O job não usa a rede, então
+primeiro vêm os arquivos. Cada passo abaixo pode ser repetido, porque o download retoma o arquivo parcial e a carga
+atualiza sem duplicar.
+
+1- `python -m contato.fontes.ibge baixar --uf MG` (a lista de municípios do IBGE e o Siconfi, que traz o CNPJ de cada
+   prefeitura).
+2- `python -m contato.fontes.tse baixar` (os candidatos e as redes sociais de 2024, uns 84 MB).
+3- `python -m contato.fontes.receita baixar` com `CONTATO_RECEITA_COMPARTILHAMENTO` no ambiente (uns 7 GB em 21 zips).
+   O servidor trava com conexões em paralelo: o módulo baixa um zip de cada vez. Se a conexão cair, rode de novo.
+4- `python -m contato.fontes.receita filtrar --uf MG` (deixa em `receita/filtrado/` só os órgãos ativos do CNAE 8411600).
+5- `python -m contato.fontes.sapl coletar --uf MG` (chama as 853 câmaras, e as que não responderem entram como
+   `fora_do_ar`). Repita até `faltam` ser 0.
+6- `python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG`, e o mesmo com `--instancia partido`.
+
+Para conferir, as contagens saem na tela de cada fonte e ficam em `meta` (`ibge.municipios_lidos`,
+`receita.orgaos_lidos`, `tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `sapl.vereadores_lidos`). O que o TSE
+publica e não cabe numa porta (TikTok, YouTube, X, site próprio, link de compartilhamento do Facebook, `wa.me/qr`) é
+contado e não gravado. A filiação partidária não é gravada em nenhuma instância.
+
 ## Restaurar o backup
 
 A escrever junto com o job de backup (engenharia 3.6). O comando de cópia será
