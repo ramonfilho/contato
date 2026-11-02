@@ -1,0 +1,35 @@
+{
+ "cidade": "Rio Novo",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://rionovo.mg.gov.br/administracao": {
+   "arquivo": "p03.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://rionovo.mg.gov.br/administracao/",
+   "vezes": 1
+  },
+  "https://rionovo.mg.gov.br/contato": {
+   "arquivo": "p04.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://rionovo.mg.gov.br/contato/",
+   "vezes": 1
+  },
+  "https://rionovo.mg.gov.br/secretarias": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://rionovo.mg.gov.br/secretarias/",
+   "vezes": 1
+  },
+  "https://www.rionovo.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://rionovo.mg.gov.br/",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}

@@ -1,0 +1,159 @@
+"""Dados sintéticos das quatro fontes da fase 0, no formato dos arquivos reais, para os testes rodarem sem rede.
+
+As quatro cidades e os cnpjs são inventados. A cidade 3 (Belo Horizonte) e a 4 (Dona Euzébia) não têm linha de prefeitura
+na Receita sintética, e por isso testam a prefeitura que só existe no Siconfi."""
+import csv
+import io
+import json
+import zipfile
+
+import pytest
+
+from contato.fontes import receita
+
+# ibge, nome, cnpj da prefeitura no Siconfi, código de município da Receita
+CIDADES = [
+    ("3100104", "Abadia dos Dourados", "18000001000101", "0001"),
+    ("3100203", "Abaeté", "18000002000102", "0002"),
+    ("3106200", "Belo Horizonte", "18000003000103", "0003"),
+    ("3122355", "Dona Euzébia", "18000004000104", "0004"),
+]
+
+
+def linha_estab(basico, ordem, dv, *, uf="MG", situacao="02", cnae="8411600", municipio="0001", ddd1="", tel1="",
+                ddd2="", tel2="", email="", fantasia=""):
+    campos = [basico, ordem, dv, "1", fantasia, situacao, "20200101", "00", "", "", "20000101", cnae, "", "RUA", "X", "1", "",
+              "CENTRO", "35000000", uf, municipio, ddd1, tel1, ddd2, tel2, "", "", email, "", ""]
+    assert len(campos) == len(receita.COLUNAS)
+    return ";".join(f'"{c}"' for c in campos)
+
+
+ESTABELECIMENTOS = [
+    linha_estab("18000001", "0001", "01", municipio="0001", ddd1="34", tel1="36981000", email="Prefeitura@Abadia.MG.gov.br"),
+    linha_estab("18000011", "0001", "11", municipio="0001", ddd1="034", tel1="36982000", ddd2="34", tel2="0000",
+                email="contabilidade@x.mg,gov.br"),
+    linha_estab("18000002", "0001", "02", municipio="0002", email="gabinete@abaete.mg.gov.br"),
+    linha_estab("18000012", "0001", "12", municipio="0002", ddd1="37", tel1="1234567"),
+    linha_estab("18000014", "0001", "14", municipio="0001", ddd1="34", tel1="36983000"),
+    linha_estab("18000013", "0001", "13", municipio="0001", situacao="08"),
+    linha_estab("18000015", "0001", "15", municipio="0001", uf="SP"),
+    linha_estab("18000016", "0001", "16", municipio="0001", cnae="8412400"),
+    '"1";"2";"MG";"linha";"quebrada"',
+]
+EMPRESAS = [
+    ("18000001", "MUNICIPIO DE ABADIA DOS DOURADOS", "1244"),
+    ("18000002", "MUNICIPIO DE ABAETE", "1244"),
+    ("18000011", "CAMARA MUNICIPAL DE ABADIA DOS DOURADOS", "1066"),
+    ("18000012", "FUNDO MUNICIPAL DE SAUDE DE ABAETE", "1244"),
+    ("18000014", "MUNICIPIO DE ABADIA DOS DOURADOS", "1244"),
+    ("99999999", "EMPRESA QUE NINGUEM PEDIU", "2062"),
+]
+MUNICIPIOS_RECEITA = [("0001", "ABADIA DOS DOURADOS"), ("0002", "ABAETE"), ("0003", "BELO HORIZONTE"), ("0004", "DONA EUZEBIA")]
+
+CABECALHO_CANDIDATOS = ["SQ_CANDIDATO", "NR_TURNO", "SG_UE", "NM_UE", "CD_CARGO", "DS_CARGO", "NM_URNA_CANDIDATO", "NM_CANDIDATO",
+                        "DS_SIT_TOT_TURNO"]
+CANDIDATOS = [
+    ["1", "1", "10015", "ABADIA DOS DOURADOS", "11", "Prefeito", "Ana Prefeita", "ANA DA SILVA EXEMPLO", "ELEITO"],
+    ["2", "1", "10015", "ABADIA DOS DOURADOS", "12", "Vice-prefeito", "Beto Vice", "BETO EXEMPLO", "ELEITO"],
+    ["3", "1", "10015", "ABADIA DOS DOURADOS", "13", "Vereador", "Carlos da Câmara", "CARLOS EXEMPLO", "ELEITO POR QP"],
+    ["4", "1", "10015", "ABADIA DOS DOURADOS", "13", "Vereador", "Dora Média", "DORA EXEMPLO", "ELEITO POR MÉDIA"],
+    ["5", "1", "10023", "ABAETÉ", "13", "Vereador", "Edu Suplente", "EDU EXEMPLO", "SUPLENTE"],
+    ["6", "1", "10023", "ABAETÉ", "13", "Vereador", "Fabi Perdeu", "FABIANA EXEMPLO", "NÃO ELEITO"],
+    ["7", "1", "10023", "ABAETÉ", "13", "Vereador", "Gil Nulo", "GILBERTO EXEMPLO", "#NULO"],
+    ["8", "1", "10023", "ABAETÉ", "11", "Prefeito", "Hugo Turno", "HUGO EXEMPLO", "2º TURNO"],
+    ["8", "2", "10023", "ABAETÉ", "11", "Prefeito", "Hugo Turno", "HUGO EXEMPLO", "ELEITO"],
+    ["9", "1", "10024", "DONA EUSÉBIA", "11", "Prefeito", "Iara", "IARA EXEMPLO", "ELEITO"],
+]
+LINKS = [
+    ["1", "https://www.instagram.com/Ana.Prefeita/"],
+    ["1", "https://www.facebook.com/ana.prefeita"],
+    ["1", "https://www.instagram.com/ana.prefeita/"],
+    ["3", "https://www.tiktok.com/@carlos"],
+    ["3", "https://www.facebook.com/share/p/abc123"],
+    ["3", "https://www.linkedin.com/in/Carlos-Exemplo"],
+    ["5", "https://instagram.com/edu.suplente"],
+    ["6", "https://wa.me/5534999990001"],
+    ["99", "https://instagram.com/quem.nao.esta"],
+]
+SAPL = [
+    # slug, id, nome_parlamentar, telefone, celular, email
+    ["abadiadosdourados", "10", "Carlos da Câmara", "", "36981234", "carlos@camara.mg.leg.br"],
+    ["abadiadosdourados", "11", "Zeca Novo", "(34) 99999-0002", "", "zeca@@x.com"],
+    ["cidadequenaoexiste", "1", "Fulano", "", "", "fulano@x.mg.leg.br"],
+]
+
+
+def _zip(caminho, nome_interno, texto, codificacao="latin-1"):
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(nome_interno, texto.encode(codificacao))
+
+
+def _csv_texto(linhas, cabecalho=None):
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\n")
+    if cabecalho:
+        escritor.writerow(cabecalho)
+    escritor.writerows(linhas)
+    return saida.getvalue()
+
+
+@pytest.fixture(scope="session")
+def pasta_dados(tmp_path_factory):
+    """A pasta de dados no formato que `contato.fontes.<fonte> baixar` deixa (ibge/, receita/, tse/, sapl/)."""
+    pasta = tmp_path_factory.mktemp("dados")
+    (pasta / "ibge").mkdir()
+    (pasta / "ibge" / "municipios.json").write_text(json.dumps([
+        {"id": int(ibge), "nome": nome, "regiao-imediata": {"nome": "Regiao Teste"}} for ibge, nome, _, _ in CIDADES
+    ]), encoding="utf-8")
+    itens = [{"cod_ibge": int(ibge), "uf": "MG", "esfera": "M", "populacao": 1000 + n, "cnpj": cnpj}
+             for n, (ibge, _, cnpj, _) in enumerate(CIDADES)]
+    itens += [{"cod_ibge": 3100000, "uf": "MG", "esfera": "E", "populacao": 1, "cnpj": "18000009000109"},
+              {"cod_ibge": 3500000, "uf": "SP", "esfera": "M", "populacao": 1, "cnpj": "18000008000108"}]
+    (pasta / "ibge" / "siconfi_entes.json").write_text(json.dumps({"items": itens}), encoding="utf-8")
+
+    for n in receita.PARTES:
+        _zip(pasta / "receita" / f"Estabelecimentos{n}.zip", "K.ESTABELE", "\n".join(ESTABELECIMENTOS if n == 0 else []) + "\n")
+        _zip(pasta / "receita" / f"Empresas{n}.zip", "K.EMPRECSV",
+             "".join(f'"{b}";"{r}";"{nat}";"05";"0,00";"05";""\n' for b, r, nat in EMPRESAS) if n == 0 else "")
+    _zip(pasta / "receita" / "Municipios.zip", "F.MUNICCSV", "".join(f'"{c}";"{nome}"\n' for c, nome in MUNICIPIOS_RECEITA))
+
+    _zip(pasta / "tse" / "consulta_cand_2024.zip", "consulta_cand_2024_MG.csv", _csv_texto(CANDIDATOS, CABECALHO_CANDIDATOS))
+    _zip(pasta / "tse" / "rede_social_candidato_2024.zip", "rede_social_candidato_2024_MG.csv",
+         _csv_texto(LINKS, ["SQ_CANDIDATO", "DS_URL"]))
+
+    (pasta / "sapl").mkdir()
+    with open(pasta / "sapl" / "vereadores_MG.csv", "w", newline="", encoding="utf-8") as f:
+        escritor = csv.writer(f)
+        escritor.writerow(["slug", "id", "nome_parlamentar", "telefone", "celular", "email"])
+        escritor.writerows(SAPL)
+    receita.preparar(pasta, "MG")
+    return pasta
+
+
+@pytest.fixture
+def abrir_banco(pasta_dados, tmp_path_factory):
+    """abrir(instancia) devolve um banco novo com os municípios do IBGE e, na venda, os órgãos da Receita já gravados."""
+    from contato import db
+    from contato.fontes import comum, ibge
+
+    abertos = []
+
+    def abrir(instancia):
+        con = db.conectar(instancia, tmp_path_factory.mktemp("bd") / f"{instancia}.db")
+        municipios = ibge.ler_municipios("MG", pasta_dados)
+        ibge.carregar(con, municipios)
+        if instancia == "venda":
+            ibge_por_nome = {comum.sem_acento(m["nome"]): m["ibge"] for m in municipios}
+            lista, _ = receita.montar_orgaos(
+                receita.ler_filtrados(pasta_dados, "MG"), receita.ler_empresas_filtradas(pasta_dados, "MG"),
+                receita.ler_municipios_receita(pasta_dados / "receita" / "Municipios.zip"), ibge_por_nome,
+                {m["ibge"]: m["cnpj_prefeitura"] for m in municipios},
+            )
+            receita.carregar(con, lista, "2026-10")
+        abertos.append(con)
+        return con
+
+    yield abrir
+    for con in abertos:
+        con.close()
