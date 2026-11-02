@@ -32,10 +32,3 @@ perfis/
 
 # macOS
 .DS_Store
-
-# Dado pessoal de contato captado (02/11/2026): estas páginas gravadas e o teste que repete o endereço
-# trazem o e-mail com nome de servidor de Alfenas. Ficam fora do git até o endereço ser trocado por um
-# fictício, e então a linha sai daqui e o arquivo entra no commit.
-tests/fixtures/portal/alfenas/p09.html
-tests/fixtures/portal/alfenas/p13.html
-tests/test_fontes_portal_prefeitura.py

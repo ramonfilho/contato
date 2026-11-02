@@ -1613,7 +1613,7 @@ def mesma_pasta(a: str | None, b: str | None) -> bool:
 
 def email_de_outra_pessoa(email: str, nome: str) -> bool:
     """O endereço tem a forma "nome.sobrenome" e nenhuma das duas partes é do titular: é a caixa de outro servidor, que a
-    página só deixou perto da secretaria. "maisa.agostini@" não é da Danielle, "larissa.alves@" é da Larissa Alves."""
+    página só deixou perto da secretaria. "nadia.ferraz@" não é da Renata, "juliana.prado@" é da Juliana Prado."""
     pedacos = [p for p in re.split(r"[._\-]+", _minusculo(email.split("@", 1)[0])) if p]
     if len(pedacos) != 2 or any(len(p) < 3 or not p.isalpha() for p in pedacos):
         return False
