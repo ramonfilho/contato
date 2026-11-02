@@ -1,0 +1,78 @@
+"""O job da carga (roadmap 2.4): python -m contato.jobs.carga_fontes grava as quatro fontes nas duas instâncias, sem rede."""
+import json
+
+import pytest
+
+from contato import db
+from contato.jobs import carga_fontes
+
+
+def _rodar(pasta_dados, banco, instancia, *extra):
+    return carga_fontes.main(["--instancia", instancia, "--pasta-dados", str(pasta_dados), "--banco", str(banco), *extra])
+
+
+def _conta(con, sql):
+    return con.execute(sql).fetchone()[0]
+
+
+def test_venda_todas_as_fontes(pasta_dados, tmp_path_factory, capsys):
+    banco = tmp_path_factory.mktemp("job") / "venda.db"
+    assert _rodar(pasta_dados, banco, "venda") == 0
+    saida = capsys.readouterr().out
+    for fonte in ("ibge", "receita", "tse", "sapl"):
+        assert f"venda {fonte}:" in saida
+    con = db.conectar("venda", banco)
+    assert _conta(con, "SELECT COUNT(*) FROM municipio") == 4
+    assert _conta(con, "SELECT COUNT(*) FROM orgao") == 7
+    assert _conta(con, "SELECT COUNT(*) FROM orgao WHERE tipo = 'prefeitura'") == 4
+    assert _conta(con, "SELECT COUNT(*) FROM municipio WHERE sg_ue_tse IS NOT NULL") == 3
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa") == 7  # 3 prefeitos, 1 vice, 2 vereadores do TSE e 1 do SAPL
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente', 'lideranca')") == 0
+    run = con.execute("SELECT job, estado, itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert tuple(run)[:2] == ("carga_fontes", "ok") and run["itens"] > 0
+    marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM meta WHERE chave LIKE '%.ultima_data'")}
+    assert set(marcas) == {"ibge.ultima_data", "receita.ultima_data", "tse_2024.ultima_data", "sapl.ultima_data"}
+    con.close()
+
+
+def test_partido_nao_carrega_orgao_nem_agente_publico(pasta_dados, tmp_path_factory, capsys):
+    banco = tmp_path_factory.mktemp("job") / "partido.db"
+    assert _rodar(pasta_dados, banco, "partido") == 0
+    assert "o partido nao carrega orgao da Receita" in capsys.readouterr().out
+    con = db.conectar("partido", banco)
+    assert _conta(con, "SELECT COUNT(*) FROM orgao") == 0
+    papeis = {p for (p,) in con.execute("SELECT DISTINCT papel_publico FROM pessoa")}
+    assert papeis == {"vereador", "suplente", "nao_eleito"}
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE base_legal IS NOT NULL") == 0
+    con.close()
+
+
+@pytest.mark.parametrize("instancia", ["venda", "partido"])
+def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, tmp_path_factory, instancia):
+    banco = tmp_path_factory.mktemp("job") / f"{instancia}.db"
+    tabelas = ("municipio", "orgao", "pessoa", "porta")
+    assert _rodar(pasta_dados, banco, instancia) == 0
+    con = db.conectar(instancia, banco)
+    antes = [_conta(con, f"SELECT COUNT(*) FROM {t}") for t in tabelas]
+    con.close()
+    assert _rodar(pasta_dados, banco, instancia) == 0
+    con = db.conectar(instancia, banco)
+    assert [_conta(con, f"SELECT COUNT(*) FROM {t}") for t in tabelas] == antes
+    assert _conta(con, "SELECT COUNT(*) FROM runs WHERE job = 'carga_fontes' AND estado = 'ok'") == 2
+    con.close()
+
+
+def test_uma_fonte_so(pasta_dados, tmp_path_factory, capsys):
+    banco = tmp_path_factory.mktemp("job") / "venda.db"
+    assert _rodar(pasta_dados, banco, "venda", "--fonte", "ibge") == 0
+    linhas = [l for l in capsys.readouterr().out.splitlines() if l.startswith("[carga_fontes] venda")]
+    assert len(linhas) == 1 and json.loads(linhas[0].split(": ", 1)[1]) == {"municipios": 4}
+
+
+def test_arquivo_ausente_falha_e_a_run_guarda_o_erro(tmp_path_factory, tmp_path):
+    banco = tmp_path_factory.mktemp("job") / "venda.db"
+    assert _rodar(tmp_path / "vazia", banco, "venda", "--fonte", "ibge") == 1
+    con = db.conectar("venda", banco)
+    run = con.execute("SELECT estado, erro FROM runs WHERE job = 'carga_fontes'").fetchone()
+    assert run[0] == "falhou" and "siconfi_entes.json" in run[1]
+    con.close()
