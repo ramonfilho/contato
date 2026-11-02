@@ -13,9 +13,14 @@ O cálculo da chave, por escrito (o mesmo de docs/banco_de_dados.md, ficha de me
 
 4- A segunda porta da mesma pessoa no mesmo canal só entra quando todas as mensagens anteriores daquele
    passo falharam de vez (estado falhou com classe permanente, porta falhou ou desatualizada, ou resposta
-   devolvido). Ela leva um sexto pedaço, porta:<id>, para não colidir com a chave da primeira.
+   devolvido ou sem_whatsapp, os dois avisos que nenhuma pessoa escreveu). Ela leva um sexto pedaço, porta:<id>,
+   para não colidir com a chave da primeira.
 5- O mesmo endereço com dois donos (a porta de equipe e a porta pessoal com o mesmo e-mail) recebe cada
    passo uma vez só: o registro procura o endereço normalizado em outras portas do mesmo canal.
+
+recusa(con, porta_id) faz as conferências do registro, as da lista abaixo, sem gravar (menos a conta, que só
+existe na hora de enviar) e devolve o motivo, ou None. O levantamento (3.6) só abre a porta que passa nela, e por
+isso os dois nunca discordam sobre qual porta pode receber a primeira mensagem.
 
 Antes de gravar, o registro recusa (erro EnvioRecusado ou NaoContatar), nos dois bancos:
 - a porta, o endereço, outra porta da mesma pessoa ou a própria pessoa em nao_contatar;
@@ -149,9 +154,14 @@ def _conferir_barrada(con: sqlite3.Connection, porta_id: int) -> None:
         raise NaoContatar(f"porta {porta_id}: o endereco ou a pessoa pediram para nao ser contatados")
 
 
+RESPOSTA_DE_FALHA = ("devolvido", "sem_whatsapp")  # os avisos que nenhuma pessoa escreveu (docs/banco_de_dados.md, consulta 8)
+
+# A regra 4 da chave, por mensagem (m) e pela porta dela (t). O levantamento (3.6) fecha a porta por este mesmo
+# texto. A falha passageira, mesmo com as 3 tentativas gastas, não entra: a engenharia 3.4 manda a linha BLOQUEIO
+# para a gestora e não fecha a porta. As classes de resposta são as de RESPOSTA_DE_FALHA.
 FALHOU_DE_VEZ = (
     "(m.estado = 'falhou' AND m.classe_erro = 'permanente') OR t.estado IN ('falhou', 'desatualizada') "
-    "OR EXISTS (SELECT 1 FROM resposta r WHERE r.mensagem_id = m.id AND r.classe = 'devolvido')"
+    "OR EXISTS (SELECT 1 FROM resposta r WHERE r.mensagem_id = m.id AND r.classe IN ('devolvido', 'sem_whatsapp'))"
 )
 
 
@@ -181,6 +191,27 @@ def _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id) -> 
     if all(linha["morta"] for linha in anteriores):
         return chave_envio(instancia, destino, canal, passo, resposta_id, porta_reserva=porta_id)
     return chave
+
+
+def recusa(con: sqlite3.Connection, porta_id: int, passo: str = "primeira") -> str | None:
+    """Por que registrar recusaria este passo fixo (primeira, cobranca_1 ou cobranca_2) por esta porta, ou None
+    quando ele grava. Só lê. Confere nao_contatar, a linha legal (com o estado da porta e o cargo_ate) e as regras
+    4 e 5 da chave, nesta ordem, como registrar. A conta fica de fora porque só existe na hora de enviar."""
+    instancia = db.instancia_do_banco(con)
+    if instancia is None:
+        raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
+    porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = ?", (porta_id,)).fetchone()
+    if porta is None:
+        raise LookupError(f"porta {porta_id} nao existe")
+    try:
+        _conferir_barrada(con, porta_id)
+        conferir_linha_legal(con, instancia, porta_id)
+        chave = _chave_livre(con, instancia, porta, porta_id, str(porta["canal"]), passo, None)
+    except (NaoContatar, EnvioRecusado, EnvioDuplicado) as erro:
+        return str(erro)
+    if con.execute("SELECT 1 FROM mensagem WHERE chave_envio = ?", (chave,)).fetchone() is not None:
+        return f"porta {porta_id}: o destino dela ja recebeu o passo {passo} (chave {chave[:12]})"
+    return None
 
 
 def registrar(
