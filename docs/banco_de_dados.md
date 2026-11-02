@@ -938,7 +938,7 @@ WHERE r.classe = 'sair' AND r.tratada_em IS NULL;
 
 A primeira lista os pedidos. A segunda deve voltar vazia: ela mostra o "sair" que o caixa ainda não tratou. O SQL não vê o "sair" já tratado que ficou sem hash, porque o SQLite não calcula sha256. Essa conferência é o comando `conferir` logo abaixo (`nao_contatar.sair_sem_hash`), que sai com 1 e lista as respostas quando acha uma.
 
-**O comando pronto para você.** O SQLite não calcula sha256, e por isso a pergunta "este e-mail ou esta pessoa pediu para sair?" tem um comando em Python, que normaliza o endereço, calcula o hash e procura, abrindo o banco só para leitura. Roda da pasta do repositório (`/Users/ramonmoreira/Desktop/contato`):
+**O comando pronto para você.** O SQLite não calcula sha256, e por isso a pergunta "este e-mail ou esta pessoa pediu para sair?" tem um comando em Python, que normaliza o endereço, calcula o hash e procura, abrindo o banco só para leitura. Roda da pasta do repositório (`/Users/ramonmoreira/Desktop/bring_data/contato`):
 
 ```bash
 python3 -m contato.nao_contatar venda listar

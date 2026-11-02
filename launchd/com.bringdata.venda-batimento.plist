@@ -21,7 +21,7 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/Users/ramonmoreira/Library/Application Support/linkedin-diario/linkedin-diario</string>
-		<string>/Users/ramonmoreira/Desktop/contato/scripts/rodada.sh</string>
+		<string>/Users/ramonmoreira/Desktop/bring_data/contato/scripts/rodada.sh</string>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
@@ -32,7 +32,7 @@
 		<key>CONTATO_INSTANCIA</key>
 		<string>venda</string>
 		<key>CONTATO_REPO</key>
-		<string>/Users/ramonmoreira/Desktop/contato</string>
+		<string>/Users/ramonmoreira/Desktop/bring_data/contato</string>
 		<key>CONTATO_VENV</key>
 		<string>/Users/ramonmoreira/.venvs/contato</string>
 		<key>CONTATO_LIMITE_S</key>
