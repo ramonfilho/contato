@@ -8,6 +8,12 @@ A ordem é fixa, a mesma do sistema/run.py do empregabilidade:
 5- runs: ok ou falhou (código 1), com o traceback inteiro em runs.erro. O batimento é a visão
    heartbeat, calculada dessas linhas (contato/heartbeat.py), e por isso não há segunda gravação.
 
+O job de captura (roadmap 3.6: a carga das fontes, os leitores, a busca_individual e a varredura) ganha um passo
+entre 4 e 5: o levantamento.ordenar_pendentes põe em ordem as portas que a rodada gravou, dentro da mesma linha de
+runs. Captura é o job com nome em levantamento.JOBS_DE_CAPTURA ou o que passa captura=True. Esse passo roda fora
+do try do corpo: quando ele cai (o banco travado, por exemplo), a captura já está gravada, a linha de runs fica ok
+com os itens dela, o traceback vai para o log, e a rodada das 08:00 ordena a porta que ficou com ordem nula.
+
 Nenhum job chama modelo por aqui. O que precisar passa antes por contato.limite.pode_chamar_modelo.
 """
 from __future__ import annotations
@@ -44,8 +50,28 @@ def argumentos(nome: str, argv: list[str] | None, descricao: str) -> argparse.Na
     return parser.parse_args(argv)
 
 
-def executar(nome: str, corpo: Corpo, argv: list[str] | None = None, *, descricao: str = "") -> int:
-    """Roda o corpo dentro do molde e devolve o código de saída do processo."""
+def _ordenar_portas(nome: str, instancia: str, con: Any, captura: bool | None) -> None:
+    """O passo entre 4 e 5 do job de captura. captura=None decide pelo nome. Nada daqui derruba a rodada."""
+    try:
+        from contato.jobs import levantamento  # aqui dentro, porque o levantamento usa este molde
+
+        if not (captura if captura is not None else nome in levantamento.JOBS_DE_CAPTURA):
+            return
+        ordenadas = levantamento.ordenar_pendentes(con)
+    except Exception:  # noqa: BLE001  (a captura já está gravada, e a rodada das 08:00 ordena o que ficou)
+        print(
+            f"[levantamento] {instancia} depois de {nome}: a ordem das portas ficou para a rodada das 08:00\n"
+            f"{traceback.format_exc()}",
+            file=sys.stderr,
+        )
+        return
+    print(f"[levantamento] {instancia} depois de {nome}: {ordenadas} portas novas em ordem")
+
+
+def executar(
+    nome: str, corpo: Corpo, argv: list[str] | None = None, *, descricao: str = "", captura: bool | None = None
+) -> int:
+    """Roda o corpo dentro do molde e devolve o código de saída do processo. captura=None decide pelo nome."""
     args = argumentos(nome, argv, descricao)
     try:
         cfg = config.carregar(args.instancia)
@@ -77,6 +103,7 @@ def executar(nome: str, corpo: Corpo, argv: list[str] | None = None, *, descrica
                 )
             print(f"[{nome}] ERRO em {time.monotonic() - t0:.1f}s, run {run_id[:8]}:\n{erro}", file=sys.stderr)
             return CODIGO_FALHOU
+        _ordenar_portas(nome, cfg.instancia, con, captura)
         with db.escrever(con):
             con.execute(
                 "UPDATE runs SET fim = ?, estado = 'ok', itens = ? WHERE run_id = ?",
