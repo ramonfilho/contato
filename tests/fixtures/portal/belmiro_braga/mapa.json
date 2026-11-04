@@ -1,0 +1,21 @@
+{
+ "cidade": "Belmiro Braga",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://www.belmirobraga.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.belmirobraga.mg.gov.br/",
+   "vezes": 1
+  },
+  "https://www.belmirobraga.mg.gov.br/o-municipio/prefeitura/secretarias": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.belmirobraga.mg.gov.br/o-municipio/prefeitura/secretarias/",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}
