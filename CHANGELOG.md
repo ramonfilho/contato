@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.2.0, 04/11/2026
+
+- Entram na main, pela branch `integracao/ramos-2026-11-04`, cinco dos seis ramos de 02/11: `captura/pncp-assinatura`
+  (`contato/fontes/pncp_assinatura.py` e o job `carga_pncp_assinatura`, 3.3), `captura/portal`
+  (`contato/fontes/portal_prefeitura.py` e o job `carga_portal_prefeitura`, 3.4), `abordagem/porta`
+  (`contato/jobs/levantamento.py` e `envio.recusa`, 3.6), `envio/idempotencia` (`envio.enviando_velhos` e
+  `envio.reconciliar`, 3.7) e `conta/login` (seção de 29/10 abaixo).
+- `captura/amm` fica fora desta tag: o ramo e a main (pull request 2) escreveram `contato/jobs/carga_fontes.py` de
+  jeitos diferentes, e o conflito espera resolução no ramo.
+- As seções "Sem tag" de 29/10 e de 23/10, abaixo, fazem parte desta tag.
+- `contato.__version__` passa a 0.2.0.
+
 ## Sem tag, 29/10/2026 (branch captura/fase0)
 
 - Roadmap 2.4, a fase 0 do método de busca de contatos: `contato/fontes/` (`comum`, `ibge`, `receita`, `tse`, `sapl`)
