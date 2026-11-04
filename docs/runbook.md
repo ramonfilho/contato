@@ -121,15 +121,49 @@ A escrever junto com o job de backup (engenharia 3.6). O comando de cópia será
 parar os jobs (PAUSADO), copiar o arquivo de volta e rodar `python -m contato.db versao venda`
 para conferir.
 
+## Logar uma conta no navegador
+
+A conta de Instagram ou o WhatsApp Web de uma instância precisa de login (a primeira vez, ou depois
+de o site derrubar a sessão). Quem roda é o Ramon, no Terminal dele, com o venv ativo, porque o
+comando abre uma janela na frente da tela e fica parado até ela fechar. Nenhuma sessão nem job roda o
+`--com-tela`. O comando é
+`python -m contato.conta.login --instancia venda --canal instagram --com-tela` (ou `--canal whatsapp`,
+ou `--instancia partido`). Abre uma janela do Chromium do Playwright no perfil da instância
+(`~/.config/venda/playwright` na venda, `~/.config/dcmg/playwright` no partido), na página de login. Ele
+digita a senha e o código no site, ou lê o QR no caso do WhatsApp, e fecha a janela. O comando então
+confere a sessão sem tela e imprime a linha do log, com `resultado=login_logado` (sai 0) ou
+`resultado=login_deslogado` (sai 1). A senha e o código nunca passam pelo programa, e o gerenciador de
+senhas do Chromium fica desligado no `Default/Preferences` do perfil, então o navegador não oferece
+guardar a senha. Sem o Chromium do Playwright, o erro diz `Executable doesn't exist`, o log leva
+`resultado=erro` e o comando sai 4: rode `python -m playwright install chromium` uma vez. A guarda de
+instância recusa o perfil ou a pasta do log que cite a outra instância, e aí o comando sai 3 sem abrir
+o navegador.
+O perfil é uma pasta que só um processo abre por vez, e por isso o login não roda junto com um job que
+use o mesmo perfil. Leva 5 minutos [estimativa], quase tudo digitando o código.
+
+## Conferir se a conta continua logada
+
+Rode `python -m contato.conta.login --instancia venda --canal instagram --confere`. Abre o mesmo
+perfil sem tela e sai 0 quando a sessão continua logada, 1 quando caiu ou quando o perfil não existe
+(`confere_deslogado` ou `confere_sem_perfil` na linha do log), 3 quando a guarda recusa a instância e
+4 quando o Playwright falha. Não imprime cookie nem token. No WhatsApp, a conferência troca
+`HeadlessChrome` por `Chrome` no user agent, porque o WhatsApp Web costuma recusar o navegador sem tela
+que se apresenta assim. Isso só se confirma no primeiro login real: se o `--confere` do WhatsApp sair 1
+logo depois de um `--com-tela` em que a lista de conversas apareceu, o problema é o navegador sem tela, e
+não o vínculo. O log de todas as chamadas fica em `~/sistemas/venda/logs/login_<data>.log`. Leva menos de 1 minuto
+[estimativa].
+
 ## O WhatsApp Web perdeu o vínculo
 
 A escrever junto com o remetente do WhatsApp. O sinal é o estado `falhou` com `classe_erro`
-permanente em `mensagem` e uma linha em `bloqueio`. O vínculo novo é peça dele (QR na tela).
+permanente em `mensagem` e uma linha em `bloqueio`. O vínculo novo é peça dele (QR na tela), com
+`python -m contato.conta.login --instancia venda --canal whatsapp --com-tela`.
 
 ## O Instagram pediu código
 
 A escrever junto com o remetente do Instagram. O job pausa a conta em `conta_envio` por 48
-horas e escreve a linha BLOQUEIO para a gestora. O código é peça dele.
+horas e escreve a linha BLOQUEIO para a gestora. O código é peça dele, na janela que
+`python -m contato.conta.login --instancia venda --canal instagram --com-tela` abre.
 
 ## A fila travou
 

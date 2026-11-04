@@ -1,11 +1,21 @@
-# Versões fixadas pelo pip freeze de 22/10/2026 no venv ~/.venvs/contato (Python 3.11.6 do pyenv).
-# Só muda por pull request (engenharia, seção 3.12). anthropic e playwright entram no PR do primeiro
-# job que os usar, com a versão fixada no mesmo dia. O pacote usa só a biblioteca padrão até lá.
+# As versões até 22/10/2026 vêm do pip freeze daquele dia no venv ~/.venvs/contato (Python 3.11.6 do pyenv).
+# Só muda por pull request (engenharia, seção 3.12). O anthropic entra no PR do primeiro job que o usar,
+# com a versão fixada no mesmo dia.
+# playwright, greenlet, pyee e typing_extensions entraram em 29/10/2026 com o login das contas
+# (contato/conta/login.py). Essas quatro linhas não vêm do pip freeze do venv, que ainda não tem o
+# playwright: vêm do pip show no Python 3.11.6 do pyenv do Mac, e o venv as recebe com
+# pip install -r requirements.txt. O PyPI tem wheel das quatro para o Linux x86_64 do Python 3.11 da CI
+# (conferido em 29/10/2026).
+# O Chromium do Playwright não vem do pip: instala uma vez com `python -m playwright install chromium`.
 coverage==7.17.0
+greenlet==3.5.4
 iniconfig==2.3.1
 packaging==26.3
+playwright==1.62.0
 pluggy==1.7.0
+pyee==13.0.1
 Pygments==2.21.0
 pytest==9.1.1
 pytest-cov==7.1.0
 ruff==0.16.7
+typing_extensions==4.15.0

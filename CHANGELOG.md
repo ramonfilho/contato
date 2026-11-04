@@ -10,6 +10,23 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   suplente e não eleito, e nenhum órgão. A filiação partidária não é gravada.
 - O esquema não muda. Entram `tests/conftest.py` (dados sintéticos das quatro fontes) e seis arquivos de teste novos.
 
+## Sem tag, 29/10/2026 (branch conta/login)
+
+- Entra `contato/conta/login.py`, que as peças do Instagram, do WhatsApp e do partido chamam:
+  `python -m contato.conta.login --instancia venda --canal instagram --com-tela` abre o Chromium do
+  Playwright com tela no perfil `perfil_navegador` do TOML, na página de login, espera a janela fechar
+  e confere a sessão sem tela. `--confere` faz só a conferência sem tela. Os dois saem 0 logada, 1
+  deslogada, 3 recusado pela guarda (instância, perfil ou pasta do log) e 4 com erro do Playwright.
+  A senha e o código nunca passam pelo programa, a conferência lê só o nome do cookie de sessão, o
+  endereço e um elemento da página logada, e o log diz só hora, instância, conta e resultado.
+- Antes de abrir o perfil, o comando grava `credentials_enable_service` e
+  `profile.password_manager_enabled` falsos no `Default/Preferences`, mesclando o JSON que existir,
+  para o Chromium não oferecer guardar a senha no `Login Data`. A conferência sem tela do WhatsApp
+  troca `HeadlessChrome` por `Chrome` no user agent.
+- `requirements.txt` fixa `playwright==1.62.0` (com `greenlet`, `pyee` e `typing_extensions`), a
+  versão instalada no Python 3.11.6 do pyenv. O Chromium se instala com `python -m playwright install chromium`.
+- `tests/test_conta_login.py`: 33 testes com um Playwright falso, sem navegador e sem rede.
+
 ## Sem tag, 23/10/2026 (branch banco-revisao-2026-10-23)
 
 - O banco é refeito: das 37 tabelas ficam 15, mais 4 visões (`destino`, `heartbeat`,

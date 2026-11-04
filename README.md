@@ -46,6 +46,7 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       jobs/vazio.py      a rodada vazia do batimento
       jobs/carga_fontes.py  a carga das fontes públicas no banco (ibge, receita, tse, sapl), sem rede
       fontes/            um módulo por fonte pública da fase 0: baixar, ler e carregar (comum, ibge, receita, tse, sapl)
+      conta/login.py     o login das contas do navegador (Instagram, WhatsApp) no perfil do Playwright da instância
       migrations/        0001_init.sql e as próximas, NNNN_nome.sql, sem salto na numeração
     instancias/          venda.toml e partido.toml, sem segredo
     launchd/             os plists versionados, um por rodada (com.bringdata.<instancia>-<nome>)
@@ -81,6 +82,26 @@ guarda só o nome da variável. No Mac o valor fica no Keychain, gravado uma vez
 `/etc/contato/venda.env` com `chmod 600`, carregado pelo `EnvironmentFile=` do systemd. O pacote
 lê primeiro a variável de ambiente e depois o Keychain, e o valor nunca aparece em log nem em
 mensagem de erro.
+
+## Login das contas do navegador
+
+As contas que rodam no navegador (Instagram e WhatsApp Web) ficam logadas no perfil persistente do
+Playwright de cada instância, que é o `perfil_navegador` do TOML: `~/.config/venda/playwright` na
+venda e `~/.config/dcmg/playwright` no partido. O comando
+
+    python -m contato.conta.login --instancia venda --canal instagram --com-tela
+
+abre o Chromium do Playwright com tela nesse perfil, na página de login do canal (`--conta` é o
+mesmo que `--canal`). Quem roda o `--com-tela` é o Ramon, no Terminal dele, porque a janela vem para
+a frente da tela e o comando fica parado até ela fechar. Ele digita a senha e o código na página e
+fecha a janela, e o comando confere a sessão sem tela. A senha e o código nunca passam pelo programa,
+que só abre a página, e antes de abrir o perfil o comando desliga o gerenciador de senhas do Chromium
+no `Default/Preferences`, para o navegador não oferecer guardar a senha. Para conferir depois, sem
+tela, troque `--com-tela` por `--confere`. Os dois modos saem 0 com a sessão logada, 1 deslogada, sem
+perfil ou interrompida por Ctrl+C, 3 quando a guarda recusa a instância, o perfil ou a pasta do log, e
+4 quando o Playwright falha (Chromium não instalado, site fora do ar). A linha do log fica em `~/sistemas/<instancia>/logs/login_<data>.log` e diz
+só a hora, a instância, a conta e o resultado. O Playwright está fixado no `requirements.txt`, e o
+Chromium dele se instala uma vez com `python -m playwright install chromium`.
 
 ## Runbook resumido
 
