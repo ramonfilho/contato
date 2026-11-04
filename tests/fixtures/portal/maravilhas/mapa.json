@@ -1,0 +1,84 @@
+{
+ "cidade": "Maravilhas",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://www.maravilhas.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/contato/bcid/23?fale-conosco.html": {
+   "arquivo": "p03.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/contato/bcid/23?fale-conosco.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/estrutura-organizacional/bcid/57?estrutura-organizacional.html": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/estrutura-organizacional/bcid/57?estrutura-organizacional.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/gabinete-do-prefeito/bcid/45?gabinete-do-prefeito.html": {
+   "arquivo": "p04.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/gabinete-do-prefeito/bcid/45?gabinete-do-prefeito.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/gabinete-do-prefeito?gabinete-do-prefeito.html": {
+   "arquivo": "p06.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/gabinete-do-prefeito?gabinete-do-prefeito.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/secretaria/id/1002?secretaria-de-assistencia-social.html": {
+   "arquivo": "p10.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/secretaria/id/1002?secretaria-de-assistencia-social.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/secretaria/id/1009?secretaria-da-cultura.html": {
+   "arquivo": "p11.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/secretaria/id/1009?secretaria-da-cultura.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/secretaria/id/1010?secretaria-de-governo.html": {
+   "arquivo": "p05.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/secretaria/id/1010?secretaria-de-governo.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/secretaria/id/106?secretaria-de-transporte-e-obras.html": {
+   "arquivo": "p09.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/secretaria/id/106?secretaria-de-transporte-e-obras.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/secretaria/id/110?secretaria-de-educacao.html": {
+   "arquivo": "p08.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/secretaria/id/110?secretaria-de-educacao.html",
+   "vezes": 1
+  },
+  "https://www.maravilhas.mg.gov.br/secretaria/id/114?secretaria-de-saude.html": {
+   "arquivo": "p07.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.maravilhas.mg.gov.br/secretaria/id/114?secretaria-de-saude.html",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}

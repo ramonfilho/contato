@@ -1,0 +1,35 @@
+{
+ "cidade": "Tapira",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://www.tapira.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.tapira.mg.gov.br/",
+   "vezes": 1
+  },
+  "https://www.tapira.mg.gov.br/portal/contato": {
+   "arquivo": "p04.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.tapira.mg.gov.br/portal/contato",
+   "vezes": 1
+  },
+  "https://www.tapira.mg.gov.br/portal/secretarias": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.tapira.mg.gov.br/portal/secretarias",
+   "vezes": 1
+  },
+  "https://www.tapira.mg.gov.br/portal/secretarias/20/secretaria-municipal-de-fazenda-e-financas": {
+   "arquivo": "p03.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.tapira.mg.gov.br/portal/secretarias/20/secretaria-municipal-de-fazenda-e-financas",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}

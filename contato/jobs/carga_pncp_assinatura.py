@@ -1,0 +1,85 @@
+"""O leitor das assinaturas dos editais do PNCP: quem assina o edital mais recente de cada prefeitura, e o e-mail de licitação.
+
+    python -m contato.jobs.carga_pncp_assinatura --instancia venda --uf MG --dias 45
+    python -m contato.jobs.carga_pncp_assinatura --instancia venda --max-orgaos 20 --sem-modelo --banco <teste.db>
+
+Entrada: as prefeituras que a carga da Receita gravou em orgao (python -m contato.jobs.carga_fontes roda antes) e a API
+pública do PNCP. O job usa a rede.
+Processamento: contato/fontes/pncp_assinatura.py. A consulta das compras dos últimos --dias dias é fatiada em janelas de
+--fatia-dias dias, com nova tentativa e espera crescente em cada pedido. Para cada prefeitura com compra na janela, o
+edital mais recente é baixado e lido pela regra. Quando a regra falha, a janela de 2 KB vai ao Haiku 5.5, salvo com
+--sem-modelo, sem a chave anthropic da instância ou com o gestor de limite fechado.
+Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
+pncp_assinatura.ultima_data em meta, e uma linha em runs com os tokens e o custo do modelo, gravados mesmo quando a
+rodada cai no meio. O partido não roda este job:
+quem assina edital é agente público, e o partido não carrega agente público (contato/envio.py).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import date, timedelta
+
+from contato import config, db
+from contato.fontes import comum, pncp_assinatura
+from contato.jobs import base
+
+NOME = "carga_pncp_assinatura"
+
+
+def _modalidades(texto: str) -> tuple[int, ...]:
+    return tuple(int(m) for m in texto.split(",") if m.strip())
+
+
+def gravar_uso_modelo(con, uso: pncp_assinatura.UsoModelo) -> None:
+    """Os tokens e o custo do modelo vão na linha 'rodando' deste job em runs, que o molde fecha depois."""
+    if not uso.chamadas:
+        return
+    with db.escrever(con):
+        con.execute(
+            "UPDATE runs SET modelo = ?, tokens_entrada = ?, tokens_saida = ?, custo_usd = ? "
+            "WHERE id = (SELECT max(id) FROM runs WHERE job = ? AND estado = 'rodando')",
+            (pncp_assinatura.MODELO, uso.tokens_entrada, uso.tokens_saida, uso.custo_usd, NOME),
+        )
+
+
+def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = None, **injetados) -> int:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--uf", default="MG", choices=sorted(comum.UF_CODIGO))
+    parser.add_argument("--dias", type=int, default=45, help="quantos dias para trás a consulta de compras cobre")
+    parser.add_argument("--ate", default=None, help="o último dia da consulta (AAAA-MM-DD), o padrão é hoje")
+    parser.add_argument("--fatia-dias", type=int, default=7, help="o tamanho da janela de cada consulta, partida ao meio quando cai")
+    parser.add_argument("--modalidades", default="6,4,7", help="códigos de modalidade do PNCP (6 pregão eletrônico)")
+    parser.add_argument("--max-orgaos", type=int, default=0,
+                        help="para depois de baixar N prefeituras novas (as já lidas não contam, 0 lê todas)")
+    parser.add_argument("--sem-modelo", action="store_true", help="não chama o Haiku quando a regra falha")
+    proprios, resto = parser.parse_known_args(argv)
+    fim = date.fromisoformat(proprios.ate) if proprios.ate else date.fromisoformat(comum.hoje())
+    inicio = fim - timedelta(days=max(proprios.dias, 1) - 1)
+
+    def corpo(cfg: config.Config, con) -> int:
+        if cfg.instancia == "partido":
+            print(f"[{NOME}] partido: pulada (quem assina edital é agente público, e o partido não carrega agente público)")
+            return 0
+        uso = pncp_assinatura.UsoModelo()
+        try:
+            resultado = pncp_assinatura.levantar(
+                con, cfg.instancia, cfg.dados["segredos"][pncp_assinatura.SEGREDO],
+                uf=proprios.uf, inicio=inicio, fim=fim, modalidades=_modalidades(proprios.modalidades),
+                fatia_dias=proprios.fatia_dias, max_orgaos=proprios.max_orgaos, usar_modelo=not proprios.sem_modelo,
+                rede=rede, uso=uso, **injetados,
+            )
+        finally:
+            gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em runs mesmo quando a rodada cai no meio
+        print(f"[{NOME}] {cfg.instancia} {inicio}..{fim}: {json.dumps(resultado, ensure_ascii=False, sort_keys=True)}")
+        return int(resultado["pessoas"]) + int(resultado["portas_email"])
+
+    return base.executar(
+        NOME, corpo, resto,
+        descricao="assinaturas e e-mail de licitacao dos editais do PNCP (--uf, --dias, --ate, --fatia-dias, "
+                  "--modalidades, --max-orgaos, --sem-modelo)",
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

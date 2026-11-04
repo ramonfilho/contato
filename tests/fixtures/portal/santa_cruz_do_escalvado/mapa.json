@@ -1,0 +1,28 @@
+{
+ "cidade": "Santa Cruz do Escalvado",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://www.santacruzdoescalvado.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.santacruzdoescalvado.mg.gov.br/",
+   "vezes": 1
+  },
+  "https://www.santacruzdoescalvado.mg.gov.br/estrutura-administrativa": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.santacruzdoescalvado.mg.gov.br/estrutura-administrativa/",
+   "vezes": 1
+  },
+  "https://www.santacruzdoescalvado.mg.gov.br/fale-conosco": {
+   "arquivo": "p03.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.santacruzdoescalvado.mg.gov.br/fale-conosco/",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}

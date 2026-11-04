@@ -1,0 +1,98 @@
+{
+ "cidade": "Alfenas",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://alfenas.mg.gov.br/contato": {
+   "arquivo": "p04.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/contato",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-coordenacao-do-governo": {
+   "arquivo": "p07.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-coordenacao-do-governo",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-da-crianca-e-dos-direitos-sociais": {
+   "arquivo": "p13.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-da-crianca-e-dos-direitos-sociais",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-da-mulher": {
+   "arquivo": "p03.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-da-mulher",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-de-desenvolvimento-urbano": {
+   "arquivo": "p12.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-de-desenvolvimento-urbano",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-de-planejamento-e-gestao": {
+   "arquivo": "p08.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-de-planejamento-e-gestao",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-de-suprimentos-e-contratos": {
+   "arquivo": "p06.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-de-suprimentos-e-contratos",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-municipal-de-educacao": {
+   "arquivo": "p11.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-municipal-de-educacao",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-municipal-de-fazenda": {
+   "arquivo": "p09.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-municipal-de-fazenda",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-municipal-de-saude": {
+   "arquivo": "p10.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/estrutura-administrativa/secretaria-municipal-de-saude",
+   "vezes": 1
+  },
+  "https://alfenas.mg.gov.br/fale-com-a-prefeitura": {
+   "arquivo": "p05.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://alfenas.mg.gov.br/fale-com-a-prefeitura",
+   "vezes": 1
+  },
+  "https://www.alfenas.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.alfenas.mg.gov.br/",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}

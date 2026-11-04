@@ -1,0 +1,28 @@
+{
+ "cidade": "Reduto",
+ "gravado_em": "2026-10-29",
+ "respostas": {
+  "https://www.reduto.mg.gov.br/": {
+   "arquivo": "p01.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.reduto.mg.gov.br/",
+   "vezes": 1
+  },
+  "https://www.reduto.mg.gov.br/prefeitura/fale-conosco": {
+   "arquivo": "p03.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.reduto.mg.gov.br/prefeitura/fale-conosco",
+   "vezes": 1
+  },
+  "https://www.reduto.mg.gov.br/prefeitura/secretarias-estrutura-organizacional": {
+   "arquivo": "p02.html",
+   "content_type": "text/html; charset=utf-8",
+   "status": 200,
+   "url_final": "https://www.reduto.mg.gov.br/prefeitura/secretarias-estrutura-organizacional",
+   "vezes": 1
+  }
+ },
+ "sem_seguir": {}
+}

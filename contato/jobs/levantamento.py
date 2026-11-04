@@ -1,0 +1,321 @@
+"""O levantamento de contatos (roadmap 3.6, desenho A.1 com a atualização de 22/10): põe as portas em ordem.
+
+Palavras dele, 22/10, ponto 2.2: "o job que preenche os contatos é lançado no mesmo momento que a primeira
+captura de contato em si. Assim os contatos já ficam disponíveis para o follow-up se não conseguirmos o contato
+na primeira tentativa."
+
+Entrada: as portas que as fontes já gravaram em porta (a carga da fase 0, os leitores 3.2 a 3.5, a busca_individual
+da 5.6 e a varredura da 6.3), as do órgão (porta de equipe) e as das pessoas dele (porta pessoal).
+Processamento: para_orgao ordena pela regra do Permaneo (método, seção 2.8: canal de equipe antes do pessoal,
+porque alguém responde no mesmo dia e transfere) e grava porta.ordem de 1 em diante. O estado não muda: a porta
+nasce por_tentar pelo DEFAULT do banco, e a que já foi tentada continua como está.
+Saída: a tabela porta em ordem antes de qualquer mensagem e antes de qualquer falha, e proxima_porta, que diz
+qual porta abre agora (a seguinte abre depois de falha ou de 4 dias úteis sem resposta). A falha é a do envio
+(envio.FALHOU_DE_VEZ), e a porta só abre quando o envio aceita a primeira mensagem por ela (envio.recusa).
+
+Quem chama:
+1- Todo job de captura, ao fim da própria rodada: o molde (contato/jobs/base.py) chama ordenar_pendentes depois
+   do corpo quando o nome do job está em JOBS_DE_CAPTURA ou quando o job passa captura=True. Assim todo órgão
+   que ganhou a primeira linha de porta sai da rodada com a fila pronta.
+2- A rodada das 08:00 (python -m contato.jobs.levantamento --instancia venda), que só varre o que ficou para
+   trás: a porta com ordem nula, de uma captura que caiu antes do fim ou de um job que não é de captura.
+
+SQL que roda no SQLite e no Postgres (sistemas_gatilho_nuvem_2026-10-29.md, IMPACTOS): sem GLOB, sem julianday e
+sem datetime('now'). A conta de dia útil e a ordem são feitas em Python, e a hora vem de db.agora_iso.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import functools
+import sqlite3
+from collections.abc import Iterable
+from typing import NamedTuple
+
+from contato import db, envio
+from contato.jobs import base
+
+NOME = "levantamento"
+
+# Os jobs de captura de hoje e os já desenhados no roadmap. Um leitor novo (3.2 a 3.5) que rode como job próprio
+# entra aqui ou passa captura=True para base.executar.
+JOBS_DE_CAPTURA = ("carga_fontes", "busca_individual", "varredura")
+
+# Os degraus do Permaneo, na ordem do desenho A.1. O que não cabe em nenhum (o prefeito, o vereador, a porta de
+# equipe sem setor) vem depois do formulário, e a pessoa que deixou o cargo vem por último.
+DEGRAUS = (
+    "atendimento_ouvidoria",  # setor atendimento ou ouvidoria (telefone, WhatsApp e e-mail publicados)
+    "licitacao",              # setor licitacao (o e-mail do edital no PNCP)
+    "gabinete",               # setor gabinete
+    "secretario",             # porta pessoal do secretário da pasta
+    "chefe_gabinete",         # porta pessoal do chefe de gabinete
+    "institucional",          # setor institucional (o e-mail e o telefone do cadastro da Receita)
+    "formulario",             # o formulário do site, qualquer que seja o setor
+    "resto",
+    "fora_do_cargo",
+)
+# Dentro do mesmo degrau, o canal escrito vem antes da ligação e do perfil, e o id menor (a porta lida antes) desempata.
+CANAIS = ("email", "whatsapp", "telefone", "instagram", "facebook", "linkedin", "formulario")
+PRAZO_DIAS_UTEIS = 4  # desenho, seção 8, item 4
+# O que fecha uma porta mora no envio, para que os dois decidam igual: envio.PORTA_MORTA (o estado da porta),
+# envio.FALHOU_DE_VEZ (a mensagem que falhou de vez) e envio.RESPOSTA_DE_FALHA (o aviso que nenhuma pessoa
+# escreveu, que também não conta como conversa).
+
+COLUNAS = (
+    "t.id, t.cnpj_orgao, t.pessoa_id, t.canal, t.setor, t.ordem, t.estado, t.tentada_em, "
+    "p.cnpj_orgao AS orgao_da_pessoa, p.papel_publico, p.cargo_ate"
+)
+
+
+class Proxima(NamedTuple):
+    """O que proxima_porta decidiu. motivo: abre, esperando, respondeu, acabou ou sem_porta."""
+
+    motivo: str
+    porta_id: int | None
+
+
+# 1. Os dias úteis
+
+def _pascoa(ano: int) -> dt.date:
+    """O domingo de Páscoa pelo algoritmo de Meeus, Jones e Butcher (calendário gregoriano)."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    mes = (h + m - 7 * n + 114) // 31
+    dia = (h + m - 7 * n + 114) % 31 + 1
+    return dt.date(ano, mes, dia)
+
+
+@functools.lru_cache(maxsize=None)
+def feriados(ano: int) -> frozenset[dt.date]:
+    """Os feriados nacionais (Leis 662/1949, 6.802/1980 e 14.759/2023) e a Sexta-feira Santa, mais o Carnaval e o
+    Corpus Christi. Os dois últimos são ponto facultativo, e entram porque a prefeitura costuma fechar. Tratar o dia
+    como não útil atrasa a porta seguinte em um dia, e tratá-lo como útil a abriria com o órgão fechado."""
+    fixos = ((1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25))
+    pascoa = _pascoa(ano)
+    moveis = (pascoa - dt.timedelta(days=48), pascoa - dt.timedelta(days=47),  # Carnaval, segunda e terça
+              pascoa - dt.timedelta(days=2), pascoa + dt.timedelta(days=60))    # Sexta-feira Santa e Corpus Christi
+    return frozenset([dt.date(ano, mes, dia) for mes, dia in fixos] + list(moveis))
+
+
+def dia_util(dia: dt.date) -> bool:
+    return dia.weekday() < 5 and dia not in feriados(dia.year)
+
+
+def _data(valor: str | dt.date) -> dt.date:
+    return valor if isinstance(valor, dt.date) else dt.date.fromisoformat(str(valor)[:10])
+
+
+def dias_uteis_entre(inicio: str | dt.date, fim: str | dt.date) -> int:
+    """Quantos dias úteis vão do dia seguinte a inicio até fim, inclusive. A mensagem de segunda-feira faz
+    4 dias úteis na sexta. inicio aceita a data e hora inteira (só o dia conta)."""
+    comeco, final = _data(inicio), _data(fim)
+    dia, conta = comeco + dt.timedelta(days=1), 0
+    while dia <= final:
+        conta += dia_util(dia)
+        dia += dt.timedelta(days=1)
+    return conta
+
+
+def _hoje(hoje: str | dt.date | None) -> dt.date:
+    return _data(db.agora_iso() if hoje is None else hoje)
+
+
+# 2. A ordem do Permaneo
+
+def _saiu_do_cargo(porta, dia: dt.date) -> bool:
+    """A pessoa com cargo_ate até hoje, a mesma conta de envio.conferir_linha_legal. O mandato com o fim marcado
+    no futuro ainda está no cargo."""
+    return porta["pessoa_id"] is not None and porta["cargo_ate"] is not None and str(porta["cargo_ate"]) <= dia.isoformat()
+
+
+def degrau(porta: sqlite3.Row | dict, hoje: str | dt.date | None = None) -> int:
+    """A posição da porta em DEGRAUS (0 é o atendimento). porta traz canal, setor, pessoa_id, papel_publico e cargo_ate.
+    hoje (o padrão é o dia de db.agora_iso) decide se a pessoa já deixou o cargo, como em proxima_porta."""
+    if _saiu_do_cargo(porta, _hoje(hoje)):
+        nome = "fora_do_cargo"
+    elif porta["canal"] == "formulario":
+        nome = "formulario"
+    elif porta["pessoa_id"] is None:
+        setor = porta["setor"]
+        nome = {"atendimento": "atendimento_ouvidoria", "ouvidoria": "atendimento_ouvidoria",
+                "licitacao": "licitacao", "gabinete": "gabinete", "institucional": "institucional"}.get(setor, "resto")
+    elif porta["papel_publico"] in ("secretario", "chefe_gabinete"):
+        nome = str(porta["papel_publico"])
+    else:
+        nome = "resto"
+    return DEGRAUS.index(nome)
+
+
+def _chave(porta, dia: dt.date) -> tuple[int, int, int]:
+    canal = CANAIS.index(porta["canal"]) if porta["canal"] in CANAIS else len(CANAIS)
+    return (degrau(porta, dia), canal, int(porta["id"]))
+
+
+def _gravar_ordem(con: sqlite3.Connection, portas: Iterable) -> list[int]:
+    """Ordena as portas de um dono e grava ordem de 1 em diante, só onde o número mudou. Devolve os ids na ordem."""
+    dia = _hoje(None)
+    fila = sorted(portas, key=lambda porta: _chave(porta, dia))
+    with db.escrever(con):
+        for posicao, porta in enumerate(fila, start=1):
+            if porta["ordem"] != posicao:
+                con.execute("UPDATE porta SET ordem = ? WHERE id = ?", (posicao, porta["id"]))
+    return [int(porta["id"]) for porta in fila]
+
+
+def _portas_do_orgao(con: sqlite3.Connection, cnpj: str) -> list[sqlite3.Row]:
+    """As portas de equipe do órgão e as portas pessoais de quem trabalha nele. São duas consultas em vez de um OR.
+    A primeira acha as portas de equipe pelo idx_porta_orgao_unica (cnpj_orgao na frente). A segunda não tem
+    índice próprio, porque pessoa.cnpj_orgao não tem (criar um pede migração nova): no plano do SQLite ela percorre
+    as portas pessoais pelo idx_porta_pessoa_unica e confere a pessoa de cada uma pela chave primária."""
+    equipe = con.execute(
+        f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.cnpj_orgao = ?", (cnpj,)
+    ).fetchall()
+    pessoais = con.execute(
+        f"SELECT {COLUNAS} FROM pessoa p JOIN porta t ON t.pessoa_id = p.id WHERE p.cnpj_orgao = ?", (cnpj,)
+    ).fetchall()
+    return equipe + pessoais
+
+
+def para_orgao(con: sqlite3.Connection, cnpj: str) -> list[int]:
+    """Junta as portas do órgão e das pessoas dele, ordena pelo Permaneo e grava porta.ordem. Devolve os ids na
+    ordem (lista vazia quando o órgão ainda não tem porta). Rodar de novo não muda nada."""
+    with db.escrever(con):  # a leitura fica dentro da trava, como em ordenar_pendentes
+        return _gravar_ordem(con, _portas_do_orgao(con, cnpj))
+
+
+def para_pessoa(con: sqlite3.Connection, pessoa_id: int) -> list[int]:
+    """A fila da pessoa sem órgão (a do TSE no partido, que só tem a cidade). Pessoa com órgão entra na fila dele."""
+    linhas = con.execute(
+        f"SELECT {COLUNAS} FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.pessoa_id = ?", (pessoa_id,)
+    ).fetchall()
+    if linhas and linhas[0]["orgao_da_pessoa"] is not None:
+        return para_orgao(con, str(linhas[0]["orgao_da_pessoa"]))
+    return _gravar_ordem(con, linhas)
+
+
+def ordenar_pendentes(con: sqlite3.Connection) -> int:
+    """Ordena a fila de todo dono que tem porta com ordem nula, numa transação só. Devolve quantas portas estavam
+    sem ordem. É o que o job de captura chama ao fim da rodada e o que a rodada das 08:00 roda.
+
+    Uma leitura só da tabela porta, agrupada em Python, em vez de uma consulta por órgão: pessoa.cnpj_orgao não tem
+    índice, e a primeira carga grava milhares de órgãos de uma vez."""
+    sem_ordem = 0
+    with db.escrever(con):  # a leitura fica dentro da trava: uma captura de outro processo não entra no meio
+        pendentes = con.execute(
+            "SELECT DISTINCT COALESCE(t.cnpj_orgao, p.cnpj_orgao) AS orgao, t.pessoa_id "
+            "FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.ordem IS NULL"
+        ).fetchall()
+        orgaos = {str(linha["orgao"]) for linha in pendentes if linha["orgao"] is not None}
+        pessoas = {int(linha["pessoa_id"]) for linha in pendentes if linha["orgao"] is None}
+        if not orgaos and not pessoas:
+            return 0
+        grupos: dict[tuple[str, str | int], list[sqlite3.Row]] = {}
+        for porta in con.execute(f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id"):
+            orgao = porta["cnpj_orgao"] if porta["cnpj_orgao"] is not None else porta["orgao_da_pessoa"]
+            dono = ("orgao", str(orgao)) if orgao is not None else ("pessoa", int(porta["pessoa_id"]))
+            if dono[1] in (orgaos if dono[0] == "orgao" else pessoas):
+                grupos.setdefault(dono, []).append(porta)
+                sem_ordem += porta["ordem"] is None
+        for portas in grupos.values():
+            _gravar_ordem(con, portas)
+    return sem_ordem
+
+
+# 3. A porta que abre agora
+
+def _por_porta(linhas) -> dict[int, list[sqlite3.Row]]:
+    saida: dict[int, list[sqlite3.Row]] = {}
+    for linha in linhas:
+        saida.setdefault(int(linha["porta_id"]), []).append(linha)
+    return saida
+
+
+def proxima_porta(
+    con: sqlite3.Connection,
+    cnpj: str,
+    hoje: str | dt.date | None = None,
+    prazo: int = PRAZO_DIAS_UTEIS,
+    cobrancas: int = 0,
+) -> Proxima:
+    """Qual porta do órgão abre agora, uma por vez (desenho A.1). A leitura é só de consulta: não grava nada.
+
+    1- Alguém respondeu por qualquer porta do órgão (porta respondeu, ou resposta fora de envio.RESPOSTA_DE_FALHA):
+       respondeu. A conversa segue pelo caixa_venda (5.4), e nenhuma porta nova abre.
+    2- A porta fecha quando falhou de vez, pelo mesmo critério do envio (envio.PORTA_MORTA e envio.FALHOU_DE_VEZ):
+       porta falhou ou desatualizada, mensagem que falhou com classe permanente, ou resposta devolvido ou
+       sem_whatsapp à mensagem dela. Fecha também quando a pessoa deixou o cargo até hoje.
+    3- A porta espera quando tem mensagem na fila, enviando ou com falha passageira. A falha passageira que gastou as
+       3 tentativas também espera: a engenharia 3.4 manda a linha BLOQUEIO para a gestora e não fecha a porta, e
+       assim uma queda de rede ou de servidor não faz o órgão pular de porta sozinho.
+    4- A porta espera quando a última mensagem enviada por ela tem menos de `prazo` dias úteis, ou quando ela ainda
+       não enviou `cobrancas` cobranças. Cumpridas as duas e sem resposta, ela fica para trás e a seguinte abre.
+       A cobrança pela mesma porta conta como a última mensagem e recomeça o prazo. O padrão cobrancas=0 é o
+       aceite da 3.6 (o prazo conta da primeira mensagem). O desenho A.1 conta o prazo da cobrança, e quem segue
+       o desenho (a cobranca_venda da 5.5) passa cobrancas=1: assim o job mensagem das 08:45 não abre a porta
+       seguinte quando a cobrança das 08:20 ainda não entrou na fila.
+    5- Abre a primeira porta por_tentar, sem mensagem, que o envio aceita no passo primeira (envio.recusa). A porta
+       recusada fica de fora: nao_contatar, a linha legal, ou a mesma pessoa no mesmo canal (ou o mesmo endereço)
+       que já recebeu a primeira por outra porta sem falha de vez (regras 4 e 5 da chave). Sem essa conferência o
+       órgão travaria numa porta que o envio recusa todo dia.
+    6- Sem porta para abrir, acabou: é a vez da varredura (A.2)."""
+    dia = _hoje(hoje)
+    portas = sorted(_portas_do_orgao(con, cnpj), key=lambda p: (p["ordem"] is None, p["ordem"] or 0, p["id"]))
+    if not portas:
+        return Proxima("sem_porta", None)
+    ids = [int(p["id"]) for p in portas]
+    marcas = ", ".join("?" for _ in ids)
+    mensagens = _por_porta(con.execute(
+        f"SELECT m.porta_id, m.passo, m.estado, m.enviada_em, ({envio.FALHOU_DE_VEZ}) AS morta "
+        f"FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.porta_id IN ({marcas})",
+        ids,
+    ))
+    respostas = _por_porta(con.execute(
+        "SELECT COALESCE(r.porta_id, m.porta_id) AS porta_id, r.classe FROM resposta r "
+        f"LEFT JOIN mensagem m ON m.id = r.mensagem_id WHERE r.porta_id IN ({marcas}) OR m.porta_id IN ({marcas})",
+        ids + ids,
+    ))
+    for porta in portas:
+        conversa = [r for r in respostas.get(int(porta["id"]), []) if r["classe"] not in envio.RESPOSTA_DE_FALHA]
+        if porta["estado"] == "respondeu" or conversa:
+            return Proxima("respondeu", int(porta["id"]))
+    livre = None
+    for porta in portas:
+        porta_id = int(porta["id"])
+        enviadas = mensagens.get(porta_id, [])
+        if porta["estado"] in envio.PORTA_MORTA or _saiu_do_cargo(porta, dia) or any(m["morta"] for m in enviadas):
+            continue
+        if any(m["estado"] in ("fila", "enviando", "falhou") for m in enviadas):
+            return Proxima("esperando", porta_id)  # na fila, saindo, ou falha passageira (nova tentativa ou BLOQUEIO)
+        datas = [str(m["enviada_em"]) for m in enviadas if m["enviada_em"] is not None]
+        datas += [str(porta["tentada_em"])] if porta["tentada_em"] is not None else []
+        if datas:
+            cobradas = sum(1 for m in enviadas if m["enviada_em"] is not None and str(m["passo"]).startswith("cobranca"))
+            if dias_uteis_entre(max(datas), dia) < prazo or cobradas < cobrancas:
+                return Proxima("esperando", porta_id)
+            continue
+        if porta["estado"] == "tentada":
+            return Proxima("esperando", porta_id)  # tentada sem data: não abre outra no escuro
+        if livre is None and envio.recusa(con, porta_id) is None:
+            livre = porta_id
+    return Proxima("abre", livre) if livre is not None else Proxima("acabou", None)
+
+
+# 4. O job das 08:00
+
+def corpo(cfg, con) -> int:
+    return ordenar_pendentes(con)
+
+
+def main(argv: list[str] | None = None) -> int:
+    return base.executar(
+        NOME, corpo, argv, descricao="o levantamento das 08:00: ordena as portas que a captura deixou sem ordem"
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

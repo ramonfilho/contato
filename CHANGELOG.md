@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.2.0, 04/11/2026
+
+- Entram na main, pela branch `integracao/ramos-2026-11-04`, cinco dos seis ramos de 02/11: `captura/pncp-assinatura`
+  (`contato/fontes/pncp_assinatura.py` e o job `carga_pncp_assinatura`, 3.3), `captura/portal`
+  (`contato/fontes/portal_prefeitura.py` e o job `carga_portal_prefeitura`, 3.4), `abordagem/porta`
+  (`contato/jobs/levantamento.py` e `envio.recusa`, 3.6), `envio/idempotencia` (`envio.enviando_velhos` e
+  `envio.reconciliar`, 3.7) e `conta/login` (seção de 29/10 abaixo).
+- `captura/amm` fica fora desta tag: o ramo e a main (pull request 2) escreveram `contato/jobs/carga_fontes.py` de
+  jeitos diferentes, e o conflito espera resolução no ramo.
+- As seções "Sem tag" de 29/10 e de 23/10, abaixo, fazem parte desta tag.
+- `contato.__version__` passa a 0.2.0.
+
 ## Sem tag, 29/10/2026 (branch captura/fase0)
 
 - Roadmap 2.4, a fase 0 do método de busca de contatos: `contato/fontes/` (`comum`, `ibge`, `receita`, `tse`, `sapl`)
@@ -9,6 +21,23 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   e sem duplicar. A venda carrega prefeito, vice, vereador e os órgãos da Receita. O partido carrega vereador,
   suplente e não eleito, e nenhum órgão. A filiação partidária não é gravada.
 - O esquema não muda. Entram `tests/conftest.py` (dados sintéticos das quatro fontes) e seis arquivos de teste novos.
+
+## Sem tag, 29/10/2026 (branch conta/login)
+
+- Entra `contato/conta/login.py`, que as peças do Instagram, do WhatsApp e do partido chamam:
+  `python -m contato.conta.login --instancia venda --canal instagram --com-tela` abre o Chromium do
+  Playwright com tela no perfil `perfil_navegador` do TOML, na página de login, espera a janela fechar
+  e confere a sessão sem tela. `--confere` faz só a conferência sem tela. Os dois saem 0 logada, 1
+  deslogada, 3 recusado pela guarda (instância, perfil ou pasta do log) e 4 com erro do Playwright.
+  A senha e o código nunca passam pelo programa, a conferência lê só o nome do cookie de sessão, o
+  endereço e um elemento da página logada, e o log diz só hora, instância, conta e resultado.
+- Antes de abrir o perfil, o comando grava `credentials_enable_service` e
+  `profile.password_manager_enabled` falsos no `Default/Preferences`, mesclando o JSON que existir,
+  para o Chromium não oferecer guardar a senha no `Login Data`. A conferência sem tela do WhatsApp
+  troca `HeadlessChrome` por `Chrome` no user agent.
+- `requirements.txt` fixa `playwright==1.62.0` (com `greenlet`, `pyee` e `typing_extensions`), a
+  versão instalada no Python 3.11.6 do pyenv. O Chromium se instala com `python -m playwright install chromium`.
+- `tests/test_conta_login.py`: 33 testes com um Playwright falso, sem navegador e sem rede.
 
 ## Sem tag, 23/10/2026 (branch banco-revisao-2026-10-23)
 
