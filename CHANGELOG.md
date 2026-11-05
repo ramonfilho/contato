@@ -2,8 +2,13 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
-## Não lançado (ramo `banco/postgres-fase1`, 05/11/2026)
+## v0.3.0, 05/11/2026
 
+- Fecha a tarefa 2 da frente 2 (o banco do contato no Postgres), com o ramo `banco/postgres-fase1` (fusão 834da80) e o
+  ramo `limpeza/roteiros-aws`. O banco é só Postgres, sem código de SQLite, e o da instância venda é o RDS PostgreSQL
+  16.15 `contato-venda` em us-east-1, criado pelo `scripts/aws/criar_banco_rds.sh`. Os roteiros sem uso saem de
+  `scripts/aws/`, e os itens abaixo contam cada passo.
+- `contato.__version__` passa a 0.3.0.
 - O banco passa de SQLite para Postgres, pelo desenho de 29/10 (`sistemas_gatilho_nuvem_2026-10-29.md`) e pela decisão
   dele de 05/11 (tarefa 2 da frente 2, "faz"). `contato/db.py` abre pela URL do segredo `banco_url` (variável
   `CONTATO_<INSTANCIA>_BANCO_URL` ou Keychain `<instancia>.banco_url`), com psycopg 3.3.8 fixado em `requirements.txt`,
@@ -34,12 +39,11 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   pela decisão dele das 15:16, "pode criar o RDS na Virgínia"), com as 15 tabelas e as 4 visões conferidas, e a URL está
   no Keychain `venda.banco_url`. A fusão deste ramo na main sai pela autorização dele da tarefa 2 (05/11: "E porque
   tenho que aceitar um merge na main se eu já autorizei?").
-- `scripts/aws/`: os roteiros que criam o banco do contato na AWS nas duas opções que ele escolheu em 05/11, por volta
-  das 15:15 (Aurora PostgreSQL Serverless v2 16.15 de 0 a 1 ACU com pausa depois de 300 s, ou o banco gerenciado do
-  Lightsail com PostgreSQL 16 no plano micro, os dois em sa-east-1), e o `guardar_url_keychain.sh`, que grava a URL no
-  item `venda.banco_url` do serviço `contato` com a senha chegando pela entrada padrão. Sem `--pode-criar` os roteiros
-  só conferem e mostram o plano. Com ele, criam o banco, gravam a URL, aplicam a 0001 pelo `python -m contato.db migrar
-  venda` e conferem as 15 tabelas e as 4 visões. Nada foi criado na AWS neste commit.
+- Os roteiros das duas opções que ele escolheu em 05/11, por volta das 15:15, entraram no commit 322bb8f e saem nesta
+  versão: `criar_banco_aurora.sh` (Aurora PostgreSQL Serverless v2 16.15 de 0 a 1 ACU, em sa-east-1),
+  `criar_banco_lightsail.sh` (o banco gerenciado do Lightsail, plano micro, em sa-east-1) e as duas peças que só eles
+  usavam, `_comum.sh` e `guardar_url_keychain.sh`. O banco ficou no RDS da Virgínia, e o `criar_banco_rds.sh` não
+  depende de nenhum deles. O texto dos quatro continua no histórico do git, no commit 322bb8f.
 - `scripts/aws/criar_banco_rds.sh`: o roteiro que criou o banco em 05/11/2026 às 15:25, o RDS PostgreSQL 16.15 em
   us-east-1 (db.t4g.micro, uma zona, 20 GB gp3 sem autoscaling, acesso público com a porta 5432 só para o IP da casa no
   grupo `contato-venda-db`, criptografia, proteção contra exclusão, sem Performance Insights e sem monitoramento

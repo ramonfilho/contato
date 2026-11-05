@@ -12,8 +12,9 @@ Estado em 05/11/2026 (ramo `banco/postgres-fase1`): o banco é Postgres, pelo ps
 no segredo `banco_url` de cada instância, a trava consultiva por esquema em `db.escrever`, o id novo por `RETURNING id`,
 a pausa em `meta` e um esquema por teste no Postgres local de `scripts/postgres_teste.sh`. Desde a fase 3 do porte o código
 fala só Postgres (`%s`, `RETURNING id`, `rowcount`, a `Conexao` é a `psycopg.Connection`), sem camada de compatibilidade. O
-SQLite ficou até a v0.2.1, como histórico (`docs/banco_de_dados.md`, seção 1). A AWS (RDS em São Paulo) recebe a migração
-0001 quando o banco existir.
+SQLite ficou até a v0.2.1, como histórico (`docs/banco_de_dados.md`, seção 1). O banco da instância venda é o RDS
+PostgreSQL 16.15 `contato-venda` em us-east-1 (Virgínia), criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`, com a
+0001 aplicada.
 
 Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco refeito, com 17 tabelas, 4 visões e 3 gatilhos, e `oportunidade` por órgão e produto. Configuração por instância, guarda de instância, banco em WAL com
 migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no
@@ -65,10 +66,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
                          tempo, log na pasta da instância, job e instância em CONTATO_JOB e CONTATO_INSTANCIA
     scripts/postgres_teste.sh  sobe, para e mostra o Postgres 16 do Homebrew só para os testes (iniciar, parar, estado)
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
-    scripts/aws/         cria o banco do contato na AWS: criar_banco_rds.sh criou o RDS de us-east-1 em 05/11/2026 e
-                         roda de novo sem estragar nada, e criar_banco_aurora.sh e criar_banco_lightsail.sh (sem
-                         --pode-criar só conferem e mostram o plano) ficam como opções. guardar_url_keychain.sh grava
-                         a URL no Keychain
+    scripts/aws/         criar_banco_rds.sh, o roteiro que criou o banco do contato no RDS de us-east-1 em 05/11/2026,
+                         gravou a URL no Keychain e roda de novo sem estragar nada
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
 
