@@ -8,7 +8,7 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   dele de 05/11 (tarefa 2 da frente 2, "faz"). `contato/db.py` abre pela URL do segredo `banco_url` (variável
   `CONTATO_<INSTANCIA>_BANCO_URL` ou Keychain `<instancia>.banco_url`), com psycopg 3.3.8 fixado em `requirements.txt`,
   trava consultiva `pg_advisory_xact_lock` por esquema em `db.escrever` (no lugar do `BEGIN IMMEDIATE`), `lock_timeout`
-  de 30 s e um adaptador fino (`Conexao`, `Cursor`, `Linha`) que traduz o `?` em `%s`. Caminho de arquivo é recusado.
+  de 30 s. Caminho de arquivo é recusado.
 - A migração 0001 está no dialeto do Postgres: `IDENTITY BY DEFAULT`, `DOUBLE PRECISION`, regex no lugar do GLOB, as
   funções `contato_data_valida`, `contato_hora_valida` e `contato_hoje()` (o "hoje" de Brasília das consultas), gatilhos em
   plpgsql e visões com `date_trunc`. Nenhuma tabela, coluna ou chave mudou. As datas continuam texto com `-03:00`.
@@ -20,6 +20,16 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   ganha um esquema novo (`novo_banco_url` em `tests/conftest.py`), e a CI sobe `postgres:16` como service container. A
   suíte passa de 704 para 711 testes. `docs/banco_de_dados.md` (seções 1, 2, 5, 6 e 7), o README e o runbook falam
   Postgres, com o SQLite citado só como histórico.
+- Fase 3, pela decisão dele de 05/11 ("Sem código ambivalente entre SQLite e Postgrease, único código voltado para a
+  arquitetura Postgrease"): o adaptador em estilo sqlite3 sai de `contato/db.py`. Todo SQL de `contato/` e `tests/` usa o
+  marcador `%s` (228 trechos), `db.Conexao` é uma subclasse de `psycopg.Connection` (autocommit, `row_factory` `Linha`,
+  `destino` sem senha e `in_transaction`), e saem `db.traduzir`, a classe `Cursor`, `executescript`, `set_trace_callback`
+  e `total_changes` (os testes rastreiam o SQL pelo `cursor_factory` do psycopg e conferem o `xmin` das linhas). A guarda
+  separa `conferir_destino` (URL ou conninfo do Postgres, caminho de arquivo é recusado) de `conferir_pasta` (perfil do
+  navegador e logs no disco), `guarda.caminho_de` vira `destino_de` e `db.caminho_do_banco` vira `destino_do_banco`. O
+  argumento `caminho=` de `db.conectar` sai. Comentários, a migração 0001, o README, o runbook, `docs/arquitetura.md` e
+  `docs/banco_de_dados.md` falam só Postgres. A suíte fica em 711 testes (sai o teste do tradutor de `?`, entra o da
+  pasta da outra instância), cobertura 94%.
 - Fica para quando o RDS da AWS existir: aplicar a 0001 nele (`python -m contato.db migrar venda`) e gravar a URL no
   Keychain `venda.banco_url`. A fusão deste ramo na main é aceite dele, no fim da tarefa 2.
 

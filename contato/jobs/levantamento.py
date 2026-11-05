@@ -20,8 +20,8 @@ Quem chama:
 2- A rodada das 08:00 (python -m contato.jobs.levantamento --instancia venda), que só varre o que ficou para
    trás: a porta com ordem nula, de uma captura que caiu antes do fim ou de um job que não é de captura.
 
-SQL que roda no SQLite e no Postgres (sistemas_gatilho_nuvem_2026-10-29.md, IMPACTOS): sem GLOB, sem julianday e
-sem datetime('now'). A conta de dia útil e a ordem são feitas em Python, e a hora vem de db.agora_iso.
+SQL sem função de data (desenho de 29/10 em sistemas_gatilho_nuvem_2026-10-29.md, IMPACTOS): a conta de dia útil e a
+ordem são feitas em Python, e a hora vem de db.agora_iso.
 """
 from __future__ import annotations
 
@@ -169,8 +169,7 @@ def _gravar_ordem(con: db.Conexao, portas: Iterable) -> list[int]:
 def _portas_do_orgao(con: db.Conexao, cnpj: str) -> list[db.Linha]:
     """As portas de equipe do órgão e as portas pessoais de quem trabalha nele. São duas consultas em vez de um OR.
     A primeira acha as portas de equipe pelo idx_porta_orgao_unica (cnpj_orgao na frente). A segunda não tem
-    índice próprio, porque pessoa.cnpj_orgao não tem (criar um pede migração nova): no plano do SQLite ela percorre
-    as portas pessoais pelo idx_porta_pessoa_unica e confere a pessoa de cada uma pela chave primária."""
+    índice próprio, porque pessoa.cnpj_orgao não tem (criar um pede migração nova)."""
     equipe = con.execute(
         f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.cnpj_orgao = %s", (cnpj,)
     ).fetchall()

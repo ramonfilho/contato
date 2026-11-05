@@ -38,7 +38,7 @@ chegar entre a fila e o envio. Os estados de mensagem.estado são fila, enviando
 tentativa (engenharia 3.4, tarefa 3.8) usa as colunas tentativas, agendada_para, erro e classe_erro da
 própria mensagem. As funções que gravam (registrar, marcar_enviando e marcar_enviada) rodam também dentro de
 um db.escrever de fora (o de dentro vira SAVEPOINT). A reconciliar é a exceção e é chamada fora de transação:
-a conferência usa rede e pode levar minutos, e um BEGIN IMMEDIATE aberto em volta dela seguraria a trava de
+a conferência usa rede e pode levar minutos, e uma transação aberta em volta dela seguraria a trava de
 escrita do banco esse tempo todo, com o remetente e os jobs esperando. Por isso ela recusa a transação aberta
 (RuntimeError) e abre uma transação curta para cada gravação.
 
@@ -59,8 +59,8 @@ segue o contrato escrito no tipo Conferidor, mais abaixo, e decide:
    o risco que a chave existe para evitar, e nunca vira enviada sem a plataforma ter mostrado a mensagem.
 4- o remetente terminou enquanto a plataforma era conferida: a linha mudou e a reconciliação não toca nela.
 A conferência roda fora da transação (ela usa rede e pode demorar), e cada gravação refaz a leitura dentro
-do BEGIN IMMEDIATE, com o mesmo enviando_em, para não passar por cima de um remetente lento. A comparação
-é IS NOT DISTINCT FROM, que trata nulo igual a nulo no SQLite (3.39 em diante) e no Postgres. A hora vem do
+do db.escrever, com o mesmo enviando_em, para não passar por cima de um remetente lento. A comparação
+é IS NOT DISTINCT FROM, que trata nulo igual a nulo. A hora vem do
 Python (db.agora_iso), e a comparação é de texto, que vale porque toda hora do banco está em -03:00.
 """
 from __future__ import annotations
@@ -384,7 +384,7 @@ def enviando_velhos(
     """As mensagens em enviando há mais de `minutos`, a mais antiga primeiro, com o canal e o endereço da porta.
 
     Um enviando sem enviando_em (gravado à mão) conta como velho, para não ficar parado para sempre, e vem antes
-    de todas. O NULLS FIRST fica escrito porque, sem ele, o SQLite põe o nulo primeiro e o Postgres por último."""
+    de todas. O NULLS FIRST fica escrito porque, sem ele, o Postgres põe o nulo por último na ordem crescente."""
     _, limite = _limite_velho(agora, minutos)
     return con.execute(
         "SELECT m.id, m.chave_envio, m.porta_id, m.conta_id, m.passo, m.resposta_id, m.texto, m.enviando_em, "

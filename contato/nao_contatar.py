@@ -207,7 +207,7 @@ def apagar_pessoa(
 def sair_sem_hash(con: db.Conexao) -> list[int]:
     """Os ids das respostas 'sair' (tratadas ou não) cuja porta ainda não está barrada em nao_contatar.
 
-    O SQLite não calcula sha256, e por isso a segunda consulta 9 do documento só vê o 'sair' não tratado.
+    A segunda consulta 9 do documento não calcula o hash do endereço, e por isso só vê o 'sair' não tratado.
     Esta conferência vê também o 'sair' tratado sem hash. A resposta solta confere pelo remetente."""
     faltam = []
     linhas = con.execute(

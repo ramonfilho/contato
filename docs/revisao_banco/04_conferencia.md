@@ -1,5 +1,8 @@
 # Conferência do banco novo (23/10/2026)
 
+> Documento histórico de 23/10/2026, do tempo em que o banco era um arquivo SQLite por instância. Desde 05/11/2026 o banco
+> é Postgres e o código fala só com ele (`docs/banco_de_dados.md`, seção 1).
+
 Conferência feita no branch `banco-revisao-2026-10-23`, sem commit. O banco de teste fica em `/private/tmp/claude-501/-Users-ramonmoreira-Desktop-empregabilidade/0880f1b3-1f8f-4670-b677-fb38d49f377a/scratchpad/banco_teste/venda.db` e o script que o enche em `.../banco_teste/roda.py`.
 
 ## 1. Testes

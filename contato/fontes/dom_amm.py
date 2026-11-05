@@ -807,7 +807,7 @@ SQL_INSERIR = (
     "ibge = excluded.ibge, lido_em = excluded.lido_em"
 )
 # No DO UPDATE do Postgres a coluna da linha que já existe leva o nome da tabela (pessoa.data_ato), porque o nome
-# solto é ambíguo com o da linha nova (excluded.data_ato). No SQLite o nome solto era o da linha existente.
+# solto é ambíguo com o da linha nova (excluded.data_ato).
 # A assinatura mais nova atualiza cargo e pasta só de quem não tem nomeação lida, e nunca mexe na data de saída.
 SQL_ASSINATURA = SQL_INSERIR + (
     ", cargo = CASE WHEN pessoa.data_ato IS NULL THEN excluded.cargo ELSE pessoa.cargo END"

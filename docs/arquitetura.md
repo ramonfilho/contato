@@ -23,7 +23,7 @@ lidos em 22/10/2026:
 | Peça (seção da engenharia) | Onde fica | Estado em 22/10/2026 |
 |---|---|---|
 | Um pacote, duas instâncias (3.1) | `contato/config.py`, `contato/guarda.py`, `instancias/venda.toml`, `instancias/partido.toml`, `contato/jobs/base.py`, `contato/jobs/vazio.py` | feito, com a guarda de instância em módulo próprio e o molde de job |
-| Banco em WAL, trava, migração numerada (3.2) | `contato/db.py`, `contato/migrations/0001_init.sql`, `scripts/rodada.sh`, `docs/banco_de_dados.md` | feito, refeito em 23/10, consertado na mesma tarde e ajustado no fim dela: 15 tabelas na 0001 mais `schema_version` e `meta` (17), 3 gatilhos e 4 visões (`destino`, `heartbeat`, `calendario_cidade`, `gargalo`), descritas coluna por coluna em `docs/banco_de_dados.md`. As migrações antigas estão em `docs/revisao_banco/arquivo/`. Migração relida sob a trava, trava por pasta na rodada |
+| Banco, trava, migração numerada (3.2) | `contato/db.py`, `contato/migrations/0001_init.sql`, `scripts/rodada.sh`, `docs/banco_de_dados.md`, `scripts/postgres_teste.sh` | feito, Postgres desde 05/11/2026 (ramo `banco/postgres-fase1`: a URL no segredo `banco_url`, `db.escrever` pede o `pg_advisory_xact_lock`, e o código fala só Postgres pelo psycopg 3), refeito em 23/10, consertado na mesma tarde e ajustado no fim dela: 15 tabelas na 0001 mais `schema_version` e `meta` (17), 3 gatilhos e 4 visões (`destino`, `heartbeat`, `calendario_cidade`, `gargalo`), descritas coluna por coluna em `docs/banco_de_dados.md`. As migrações antigas estão em `docs/revisao_banco/arquivo/`. Migração relida sob a trava, trava por pasta na rodada |
 | Envio idempotente (3.3) | `contato/envio.py`, `contato/nao_contatar.py`, `contato/oportunidade.py`, colunas `mensagem.chave_envio` e `mensagem.estado` | a chave, o registro, a conferência de `nao_contatar` (no registro e de novo em `marcar_enviando` e `marcar_enviada`), a linha legal e a conferência da conta estão feitos, o remetente não. `contato/oportunidade.py` cria a oportunidade conferindo instância e catálogo |
 | Fila com nova tentativa (3.4) | colunas `agendada_para`, `tentativas`, `erro` e `classe_erro` de `mensagem`, tetos em `[envio]` do TOML | as colunas e os números estão, o laço de tentativa não |
 | Log estruturado (3.5) | tabela `runs` (gravada pelo `jobs/base.py` com `run_id`, versão, estado, itens e traceback), pasta `logs/` de cada instância | a tabela e a gravação por rodada estão, o JSONL por evento não |
@@ -41,9 +41,10 @@ lidos em 22/10/2026:
 ## Como o código se organiza
 
 O job roda como `python -m contato.jobs.<nome> --instancia venda`, sempre pelo molde
-`contato/jobs/base.py`: ele carrega a `Config`, confere `Config.pausado` (código 0 sem fazer nada),
-abre o banco pelo `db.conectar` (que chama `contato/guarda.py` e recusa o banco, o caminho e o
-ambiente de outra instância, código 3), grava a linha em `runs`, roda o corpo do job, e fecha com
+`contato/jobs/base.py`: ele carrega a `Config`, abre o banco pelo `db.conectar` (que chama
+`contato/guarda.py` e recusa a URL do banco, a pasta e o ambiente de outra instância, código 3),
+confere a pausa em `meta` com `db.pausado` (código 0 sem fazer nada), grava a linha em `runs`, roda o
+corpo do job, e fecha com
 `runs` (código 1 quando o corpo falha, com o traceback em `runs.erro`). O launchd chama o
 lançador `~/Library/Application Support/linkedin-diario/linkedin-diario` (o `/bin/bash` chamado direto
 leva `Operation not permitted` na Mesa, onde o clone mora), e o lançador chama o `scripts/rodada.sh`

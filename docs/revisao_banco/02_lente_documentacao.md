@@ -1,5 +1,8 @@
 # Revisão do banco, lente da documentação (23/10/2026)
 
+> Documento histórico de 23/10/2026, do tempo em que o banco era um arquivo SQLite por instância. Desde 05/11/2026 o banco
+> é Postgres e o código fala só com ele (`docs/banco_de_dados.md`, seção 1).
+
 **Nota de cobertura: 2 de 10.** O banco tem comentários de SQL úteis e um inventário de nomes em teste. Não tem dicionário, diagrama, mapa de quem escreve e lê, nem consulta de exemplo.
 
 A régua é a do pedido do Ramon: alguém que nunca viu o código precisa escrever uma consulta só lendo a documentação. Com o que existe hoje, essa pessoa não consegue. Ela teria que abrir 401 linhas de SQL, o `db.py`, e cinco documentos do escritório que ficam fora do repositório e discordam do banco em alguns pontos.

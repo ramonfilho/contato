@@ -10,8 +10,10 @@ O desenho fica fora deste repositório. Os caminhos estão em `docs/arquitetura.
 
 Estado em 05/11/2026 (ramo `banco/postgres-fase1`): o banco é Postgres, pelo psycopg 3 (`contato/db.py`), com a URL
 no segredo `banco_url` de cada instância, a trava consultiva por esquema em `db.escrever`, o id novo por `RETURNING id`,
-a pausa em `meta` e um esquema por teste no Postgres local de `scripts/postgres_teste.sh`. O SQLite ficou até a v0.2.1
-(`docs/banco_de_dados.md`, seção 1). A AWS (RDS em São Paulo) recebe a migração 0001 quando o banco existir.
+a pausa em `meta` e um esquema por teste no Postgres local de `scripts/postgres_teste.sh`. Desde a fase 3 do porte o código
+fala só Postgres (`%s`, `RETURNING id`, `rowcount`, a `Conexao` é a `psycopg.Connection`), sem camada de compatibilidade. O
+SQLite ficou até a v0.2.1, como histórico (`docs/banco_de_dados.md`, seção 1). A AWS (RDS em São Paulo) recebe a migração
+0001 quando o banco existir.
 
 Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco refeito, com 17 tabelas, 4 visões e 3 gatilhos, e `oportunidade` por órgão e produto. Configuração por instância, guarda de instância, banco em WAL com
 migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no

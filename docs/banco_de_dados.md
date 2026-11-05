@@ -8,7 +8,7 @@ Versão do esquema: **1** (revisão de 23/10/2026, consertada na tarde do mesmo 
 
 ### 1.1 Em 10 linhas
 
-1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS da AWS em São Paulo quando existir). Até 05/11/2026 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`, e o porte está em `contato/db.py`.
+1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS da AWS em São Paulo quando existir). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
 2- O desenho tem **17 tabelas**, **4 visões** e **3 gatilhos** (o que um gatilho é está no glossário). Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `porta` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
@@ -21,7 +21,7 @@ Versão do esquema: **1** (revisão de 23/10/2026, consertada na tarde do mesmo 
 
 ### 1.2 O diagrama das ligações
 
-Cada seta é uma chave estrangeira declarada no banco. O DBeaver e o DB Browser mostram as mesmas ligações.
+Cada seta é uma chave estrangeira declarada no banco. O DBeaver mostra as mesmas ligações.
 
 ```mermaid
 erDiagram
@@ -818,7 +818,7 @@ SELECT semana, oportunidades_quentes FROM gargalo ORDER BY semana DESC;
 
 ## 6. As consultas
 
-São as 15 perguntas da revisão (`docs/revisao_banco/02_lente_consultas.md`), mais a 4b e a 11b, escritas no esquema de hoje, e as 16 a 18 do conserto de 23/10 à tarde. Cada uma diz quantos JOINs pedia no esquema antigo e quantos pede agora. Todas rodam no DBeaver, no DB Browser e no `sqlite3` como estão. As que usam `date('now', '-3 hours')` respondem pelo dia de hoje no fuso de Brasília (a regra da seção 2, item 1).
+São as 15 perguntas da revisão (`docs/revisao_banco/02_lente_consultas.md`), mais a 4b e a 11b, escritas no esquema de hoje, e as 16 a 18 do conserto de 23/10 à tarde. Cada uma diz quantos JOINs pedia no esquema antigo e quantos pede agora. Todas rodam no DBeaver e no `psql` como estão. As que usam `contato_hoje()` respondem pelo dia de hoje no fuso de Brasília (a regra da seção 2, item 1).
 
 **1. Quem respondeu esta semana, por qual canal, e de que órgão e cidade?** (antes 3 JOINs e a resposta sem mensagem sumia, agora 3 LEFT JOINs que não perdem linha)
 
@@ -832,7 +832,7 @@ WHERE substr(r.recebida_em, 1, 10) >= date_trunc('week', contato_hoje())::date::
 ORDER BY r.recebida_em DESC;
 ```
 
-A expressão `date('now', '-3 hours', '-6 days', 'weekday 1')` é a segunda-feira desta semana: tira as 3 horas do fuso, volta 6 dias e anda até a próxima segunda (ou fica nela, se já for segunda).
+A expressão `date_trunc('week', contato_hoje())::date` é a segunda-feira desta semana: `contato_hoje()` é a data de Brasília (seção 2), e o `date_trunc('week', ...)` do Postgres volta até a segunda-feira (ou fica nela, se já for segunda).
 
 **2. Quantas cidades de Minas já têm um contato direto de secretário?** (antes 2 a 4 JOINs em duas tabelas que diziam a mesma coisa, agora nenhum)
 
@@ -937,7 +937,7 @@ LEFT JOIN destino d ON d.porta_id = COALESCE(r.porta_id, m.porta_id)
 WHERE r.classe = 'sair' AND r.tratada_em IS NULL;
 ```
 
-A primeira lista os pedidos. A segunda deve voltar vazia: ela mostra o "sair" que o caixa ainda não tratou. O SQL não vê o "sair" já tratado que ficou sem hash, porque o SQLite não calcula sha256. Essa conferência é o comando `conferir` logo abaixo (`nao_contatar.sair_sem_hash`), que sai com 1 e lista as respostas quando acha uma.
+A primeira lista os pedidos. A segunda deve voltar vazia: ela mostra o "sair" que o caixa ainda não tratou. O SQL não calcula o hash do endereço, e por isso não vê o "sair" já tratado que ficou sem hash. Essa conferência é o comando `conferir` logo abaixo (`nao_contatar.sair_sem_hash`), que sai com 1 e lista as respostas quando acha uma.
 
 **O comando pronto para você.** O hash da chave é calculado em Python, e por isso a pergunta "este e-mail ou esta pessoa pediu para sair?" tem um comando em Python, que normaliza o endereço, calcula o hash e procura, abrindo o banco só para leitura. Roda da pasta do repositório (`/Users/ramonmoreira/Desktop/bring_data/contato`):
 
@@ -1114,7 +1114,7 @@ WHERE r.porta_id IS NULL AND r.mensagem_id IS NULL
 ORDER BY r.recebida_em;
 ```
 
-Na venda, a lista é o que falta casar à mão. No partido, o `guarda_partido` apaga as que têm mais de 48 horas, com `DELETE FROM resposta WHERE porta_id IS NULL AND mensagem_id IS NULL AND julianday('now', '-3 hours') - julianday(substr(recebida_em, 1, 19)) > 2`. A que é de uma pessoa apagada já sumiu antes, pelo gatilho da ficha de `resposta`.
+Na venda, a lista é o que falta casar à mão. No partido, o `guarda_partido` apaga as que têm mais de 48 horas, com `DELETE FROM resposta WHERE porta_id IS NULL AND mensagem_id IS NULL AND recebida_em::timestamptz < now() - interval '2 days'` (a hora gravada leva o fuso `-03:00`, então a conversão para `timestamptz` compara o instante certo). A que é de uma pessoa apagada já sumiu antes, pelo gatilho da ficha de `resposta`.
 
 ## 7. Como conectar
 

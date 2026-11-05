@@ -40,14 +40,14 @@ O launchd roda o código que estiver no clone, e o deploy deixa o clone na tag (
 a trabalhar, `git checkout main`, sabendo que a rodada das 06:50 seguinte roda o que o clone tiver
 nessa hora.
 
-## O banco disse database is locked
+## O banco disse canceling statement due to lock timeout
 
-Dois processos tentaram escrever ao mesmo tempo e o segundo esperou mais de 30 segundos
-(`busy_timeout`). Veja se há dois jobs da mesma instância rodando com `ps aux | grep contato`,
-e espere o primeiro terminar. Se nenhum está rodando, a pasta de trava da rodada ficou para trás:
-`~/sistemas/venda/logs/.rodada_<job>.lock`, que o `scripts/rodada.sh` limpa sozinho depois de 120
-minutos, ou que você apaga com `rmdir`. Dois escritores juntos esperam a trava do SQLite em vez de
-cair: `tests/test_migracoes.py` prova isso com processos de verdade.
+Dois processos tentaram escrever ao mesmo tempo e o segundo esperou mais de 30 segundos pela trava
+consultiva de `db.escrever` (`lock_timeout`). Veja se há dois jobs da mesma instância rodando com
+`ps aux | grep contato`, e espere o primeiro terminar. Se nenhum está rodando, a pasta de trava da
+rodada ficou para trás: `~/sistemas/venda/logs/.rodada_<job>.lock`, que o `scripts/rodada.sh` limpa
+sozinho depois de 120 minutos, ou que você apaga com `rmdir`. Dois escritores juntos esperam a trava
+consultiva do Postgres em vez de cair: `tests/test_migracoes.py` prova isso com processos de verdade.
 
 ## Conferir os segredos
 
