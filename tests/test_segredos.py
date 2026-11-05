@@ -96,7 +96,7 @@ def test_conferir_diz_a_origem_e_nunca_o_valor(monkeypatch, capsys):
     for variavel in declarados.values():
         monkeypatch.setenv(variavel, "x")
     assert segredos.main(["conferir", "venda"]) == 0
-    assert "4 presentes, 0 ausentes" in capsys.readouterr().out
+    assert "5 presentes, 0 ausentes" in capsys.readouterr().out  # banco_url entrou em 05/11/2026
 
 
 def test_linha_de_comando_recusa_uso_errado(capsys):

@@ -1,7 +1,7 @@
 """Migrações e trava (roadmap 1.5): o esquema aplica do zero e só uma vez, dois processos escrevendo juntos
-esperam a trava em vez de cair com database is locked, e dois processos abrindo um banco novo ao mesmo
-tempo aplicam cada migração uma vez só. Os processos são de verdade (subprocess), não threads."""
-import sqlite3
+esperam a trava consultiva em vez de cair, e dois processos abrindo um banco novo ao mesmo tempo aplicam cada
+migração uma vez só. Os processos são de verdade (subprocess), não threads, e desde 05/11/2026 (fase 1 do porte)
+escrevem no mesmo esquema do Postgres de teste, pela URL que a fixture banco_url dá."""
 import subprocess
 import sys
 
@@ -12,8 +12,8 @@ from contato import db
 ESCRITOR = r"""
 import sys
 from contato import db
-instancia, caminho, prefixo, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
-con = db.conectar(instancia, caminho)
+instancia, url, prefixo, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+con = db.conectar(instancia, url)
 for i in range(n):
     with db.escrever(con):
         con.execute(
@@ -25,11 +25,11 @@ print("ok", prefixo, n)
 """
 
 
-def _escritores(caminho, linhas, quantos=2):
+def _escritores(url, linhas, quantos=2):
     """Lança `quantos` processos ao mesmo tempo, cada um gravando `linhas` municípios no mesmo banco."""
     procs = [
         subprocess.Popen(
-            [sys.executable, "-c", ESCRITOR, "venda", str(caminho), str(k), str(linhas)],
+            [sys.executable, "-c", ESCRITOR, "venda", url, str(k), str(linhas)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -43,12 +43,13 @@ def _escritores(caminho, linhas, quantos=2):
     return resultados
 
 
-def _conferir(caminho, resultados, esperado):
+def _conferir(url, resultados, esperado):
     for codigo, saida, erro in resultados:
         assert codigo == 0, erro
         assert "locked" not in erro.lower()
+        assert "deadlock" not in erro.lower()
         assert saida.startswith("ok")
-    con = db.conectar("venda", caminho)
+    con = db.conectar("venda", url)
     try:
         assert con.execute("SELECT COUNT(*) FROM municipio").fetchone()[0] == esperado
         total = len(db.listar_migracoes())
@@ -59,21 +60,18 @@ def _conferir(caminho, resultados, esperado):
         con.close()
 
 
-def test_dois_processos_escrevendo_juntos_nao_dao_database_is_locked(tmp_path):
-    caminho = tmp_path / "venda.db"
-    db.conectar("venda", caminho).close()
-    _conferir(caminho, _escritores(caminho, 300, quantos=2), 600)
+def test_dois_processos_escrevendo_juntos_nao_se_atropelam(banco_url):
+    db.conectar("venda", banco_url).close()
+    _conferir(banco_url, _escritores(banco_url, 300, quantos=2), 600)
 
 
-def test_tres_processos_abrindo_um_banco_novo_ao_mesmo_tempo(tmp_path):
+def test_tres_processos_abrindo_um_banco_novo_ao_mesmo_tempo(banco_url):
     """A primeira rodada de todas: ninguém aplicou o esquema ainda, e a versão é relida sob a trava."""
-    caminho = tmp_path / "venda.db"
-    assert not caminho.exists()
-    _conferir(caminho, _escritores(caminho, 60, quantos=3), 180)
+    _conferir(banco_url, _escritores(banco_url, 60, quantos=3), 180)
 
 
-def test_migracao_aplica_do_zero_e_so_uma_vez(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def test_migracao_aplica_do_zero_e_so_uma_vez(banco_url):
+    con = db.conectar("venda", banco_url)
     total = len(db.listar_migracoes())
     assert total >= 1
     assert db.versao_atual(con) == total
@@ -84,22 +82,22 @@ def test_migracao_aplica_do_zero_e_so_uma_vez(tmp_path):
     con.close()
 
 
-def test_declaracoes_separa_por_ponto_e_virgula_e_entende_trigger_e_texto():
+def test_declaracoes_separa_por_ponto_e_virgula_e_entende_funcao_e_texto():
     sql = (
         "-- cabecalho\n"
-        "CREATE TABLE a (id INTEGER);  -- comentario no fim da linha\n"
+        "CREATE TABLE a (id INTEGER);  -- comentario no fim da linha; com ponto e virgula\n"
         "\n"
-        "CREATE TRIGGER t BEFORE INSERT ON a\n"
+        "CREATE FUNCTION f() RETURNS TRIGGER LANGUAGE plpgsql AS $$\n"
         "BEGIN\n"
-        "  SELECT RAISE(ABORT, 'ponto;e;virgula no texto');\n"
-        "END;\n"
+        "  RAISE EXCEPTION 'ponto;e;virgula no texto';\n"
+        "END $$;\n"
         "-- fim\n"
     )
     itens = db.declaracoes(sql)
     assert len(itens) == 2
-    assert itens[0].splitlines()[-1].startswith("CREATE TABLE a") or "CREATE TABLE a" in itens[0]
-    assert "CREATE TRIGGER t" in itens[1]
-    assert itens[1].rstrip().endswith("END;")
+    assert "CREATE TABLE a" in itens[0]
+    assert "CREATE FUNCTION f" in itens[1]
+    assert itens[1].rstrip().endswith("END $$;")
 
 
 def test_declaracoes_recusa_sql_sem_ponto_e_virgula_no_fim():
@@ -108,12 +106,12 @@ def test_declaracoes_recusa_sql_sem_ponto_e_virgula_no_fim():
     assert db.declaracoes("-- so comentario\n\n") == []
 
 
-def test_migracao_sem_ponto_e_virgula_no_fim_nao_entra(tmp_path):
+def test_migracao_sem_ponto_e_virgula_no_fim_nao_entra(banco_url, tmp_path):
     pasta = tmp_path / "migrations"
     pasta.mkdir()
     (pasta / "0001_init.sql").write_text("CREATE TABLE a (id INTEGER)", encoding="utf-8")
     with pytest.raises(db.MigracaoInvalida):
-        db.conectar("venda", tmp_path / "venda.db", pasta_migracoes=pasta)
+        db.conectar("venda", banco_url, pasta_migracoes=pasta)
 
 
 def _base(con):
@@ -124,9 +122,9 @@ def _base(con):
         )
 
 
-def test_0001_do_zero_da_a_versao_1_e_pessoa_exige_cidade_ou_orgao(tmp_path):
+def test_0001_do_zero_da_a_versao_1_e_pessoa_exige_cidade_ou_orgao(banco_url):
     """O aceite da 2.5, no esquema revisto: pessoa sem cidade e sem órgão é recusada (a cidade traz a UF)."""
-    con = db.conectar("venda", tmp_path / "venda.db")
+    con = db.conectar("venda", banco_url)
     assert db.versao_atual(con) == 1
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
     assert nomes == ["init"]
@@ -142,31 +140,31 @@ def test_0001_do_zero_da_a_versao_1_e_pessoa_exige_cidade_ou_orgao(tmp_path):
         ),
         "INSERT INTO pessoa (ibge, nome, papel_publico, fonte) VALUES ('9999999', 'Cidade que nao existe', 'vereador', 'sapl')",
         "INSERT INTO pessoa (ibge, nome, papel_publico, fonte) VALUES ('3106200', 'Grafia errada', 'secretaria', 'sapl')",
+        "INSERT INTO pessoa (ibge, nome, papel_publico, fonte, data_ato) VALUES ('3106200', 'Data torta', 'vereador', 'sapl', '2026-13-45')",
     )
     for sql in recusadas:
-        with pytest.raises(sqlite3.IntegrityError), db.escrever(con):
+        with pytest.raises(db.IntegrityError), db.escrever(con):
             con.execute(sql)
     assert con.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 2
     assert not con.in_transaction
     con.close()
 
 
-def test_banco_do_esquema_antigo_e_recusado(tmp_path):
+def test_banco_do_esquema_antigo_e_recusado(banco_url):
     """Um banco na versão 2 (o esquema de 37 tabelas) não roda com o código de uma migração só."""
-    caminho = tmp_path / "venda.db"
-    con = db.conectar("venda", caminho)
+    con = db.conectar("venda", banco_url)
     with db.escrever(con):
         con.execute("INSERT INTO schema_version (versao, nome, aplicada_em) VALUES (2, 'contato', '2026-10-22')")
     with pytest.raises(db.MigracaoInvalida):
         db.migrar(con)
     con.close()
     with pytest.raises(db.MigracaoInvalida):
-        db.conectar("venda", caminho)
+        db.conectar("venda", banco_url)
 
 
-def test_a_mesma_porta_nao_entra_duas_vezes_e_toda_porta_tem_um_dono(tmp_path):
+def test_a_mesma_porta_nao_entra_duas_vezes_e_toda_porta_tem_um_dono(banco_url):
     """A captura pode rodar de novo (levantamento.para_orgao, roadmap 3.6) sem duplicar porta."""
-    con = db.conectar("venda", tmp_path / "venda.db")
+    con = db.conectar("venda", banco_url)
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte) VALUES (1, '11111111000111', 'Ana', 'secretario', 'pncp')")
@@ -181,9 +179,11 @@ def test_a_mesma_porta_nao_entra_duas_vezes_e_toda_porta_tem_um_dono(tmp_path):
         "INSERT INTO porta (canal, endereco, origem) VALUES ('email', 'sem.dono@x.gov.br', 'portal')",
         "INSERT INTO porta (cnpj_orgao, pessoa_id, canal, endereco, origem) VALUES ('11111111000111', 1, 'email', 'dois@x.gov.br', 'portal')",
         "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (1, 'e-mail', 'grafia@x.gov.br', 'portal')",
+        "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (1, 'email', 'Maiuscula@x.gov.br', 'portal')",
+        "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (1, 'whatsapp', '+5531999990000', 'portal')",
     )
     for sql in recusadas:
-        with pytest.raises(sqlite3.IntegrityError), db.escrever(con):
+        with pytest.raises(db.IntegrityError), db.escrever(con):
             con.execute(sql)
     assert con.execute("SELECT COUNT(*) FROM porta").fetchone()[0] == 2
     destinos = con.execute("SELECT cnpj_orgao, cidade, uf FROM destino ORDER BY porta_id").fetchall()
@@ -191,9 +191,9 @@ def test_a_mesma_porta_nao_entra_duas_vezes_e_toda_porta_tem_um_dono(tmp_path):
     con.close()
 
 
-def test_apagar_a_pessoa_apaga_portas_mensagens_e_respostas(tmp_path):
+def test_apagar_a_pessoa_apaga_portas_mensagens_e_respostas(banco_url):
     """O prazo de guarda do partido (pessoa.eliminar_em): um DELETE em pessoa leva tudo o que é dela."""
-    con = db.conectar("partido", tmp_path / "partido.db")
+    con = db.conectar("partido", banco_url)
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte, eliminar_em) VALUES (5, '3106200', 'Caio', 'nao_eleito', 'tse_2024', '2026-12-01')")
@@ -211,22 +211,49 @@ def test_apagar_a_pessoa_apaga_portas_mensagens_e_respostas(tmp_path):
     con.close()
 
 
-def test_nenhuma_coluna_de_cpf_titulo_ou_doacao(tmp_path):
+def test_o_gatilho_da_resposta_recusa_a_porta_de_outro_dono(banco_url):
+    """Os gatilhos em plpgsql: a resposta casada só entra pela porta da mensagem ou por outra porta da mesma pessoa."""
+    con = db.conectar("venda", banco_url)
+    _base(con)
+    with db.escrever(con):
+        con.execute("INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte) VALUES (1, '11111111000111', 'Ana', 'secretario', 'pncp')")
+        con.execute("INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte) VALUES (2, '11111111000111', 'Bia', 'diretor', 'pncp')")
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (1, 1, 'email', 'ana@x.gov.br', 'pncp')")
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (2, 1, 'email', 'ana.outra@x.gov.br', 'pncp')")
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (3, 2, 'email', 'bia@x.gov.br', 'pncp')")
+        con.execute(
+            "INSERT INTO mensagem (id, chave_envio, porta_id, passo, texto, gerado_por, criada_em) "
+            "VALUES (1, ?, 1, 'primeira', 'Oi', 'modelo', '2026-10-23T10:00:00-03:00')",
+            ("b" * 64,),
+        )
+        con.execute("INSERT INTO resposta (mensagem_id, porta_id, texto, recebida_em) VALUES (1, 2, 'da outra porta dela', '2026-10-24T10:00:00-03:00')")
+    with pytest.raises(db.IntegrityError), db.escrever(con):
+        con.execute("INSERT INTO resposta (mensagem_id, porta_id, texto, recebida_em) VALUES (1, 3, 'de outra pessoa', '2026-10-24T10:00:00-03:00')")
+    with pytest.raises(db.IntegrityError), db.escrever(con):
+        con.execute("UPDATE resposta SET porta_id = 3 WHERE mensagem_id = 1")
+    assert con.execute("SELECT COUNT(*) FROM resposta").fetchone()[0] == 1
+    con.close()
+
+
+def test_nenhuma_coluna_de_cpf_titulo_ou_doacao(novo_banco_url):
     """A linha legal do desenho (seção 9 de 21/10), conferida em todas as tabelas dos dois bancos."""
     for instancia in ("venda", "partido"):
-        con = db.conectar(instancia, tmp_path / f"{instancia}.db")
+        con = db.conectar(instancia, novo_banco_url())
         for tabela in db.tabelas(con):
-            for coluna in con.execute(f"PRAGMA table_info({tabela})"):
-                nome = str(coluna[1]).lower()
+            for coluna in db.colunas(con, tabela):
+                nome = coluna.lower()
                 assert not any(proibido in nome for proibido in ("cpf", "titulo", "eleitor", "doacao")), (tabela, nome)
         con.close()
 
 
-def test_visoes_de_batimento_calendario_e_gargalo(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def test_visoes_de_batimento_calendario_e_gargalo(banco_url):
+    con = db.conectar("venda", banco_url)
     _base(con)
     with db.escrever(con):
-        con.execute("INSERT OR REPLACE INTO meta (chave, valor) VALUES ('calendario.inicio_onda_1', '2026-11-30')")
+        con.execute(
+            "INSERT INTO meta (chave, valor) VALUES ('calendario.inicio_onda_1', '2026-11-30') "
+            "ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor"
+        )
         con.execute("UPDATE municipio SET onda = 1, nota = 8.5 WHERE ibge = '3106200'")
         for produto in ("atendimento", "ouvidoria"):
             con.execute(
