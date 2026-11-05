@@ -45,11 +45,11 @@ def _porta(con, pessoa_id=7, endereco="ana@exemplo.mg.gov.br"):
             "VALUES (?, '11111111000111', 'Ana Exemplo', 'secretario', 'dom_amm') ON CONFLICT DO NOTHING",
             (pessoa_id,),
         )
-        cursor = con.execute(
-            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (?, 'email', ?, 'dom_amm')",
+        linha = con.execute(
+            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (?, 'email', ?, 'dom_amm') RETURNING id",
             (pessoa_id, endereco),
-        )
-    return int(cursor.lastrowid)
+        ).fetchone()
+    return int(linha[0])
 
 
 def test_migracao_do_zero_cria_exatamente_as_tabelas_do_desenho(banco):

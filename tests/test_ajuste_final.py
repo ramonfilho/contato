@@ -1,6 +1,5 @@
 """O ajuste final de 23/10 (docs/revisao_banco/04_conferencia.md, seção 4): um teste por furo que as duas
 conferências acharam, com o caso que cada uma rodou e o resultado esperado."""
-import sqlite3
 
 import pytest
 
@@ -30,8 +29,8 @@ def _base(con, instancia="venda"):
 
 
 @pytest.fixture
-def venda(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def venda(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     _base(con)
     yield con
     con.close()
@@ -74,8 +73,8 @@ def test_sair_por_email_barra_whatsapp_e_instagram_da_pessoa(venda):
             instagram.registrar_interacao(venda, conta_id=2, tipo=tipo, perfil="ana.exemplo", **extra)
 
 
-def test_hash_da_pessoa_barra_seguiu_e_curtiu(tmp_path):
-    con = db.conectar("partido", tmp_path / "partido.db")
+def test_hash_da_pessoa_barra_seguiu_e_curtiu(novo_banco_url, tmp_path):
+    con = db.conectar("partido", novo_banco_url())
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte, liberado_em) VALUES (8, '3106200', 'José da Silva', 'nao_eleito', 'tse_2024', '2026-01-01')")
@@ -90,7 +89,7 @@ def test_hash_da_pessoa_barra_seguiu_e_curtiu(tmp_path):
 
 def test_endereco_fora_da_forma_e_recusado_e_dono_duplo_recebe_uma_vez(venda):
     for endereco in ("Atendimento@exemplo.mg.gov.br", "atendimento@exemplo.mg.gov.br ", "atendimento@exemplo.mg.gov.br\n"):
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(db.IntegrityError):
             venda.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES ('11111111000111', 'email', ?, 'site')", (endereco,))
     with db.escrever(venda):
         venda.execute("INSERT INTO porta (id, cnpj_orgao, canal, endereco, origem) VALUES (20, '22222222000122', 'email', 'ana@exemplo.mg.gov.br', 'site')")
@@ -116,14 +115,14 @@ def test_segunda_porta_passa_quando_a_primeira_devolveu(venda):
 def test_pessoa_da_mesma_fonte_nao_duplica(venda):
     sql = "INSERT INTO pessoa (ibge, nome, papel_publico, fonte, id_fonte) VALUES ('3106200', 'Bruno', 'nao_eleito', 'tse_2024', '130001')"
     venda.execute(sql)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         venda.execute(sql)
 
 
 # 6. a linha legal da Lei 9.504, art. 57-E
 
-def test_linha_legal_nos_dois_bancos(tmp_path, venda):
-    con = db.conectar("partido", tmp_path / "partido.db")
+def test_linha_legal_nos_dois_bancos(novo_banco_url, tmp_path, venda):
+    con = db.conectar("partido", novo_banco_url())
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte) VALUES (10, '11111111000111', 'Prefeito', 'prefeito', 'tse_2024')")
@@ -186,7 +185,7 @@ def test_consultas_11_e_13_sem_ex_secretaria_e_sem_empate(venda):
 def test_resposta_por_porta_de_outro_dono_e_recusada(venda):
     mensagem = envio.registrar(venda, porta_id=5, passo="primeira", texto="Bom dia")
     for porta in (6, 1):
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(db.IntegrityError):
             venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em) VALUES (?, ?, ?)", (mensagem, porta, AGORA))
     pessoal = envio.registrar(venda, porta_id=1, passo="primeira", texto="Bom dia")
     venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em) VALUES (?, 2, ?)", (pessoal, AGORA))
@@ -196,7 +195,7 @@ def test_resposta_por_porta_de_outro_dono_e_recusada(venda):
 
 def test_apagar_porta_guarda_o_sair_nao_tratado_e_recusa_remetente_sujo(venda):
     for sujo in ("31 99999 0000", "ana@exemplo.mg.gov.br\n", "@ana", "Ana@x.com"):
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(db.IntegrityError):
             venda.execute("INSERT INTO resposta (remetente, recebida_em) VALUES (?, ?)", (sujo, AGORA))
     with db.escrever(venda):
         venda.execute("INSERT INTO resposta (remetente, recebida_em, classe) VALUES ('31999990000', ?, 'sair')", (AGORA,))
@@ -220,11 +219,11 @@ def test_apagar_pessoa_leva_instagram_e_grava_hash(venda):
 
 # 12. o hash do telefone é estável e a CLI reconhece o número
 
-def test_telefone_tem_uma_forma_so(tmp_path):
+def test_telefone_tem_uma_forma_so(novo_banco_url, tmp_path):
     formas = ["+55 (31) 99999-0000", "31 99999-0000", "5531999990000", "3199990000", "55 31 9999-0000"]
     assert {nao_contatar.normalizar_endereco(forma, "whatsapp") for forma in formas} == {"31999990000"}
     assert nao_contatar.chave_endereco("+55 31 99999-0000") == nao_contatar.chave_endereco("31999990000", "telefone")
-    caminho = tmp_path / "venda.db"
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     nao_contatar.gravar(con, nao_contatar.chave_endereco("31999990000", "whatsapp"), "endereco", "pediu_sair")
     con.close()
@@ -241,7 +240,7 @@ def test_hora_fora_de_menos_tres_e_data_torta_sao_recusadas(venda):
         ("INSERT INTO seguidores_dia (conta_id, dia, seguidores, lido_em) VALUES (2, ?, 1, '2026-12-02T10:00:00-03:00')", "abcdefghij"),
         ("UPDATE conta_envio SET aquecimento_inicio = ? WHERE id = 1", "semana que vem"),
     ):
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(db.IntegrityError):
             venda.execute(sql, (valor,))
 
 
@@ -256,7 +255,7 @@ def test_regras_do_aquecimento(venda):
     with pytest.raises(instagram.InteracaoRecusada):
         instagram.registrar_interacao(venda, conta_id=2, tipo="deixou_de_seguir", perfil="nunca.seguida")
     instagram.registrar_interacao(venda, conta_id=2, tipo="curtiu", perfil="prefeitura", post_url="https://www.instagram.com/p/A/")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         instagram.registrar_interacao(venda, conta_id=2, tipo="curtiu", perfil="prefeitura", post_url="https://www.instagram.com/p/A/")
     seguiu = venda.execute("SELECT id FROM interacao_instagram WHERE tipo = 'seguiu'").fetchone()[0]
     with pytest.raises(instagram.InteracaoRecusada):
@@ -274,7 +273,7 @@ def test_regras_do_aquecimento(venda):
 
 # 15. a oportunidade confere instância, catálogo e quem compra
 
-def test_oportunidade_confere_catalogo_e_quem_compra(venda, tmp_path):
+def test_oportunidade_confere_catalogo_e_quem_compra(novo_banco_url, venda, tmp_path):
     assert oportunidade.criar(venda, cnpj_orgao="11111111000111", produto="atendimento") > 0
     for kwargs in (
         {"ibge": "3106200"},
@@ -285,9 +284,9 @@ def test_oportunidade_confere_catalogo_e_quem_compra(venda, tmp_path):
     ):
         with pytest.raises(oportunidade.OportunidadeRecusada):
             oportunidade.criar(venda, **kwargs)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         venda.execute("INSERT INTO oportunidade (cnpj_orgao, produto, etapa, criada_em) VALUES ('11111111000111', 'camara', 'anotada_sgip', ?)", (AGORA,))
-    con = db.conectar("partido", tmp_path / "partido.db")
+    con = db.conectar("partido", novo_banco_url())
     _base(con)
     with pytest.raises(oportunidade.OportunidadeRecusada):
         oportunidade.criar(con, cnpj_orgao="11111111000111", produto="atendimento")
@@ -317,10 +316,10 @@ def test_detalhes_do_calendario_e_das_restricoes(venda):
     with db.escrever(venda):
         venda.execute("UPDATE meta SET valor = '2026-12-01' WHERE chave = 'calendario.inicio_onda_1'")
     assert venda.execute("SELECT semana_venda FROM calendario_cidade").fetchone()[0] == "2026-11-30"
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         venda.execute("INSERT INTO conta_envio (canal, identificador) VALUES ('email', 'VENDAS@exemplo.com.br ')")
     mensagem = envio.registrar(venda, porta_id=5, passo="primeira", texto="Bom dia")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         venda.execute("UPDATE mensagem SET tentativas = 9 WHERE id = ?", (mensagem,))
     with db.escrever(venda):
         venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em, classe, tratada_em) VALUES (?, 5, ?, 'sair', ?)",

@@ -5,7 +5,6 @@ As portas são gravadas direto no banco de teste, como as fontes da fase 0 grava
 institucional e origem receita, e ordem fica nula). Nada aqui usa rede. Nenhum nome de teste cita uma instância,
 porque o caminho do tmp_path leva o nome do teste e a guarda leria a palavra."""
 import datetime as dt
-import sqlite3
 
 import pytest
 
@@ -44,8 +43,8 @@ def _pessoal(con, porta_id, pessoa_id, endereco, canal="email"):
 
 
 @pytest.fixture
-def banco(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def banco(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     _cidade(con)
     yield con
     con.close()
@@ -93,8 +92,8 @@ def _captura(cnpj=CNPJ):
     return corpo
 
 
-def test_primeira_captura_cria_porta_antes_de_mensagem(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
+def test_primeira_captura_cria_porta_antes_de_mensagem(novo_banco_url, tmp_path, capsys):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
     assert con.execute("SELECT COUNT(*) FROM porta").fetchone()[0] == 0
@@ -113,8 +112,8 @@ def test_primeira_captura_cria_porta_antes_de_mensagem(tmp_path, capsys):
     con.close()
 
 
-def test_job_que_nao_e_captura_deixa_para_a_rodada_das_oito(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
+def test_job_que_nao_e_captura_deixa_para_a_rodada_das_oito(novo_banco_url, tmp_path, capsys):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
     assert base.executar("outro", _captura(), ["--instancia", "venda", "--banco", str(caminho)]) == 0
@@ -128,15 +127,15 @@ def test_job_que_nao_e_captura_deixa_para_a_rodada_das_oito(tmp_path, capsys):
     con.close()
 
 
-def test_ordem_que_cai_nao_derruba_a_captura(tmp_path, capsys, monkeypatch):
+def test_ordem_que_cai_nao_derruba_a_captura(novo_banco_url, tmp_path, capsys, monkeypatch):
     """O banco travou na hora de ordenar: a captura já está gravada, a linha de runs fica ok com os itens dela, e a
     rodada das 08:00 ordena depois."""
-    caminho = tmp_path / "venda.db"
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
 
     def trava(con):
-        raise sqlite3.OperationalError("database is locked")
+        raise db.OperationalError("database is locked")
 
     monkeypatch.setattr(levantamento, "ordenar_pendentes", trava)
     assert base.executar("carga_fontes", _captura(), ["--instancia", "venda", "--banco", str(caminho)]) == 0
@@ -149,8 +148,8 @@ def test_ordem_que_cai_nao_derruba_a_captura(tmp_path, capsys, monkeypatch):
     con.close()
 
 
-def test_leitor_novo_passa_captura(tmp_path):
-    caminho = tmp_path / "venda.db"
+def test_leitor_novo_passa_captura(novo_banco_url, tmp_path):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
     assert base.executar("leitor_novo", _captura(), ["--instancia", "venda", "--banco", str(caminho)], captura=True) == 0

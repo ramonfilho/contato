@@ -9,14 +9,14 @@ que deveria ter rodado ontem e não tem ultima_ok de ontem).
 """
 from __future__ import annotations
 
-import sqlite3
+from contato import db
 
 
-def ler(con: sqlite3.Connection, job: str, instancia: str) -> sqlite3.Row | None:
+def ler(con: db.Conexao, job: str, instancia: str) -> db.Linha | None:
     return con.execute("SELECT * FROM heartbeat WHERE job = ? AND instancia = ?", (job, instancia)).fetchone()
 
 
-def do_dia(con: sqlite3.Connection, job: str, instancia: str, dia: str) -> bool:
+def do_dia(con: db.Conexao, job: str, instancia: str, dia: str) -> bool:
     """True quando a última rodada boa do job foi no dia pedido (AAAA-MM-DD)."""
     linha = ler(con, job, instancia)
     return linha is not None and linha["ultima_ok"] is not None and str(linha["ultima_ok"]).startswith(dia)

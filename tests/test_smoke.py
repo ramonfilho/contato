@@ -4,7 +4,7 @@ import re
 import pytest
 
 import contato
-from contato import config, segredos
+from contato import config, db, segredos
 
 
 def test_versao_do_pacote_tem_tres_numeros():
@@ -15,7 +15,8 @@ def test_versao_do_pacote_tem_tres_numeros():
 def test_cada_instancia_carrega_sem_segredo(nome):
     cfg = config.carregar(nome)
     assert cfg.instancia == nome
-    assert cfg.banco.name == f"{nome}.db"
+    assert "banco" not in cfg.dados["caminhos"]  # a URL do Postgres e o segredo banco_url, nunca um caminho
+    assert cfg.dados["segredos"]["banco_url"] == f"CONTATO_{nome.upper()}_BANCO_URL"
     assert cfg.dados["uf"] == "MG"
     assert cfg.dados["envio"]["teto_dia_frios"] > 0
     assert cfg.dados["envio"]["tentativas_max"] == 3
@@ -27,7 +28,7 @@ def test_cada_instancia_carrega_sem_segredo(nome):
 def test_as_duas_instancias_nao_compartilham_banco_nem_palavras():
     venda = config.carregar("venda")
     partido = config.carregar("partido")
-    assert venda.banco != partido.banco
+    assert venda.dados["segredos"]["banco_url"] != partido.dados["segredos"]["banco_url"]
     assert venda.dados["caminhos"]["perfil_navegador"] != partido.dados["caminhos"]["perfil_navegador"]
     assert "partido" in [p.lower() for p in venda.palavras_barradas]
     assert "bring data" in [p.lower() for p in partido.palavras_barradas]
@@ -103,12 +104,14 @@ def test_keychain_fora_do_mac_devolve_none(monkeypatch):
     assert config._keychain("venda", "anthropic") is None
 
 
-def test_pausado_le_o_motivo(tmp_path):
-    (tmp_path / "venda.toml").write_text(
-        f'instancia = "venda"\n[caminhos]\nbanco = "{tmp_path / "venda.db"}"\n[segredos]\n',
-        encoding="utf-8",
-    )
-    cfg = config.carregar("venda", pasta=tmp_path)
-    assert cfg.pausado is None
-    (tmp_path / "PAUSADO").write_text("viagem ate 30/10\n", encoding="utf-8")
-    assert cfg.pausado == "viagem ate 30/10"
+def test_pausado_le_o_motivo(banco_url):
+    """A pausa mora em meta (fase 2 do porte, 05/11/2026), no lugar do arquivo PAUSADO ao lado do banco."""
+    con = db.conectar("venda", banco_url)
+    assert db.pausado(con) is None
+    db.pausar(con, "viagem ate 30/10")
+    assert db.pausado(con) == "viagem ate 30/10"
+    db.pausar(con, "   ")
+    assert db.pausado(con) == "sem motivo escrito"
+    db.retomar(con)
+    assert db.pausado(con) is None
+    con.close()

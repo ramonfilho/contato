@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
-import sqlite3
 from collections.abc import Iterable
 from typing import NamedTuple
 
@@ -133,7 +132,7 @@ def _saiu_do_cargo(porta, dia: dt.date) -> bool:
     return porta["pessoa_id"] is not None and porta["cargo_ate"] is not None and str(porta["cargo_ate"]) <= dia.isoformat()
 
 
-def degrau(porta: sqlite3.Row | dict, hoje: str | dt.date | None = None) -> int:
+def degrau(porta: db.Linha | dict, hoje: str | dt.date | None = None) -> int:
     """A posição da porta em DEGRAUS (0 é o atendimento). porta traz canal, setor, pessoa_id, papel_publico e cargo_ate.
     hoje (o padrão é o dia de db.agora_iso) decide se a pessoa já deixou o cargo, como em proxima_porta."""
     if _saiu_do_cargo(porta, _hoje(hoje)):
@@ -156,7 +155,7 @@ def _chave(porta, dia: dt.date) -> tuple[int, int, int]:
     return (degrau(porta, dia), canal, int(porta["id"]))
 
 
-def _gravar_ordem(con: sqlite3.Connection, portas: Iterable) -> list[int]:
+def _gravar_ordem(con: db.Conexao, portas: Iterable) -> list[int]:
     """Ordena as portas de um dono e grava ordem de 1 em diante, só onde o número mudou. Devolve os ids na ordem."""
     dia = _hoje(None)
     fila = sorted(portas, key=lambda porta: _chave(porta, dia))
@@ -167,7 +166,7 @@ def _gravar_ordem(con: sqlite3.Connection, portas: Iterable) -> list[int]:
     return [int(porta["id"]) for porta in fila]
 
 
-def _portas_do_orgao(con: sqlite3.Connection, cnpj: str) -> list[sqlite3.Row]:
+def _portas_do_orgao(con: db.Conexao, cnpj: str) -> list[db.Linha]:
     """As portas de equipe do órgão e as portas pessoais de quem trabalha nele. São duas consultas em vez de um OR.
     A primeira acha as portas de equipe pelo idx_porta_orgao_unica (cnpj_orgao na frente). A segunda não tem
     índice próprio, porque pessoa.cnpj_orgao não tem (criar um pede migração nova): no plano do SQLite ela percorre
@@ -181,14 +180,14 @@ def _portas_do_orgao(con: sqlite3.Connection, cnpj: str) -> list[sqlite3.Row]:
     return equipe + pessoais
 
 
-def para_orgao(con: sqlite3.Connection, cnpj: str) -> list[int]:
+def para_orgao(con: db.Conexao, cnpj: str) -> list[int]:
     """Junta as portas do órgão e das pessoas dele, ordena pelo Permaneo e grava porta.ordem. Devolve os ids na
     ordem (lista vazia quando o órgão ainda não tem porta). Rodar de novo não muda nada."""
     with db.escrever(con):  # a leitura fica dentro da trava, como em ordenar_pendentes
         return _gravar_ordem(con, _portas_do_orgao(con, cnpj))
 
 
-def para_pessoa(con: sqlite3.Connection, pessoa_id: int) -> list[int]:
+def para_pessoa(con: db.Conexao, pessoa_id: int) -> list[int]:
     """A fila da pessoa sem órgão (a do TSE no partido, que só tem a cidade). Pessoa com órgão entra na fila dele."""
     linhas = con.execute(
         f"SELECT {COLUNAS} FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.pessoa_id = ?", (pessoa_id,)
@@ -198,7 +197,7 @@ def para_pessoa(con: sqlite3.Connection, pessoa_id: int) -> list[int]:
     return _gravar_ordem(con, linhas)
 
 
-def ordenar_pendentes(con: sqlite3.Connection) -> int:
+def ordenar_pendentes(con: db.Conexao) -> int:
     """Ordena a fila de todo dono que tem porta com ordem nula, numa transação só. Devolve quantas portas estavam
     sem ordem. É o que o job de captura chama ao fim da rodada e o que a rodada das 08:00 roda.
 
@@ -214,7 +213,7 @@ def ordenar_pendentes(con: sqlite3.Connection) -> int:
         pessoas = {int(linha["pessoa_id"]) for linha in pendentes if linha["orgao"] is None}
         if not orgaos and not pessoas:
             return 0
-        grupos: dict[tuple[str, str | int], list[sqlite3.Row]] = {}
+        grupos: dict[tuple[str, str | int], list[db.Linha]] = {}
         for porta in con.execute(f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id"):
             orgao = porta["cnpj_orgao"] if porta["cnpj_orgao"] is not None else porta["orgao_da_pessoa"]
             dono = ("orgao", str(orgao)) if orgao is not None else ("pessoa", int(porta["pessoa_id"]))
@@ -228,15 +227,15 @@ def ordenar_pendentes(con: sqlite3.Connection) -> int:
 
 # 3. A porta que abre agora
 
-def _por_porta(linhas) -> dict[int, list[sqlite3.Row]]:
-    saida: dict[int, list[sqlite3.Row]] = {}
+def _por_porta(linhas) -> dict[int, list[db.Linha]]:
+    saida: dict[int, list[db.Linha]] = {}
     for linha in linhas:
         saida.setdefault(int(linha["porta_id"]), []).append(linha)
     return saida
 
 
 def proxima_porta(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     cnpj: str,
     hoje: str | dt.date | None = None,
     prazo: int = PRAZO_DIAS_UTEIS,

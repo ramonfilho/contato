@@ -6,7 +6,6 @@ um conferidor falso escrito aqui, e nenhum teste usa rede. O bloco 3 também pro
 releitura que aceita o nulo, a resposta fora do contrato do conferidor, a recusa da transação aberta e a
 gravação à mão do runbook igual à da reconciliação."""
 import datetime as dt
-import sqlite3
 
 import pytest
 
@@ -29,8 +28,8 @@ def _base(con):
 
 
 @pytest.fixture
-def venda(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def venda(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     _base(con)
     yield con
     con.close()
@@ -40,9 +39,9 @@ def _resposta(con, mensagem_id, referencia, texto):
     with db.escrever(con):
         return int(
             con.execute(
-                "INSERT INTO resposta (mensagem_id, porta_id, conta_id, referencia, texto, recebida_em) VALUES (?, 1, 1, ?, ?, ?)",
+                "INSERT INTO resposta (mensagem_id, porta_id, conta_id, referencia, texto, recebida_em) VALUES (?, 1, 1, ?, ?, ?) RETURNING id",
                 (mensagem_id, referencia, texto, db.agora_iso()),
-            ).lastrowid
+            ).fetchone()[0]
         )
 
 
@@ -83,7 +82,7 @@ def test_a_mesma_chave_nao_entra_duas_vezes(venda):
     with pytest.raises(envio.EnvioDuplicado):
         envio.registrar(venda, porta_id=2, passo="primeira", texto="Bom dia pelo outro e-mail")
     # o banco recusa sozinho, mesmo sem passar pelo registrar
-    with pytest.raises(sqlite3.IntegrityError, match="chave_envio"):
+    with pytest.raises(db.IntegrityError, match="chave_envio"):
         venda.execute(
             "INSERT INTO mensagem (chave_envio, porta_id, passo, texto, gerado_por, criada_em) "
             "VALUES (?, 1, 'primeira', 'x', 'molde', ?)",
@@ -330,14 +329,14 @@ def test_reconciliar_recusa_a_transacao_aberta(venda):
     assert _linha(venda, mensagem)["estado"] == "enviando"
 
 
-# A gravação à mão do caso saiu, a mesma que o runbook manda rodar no sqlite3 (seção "Mensagem parada em
+# A gravação à mão do caso saiu, a mesma que o runbook manda rodar no psql (seção "Mensagem parada em
 # enviando", que entra no docs/runbook.md depois do merge da fase 0 e do login). Ela marca a porta por_tentar
 # como tentada, como _gravar_enviada, e a porta vem antes porque o filtro dela lê a mensagem ainda em enviando.
 SAIU_A_MAO = (
-    "UPDATE porta SET estado = 'tentada', tentada_em = (SELECT COALESCE(enviando_em, :agora) FROM mensagem WHERE id = :id) "
-    "WHERE id = (SELECT porta_id FROM mensagem WHERE id = :id AND estado = 'enviando') AND estado = 'por_tentar'",
-    "UPDATE mensagem SET estado = 'enviada', enviada_em = COALESCE(enviando_em, :agora), conferida = 1, "
-    "referencia = :referencia WHERE id = :id AND estado = 'enviando'",
+    "UPDATE porta SET estado = 'tentada', tentada_em = (SELECT COALESCE(enviando_em, %(agora)s) FROM mensagem WHERE id = %(id)s) "
+    "WHERE id = (SELECT porta_id FROM mensagem WHERE id = %(id)s AND estado = 'enviando') AND estado = 'por_tentar'",
+    "UPDATE mensagem SET estado = 'enviada', enviada_em = COALESCE(enviando_em, %(agora)s), conferida = 1, "
+    "referencia = %(referencia)s WHERE id = %(id)s AND estado = 'enviando'",
 )
 
 

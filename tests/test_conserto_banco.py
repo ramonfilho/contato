@@ -1,7 +1,6 @@
 """O conserto de 23/10 à tarde (docs/revisao_banco/03_o_que_mudou.md, seção 6): oportunidade por órgão e
 produto, várias respostas na mesma conversa sem envio duplicado, o aquecimento do Instagram, a resposta
 solta apagada junto com a pessoa, o Message-ID da resposta, o fuso único e o comando de quem pediu para sair."""
-import sqlite3
 
 import pytest
 
@@ -23,8 +22,8 @@ def _base(con, pessoa=True):
 
 
 @pytest.fixture
-def venda(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def venda(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     _base(con)
     yield con
     con.close()
@@ -44,7 +43,7 @@ def test_oportunidade_e_por_orgao_e_produto(venda):
         "INSERT INTO oportunidade (ibge, produto, criada_em) VALUES ('3106200', 'atendimento', 'x')",
         "INSERT INTO oportunidade (cnpj_orgao, produto, criada_em) VALUES ('11111111000111', 'Atendimento Novo', 'x')",
     ):
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(db.IntegrityError):
             venda.execute(sql)
     venda.execute("INSERT INTO oportunidade (ibge, criada_em) VALUES ('3106200', '2026-11-30T07:00:00-03:00')")
 
@@ -61,9 +60,9 @@ def _resposta(con, texto, referencia):
         return int(
             con.execute(
                 "INSERT INTO resposta (mensagem_id, porta_id, conta_id, referencia, texto, recebida_em) "
-                "VALUES (1, 1, 1, ?, ?, '2026-12-02T14:58:00-03:00')",
+                "VALUES (1, 1, 1, ?, ?, '2026-12-02T14:58:00-03:00') RETURNING id",
                 (referencia, texto),
-            ).lastrowid
+            ).fetchone()[0]
         )
 
 
@@ -98,7 +97,7 @@ def test_a_chave_da_resposta_e_a_conta_escrita_no_documento():
 def test_o_mesmo_message_id_nao_entra_duas_vezes(venda):
     envio.registrar(venda, porta_id=1, passo="primeira", texto="Bom dia")
     _resposta(venda, "Oi", "<a1@exemplo>")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         _resposta(venda, "Oi", "<a1@exemplo>")
 
 
@@ -107,8 +106,8 @@ def test_o_mesmo_message_id_nao_entra_duas_vezes(venda):
     [("email", "  Caio@Exemplo.com ", "caio@exemplo.com"), ("instagram", "@Caio.Exemplo", "caio.exemplo"),
      ("whatsapp", "+55 (31) 99999-0000", "31999990000")],
 )
-def test_apagar_a_pessoa_apaga_a_resposta_solta_dela(tmp_path, canal, endereco, remetente):
-    con = db.conectar("partido", tmp_path / "partido.db")
+def test_apagar_a_pessoa_apaga_a_resposta_solta_dela(novo_banco_url, tmp_path, canal, endereco, remetente):
+    con = db.conectar("partido", novo_banco_url())
     _base(con, pessoa=False)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte) VALUES (5, '3106200', 'Caio', 'nao_eleito', 'tse_2024')")
@@ -133,7 +132,7 @@ def test_instagram_eventos_e_curva_de_seguidores(venda):
     recebido = instagram.registrar_interacao(venda, conta_id=2, tipo="comentario_recebido", perfil="joao.exemplo", post_id=1,
                                              texto="Funciona na câmara?", referencia="c1")
     instagram.registrar_interacao(venda, conta_id=2, tipo="respondeu", perfil="joao.exemplo", post_id=1, pai_id=recebido, texto="Funciona.")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         instagram.registrar_interacao(venda, conta_id=2, tipo="respondeu", perfil="joao.exemplo", post_id=1, pai_id=recebido, texto="De novo")
     nao_contatar.gravar(venda, nao_contatar.chave_endereco("Bloqueado.Perfil", "instagram"), "endereco", "pediu_sair", canal="instagram")
     with pytest.raises(envio.NaoContatar):
@@ -148,8 +147,8 @@ def test_toda_data_sai_no_fuso_de_brasilia():
     assert agora.endswith("-03:00") and len(agora) == 25
 
 
-def test_comando_de_quem_pediu_para_sair(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
+def test_comando_de_quem_pediu_para_sair(novo_banco_url, tmp_path, capsys):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     nao_contatar.gravar(con, nao_contatar.chave_endereco("fulano@exemplo.com.br"), "endereco", "pediu_sair", canal="email", origem="resposta")
     nao_contatar.gravar(con, nao_contatar.chave_pessoa("José da Silva", "3106200"), "pessoa", "pediu_apagar")
@@ -162,4 +161,4 @@ def test_comando_de_quem_pediu_para_sair(tmp_path, capsys):
     assert nao_contatar.main(["venda", "listar", *banco]) == 0
     assert capsys.readouterr().out.count("pediu_") >= 3
     assert nao_contatar.main(["venda", "procurar", *banco]) == 2
-    assert nao_contatar.main(["venda", "listar", "--banco", str(tmp_path / "nao_existe.db")]) == 2
+    assert nao_contatar.main(["venda", "listar", "--banco", "postgresql://127.0.0.1:1/nao_existe"]) == 2

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 from pathlib import Path
 
 from contato import db
@@ -62,7 +61,7 @@ def ler_municipios(uf: str, pasta: Path) -> list[dict]:
     return sorted(saida, key=lambda m: m["ibge"])
 
 
-def carregar(con: sqlite3.Connection, municipios: list[dict]) -> int:
+def carregar(con: db.Conexao, municipios: list[dict]) -> int:
     """Grava a linha de cada cidade. Rodar de novo atualiza nome, população e região, e deixa sg_ue_tse, nota e onda como estão."""
     agora = db.agora_iso()
     with db.escrever(con):

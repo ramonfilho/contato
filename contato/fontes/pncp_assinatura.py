@@ -35,7 +35,6 @@ import random
 import re
 import shutil
 import socket
-import sqlite3
 import ssl
 import subprocess
 import tempfile
@@ -1077,7 +1076,7 @@ def assinaturas_pelo_modelo(
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def prefeituras(con: sqlite3.Connection, uf: str) -> dict[str, str]:
+def prefeituras(con: db.Conexao, uf: str) -> dict[str, str]:
     """{cnpj: nome da cidade} das prefeituras do banco na UF."""
     return {
         linha[0]: linha[1]
@@ -1089,14 +1088,14 @@ def prefeituras(con: sqlite3.Connection, uf: str) -> dict[str, str]:
     }
 
 
-def ja_lido(con: sqlite3.Connection, cnpj: str, url: str) -> bool:
+def ja_lido(con: db.Conexao, cnpj: str, url: str) -> bool:
     """O edital desta URL já deu pessoa deste órgão numa rodada anterior."""
     return con.execute(
         "SELECT 1 FROM pessoa WHERE fonte = ? AND cnpj_orgao = ? AND url_fonte = ? LIMIT 1", (FONTE, cnpj, url)
     ).fetchone() is not None
 
 
-def gravar(con: sqlite3.Connection, cnpj: str, assinaturas: list[Assinatura], email: str | None, url: str,
+def gravar(con: db.Conexao, cnpj: str, assinaturas: list[Assinatura], email: str | None, url: str,
            instancia: str = "venda") -> dict[str, int]:
     """Grava as pessoas (com o órgão, sem ibge) e o e-mail de licitação como porta do órgão. Rodar de novo atualiza.
     O endereço que já é porta do órgão por outra origem (a Receita, com setor institucional) fica como estava, com a
@@ -1178,7 +1177,7 @@ def baixar_edital(rede: Rede, cnpj: str, compras: list[dict], *, ler_texto: Call
 
 
 def levantar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     instancia: str,
     variavel_chave: str,
     *,

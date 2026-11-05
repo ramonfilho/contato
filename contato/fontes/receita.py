@@ -23,7 +23,6 @@ import io
 import json
 import os
 import re
-import sqlite3
 import zipfile
 from base64 import b64encode
 from collections import Counter
@@ -233,7 +232,7 @@ def montar_orgaos(
     return sorted(orgaos.values(), key=lambda o: o["cnpj"]), descartes
 
 
-def carregar(con: sqlite3.Connection, orgaos: list[dict], mes: str) -> dict[str, int]:
+def carregar(con: db.Conexao, orgaos: list[dict], mes: str) -> dict[str, int]:
     """Grava orgao e as portas de equipe. Rodar de novo atualiza razão e tipo, e deixa site, portal, ordem e estado da porta como estão."""
     agora = db.agora_iso()
     contagem: Counter = Counter()

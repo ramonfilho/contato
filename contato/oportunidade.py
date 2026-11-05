@@ -11,7 +11,6 @@ Sai o id da oportunidade, ou ValueError com o motivo.
 """
 from __future__ import annotations
 
-import sqlite3
 
 from contato import config, db
 
@@ -25,7 +24,7 @@ class OportunidadeRecusada(ValueError):
 
 
 def criar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     *,
     cnpj_orgao: str | None = None,
     ibge: str | None = None,
@@ -60,8 +59,8 @@ def criar(
     else:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
     with db.escrever(con):
-        cursor = con.execute(
-            "INSERT INTO oportunidade (cnpj_orgao, ibge, produto, etapa, criada_em) VALUES (?, ?, ?, ?, ?)",
+        linha = con.execute(
+            "INSERT INTO oportunidade (cnpj_orgao, ibge, produto, etapa, criada_em) VALUES (?, ?, ?, ?, ?) RETURNING id",
             (cnpj_orgao, ibge, produto, etapa, db.agora_iso()),
-        )
-    return int(cursor.lastrowid)
+        ).fetchone()
+    return int(linha[0])

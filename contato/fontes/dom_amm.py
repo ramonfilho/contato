@@ -37,7 +37,6 @@ import html
 import json
 import os
 import re
-import sqlite3
 import time
 import urllib.error
 import urllib.parse
@@ -807,30 +806,34 @@ SQL_INSERIR = (
     "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET cnpj_orgao = excluded.cnpj_orgao, "
     "ibge = excluded.ibge, lido_em = excluded.lido_em"
 )
+# No DO UPDATE do Postgres a coluna da linha que já existe leva o nome da tabela (pessoa.data_ato), porque o nome
+# solto é ambíguo com o da linha nova (excluded.data_ato). No SQLite o nome solto era o da linha existente.
 # A assinatura mais nova atualiza cargo e pasta só de quem não tem nomeação lida, e nunca mexe na data de saída.
 SQL_ASSINATURA = SQL_INSERIR + (
-    ", cargo = CASE WHEN data_ato IS NULL THEN excluded.cargo ELSE cargo END"
-    ", pasta = CASE WHEN data_ato IS NULL THEN excluded.pasta ELSE pasta END"
-    ", url_fonte = CASE WHEN data_ato IS NULL THEN excluded.url_fonte ELSE url_fonte END"
+    ", cargo = CASE WHEN pessoa.data_ato IS NULL THEN excluded.cargo ELSE pessoa.cargo END"
+    ", pasta = CASE WHEN pessoa.data_ato IS NULL THEN excluded.pasta ELSE pessoa.pasta END"
+    ", url_fonte = CASE WHEN pessoa.data_ato IS NULL THEN excluded.url_fonte ELSE pessoa.url_fonte END"
 )
 # A nomeação mais nova manda no cargo e na pasta, e reabre a pessoa que tinha saído antes dela.
-_NOMEACAO_MAIS_NOVA = "data_ato IS NULL OR excluded.data_ato >= data_ato"
+_NOMEACAO_MAIS_NOVA = "pessoa.data_ato IS NULL OR excluded.data_ato >= pessoa.data_ato"
 SQL_NOMEACAO = SQL_INSERIR + (
-    f", cargo = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.cargo ELSE cargo END"
-    f", pasta = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.pasta ELSE pasta END"
-    f", url_fonte = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.url_fonte ELSE url_fonte END"
-    ", cargo_ate = CASE WHEN cargo_ate IS NOT NULL AND cargo_ate <= excluded.data_ato THEN NULL ELSE cargo_ate END"
-    f", data_ato = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.data_ato ELSE data_ato END"
+    f", cargo = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.cargo ELSE pessoa.cargo END"
+    f", pasta = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.pasta ELSE pessoa.pasta END"
+    f", url_fonte = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.url_fonte ELSE pessoa.url_fonte END"
+    ", cargo_ate = CASE WHEN pessoa.cargo_ate IS NOT NULL AND pessoa.cargo_ate <= excluded.data_ato "
+    "THEN NULL ELSE pessoa.cargo_ate END"
+    f", data_ato = CASE WHEN {_NOMEACAO_MAIS_NOVA} THEN excluded.data_ato ELSE pessoa.data_ato END"
 )
 # A exoneração grava a data de saída, menos quando a pessoa foi nomeada de novo depois dela.
 SQL_EXONERACAO = SQL_INSERIR + (
-    ", cargo_ate = CASE WHEN (data_ato IS NULL OR data_ato <= excluded.cargo_ate) "
-    "AND (cargo_ate IS NULL OR cargo_ate < excluded.cargo_ate) THEN excluded.cargo_ate ELSE cargo_ate END"
+    ", cargo_ate = CASE WHEN (pessoa.data_ato IS NULL OR pessoa.data_ato <= excluded.cargo_ate) "
+    "AND (pessoa.cargo_ate IS NULL OR pessoa.cargo_ate < excluded.cargo_ate) THEN excluded.cargo_ate "
+    "ELSE pessoa.cargo_ate END"
 )
 SQL_POR_TIPO = {"nomeacao": SQL_NOMEACAO, "exoneracao": SQL_EXONERACAO, "assinatura": SQL_ASSINATURA}
 
 
-def carregar(con: sqlite3.Connection, instancia: str, materias: Iterable[dict] | None, uf: str = "MG") -> dict:
+def carregar(con: db.Conexao, instancia: str, materias: Iterable[dict] | None, uf: str = "MG") -> dict:
     """Grava os secretários das matérias. Rodar de novo, ou ler o mesmo ato duas vezes, não duplica.
 
     A linha é uma por fonte, cidade e chave_nome (id_fonte '3100203:MARINA ALVARES SILVA').

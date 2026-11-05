@@ -18,8 +18,8 @@ Gravar um bloqueio cancela na mesma transação as mensagens dela que estavam na
 Instagram confere o perfil e a pessoa dona dele antes de seguir, curtir ou comentar (contato/instagram.py).
 apagar_pessoa grava os hashes e apaga a pessoa numa transação só.
 
-Quem pediu para sair, consultado pelo Ramon sem código (o SQLite não calcula sha256, e este comando
-calcula e procura, abrindo o banco só para leitura):
+Quem pediu para sair, consultado pelo Ramon sem código (o hash é calculado aqui, em Python, e o comando
+procura abrindo o banco só para leitura):
 
     python -m contato.nao_contatar venda listar
     python -m contato.nao_contatar venda procurar fulano@exemplo.com.br
@@ -36,10 +36,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
-import sqlite3
 import sys
 import unicodedata
-from pathlib import Path
 
 from contato import db
 
@@ -96,7 +94,7 @@ def chave_pessoa(nome: str, ibge: str) -> str:
 
 
 def gravar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     chave_hash: str,
     tipo: str,
     motivo: str,
@@ -117,7 +115,7 @@ def gravar(
         cancelar_fila_barrada(con)
 
 
-def cancelar_fila_barrada(con: sqlite3.Connection) -> int:
+def cancelar_fila_barrada(con: db.Conexao) -> int:
     """Passa para falhou toda mensagem em fila ou enviando cuja porta está barrada. Devolve quantas."""
     pendentes = con.execute("SELECT id, porta_id FROM mensagem WHERE estado IN ('fila', 'enviando')").fetchall()
     canceladas = 0
@@ -131,7 +129,7 @@ def cancelar_fila_barrada(con: sqlite3.Connection) -> int:
     return canceladas
 
 
-def chaves_da_porta(con: sqlite3.Connection, porta_id: int) -> list[str]:
+def chaves_da_porta(con: db.Conexao, porta_id: int) -> list[str]:
     """As chaves que, se estiverem em nao_contatar, barram o envio por esta porta: o endereço dela, o de
     todas as outras portas da mesma pessoa e a chave da pessoa (nome sem acento mais IBGE)."""
     linha = con.execute(
@@ -148,14 +146,14 @@ def chaves_da_porta(con: sqlite3.Connection, porta_id: int) -> list[str]:
     return chaves
 
 
-def barrada(con: sqlite3.Connection, porta_id: int) -> bool:
+def barrada(con: db.Conexao, porta_id: int) -> bool:
     chaves = chaves_da_porta(con, porta_id)
     marcas = ", ".join("?" for _ in chaves)
     achou = con.execute(f"SELECT 1 FROM nao_contatar WHERE chave_hash IN ({marcas}) LIMIT 1", chaves).fetchone()
     return achou is not None
 
 
-def chaves_da_pessoa(con: sqlite3.Connection, pessoa_id: int) -> list[tuple[str, str, str | None]]:
+def chaves_da_pessoa(con: db.Conexao, pessoa_id: int) -> list[tuple[str, str, str | None]]:
     """(chave, tipo, canal) de cada endereço da pessoa e da própria pessoa."""
     pessoa = con.execute(
         "SELECT p.nome, COALESCE(o.ibge, p.ibge) AS ibge FROM pessoa p LEFT JOIN orgao o ON o.cnpj = p.cnpj_orgao WHERE p.id = ?",
@@ -173,7 +171,7 @@ def chaves_da_pessoa(con: sqlite3.Connection, pessoa_id: int) -> list[tuple[str,
 
 
 def apagar_pessoa(
-    con: sqlite3.Connection, pessoa_id: int, motivo: str | None = "pediu_apagar", origem: str | None = None
+    con: db.Conexao, pessoa_id: int, motivo: str | None = "pediu_apagar", origem: str | None = None
 ) -> dict[str, int]:
     """Apaga a pessoa e todo o rastro dela numa transação só, e devolve o que saiu.
 
@@ -206,7 +204,7 @@ def apagar_pessoa(
     return {"hashes": len(chaves) if motivo is not None else 0, "portas": len(enderecos), "respostas_soltas": soltas}
 
 
-def sair_sem_hash(con: sqlite3.Connection) -> list[int]:
+def sair_sem_hash(con: db.Conexao) -> list[int]:
     """Os ids das respostas 'sair' (tratadas ou não) cuja porta ainda não está barrada em nao_contatar.
 
     O SQLite não calcula sha256, e por isso a segunda consulta 9 do documento só vê o 'sair' não tratado.
@@ -227,15 +225,12 @@ def sair_sem_hash(con: sqlite3.Connection) -> list[int]:
     return faltam
 
 
-def _abrir_leitura(instancia: str, banco: str | None) -> sqlite3.Connection:
+def _abrir_leitura(instancia: str, banco: str | None) -> db.Conexao:
+    """O banco da instância só para leitura: a URL de --banco, ou o segredo banco_url da instância."""
     from contato import config
 
-    caminho = Path(banco).expanduser() if banco else config.carregar(instancia).banco
-    if not caminho.exists():
-        raise FileNotFoundError(f"banco nao existe: {caminho}")
-    con = sqlite3.connect(f"file:{caminho}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
-    return con
+    url = banco if banco else db.url_da_config(config.carregar(instancia))
+    return db.conectar_leitura(instancia, url)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -244,14 +239,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("comando", choices=("listar", "procurar", "pessoa", "conferir"))
     parser.add_argument("valor", nargs="*", help="o endereco (procurar), ou o nome e o ibge (pessoa)")
     parser.add_argument("--canal", default=None, choices=CANAIS, help="o canal do endereco (o numero e reconhecido sozinho)")
-    parser.add_argument("--banco", default=None, help="outro caminho de banco, para teste")
+    parser.add_argument("--banco", default=None, help="outra URL de banco (postgresql://...), para teste")
     try:
         args = parser.parse_args(argv)
     except SystemExit as saida:
         return 2 if saida.code else 0
     try:
         con = _abrir_leitura(args.instancia, args.banco)
-    except (FileNotFoundError, ValueError) as erro:
+    except (db.BancoErrado, db.OperationalError, ValueError) as erro:
         print(f"erro: {erro}", file=sys.stderr)
         return 2
     try:

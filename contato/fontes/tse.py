@@ -13,7 +13,6 @@ import argparse
 import csv
 import io
 import re
-import sqlite3
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
@@ -202,14 +201,14 @@ def papeis_da_instancia(instancia: str) -> set[str]:
     return todos - set(proibidos)
 
 
-def _orgaos_por_cidade(con: sqlite3.Connection) -> dict[tuple[str, str], list[str]]:
+def _orgaos_por_cidade(con: db.Conexao) -> dict[tuple[str, str], list[str]]:
     achados: dict[tuple[str, str], list[str]] = {}
     for linha in con.execute("SELECT cnpj, ibge, tipo FROM orgao WHERE tipo IN ('prefeitura', 'camara') ORDER BY cnpj"):
         achados.setdefault((linha["ibge"], linha["tipo"]), []).append(linha["cnpj"])
     return achados
 
 
-def mapa_sg_ue(con: sqlite3.Connection, candidatos: dict[str, dict]) -> dict[str, str]:
+def mapa_sg_ue(con: db.Conexao, candidatos: dict[str, dict]) -> dict[str, str]:
     """SG_UE do TSE para o código IBGE, casando o NM_UE com o nome do município sem acento e em maiúsculas (como o item 9 do método)."""
     por_nome: dict[str, list[str]] = {}
     for linha in con.execute("SELECT ibge, nome FROM municipio"):
@@ -225,7 +224,7 @@ def mapa_sg_ue(con: sqlite3.Connection, candidatos: dict[str, dict]) -> dict[str
     return mapa
 
 
-def carregar(con: sqlite3.Connection, instancia: str, candidatos: dict[str, dict], links: list[dict]) -> dict[str, int]:
+def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links: list[dict]) -> dict[str, int]:
     """Grava as pessoas dos papéis da instância e os links que cabem em porta. Rodar de novo não duplica (fonte + SQ_CANDIDATO)."""
     papeis = papeis_da_instancia(instancia)
     agora = db.agora_iso()

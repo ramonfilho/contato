@@ -44,7 +44,6 @@ import logging
 import random
 import re
 import socket
-import sqlite3
 import ssl
 import threading
 import time
@@ -2067,7 +2066,7 @@ def titulares_pelo_modelo(
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def prefeituras(con: sqlite3.Connection, uf: str) -> dict[str, tuple[str, str, str | None]]:
+def prefeituras(con: db.Conexao, uf: str) -> dict[str, tuple[str, str, str | None]]:
     """{cnpj: (cidade, ibge, site já lido)} das prefeituras do banco na UF."""
     return {
         linha[0]: (linha[1], linha[2], linha[3])
@@ -2079,13 +2078,13 @@ def prefeituras(con: sqlite3.Connection, uf: str) -> dict[str, tuple[str, str, s
     }
 
 
-def bloqueado_antes(con: sqlite3.Connection, cnpj: str) -> str | None:
+def bloqueado_antes(con: db.Conexao, cnpj: str) -> str | None:
     """"AAAA-MM-DD código" quando um site já bloqueou o leitor numa rodada anterior. O job não tenta de novo."""
     linha = con.execute("SELECT valor FROM meta WHERE chave = ?", (f"portal_prefeitura.bloqueado.{cnpj}",)).fetchone()
     return linha[0] if linha else None
 
 
-def gravar_bloqueio(con: sqlite3.Connection, cnpj: str, codigo: str) -> None:
+def gravar_bloqueio(con: db.Conexao, cnpj: str, codigo: str) -> None:
     with db.escrever(con):
         con.execute(
             "INSERT INTO meta (chave, valor) VALUES (?, ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
@@ -2093,7 +2092,7 @@ def gravar_bloqueio(con: sqlite3.Connection, cnpj: str, codigo: str) -> None:
         )
 
 
-def _porta_do_orgao(con: sqlite3.Connection, cnpj: str, p: PortaLida, agora: str, contagem: Counter) -> None:
+def _porta_do_orgao(con: db.Conexao, cnpj: str, p: PortaLida, agora: str, contagem: Counter) -> None:
     existente = con.execute(
         "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = ? AND canal = ? AND endereco = ?",
         (cnpj, p.canal, p.endereco),
@@ -2113,7 +2112,7 @@ def _porta_do_orgao(con: sqlite3.Connection, cnpj: str, p: PortaLida, agora: str
         contagem["portas_de_outra_origem"] += 1
 
 
-def _porta_da_pessoa(con: sqlite3.Connection, pessoa_id: int, p: PortaLida, agora: str, contagem: Counter) -> None:
+def _porta_da_pessoa(con: db.Conexao, pessoa_id: int, p: PortaLida, agora: str, contagem: Counter) -> None:
     existente = con.execute(
         "SELECT id FROM porta WHERE pessoa_id = ? AND canal = ? AND endereco = ?", (pessoa_id, p.canal, p.endereco)
     ).fetchone()
@@ -2127,7 +2126,7 @@ def _porta_da_pessoa(con: sqlite3.Connection, pessoa_id: int, p: PortaLida, agor
     contagem[f"portas_{p.canal}"] += 1
 
 
-def gravar(con: sqlite3.Connection, cnpj: str, leitura: Leitura, instancia: str = "venda") -> Counter:
+def gravar(con: db.Conexao, cnpj: str, leitura: Leitura, instancia: str = "venda") -> Counter:
     """Grava a leitura de um site: orgao.site e orgao.horario_atendimento, uma pessoa por titular (com o órgão, sem ibge) e
     as portas. Rodar de novo atualiza sem duplicar. A porta que o órgão já tinha por outra origem (a Receita, com setor
     institucional) fica como estava, e só ganha o setor quando não tinha."""
@@ -2166,7 +2165,7 @@ def gravar(con: sqlite3.Connection, cnpj: str, leitura: Leitura, instancia: str 
 
 
 def levantar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     instancia: str,
     variavel_chave: str,
     *,

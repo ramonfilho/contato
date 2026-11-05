@@ -13,7 +13,7 @@ prefixo_launchd = "com.bringdata.partido"    # os rótulos do launchd desta inst
 palavras_barradas = ["Bring Data", "sistema", "chatbot", "proposta", "contrato", "prefeitura compra"]
 
 [caminhos]
-banco = "~/sistemas/partido/partido.db"
+# O banco não tem caminho desde a fase 2 do porte para Postgres (05/11/2026): a URL fica no segredo banco_url, abaixo.
 logs = "~/sistemas/partido/logs"
 backup = "~/sistemas/backup/partido"
 perfil_navegador = "~/.config/dcmg/playwright"

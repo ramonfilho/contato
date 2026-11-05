@@ -156,17 +156,19 @@ def test_job_recusa_pela_linha_de_comando(banco_url):
     assert "RECUSADO" in proc.stderr
 
 
-def test_job_pausado_sai_sem_fazer_nada(tmp_path, monkeypatch, capsys):
-    pasta = tmp_path / "inst"
-    pasta.mkdir()
-    banco = tmp_path / "dados" / "venda.db"
-    banco.parent.mkdir()
-    (pasta / "venda.toml").write_text(f'instancia = "venda"\n[caminhos]\nbanco = "{banco}"\n[segredos]\n', encoding="utf-8")
-    (banco.parent / "PAUSADO").write_text("viagem ate 30/10\n", encoding="utf-8")
-    monkeypatch.setattr(config, "PASTA_INSTANCIAS", pasta)
-    assert vazio.main(["--instancia", "venda"]) == 0
+def test_job_pausado_sai_sem_fazer_nada(banco_url, capsys):
+    """A pausa e a chave pausado em meta (python -m contato.db pausar): o job abre o banco, ve a pausa e sai
+    sem gravar runs. Retomar devolve o job ao normal."""
+    con = db.conectar("venda", banco_url)
+    db.pausar(con, "viagem ate 30/10")
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     assert "PAUSADO (viagem ate 30/10)" in capsys.readouterr().out
-    assert not banco.exists()
+    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    db.retomar(con)
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
+    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    assert db.main(["pausar", "venda"]) == 2 and db.main(["retomar", "venda", "x"]) == 2
+    con.close()
 
 
 def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(banco_url, capsys):

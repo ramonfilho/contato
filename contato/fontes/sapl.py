@@ -19,7 +19,6 @@ import csv
 import gzip
 import json
 import re
-import sqlite3
 import time
 import urllib.error
 import urllib.request
@@ -114,7 +113,7 @@ def ler_csv(caminho: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def _ddd_da_cidade(con: sqlite3.Connection, ibge: str) -> str | None:
+def _ddd_da_cidade(con: db.Conexao, ibge: str) -> str | None:
     """O DDD da cidade, do primeiro telefone da prefeitura (o SAPL publica telefone de vereador muitas vezes sem DDD)."""
     linha = con.execute(
         "SELECT p.endereco FROM porta p JOIN orgao o ON o.cnpj = p.cnpj_orgao "
@@ -137,7 +136,7 @@ def _chave_nome(nome: str) -> str:
     return comum.sem_acento(nome)
 
 
-def carregar(con: sqlite3.Connection, instancia: str, vereadores: list[dict], uf: str = "MG") -> dict[str, int]:
+def carregar(con: db.Conexao, instancia: str, vereadores: list[dict], uf: str = "MG") -> dict[str, int]:
     """Grava as portas do SAPL na pessoa do TSE que casa pelo nome (mesma cidade, igualdade exata e sem sobra),
     e cria a pessoa fonte sapl quando não casa. Rodar de novo não duplica."""
     if "vereador" not in tse.papeis_da_instancia(instancia):

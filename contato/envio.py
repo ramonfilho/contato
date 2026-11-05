@@ -67,7 +67,6 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -135,7 +134,7 @@ def _hoje() -> str:
     return db.agora_iso()[:10]
 
 
-def conferir_linha_legal(con: sqlite3.Connection, instancia: str, porta_id: int) -> None:
+def conferir_linha_legal(con: db.Conexao, instancia: str, porta_id: int) -> None:
     """A Lei 9.504, art. 57-E, e o desenho A.6: quem cada instância pode contatar (EnvioRecusado)."""
     linha = con.execute(
         "SELECT pessoa_id, papel_publico, porta_estado, cargo_ate FROM destino WHERE porta_id = ?", (porta_id,)
@@ -159,7 +158,7 @@ def conferir_linha_legal(con: sqlite3.Connection, instancia: str, porta_id: int)
         raise EnvioRecusado(f"porta {porta_id}: a pessoa deixou o cargo em {linha['cargo_ate']}")
 
 
-def conferir_conta(con: sqlite3.Connection, conta_id: int | None, canal: str) -> None:
+def conferir_conta(con: db.Conexao, conta_id: int | None, canal: str) -> None:
     """A conta precisa existir, estar ativa, ser do canal da porta e ter passado do aquecimento."""
     if conta_id is None:
         return
@@ -173,12 +172,12 @@ def conferir_conta(con: sqlite3.Connection, conta_id: int | None, canal: str) ->
     dias = AQUECIMENTO_DIAS.get(canal)
     if dias is not None:
         inicio = conta["aquecimento_inicio"]
-        passados = None if inicio is None else con.execute("SELECT julianday(?) - julianday(?)", (_hoje(), inicio)).fetchone()[0]
+        passados = None if inicio is None else db.dias_entre(_hoje(), str(inicio))
         if passados is None or passados < dias:
             raise EnvioRecusado(f"conta {conta_id}: {canal} so manda mensagem depois de {dias} dias de aquecimento")
 
 
-def _conferir_barrada(con: sqlite3.Connection, porta_id: int) -> None:
+def _conferir_barrada(con: db.Conexao, porta_id: int) -> None:
     if nao_contatar.barrada(con, porta_id):
         raise NaoContatar(f"porta {porta_id}: o endereco ou a pessoa pediram para nao ser contatados")
 
@@ -222,7 +221,7 @@ def _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id) -> 
     return chave
 
 
-def recusa(con: sqlite3.Connection, porta_id: int, passo: str = "primeira") -> str | None:
+def recusa(con: db.Conexao, porta_id: int, passo: str = "primeira") -> str | None:
     """Por que registrar recusaria este passo fixo (primeira, cobranca_1 ou cobranca_2) por esta porta, ou None
     quando ele grava. Só lê. Confere nao_contatar, a linha legal (com o estado da porta e o cargo_ate) e as regras
     4 e 5 da chave, nesta ordem, como registrar. A conta fica de fora porque só existe na hora de enviar."""
@@ -244,7 +243,7 @@ def recusa(con: sqlite3.Connection, porta_id: int, passo: str = "primeira") -> s
 
 
 def registrar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     *,
     porta_id: int,
     passo: str,
@@ -275,12 +274,11 @@ def registrar(
     try:
         with db.escrever(con):
             chave = _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id)
-            cursor = con.execute(
+            mensagem_id = int(con.execute(
                 "INSERT INTO mensagem (chave_envio, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, "
-                "estado, agendada_para, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fila', ?, ?)",
+                "estado, agendada_para, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fila', ?, ?) RETURNING id",
                 (chave, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, agendada_para or agora, agora),
-            )
-            mensagem_id = int(cursor.lastrowid)
+            ).fetchone()[0])
     except db.IntegrityError as erro:
         if "chave_envio" not in str(erro):
             raise
@@ -291,7 +289,7 @@ def registrar(
     return mensagem_id
 
 
-def marcar_enviando(con: sqlite3.Connection, mensagem_id: int, conta_id: int | None = None) -> None:
+def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = None) -> None:
     """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo."""
     with db.escrever(con):
         linha = con.execute(
@@ -312,7 +310,7 @@ def marcar_enviando(con: sqlite3.Connection, mensagem_id: int, conta_id: int | N
         )
 
 
-def marcar_enviada(con: sqlite3.Connection, mensagem_id: int, referencia: str | None = None) -> None:
+def marcar_enviada(con: db.Conexao, mensagem_id: int, referencia: str | None = None) -> None:
     """O remetente chama depois que a plataforma aceitou. Um bloqueio gravado no meio do envio é recusado."""
     with db.escrever(con):
         linha = con.execute("SELECT porta_id, estado FROM mensagem WHERE id = ?", (mensagem_id,)).fetchone()
@@ -325,7 +323,7 @@ def marcar_enviada(con: sqlite3.Connection, mensagem_id: int, referencia: str | 
 
 
 def _gravar_enviada(
-    con: sqlite3.Connection, mensagem_id: int, porta_id: int, enviada_em: str, referencia: str | None, *, conferida: bool
+    con: db.Conexao, mensagem_id: int, porta_id: int, enviada_em: str, referencia: str | None, *, conferida: bool
 ) -> None:
     """A gravação do estado enviada, a mesma no remetente e na reconciliação. A porta por_tentar vira tentada."""
     if conferida:
@@ -353,7 +351,7 @@ def _gravar_enviada(
 # Qualquer outro valor (o texto vazio ou só com espaços, 0, 1, outro tipo) fica fora do contrato e é tratado
 # como o erro: a mensagem fica em enviando, com o motivo. Virar enviada sem prova perderia a mensagem calada,
 # e voltar para a fila sem prova poderia mandar a mesma mensagem duas vezes.
-Conferidor = Callable[[sqlite3.Row], str | bool | None]
+Conferidor = Callable[[db.Linha], str | bool | None]
 
 
 @dataclass
@@ -381,8 +379,8 @@ def _limite_velho(agora: str | None, minutos: int) -> tuple[str, str]:
 
 
 def enviando_velhos(
-    con: sqlite3.Connection, *, agora: str | None = None, minutos: int = ENVIANDO_VELHO_MIN
-) -> list[sqlite3.Row]:
+    con: db.Conexao, *, agora: str | None = None, minutos: int = ENVIANDO_VELHO_MIN
+) -> list[db.Linha]:
     """As mensagens em enviando há mais de `minutos`, a mais antiga primeiro, com o canal e o endereço da porta.
 
     Um enviando sem enviando_em (gravado à mão) conta como velho, para não ficar parado para sempre, e vem antes
@@ -398,7 +396,7 @@ def enviando_velhos(
 
 
 def reconciliar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     conferidores: Mapping[str, Conferidor],
     *,
     agora: str | None = None,
@@ -441,7 +439,7 @@ def _fora_do_contrato(achou: object) -> str | None:
 
 
 def _gravar_conferencia(
-    con: sqlite3.Connection, linha: sqlite3.Row, achou: str | bool | None, agora: str, resultado: Reconciliacao
+    con: db.Conexao, linha: db.Linha, achou: str | bool | None, agora: str, resultado: Reconciliacao
 ) -> None:
     mensagem_id = int(linha["id"])
     porta_id = int(linha["porta_id"])

@@ -22,8 +22,8 @@ def test_pasta_dados_usa_o_argumento_depois_a_variavel(monkeypatch, tmp_path):
     assert comum.pasta_dados().name == "dados_fontes"
 
 
-def test_marca_e_contagem_vao_para_meta_e_atualizam(tmp_path):
-    con = db.conectar("venda", tmp_path / "m.db")
+def test_marca_e_contagem_vao_para_meta_e_atualizam(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     with db.escrever(con):
         comum.gravar_marca(con, "tse", "2026-10-28")
         comum.gravar_contagem(con, "tse.links_lidos", 10)
