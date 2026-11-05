@@ -2,10 +2,11 @@
 
     python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG --pasta-dados <pasta>
     python -m contato.jobs.carga_fontes --instancia partido --fonte tse --uf MG --pasta-dados <pasta>
+    python -m contato.jobs.carga_fontes --instancia venda --fonte dom_amm --desde 2025-01-01 --pasta-dados <pasta>
 
-Entrada: a pasta de dados (fora do repositório) com ibge/, receita/filtrado/, tse/ e sapl/, que os comandos
+Entrada: a pasta de dados (fora do repositório) com ibge/, receita/filtrado/, tse/, sapl/ e dom_amm/, que os comandos
 `python -m contato.fontes.<fonte> baixar` ou `coletar` e `... receita filtrar` deixam prontos. O job não usa a rede.
-Processamento, na ordem ibge, receita, tse, sapl (a ordem importa: a pessoa precisa do município e do órgão já gravados):
+Processamento, na ordem ibge, receita, tse, sapl, dom_amm (a ordem importa: a pessoa precisa do município e do órgão já gravados):
 cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel público da instância. A venda não carrega
 nao_eleito, suplente nem lideranca. O partido não carrega prefeito, vice, secretario, chefe_gabinete, diretor, controlador,
 procurador nem servidor, e não carrega órgão da Receita. A lista de papéis é a de contato/envio.py, que recusa os mesmos no envio.
@@ -19,11 +20,11 @@ import json
 from pathlib import Path
 
 from contato import config, db
-from contato.fontes import comum, ibge, receita, sapl, tse
+from contato.fontes import comum, dom_amm, ibge, receita, sapl, tse
 from contato.jobs import base
 
 NOME = "carga_fontes"
-FONTES = ("ibge", "receita", "tse", "sapl")
+FONTES = ("ibge", "receita", "tse", "sapl", "dom_amm")
 
 
 def _carregar_ibge(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
@@ -56,7 +57,12 @@ def _carregar_sapl(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
     return sapl.carregar(con, cfg.instancia, sapl.ler_csv(pasta / "sapl" / f"vereadores_{uf}.csv"), uf)
 
 
-CARREGADORES = {"ibge": _carregar_ibge, "receita": _carregar_receita, "tse": _carregar_tse, "sapl": _carregar_sapl}
+def _carregar_dom_amm(cfg, con, uf: str, pasta: Path, mes: str, desde: str | None = None) -> dict:
+    return dom_amm.carregar(con, cfg.instancia, dom_amm.ler_materias(pasta, desde), uf)
+
+
+CARREGADORES = {"ibge": _carregar_ibge, "receita": _carregar_receita, "tse": _carregar_tse, "sapl": _carregar_sapl,
+                "dom_amm": _carregar_dom_amm}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -65,21 +71,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--uf", default="MG", choices=sorted(comum.UF_CODIGO))
     parser.add_argument("--pasta-dados", default=None)
     parser.add_argument("--mes", default="2026-10", help="o mes do cadastro de CNPJ, vai em orgao.fonte e na marca de meta")
+    parser.add_argument("--desde", default=None, type=dom_amm.data_iso,
+                        help="AAAA-MM-DD, so no dom_amm: a primeira data de circulacao lida")
     proprios, resto = parser.parse_known_args(argv)
     pasta = comum.pasta_dados(proprios.pasta_dados)
     escolhidas = FONTES if proprios.fonte == "todas" else (proprios.fonte,)
+    if proprios.desde and "dom_amm" not in escolhidas:
+        parser.error("--desde so vale com --fonte dom_amm ou todas")
 
     def corpo(cfg: config.Config, con) -> int:
         itens = 0
         for fonte in escolhidas:
-            resultado = CARREGADORES[fonte](cfg, con, proprios.uf, pasta, proprios.mes)
+            extra = {"desde": proprios.desde} if fonte == "dom_amm" else {}
+            resultado = CARREGADORES[fonte](cfg, con, proprios.uf, pasta, proprios.mes, **extra)
             print(f"[{NOME}] {cfg.instancia} {fonte}: {json.dumps(resultado, ensure_ascii=False, sort_keys=True)}")
             itens += sum(v for v in resultado.values() if isinstance(v, int))
         return itens
 
     return base.executar(
         NOME, corpo, resto,
-        descricao="carga das fontes publicas (--fonte ibge|receita|tse|sapl|todas, --uf, --pasta-dados, --mes)",
+        descricao="carga das fontes publicas (--fonte ibge|receita|tse|sapl|dom_amm|todas, --uf, --pasta-dados, --mes, "
+                  "--desde)",
     )
 
 
