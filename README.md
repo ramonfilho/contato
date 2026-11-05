@@ -35,7 +35,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       config.py          lê instancias/<nome>.toml, o prefixo do launchd e o arquivo PAUSADO
       guarda.py          recusa o caminho, o ambiente e o banco da outra instância (seção 4 do desenho)
       segredos.py        o valor de cada segredo, do ambiente ou do Keychain, nunca do repositório
-      db.py              SQLite em WAL, BEGIN IMMEDIATE, migrações numeradas relidas sob a trava
+      db.py              Postgres pelo psycopg 3 (fase 1 do porte, 05/11/2026): trava consultiva por esquema no
+                         db.escrever, migrações numeradas relidas sob a trava, URL no segredo banco_url
       envio.py           chave de envio única (sha256), o registro na fila e a conferência antes de enviar
       instagram.py       o registro do aquecimento do Instagram e os comentários a responder
       oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
@@ -50,9 +51,11 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       migrations/        0001_init.sql e as próximas, NNNN_nome.sql, sem salto na numeração
     instancias/          venda.toml e partido.toml, sem segredo
     launchd/             os plists versionados, um por rodada (com.bringdata.<instancia>-<nome>)
-    tests/               pytest, roda sem rede e sem conta (os processos de verdade são locais)
+    tests/               pytest, roda sem rede e sem conta (os processos de verdade são locais), em cima do
+                         Postgres de teste local (scripts/postgres_teste.sh iniciar, porta 5499, sem senha)
     scripts/rodada.sh    o que o launchd chama, pelo lançador do empregabilidade: trava por pasta, limite de
                          tempo, log na pasta da instância, job e instância em CONTATO_JOB e CONTATO_INSTANCIA
+    scripts/postgres_teste.sh  sobe, para e mostra o Postgres 16 do Homebrew só para os testes (iniciar, parar, estado)
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
