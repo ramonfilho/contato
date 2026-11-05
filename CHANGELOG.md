@@ -30,14 +30,23 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   argumento `caminho=` de `db.conectar` sai. Comentários, a migração 0001, o README, o runbook, `docs/arquitetura.md` e
   `docs/banco_de_dados.md` falam só Postgres. A suíte fica em 711 testes (sai o teste do tradutor de `?`, entra o da
   pasta da outra instância), cobertura 94%.
-- Fica para quando o RDS da AWS existir: aplicar a 0001 nele (`python -m contato.db migrar venda`) e gravar a URL no
-  Keychain `venda.banco_url`. A fusão deste ramo na main é aceite dele, no fim da tarefa 2.
+- A 0001 está aplicada no banco da AWS desde 05/11/2026 às 15:33 (o RDS PostgreSQL 16.15 `contato-venda` em us-east-1,
+  pela decisão dele das 15:16, "pode criar o RDS na Virgínia"), com as 15 tabelas e as 4 visões conferidas, e a URL está
+  no Keychain `venda.banco_url`. A fusão deste ramo na main sai pela autorização dele da tarefa 2 (05/11: "E porque
+  tenho que aceitar um merge na main se eu já autorizei?").
 - `scripts/aws/`: os roteiros que criam o banco do contato na AWS nas duas opções que ele escolheu em 05/11, por volta
   das 15:15 (Aurora PostgreSQL Serverless v2 16.15 de 0 a 1 ACU com pausa depois de 300 s, ou o banco gerenciado do
   Lightsail com PostgreSQL 16 no plano micro, os dois em sa-east-1), e o `guardar_url_keychain.sh`, que grava a URL no
   item `venda.banco_url` do serviço `contato` com a senha chegando pela entrada padrão. Sem `--pode-criar` os roteiros
   só conferem e mostram o plano. Com ele, criam o banco, gravam a URL, aplicam a 0001 pelo `python -m contato.db migrar
   venda` e conferem as 15 tabelas e as 4 visões. Nada foi criado na AWS neste commit.
+- `scripts/aws/criar_banco_rds.sh`: o roteiro que criou o banco em 05/11/2026 às 15:25, o RDS PostgreSQL 16.15 em
+  us-east-1 (db.t4g.micro, uma zona, 20 GB gp3 sem autoscaling, acesso público com a porta 5432 só para o IP da casa no
+  grupo `contato-venda-db`, criptografia, proteção contra exclusão, sem Performance Insights e sem monitoramento
+  avançado). O backup automático ficou em 1 dia porque o plano gratuito recusou 7 (FreeTierRestrictionError), e sobe
+  para 7 na troca de plano. A senha mestre nasce no roteiro, vai à AWS pela entrada padrão e ao Keychain pelo
+  `security -i`, e nunca é impressa. Custo: US$ 17,63 por mês, pago pelos créditos até 02/05/2027. Cada passo pula o
+  que já existe, então o roteiro roda de novo sem estragar nada.
 
 ## v0.2.1, 05/11/2026
 
