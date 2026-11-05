@@ -2,6 +2,17 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.2.1, 05/11/2026
+
+- Entra na main, pela branch `integracao/amm-2026-11-05`, o sexto ramo de 02/11, `captura/amm`: o leitor do Diário
+  Oficial dos Municípios da AMM (`contato/fontes/dom_amm.py`, que coleta as matérias desde uma data e grava os
+  secretários municipais em pessoa) e a fonte `dom_amm` no job `contato/jobs/carga_fontes.py`, com o argumento
+  `--desde` (3.2). O conflito em `carga_fontes.py` que deixou o ramo fora da v0.2.0 foi resolvido com a main inteira e
+  a fonte `dom_amm` somada do jeito que o ramo a registra. Aceite dele em 05/11/2026.
+- `tests/test_dom_amm.py`: 71 testes com as fixturas de `tests/fixtures/amm/`, sem rede. A main passa de 633 para 704
+  testes, cobertura 93,98%.
+- `contato.__version__` passa a 0.2.1.
+
 ## v0.2.0, 04/11/2026
 
 - Entram na main, pela branch `integracao/ramos-2026-11-04`, cinco dos seis ramos de 02/11: `captura/pncp-assinatura`

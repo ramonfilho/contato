@@ -4,4 +4,4 @@ Código igual, dado separado. A instância diz qual banco, quais contas e quais 
 e o pacote recusa abrir o banco de uma instância em nome da outra (contato/db.py).
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
