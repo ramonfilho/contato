@@ -32,6 +32,12 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   pasta da outra instância), cobertura 94%.
 - Fica para quando o RDS da AWS existir: aplicar a 0001 nele (`python -m contato.db migrar venda`) e gravar a URL no
   Keychain `venda.banco_url`. A fusão deste ramo na main é aceite dele, no fim da tarefa 2.
+- `scripts/aws/`: os roteiros que criam o banco do contato na AWS nas duas opções que ele escolheu em 05/11, por volta
+  das 15:15 (Aurora PostgreSQL Serverless v2 16.15 de 0 a 1 ACU com pausa depois de 300 s, ou o banco gerenciado do
+  Lightsail com PostgreSQL 16 no plano micro, os dois em sa-east-1), e o `guardar_url_keychain.sh`, que grava a URL no
+  item `venda.banco_url` do serviço `contato` com a senha chegando pela entrada padrão. Sem `--pode-criar` os roteiros
+  só conferem e mostram o plano. Com ele, criam o banco, gravam a URL, aplicam a 0001 pelo `python -m contato.db migrar
+  venda` e conferem as 15 tabelas e as 4 visões. Nada foi criado na AWS neste commit.
 
 ## v0.2.1, 05/11/2026
 

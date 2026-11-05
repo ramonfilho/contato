@@ -65,6 +65,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
                          tempo, log na pasta da instância, job e instância em CONTATO_JOB e CONTATO_INSTANCIA
     scripts/postgres_teste.sh  sobe, para e mostra o Postgres 16 do Homebrew só para os testes (iniciar, parar, estado)
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
+    scripts/aws/         cria o banco do contato na AWS (criar_banco_aurora.sh e criar_banco_lightsail.sh, que sem
+                         --pode-criar só conferem e mostram o plano) e grava a URL no Keychain (guardar_url_keychain.sh)
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
 
