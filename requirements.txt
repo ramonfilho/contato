@@ -19,3 +19,8 @@ pytest==9.1.1
 pytest-cov==7.1.0
 ruff==0.16.7
 typing_extensions==4.15.0
+# psycopg 3 (o driver do Postgres) entrou em 05/11/2026 com a fase 1 do porte do banco (banco/postgres-fase1),
+# versão do pip show no Python 3.11.6 do pyenv do Mac no mesmo dia. O psycopg-binary traz a libpq compilada,
+# então nem o Mac nem a CI precisam de libpq instalada à parte.
+psycopg==3.3.8
+psycopg-binary==3.3.8
