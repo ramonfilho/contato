@@ -60,9 +60,8 @@ def test_migracao_do_zero_cria_exatamente_as_tabelas_do_desenho(banco):
 
 
 def test_trava_consultiva_lock_timeout_e_chaves_estrangeiras(banco):
-    """O que o WAL, o busy_timeout e o PRAGMA foreign_keys faziam no SQLite: a trava consultiva segura a escrita
-    dentro do db.escrever, o lock_timeout de 30 segundos espera no lugar de falhar, e a chave estrangeira é sempre
-    conferida (o Postgres não tem como desligá-la)."""
+    """A trava consultiva segura a escrita dentro do db.escrever, o lock_timeout de 30 segundos espera no lugar de
+    falhar, e a chave estrangeira é sempre conferida (o Postgres não tem como desligá-la)."""
     assert banco.execute("SHOW lock_timeout").fetchone()[0] == "30s"
     travas = "SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
     assert banco.execute(travas).fetchone()[0] == 0
@@ -115,7 +114,7 @@ def test_nome_sem_url_caminho_de_arquivo_e_instancia_desconhecida_sao_recusados(
     with pytest.raises(db.BancoErrado):
         db.conectar("venda")
     with pytest.raises(db.BancoErrado):
-        db.conectar("venda", tmp_path / "venda.db")  # o arquivo SQLite acabou: só URL do Postgres
+        db.conectar("venda", tmp_path / "venda.db")  # caminho de arquivo nao e URL do Postgres
     with pytest.raises(db.BancoErrado):
         db.conectar("outra", banco_url)
 
@@ -134,7 +133,7 @@ def test_config_abre_pelo_segredo_banco_url(banco_url, monkeypatch):
     monkeypatch.setenv("CONTATO_VENDA_BANCO_URL", banco_url)
     con = db.conectar(cfg)
     assert db.instancia_do_banco(con) == "venda"
-    assert db.caminho_do_banco(con).startswith("postgresql://")
+    assert db.destino_do_banco(con).startswith("postgresql://")
     con.close()
 
 

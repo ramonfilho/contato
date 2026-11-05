@@ -1,7 +1,7 @@
 """O leitor das assinaturas dos editais do PNCP: quem assina o edital mais recente de cada prefeitura, e o e-mail de licitação.
 
     python -m contato.jobs.carga_pncp_assinatura --instancia venda --uf MG --dias 45
-    python -m contato.jobs.carga_pncp_assinatura --instancia venda --max-orgaos 20 --sem-modelo --banco <teste.db>
+    python -m contato.jobs.carga_pncp_assinatura --instancia venda --max-orgaos 20 --sem-modelo --banco postgresql://...
 
 Entrada: as prefeituras que a carga da Receita gravou em orgao (python -m contato.jobs.carga_fontes roda antes) e a API
 pública do PNCP. O job usa a rede.

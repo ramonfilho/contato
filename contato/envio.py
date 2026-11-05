@@ -260,7 +260,7 @@ def registrar(
     instancia = db.instancia_do_banco(con)
     if instancia is None:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
-    guarda.conferir_caminho(instancia, guarda.caminho_de(con))
+    guarda.conferir_destino(instancia, guarda.destino_de(con))
     porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = %s", (porta_id,)).fetchone()
     if porta is None:
         raise LookupError(f"porta {porta_id} nao existe")

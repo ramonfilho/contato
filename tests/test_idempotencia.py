@@ -7,9 +7,35 @@ releitura que aceita o nulo, a resposta fora do contrato do conferidor, a recusa
 gravação à mão do runbook igual à da reconciliação."""
 import datetime as dt
 
+import psycopg
 import pytest
 
 from contato import db, envio, nao_contatar
+
+
+class _Rastro:
+    """Os comandos SQL que a conexão manda ao banco entre ligar() e desligar(), pelo cursor_factory do psycopg.
+
+    Serve para conferir o SQL que uma função escreve (NULLS FIRST, IS NOT DISTINCT FROM) sem olhar o resultado."""
+
+    def __init__(self, con):
+        self.con = con
+        self.comandos: list[str] = []
+        self._anterior = con.cursor_factory
+        comandos = self.comandos
+
+        class CursorRastro(psycopg.Cursor):
+            def execute(self, query, params=None, **kw):
+                comandos.append(str(query))
+                return super().execute(query, params, **kw)
+
+        self._cursor = CursorRastro
+
+    def ligar(self) -> None:
+        self.con.cursor_factory = self._cursor
+
+    def desligar(self) -> None:
+        self.con.cursor_factory = self._anterior
 
 
 def _base(con):
@@ -265,12 +291,13 @@ def test_enviando_velhos_vem_do_sem_hora_para_o_mais_novo(venda):
     _enviando_a_mao(venda, nova, "2026-12-02T09:40:00-03:00")
     _enviando_a_mao(venda, antiga, "2026-12-02T09:30:00-03:00")
     _enviando_a_mao(venda, sem_hora, None)
-    comandos = []
-    venda.set_trace_callback(comandos.append)
+    rastro = _Rastro(venda)
+    rastro.ligar()
     try:
         velhas = envio.enviando_velhos(venda, agora="2026-12-02T10:00:00-03:00")
     finally:
-        venda.set_trace_callback(None)
+        rastro.desligar()
+    comandos = rastro.comandos
     assert [int(linha["id"]) for linha in velhas] == [sem_hora, antiga, nova]
     # o lugar do nulo fica escrito na consulta, porque sem ele o Postgres poria o sem hora por último
     assert any("NULLS FIRST" in comando for comando in comandos)
@@ -281,18 +308,19 @@ def test_releitura_compara_o_enviando_em_aceitando_o_nulo(venda):
     mudou = envio.registrar(venda, porta_id=1, passo="primeira", texto="Bom dia")
     _enviando_a_mao(venda, saiu, None)
     _enviando_a_mao(venda, mudou, None)
-    comandos = []
+    rastro = _Rastro(venda)
 
     def conferidor(linha):
         if int(linha["id"]) == mudou:  # outro processo grava a hora enquanto a plataforma é conferida
             _enviando_a_mao(venda, mudou, db.agora_iso())
-        venda.set_trace_callback(comandos.append)
+        rastro.ligar()
         return True
 
     try:
         resultado = envio.reconciliar(venda, {"email": conferidor})
     finally:
-        venda.set_trace_callback(None)
+        rastro.desligar()
+    comandos = rastro.comandos
     # nulo com nulo é a mesma linha (com "=" ela sumiria), e nulo com hora é linha que mudou
     assert (resultado.enviadas, resultado.mudaram) == ([saiu], [mudou])
     assert (_linha(venda, saiu)["estado"], _linha(venda, mudou)["estado"]) == ("enviada", "enviando")

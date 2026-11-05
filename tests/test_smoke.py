@@ -52,7 +52,7 @@ def test_arquivo_que_diz_outra_instancia_e_recusado(tmp_path):
 
 def test_valor_em_texto_claro_na_secao_segredos_e_recusado(tmp_path):
     (tmp_path / "venda.toml").write_text(
-        'instancia = "venda"\n[caminhos]\nbanco = "x.db"\n[segredos]\nanthropic = "valor-em-texto-claro"\n',
+        'instancia = "venda"\n[caminhos]\nlogs = "x"\n[segredos]\nanthropic = "valor-em-texto-claro"\n',
         encoding="utf-8",
     )
     with pytest.raises(config.ConfigError):
@@ -61,7 +61,7 @@ def test_valor_em_texto_claro_na_secao_segredos_e_recusado(tmp_path):
 
 def test_chave_suspeita_fora_da_secao_segredos_e_recusada(tmp_path):
     (tmp_path / "venda.toml").write_text(
-        'instancia = "venda"\n[caminhos]\nbanco = "x.db"\n[segredos]\n[contas]\nsenha_imap = "abc"\n',
+        'instancia = "venda"\n[caminhos]\nlogs = "x"\n[segredos]\n[contas]\nsenha_imap = "abc"\n',
         encoding="utf-8",
     )
     with pytest.raises(config.ConfigError):

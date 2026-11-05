@@ -1,8 +1,7 @@
 """Guarda de instância (desenho, seção 4): código igual, dado separado, e nenhum job toca o banco da outra.
 
 A guarda roda na primeira linha de todo job, antes de o banco abrir, e recusa três coisas:
-1- o destino do banco que cita a outra instância (a venda abrindo postgresql://.../partido, ou, antes do
-   porte, ~/sistemas/partido/partido.db);
+1- a URL do banco que cita a outra instância (a venda abrindo postgresql://.../partido);
 2- uma variável CONTATO_* do ambiente que cite a outra instância, no nome ou no valor
    (CONTATO_BANCO=postgresql://.../venda com --instancia partido);
 3- um banco cuja tabela meta diz que a dona é a outra instância.
@@ -10,8 +9,9 @@ A guarda roda na primeira linha de todo job, antes de o banco abrir, e recusa tr
 O motivo é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31): o contato que a Bring Data
 juntou nunca chega ao partido, e a lista do partido nunca serve à venda.
 
-Desde a fase 1 do porte para Postgres (05/11/2026) o destino é a URL de conexão. A senha que vai dentro dela
-nunca entra em mensagem de erro, log ou saída: sem_senha() a troca por *** antes de qualquer texto.
+O destino do banco é a URL de conexão do Postgres (ou a conninfo chave=valor do libpq). A senha que vai dentro dela
+nunca entra em mensagem de erro, log ou saída: sem_senha() a troca por *** antes de qualquer texto. As pastas do
+disco da instância (o perfil do navegador, os logs) passam por conferir_pasta, que recusa o caminho que cita a outra.
 
 Linha de comando (sai 0 quando passa, 3 quando recusa):
     python -m contato.guarda venda postgresql://usuario@endereco:5432/venda
@@ -37,8 +37,8 @@ class BancoErrado(RuntimeError):
     """O banco, o destino ou o ambiente pertencem a outra instância."""
 
 
-def sem_senha(destino: str | Path) -> str:
-    """A URL (ou a conninfo chave=valor) com a senha trocada por ***. Caminho de arquivo volta como está."""
+def sem_senha(destino: str) -> str:
+    """A URL (ou a conninfo chave=valor) com a senha trocada por ***."""
     texto = str(destino)
     texto = _SENHA_NA_URL.sub(r"\1***@", texto)
     return _SENHA_EM_CHAVE.sub(r"\1***", texto)
@@ -51,17 +51,31 @@ def outras(instancia: str) -> list[str]:
     return [outra for outra in INSTANCIAS if outra != instancia]
 
 
-def conferir_caminho(instancia: str, caminho: Path | str) -> Path | str:
-    """Recusa um destino (URL do Postgres ou caminho) que cite outra instância.
+def e_destino(texto: str) -> bool:
+    """Se o texto é uma URL postgresql:// ou uma conninfo chave=valor. Caminho de arquivo não é."""
+    return "://" in texto or texto.lstrip().startswith(("host=", "dbname=", "user=", "port="))
 
-    Devolve a URL como texto, ou o caminho com o ~ expandido quando não é URL."""
-    texto = str(caminho)
-    destino: Path | str = texto if "://" in texto or "=" in texto else Path(texto).expanduser()
-    minusculo = str(destino).lower()
+
+def conferir_destino(instancia: str, destino: str) -> str:
+    """Recusa um destino que não é URL do Postgres, ou que cita outra instância. Devolve o destino como texto."""
+    texto = str(destino)
+    if not e_destino(texto):
+        raise BancoErrado(f"o banco e Postgres: passe uma URL postgresql://..., nao um caminho ({texto})")
+    minusculo = texto.lower()
     for outra in outras(instancia):
         if outra in minusculo:
-            raise BancoErrado(f"a instancia {instancia} nao abre um destino que cita {outra}: {sem_senha(destino)}")
-    return destino
+            raise BancoErrado(f"a instancia {instancia} nao abre um destino que cita {outra}: {sem_senha(texto)}")
+    return texto
+
+
+def conferir_pasta(instancia: str, caminho: Path | str) -> Path:
+    """Recusa uma pasta do disco (perfil do navegador, logs) que cita outra instância. Devolve o Path com o ~ expandido."""
+    pasta = Path(str(caminho)).expanduser()
+    minusculo = str(pasta).lower()
+    for outra in outras(instancia):
+        if outra in minusculo:
+            raise BancoErrado(f"a instancia {instancia} nao usa uma pasta que cita {outra}: {pasta}")
+    return pasta
 
 
 def conferir_ambiente(instancia: str, ambiente: Mapping[str, str] | None = None) -> None:
@@ -75,23 +89,20 @@ def conferir_ambiente(instancia: str, ambiente: Mapping[str, str] | None = None)
                 raise BancoErrado(f"a instancia {instancia} nao roda com {nome} no ambiente, que cita {outra}")
 
 
-def destino_de(bruta: psycopg.Connection) -> str:
-    """O endereço do banco de uma conexão do psycopg, sem senha: postgresql://usuario@host:porta/banco."""
-    info = bruta.info
+def destino_de(con: psycopg.Connection) -> str:
+    """O endereço do banco de uma conexão, sem senha (o que vai em log e em erro).
+
+    A db.Conexao guarda o destino já sem senha ao abrir. Numa conexão crua do psycopg o endereço é montado da
+    própria conexão: postgresql://usuario@host:porta/banco."""
+    destino = getattr(con, "destino", None)
+    if destino:
+        return str(destino)
+    info = con.info
     usuario = f"{info.user}@" if info.user else ""
     return f"postgresql://{usuario}{info.host}:{info.port}/{info.dbname}"
 
 
-def caminho_de(con) -> str:
-    """O destino do banco aberto, sem senha (o que vai em log e em erro)."""
-    destino = getattr(con, "destino", None)
-    if destino:
-        return str(destino)
-    bruta = getattr(con, "bruta", con)
-    return destino_de(bruta)
-
-
-def dona_do_banco(con) -> str | None:
+def dona_do_banco(con: psycopg.Connection) -> str | None:
     """A instância gravada em meta, ou None num banco que ninguém reivindicou ainda (ou sem a tabela meta)."""
     if con.execute("SELECT to_regclass('meta')").fetchone()[0] is None:
         return None
@@ -99,29 +110,26 @@ def dona_do_banco(con) -> str | None:
     return None if linha is None else str(linha[0])
 
 
-def conferir_banco(con, instancia: str) -> str | None:
+def conferir_banco(con: psycopg.Connection, instancia: str) -> str | None:
     """Recusa um banco já reivindicado por outra instância. Devolve a dona atual (None quando vazio)."""
     dona = dona_do_banco(con)
     if dona is not None and dona != instancia:
-        raise BancoErrado(f"o banco {caminho_de(con)} pertence a {dona}, e foi aberto em nome de {instancia}")
+        raise BancoErrado(f"o banco {destino_de(con)} pertence a {dona}, e foi aberto em nome de {instancia}")
     return dona
 
 
-def conferir(instancia: str, caminho: Path | str, ambiente: Mapping[str, str] | None = None) -> Path | str:
+def conferir(instancia: str, destino: str, ambiente: Mapping[str, str] | None = None) -> str:
     """As três conferências de uma vez, sem escrever no banco. Devolve o destino conferido."""
     conferir_ambiente(instancia, ambiente)
-    destino = conferir_caminho(instancia, caminho)
-    if isinstance(destino, str):
-        from contato.db import Conexao  # aqui dentro: db importa guarda
-
-        try:
-            bruta = psycopg.connect(destino, autocommit=True)
-        except psycopg.Error as erro:
-            raise BancoErrado(f"nao deu para abrir {sem_senha(destino)}: {erro}") from None
-        try:
-            conferir_banco(Conexao(bruta, sem_senha(destino)), instancia)
-        finally:
-            bruta.close()
+    destino = conferir_destino(instancia, destino)
+    try:
+        con = psycopg.connect(destino, autocommit=True)
+    except psycopg.Error as erro:
+        raise BancoErrado(f"nao deu para abrir {sem_senha(destino)}: {erro}") from None
+    try:
+        conferir_banco(con, instancia)
+    finally:
+        con.close()
     return destino
 
 
@@ -130,9 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) != 2:
         print("uso: python -m contato.guarda <venda|partido> <URL do banco>", file=sys.stderr)
         return 2
-    instancia, caminho = args
+    instancia, destino = args
     try:
-        destino = conferir(instancia, caminho)
+        destino = conferir(instancia, destino)
     except BancoErrado as erro:
         print(f"RECUSADO: {erro}", file=sys.stderr)
         return 3

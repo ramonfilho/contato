@@ -198,9 +198,9 @@ def test_ordem_do_permaneo(banco):
     assert degraus == ["atendimento_ouvidoria"] * 3 + ["licitacao", "gabinete", "secretario", "secretario", "chefe_gabinete",
                                                        "institucional", "institucional", "formulario", "resto", "resto",
                                                        "fora_do_cargo"]
-    antes = con.total_changes
+    antes = con.execute("SELECT id, xmin::text FROM porta ORDER BY id").fetchall()  # xmin muda quando a linha é gravada
     assert levantamento.para_orgao(con, CNPJ) == esperado  # rodar de novo não grava nada
-    assert con.total_changes == antes
+    assert con.execute("SELECT id, xmin::text FROM porta ORDER BY id").fetchall() == antes
     assert {p[0] for p in con.execute("SELECT estado FROM porta")} == {"por_tentar"}
 
 

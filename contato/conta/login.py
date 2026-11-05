@@ -93,12 +93,12 @@ def perfil(cfg: config.Config) -> Path:
 
     A guarda recusa o perfil que cita a outra instância (contato/guarda.py)."""
     bruto = cfg.dados["caminhos"].get("perfil_navegador") or f"~/.config/{cfg.instancia}/playwright"
-    return guarda.conferir_caminho(cfg.instancia, bruto)
+    return guarda.conferir_pasta(cfg.instancia, bruto)
 
 
 def pasta_log(cfg: config.Config) -> Path:
     bruto = cfg.dados["caminhos"].get("logs") or f"~/sistemas/{cfg.instancia}/logs"
-    return guarda.conferir_caminho(cfg.instancia, bruto)
+    return guarda.conferir_pasta(cfg.instancia, bruto)
 
 
 def registrar(cfg: config.Config, canal: str, resultado: str) -> str:

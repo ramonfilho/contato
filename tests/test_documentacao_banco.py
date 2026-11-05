@@ -47,7 +47,7 @@ def test_todo_bloco_sql_do_documento_roda(banco):
     assert len(blocos) >= 30
     for numero, bloco in enumerate(blocos, start=1):
         try:
-            banco.executescript(bloco)
+            banco.execute(bloco)
             for comando in db.declaracoes(bloco):
                 if comando.lstrip().upper().startswith("SELECT"):
                     banco.execute(comando).fetchall()
@@ -103,7 +103,7 @@ def test_toda_coluna_tem_explicacao_e_exemplo(banco):
 def test_as_consultas_do_documento_dao_o_resultado_escrito(banco):
     texto = DOC.read_text(encoding="utf-8")
     for bloco in re.findall(r"```sql\n(.*?)```", texto, flags=re.DOTALL):
-        banco.executescript(bloco)
+        banco.execute(bloco)
     taxa = re.search(r"\*\*8\. .*?```sql\n(.*?)```", texto, flags=re.DOTALL).group(1)
     linhas = {(linha["canal"], linha["passo"]): linha["pct"] for linha in banco.execute(taxa)}
     assert linhas[("email", "primeira")] == 100.0

@@ -1,6 +1,6 @@
 """O leitor do portal da prefeitura: o site, o horário, o titular de cada secretaria e o telefone, o e-mail e o formulário.
 
-    python -m contato.jobs.carga_portal_prefeitura --instancia venda --uf MG --max-orgaos 30 --sem-modelo --banco <teste.db>
+    python -m contato.jobs.carga_portal_prefeitura --instancia venda --uf MG --max-orgaos 30 --sem-modelo --banco postgresql://...
 
 Entrada: as prefeituras que a carga da Receita e a do IBGE gravaram em orgao e municipio (python -m
 contato.jobs.carga_fontes roda antes) e o portal de cada uma. O job usa a rede.

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -21,20 +22,29 @@ URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"
 
 def test_guarda_recusa_destino_da_outra(tmp_path):
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_caminho("venda", URL_QUE_CITA_O_PARTIDO)
+        guarda.conferir_destino("venda", URL_QUE_CITA_O_PARTIDO)
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_caminho("partido", "postgresql://contato:" + "x@host:5432/contato?options=-c%20search_path%3Dvenda")
+        guarda.conferir_destino("partido", "postgresql://contato:" + "x@host:5432/contato?options=-c%20search_path%3Dvenda")
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_caminho("venda", tmp_path / "partido.db")
+        guarda.conferir_destino("partido", "host=h dbname=venda")
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_caminho("partido", "~/sistemas/venda/venda.db")
-    assert guarda.conferir_caminho("venda", URL_QUE_CITA_A_VENDA) == URL_QUE_CITA_A_VENDA
-    assert guarda.conferir_caminho("venda", tmp_path / "venda.db") == tmp_path / "venda.db"
+        guarda.conferir_destino("venda", str(tmp_path / "venda.db"))  # caminho de arquivo nao e destino de Postgres
+    assert guarda.conferir_destino("venda", URL_QUE_CITA_A_VENDA) == URL_QUE_CITA_A_VENDA
+    assert guarda.conferir_destino("venda", "host=h dbname=contato") == "host=h dbname=contato"
+
+
+def test_guarda_recusa_pasta_da_outra(tmp_path):
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_pasta("venda", tmp_path / "partido")
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_pasta("partido", "~/sistemas/venda/logs")
+    assert guarda.conferir_pasta("venda", tmp_path / "venda") == tmp_path / "venda"
+    assert guarda.conferir_pasta("venda", "~/sistemas/venda/logs") == Path("~/sistemas/venda/logs").expanduser()
 
 
 def test_guarda_nao_mostra_a_senha_ao_recusar():
     with pytest.raises(guarda.BancoErrado) as erro:
-        guarda.conferir_caminho("venda", "postgresql://contato:" + "segredo123@host:5432/partido")
+        guarda.conferir_destino("venda", "postgresql://contato:" + "segredo123@host:5432/partido")
     assert "segredo123" not in str(erro.value)
     assert "***" in str(erro.value)
 
@@ -61,12 +71,15 @@ def test_guarda_recusa_banco_reivindicado_pela_outra(novo_banco_url):
 
 
 def test_guarda_banco_sem_meta_nao_tem_dona(banco_url):
-    con = db.Conexao(psycopg.connect(banco_url, autocommit=True))
+    con = db.abrir(banco_url)
     con.execute("CREATE TABLE x (id INTEGER)")
     assert guarda.dona_do_banco(con) is None
     assert guarda.conferir_banco(con, "venda") is None
-    assert guarda.caminho_de(con).startswith("postgresql://")
+    assert guarda.destino_de(con).startswith("postgresql://")
     con.close()
+    crua = psycopg.connect(banco_url, autocommit=True)  # sem o destino guardado, o endereco vem da propria conexao
+    assert guarda.destino_de(crua).startswith("postgresql://") and "contato_teste" in guarda.destino_de(crua)
+    crua.close()
 
 
 def test_guarda_instancia_desconhecida():
@@ -89,7 +102,7 @@ def test_guarda_linha_de_comando(banco_url, capsys):
 def test_db_continua_expondo_a_guarda():
     assert db.BancoErrado is guarda.BancoErrado
     with pytest.raises(db.BancoErrado):
-        db.guarda_caminho("venda", "/x/partido.db")
+        db.guarda_destino("venda", URL_QUE_CITA_O_PARTIDO)
 
 
 # A configuração por instância: o prefixo do launchd
@@ -142,7 +155,7 @@ def test_job_recusa_banco_da_outra_no_ambiente(banco_url, monkeypatch, capsys):
     monkeypatch.setenv("CONTATO_BANCO", URL_QUE_CITA_A_VENDA)
     assert vazio.main(["--instancia", "partido", "--banco", banco_url]) == 3
     assert "RECUSADO" in capsys.readouterr().err
-    con = db.Conexao(psycopg.connect(banco_url, autocommit=True))
+    con = db.abrir(banco_url)
     assert guarda.dona_do_banco(con) is None  # nada foi gravado no esquema
     con.close()
 

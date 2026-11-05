@@ -187,7 +187,7 @@ def test_instancia_desconhecida_e_recusada(casa, monkeypatch, capsys):
 
 def test_ambiente_da_outra_instancia_sai_com_codigo_3(casa, monkeypatch, capsys):
     falso = _falso(monkeypatch)
-    monkeypatch.setenv("CONTATO_BANCO", "~/sistemas/partido/partido.db")
+    monkeypatch.setenv("CONTATO_BANCO", "postgresql://127.0.0.1:5499/partido")
     assert login.main(["--instancia", "venda", "--confere"]) == login.CODIGO_RECUSADO
     assert "RECUSADO" in capsys.readouterr().err
     assert falso.chamadas == 0

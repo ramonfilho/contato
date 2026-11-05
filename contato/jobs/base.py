@@ -75,7 +75,7 @@ def executar(
     args = argumentos(nome, argv, descricao)
     try:
         cfg = config.carregar(args.instancia)
-        con = db.conectar(cfg, caminho=args.banco)
+        con = db.conectar(cfg, args.banco)
     except (config.ConfigError, guarda.BancoErrado, db.MigracaoInvalida, db.OperationalError) as erro:
         print(f"[{nome}] RECUSADO: {erro}", file=sys.stderr)
         return CODIGO_RECUSADO
@@ -112,7 +112,7 @@ def executar(
             )
         print(
             f"[{nome}] ok em {time.monotonic() - t0:.1f}s, {itens} itens, {versao}, run {run_id[:8]}, "
-            f"banco {guarda.caminho_de(con)}"
+            f"banco {guarda.destino_de(con)}"
         )
         return CODIGO_OK
     finally:
