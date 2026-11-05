@@ -6,8 +6,8 @@ from contato.jobs import carga_fontes, carga_pncp_assinatura
 from tests.test_pncp_assinatura import TEXTOS, _api_de_editais, _rede
 
 
-def _banco_com_prefeituras(pasta_dados, tmp_path_factory):
-    banco = tmp_path_factory.mktemp("job_pncp") / "venda.db"
+def _banco_com_prefeituras(pasta_dados, novo_banco_url):
+    banco = novo_banco_url()
     assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
                               "--fonte", "ibge"]) == 0
     assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
@@ -22,8 +22,8 @@ def _modelo(janela, instancia, variavel, *, uso):
     return [p.Assinatura("Bia Souza Lima", "Pregoeira", "servidor", "modelo")]
 
 
-def test_job_grava_pessoas_porta_e_o_custo_do_modelo_em_runs(pasta_dados, tmp_path_factory, capsys):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_job_grava_pessoas_porta_e_o_custo_do_modelo_em_runs(pasta_dados, novo_banco_url, capsys):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "3", "--modalidades", "6"]
     rede, _ = _rede(_api_de_editais(), tentativas=2)
     assert carga_pncp_assinatura.main(argv, rede=rede, ler_texto=TEXTOS.get, modelo=_modelo) == 0
@@ -38,8 +38,8 @@ def test_job_grava_pessoas_porta_e_o_custo_do_modelo_em_runs(pasta_dados, tmp_pa
     con.close()
 
 
-def test_job_sem_modelo_nao_grava_custo(pasta_dados, tmp_path_factory):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_job_sem_modelo_nao_grava_custo(pasta_dados, novo_banco_url):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "3", "--sem-modelo"]
     assert carga_pncp_assinatura.main(argv, rede=_rede(_api_de_editais())[0], ler_texto=TEXTOS.get,
                                       modelo=lambda *a, **k: (_ for _ in ()).throw(AssertionError("chamou"))) == 0
@@ -49,8 +49,8 @@ def test_job_sem_modelo_nao_grava_custo(pasta_dados, tmp_path_factory):
     con.close()
 
 
-def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, tmp_path_factory):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, novo_banco_url):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
 
     def modelo_e_depois_cai(janela, instancia, variavel, *, uso):
         _modelo(janela, instancia, variavel, uso=uso)
@@ -65,8 +65,8 @@ def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, 
     con.close()
 
 
-def test_partido_pula_o_job(tmp_path, capsys):
-    banco = tmp_path / "partido.db"
+def test_partido_pula_o_job(novo_banco_url, tmp_path, capsys):
+    banco = novo_banco_url()
     assert carga_pncp_assinatura.main(["--instancia", "partido", "--banco", str(banco)], rede=_rede(lambda *a: 1 / 0)[0]) == 0
     assert "partido: pulada" in capsys.readouterr().out
     con = db.conectar("partido", banco)

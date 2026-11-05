@@ -4,7 +4,6 @@ from __future__ import annotations
 import gzip
 import os
 import re
-import sqlite3
 import unicodedata
 import urllib.error
 import urllib.request
@@ -79,18 +78,18 @@ def baixar(url: str, destino: Path, *, cabecalhos: Mapping[str, str] | None = No
     return tamanho + lidos
 
 
-def gravar_marca(con: sqlite3.Connection, fonte: str, ultima_data: str) -> None:
+def gravar_marca(con: db.Conexao, fonte: str, ultima_data: str) -> None:
     """meta.<fonte>.ultima_data: de onde a fonte parou (docs/banco_de_dados.md, ficha de meta)."""
     con.execute(
-        "INSERT INTO meta (chave, valor) VALUES (?, ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+        "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
         (f"{fonte}.ultima_data", ultima_data),
     )
 
 
-def gravar_contagem(con: sqlite3.Connection, chave: str, valor: int) -> None:
+def gravar_contagem(con: db.Conexao, chave: str, valor: int) -> None:
     """meta.<chave>: uma contagem lida da fonte, para o aceite comparar com o banco."""
     con.execute(
-        "INSERT INTO meta (chave, valor) VALUES (?, ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+        "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
         (chave, str(valor)),
     )
 

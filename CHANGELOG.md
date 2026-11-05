@@ -2,6 +2,52 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Não lançado (ramo `banco/postgres-fase1`, 05/11/2026)
+
+- O banco passa de SQLite para Postgres, pelo desenho de 29/10 (`sistemas_gatilho_nuvem_2026-10-29.md`) e pela decisão
+  dele de 05/11 (tarefa 2 da frente 2, "faz"). `contato/db.py` abre pela URL do segredo `banco_url` (variável
+  `CONTATO_<INSTANCIA>_BANCO_URL` ou Keychain `<instancia>.banco_url`), com psycopg 3.3.8 fixado em `requirements.txt`,
+  trava consultiva `pg_advisory_xact_lock` por esquema em `db.escrever` (no lugar do `BEGIN IMMEDIATE`), `lock_timeout`
+  de 30 s. Caminho de arquivo é recusado.
+- A migração 0001 está no dialeto do Postgres: `IDENTITY BY DEFAULT`, `DOUBLE PRECISION`, regex no lugar do GLOB, as
+  funções `contato_data_valida`, `contato_hora_valida` e `contato_hoje()` (o "hoje" de Brasília das consultas), gatilhos em
+  plpgsql e visões com `date_trunc`. Nenhuma tabela, coluna ou chave mudou. As datas continuam texto com `-03:00`.
+- Fase 2: os três `lastrowid` viram `RETURNING id`, o `julianday` vira `db.dias_entre` em Python (ou `EXTRACT(EPOCH ...)`
+  na consulta 17), `python -m contato.nao_contatar` abre o Postgres só para leitura (`db.conectar_leitura`), a pausa da
+  instância sai do arquivo `PAUSADO` e entra em `meta` (`python -m contato.db pausar` e `retomar`), e `caminhos.banco` sai
+  dos TOMLs. O upsert do `dom_amm` qualifica a linha existente com `pessoa.`, como o Postgres exige no `DO UPDATE`.
+- Testes: `scripts/postgres_teste.sh iniciar` sobe um postgresql@16 do Homebrew em 127.0.0.1:5499 sem senha, cada teste
+  ganha um esquema novo (`novo_banco_url` em `tests/conftest.py`), e a CI sobe `postgres:16` como service container. A
+  suíte passa de 704 para 711 testes. `docs/banco_de_dados.md` (seções 1, 2, 5, 6 e 7), o README e o runbook falam
+  Postgres, com o SQLite citado só como histórico.
+- Fase 3, pela decisão dele de 05/11 ("Sem código ambivalente entre SQLite e Postgrease, único código voltado para a
+  arquitetura Postgrease"): o adaptador em estilo sqlite3 sai de `contato/db.py`. Todo SQL de `contato/` e `tests/` usa o
+  marcador `%s` (228 trechos), `db.Conexao` é uma subclasse de `psycopg.Connection` (autocommit, `row_factory` `Linha`,
+  `destino` sem senha e `in_transaction`), e saem `db.traduzir`, a classe `Cursor`, `executescript`, `set_trace_callback`
+  e `total_changes` (os testes rastreiam o SQL pelo `cursor_factory` do psycopg e conferem o `xmin` das linhas). A guarda
+  separa `conferir_destino` (URL ou conninfo do Postgres, caminho de arquivo é recusado) de `conferir_pasta` (perfil do
+  navegador e logs no disco), `guarda.caminho_de` vira `destino_de` e `db.caminho_do_banco` vira `destino_do_banco`. O
+  argumento `caminho=` de `db.conectar` sai. Comentários, a migração 0001, o README, o runbook, `docs/arquitetura.md` e
+  `docs/banco_de_dados.md` falam só Postgres. A suíte fica em 711 testes (sai o teste do tradutor de `?`, entra o da
+  pasta da outra instância), cobertura 94%.
+- A 0001 está aplicada no banco da AWS desde 05/11/2026 às 15:33 (o RDS PostgreSQL 16.15 `contato-venda` em us-east-1,
+  pela decisão dele das 15:16, "pode criar o RDS na Virgínia"), com as 15 tabelas e as 4 visões conferidas, e a URL está
+  no Keychain `venda.banco_url`. A fusão deste ramo na main sai pela autorização dele da tarefa 2 (05/11: "E porque
+  tenho que aceitar um merge na main se eu já autorizei?").
+- `scripts/aws/`: os roteiros que criam o banco do contato na AWS nas duas opções que ele escolheu em 05/11, por volta
+  das 15:15 (Aurora PostgreSQL Serverless v2 16.15 de 0 a 1 ACU com pausa depois de 300 s, ou o banco gerenciado do
+  Lightsail com PostgreSQL 16 no plano micro, os dois em sa-east-1), e o `guardar_url_keychain.sh`, que grava a URL no
+  item `venda.banco_url` do serviço `contato` com a senha chegando pela entrada padrão. Sem `--pode-criar` os roteiros
+  só conferem e mostram o plano. Com ele, criam o banco, gravam a URL, aplicam a 0001 pelo `python -m contato.db migrar
+  venda` e conferem as 15 tabelas e as 4 visões. Nada foi criado na AWS neste commit.
+- `scripts/aws/criar_banco_rds.sh`: o roteiro que criou o banco em 05/11/2026 às 15:25, o RDS PostgreSQL 16.15 em
+  us-east-1 (db.t4g.micro, uma zona, 20 GB gp3 sem autoscaling, acesso público com a porta 5432 só para o IP da casa no
+  grupo `contato-venda-db`, criptografia, proteção contra exclusão, sem Performance Insights e sem monitoramento
+  avançado). O backup automático ficou em 1 dia porque o plano gratuito recusou 7 (FreeTierRestrictionError), e sobe
+  para 7 na troca de plano. A senha mestre nasce no roteiro, vai à AWS pela entrada padrão e ao Keychain pelo
+  `security -i`, e nunca é impressa. Custo: US$ 17,63 por mês, pago pelos créditos até 02/05/2027. Cada passo pula o
+  que já existe, então o roteiro roda de novo sem estragar nada.
+
 ## v0.2.1, 05/11/2026
 
 - Entra na main, pela branch `integracao/amm-2026-11-05`, o sexto ramo de 02/11, `captura/amm`: o leitor do Diário

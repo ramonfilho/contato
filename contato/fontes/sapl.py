@@ -19,7 +19,6 @@ import csv
 import gzip
 import json
 import re
-import sqlite3
 import time
 import urllib.error
 import urllib.request
@@ -114,11 +113,11 @@ def ler_csv(caminho: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def _ddd_da_cidade(con: sqlite3.Connection, ibge: str) -> str | None:
+def _ddd_da_cidade(con: db.Conexao, ibge: str) -> str | None:
     """O DDD da cidade, do primeiro telefone da prefeitura (o SAPL publica telefone de vereador muitas vezes sem DDD)."""
     linha = con.execute(
         "SELECT p.endereco FROM porta p JOIN orgao o ON o.cnpj = p.cnpj_orgao "
-        "WHERE o.ibge = ? AND o.tipo = 'prefeitura' AND p.canal = 'telefone' ORDER BY p.id LIMIT 1",
+        "WHERE o.ibge = %s AND o.tipo = 'prefeitura' AND p.canal = 'telefone' ORDER BY p.id LIMIT 1",
         (ibge,),
     ).fetchone()
     return linha[0][:2] if linha else None
@@ -137,7 +136,7 @@ def _chave_nome(nome: str) -> str:
     return comum.sem_acento(nome)
 
 
-def carregar(con: sqlite3.Connection, instancia: str, vereadores: list[dict], uf: str = "MG") -> dict[str, int]:
+def carregar(con: db.Conexao, instancia: str, vereadores: list[dict], uf: str = "MG") -> dict[str, int]:
     """Grava as portas do SAPL na pessoa do TSE que casa pelo nome (mesma cidade, igualdade exata e sem sobra),
     e cria a pessoa fonte sapl quando não casa. Rodar de novo não duplica."""
     if "vereador" not in tse.papeis_da_instancia(instancia):
@@ -170,7 +169,7 @@ def carregar(con: sqlite3.Connection, instancia: str, vereadores: list[dict], uf
                 cnpj = cnpj[0] if len(cnpj) == 1 else None
                 con.execute(
                     "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, lido_em) "
-                    "VALUES (?, ?, ?, 'Vereador', 'vereador', 'sapl', ?, ?, ?, ?) "
+                    "VALUES (%s, %s, %s, 'Vereador', 'vereador', 'sapl', %s, %s, %s, %s) "
                     "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET nome = excluded.nome, "
                     "url_fonte = excluded.url_fonte, lido_em = excluded.lido_em",
                     (cnpj, None if cnpj else ibge, v["nome_parlamentar"], f"{v['slug']}:{v['id']}",
@@ -178,7 +177,7 @@ def carregar(con: sqlite3.Connection, instancia: str, vereadores: list[dict], uf
                      BASE_LEGAL_VENDA if instancia == "venda" else None, agora),
                 )
                 pessoa_id = con.execute(
-                    "SELECT id FROM pessoa WHERE fonte = 'sapl' AND id_fonte = ?", (f"{v['slug']}:{v['id']}",)
+                    "SELECT id FROM pessoa WHERE fonte = 'sapl' AND id_fonte = %s", (f"{v['slug']}:{v['id']}",)
                 ).fetchone()[0]
                 contagem["pessoa_nova"] += 1
             ddd = _ddd_da_cidade(con, ibge)
@@ -197,7 +196,7 @@ def carregar(con: sqlite3.Connection, instancia: str, vereadores: list[dict], uf
                         contagem["telefone_sem_ddd_ou_invalido"] += 1
             for canal, endereco in dict.fromkeys(portas):
                 con.execute(
-                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (?, ?, ?, 'sapl', ?, ?) "
+                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, 'sapl', %s, %s) "
                     "ON CONFLICT (pessoa_id, canal, endereco) WHERE pessoa_id IS NOT NULL DO UPDATE SET "
                     "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
                     (pessoa_id, canal, endereco, f"{base_url(v['slug'], uf)}/parlamentar/{v['id']}/", agora),

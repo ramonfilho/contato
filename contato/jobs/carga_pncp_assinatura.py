@@ -1,7 +1,7 @@
 """O leitor das assinaturas dos editais do PNCP: quem assina o edital mais recente de cada prefeitura, e o e-mail de licitação.
 
     python -m contato.jobs.carga_pncp_assinatura --instancia venda --uf MG --dias 45
-    python -m contato.jobs.carga_pncp_assinatura --instancia venda --max-orgaos 20 --sem-modelo --banco <teste.db>
+    python -m contato.jobs.carga_pncp_assinatura --instancia venda --max-orgaos 20 --sem-modelo --banco postgresql://...
 
 Entrada: as prefeituras que a carga da Receita gravou em orgao (python -m contato.jobs.carga_fontes roda antes) e a API
 pública do PNCP. O job usa a rede.
@@ -37,8 +37,8 @@ def gravar_uso_modelo(con, uso: pncp_assinatura.UsoModelo) -> None:
         return
     with db.escrever(con):
         con.execute(
-            "UPDATE runs SET modelo = ?, tokens_entrada = ?, tokens_saida = ?, custo_usd = ? "
-            "WHERE id = (SELECT max(id) FROM runs WHERE job = ? AND estado = 'rodando')",
+            "UPDATE runs SET modelo = %s, tokens_entrada = %s, tokens_saida = %s, custo_usd = %s "
+            "WHERE id = (SELECT max(id) FROM runs WHERE job = %s AND estado = 'rodando')",
             (pncp_assinatura.MODELO, uso.tokens_entrada, uso.tokens_saida, uso.custo_usd, NOME),
         )
 

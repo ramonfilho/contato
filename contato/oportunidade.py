@@ -11,7 +11,6 @@ Sai o id da oportunidade, ou ValueError com o motivo.
 """
 from __future__ import annotations
 
-import sqlite3
 
 from contato import config, db
 
@@ -25,7 +24,7 @@ class OportunidadeRecusada(ValueError):
 
 
 def criar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     *,
     cnpj_orgao: str | None = None,
     ibge: str | None = None,
@@ -46,7 +45,7 @@ def criar(
             raise OportunidadeRecusada(f"produto {produto!r} fora do catalogo instancias/produtos.toml")
         if origem == "fila" and itens[produto].get("no_roadmap") is False:
             raise OportunidadeRecusada(f"produto {produto!r} tem no_roadmap = false e nao entra pela fila")
-        orgao = con.execute("SELECT tipo FROM orgao WHERE cnpj = ?", (cnpj_orgao,)).fetchone()
+        orgao = con.execute("SELECT tipo FROM orgao WHERE cnpj = %s", (cnpj_orgao,)).fetchone()
         if orgao is None:
             raise LookupError(f"orgao {cnpj_orgao} nao existe")
         quem = itens[produto].get("quem_compra", [])
@@ -60,8 +59,8 @@ def criar(
     else:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
     with db.escrever(con):
-        cursor = con.execute(
-            "INSERT INTO oportunidade (cnpj_orgao, ibge, produto, etapa, criada_em) VALUES (?, ?, ?, ?, ?)",
+        linha = con.execute(
+            "INSERT INTO oportunidade (cnpj_orgao, ibge, produto, etapa, criada_em) VALUES (%s, %s, %s, %s, %s) RETURNING id",
             (cnpj_orgao, ibge, produto, etapa, db.agora_iso()),
-        )
-    return int(cursor.lastrowid)
+        ).fetchone()
+    return int(linha[0])

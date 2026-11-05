@@ -109,9 +109,9 @@ def test_montar_orgaos_normaliza_as_portas_e_conta_o_que_recusou(orgaos):
     assert descartes["lido_prefeitura_email"] == 2  # a de Abadia e a de Abaeté
 
 
-def test_carregar_grava_orgao_e_porta_e_nao_duplica(orgaos, pasta_dados, tmp_path):
+def test_carregar_grava_orgao_e_porta_e_nao_duplica(novo_banco_url, orgaos, pasta_dados, tmp_path):
     lista, _ = orgaos
-    con = db.conectar("venda", tmp_path / "receita.db")
+    con = db.conectar("venda", novo_banco_url())
     ibge.carregar(con, ibge.ler_municipios("MG", pasta_dados))
     primeira = receita.carregar(con, lista, "2026-10")
     with db.escrever(con):

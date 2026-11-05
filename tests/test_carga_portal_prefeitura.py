@@ -5,8 +5,8 @@ from contato.jobs import carga_fontes, carga_portal_prefeitura
 from tests.portal_gravado_apoio import Gravada
 
 
-def _banco_com_prefeituras(pasta_dados, tmp_path_factory):
-    banco = tmp_path_factory.mktemp("job_portal") / "venda.db"
+def _banco_com_prefeituras(pasta_dados, novo_banco_url):
+    banco = novo_banco_url()
     for fonte in ("ibge", "receita"):
         assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
                                   "--fonte", fonte]) == 0
@@ -34,8 +34,8 @@ def _leitura_com_janela(cidade):
     return leitura
 
 
-def test_job_grava_com_as_paginas_gravadas_de_reduto(pasta_dados, tmp_path_factory, capsys):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_job_grava_com_as_paginas_gravadas_de_reduto(pasta_dados, novo_banco_url, capsys):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--sem-modelo", "--trabalhadores", "1"]
     assert carga_portal_prefeitura.main(argv, leitor=_leitor_gravado("reduto")) == 0
     saida = capsys.readouterr().out
@@ -52,8 +52,8 @@ def test_job_grava_com_as_paginas_gravadas_de_reduto(pasta_dados, tmp_path_facto
     con.close()
 
 
-def test_job_rodado_de_novo_nao_duplica_e_pula_o_que_ja_tem_site(pasta_dados, tmp_path_factory, capsys):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_job_rodado_de_novo_nao_duplica_e_pula_o_que_ja_tem_site(pasta_dados, novo_banco_url, capsys):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--sem-modelo", "--trabalhadores", "1"]
     assert carga_portal_prefeitura.main(argv, leitor=_leitor_gravado("tapira")) == 0
     con = db.conectar("venda", banco)
@@ -63,12 +63,12 @@ def test_job_rodado_de_novo_nao_duplica_e_pula_o_que_ja_tem_site(pasta_dados, tm
     capsys.readouterr()
     assert carga_portal_prefeitura.main(argv + ["--refazer"], leitor=_leitor_gravado("tapira")) == 0
     con = db.conectar("venda", banco)
-    assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'portal' AND cnpj_orgao = ?", (cnpj,)).fetchone()[0] == antes
+    assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'portal' AND cnpj_orgao = %s", (cnpj,)).fetchone()[0] == antes
     con.close()
 
 
-def test_job_com_modelo_guarda_tokens_e_custo_em_runs(pasta_dados, tmp_path_factory):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_job_com_modelo_guarda_tokens_e_custo_em_runs(pasta_dados, novo_banco_url):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--trabalhadores", "1"]
     assert carga_portal_prefeitura.main(argv, leitor=lambda rede, cidade: _leitura_com_janela(cidade), modelo=_modelo) == 0
     con = db.conectar("venda", banco)
@@ -78,8 +78,8 @@ def test_job_com_modelo_guarda_tokens_e_custo_em_runs(pasta_dados, tmp_path_fact
     con.close()
 
 
-def test_job_sem_modelo_nao_chama_o_modelo_e_nao_grava_custo(pasta_dados, tmp_path_factory):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_job_sem_modelo_nao_chama_o_modelo_e_nao_grava_custo(pasta_dados, novo_banco_url):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--sem-modelo", "--trabalhadores", "1"]
 
     def proibido(*a, **k):
@@ -92,8 +92,8 @@ def test_job_sem_modelo_nao_chama_o_modelo_e_nao_grava_custo(pasta_dados, tmp_pa
     con.close()
 
 
-def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, tmp_path_factory):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, novo_banco_url):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
 
     def modelo_e_depois_cai(janela, cidade, instancia, variavel, *, uso):
         _modelo(janela, cidade, instancia, variavel, uso=uso)
@@ -107,8 +107,8 @@ def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, 
     con.close()
 
 
-def test_site_que_bloqueia_fica_marcado_e_a_rodada_seguinte_nao_tenta(pasta_dados, tmp_path_factory, capsys):
-    banco = _banco_com_prefeituras(pasta_dados, tmp_path_factory)
+def test_site_que_bloqueia_fica_marcado_e_a_rodada_seguinte_nao_tenta(pasta_dados, novo_banco_url, capsys):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--sem-modelo", "--trabalhadores", "1"]
     bloqueado = lambda rede, cidade: pp.Leitura(cidade=cidade, estado="bloqueado", motivo="403", padrao=1)  # noqa: E731
     assert carga_portal_prefeitura.main(argv, leitor=bloqueado) == 0
@@ -122,8 +122,8 @@ def test_site_que_bloqueia_fica_marcado_e_a_rodada_seguinte_nao_tenta(pasta_dado
     assert '"bloqueados_antes": 1' in saida
 
 
-def test_partido_pula_o_job(tmp_path, capsys):
-    banco = tmp_path / "partido.db"
+def test_partido_pula_o_job(novo_banco_url, tmp_path, capsys):
+    banco = novo_banco_url()
     assert carga_portal_prefeitura.main(["--instancia", "partido", "--banco", str(banco)]) == 0
     assert "partido: pulada" in capsys.readouterr().out
     con = db.conectar("partido", banco)

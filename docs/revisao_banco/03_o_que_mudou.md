@@ -1,5 +1,8 @@
 # O que mudou no banco em 23/10/2026
 
+> Documento histórico de 23/10/2026, do tempo em que o banco era um arquivo SQLite por instância. Desde 05/11/2026 o banco
+> é Postgres e o código fala só com ele (`docs/banco_de_dados.md`, seção 1).
+
 Este arquivo lista o que saiu das 37 tabelas de antes, para onde cada coisa foi e por quê. O desenho novo tem 17 tabelas e 4 visões (15 de manhã, mais `interacao_instagram` e `seguidores_dia` no conserto da tarde, seção 6), descritas em `docs/banco_de_dados.md`. As duas migrações antigas estão guardadas em `docs/revisao_banco/arquivo/`, e a nova é uma só, `contato/migrations/0001_init.sql`. Tudo está no branch `banco-revisao-2026-10-23`, sem commit.
 
 ## 1. O veredito e a medida

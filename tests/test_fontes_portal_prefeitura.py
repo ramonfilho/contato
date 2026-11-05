@@ -754,7 +754,7 @@ def _leitura_pronta(cidade="Abaeté"):
 
 
 def _cnpj_de(con, nome):
-    return con.execute("SELECT o.cnpj FROM orgao o JOIN municipio m ON m.ibge = o.ibge WHERE o.tipo = 'prefeitura' AND m.nome = ?",
+    return con.execute("SELECT o.cnpj FROM orgao o JOIN municipio m ON m.ibge = o.ibge WHERE o.tipo = 'prefeitura' AND m.nome = %s",
                        (nome,)).fetchone()[0]
 
 
@@ -764,13 +764,13 @@ def test_gravar_escreve_orgao_pessoa_e_portas_e_roda_de_novo_sem_duplicar(abrir_
     primeiro = pp.gravar(con, cnpj, _leitura_pronta())
     assert (primeiro["pessoas"], primeiro["portas_telefone"], primeiro["portas_email"]) == (1, 2, 2)
     pp.gravar(con, cnpj, _leitura_pronta())
-    orgao = con.execute("SELECT site, horario_atendimento FROM orgao WHERE cnpj = ?", (cnpj,)).fetchone()
+    orgao = con.execute("SELECT site, horario_atendimento FROM orgao WHERE cnpj = %s", (cnpj,)).fetchone()
     assert tuple(orgao) == ("https://www.abaete.mg.gov.br", "Segunda a Sexta, das 8h às 17h")
     pessoas = con.execute("SELECT cnpj_orgao, ibge, nome, pasta, papel_publico, fonte, base_legal FROM pessoa WHERE fonte = 'portal'").fetchall()
     assert len(pessoas) == 1 and pessoas[0][0] == cnpj and pessoas[0][1] is None and pessoas[0][5] == "portal"
     assert (pessoas[0][2], pessoas[0][3], pessoas[0][4]) == ("Pedro Alves Lima", "Saúde", "secretario")
     assert pessoas[0][6] == comum.tse.BASE_LEGAL_VENDA if hasattr(comum, "tse") else pessoas[0][6]
-    do_orgao = con.execute("SELECT canal, endereco, setor FROM porta WHERE cnpj_orgao = ? AND origem = 'site_prefeitura' "
+    do_orgao = con.execute("SELECT canal, endereco, setor FROM porta WHERE cnpj_orgao = %s AND origem = 'site_prefeitura' "
                            "ORDER BY canal, endereco", (cnpj,)).fetchall()
     assert [tuple(x) for x in do_orgao] == [("email", "contato@abaete.mg.gov.br", "atendimento"),
                                             ("telefone", "3734511000", "atendimento")]
@@ -784,10 +784,10 @@ def test_gravar_deixa_a_porta_de_outra_origem_como_estava(abrir_banco):
     cnpj = _cnpj_de(con, "Abaeté")
     with db.escrever(con):
         con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
-                    "VALUES (?, 'email', 'contato@abaete.mg.gov.br', 'institucional', 'receita', 'u', '2026-10-01T00:00:00')", (cnpj,))
+                    "VALUES (%s, 'email', 'contato@abaete.mg.gov.br', 'institucional', 'receita', 'u', '2026-10-01T00:00:00')", (cnpj,))
     contagem = pp.gravar(con, cnpj, _leitura_pronta())
     assert contagem["portas_de_outra_origem"] == 1
-    linha = con.execute("SELECT origem, setor FROM porta WHERE cnpj_orgao = ? AND endereco = 'contato@abaete.mg.gov.br'", (cnpj,)).fetchone()
+    linha = con.execute("SELECT origem, setor FROM porta WHERE cnpj_orgao = %s AND endereco = 'contato@abaete.mg.gov.br'", (cnpj,)).fetchone()
     assert tuple(linha) == ("receita", "institucional")
 
 

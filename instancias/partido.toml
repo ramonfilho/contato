@@ -13,7 +13,7 @@ prefixo_launchd = "com.bringdata.partido"    # os rótulos do launchd desta inst
 palavras_barradas = ["Bring Data", "sistema", "chatbot", "proposta", "contrato", "prefeitura compra"]
 
 [caminhos]
-banco = "~/sistemas/partido/partido.db"
+# O banco não tem caminho desde a fase 2 do porte para Postgres (05/11/2026): a URL fica no segredo banco_url, abaixo.
 logs = "~/sistemas/partido/logs"
 backup = "~/sistemas/backup/partido"
 perfil_navegador = "~/.config/dcmg/playwright"
@@ -35,6 +35,7 @@ liberar_vereador_dias = 90           # A.6: vereador só 90 dias depois do fim d
 email_remetente = ""
 
 [segredos]
+banco_url = "CONTATO_PARTIDO_BANCO_URL"   # a URL do Postgres com usuario, senha, endereco, porta e nome do banco (fase 1 do porte, 05/11/2026)
 anthropic = "CONTATO_PARTIDO_ANTHROPIC"
 gmail_app = "CONTATO_PARTIDO_GMAIL_APP"
 imap = "CONTATO_PARTIDO_IMAP"

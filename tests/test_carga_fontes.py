@@ -15,8 +15,8 @@ def _conta(con, sql):
     return con.execute(sql).fetchone()[0]
 
 
-def test_venda_todas_as_fontes(pasta_dados, tmp_path_factory, capsys):
-    banco = tmp_path_factory.mktemp("job") / "venda.db"
+def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
+    banco = novo_banco_url()
     assert _rodar(pasta_dados, banco, "venda") == 0
     saida = capsys.readouterr().out
     for fonte in ("ibge", "receita", "tse", "sapl"):
@@ -35,8 +35,8 @@ def test_venda_todas_as_fontes(pasta_dados, tmp_path_factory, capsys):
     con.close()
 
 
-def test_partido_nao_carrega_orgao_nem_agente_publico(pasta_dados, tmp_path_factory, capsys):
-    banco = tmp_path_factory.mktemp("job") / "partido.db"
+def test_partido_nao_carrega_orgao_nem_agente_publico(pasta_dados, novo_banco_url, capsys):
+    banco = novo_banco_url()
     assert _rodar(pasta_dados, banco, "partido") == 0
     assert "o partido nao carrega orgao da Receita" in capsys.readouterr().out
     con = db.conectar("partido", banco)
@@ -48,8 +48,8 @@ def test_partido_nao_carrega_orgao_nem_agente_publico(pasta_dados, tmp_path_fact
 
 
 @pytest.mark.parametrize("instancia", ["venda", "partido"])
-def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, tmp_path_factory, instancia):
-    banco = tmp_path_factory.mktemp("job") / f"{instancia}.db"
+def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, novo_banco_url, instancia):
+    banco = novo_banco_url()
     tabelas = ("municipio", "orgao", "pessoa", "porta")
     assert _rodar(pasta_dados, banco, instancia) == 0
     con = db.conectar(instancia, banco)
@@ -62,15 +62,15 @@ def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, tmp_path_factory, 
     con.close()
 
 
-def test_uma_fonte_so(pasta_dados, tmp_path_factory, capsys):
-    banco = tmp_path_factory.mktemp("job") / "venda.db"
+def test_uma_fonte_so(pasta_dados, novo_banco_url, capsys):
+    banco = novo_banco_url()
     assert _rodar(pasta_dados, banco, "venda", "--fonte", "ibge") == 0
     linhas = [l for l in capsys.readouterr().out.splitlines() if l.startswith("[carga_fontes] venda")]
     assert len(linhas) == 1 and json.loads(linhas[0].split(": ", 1)[1]) == {"municipios": 4}
 
 
-def test_arquivo_ausente_falha_e_a_run_guarda_o_erro(tmp_path_factory, tmp_path):
-    banco = tmp_path_factory.mktemp("job") / "venda.db"
+def test_arquivo_ausente_falha_e_a_run_guarda_o_erro(novo_banco_url, tmp_path):
+    banco = novo_banco_url()
     assert _rodar(tmp_path / "vazia", banco, "venda", "--fonte", "ibge") == 1
     con = db.conectar("venda", banco)
     run = con.execute("SELECT estado, erro FROM runs WHERE job = 'carga_fontes'").fetchone()

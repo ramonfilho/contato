@@ -5,11 +5,62 @@ na Receita sintética, e por isso testam a prefeitura que só existe no Siconfi.
 import csv
 import io
 import json
+import os
+import uuid
 import zipfile
 
 import pytest
 
 from contato.fontes import receita
+
+# O Postgres de teste (fase 1 do porte, 05/11/2026): scripts/postgres_teste.sh iniciar sobe um postgresql@16 do
+# Homebrew em 127.0.0.1:5499 sem senha, e cada teste ganha um esquema novo dentro do banco contato_teste. A URL
+# vem de CONTATO_TESTE_BANCO_URL (a CI aponta para o service container) ou deste padrão.
+VARIAVEL_URL_TESTE = "CONTATO_TESTE_BANCO_URL"
+URL_TESTE_PADRAO = "postgresql://127.0.0.1:5499/contato_teste"
+
+
+def url_admin_teste() -> str:
+    return os.environ.get(VARIAVEL_URL_TESTE) or URL_TESTE_PADRAO
+
+
+def url_com_esquema(url: str, esquema: str) -> str:
+    """A mesma URL com search_path fixo no esquema (um banco à parte para cada teste)."""
+    separador = "&" if "?" in url else "?"
+    return f"{url}{separador}options=-c%20search_path%3D{esquema}"
+
+
+@pytest.fixture
+def novo_banco_url():
+    """novo() devolve a URL de um esquema novo e vazio no Postgres de teste. Cada chamada é um banco à parte,
+    e todos são apagados no fim do teste."""
+    import psycopg
+
+    from contato.guarda import sem_senha
+
+    url = url_admin_teste()
+    try:
+        admin = psycopg.connect(url, autocommit=True)
+    except psycopg.Error as erro:
+        pytest.fail(f"Postgres de teste fora do ar em {sem_senha(url)}: rode scripts/postgres_teste.sh iniciar ({erro})")
+    criados: list[str] = []
+
+    def novo() -> str:
+        esquema = f"t_{uuid.uuid4().hex[:12]}"
+        admin.execute(f"CREATE SCHEMA {esquema}")
+        criados.append(esquema)
+        return url_com_esquema(url, esquema)
+
+    yield novo
+    for esquema in criados:
+        admin.execute(f"DROP SCHEMA IF EXISTS {esquema} CASCADE")
+    admin.close()
+
+
+@pytest.fixture
+def banco_url(novo_banco_url) -> str:
+    """A URL de um esquema novo e vazio no Postgres de teste, para db.conectar(instancia, banco_url)."""
+    return novo_banco_url()
 
 # ibge, nome, cnpj da prefeitura no Siconfi, código de município da Receita
 CIDADES = [
@@ -132,7 +183,7 @@ def pasta_dados(tmp_path_factory):
 
 
 @pytest.fixture
-def abrir_banco(pasta_dados, tmp_path_factory):
+def abrir_banco(pasta_dados, novo_banco_url):
     """abrir(instancia) devolve um banco novo com os municípios do IBGE e, na venda, os órgãos da Receita já gravados."""
     from contato import db
     from contato.fontes import comum, ibge
@@ -140,7 +191,7 @@ def abrir_banco(pasta_dados, tmp_path_factory):
     abertos = []
 
     def abrir(instancia):
-        con = db.conectar(instancia, tmp_path_factory.mktemp("bd") / f"{instancia}.db")
+        con = db.conectar(instancia, novo_banco_url())
         municipios = ibge.ler_municipios("MG", pasta_dados)
         ibge.carregar(con, municipios)
         if instancia == "venda":

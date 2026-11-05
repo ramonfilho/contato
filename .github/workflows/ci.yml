@@ -35,7 +35,7 @@ jobs:
       - name: grep de segredo
         shell: bash
         run: |
-          padrao='sk-ant-|senha=|password=|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}'
+          padrao='sk-ant-|senha=|password=|postgres(ql)?://[^:/@[:space:]]+:[^@[:space:]*]+@|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}'
           if git grep -n -I -E "$padrao" -- ':!.github/workflows/ci.yml'; then
             echo "segredo ou dado pessoal em arquivo versionado (linhas acima)"
             exit 1
@@ -56,6 +56,23 @@ jobs:
   test:
     name: pytest (Python 3.11, cobertura mínima 60%)
     runs-on: ubuntu-latest
+    # O Postgres de teste (fase 1 do porte, 05/11/2026): o mesmo papel do scripts/postgres_teste.sh no Mac, sem
+    # senha (trust) porque o container morre com o job. tests/conftest.py lê a URL em CONTATO_TESTE_BANCO_URL.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: contato_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

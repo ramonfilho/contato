@@ -5,7 +5,6 @@ As portas são gravadas direto no banco de teste, como as fontes da fase 0 grava
 institucional e origem receita, e ordem fica nula). Nada aqui usa rede. Nenhum nome de teste cita uma instância,
 porque o caminho do tmp_path leva o nome do teste e a guarda leria a palavra."""
 import datetime as dt
-import sqlite3
 
 import pytest
 
@@ -24,28 +23,28 @@ def _cidade(con):
 
 
 def _orgao(con, cnpj=CNPJ):
-    con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (?, '3106200', 'prefeitura', 'Prefeitura', 'receita_2026-10')",
+    con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (%s, '3106200', 'prefeitura', 'Prefeitura', 'receita_2026-10')",
                 (cnpj,))
 
 
 def _equipe(con, porta_id, endereco, setor, canal="email", cnpj=CNPJ):
-    con.execute("INSERT INTO porta (id, cnpj_orgao, canal, endereco, setor, origem) VALUES (?, ?, ?, ?, ?, 'receita')",
+    con.execute("INSERT INTO porta (id, cnpj_orgao, canal, endereco, setor, origem) VALUES (%s, %s, %s, %s, %s, 'receita')",
                 (porta_id, cnpj, canal, endereco, setor))
 
 
 def _pessoa(con, pessoa_id, papel, cargo_ate=None, cnpj=CNPJ):
-    con.execute("INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte, cargo_ate) VALUES (?, ?, ?, ?, 'dom_amm', ?)",
+    con.execute("INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte, cargo_ate) VALUES (%s, %s, %s, %s, 'dom_amm', %s)",
                 (pessoa_id, cnpj, f"Pessoa Exemplo {pessoa_id}", papel, cargo_ate))
 
 
 def _pessoal(con, porta_id, pessoa_id, endereco, canal="email"):
-    con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (?, ?, ?, ?, 'dom_amm')",
+    con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, %s, %s, 'dom_amm')",
                 (porta_id, pessoa_id, canal, endereco))
 
 
 @pytest.fixture
-def banco(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def banco(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     _cidade(con)
     yield con
     con.close()
@@ -68,8 +67,8 @@ def _envia(con, porta_id, quando, passo="primeira", conta=1):
     envio.marcar_enviando(con, mensagem, conta_id=conta)
     envio.marcar_enviada(con, mensagem, referencia=f"<{mensagem}@exemplo>")
     with db.escrever(con):
-        con.execute("UPDATE mensagem SET enviada_em = ? WHERE id = ?", (quando, mensagem))
-        con.execute("UPDATE porta SET tentada_em = ? WHERE id = ?", (quando, porta_id))
+        con.execute("UPDATE mensagem SET enviada_em = %s WHERE id = %s", (quando, mensagem))
+        con.execute("UPDATE porta SET tentada_em = %s WHERE id = %s", (quando, porta_id))
     return mensagem
 
 
@@ -82,10 +81,10 @@ def _captura(cnpj=CNPJ):
             _orgao(con, cnpj)
             con.execute(
                 "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
-                "VALUES (?, 'email', 'prefeitura@exemplopolis.mg.gov.br', 'institucional', 'receita', ?, ?)",
+                "VALUES (%s, 'email', 'prefeitura@exemplopolis.mg.gov.br', 'institucional', 'receita', %s, %s)",
                 (cnpj, "https://dados.gov.br/cnpj", db.agora_iso()),
             )
-            con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem) VALUES (?, 'telefone', '3133330000', "
+            con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem) VALUES (%s, 'telefone', '3133330000', "
                         "'institucional', 'receita')", (cnpj,))
             _pessoa(con, 7, "secretario", cnpj=cnpj)
             _pessoal(con, 99, 7, "secretaria.saude@exemplopolis.mg.gov.br")
@@ -93,15 +92,15 @@ def _captura(cnpj=CNPJ):
     return corpo
 
 
-def test_primeira_captura_cria_porta_antes_de_mensagem(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
+def test_primeira_captura_cria_porta_antes_de_mensagem(novo_banco_url, tmp_path, capsys):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
     assert con.execute("SELECT COUNT(*) FROM porta").fetchone()[0] == 0
     assert base.executar("carga_fontes", _captura(), ["--instancia", "venda", "--banco", str(caminho)]) == 0
     assert "[levantamento]" in capsys.readouterr().out
     portas = con.execute(
-        "SELECT id, ordem, estado FROM porta WHERE cnpj_orgao = ? OR pessoa_id = 7 ORDER BY ordem", (CNPJ,)
+        "SELECT id, ordem, estado FROM porta WHERE cnpj_orgao = %s OR pessoa_id = 7 ORDER BY ordem", (CNPJ,)
     ).fetchall()
     assert len(portas) >= 1
     assert [p["ordem"] for p in portas] == [1, 2, 3]
@@ -113,8 +112,8 @@ def test_primeira_captura_cria_porta_antes_de_mensagem(tmp_path, capsys):
     con.close()
 
 
-def test_job_que_nao_e_captura_deixa_para_a_rodada_das_oito(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
+def test_job_que_nao_e_captura_deixa_para_a_rodada_das_oito(novo_banco_url, tmp_path, capsys):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
     assert base.executar("outro", _captura(), ["--instancia", "venda", "--banco", str(caminho)]) == 0
@@ -128,15 +127,15 @@ def test_job_que_nao_e_captura_deixa_para_a_rodada_das_oito(tmp_path, capsys):
     con.close()
 
 
-def test_ordem_que_cai_nao_derruba_a_captura(tmp_path, capsys, monkeypatch):
+def test_ordem_que_cai_nao_derruba_a_captura(novo_banco_url, tmp_path, capsys, monkeypatch):
     """O banco travou na hora de ordenar: a captura já está gravada, a linha de runs fica ok com os itens dela, e a
     rodada das 08:00 ordena depois."""
-    caminho = tmp_path / "venda.db"
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
 
     def trava(con):
-        raise sqlite3.OperationalError("database is locked")
+        raise db.OperationalError("database is locked")
 
     monkeypatch.setattr(levantamento, "ordenar_pendentes", trava)
     assert base.executar("carga_fontes", _captura(), ["--instancia", "venda", "--banco", str(caminho)]) == 0
@@ -149,8 +148,8 @@ def test_ordem_que_cai_nao_derruba_a_captura(tmp_path, capsys, monkeypatch):
     con.close()
 
 
-def test_leitor_novo_passa_captura(tmp_path):
-    caminho = tmp_path / "venda.db"
+def test_leitor_novo_passa_captura(novo_banco_url, tmp_path):
+    caminho = novo_banco_url()
     con = db.conectar("venda", caminho)
     _cidade(con)
     assert base.executar("leitor_novo", _captura(), ["--instancia", "venda", "--banco", str(caminho)], captura=True) == 0
@@ -199,9 +198,9 @@ def test_ordem_do_permaneo(banco):
     assert degraus == ["atendimento_ouvidoria"] * 3 + ["licitacao", "gabinete", "secretario", "secretario", "chefe_gabinete",
                                                        "institucional", "institucional", "formulario", "resto", "resto",
                                                        "fora_do_cargo"]
-    antes = con.total_changes
+    antes = con.execute("SELECT id, xmin::text FROM porta ORDER BY id").fetchall()  # xmin muda quando a linha é gravada
     assert levantamento.para_orgao(con, CNPJ) == esperado  # rodar de novo não grava nada
-    assert con.total_changes == antes
+    assert con.execute("SELECT id, xmin::text FROM porta ORDER BY id").fetchall() == antes
     assert {p[0] for p in con.execute("SELECT estado FROM porta")} == {"por_tentar"}
 
 
@@ -260,10 +259,10 @@ def test_porta_seguinte_abre_depois_de_falha(duas_portas, falha):
         elif falha == "porta_desatualizada":
             con.execute("UPDATE porta SET estado = 'desatualizada' WHERE id = 1")
         elif falha == "mensagem_permanente":
-            con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = '550' WHERE id = ?", (mensagem,))
+            con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = '550' WHERE id = %s", (mensagem,))
         else:
             con.execute("INSERT INTO resposta (mensagem_id, porta_id, remetente, recebida_em, classe) "
-                        "VALUES (?, 1, 'mailer-daemon@exemplo.com.br', '2026-11-30T09:20:00-03:00', ?)",
+                        "VALUES (%s, 1, 'mailer-daemon@exemplo.com.br', '2026-11-30T09:20:00-03:00', %s)",
                         (mensagem, falha.removeprefix("resposta_")))
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("abre", 2)
     assert envio.recusa(con, 2) is None  # o envio aceita a porta que o levantamento abriu
@@ -277,7 +276,7 @@ def test_falha_passageira_espera_e_nao_fecha_a_porta(duas_portas, tentativas):
     con = duas_portas
     mensagem = envio.registrar(con, porta_id=1, passo="primeira", texto="Bom dia")
     with db.escrever(con):
-        con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'passageiro', tentativas = ? WHERE id = ?",
+        con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'passageiro', tentativas = %s WHERE id = %s",
                     (tentativas, mensagem))
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-31") == ("esperando", 1)
 
@@ -310,7 +309,7 @@ def test_resposta_segura_a_porta_seguinte(duas_portas):
     mensagem = _envia(con, 1, SEGUNDA)
     with db.escrever(con):
         con.execute("INSERT INTO resposta (mensagem_id, porta_id, remetente, recebida_em, classe) "
-                    "VALUES (?, 1, 'atendimento@exemplopolis.mg.gov.br', '2026-12-01T11:00:00-03:00', 'interesse')", (mensagem,))
+                    "VALUES (%s, 1, 'atendimento@exemplopolis.mg.gov.br', '2026-12-01T11:00:00-03:00', 'interesse')", (mensagem,))
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-31") == ("respondeu", 1)
 
 
@@ -357,7 +356,7 @@ def test_falha_passageira_nao_abre_a_segunda_porta_da_mesma_pessoa(banco):
     _secretario_com_duas_portas(con, "email")
     mensagem = envio.registrar(con, porta_id=1, passo="primeira", texto="Bom dia")
     with db.escrever(con):
-        con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'passageiro', tentativas = 3 WHERE id = ?", (mensagem,))
+        con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'passageiro', tentativas = 3 WHERE id = %s", (mensagem,))
     assert envio.recusa(con, 2) is not None
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-31") == ("esperando", 1)
 
@@ -369,10 +368,10 @@ def test_segunda_porta_da_mesma_pessoa_abre_depois_de_falha_de_vez(banco, canal,
     mensagem = _envia(con, 1, SEGUNDA, conta=conta)
     with db.escrever(con):
         if falha == "permanente":
-            con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = '550' WHERE id = ?", (mensagem,))
+            con.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = '550' WHERE id = %s", (mensagem,))
         else:
             con.execute("INSERT INTO resposta (mensagem_id, porta_id, remetente, recebida_em, classe) "
-                        "VALUES (?, 1, 'aviso', '2026-11-30T09:20:00-03:00', ?)", (mensagem, falha))
+                        "VALUES (%s, 1, 'aviso', '2026-11-30T09:20:00-03:00', %s)", (mensagem, falha))
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("abre", 2)
     envio.registrar(con, porta_id=2, passo="primeira", texto="Bom dia")
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("esperando", 2)

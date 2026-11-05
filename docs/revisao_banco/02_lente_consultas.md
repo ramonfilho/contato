@@ -1,5 +1,8 @@
 # Lente das consultas: as 15 perguntas do Ramon contra o esquema atual (23/10/2026)
 
+> Documento histórico de 23/10/2026, do tempo em que o banco era um arquivo SQLite por instância. Desde 05/11/2026 o banco
+> é Postgres e o código fala só com ele (`docs/banco_de_dados.md`, seção 1).
+
 Esta é uma das três revisões independentes do banco. A lente é uma só: o Ramon vai fazer 15 perguntas ao banco, e cada uma foi escrita em SQL contra o esquema da 0001 mais a 0002 (37 tabelas, uma única chave estrangeira declarada). O mapa de fatos está em `01_mapa.md`. Nada de código ou migração foi alterado. Nenhum SQL abaixo foi executado, porque as 33 tabelas de negócio do `venda.db` estão vazias. Os JOINs foram contados lendo as colunas, e a sintaxe é de SQLite.
 
 **Convenção de contagem:** JOIN é cada `JOIN` ou `LEFT JOIN` entre tabelas, subconsulta com `EXISTS` conta como um. UNION não conta como JOIN, mas entra na coluna "blocos".

@@ -32,7 +32,7 @@ def _banco(caminho, instancia="venda", prefeituras=()):
                         for c, n in CIDADES])
     with db.escrever(con):
         for cnpj, cidade in prefeituras:
-            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (?, ?, 'prefeitura', ?, 'teste')",
+            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (%s, %s, 'prefeitura', %s, 'teste')",
                         (cnpj, cidade, f"MUNICIPIO {cidade}"))
     return con
 
@@ -331,8 +331,8 @@ def test_ler_atos_deixa_de_fora_nome_de_cidade_consorcio_e_substituicao():
 
 # 3- A carga: município ligado, exoneração com cargo_ate, ato repetido e as instâncias.
 
-def test_carregar_a_fixture_liga_cada_secretario_a_cidade(tmp_path):
-    con = _banco(tmp_path / "venda.db")
+def test_carregar_a_fixture_liga_cada_secretario_a_cidade(novo_banco_url, tmp_path):
+    con = _banco(novo_banco_url())
     resultado = dom_amm.carregar(con, "venda", dom_amm.ler_materias(PASTA))
     assert resultado == {"materias_lidas": 4, "assinatura": 9, "nomeacao": 1, "exoneracao": 1,
                          "pessoa_nova": SECRETARIOS_NA_FIXTURE}
@@ -356,9 +356,9 @@ def test_carregar_a_fixture_liga_cada_secretario_a_cidade(tmp_path):
     con.close()
 
 
-def test_prefeitura_unica_prende_ao_orgao_e_nunca_aos_dois(tmp_path):
+def test_prefeitura_unica_prende_ao_orgao_e_nunca_aos_dois(novo_banco_url, tmp_path):
     prefeituras = [("18000099000199", DIAMANTINA), ("18000098000198", RIO_POMBA), ("18000097000197", RIO_POMBA)]
-    con = _banco(tmp_path / "venda.db", prefeituras=prefeituras)
+    con = _banco(novo_banco_url(), prefeituras=prefeituras)
     dom_amm.carregar(con, "venda", dom_amm.ler_materias(PASTA))
     pessoas = _pessoas(con)
     assert {(p["cnpj_orgao"], p["ibge"]) for p in pessoas.values() if p["nome"] in (
@@ -369,10 +369,10 @@ def test_prefeitura_unica_prende_ao_orgao_e_nunca_aos_dois(tmp_path):
     con.close()
 
 
-def test_ato_repetido_e_carga_repetida_nao_duplicam(tmp_path):
+def test_ato_repetido_e_carga_repetida_nao_duplicam(novo_banco_url, tmp_path):
     materias = list(dom_amm.ler_materias(PASTA))
     republicada = {**_fixture("43130D34"), "codigo": "43130D35", "circulacao": "2026-10-17"}
-    con = _banco(tmp_path / "venda.db")
+    con = _banco(novo_banco_url())
     primeira = dom_amm.carregar(con, "venda", [*materias, republicada])
     assert primeira["nomeacao"] == 2 and primeira["pessoa_nova"] == SECRETARIOS_NA_FIXTURE
     segunda = dom_amm.carregar(con, "venda", [*materias, republicada])
@@ -384,13 +384,13 @@ def test_ato_repetido_e_carga_repetida_nao_duplicam(tmp_path):
     con.close()
 
 
-def test_exoneracao_grava_cargo_ate_e_nomeacao_mais_nova_reabre(tmp_path):
+def test_exoneracao_grava_cargo_ate_e_nomeacao_mais_nova_reabre(novo_banco_url, tmp_path):
     def ato(codigo, verbo, quando, pasta, circulacao):
         ligacao = "do" if verbo == "exonerada" else "para o"
         return _materia(codigo, f"Art. 1º Fica {verbo}, a partir de {quando}, a servidora MARIA EXEMPLO TESTE "
                                 f"{ligacao} cargo de Secretária Municipal de {pasta}.", circulacao=circulacao)
 
-    con = _banco(tmp_path / "venda.db")
+    con = _banco(novo_banco_url())
 
     def linha():
         return con.execute("SELECT pasta, data_ato, cargo_ate FROM pessoa WHERE fonte = 'dom_amm'").fetchall()
@@ -411,24 +411,24 @@ def test_exoneracao_grava_cargo_ate_e_nomeacao_mais_nova_reabre(tmp_path):
     con.close()
 
 
-def test_partido_nao_carrega_secretario(tmp_path):
-    partido = db.conectar("partido", tmp_path / "partido.db")
+def test_partido_nao_carrega_secretario(novo_banco_url, tmp_path):
+    partido = db.conectar("partido", novo_banco_url())
     assert dom_amm.carregar(partido, "partido", dom_amm.ler_materias(PASTA)) == {
         "pulada": "o partido nao carrega secretario"}
     assert partido.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 0
     partido.close()
 
 
-def test_pasta_sem_coleta_pula_sem_marca(tmp_path):
-    venda = _banco(tmp_path / "venda.db")
+def test_pasta_sem_coleta_pula_sem_marca(novo_banco_url, tmp_path):
+    venda = _banco(novo_banco_url())
     assert dom_amm.ler_materias(tmp_path) is None
     assert "pulada" in dom_amm.carregar(venda, "venda", dom_amm.ler_materias(tmp_path))
     assert venda.execute("SELECT COUNT(*) FROM meta WHERE chave LIKE 'dom_amm.%'").fetchone()[0] == 0
     venda.close()
 
 
-def test_carga_fontes_le_o_dom_amm_a_partir_de_desde(tmp_path, capsys):
-    banco = tmp_path / "venda.db"
+def test_carga_fontes_le_o_dom_amm_a_partir_de_desde(novo_banco_url, tmp_path, capsys):
+    banco = novo_banco_url()
     _banco(banco).close()
     argv = ["--instancia", "venda", "--fonte", "dom_amm", "--pasta-dados", str(PASTA), "--banco", str(banco)]
 
@@ -447,8 +447,8 @@ def test_carga_fontes_le_o_dom_amm_a_partir_de_desde(tmp_path, capsys):
     con.close()
 
 
-def test_carga_fontes_no_partido_pula_o_dom_amm(tmp_path, capsys):
-    banco = tmp_path / "partido.db"
+def test_carga_fontes_no_partido_pula_o_dom_amm(novo_banco_url, tmp_path, capsys):
+    banco = novo_banco_url()
     db.conectar("partido", banco).close()
     argv = ["--instancia", "partido", "--fonte", "dom_amm", "--pasta-dados", str(PASTA), "--banco", str(banco)]
     assert carga_fontes.main(argv) == 0
@@ -570,7 +570,7 @@ def test_nome_com_prefixo_inicial_e_cargo_sem_de():
     assert dom_amm.municipio_da_entidade("Prefeitura Municipal de Abaeté/MG", IBGE_POR_NOME) == ABAETE
 
 
-def test_genero_soma_as_leituras_e_o_primeiro_nome(tmp_path):
+def test_genero_soma_as_leituras_e_o_primeiro_nome(novo_banco_url, tmp_path):
     assert dom_amm.titulo_do_cargo("Maria Exemplo", 0, 1) == "Secretária"  # uma leitura só não vence o nome
     assert dom_amm.titulo_do_cargo("Maria Exemplo", 0, 2) == "Secretário"  # duas leituras iguais vencem
     assert dom_amm.titulo_do_cargo("Luiz Exemplo", 1, 1) == "Secretário"  # empate com leituras
@@ -581,7 +581,7 @@ def test_genero_soma_as_leituras_e_o_primeiro_nome(tmp_path):
         _materia("G3", "LUIZ EXEMPLO TESTE\nSecretário Municipal de Meio Ambiente", circulacao="2026-10-16"),
         _materia("G4", "MARIA EXEMPLO TESTE\nSecretário Municipal De Meio Ambiente", entidade="PREFEITURA DE DIAMANTINA"),
     ]
-    con = _banco(tmp_path / "venda.db")
+    con = _banco(novo_banco_url())
     dom_amm.carregar(con, "venda", iter(materias))
     cargos = {nome: p["cargo"] for nome, p in _pessoas(con).items()}
     assert cargos == {"Luiz Exemplo Teste": "Secretário Municipal de Meio Ambiente",
@@ -606,8 +606,8 @@ def test_pagina_sem_lista_fica_pendente_e_nao_e_guardada(tmp_path, monkeypatch):
     assert len(json.loads((tmp_path / "dom_amm" / "buscas.json").read_text(encoding="utf-8"))) == 6
 
 
-def test_tabela_municipio_vazia_pula_sem_marca(tmp_path):
-    venda = db.conectar("venda", tmp_path / "venda.db")
+def test_tabela_municipio_vazia_pula_sem_marca(novo_banco_url, tmp_path):
+    venda = db.conectar("venda", novo_banco_url())
     resultado = dom_amm.carregar(venda, "venda", dom_amm.ler_materias(PASTA))
     assert "pulada" in resultado and "--fonte ibge" in resultado["pulada"]
     assert venda.execute("SELECT COUNT(*) FROM meta WHERE chave LIKE 'dom_amm.%'").fetchone()[0] == 0
@@ -615,12 +615,12 @@ def test_tabela_municipio_vazia_pula_sem_marca(tmp_path):
     venda.close()
 
 
-def test_ler_materias_entrega_uma_por_vez(tmp_path):
+def test_ler_materias_entrega_uma_por_vez(novo_banco_url, tmp_path):
     materias = dom_amm.ler_materias(PASTA)
     assert not isinstance(materias, list) and iter(materias) is materias
     assert sorted(m["codigo"] for m in materias) == ["057030A3", "2BCC111A", "43130D34", "6DAC9FEE"]
     assert list(dom_amm.ler_materias(PASTA, "2026-10-17")) == []
-    con = _banco(tmp_path / "venda.db")
+    con = _banco(novo_banco_url())
     dom_amm.carregar(con, "venda", dom_amm.ler_materias(PASTA, ate="2026-10-16"))
     assert con.execute("SELECT valor FROM meta WHERE chave = 'dom_amm.ultima_data'").fetchone()[0] == "2026-10-16"
     con.close()
@@ -632,8 +632,8 @@ def test_ler_materias_entrega_uma_por_vez(tmp_path):
     ["--fonte", "ibge", "--desde", "2026-10-16"],
     ["--fonte", "sapl", "--desde", "2026-10-16"],
 ])
-def test_desde_errado_ou_em_outra_fonte_para_na_linha_de_comando(tmp_path, argv):
-    banco = tmp_path / "venda.db"
+def test_desde_errado_ou_em_outra_fonte_para_na_linha_de_comando(novo_banco_url, tmp_path, argv):
+    banco = novo_banco_url()
     with pytest.raises(SystemExit) as saida:
         carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(PASTA), "--banco", str(banco), *argv])
     assert saida.value.code == 2

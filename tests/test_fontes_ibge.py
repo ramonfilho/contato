@@ -28,8 +28,8 @@ def test_municipio_do_ibge_fora_do_siconfi_e_erro(tmp_path):
         ibge.ler_municipios("MG", tmp_path)
 
 
-def test_carregar_grava_e_nao_apaga_o_que_outras_tarefas_escrevem(pasta_dados, tmp_path):
-    con = db.conectar("venda", tmp_path / "ibge.db")
+def test_carregar_grava_e_nao_apaga_o_que_outras_tarefas_escrevem(novo_banco_url, pasta_dados, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     municipios = ibge.ler_municipios("MG", pasta_dados)
     assert ibge.carregar(con, municipios) == 4
     with db.escrever(con):

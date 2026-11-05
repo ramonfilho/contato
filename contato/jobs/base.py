@@ -2,7 +2,7 @@
 
 A ordem é fixa, a mesma do sistema/run.py do empregabilidade:
 1- guarda: config.carregar e db.conectar recusam a instância errada (contato/guarda.py), código 3;
-2- PAUSADO: com o arquivo na pasta da instância o job sai sem fazer nada, código 0;
+2- pausa: com a chave pausado em meta (python -m contato.db pausar) o job sai sem fazer nada, código 0;
 3- runs: uma linha com run_id, versão do pacote e estado rodando, antes do corpo;
 4- corpo: a função do job, que recebe (cfg, con) e devolve o número de itens tratados;
 5- runs: ok ou falhou (código 1), com o traceback inteiro em runs.erro. O batimento é a visão
@@ -45,7 +45,7 @@ def argumentos(nome: str, argv: list[str] | None, descricao: str) -> argparse.Na
     parser.add_argument(
         "--banco",
         default=None,
-        help="caminho do banco, so para teste (o padrao e o do TOML da instancia, e a guarda confere os dois)",
+        help="URL do banco (postgresql://...), so para teste (o padrao e o segredo banco_url da instancia)",
     )
     return parser.parse_args(argv)
 
@@ -75,21 +75,22 @@ def executar(
     args = argumentos(nome, argv, descricao)
     try:
         cfg = config.carregar(args.instancia)
-        motivo = cfg.pausado
-        if motivo is not None:
-            print(f"[{nome}] {cfg.instancia} PAUSADO ({motivo}): nada feito")
-            return CODIGO_OK
-        con = db.conectar(cfg, caminho=args.banco)
-    except (config.ConfigError, guarda.BancoErrado, db.MigracaoInvalida) as erro:
+        con = db.conectar(cfg, args.banco)
+    except (config.ConfigError, guarda.BancoErrado, db.MigracaoInvalida, db.OperationalError) as erro:
         print(f"[{nome}] RECUSADO: {erro}", file=sys.stderr)
         return CODIGO_RECUSADO
+    motivo = db.pausado(con)
+    if motivo is not None:
+        con.close()
+        print(f"[{nome}] {cfg.instancia} PAUSADO ({motivo}): nada feito")
+        return CODIGO_OK
     run_id = uuid.uuid4().hex
     inicio, t0 = db.agora_iso(), time.monotonic()
     versao = versao_instalada()
     try:
         with db.escrever(con):
             con.execute(
-                "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES (?, ?, ?, ?, 'rodando')",
+                "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES (%s, %s, %s, %s, 'rodando')",
                 (nome, run_id, versao, inicio),
             )
         try:
@@ -98,7 +99,7 @@ def executar(
             erro = traceback.format_exc()
             with db.escrever(con):
                 con.execute(
-                    "UPDATE runs SET fim = ?, estado = 'falhou', erro = ? WHERE run_id = ?",
+                    "UPDATE runs SET fim = %s, estado = 'falhou', erro = %s WHERE run_id = %s",
                     (db.agora_iso(), erro, run_id),
                 )
             print(f"[{nome}] ERRO em {time.monotonic() - t0:.1f}s, run {run_id[:8]}:\n{erro}", file=sys.stderr)
@@ -106,12 +107,12 @@ def executar(
         _ordenar_portas(nome, cfg.instancia, con, captura)
         with db.escrever(con):
             con.execute(
-                "UPDATE runs SET fim = ?, estado = 'ok', itens = ? WHERE run_id = ?",
+                "UPDATE runs SET fim = %s, estado = 'ok', itens = %s WHERE run_id = %s",
                 (db.agora_iso(), itens, run_id),
             )
         print(
             f"[{nome}] ok em {time.monotonic() - t0:.1f}s, {itens} itens, {versao}, run {run_id[:8]}, "
-            f"banco {guarda.caminho_de(con)}"
+            f"banco {guarda.destino_de(con)}"
         )
         return CODIGO_OK
     finally:

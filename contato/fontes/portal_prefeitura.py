@@ -44,7 +44,6 @@ import logging
 import random
 import re
 import socket
-import sqlite3
 import ssl
 import threading
 import time
@@ -2067,67 +2066,67 @@ def titulares_pelo_modelo(
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def prefeituras(con: sqlite3.Connection, uf: str) -> dict[str, tuple[str, str, str | None]]:
+def prefeituras(con: db.Conexao, uf: str) -> dict[str, tuple[str, str, str | None]]:
     """{cnpj: (cidade, ibge, site já lido)} das prefeituras do banco na UF."""
     return {
         linha[0]: (linha[1], linha[2], linha[3])
         for linha in con.execute(
             "SELECT o.cnpj, m.nome, m.ibge, o.site FROM orgao o JOIN municipio m ON m.ibge = o.ibge "
-            "WHERE o.tipo = 'prefeitura' AND m.uf = ? ORDER BY o.cnpj",
+            "WHERE o.tipo = 'prefeitura' AND m.uf = %s ORDER BY o.cnpj",
             (uf,),
         )
     }
 
 
-def bloqueado_antes(con: sqlite3.Connection, cnpj: str) -> str | None:
+def bloqueado_antes(con: db.Conexao, cnpj: str) -> str | None:
     """"AAAA-MM-DD código" quando um site já bloqueou o leitor numa rodada anterior. O job não tenta de novo."""
-    linha = con.execute("SELECT valor FROM meta WHERE chave = ?", (f"portal_prefeitura.bloqueado.{cnpj}",)).fetchone()
+    linha = con.execute("SELECT valor FROM meta WHERE chave = %s", (f"portal_prefeitura.bloqueado.{cnpj}",)).fetchone()
     return linha[0] if linha else None
 
 
-def gravar_bloqueio(con: sqlite3.Connection, cnpj: str, codigo: str) -> None:
+def gravar_bloqueio(con: db.Conexao, cnpj: str, codigo: str) -> None:
     with db.escrever(con):
         con.execute(
-            "INSERT INTO meta (chave, valor) VALUES (?, ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
             (f"portal_prefeitura.bloqueado.{cnpj}", f"{comum.hoje()} {codigo}"),
         )
 
 
-def _porta_do_orgao(con: sqlite3.Connection, cnpj: str, p: PortaLida, agora: str, contagem: Counter) -> None:
+def _porta_do_orgao(con: db.Conexao, cnpj: str, p: PortaLida, agora: str, contagem: Counter) -> None:
     existente = con.execute(
-        "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = ? AND canal = ? AND endereco = ?",
+        "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = %s AND canal = %s AND endereco = %s",
         (cnpj, p.canal, p.endereco),
     ).fetchone()
     if existente is None:
         con.execute(
-            "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (cnpj, p.canal, p.endereco, p.setor, ORIGEM, p.url, agora),
         )
         contagem[f"portas_{p.canal}"] += 1
     elif existente[1] == ORIGEM:
-        con.execute("UPDATE porta SET setor = ?, fonte_url = ?, lido_em = ? WHERE id = ?", (p.setor, p.url, agora, existente[0]))
+        con.execute("UPDATE porta SET setor = %s, fonte_url = %s, lido_em = %s WHERE id = %s", (p.setor, p.url, agora, existente[0]))
         contagem[f"portas_{p.canal}"] += 1
     else:
         if existente[2] is None and p.setor:
-            con.execute("UPDATE porta SET setor = ? WHERE id = ?", (p.setor, existente[0]))
+            con.execute("UPDATE porta SET setor = %s WHERE id = %s", (p.setor, existente[0]))
         contagem["portas_de_outra_origem"] += 1
 
 
-def _porta_da_pessoa(con: sqlite3.Connection, pessoa_id: int, p: PortaLida, agora: str, contagem: Counter) -> None:
+def _porta_da_pessoa(con: db.Conexao, pessoa_id: int, p: PortaLida, agora: str, contagem: Counter) -> None:
     existente = con.execute(
-        "SELECT id FROM porta WHERE pessoa_id = ? AND canal = ? AND endereco = ?", (pessoa_id, p.canal, p.endereco)
+        "SELECT id FROM porta WHERE pessoa_id = %s AND canal = %s AND endereco = %s", (pessoa_id, p.canal, p.endereco)
     ).fetchone()
     if existente is None:
         con.execute(
-            "INSERT INTO porta (pessoa_id, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO porta (pessoa_id, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (pessoa_id, p.canal, p.endereco, p.setor, ORIGEM, p.url, agora),
         )
     else:
-        con.execute("UPDATE porta SET setor = ?, fonte_url = ?, lido_em = ? WHERE id = ?", (p.setor, p.url, agora, existente[0]))
+        con.execute("UPDATE porta SET setor = %s, fonte_url = %s, lido_em = %s WHERE id = %s", (p.setor, p.url, agora, existente[0]))
     contagem[f"portas_{p.canal}"] += 1
 
 
-def gravar(con: sqlite3.Connection, cnpj: str, leitura: Leitura, instancia: str = "venda") -> Counter:
+def gravar(con: db.Conexao, cnpj: str, leitura: Leitura, instancia: str = "venda") -> Counter:
     """Grava a leitura de um site: orgao.site e orgao.horario_atendimento, uma pessoa por titular (com o órgão, sem ibge) e
     as portas. Rodar de novo atualiza sem duplicar. A porta que o órgão já tinha por outra origem (a Receita, com setor
     institucional) fica como estava, e só ganha o setor quando não tinha."""
@@ -2136,7 +2135,7 @@ def gravar(con: sqlite3.Connection, cnpj: str, leitura: Leitura, instancia: str 
     contagem: Counter = Counter()
     with db.escrever(con):
         con.execute(
-            "UPDATE orgao SET site = ?, horario_atendimento = COALESCE(?, horario_atendimento), atualizado_em = ? WHERE cnpj = ?",
+            "UPDATE orgao SET site = %s, horario_atendimento = COALESCE(%s, horario_atendimento), atualizado_em = %s WHERE cnpj = %s",
             (leitura.site, leitura.horario, agora, cnpj),
         )
         ids: dict[int, int] = {}
@@ -2144,13 +2143,13 @@ def gravar(con: sqlite3.Connection, cnpj: str, leitura: Leitura, instancia: str 
             id_fonte = f"{cnpj}:{comum.sem_acento(a.nome)}:{comum.sem_acento(a.pasta or '')}"
             con.execute(
                 "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, pasta, papel_publico, fonte, id_fonte, url_fonte, "
-                "base_legal, lido_em) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "base_legal, lido_em) VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET nome = excluded.nome, "
                 "cargo = excluded.cargo, pasta = excluded.pasta, papel_publico = excluded.papel_publico, "
                 "url_fonte = excluded.url_fonte, lido_em = excluded.lido_em",
                 (cnpj, a.nome, a.cargo, a.pasta, a.papel, FONTE, id_fonte, a.url or leitura.site, base_legal, agora),
             )
-            ids[posicao] = con.execute("SELECT id FROM pessoa WHERE fonte = ? AND id_fonte = ?", (FONTE, id_fonte)).fetchone()[0]
+            ids[posicao] = con.execute("SELECT id FROM pessoa WHERE fonte = %s AND id_fonte = %s", (FONTE, id_fonte)).fetchone()[0]
             contagem["pessoas"] += 1
         for p in leitura.portas:
             if p.dono is None:
@@ -2166,7 +2165,7 @@ def gravar(con: sqlite3.Connection, cnpj: str, leitura: Leitura, instancia: str 
 
 
 def levantar(
-    con: sqlite3.Connection,
+    con: db.Conexao,
     instancia: str,
     variavel_chave: str,
     *,

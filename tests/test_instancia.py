@@ -1,57 +1,85 @@
 """A instância (roadmap 1.4): a guarda recusa o banco da outra, o job vazio grava runs (e a visão heartbeat lê) sem
 chamar modelo, o PAUSADO faz o job sair sem fazer nada, e o portão do limite responde antes de todo
 modelo. Nenhum nome de teste cita uma instância, porque o caminho do tmp_path leva o nome do teste e a
-guarda leria a palavra."""
+guarda leria a palavra. Desde 05/11/2026 (fase 1 do porte) o banco é a URL do Postgres de teste (fixture banco_url)."""
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
+import psycopg
 import pytest
 
 from contato import __version__, config, db, guarda, heartbeat, limite
 from contato.jobs import base, vazio
 
+URL_QUE_CITA_A_VENDA = "postgresql://127.0.0.1:5499/venda"
+URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"
+
 # A guarda (contato/guarda.py)
 
 
-def test_guarda_recusa_caminho_da_outra(tmp_path):
+def test_guarda_recusa_destino_da_outra(tmp_path):
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_caminho("venda", tmp_path / "partido.db")
+        guarda.conferir_destino("venda", URL_QUE_CITA_O_PARTIDO)
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_caminho("partido", "~/sistemas/venda/venda.db")
-    assert guarda.conferir_caminho("venda", tmp_path / "venda.db") == tmp_path / "venda.db"
+        guarda.conferir_destino("partido", "postgresql://contato:" + "x@host:5432/contato?options=-c%20search_path%3Dvenda")
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_destino("partido", "host=h dbname=venda")
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_destino("venda", str(tmp_path / "venda.db"))  # caminho de arquivo nao e destino de Postgres
+    assert guarda.conferir_destino("venda", URL_QUE_CITA_A_VENDA) == URL_QUE_CITA_A_VENDA
+    assert guarda.conferir_destino("venda", "host=h dbname=contato") == "host=h dbname=contato"
+
+
+def test_guarda_recusa_pasta_da_outra(tmp_path):
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_pasta("venda", tmp_path / "partido")
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_pasta("partido", "~/sistemas/venda/logs")
+    assert guarda.conferir_pasta("venda", tmp_path / "venda") == tmp_path / "venda"
+    assert guarda.conferir_pasta("venda", "~/sistemas/venda/logs") == Path("~/sistemas/venda/logs").expanduser()
+
+
+def test_guarda_nao_mostra_a_senha_ao_recusar():
+    with pytest.raises(guarda.BancoErrado) as erro:
+        guarda.conferir_destino("venda", "postgresql://contato:" + "segredo123@host:5432/partido")
+    assert "segredo123" not in str(erro.value)
+    assert "***" in str(erro.value)
 
 
 def test_guarda_recusa_ambiente_da_outra():
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_ambiente("partido", {"CONTATO_BANCO": "/x/venda/venda.db"})
+        guarda.conferir_ambiente("partido", {"CONTATO_BANCO": URL_QUE_CITA_A_VENDA})
     with pytest.raises(guarda.BancoErrado):
         guarda.conferir_ambiente("partido", {"CONTATO_VENDA_ANTHROPIC": "x"})
-    guarda.conferir_ambiente("partido", {"CONTATO_BANCO": "/x/partido/partido.db", "HOME": "/x/venda"})
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_ambiente("partido", {"CONTATO_VENDA_BANCO_URL": "x"})
+    guarda.conferir_ambiente("partido", {"CONTATO_BANCO": URL_QUE_CITA_O_PARTIDO, "HOME": "/x/venda"})
     guarda.conferir_ambiente("venda", {})
 
 
-def test_guarda_recusa_banco_reivindicado_pela_outra(tmp_path):
-    caminho = tmp_path / "dados.db"
-    db.conectar("venda", caminho).close()
+def test_guarda_recusa_banco_reivindicado_pela_outra(novo_banco_url):
+    url = novo_banco_url()
+    db.conectar("venda", url).close()
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir("partido", caminho)
-    assert guarda.conferir("venda", caminho) == caminho
-    assert guarda.conferir("partido", tmp_path / "novo.db") == tmp_path / "novo.db"
-    assert not (tmp_path / "novo.db").exists()
+        guarda.conferir("partido", url)
+    assert guarda.conferir("venda", url) == url
+    vazio_url = novo_banco_url()
+    assert guarda.conferir("partido", vazio_url) == vazio_url
 
 
-def test_guarda_banco_sem_meta_nao_tem_dona(tmp_path):
-    import sqlite3
-
-    caminho = tmp_path / "solto.db"
-    con = sqlite3.connect(caminho)
+def test_guarda_banco_sem_meta_nao_tem_dona(banco_url):
+    con = db.abrir(banco_url)
     con.execute("CREATE TABLE x (id INTEGER)")
-    con.commit()
     assert guarda.dona_do_banco(con) is None
     assert guarda.conferir_banco(con, "venda") is None
+    assert guarda.destino_de(con).startswith("postgresql://")
     con.close()
+    crua = psycopg.connect(banco_url, autocommit=True)  # sem o destino guardado, o endereco vem da propria conexao
+    assert guarda.destino_de(crua).startswith("postgresql://") and "contato_teste" in guarda.destino_de(crua)
+    crua.close()
 
 
 def test_guarda_instancia_desconhecida():
@@ -59,21 +87,22 @@ def test_guarda_instancia_desconhecida():
         guarda.outras("outra")
 
 
-def test_guarda_linha_de_comando(tmp_path, capsys):
-    caminho = tmp_path / "dados.db"
-    db.conectar("venda", caminho).close()
-    assert guarda.main(["venda", str(caminho)]) == 0
+def test_guarda_linha_de_comando(banco_url, capsys):
+    db.conectar("venda", banco_url).close()
+    assert guarda.main(["venda", banco_url]) == 0
     assert "ok:" in capsys.readouterr().out
-    assert guarda.main(["partido", str(caminho)]) == 3
+    assert guarda.main(["partido", banco_url]) == 3
     assert "RECUSADO" in capsys.readouterr().err
     assert guarda.main(["venda"]) == 2
     assert "uso:" in capsys.readouterr().err
+    assert guarda.main(["venda", "postgresql://127.0.0.1:1/fora_do_ar"]) == 3
+    assert "RECUSADO" in capsys.readouterr().err
 
 
 def test_db_continua_expondo_a_guarda():
     assert db.BancoErrado is guarda.BancoErrado
     with pytest.raises(db.BancoErrado):
-        db.guarda_caminho("venda", "/x/partido.db")
+        db.guarda_destino("venda", URL_QUE_CITA_O_PARTIDO)
 
 
 # A configuração por instância: o prefixo do launchd
@@ -89,11 +118,10 @@ def test_prefixo_do_launchd_por_instancia(nome):
 # O job vazio (contato/jobs/vazio.py) e o molde (contato/jobs/base.py)
 
 
-def test_job_vazio_grava_runs_e_heartbeat(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
-    assert vazio.main(["--instancia", "venda", "--banco", str(caminho)]) == 0
+def test_job_vazio_grava_runs_e_heartbeat(banco_url, capsys):
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     assert "[vazio] ok" in capsys.readouterr().out
-    con = db.conectar("venda", caminho)
+    con = db.conectar("venda", banco_url)
     run = con.execute("SELECT * FROM runs").fetchone()
     assert run["job"] == "vazio"
     assert "instancia" not in dict(run)  # a dona do banco mora em meta, uma vez só
@@ -113,58 +141,58 @@ def test_job_vazio_grava_runs_e_heartbeat(tmp_path, capsys):
     con.close()
 
 
-def test_job_vazio_duas_rodadas_uma_linha_de_heartbeat(tmp_path):
-    caminho = tmp_path / "venda.db"
-    assert vazio.main(["--instancia", "venda", "--banco", str(caminho)]) == 0
-    assert vazio.main(["--instancia", "venda", "--banco", str(caminho)]) == 0
-    con = db.conectar("venda", caminho)
+def test_job_vazio_duas_rodadas_uma_linha_de_heartbeat(banco_url):
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
+    con = db.conectar("venda", banco_url)
     assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
     assert con.execute("SELECT COUNT(*) FROM heartbeat").fetchone()[0] == 1
     assert con.execute("SELECT COUNT(DISTINCT run_id) FROM runs").fetchone()[0] == 2
     con.close()
 
 
-def test_job_recusa_banco_da_outra_no_ambiente(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("CONTATO_BANCO", str(tmp_path / "venda" / "venda.db"))
-    assert vazio.main(["--instancia", "partido", "--banco", str(tmp_path / "p.db")]) == 3
+def test_job_recusa_banco_da_outra_no_ambiente(banco_url, monkeypatch, capsys):
+    monkeypatch.setenv("CONTATO_BANCO", URL_QUE_CITA_A_VENDA)
+    assert vazio.main(["--instancia", "partido", "--banco", banco_url]) == 3
     assert "RECUSADO" in capsys.readouterr().err
-    assert not (tmp_path / "p.db").exists()
+    con = db.abrir(banco_url)
+    assert guarda.dona_do_banco(con) is None  # nada foi gravado no esquema
+    con.close()
 
 
-def test_job_recusa_pela_linha_de_comando(tmp_path):
+def test_job_recusa_pela_linha_de_comando(banco_url):
     """O aceite da 1.4: python -m contato.jobs.vazio --instancia partido recusa com o banco da venda no ambiente."""
-    ambiente = {**os.environ, "CONTATO_BANCO": str(tmp_path / "venda" / "venda.db")}
-    comando = [sys.executable, "-m", "contato.jobs.vazio", "--instancia", "partido", "--banco", str(tmp_path / "p.db")]
+    ambiente = {**os.environ, "CONTATO_BANCO": URL_QUE_CITA_A_VENDA}
+    comando = [sys.executable, "-m", "contato.jobs.vazio", "--instancia", "partido", "--banco", banco_url]
     proc = subprocess.run(comando, env=ambiente, capture_output=True, text=True, timeout=120, check=False)
     assert proc.returncode == 3, proc.stderr
     assert "RECUSADO" in proc.stderr
-    assert not (tmp_path / "p.db").exists()
 
 
-def test_job_pausado_sai_sem_fazer_nada(tmp_path, monkeypatch, capsys):
-    pasta = tmp_path / "inst"
-    pasta.mkdir()
-    banco = tmp_path / "dados" / "venda.db"
-    banco.parent.mkdir()
-    (pasta / "venda.toml").write_text(f'instancia = "venda"\n[caminhos]\nbanco = "{banco}"\n[segredos]\n', encoding="utf-8")
-    (banco.parent / "PAUSADO").write_text("viagem ate 30/10\n", encoding="utf-8")
-    monkeypatch.setattr(config, "PASTA_INSTANCIAS", pasta)
-    assert vazio.main(["--instancia", "venda"]) == 0
+def test_job_pausado_sai_sem_fazer_nada(banco_url, capsys):
+    """A pausa e a chave pausado em meta (python -m contato.db pausar): o job abre o banco, ve a pausa e sai
+    sem gravar runs. Retomar devolve o job ao normal."""
+    con = db.conectar("venda", banco_url)
+    db.pausar(con, "viagem ate 30/10")
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     assert "PAUSADO (viagem ate 30/10)" in capsys.readouterr().out
-    assert not banco.exists()
+    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    db.retomar(con)
+    assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
+    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    assert db.main(["pausar", "venda"]) == 2 and db.main(["retomar", "venda", "x"]) == 2
+    con.close()
 
 
-def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(tmp_path, capsys):
-    caminho = tmp_path / "venda.db"
-
+def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(banco_url, capsys):
     def quebra(cfg, con):
         raise RuntimeError("boom")
 
-    argv = ["--instancia", "venda", "--banco", str(caminho)]
+    argv = ["--instancia", "venda", "--banco", banco_url]
     assert base.executar("teste", quebra, argv) == 1
     assert "boom" in capsys.readouterr().err
     assert base.executar("teste", quebra, argv) == 1
-    con = db.conectar("venda", caminho)
+    con = db.conectar("venda", banco_url)
     estados = [linha[0] for linha in con.execute("SELECT estado FROM runs ORDER BY id").fetchall()]
     assert estados == ["falhou", "falhou"]
     assert "boom" in con.execute("SELECT erro FROM runs ORDER BY id LIMIT 1").fetchone()[0]
@@ -174,7 +202,7 @@ def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(tmp_path, capsys):
     assert batimento["ultima_ok"] is None
     con.close()
     assert base.executar("teste", lambda cfg, con: 3, argv) == 0
-    con = db.conectar("venda", caminho)
+    con = db.conectar("venda", banco_url)
     batimento = heartbeat.ler(con, "teste", "venda")
     assert batimento["falhas_seguidas"] == 0
     assert batimento["ultima_ok"] is not None

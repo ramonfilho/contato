@@ -759,7 +759,7 @@ def test_grava_pessoa_com_orgao_e_porta_de_licitacao_sem_duplicar(abrir_banco):
     con = abrir_banco("venda")
     assinaturas = [p.Assinatura("Ana Maria de Souza", "Secretária Municipal de Educação", "secretario")]
     url = p.URL_PAGINA.format(cnpj=ABADIA, ano=2026, seq=7)
-    da_receita = tuple(con.execute("SELECT setor, origem, fonte_url, lido_em FROM porta WHERE cnpj_orgao = ? AND "
+    da_receita = tuple(con.execute("SELECT setor, origem, fonte_url, lido_em FROM porta WHERE cnpj_orgao = %s AND "
                                    "endereco = 'prefeitura@abadia.mg.gov.br'", (ABADIA,)).fetchone())
     assert da_receita[:2] == ("institucional", "receita")
     for _ in range(2):
@@ -770,12 +770,12 @@ def test_grava_pessoa_com_orgao_e_porta_de_licitacao_sem_duplicar(abrir_banco):
     assert [tuple(x) for x in pessoas] == [(ABADIA, None, "Ana Maria de Souza", "secretario", "pncp",
                                             f"{ABADIA}:ANA MARIA DE SOUZA", url, "legitimo_interesse_LIA_v1")]
     # a porta da Receita fica como estava: o setor institucional, a origem, o fonte_url e a data dela
-    portas = con.execute("SELECT setor, origem, fonte_url, lido_em FROM porta WHERE cnpj_orgao = ? AND "
+    portas = con.execute("SELECT setor, origem, fonte_url, lido_em FROM porta WHERE cnpj_orgao = %s AND "
                          "endereco = 'prefeitura@abadia.mg.gov.br'", (ABADIA,)).fetchall()
     assert [tuple(x) for x in portas] == [da_receita]
     # a porta de outra origem sem setor ganha o setor licitacao, e o resto dela fica
     with p.db.escrever(con):
-        con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES (?, 'email', 'compras@abadia.mg.gov.br', "
+        con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES (%s, 'email', 'compras@abadia.mg.gov.br', "
                     "'site_prefeitura')", (ABADIA,))
     assert p.gravar(con, ABADIA, [], "compras@abadia.mg.gov.br", url)["portas_de_outra_origem"] == 1
     assert tuple(con.execute("SELECT setor, origem, fonte_url FROM porta WHERE endereco = 'compras@abadia.mg.gov.br'")

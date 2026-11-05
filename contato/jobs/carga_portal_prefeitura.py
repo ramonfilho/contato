@@ -1,6 +1,6 @@
 """O leitor do portal da prefeitura: o site, o horário, o titular de cada secretaria e o telefone, o e-mail e o formulário.
 
-    python -m contato.jobs.carga_portal_prefeitura --instancia venda --uf MG --max-orgaos 30 --sem-modelo --banco <teste.db>
+    python -m contato.jobs.carga_portal_prefeitura --instancia venda --uf MG --max-orgaos 30 --sem-modelo --banco postgresql://...
 
 Entrada: as prefeituras que a carga da Receita e a do IBGE gravaram em orgao e municipio (python -m
 contato.jobs.carga_fontes roda antes) e o portal de cada uma. O job usa a rede.
@@ -33,8 +33,8 @@ def gravar_uso_modelo(con, uso: portal_prefeitura.UsoModelo) -> None:
         return
     with db.escrever(con):
         con.execute(
-            "UPDATE runs SET modelo = ?, tokens_entrada = ?, tokens_saida = ?, custo_usd = ? "
-            "WHERE id = (SELECT max(id) FROM runs WHERE job = ? AND estado = 'rodando')",
+            "UPDATE runs SET modelo = %s, tokens_entrada = %s, tokens_saida = %s, custo_usd = %s "
+            "WHERE id = (SELECT max(id) FROM runs WHERE job = %s AND estado = 'rodando')",
             (portal_prefeitura.MODELO, uso.tokens_entrada, uso.tokens_saida, uso.custo_usd, NOME),
         )
 

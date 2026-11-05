@@ -1,5 +1,8 @@
 # Mapa factual do banco do sistema de contato (23/10/2026)
 
+> Documento histórico de 23/10/2026, do tempo em que o banco era um arquivo SQLite por instância. Desde 05/11/2026 o banco
+> é Postgres e o código fala só com ele (`docs/banco_de_dados.md`, seção 1).
+
 Este arquivo só descreve o que existe. Não há opinião, nem proposta de corte ou fusão. A revisão vem depois.
 
 **Fontes lidas:** `contato/migrations/0001_init.sql` (345 linhas), `0002_contato.sql` (56), `contato/db.py` (243), `contato/envio.py`, `contato/heartbeat.py`, `contato/guarda.py`, `contato/jobs/base.py`, `contato/jobs/vazio.py`, os 8 arquivos de `tests/`, `README.md`, `docs/arquitetura.md`, `docs/runbook.md`, `CHANGELOG.md`, os cinco documentos do escritório (desenho de contato 21/10, prospecção 19/10, engenharia 21/10, método de busca 21/10, roadmap 22/10) e o banco real `~/sistemas/venda/venda.db`.

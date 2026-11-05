@@ -21,26 +21,23 @@ def _secoes(texto):
 
 
 @pytest.fixture
-def banco(tmp_path):
-    con = db.conectar("venda", tmp_path / "venda.db")
+def banco(novo_banco_url, tmp_path):
+    con = db.conectar("venda", novo_banco_url())
     yield con
     con.close()
 
 
 def test_toda_tabela_visao_e_coluna_esta_documentada(banco):
     secoes = _secoes(DOC.read_text(encoding="utf-8"))
-    objetos = [
-        linha[0]
-        for linha in banco.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'")
-    ]
+    objetos = db.tabelas(banco) + db.visoes(banco)
     faltam = []
     for nome in objetos:
         if nome not in secoes:
             faltam.append(nome)
             continue
-        for coluna in banco.execute(f"PRAGMA table_info({nome})"):
-            if f"| `{coluna[1]}` |" not in secoes[nome]:
-                faltam.append(f"{nome}.{coluna[1]}")
+        for coluna in db.colunas(banco, nome):
+            if f"| `{coluna}` |" not in secoes[nome]:
+                faltam.append(f"{nome}.{coluna}")
     assert faltam == []
     assert set(secoes) == set(objetos)
 
@@ -50,7 +47,7 @@ def test_todo_bloco_sql_do_documento_roda(banco):
     assert len(blocos) >= 30
     for numero, bloco in enumerate(blocos, start=1):
         try:
-            banco.executescript(bloco)
+            banco.execute(bloco)
             for comando in db.declaracoes(bloco):
                 if comando.lstrip().upper().startswith("SELECT"):
                     banco.execute(comando).fetchall()
@@ -68,16 +65,28 @@ def _linhas_de_coluna(secao):
     }
 
 
+SQL_CHAVES_ESTRANGEIRAS = """
+SELECT tc.table_name AS tabela, kcu.column_name AS coluna, ccu.table_name AS alvo
+FROM information_schema.table_constraints tc
+JOIN information_schema.key_column_usage kcu
+  ON kcu.constraint_name = tc.constraint_name AND kcu.constraint_schema = tc.constraint_schema
+JOIN information_schema.constraint_column_usage ccu
+  ON ccu.constraint_name = tc.constraint_name AND ccu.constraint_schema = tc.constraint_schema
+WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()
+ORDER BY 1, 2
+"""
+
+
 def test_toda_chave_estrangeira_aparece_na_ficha(banco):
     secoes = _secoes(DOC.read_text(encoding="utf-8"))
     faltam = []
-    for (nome,) in banco.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"):
-        for chave in banco.execute(f"PRAGMA foreign_key_list({nome})"):
-            alvo, coluna = chave["table"], chave["from"]
-            ficha = secoes[nome]
-            cabeca = ficha.split("| Coluna |")[0]
-            if f"`{coluna}`" not in cabeca or alvo not in cabeca:
-                faltam.append(f"{nome}.{coluna} -> {alvo}")
+    chaves = banco.execute(SQL_CHAVES_ESTRANGEIRAS).fetchall()
+    assert len(chaves) >= 15
+    for chave in chaves:
+        nome, coluna, alvo = chave["tabela"], chave["coluna"], chave["alvo"]
+        cabeca = secoes[nome].split("| Coluna |")[0]
+        if f"`{coluna}`" not in cabeca or alvo not in cabeca:
+            faltam.append(f"{nome}.{coluna} -> {alvo}")
     assert faltam == []
 
 
@@ -94,7 +103,7 @@ def test_toda_coluna_tem_explicacao_e_exemplo(banco):
 def test_as_consultas_do_documento_dao_o_resultado_escrito(banco):
     texto = DOC.read_text(encoding="utf-8")
     for bloco in re.findall(r"```sql\n(.*?)```", texto, flags=re.DOTALL):
-        banco.executescript(bloco)
+        banco.execute(bloco)
     taxa = re.search(r"\*\*8\. .*?```sql\n(.*?)```", texto, flags=re.DOTALL).group(1)
     linhas = {(linha["canal"], linha["passo"]): linha["pct"] for linha in banco.execute(taxa)}
     assert linhas[("email", "primeira")] == 100.0

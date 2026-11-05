@@ -6,11 +6,11 @@ fonte é [estimativa].
 
 ## Pausar uma instância
 
-Ele quer parar o partido e deixar a venda rodando, ou vai viajar. Crie o arquivo `PAUSADO` na
-pasta do banco da instância com o motivo dentro, e todo job confere esse arquivo antes do primeiro
-passo (`Config.pausado`). Para a venda, o comando é
-`echo "viagem ate 30/10" > ~/sistemas/venda/PAUSADO`. Para voltar, apague o arquivo com
-`rm ~/sistemas/venda/PAUSADO`. Leva 10 segundos.
+Ele quer parar o partido e deixar a venda rodando, ou vai viajar. Grave a pausa em `meta` com
+`python -m contato.db pausar venda "viagem ate 30/10"`. Todo job confere essa chave logo depois de abrir
+o banco (`db.pausado`, no molde `contato/jobs/base.py`) e sai com código 0 sem gravar nada. Para voltar,
+`python -m contato.db retomar venda`. Leva 10 segundos. Até 05/11/2026 a pausa era o arquivo `PAUSADO`
+ao lado do arquivo SQLite.
 
 ## Rodar as migrações à mão
 
@@ -40,14 +40,14 @@ O launchd roda o código que estiver no clone, e o deploy deixa o clone na tag (
 a trabalhar, `git checkout main`, sabendo que a rodada das 06:50 seguinte roda o que o clone tiver
 nessa hora.
 
-## O banco disse database is locked
+## O banco disse canceling statement due to lock timeout
 
-Dois processos tentaram escrever ao mesmo tempo e o segundo esperou mais de 30 segundos
-(`busy_timeout`). Veja se há dois jobs da mesma instância rodando com `ps aux | grep contato`,
-e espere o primeiro terminar. Se nenhum está rodando, a pasta de trava da rodada ficou para trás:
-`~/sistemas/venda/logs/.rodada_<job>.lock`, que o `scripts/rodada.sh` limpa sozinho depois de 120
-minutos, ou que você apaga com `rmdir`. Dois escritores juntos esperam a trava do SQLite em vez de
-cair: `tests/test_migracoes.py` prova isso com processos de verdade.
+Dois processos tentaram escrever ao mesmo tempo e o segundo esperou mais de 30 segundos pela trava
+consultiva de `db.escrever` (`lock_timeout`). Veja se há dois jobs da mesma instância rodando com
+`ps aux | grep contato`, e espere o primeiro terminar. Se nenhum está rodando, a pasta de trava da
+rodada ficou para trás: `~/sistemas/venda/logs/.rodada_<job>.lock`, que o `scripts/rodada.sh` limpa
+sozinho depois de 120 minutos, ou que você apaga com `rmdir`. Dois escritores juntos esperam a trava
+consultiva do Postgres em vez de cair: `tests/test_migracoes.py` prova isso com processos de verdade.
 
 ## Conferir os segredos
 
@@ -75,7 +75,7 @@ lançador repassa só o caminho do script. Foi o que aconteceu às 16:27 de 22/1
 
 O job sai com código 3 (RECUSADO) e o erro diz que o banco tem versão acima das migrações do código.
 É o banco das 37 tabelas de antes de 23/10/2026 (versão 2), aberto pelo código do esquema novo, que
-tem uma migração só. O dado não passa de um esquema para o outro. Pare os jobs (arquivo `PAUSADO`),
+tem uma migração só. O dado não passa de um esquema para o outro. Pare os jobs (`python -m contato.db pausar venda`),
 mova `venda.db`, `venda.db-wal` e `venda.db-shm` para `~/sistemas/backup/venda/` com a data no nome,
 rode `python -m contato.db migrar venda` e depois `python -m contato.jobs.vazio --instancia venda`
 para conferir. Para voltar ao código antigo (o `main` de antes da revisão), devolva o backup para
@@ -116,10 +116,11 @@ contado e não gravado. A filiação partidária não é gravada em nenhuma inst
 
 ## Restaurar o backup
 
-A escrever junto com o job de backup (engenharia 3.6). O comando de cópia será
-`sqlite3 ~/sistemas/venda/venda.db ".backup ~/sistemas/backup/venda/<data>.db"`, e restaurar é
-parar os jobs (PAUSADO), copiar o arquivo de volta e rodar `python -m contato.db versao venda`
-para conferir.
+A escrever junto com o job de backup (engenharia 3.6). No Postgres a cópia é
+`pg_dump "$CONTATO_VENDA_BANCO_URL" -Fc -f ~/sistemas/backup/venda/<data>.dump` (o RDS da AWS guarda
+também o backup automático diário), e restaurar é pausar a instância (`python -m contato.db pausar venda
+"restauracao"`), rodar `pg_restore --clean -d "$CONTATO_VENDA_BANCO_URL" <arquivo>` e conferir com
+`python -m contato.db versao venda`. Até 05/11/2026 a cópia era o `.backup` do `sqlite3`.
 
 ## Logar uma conta no navegador
 
@@ -180,7 +181,7 @@ resumo de cada rodada.
 
 Em primeiro plano, com o venv ativo: `python -m contato.jobs.<nome> --instancia venda` (hoje só
 `vazio`). Pelo mesmo caminho do launchd, com trava, limite de tempo e log:
-`bash scripts/rodada.sh vazio venda`. Com o arquivo `PAUSADO` na pasta da instância, o job imprime o
+`bash scripts/rodada.sh vazio venda`. Com a pausa gravada em `meta` (`python -m contato.db pausar`), o job imprime o
 motivo e sai com código 0 sem gravar nada. Código 3 é a guarda recusando a instância (o motivo sai em
 stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `runs.erro`.
 

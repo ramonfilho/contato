@@ -3,12 +3,14 @@
 Uso:
     from contato import config
     cfg = config.carregar("venda")
-    cfg.banco                            # Path do SQLite da instância
     cfg.dados["envio"]["teto_dia_frios"]
     config.segredo(cfg, "anthropic")     # lê a variável de ambiente, depois o Keychain do Mac
+    config.segredo(cfg, "banco_url")     # a URL do Postgres (db.url_da_config faz o mesmo)
 
-O TOML guarda caminhos, janela de horário, tetos, uf, palavras barradas e, na seção [segredos],
-só o NOME da variável que carrega cada segredo. O valor vem de /etc/contato/<instancia>.env no
+O banco não tem caminho no TOML desde a fase 2 do porte para Postgres (05/11/2026): a URL de conexão é o
+segredo banco_url, e a pausa da instância mora na tabela meta (db.pausado, db.pausar, db.retomar).
+O TOML guarda caminhos (logs, backup, perfil do navegador), janela de horário, tetos, uf, palavras
+barradas e, na seção [segredos], só o NOME da variável que carrega cada segredo. O valor vem de /etc/contato/<instancia>.env no
 servidor (EnvironmentFile= do systemd) ou do Keychain do Mac, gravado uma vez com
 `security add-generic-password -s contato -a <instancia>.<nome> -w`. Um TOML com valor que
 parece segredo é recusado na leitura (engenharia, seção 3.11).
@@ -43,21 +45,9 @@ class Config:
     dados: dict
 
     @property
-    def banco(self) -> Path:
-        return Path(self.dados["caminhos"]["banco"]).expanduser()
-
-    @property
-    def pasta(self) -> Path:
-        """A pasta da instância é a do banco. É nela que mora o arquivo PAUSADO."""
-        return self.banco.parent
-
-    @property
-    def pausado(self) -> str | None:
-        """O motivo escrito no arquivo PAUSADO, ou None quando a instância está ativa."""
-        arquivo = self.pasta / "PAUSADO"
-        if not arquivo.exists():
-            return None
-        return arquivo.read_text(encoding="utf-8").strip() or "sem motivo escrito"
+    def logs(self) -> Path:
+        """A pasta dos logs da instância (caminhos.logs)."""
+        return Path(self.dados["caminhos"]["logs"]).expanduser()
 
     @property
     def palavras_barradas(self) -> tuple[str, ...]:

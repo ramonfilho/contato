@@ -1,5 +1,8 @@
 # Revisão do banco, lente da necessidade (23/10/2026)
 
+> Documento histórico de 23/10/2026, do tempo em que o banco era um arquivo SQLite por instância. Desde 05/11/2026 o banco
+> é Postgres e o código fala só com ele (`docs/banco_de_dados.md`, seção 1).
+
 Esta é uma das três revisões independentes. A pergunta desta lente é uma só: cada tabela precisa existir como tabela? Os fatos vêm de `01_mapa.md`, conferidos no código (`contato/envio.py`, `contato/heartbeat.py`, `contato/jobs/base.py`, as duas migrações) e nos cinco documentos do escritório. Nenhum código nem migração foi alterado.
 
 ## 1. Resposta curta

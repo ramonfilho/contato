@@ -37,7 +37,7 @@ def _carregar_receita(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
         return {"pulada": "o partido nao carrega orgao da Receita"}
     municipios = ibge.ler_municipios(uf, pasta)
     prefeituras = {m["ibge"]: m["cnpj_prefeitura"] for m in municipios if m["cnpj_prefeitura"]}
-    ibge_por_nome = {comum.sem_acento(l["nome"]): l["ibge"] for l in con.execute("SELECT ibge, nome FROM municipio WHERE uf = ?", (uf,))}
+    ibge_por_nome = {comum.sem_acento(l["nome"]): l["ibge"] for l in con.execute("SELECT ibge, nome FROM municipio WHERE uf = %s", (uf,))}
     cidades = receita.ler_municipios_receita(pasta / "receita" / "Municipios.zip")
     orgaos, descartes = receita.montar_orgaos(
         receita.ler_filtrados(pasta, uf), receita.ler_empresas_filtradas(pasta, uf), cidades, ibge_por_nome, prefeituras
