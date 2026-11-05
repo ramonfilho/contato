@@ -8,6 +8,11 @@ separação é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31), e
 
 O desenho fica fora deste repositório. Os caminhos estão em `docs/arquitetura.md`.
 
+Estado em 05/11/2026 (ramo `banco/postgres-fase1`): o banco é Postgres, pelo psycopg 3 (`contato/db.py`), com a URL
+no segredo `banco_url` de cada instância, a trava consultiva por esquema em `db.escrever`, o id novo por `RETURNING id`,
+a pausa em `meta` e um esquema por teste no Postgres local de `scripts/postgres_teste.sh`. O SQLite ficou até a v0.2.1
+(`docs/banco_de_dados.md`, seção 1). A AWS (RDS em São Paulo) recebe a migração 0001 quando o banco existir.
+
 Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco refeito, com 17 tabelas, 4 visões e 3 gatilhos, e `oportunidade` por órgão e produto. Configuração por instância, guarda de instância, banco em WAL com
 migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no
 launchd (`com.bringdata.venda-batimento`, todo dia às 06:50), `rodada.sh`, `deploy.sh`, testes e CI.
@@ -25,14 +30,15 @@ portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
     python -m contato.db migrar venda
     python -m contato.jobs.vazio --instancia venda
 
-O penúltimo comando cria `~/sistemas/venda/venda.db` e aplica o esquema, e o último roda a rodada
+O penúltimo comando aplica o esquema no Postgres da venda (a URL é o segredo `banco_url`: a variável
+`CONTATO_VENDA_BANCO_URL` ou o item `venda.banco_url` do Keychain), e o último roda a rodada
 vazia uma vez (uma linha em `runs`, que a visão `heartbeat` mostra como batimento). O Python é o 3.11.6 do pyenv do
 Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull request.
 
 ## Estrutura
 
     contato/             o pacote
-      config.py          lê instancias/<nome>.toml, o prefixo do launchd e o arquivo PAUSADO
+      config.py          lê instancias/<nome>.toml e o prefixo do launchd (a pausa mora em meta, pelo db.py)
       guarda.py          recusa o caminho, o ambiente e o banco da outra instância (seção 4 do desenho)
       segredos.py        o valor de cada segredo, do ambiente ou do Keychain, nunca do repositório
       db.py              Postgres pelo psycopg 3 (fase 1 do porte, 05/11/2026): trava consultiva por esquema no
@@ -42,7 +48,7 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
       heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
       limite.py          o portão do gestor de limite, antes de toda chamada de modelo
-      jobs/base.py       o molde: guarda, PAUSADO, runs, corpo
+      jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
       nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
       jobs/carga_fontes.py  a carga das fontes públicas no banco (ibge, receita, tse, sapl), sem rede
@@ -108,11 +114,11 @@ Chromium dele se instala uma vez com `python -m playwright install chromium`.
 
 ## Runbook resumido
 
-Para pausar uma instância, crie o arquivo `PAUSADO` na pasta do banco com o motivo dentro, e
-apague o arquivo para voltar. Para rodar as migrações à mão, `python -m contato.db migrar venda`.
+Para pausar uma instância, `python -m contato.db pausar venda "viagem ate 30/10"` grava o motivo em
+`meta`, e `python -m contato.db retomar venda` tira a pausa. Para rodar as migrações à mão, `python -m contato.db migrar venda`.
 Para trocar de versão, ou voltar para a anterior, `scripts/deploy.sh <tag> venda`. A `v0.0.1` não
 serve de volta, porque não tem o plist nem o `scripts/rodada.sh`. Para rodar o batimento agora,
 `launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, e o log fica em
-`~/sistemas/venda/logs/rodada_vazio_<data>.log`. Quando o banco disser `database is locked`, outro
+`~/sistemas/venda/logs/rodada_vazio_<data>.log`. Quando o banco disser `canceling statement due to lock timeout`, outro
 job da mesma instância está escrevendo: espere ele terminar. O runbook inteiro, por sintoma, está em
 `docs/runbook.md`.

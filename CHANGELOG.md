@@ -2,6 +2,27 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Não lançado (ramo `banco/postgres-fase1`, 05/11/2026)
+
+- O banco passa de SQLite para Postgres, pelo desenho de 29/10 (`sistemas_gatilho_nuvem_2026-10-29.md`) e pela decisão
+  dele de 05/11 (tarefa 2 da frente 2, "faz"). `contato/db.py` abre pela URL do segredo `banco_url` (variável
+  `CONTATO_<INSTANCIA>_BANCO_URL` ou Keychain `<instancia>.banco_url`), com psycopg 3.3.8 fixado em `requirements.txt`,
+  trava consultiva `pg_advisory_xact_lock` por esquema em `db.escrever` (no lugar do `BEGIN IMMEDIATE`), `lock_timeout`
+  de 30 s e um adaptador fino (`Conexao`, `Cursor`, `Linha`) que traduz o `?` em `%s`. Caminho de arquivo é recusado.
+- A migração 0001 está no dialeto do Postgres: `IDENTITY BY DEFAULT`, `DOUBLE PRECISION`, regex no lugar do GLOB, as
+  funções `contato_data_valida`, `contato_hora_valida` e `contato_hoje()` (o "hoje" de Brasília das consultas), gatilhos em
+  plpgsql e visões com `date_trunc`. Nenhuma tabela, coluna ou chave mudou. As datas continuam texto com `-03:00`.
+- Fase 2: os três `lastrowid` viram `RETURNING id`, o `julianday` vira `db.dias_entre` em Python (ou `EXTRACT(EPOCH ...)`
+  na consulta 17), `python -m contato.nao_contatar` abre o Postgres só para leitura (`db.conectar_leitura`), a pausa da
+  instância sai do arquivo `PAUSADO` e entra em `meta` (`python -m contato.db pausar` e `retomar`), e `caminhos.banco` sai
+  dos TOMLs. O upsert do `dom_amm` qualifica a linha existente com `pessoa.`, como o Postgres exige no `DO UPDATE`.
+- Testes: `scripts/postgres_teste.sh iniciar` sobe um postgresql@16 do Homebrew em 127.0.0.1:5499 sem senha, cada teste
+  ganha um esquema novo (`novo_banco_url` em `tests/conftest.py`), e a CI sobe `postgres:16` como service container. A
+  suíte passa de 704 para 711 testes. `docs/banco_de_dados.md` (seções 1, 2, 5, 6 e 7), o README e o runbook falam
+  Postgres, com o SQLite citado só como histórico.
+- Fica para quando o RDS da AWS existir: aplicar a 0001 nele (`python -m contato.db migrar venda`) e gravar a URL no
+  Keychain `venda.banco_url`. A fusão deste ramo na main é aceite dele, no fim da tarefa 2.
+
 ## v0.2.1, 05/11/2026
 
 - Entra na main, pela branch `integracao/amm-2026-11-05`, o sexto ramo de 02/11, `captura/amm`: o leitor do Diário

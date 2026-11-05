@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   com.bringdata.venda-batimento (roadmap 1.8): a rodada vazia da instância venda, todo dia às 06:50.
-  Só grava runs e heartbeat em ~/sistemas/venda/venda.db, sem modelo e sem envio. Nenhuma variável
+  Só grava runs e heartbeat no Postgres da venda (segredo banco_url), sem modelo e sem envio. Nenhuma variável
   aqui é segredo (engenharia, seção 3.11).
   O programa é o lançador do empregabilidade e não o /bin/bash: chamado direto pelo launchd, o bash
   leva "Operation not permitted" ao ler scripts/rodada.sh, porque o clone está na Mesa (código 126,

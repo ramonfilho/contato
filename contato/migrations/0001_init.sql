@@ -63,6 +63,12 @@ EXCEPTION WHEN OTHERS THEN
   RETURN FALSE;
 END $$;
 
+-- O "hoje" das consultas (docs/banco_de_dados.md, seção 2): a data de Brasília, fuso fixo -03:00, qualquer que seja
+-- o fuso do servidor. É o que date('now', '-3 hours') fazia no SQLite. STABLE porque now() não muda na transação.
+CREATE FUNCTION contato_hoje() RETURNS DATE LANGUAGE sql STABLE AS $$
+  SELECT ((now() AT TIME ZONE 'UTC') - interval '3 hours')::date
+$$;
+
 -- 1. Os lugares e as pessoas (dado público, carregado das fontes).
 
 CREATE TABLE municipio (
