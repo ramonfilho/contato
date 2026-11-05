@@ -162,7 +162,7 @@ def _gravar_ordem(con: db.Conexao, portas: Iterable) -> list[int]:
     with db.escrever(con):
         for posicao, porta in enumerate(fila, start=1):
             if porta["ordem"] != posicao:
-                con.execute("UPDATE porta SET ordem = ? WHERE id = ?", (posicao, porta["id"]))
+                con.execute("UPDATE porta SET ordem = %s WHERE id = %s", (posicao, porta["id"]))
     return [int(porta["id"]) for porta in fila]
 
 
@@ -172,10 +172,10 @@ def _portas_do_orgao(con: db.Conexao, cnpj: str) -> list[db.Linha]:
     índice próprio, porque pessoa.cnpj_orgao não tem (criar um pede migração nova): no plano do SQLite ela percorre
     as portas pessoais pelo idx_porta_pessoa_unica e confere a pessoa de cada uma pela chave primária."""
     equipe = con.execute(
-        f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.cnpj_orgao = ?", (cnpj,)
+        f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.cnpj_orgao = %s", (cnpj,)
     ).fetchall()
     pessoais = con.execute(
-        f"SELECT {COLUNAS} FROM pessoa p JOIN porta t ON t.pessoa_id = p.id WHERE p.cnpj_orgao = ?", (cnpj,)
+        f"SELECT {COLUNAS} FROM pessoa p JOIN porta t ON t.pessoa_id = p.id WHERE p.cnpj_orgao = %s", (cnpj,)
     ).fetchall()
     return equipe + pessoais
 
@@ -190,7 +190,7 @@ def para_orgao(con: db.Conexao, cnpj: str) -> list[int]:
 def para_pessoa(con: db.Conexao, pessoa_id: int) -> list[int]:
     """A fila da pessoa sem órgão (a do TSE no partido, que só tem a cidade). Pessoa com órgão entra na fila dele."""
     linhas = con.execute(
-        f"SELECT {COLUNAS} FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.pessoa_id = ?", (pessoa_id,)
+        f"SELECT {COLUNAS} FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.pessoa_id = %s", (pessoa_id,)
     ).fetchall()
     if linhas and linhas[0]["orgao_da_pessoa"] is not None:
         return para_orgao(con, str(linhas[0]["orgao_da_pessoa"]))
@@ -267,7 +267,7 @@ def proxima_porta(
     if not portas:
         return Proxima("sem_porta", None)
     ids = [int(p["id"]) for p in portas]
-    marcas = ", ".join("?" for _ in ids)
+    marcas = ", ".join("%s" for _ in ids)
     mensagens = _por_porta(con.execute(
         f"SELECT m.porta_id, m.passo, m.estado, m.enviada_em, ({envio.FALHOU_DE_VEZ}) AS morta "
         f"FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.porta_id IN ({marcas})",

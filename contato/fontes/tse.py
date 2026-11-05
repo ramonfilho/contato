@@ -236,7 +236,7 @@ def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links
     contagem["ues_sem_cidade"] = len(sem_cidade)
     with db.escrever(con):
         for ue, ibge in mapa.items():
-            con.execute("UPDATE municipio SET sg_ue_tse = ? WHERE ibge = ?", (ue, ibge))
+            con.execute("UPDATE municipio SET sg_ue_tse = %s WHERE ibge = %s", (ue, ibge))
         ids: dict[str, int] = {}
         for c in candidatos.values():
             if c["papel"] is None:
@@ -254,14 +254,14 @@ def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links
             cnpj = candidatos_orgao[0] if len(candidatos_orgao) == 1 else None
             con.execute(
                 "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, lido_em) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET cnpj_orgao = excluded.cnpj_orgao, "
                 "ibge = excluded.ibge, nome = excluded.nome, cargo = excluded.cargo, papel_publico = excluded.papel_publico, "
                 "url_fonte = excluded.url_fonte, base_legal = excluded.base_legal, lido_em = excluded.lido_em",
                 (cnpj, None if cnpj else ibge, c["nome"], c["cargo"], c["papel"], FONTE, c["sq"], URL_DATASET, base_legal, agora),
             )
             ids[c["sq"]] = con.execute(
-                "SELECT id FROM pessoa WHERE fonte = ? AND id_fonte = ?", (FONTE, c["sq"])
+                "SELECT id FROM pessoa WHERE fonte = %s AND id_fonte = %s", (FONTE, c["sq"])
             ).fetchone()[0]
             contagem[f"pessoa_{c['papel']}"] += 1
         vistas: set[tuple[int, str, str]] = set()
@@ -276,7 +276,7 @@ def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links
             else:
                 vistas.add((pessoa_id, link["canal"], link["endereco"]))
                 con.execute(
-                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (?, ?, ?, 'tse_2024', ?, ?) "
+                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, 'tse_2024', %s, %s) "
                     "ON CONFLICT (pessoa_id, canal, endereco) WHERE pessoa_id IS NOT NULL DO UPDATE SET "
                     "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
                     (pessoa_id, link["canal"], link["endereco"], link["url"], agora),

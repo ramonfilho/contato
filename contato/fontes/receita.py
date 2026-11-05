@@ -240,7 +240,7 @@ def carregar(con: db.Conexao, orgaos: list[dict], mes: str) -> dict[str, int]:
         for o in orgaos:
             fonte = f"receita_{mes}" if o["fonte"] == "receita" else o["fonte"]
             con.execute(
-                "INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em) VALUES (?, ?, ?, ?, ?, ?) "
+                "INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (cnpj) DO UPDATE SET ibge = excluded.ibge, tipo = excluded.tipo, razao = excluded.razao, "
                 "fonte = excluded.fonte, atualizado_em = excluded.atualizado_em",
                 (o["cnpj"], o["ibge"], o["tipo"], o["razao"], fonte, agora),
@@ -249,7 +249,7 @@ def carregar(con: db.Conexao, orgaos: list[dict], mes: str) -> dict[str, int]:
             for canal, endereco in o["portas"]:
                 con.execute(
                     "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
-                    "VALUES (?, ?, ?, 'institucional', 'receita', ?, ?) "
+                    "VALUES (%s, %s, %s, 'institucional', 'receita', %s, %s) "
                     "ON CONFLICT (cnpj_orgao, canal, endereco) WHERE cnpj_orgao IS NOT NULL DO UPDATE SET "
                     "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
                     (o["cnpj"], canal, endereco, URL_DATASET, agora),

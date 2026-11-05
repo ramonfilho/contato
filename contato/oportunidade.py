@@ -45,7 +45,7 @@ def criar(
             raise OportunidadeRecusada(f"produto {produto!r} fora do catalogo instancias/produtos.toml")
         if origem == "fila" and itens[produto].get("no_roadmap") is False:
             raise OportunidadeRecusada(f"produto {produto!r} tem no_roadmap = false e nao entra pela fila")
-        orgao = con.execute("SELECT tipo FROM orgao WHERE cnpj = ?", (cnpj_orgao,)).fetchone()
+        orgao = con.execute("SELECT tipo FROM orgao WHERE cnpj = %s", (cnpj_orgao,)).fetchone()
         if orgao is None:
             raise LookupError(f"orgao {cnpj_orgao} nao existe")
         quem = itens[produto].get("quem_compra", [])
@@ -60,7 +60,7 @@ def criar(
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
     with db.escrever(con):
         linha = con.execute(
-            "INSERT INTO oportunidade (cnpj_orgao, ibge, produto, etapa, criada_em) VALUES (?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO oportunidade (cnpj_orgao, ibge, produto, etapa, criada_em) VALUES (%s, %s, %s, %s, %s) RETURNING id",
             (cnpj_orgao, ibge, produto, etapa, db.agora_iso()),
         ).fetchone()
     return int(linha[0])

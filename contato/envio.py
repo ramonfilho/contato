@@ -137,11 +137,11 @@ def _hoje() -> str:
 def conferir_linha_legal(con: db.Conexao, instancia: str, porta_id: int) -> None:
     """A Lei 9.504, art. 57-E, e o desenho A.6: quem cada instância pode contatar (EnvioRecusado)."""
     linha = con.execute(
-        "SELECT pessoa_id, papel_publico, porta_estado, cargo_ate FROM destino WHERE porta_id = ?", (porta_id,)
+        "SELECT pessoa_id, papel_publico, porta_estado, cargo_ate FROM destino WHERE porta_id = %s", (porta_id,)
     ).fetchone()
     pessoa = None
     if linha["pessoa_id"] is not None:
-        pessoa = con.execute("SELECT liberado_em FROM pessoa WHERE id = ?", (linha["pessoa_id"],)).fetchone()
+        pessoa = con.execute("SELECT liberado_em FROM pessoa WHERE id = %s", (linha["pessoa_id"],)).fetchone()
     papel = linha["papel_publico"]
     if instancia == "partido":
         if pessoa is None:
@@ -162,7 +162,7 @@ def conferir_conta(con: db.Conexao, conta_id: int | None, canal: str) -> None:
     """A conta precisa existir, estar ativa, ser do canal da porta e ter passado do aquecimento."""
     if conta_id is None:
         return
-    conta = con.execute("SELECT canal, estado, aquecimento_inicio FROM conta_envio WHERE id = ?", (conta_id,)).fetchone()
+    conta = con.execute("SELECT canal, estado, aquecimento_inicio FROM conta_envio WHERE id = %s", (conta_id,)).fetchone()
     if conta is None:
         raise LookupError(f"conta {conta_id} nao existe")
     if conta["estado"] != "ativa":
@@ -202,7 +202,7 @@ def _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id) -> 
     endereco = nao_contatar.normalizar_endereco(porta["endereco"], canal).lower()
     mesmo_endereco = con.execute(
         "SELECT m.id FROM mensagem m JOIN porta t ON t.id = m.porta_id "
-        "WHERE t.canal = ? AND lower(t.endereco) = ? AND t.id <> ? AND m.passo = ? LIMIT 1",
+        "WHERE t.canal = %s AND lower(t.endereco) = %s AND t.id <> %s AND m.passo = %s LIMIT 1",
         (canal, endereco, porta_id, passo),
     ).fetchone()
     if mesmo_endereco is not None:
@@ -211,7 +211,7 @@ def _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id) -> 
         return chave
     anteriores = con.execute(
         f"SELECT m.id, ({FALHOU_DE_VEZ}) AS morta FROM mensagem m JOIN porta t ON t.id = m.porta_id "
-        "WHERE t.pessoa_id = ? AND t.canal = ? AND m.passo = ?",
+        "WHERE t.pessoa_id = %s AND t.canal = %s AND m.passo = %s",
         (porta["pessoa_id"], canal, passo),
     ).fetchall()
     if not anteriores:
@@ -228,7 +228,7 @@ def recusa(con: db.Conexao, porta_id: int, passo: str = "primeira") -> str | Non
     instancia = db.instancia_do_banco(con)
     if instancia is None:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
-    porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = ?", (porta_id,)).fetchone()
+    porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = %s", (porta_id,)).fetchone()
     if porta is None:
         raise LookupError(f"porta {porta_id} nao existe")
     try:
@@ -237,7 +237,7 @@ def recusa(con: db.Conexao, porta_id: int, passo: str = "primeira") -> str | Non
         chave = _chave_livre(con, instancia, porta, porta_id, str(porta["canal"]), passo, None)
     except (NaoContatar, EnvioRecusado, EnvioDuplicado) as erro:
         return str(erro)
-    if con.execute("SELECT 1 FROM mensagem WHERE chave_envio = ?", (chave,)).fetchone() is not None:
+    if con.execute("SELECT 1 FROM mensagem WHERE chave_envio = %s", (chave,)).fetchone() is not None:
         return f"porta {porta_id}: o destino dela ja recebeu o passo {passo} (chave {chave[:12]})"
     return None
 
@@ -261,11 +261,11 @@ def registrar(
     if instancia is None:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
     guarda.conferir_caminho(instancia, guarda.caminho_de(con))
-    porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = ?", (porta_id,)).fetchone()
+    porta = con.execute("SELECT id, pessoa_id, canal, endereco FROM porta WHERE id = %s", (porta_id,)).fetchone()
     if porta is None:
         raise LookupError(f"porta {porta_id} nao existe")
     _conferir_barrada(con, porta_id)
-    if resposta_id is not None and con.execute("SELECT 1 FROM resposta WHERE id = ?", (resposta_id,)).fetchone() is None:
+    if resposta_id is not None and con.execute("SELECT 1 FROM resposta WHERE id = %s", (resposta_id,)).fetchone() is None:
         raise LookupError(f"resposta {resposta_id} nao existe")
     canal = str(porta["canal"])
     conferir_linha_legal(con, instancia, porta_id)
@@ -276,7 +276,7 @@ def registrar(
             chave = _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id)
             mensagem_id = int(con.execute(
                 "INSERT INTO mensagem (chave_envio, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, "
-                "estado, agendada_para, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fila', ?, ?) RETURNING id",
+                "estado, agendada_para, criada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'fila', %s, %s) RETURNING id",
                 (chave, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, agendada_para or agora, agora),
             ).fetchone()[0])
     except db.IntegrityError as erro:
@@ -293,7 +293,7 @@ def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = No
     """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo."""
     with db.escrever(con):
         linha = con.execute(
-            "SELECT m.porta_id, m.estado, m.conta_id, t.canal FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.id = ?",
+            "SELECT m.porta_id, m.estado, m.conta_id, t.canal FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.id = %s",
             (mensagem_id,),
         ).fetchone()
         if linha is None:
@@ -305,7 +305,7 @@ def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = No
         conferir_linha_legal(con, str(db.instancia_do_banco(con)), int(linha["porta_id"]))
         conferir_conta(con, conta, str(linha["canal"]))
         con.execute(
-            "UPDATE mensagem SET estado = 'enviando', enviando_em = ?, conta_id = ? WHERE id = ?",
+            "UPDATE mensagem SET estado = 'enviando', enviando_em = %s, conta_id = %s WHERE id = %s",
             (db.agora_iso(), conta, mensagem_id),
         )
 
@@ -313,7 +313,7 @@ def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = No
 def marcar_enviada(con: db.Conexao, mensagem_id: int, referencia: str | None = None) -> None:
     """O remetente chama depois que a plataforma aceitou. Um bloqueio gravado no meio do envio é recusado."""
     with db.escrever(con):
-        linha = con.execute("SELECT porta_id, estado FROM mensagem WHERE id = ?", (mensagem_id,)).fetchone()
+        linha = con.execute("SELECT porta_id, estado FROM mensagem WHERE id = %s", (mensagem_id,)).fetchone()
         if linha is None:
             raise LookupError(f"mensagem {mensagem_id} nao existe")
         if linha["estado"] != "enviando":
@@ -328,17 +328,17 @@ def _gravar_enviada(
     """A gravação do estado enviada, a mesma no remetente e na reconciliação. A porta por_tentar vira tentada."""
     if conferida:
         con.execute(
-            "UPDATE mensagem SET estado = 'enviada', enviada_em = ?, referencia = COALESCE(?, referencia), conferida = 1 "
-            "WHERE id = ?",
+            "UPDATE mensagem SET estado = 'enviada', enviada_em = %s, referencia = COALESCE(%s, referencia), conferida = 1 "
+            "WHERE id = %s",
             (enviada_em, referencia, mensagem_id),
         )
     else:
         con.execute(
-            "UPDATE mensagem SET estado = 'enviada', enviada_em = ?, referencia = ? WHERE id = ?",
+            "UPDATE mensagem SET estado = 'enviada', enviada_em = %s, referencia = %s WHERE id = %s",
             (enviada_em, referencia, mensagem_id),
         )
     con.execute(
-        "UPDATE porta SET estado = 'tentada', tentada_em = ? WHERE id = ? AND estado = 'por_tentar'", (enviada_em, porta_id)
+        "UPDATE porta SET estado = 'tentada', tentada_em = %s WHERE id = %s AND estado = 'por_tentar'", (enviada_em, porta_id)
     )
 
 
@@ -389,7 +389,7 @@ def enviando_velhos(
     return con.execute(
         "SELECT m.id, m.chave_envio, m.porta_id, m.conta_id, m.passo, m.resposta_id, m.texto, m.enviando_em, "
         "m.referencia, t.canal, t.endereco FROM mensagem m JOIN porta t ON t.id = m.porta_id "
-        "WHERE m.estado = 'enviando' AND (m.enviando_em IS NULL OR m.enviando_em < ?) "
+        "WHERE m.estado = 'enviando' AND (m.enviando_em IS NULL OR m.enviando_em < %s) "
         "ORDER BY m.enviando_em NULLS FIRST, m.id",
         (limite,),
     ).fetchall()
@@ -446,7 +446,7 @@ def _gravar_conferencia(
     enviando_em = linha["enviando_em"]
     with db.escrever(con):
         ainda = con.execute(
-            "SELECT 1 FROM mensagem WHERE id = ? AND estado = 'enviando' AND enviando_em IS NOT DISTINCT FROM ?",
+            "SELECT 1 FROM mensagem WHERE id = %s AND estado = 'enviando' AND enviando_em IS NOT DISTINCT FROM %s",
             (mensagem_id, enviando_em),
         ).fetchone()
         if ainda is None:
@@ -459,14 +459,14 @@ def _gravar_conferencia(
             return
         if nao_contatar.barrada(con, porta_id):
             con.execute(
-                "UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = 'nao_contatar' WHERE id = ?",
+                "UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = 'nao_contatar' WHERE id = %s",
                 (mensagem_id,),
             )
             resultado.barradas.append(mensagem_id)
             return
         con.execute(
-            "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, agendada_para = ?, "
-            "erro = ? WHERE id = ?",
+            "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, agendada_para = %s, "
+            "erro = %s WHERE id = %s",
             (agora, f"reconciliacao: enviando desde {enviando_em} sem a mensagem na plataforma", mensagem_id),
         )
         resultado.de_volta_na_fila.append(mensagem_id)

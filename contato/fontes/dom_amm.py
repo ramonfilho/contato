@@ -802,7 +802,7 @@ def ler_atos(materias: Iterable[dict], ibge_por_nome: dict[str, str]) -> tuple[l
 
 SQL_INSERIR = (
     "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, pasta, papel_publico, fonte, id_fonte, url_fonte, data_ato, "
-    "cargo_ate, base_legal, lido_em) VALUES (?, ?, ?, ?, ?, 'secretario', 'dom_amm', ?, ?, ?, ?, ?, ?) "
+    "cargo_ate, base_legal, lido_em) VALUES (%s, %s, %s, %s, %s, 'secretario', 'dom_amm', %s, %s, %s, %s, %s, %s) "
     "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET cnpj_orgao = excluded.cnpj_orgao, "
     "ibge = excluded.ibge, lido_em = excluded.lido_em"
 )
@@ -846,7 +846,7 @@ def carregar(con: db.Conexao, instancia: str, materias: Iterable[dict] | None, u
     if materias is None:
         return {"pulada": "nenhuma materia coletada em dom_amm/ (python -m contato.fontes.dom_amm coletar)"}
     ibge_por_nome = {comum.sem_acento(linha["nome"]): linha["ibge"]
-                     for linha in con.execute("SELECT ibge, nome FROM municipio WHERE uf = ?", (uf,))}
+                     for linha in con.execute("SELECT ibge, nome FROM municipio WHERE uf = %s", (uf,))}
     if not ibge_por_nome:
         return {"pulada": f"a tabela municipio nao tem cidade de {uf} (rode antes a carga com --fonte ibge)"}
     agora = db.agora_iso()
@@ -874,7 +874,7 @@ def carregar(con: db.Conexao, instancia: str, materias: Iterable[dict] | None, u
             cnpj = orgaos[0] if len(orgaos) == 1 else None
             id_fonte = ato["id_fonte"]
             titulo = titulo_do_cargo(ato["nome"], votos[id_fonte, "a"], votos[id_fonte, "o"])
-            nova = con.execute("SELECT 1 FROM pessoa WHERE fonte = ? AND id_fonte = ?", (FONTE, id_fonte)).fetchone()
+            nova = con.execute("SELECT 1 FROM pessoa WHERE fonte = %s AND id_fonte = %s", (FONTE, id_fonte)).fetchone()
             data_ato = ato["data"] if ato["tipo"] == "nomeacao" else None
             cargo_ate = ato["data"] if ato["tipo"] == "exoneracao" else None
             con.execute(SQL_POR_TIPO[ato["tipo"]], (cnpj, None if cnpj else ato["ibge"], ato["nome"],
@@ -885,7 +885,7 @@ def carregar(con: db.Conexao, instancia: str, materias: Iterable[dict] | None, u
             comum.gravar_marca(con, FONTE, ultima)
         comum.gravar_contagem(con, "dom_amm.materias_lidas", contagem["materias_lidas"])
         comum.gravar_contagem(con, "dom_amm.secretarios_no_banco", con.execute(
-            "SELECT COUNT(*) FROM pessoa WHERE fonte = ?", (FONTE,)).fetchone()[0])
+            "SELECT COUNT(*) FROM pessoa WHERE fonte = %s", (FONTE,)).fetchone()[0])
     return dict(contagem)
 
 

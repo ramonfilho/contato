@@ -105,7 +105,7 @@ def test_vereador_que_casa_pelo_nome_com_o_tse_recebe_as_portas_na_mesma_pessoa(
     assert contagem["vereadores_lidos"] == 2 and contagem["slug_sem_cidade"] == 1
     assert contagem["casados_com_tse"] == 1 and contagem["pessoa_nova"] == 1
     carlos = con.execute("SELECT id FROM pessoa WHERE fonte = 'tse_2024' AND id_fonte = '3'").fetchone()[0]
-    portas = con.execute("SELECT canal, endereco, origem FROM porta WHERE pessoa_id = ? AND origem = 'sapl' ORDER BY canal", (carlos,)).fetchall()
+    portas = con.execute("SELECT canal, endereco, origem FROM porta WHERE pessoa_id = %s AND origem = 'sapl' ORDER BY canal", (carlos,)).fetchall()
     # o celular de 8 dígitos ganha o DDD 34 da prefeitura da cidade
     assert [tuple(p) for p in portas] == [("email", "carlos@camara.mg.leg.br", "sapl"), ("telefone", "3436981234", "sapl")]
 
@@ -116,7 +116,7 @@ def test_vereador_sem_par_no_tse_vira_pessoa_do_sapl_e_email_quebrado_e_contado(
     zeca = con.execute("SELECT id, papel_publico, cnpj_orgao, base_legal, id_fonte FROM pessoa WHERE fonte = 'sapl'").fetchone()
     assert tuple(zeca)[1:] == ("vereador", "18000011000111", "legitimo_interesse_LIA_v1", "abadiadosdourados:11")
     assert contagem["email_invalido"] == 1
-    portas = con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = ?", (zeca[0],)).fetchall()
+    portas = con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = %s", (zeca[0],)).fetchall()
     assert [tuple(p) for p in portas] == [("telefone", "34999990002")]
 
 

@@ -90,7 +90,7 @@ def executar(
     try:
         with db.escrever(con):
             con.execute(
-                "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES (?, ?, ?, ?, 'rodando')",
+                "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES (%s, %s, %s, %s, 'rodando')",
                 (nome, run_id, versao, inicio),
             )
         try:
@@ -99,7 +99,7 @@ def executar(
             erro = traceback.format_exc()
             with db.escrever(con):
                 con.execute(
-                    "UPDATE runs SET fim = ?, estado = 'falhou', erro = ? WHERE run_id = ?",
+                    "UPDATE runs SET fim = %s, estado = 'falhou', erro = %s WHERE run_id = %s",
                     (db.agora_iso(), erro, run_id),
                 )
             print(f"[{nome}] ERRO em {time.monotonic() - t0:.1f}s, run {run_id[:8]}:\n{erro}", file=sys.stderr)
@@ -107,7 +107,7 @@ def executar(
         _ordenar_portas(nome, cfg.instancia, con, captura)
         with db.escrever(con):
             con.execute(
-                "UPDATE runs SET fim = ?, estado = 'ok', itens = ? WHERE run_id = ?",
+                "UPDATE runs SET fim = %s, estado = 'ok', itens = %s WHERE run_id = %s",
                 (db.agora_iso(), itens, run_id),
             )
         print(

@@ -26,8 +26,7 @@ Fase 1 do porte para Postgres (05/11/2026, desenho de 29/10 em sistemas_gatilho_
 - Um banco com versão acima do número de migrações do código foi feito por outro esquema e é recusado.
 - A tabela meta guarda a instância dona do banco. Abrir o banco de uma instância em nome da outra é recusado,
   e uma URL ou uma variável CONTATO_* que cite a outra instância também (contato/guarda.py).
-- Os módulos escrevem SQL com o marcador ? do sqlite3, e a Conexao traduz o ? em %s (fora de aspas, e o %
-  literal vira %%). SQL que já usa %s passa direto.
+- Todo SQL dos módulos usa o marcador %s do psycopg (fase 3, 05/11/2026).
 
 Fase 2 do porte (05/11/2026):
 - O id de uma linha nova vem por RETURNING id, no próprio INSERT (envio.registrar, oportunidade.criar e
@@ -41,7 +40,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import functools
 import re
 import sys
 from collections.abc import Iterable, Sequence
@@ -149,32 +147,6 @@ def _fabrica_linha(cursor: psycopg.Cursor):
     return montar
 
 
-@functools.lru_cache(maxsize=4096)
-def traduzir(sql: str) -> str:
-    """O marcador ? do sqlite3 vira %s do psycopg, fora de aspas, e o % literal vira %%.
-
-    SQL sem ? fora de aspas (já no dialeto do psycopg) volta como está."""
-    aspas: str | None = None
-    tem_marcador = False
-    saida: list[str] = []
-    for caractere in sql:
-        if aspas is not None:
-            saida.append("%%" if caractere == "%" else caractere)
-            if caractere == aspas:
-                aspas = None
-        elif caractere in ("'", '"'):
-            aspas = caractere
-            saida.append(caractere)
-        elif caractere == "?":
-            tem_marcador = True
-            saida.append("%s")
-        elif caractere == "%":
-            saida.append("%%")
-        else:
-            saida.append(caractere)
-    return "".join(saida) if tem_marcador else sql
-
-
 class Cursor:
     """O cursor do psycopg com a cara do sqlite3 (execute, fetchone, fetchall, rowcount). O id de uma linha nova
     vem por RETURNING id no próprio INSERT, e não por lastrowid."""
@@ -184,7 +156,6 @@ class Cursor:
         self._con = con
 
     def execute(self, sql: str, params: Sequence[Any] | None = None) -> Cursor:
-        sql = traduzir(sql) if params else sql
         self._con._registrar(sql)
         self._cursor.execute(sql, params or None)
         self._con._somar(sql, self._cursor.rowcount)
@@ -224,14 +195,12 @@ class Conexao:
         self.total_changes = 0
 
     def execute(self, sql: str, params: Sequence[Any] | None = None) -> Cursor:
-        sql = traduzir(sql) if params else sql
         self._registrar(sql)
         cursor = self._bruta.execute(sql, params or None)
         self._somar(sql, cursor.rowcount)
         return Cursor(cursor, self)
 
     def executemany(self, sql: str, seq: Iterable[Sequence[Any]]) -> Cursor:
-        sql = traduzir(sql)
         self._registrar(sql)
         cursor = self._bruta.cursor()
         cursor.executemany(sql, list(seq))

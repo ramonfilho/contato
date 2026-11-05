@@ -16,9 +16,9 @@ def _porta(con, canal="email", endereco="Ana@Exemplo.mg.gov.br", pessoa=True):
                 "INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte) "
                 "VALUES (1, '3106200', 'José  da Silva Exemplo', 'nao_eleito', 'tse_2024') ON CONFLICT DO NOTHING"
             )
-            sql = "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (1, ?, ?, 'tse_2024') RETURNING id"
+            sql = "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (1, %s, %s, 'tse_2024') RETURNING id"
         else:
-            sql = "INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES ('11111111000111', ?, ?, 'receita') RETURNING id"
+            sql = "INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES ('11111111000111', %s, %s, 'receita') RETURNING id"
         return int(con.execute(sql, (canal, nao_contatar.normalizar_endereco(endereco, canal))).fetchone()[0])
 
 

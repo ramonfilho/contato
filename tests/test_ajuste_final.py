@@ -15,7 +15,7 @@ def _base(con, instancia="venda"):
         con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao) VALUES ('22222222000122', '3106200', 'camara', 'Camara')")
         con.execute("INSERT INTO conta_envio (id, canal, identificador) VALUES (1, 'email', 'vendas@exemplo.com.br')")
         con.execute(
-            "INSERT INTO conta_envio (id, canal, identificador, aquecimento_inicio) VALUES (2, 'instagram', 'exemplo.oficial', ?)",
+            "INSERT INTO conta_envio (id, canal, identificador, aquecimento_inicio) VALUES (2, 'instagram', 'exemplo.oficial', %s)",
             (db.agora_iso()[:10],),
         )
         con.execute("INSERT INTO conta_envio (id, canal, identificador, estado) VALUES (3, 'email', 'velha@exemplo.com.br', 'aposentada')")
@@ -41,7 +41,7 @@ def venda(novo_banco_url, tmp_path):
 def test_sair_depois_da_fila_cancela_e_o_envio_recusa(venda):
     mensagem = envio.registrar(venda, porta_id=1, passo="primeira", texto="Bom dia")
     nao_contatar.gravar(venda, nao_contatar.chave_endereco("ana@exemplo.mg.gov.br"), "endereco", "pediu_sair")
-    linha = venda.execute("SELECT estado, erro FROM mensagem WHERE id = ?", (mensagem,)).fetchone()
+    linha = venda.execute("SELECT estado, erro FROM mensagem WHERE id = %s", (mensagem,)).fetchone()
     assert tuple(linha) == ("falhou", "nao_contatar")
     with pytest.raises(envio.EnvioRecusado):
         envio.marcar_enviando(venda, mensagem, conta_id=1)
@@ -51,12 +51,12 @@ def test_marcar_enviando_e_enviada_reconferem(venda):
     mensagem = envio.registrar(venda, porta_id=5, passo="primeira", texto="Bom dia")
     envio.marcar_enviando(venda, mensagem, conta_id=1)
     envio.marcar_enviada(venda, mensagem, referencia="<a@b>")
-    assert venda.execute("SELECT estado, conta_id FROM mensagem WHERE id = ?", (mensagem,)).fetchone()[0] == "enviada"
+    assert venda.execute("SELECT estado, conta_id FROM mensagem WHERE id = %s", (mensagem,)).fetchone()[0] == "enviada"
     outra = envio.registrar(venda, porta_id=6, passo="primeira", texto="Bom dia")
     envio.marcar_enviando(venda, outra, conta_id=1)
     with db.escrever(venda):
         venda.execute(
-            "INSERT INTO nao_contatar (chave_hash, tipo, motivo, em) VALUES (?, 'endereco', 'pediu_sair', ?)",
+            "INSERT INTO nao_contatar (chave_hash, tipo, motivo, em) VALUES (%s, 'endereco', 'pediu_sair', %s)",
             (nao_contatar.chave_endereco("ouvidoria@exemplo.mg.gov.br"), AGORA),
         )
     with pytest.raises(envio.NaoContatar):
@@ -90,7 +90,7 @@ def test_hash_da_pessoa_barra_seguiu_e_curtiu(novo_banco_url, tmp_path):
 def test_endereco_fora_da_forma_e_recusado_e_dono_duplo_recebe_uma_vez(venda):
     for endereco in ("Atendimento@exemplo.mg.gov.br", "atendimento@exemplo.mg.gov.br ", "atendimento@exemplo.mg.gov.br\n"):
         with pytest.raises(db.IntegrityError):
-            venda.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES ('11111111000111', 'email', ?, 'site')", (endereco,))
+            venda.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES ('11111111000111', 'email', %s, 'site')", (endereco,))
     with db.escrever(venda):
         venda.execute("INSERT INTO porta (id, cnpj_orgao, canal, endereco, origem) VALUES (20, '22222222000122', 'email', 'ana@exemplo.mg.gov.br', 'site')")
     envio.registrar(venda, porta_id=1, passo="primeira", texto="Bom dia")
@@ -106,7 +106,7 @@ def test_segunda_porta_passa_quando_a_primeira_devolveu(venda):
         envio.registrar(venda, porta_id=2, passo="primeira", texto="Bom dia")
     with db.escrever(venda):
         venda.execute("UPDATE porta SET estado = 'desatualizada' WHERE id = 1")
-        venda.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente' WHERE id = ?", (primeira,))
+        venda.execute("UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente' WHERE id = %s", (primeira,))
     assert envio.registrar(venda, porta_id=2, passo="primeira", texto="Bom dia") > primeira
 
 
@@ -130,7 +130,7 @@ def test_linha_legal_nos_dois_bancos(novo_banco_url, tmp_path, venda):
         con.execute("INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte, liberado_em) VALUES (12, '3106200', 'Nao Eleito', 'nao_eleito', 'tse_2024', '2099-01-01')")
         con.execute("INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte, liberado_em) VALUES (13, '3106200', 'Liberado', 'nao_eleito', 'tse_2024', '2026-01-01')")
         for porta, pessoa in ((30, 10), (31, 11), (32, 12), (33, 13)):
-            con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (?, ?, 'email', ?, 'tse_2024')", (porta, pessoa, f"p{porta}@x.com"))
+            con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, 'email', %s, 'tse_2024')", (porta, pessoa, f"p{porta}@x.com"))
     for porta in (30, 31, 32, 5):
         with pytest.raises(envio.EnvioRecusado):
             envio.registrar(con, porta_id=porta, passo="primeira", texto="Oi")
@@ -169,7 +169,7 @@ def test_consultas_11_e_13_sem_ex_secretaria_e_sem_empate(venda):
         venda.execute("UPDATE porta SET ordem = 1 WHERE id IN (1, 2)")
         venda.execute(
             "INSERT INTO mensagem (chave_envio, porta_id, passo, texto, gerado_por, estado, enviada_em, criada_em) "
-            "VALUES (?, 1, 'primeira', 'oi', 'molde', 'enviada', '2026-10-10T09:00:00-03:00', '2026-10-10T09:00:00-03:00')",
+            "VALUES (%s, 1, 'primeira', 'oi', 'molde', 'enviada', '2026-10-10T09:00:00-03:00', '2026-10-10T09:00:00-03:00')",
             ("a" * 64,),
         )
     q11 = venda.execute("""
@@ -186,9 +186,9 @@ def test_resposta_por_porta_de_outro_dono_e_recusada(venda):
     mensagem = envio.registrar(venda, porta_id=5, passo="primeira", texto="Bom dia")
     for porta in (6, 1):
         with pytest.raises(db.IntegrityError):
-            venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em) VALUES (?, ?, ?)", (mensagem, porta, AGORA))
+            venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em) VALUES (%s, %s, %s)", (mensagem, porta, AGORA))
     pessoal = envio.registrar(venda, porta_id=1, passo="primeira", texto="Bom dia")
-    venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em) VALUES (?, 2, ?)", (pessoal, AGORA))
+    venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em) VALUES (%s, 2, %s)", (pessoal, AGORA))
 
 
 # 10. o gatilho e o sair não tratado
@@ -196,10 +196,10 @@ def test_resposta_por_porta_de_outro_dono_e_recusada(venda):
 def test_apagar_porta_guarda_o_sair_nao_tratado_e_recusa_remetente_sujo(venda):
     for sujo in ("31 99999 0000", "ana@exemplo.mg.gov.br\n", "@ana", "Ana@x.com"):
         with pytest.raises(db.IntegrityError):
-            venda.execute("INSERT INTO resposta (remetente, recebida_em) VALUES (?, ?)", (sujo, AGORA))
+            venda.execute("INSERT INTO resposta (remetente, recebida_em) VALUES (%s, %s)", (sujo, AGORA))
     with db.escrever(venda):
-        venda.execute("INSERT INTO resposta (remetente, recebida_em, classe) VALUES ('31999990000', ?, 'sair')", (AGORA,))
-        venda.execute("INSERT INTO resposta (remetente, recebida_em) VALUES ('31999990000', ?)", (AGORA,))
+        venda.execute("INSERT INTO resposta (remetente, recebida_em, classe) VALUES ('31999990000', %s, 'sair')", (AGORA,))
+        venda.execute("INSERT INTO resposta (remetente, recebida_em) VALUES ('31999990000', %s)", (AGORA,))
         venda.execute("DELETE FROM porta WHERE id = 3")
     assert venda.execute("SELECT classe FROM resposta").fetchall()[0][0] == "sair"
 
@@ -235,10 +235,10 @@ def test_telefone_tem_uma_forma_so(novo_banco_url, tmp_path):
 
 def test_hora_fora_de_menos_tres_e_data_torta_sao_recusadas(venda):
     for sql, valor in (
-        ("INSERT INTO resposta (recebida_em) VALUES (?)", "2026-12-02T13:00:00+00:00"),
-        ("INSERT INTO seguidores_dia (conta_id, dia, seguidores, lido_em) VALUES (2, ?, 1, '2026-12-02T10:00:00-03:00')", "23/10/2026"),
-        ("INSERT INTO seguidores_dia (conta_id, dia, seguidores, lido_em) VALUES (2, ?, 1, '2026-12-02T10:00:00-03:00')", "abcdefghij"),
-        ("UPDATE conta_envio SET aquecimento_inicio = ? WHERE id = 1", "semana que vem"),
+        ("INSERT INTO resposta (recebida_em) VALUES (%s)", "2026-12-02T13:00:00+00:00"),
+        ("INSERT INTO seguidores_dia (conta_id, dia, seguidores, lido_em) VALUES (2, %s, 1, '2026-12-02T10:00:00-03:00')", "23/10/2026"),
+        ("INSERT INTO seguidores_dia (conta_id, dia, seguidores, lido_em) VALUES (2, %s, 1, '2026-12-02T10:00:00-03:00')", "abcdefghij"),
+        ("UPDATE conta_envio SET aquecimento_inicio = %s WHERE id = 1", "semana que vem"),
     ):
         with pytest.raises(db.IntegrityError):
             venda.execute(sql, (valor,))
@@ -285,7 +285,7 @@ def test_oportunidade_confere_catalogo_e_quem_compra(novo_banco_url, venda, tmp_
         with pytest.raises(oportunidade.OportunidadeRecusada):
             oportunidade.criar(venda, **kwargs)
     with pytest.raises(db.IntegrityError):
-        venda.execute("INSERT INTO oportunidade (cnpj_orgao, produto, etapa, criada_em) VALUES ('11111111000111', 'camara', 'anotada_sgip', ?)", (AGORA,))
+        venda.execute("INSERT INTO oportunidade (cnpj_orgao, produto, etapa, criada_em) VALUES ('11111111000111', 'camara', 'anotada_sgip', %s)", (AGORA,))
     con = db.conectar("partido", novo_banco_url())
     _base(con)
     with pytest.raises(oportunidade.OportunidadeRecusada):
@@ -320,9 +320,9 @@ def test_detalhes_do_calendario_e_das_restricoes(venda):
         venda.execute("INSERT INTO conta_envio (canal, identificador) VALUES ('email', 'VENDAS@exemplo.com.br ')")
     mensagem = envio.registrar(venda, porta_id=5, passo="primeira", texto="Bom dia")
     with pytest.raises(db.IntegrityError):
-        venda.execute("UPDATE mensagem SET tentativas = 9 WHERE id = ?", (mensagem,))
+        venda.execute("UPDATE mensagem SET tentativas = 9 WHERE id = %s", (mensagem,))
     with db.escrever(venda):
-        venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em, classe, tratada_em) VALUES (?, 5, ?, 'sair', ?)",
+        venda.execute("INSERT INTO resposta (mensagem_id, porta_id, recebida_em, classe, tratada_em) VALUES (%s, 5, %s, 'sair', %s)",
                       (mensagem, AGORA, AGORA))
     resposta_id = venda.execute("SELECT id FROM resposta").fetchone()[0]
     assert nao_contatar.sair_sem_hash(venda) == [resposta_id]

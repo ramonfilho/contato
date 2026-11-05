@@ -32,7 +32,7 @@ def _banco(caminho, instancia="venda", prefeituras=()):
                         for c, n in CIDADES])
     with db.escrever(con):
         for cnpj, cidade in prefeituras:
-            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (?, ?, 'prefeitura', ?, 'teste')",
+            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (%s, %s, 'prefeitura', %s, 'teste')",
                         (cnpj, cidade, f"MUNICIPIO {cidade}"))
     return con
 

@@ -17,7 +17,7 @@ con = db.conectar(instancia, url)
 for i in range(n):
     with db.escrever(con):
         con.execute(
-            "INSERT INTO municipio (ibge, nome, uf) VALUES (?, ?, 'MG')",
+            "INSERT INTO municipio (ibge, nome, uf) VALUES (%s, %s, 'MG')",
             (f"{prefixo}{i:06d}", f"cidade {prefixo} {i}"),
         )
 con.close()
@@ -200,7 +200,7 @@ def test_apagar_a_pessoa_apaga_portas_mensagens_e_respostas(banco_url):
         con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (9, 5, 'instagram', 'caio.exemplo', 'tse_2024')")
         con.execute(
             "INSERT INTO mensagem (id, chave_envio, porta_id, passo, texto, gerado_por, criada_em) "
-            "VALUES (3, ?, 9, 'primeira', 'Oi', 'modelo', '2026-10-23T10:00:00-03:00')",
+            "VALUES (3, %s, 9, 'primeira', 'Oi', 'modelo', '2026-10-23T10:00:00-03:00')",
             ("a" * 64,),
         )
         con.execute("INSERT INTO resposta (mensagem_id, porta_id, texto, recebida_em, classe) VALUES (3, 9, 'nao', '2026-10-24T10:00:00-03:00', 'nao')")
@@ -223,7 +223,7 @@ def test_o_gatilho_da_resposta_recusa_a_porta_de_outro_dono(banco_url):
         con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (3, 2, 'email', 'bia@x.gov.br', 'pncp')")
         con.execute(
             "INSERT INTO mensagem (id, chave_envio, porta_id, passo, texto, gerado_por, criada_em) "
-            "VALUES (1, ?, 1, 'primeira', 'Oi', 'modelo', '2026-10-23T10:00:00-03:00')",
+            "VALUES (1, %s, 1, 'primeira', 'Oi', 'modelo', '2026-10-23T10:00:00-03:00')",
             ("b" * 64,),
         )
         con.execute("INSERT INTO resposta (mensagem_id, porta_id, texto, recebida_em) VALUES (1, 2, 'da outra porta dela', '2026-10-24T10:00:00-03:00')")
@@ -258,12 +258,12 @@ def test_visoes_de_batimento_calendario_e_gargalo(banco_url):
         for produto in ("atendimento", "ouvidoria"):
             con.execute(
                 "INSERT INTO oportunidade (cnpj_orgao, produto, etapa, reuniao_pedida_em, criada_em) "
-                "VALUES ('11111111000111', ?, 'reuniao', '2026-12-02T15:00:00-03:00', '2026-11-30T09:00:00-03:00')",
+                "VALUES ('11111111000111', %s, 'reuniao', '2026-12-02T15:00:00-03:00', '2026-11-30T09:00:00-03:00')",
                 (produto,),
             )
         for i, estado in enumerate(["ok", "falhou", "falhou"]):
             con.execute(
-                "INSERT INTO runs (job, run_id, inicio, fim, estado) VALUES ('vazio', ?, ?, ?, ?)",
+                "INSERT INTO runs (job, run_id, inicio, fim, estado) VALUES ('vazio', %s, %s, %s, %s)",
                 (f"{i:032x}", f"2026-10-2{i}T06:50:00-03:00", f"2026-10-2{i}T06:50:01-03:00", estado),
             )
     calendario = con.execute("SELECT semana_venda, fim_janela, liberado_partido_em FROM calendario_cidade").fetchone()

@@ -67,7 +67,7 @@ def carregar(con: db.Conexao, municipios: list[dict]) -> int:
     with db.escrever(con):
         for m in municipios:
             con.execute(
-                "INSERT INTO municipio (ibge, nome, uf, populacao, regiao_imediata, atualizado_em) VALUES (?, ?, ?, ?, ?, ?) "
+                "INSERT INTO municipio (ibge, nome, uf, populacao, regiao_imediata, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (ibge) DO UPDATE SET nome = excluded.nome, uf = excluded.uf, populacao = excluded.populacao, "
                 "regiao_imediata = excluded.regiao_imediata, atualizado_em = excluded.atualizado_em",
                 (m["ibge"], m["nome"], m["uf"], m["populacao"], m["regiao_imediata"], agora),

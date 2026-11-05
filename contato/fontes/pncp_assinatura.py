@@ -1082,7 +1082,7 @@ def prefeituras(con: db.Conexao, uf: str) -> dict[str, str]:
         linha[0]: linha[1]
         for linha in con.execute(
             "SELECT o.cnpj, m.nome FROM orgao o JOIN municipio m ON m.ibge = o.ibge "
-            "WHERE o.tipo = 'prefeitura' AND m.uf = ? ORDER BY o.cnpj",
+            "WHERE o.tipo = 'prefeitura' AND m.uf = %s ORDER BY o.cnpj",
             (uf,),
         )
     }
@@ -1091,7 +1091,7 @@ def prefeituras(con: db.Conexao, uf: str) -> dict[str, str]:
 def ja_lido(con: db.Conexao, cnpj: str, url: str) -> bool:
     """O edital desta URL já deu pessoa deste órgão numa rodada anterior."""
     return con.execute(
-        "SELECT 1 FROM pessoa WHERE fonte = ? AND cnpj_orgao = ? AND url_fonte = ? LIMIT 1", (FONTE, cnpj, url)
+        "SELECT 1 FROM pessoa WHERE fonte = %s AND cnpj_orgao = %s AND url_fonte = %s LIMIT 1", (FONTE, cnpj, url)
     ).fetchone() is not None
 
 
@@ -1107,7 +1107,7 @@ def gravar(con: db.Conexao, cnpj: str, assinaturas: list[Assinatura], email: str
         for a in assinaturas:
             con.execute(
                 "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, "
-                "lido_em) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "lido_em) VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET nome = excluded.nome, "
                 "cargo = excluded.cargo, papel_publico = excluded.papel_publico, url_fonte = excluded.url_fonte, "
                 "lido_em = excluded.lido_em",
@@ -1116,23 +1116,23 @@ def gravar(con: db.Conexao, cnpj: str, assinaturas: list[Assinatura], email: str
             contagem["pessoas"] += 1
         if email:
             existente = con.execute(
-                "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = ? AND canal = 'email' AND endereco = ?",
+                "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = %s AND canal = 'email' AND endereco = %s",
                 (cnpj, email),
             ).fetchone()
             if existente is None:
                 con.execute(
                     "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
-                    "VALUES (?, 'email', ?, 'licitacao', ?, ?, ?)",
+                    "VALUES (%s, 'email', %s, 'licitacao', %s, %s, %s)",
                     (cnpj, email, FONTE, url, agora),
                 )
                 contagem["portas_email"] += 1
             elif existente[1] == FONTE:
-                con.execute("UPDATE porta SET setor = 'licitacao', fonte_url = ?, lido_em = ? WHERE id = ?",
+                con.execute("UPDATE porta SET setor = 'licitacao', fonte_url = %s, lido_em = %s WHERE id = %s",
                             (url, agora, existente[0]))
                 contagem["portas_email"] += 1
             else:
                 if existente[2] is None:
-                    con.execute("UPDATE porta SET setor = 'licitacao' WHERE id = ?", (existente[0],))
+                    con.execute("UPDATE porta SET setor = 'licitacao' WHERE id = %s", (existente[0],))
                 contagem["portas_de_outra_origem"] += 1
     return contagem
 

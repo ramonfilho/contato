@@ -33,7 +33,7 @@ def test_oportunidade_e_por_orgao_e_produto(venda):
     with db.escrever(venda):
         for produto in ("atendimento", "central_voz"):
             venda.execute(
-                "INSERT INTO oportunidade (cnpj_orgao, produto, criada_em) VALUES ('11111111000111', ?, '2026-11-30T07:00:00-03:00')",
+                "INSERT INTO oportunidade (cnpj_orgao, produto, criada_em) VALUES ('11111111000111', %s, '2026-11-30T07:00:00-03:00')",
                 (produto,),
             )
     assert venda.execute("SELECT COUNT(*) FROM oportunidade").fetchone()[0] == 2
@@ -60,7 +60,7 @@ def _resposta(con, texto, referencia):
         return int(
             con.execute(
                 "INSERT INTO resposta (mensagem_id, porta_id, conta_id, referencia, texto, recebida_em) "
-                "VALUES (1, 1, 1, ?, ?, '2026-12-02T14:58:00-03:00') RETURNING id",
+                "VALUES (1, 1, 1, %s, %s, '2026-12-02T14:58:00-03:00') RETURNING id",
                 (referencia, texto),
             ).fetchone()[0]
         )
@@ -111,9 +111,9 @@ def test_apagar_a_pessoa_apaga_a_resposta_solta_dela(novo_banco_url, tmp_path, c
     _base(con, pessoa=False)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, ibge, nome, papel_publico, fonte) VALUES (5, '3106200', 'Caio', 'nao_eleito', 'tse_2024')")
-        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (9, 5, ?, ?, 'tse_2024')", (canal, remetente))
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (9, 5, %s, %s, 'tse_2024')", (canal, remetente))
         assert nao_contatar.normalizar_endereco(endereco, canal) == remetente
-        con.execute("INSERT INTO resposta (conta_id, remetente, texto, recebida_em) VALUES (1, ?, 'me tira da lista', '2026-12-02T10:00:00-03:00')", (remetente,))
+        con.execute("INSERT INTO resposta (conta_id, remetente, texto, recebida_em) VALUES (1, %s, 'me tira da lista', '2026-12-02T10:00:00-03:00')", (remetente,))
         con.execute("INSERT INTO resposta (conta_id, remetente, texto, recebida_em) VALUES (1, 'outra@exemplo.com', 'oi', '2026-12-02T10:00:00-03:00')")
     with db.escrever(con):
         con.execute("DELETE FROM pessoa WHERE id = 5")
@@ -124,7 +124,7 @@ def test_apagar_a_pessoa_apaga_a_resposta_solta_dela(novo_banco_url, tmp_path, c
 
 def test_instagram_eventos_e_curva_de_seguidores(venda):
     seguiu = instagram.registrar_interacao(venda, conta_id=2, tipo="seguiu", perfil="@PrefeituraExemplo", em="2026-11-16T16:00:00-03:00")
-    assert venda.execute("SELECT perfil FROM interacao_instagram WHERE id = ?", (seguiu,)).fetchone()[0] == "prefeituraexemplo"
+    assert venda.execute("SELECT perfil FROM interacao_instagram WHERE id = %s", (seguiu,)).fetchone()[0] == "prefeituraexemplo"
     assert not instagram.pode_deixar_de_seguir(venda, 2, "prefeituraexemplo", hoje="2026-12-15")
     assert instagram.pode_deixar_de_seguir(venda, 2, "prefeituraexemplo", hoje="2026-12-16")
     with db.escrever(venda):

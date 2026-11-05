@@ -34,15 +34,15 @@ def perfil_barrado(con: db.Conexao, perfil: str) -> bool:
     """O perfil, ou a pessoa dona de uma porta com esse perfil, está em nao_contatar."""
     normal = nao_contatar.normalizar_endereco(perfil, "instagram")
     chave = nao_contatar.chave_endereco(normal, "instagram")
-    if con.execute("SELECT 1 FROM nao_contatar WHERE chave_hash = ?", (chave,)).fetchone():
+    if con.execute("SELECT 1 FROM nao_contatar WHERE chave_hash = %s", (chave,)).fetchone():
         return True
-    portas = con.execute("SELECT id FROM porta WHERE canal = 'instagram' AND endereco = ?", (normal,)).fetchall()
+    portas = con.execute("SELECT id FROM porta WHERE canal = 'instagram' AND endereco = %s", (normal,)).fetchall()
     return any(nao_contatar.barrada(con, int(porta["id"])) for porta in portas)
 
 
 def _ultimo_seguir(con: db.Conexao, conta_id: int, perfil: str) -> str | None:
     linha = con.execute(
-        "SELECT tipo FROM interacao_instagram WHERE conta_id = ? AND perfil = ? AND tipo IN ('seguiu', 'deixou_de_seguir') "
+        "SELECT tipo FROM interacao_instagram WHERE conta_id = %s AND perfil = %s AND tipo IN ('seguiu', 'deixou_de_seguir') "
         "ORDER BY em DESC, id DESC LIMIT 1",
         (conta_id, perfil),
     ).fetchone()
@@ -69,7 +69,7 @@ def registrar_interacao(
     normal = nao_contatar.normalizar_endereco(perfil, "instagram")
     if not normal:
         raise ValueError("perfil vazio")
-    conta = con.execute("SELECT canal, estado FROM conta_envio WHERE id = ?", (conta_id,)).fetchone()
+    conta = con.execute("SELECT canal, estado FROM conta_envio WHERE id = %s", (conta_id,)).fetchone()
     if conta is None:
         raise LookupError(f"conta {conta_id} nao existe")
     if conta["canal"] != "instagram" or conta["estado"] == "aposentada":
@@ -83,13 +83,13 @@ def registrar_interacao(
         if _ultimo_seguir(con, conta_id, normal) != "seguiu" or not pode_deixar_de_seguir(con, conta_id, normal, dia):
             raise InteracaoRecusada(f"a conta {conta_id} nao deixa de seguir {normal}: nao segue, ou seguiu ha menos de 30 dias")
     if tipo == "respondeu":
-        pai = con.execute("SELECT tipo, conta_id FROM interacao_instagram WHERE id = ?", (pai_id,)).fetchone()
+        pai = con.execute("SELECT tipo, conta_id FROM interacao_instagram WHERE id = %s", (pai_id,)).fetchone()
         if pai is None or pai["tipo"] != "comentario_recebido" or pai["conta_id"] != conta_id:
             raise InteracaoRecusada(f"a resposta precisa apontar para um comentario recebido da conta {conta_id}")
     with db.escrever(con):
         linha = con.execute(
             "INSERT INTO interacao_instagram (conta_id, tipo, perfil, post_id, post_url, texto, pai_id, referencia, "
-            "run_id, em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "run_id, em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (conta_id, tipo, normal, post_id, post_url, texto, pai_id, referencia, run_id, em or db.agora_iso()),
         ).fetchone()
     return int(linha[0])
@@ -103,7 +103,7 @@ def gravar_seguidores(
     dia = agora[:10]
     with db.escrever(con):
         con.execute(
-            "INSERT INTO seguidores_dia (conta_id, dia, seguidores, seguindo, posts, lido_em) VALUES (?, ?, ?, ?, ?, ?) "
+            "INSERT INTO seguidores_dia (conta_id, dia, seguidores, seguindo, posts, lido_em) VALUES (%s, %s, %s, %s, %s, %s) "
             "ON CONFLICT(conta_id, dia) DO UPDATE SET seguidores = excluded.seguidores, seguindo = excluded.seguindo, "
             "posts = excluded.posts, lido_em = excluded.lido_em",
             (conta_id, dia, seguidores, seguindo, posts, agora),
@@ -115,7 +115,7 @@ def pode_deixar_de_seguir(con: db.Conexao, conta_id: int, perfil: str, hoje: str
     """A regra da 3.9: nunca deixa de seguir antes de 30 dias desde que seguiu."""
     normal = nao_contatar.normalizar_endereco(perfil, "instagram")
     linha = con.execute(
-        "SELECT MAX(substr(em, 1, 10)) FROM interacao_instagram WHERE conta_id = ? AND perfil = ? AND tipo = 'seguiu'",
+        "SELECT MAX(substr(em, 1, 10)) FROM interacao_instagram WHERE conta_id = %s AND perfil = %s AND tipo = 'seguiu'",
         (conta_id, normal),
     ).fetchone()
     if linha is None or linha[0] is None:
@@ -132,7 +132,7 @@ def comentarios_pendentes(con: db.Conexao, horas: float = 24) -> list[db.Linha]:
     linhas = con.execute(
         "SELECT r.id, r.conta_id, r.perfil, r.texto, r.em FROM interacao_instagram r "
         "WHERE r.tipo = 'comentario_recebido' AND NOT EXISTS (SELECT 1 FROM interacao_instagram x WHERE x.pai_id = r.id) "
-        "AND EXTRACT(EPOCH FROM (now() - (r.em)::timestamptz)) / 3600 > ? ORDER BY r.em",
+        "AND EXTRACT(EPOCH FROM (now() - (r.em)::timestamptz)) / 3600 > %s ORDER BY r.em",
         (horas,),
     ).fetchall()
     return [linha for linha in linhas if not perfil_barrado(con, linha["perfil"])]

@@ -63,7 +63,7 @@ def test_job_rodado_de_novo_nao_duplica_e_pula_o_que_ja_tem_site(pasta_dados, no
     capsys.readouterr()
     assert carga_portal_prefeitura.main(argv + ["--refazer"], leitor=_leitor_gravado("tapira")) == 0
     con = db.conectar("venda", banco)
-    assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'portal' AND cnpj_orgao = ?", (cnpj,)).fetchone()[0] == antes
+    assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'portal' AND cnpj_orgao = %s", (cnpj,)).fetchone()[0] == antes
     con.close()
 
 

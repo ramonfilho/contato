@@ -108,7 +108,7 @@ def gravar(
     permanente e o erro 'nao_contatar', e não volta para a fila. Roda também dentro de um db.escrever."""
     with db.escrever(con):
         con.execute(
-            "INSERT INTO nao_contatar (chave_hash, tipo, canal, motivo, origem, em) VALUES (?, ?, ?, ?, ?, ?) "
+            "INSERT INTO nao_contatar (chave_hash, tipo, canal, motivo, origem, em) VALUES (%s, %s, %s, %s, %s, %s) "
             "ON CONFLICT(chave_hash) DO NOTHING",
             (chave_hash, tipo, canal, motivo, origem, db.agora_iso()),
         )
@@ -122,7 +122,7 @@ def cancelar_fila_barrada(con: db.Conexao) -> int:
     for linha in pendentes:
         if barrada(con, int(linha["porta_id"])):
             con.execute(
-                "UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = 'nao_contatar' WHERE id = ?",
+                "UPDATE mensagem SET estado = 'falhou', classe_erro = 'permanente', erro = 'nao_contatar' WHERE id = %s",
                 (linha["id"],),
             )
             canceladas += 1
@@ -133,13 +133,13 @@ def chaves_da_porta(con: db.Conexao, porta_id: int) -> list[str]:
     """As chaves que, se estiverem em nao_contatar, barram o envio por esta porta: o endereço dela, o de
     todas as outras portas da mesma pessoa e a chave da pessoa (nome sem acento mais IBGE)."""
     linha = con.execute(
-        "SELECT canal, endereco, pessoa_id, pessoa_nome, ibge FROM destino WHERE porta_id = ?", (porta_id,)
+        "SELECT canal, endereco, pessoa_id, pessoa_nome, ibge FROM destino WHERE porta_id = %s", (porta_id,)
     ).fetchone()
     if linha is None:
         raise LookupError(f"porta {porta_id} nao existe")
     chaves = [chave_endereco(linha["endereco"], linha["canal"])]
     if linha["pessoa_id"] is not None:
-        for outra in con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = ? AND id <> ?", (linha["pessoa_id"], porta_id)):
+        for outra in con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = %s AND id <> %s", (linha["pessoa_id"], porta_id)):
             chaves.append(chave_endereco(outra["endereco"], outra["canal"]))
         if linha["ibge"] is not None:
             chaves.append(chave_pessoa(linha["pessoa_nome"], linha["ibge"]))
@@ -148,7 +148,7 @@ def chaves_da_porta(con: db.Conexao, porta_id: int) -> list[str]:
 
 def barrada(con: db.Conexao, porta_id: int) -> bool:
     chaves = chaves_da_porta(con, porta_id)
-    marcas = ", ".join("?" for _ in chaves)
+    marcas = ", ".join("%s" for _ in chaves)
     achou = con.execute(f"SELECT 1 FROM nao_contatar WHERE chave_hash IN ({marcas}) LIMIT 1", chaves).fetchone()
     return achou is not None
 
@@ -156,14 +156,14 @@ def barrada(con: db.Conexao, porta_id: int) -> bool:
 def chaves_da_pessoa(con: db.Conexao, pessoa_id: int) -> list[tuple[str, str, str | None]]:
     """(chave, tipo, canal) de cada endereço da pessoa e da própria pessoa."""
     pessoa = con.execute(
-        "SELECT p.nome, COALESCE(o.ibge, p.ibge) AS ibge FROM pessoa p LEFT JOIN orgao o ON o.cnpj = p.cnpj_orgao WHERE p.id = ?",
+        "SELECT p.nome, COALESCE(o.ibge, p.ibge) AS ibge FROM pessoa p LEFT JOIN orgao o ON o.cnpj = p.cnpj_orgao WHERE p.id = %s",
         (pessoa_id,),
     ).fetchone()
     if pessoa is None:
         raise LookupError(f"pessoa {pessoa_id} nao existe")
     chaves = [
         (chave_endereco(porta["endereco"], porta["canal"]), "endereco", porta["canal"])
-        for porta in con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = ?", (pessoa_id,))
+        for porta in con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = %s", (pessoa_id,))
     ]
     if pessoa["ibge"] is not None:
         chaves.append((chave_pessoa(pessoa["nome"], pessoa["ibge"]), "pessoa", None))
@@ -186,21 +186,21 @@ def apagar_pessoa(
         chaves = chaves_da_pessoa(con, pessoa_id)
         enderecos = [
             normalizar_endereco(porta["endereco"], porta["canal"]).lower()
-            for porta in con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = ?", (pessoa_id,))
+            for porta in con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = %s", (pessoa_id,))
         ]
         if motivo is not None:
             for chave, tipo, canal in chaves:
                 con.execute(
-                    "INSERT INTO nao_contatar (chave_hash, tipo, canal, motivo, origem, em) VALUES (?, ?, ?, ?, ?, ?) "
+                    "INSERT INTO nao_contatar (chave_hash, tipo, canal, motivo, origem, em) VALUES (%s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT(chave_hash) DO NOTHING",
                     (chave, tipo, canal, motivo, origem, db.agora_iso()),
                 )
         soltas = 0
         for endereco in enderecos:
             soltas += con.execute(
-                "DELETE FROM resposta WHERE porta_id IS NULL AND mensagem_id IS NULL AND remetente = ?", (endereco,)
+                "DELETE FROM resposta WHERE porta_id IS NULL AND mensagem_id IS NULL AND remetente = %s", (endereco,)
             ).rowcount
-        con.execute("DELETE FROM pessoa WHERE id = ?", (pessoa_id,))
+        con.execute("DELETE FROM pessoa WHERE id = %s", (pessoa_id,))
     return {"hashes": len(chaves) if motivo is not None else 0, "portas": len(enderecos), "respostas_soltas": soltas}
 
 
@@ -220,7 +220,7 @@ def sair_sem_hash(con: db.Conexao) -> list[int]:
                 faltam.append(int(linha["id"]))
         elif linha["remetente"]:
             chave = chave_endereco(linha["remetente"])
-            if con.execute("SELECT 1 FROM nao_contatar WHERE chave_hash = ?", (chave,)).fetchone() is None:
+            if con.execute("SELECT 1 FROM nao_contatar WHERE chave_hash = %s", (chave,)).fetchone() is None:
                 faltam.append(int(linha["id"]))
     return faltam
 
@@ -268,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("uso: procurar <endereco> [--canal whatsapp], ou pessoa <nome> <ibge>", file=sys.stderr)
             return 2
-        linha = con.execute("SELECT tipo, canal, motivo, origem, em FROM nao_contatar WHERE chave_hash = ?", (chave,)).fetchone()
+        linha = con.execute("SELECT tipo, canal, motivo, origem, em FROM nao_contatar WHERE chave_hash = %s", (chave,)).fetchone()
         if linha is None:
             print(f"nao esta em nao_contatar (chave {chave})")
             return 1

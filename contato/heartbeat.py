@@ -13,7 +13,7 @@ from contato import db
 
 
 def ler(con: db.Conexao, job: str, instancia: str) -> db.Linha | None:
-    return con.execute("SELECT * FROM heartbeat WHERE job = ? AND instancia = ?", (job, instancia)).fetchone()
+    return con.execute("SELECT * FROM heartbeat WHERE job = %s AND instancia = %s", (job, instancia)).fetchone()
 
 
 def do_dia(con: db.Conexao, job: str, instancia: str, dia: str) -> bool:

@@ -42,11 +42,11 @@ def _porta(con, pessoa_id=7, endereco="ana@exemplo.mg.gov.br"):
         )
         con.execute(
             "INSERT INTO pessoa (id, cnpj_orgao, nome, papel_publico, fonte) "
-            "VALUES (?, '11111111000111', 'Ana Exemplo', 'secretario', 'dom_amm') ON CONFLICT DO NOTHING",
+            "VALUES (%s, '11111111000111', 'Ana Exemplo', 'secretario', 'dom_amm') ON CONFLICT DO NOTHING",
             (pessoa_id,),
         )
         linha = con.execute(
-            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (?, 'email', ?, 'dom_amm') RETURNING id",
+            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (%s, 'email', %s, 'dom_amm') RETURNING id",
             (pessoa_id, endereco),
         ).fetchone()
     return int(linha[0])
@@ -78,18 +78,12 @@ def test_trava_consultiva_lock_timeout_e_chaves_estrangeiras(banco):
 
 def test_linha_responde_por_posicao_e_por_nome(banco):
     with db.escrever(banco):
-        banco.execute("INSERT INTO municipio (ibge, nome, uf) VALUES (?, ?, ?)", ("3106200", "Belo Horizonte", "MG"))
+        banco.execute("INSERT INTO municipio (ibge, nome, uf) VALUES (%s, %s, %s)", ("3106200", "Belo Horizonte", "MG"))
     linha = banco.execute("SELECT ibge, nome, uf FROM municipio WHERE uf LIKE '%G'").fetchone()
     assert (linha[0], linha["nome"], tuple(linha)) == ("3106200", "Belo Horizonte", ("3106200", "Belo Horizonte", "MG"))
     assert dict(linha) == {"ibge": "3106200", "nome": "Belo Horizonte", "uf": "MG"}
     with pytest.raises(IndexError):
         linha["coluna_que_nao_existe"]
-
-
-def test_o_marcador_do_sqlite_vira_o_do_psycopg_fora_das_aspas():
-    assert db.traduzir("SELECT ? WHERE x = ? AND y LIKE 'a?b%'") == "SELECT %s WHERE x = %s AND y LIKE 'a?b%%'"
-    assert db.traduzir("SELECT %s FROM t WHERE y LIKE 'a%'") == "SELECT %s FROM t WHERE y LIKE 'a%'"
-    assert db.traduzir('SELECT "coluna?" FROM t WHERE a = ?') == 'SELECT "coluna?" FROM t WHERE a = %s'
 
 
 def test_reabrir_nao_reaplica_a_migracao(banco_url):
@@ -224,7 +218,7 @@ def test_a_mesma_chave_nao_entra_duas_vezes(banco):
     with pytest.raises(envio.EnvioDuplicado):
         envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia de novo")
     assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 1
-    linha = banco.execute("SELECT estado, tentativas, agendada_para FROM mensagem WHERE id = ?", (primeiro,)).fetchone()
+    linha = banco.execute("SELECT estado, tentativas, agendada_para FROM mensagem WHERE id = %s", (primeiro,)).fetchone()
     assert (linha["estado"], linha["tentativas"]) == ("fila", 0)
     assert linha["agendada_para"] is not None
     assert not banco.in_transaction
