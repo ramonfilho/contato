@@ -281,8 +281,8 @@ def registrar(
                 (chave, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, agendada_para or agora, agora),
             )
             mensagem_id = int(cursor.lastrowid)
-    except sqlite3.IntegrityError as erro:
-        if "mensagem.chave_envio" not in str(erro):
+    except db.IntegrityError as erro:
+        if "chave_envio" not in str(erro):
             raise
         raise EnvioDuplicado(
             f"ja existe mensagem para a porta {porta_id}, canal {canal}, passo {passo}"

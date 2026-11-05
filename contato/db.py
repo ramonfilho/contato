@@ -1,47 +1,66 @@
-"""Banco de cada instância: SQLite em WAL, um escritor por vez, migrações numeradas.
+"""Banco de cada instância: Postgres, um escritor por vez (trava consultiva), migrações numeradas.
 
 Uso nos jobs:
     from contato import config, db
     cfg = config.carregar("venda")
-    con = db.conectar(cfg)               # abre, reivindica ou confere a instância, aplica o que falta
-    with db.escrever(con):               # BEGIN IMMEDIATE ... COMMIT, ou ROLLBACK quando dá erro
+    con = db.conectar(cfg)               # abre pela URL do segredo banco_url, reivindica ou confere a instância, migra
+    with db.escrever(con):               # BEGIN + pg_advisory_xact_lock ... COMMIT, ou ROLLBACK quando dá erro
         con.execute("INSERT ...")
 
 Linha de comando:
     python -m contato.db migrar venda    aplica as migrações que faltam e imprime a versão
     python -m contato.db versao venda    só imprime a versão do esquema
 
-Regras (engenharia, seção 3.2, e desenho, seção 4):
-- journal_mode=WAL e busy_timeout de 30 segundos, para que dois jobs da mesma instância esperem
-  em vez de falhar, e BEGIN IMMEDIATE em toda escrita, para que só um escreva por vez.
-- O esquema vive em contato/migrations/NNNN_nome.sql, aplicado na ordem, sem salto, e o número
-  fica em schema_version. Cada migração roda inteira numa transação: ou entra, ou não entra.
-- Um banco com versão acima do número de migrações do código foi feito por outro esquema (o de 37
-  tabelas, antes da revisão de 23/10/2026, tinha versão 2) e é recusado, em vez de rodar o código novo
-  sobre as tabelas velhas. O runbook diz como guardar o banco antigo e recriar.
-- A tabela meta guarda a instância dona do banco. Abrir o banco de uma instância em nome da
-  outra é recusado, e um caminho ou uma variável CONTATO_* que cite a outra instância também.
+Fase 1 do porte para Postgres (05/11/2026, desenho de 29/10 em sistemas_gatilho_nuvem_2026-10-29.md, IMPACTOS):
+- O banco é um Postgres. A URL de conexão (postgresql://usuario@endereco:5432/venda, com a senha depois do usuário) é o segredo
+  `banco_url` da instância: a variável CONTATO_VENDA_BANCO_URL ou o item venda.banco_url do Keychain
+  (contato/segredos.py). A URL nunca entra em log nem em erro com a senha (guarda.sem_senha).
+- O pg_advisory_xact_lock entra no lugar do BEGIN IMMEDIATE: toda escrita passa por db.escrever, que abre a
+  transação e pede a trava, então dois jobs da mesma instância esperam em vez de se atropelar. O lock_timeout
+  de 30 segundos faz o papel do busy_timeout. O SAVEPOINT aninhado continua igual.
+- O esquema vive em contato/migrations/NNNN_nome.sql, no dialeto do Postgres, aplicado na ordem, sem salto, e
+  o número fica em schema_version. Cada migração roda inteira numa transação, porque o DDL do Postgres é
+  transacional: ou entra, ou não entra.
+- Um banco com versão acima do número de migrações do código foi feito por outro esquema e é recusado.
+- A tabela meta guarda a instância dona do banco. Abrir o banco de uma instância em nome da outra é recusado,
+  e uma URL ou uma variável CONTATO_* que cite a outra instância também (contato/guarda.py).
+- Os módulos ainda escrevem SQL com o marcador ? do sqlite3 e leem cursor.lastrowid. A Conexao traduz o ?
+  em %s (fora de aspas, e o % literal vira %%) e resolve o lastrowid por lastval(), para a fase 2 trocar
+  módulo a módulo sem quebrar nada no meio. SQL que já usa %s passa direto.
 """
 from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import functools
 import re
-import sqlite3
 import sys
-import time
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any
 
-from contato import __version__, guarda
+import psycopg
+from psycopg import errors as _erros
+from psycopg.pq import TransactionStatus
+
+from contato import __version__, config, guarda
 from contato.config import INSTANCIAS, Config, carregar
-from contato.guarda import BancoErrado
+from contato.guarda import BancoErrado, sem_senha
 
 PASTA_MIGRACOES = Path(__file__).resolve().parent / "migrations"
-BUSY_TIMEOUT_MS = 30_000
 PADRAO_MIGRACAO = re.compile(r"^(\d{4})_([a-z0-9_]+)\.sql$")
+SEGREDO_BANCO = "banco_url"
+LOCK_TIMEOUT_MS = 30_000
+# A trava de escrita é uma por esquema: hashtext do nome do esquema atual (public no banco real, um por teste nos testes).
+SQL_TRAVA = "SELECT pg_advisory_xact_lock(hashtext('contato:' || current_schema()))"
+
+# As classes de erro do banco, para os módulos e os testes não importarem o driver.
+Error = psycopg.Error
+IntegrityError = _erros.IntegrityError
+OperationalError = _erros.OperationalError
+ProgrammingError = _erros.ProgrammingError
 
 BOOTSTRAP = """
-BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS schema_version (
   versao INTEGER PRIMARY KEY,
   nome TEXT NOT NULL,
@@ -52,7 +71,6 @@ CREATE TABLE IF NOT EXISTS meta (
   chave TEXT PRIMARY KEY,
   valor TEXT NOT NULL
 );
-COMMIT;
 """
 
 
@@ -62,7 +80,7 @@ class MigracaoInvalida(RuntimeError):
 
 # A regra única de fuso (docs/banco_de_dados.md, seção 2): toda data e hora é gravada no fuso de Brasília,
 # fixo em -03:00 (o Brasil não tem horário de verão desde 2019), qualquer que seja o fuso da máquina. Assim
-# o dia é sempre substr(coluna, 1, 10), e o "hoje" do SQL é date('now', '-3 hours') no Mac e no servidor.
+# o dia é sempre substr(coluna, 1, 10). As datas continuam TEXT no Postgres (desenho de 29/10, Software, 2).
 FUSO = dt.timezone(dt.timedelta(hours=-3), "BRT")
 
 
@@ -78,90 +96,258 @@ caminho_do_banco = guarda.caminho_de
 instancia_do_banco = guarda.dona_do_banco
 
 
+# ---------------------------------------------------------------------------------------------------------
+# A linha, o cursor e a conexão: a cara do sqlite3 que os módulos usam, em cima do psycopg 3.
+
+
+class Linha(tuple):
+    """Uma linha com acesso por posição (linha[0]) e por nome (linha["estado"]), como o sqlite3.Row."""
+
+    def __new__(cls, valores: Sequence[Any], nomes: dict[str, int]):
+        linha = super().__new__(cls, valores)
+        linha._nomes = nomes
+        return linha
+
+    def __getitem__(self, chave):
+        if isinstance(chave, str):
+            try:
+                return tuple.__getitem__(self, self._nomes[chave])
+            except KeyError:
+                raise IndexError(f"a linha nao tem a coluna {chave!r}") from None
+        return tuple.__getitem__(self, chave)
+
+    def keys(self) -> list[str]:
+        return list(self._nomes)
+
+
+def _fabrica_linha(cursor: psycopg.Cursor):
+    descricao = cursor.description
+    nomes = {} if descricao is None else {coluna.name: indice for indice, coluna in enumerate(descricao)}
+
+    def montar(valores: Sequence[Any]) -> Linha:
+        return Linha(valores, nomes)
+
+    return montar
+
+
+@functools.lru_cache(maxsize=4096)
+def traduzir(sql: str) -> str:
+    """O marcador ? do sqlite3 vira %s do psycopg, fora de aspas, e o % literal vira %%.
+
+    SQL sem ? fora de aspas (já no dialeto do psycopg) volta como está."""
+    aspas: str | None = None
+    tem_marcador = False
+    saida: list[str] = []
+    for caractere in sql:
+        if aspas is not None:
+            saida.append("%%" if caractere == "%" else caractere)
+            if caractere == aspas:
+                aspas = None
+        elif caractere in ("'", '"'):
+            aspas = caractere
+            saida.append(caractere)
+        elif caractere == "?":
+            tem_marcador = True
+            saida.append("%s")
+        elif caractere == "%":
+            saida.append("%%")
+        else:
+            saida.append(caractere)
+    return "".join(saida) if tem_marcador else sql
+
+
+class Cursor:
+    """O cursor do psycopg com o lastrowid do sqlite3 por cima (lastval() da sessão)."""
+
+    def __init__(self, cursor: psycopg.Cursor, con: Conexao):
+        self._cursor = cursor
+        self._con = con
+
+    def execute(self, sql: str, params: Sequence[Any] | None = None) -> Cursor:
+        self._cursor.execute(traduzir(sql) if params else sql, params or None)
+        return self
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    def fetchmany(self, tamanho: int | None = None):
+        return self._cursor.fetchmany(tamanho) if tamanho is not None else self._cursor.fetchmany()
+
+    def __iter__(self):
+        return iter(self._cursor)
+
+    def close(self) -> None:
+        self._cursor.close()
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    @property
+    def lastrowid(self) -> int | None:
+        """O último id gerado por sequência nesta sessão (lastval()), ou None quando nenhuma sequência rodou.
+        A fase 2 troca os três usos nos módulos por RETURNING id (desenho de 29/10, Software, 3)."""
+        return self._con.ultimo_id()
+
+
+class Conexao:
+    """A conexão do psycopg em modo autocommit, com execute, executemany, executescript, in_transaction e close."""
+
+    def __init__(self, bruta: psycopg.Connection, destino: str | None = None):
+        self._bruta = bruta
+        self.destino = destino if destino is not None else guarda.destino_de(bruta)
+
+    def execute(self, sql: str, params: Sequence[Any] | None = None) -> Cursor:
+        cursor = self._bruta.execute(traduzir(sql) if params else sql, params or None)
+        return Cursor(cursor, self)
+
+    def executemany(self, sql: str, seq: Iterable[Sequence[Any]]) -> Cursor:
+        cursor = self._bruta.cursor()
+        cursor.executemany(traduzir(sql), list(seq))
+        return Cursor(cursor, self)
+
+    def executescript(self, sql: str) -> Conexao:
+        """Roda um script inteiro (várias declarações) de uma vez, sem parâmetros."""
+        self._bruta.execute(sql)
+        return self
+
+    def cursor(self) -> Cursor:
+        return Cursor(self._bruta.cursor(), self)
+
+    @property
+    def in_transaction(self) -> bool:
+        return self._bruta.info.transaction_status in (TransactionStatus.INTRANS, TransactionStatus.INERROR)
+
+    @property
+    def closed(self) -> bool:
+        return self._bruta.closed
+
+    @property
+    def bruta(self) -> psycopg.Connection:
+        return self._bruta
+
+    def ultimo_id(self) -> int | None:
+        if self.in_transaction:
+            self._bruta.execute("SAVEPOINT sp_lastval")
+            try:
+                valor = self._bruta.execute("SELECT lastval()").fetchone()[0]
+            except _erros.ObjectNotInPrerequisiteState:
+                self._bruta.execute("ROLLBACK TO SAVEPOINT sp_lastval")
+                valor = None
+            self._bruta.execute("RELEASE SAVEPOINT sp_lastval")
+            return None if valor is None else int(valor)
+        try:
+            return int(self._bruta.execute("SELECT lastval()").fetchone()[0])
+        except _erros.ObjectNotInPrerequisiteState:
+            return None
+
+    def close(self) -> None:
+        self._bruta.close()
+
+    def __enter__(self) -> Conexao:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Abrir, reivindicar, escrever.
+
+
+def url_da_config(cfg: Config) -> str:
+    """A URL do banco da instância: o segredo banco_url (variável CONTATO_<INSTANCIA>_BANCO_URL ou Keychain)."""
+    return config.segredo(cfg, SEGREDO_BANCO)
+
+
 def conectar(
     cfg_ou_instancia: Config | str,
-    caminho: Path | str | None = None,
+    url: str | None = None,
     *,
+    caminho: str | Path | None = None,
     migrar_ao_abrir: bool = True,
     pasta_migracoes: Path = PASTA_MIGRACOES,
-) -> sqlite3.Connection:
-    """Abre o banco da instância com WAL e busy_timeout, confere a dona e aplica as migrações."""
+) -> Conexao:
+    """Abre o banco da instância pela URL, confere a dona e aplica as migrações.
+
+    `caminho` é o nome antigo do segundo argumento (o molde de job ainda chama conectar(cfg, caminho=args.banco))
+    e vale como URL."""
+    if url is None and caminho is not None:
+        url = str(caminho)
     if isinstance(cfg_ou_instancia, Config):
         instancia = cfg_ou_instancia.instancia
-        destino = cfg_ou_instancia.banco if caminho is None else Path(caminho)
+        destino = url if url is not None else url_da_config(cfg_ou_instancia)
     else:
         instancia = str(cfg_ou_instancia)
-        if caminho is None:
-            raise BancoErrado("passe a Config da instancia, ou o nome dela mais o caminho do banco")
-        destino = Path(caminho)
+        if url is None:
+            raise BancoErrado("passe a Config da instancia, ou o nome dela mais a URL do banco")
+        destino = str(url)
     if instancia not in INSTANCIAS:
         raise BancoErrado(f"instancia desconhecida: {instancia!r}")
-    destino = destino.expanduser()
     guarda_ambiente(instancia)
     guarda_caminho(instancia, destino)
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(destino, isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000)
-    con.row_factory = sqlite3.Row
-    con.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    _ligar_wal(con)
-    con.execute("PRAGMA foreign_keys=ON")
-    con.execute("PRAGMA synchronous=NORMAL")
-    con.executescript(BOOTSTRAP)
+    if "://" not in destino and not destino.lstrip().startswith(("host=", "dbname=", "user=", "port=")):
+        raise BancoErrado(
+            f"o banco e Postgres desde 05/11/2026: passe uma URL postgresql://..., nao um caminho ({sem_senha(destino)})"
+        )
+    try:
+        bruta = psycopg.connect(destino, autocommit=True, row_factory=_fabrica_linha, prepare_threshold=None)
+    except psycopg.Error as erro:
+        raise OperationalError(f"nao deu para abrir {sem_senha(destino)}: {erro}") from None
+    con = Conexao(bruta, sem_senha(destino))
+    con.execute(f"SET lock_timeout = {LOCK_TIMEOUT_MS}")
+    _bootstrap(con)
     _reivindicar(con, instancia)
     if migrar_ao_abrir:
         migrar(con, pasta_migracoes)
     return con
 
 
-def _ligar_wal(con: sqlite3.Connection, espera_max_s: float = BUSY_TIMEOUT_MS / 1000) -> None:
-    """PRAGMA journal_mode=WAL precisa de um instante sem outra conexão no arquivo, e o busy handler não
-    cobre esse passo. Dois jobs abrindo o mesmo banco novo ao mesmo tempo colidem aqui: tenta de novo."""
-    prazo = time.monotonic() + espera_max_s
-    while True:
-        try:
-            modo = str(con.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()
-        except sqlite3.OperationalError as erro:
-            if time.monotonic() > prazo or not any(p in str(erro).lower() for p in ("locked", "busy")):
-                raise
-            modo = "erro"
-        if modo == "wal":
-            return
-        if time.monotonic() > prazo:
-            raise sqlite3.OperationalError(f"nao deu para ligar o WAL em {espera_max_s:.0f}s: journal_mode={modo}")
-        time.sleep(0.05)
+def _bootstrap(con: Conexao) -> None:
+    """schema_version e meta, criadas sob a trava para dois processos num banco novo não colidirem."""
+    with escrever(con):
+        con.executescript(BOOTSTRAP)
 
 
-def _reivindicar(con: sqlite3.Connection, instancia: str) -> None:
+def _reivindicar(con: Conexao, instancia: str) -> None:
     """O primeiro a abrir um banco vazio o marca como seu. Depois disso, só a dona entra."""
     with escrever(con):
         dona = instancia_do_banco(con)
         if dona is None:
-            con.execute("INSERT INTO meta (chave, valor) VALUES ('instancia', ?)", (instancia,))
-            con.execute("INSERT INTO meta (chave, valor) VALUES ('criado_em', ?)", (agora_iso(),))
-            con.execute("INSERT INTO meta (chave, valor) VALUES ('criado_por', ?)", (f"contato {__version__}",))
+            con.execute("INSERT INTO meta (chave, valor) VALUES ('instancia', %s)", (instancia,))
+            con.execute("INSERT INTO meta (chave, valor) VALUES ('criado_em', %s)", (agora_iso(),))
+            con.execute("INSERT INTO meta (chave, valor) VALUES ('criado_por', %s)", (f"contato {__version__}",))
         elif dona != instancia:
             raise BancoErrado(f"o banco {caminho_do_banco(con)} pertence a {dona}, e foi aberto em nome de {instancia}")
 
 
 @contextlib.contextmanager
-def escrever(con: sqlite3.Connection):
-    """BEGIN IMMEDIATE no começo, COMMIT no fim, ROLLBACK quando o bloco levanta exceção.
+def escrever(con: Conexao):
+    """BEGIN e a trava consultiva no começo, COMMIT no fim, ROLLBACK quando o bloco levanta exceção.
 
     Aninha: dentro de outra transação aberta (um escrever chamando envio.registrar ou nao_contatar.gravar),
     o bloco de dentro vira um SAVEPOINT. Um erro nele desfaz só o que ele fez, e o COMMIT fica com o de fora."""
     if con.in_transaction:
-        nome = f"sp_{id(con)}_{_contador_savepoint()}"
+        nome = f"sp_{_contador_savepoint()}"
         con.execute(f"SAVEPOINT {nome}")
         try:
             yield con
         except BaseException:
-            con.execute(f"ROLLBACK TO {nome}")
-            con.execute(f"RELEASE {nome}")
+            con.execute(f"ROLLBACK TO SAVEPOINT {nome}")
+            con.execute(f"RELEASE SAVEPOINT {nome}")
             raise
-        con.execute(f"RELEASE {nome}")
+        con.execute(f"RELEASE SAVEPOINT {nome}")
         return
-    con.execute("BEGIN IMMEDIATE")
+    con.execute("BEGIN")
     try:
+        con.execute(SQL_TRAVA)
         yield con
     except BaseException:
         con.execute("ROLLBACK")
@@ -174,6 +360,10 @@ _savepoints = iter(range(1, 1 << 62))
 
 def _contador_savepoint() -> int:
     return next(_savepoints)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Migrações.
 
 
 def listar_migracoes(pasta: Path = PASTA_MIGRACOES) -> list[tuple[int, str, Path]]:
@@ -190,7 +380,7 @@ def listar_migracoes(pasta: Path = PASTA_MIGRACOES) -> list[tuple[int, str, Path
     return itens
 
 
-def versao_atual(con: sqlite3.Connection) -> int:
+def versao_atual(con: Conexao) -> int:
     return int(con.execute("SELECT COALESCE(MAX(versao), 0) FROM schema_version").fetchone()[0])
 
 
@@ -198,30 +388,74 @@ def _sem_comentarios(sql: str) -> str:
     return re.sub(r"--[^\n]*", "", sql).strip()
 
 
+_PADRAO_DOLAR = re.compile(r"\$[A-Za-z_]*\$")
+
+
 def declaracoes(sql: str) -> list[str]:
-    """Separa o script nas declarações completas (sqlite3.complete_statement, que entende trigger e texto
-    com ponto e vírgula dentro), para que cada uma rode por con.execute dentro da transação aberta.
-    O executescript não serve aqui: ele fecha a transação pendente antes de rodar, e a migração
-    perderia a trava do BEGIN IMMEDIATE."""
+    """Separa o script nas declarações, pelo ponto e vírgula fora de aspas, de comentário e de $$ ... $$.
+
+    O Postgres roda o script inteiro de uma vez (executescript), então isto serve para conferir que a última
+    declaração termina em ponto e vírgula e para os testes que precisam de uma declaração por vez."""
     itens: list[str] = []
     atual: list[str] = []
-    for linha in sql.splitlines():
-        atual.append(linha)
-        if sqlite3.complete_statement("\n".join(atual)):
-            itens.append("\n".join(atual).strip())
+    aspas: str | None = None
+    dolar: str | None = None
+    i, n = 0, len(sql)
+    while i < n:
+        caractere = sql[i]
+        if dolar is not None:
+            if sql.startswith(dolar, i):
+                atual.append(dolar)
+                i += len(dolar)
+                dolar = None
+            else:
+                atual.append(caractere)
+                i += 1
+            continue
+        if aspas is not None:
+            atual.append(caractere)
+            i += 1
+            if caractere == aspas:
+                aspas = None
+            continue
+        if sql.startswith("--", i):
+            fim = sql.find("\n", i)
+            fim = n if fim == -1 else fim
+            atual.append(sql[i:fim])
+            i = fim
+            continue
+        if caractere in ("'", '"'):
+            aspas = caractere
+            atual.append(caractere)
+            i += 1
+            continue
+        if caractere == "$":
+            casou = _PADRAO_DOLAR.match(sql, i)
+            if casou:
+                dolar = casou.group(0)
+                atual.append(dolar)
+                i += len(dolar)
+                continue
+        if caractere == ";":
+            atual.append(caractere)
+            itens.append("".join(atual).strip())
             atual = []
-    resto = "\n".join(atual)
+            i += 1
+            continue
+        atual.append(caractere)
+        i += 1
+    resto = "".join(atual)
     if _sem_comentarios(resto):
         raise MigracaoInvalida(f"declaracao sem ponto e virgula no fim do script: {resto.strip()[:80]!r}")
     return [item for item in itens if _sem_comentarios(item)]
 
 
-def migrar(con: sqlite3.Connection, pasta: Path = PASTA_MIGRACOES) -> list[int]:
+def migrar(con: Conexao, pasta: Path = PASTA_MIGRACOES) -> list[int]:
     """Aplica, uma a uma e cada uma na própria transação, as migrações acima da versão atual.
 
-    A versão é relida dentro do BEGIN IMMEDIATE: dois processos que abrem o mesmo banco novo ao mesmo
-    tempo esperam a trava um do outro, e o segundo vê a migração já aplicada e segue (engenharia 3.2)."""
-    con.executescript(BOOTSTRAP)
+    A versão é relida sob a trava: dois processos que abrem o mesmo banco novo ao mesmo tempo esperam a
+    trava um do outro, e o segundo vê a migração já aplicada e segue (engenharia 3.2)."""
+    _bootstrap(con)
     aplicadas: list[int] = []
     migracoes = listar_migracoes(pasta)
     if versao_atual(con) > len(migracoes):
@@ -232,30 +466,41 @@ def migrar(con: sqlite3.Connection, pasta: Path = PASTA_MIGRACOES) -> list[int]:
     for numero, nome, arquivo in migracoes:
         if numero <= versao_atual(con):
             continue
-        itens = declaracoes(arquivo.read_text(encoding="utf-8"))
-        con.execute("BEGIN IMMEDIATE")
-        try:
+        sql = arquivo.read_text(encoding="utf-8")
+        declaracoes(sql)
+        with escrever(con):
             if numero <= versao_atual(con):
-                con.execute("ROLLBACK")
                 continue
-            for item in itens:
-                con.execute(item)
+            con.executescript(sql)
             con.execute(
-                "INSERT INTO schema_version (versao, nome, aplicada_em, pacote) VALUES (?, ?, ?, ?)",
+                "INSERT INTO schema_version (versao, nome, aplicada_em, pacote) VALUES (%s, %s, %s, %s)",
                 (numero, nome, agora_iso(), __version__),
             )
-            con.execute("COMMIT")
-        except BaseException:
-            if con.in_transaction:
-                con.execute("ROLLBACK")
-            raise
-        aplicadas.append(numero)
+            aplicadas.append(numero)
     return aplicadas
 
 
-def tabelas(con: sqlite3.Connection) -> list[str]:
+def tabelas(con: Conexao) -> list[str]:
     linhas = con.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
+    ).fetchall()
+    return [str(linha[0]) for linha in linhas]
+
+
+def visoes(con: Conexao) -> list[str]:
+    linhas = con.execute(
+        "SELECT table_name FROM information_schema.views WHERE table_schema = current_schema() ORDER BY table_name"
+    ).fetchall()
+    return [str(linha[0]) for linha in linhas]
+
+
+def colunas(con: Conexao, tabela: str) -> list[str]:
+    """Os nomes das colunas de uma tabela ou visão do esquema atual, na ordem (o PRAGMA table_info de antes)."""
+    linhas = con.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position",
+        (tabela,),
     ).fetchall()
     return [str(linha[0]) for linha in linhas]
 
@@ -269,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = carregar(instancia)
     con = conectar(cfg, migrar_ao_abrir=(comando == "migrar"))
     try:
-        print(f"{instancia}: esquema na versao {versao_atual(con)}, banco {cfg.banco}, {len(tabelas(con))} tabelas")
+        print(f"{instancia}: esquema na versao {versao_atual(con)}, banco {caminho_do_banco(con)}, {len(tabelas(con))} tabelas")
     finally:
         con.close()
     return 0
