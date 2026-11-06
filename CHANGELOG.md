@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Não lançado
+
+- O gateway de modelo (tarefa 3, 4.6 do roadmap): `contato/modelo.py` é a porta única até a Anthropic. A tarefa escolhe o
+  modelo (`claude-haiku-5-5` classifica, casa, lê página e julga, `claude-sonnet-5-5` escreve), o bloco fixo vai com cache,
+  a abordagem vai em lote, e cada chamada grava modelo, tokens, lote e custo em `runs`. `contato/precos_modelo.json` traz a
+  tabela oficial conferida em 06/11/2026, com a fonte. O teto é `[modelo] teto_diario_usd` do TOML, e a venda fica sem ele
+  pela decisão dele de 05/11, de medir antes. `python -m contato.modelo provar venda` faz a chamada real do aceite. O SDK
+  `anthropic==2.6.0` entra em `requirements.txt`.
+
 ## v0.3.0, 05/11/2026
 
 - Fecha a tarefa 2 da frente 2 (o banco do contato no Postgres), com o ramo `banco/postgres-fase1` (fusão 834da80) e o

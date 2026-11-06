@@ -37,6 +37,7 @@ lidos em 22/10/2026:
 | Runbook (3.13) | `docs/runbook.md` | as entradas dos jobs que existem têm comando |
 | Fase 0 da busca de contatos (roadmap 2.4) | `contato/fontes/`, `contato/jobs/carga_fontes.py`, `tests/conftest.py`, `tests/test_fontes_*.py`, `tests/test_carga_fontes.py` | feito em 29/10/2026: IBGE e Siconfi, Receita, TSE 2024 e SAPL gravados em `municipio`, `orgao`, `pessoa` e `porta` das duas instâncias, com o papel público filtrado pela lista de `contato/envio.py` |
 | Gestor de limite (CLAUDE.md global, 15/10) | `contato/limite.py` | feito: nenhuma chamada de modelo sem `python3 ~/.claude/limite/limite.py status` responder ok |
+| Gateway de modelo (roadmap 4.6, tarefa 3 da captação) | `contato/modelo.py`, `contato/precos_modelo.json`, `tests/test_custo.py`, `tests/test_modelo.py` | feito no Mac: tarefa escolhe o modelo, cache no bloco fixo, lote na abordagem, custo em `runs`. Falta a ligação com as Lambdas |
 
 ## Como o código se organiza
 

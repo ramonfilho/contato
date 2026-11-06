@@ -1,0 +1,52 @@
+{
+  "conferido_em": "2026-11-06",
+  "fontes": {
+    "precos": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "modelos": "https://platform.claude.com/docs/en/about-claude/models/overview",
+    "cache": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+    "lote": "https://platform.claude.com/docs/en/build-with-claude/batch-processing"
+  },
+  "moeda": "USD",
+  "unidade": "dolares por milhao de tokens",
+  "multiplicador_lote": 0.5,
+  "modelos": {
+    "claude-sonnet-5-5": {
+      "faixas": [
+        {
+          "ate_tokens_prompt": null,
+          "entrada": 2.0,
+          "cache_escrita_5m": 2.5,
+          "cache_escrita_1h": 4.0,
+          "cache_leitura": 0.1,
+          "saida": 10.0,
+          "lote_entrada": 1.0,
+          "lote_saida": 5.0
+        }
+      ]
+    },
+    "claude-haiku-5-5": {
+      "faixas": [
+        {
+          "ate_tokens_prompt": 100000,
+          "entrada": 0.1,
+          "cache_escrita_5m": 0.125,
+          "cache_escrita_1h": 0.2,
+          "cache_leitura": 0.01,
+          "saida": 0.5,
+          "lote_entrada": 0.05,
+          "lote_saida": 0.25
+        },
+        {
+          "ate_tokens_prompt": null,
+          "entrada": 0.5,
+          "cache_escrita_5m": 0.625,
+          "cache_escrita_1h": 1.0,
+          "cache_leitura": 0.05,
+          "saida": 2.5,
+          "lote_entrada": 0.25,
+          "lote_saida": 1.25
+        }
+      ]
+    }
+  }
+}

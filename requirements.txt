@@ -1,6 +1,5 @@
 # As versões até 22/10/2026 vêm do pip freeze daquele dia no venv ~/.venvs/contato (Python 3.11.6 do pyenv).
-# Só muda por pull request (engenharia, seção 3.12). O anthropic entra no PR do primeiro job que o usar,
-# com a versão fixada no mesmo dia.
+# Só muda por pull request (engenharia, seção 3.12).
 # playwright, greenlet, pyee e typing_extensions entraram em 29/10/2026 com o login das contas
 # (contato/conta/login.py). Essas quatro linhas não vêm do pip freeze do venv, que ainda não tem o
 # playwright: vêm do pip show no Python 3.11.6 do pyenv do Mac, e o venv as recebe com
@@ -18,9 +17,26 @@ Pygments==2.21.0
 pytest==9.1.1
 pytest-cov==7.1.0
 ruff==0.16.7
-typing_extensions==4.15.0
+typing_extensions==4.16.0
 # psycopg 3 (o driver do Postgres) entrou em 05/11/2026 com a fase 1 do porte do banco (banco/postgres-fase1),
 # versão do pip show no Python 3.11.6 do pyenv do Mac no mesmo dia. O psycopg-binary traz a libpq compilada,
 # então nem o Mac nem a CI precisam de libpq instalada à parte.
 psycopg==3.3.8
 psycopg-binary==3.3.8
+# O SDK da Anthropic entrou em 06/11/2026 com o gateway de modelo (contato/modelo.py, tarefa 3), e estas linhas vêm do
+# pip freeze do venv ~/.venvs/contato no mesmo dia. O pip subiu typing_extensions de 4.15.0 para 4.16.0.
+annotated-types==0.8.0
+anthropic==2.6.0
+anyio==4.16.0
+docstring_parser==0.18.0
+h11==0.16.0
+httpcore2==2.16.0
+httpx2==2.16.0
+idna==3.20
+jiter==0.18.0
+opentelemetry-api==1.45.2
+pydantic==2.14.3
+pydantic_core==2.50.4
+sniffio==1.3.1
+truststore==0.10.5
+typing-inspection==0.4.5

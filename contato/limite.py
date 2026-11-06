@@ -10,8 +10,7 @@ libera a chamada.
     if not pode:
         ...  # o job pula a chamada e grava o motivo em runs.erro
 
-Hoje nenhum job chama modelo. O gateway da tarefa 4.6 (contato/modelo.py) chama esta função antes de
-toda requisição. Fora do Mac (o servidor da fase 2) o gestor não existe, e o portão responde "não"
+O gateway de modelo (contato/modelo.py, tarefa 4.6) chama esta função antes de toda requisição. Fora do Mac (o servidor da fase 2) o gestor não existe, e o portão responde "não"
 até ele decidir como o servidor consulta a cota: fechar na dúvida é o padrão.
 """
 from __future__ import annotations

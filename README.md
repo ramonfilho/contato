@@ -19,8 +19,8 @@ PostgreSQL 16.15 `contato-venda` em us-east-1 (Virgínia), criado em 05/11/2026 
 Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco refeito, com 17 tabelas, 4 visões e 3 gatilhos, e `oportunidade` por órgão e produto. Configuração por instância, guarda de instância, banco em WAL com
 migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no
 launchd (`com.bringdata.venda-batimento`, todo dia às 06:50), `rodada.sh`, `deploy.sh`, testes e CI.
-Nenhum job envia nada nem chama modelo ainda, e toda chamada futura de modelo passa antes pelo
-portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
+Nenhum job envia nada nem chama modelo ainda. Toda chamada de modelo passa pela porta única `contato/modelo.py`, que
+confere antes o portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
 
 ## Como rodar
 
@@ -51,6 +51,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
       heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
       limite.py          o portão do gestor de limite, antes de toda chamada de modelo
+      modelo.py          o gateway de modelo: a porta única até a Anthropic, com cache, lote, teto e custo em runs
+      precos_modelo.json a tabela oficial de preços, com a data da conferência e a fonte
       jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
       nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
