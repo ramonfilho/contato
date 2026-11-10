@@ -446,18 +446,24 @@ def migrar(con: Conexao, pasta: Path = PASTA_MIGRACOES) -> list[int]:
     return aplicadas
 
 
+# As listas de tabelas e de visões leem o pg_catalog, e não o information_schema (tarefa 3, 10/11/2026). O
+# information_schema só mostra a um usuário as tabelas em que ele tem algum privilégio, e o contato_lambda da Lambda
+# banco, que só tem privilégio em meta, runs e schema_version, via "1 de 15" tabelas no catálogo. O pg_class mostra o
+# nome de toda tabela do esquema a qualquer usuário, sem dar leitura de nenhuma linha. relkind r é a tabela comum e
+# p a particionada (as duas são a BASE TABLE do information_schema), e v é a visão.
+_SQL_OBJETOS = (
+    "SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = current_schema() AND c.relkind::text = ANY(%s) ORDER BY c.relname"
+)
+
+
 def tabelas(con: Conexao) -> list[str]:
-    linhas = con.execute(
-        "SELECT table_name FROM information_schema.tables "
-        "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
-    ).fetchall()
+    linhas = con.execute(_SQL_OBJETOS, (["r", "p"],)).fetchall()
     return [str(linha[0]) for linha in linhas]
 
 
 def visoes(con: Conexao) -> list[str]:
-    linhas = con.execute(
-        "SELECT table_name FROM information_schema.views WHERE table_schema = current_schema() ORDER BY table_name"
-    ).fetchall()
+    linhas = con.execute(_SQL_OBJETOS, (["v"],)).fetchall()
     return [str(linha[0]) for linha in linhas]
 
 

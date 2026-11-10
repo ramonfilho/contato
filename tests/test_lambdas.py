@@ -5,8 +5,12 @@ duas Lambdas é um cliente falso que chama o handler da banco no mesmo processo,
 Anthropic é o servidor local de tests/test_modelo.py. Nenhum teste fala com a AWS nem com a Anthropic."""
 import io
 import json
+import uuid
+from urllib.parse import urlsplit, urlunsplit
 
+import psycopg
 import pytest
+from psycopg import sql
 
 from contato import db, modelo, nuvem, registro
 from contato.lambdas import banco, porta
@@ -63,6 +67,54 @@ def na_banco(url_dona, monkeypatch):
     monkeypatch.setenv("CONTATO_VENDA_BANCO_URL", url_dona)
     banco._conexao = None
     yield url_dona
+    if banco._conexao is not None:
+        banco._conexao.close()
+    banco._conexao = None
+
+
+# Os privilégios do contato_lambda no RDS (item 6.5 da execução de 10/11/2026): CONNECT no banco, USAGE no esquema,
+# SELECT em meta e schema_version, e SELECT, INSERT e UPDATE em runs. Nada mais.
+SO_LEITURA_DO_CONTATO_LAMBDA = ("meta", "schema_version")
+
+
+def url_com_usuario(url, usuario):
+    """A mesma URL (host, porta, banco e esquema) com outro usuário e sem senha, como o Postgres de teste aceita."""
+    partes = urlsplit(url)
+    netloc = f"{usuario}@{partes.hostname}" + (f":{partes.port}" if partes.port else "")
+    return urlunsplit(partes._replace(netloc=netloc))
+
+
+@pytest.fixture
+def url_restrita(url_dona):
+    """Um usuário com os mesmos privilégios do contato_lambda no esquema do teste, apagado no fim."""
+    admin = psycopg.connect(url_dona, autocommit=True)
+    esquema = admin.execute("SELECT current_schema()").fetchone()[0]
+    papel = f"t_lambda_{uuid.uuid4().hex[:12]}"
+    admin.execute(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(papel)))
+    admin.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(papel)))
+    for tabela in SO_LEITURA_DO_CONTATO_LAMBDA:
+        admin.execute(
+            sql.SQL("GRANT SELECT ON {}.{} TO {}").format(
+                sql.Identifier(esquema), sql.Identifier(tabela), sql.Identifier(papel)
+            )
+        )
+    admin.execute(
+        sql.SQL("GRANT SELECT, INSERT, UPDATE ON {}.runs TO {}").format(sql.Identifier(esquema), sql.Identifier(papel))
+    )
+    yield url_com_usuario(url_dona, papel)
+    admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(papel)))
+    admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(papel)))
+    admin.close()
+
+
+@pytest.fixture
+def na_banco_restrita(url_restrita, monkeypatch):
+    """A Lambda banco com o usuário restrito, como no RDS."""
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", FUNCAO_BANCO)
+    monkeypatch.setenv("CONTATO_INSTANCIA", "venda")
+    monkeypatch.setenv("CONTATO_VENDA_BANCO_URL", url_restrita)
+    banco._conexao = None
+    yield url_restrita
     if banco._conexao is not None:
         banco._conexao.close()
     banco._conexao = None
@@ -147,6 +199,55 @@ def test_o_catalogo_mostra_as_tabelas_e_visoes_das_migracoes_e_o_endereco(na_ban
     assert r["resultado"]["endereco_cliente"] == "127.0.0.1"
 
 
+def test_o_usuario_restrito_ve_as_15_tabelas_no_catalogo_sem_ler_as_outras(na_banco_restrita):
+    """O caso do RDS em 10/11/2026: pelo information_schema o contato_lambda via 1 de 15 tabelas e 0 de 4 visões."""
+    restrita = db.abrir(na_banco_restrita)
+    try:
+        escondidas = restrita.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()"
+        ).fetchone()[0]
+        assert escondidas == 3  # meta, runs e schema_version: o teste reproduz o usuário do RDS
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            restrita.execute("SELECT count(*) FROM mensagem").fetchone()
+    finally:
+        restrita.close()
+    r = banco.handler({"op": "catalogo"}, None)
+    assert r["ok"] is True, r
+    assert r["resultado"]["tabelas_das_migracoes"] == "15 de 15"
+    assert r["resultado"]["visoes_das_migracoes"] == "4 de 4"
+    assert r["resultado"]["faltam"] == []
+
+
+def test_o_batimento_grava_uma_linha_do_job_vazio_que_a_visao_heartbeat_le(na_banco_restrita, url_dona):
+    r = banco.handler({"op": "batimento"}, None)
+    assert r["ok"] is True, r
+    assert r["resultado"]["gravado"] is True and r["resultado"]["job"] == "vazio"
+    dona = db.abrir(url_dona)
+    try:
+        linha = dona.execute(
+            "SELECT job, estado, itens, modelo, custo_usd, inicio, fim FROM runs WHERE run_id = %s",
+            (r["resultado"]["run_id"],),
+        ).fetchone()
+        batida = dona.execute("SELECT ultima_ok, falhas_seguidas FROM heartbeat WHERE job = 'vazio'").fetchone()
+    finally:
+        dona.close()
+    assert (linha["job"], linha["estado"], linha["itens"], linha["modelo"], linha["custo_usd"]) == (
+        "vazio", "ok", 0, None, 0
+    )
+    assert linha["inicio"] == linha["fim"] == r["resultado"]["hora"]
+    assert batida["ultima_ok"] == r["resultado"]["hora"] and batida["falhas_seguidas"] == 0
+
+
+def test_com_a_instancia_pausada_o_batimento_nao_grava(na_banco_restrita, url_dona):
+    dona = db.abrir(url_dona)
+    db.pausar(dona, "teste")
+    dona.close()
+    r = banco.handler({"op": "batimento"}, None)
+    assert r["ok"] is True, r
+    assert r["resultado"] == {"gravado": False, "pausado": "teste", "run_id": None}
+    assert runs_do_banco(url_dona) == []
+
+
 def test_as_operacoes_de_runs_pela_lambda_banco(na_banco):
     assert banco.handler({"op": "ping"}, None) == {"ok": True, "op": "ping", "resultado": "pong"}
     gravado = banco.handler({"op": "runs.gravar", **campos()}, None)
@@ -165,6 +266,7 @@ def test_as_operacoes_de_runs_pela_lambda_banco(na_banco):
         {"op": "ping", "sql": "DROP TABLE runs"},
         {"op": "runs.ler", "run_id": "a" * 32, "where": "1=1"},
         {"op": "runs.gravar", **campos(), "sql": "x"},
+        {"op": "batimento", "job": "outro"},
         ["op", "ping"],
         "ping",
     ],

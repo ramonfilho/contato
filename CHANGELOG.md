@@ -4,6 +4,11 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
 ## Não lançado
 
+- O catálogo lê o pg_catalog (tarefa 3, 10/11/2026): `db.tabelas` e `db.visoes` passam do information_schema para o
+  `pg_class`, porque o information_schema esconde do `contato_lambda` as tabelas sem privilégio, e a operação `catalogo`
+  da Lambda banco via 1 de 15 tabelas no RDS. Nenhum privilégio novo foi dado ao usuário restrito.
+- A Lambda banco ganha a operação `batimento`, chamada pelo agendamento `contato-venda-batimento` às 06:50 de Brasília. Ela
+  grava em `runs` uma linha do job `vazio`, a mesma série do launchd que a visão `heartbeat` lê, e respeita a pausa.
 - O gateway de modelo (tarefa 3, 4.6 do roadmap): `contato/modelo.py` é a porta única até a Anthropic. A tarefa escolhe o
   modelo (`claude-haiku-5-5` classifica, casa, lê página e julga, `claude-sonnet-5-5` escreve), o bloco fixo vai com cache,
   a abordagem vai em lote, e cada chamada grava modelo, tokens, lote e custo em `runs`. `contato/precos_modelo.json` traz a

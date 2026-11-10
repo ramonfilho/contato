@@ -6,23 +6,30 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As cinco operações:
+As seis operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
-   que mostra de que endereço a conexão saiu (172.31 é a VPC padrão).
+   que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
+   db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
 2- ping: SELECT 1.
 3- runs.gasto_hoje: o gasto do dia em runs, em dólares.
 4- runs.gravar: os campos de registro.validar_gravacao, e o resultado é o run_id.
 5- runs.ler: {"run_id": ...}, e o resultado é a linha ou null.
+6- batimento: a rodada vazia da nuvem, chamada pelo agendamento contato-venda-batimento às 06:50 de Brasília (item 12 do
+   plano). Ela faz o que o molde (contato/jobs/base.py) faz com o job vazio do launchd: com a chave pausado em meta não
+   grava nada, e sem ela grava em runs uma linha do job vazio, estado ok e 0 itens, que a visão heartbeat lê como
+   batimento. Não chama modelo, não lê rede e não recebe campo. O resultado é o run_id e a hora, ou o motivo da pausa.
 """
 from __future__ import annotations
 
 import re
 import sys
+import uuid
 
-from contato import config, db, registro
+from contato import __version__, config, db, registro
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
-OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler")
+OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento")
+JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 
@@ -58,6 +65,21 @@ def catalogo(con: db.Conexao) -> dict:
     }
 
 
+def batimento(con: db.Conexao) -> dict:
+    """Uma linha do job vazio em runs, já com estado ok, ou nada quando a instância está pausada."""
+    motivo = db.pausado(con)
+    if motivo is not None:
+        return {"gravado": False, "pausado": motivo, "run_id": None}
+    run_id = uuid.uuid4().hex
+    agora = db.agora_iso()
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO runs (job, run_id, versao, inicio, fim, estado, itens) VALUES (%s, %s, %s, %s, %s, 'ok', 0)",
+            (JOB_BATIMENTO, run_id, f"v{__version__}", agora, agora),
+        )
+    return {"gravado": True, "pausado": None, "run_id": run_id, "job": JOB_BATIMENTO, "hora": agora}
+
+
 def _sem_argumentos(op: str, argumentos: dict) -> None:
     if argumentos:
         raise EventoInvalido(f"{op} nao recebe campos, e vieram {sorted(argumentos)}")
@@ -76,6 +98,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return "pong"
     if op == "runs.gasto_hoje":
         return registro.gasto_hoje(con)
+    if op == "batimento":
+        return batimento(con)
     return catalogo(con)
 
 
