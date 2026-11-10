@@ -50,8 +50,13 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       instagram.py       o registro do aquecimento do Instagram e os comentários a responder
       oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
       heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
-      limite.py          o portão do gestor de limite, antes de toda chamada de modelo
+      limite.py          o portão do gestor de limite, antes de toda chamada de modelo (na Lambda, o interruptor
+                         /contato/<instancia>/portao_modelo do Parameter Store: só `liberado` deixa passar)
       modelo.py          o gateway de modelo: a porta única até a Anthropic, com cache, lote, teto e custo em runs
+      registro.py        o custo em runs: conexão direta no Mac e nos testes, ou a Lambda banco na nuvem
+      nuvem.py           o pouco de AWS do pacote (Parameter Store e invocação de Lambda), com o boto3 importado na hora
+      lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de 5 operações, dentro da VPC) e
+                         porta.py (só a operação provar, fora da VPC)
       precos_modelo.json a tabela oficial de preços, com a data da conferência e a fonte
       jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
       nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
@@ -69,7 +74,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
     scripts/postgres_teste.sh  sobe, para e mostra o Postgres 16 do Homebrew só para os testes (iniciar, parar, estado)
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
     scripts/aws/         criar_banco_rds.sh, o roteiro que criou o banco do contato no RDS de us-east-1 em 05/11/2026,
-                         gravou a URL no Keychain e roda de novo sem estragar nada
+                         gravou a URL no Keychain e roda de novo sem estragar nada, e montar_pacote_lambda.sh, que
+                         monta o zip das duas Lambdas para Linux arm64 e python3.13 (requisitos_lambda.txt), sem AWS
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
 

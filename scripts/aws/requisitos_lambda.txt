@@ -1,0 +1,28 @@
+# O que entra no zip das duas Lambdas (scripts/aws/montar_pacote_lambda.sh), para Linux arm64 e python3.13.
+# As versões do psycopg e do SDK da Anthropic são as de requirements.txt (o venv do Mac, pip freeze de 05 e 06/11/2026).
+# O boto3 e o botocore entram no pacote, como a AWS recomenda, em vez de depender da cópia que o runtime traz. A
+# versão é a última do PyPI em 10/11/2026 (pip index versions boto3). Eles não estão em requirements.txt, porque só a
+# nuvem usa: no Mac e na CI o contato/nuvem.py importa o boto3 só na hora da chamada, e os testes trocam o cliente.
+# Fica de fora o que só o Mac e a CI usam: playwright, greenlet, pyee, pytest, pytest-cov, coverage, ruff e Pygments.
+# As dependências que não estão aqui (as do boto3, por exemplo) o pip resolve, e o script grava a lista do que
+# entrou em contato_lambda_<instancia>_arm64.versoes.txt, ao lado do zip.
+psycopg==3.3.8
+psycopg-binary==3.3.8
+anthropic==2.6.0
+annotated-types==0.8.0
+anyio==4.16.0
+docstring_parser==0.18.0
+h11==0.16.0
+httpcore2==2.16.0
+httpx2==2.16.0
+idna==3.20
+jiter==0.18.0
+opentelemetry-api==1.45.2
+pydantic==2.14.3
+pydantic_core==2.50.4
+sniffio==1.3.1
+truststore==0.10.5
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+boto3==1.43.127
+botocore==1.43.127

@@ -215,6 +215,27 @@ def conectar_leitura(instancia: str, url: str) -> Conexao:
     return con
 
 
+def conectar_restrito(instancia: str, url: str) -> Conexao:
+    """Abre o banco para o usuário restrito da Lambda banco (contato_lambda, tarefa 3): sem bootstrap, sem reivindicar e
+    sem migrar, com escrita permitida e a trava de espera de sempre.
+
+    O usuário restrito não cria tabela, então o banco precisa já ter dona e ela precisa ser a instância pedida. As
+    migrações continuam com o usuário dono, pelo Mac (python -m contato.db migrar venda)."""
+    if instancia not in INSTANCIAS:
+        raise BancoErrado(f"instancia desconhecida: {instancia!r}")
+    guarda_ambiente(instancia)
+    destino = guarda_destino(instancia, url)
+    con = abrir(destino)
+    try:
+        con.execute(f"SET lock_timeout = {LOCK_TIMEOUT_MS}")
+        if guarda.conferir_banco(con, instancia) is None:
+            raise BancoErrado(f"o banco {con.destino} ainda nao tem dona: rode as migracoes com o usuario dono antes")
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
 def abrir(destino: str) -> Conexao:
     """A conexão crua: sem guarda, sem bootstrap e sem migração. É o que conectar e conectar_leitura usam por baixo,
     e o que um teste usa para olhar um esquema ainda vazio."""
