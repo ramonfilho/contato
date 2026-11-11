@@ -4,6 +4,11 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
 ## Não lançado
 
+- O job do Mac `com.bringdata.venda-batimento` sai (11/11/2026): a primeira batida do agendamento
+  `contato-venda-batimento` gravou em `runs` às 06:50:24, e o plist vai para `launchd/desligados/`, que o
+  `scripts/deploy.sh` não instala. O README, o runbook e a arquitetura dizem que o batimento roda na AWS.
+- O teste do catálogo compara o endereço do cliente com o que o servidor vê numa conexão do próprio teste, em vez de
+  127.0.0.1, porque na CI o Postgres roda no Docker e vê o cliente em 172.18.0.1.
 - O catálogo lê o pg_catalog (tarefa 3, 10/11/2026): `db.tabelas` e `db.visoes` passam do information_schema para o
   `pg_class`, porque o information_schema esconde do `contato_lambda` as tabelas sem privilégio, e a operação `catalogo`
   da Lambda banco via 1 de 15 tabelas no RDS. Nenhum privilégio novo foi dado ao usuário restrito.

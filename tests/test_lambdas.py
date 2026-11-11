@@ -196,7 +196,15 @@ def test_o_catalogo_mostra_as_tabelas_e_visoes_das_migracoes_e_o_endereco(na_ban
     assert r["resultado"]["visoes_das_migracoes"] == "4 de 4"
     assert r["resultado"]["faltam"] == []
     assert r["resultado"]["versao_esquema"] == len(db.listar_migracoes())
-    assert r["resultado"]["endereco_cliente"] == "127.0.0.1"
+    # O esperado é o endereço que o servidor vê numa conexão do próprio teste: 127.0.0.1 no Postgres local do Mac e o
+    # gateway da rede do Docker (172.18.0.1) no serviço postgres da CI.
+    teste = db.abrir(na_banco)
+    try:
+        visto_pelo_servidor = teste.execute("SELECT inet_client_addr() AS cliente").fetchone()["cliente"]
+    finally:
+        teste.close()
+    assert visto_pelo_servidor is not None  # conexão por socket local não tem endereço, e o teste ficaria sem prova
+    assert r["resultado"]["endereco_cliente"] == str(visto_pelo_servidor)
 
 
 def test_o_usuario_restrito_ve_as_15_tabelas_no_catalogo_sem_ler_as_outras(na_banco_restrita):
