@@ -215,6 +215,27 @@ def conectar_leitura(instancia: str, url: str) -> Conexao:
     return con
 
 
+def conectar_restrito(instancia: str, url: str) -> Conexao:
+    """Abre o banco para o usuário restrito da Lambda banco (contato_lambda, tarefa 3): sem bootstrap, sem reivindicar e
+    sem migrar, com escrita permitida e a trava de espera de sempre.
+
+    O usuário restrito não cria tabela, então o banco precisa já ter dona e ela precisa ser a instância pedida. As
+    migrações continuam com o usuário dono, pelo Mac (python -m contato.db migrar venda)."""
+    if instancia not in INSTANCIAS:
+        raise BancoErrado(f"instancia desconhecida: {instancia!r}")
+    guarda_ambiente(instancia)
+    destino = guarda_destino(instancia, url)
+    con = abrir(destino)
+    try:
+        con.execute(f"SET lock_timeout = {LOCK_TIMEOUT_MS}")
+        if guarda.conferir_banco(con, instancia) is None:
+            raise BancoErrado(f"o banco {con.destino} ainda nao tem dona: rode as migracoes com o usuario dono antes")
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
 def abrir(destino: str) -> Conexao:
     """A conexão crua: sem guarda, sem bootstrap e sem migração. É o que conectar e conectar_leitura usam por baixo,
     e o que um teste usa para olhar um esquema ainda vazio."""
@@ -425,18 +446,24 @@ def migrar(con: Conexao, pasta: Path = PASTA_MIGRACOES) -> list[int]:
     return aplicadas
 
 
+# As listas de tabelas e de visões leem o pg_catalog, e não o information_schema (tarefa 3, 10/11/2026). O
+# information_schema só mostra a um usuário as tabelas em que ele tem algum privilégio, e o contato_lambda da Lambda
+# banco, que só tem privilégio em meta, runs e schema_version, via "1 de 15" tabelas no catálogo. O pg_class mostra o
+# nome de toda tabela do esquema a qualquer usuário, sem dar leitura de nenhuma linha. relkind r é a tabela comum e
+# p a particionada (as duas são a BASE TABLE do information_schema), e v é a visão.
+_SQL_OBJETOS = (
+    "SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = current_schema() AND c.relkind::text = ANY(%s) ORDER BY c.relname"
+)
+
+
 def tabelas(con: Conexao) -> list[str]:
-    linhas = con.execute(
-        "SELECT table_name FROM information_schema.tables "
-        "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
-    ).fetchall()
+    linhas = con.execute(_SQL_OBJETOS, (["r", "p"],)).fetchall()
     return [str(linha[0]) for linha in linhas]
 
 
 def visoes(con: Conexao) -> list[str]:
-    linhas = con.execute(
-        "SELECT table_name FROM information_schema.views WHERE table_schema = current_schema() ORDER BY table_name"
-    ).fetchall()
+    linhas = con.execute(_SQL_OBJETOS, (["v"],)).fetchall()
     return [str(linha[0]) for linha in linhas]
 
 

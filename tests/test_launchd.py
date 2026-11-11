@@ -14,6 +14,10 @@ from contato import config
 
 RAIZ = Path(__file__).resolve().parent.parent
 PLISTS = sorted((RAIZ / "launchd").glob("*.plist"))
+# Os plists desligados ficam como registro e o deploy.sh não os instala, mas o formato continua conferido.
+DESLIGADOS = sorted((RAIZ / "launchd" / "desligados").glob("*.plist"))
+TODOS = PLISTS + DESLIGADOS
+BATIMENTO = RAIZ / "launchd" / "desligados" / "com.bringdata.venda-batimento.plist"
 ROTULO = re.compile(r"^com\.bringdata\.(?P<instancia>venda|partido)-(?P<nome>[a-z0-9]+(-[a-z0-9]+)*)$")
 VARIAVEIS_SEM_SEGREDO = {"HOME", "CONTATO_JOB", "CONTATO_INSTANCIA", "CONTATO_REPO", "CONTATO_VENV", "CONTATO_LIMITE_S"}
 
@@ -22,18 +26,21 @@ def _le(caminho):
     return plistlib.loads(caminho.read_bytes())
 
 
-def test_o_plist_do_batimento_esta_versionado():
-    assert RAIZ / "launchd" / "com.bringdata.venda-batimento.plist" in PLISTS
+def test_o_plist_do_batimento_esta_desligado_e_fora_do_deploy():
+    """Desde 11/11/2026 o batimento roda no agendamento contato-venda-batimento da AWS. O plist fica versionado em
+    launchd/desligados/, e o deploy.sh só instala o que está direto em launchd/."""
+    assert BATIMENTO in DESLIGADOS
+    assert BATIMENTO.name not in {p.name for p in PLISTS}
 
 
 def test_o_batimento_roda_a_rodada_vazia_todo_dia_as_0650():
-    plist = _le(RAIZ / "launchd" / "com.bringdata.venda-batimento.plist")
+    plist = _le(BATIMENTO)
     assert plist["StartCalendarInterval"] == {"Hour": 6, "Minute": 50}
     assert plist["EnvironmentVariables"]["CONTATO_JOB"] == "vazio"
     assert plist["EnvironmentVariables"]["CONTATO_INSTANCIA"] == "venda"
 
 
-@pytest.mark.parametrize("caminho", PLISTS, ids=lambda c: c.name)
+@pytest.mark.parametrize("caminho", TODOS, ids=lambda c: c.name)
 def test_rotulo_igual_ao_nome_do_arquivo_e_ao_prefixo_da_instancia(caminho):
     plist = _le(caminho)
     assert plist["Label"] == caminho.stem
@@ -43,7 +50,7 @@ def test_rotulo_igual_ao_nome_do_arquivo_e_ao_prefixo_da_instancia(caminho):
     assert plist["EnvironmentVariables"]["CONTATO_INSTANCIA"] == achado["instancia"]
 
 
-@pytest.mark.parametrize("caminho", PLISTS, ids=lambda c: c.name)
+@pytest.mark.parametrize("caminho", TODOS, ids=lambda c: c.name)
 def test_o_programa_e_o_lancador_e_nao_o_bash(caminho):
     """O bash chamado direto pelo launchd não lê a Mesa (126). O lançador passa só o caminho do script,
     e por isso o job e a instância vão em variáveis (veja o comentário do plist)."""
@@ -54,7 +61,7 @@ def test_o_programa_e_o_lancador_e_nao_o_bash(caminho):
     assert (RAIZ / "scripts" / "rodada.sh").exists()
 
 
-@pytest.mark.parametrize("caminho", PLISTS, ids=lambda c: c.name)
+@pytest.mark.parametrize("caminho", TODOS, ids=lambda c: c.name)
 def test_o_job_existe_e_nenhuma_variavel_e_segredo(caminho):
     ambiente = _le(caminho)["EnvironmentVariables"]
     assert set(ambiente) <= VARIAVEIS_SEM_SEGREDO, set(ambiente) - VARIAVEIS_SEM_SEGREDO
@@ -63,7 +70,7 @@ def test_o_job_existe_e_nenhuma_variavel_e_segredo(caminho):
     assert ambiente["CONTATO_LIMITE_S"].isdigit()
 
 
-@pytest.mark.parametrize("caminho", PLISTS, ids=lambda c: c.name)
+@pytest.mark.parametrize("caminho", TODOS, ids=lambda c: c.name)
 def test_agenda_sessao_e_pasta_dos_logs(caminho):
     plist = _le(caminho)
     agenda = plist["StartCalendarInterval"]

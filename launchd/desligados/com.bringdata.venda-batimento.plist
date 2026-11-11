@@ -2,13 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   com.bringdata.venda-batimento (roadmap 1.8): a rodada vazia da instância venda, todo dia às 06:50.
+  DESLIGADO em 11/11/2026. O batimento roda no agendamento contato-venda-batimento da AWS, às 06:50 de Brasília,
+  que chama a operação batimento da Lambda contato-venda-banco. Este arquivo fica em launchd/desligados/ só como
+  registro, e o scripts/deploy.sh não o instala, porque só lê os plists que estão direto em launchd/.
   Só grava runs e heartbeat no Postgres da venda (segredo banco_url), sem modelo e sem envio. Nenhuma variável
   aqui é segredo (engenharia, seção 3.11).
   O programa é o lançador do empregabilidade e não o /bin/bash: chamado direto pelo launchd, o bash
   leva "Operation not permitted" ao ler scripts/rodada.sh, porque o clone está na Mesa (código 126,
   visto às 16:27 de 22/10). O lançador, com a permissão da Mesa aprovada por ele em 23/09, passa só o
   caminho do script ao bash, e por isso o job e a instância vão em CONTATO_JOB e CONTATO_INSTANCIA.
-  Instala com scripts/deploy.sh <tag> venda, ou à mão:
+  Até 11/11/2026 ele era instalado por scripts/deploy.sh <tag> venda, ou à mão, com o arquivo ainda em launchd/:
     cp launchd/com.bringdata.venda-batimento.plist ~/Library/LaunchAgents/
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bringdata.venda-batimento.plist
     launchctl print gui/$(id -u)/com.bringdata.venda-batimento

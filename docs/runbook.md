@@ -57,12 +57,17 @@ gravar. Nunca imprime o valor. Sai 1 quando falta algum. Leva 2 segundos.
 
 ## O batimento não gravou
 
-A visão `heartbeat` não mostra uma `ultima_ok` de hoje para o job `vazio` (ela é calculada das linhas de `runs`, então confira também `SELECT * FROM runs ORDER BY id DESC LIMIT 5`). Confira o launchd com
-`launchctl print gui/$(id -u)/com.bringdata.venda-batimento` (a linha `state =` e `last exit code`),
-o log em `~/sistemas/venda/logs/rodada_vazio_<data>.log` e o `launchd_batimento.err.txt` da mesma
-pasta. Para rodar agora, `launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, ou em
-primeiro plano `bash scripts/rodada.sh vazio venda`. Se o plist não está carregado,
-`scripts/deploy.sh <tag> venda` o recarrega. Leva 1 minuto.
+A visão `heartbeat` não mostra uma `ultima_ok` de hoje para o job `vazio` (ela é calculada das linhas de `runs`, então confira também `SELECT * FROM runs ORDER BY id DESC LIMIT 5`). Desde 11/11/2026 quem bate é a nuvem: o
+agendamento `contato-venda-batimento` da AWS (EventBridge Scheduler, us-east-1, `cron(50 6 * * ? *)` no fuso
+America/Sao_Paulo) chama a Lambda `contato-venda-banco` com `{"op":"batimento"}`. Confira o agendamento com
+`aws scheduler get-schedule --name contato-venda-batimento --region us-east-1` (a linha `State`) e o log com
+`aws logs filter-log-events --log-group-name /aws/lambda/contato-venda-banco --region us-east-1`, procurando o START
+das 09:50 UTC e um `Traceback` ou `Task timed out` depois dele. Para gravar a rodada vazia agora, no Mac e em
+primeiro plano, `bash scripts/rodada.sh vazio venda`. Leva 1 minuto.
+
+O job do Mac `com.bringdata.venda-batimento` foi desligado em 11/11/2026 (`launchctl bootout`), e o plist ficou em
+`launchd/desligados/`, que o `scripts/deploy.sh` não instala. O parágrafo abaixo vale para quando um plist voltar a
+`launchd/`.
 
 Se o `launchd_batimento.err.txt` diz `/bin/bash: .../scripts/rodada.sh: Operation not permitted` e o
 `last exit code` é 126, o programa do plist é o `/bin/bash`, e o macOS nega a Mesa (onde o clone mora)

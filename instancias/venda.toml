@@ -29,6 +29,9 @@ enviando_vencido_minutos = 10
 [contas]
 email_remetente = "sales@bring-data.com"
 
+# [modelo] teto_diario_usd = <dolares> barra a chamada quando o gasto do dia em runs chega nele (contato/modelo.py).
+# A chave fica de fora por decisao dele de 05/11, "Vamos mensurar o gasto antes de criar um teto": o teto nasce da medicao.
+
 [segredos]
 banco_url = "CONTATO_VENDA_BANCO_URL"   # a URL do Postgres com usuario, senha, endereco, porta e nome do banco (fase 1 do porte, 05/11/2026)
 anthropic = "CONTATO_VENDA_ANTHROPIC"

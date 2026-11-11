@@ -71,8 +71,8 @@ def test_rodada_roda_o_job_e_grava_log_e_batimento(novo_banco_url, tmp_path):
 @pytest.mark.skipif(shutil.which("bash") is None or not Path("/usr/bin/python3").exists(), reason="precisa de bash e de /usr/bin/python3")
 def test_rodada_pelo_lancador_le_job_e_instancia_das_variaveis(novo_banco_url, tmp_path):
     """O lançador do launchd (roadmap 1.8) passa só o caminho do script, sem argumento. O job e a instância
-    vêm de CONTATO_JOB e CONTATO_INSTANCIA, como no plist com.bringdata.venda-batimento. A rodada vazia
-    só grava runs e heartbeat: modelo nulo, nenhum token e custo zero."""
+    vêm de CONTATO_JOB e CONTATO_INSTANCIA, como no plist com.bringdata.venda-batimento (desligado em 11/11/2026,
+    em launchd/desligados/). A rodada vazia só grava runs e heartbeat: modelo nulo, nenhum token e custo zero."""
     ambiente = {**_ambiente(tmp_path, novo_banco_url()), "CONTATO_JOB": "vazio", "CONTATO_INSTANCIA": "venda"}
     proc = _roda([], ambiente)
     assert proc.returncode == 0, proc.stderr

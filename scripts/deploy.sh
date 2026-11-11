@@ -11,7 +11,10 @@
 # do launchd: a rodada seguinte já roda o código da tag. No Linux, systemctl restart
 # contato-<instancia>.target, quando as units existirem (fase 2, engenharia 4.4).
 # Nenhum job dispara na hora, a não ser com --kickstart. Para disparar um à mão:
-#   launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento
+#   launchctl kickstart gui/$(id -u)/com.bringdata.<instancia>-<job>
+# Só os plists que estão direto em launchd/ são instalados. O que fica em launchd/desligados/ é registro e
+# nunca vai para ~/Library/LaunchAgents: é o caso do com.bringdata.venda-batimento, desligado em 11/11/2026,
+# porque o batimento roda no agendamento contato-venda-batimento da AWS às 06:50 de Brasília.
 # --sem-fetch instala o que já está no clone (teste local, sem rede).
 # O script recusa três coisas antes de mexer em qualquer coisa: clone com mudança não commitada (o
 # launchd roda o código do clone, e o deploy tem que ser a tag e só a tag), nome que não é tag, e tag

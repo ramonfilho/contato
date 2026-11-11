@@ -8,6 +8,12 @@ separação é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31), e
 
 O desenho fica fora deste repositório. Os caminhos estão em `docs/arquitetura.md`.
 
+Estado em 11/11/2026 (ramo `modelo/gateway`): o batimento roda na nuvem. O agendamento `contato-venda-batimento` da AWS
+(EventBridge Scheduler, us-east-1) chama a operação `batimento` da Lambda `contato-venda-banco` todo dia às 06:50 de
+Brasília, desde 11/11/2026, e ela grava em `runs` a linha do job `vazio` que a visão `heartbeat` lê. O job do Mac
+`com.bringdata.venda-batimento` foi desligado no mesmo dia, e o plist ficou em `launchd/desligados/` só como registro,
+fora do `scripts/deploy.sh`.
+
 Estado em 05/11/2026 (ramo `banco/postgres-fase1`): o banco é Postgres, pelo psycopg 3 (`contato/db.py`), com a URL
 no segredo `banco_url` de cada instância, a trava consultiva por esquema em `db.escrever`, o id novo por `RETURNING id`,
 a pausa em `meta` e um esquema por teste no Postgres local de `scripts/postgres_teste.sh`. Desde a fase 3 do porte o código
@@ -18,9 +24,9 @@ PostgreSQL 16.15 `contato-venda` em us-east-1 (Virgínia), criado em 05/11/2026 
 
 Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco refeito, com 17 tabelas, 4 visões e 3 gatilhos, e `oportunidade` por órgão e produto. Configuração por instância, guarda de instância, banco em WAL com
 migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no
-launchd (`com.bringdata.venda-batimento`, todo dia às 06:50), `rodada.sh`, `deploy.sh`, testes e CI.
-Nenhum job envia nada nem chama modelo ainda, e toda chamada futura de modelo passa antes pelo
-portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
+launchd (`com.bringdata.venda-batimento`, todo dia às 06:50, desligado em 11/11/2026), `rodada.sh`, `deploy.sh`, testes e CI.
+Nenhum job envia nada nem chama modelo ainda. Toda chamada de modelo passa pela porta única `contato/modelo.py`, que
+confere antes o portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
 
 ## Como rodar
 
@@ -50,7 +56,14 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       instagram.py       o registro do aquecimento do Instagram e os comentários a responder
       oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
       heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
-      limite.py          o portão do gestor de limite, antes de toda chamada de modelo
+      limite.py          o portão do gestor de limite, antes de toda chamada de modelo (na Lambda, o interruptor
+                         /contato/<instancia>/portao_modelo do Parameter Store: só `liberado` deixa passar)
+      modelo.py          o gateway de modelo: a porta única até a Anthropic, com cache, lote, teto e custo em runs
+      registro.py        o custo em runs: conexão direta no Mac e nos testes, ou a Lambda banco na nuvem
+      nuvem.py           o pouco de AWS do pacote (Parameter Store e invocação de Lambda), com o boto3 importado na hora
+      lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de 6 operações, dentro da VPC, com o
+                         batimento das 06:50 da nuvem) e porta.py (só a operação provar, fora da VPC)
+      precos_modelo.json a tabela oficial de preços, com a data da conferência e a fonte
       jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
       nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
@@ -67,7 +80,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
     scripts/postgres_teste.sh  sobe, para e mostra o Postgres 16 do Homebrew só para os testes (iniciar, parar, estado)
     scripts/deploy.sh    instala uma tag (e só uma tag, com o clone limpo), roda as migrações e recarrega os plists
     scripts/aws/         criar_banco_rds.sh, o roteiro que criou o banco do contato no RDS de us-east-1 em 05/11/2026,
-                         gravou a URL no Keychain e roda de novo sem estragar nada
+                         gravou a URL no Keychain e roda de novo sem estragar nada, e montar_pacote_lambda.sh, que
+                         monta o zip das duas Lambdas para Linux arm64 e python3.13 (requisitos_lambda.txt), sem AWS
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
     .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
 
@@ -122,8 +136,9 @@ Chromium dele se instala uma vez com `python -m playwright install chromium`.
 Para pausar uma instância, `python -m contato.db pausar venda "viagem ate 30/10"` grava o motivo em
 `meta`, e `python -m contato.db retomar venda` tira a pausa. Para rodar as migrações à mão, `python -m contato.db migrar venda`.
 Para trocar de versão, ou voltar para a anterior, `scripts/deploy.sh <tag> venda`. A `v0.0.1` não
-serve de volta, porque não tem o plist nem o `scripts/rodada.sh`. Para rodar o batimento agora,
-`launchctl kickstart gui/$(id -u)/com.bringdata.venda-batimento`, e o log fica em
-`~/sistemas/venda/logs/rodada_vazio_<data>.log`. Quando o banco disser `canceling statement due to lock timeout`, outro
+serve de volta, porque não tem o plist nem o `scripts/rodada.sh`. O batimento roda no agendamento
+`contato-venda-batimento` da AWS às 06:50 de Brasília desde 11/11/2026, e o job do Mac `com.bringdata.venda-batimento`
+foi desligado no mesmo dia. Para rodar a rodada vazia agora, no Mac e em primeiro plano, `bash scripts/rodada.sh vazio venda`,
+e o log fica em `~/sistemas/venda/logs/rodada_vazio_<data>.log`. Quando o banco disser `canceling statement due to lock timeout`, outro
 job da mesma instância está escrevendo: espere ele terminar. O runbook inteiro, por sintoma, está em
 `docs/runbook.md`.

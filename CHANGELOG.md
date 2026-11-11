@@ -2,6 +2,25 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Não lançado
+
+- O job do Mac `com.bringdata.venda-batimento` sai (11/11/2026): a primeira batida do agendamento
+  `contato-venda-batimento` gravou em `runs` às 06:50:24, e o plist vai para `launchd/desligados/`, que o
+  `scripts/deploy.sh` não instala. O README, o runbook e a arquitetura dizem que o batimento roda na AWS.
+- O teste do catálogo compara o endereço do cliente com o que o servidor vê numa conexão do próprio teste, em vez de
+  127.0.0.1, porque na CI o Postgres roda no Docker e vê o cliente em 172.18.0.1.
+- O catálogo lê o pg_catalog (tarefa 3, 10/11/2026): `db.tabelas` e `db.visoes` passam do information_schema para o
+  `pg_class`, porque o information_schema esconde do `contato_lambda` as tabelas sem privilégio, e a operação `catalogo`
+  da Lambda banco via 1 de 15 tabelas no RDS. Nenhum privilégio novo foi dado ao usuário restrito.
+- A Lambda banco ganha a operação `batimento`, chamada pelo agendamento `contato-venda-batimento` às 06:50 de Brasília. Ela
+  grava em `runs` uma linha do job `vazio`, a mesma série do launchd que a visão `heartbeat` lê, e respeita a pausa.
+- O gateway de modelo (tarefa 3, 4.6 do roadmap): `contato/modelo.py` é a porta única até a Anthropic. A tarefa escolhe o
+  modelo (`claude-haiku-5-5` classifica, casa, lê página e julga, `claude-sonnet-5-5` escreve), o bloco fixo vai com cache,
+  a abordagem vai em lote, e cada chamada grava modelo, tokens, lote e custo em `runs`. `contato/precos_modelo.json` traz a
+  tabela oficial conferida em 06/11/2026, com a fonte. O teto é `[modelo] teto_diario_usd` do TOML, e a venda fica sem ele
+  pela decisão dele de 05/11, de medir antes. `python -m contato.modelo provar venda` faz a chamada real do aceite. O SDK
+  `anthropic==2.6.0` entra em `requirements.txt`.
+
 ## v0.3.0, 05/11/2026
 
 - Fecha a tarefa 2 da frente 2 (o banco do contato no Postgres), com o ramo `banco/postgres-fase1` (fusão 834da80) e o
