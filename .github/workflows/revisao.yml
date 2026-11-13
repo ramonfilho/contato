@@ -46,6 +46,7 @@ jobs:
         if: steps.chave.outputs.modo != 'nenhum'
         with: { fetch-depth: 0 }
       - name: revisar (cota do plano)
+        id: revisar_oauth
         uses: anthropics/claude-code-action@v1
         if: steps.chave.outputs.modo == 'oauth'
         with:
@@ -70,6 +71,7 @@ jobs:
             publique o comentário antes do vigésimo turno mesmo que ainda tenha dúvidas.
             Nesse caso diga o que não deu tempo de conferir.
       - name: revisar (chave da API)
+        id: revisar_api
         uses: anthropics/claude-code-action@v1
         if: steps.chave.outputs.modo == 'api'
         with:
@@ -93,3 +95,20 @@ jobs:
             chamada (`gh pr diff <número>`), abra no máximo cinco arquivos além dele, e
             publique o comentário antes do vigésimo turno mesmo que ainda tenha dúvidas.
             Nesse caso diga o que não deu tempo de conferir.
+      # A action esconde a saída do Claude por segurança, e a falha de 13/11/2026 (2 segundos, custo zero, sem motivo
+      # no log, PRs 7 a 10) só dizia "is_error:true". Este passo lê o arquivo de saída que a action grava e mostra só
+      # a mensagem final do Claude (o texto do erro, como "Invalid API key"), sem a conversa e sem o segredo.
+      - name: motivo da falha da revisão
+        if: failure() && steps.chave.outputs.modo != 'nenhum'
+        env:
+          SAIDA: ${{ steps.revisar_oauth.outputs.execution_file || steps.revisar_api.outputs.execution_file }}
+        run: |
+          if [ -z "$SAIDA" ] || [ ! -f "$SAIDA" ]; then
+            echo "A action não gravou o arquivo de saída: a falha veio antes do Claude rodar (passos acima)."
+            exit 0
+          fi
+          motivo="$(jq -c '(if type == "array" then . else [.] end) | map(select(.type == "result")) | last
+            | {subtype, is_error, api_error_status, result, errors}' "$SAIDA" | head -c 1500)"
+          echo "Motivo da falha da revisão automática: $motivo"
+          echo "Motivo da falha da revisão automática: \`$motivo\`" >> "$GITHUB_STEP_SUMMARY"
+
