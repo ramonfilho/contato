@@ -6,17 +6,17 @@
 # pip install -r requirements.txt. O PyPI tem wheel das quatro para o Linux x86_64 do Python 3.11 da CI
 # (conferido em 29/10/2026).
 # O Chromium do Playwright não vem do pip: instala uma vez com `python -m playwright install chromium`.
-coverage==7.17.0
-greenlet==3.5.4
+coverage==7.17.2
+greenlet==3.5.6
 iniconfig==2.3.1
 packaging==26.3
-playwright==1.62.0
+playwright==1.65.0
 pluggy==1.7.0
 pyee==13.0.1
 Pygments==2.21.0
-pytest==9.1.1
+pytest==9.2.0
 pytest-cov==7.1.0
-ruff==0.16.7
+ruff==0.17.4
 typing_extensions==4.16.0
 # psycopg 3 (o driver do Postgres) entrou em 05/11/2026 com a fase 1 do porte do banco (banco/postgres-fase1),
 # versão do pip show no Python 3.11.6 do pyenv do Mac no mesmo dia. O psycopg-binary traz a libpq compilada,
@@ -26,14 +26,14 @@ psycopg-binary==3.3.8
 # O SDK da Anthropic entrou em 06/11/2026 com o gateway de modelo (contato/modelo.py, tarefa 3), e estas linhas vêm do
 # pip freeze do venv ~/.venvs/contato no mesmo dia. O pip subiu typing_extensions de 4.15.0 para 4.16.0.
 annotated-types==0.8.0
-anthropic==2.6.0
+anthropic==2.8.0
 anyio==4.16.0
 docstring_parser==0.18.0
 h11==0.16.0
 httpcore2==2.16.0
 httpx2==2.16.0
 idna==3.20
-jiter==0.18.0
+jiter==0.19.0
 opentelemetry-api==1.45.2
 pydantic==2.14.3
 pydantic_core==2.50.4
