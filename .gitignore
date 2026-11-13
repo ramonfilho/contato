@@ -32,3 +32,9 @@ perfis/
 
 # macOS
 .DS_Store
+
+# Dado não entra no repositório, por formato e não por conteúdo (regra da Bring Data de 14/08/2026,
+# depois de um parquet com 202.219 e-mails reais ficar cinco meses versionado).
+*.parquet
+*.csv
+*.xlsx

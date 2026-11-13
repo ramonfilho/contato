@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Trava local da main, no lugar da proteção que a Bring Data tem no GitHub (checks obrigatórios, histórico linear,
+# sem push forçado). O contato é privado, e proteção de ramo em repositório privado exige plano pago, então a mesma
+# regra vale aqui, no push. Trazida em 13/11/2026 e ligada por `git config core.hooksPath .githooks`, que o
+# scripts/feature-start.sh faz.
+#
+# Recusa duas coisas:
+#   1. push que atualiza ou apaga a main (a main só muda pelo merge da PR, no GitHub);
+#   2. push forçado em qualquer ramo (o commit que está no remoto não é ancestral do novo).
+# Etiqueta (refs/tags/...) passa, porque a versão nasce no commit da main depois do merge.
+set -u
+
+zero=0000000000000000000000000000000000000000
+recusa=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/tags/*) continue ;;
+  esac
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: a main só muda pela PR (bash scripts/feature-finish.sh). Push direto na main recusado." >&2
+    recusa=1
+    continue
+  fi
+  if [ "$local_sha" = "$zero" ] || [ "$remote_sha" = "$zero" ]; then
+    continue
+  fi
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "pre-push: push forçado em $remote_ref recusado. Traga o remoto (git fetch) e faça rebase ou merge antes." >&2
+    recusa=1
+  fi
+done
+exit $recusa

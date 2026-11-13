@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Fecha a frente num comando só, de dentro da sala:
+#   1. commit automático do que estiver pendente, com a mensagem passada;
+#   2. o lint da CI (ruff E9,F63,F7,F82) e a suíte inteira com o Postgres de teste;
+#   3. push do ramo, PR contra a main (ou a PR que já estiver aberta);
+#   4. espera da CI e squash merge na main.
+#
+# Porte do bring_data/scripts/feature-finish.sh (push e PR) mais duas regras da Bring Data: a PR só abre depois da
+# suíte completa (incidente de 18/09/2026, CI verde com teste falhando) e "Fez PR, faz o merge" (16/08/2026).
+# CI vermelha para o script antes do merge, e a sala continua aberta para o conserto.
+#
+# Uso:  bash scripts/feature-finish.sh "mensagem do commit"
+#       bash scripts/feature-finish.sh --sem-merge "mensagem"   (para na PR aberta: decisão que espera o Ramon)
+set -euo pipefail
+
+REPO_GH="ramonfilho/contato"
+sem_merge=0
+msg=""
+for a in "$@"; do
+  case "$a" in
+    --sem-merge) sem_merge=1 ;;
+    *) msg="$a" ;;
+  esac
+done
+
+sala="$(git rev-parse --show-toplevel)"
+ramo="$(git -C "$sala" rev-parse --abbrev-ref HEAD)"
+if [ "$ramo" = "main" ] || [ "$ramo" = "HEAD" ]; then
+  echo "Você está na main (ou sem ramo). O feature-finish roda DENTRO da sala da frente." >&2
+  exit 1
+fi
+
+if [ -n "$(git -C "$sala" status --porcelain)" ]; then
+  if [ -z "$msg" ]; then
+    echo "Há mudança sem commit na sala. Passe a mensagem: bash scripts/feature-finish.sh \"mensagem\"" >&2
+    exit 1
+  fi
+  echo "-> commit automático do que está pendente"
+  git -C "$sala" add -A
+  git -C "$sala" commit -m "$msg"
+fi
+
+if [ "$(git -C "$sala" rev-list --count origin/main..HEAD)" = "0" ]; then
+  echo "O ramo não tem nada além da origin/main. Nada a fechar." >&2
+  exit 1
+fi
+
+echo "-> lint da CI"
+(cd "$sala" && ruff check --select E9,F63,F7,F82 contato tests)
+
+echo "-> suíte inteira, com o Postgres de teste"
+(cd "$sala" && bash scripts/postgres_teste.sh iniciar >/dev/null && python3 -m pytest -q)
+
+echo "-> push do ramo $ramo"
+git -C "$sala" push -u origin "$ramo"
+
+num="$(cd "$sala" && gh pr list --repo "$REPO_GH" --head "$ramo" --state open --json number -q '.[0].number')"
+if [ -z "$num" ]; then
+  echo "-> abrindo a PR contra a main"
+  (cd "$sala" && gh pr create --repo "$REPO_GH" --base main --head "$ramo" --fill)
+  num="$(cd "$sala" && gh pr list --repo "$REPO_GH" --head "$ramo" --state open --json number -q '.[0].number')"
+fi
+echo "PR #$num"
+
+if [ "$sem_merge" = "1" ]; then
+  echo "--sem-merge: a PR #$num fica aberta, esperando a decisão."
+  exit 0
+fi
+
+echo "-> esperando a CI da PR #$num"
+for _ in $(seq 1 24); do
+  if (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" >/dev/null 2>/dev/null); then break; fi
+  if (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" 2>/dev/null | grep -q -E "pending|fail"); then break; fi
+  sleep 5
+done
+(cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" --watch --fail-fast)
+
+echo "-> squash merge da PR #$num na main"
+(cd "$sala" && gh pr merge "$num" --repo "$REPO_GH" --squash)
+git -C "$sala" fetch origin --quiet
+
+echo ""
+echo "Fechado: PR #$num na main."
+echo "Se a versão subiu (contato/__init__.py e CHANGELOG), crie a etiqueta no commit da main e dê push dela."
+echo "Para limpar a sala: bash scripts/worktree-janitor.sh (simula) e depois --apply."
