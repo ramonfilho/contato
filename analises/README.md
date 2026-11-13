@@ -54,4 +54,4 @@ pessoal não entra em arquivo versionado. Eles entram depois que o dado sair do 
 - Os scripts de página e vídeo do portfólio (`portfolio/`), os de câmbio, certidão e catarata, e as
   ferramentas do Escritório (`sistema/trello_gestao.py`, `sistema/caixa_empresa.py`, `sistema/monitor_tarefas/`)
   não são da captação. Eles esperam um repositório próprio do Escritório, que é decisão do Ramon.
-- `sistema/carga_mapa/` foi movido para o contato por outra frente, no ramo `carga/mapa-publico`.
+- `sistema/carga_mapa/` foi movido para o contato por outra frente, na PR #4 (`carga/mapa-publico`).

@@ -38,3 +38,11 @@ perfis/
 *.parquet
 *.csv
 *.xlsx
+
+# Terraform (carga_mapa/terraform): o estado e as variáveis locais ficam fora do git, e o .terraform.lock.hcl entra
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+.terraform.tfstate.lock.info

@@ -1,0 +1,119 @@
+"""Cliente de leitura da API de consulta do PNCP (o portal nacional das compras públicas), só com a biblioteca padrão.
+
+Entrada: a rota (publicacao ou atualizacao), o dia AAAAMMDD, o código da modalidade (8 é dispensa) e o número da página.
+O que acontece: um GET em https://pncp.gov.br/api/consulta/v1/contratacoes/<rota>, com 50 itens por página (o máximo
+da rota). O cliente espera 3 segundos entre um pedido e o seguinte, porque a medição do projeto em 17/10/2026 passou
+com 1 pedido a cada 3 segundos e levou HTTP 429 em rajada, e tenta de novo com espera crescente em 429, em erro 5xx e
+em queda de conexão. A API não tem webhook, fila nem assinatura (as 12 rotas da especificação lida em 13/11/2026 são
+GET), então a leitura é sempre consulta.
+Saída: uma Pagina com os itens, o total de páginas e o total de registros. HTTP 204 (sem conteúdo) vira página vazia.
+
+A ordem medida em 13/11/2026: a rota publicacao devolve os itens em ordem crescente de dataPublicacaoPncp, e a rota
+atualizacao em ordem crescente de dataAtualizacaoGlobal. O laço (laco.py) depende dessa ordem para ler só o fim da lista.
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+BASE = "https://pncp.gov.br/api/consulta/v1/contratacoes/"
+CAMPO_HORA = {"publicacao": "dataPublicacaoPncp", "atualizacao": "dataAtualizacaoGlobal"}
+TAMANHO_PAGINA = 50
+ESPERA_ENTRE_PEDIDOS_S = 3.0
+USER_AGENT = "carga-mapa/1.0"
+
+
+class FonteFora(RuntimeError):
+    """O PNCP não respondeu depois de todas as tentativas. O laço para sem mexer no cursor e a rodada seguinte retoma."""
+
+
+@dataclass(frozen=True)
+class Pagina:
+    numero: int
+    total_paginas: int
+    total_registros: int
+    itens: list[dict] = field(default_factory=list)
+    corpo: bytes = b""
+
+
+def montar_url(rota: str, dia: str, modalidade: int, pagina: int, uf: str | None = None,
+               tamanho: int = TAMANHO_PAGINA) -> str:
+    """O endereço da consulta. O dia entra como início e fim, e a UF só entra quando a carga não é o Brasil inteiro."""
+    if rota not in CAMPO_HORA:
+        raise ValueError(f"rota desconhecida: {rota}")
+    parametros: dict[str, str | int] = {
+        "dataInicial": dia,
+        "dataFinal": dia,
+        "codigoModalidadeContratacao": modalidade,
+        "pagina": pagina,
+        "tamanhoPagina": tamanho,
+    }
+    if uf:
+        parametros["uf"] = uf
+    return BASE + rota + "?" + urllib.parse.urlencode(parametros)
+
+
+def buscar_http(url: str, limite_s: float = 30.0) -> tuple[int, bytes]:
+    """Um GET. Devolve o código HTTP e o corpo, e o erro HTTP vira código em vez de exceção."""
+    pedido = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(pedido, timeout=limite_s) as resposta:
+            return resposta.status, resposta.read()
+    except urllib.error.HTTPError as erro:
+        return erro.code, b""
+
+
+class Cliente:
+    """Lê páginas do PNCP respeitando o intervalo entre pedidos. buscar, dormir e relogio são trocados no teste."""
+
+    def __init__(self, buscar: Callable[[str], tuple[int, bytes]] = buscar_http,
+                 dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
+                 espera_s: float = ESPERA_ENTRE_PEDIDOS_S, tentativas: int = 3) -> None:
+        self._buscar = buscar
+        self._dormir = dormir
+        self._relogio = relogio
+        self._espera_s = espera_s
+        self._tentativas = tentativas
+        self._ultimo: float | None = None
+        self.pedidos = 0
+
+    def _respeitar_intervalo(self) -> None:
+        if self._ultimo is not None:
+            falta = self._espera_s - (self._relogio() - self._ultimo)
+            if falta > 0:
+                self._dormir(falta)
+        self._ultimo = self._relogio()
+
+    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None) -> Pagina:
+        url = montar_url(rota, dia, modalidade, numero, uf)
+        motivo = "sem tentativa"
+        for tentativa in range(self._tentativas):
+            if tentativa:
+                self._dormir(self._espera_s * (2 ** tentativa))
+            self._respeitar_intervalo()
+            self.pedidos += 1
+            try:
+                codigo, corpo = self._buscar(url)
+            except (OSError, TimeoutError) as erro:  # queda de conexão, DNS, tempo esgotado
+                motivo = f"{type(erro).__name__}: {erro}"
+                continue
+            if codigo == 204 or (codigo == 200 and not corpo):
+                return Pagina(numero=numero, total_paginas=0, total_registros=0)
+            if codigo == 200:
+                dados = json.loads(corpo)
+                return Pagina(
+                    numero=numero,
+                    total_paginas=int(dados.get("totalPaginas") or 0),
+                    total_registros=int(dados.get("totalRegistros") or 0),
+                    itens=list(dados.get("data") or []),
+                    corpo=corpo,
+                )
+            motivo = f"HTTP {codigo}"
+            if codigo != 429 and codigo < 500:
+                break  # 400, 404 e 422 não mudam com outra tentativa
+        raise FonteFora(f"PNCP {rota} dia {dia} modalidade {modalidade} pagina {numero}: {motivo}")

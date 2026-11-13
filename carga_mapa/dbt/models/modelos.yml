@@ -1,0 +1,13 @@
+version: 2
+
+models:
+  - name: cobertura_uf
+    description: Uma linha por UF com o que a carga já gravou. O Brasil inteiro são 27 linhas e 5.571 localidades.
+    columns:
+      - name: uf
+        tests: [unique, not_null]
+  - name: calendario_cidade
+    description: A semana de venda, o fim da janela e a liberação do partido de cada cidade que já tem onda.
+    columns:
+      - name: ibge
+        tests: [unique, not_null]
