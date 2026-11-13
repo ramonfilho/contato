@@ -221,3 +221,11 @@ def test_job_que_falha_nao_baixa_nada(pasta, tmp_path):
                                  dormir=lambda s: None)
     assert resumo["estado"] == "FAILED" and resumo["baixados"] == 0
     assert not (tmp_path / "receita" / "filtrado").exists()
+
+
+def test_script_do_glue_nao_sai_por_sys_exit_no_sucesso():
+    """O Glue marca FAILED qualquer SystemExit, até o de código 0, então o fim do script só sai por sys.exit com erro."""
+    fonte = Path(receita_spark.__file__).read_text(encoding="utf-8")
+    final = fonte.split('if __name__ == "__main__":', 1)[1]
+    assert "sys.exit(main(" not in final
+    assert "if codigo:" in final

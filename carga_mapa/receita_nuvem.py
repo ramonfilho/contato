@@ -105,8 +105,10 @@ def esperar_job(glue, job: str, execucao: str, dormir: Callable[[float], None] =
 
 
 def nuvem(mes: str, pasta: Path, balde: str, job: str, ufs: tuple[str, ...] = UFS, s3=None, glue=None,
-          dormir: Callable[[float], None] = time.sleep, linhas_por_pedaco: int = LINHAS_POR_PEDACO) -> dict:
-    """Os três passos. s3 e glue são clientes do boto3, trocados por falsos no teste."""
+          dormir: Callable[[float], None] = time.sleep, linhas_por_pedaco: int = LINHAS_POR_PEDACO,
+          intervalo_s: int = 60) -> dict:
+    """Os três passos. s3 e glue são clientes do boto3, trocados por falsos no teste. intervalo_s é a espera entre
+    duas consultas ao estado do job (60 na varredura mensal, menos na prova da amostra)."""
     if s3 is None or glue is None:
         import boto3
 
@@ -126,7 +128,7 @@ def nuvem(mes: str, pasta: Path, balde: str, job: str, ufs: tuple[str, ...] = UF
         "--saida": f"s3://{balde}/{base}/filtrado",
         "--ufs": ",".join(ufs),
     })["JobRunId"]
-    estado = esperar_job(glue, job, execucao, dormir)
+    estado = esperar_job(glue, job, execucao, dormir, intervalo_s=intervalo_s)
     baixados: list[str] = []
     if estado == "SUCCEEDED":
         destino = Path(pasta) / "receita" / "filtrado"
