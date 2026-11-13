@@ -1,9 +1,11 @@
 # O filtro da Receita no Glue. Entrada: os CSVs que o contêiner da varredura extraiu dos zips para
 # s3://<balde>/receita/mes=<mês>/utf8/. O que acontece: o job Spark (carga_mapa/receita_spark.py, mandado para o S3 por
 # este arquivo) lê as 27 UFs numa passada só, com 2 trabalhadores G.1X (o mínimo, 2 DPU). Saída: o filtrado de cada UF em
-# s3://<balde>/receita/mes=<mês>/filtrado/, que o contêiner baixa para a carga. Nada aqui foi aplicado.
+# s3://<balde>/receita/mes=<mês>/filtrado/, que o contêiner baixa para a carga. Aplicado em 13/11/2026 às 17:58, com
+# -target nos 6 recursos deste arquivo e o perfil ramon-admin.
 # Custo: US$ 0,308 por DPU-hora no Glue 6.0 (lista de preços da AWS para us-east-1, lida em 13/11/2026), uma rodada
-# por mês com 2 DPU de 10 a 60 minutos (estimativa, nada rodou na nuvem), de US$ 0,10 a 0,62 por mês.
+# por mês com 2 DPU de 10 a 60 minutos (estimativa para a base inteira), de US$ 0,10 a 0,62 por mês. A rodada da
+# amostra de 31.163 linhas, em 13/11/2026, cobrou 108 segundos de 2 DPU, uns US$ 0,02.
 
 locals {
   nome_glue    = "${var.prefixo}-receita"
