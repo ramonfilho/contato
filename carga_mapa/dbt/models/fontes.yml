@@ -1,0 +1,13 @@
+# As tabelas que a carga grava (migração 0001 do repositório contato). O dbt só lê.
+version: 2
+
+sources:
+  - name: contato
+    schema: public
+    tables:
+      - name: municipio
+        description: Um município por código de 7 dígitos do IBGE, com UF, população, nota e onda.
+      - name: orgao
+        description: Um órgão público por CNPJ, com o tipo (prefeitura, camara, saae e os outros) e o município.
+      - name: meta
+        description: Chave e valor, com a marca de leitura de cada fonte e o início da onda 1.

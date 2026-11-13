@@ -1,0 +1,14 @@
+# As cinco variáveis nascem da URL do banco (carga_mapa/fontes.py, função ambiente_dbt). Nenhuma senha fica em arquivo.
+carga_mapa:
+  target: nuvem
+  outputs:
+    nuvem:
+      type: postgres
+      host: "{{ env_var('DBT_HOST') }}"
+      port: "{{ env_var('DBT_PORT', '5432') | int }}"
+      user: "{{ env_var('DBT_USER') }}"
+      password: "{{ env_var('DBT_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_DBNAME') }}"
+      schema: public
+      sslmode: require
+      threads: 2
