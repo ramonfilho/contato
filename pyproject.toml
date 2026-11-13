@@ -19,7 +19,7 @@ include = ["contato*"]
 version = { attr = "contato.__version__" }
 
 [tool.setuptools.package-data]
-contato = ["migrations/*.sql", "precos_modelo.json"]
+contato = ["migrations/*.sql", "precos_modelo.json", "precos/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
