@@ -223,6 +223,42 @@ def test_job_que_falha_nao_baixa_nada(pasta, tmp_path):
     assert not (tmp_path / "receita" / "filtrado").exists()
 
 
+def test_entrada_de_reusa_a_amostra_do_bucket_sem_ler_zip(tmp_path):
+    """Sem nenhum zip na pasta: o job lê os pedaços de outro mês que já estão no S3, e o resumo SHA sai na saída."""
+    s3 = S3Falso()
+    s3.objetos["receita/mes=prova/utf8/estabelecimentos/Estabelecimentos1_0000.csv.gz"] = b"x"
+    s3.objetos["receita/mes=prova/utf8/empresas/Empresas1_0000.csv.gz"] = b"y"
+    s3.objetos["receita/mes=2026-11/filtrado/velho.csv"] = b"velho"
+    glue = GlueFalso(s3, ["SUCCEEDED"])
+    resumo = receita_nuvem.nuvem("2026-11", tmp_path, "balde", "j", ("MG",), s3=s3, glue=glue, dormir=lambda s: None,
+                                 entrada_de="prova")
+    assert resumo["extraido"] == {"reusado": "receita/mes=prova/utf8", "pedacos": 2}
+    assert glue.chamadas == [("j", {"--entrada": "s3://balde/receita/mes=prova/utf8",
+                                    "--saida": "s3://balde/receita/mes=2026-11/filtrado", "--ufs": "MG"})]
+    assert "receita/mes=2026-11/filtrado/velho.csv" in s3.apagados
+    assert not any("/utf8/" in k for k in s3.apagados)  # a amostra de origem fica intacta
+    assert resumo["baixados"] == 1 and resumo["bytes_baixados"] == len(b"cabecalho\r\n")
+    destino = tmp_path / "receita" / "filtrado"
+    assert resumo["sha256_filtrado"] == receita_nuvem.resumo_sha(destino, ["estab0_MG_alvo.csv"])
+
+
+def test_entrada_de_vazia_nao_chama_o_glue(tmp_path):
+    s3 = S3Falso()
+    glue = GlueFalso(s3, ["SUCCEEDED"])
+    with pytest.raises(ValueError, match="nenhum pedaço"):
+        receita_nuvem.nuvem("2026-11", tmp_path, "balde", "j", ("MG",), s3=s3, glue=glue, entrada_de="nada")
+    assert glue.chamadas == []
+
+
+def test_resumo_sha_e_o_mesmo_da_prova_de_13_11(tmp_path):
+    """O contêiner e analises/receita_glue_prova.py fazem a mesma conta, para o resumo de um se comparar com o do outro."""
+    sys.path.insert(0, str(Path(receita_nuvem.__file__).resolve().parent.parent / "analises"))
+    prova = pytest.importorskip("receita_glue_prova")
+    (tmp_path / "a.csv").write_bytes(b"1;2\r\n")
+    (tmp_path / "b.csv").write_bytes(b"")
+    assert receita_nuvem.resumo_sha(tmp_path, ["a.csv", "b.csv"]) == prova.resumo_sha(tmp_path, ["a.csv", "b.csv"])
+
+
 def test_script_do_glue_nao_sai_por_sys_exit_no_sucesso():
     """O Glue marca FAILED qualquer SystemExit, até o de código 0, então o fim do script só sai por sys.exit com erro."""
     fonte = Path(receita_spark.__file__).read_text(encoding="utf-8")
