@@ -320,12 +320,14 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert lista[0] == ["python", "-m", "contato.fontes.ibge", "baixar", "--uf", "AC", "--pasta-dados", "/d"]
     assert lista[27] == ["python", "-m", "contato.jobs.carga_fontes", "--instancia", "venda", "--fonte", "ibge",
                          "--pasta-dados", "/d", "--uf", "AC"]
-    assert fontes.comandos("sapl", "/d", date(2026, 11, 13))[0][3] == "coletar"
+    sapl = fontes.comandos("sapl", "/d", date(2026, 11, 13))
+    assert len(sapl) == 27 * 3 and sapl[0][2:4] == ["contato.fontes.ibge", "baixar"] and sapl[27][3] == "coletar"
     receita = fontes.comandos("receita", "/d", date(2026, 11, 13))
-    assert len(receita) == 1 + 1 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
-    # o filtro das 27 UFs roda no Glue numa passada só, entre o download e a carga
-    assert receita[1] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
-                          "--ufs", ",".join(fontes.UFS)]
+    assert len(receita) == 1 + 27 + 1 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
+    # a carga da Receita lê os municípios do IBGE no disco, e o filtro das 27 UFs roda no Glue numa passada só
+    assert receita[1][2] == "contato.fontes.ibge"
+    assert receita[28] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
+                           "--ufs", ",".join(fontes.UFS)]
     assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27
     dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
     assert dom[0][3:6] == ["coletar", "--desde", "2026-11-12"] and dom[1][-4:] == ["--uf", "MG", "--desde", "2026-11-12"]

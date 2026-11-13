@@ -154,7 +154,7 @@ def pasta_dados(tmp_path_factory):
     """A pasta de dados no formato que `contato.fontes.<fonte> baixar` deixa (ibge/, receita/, tse/, sapl/)."""
     pasta = tmp_path_factory.mktemp("dados")
     (pasta / "ibge").mkdir()
-    (pasta / "ibge" / "municipios.json").write_text(json.dumps([
+    (pasta / "ibge" / "municipios_MG.json").write_text(json.dumps([
         {"id": int(ibge), "nome": nome, "regiao-imediata": {"nome": "Regiao Teste"}} for ibge, nome, _, _ in CIDADES
     ]), encoding="utf-8")
     itens = [{"cod_ibge": int(ibge), "uf": "MG", "esfera": "M", "populacao": 1000 + n, "cnpj": cnpj}

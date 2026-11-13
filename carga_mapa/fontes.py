@@ -15,7 +15,9 @@ Saída: uma linha de JSON com os comandos que rodaram, os que falharam e os arqu
 
 O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. A Receita é filtrada no Glue, numa
 passada só para as 27 UFs: o `carga_mapa.receita_nuvem` extrai os zips para o S3, roda o job do Spark e baixa o filtrado
-para a pasta, antes da carga.
+para a pasta, antes da carga. A coleta do SAPL e a carga da Receita leem a lista de municípios do IBGE no disco, e cada
+fonte roda num contêiner à parte, então essas duas baixam o IBGE de novo antes (ibge/municipios_<UF>.json, a DTB
+guardada uma vez só).
 """
 from __future__ import annotations
 
@@ -54,11 +56,16 @@ def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] = UFS, mes
         return [modulo + ["coletar", "--desde", ontem, "--pasta-dados", pasta],
                 carga + ["--uf", "MG", "--desde", ontem]]
     lista: list[list[str]] = []
+    ibge = [[PY, "-m", "contato.fontes.ibge", "baixar", "--uf", uf, "--pasta-dados", pasta] for uf in ufs]
     if fonte == "tse":  # os dois zips são nacionais, então o download roda uma vez
         lista.append(modulo + ["baixar", "--uf", ufs[0], "--pasta-dados", pasta])
     elif fonte == "receita":  # os 21 zips também são nacionais, e o filtro das 27 UFs roda no Glue numa passada só
         lista.append(modulo + ["baixar", "--uf", ufs[0], "--mes", mes, "--pasta-dados", pasta])
+        lista += ibge
         lista.append([PY, "-m", "carga_mapa.receita_nuvem", "--mes", mes, "--pasta", pasta, "--ufs", ",".join(ufs)])
+    elif fonte == "sapl":  # o coletar acha as câmaras pelos nomes dos municípios do IBGE
+        lista += ibge
+        lista += [modulo + ["coletar", "--uf", uf, "--pasta-dados", pasta] for uf in ufs]
     else:
         verbo = "coletar" if fonte == "sapl" else "baixar"
         lista += [modulo + [verbo, "--uf", uf, "--pasta-dados", pasta] for uf in ufs]
