@@ -1,6 +1,7 @@
-# A carga mensal: a Receita (21 zips, uns 7 GB, filtrados em fluxo no disco do contêiner) e o TSE (dois zips
-# nacionais). O filtro da Receita passa de 1 hora, que é o teto de uma tarefa do Airflow sem servidor, então o fluxo
-# sobe o contêiner e não espera: o download, o filtro e a carga rodam dentro dele, e o resultado sai no log do ECS.
+# A carga mensal: a Receita (21 zips, uns 7 GB) e o TSE (dois zips nacionais). Na Receita, o contêiner baixa os zips,
+# extrai os CSVs para o S3, chama o job do Glue que filtra as 27 UFs numa passada (carga_mapa/receita_spark.py), espera
+# o fim, baixa o filtrado e faz a carga. Tudo isso passa de 1 hora, que é o teto de uma tarefa do Airflow sem servidor,
+# então o fluxo sobe o contêiner e não espera, e o resultado sai no log do ECS.
 carga_mapa_mensal:
   dag_id: carga_mapa_mensal
   schedule: cron(0 ${hora_utc} ${dia_mensal} * ? *)

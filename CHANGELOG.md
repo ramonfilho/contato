@@ -4,6 +4,12 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
 ## Não lançado
 
+- O filtro da Receita ganha a versão em PySpark para o AWS Glue 6.0 (13/11/2026): `carga_mapa/receita_spark.py` filtra
+  as 27 UFs numa passada e grava os mesmos arquivos, byte a byte, que `contato.fontes.receita.preparar`. Na varredura
+  mensal, `carga_mapa/receita_nuvem.py` regrava os zips em pedaços UTF-8 no S3, chama o job e baixa o filtrado, e o
+  `terraform/glue.tf` descreve o job, o papel e o grupo de log, sem nada criado na AWS. A prova com dado real
+  (`analises/receita_spark_prova.py`, mês 2026-10) deu 324 arquivos iguais numa amostra de 31.163 linhas, com o Spark
+  local a 785 MB de pico. `pyspark==4.1.1` entra em `requirements.txt`, e a CI ganha o Java 17.
 - O preço de disputa entra em `contato/precos/` (13/11/2026). `planilha.py` lê as células de entrada da planilha de
   preço das Câmaras (a versão com a voz de 5 postos) e refaz as fórmulas dela: o piso de R$ 2 mil de lucro por mês
   (R$ 36.471,80 por ano), o menor valor vendável e o valor por dispensa. `praticados.py` coleta no PNCP os contratos

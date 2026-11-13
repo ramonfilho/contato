@@ -109,7 +109,8 @@ resource "aws_iam_role_policy" "fontes_segredo" {
   })
 }
 
-# O papel da tarefa é o do código: só escreve o bruto no bucket.
+# O papel da tarefa é o do código: escreve o bruto no bucket e, na Receita, sobe os CSVs extraídos, roda o job do Glue
+# e baixa o filtrado.
 resource "aws_iam_role" "fontes_tarefa" {
   name               = "${local.nome_fontes}-tarefa"
   assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
@@ -130,6 +131,16 @@ resource "aws_iam_role_policy" "fontes_tarefa" {
         Effect   = "Allow"
         Action   = "s3:ListBucket"
         Resource = aws_s3_bucket.dados.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = "${aws_s3_bucket.dados.arn}/receita/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["glue:StartJobRun", "glue:GetJobRun"]
+        Resource = "arn:aws:glue:${var.regiao}:${local.conta}:job/${local.nome_glue}"
       }
     ]
   })
@@ -158,7 +169,8 @@ resource "aws_ecs_task_definition" "fontes" {
     environment = [
       { name = "CONTATO_INSTANCIA", value = "venda" },
       { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
-      { name = "CARGA_DBT_PASTA", value = "/app/dbt" }
+      { name = "CARGA_DBT_PASTA", value = "/app/dbt" },
+      { name = "CARGA_GLUE_JOB", value = local.nome_glue }
     ]
     secrets = [
       { name = "CONTATO_VENDA_BANCO_URL", valueFrom = local.arn_banco_url }
