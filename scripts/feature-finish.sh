@@ -3,7 +3,7 @@
 #   1. commit automático do que estiver pendente, com a mensagem passada;
 #   2. o lint da CI (ruff E9,F63,F7,F82) e a suíte inteira com o Postgres de teste;
 #   3. push do ramo, PR contra a main (ou a PR que já estiver aberta);
-#   4. espera da CI e squash merge na main.
+#   4. espera da CI (só o workflow CI, a revisão automática não segura) e squash merge na main.
 #
 # Porte do bring_data/scripts/feature-finish.sh (push e PR) mais duas regras da Bring Data: a PR só abre depois da
 # suíte completa (incidente de 18/09/2026, CI verde com teste falhando) e "Fez PR, faz o merge" (16/08/2026).
@@ -89,19 +89,25 @@ if [ "$sem_merge" = "1" ]; then
   exit 0
 fi
 
-echo "-> esperando a CI da PR #$num"
-comecou=0
-for _ in $(seq 1 36); do
-  if (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" 2>/dev/null | grep -q .); then comecou=1; break; fi
-  sleep 5
-done
-if [ "$comecou" = "0" ]; then
-  estado="$(cd "$sala" && gh pr view "$num" --repo "$REPO_GH" --json mergeable -q .mergeable)"
-  echo "A CI da PR #$num não começou em 3 minutos (mergeable=$estado). Com CONFLICTING, rode o feature-finish de" >&2
-  echo "novo: ele traz a main e para no conflito para você resolver." >&2
-  exit 1
-fi
-(cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" --watch --fail-fast)
+# Só a CI (o workflow "CI" do ci.yml) decide o merge. A revisão automática (revisao.yml) comenta a PR e, quando falha,
+# vira um aviso com o link do log. Antes de 13/11/2026 o script esperava com `gh pr checks | grep -q .` sob pipefail:
+# o gh sai com 1 quando qualquer check falhou, então a revisão vermelha fazia o script dizer "a CI não começou em 3
+# minutos" com a CI já verde, e o `--watch --fail-fast` parava na mesma falha. O scripts/espera_ci.py tem os testes.
+echo "-> esperando a CI da PR #$num (só o workflow CI)"
+set +e
+python3 "$sala/scripts/espera_ci.py" "$num" --repo "$REPO_GH" --workflow CI
+saida_ci=$?
+set -e
+case "$saida_ci" in
+  0) ;;
+  1) echo "CI vermelha na PR #$num: o merge não sai. Conserte na sala e rode o feature-finish de novo." >&2; exit 1 ;;
+  2)
+    estado="$(cd "$sala" && gh pr view "$num" --repo "$REPO_GH" --json mergeable -q .mergeable)"
+    echo "Nenhum check da CI apareceu na PR #$num em 3 minutos (mergeable=$estado). Com CONFLICTING, rode o" >&2
+    echo "feature-finish de novo: ele traz a main e para no conflito para você resolver." >&2
+    exit 1 ;;
+  *) echo "A espera da CI da PR #$num parou sem resposta (saída $saida_ci, linhas acima). O merge não sai." >&2; exit 1 ;;
+esac
 
 echo "-> squash merge da PR #$num na main"
 (cd "$sala" && gh pr merge "$num" --repo "$REPO_GH" --squash)

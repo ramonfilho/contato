@@ -17,7 +17,8 @@ Data, e a seção 5 diz o que mudou.
    linha `Co-Authored-By` do modelo.
 4- **Fechar num comando.** `bash scripts/feature-finish.sh "mensagem"`, de dentro da sala, faz o commit automático do
    que estiver pendente, roda o lint da CI e a suíte inteira com o Postgres de teste, dá push do ramo, abre a PR (ou
-   usa a que já está aberta), espera a CI e faz o squash merge na main. Com a CI vermelha o script para antes do
+   usa a que já está aberta), espera a CI (só o workflow CI, pelo `scripts/espera_ci.py`, e a revisão automática
+   que falha vira aviso com o link do log) e faz o squash merge na main. Com a CI vermelha o script para antes do
    merge, e a sala continua aberta para o conserto. A frente só conta como fechada com a PR fundida.
 5- **Merge sem pedir.** Abriu PR, funde na sequência (Bring Data, 16/08/2026: "Não existe 'meu merge'. Fez PR, faz o
    merge."). A exceção única é a mudança que o Ramon marcou como decisão aberta dele, e aí o fechamento é
@@ -44,7 +45,9 @@ Data, e a seção 5 diz o que mudou.
 2- **A CI** (`.github/workflows/ci.yml`) roda em toda PR, em todo push na main e em toda etiqueta: grep de segredo,
    ruff com as regras que quebram em execução, e pytest em Python 3.11 com Postgres 16 e piso de cobertura de 60%.
 3- **A revisão automática** (`.github/workflows/revisao.yml`) comenta a PR como um segundo desenvolvedor. Ela só roda
-   com o segredo `CLAUDE_CODE_OAUTH_TOKEN` no repositório, que ainda não existe (seção 4).
+   com o segredo `CLAUDE_CODE_OAUTH_TOKEN` no repositório (seção 4) e nunca segura o merge: o `feature-finish.sh`
+   espera só os checks do workflow CI. Quando ela falha, o passo "motivo da falha da revisão" mostra no log e no
+   resumo da execução a mensagem final do Claude (o texto do erro), sem a conversa e sem o segredo.
 4- **O Dependabot** (`.github/dependabot.yml`) abre, toda segunda, PRs agrupadas de versão menor e de correção.
 5- **Dois hooks do Claude Code** moram em `.claude/hooks/`, com teste em `tests/test_padrao_desenvolvimento.py`:
    5.1- `codigo_na_principal.py` (antes de editar) recusa editar código na pasta principal e manda abrir uma sala.
