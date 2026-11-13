@@ -40,6 +40,17 @@ if [ -n "$(git -C "$sala" status --porcelain)" ]; then
   git -C "$sala" commit -m "$msg"
 fi
 
+# A main atual entra no ramo antes da suíte, por merge (sem reescrever o ramo, porque push forçado é recusado). Sem
+# isso, uma PR que conflita com a main não dispara a CI no GitHub, como a #5 em 13/11/2026, depois que a #4 entrou.
+echo "-> trazendo a main atual para o ramo"
+git -C "$sala" fetch origin --quiet
+if ! git -C "$sala" merge-base --is-ancestor origin/main HEAD; then
+  if ! git -C "$sala" merge --no-edit origin/main; then
+    echo "Conflito com a main. Resolva na sala, faça o commit do merge e rode o feature-finish de novo." >&2
+    exit 1
+  fi
+fi
+
 if [ "$(git -C "$sala" rev-list --count origin/main..HEAD)" = "0" ]; then
   echo "O ramo não tem nada além da origin/main. Nada a fechar." >&2
   exit 1
@@ -68,7 +79,7 @@ git -C "$sala" push -u origin "$ramo"
 num="$(cd "$sala" && gh pr list --repo "$REPO_GH" --head "$ramo" --state open --json number -q '.[0].number')"
 if [ -z "$num" ]; then
   echo "-> abrindo a PR contra a main"
-  (cd "$sala" && gh pr create --repo "$REPO_GH" --base main --head "$ramo" --fill)
+  (cd "$sala" && gh pr create --repo "$REPO_GH" --base main --head "$ramo" --fill-first)
   num="$(cd "$sala" && gh pr list --repo "$REPO_GH" --head "$ramo" --state open --json number -q '.[0].number')"
 fi
 echo "PR #$num"
@@ -79,11 +90,17 @@ if [ "$sem_merge" = "1" ]; then
 fi
 
 echo "-> esperando a CI da PR #$num"
-for _ in $(seq 1 24); do
-  if (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" >/dev/null 2>/dev/null); then break; fi
-  if (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" 2>/dev/null | grep -q -E "pending|fail"); then break; fi
+comecou=0
+for _ in $(seq 1 36); do
+  if (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" 2>/dev/null | grep -q .); then comecou=1; break; fi
   sleep 5
 done
+if [ "$comecou" = "0" ]; then
+  estado="$(cd "$sala" && gh pr view "$num" --repo "$REPO_GH" --json mergeable -q .mergeable)"
+  echo "A CI da PR #$num não começou em 3 minutos (mergeable=$estado). Com CONFLICTING, rode o feature-finish de" >&2
+  echo "novo: ele traz a main e para no conflito para você resolver." >&2
+  exit 1
+fi
 (cd "$sala" && gh pr checks "$num" --repo "$REPO_GH" --watch --fail-fast)
 
 echo "-> squash merge da PR #$num na main"

@@ -13,7 +13,8 @@ import os
 import sys
 
 PRINCIPAL = os.environ.get("CONTATO_PRINCIPAL", "/Users/ramonmoreira/Desktop/bring_data/contato")
-PASTAS_DE_CODIGO = ("contato/", "tests/", "scripts/", "instancias/", "launchd/", ".github/", ".githooks/")
+PASTAS_DE_CODIGO = ("contato/", "tests/", "scripts/", "instancias/", "launchd/", ".github/", ".githooks/",
+                    "carga_mapa/", "analises/")
 
 
 def caminho_bloqueado(caminho, principal=PRINCIPAL):
