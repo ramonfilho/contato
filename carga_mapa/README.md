@@ -33,7 +33,7 @@ A decisão de cada peça, as frases dele e o custo estão registrados no projeto
 | `dbt/` | O projeto dbt: `cobertura_uf` (quanto do Brasil a carga cobriu) e `calendario_cidade` (a visão da migração 0001, portada) |
 | `Dockerfile` | Uma receita e duas imagens arm64: `laco` (Lambda) e `fontes` (Fargate, com o pacote contato e o dbt) |
 
-Os testes ficam em `tests/test_carga_mapa.py` e `tests/test_receita_spark.py`, ao lado dos outros testes do repositório contato. A prova com dado real da Receita fica em `analises/receita_spark_prova.py`.
+Os testes ficam em `tests/test_carga_mapa.py` e `tests/test_receita_spark.py`, ao lado dos outros testes do repositório contato. A prova com dado real da Receita fica em `analises/receita_spark_prova.py` (Spark local) e em `analises/receita_glue_prova.py` (o job do Glue na AWS).
 
 ## Como testar no Mac, sem AWS
 
