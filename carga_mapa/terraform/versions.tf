@@ -3,6 +3,10 @@
 terraform {
   required_version = ">= 1.9"
 
+  # O estado fica fora do repositório e fora da sala, para não sumir quando a sala é removida. O caminho entra no
+  # init: terraform init -backend-config="path=$HOME/sistemas/carga_mapa/terraform.tfstate"
+  backend "local" {}
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
