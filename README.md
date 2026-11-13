@@ -86,7 +86,8 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
                          gravou a URL no Keychain e roda de novo sem estragar nada, e montar_pacote_lambda.sh, que
                          monta o zip das duas Lambdas para Linux arm64 e python3.13 (requisitos_lambda.txt), sem AWS
     docs/                runbook.md, arquitetura.md, banco_de_dados.md (cada tabela e coluna) e revisao_banco/
-    .github/workflows/   ci.yml (grep de segredo, lint, testes) e revisao.yml
+    .github/workflows/   ci.yml (grep de segredo, lint, testes), que decide o merge, e revisao.yml (revisão da PR pelo
+                         Claude, que só comenta e nunca segura o merge)
 
 ## Carga das fontes públicas (fase 0)
 

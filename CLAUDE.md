@@ -75,9 +75,19 @@ Data, e a seção 5 diz o que mudou.
    `voz.py` e o `commit_pendente.py`. Os dois hooks bloqueiam saindo com o código 2, que é também o código do `python3`
    quando o arquivo não existe. Por isso o programa recusa registrar hook que não está no disco, e se a pasta do
    contato mudar de lugar, os dois blocos novos saem da configuração.
-2- **Ligar a revisão automática.** No Terminal: `claude setup-token`, que mostra um token do plano, e depois
-   `gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo ramonfilho/contato`, colando o token quando ele pedir. A revisão
-   passa a consumir a cota do plano, sem fatura extra.
+2- **Ligar a revisão automática.** No Terminal, `claude setup-token` mostra um token do plano. Depois de copiar
+   o token inteiro, o comando abaixo grava o segredo sem quebra de linha nem espaço e roda de novo a revisão da PR #12,
+   que serve de prova:
+
+   ```
+   pbpaste | tr -d '[:space:]' | gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo ramonfilho/contato
+   gh run rerun 43507738619 --repo ramonfilho/contato
+   ```
+
+   Colar o token no pedido do `gh secret set` falhou em 13/11/2026: a revisão das PRs 7 a 12 terminou em 2 segundos
+   com "Failed to authenticate. API Error: 401 Invalid bearer token" (lido pelo passo "motivo da falha da revisão"
+   do `revisao.yml`). A causa provável é o token quebrado em duas linhas na tela do terminal, porque o pedido do gh
+   guarda só a primeira linha colada. A revisão passa a consumir a cota do plano, sem fatura extra.
 
 ## 5. O que mudou em 13/11/2026 (contato antes, Bring Data depois)
 
