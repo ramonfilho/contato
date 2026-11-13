@@ -1,0 +1,164 @@
+# A varredura diária, no formato YAML do Airflow sem servidor (MWAA Serverless). O Terraform preenche os nomes entre
+# chaves e manda este arquivo para o S3. Cada tarefa sobe o contêiner da varredura no Fargate e espera ele terminar.
+# O serviço dá no máximo 1 hora por tarefa, e o SAPL lê cada UF por até 500 segundos, então as 27 UFs vão em 7
+# tarefas de até 5 UFs, lado a lado. A ordem é a que a carga pede: a pessoa precisa do município e do órgão já
+# gravados. A reserva do PNCP é chamada sem esperar, porque a função relê o dia de ontem em até 15 minutos.
+carga_mapa_diaria:
+  dag_id: carga_mapa_diaria
+  schedule: cron(0 ${hora_utc} * * ? *)
+  max_active_runs: 1
+  tasks:
+    ibge:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "ibge"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+    sapl_norte_1:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "AC,AM,AP,PA"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    sapl_norte_2:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "RO,RR,TO"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    sapl_nordeste_1:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "AL,BA,CE,MA,PB"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    sapl_nordeste_2:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "PE,PI,RN,SE"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    sapl_sudeste:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "ES,MG,RJ,SP"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    sapl_sul:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "PR,RS,SC"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    sapl_centro_oeste:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs", "DF,GO,MS,MT"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [ibge]
+    dom_amm:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "dom_amm"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [sapl_norte_1, sapl_norte_2, sapl_nordeste_1, sapl_nordeste_2, sapl_sudeste, sapl_sul, sapl_centro_oeste]
+    reserva_pncp:
+      operator: airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator
+      function_name: ${reserva}
+      invocation_type: Event
+      payload: "{}"
+    dbt:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "dbt"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+      dependencies: [dom_amm]

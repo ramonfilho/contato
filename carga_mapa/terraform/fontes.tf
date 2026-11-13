@@ -1,0 +1,293 @@
+# A varredura das fontes e os dois fluxos do Airflow. Entrada: o relógio do próprio fluxo (06:00 de Brasília todo dia,
+# e o dia var.dia_mensal de cada mês). O que acontece: o Airflow sem servidor (MWAA Serverless) lê o YAML do S3 e
+# sobe um contêiner no Fargate por fonte, na ordem que a carga pede, e depois o dbt. Saída: o bruto de cada fonte no
+# S3 com a data, as linhas no Postgres e as tabelas derivadas. O contêiner roda na VPC padrão com IP público, que dá
+# a internet para baixar a fonte e o caminho de rede até o RDS, sem NAT. Só nasce com a imagem da varredura no ECR.
+
+data "aws_vpc" "padrao" {
+  default = true
+}
+
+data "aws_subnets" "padrao" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.padrao.id]
+  }
+
+  filter {
+    name   = "default-for-az"
+    values = ["true"]
+  }
+}
+
+data "aws_security_group" "banco" {
+  name   = var.nome_sg_banco
+  vpc_id = data.aws_vpc.padrao.id
+}
+
+locals {
+  arn_banco_url = "arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.parametro_banco_url}"
+  nome_fontes   = "${var.prefixo}-fontes"
+  fluxos = {
+    diario = "carga_diaria.yaml.tftpl"
+    mensal = "carga_mensal.yaml.tftpl"
+  }
+}
+
+resource "aws_cloudwatch_log_group" "fontes" {
+  name              = "/ecs/${local.nome_fontes}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_cloudwatch_log_group" "fluxos" {
+  name              = "/aws/mwaa-serverless/${var.prefixo}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_ecs_cluster" "carga" {
+  name = var.prefixo
+}
+
+# ---------- a rede do contêiner ----------
+
+resource "aws_security_group" "fontes" {
+  name        = local.nome_fontes
+  description = "Conteiner da varredura: sai para a internet e para o banco, e nao recebe nada"
+  vpc_id      = data.aws_vpc.padrao.id
+}
+
+resource "aws_vpc_security_group_egress_rule" "fontes_sai" {
+  security_group_id = aws_security_group.fontes.id
+  description       = "Saida para as fontes publicas, o S3 e o ECR"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "banco_recebe_fontes" {
+  security_group_id            = data.aws_security_group.banco.id
+  description                  = "Postgres para o conteiner da varredura"
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = aws_security_group.fontes.id
+}
+
+# ---------- os papéis do contêiner ----------
+
+data "aws_iam_policy_document" "ecs_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# O papel de execução é o do agente do ECS: puxa a imagem, escreve o log e entrega a URL do banco ao contêiner.
+resource "aws_iam_role" "fontes_execucao" {
+  name               = "${local.nome_fontes}-execucao"
+  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "fontes_execucao" {
+  role       = aws_iam_role.fontes_execucao.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy" "fontes_segredo" {
+  name = "le-a-url-do-banco"
+  role = aws_iam_role.fontes_execucao.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "ssm:GetParameters"
+      Resource = local.arn_banco_url
+    }]
+  })
+}
+
+# O papel da tarefa é o do código: só escreve o bruto no bucket.
+resource "aws_iam_role" "fontes_tarefa" {
+  name               = "${local.nome_fontes}-tarefa"
+  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+}
+
+resource "aws_iam_role_policy" "fontes_tarefa" {
+  name = "escreve-o-bruto"
+  role = aws_iam_role.fontes_tarefa.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${aws_s3_bucket.dados.arn}/bruto/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = aws_s3_bucket.dados.arn
+      }
+    ]
+  })
+}
+
+resource "aws_ecs_task_definition" "fontes" {
+  count                    = local.com_fontes ? 1 : 0
+  family                   = local.nome_fontes
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 1024
+  memory                   = 2048
+  execution_role_arn       = aws_iam_role.fontes_execucao.arn
+  task_role_arn            = aws_iam_role.fontes_tarefa.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "ARM64"
+  }
+
+  container_definitions = jsonencode([{
+    name      = "fontes"
+    image     = var.imagem_fontes_uri
+    essential = true
+    command   = ["python", "-m", "carga_mapa.fontes", "ibge"]
+    environment = [
+      { name = "CONTATO_INSTANCIA", value = "venda" },
+      { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
+      { name = "CARGA_DBT_PASTA", value = "/app/dbt" }
+    ]
+    secrets = [
+      { name = "CONTATO_VENDA_BANCO_URL", valueFrom = local.arn_banco_url }
+    ]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.fontes.name
+        awslogs-region        = var.regiao
+        awslogs-stream-prefix = "fontes"
+      }
+    }
+  }])
+}
+
+# ---------- os fluxos do Airflow sem servidor ----------
+
+data "aws_iam_policy_document" "fluxo_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["airflow-serverless.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.conta]
+    }
+  }
+}
+
+resource "aws_iam_role" "fluxo" {
+  count              = local.com_fontes ? 1 : 0
+  name               = "${var.prefixo}-fluxo"
+  assume_role_policy = data.aws_iam_policy_document.fluxo_assume.json
+}
+
+data "aws_iam_policy_document" "fluxo" {
+  count = local.com_fontes ? 1 : 0
+
+  statement {
+    sid       = "Log"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams", "logs:GetLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.fluxos.arn}:*", "${aws_cloudwatch_log_group.fontes.arn}:*"]
+  }
+
+  statement {
+    sid       = "Definicao"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/fluxos/*"]
+  }
+
+  statement {
+    sid       = "ListarDefinicao"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.dados.arn]
+  }
+
+  statement {
+    sid       = "SobeOConteiner"
+    actions   = ["ecs:RunTask"]
+    resources = ["arn:aws:ecs:${var.regiao}:${local.conta}:task-definition/${local.nome_fontes}:*"]
+  }
+
+  statement {
+    sid       = "AcompanhaOConteiner"
+    actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
+    resources = ["arn:aws:ecs:${var.regiao}:${local.conta}:task/${aws_ecs_cluster.carga.name}/*"]
+  }
+
+  statement {
+    sid       = "EntregaOsPapeis"
+    actions   = ["iam:PassRole"]
+    resources = [aws_iam_role.fontes_execucao.arn, aws_iam_role.fontes_tarefa.arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "ChamaAReserva"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_reserva}"]
+  }
+}
+
+resource "aws_iam_role_policy" "fluxo" {
+  count  = local.com_fontes ? 1 : 0
+  name   = "fluxo"
+  role   = aws_iam_role.fluxo[0].id
+  policy = data.aws_iam_policy_document.fluxo[0].json
+}
+
+resource "aws_s3_object" "fluxo" {
+  for_each     = local.com_fontes ? local.fluxos : {}
+  bucket       = aws_s3_bucket.dados.id
+  key          = "fluxos/${trimsuffix(each.value, ".tftpl")}"
+  content_type = "application/yaml"
+  content = templatefile("${path.module}/../fluxos/${each.value}", {
+    cluster       = aws_ecs_cluster.carga.name
+    tarefa        = local.nome_fontes
+    subredes_json = jsonencode(data.aws_subnets.padrao.ids)
+    grupo         = aws_security_group.fontes.id
+    reserva       = local.nome_reserva
+    hora_utc      = var.hora_diaria_utc
+    dia_mensal    = var.dia_mensal
+  })
+}
+
+resource "awscc_mwaaserverless_workflow" "fluxo" {
+  for_each    = local.com_fontes ? local.fluxos : {}
+  name        = "${var.prefixo}-${each.key}"
+  description = "Carga do mapa publico, fluxo ${each.key}"
+  role_arn    = aws_iam_role.fluxo[0].arn
+
+  definition_s3_location = {
+    bucket     = aws_s3_bucket.dados.id
+    object_key = aws_s3_object.fluxo[each.key].key
+  }
+
+  logging_configuration = {
+    log_group_name = aws_cloudwatch_log_group.fluxos.name
+  }
+
+  depends_on = [aws_iam_role_policy.fluxo, aws_ecs_task_definition.fontes]
+}

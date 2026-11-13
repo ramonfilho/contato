@@ -1,0 +1,432 @@
+"""Testes da carga do mapa público (carga_mapa/, na raiz do repositório contato). Nenhum teste abre a rede, a AWS ou o banco.
+
+O PNCP do teste é a classe FonteFalsa: uma lista de compras em ordem crescente de hora, servida em páginas de 50 pelo
+mesmo endereço que o cliente monta, com 204 depois do fim, como a API respondeu em 13/11/2026.
+"""
+import json
+import re
+import sys
+import urllib.parse
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from carga_mapa import armazem as arm  # noqa: E402
+from carga_mapa import evento, fontes, laco, pncp  # noqa: E402
+
+PASTA = Path(__file__).resolve().parent.parent / "carga_mapa"
+AGORA = datetime(2026, 11, 13, 12, 30, 0)
+DIA = "20261113"
+
+
+def compra(n: int, hora: str = "", encerra: str | None = None) -> dict:
+    hora = hora or f"2026-11-13T08:{n // 60:02d}:{n % 60:02d}"
+    return {
+        "numeroControlePNCP": f"{n:014d}-1-000001/2026",
+        "dataPublicacaoPncp": hora,
+        "dataAtualizacaoGlobal": hora,
+        "dataEncerramentoProposta": encerra,
+        "objetoCompra": f"objeto {n}",
+        "modalidadeId": 8,
+        "orgaoEntidade": {"cnpj": f"{n:014d}", "razaoSocial": f"Prefeitura {n}"},
+        "unidadeOrgao": {"ufSigla": "MG", "codigoIbge": "3101607", "municipioNome": "Alfenas"},
+    }
+
+
+class FonteFalsa:
+    def __init__(self, itens: list[dict], falhas: list[int] | None = None) -> None:
+        self.itens = itens
+        self.falhas = list(falhas or [])  # códigos HTTP devolvidos antes da resposta de verdade
+        self.urls: list[str] = []
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        self.urls.append(url)
+        if self.falhas:
+            return self.falhas.pop(0), b""
+        consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        pagina, tamanho = int(consulta["pagina"][0]), int(consulta["tamanhoPagina"][0])
+        dia = consulta["dataInicial"][0]
+        do_dia = [i for i in self.itens if i["dataPublicacaoPncp"][:10].replace("-", "") == dia]
+        fatia = do_dia[(pagina - 1) * tamanho:pagina * tamanho]
+        if not fatia:
+            return 204, b""
+        total = -(-len(do_dia) // tamanho)
+        return 200, json.dumps({"data": fatia, "totalRegistros": len(do_dia), "totalPaginas": total}).encode()
+
+
+def cliente_de(fonte: FonteFalsa, dormidas: list[float] | None = None) -> pncp.Cliente:
+    relogio = iter(range(10_000_000))
+    dormir = (dormidas if dormidas is not None else []).append
+    return pncp.Cliente(buscar=fonte, dormir=dormir, relogio=lambda: next(relogio) * 0.001)
+
+
+# ---------- o cliente ----------
+
+def test_url_do_brasil_inteiro_nao_leva_uf():
+    url = pncp.montar_url("publicacao", DIA, 8, 3)
+    consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    assert consulta == {"dataInicial": [DIA], "dataFinal": [DIA], "codigoModalidadeContratacao": ["8"],
+                        "pagina": ["3"], "tamanhoPagina": ["50"]}
+    assert "uf=MG" in pncp.montar_url("atualizacao", DIA, 8, 1, uf="MG")
+    with pytest.raises(ValueError):
+        pncp.montar_url("proposta", DIA, 8, 1)
+
+
+def test_cliente_espera_3_segundos_entre_pedidos_e_tenta_de_novo_no_429():
+    fonte = FonteFalsa([compra(n) for n in range(60)], falhas=[429])
+    dormidas: list[float] = []
+    cliente = cliente_de(fonte, dormidas)
+    pagina = cliente.pagina("publicacao", DIA, 8, 1)
+    assert (pagina.total_paginas, pagina.total_registros, len(pagina.itens)) == (2, 60, 50)
+    assert cliente.pedidos == 2
+    assert dormidas[0] == 6.0  # a espera crescente depois do 429
+    assert 2.9 < dormidas[1] <= 3.0  # o intervalo entre o primeiro e o segundo pedido
+    cliente.pagina("publicacao", DIA, 8, 2)
+    assert 2.9 < dormidas[2] <= 3.0
+
+
+def test_cliente_204_vira_pagina_vazia_e_400_nao_repete():
+    cliente = cliente_de(FonteFalsa([]))
+    vazia = cliente.pagina("publicacao", DIA, 8, 1)
+    assert (vazia.itens, vazia.total_paginas) == ([], 0)
+    fonte = FonteFalsa([], falhas=[400, 400, 400])
+    cliente = cliente_de(fonte)
+    with pytest.raises(pncp.FonteFora, match="HTTP 400"):
+        cliente.pagina("publicacao", DIA, 8, 1)
+    assert len(fonte.urls) == 1
+
+
+def test_cliente_desiste_depois_de_3_quedas():
+    def cai(url: str) -> tuple[int, bytes]:
+        raise ConnectionResetError("reset")
+
+    cliente = pncp.Cliente(buscar=cai, dormir=lambda s: None, relogio=lambda: 0.0)
+    with pytest.raises(pncp.FonteFora, match="ConnectionResetError"):
+        cliente.pagina("publicacao", DIA, 8, 1)
+    assert cliente.pedidos == 3
+
+
+# ---------- o cursor ----------
+
+def test_primeira_leitura_traz_tudo_e_a_segunda_custa_um_pedido():
+    fonte = FonteFalsa([compra(n) for n in range(120)])
+    cliente = cliente_de(fonte)
+    primeira = laco.ler_novos(cliente, "publicacao", DIA, 8, None)
+    assert len(primeira["novos"]) == 120 and primeira["fim"] and primeira["paginas"] == 3
+    assert primeira["cursor"]["pagina"] == 3 and len(primeira["cursor"]["vistos"]) == 20
+    segunda = laco.ler_novos(cliente, "publicacao", DIA, 8, primeira["cursor"])
+    assert segunda["novos"] == [] and segunda["paginas"] == 1
+    assert segunda["cursor"] == primeira["cursor"]
+
+
+def test_so_o_que_chegou_depois_e_novo_na_mesma_pagina_e_na_pagina_seguinte():
+    fonte = FonteFalsa([compra(n) for n in range(120)])
+    cliente = cliente_de(fonte)
+    cursor = laco.ler_novos(cliente, "publicacao", DIA, 8, None)["cursor"]
+    fonte.itens += [compra(n) for n in range(120, 165)]  # 30 fecham a página 3 e 15 abrem a 4
+    lido = laco.ler_novos(cliente, "publicacao", DIA, 8, cursor)
+    assert [i["objetoCompra"] for i in lido["novos"]] == [f"objeto {n}" for n in range(120, 165)]
+    assert lido["paginas"] == 2 and lido["cursor"]["pagina"] == 4
+
+
+def test_teto_de_paginas_para_a_leitura_e_a_rodada_seguinte_continua_sem_perder_nem_repetir():
+    fonte = FonteFalsa([compra(n) for n in range(230)])
+    cliente = cliente_de(fonte)
+    vistos: list[str] = []
+    cursor = None
+    rodadas = 0
+    while True:
+        lido = laco.ler_novos(cliente, "publicacao", DIA, 8, cursor, paginas_max=2)
+        vistos += [i["numeroControlePNCP"] for i in lido["novos"]]
+        cursor = lido["cursor"]
+        rodadas += 1
+        if lido["fim"]:
+            break
+    assert rodadas == 4  # páginas 1-2, 2-3, 3-4, 4-5
+    assert vistos == [compra(n)["numeroControlePNCP"] for n in range(230)]
+
+
+def test_tempo_no_fim_para_depois_da_primeira_pagina():
+    fonte = FonteFalsa([compra(n) for n in range(120)])
+    lido = laco.ler_novos(cliente_de(fonte), "publicacao", DIA, 8, None, tem_tempo=lambda: False)
+    assert lido["paginas"] == 1 and not lido["fim"] and len(lido["novos"]) == 50
+
+
+def test_compra_alterada_vai_para_o_fim_e_conta_como_nova_uma_vez():
+    fonte = FonteFalsa([compra(n) for n in range(120)])
+    cliente = cliente_de(fonte)
+    cursor = laco.ler_novos(cliente, "atualizacao", DIA, 8, None)["cursor"]
+    alterada = fonte.itens.pop(10)  # a compra 10 foi alterada: sai do lugar e volta no fim, com hora nova
+    alterada = {**alterada, "dataAtualizacaoGlobal": "2026-11-13T09:30:00", "dataPublicacaoPncp": "2026-11-13T09:30:00"}
+    fonte.itens.append(alterada)
+    lido = laco.ler_novos(cliente, "atualizacao", DIA, 8, cursor)
+    assert [i["objetoCompra"] for i in lido["novos"]] == ["objeto 10"]
+    de_novo = laco.ler_novos(cliente, "atualizacao", DIA, 8, lido["cursor"])
+    assert de_novo["novos"] == []
+
+
+def test_lista_que_andou_mais_de_uma_pagina_faz_a_leitura_recuar():
+    fonte = FonteFalsa([compra(n) for n in range(120)])
+    cliente = cliente_de(fonte)
+    cursor = laco.ler_novos(cliente, "atualizacao", DIA, 8, None)["cursor"]
+    alteradas = [fonte.itens.pop(0) for _ in range(80)]  # 80 compras do começo foram alteradas e foram para o fim
+    for k, item in enumerate(alteradas):
+        hora = f"2026-11-13T10:{k // 60:02d}:{k % 60:02d}"
+        fonte.itens.append({**item, "dataAtualizacaoGlobal": hora, "dataPublicacaoPncp": hora})
+    lido = laco.ler_novos(cliente, "atualizacao", DIA, 8, cursor)
+    assert sorted(i["objetoCompra"] for i in lido["novos"]) == sorted(f"objeto {n}" for n in range(80))
+    assert lido["fim"]
+
+
+def test_cursor_depois_do_fim_da_lista_recua_em_vez_de_travar():
+    fonte = FonteFalsa([compra(n) for n in range(120)])
+    cliente = cliente_de(fonte)
+    cursor = laco.ler_novos(cliente, "publicacao", DIA, 8, None)["cursor"]
+    del fonte.itens[60:]  # a lista encolheu para 2 páginas e a página 3 do cursor passou a responder 204
+    lido = laco.ler_novos(cliente, "publicacao", DIA, 8, cursor)
+    assert lido["novos"] == [] and lido["cursor"]["pagina"] == 2 and lido["fim"]
+
+
+# ---------- o evento ----------
+
+def test_aberta_e_so_a_compra_com_encerramento_no_futuro():
+    assert evento.aberta(compra(1, encerra="2026-11-16T09:00:00"), AGORA)
+    assert not evento.aberta(compra(2, encerra="2026-11-13T11:23:53"), AGORA)  # o caso real lido em 13/11/2026
+    assert not evento.aberta(compra(3, encerra=None), AGORA)  # dispensa sem disputa
+    assert not evento.aberta(compra(4, encerra="sem data"), AGORA)
+
+
+def test_entrada_do_evento_leva_a_chave_e_o_orgao():
+    lista = evento.entradas([compra(7, encerra="2026-11-16T09:00:00"), compra(8)], "carga-mapa", AGORA, "dataPublicacaoPncp")
+    assert len(lista) == 1
+    assert (lista[0]["EventBusName"], lista[0]["Source"], lista[0]["DetailType"]) == (
+        "carga-mapa", "bringdata.carga_mapa", "compra.aberta")
+    detalhe = json.loads(lista[0]["Detail"])
+    assert detalhe["chave"] == "00000000000007-1-000001/2026|2026-11-13T08:00:07"
+    assert (detalhe["uf"], detalhe["ibge"], detalhe["cnpj_orgao"]) == ("MG", "3101607", "00000000000007")
+    assert detalhe["encerra_em"] == "2026-11-16T09:00:00"
+
+
+def test_publicar_manda_em_lotes_de_10_e_conta_a_recusa():
+    class Barramento:
+        def __init__(self):
+            self.lotes = []
+
+        def put_events(self, Entries):
+            self.lotes.append(len(Entries))
+            return {"FailedEntryCount": 1 if len(self.lotes) == 3 else 0}
+
+    barramento = Barramento()
+    resultado = evento.publicar(barramento, [{"Detail": "{}"}] * 25)
+    assert barramento.lotes == [10, 10, 5]
+    assert resultado == {"enviados": 24, "falhas": 1}
+
+
+# ---------- a rodada ----------
+
+def test_rodada_guarda_o_bruto_com_a_data_publica_so_as_abertas_e_grava_o_cursor(tmp_path):
+    itens = [compra(n, encerra="2026-11-16T09:00:00" if n % 3 == 0 else None) for n in range(60)]
+    fonte = FonteFalsa(itens)
+    armazem = arm.ArmazemPasta(tmp_path)
+    publicador = evento.PublicadorMemoria()
+    linhas: list[str] = []
+    cfg = laco.Config(barramento="carga-mapa")
+    resultado = laco.rodar(cfg, cliente_de(fonte), armazem, publicador, AGORA, registrar=linhas.append)
+    resumo = resultado["modalidades"][0]
+    assert (resumo["novos"], resumo["abertas"], resumo["eventos"], resumo["falhas"]) == (60, 20, 20, 0)
+    assert resumo["atraso_fonte_s"] == int((AGORA - datetime(2026, 11, 13, 8, 0, 59)).total_seconds())
+    brutos = sorted(p.relative_to(tmp_path).as_posix() for p in (tmp_path / "bruto").rglob("*.json"))
+    assert brutos == ["bruto/pncp/publicacao/dt=2026-11-13/modalidade=8/20261113T123000_p0002.json"]
+    pacote = json.loads((tmp_path / brutos[0]).read_text(encoding="utf-8"))
+    assert len(pacote["itens"]) == 60 and pacote["itens"][0] == itens[0]  # o item vai para o bruto como veio
+    assert arm.ler_json(armazem, "estado/pncp_publicacao_8.json")["pagina"] == 2
+    assert json.loads(linhas[0])["laco"] == "pncp"
+
+    de_novo = laco.rodar(cfg, cliente_de(fonte), armazem, publicador, AGORA, registrar=linhas.append)
+    assert de_novo["modalidades"][0]["novos"] == 0 and len(publicador.entradas) == 20
+    assert len(list((tmp_path / "bruto").rglob("*.json"))) == 1
+
+
+def test_pncp_fora_nao_mexe_no_cursor_e_vira_erro(tmp_path):
+    fonte = FonteFalsa([compra(n) for n in range(10)])
+    armazem = arm.ArmazemPasta(tmp_path)
+    cfg = laco.Config()
+    laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
+    antes = armazem.ler("estado/pncp_publicacao_8.json")
+    fonte.itens += [compra(n) for n in range(10, 20)]
+    fonte.falhas = [500, 500, 500]
+    resultado = laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
+    assert resultado["modalidades"] == [] and "HTTP 500" in resultado["erros"][0]
+    assert armazem.ler("estado/pncp_publicacao_8.json") == antes
+
+
+def test_queda_antes_do_cursor_repete_o_evento_em_vez_de_perder(tmp_path):
+    class Cai:
+        def put_events(self, Entries):
+            raise RuntimeError("barramento fora")
+
+    fonte = FonteFalsa([compra(n, encerra="2026-11-16T09:00:00") for n in range(5)])
+    armazem = arm.ArmazemPasta(tmp_path)
+    cfg = laco.Config()
+    with pytest.raises(RuntimeError, match="barramento fora"):
+        laco.rodar(cfg, cliente_de(fonte), armazem, Cai(), AGORA, registrar=lambda s: None)
+    assert armazem.ler("estado/pncp_publicacao_8.json") is None  # o cursor não andou
+    publicador = evento.PublicadorMemoria()
+    laco.rodar(cfg, cliente_de(fonte), armazem, publicador, AGORA, registrar=lambda s: None)
+    assert len(publicador.entradas) == 5
+
+
+def test_virada_do_dia_termina_ontem_antes_de_comecar_hoje(tmp_path):
+    ontem = [compra(n, hora=f"2026-11-12T23:{n:02d}:00") for n in range(10)]
+    fonte = FonteFalsa(list(ontem))
+    armazem = arm.ArmazemPasta(tmp_path)
+    cfg = laco.Config()
+    laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), datetime(2026, 11, 12, 23, 55), registrar=lambda s: None)
+    fonte.itens.append(compra(10, hora="2026-11-12T23:58:00", encerra="2026-11-17T09:00:00"))  # entrou depois da leitura
+    fonte.itens.append(compra(11, hora="2026-11-13T00:01:00", encerra="2026-11-17T09:00:00"))
+    publicador = evento.PublicadorMemoria()
+    resultado = laco.rodar(cfg, cliente_de(fonte), armazem, publicador, datetime(2026, 11, 13, 0, 2), registrar=lambda s: None)
+    assert resultado["modalidades"][0]["novos"] == 2
+    chaves = sorted(json.loads(e["Detail"])["publicada_em"] for e in publicador.entradas)
+    assert chaves == ["2026-11-12T23:58:00", "2026-11-13T00:01:00"]
+    assert arm.ler_json(armazem, "estado/pncp_publicacao_8.json")["dia"] == "20261113"
+
+
+def test_reconciliacao_rele_o_dia_inteiro_sem_cursor(tmp_path):
+    fonte = FonteFalsa([compra(n, encerra="2026-11-16T09:00:00" if n < 4 else None) for n in range(70)])
+    armazem = arm.ArmazemPasta(tmp_path)
+    publicador = evento.PublicadorMemoria()
+    cfg = laco.Config(paginas_max=250)
+    resultado = laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, AGORA, DIA, registrar=lambda s: None)
+    resumo = resultado["modalidades"][0]
+    assert (resumo["itens"], resumo["abertas"], resumo["fim"]) == (70, 4, True)
+    assert len(list((tmp_path / "bruto/pncp/atualizacao_dia/dt=2026-11-13/modalidade=8").glob("*.json"))) == 1
+    assert armazem.ler("estado/pncp_atualizacao_8.json") is None  # a reserva não mexe no cursor do laço
+
+
+def test_config_do_ambiente():
+    cfg = laco.config_do_ambiente({"CARGA_MODALIDADES": "8, 6", "CARGA_BALDE": "b", "CARGA_BARRAMENTO": "x"})
+    assert (cfg.modalidades, cfg.uf, cfg.balde, cfg.barramento, cfg.rota) == ((8, 6), None, "b", "x", "publicacao")
+
+
+# ---------- a varredura das fontes ----------
+
+def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
+    assert len(fontes.UFS) == 27 and len(set(fontes.UFS)) == 27
+    lista = fontes.comandos("ibge", "/d", date(2026, 11, 13))
+    assert len(lista) == 54
+    assert lista[0] == ["python", "-m", "contato.fontes.ibge", "baixar", "--uf", "AC", "--pasta-dados", "/d"]
+    assert lista[27] == ["python", "-m", "contato.jobs.carga_fontes", "--instancia", "venda", "--fonte", "ibge",
+                         "--pasta-dados", "/d", "--uf", "AC"]
+    assert fontes.comandos("sapl", "/d", date(2026, 11, 13))[0][3] == "coletar"
+    receita = fontes.comandos("receita", "/d", date(2026, 11, 13))
+    assert len(receita) == 1 + 27 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
+    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27
+    dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
+    assert dom[0][3:6] == ["coletar", "--desde", "2026-11-12"] and dom[1][-4:] == ["--uf", "MG", "--desde", "2026-11-12"]
+    assert fontes.comandos("dom_amm", "/d", date(2026, 11, 13), ufs=("SP",)) == []
+
+
+def test_varredura_sobe_o_bruto_entre_o_download_e_a_carga_e_conta_a_falha(tmp_path):
+    dados, balde = tmp_path / "dados", tmp_path / "balde"
+    ordem: list[str] = []
+
+    def executar(comando: list[str]) -> int:
+        ordem.append(comando[2])
+        if comando[2].startswith("contato.fontes."):
+            uf = comando[comando.index("--uf") + 1]
+            (dados / "ibge").mkdir(parents=True, exist_ok=True)
+            (dados / "ibge" / f"municipios_{uf}.json").write_text("[]", encoding="utf-8")
+            return 1 if uf == "SP" else 0
+        assert (balde / "bruto/ibge/dt=2026-11-13/ibge/municipios_MG.json").exists()  # o bruto subiu antes da carga
+        return 0
+
+    resumo = fontes.rodar("ibge", str(dados), arm.ArmazemPasta(balde), date(2026, 11, 13), ufs=("MG", "SP"), executar=executar)
+    assert ordem == ["contato.fontes.ibge"] * 2 + ["contato.jobs.carga_fontes"] * 2
+    assert resumo["enviados"] == 2 and len(resumo["falhas"]) == 1 and "--uf SP" in resumo["falhas"][0]
+
+
+def test_arquivo_acima_do_teto_nao_sobe(tmp_path):
+    (tmp_path / "d" / "receita").mkdir(parents=True)
+    (tmp_path / "d" / "receita" / "Estabelecimentos0.zip").write_bytes(b"x" * 20)
+    (tmp_path / "d" / "receita" / "filtrado.csv").write_bytes(b"x" * 5)
+    envio = fontes.subir_pasta(arm.ArmazemPasta(tmp_path / "b"), tmp_path / "d", "receita", date(2026, 11, 13), teto_bytes=10)
+    assert envio == {"enviados": ["receita/filtrado.csv"], "acima_do_teto": ["receita/Estabelecimentos0.zip"]}
+
+
+def test_url_do_banco_vira_variaveis_do_dbt():
+    # A URL é montada em duas partes para o grep de segredo da CI (ci.yml) não ler uma senha de teste como real.
+    url = "postgresql://leitor:" + "s%40nha@banco.exemplo:5433/contato"
+    ambiente = fontes.ambiente_dbt(url)
+    assert ambiente == {"DBT_HOST": "banco.exemplo", "DBT_PORT": "5433", "DBT_USER": "leitor", "DBT_PASSWORD": "s@nha",
+                        "DBT_DBNAME": "contato"}
+    with pytest.raises(ValueError):
+        fontes.ambiente_dbt("sqlite:///x.db")
+
+
+# ---------- os fluxos do Airflow e o Terraform, lidos como texto ----------
+
+def _fluxo(nome: str) -> dict:
+    yaml = pytest.importorskip("yaml")
+    texto = (PASTA / "fluxos" / nome).read_text(encoding="utf-8")
+    texto = re.sub(r"\$\{subredes_json\}", '["subnet-x"]', texto)
+    texto = re.sub(r"\$\{[a-z_]+\}", "x", texto)
+    return yaml.safe_load(texto)
+
+
+@pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl"])
+def test_fluxo_e_yaml_valido_com_operador_da_aws_e_dependencia_que_existe(nome):
+    fluxo = _fluxo(nome)
+    assert len(fluxo) == 1
+    (chave, dag), = fluxo.items()
+    assert dag["dag_id"] == chave and re.match(r"^cron\(.+\)$", dag["schedule"])
+    tarefas = dag["tasks"]
+    for tarefa in tarefas.values():
+        assert tarefa["operator"].startswith("airflow.providers.amazon.aws.operators.")
+        assert set(tarefa.get("dependencies", [])) <= set(tarefas)
+        assert "trigger_rule" not in tarefa and "deferrable" not in tarefa  # o MWAA Serverless ignora os dois
+
+
+def test_fluxo_diario_respeita_a_ordem_que_a_carga_pede_e_o_sapl_cobre_as_27_ufs():
+    tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
+    sapl = {nome: tarefa for nome, tarefa in tarefas.items() if nome.startswith("sapl_")}
+    ufs: list[str] = []
+    for tarefa in sapl.values():
+        comando = tarefa["overrides"]["containerOverrides"][0]["command"]
+        assert comando[:5] == ["python", "-m", "carga_mapa.fontes", "sapl", "--ufs"]
+        grupo = comando[5].split(",")
+        assert len(grupo) <= 5  # 5 UFs de até 500 s cada cabem no teto de 1 hora por tarefa
+        ufs += grupo
+        assert tarefa["dependencies"] == ["ibge"]
+    assert sorted(ufs) == sorted(fontes.UFS)
+    assert sorted(tarefas["dom_amm"]["dependencies"]) == sorted(sapl)
+    assert tarefas["dbt"]["dependencies"] == ["dom_amm"]
+    assert tarefas["ibge"]["overrides"]["containerOverrides"][0]["command"] == ["python", "-m", "carga_mapa.fontes", "ibge"]
+    assert tarefas["reserva_pncp"]["invocation_type"] == "Event"
+
+
+def test_fluxo_mensal_nao_espera_a_receita():
+    tarefas = _fluxo("carga_mensal.yaml.tftpl")["carga_mapa_mensal"]["tasks"]
+    assert tarefas["receita"]["wait_for_completion"] is False
+
+
+def test_todo_nome_entre_chaves_do_fluxo_e_preenchido_pelo_terraform():
+    terraform = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    bloco = terraform[terraform.index("templatefile("):]
+    entregues = set(re.findall(r"^\s+([a-z_]+)\s+=", bloco[:bloco.index("})")], re.MULTILINE))
+    for nome in ("carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl"):
+        pedidos = set(re.findall(r"\$\{([a-z_]+)\}", (PASTA / "fluxos" / nome).read_text(encoding="utf-8")))
+        assert pedidos and pedidos <= entregues, (nome, pedidos - entregues)
+
+
+def test_terraform_nasce_com_o_laco_de_15_minutos_e_log_de_14_dias():
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    bloco = re.search(r'variable "intervalo_pncp_minutos" \{(.+?)\n\}', variaveis, re.DOTALL).group(1)
+    assert re.search(r"default\s*=\s*15\b", bloco)
+    principal = "".join(p.read_text(encoding="utf-8") for p in sorted((PASTA / "terraform").glob("*.tf")))
+    assert set(re.findall(r"retention_in_days\s*=\s*(\S+)", principal)) == {"var.dias_de_log"}
+    assert re.search(r'variable "dias_de_log" \{[^}]*default\s*=\s*14\b', variaveis, re.DOTALL)
+    for proibido in ("aws_nat_gateway", "aws_eks_cluster", "aws_mwaa_environment", "aws_msk", "google"):
+        assert proibido not in principal

@@ -1,0 +1,208 @@
+# O laço do PNCP. Entrada: o relógio (EventBridge Scheduler) a cada var.intervalo_pncp_minutos. O que acontece: a
+# função Lambda lê o fim da lista do dia no PNCP, guarda o bruto no S3 e publica compra.aberta no barramento.
+# Saída: o evento, o arquivo bruto e uma linha de log por rodada. A função fica fora da VPC, porque precisa da
+# internet e a VPC padrão não tem NAT (que custaria uns US$ 36 por mês). Estes recursos só nascem com a imagem no ECR.
+
+data "aws_iam_policy_document" "lambda_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "laco" {
+  statement {
+    sid       = "Log"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.laco.arn}:*", "${aws_cloudwatch_log_group.reserva.arn}:*"]
+  }
+
+  statement {
+    sid       = "BrutoECursor"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/bruto/pncp/*", "${aws_s3_bucket.dados.arn}/estado/*"]
+  }
+
+  # Sem a listagem, o S3 responde 403 em vez de NoSuchKey para o cursor que ainda não existe.
+  statement {
+    sid       = "Listar"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.dados.arn]
+  }
+
+  statement {
+    sid       = "Evento"
+    actions   = ["events:PutEvents"]
+    resources = [aws_cloudwatch_event_bus.captacao.arn]
+  }
+}
+
+resource "aws_iam_role" "laco" {
+  name               = local.nome_laco
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+resource "aws_iam_role_policy" "laco" {
+  name   = "laco"
+  role   = aws_iam_role.laco.id
+  policy = data.aws_iam_policy_document.laco.json
+}
+
+resource "aws_cloudwatch_log_group" "laco" {
+  name              = "/aws/lambda/${local.nome_laco}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_cloudwatch_log_group" "reserva" {
+  name              = "/aws/lambda/${local.nome_reserva}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_lambda_function" "laco" {
+  count         = local.com_laco ? 1 : 0
+  function_name = local.nome_laco
+  role          = aws_iam_role.laco.arn
+  package_type  = "Image"
+  image_uri     = var.imagem_laco_uri
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = local.limite_laco_s
+
+  image_config {
+    command = ["carga_mapa.laco.handler"]
+  }
+
+  environment {
+    variables = {
+      CARGA_BALDE       = aws_s3_bucket.dados.bucket
+      CARGA_BARRAMENTO  = aws_cloudwatch_event_bus.captacao.name
+      CARGA_MODALIDADES = var.modalidades_pncp
+      CARGA_ROTA        = var.rota_pncp
+      # Cada pedido ao PNCP espera 3 s do anterior, então o teto de páginas cabe no tempo da função.
+      CARGA_PAGINAS_MAX = tostring(max(1, floor((local.limite_laco_s - 15) / 4)))
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.laco, aws_iam_role_policy.laco]
+}
+
+# A reserva diária: a mesma imagem, outra entrada, 15 minutos para reler o dia de ontem inteiro.
+resource "aws_lambda_function" "reserva" {
+  count         = local.com_laco ? 1 : 0
+  function_name = local.nome_reserva
+  role          = aws_iam_role.laco.arn
+  package_type  = "Image"
+  image_uri     = var.imagem_laco_uri
+  architectures = ["arm64"]
+  memory_size   = 512
+  timeout       = 900
+
+  image_config {
+    command = ["carga_mapa.laco.handler_reconciliacao"]
+  }
+
+  environment {
+    variables = {
+      CARGA_BALDE           = aws_s3_bucket.dados.bucket
+      CARGA_BARRAMENTO      = aws_cloudwatch_event_bus.captacao.name
+      CARGA_MODALIDADES     = var.modalidades_pncp
+      CARGA_PAGINAS_MAX_DIA = "250"
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.reserva, aws_iam_role_policy.laco]
+}
+
+# A rodada que falha não é repetida pela Lambda: a rodada seguinte do relógio retoma do cursor.
+resource "aws_lambda_function_event_invoke_config" "sem_repeticao" {
+  for_each = local.com_laco ? {
+    laco    = aws_lambda_function.laco[0].function_name
+    reserva = aws_lambda_function.reserva[0].function_name
+  } : {}
+  function_name          = each.value
+  maximum_retry_attempts = 0
+}
+
+# ---------- o relógio ----------
+
+data "aws_iam_policy_document" "relogio_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.conta]
+    }
+  }
+}
+
+resource "aws_iam_role" "relogio" {
+  count              = local.com_laco ? 1 : 0
+  name               = "${var.prefixo}-relogio"
+  assume_role_policy = data.aws_iam_policy_document.relogio_assume.json
+}
+
+resource "aws_iam_role_policy" "relogio" {
+  count = local.com_laco ? 1 : 0
+  name  = "chama-o-laco"
+  role  = aws_iam_role.relogio[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_function.laco[0].arn
+    }]
+  })
+}
+
+resource "aws_scheduler_schedule" "laco" {
+  count               = local.com_laco ? 1 : 0
+  name                = local.nome_laco
+  description         = "Chama o laco do PNCP de ${var.intervalo_pncp_minutos} em ${var.intervalo_pncp_minutos} minutos"
+  schedule_expression = local.ritmo
+  state               = var.laco_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.laco[0].arn
+    role_arn = aws_iam_role.relogio[0].arn
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+}
+
+# ---------- o alarme: 3 rodadas com erro em 1 hora ----------
+
+resource "aws_cloudwatch_metric_alarm" "laco_com_erro" {
+  count               = local.com_laco ? 1 : 0
+  alarm_name          = "${local.nome_laco}-com-erro"
+  alarm_description   = "O laco do PNCP terminou com erro 3 vezes ou mais em 1 hora"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 1
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.laco[0].function_name
+  }
+}

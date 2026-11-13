@@ -1,0 +1,37 @@
+# A carga mensal: a Receita (21 zips, uns 7 GB, filtrados em fluxo no disco do contêiner) e o TSE (dois zips
+# nacionais). O filtro da Receita passa de 1 hora, que é o teto de uma tarefa do Airflow sem servidor, então o fluxo
+# sobe o contêiner e não espera: o download, o filtro e a carga rodam dentro dele, e o resultado sai no log do ECS.
+carga_mapa_mensal:
+  dag_id: carga_mapa_mensal
+  schedule: cron(0 ${hora_utc} ${dia_mensal} * ? *)
+  max_active_runs: 1
+  tasks:
+    receita:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      wait_for_completion: false
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "receita"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
+    tse:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "carga_mapa.fontes", "tse"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED

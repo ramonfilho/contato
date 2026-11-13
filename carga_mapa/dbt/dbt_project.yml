@@ -1,0 +1,15 @@
+# As tabelas derivadas da carga do mapa público, compiladas pelo dbt Core (o compilador de SQL com teste e linhagem,
+# de graça). Roda no contêiner da varredura, depois da carga do dia: python -m carga_mapa.fontes dbt.
+name: carga_mapa
+version: "0.1.0"
+config-version: 2
+profile: carga_mapa
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: /tmp/dbt_target
+log-path: /tmp/dbt_logs
+
+models:
+  carga_mapa:
+    +materialized: view
+    +schema: derivado
