@@ -159,6 +159,8 @@ resource "aws_ecs_task_definition" "fontes" {
       { name = "CONTATO_INSTANCIA", value = "venda" },
       # A URL do Parameter Store é a do usuário restrito, que não cria tabela: o job abre sem bootstrap e sem migração.
       { name = "CONTATO_BANCO_RESTRITO", value = "1" },
+      # A API de localidades do IBGE não responde da Virgínia (13/11/2026), e a lista vem direto da DTB do geoftp.
+      { name = "CONTATO_IBGE_ORIGEM", value = "dtb" },
       { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
       { name = "CARGA_DBT_PASTA", value = "/app/dbt" }
     ]

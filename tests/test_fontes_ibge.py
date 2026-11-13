@@ -22,7 +22,7 @@ def test_ler_municipios_ignora_ente_estadual_e_de_outra_uf(pasta_dados):
 
 def test_municipio_do_ibge_fora_do_siconfi_e_erro(tmp_path):
     (tmp_path / "ibge").mkdir()
-    (tmp_path / "ibge" / "municipios.json").write_text(json.dumps([{"id": 3100104, "nome": "Abadia dos Dourados"}]))
+    (tmp_path / "ibge" / "municipios_MG.json").write_text(json.dumps([{"id": 3100104, "nome": "Abadia dos Dourados"}]))
     (tmp_path / "ibge" / "siconfi_entes.json").write_text(json.dumps({"items": []}))
     with pytest.raises(ValueError, match="3100104"):
         ibge.ler_municipios("MG", tmp_path)
@@ -41,3 +41,108 @@ def test_carregar_grava_e_nao_apaga_o_que_outras_tarefas_escrevem(novo_banco_url
     assert con.execute("SELECT COUNT(*) FROM municipio").fetchone()[0] == 4
     assert con.execute("SELECT valor FROM meta WHERE chave = 'ibge.municipios_lidos'").fetchone()[0] == "4"
     con.close()
+
+
+# ---------- a DTB do geoftp, quando a API de localidades não responde (a carga do mapa roda na Virgínia) ----------
+
+def _ods(linhas):
+    """Um .ods mínimo: só o content.xml com uma tabela, como o LibreOffice grava (célula repetida no fim da linha)."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    def celula(texto):
+        return f'<table:table-cell><text:p>{escape(texto)}</text:p></table:table-cell>'
+
+    corpo = "".join(
+        "<table:table-row>" + "".join(celula(t) for t in linha)
+        + '<table:table-cell table:number-columns-repeated="1000"/></table:table-row>'
+        for linha in linhas
+    )
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><office:document-content '
+           'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+           'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+           'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>'
+           f'<table:table table:name="DTB">{corpo}</table:table></office:spreadsheet></office:body></office:document-content>')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as ods:
+        ods.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+        ods.writestr("content.xml", xml)
+    return buffer.getvalue()
+
+
+CABECALHO_DTB = ["UF", "Nome_UF", "Região Geográfica Intermediária", "Nome Região Geográfica Intermediária",
+                 "Região Geográfica Imediata", "Nome Região Geográfica Imediata", "Município",
+                 "Código Município Completo", "Nome_Município"]
+
+
+def _zip_dtb(destino):
+    import zipfile
+
+    linhas = [["TÍTULO : BET - BANCO DE ESTRUTURAS TERRITORIAIS"], ["UF: 99 - BRASIL"], [], CABECALHO_DTB,
+              ["31", "Minas Gerais", "3101", "Belo Horizonte", "310001", "Belo Horizonte", "06200", "3106200", "Belo Horizonte"],
+              ["31", "Minas Gerais", "3105", "Patos de Minas", "310026", "Patos de Minas", "00104", "3100104", "Abadia dos Dourados"],
+              ["35", "São Paulo", "3501", "São Paulo", "350001", "São Paulo", "50308", "3550308", "São Paulo"]]
+    with zipfile.ZipFile(destino, "w") as externo:
+        externo.writestr("RELATORIO_DTB_BRASIL_2025_MUNICIPIOS.ods", _ods(linhas))
+        externo.writestr("RELATORIO_DTB_BRASIL_2025_DISTRITOS.ods", b"outro")
+
+
+def _baixar_falso(pedidos):
+    import urllib.error
+
+    def baixar(url, destino, **kwargs):
+        pedidos.append(url)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        if url.startswith("https://servicodados.ibge.gov.br"):
+            raise urllib.error.URLError(TimeoutError(110, "Connection timed out"))
+        if "DTB_2026" in url:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        if "DTB_2025" in url:
+            _zip_dtb(destino)
+            return destino.stat().st_size
+        destino.write_text(json.dumps({"items": [
+            {"cod_ibge": 3106200, "uf": "MG", "esfera": "M", "populacao": 2300000, "cnpj": "18715383000140"},
+            {"cod_ibge": 3100104, "uf": "MG", "esfera": "M", "populacao": 7000, "cnpj": None},
+        ]}), encoding="utf-8")
+        return 1
+
+    return baixar
+
+
+def test_sem_a_api_os_municipios_vem_da_dtb_mais_nova(tmp_path, monkeypatch):
+    from datetime import date
+
+    pedidos: list[str] = []
+    monkeypatch.setattr(ibge.comum, "baixar", _baixar_falso(pedidos))
+    monkeypatch.setattr(ibge, "date", type("Hoje", (), {"today": staticmethod(lambda: date(2026, 11, 13))}))
+    assert ibge.baixar("MG", tmp_path) == "dtb"
+    assert [p.split("/")[-1] for p in pedidos] == ["municipios", "DTB_2026.zip", "DTB_2025.zip", "entes"]
+    localidades = json.loads((tmp_path / "ibge" / "municipios_MG.json").read_text(encoding="utf-8"))
+    assert localidades == [
+        {"id": 3106200, "nome": "Belo Horizonte", "regiao-imediata": {"nome": "Belo Horizonte"}},
+        {"id": 3100104, "nome": "Abadia dos Dourados", "regiao-imediata": {"nome": "Patos de Minas"}},
+    ]
+    municipios = ibge.ler_municipios("MG", tmp_path)
+    assert [(m["ibge"], m["regiao_imediata"], m["populacao"]) for m in municipios] == [
+        ("3100104", "Patos de Minas", 7000), ("3106200", "Belo Horizonte", 2300000)]
+
+
+def test_com_a_variavel_dtb_a_api_nem_e_chamada_e_o_zip_e_reaproveitado(tmp_path, monkeypatch):
+    from datetime import date
+
+    pedidos: list[str] = []
+    monkeypatch.setattr(ibge.comum, "baixar", _baixar_falso(pedidos))
+    monkeypatch.setenv(ibge.VARIAVEL_ORIGEM, "dtb")
+    _zip_dtb(tmp_path / "DTB.zip")
+    (tmp_path / "ibge").mkdir()
+    (tmp_path / "DTB.zip").rename(tmp_path / "ibge" / "DTB_2026.zip")
+    monkeypatch.setattr(ibge, "date", type("Hoje", (), {"today": staticmethod(lambda: date(2026, 11, 13))}))
+    assert ibge.baixar("MG", tmp_path) == "dtb"
+    assert [p.split("/")[-1] for p in pedidos] == ["entes"]
+
+
+def test_dtb_sem_municipio_da_uf_e_erro(tmp_path):
+    _zip_dtb(tmp_path / "DTB_2025.zip")
+    with pytest.raises(ValueError, match="AC"):
+        ibge.municipios_da_dtb(tmp_path / "DTB_2025.zip", "AC")
