@@ -265,4 +265,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    # O Glue marca a execução como FAILED com qualquer SystemExit, até o de código 0: na primeira execução na AWS
+    # (13/11/2026) o filtrado das 27 UFs chegou inteiro ao S3 e o estado saiu FAILED com "SystemExit: 0". Por isso o
+    # script só chama sys.exit quando o código não é zero.
+    codigo = main(sys.argv[1:])
+    if codigo:
+        sys.exit(codigo)
