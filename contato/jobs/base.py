@@ -14,11 +14,16 @@ runs. Captura é o job com nome em levantamento.JOBS_DE_CAPTURA ou o que passa c
 do try do corpo: quando ele cai (o banco travado, por exemplo), a captura já está gravada, a linha de runs fica ok
 com os itens dela, o traceback vai para o log, e a rodada das 08:00 ordena a porta que ficou com ordem nula.
 
+O contêiner da carga do mapa na AWS (carga_mapa/, tarefa 4) entra no banco com o usuário restrito do Parameter Store,
+que não cria tabela. Com a variável CONTATO_BANCO_RESTRITO=1 o job abre pelo db.conectar_restrito, sem bootstrap e sem
+migração, e as migrações continuam com o usuário dono, pelo Mac.
+
 Nenhum job chama modelo por aqui. O que precisar passa antes por contato.limite.pode_chamar_modelo.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 import traceback
@@ -32,6 +37,7 @@ Corpo = Callable[[config.Config, Any], int | None]
 CODIGO_OK = 0
 CODIGO_FALHOU = 1
 CODIGO_RECUSADO = 3
+VARIAVEL_RESTRITO = "CONTATO_BANCO_RESTRITO"
 
 
 def versao_instalada() -> str:
@@ -48,6 +54,13 @@ def argumentos(nome: str, argv: list[str] | None, descricao: str) -> argparse.Na
         help="URL do banco (postgresql://...), so para teste (o padrao e o segredo banco_url da instancia)",
     )
     return parser.parse_args(argv)
+
+
+def abrir_banco(cfg: config.Config, url: str | None) -> Any:
+    """O usuário dono abre com bootstrap e migração. Com CONTATO_BANCO_RESTRITO=1, o usuário restrito abre sem os dois."""
+    if os.environ.get(VARIAVEL_RESTRITO) == "1":
+        return db.conectar_restrito(cfg.instancia, url if url is not None else db.url_da_config(cfg))
+    return db.conectar(cfg, url)
 
 
 def _ordenar_portas(nome: str, instancia: str, con: Any, captura: bool | None) -> None:
@@ -75,7 +88,7 @@ def executar(
     args = argumentos(nome, argv, descricao)
     try:
         cfg = config.carregar(args.instancia)
-        con = db.conectar(cfg, args.banco)
+        con = abrir_banco(cfg, args.banco)
     except (config.ConfigError, guarda.BancoErrado, db.MigracaoInvalida, db.OperationalError) as erro:
         print(f"[{nome}] RECUSADO: {erro}", file=sys.stderr)
         return CODIGO_RECUSADO

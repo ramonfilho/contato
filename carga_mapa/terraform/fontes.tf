@@ -157,6 +157,8 @@ resource "aws_ecs_task_definition" "fontes" {
     command   = ["python", "-m", "carga_mapa.fontes", "ibge"]
     environment = [
       { name = "CONTATO_INSTANCIA", value = "venda" },
+      # A URL do Parameter Store é a do usuário restrito, que não cria tabela: o job abre sem bootstrap e sem migração.
+      { name = "CONTATO_BANCO_RESTRITO", value = "1" },
       { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
       { name = "CARGA_DBT_PASTA", value = "/app/dbt" }
     ]
