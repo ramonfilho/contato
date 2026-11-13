@@ -45,11 +45,22 @@ if [ "$(git -C "$sala" rev-list --count origin/main..HEAD)" = "0" ]; then
   exit 1
 fi
 
+# O ambiente é o mesmo do README e do scripts/deploy.sh (~/.venvs/contato), com o requirements.txt fixado em dia. O
+# Python solto do Mac não serve de rede: em 13/11/2026 ele não tinha o SDK da Anthropic da tarefa 3, e três arquivos
+# de teste nem carregavam. O pytest acha o pacote pela raiz da sala (pythonpath do pyproject.toml).
+VENV="${CONTATO_VENV:-$HOME/.venvs/contato}"
+if [ ! -x "$VENV/bin/python" ]; then
+  echo "-> criando o ambiente $VENV"
+  python3 -m venv "$VENV"
+fi
+echo "-> requisitos fixados no ambiente $VENV"
+"$VENV/bin/python" -m pip install --quiet -r "$sala/requirements.txt"
+
 echo "-> lint da CI"
-(cd "$sala" && ruff check --select E9,F63,F7,F82 contato tests)
+(cd "$sala" && "$VENV/bin/python" -m ruff check --select E9,F63,F7,F82 contato tests)
 
 echo "-> suíte inteira, com o Postgres de teste"
-(cd "$sala" && bash scripts/postgres_teste.sh iniciar >/dev/null && python3 -m pytest -q)
+(cd "$sala" && bash scripts/postgres_teste.sh iniciar >/dev/null && "$VENV/bin/python" -m pytest -q)
 
 echo "-> push do ramo $ramo"
 git -C "$sala" push -u origin "$ramo"
