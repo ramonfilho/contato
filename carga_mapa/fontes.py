@@ -13,7 +13,9 @@ O que acontece:
 4- a opção dbt não baixa nada: ela abre a URL do banco em variáveis e chama o `dbt build` das tabelas derivadas.
 Saída: uma linha de JSON com os comandos que rodaram, os que falharam e os arquivos enviados, e código 1 quando algo falhou.
 
-O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. O filtro da Receita passa pelos zips
+O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. O IBGE grava o arquivo da UF sem a UF
+no nome (ibge/municipios.json), então cada UF baixa e carrega na sua própria pasta (<pasta>/<UF>), e a carga de uma UF
+nunca lê o arquivo da outra. O filtro da Receita passa pelos zips
 uma vez por UF, e a passada única para as 27 UFs é uma mudança do repositório contato que ainda não existe.
 """
 from __future__ import annotations
@@ -53,6 +55,12 @@ def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] = UFS, mes
         return [modulo + ["coletar", "--desde", ontem, "--pasta-dados", pasta],
                 carga + ["--uf", "MG", "--desde", ontem]]
     lista: list[list[str]] = []
+    if fonte == "ibge":  # o download grava ibge/municipios.json sem a UF no nome, então cada UF tem a sua pasta
+        def carga_uf(uf: str) -> list[str]:
+            return [PY, "-m", "contato.jobs.carga_fontes", "--instancia", instancia, "--fonte", fonte,
+                    "--pasta-dados", f"{pasta}/{uf}", "--uf", uf]
+        return ([modulo + ["baixar", "--uf", uf, "--pasta-dados", f"{pasta}/{uf}"] for uf in ufs]
+                + [carga_uf(uf) for uf in ufs])
     if fonte == "tse":  # os dois zips são nacionais, então o download roda uma vez
         lista.append(modulo + ["baixar", "--uf", ufs[0], "--pasta-dados", pasta])
     elif fonte == "receita":  # os 21 zips também são nacionais, e o filtro é por UF

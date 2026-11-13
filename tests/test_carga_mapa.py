@@ -317,9 +317,10 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert len(fontes.UFS) == 27 and len(set(fontes.UFS)) == 27
     lista = fontes.comandos("ibge", "/d", date(2026, 11, 13))
     assert len(lista) == 54
-    assert lista[0] == ["python", "-m", "contato.fontes.ibge", "baixar", "--uf", "AC", "--pasta-dados", "/d"]
+    assert lista[0] == ["python", "-m", "contato.fontes.ibge", "baixar", "--uf", "AC", "--pasta-dados", "/d/AC"]
     assert lista[27] == ["python", "-m", "contato.jobs.carga_fontes", "--instancia", "venda", "--fonte", "ibge",
-                         "--pasta-dados", "/d", "--uf", "AC"]
+                         "--pasta-dados", "/d/AC", "--uf", "AC"]
+    assert lista[53][-4:] == ["--pasta-dados", "/d/TO", "--uf", "TO"]  # cada UF lê só a pasta dela
     assert fontes.comandos("sapl", "/d", date(2026, 11, 13))[0][3] == "coletar"
     receita = fontes.comandos("receita", "/d", date(2026, 11, 13))
     assert len(receita) == 1 + 27 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
@@ -335,12 +336,15 @@ def test_varredura_sobe_o_bruto_entre_o_download_e_a_carga_e_conta_a_falha(tmp_p
 
     def executar(comando: list[str]) -> int:
         ordem.append(comando[2])
+        uf = comando[comando.index("--uf") + 1]
+        pasta_uf = Path(comando[comando.index("--pasta-dados") + 1])
+        assert pasta_uf == dados / uf
         if comando[2].startswith("contato.fontes."):
-            uf = comando[comando.index("--uf") + 1]
-            (dados / "ibge").mkdir(parents=True, exist_ok=True)
-            (dados / "ibge" / f"municipios_{uf}.json").write_text("[]", encoding="utf-8")
+            (pasta_uf / "ibge").mkdir(parents=True, exist_ok=True)
+            (pasta_uf / "ibge" / "municipios.json").write_text(f'["{uf}"]', encoding="utf-8")
             return 1 if uf == "SP" else 0
-        assert (balde / "bruto/ibge/dt=2026-11-13/ibge/municipios_MG.json").exists()  # o bruto subiu antes da carga
+        assert (balde / "bruto/ibge/dt=2026-11-13/MG/ibge/municipios.json").exists()  # o bruto subiu antes da carga
+        assert (pasta_uf / "ibge" / "municipios.json").read_text(encoding="utf-8") == f'["{uf}"]'
         return 0
 
     resumo = fontes.rodar("ibge", str(dados), arm.ArmazemPasta(balde), date(2026, 11, 13), ufs=("MG", "SP"), executar=executar)
