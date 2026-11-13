@@ -64,6 +64,9 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de 6 operações, dentro da VPC, com o
                          batimento das 06:50 da nuvem) e porta.py (só a operação provar, fora da VPC)
       precos_modelo.json a tabela oficial de preços, com a data da conferência e a fonte
+      precos/            o preço de disputa: planilha.py (a planilha de preço das Câmaras, o piso de R$ 2 mil de
+                         lucro por mês e o valor por dispensa, em planilha_camara.json), praticados.py (o que as
+                         Câmaras já pagaram, tirado do PNCP) e lance.py (o valor final mínimo do lance automático)
       jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
       nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento

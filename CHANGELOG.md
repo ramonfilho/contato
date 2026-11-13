@@ -10,6 +10,13 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `terraform/glue.tf` descreve o job, o papel e o grupo de log, sem nada criado na AWS. A prova com dado real
   (`analises/receita_spark_prova.py`, mês 2026-10) deu 324 arquivos iguais numa amostra de 31.163 linhas, com o Spark
   local a 785 MB de pico. `pyspark==4.1.1` entra em `requirements.txt`, e a CI ganha o Java 17.
+- O preço de disputa entra em `contato/precos/` (13/11/2026). `planilha.py` lê as células de entrada da planilha de
+  preço das Câmaras (a versão com a voz de 5 postos) e refaz as fórmulas dela: o piso de R$ 2 mil de lucro por mês
+  (R$ 36.471,80 por ano), o menor valor vendável e o valor por dispensa. `praticados.py` coleta no PNCP os contratos
+  de Câmaras parecidos com os seis sistemas, com preço final anual, órgão e porte do fornecedor, e classifica cada um
+  pelas decisões de 13/11. `lance.py` dá a proposta inicial e o valor final mínimo sigiloso do lance automático (IN
+  SEGES/ME 67/2021, art. 9º), nunca abaixo do piso, com marca quando o mínimo fica abaixo do primeiro quartil do
+  praticado, acima do estimado do órgão ou sem espaço para lance. Nenhuma peça entra em plataforma de disputa.
 - O padrão de desenvolvimento da Bring Data entra no contato (13/11/2026), descrito em `CLAUDE.md`: sala por frente
   a partir do `origin/main` (`scripts/feature-start.sh`), fechamento num comando com commit automático, lint, suíte,
   PR, CI e squash merge (`scripts/feature-finish.sh`), faxina das salas (`scripts/worktree-janitor.sh`), a trava do

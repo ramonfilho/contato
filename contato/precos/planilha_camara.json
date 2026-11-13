@@ -1,0 +1,39 @@
+{
+ "origem": "modelo_camara_voz_2026-11-13.xlsx",
+ "lida_em": "2026-11-13 16:54",
+ "nota": "Valores das células de entrada da planilha (aba Por Câmara, linhas 13 a 31, e aba Cenários, B6 e B8), em reais por ano, com a implantação dentro. Gerado por python -m contato.precos.planilha importar.",
+ "entradas": {
+  "teto_dispensa": "65492.11",
+  "lucro_minimo_mes": "2000",
+  "comissao_piso": "0.15",
+  "voz_posto_min": "47670.45",
+  "voz_posto_max": "62718.75",
+  "voz_postos_min": "1",
+  "voz_postos_max": "5",
+  "voz_postos_dispensa": "1",
+  "imposto": "0.165",
+  "hospedagem_ano": "983.178"
+ },
+ "mercado": {
+  "whatsapp": {
+   "minimo": "11070.54",
+   "maximo": "63424.02"
+  },
+  "ouvidoria": {
+   "minimo": "69000",
+   "maximo": "117888.96"
+  },
+  "ata": {
+   "minimo": "19130",
+   "maximo": "57200"
+  },
+  "redacao": {
+   "minimo": "39180",
+   "maximo": "58036.38"
+  },
+  "assistente": {
+   "minimo": "50499.99",
+   "maximo": "55499.97"
+  }
+ }
+}
