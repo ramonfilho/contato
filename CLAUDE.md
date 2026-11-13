@@ -53,29 +53,25 @@ Data, e a seção 5 diz o que mudou.
 
 ## 4. O que depende do Ramon
 
-1- **Registrar os dois hooks.** As sessões do Escritório abrem na pasta `empregabilidade`, então o registro vai na
-   configuração de projeto dela. No Claude Code, aberto em `/Users/ramonmoreira/Desktop/empregabilidade`, digite
-   `/hooks`, escolha o evento, informe o matcher e o comando abaixo e salve em "Project settings":
+1- **Registrar os dois hooks, num comando só.** As sessões do Escritório abrem na pasta `empregabilidade`, então o
+   registro vai na configuração de projeto dela. No Terminal:
 
-   | Evento | Matcher | Comando |
-   |---|---|---|
-   | PreToolUse | `Edit\|Write\|MultiEdit\|NotebookEdit` | `python3 /Users/ramonmoreira/Desktop/bring_data/contato/.claude/hooks/codigo_na_principal.py` |
-   | Stop | (vazio) | `python3 /Users/ramonmoreira/Desktop/bring_data/contato/.claude/hooks/commit_pendente.py` |
-
-   O bloco que o `/hooks` grava, para quem preferir colar no arquivo de configuração do projeto, dentro da chave
-   `"hooks"` que já existe:
-
-   ```json
-   "PreToolUse": [
-     {"matcher": "Edit|Write|MultiEdit|NotebookEdit",
-      "hooks": [{"type": "command", "command": "python3 /Users/ramonmoreira/Desktop/bring_data/contato/.claude/hooks/codigo_na_principal.py"}]}
-   ],
-   "Stop": [
-     {"hooks": [{"type": "command", "command": "python3 /Users/ramonmoreira/Desktop/bring_data/contato/.claude/hooks/commit_pendente.py"}]}
-   ]
+   ```
+   python3 /Users/ramonmoreira/Desktop/bring_data/contato/scripts/registrar_hooks.py /Users/ramonmoreira/Desktop/empregabilidade/.claude/settings.json
    ```
 
-   Se as listas `PreToolUse` e `Stop` já existirem, o item entra no fim de cada lista, sem apagar os que estão lá.
+   O programa (`scripts/registrar_hooks.py`, com teste em `tests/test_registrar_hooks.py`) guarda uma cópia do arquivo
+   ao lado dele, com o sufixo `.bak_2026-11-13`, e acrescenta só as duas regras: a trava de código na pasta principal
+   (evento PreToolUse, matcher `Edit|Write|MultiEdit|NotebookEdit`) e a trava de commit (evento Stop). O resto do
+   arquivo, como os dois hooks da voz, fica como está. Regra que já existe não entra de novo, e rodar duas vezes não
+   muda nada. No fim ele relê o arquivo, confere que o JSON é válido e tem as duas regras, e imprime o que acrescentou.
+   Arquivo que não existe ou não é JSON válido fica intocado, e o programa sai com erro.
+
+   O `/hooks` da versão instalada (2.1.317) só mostra os hooks, então ele serve para conferir: numa sessão nova aberta
+   em `/Users/ramonmoreira/Desktop/empregabilidade`, o PreToolUse mostra o `codigo_na_principal.py` e o Stop mostra o
+   `voz.py` e o `commit_pendente.py`. Os dois hooks bloqueiam saindo com o código 2, que é também o código do `python3`
+   quando o arquivo não existe. Por isso o programa recusa registrar hook que não está no disco, e se a pasta do
+   contato mudar de lugar, os dois blocos novos saem da configuração.
 2- **Ligar a revisão automática.** No Terminal: `claude setup-token`, que mostra um token do plano, e depois
    `gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo ramonfilho/contato`, colando o token quando ele pedir. A revisão
    passa a consumir a cota do plano, sem fatura extra.
