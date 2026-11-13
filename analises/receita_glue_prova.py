@@ -109,7 +109,7 @@ def passo_nuvem(pasta: Path, mes_s3: str) -> dict:
     relogio = time.monotonic()
     resumo = receita_nuvem.nuvem(mes_s3, base, os.environ["CARGA_BALDE"], os.environ["CARGA_GLUE_JOB"],
                                  receita_spark.UFS, s3=s3, glue=GlueQueAnota(glue, pasta / "execucao.json"),
-                                 linhas_por_pedaco=LINHAS_POR_PEDACO)
+                                 linhas_por_pedaco=LINHAS_POR_PEDACO, intervalo_s=10)
     pedacos = sum(v["pedacos"] for v in resumo["extraido"].values())
     linhas = sum(v["linhas"] for v in resumo["extraido"].values())
     return {"passo": "nuvem", "mes_s3": mes_s3, "estado": resumo["estado"], "pedacos_no_s3": pedacos,
