@@ -21,6 +21,6 @@ COPY --from=contato contato /app/contato_repo/contato
 COPY --from=contato instancias /app/contato_repo/instancias
 COPY --from=contato scripts/aws/requisitos_lambda.txt /app/requisitos.txt
 RUN pip install --no-cache-dir -r /app/requisitos.txt dbt-postgres
-COPY __init__.py armazem.py evento.py fontes.py laco.py pncp.py /app/carga_mapa/
+COPY __init__.py armazem.py evento.py fontes.py laco.py pncp.py receita_nuvem.py receita_spark.py /app/carga_mapa/
 COPY dbt /app/dbt
 CMD ["python", "-m", "carga_mapa.fontes", "ibge"]

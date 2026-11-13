@@ -17,3 +17,8 @@ output "ritmo_do_laco" {
   description = "A expressão do relógio do laço do PNCP."
   value       = local.ritmo
 }
+
+output "job_receita" {
+  description = "O job do Glue que filtra a Receita, chamado pelo contêiner da varredura."
+  value       = aws_glue_job.receita.name
+}
