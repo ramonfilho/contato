@@ -33,6 +33,12 @@ perfis/
 # macOS
 .DS_Store
 
+# Dado não entra no repositório, por formato e não por conteúdo (regra da Bring Data de 14/08/2026,
+# depois de um parquet com 202.219 e-mails reais ficar cinco meses versionado).
+*.parquet
+*.csv
+*.xlsx
+
 # Terraform (carga_mapa/terraform): o estado e as variáveis locais ficam fora do git, e o .terraform.lock.hcl entra
 .terraform/
 *.tfstate

@@ -1,0 +1,39 @@
+# Varredura de dependências, no molde do .github/dependabot.yml da Bring Data (escopo de 14/09/2026), trazida em
+# 13/11/2026.
+#
+# O que entra:
+#   1. requirements.txt   -> o que a CI, o Mac e as Lambdas instalam.
+#   2. .github/workflows  -> as actions (checkout, setup-python, upload-artifact).
+# Versão MAIOR não entra por PR de dependência, porque troca de versão maior é decisão e mudança de código, como na
+# Bring Data. Correção de segurança continua entrando pelos alertas do GitHub.
+# Ritmo: semanal, segunda às 07:00 de São Paulo, com as PRs agrupadas e no máximo três abertas. Cada PR passa pela CI
+# como qualquer outra e sai pelo mesmo squash merge.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]

@@ -4,6 +4,14 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
 ## Não lançado
 
+- O padrão de desenvolvimento da Bring Data entra no contato (13/11/2026), descrito em `CLAUDE.md`: sala por frente
+  a partir do `origin/main` (`scripts/feature-start.sh`), fechamento num comando com commit automático, lint, suíte,
+  PR, CI e squash merge (`scripts/feature-finish.sh`), faxina das salas (`scripts/worktree-janitor.sh`), a trava do
+  push na main e do push forçado (`.githooks/pre-push`), os hooks do Claude Code da pasta principal e do commit
+  pendente (`.claude/hooks/`), o Dependabot semanal e a regra de dado por formato no `.gitignore`.
+- `analises/` guarda os 103 scripts de estudo das fontes e dos compradores da captação que estavam fora do git, na
+  pasta de trabalho do Escritório, com o índice em `analises/README.md`.
+
 - O job do Mac `com.bringdata.venda-batimento` sai (11/11/2026): a primeira batida do agendamento
   `contato-venda-batimento` gravou em `runs` às 06:50:24, e o plist vai para `launchd/desligados/`, que o
   `scripts/deploy.sh` não instala. O README, o runbook e a arquitetura dizem que o batimento roda na AWS.

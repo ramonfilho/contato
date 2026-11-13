@@ -1,0 +1,57 @@
+# Análises da captação
+
+Esta pasta guarda, versionados, os scripts que a sessão do Escritório e os agentes escreveram para estudar as
+fontes e os compradores da captação, antes e durante a construção do pacote `contato`. Eles foram escritos na
+pasta de trabalho `/Users/ramonmoreira/Desktop/empregabilidade/estrategia/escritorio_2026-10/`, que não é
+repositório git, e entraram aqui em 13/11/2026, quando o padrão de desenvolvimento da Bring Data foi trazido
+para o contato (ver `CLAUDE.md`).
+
+1- Cada script fica no mesmo caminho relativo que tinha na pasta de trabalho. `analises/dados/prospeccao/
+   busca_pncp.py` veio de `estrategia/escritorio_2026-10/dados/prospeccao/busca_pncp.py`.
+2- A cópia é o registro do script como ele rodou. O original continua na pasta de trabalho, porque os relatórios
+   de pesquisa citam aquele caminho, e quem rodar de novo roda o original, ao lado dos dados.
+3- Dado não entra (regra por formato do `.gitignore`). Os arquivos que os scripts leem e gravam continuam fora,
+   em `estrategia/escritorio_2026-10/dados/`.
+4- A CI não roda lint nem teste aqui (o ruff olha `contato` e `tests`), mas o grep de segredo olha tudo.
+5- Script que vira passo repetido sai daqui e vira módulo em `contato/`, com teste, pela regra 2 da seção 1 do
+   escritorio.md.
+
+## O que tem aqui
+
+| Pasta | Scripts |
+|---|---|
+| `dados/escopo_compradores_2026-10-24` | 20 |
+| `dados/prefeituras` | 5 |
+| `dados/prospeccao` | 11 |
+| `dados/sistemas/camaras` | 1 |
+| `dados/sistemas/cgu` | 2 |
+| `dados/sistemas/cnpj` | 11 |
+| `dados/sistemas/diarios_scripts` | 13 |
+| `dados/sistemas/fns_fnde` | 2 |
+| `dados/sistemas/legal_oficial` | 2 |
+| `dados/sistemas/munic` | 5 |
+| `dados/sistemas/pncp_demanda_scripts` | 6 |
+| `dados/sistemas/pncp_mg_scripts` | 18 |
+| `dados/sistemas/sigcon` | 2 |
+| `dados/sistemas/transferegov` | 3 |
+| `pesquisas/lucro_estimado.py` | 1 |
+| `pesquisas/lucro_estimado_v2.py` | 1 |
+
+Total: 103 scripts.
+
+## Segurados na pasta de trabalho
+
+Estes scripts ficaram fora porque o texto deles tem e-mail, telefone, CPF ou cara de segredo, e dado
+pessoal não entra em arquivo versionado. Eles entram depois que o dado sair do código para a configuração.
+
+- `dados/sistemas/cnpj/testa_apis.py` (email)
+- `aws/criar_usuario_agentes.py` (segredo)
+
+## O que não veio, e por quê
+
+- `dados/sistemas/fns_fnde/js/`: JavaScript baixado do portal do Fundo Nacional de Saúde para ler a API dele.
+  É código de terceiro, não nosso.
+- Os scripts de página e vídeo do portfólio (`portfolio/`), os de câmbio, certidão e catarata, e as
+  ferramentas do Escritório (`sistema/trello_gestao.py`, `sistema/caixa_empresa.py`, `sistema/monitor_tarefas/`)
+  não são da captação. Eles esperam um repositório próprio do Escritório, que é decisão do Ramon.
+- `sistema/carga_mapa/` foi movido para o contato por outra frente, na PR #4 (`carga/mapa-publico`).
