@@ -146,3 +146,19 @@ def test_dtb_sem_municipio_da_uf_e_erro(tmp_path):
     _zip_dtb(tmp_path / "DTB_2025.zip")
     with pytest.raises(ValueError, match="AC"):
         ibge.municipios_da_dtb(tmp_path / "DTB_2025.zip", "AC")
+
+
+def test_fernando_de_noronha_entra_sem_prefeitura_e_outro_codigo_continua_erro(tmp_path):
+    (tmp_path / "ibge").mkdir()
+    (tmp_path / "ibge" / "municipios_PE.json").write_text(json.dumps([
+        {"id": 2605459, "nome": "Fernando de Noronha", "regiao-imediata": {"nome": "Recife"}},
+        {"id": 2611606, "nome": "Recife", "regiao-imediata": {"nome": "Recife"}},
+    ]))
+    (tmp_path / "ibge" / "siconfi_entes.json").write_text(json.dumps({"items": [
+        {"cod_ibge": 2611606, "uf": "PE", "esfera": "M", "populacao": 1500000, "cnpj": "10565000000192"}]}))
+    noronha, recife = ibge.ler_municipios("PE", tmp_path)
+    assert (noronha["ibge"], noronha["populacao"], noronha["cnpj_prefeitura"]) == ("2605459", None, None)
+    assert recife["cnpj_prefeitura"] == "10565000000192"
+    (tmp_path / "ibge" / "siconfi_entes.json").write_text(json.dumps({"items": []}))
+    with pytest.raises(ValueError, match="2611606"):
+        ibge.ler_municipios("PE", tmp_path)

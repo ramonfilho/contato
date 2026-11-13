@@ -32,6 +32,9 @@ URL_DTB = "https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territ
 VARIAVEL_ORIGEM = "CONTATO_IBGE_ORIGEM"
 LIMITE_API_S = 20.0
 _TABELA = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+# Fernando de Noronha é distrito estadual de Pernambuco: está na lista do IBGE, não tem prefeitura e por isso não está
+# no Siconfi. Entra sem população e sem CNPJ, e qualquer outro código fora do Siconfi continua sendo erro.
+SEM_PREFEITURA = {"2605459"}
 FONTE = "ibge"
 
 
@@ -126,6 +129,8 @@ def ler_municipios(uf: str, pasta: Path) -> list[dict]:
     for item in json.loads(localidades.read_text(encoding="utf-8")):
         ibge = str(item["id"])
         ente = entes.get(ibge)
+        if ente is None and ibge in SEM_PREFEITURA:
+            ente = {}
         if ente is None:
             raise ValueError(f"o municipio {ibge} {item['nome']} do IBGE nao esta no Siconfi")
         regiao = item.get("regiao-imediata") or {}
