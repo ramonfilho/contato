@@ -85,3 +85,32 @@ variable "dia_mensal" {
   type        = number
   default     = 16
 }
+
+variable "glue_versao" {
+  description = "A versão do Glue do filtro da Receita. 6.0 é Spark 4.1.1, Python 3.13 e Java 17, a mesma do pyspark do requirements.txt."
+  type        = string
+  default     = "6.0"
+}
+
+variable "glue_trabalhadores" {
+  description = "Quantos trabalhadores G.1X (1 DPU cada) o job da Receita usa. 2 é o mínimo do Glue."
+  type        = number
+  default     = 2
+}
+
+variable "glue_classe" {
+  description = "STANDARD (US$ 0,308 por DPU-hora no 6.0) ou FLEX (US$ 0,203, começa quando houver máquina sobrando)."
+  type        = string
+  default     = "STANDARD"
+
+  validation {
+    condition     = contains(["STANDARD", "FLEX"], var.glue_classe)
+    error_message = "A classe é STANDARD ou FLEX."
+  }
+}
+
+variable "glue_teto_minutos" {
+  description = "O tempo máximo de uma execução do job da Receita. Passou disso, o Glue para e não cobra mais."
+  type        = number
+  default     = 60
+}

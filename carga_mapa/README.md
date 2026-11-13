@@ -10,7 +10,7 @@ A decisão de cada peça, as frases dele e o custo estão registrados no projeto
 
 **O que acontece.**
 1. O laço (`laco.py`, função Lambda) lê só o fim da lista de compras do dia no PNCP, a partir do cursor guardado no S3. O PNCP não avisa nada (as 12 rotas da API são consulta), então o evento nasce aqui: cada compra nova que ainda aceita proposta vira o evento `compra.aberta` no barramento do EventBridge.
-2. A varredura (`fontes.py`, contêiner no Fargate) roda os comandos que o repositório contato já tem (`contato.fontes.<fonte>` e `contato.jobs.carga_fontes`), uma UF por vez, nas 27 UFs.
+2. A varredura (`fontes.py`, contêiner no Fargate) roda os comandos que o repositório contato já tem (`contato.fontes.<fonte>` e `contato.jobs.carga_fontes`), uma UF por vez, nas 27 UFs. Na varredura mensal, o filtro da Receita sai do contêiner: `receita_nuvem.py` regrava os 20 zips em pedaços UTF-8 no S3, o job do Glue (`receita_spark.py`) filtra as 27 UFs numa passada só, e o filtrado desce para a mesma pasta que a carga lê.
 3. A reserva diária (`laco.handler_reconciliacao`) relê o dia de ontem inteiro no PNCP e fecha o que o laço não viu.
 4. O dbt (`dbt/`) recalcula as tabelas derivadas depois da carga do dia.
 
@@ -25,27 +25,35 @@ A decisão de cada peça, as frases dele e o custo estão registrados no projeto
 | `evento.py` | A regra da compra aberta (tem data de encerramento e ela não passou) e o evento `compra.aberta` |
 | `armazem.py` | O arquivo bruto e o cursor: uma pasta no teste e o S3 na nuvem |
 | `fontes.py` | O laço das 27 UFs em volta dos comandos do contato, o envio do bruto ao S3 e a chamada do dbt |
-| `terraform/` | Bucket, dois repositórios de imagem, barramento, regra, as duas Lambdas, relógio, alarme, cluster e tarefa do Fargate, papéis e os dois fluxos do Airflow |
+| `receita_spark.py` | O job do Glue (Spark 4.1.1): o filtro da Receita das 27 UFs numa passada, com os mesmos arquivos, byte a byte, que `contato.fontes.receita.preparar` grava |
+| `receita_nuvem.py` | O lado do contêiner: zip para pedaços UTF-8 de 2 milhões de linhas no S3, a chamada do job, a espera e a descida do filtrado |
+| `spark_local.py` | O Spark local do teste e da prova, com heap de 1 GB e o Java abaixo de 2 GB. Não vai para a nuvem |
+| `terraform/` | Bucket, dois repositórios de imagem, barramento, regra, as duas Lambdas, relógio, alarme, cluster e tarefa do Fargate, o job do Glue da Receita (`glue.tf`), papéis e os dois fluxos do Airflow |
 | `fluxos/` | Os dois fluxos do Airflow em YAML, que o Terraform preenche e manda para o S3 |
 | `dbt/` | O projeto dbt: `cobertura_uf` (quanto do Brasil a carga cobriu) e `calendario_cidade` (a visão da migração 0001, portada) |
 | `Dockerfile` | Uma receita e duas imagens arm64: `laco` (Lambda) e `fontes` (Fargate, com o pacote contato e o dbt) |
 
-O teste fica em `tests/test_carga_mapa.py`, ao lado dos outros testes do repositório contato.
+Os testes ficam em `tests/test_carga_mapa.py` e `tests/test_receita_spark.py`, ao lado dos outros testes do repositório contato. A prova com dado real da Receita fica em `analises/receita_spark_prova.py`.
 
 ## Como testar no Mac, sem AWS
 
 ```
 cd <raiz do clone do contato>
-python3 -m pytest tests/test_carga_mapa.py -q
+python3 -m pytest tests/test_carga_mapa.py tests/test_receita_spark.py -q
 python3 -m carga_mapa.laco /tmp/rodada_pncp 30
 ```
 
-O primeiro comando roda 30 testes sem rede. O segundo lê o PNCP de verdade, guarda o bruto e o cursor na pasta e mostra quantos eventos sairiam, sem mandar nada a lugar nenhum.
+O primeiro comando roda 37 testes sem rede (os 6 do Spark pedem o Java 17, `brew install openjdk@17`, e no Mac sem Java eles são pulados). O segundo lê o PNCP de verdade, guarda o bruto e o cursor na pasta e mostra quantos eventos sairiam, sem mandar nada a lugar nenhum.
 
 O que foi conferido em 13/11/2026:
 - Os 30 testes passaram, e o `ruff` não achou nada nos arquivos desta pasta.
 - O `terraform validate` passou numa cópia fora do projeto, com os provedores aws 6.73.0 e awscc 1.110.0, sem credencial e sem tocar na conta.
 - A rodada local das 12:34 leu as 24 páginas do dia em 69 segundos (1.163 dispensas do Brasil, 291 ainda abertas), e a rodada seguinte custou 1 pedido e não trouxe nada repetido.
+
+O que foi conferido no filtro da Receita em Spark, também em 13/11/2026:
+- Os 6 testes de `tests/test_receita_spark.py` gravam os 48 arquivos de 4 UFs com os mesmos bytes do filtro Python, em zips sintéticos com acento, aspas dobradas, `;` dentro de campo, linha quebrada, CRLF e CNPJ repetido em duas partes.
+- A prova com dado real (`analises/receita_spark_prova.py`, mês 2026-10) montou uma amostra de 31.163 linhas, tirada em fluxo do começo dos Estabelecimentos 1 a 3 e das Empresas 1 e 2, sem ler a base inteira. Os 324 arquivos das 27 UFs saíram iguais byte a byte (387 estabelecimentos alvo, 141 empresas achadas), com o Spark local a 785 MB de pico de memória somando o Java e os trabalhadores Python.
+- O `terraform validate` passou de novo com o `glue.tf`, numa cópia fora do projeto e sem credencial.
 
 O que ainda **não** foi conferido: o YAML dos fluxos aceito pelo Airflow sem servidor, porque o serviço não abre no plano gratuito da conta (seção abaixo).
 
@@ -54,7 +62,8 @@ O que ainda **não** foi conferido: o YAML dos fluxos aceito pelo Airflow sem se
 O estado do Terraform fica em `~/sistemas/carga_mapa/terraform.tfstate`, fora do git e fora da sala, e entra no init: `terraform init -backend-config="path=$HOME/sistemas/carga_mapa/terraform.tfstate"`. A ordem foi a da primeira versão deste README: o `apply` sem imagem (26 recursos), as duas imagens arm64 no ECR e o `apply` com as imagens (mais 13).
 
 - **Criado:** o bucket, os dois repositórios de imagem, o barramento com a regra e o log da `compra.aberta`, as duas Lambdas, o relógio de 15 minutos, o alarme, o cluster e a tarefa do Fargate, os papéis e os dois YAML dos fluxos no S3.
-- **Não criado:** os dois fluxos do Airflow sem servidor. O serviço respondeu `SubscriptionRequiredException`, porque a conta está no plano gratuito da AWS (créditos até 02/05/2027), e o plano pago é decisão do Ramon. Até lá, um `terraform apply` inteiro termina com erro nesses dois recursos, e a varredura diária só roda à mão, com `aws ecs run-task` na ordem do `fluxos/carga_diaria.yaml.tftpl`.
+- **Não criado, por ordem:** o job do Glue da Receita (`glue.tf`), porque a ordem foi "nada do Spark". Um `terraform apply` sem `-target` cria o job, e por isso o próximo apply desta pasta precisa da palavra do Ramon sobre ele.
+- **Não criado, por bloqueio:** os dois fluxos do Airflow sem servidor. O serviço respondeu `SubscriptionRequiredException`, porque a conta está no plano gratuito da AWS (créditos até 02/05/2027), e o plano pago é decisão do Ramon. Até lá, um `terraform apply` inteiro termina com erro nesses dois recursos, e a varredura diária só roda à mão, com `aws ecs run-task` na ordem do `fluxos/carga_diaria.yaml.tftpl`.
 - **Usuário restrito do banco:** a tarefa do Fargate roda com `CONTATO_BANCO_RESTRITO=1`, que abre o banco sem bootstrap nem migração. As permissões de escrita do `contato_lambda` saem de `python -m carga_mapa.permissoes`, rodado uma vez com a URL do dono.
 - **IBGE:** a API de localidades do IBGE não responde de us-east-1, e a tarefa roda com `CONTATO_IBGE_ORIGEM=dtb`, que lê os municípios do zip da DTB no geoftp do IBGE.
 
@@ -66,7 +75,7 @@ A prova de 13/11/2026:
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.
-- **Receita em uma passada.** O filtro de hoje passa pelos 21 zips uma vez por UF. A passada única para as 27 UFs é mudança do repositório contato, e vem antes da primeira carga mensal.
+- **Receita no Glue.** A passada única das 27 UFs existe desde 13/11/2026 (`receita_spark.py`) e saiu igual ao filtro Python na amostra real. A duração e o custo na base inteira só se medem depois do apply, e o job começa com 2 trabalhadores G.1X, na classe STANDARD e com teto de 60 minutos (variáveis `glue_*`). Um registro de Empresas com quebra de linha dentro de aspas é o único caso em que as duas leituras podem diferir, e o job conta esses casos em `diagnostico_spark.json`. O job não foi criado em 13/11/2026, porque a ordem do Ramon para a criação foi "nada do Spark", e o `glue.tf` entrou na main depois do apply.
 - **SAPL por UF.** O `coletar` lê cada UF por até 500 segundos, e por isso o fluxo diário tem 7 tarefas de até 5 UFs. Em 13/11/2026 as 7 tarefas levaram de 77 segundos (Norte 1) a 4 minutos e 48 segundos (Sudeste).
 - **Fluxos do Airflow.** Os dois fluxos esperam o plano pago da conta, decisão do Ramon. Sem eles, a varredura diária e a mensal não rodam sozinhas.
 - **SAPL no arquivo bruto.** As 7 tarefas gravam o mesmo `sapl/resultado.json` no S3 do dia, e fica só o da última. Os CSV por UF e o banco não perdem nada.

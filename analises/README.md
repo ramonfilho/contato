@@ -39,6 +39,15 @@ para o contato (ver `CLAUDE.md`).
 
 Total: 103 scripts.
 
+## Nascidos aqui
+
+Estes não vieram da pasta de trabalho. Eles nasceram numa sala do repositório, pelo `scripts/feature-start.sh`.
+
+- `receita_spark_prova.py` (13/11/2026): a prova de que o job do Glue da Receita (`carga_mapa/receita_spark.py`)
+  grava os mesmos bytes que o filtro Python. Ele monta em fluxo uma amostra real de até 50 mil linhas do cadastro
+  de CNPJ, roda os dois filtros para as 27 UFs, com o Spark local abaixo de 2 GB, compara arquivo por arquivo e
+  apaga a amostra. A primeira rodada, no mês 2026-10, deu 324 arquivos iguais em 31.163 linhas.
+
 ## Segurados na pasta de trabalho
 
 Estes scripts ficaram fora porque o texto deles tem e-mail, telefone, CPF ou cara de segredo, e dado

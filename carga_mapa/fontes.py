@@ -13,10 +13,11 @@ O que acontece:
 4- a opção dbt não baixa nada: ela abre a URL do banco em variáveis e chama o `dbt build` das tabelas derivadas.
 Saída: uma linha de JSON com os comandos que rodaram, os que falharam e os arquivos enviados, e código 1 quando algo falhou.
 
-O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. A coleta do SAPL e a carga da Receita
-leem a lista de municípios do IBGE no disco, e cada fonte roda num contêiner à parte, então essas duas baixam o IBGE de
-novo antes (ibge/municipios_<UF>.json, a DTB guardada uma vez só). O filtro da Receita passa pelos zips
-uma vez por UF, e a passada única para as 27 UFs é uma mudança do repositório contato que ainda não existe.
+O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. A Receita é filtrada no Glue, numa
+passada só para as 27 UFs: o `carga_mapa.receita_nuvem` extrai os zips para o S3, roda o job do Spark e baixa o filtrado
+para a pasta, antes da carga. A coleta do SAPL e a carga da Receita leem a lista de municípios do IBGE no disco, e cada
+fonte roda num contêiner à parte, então essas duas baixam o IBGE de novo antes (ibge/municipios_<UF>.json, a DTB
+guardada uma vez só).
 """
 from __future__ import annotations
 
@@ -58,10 +59,10 @@ def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] = UFS, mes
     ibge = [[PY, "-m", "contato.fontes.ibge", "baixar", "--uf", uf, "--pasta-dados", pasta] for uf in ufs]
     if fonte == "tse":  # os dois zips são nacionais, então o download roda uma vez
         lista.append(modulo + ["baixar", "--uf", ufs[0], "--pasta-dados", pasta])
-    elif fonte == "receita":  # os 21 zips também são nacionais, e o filtro é por UF
+    elif fonte == "receita":  # os 21 zips também são nacionais, e o filtro das 27 UFs roda no Glue numa passada só
         lista.append(modulo + ["baixar", "--uf", ufs[0], "--mes", mes, "--pasta-dados", pasta])
         lista += ibge
-        lista += [modulo + ["filtrar", "--uf", uf, "--mes", mes, "--pasta-dados", pasta] for uf in ufs]
+        lista.append([PY, "-m", "carga_mapa.receita_nuvem", "--mes", mes, "--pasta", pasta, "--ufs", ",".join(ufs)])
     elif fonte == "sapl":  # o coletar acha as câmaras pelos nomes dos municípios do IBGE
         lista += ibge
         lista += [modulo + ["coletar", "--uf", uf, "--pasta-dados", pasta] for uf in ufs]
@@ -112,8 +113,8 @@ def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] = UF
           executar: Callable[[list[str]], int] = subprocess.call) -> dict:
     """Download, envio do bruto e carga. O envio acontece depois do último download e antes da primeira carga."""
     lista = comandos(fonte, pasta, hoje, ufs, mes)
-    downloads = [c for c in lista if c[2].startswith("contato.fontes.")]
     cargas = [c for c in lista if c[2] == "contato.jobs.carga_fontes"]
+    downloads = [c for c in lista if c not in cargas]  # o download, e na Receita também o filtro no Glue
     falhas: list[str] = []
 
     def roda(grupo: list[list[str]]) -> None:

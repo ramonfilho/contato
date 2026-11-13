@@ -323,8 +323,11 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     sapl = fontes.comandos("sapl", "/d", date(2026, 11, 13))
     assert len(sapl) == 27 * 3 and sapl[0][2:4] == ["contato.fontes.ibge", "baixar"] and sapl[27][3] == "coletar"
     receita = fontes.comandos("receita", "/d", date(2026, 11, 13))
-    assert len(receita) == 1 + 27 + 27 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
-    assert receita[1][2] == "contato.fontes.ibge" and receita[28][3] == "filtrar"
+    assert len(receita) == 1 + 27 + 1 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
+    # a carga da Receita lê os municípios do IBGE no disco, e o filtro das 27 UFs roda no Glue numa passada só
+    assert receita[1][2] == "contato.fontes.ibge"
+    assert receita[28] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
+                           "--ufs", ",".join(fontes.UFS)]
     assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27
     dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
     assert dom[0][3:6] == ["coletar", "--desde", "2026-11-12"] and dom[1][-4:] == ["--uf", "MG", "--desde", "2026-11-12"]
@@ -432,3 +435,18 @@ def test_terraform_nasce_com_o_laco_de_15_minutos_e_log_de_14_dias():
     assert re.search(r'variable "dias_de_log" \{[^}]*default\s*=\s*14\b', variaveis, re.DOTALL)
     for proibido in ("aws_nat_gateway", "aws_eks_cluster", "aws_mwaa_environment", "aws_msk", "google"):
         assert proibido not in principal
+
+
+def test_glue_da_receita_usa_a_versao_do_pyspark_local_e_o_minimo_de_trabalhadores():
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "glue_versao" \{[^}]*default\s*=\s*"6\.0"', variaveis, re.DOTALL)
+    assert re.search(r'variable "glue_trabalhadores" \{[^}]*default\s*=\s*2\b', variaveis, re.DOTALL)
+    # O Glue 6.0 roda o Spark 4.1.1 (docs.aws.amazon.com/glue/latest/dg/release-notes.html, lida em 13/11/2026)
+    requisitos = (PASTA.parent / "requirements.txt").read_text(encoding="utf-8")
+    assert re.search(r"^pyspark==4\.1\.1$", requisitos, re.MULTILINE)
+    glue = (PASTA / "terraform" / "glue.tf").read_text(encoding="utf-8")
+    assert 'source = local.script_glue' in glue and '"../receita_spark.py"' not in glue
+    assert "receita_spark.py" in glue and 'worker_type       = "G.1X"' in glue
+    # o contêiner da varredura chama o job pelo nome e leva os dois arquivos novos na imagem
+    assert 'name = "CARGA_GLUE_JOB"' in (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    assert "receita_nuvem.py receita_spark.py" in (PASTA / "Dockerfile").read_text(encoding="utf-8")
