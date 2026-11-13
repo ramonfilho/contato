@@ -12,13 +12,17 @@ O que acontece:
    s3://<balde>/receita/mes=<mês>/filtrado/. O contêiner espera o fim, de minuto em minuto, por até 3 horas.
 3- o filtrado desce para <pasta>/receita/filtrado, onde `contato.jobs.carga_fontes` o lê, como se o filtro Python
    tivesse rodado ali.
-Saída: uma linha de JSON com as linhas e os pedaços de cada zip, o estado do job e os arquivos baixados. Código 1 quando o
-job não termina em SUCCEEDED.
+Saída: uma linha de JSON com as linhas e os pedaços de cada zip, o estado do job, os arquivos baixados e o resumo SHA-256
+do filtrado. Código 1 quando o job não termina em SUCCEEDED.
+
+Com --entrada-de <mês>, o passo 1 não roda: o job lê os pedaços que já estão em s3://<balde>/receita/mes=<mês>/utf8/ e
+grava em receita/mes=<--mes>/filtrado/. É assim que o contêiner prova a cadeia com a amostra que ficou no bucket.
 """
 from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -104,41 +108,68 @@ def esperar_job(glue, job: str, execucao: str, dormir: Callable[[float], None] =
         esperado += intervalo_s
 
 
+def contar_prefixo(s3, balde: str, prefixo: str) -> int:
+    return sum(len(pagina.get("Contents", []))
+               for pagina in s3.get_paginator("list_objects_v2").paginate(Bucket=balde, Prefix=prefixo))
+
+
+def resumo_sha(pasta: Path, nomes: list[str]) -> str:
+    """Um SHA-256 só para o filtrado inteiro: nome e SHA-256 de cada arquivo, na ordem dos nomes. É a mesma conta de
+    analises/receita_glue_prova.py, então o resumo do contêiner se compara com o da prova de 13/11/2026."""
+    h = hashlib.sha256()
+    for nome in nomes:
+        h.update(nome.encode() + b"\0" + hashlib.sha256((pasta / nome).read_bytes()).digest())
+    return h.hexdigest()
+
+
 def nuvem(mes: str, pasta: Path, balde: str, job: str, ufs: tuple[str, ...] = UFS, s3=None, glue=None,
           dormir: Callable[[float], None] = time.sleep, linhas_por_pedaco: int = LINHAS_POR_PEDACO,
-          intervalo_s: int = 60) -> dict:
+          intervalo_s: int = 60, entrada_de: str | None = None) -> dict:
     """Os três passos. s3 e glue são clientes do boto3, trocados por falsos no teste. intervalo_s é a espera entre
-    duas consultas ao estado do job (60 na varredura mensal, menos na prova da amostra)."""
+    duas consultas ao estado do job (60 na varredura mensal, menos na prova da amostra). entrada_de é o mês de uma
+    entrada que já está no S3 (receita/mes=<entrada_de>/utf8/): com ele, o passo 1 não roda, nenhum zip é lido e o job
+    lê esses pedaços. Serve à prova da cadeia pelo contêiner com a amostra que ficou no bucket."""
     if s3 is None or glue is None:
         import boto3
 
         s3 = s3 or boto3.client("s3")
         glue = glue or boto3.client("glue")
     base = f"receita/mes={mes}"
-    apagar_prefixo(s3, balde, f"{base}/utf8/")
     apagar_prefixo(s3, balde, f"{base}/filtrado/")
-    with tempfile.TemporaryDirectory() as tmp:
-        def subir(caminho: Path, tipo: str) -> None:
-            s3.upload_file(str(caminho), balde, f"{base}/utf8/{tipo}/{caminho.name}")
-            caminho.unlink()
+    if entrada_de is None:
+        apagar_prefixo(s3, balde, f"{base}/utf8/")
+        with tempfile.TemporaryDirectory() as tmp:
+            def subir(caminho: Path, tipo: str) -> None:
+                s3.upload_file(str(caminho), balde, f"{base}/utf8/{tipo}/{caminho.name}")
+                caminho.unlink()
 
-        extraido = extrair(Path(pasta) / "receita", Path(tmp), linhas_por_pedaco, subir)
+            extraido = extrair(Path(pasta) / "receita", Path(tmp), linhas_por_pedaco, subir)
+        entrada = f"{base}/utf8"
+    else:
+        entrada = f"receita/mes={entrada_de}/utf8"
+        pedacos = contar_prefixo(s3, balde, f"{entrada}/")
+        if not pedacos:
+            raise ValueError(f"nenhum pedaço em s3://{balde}/{entrada}/")
+        extraido = {"reusado": entrada, "pedacos": pedacos}
     execucao = glue.start_job_run(JobName=job, Arguments={
-        "--entrada": f"s3://{balde}/{base}/utf8",
+        "--entrada": f"s3://{balde}/{entrada}",
         "--saida": f"s3://{balde}/{base}/filtrado",
         "--ufs": ",".join(ufs),
     })["JobRunId"]
     estado = esperar_job(glue, job, execucao, dormir, intervalo_s=intervalo_s)
     baixados: list[str] = []
+    destino = Path(pasta) / "receita" / "filtrado"
     if estado == "SUCCEEDED":
-        destino = Path(pasta) / "receita" / "filtrado"
         destino.mkdir(parents=True, exist_ok=True)
         for pagina in s3.get_paginator("list_objects_v2").paginate(Bucket=balde, Prefix=f"{base}/filtrado/"):
             for objeto in pagina.get("Contents", []):
                 nome = objeto["Key"].rsplit("/", 1)[-1]
                 s3.download_file(balde, objeto["Key"], str(destino / nome))
                 baixados.append(nome)
-    return {"extraido": extraido, "job": job, "execucao": execucao, "estado": estado, "baixados": len(baixados)}
+    nomes = sorted(n for n in baixados if n != "diagnostico_spark.json")
+    return {"extraido": extraido, "job": job, "execucao": execucao, "estado": estado, "baixados": len(baixados),
+            "bytes_baixados": sum((destino / n).stat().st_size for n in baixados),
+            "sha256_filtrado": resumo_sha(destino, nomes) if nomes else None}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -146,9 +177,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mes", required=True)
     parser.add_argument("--pasta", required=True)
     parser.add_argument("--ufs", default=",".join(UFS))
+    parser.add_argument("--entrada-de", default=None,
+                        help="mês de uma entrada que já está no S3: o job lê receita/mes=<este>/utf8 e nenhum zip é lido")
+    parser.add_argument("--intervalo-s", type=int, default=60, help="espera entre duas consultas ao estado do job")
     args = parser.parse_args(argv)
     ufs = tuple(u.strip().upper() for u in args.ufs.split(",") if u.strip())
-    resumo = nuvem(args.mes, Path(args.pasta), os.environ["CARGA_BALDE"], os.environ["CARGA_GLUE_JOB"], ufs)
+    resumo = nuvem(args.mes, Path(args.pasta), os.environ["CARGA_BALDE"], os.environ["CARGA_GLUE_JOB"], ufs,
+                   intervalo_s=args.intervalo_s, entrada_de=args.entrada_de)
     print(json.dumps({"receita_nuvem": resumo}, ensure_ascii=False), flush=True)
     return 0 if resumo["estado"] == "SUCCEEDED" else 1
 
