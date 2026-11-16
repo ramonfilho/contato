@@ -9,8 +9,11 @@
 # tem candidatos no DF, e desde a 0.5.4 a venda guarda o presidente e o vice-presidente, que o TSE grava no BR. Este
 # YAML sobe junto com a imagem 0.5.4: a imagem 0.1.4 lê só a municipal e para no DF com KeyError. O contêiner sai com o
 # maior código dos dois comandos. O MWAA Serverless ignora trigger_rule, por isso a ordem fica no comando.
+# Cada comando tem um teto de tempo (timeout, variáveis teto_receita_horas e teto_tse_horas do Terraform). O comando
+# que passa do teto para com o código 124, e o -k 60 mata o que não parou 60 segundos depois. O contêiner que sai com
+# código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro (terraform/alerta.tf).
 # A nova tentativa (retries) sobe o contêiner de novo quando o pedido ao ECS falha. Como o fluxo não espera o fim, a
-# falha dentro do contêiner aparece só no log do ECS, na linha de JSON varredura.
+# falha dentro do contêiner aparece no log do ECS, na linha de JSON varredura, e no e-mail do alerta.
 carga_mapa_mensal:
   dag_id: carga_mapa_mensal
   schedule: cron(0 ${hora_utc} ${dia_mensal} * ? *)
@@ -26,7 +29,7 @@ carga_mapa_mensal:
       overrides:
         containerOverrides:
           - name: fontes
-            command: ["sh", "-c", "python -m carga_mapa.fontes receita; receita=$?; python -m carga_mapa.fontes tse --pasta /tmp/dados_tse; tse=$?; exit $((receita > tse ? receita : tse))"]
+            command: ["sh", "-c", "timeout -k 60 ${teto_receita} python -m carga_mapa.fontes receita; receita=$?; timeout -k 60 ${teto_tse} python -m carga_mapa.fontes tse --pasta /tmp/dados_tse; tse=$?; exit $((receita > tse ? receita : tse))"]
       network_configuration:
         awsvpcConfiguration:
           subnets: ${subredes_json}
