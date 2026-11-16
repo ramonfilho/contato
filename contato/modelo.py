@@ -57,6 +57,7 @@ from contato import config, db, limite
 from contato import registro as registro_runs  # o módulo: o nome registro fica para o parâmetro
 
 CAMINHO_PRECOS = Path(__file__).with_name("precos_modelo.json")
+CAMINHO_COPY_VENDA = Path(__file__).with_name("texto") / "copy_venda.md"
 URL_API = "https://api.anthropic.com"
 TEMPO_MAXIMO_S = 60
 HAIKU = "claude-haiku-5-5"
@@ -552,18 +553,27 @@ def relatorio_da_prova(cfg: config.Config, reg: registro_runs.Registro, cliente:
 
 
 # A prova do Sonnet e do lote (--sonnet e --lote), que até 16/11/2026 era o script analises/modelo_sonnet_lote_prova.py.
-# Os dois textos são de teste, com município fictício, sem pessoa, sem preço e sem prazo, e vão sem bloco fixo.
+# Os dois textos são de teste, com cidade fictícia e sem pessoa. As regras da copy (preço, prazo, links, o nome do
+# produto e o fim na conversa de 20 minutos) vão no bloco fixo, lido de contato/texto/copy_venda.md, o mesmo arquivo
+# que o redator (tarefa 11) vai usar. A Câmara entra na prova do Sonnet porque a única página de apresentação que
+# existe é a das Câmaras, e o link da resposta tem de ser real.
 TEXTO_PROVA_SONNET = (
-    "Mensagem de teste do gateway, sem destinatário real. Um servidor de uma prefeitura fictícia escreveu: "
-    "\"Recebi a apresentação. Vocês têm um material curto explicando como funciona a implantação?\" "
-    "Escreva a resposta da Bring Data em português, com no máximo três frases, sem prometer prazo nem preço."
+    "Mensagem de teste do gateway, sem destinatário real. Um servidor da Câmara Municipal de uma cidade fictícia "
+    "respondeu à nossa mensagem: \"Boa tarde. Vocês têm uma apresentação desse sistema? Pode me mandar o link?\" "
+    "Escreva a resposta da Bring Data, com no máximo três frases."
 )
 TEXTO_PROVA_LOTE = (
-    "Mensagem de teste do gateway, sem destinatário real. Escreva, em português e com no máximo três frases, uma "
-    "primeira mensagem curta para a secretaria de administração de um município fictício, apresentando um "
-    "atendimento automático ao cidadão. Não use nome de pessoa, preço nem prazo."
+    "Mensagem de teste do gateway, sem destinatário real. Escreva, com no máximo três frases, a primeira mensagem por "
+    "e-mail para a secretaria de administração de um município fictício, apresentando o AI Assistant da Bring Data "
+    "para o atendimento ao cidadão. Não use nome de pessoa."
 )
 ID_DO_PEDIDO_DA_PROVA = "t1"
+
+
+def bloco_copy_venda() -> str:
+    """As regras da copy dos materiais de apresentação, mandadas como bloco fixo nas provas do Sonnet e do lote. O
+    arquivo mora no pacote, e o zip da Lambda copia o pacote inteiro."""
+    return CAMINHO_COPY_VENDA.read_text(encoding="utf-8")
 
 
 def custo_pela_tabela(nome_modelo: str, uso: Uso, *, lote: bool, precos: dict | None = None) -> float:
@@ -648,8 +658,11 @@ def _relatorio_conferido(
 
 
 def relatorio_da_prova_sonnet(cfg: config.Config, reg: registro_runs.Registro, cliente: anthropic.Anthropic) -> dict:
-    """Uma chamada normal ao Sonnet (escrever_resposta) e a linha de runs lida de volta e conferida."""
-    r = chamar(cfg, "escrever_resposta", TEXTO_PROVA_SONNET, cliente=cliente, registro=reg)
+    """Uma chamada normal ao Sonnet (escrever_resposta), com as regras da copy no bloco fixo, e a linha de runs lida
+    de volta e conferida."""
+    r = chamar(
+        cfg, "escrever_resposta", TEXTO_PROVA_SONNET, bloco_fixo=bloco_copy_venda(), cliente=cliente, registro=reg
+    )
     return _relatorio_conferido(
         "sonnet",
         texto=r.texto,
@@ -703,7 +716,12 @@ def relatorio_da_prova_lote(
     comeco = time.monotonic()
     if lote_id is None:
         submetido = chamar(
-            cfg, "escrever_abordagem", {ID_DO_PEDIDO_DA_PROVA: TEXTO_PROVA_LOTE}, cliente=cliente, registro=reg
+            cfg,
+            "escrever_abordagem",
+            {ID_DO_PEDIDO_DA_PROVA: TEXTO_PROVA_LOTE},
+            bloco_fixo=bloco_copy_venda(),
+            cliente=cliente,
+            registro=reg,
         )
         lote_id = submetido.lote_id
         print(f"[prova] lote {lote_id} submetido. Se a espera cair, retome com --lote --lote-id {lote_id}",
