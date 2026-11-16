@@ -114,3 +114,15 @@ variable "glue_teto_minutos" {
   type        = number
   default     = 60
 }
+
+variable "receita_compartilhamento" {
+  description = "O código do link público de download do cadastro de CNPJ (arquivos.receitafederal.gov.br/index.php/s/<código>), publicado no conjunto de dados da Receita no dados.gov.br. O download da Receita manda esse código como usuário do Basic (contato/fontes/receita.py), e sem ele a Receita para no primeiro zip. É público, então fica aqui e na definição da tarefa, sem parâmetro no SSM."
+  type        = string
+  default     = "gn672Ad4CF8N6TK"
+}
+
+variable "dias_dos_pedacos_receita" {
+  description = "Depois de quantos dias o S3 apaga a extração mensal da Receita (receita/mes=<mês>/). Com 35, a extração de um mês ainda está no bucket quando a rodada do mês seguinte começa, no dia var.dia_mensal."
+  type        = number
+  default     = 35
+}

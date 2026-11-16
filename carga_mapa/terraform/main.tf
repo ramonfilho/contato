@@ -29,6 +29,28 @@ resource "aws_s3_bucket_public_access_block" "dados" {
   restrict_public_buckets = true
 }
 
+# A extração mensal da Receita (receita/mes=<mês>/) sai do bucket depois de var.dias_dos_pedacos_receita dias. A pasta
+# tem os pedaços UTF-8 que o contêiner extrai dos zips (utf8/), que são quase todo o volume, e o filtrado e o diagnóstico
+# do job do Glue, que o contêiner baixa na mesma rodada e que também sobem para bruto/receita/. Sem a regra, cada mês
+# somaria uma pasta nova. A expiração não cobra pedido no S3, e o bucket não tem versionamento, então o objeto expirado
+# sai de vez.
+resource "aws_s3_bucket_lifecycle_configuration" "dados" {
+  bucket = aws_s3_bucket.dados.id
+
+  rule {
+    id     = "apaga-a-extracao-mensal-da-receita"
+    status = "Enabled"
+
+    filter {
+      prefix = "receita/mes="
+    }
+
+    expiration {
+      days = var.dias_dos_pedacos_receita
+    }
+  }
+}
+
 # ---------- as imagens Docker ----------
 
 resource "aws_ecr_repository" "imagem" {

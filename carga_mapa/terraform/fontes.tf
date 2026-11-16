@@ -174,7 +174,10 @@ resource "aws_ecs_task_definition" "fontes" {
       { name = "CONTATO_IBGE_ORIGEM", value = "dtb" },
       { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
       { name = "CARGA_DBT_PASTA", value = "/app/dbt" },
-      { name = "CARGA_GLUE_JOB", value = local.nome_glue }
+      { name = "CARGA_GLUE_JOB", value = local.nome_glue },
+      # O código do link público da Receita, que o download dos zips pede. Até a revisão 6 a tarefa não tinha esta
+      # variável, e a Receita só rodava à mão, com o código passado na execução.
+      { name = "CONTATO_RECEITA_COMPARTILHAMENTO", value = var.receita_compartilhamento }
     ]
     secrets = [
       { name = "CONTATO_VENDA_BANCO_URL", valueFrom = local.arn_banco_url }
@@ -274,26 +277,35 @@ resource "aws_iam_role_policy" "fluxo" {
   policy = data.aws_iam_policy_document.fluxo[0].json
 }
 
+locals {
+  definicao_fluxo = {
+    for nome, arquivo in local.fluxos : nome => templatefile("${path.module}/../fluxos/${arquivo}", {
+      cluster       = aws_ecs_cluster.carga.name
+      tarefa        = local.nome_fontes
+      subredes_json = jsonencode(data.aws_subnets.padrao.ids)
+      grupo         = aws_security_group.fontes.id
+      reserva       = local.nome_reserva
+      hora_utc      = var.hora_diaria_utc
+      dia_mensal    = var.dia_mensal
+    })
+  }
+}
+
 resource "aws_s3_object" "fluxo" {
   for_each     = local.com_fontes ? local.fluxos : {}
   bucket       = aws_s3_bucket.dados.id
   key          = "fluxos/${trimsuffix(each.value, ".tftpl")}"
   content_type = "application/yaml"
-  content = templatefile("${path.module}/../fluxos/${each.value}", {
-    cluster       = aws_ecs_cluster.carga.name
-    tarefa        = local.nome_fontes
-    subredes_json = jsonencode(data.aws_subnets.padrao.ids)
-    grupo         = aws_security_group.fontes.id
-    reserva       = local.nome_reserva
-    hora_utc      = var.hora_diaria_utc
-    dia_mensal    = var.dia_mensal
-  })
+  content      = local.definicao_fluxo[each.key]
 }
 
+# O serviço guarda uma cópia do YAML quando o fluxo é criado ou atualizado, e mudar só o arquivo no S3 não muda o fluxo.
+# O resumo MD5 do YAML na descrição faz o Terraform atualizar o fluxo sempre que o YAML muda, e a atualização
+# (UpdateWorkflow) lê o arquivo do S3 de novo e cria uma versão nova do fluxo, com o mesmo ARN.
 resource "awscc_mwaaserverless_workflow" "fluxo" {
   for_each    = local.com_fontes ? local.fluxos : {}
   name        = "${var.prefixo}-${each.key}"
-  description = "Carga do mapa publico, fluxo ${each.key}"
+  description = "Carga do mapa publico, fluxo ${each.key}, definicao ${substr(md5(local.definicao_fluxo[each.key]), 0, 12)}"
   role_arn    = aws_iam_role.fluxo[0].arn
 
   definition_s3_location = {

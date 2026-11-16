@@ -46,3 +46,7 @@ typing-inspection==0.4.5
 # ci.yml aponta o JAVA_HOME para o Java 17 que o runner já traz.
 pyspark==4.1.1
 py4j==0.10.9.9
+# O PyYAML entrou em 16/11/2026 para os testes dos fluxos do Airflow (tests/test_carga_mapa.py, que leem os YAML de
+# carga_mapa/fluxos/). Sem ele, o pytest.importorskip pulava esses testes no Mac e na CI. A versão é a do pip show no
+# Python do Mac no mesmo dia, e o PyPI tem wheel dela para o Linux x86_64 do Python 3.11 da CI.
+PyYAML==6.0.3

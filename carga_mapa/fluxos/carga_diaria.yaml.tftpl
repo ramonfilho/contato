@@ -3,6 +3,8 @@
 # O serviço dá no máximo 1 hora por tarefa, e o SAPL lê cada UF por até 500 segundos, então as 27 UFs vão em 7
 # tarefas de até 5 UFs, lado a lado. A ordem é a que a carga pede: a pessoa precisa do município e do órgão já
 # gravados. A reserva do PNCP é chamada sem esperar, porque a função relê o dia de ontem em até 15 minutos.
+# Toda tarefa tem uma nova tentativa (retries: 1, 5 minutos depois, o retry_delay padrão do serviço): em 13/11/2026
+# a tarefa do Sul falhou uma vez ao baixar a imagem do ECR e passou na segunda.
 carga_mapa_diaria:
   dag_id: carga_mapa_diaria
   schedule: cron(0 ${hora_utc} * * ? *)
@@ -13,6 +15,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -27,6 +30,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -42,6 +46,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -57,6 +62,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -72,6 +78,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -87,6 +94,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -102,6 +110,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -117,6 +126,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -132,6 +142,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
@@ -146,12 +157,14 @@ carga_mapa_diaria:
       operator: airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator
       function_name: ${reserva}
       invocation_type: Event
+      retries: 1
       payload: "{}"
     dbt:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
+      retries: 1
       overrides:
         containerOverrides:
           - name: fontes
