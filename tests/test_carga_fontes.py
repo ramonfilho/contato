@@ -26,26 +26,41 @@ def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
     assert _conta(con, "SELECT COUNT(*) FROM orgao") == 7
     assert _conta(con, "SELECT COUNT(*) FROM orgao WHERE tipo = 'prefeitura'") == 4
     assert _conta(con, "SELECT COUNT(*) FROM municipio WHERE sg_ue_tse IS NOT NULL") == 3
-    assert _conta(con, "SELECT COUNT(*) FROM pessoa") == 9  # 3 prefeitos, 1 vice, 2 vereadores, 1 suplente e 1 não eleito do TSE, e 1 do SAPL
-    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente')") == 2
+    # do TSE de 2024: 3 prefeitos, 1 vice e 2 vereadores. Do TSE de 2022: governador, vice, senador e deputado federal
+    # de Minas. E 1 vereador do SAPL. A venda não guarda suplente nem não eleito (16/11/2026).
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa") == 11
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE uf = 'MG'") == 4
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente')") == 0
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico = 'lideranca'") == 0
     run = con.execute("SELECT job, estado, itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run)[:2] == ("carga_fontes", "ok") and run["itens"] > 0
     marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM meta WHERE chave LIKE '%.ultima_data'")}
-    assert set(marcas) == {"ibge.ultima_data", "receita.ultima_data", "tse_2024.ultima_data", "sapl.ultima_data"}
+    assert set(marcas) == {"ibge.ultima_data", "receita.ultima_data", "tse_2024.ultima_data", "tse_2022.ultima_data",
+                           "sapl.ultima_data"}
     con.close()
 
 
-def test_partido_nao_carrega_orgao_nem_agente_publico(pasta_dados, novo_banco_url, capsys):
+def test_partido_nao_carrega_orgao_e_guarda_todos_os_candidatos(pasta_dados, novo_banco_url, capsys):
     banco = novo_banco_url()
     assert _rodar(pasta_dados, banco, "partido") == 0
     assert "o partido nao carrega orgao da Receita" in capsys.readouterr().out
     con = db.conectar("partido", banco)
     assert _conta(con, "SELECT COUNT(*) FROM orgao") == 0
     papeis = {p for (p,) in con.execute("SELECT DISTINCT papel_publico FROM pessoa")}
-    assert papeis == {"vereador", "suplente", "nao_eleito"}
+    assert papeis == {"prefeito", "vice", "vereador", "suplente", "nao_eleito",
+                      "governador", "vice_governador", "senador", "deputado_federal"}
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE base_legal IS NOT NULL") == 0
     con.close()
+
+
+def test_a_uf_br_traz_o_presidente_so_com_a_fonte_tse(pasta_dados, novo_banco_url):
+    banco = novo_banco_url()
+    assert _rodar(pasta_dados, banco, "partido", "--fonte", "tse", "--uf", "BR") == 0
+    con = db.conectar("partido", banco)
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE uf = 'BR'") == 3  # presidente, vice e o não eleito
+    con.close()
+    with pytest.raises(SystemExit):
+        _rodar(pasta_dados, banco, "partido", "--uf", "BR")
 
 
 @pytest.mark.parametrize("instancia", ["venda", "partido"])

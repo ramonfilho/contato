@@ -105,8 +105,12 @@ repositório, em `~/sistemas/dados_fontes` (ou na pasta de `CONTATO_DADOS`).
     python -m contato.fontes.sapl coletar --uf MG
     python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG
 
-A venda carrega órgãos, prefeito, vice, vereador, suplente e não eleito, e o envio recusa a mensagem de venda para
-o suplente e o não eleito. O partido carrega vereador, suplente e não eleito, e nenhum órgão.
+O TSE entra com duas eleições, a municipal de 2024 e a geral de 2022. A venda carrega os órgãos e só os eleitos que
+ocupam o cargo: prefeito, vice e vereador de 2024, e governador, vice-governador, senador e deputado de 2022, ligados ao
+estado. O partido carrega todo candidato das duas eleições, eleito ou não (prefeito, vice, suplente e não eleito
+incluídos), e nenhum órgão, e o presidente e o vice-presidente vêm com `--fonte tse --uf BR`. O envio continua igual: o
+partido recusa a mensagem para prefeito, vice e os agentes públicos dos órgãos
+(`envio.PAPEIS_NUNCA_NO_PARTIDO`), e a venda para suplente, não eleito e liderança.
 Os passos e as contagens esperadas estão em `docs/runbook.md`.
 
 ## Segredos

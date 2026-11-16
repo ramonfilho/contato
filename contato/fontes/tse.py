@@ -1,8 +1,17 @@
-"""Os candidatos de 2024 e os links de rede social que cada um declarou ao TSE (método, seção 4 e 6).
+"""Os candidatos das eleições do TSE e os links de rede social que cada um declarou (método, seção 4 e 6).
 
 Adaptado de dados/prospeccao/tse_redes_mg.py: aquele script só contava, e este grava nome, SQ_CANDIDATO e link.
-Entrada: consulta_cand_2024.zip e rede_social_candidato_2024.zip, de
+Entrada: consulta_cand_<ano>.zip e rede_social_candidato_<ano>.zip de cada eleição de ELEICOES, de
 https://cdn.tse.jus.br/estatistica/sead/odsele/consulta_cand/ (um CSV por UF dentro de cada zip, em latin-1).
+As eleições são duas: a municipal de 2024 (prefeito, vice e vereador) e a geral de 2022 (presidente, governador,
+senador, deputado federal, estadual e distrital), que entrou em 16/11/2026. Na municipal, o candidato fica ligado à
+cidade ou ao órgão dela. Na geral, ele fica ligado ao estado (pessoa.uf, migração 0002), e o presidente e o vice ao
+Brasil inteiro (uf BR, o CSV consulta_cand_2022_BR.csv). O Distrito Federal não tem eleição municipal, então no DF só
+a geral é lida.
+Quem cada instância guarda (16/11/2026): o partido guarda todo candidato que foi a voto, eleito ou não, das duas
+eleições. A venda guarda só quem foi eleito e ocupa o cargo: prefeito, vice e vereador de 2024, e governador, vice,
+senador e deputado de 2022 (PAPEIS_DA_VENDA). Guardar não libera mensagem: contato/envio.py continua recusando o que a
+linha legal proíbe em cada instância.
 Nenhum perfil de rede social é aberto: o canal sai só do texto do link. CPF, e-mail e título de eleitor não são lidos.
 
     python -m contato.fontes.tse baixar --pasta-dados <pasta>
@@ -16,20 +25,68 @@ import re
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from contato import db, envio, nao_contatar
+from contato import db, nao_contatar
 from contato.fontes import comum
 
 URL_BASE = "https://cdn.tse.jus.br/estatistica/sead/odsele/consulta_cand/"
-ZIP_CANDIDATOS = "consulta_cand_2024.zip"
-ZIP_REDES = "rede_social_candidato_2024.zip"
-FONTE = "tse_2024"
-URL_DATASET = "https://dadosabertos.tse.jus.br/dataset/candidatos-2024"
+# A unidade eleitoral da eleição de presidente e vice: o TSE grava SG_UE BR e o CSV consulta_cand_<ano>_BR.csv.
+UE_NACIONAL = "BR"
+# A UF sem eleição municipal: Brasília não tem prefeito nem vereador, e o zip de 2024 não tem o CSV do DF.
+SEM_ELEICAO_MUNICIPAL = ("DF",)
+
+
+@dataclass(frozen=True)
+class Eleicao:
+    """Uma eleição do TSE: o ano e o tipo (municipal ou geral). Os nomes dos zips, da fonte e do conjunto saem do ano."""
+
+    ano: int
+    tipo: str
+
+    @property
+    def fonte(self) -> str:
+        """O valor de pessoa.fonte, de porta.origem e da marca em meta: tse_2024, tse_2022."""
+        return f"tse_{self.ano}"
+
+    @property
+    def zip_candidatos(self) -> str:
+        return f"consulta_cand_{self.ano}.zip"
+
+    @property
+    def zip_redes(self) -> str:
+        return f"rede_social_candidato_{self.ano}.zip"
+
+    @property
+    def url_dataset(self) -> str:
+        return f"https://dadosabertos.tse.jus.br/dataset/candidatos-{self.ano}"
+
+    def tem(self, uf: str) -> bool:
+        """Se a eleição tem candidatos na UF: a municipal em toda UF menos o DF, a geral em toda UF e no BR."""
+        if self.tipo == "municipal":
+            return uf in comum.UF_CODIGO and uf not in SEM_ELEICAO_MUNICIPAL
+        return uf in comum.UF_CODIGO or uf == UE_NACIONAL
+
+
+MUNICIPAL_2024 = Eleicao(2024, "municipal")
+GERAL_2022 = Eleicao(2022, "geral")
+ELEICOES = (MUNICIPAL_2024, GERAL_2022)
+# Os nomes da eleição municipal de 2024, que eram os únicos antes de 16/11/2026.
+ZIP_CANDIDATOS = MUNICIPAL_2024.zip_candidatos
+ZIP_REDES = MUNICIPAL_2024.zip_redes
+FONTE = MUNICIPAL_2024.fonte
+URL_DATASET = MUNICIPAL_2024.url_dataset
 ELEITO = ("ELEITO", "ELEITO POR QP", "ELEITO POR MÉDIA")
 BASE_LEGAL_VENDA = "legitimo_interesse_LIA_v1"
-CARGO_PAPEL_ELEITO = {"11": "prefeito", "12": "vice", "13": "vereador"}
+# O papel do eleito por CD_CARGO. Os códigos 11 a 13 são da eleição municipal e os 1 a 10 da geral. O 1º e o 2º
+# suplente de senador (9 e 10) saem "ELEITO" quando o senador da chapa ganha, e continuam suplentes.
+CARGO_PAPEL_ELEITO = {
+    "11": "prefeito", "12": "vice", "13": "vereador",
+    "1": "presidente", "2": "vice_presidente", "3": "governador", "4": "vice_governador", "5": "senador",
+    "6": "deputado_federal", "7": "deputado_estadual", "8": "deputado_distrital", "9": "suplente", "10": "suplente",
+}
 
 KW = [
     ("whatsapp", ["wa.me", "whatsapp", "whastsapp", "whatsap", "w.app", "wa.link"]),
@@ -53,8 +110,14 @@ CANAL_DO_PORTA = {"instagram": "instagram", "facebook": "facebook", "whatsapp": 
 
 
 def baixar(pasta: Path) -> None:
-    for nome in (ZIP_CANDIDATOS, ZIP_REDES):
-        comum.baixar(URL_BASE + nome, pasta / "tse" / nome)
+    for eleicao in ELEICOES:
+        for nome in (eleicao.zip_candidatos, eleicao.zip_redes):
+            comum.baixar(URL_BASE + nome, pasta / "tse" / nome)
+
+
+def eleicoes_da_uf(uf: str) -> tuple[Eleicao, ...]:
+    """As eleições que têm candidatos na UF, na ordem de ELEICOES. No DF só a geral, no BR só a de presidente."""
+    return tuple(eleicao for eleicao in ELEICOES if eleicao.tem(uf))
 
 
 def _linhas(caminho: Path, nome_csv: str) -> Iterator[dict]:
@@ -63,7 +126,8 @@ def _linhas(caminho: Path, nome_csv: str) -> Iterator[dict]:
 
 
 def papel_publico(cargo: str, situacao: str) -> str | None:
-    """O papel da tabela do desenho A.6. None quando a candidatura não foi a voto (#NULO) ou o cargo não é de prefeito, vice e vereador."""
+    """O papel da tabela do desenho A.6. None quando a candidatura não foi a voto (#NULO), parou no 2º turno sem a linha
+    do 2º turno, ou o cargo não está em CARGO_PAPEL_ELEITO."""
     if situacao in ELEITO:
         return CARGO_PAPEL_ELEITO.get(cargo)
     if cargo not in CARGO_PAPEL_ELEITO:
@@ -75,10 +139,10 @@ def papel_publico(cargo: str, situacao: str) -> str | None:
     return None
 
 
-def ler_candidatos(pasta: Path, uf: str = "MG") -> dict[str, dict]:
+def ler_candidatos(pasta: Path, uf: str = "MG", eleicao: Eleicao = MUNICIPAL_2024) -> dict[str, dict]:
     """Uma linha por SQ_CANDIDATO, com a situação do último turno. Não lê CPF, e-mail nem título."""
     candidatos: dict[str, dict] = {}
-    for d in _linhas(pasta / "tse" / ZIP_CANDIDATOS, f"consulta_cand_2024_{uf}.csv"):
+    for d in _linhas(pasta / "tse" / eleicao.zip_candidatos, f"consulta_cand_{eleicao.ano}_{uf}.csv"):
         sq = d["SQ_CANDIDATO"]
         atual = candidatos.get(sq)
         if atual is not None and int(d["NR_TURNO"]) <= atual["turno"]:
@@ -182,10 +246,10 @@ def endereco_da_porta(canal: str, url: str) -> str | None:
     return None
 
 
-def ler_links(pasta: Path, uf: str = "MG") -> list[dict]:
+def ler_links(pasta: Path, uf: str = "MG", eleicao: Eleicao = MUNICIPAL_2024) -> list[dict]:
     """Um dicionário por link declarado: sq, url, rede (a classificação) e endereco (None quando o canal não cabe em porta)."""
     saida = []
-    for d in _linhas(pasta / "tse" / ZIP_REDES, f"rede_social_candidato_2024_{uf}.csv"):
+    for d in _linhas(pasta / "tse" / eleicao.zip_redes, f"rede_social_candidato_{eleicao.ano}_{uf}.csv"):
         url = d["DS_URL"].strip()
         rede = classificar_link(url)
         canal = CANAL_DO_PORTA.get(rede)
@@ -194,18 +258,24 @@ def ler_links(pasta: Path, uf: str = "MG") -> list[dict]:
     return saida
 
 
-PAPEIS_TSE = frozenset({"prefeito", "vice", "vereador", "nao_eleito", "suplente"})
+PAPEIS_TSE = frozenset(CARGO_PAPEL_ELEITO.values()) | {"nao_eleito", "suplente"}
+# Os eleitos que ocupam o cargo. Ficam fora o suplente (o de vereador, o de deputado e o de senador, que sai "ELEITO"
+# junto com a chapa), o não eleito, e o presidente e o vice-presidente, que não estão na lista da venda de 16/11/2026.
+PAPEIS_DA_VENDA = frozenset({
+    "prefeito", "vice", "vereador",
+    "governador", "vice_governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital",
+})
 
 
 def papeis_da_instancia(instancia: str) -> set[str]:
-    """Os papéis do TSE que a instância grava.
+    """Os papéis do TSE que a instância grava (16/11/2026).
 
-    A venda grava os cinco: os eleitos, os não eleitos e os suplentes (16/11/2026). Gravar não libera mensagem, porque
-    o envio continua recusando a venda para nao_eleito e suplente (envio.PAPEIS_NUNCA_NA_VENDA, em conferir_linha_legal).
-    O partido não grava o agente público que a linha legal proíbe no envio (envio.PAPEIS_NUNCA_NO_PARTIDO)."""
+    A venda grava só os eleitos que ocupam o cargo (PAPEIS_DA_VENDA). O partido grava todos os papéis do TSE, prefeito
+    e vice incluídos, e quem decide o contato é o envio: envio.conferir_linha_legal continua recusando no partido o
+    agente público de envio.PAPEIS_NUNCA_NO_PARTIDO e, na venda, o papel de envio.PAPEIS_NUNCA_NA_VENDA."""
     if instancia == "venda":
-        return set(PAPEIS_TSE)
-    return set(PAPEIS_TSE - set(envio.PAPEIS_NUNCA_NO_PARTIDO))
+        return set(PAPEIS_DA_VENDA)
+    return set(PAPEIS_TSE)
 
 
 def _orgaos_por_cidade(con: db.Conexao) -> dict[tuple[str, str], list[str]]:
@@ -231,16 +301,33 @@ def mapa_sg_ue(con: db.Conexao, candidatos: dict[str, dict]) -> dict[str, str]:
     return mapa
 
 
-def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links: list[dict]) -> dict[str, int]:
-    """Grava as pessoas dos papéis da instância e os links que cabem em porta. Rodar de novo não duplica (fonte + SQ_CANDIDATO)."""
+def _lugar_municipal(c: dict, mapa: dict[str, str], orgaos: dict[tuple[str, str], list[str]]) -> tuple | None:
+    """(cnpj_orgao, ibge, uf) do candidato da eleição municipal: o órgão quando a cidade tem um só do tipo do papel,
+    senão a cidade. None quando a cidade do TSE não casou com nenhum município."""
+    ibge = mapa.get(c["sg_ue"])
+    if ibge is None:
+        return None
+    tipo_orgao = {"prefeito": "prefeitura", "vice": "prefeitura", "vereador": "camara"}.get(c["papel"])
+    candidatos_orgao = orgaos.get((ibge, tipo_orgao), []) if tipo_orgao else []
+    cnpj = candidatos_orgao[0] if len(candidatos_orgao) == 1 else None
+    return cnpj, None if cnpj else ibge, None
+
+
+def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links: list[dict],
+             eleicao: Eleicao = MUNICIPAL_2024) -> dict[str, int]:
+    """Grava as pessoas dos papéis da instância e os links que cabem em porta. Rodar de novo não duplica (fonte + SQ_CANDIDATO).
+
+    Na eleição municipal a pessoa fica no órgão ou na cidade. Na geral ela fica no estado (pessoa.uf = SG_UE, que é a
+    UF, ou BR no presidente e no vice), sem órgão e sem cidade."""
     papeis = papeis_da_instancia(instancia)
     agora = db.agora_iso()
-    mapa = mapa_sg_ue(con, candidatos)
-    orgaos = _orgaos_por_cidade(con)
+    municipal = eleicao.tipo == "municipal"
+    mapa = mapa_sg_ue(con, candidatos) if municipal else {}
+    orgaos = _orgaos_por_cidade(con) if municipal else {}
     base_legal = BASE_LEGAL_VENDA if instancia == "venda" else None
     contagem: Counter = Counter()
-    sem_cidade = {c["sg_ue"] for c in candidatos.values() if c["sg_ue"] not in mapa}
-    contagem["ues_sem_cidade"] = len(sem_cidade)
+    if municipal:
+        contagem["ues_sem_cidade"] = len({c["sg_ue"] for c in candidatos.values() if c["sg_ue"] not in mapa})
     with db.escrever(con):
         for ue, ibge in mapa.items():
             con.execute("UPDATE municipio SET sg_ue_tse = %s WHERE ibge = %s", (ue, ibge))
@@ -252,23 +339,27 @@ def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links
             if c["papel"] not in papeis:
                 contagem["fora_da_instancia"] += 1
                 continue
-            ibge = mapa.get(c["sg_ue"])
-            if ibge is None:
-                contagem["sem_cidade"] += 1
+            if municipal:
+                lugar = _lugar_municipal(c, mapa, orgaos)
+                if lugar is None:
+                    contagem["sem_cidade"] += 1
+                    continue
+            elif eleicao.tem(c["sg_ue"]):
+                lugar = (None, None, c["sg_ue"])
+            else:
+                contagem["sem_estado"] += 1
                 continue
-            tipo_orgao = {"prefeito": "prefeitura", "vice": "prefeitura", "vereador": "camara"}.get(c["papel"])
-            candidatos_orgao = orgaos.get((ibge, tipo_orgao), []) if tipo_orgao else []
-            cnpj = candidatos_orgao[0] if len(candidatos_orgao) == 1 else None
             con.execute(
-                "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, lido_em) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "INSERT INTO pessoa (cnpj_orgao, ibge, uf, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, lido_em) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET cnpj_orgao = excluded.cnpj_orgao, "
-                "ibge = excluded.ibge, nome = excluded.nome, cargo = excluded.cargo, papel_publico = excluded.papel_publico, "
-                "url_fonte = excluded.url_fonte, base_legal = excluded.base_legal, lido_em = excluded.lido_em",
-                (cnpj, None if cnpj else ibge, c["nome"], c["cargo"], c["papel"], FONTE, c["sq"], URL_DATASET, base_legal, agora),
+                "ibge = excluded.ibge, uf = excluded.uf, nome = excluded.nome, cargo = excluded.cargo, "
+                "papel_publico = excluded.papel_publico, url_fonte = excluded.url_fonte, base_legal = excluded.base_legal, "
+                "lido_em = excluded.lido_em",
+                (*lugar, c["nome"], c["cargo"], c["papel"], eleicao.fonte, c["sq"], eleicao.url_dataset, base_legal, agora),
             )
             ids[c["sq"]] = con.execute(
-                "SELECT id FROM pessoa WHERE fonte = %s AND id_fonte = %s", (FONTE, c["sq"])
+                "SELECT id FROM pessoa WHERE fonte = %s AND id_fonte = %s", (eleicao.fonte, c["sq"])
             ).fetchone()[0]
             contagem[f"pessoa_{c['papel']}"] += 1
         vistas: set[tuple[int, str, str]] = set()
@@ -283,16 +374,27 @@ def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links
             else:
                 vistas.add((pessoa_id, link["canal"], link["endereco"]))
                 con.execute(
-                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, 'tse_2024', %s, %s) "
+                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (pessoa_id, canal, endereco) WHERE pessoa_id IS NOT NULL DO UPDATE SET "
                     "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
-                    (pessoa_id, link["canal"], link["endereco"], link["url"], agora),
+                    (pessoa_id, link["canal"], link["endereco"], eleicao.fonte, link["url"], agora),
                 )
                 contagem[f"porta_{link['canal']}"] += 1
-        comum.gravar_marca(con, FONTE, comum.hoje())
-        comum.gravar_contagem(con, "tse_2024.candidatos_lidos", len(candidatos))
-        comum.gravar_contagem(con, "tse_2024.links_lidos", len(links))
+        comum.gravar_marca(con, eleicao.fonte, comum.hoje())
+        comum.gravar_contagem(con, f"{eleicao.fonte}.candidatos_lidos", len(candidatos))
+        comum.gravar_contagem(con, f"{eleicao.fonte}.links_lidos", len(links))
     return dict(contagem)
+
+
+def carregar_uf(con: db.Conexao, instancia: str, pasta: Path, uf: str) -> dict[str, int]:
+    """Lê e grava todas as eleições da UF. As contagens saem com o nome da fonte na frente (tse_2022.pessoa_senador)."""
+    if not eleicoes_da_uf(uf):
+        raise ValueError(f"o TSE nao tem eleicao na UF {uf!r}")
+    resultado: dict[str, int] = {}
+    for eleicao in eleicoes_da_uf(uf):
+        contagem = carregar(con, instancia, ler_candidatos(pasta, uf, eleicao), ler_links(pasta, uf, eleicao), eleicao)
+        resultado.update({f"{eleicao.fonte}.{chave}": valor for chave, valor in contagem.items()})
+    return resultado
 
 
 def contar_links(links: list[dict]) -> dict[str, int]:
@@ -308,8 +410,9 @@ def main(argv: list[str] | None = None) -> int:
     pasta = comum.pasta_dados(args.pasta_dados)
     if args.comando == "baixar":
         baixar(pasta)
-    candidatos, links = ler_candidatos(pasta, args.uf), ler_links(pasta, args.uf)
-    print(f"tse_2024: {len(candidatos)} candidatos, {len(links)} links, {contar_links(links)}")
+    for eleicao in eleicoes_da_uf(args.uf):
+        candidatos, links = ler_candidatos(pasta, args.uf, eleicao), ler_links(pasta, args.uf, eleicao)
+        print(f"{eleicao.fonte} {args.uf}: {len(candidatos)} candidatos, {len(links)} links, {contar_links(links)}")
     return 0
 
 

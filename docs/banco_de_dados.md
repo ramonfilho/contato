@@ -1,8 +1,8 @@
 # O banco de dados dos sistemas de contato
 
-Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
+Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql` e na `0002_pessoa_uf.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
 
-Versão do esquema: **1** (revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências). O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
+Versão do esquema: **2**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
 
 ## 1. O desenho inteiro
 
@@ -156,7 +156,7 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 
 - **Sem CPF, sem título de eleitor, sem telefone pessoal, sem doação, nos dois bancos.** Nenhuma coluna desta tabela, nem de outra, guarda esses dados, e o teste `test_nenhuma_coluna_de_cpf_titulo_ou_doacao` confere.
 - **Chave:** `id` (PK). FKs: `cnpj_orgao` aponta para `orgao.cnpj`, `ibge` aponta para `municipio.ibge`.
-- **Regra:** a pessoa tem órgão **ou** cidade, nunca os dois e nunca nenhum. O secretário tem o órgão (a cidade sai do órgão). O não eleito e o suplente do TSE têm só a cidade, nas duas instâncias. Assim a cidade nunca fica escrita em dois lugares.
+- **Regra:** a pessoa tem um lugar só, o órgão, a cidade ou o estado, e nunca nenhum (regra `pessoa_lugar_check`, da migração 0002). O secretário tem o órgão (a cidade sai do órgão). O candidato de 2024 sem órgão tem só a cidade, e o candidato da eleição geral de 2022 tem só o estado (`uf`, ou `BR` no presidente e no vice-presidente). Assim a cidade e o estado nunca ficam escritos em dois lugares.
 - **Chave natural:** `fonte` mais `id_fonte` não se repetem (índice único parcial `idx_pessoa_fonte`, só nas linhas com `id_fonte`). A carga do TSE pode rodar de novo sem duplicar gente: o segundo INSERT do mesmo `SQ_CANDIDATO` é recusado. A pessoa sem `id_fonte` (o secretário lido no diário) não tem essa proteção, e o leitor procura pelo nome e pelo órgão antes de gravar.
 - **Escreve:** a carga das fontes (2.4, TSE e SAPL), os leitores do diário oficial (3.2), do PNCP (3.3) e do portal (3.4), a `varredura` (6.3), o `quem_quando` do partido (7.3, coluna `liberado_em`) e o `guarda_partido` (8.1), que apaga no prazo.
 - **Lê:** o job `mensagem` (4.7), o `levantamento` (3.6) e a visão `destino`.
@@ -174,26 +174,36 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `procurador` | O procurador-geral ou o procurador do município, que dá o parecer da compra | sempre | nunca |
 | `servidor` | O servidor sem cargo de chefia que aparece como contato de um setor (pregoeiro, fiscal de contrato, atendente da ouvidoria). Ele não decide a compra, mas encaminha | sempre | nunca |
 | `vereador` | O vereador eleito em 2024 e em exercício (TSE e SAPL) | primeiro, pela câmara | só 90 dias depois do fim da janela de venda da cidade (`pessoa.liberado_em`) |
-| `nao_eleito` | O candidato de 2024 com situação "não eleito" no TSE | nunca | sim |
-| `suplente` | O candidato de 2024 com situação "suplente" no TSE. Quando assume a cadeira, vira `vereador` | nunca | sim |
+| `nao_eleito` | O candidato de 2024 ou de 2022 com situação "não eleito" no TSE | nunca | sim |
+| `suplente` | O candidato de 2024 ou de 2022 com situação "suplente" no TSE, e o 1º e o 2º suplente de senador, que saem "eleito" com a chapa. O suplente de vereador que assume a cadeira vira `vereador` | nunca | sim |
 | `lideranca` | Quem lidera associação, sindicato ou movimento da cidade, sem cargo público | nunca | sim |
+| `governador` | O governador eleito em 2022 (TSE, situação eleito no último turno) | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `vice_governador` | O vice-governador eleito em 2022 | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `senador` | O senador eleito em 2022 | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `deputado_federal` | O deputado federal eleito em 2022 (por QP ou por média) | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `deputado_estadual` | O deputado estadual eleito em 2022 | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `deputado_distrital` | O deputado distrital eleito em 2022 (só no DF) | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | não é guardado na venda | sim, depois do `liberado_em` |
+| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | não é guardado na venda | sim, depois do `liberado_em` |
 
-  As colunas Venda e Partido dizem quem cada instância pode contatar, e não quem ela grava. Desde 16/11/2026 a venda grava
-  também o `nao_eleito` e o `suplente` do TSE, com as portas que eles declararam, e o envio continua recusando a mensagem
-  de venda para os dois.
+  As colunas Venda e Partido dizem quem cada instância pode contatar, e não quem ela grava. Desde 16/11/2026 a carga do
+  TSE grava no partido todo candidato que foi a voto, eleito ou não, das duas eleições (prefeito e vice incluídos, que
+  o envio continua recusando no partido), e na venda só os eleitos que ocupam o cargo: prefeito, vice e vereador de
+  2024, e governador, vice, senador e deputado de 2022. Os oito papéis da eleição geral não estão em nenhuma das duas
+  listas de `contato/envio.py`.
 
   O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. A tabela é aplicada no código: `envio.registrar` recusa (erro `EnvioRecusado`) a mensagem que a coluna "nunca" proíbe, e no partido também a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
 | `id` | INTEGER | Número da pessoa no banco | `1` | dado pelo Postgres |
-| `cnpj_orgao` | TEXT | O órgão onde a pessoa trabalha (FK) | `11111111000111` | nulo quando a pessoa tem só cidade |
-| `ibge` | TEXT | A cidade, só quando a pessoa não tem órgão (FK) | `3199902` | nulo quando a pessoa tem órgão |
+| `cnpj_orgao` | TEXT | O órgão onde a pessoa trabalha (FK) | `11111111000111` | nulo quando a pessoa tem só cidade ou só estado |
+| `ibge` | TEXT | A cidade, só quando a pessoa não tem órgão (FK) | `3199902` | nulo quando a pessoa tem órgão ou estado |
 | `nome` | TEXT | Nome como a fonte publica (no TSE, o nome de urna) | `Ana Exemplo` | obrigatório |
 | `cargo` | TEXT | O cargo como a fonte escreveu | `Secretária Municipal de Administração` | texto livre |
 | `pasta` | TEXT | A secretaria ou o setor | `Administração` | texto livre |
-| `papel_publico` | TEXT | O papel que decide se a pessoa é da venda ou do partido (desenho A.6) | `secretario` | `prefeito`, `vice`, `secretario`, `chefe_gabinete`, `diretor`, `controlador`, `procurador`, `servidor`, `vereador`, `nao_eleito`, `suplente`, `lideranca` |
-| `fonte` | TEXT | A fonte pública do nome | `dom_amm` | `tse_2024`, `dom_amm`, `pncp`, `portal`, `sapl`, `varredura` e outras fontes novas |
+| `papel_publico` | TEXT | O papel que decide se a pessoa é da venda ou do partido (desenho A.6) | `secretario` | `prefeito`, `vice`, `secretario`, `chefe_gabinete`, `diretor`, `controlador`, `procurador`, `servidor`, `vereador`, `nao_eleito`, `suplente`, `lideranca`, e os da eleição geral (0002): `presidente`, `vice_presidente`, `governador`, `vice_governador`, `senador`, `deputado_federal`, `deputado_estadual`, `deputado_distrital` |
+| `fonte` | TEXT | A fonte pública do nome | `dom_amm` | `tse_2024`, `tse_2022`, `dom_amm`, `pncp`, `portal`, `sapl`, `varredura` e outras fontes novas |
 | `id_fonte` | TEXT | O identificador público da pessoa na fonte, como o SQ_CANDIDATO do TSE | `130001234567` | nulo quando a fonte não tem, único dentro da mesma `fonte` |
 | `url_fonte` | TEXT | O link da página ou do arquivo de onde o nome saiu | `https://www.diariomunicipal.com.br/amm-mg/exemplo` | URL |
 | `data_ato` | TEXT | Data do ato que deu o cargo (nomeação, posse) | `2025-01-02` | data |
@@ -202,6 +212,7 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `liberado_em` | TEXT | Só no partido: a data em que o `quem_quando` liberou a pessoa para contato | `2027-01-04` | data ou nulo |
 | `eliminar_em` | TEXT | Só no partido: o prazo de guarda. Passada a data, o `guarda_partido` apaga a linha | `2027-04-04` | data ou nulo |
 | `lido_em` | TEXT | Quando a fonte foi lida | `2026-10-23T08:10:00-03:00` | data e hora |
+| `uf` | TEXT | O estado, só quando a pessoa não tem órgão nem cidade: o candidato da eleição geral de 2022 (migração 0002) | `MG` | nulo quando a pessoa tem órgão ou cidade, a sigla de uma das 27 UFs, ou `BR` no presidente e no vice-presidente |
 
 ```sql
 INSERT INTO pessoa (id, cnpj_orgao, ibge, nome, cargo, pasta, papel_publico, fonte, id_fonte, url_fonte, data_ato,
@@ -711,7 +722,7 @@ Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver n
 | `orgao_tipo` | TEXT | `orgao.tipo` | `prefeitura` | os de `orgao` |
 | `ibge` | TEXT | A cidade: a do órgão, ou a da pessoa sem órgão | `3199901` | |
 | `cidade` | TEXT | `municipio.nome` | `Exemplópolis` | |
-| `uf` | TEXT | `municipio.uf` | `MG` | |
+| `uf` | TEXT | `municipio.uf`, ou `pessoa.uf` quando a pessoa não tem órgão nem cidade (o candidato da eleição geral de 2022) | `MG` | |
 
 ```sql
 SELECT porta_id, canal, endereco, pessoa_nome, orgao_razao, cidade, uf FROM destino ORDER BY porta_id;

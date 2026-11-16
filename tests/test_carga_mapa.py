@@ -328,31 +328,27 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert receita[1][2] == "contato.fontes.ibge"
     assert receita[28] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
                            "--ufs", ",".join(fontes.UFS)]
-    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 26  # o DF não tem eleição municipal
+    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27  # o DF tem a eleição geral de 2022
     dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
     assert dom[0][3:6] == ["coletar", "--desde", "2026-11-12"] and dom[1][-4:] == ["--uf", "MG", "--desde", "2026-11-12"]
     assert fontes.comandos("dom_amm", "/d", date(2026, 11, 13), ufs=("SP",)) == []
 
 
-def test_tse_pula_o_df_que_nao_tem_eleicao_municipal_e_termina_sem_falha(tmp_path):
+def test_tse_roda_no_df_porque_le_tambem_a_eleicao_geral(tmp_path):
     tse = fontes.comandos("tse", "/d", date(2026, 11, 13))
-    assert all("DF" not in comando for comando in tse)
     assert tse[0][-4:] == ["--uf", "AC", "--pasta-dados", "/d"]  # o download dos zips nacionais roda uma vez
-    assert fontes.comandos("tse", "/d", date(2026, 11, 13), ufs=("DF",)) == []
-    # as outras fontes continuam com o DF: o SAPL da Câmara Legislativa e a Receita têm órgão em Brasília
-    assert any("DF" in comando for comando in fontes.comandos("sapl", "/d", date(2026, 11, 13)))
+    # a carga do DF lê só a geral de 2022 (contato.fontes.tse.eleicoes_da_uf), então ela não fica mais de fora
+    assert fontes.comandos("tse", "/d", date(2026, 11, 13), ufs=("DF",))[-1][-2:] == ["--uf", "DF"]
 
     vistos: list[list[str]] = []
 
     def executar(comando: list[str]) -> int:
         vistos.append(comando)
-        return 1 if "DF" in comando else 0  # o KeyError do consulta_cand_2024_DF.csv de 16/11/2026
+        return 0
 
     resumo = fontes.rodar("tse", str(tmp_path), None, date(2026, 11, 16), ufs=("AC", "DF", "MG"), executar=executar)
-    assert resumo["falhas"] == [] and resumo["puladas"] == ["DF"] and resumo["comandos"] == 3
-    assert [c[-1] for c in vistos[1:]] == ["AC", "MG"]
-    assert fontes.rodar("sapl", str(tmp_path), None, date(2026, 11, 16), ufs=("DF",),
-                        executar=lambda comando: 0)["puladas"] == []
+    assert resumo["falhas"] == [] and resumo["comandos"] == 4 and "puladas" not in resumo
+    assert [c[-1] for c in vistos[1:]] == ["AC", "DF", "MG"]
 
 
 def test_varredura_sobe_o_bruto_entre_o_download_e_a_carga_e_conta_a_falha(tmp_path):
@@ -449,8 +445,8 @@ def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
     assert tse[:4] == ["python", "-m", "carga_mapa.fontes", "tse"]
     # o TSE grava o bruto da própria pasta, sem levar os arquivos da Receita para bruto/tse/
     assert tse[tse.index("--pasta") + 1] == "/tmp/dados_tse"
-    ufs = tse[tse.index("--ufs") + 1].split(",")
-    assert ufs == [uf for uf in fontes.UFS if uf not in fontes.SEM_ELEICAO_MUNICIPAL] and "DF" not in ufs
+    # sem --ufs, o TSE roda nas 27 UFs (fontes.UFS), o DF incluído, porque a eleição geral de 2022 tem candidato lá
+    assert "--ufs" not in tse
     # o contêiner sai com o maior código dos dois, então a falha de qualquer um aparece no ECS
     assert passos[3:] == ["tse=$?", "exit $((receita > tse ? receita : tse))"]
 
