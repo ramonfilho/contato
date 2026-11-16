@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.4, 16/11/2026
+
+- A venda passa a guardar o presidente e o vice-presidente eleitos em 2022 (16/11/2026), ligados a `pessoa.uf = 'BR'`.
+  `tse.PAPEIS_DA_VENDA` ganha `presidente` e `vice_presidente`, e o não eleito do BR continua fora da venda. O envio não
+  muda: os dois papéis não estão em nenhuma das listas de `contato/envio.py`.
+- A varredura do TSE em `carga_mapa/fontes.py` roda nas 27 UFs e no BR (`UFS_TSE`, `ufs_padrao`) quando o comando não
+  passa `--ufs`. As outras fontes continuam nas 27 UFs. O fluxo mensal chama o TSE sem `--ufs`, então o BR entra na carga
+  mensal junto com a imagem desta versão.
+- A regra de ciclo de vida do ECR ganha a prioridade 2: a imagem sem etiqueta expira um dia depois do envio. A parte que
+  um índice com etiqueta ainda cita não expira antes do índice, então a regra só leva as partes de uma versão expirada.
+- `contato.__version__` passa a 0.5.4.
+
 ## v0.5.3, 16/11/2026
 
 - A venda volta a guardar do TSE só os eleitos que ocupam o cargo (16/11/2026), o que desfaz a parte da venda da v0.5.2.

@@ -12,8 +12,8 @@ cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel
 eleições da UF, a municipal de 2024 e a geral de 2022 (16/11/2026). A venda carrega do TSE só os eleitos que ocupam o
 cargo, e o partido carrega todo candidato que foi a voto, eleito ou não, prefeito e vice incluídos (tse.papeis_da_instancia).
 O partido não carrega órgão da Receita. O envio continua recusando o que a linha legal proíbe em cada instância
-(contato/envio.py). A UF BR só vale com --fonte tse: ela traz o presidente e o vice-presidente de 2022, que só o
-partido guarda.
+(contato/envio.py). A UF BR só vale com --fonte tse: ela traz o presidente e o vice-presidente de 2022, que a venda
+e o partido guardam.
 Saída: as contagens de cada fonte na tela, a marca <fonte>.ultima_data em meta e uma linha em runs. Rodar de novo atualiza
 as linhas sem duplicar.
 """

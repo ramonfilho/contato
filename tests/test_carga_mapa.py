@@ -328,7 +328,8 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert receita[1][2] == "contato.fontes.ibge"
     assert receita[28] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
                            "--ufs", ",".join(fontes.UFS)]
-    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27  # o DF tem a eleição geral de 2022
+    # o DF tem a eleição geral de 2022, e o BR traz o presidente e o vice-presidente
+    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27 + 1
     dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
     assert dom[0][3:6] == ["coletar", "--desde", "2026-11-12"] and dom[1][-4:] == ["--uf", "MG", "--desde", "2026-11-12"]
     assert fontes.comandos("dom_amm", "/d", date(2026, 11, 13), ufs=("SP",)) == []
@@ -349,6 +350,30 @@ def test_tse_roda_no_df_porque_le_tambem_a_eleicao_geral(tmp_path):
     resumo = fontes.rodar("tse", str(tmp_path), None, date(2026, 11, 16), ufs=("AC", "DF", "MG"), executar=executar)
     assert resumo["falhas"] == [] and resumo["comandos"] == 4 and "puladas" not in resumo
     assert [c[-1] for c in vistos[1:]] == ["AC", "DF", "MG"]
+
+
+def test_tse_sem_ufs_roda_no_br_e_as_outras_fontes_nao(monkeypatch, tmp_path, capsys):
+    from contato.fontes import tse as tse_contato
+
+    assert fontes.UE_NACIONAL == tse_contato.UE_NACIONAL
+    assert fontes.UFS_TSE == fontes.UFS + ("BR",)
+    assert fontes.ufs_padrao("tse") == fontes.UFS_TSE
+    for fonte in ("ibge", "sapl", "receita"):
+        assert fontes.ufs_padrao(fonte) == fontes.UFS and "BR" not in fontes.UFS
+    tse = fontes.comandos("tse", "/d", date(2026, 11, 13))
+    assert tse[0][-4:] == ["--uf", "AC", "--pasta-dados", "/d"]
+    assert tse[-1] == ["python", "-m", "contato.jobs.carga_fontes", "--instancia", "venda", "--fonte", "tse",
+                       "--pasta-dados", "/d", "--uf", "BR"]
+    # a linha de comando sem --ufs chega ao mesmo padrão, e com --ufs vale só a lista dada
+    vistos: list[tuple] = []
+    monkeypatch.delenv("CARGA_BALDE", raising=False)
+    monkeypatch.setattr(fontes, "rodar", lambda fonte, pasta, armazem, hoje, ufs, mes: vistos.append((fonte, ufs)) or
+                        {"fonte": fonte, "comandos": 0, "falhas": [], "enviados": 0, "acima_do_teto": []})
+    assert fontes.main(["tse", "--pasta", str(tmp_path)]) == 0
+    assert fontes.main(["ibge", "--pasta", str(tmp_path)]) == 0
+    assert fontes.main(["tse", "--ufs", "mg, br", "--pasta", str(tmp_path)]) == 0
+    assert vistos == [("tse", fontes.UFS_TSE), ("ibge", fontes.UFS), ("tse", ("MG", "BR"))]
+    capsys.readouterr()
 
 
 def test_varredura_sobe_o_bruto_entre_o_download_e_a_carga_e_conta_a_falha(tmp_path):
@@ -445,7 +470,8 @@ def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
     assert tse[:4] == ["python", "-m", "carga_mapa.fontes", "tse"]
     # o TSE grava o bruto da própria pasta, sem levar os arquivos da Receita para bruto/tse/
     assert tse[tse.index("--pasta") + 1] == "/tmp/dados_tse"
-    # sem --ufs, o TSE roda nas 27 UFs (fontes.UFS), o DF incluído, porque a eleição geral de 2022 tem candidato lá
+    # sem --ufs, o TSE roda nas 27 UFs e no BR (fontes.UFS_TSE): o DF tem candidato da eleição geral de 2022, e o BR
+    # traz o presidente e o vice-presidente, que a venda guarda desde a v0.5.4
     assert "--ufs" not in tse
     # o contêiner sai com o maior código dos dois, então a falha de qualquer um aparece no ECS
     assert passos[3:] == ["tse=$?", "exit $((receita > tse ? receita : tse))"]
@@ -486,6 +512,20 @@ def test_bucket_apaga_a_extracao_mensal_da_receita_depois_de_35_dias():
     # os pedaços que o contêiner extrai ficam dentro desse prefixo
     nuvem = (PASTA / "receita_nuvem.py").read_text(encoding="utf-8")
     assert "s3://<balde>/receita/mes=<mês>/utf8/" in nuvem
+
+
+def test_ecr_guarda_10_imagens_com_etiqueta_e_apaga_a_parte_sem_etiqueta_em_1_dia():
+    principal = (PASTA / "terraform" / "main.tf").read_text(encoding="utf-8")
+    bloco = principal[principal.index('resource "aws_ecr_lifecycle_policy" "imagem"'):]
+    bloco = bloco[:bloco.index("\n}\n")]
+    regras = re.findall(r"\{\s*rulePriority\s*=\s*(\d+).*?selection\s*=\s*\{([^}]*)\}", bloco, re.DOTALL)
+    assert [numero for numero, _ in regras] == ["1", "2"]
+    com_etiqueta, sem_etiqueta = (selecao for _, selecao in regras)
+    assert 'tagStatus = "tagged"' in com_etiqueta and 'countType = "imageCountMoreThan"' in com_etiqueta
+    assert re.search(r"countNumber = 10\b", com_etiqueta)
+    assert 'tagStatus = "untagged"' in sem_etiqueta and 'countType = "sinceImagePushed"' in sem_etiqueta
+    assert 'countUnit = "days"' in sem_etiqueta and re.search(r"countNumber = 1\b", sem_etiqueta)
+    assert bloco.count('type = "expire"') == 2
 
 
 def test_todo_nome_entre_chaves_do_fluxo_e_preenchido_pelo_terraform():

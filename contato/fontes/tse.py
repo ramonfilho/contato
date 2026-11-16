@@ -9,9 +9,9 @@ cidade ou ao órgão dela. Na geral, ele fica ligado ao estado (pessoa.uf, migra
 Brasil inteiro (uf BR, o CSV consulta_cand_2022_BR.csv). O Distrito Federal não tem eleição municipal, então no DF só
 a geral é lida.
 Quem cada instância guarda (16/11/2026): o partido guarda todo candidato que foi a voto, eleito ou não, das duas
-eleições. A venda guarda só quem foi eleito e ocupa o cargo: prefeito, vice e vereador de 2024, e governador, vice,
-senador e deputado de 2022 (PAPEIS_DA_VENDA). Guardar não libera mensagem: contato/envio.py continua recusando o que a
-linha legal proíbe em cada instância.
+eleições. A venda guarda só quem foi eleito e ocupa o cargo: prefeito, vice e vereador de 2024, e presidente,
+vice-presidente, governador, vice, senador e deputado de 2022 (PAPEIS_DA_VENDA). Guardar não libera mensagem:
+contato/envio.py continua recusando o que a linha legal proíbe em cada instância.
 Nenhum perfil de rede social é aberto: o canal sai só do texto do link. CPF, e-mail e título de eleitor não são lidos.
 
     python -m contato.fontes.tse baixar --pasta-dados <pasta>
@@ -259,10 +259,11 @@ def ler_links(pasta: Path, uf: str = "MG", eleicao: Eleicao = MUNICIPAL_2024) ->
 
 
 PAPEIS_TSE = frozenset(CARGO_PAPEL_ELEITO.values()) | {"nao_eleito", "suplente"}
-# Os eleitos que ocupam o cargo. Ficam fora o suplente (o de vereador, o de deputado e o de senador, que sai "ELEITO"
-# junto com a chapa), o não eleito, e o presidente e o vice-presidente, que não estão na lista da venda de 16/11/2026.
+# Os eleitos que ocupam o cargo, o presidente e o vice-presidente incluídos (uf BR, desde a v0.5.4). Ficam fora o
+# suplente (o de vereador, o de deputado e o de senador, que sai "ELEITO" junto com a chapa) e o não eleito.
 PAPEIS_DA_VENDA = frozenset({
     "prefeito", "vice", "vereador",
+    "presidente", "vice_presidente",
     "governador", "vice_governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital",
 })
 

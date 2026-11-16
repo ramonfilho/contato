@@ -64,20 +64,31 @@ resource "aws_ecr_repository" "imagem" {
 }
 
 # Só as 10 imagens mais novas de cada repositório ficam, e a 11ª mais antiga expira (16/11/2026, antes eram 3). A
-# regra conta só a imagem com etiqueta (0.1.4, 0.1.5), porque o docker buildx grava cada versão como um índice com
+# regra conta só a imagem com etiqueta (0.1.4, 0.5.4), porque o docker buildx grava cada versão como um índice com
 # etiqueta e duas partes sem etiqueta (a imagem arm64 e o atestado), e com tagStatus any as partes contavam como imagem.
-# O ECR não apaga a parte que um índice ainda cita. O ECR cobra US$ 0,10 por GB por mês, e 10 imagens de uns 190 MB
-# custam perto de US$ 0,19 por mês em cada repositório.
+# A segunda regra apaga a parte sem etiqueta um dia depois do envio. O ECR não apaga a parte que um índice ainda cita
+# ("If an image is referenced by a manifest list, it cannot be expired or archived without the manifest list being
+# deleted or archived first", docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html, lida em
+# 16/11/2026), então ela só leva as partes de uma versão que já expirou. O ECR cobra US$ 0,10 por GB por mês, e 10
+# imagens de uns 190 MB custam perto de US$ 0,19 por mês em cada repositório.
 resource "aws_ecr_lifecycle_policy" "imagem" {
   for_each   = aws_ecr_repository.imagem
   repository = each.value.name
   policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "guarda as 10 imagens mais novas"
-      selection    = { tagStatus = "tagged", tagPatternList = ["*"], countType = "imageCountMoreThan", countNumber = 10 }
-      action       = { type = "expire" }
-    }]
+    rules = [
+      {
+        rulePriority = 1
+        description  = "guarda as 10 imagens mais novas"
+        selection    = { tagStatus = "tagged", tagPatternList = ["*"], countType = "imageCountMoreThan", countNumber = 10 }
+        action       = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "apaga a parte sem etiqueta um dia depois do envio"
+        selection    = { tagStatus = "untagged", countType = "sinceImagePushed", countUnit = "days", countNumber = 1 }
+        action       = { type = "expire" }
+      },
+    ]
   })
 }
 

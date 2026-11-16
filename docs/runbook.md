@@ -115,7 +115,8 @@ atualiza sem duplicar.
    `fora_do_ar`). Repita até `faltam` ser 0.
 6- `python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG`, e o mesmo com `--instancia partido`.
    O TSE lê as duas eleições da UF, a municipal de 2024 e a geral de 2022. O presidente e o vice-presidente de 2022
-   vêm com `--instancia partido --fonte tse --uf BR`, porque só o partido guarda os dois.
+   vêm com `--fonte tse --uf BR`, nas duas instâncias: a venda guarda os dois eleitos (v0.5.4), e o partido também o
+   não eleito.
 
 Para conferir, as contagens saem na tela de cada fonte e ficam em `meta` (`ibge.municipios_lidos`,
 `receita.orgaos_lidos`, `tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `tse_2022.candidatos_lidos`,
