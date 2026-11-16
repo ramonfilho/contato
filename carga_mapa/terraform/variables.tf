@@ -126,3 +126,21 @@ variable "dias_dos_pedacos_receita" {
   type        = number
   default     = 35
 }
+
+variable "email_alerta" {
+  description = "Quem recebe o e-mail quando um contêiner da varredura para com erro, quando o job do Glue da Receita falha e quando uma execução dos fluxos falha ou passa do tempo (alerta.tf). A inscrição só vale depois do clique no link de confirmação que a AWS manda para este endereço."
+  type        = string
+  default     = "ramon@bring-data.com"
+}
+
+variable "teto_receita_horas" {
+  description = "O tempo máximo, em horas, do comando da Receita no fluxo mensal. Passou disso, o timeout para o comando com o código 124, o TSE roda em seguida, e o contêiner sai com 124, que vira e-mail pela regra do alerta. Em 16/11/2026 só o download dos 21 zips levou 1 hora e 47 minutos, e o pior caso estimado da rodada inteira é perto de 4 horas."
+  type        = number
+  default     = 6
+}
+
+variable "teto_tse_horas" {
+  description = "O tempo máximo, em horas, do comando do TSE no fluxo mensal. Em 16/11/2026 o TSE das 27 UFs levou uns 6 minutos."
+  type        = number
+  default     = 1
+}

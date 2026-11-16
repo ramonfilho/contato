@@ -134,6 +134,19 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 - **O bruto da Receita sai em 35 dias.** A segunda regra de ciclo de vida do bucket apaga `bruto/receita/` no mesmo prazo
   de `receita/mes=`. O `terraform apply` e a imagem desta versão esperam o sim do Ramon.
 
+## O alerta por e-mail (v0.5.6, 16/11/2026)
+
+- **O que avisa.** O `terraform/alerta.tf` manda um e-mail para `email_alerta` (ramon@bring-data.com) em três casos: o
+  contêiner do cluster que parou com código diferente de 0 ou não subiu (fluxo diário, fluxo mensal e rodada à mão), o
+  job do Glue da Receita que terminou em FAILED, TIMEOUT ou ERROR, e a execução dos fluxos que falhou ou passou do
+  tempo. Os eventos vêm dos próprios serviços, no barramento padrão da conta, e o SNS entrega o e-mail.
+- **O teto do fluxo mensal.** O fluxo mensal não espera o contêiner, então o tempo dele é cuidado no comando: a Receita
+  tem 6 horas e o TSE 1 hora (`teto_receita_horas` e `teto_tse_horas`). Passou do teto, o comando sai com 124 e vira e-mail.
+- **A confirmação.** A inscrição do e-mail só vale depois do clique no link da mensagem "AWS Notification - Subscription
+  Confirmation", que a AWS manda para o endereço logo depois do `apply`. Até o clique, nenhum alerta chega.
+- **Custo zero.** Os eventos dos serviços da AWS não cobram, e o SNS dá 1 milhão de publicações e 1.000 e-mails por mês
+  sem custo, no plano gratuito e no pago.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.
