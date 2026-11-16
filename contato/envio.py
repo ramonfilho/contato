@@ -28,7 +28,7 @@ Antes de gravar, o registro recusa (erro EnvioRecusado ou NaoContatar), nos dois
   de agente público (prefeito, vice, secretario, chefe_gabinete, diretor, controlador, procurador, servidor)
   e quem ainda não tem liberado_em vencido (o vereador só 90 dias depois da janela de venda). Na venda,
   nao_eleito, suplente e lideranca, e desde 16/11/2026 também os eleitos de 2022 da trava da venda
-  (PAPEIS_FORA_DA_VENDA: governador, senador, os três deputados, presidente e vice-presidente).
+  (PAPEIS_FORA_DA_VENDA: governador, vice-governador, senador, os três deputados, presidente e vice-presidente).
 - a porta falhou ou desatualizada, e a pessoa com cargo_ate até hoje (saiu do cargo);
 - a conta que não está ativa, a conta de outro canal, e a DM de Instagram antes de 14 dias de aquecimento.
 
@@ -89,9 +89,12 @@ PAPEIS_NUNCA_NA_VENDA = ("nao_eleito", "suplente", "lideranca")
 # única lista de cargos da trava. A decisão é por produto: nos sistemas de Câmara e de prefeitura a trava recusa estes
 # cargos, e nos outros produtos não recusa ninguém pelo cargo. A mensagem não sabe o produto (a tabela mensagem não
 # aponta para oportunidade, e o eleito de 2022 não tem órgão, só a UF), então até a mensagem ganhar o produto a trava
-# vale para toda mensagem da venda. O vice_governador fica fora da lista até a resposta sobre ele.
+# vale para toda mensagem da venda. O vice_governador entrou na lista em 16/11/2026, e com ele a lista tem os oito papéis
+# da eleição geral que a venda guarda. O papel chega aqui na grafia do banco (minúscula, sem acento, com sublinhado),
+# porque a migração 0002 recusa qualquer outra grafia em pessoa.papel_publico.
 PAPEIS_FORA_DA_VENDA = (
-    "governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital", "presidente", "vice_presidente",
+    "governador", "vice_governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital",
+    "presidente", "vice_presidente",
 )
 AQUECIMENTO_DIAS = {"instagram": 14}
 PORTA_MORTA = ("falhou", "desatualizada")

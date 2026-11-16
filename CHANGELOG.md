@@ -2,6 +2,12 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 16/11/2026 (branch envio/vice-governador-fora-da-venda)
+
+- A trava da venda passa a recusar também o vice-governador (`envio.PAPEIS_FORA_DA_VENDA`), e com ele os oito papéis
+  da eleição geral que a venda guarda ficam fora do envio. Nenhuma migração nova: o papel `vice_governador` já existe
+  desde a 0002.
+
 ## Sem tag, 16/11/2026 (branch fila-envio-2)
 
 - A pausa do canal na fila de envio. O aviso explícito de conta bloqueada (classe nova `bloqueio`) pausa só as contas

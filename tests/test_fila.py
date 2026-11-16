@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from contato import config, db, envio, nao_contatar
+from contato.fontes import tse
 from contato.jobs import levantamento
 
 T0 = "2026-11-30T09:10:00-03:00"
@@ -585,13 +586,59 @@ def test_a_venda_recusa_os_eleitos_de_2022_da_trava(abrir, papel):
         envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.")
 
 
-def test_a_lista_da_trava_tem_os_sete_cargos_e_deixa_o_vice_governador_de_fora(abrir):
+def test_a_lista_da_trava_tem_os_oito_papeis_da_eleicao_geral_que_a_venda_guarda():
     assert set(envio.PAPEIS_FORA_DA_VENDA) == {
-        "governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital", "presidente",
-        "vice_presidente",
+        "governador", "vice_governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital",
+        "presidente", "vice_presidente",
     }
+    assert len(envio.PAPEIS_FORA_DA_VENDA) == len(set(envio.PAPEIS_FORA_DA_VENDA))
+    # todo eleito de 2022 que a venda guarda fica fora do envio, e nenhum eleito de 2024 entra na trava
+    assert set(envio.PAPEIS_FORA_DA_VENDA) == tse.PAPEIS_DA_VENDA - {"prefeito", "vice", "vereador"}
+
+
+def test_a_venda_recusa_o_vice_governador_em_mensagem_de_venda_e_o_partido_nao_usa_a_trava(abrir, novo_banco_url):
     con = abrir("email")
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (9, 'MG', 'Vice', 'vice_governador', 'tse_2022')")
         con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (20, 9, 'email', 'vice@exemplo.com.br', 'tse_2022')")
-    assert envio.recusa(con, 20) is None
+    assert envio.recusa(con, 20) == "porta 20: a venda nao contata vice_governador (trava da venda de 16/11/2026)"
+    for passo in ("primeira", "cobranca_1"):
+        with pytest.raises(envio.EnvioRecusado, match="trava da venda"):
+            envio.registrar(con, porta_id=20, passo=passo, texto="Bom dia.")
+    assert con.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 0
+    # a trava é da venda: no partido o vice-governador liberado passa pela linha legal
+    partido = db.conectar("partido", novo_banco_url())
+    try:
+        with db.escrever(partido):
+            partido.execute(
+                "INSERT INTO pessoa (id, uf, nome, papel_publico, fonte, liberado_em) "
+                "VALUES (9, 'MG', 'Vice', 'vice_governador', 'tse_2022', '2026-01-01')")
+            partido.execute(
+                "INSERT INTO porta (id, pessoa_id, canal, endereco, origem) "
+                "VALUES (20, 9, 'email', 'vice@exemplo.com.br', 'tse_2022')")
+        assert envio.recusa(partido, 20) is None
+    finally:
+        partido.close()
+
+
+# A grafia do papel é a do banco (minúscula, sem acento, com sublinhado), a mesma dos outros sete cargos da trava. A
+# migração 0002 recusa as outras grafias em pessoa.papel_publico, então nenhuma delas chega ao envio por fora da trava.
+GRAFIAS_FORA_DO_BANCO = {
+    "vice_governador": ("Vice-Governador", "VICE-GOVERNADOR", "vice-governador", "vice governador", "VICE_GOVERNADOR",
+                        "vicegovernador", "vice_governadora", "vice_governadór", " vice_governador"),
+    "vice_presidente": ("Vice-Presidente", "VICE-PRESIDENTE", "vice-presidente", "vice presidente", "VICE_PRESIDENTE",
+                        "vicepresidente", "vice_presidenta", "vice_presidênte", " vice_presidente"),
+}
+
+
+@pytest.mark.parametrize(("papel", "grafia"), [(p, g) for p, gs in GRAFIAS_FORA_DO_BANCO.items() for g in gs])
+def test_a_grafia_fora_do_padrao_nao_entra_no_banco_e_a_do_padrao_e_recusada_pela_trava(abrir, papel, grafia):
+    con = abrir("email")
+    with pytest.raises(db.IntegrityError), db.escrever(con):
+        con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (8, 'MG', 'Grafia', %s, 'tse_2022')",
+                    (grafia,))
+    assert con.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 0
+    with db.escrever(con):
+        con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (9, 'MG', 'Certo', %s, 'tse_2022')", (papel,))
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (20, 9, 'email', 'certo@exemplo.com.br', 'tse_2022')")
+    assert envio.recusa(con, 20) == f"porta 20: a venda nao contata {papel} (trava da venda de 16/11/2026)"
