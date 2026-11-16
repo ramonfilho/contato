@@ -2,6 +2,20 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.7, 16/11/2026
+
+- O laço do PNCP (`carga_mapa/laco.py`), que consulta o portal de 15 em 15 minutos, passa a gravar no banco cada compra
+  que leu, aberta ou não, além de guardar o bruto no S3 e publicar a `compra.aberta`. A gravação vai em lotes de 100
+  para a operação nova `compras.gravar` da Lambda `contato-venda-banco` (`contato/compra.py`), a única peça da nuvem que
+  abre o RDS, então o laço continua fora da VPC e nenhum recurso novo entra na AWS: o papel do laço ganha
+  `lambda:InvokeFunction` nessa função e a Lambda ganha a variável `CARGA_FUNCAO_BANCO` (variável `funcao_banco` do
+  Terraform, vazia desliga a gravação). Banco fora para a rodada antes do cursor, e a rodada seguinte lê e grava de novo.
+- A migração 0003 (`0003_compra.sql`) cria a tabela `compra`, com os campos do evento, as três horas do PNCP com
+  `-03:00`, `lido_em` da primeira leitura e `atualizado_em` da última. `carga_mapa/permissoes.py` dá ao `contato_lambda`
+  a escrita nela. O catálogo da Lambda do banco passa a dizer "16 de 16".
+- A etiqueta leva também a fila de envio da seção "Sem tag" abaixo, que entrou na main antes desta versão.
+- `contato.__version__` passa a 0.5.7, e a imagem do laço é a `carga-mapa-laco:0.5.7`.
+
 ## Sem tag, 16/11/2026 (branch fila-envio)
 
 - A fila de envio com nova tentativa (engenharia 3.4, roadmap 3.8 e 4.2), em `contato/envio.py`, sem tabela nem migração
