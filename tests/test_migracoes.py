@@ -122,13 +122,14 @@ def _base(con):
         )
 
 
-def test_banco_do_zero_da_a_versao_3_e_pessoa_exige_um_lugar_so(banco_url):
+def test_banco_do_zero_da_a_versao_4_e_pessoa_exige_um_lugar_so(banco_url):
     """O aceite da 2.5, no esquema revisto: pessoa sem lugar é recusada, e o lugar é o órgão, a cidade ou, desde a
-    0002 (16/11/2026), o estado do candidato da eleição geral, um só. A 0003 (16/11/2026) cria a tabela compra."""
+    0002 (16/11/2026), o estado do candidato da eleição geral, um só. A 0003 (16/11/2026) cria a tabela compra, e a
+    0004 (16/11/2026) acrescenta a ação pausa_canal em bloqueio."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 3
+    assert db.versao_atual(con) == 4
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
-    assert nomes == ["init", "pessoa_uf", "compra"]
+    assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")

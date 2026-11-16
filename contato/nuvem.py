@@ -33,8 +33,8 @@ def nome_parametro(instancia: str, nome: str) -> str:
     return f"/contato/{instancia}/{nome}"
 
 
-def cliente(servico: str) -> Any:
-    """O cliente do boto3, importado só agora, com tempo curto e sem nova tentativa."""
+def cliente(servico: str, regiao: str | None = None) -> Any:
+    """O cliente do boto3, importado só agora, com tempo curto e sem nova tentativa. regiao nula usa a do ambiente."""
     try:
         import boto3
         from botocore.config import Config
@@ -45,7 +45,9 @@ def cliente(servico: str) -> Any:
         read_timeout=TEMPO_LEITURA_S,
         retries={"max_attempts": 1, "mode": "standard"},
     )
-    return boto3.client(servico, config=opcoes)
+    if regiao is None:
+        return boto3.client(servico, config=opcoes)
+    return boto3.client(servico, config=opcoes, region_name=regiao)
 
 
 def ler_parametro(nome: str, *, decifrar: bool = False, ssm: Any = None) -> str:

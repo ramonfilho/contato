@@ -233,17 +233,24 @@ def _por_porta(linhas) -> dict[int, list[db.Linha]]:
     return saida
 
 
-def _whatsapp_parado_por_conta(porta, mensagens) -> bool:
-    """A porta de WhatsApp cuja primeira mensagem está na fila só porque a nossa conta foi travada (erro começando
-    por envio.PREFIXO_CONTA). Pela decisão 6a de 16/11/2026, a porta seguinte do órgão abre na hora, e a mensagem
-    de WhatsApp continua na fila dela."""
+def _whatsapp_barrado(porta, mensagens) -> bool:
+    """A porta de WhatsApp cuja primeira mensagem está na fila só porque o caminho foi barrado: a nossa conta travada
+    (erro começando por envio.PREFIXO_CONTA) ou o 131049 da Meta (envio.PREFIXO_ESPERA_24H). Pela decisão 6a de
+    16/11/2026, a porta de e-mail do órgão abre na hora, e a mensagem de WhatsApp continua na fila dela."""
     if porta["canal"] != "whatsapp":
         return False
     vivas = [m for m in mensagens if m["estado"] in ("fila", "enviando", "falhou")]
     return bool(vivas) and all(
-        m["passo"] == "primeira" and m["estado"] == "fila" and str(m["erro"] or "").startswith(envio.PREFIXO_CONTA)
-        for m in vivas
+        m["passo"] == "primeira" and m["estado"] == "fila" and envio.caminho_barrado(m["erro"]) for m in vivas
     )
+
+
+def _whatsapp_nao_entregou(porta, mensagens) -> bool:
+    """A primeira mensagem de WhatsApp desta porta não chegou: falhou de vez (o 131026, o sem_whatsapp) ou está
+    parada num caminho barrado. Depois dela, o canal seguinte é sempre o e-mail."""
+    if porta["canal"] != "whatsapp":
+        return False
+    return _whatsapp_barrado(porta, mensagens) or any(m["passo"] == "primeira" and m["morta"] for m in mensagens)
 
 
 def proxima_porta(
@@ -263,8 +270,8 @@ def proxima_porta(
     3- A porta espera quando tem mensagem na fila, enviando ou com falha passageira. A falha passageira que gastou as
        tentativas também espera: a engenharia 3.4 manda o aviso de mensagem travada e não fecha a porta, e
        assim uma queda de rede ou de servidor não faz o órgão pular de porta sozinho. A exceção é a decisão 6a de
-       16/11/2026: a porta de WhatsApp cuja primeira mensagem está parada pela nossa conta travada não segura o
-       órgão, e a porta seguinte abre na hora (o número sem WhatsApp já fecha a porta pelo item 2).
+       16/11/2026: a porta de WhatsApp cuja primeira mensagem está parada pela nossa conta travada ou pelo 131049 da
+       Meta não segura o órgão, e a porta seguinte abre na hora (o número sem WhatsApp já fecha a porta pelo item 2).
     4- A porta espera quando a última mensagem enviada por ela tem menos de `prazo` dias úteis, ou quando ela ainda
        não enviou `cobrancas` cobranças. Cumpridas as duas e sem resposta, ela fica para trás e a seguinte abre.
        A cobrança pela mesma porta conta como a última mensagem e recomeça o prazo. O padrão cobrancas=0 é o
@@ -274,7 +281,9 @@ def proxima_porta(
     5- Abre a primeira porta por_tentar, sem mensagem, que o envio aceita no passo primeira (envio.recusa). A porta
        recusada fica de fora: nao_contatar, a linha legal, ou a mesma pessoa no mesmo canal (ou o mesmo endereço)
        que já recebeu a primeira por outra porta sem falha de vez (regras 4 e 5 da chave). Sem essa conferência o
-       órgão travaria numa porta que o envio recusa todo dia.
+       órgão travaria numa porta que o envio recusa todo dia. Depois de uma primeira mensagem de WhatsApp que não
+       chegou (item 2 ou a exceção do item 3), a porta que abre é a primeira de e-mail que passa nessas conferências,
+       porque o canal seguinte ao WhatsApp barrado é sempre o e-mail. Sem porta de e-mail livre, vale a ordem.
     6- Sem porta para abrir, acabou: é a vez da varredura (A.2)."""
     dia = _hoje(hoje)
     portas = sorted(_portas_do_orgao(con, cnpj), key=lambda p: (p["ordem"] is None, p["ordem"] or 0, p["id"]))
@@ -296,15 +305,17 @@ def proxima_porta(
         conversa = [r for r in respostas.get(int(porta["id"]), []) if r["classe"] not in envio.RESPOSTA_DE_FALHA]
         if porta["estado"] == "respondeu" or conversa:
             return Proxima("respondeu", int(porta["id"]))
-    livre = None
+    livre = livre_email = None
+    whatsapp_nao_entregou = False
     for porta in portas:
         porta_id = int(porta["id"])
         enviadas = mensagens.get(porta_id, [])
+        whatsapp_nao_entregou = whatsapp_nao_entregou or _whatsapp_nao_entregou(porta, enviadas)
         if porta["estado"] in envio.PORTA_MORTA or _saiu_do_cargo(porta, dia) or any(m["morta"] for m in enviadas):
             continue
         if any(m["estado"] in ("fila", "enviando", "falhou") for m in enviadas):
-            if _whatsapp_parado_por_conta(porta, enviadas):
-                continue  # decisão 6a: a primeira de WhatsApp parada pela nossa conta não segura o órgão
+            if _whatsapp_barrado(porta, enviadas):
+                continue  # decisão 6a: a primeira de WhatsApp barrada (conta ou 131049) não segura o órgão
             return Proxima("esperando", porta_id)  # na fila, saindo, ou falha passageira (nova tentativa ou BLOQUEIO)
         datas = [str(m["enviada_em"]) for m in enviadas if m["enviada_em"] is not None]
         datas += [str(porta["tentada_em"])] if porta["tentada_em"] is not None else []
@@ -315,8 +326,12 @@ def proxima_porta(
             continue
         if porta["estado"] == "tentada":
             return Proxima("esperando", porta_id)  # tentada sem data: não abre outra no escuro
-        if livre is None and envio.recusa(con, porta_id) is None:
-            livre = porta_id
+        if (livre is None or (livre_email is None and porta["canal"] == "email")) and envio.recusa(con, porta_id) is None:
+            livre = porta_id if livre is None else livre
+            if porta["canal"] == "email" and livre_email is None:
+                livre_email = porta_id
+    if whatsapp_nao_entregou and livre_email is not None:
+        return Proxima("abre", livre_email)  # o canal seguinte ao WhatsApp barrado é sempre o e-mail
     return Proxima("abre", livre) if livre is not None else Proxima("acabou", None)
 
 

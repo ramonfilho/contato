@@ -1,8 +1,11 @@
 """A fila de envio com nova tentativa (engenharia 3.4, roadmap 3.8 e 4.2, escopo de 13/11/2026 e decisões de 16/11/2026).
 
 O aceite do cronograma: este arquivo prova a espera crescente, o limite, a porta falhou, o erro de conta e o aviso de
-mensagem travada. Cada teste de falha roda nos dois canais, o WhatsApp primeiro e o e-mail depois. Nenhuma mensagem
-sai: o remetente é o próprio teste, e o aviso é uma lista em memória no lugar do e-mail."""
+mensagem travada. A segunda passada (decisão 5a e respostas a, b, c e d de 16/11/2026) prova a pausa só do canal
+bloqueado com a conferência que solta, o 131049 com 24 horas, o e-mail como canal seguinte ao WhatsApp barrado, o ciclo
+inteiro da travada solta e o aviso pelo tópico do SNS. Cada teste de falha roda nos dois canais, o WhatsApp primeiro e
+o e-mail depois. Nenhuma mensagem sai: o remetente é o próprio teste, o aviso é uma lista em memória ou um SNS falso, e
+a conferência da conta é uma função do teste."""
 import datetime as dt
 import json
 from pathlib import Path
@@ -180,41 +183,222 @@ def test_falha_permanente_fecha_a_porta_na_primeira_vez(abrir, canal, codigo):
     assert envio.travadas(con) == []
 
 
-# 4. O erro de conta: detecção e aviso, com a pausa em aberto (decisão 5)
+# 4. A conta bloqueada pausa só o canal dela, e a conferência solta (decisão 5a)
+
+
+def _bloqueios(con):
+    return [tuple(linha) for linha in con.execute("SELECT conta_id, sinal, inicio, fim, acao FROM bloqueio ORDER BY id")]
+
+
+def _estado_conta(con, conta_id: int) -> str:
+    return con.execute("SELECT estado FROM conta_envio WHERE id = %s", (conta_id,)).fetchone()[0]
+
+
+def _responder(con, porta_id: int, mensagem_id: int, classe: str | None = None) -> None:
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO resposta (mensagem_id, porta_id, texto, recebida_em, classe) VALUES (%s, %s, 'Pode mandar.', %s, %s)",
+            (mensagem_id, porta_id, T0, classe),
+        )
 
 
 @pytest.mark.parametrize("canal", CANAIS)
-def test_erro_de_conta_volta_para_a_fila_avisa_uma_vez_e_nao_pausa(abrir, canal, monkeypatch):
+def test_conta_bloqueada_pausa_so_o_canal_dela_e_avisa_na_hora(abrir, canal):
     con = abrir(canal)
-    chamadas = []
-    monkeypatch.setattr(envio, "pausar_canal", lambda con_, **kw: chamadas.append(kw))
     avisos = []
     m = _enviando(con)
-    falha = envio.marcar_falha(con, m, envio.classe_da_falha(canal, "pede_codigo"), "a plataforma pediu codigo",
-                               politica=POLITICA, agora=T0, avisar=avisos.append)
-    linha = _mensagem(con, m)
-    assert (falha.estado, falha.tentativas) == ("fila", 0)
-    assert (linha["estado"], linha["tentativas"], linha["classe_erro"]) == ("fila", 0, None)
-    assert linha["erro"] == "conta: a plataforma pediu codigo"
-    assert [a.tipo for a in avisos] == ["conta_travada"]
-    assert chamadas == [{"canal": canal, "conta_id": CONTA[canal], "sinal": "a plataforma pediu codigo", "agora": T0}]
-    # sem comportamento escolhido: a conta continua ativa e nenhum bloqueio é gravado
-    assert con.execute("SELECT estado FROM conta_envio WHERE id = %s", (CONTA[canal],)).fetchone()[0] == "ativa"
-    assert con.execute("SELECT COUNT(*) FROM bloqueio").fetchone()[0] == 0
-    assert _ids(envio.paradas_por_conta(con)) == [m]
-    # a mesma conta travada de novo, na rodada seguinte, não manda outro aviso
-    envio.marcar_enviando(con, m, CONTA[canal])
-    envio.marcar_falha(con, m, "conta", "a plataforma pediu codigo", politica=POLITICA, agora=_mais(T0, 1),
-                       avisar=avisos.append)
-    assert len(avisos) == 1 and _mensagem(con, m)["tentativas"] == 0
-    # decisão 6a: a primeira de WhatsApp parada pela conta abre a porta seguinte (o e-mail) na hora
+    classe = envio.classe_da_falha(canal, "conta_bloqueada")
+    assert classe == "bloqueio"
+    falha = envio.marcar_falha(con, m, classe, "Sua conta foi bloqueada", politica=POLITICA, agora=T0, avisar=avisos.append)
+    # decisão 6a: a primeira de WhatsApp parada pela conta abre a porta de e-mail na hora
     esperado = ("abre", 11) if canal == "whatsapp" else ("esperando", 10)
     assert falha.abre_porta_seguinte is (canal == "whatsapp")
     assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == esperado
+    outra = envio.registrar(con, porta_id=11, passo="primeira", texto="Bom dia.", agendada_para=T0)
+    linha = _mensagem(con, m)
+    assert (falha.estado, falha.tentativas) == ("fila", 0)
+    assert (linha["estado"], linha["tentativas"], linha["classe_erro"]) == ("fila", 0, None)
+    assert linha["erro"] == "conta: Sua conta foi bloqueada"
+    # a conta do canal vai para pausada, com a linha em bloqueio sem fim, e a do outro canal fica ativa
+    assert _estado_conta(con, CONTA[canal]) == "pausada" and _estado_conta(con, CONTA[OUTRO[canal]]) == "ativa"
+    assert _bloqueios(con) == [(CONTA[canal], "Sua conta foi bloqueada", T0, None, "pausa_canal")]
+    assert [a.tipo for a in avisos] == ["conta_travada"] and "ficou pausado" in avisos[0].corpo
+    # o canal bloqueado some da leitura e o marcar_enviando recusa, e o outro canal continua saindo
+    assert envio.prontas(con, canal, agora=_mais(T0, 60)) == []
+    with pytest.raises(envio.EnvioRecusado):
+        envio.marcar_enviando(con, m, CONTA[canal])
+    assert _ids(envio.prontas(con, OUTRO[canal], agora=T0)) == [outra]
+    assert _ids(envio.paradas_por_conta(con)) == [m]
 
 
-def test_a_pausa_nao_tem_comportamento():
-    assert envio.pausar_canal(None, canal="whatsapp", conta_id=2, sinal="bloqueio", agora=T0) is None
+def test_o_bloqueio_que_chega_com_o_canal_ja_pausado_nao_avisa_de_novo(abrir):
+    con = abrir("whatsapp")
+    with db.escrever(con):
+        con.execute("UPDATE porta SET canal = 'whatsapp', endereco = '31977776666' WHERE id = 11")
+    avisos = []
+    um = _enviando(con)
+    dois = _enviando(con, porta_id=11)  # as duas saindo quando o bloqueio chega
+    envio.marcar_falha(con, um, "bloqueio", "bloqueada", politica=POLITICA, agora=T0, avisar=avisos.append)
+    envio.marcar_falha(con, dois, "bloqueio", "bloqueada", politica=POLITICA, agora=_mais(T0, 1), avisar=avisos.append)
+    assert len(avisos) == 1 and len(_bloqueios(con)) == 1
+
+
+@pytest.mark.parametrize("canal", CANAIS)
+def test_erro_comum_e_pedido_de_codigo_nao_pausam(abrir, canal):
+    con = abrir(canal)
+    avisos = []
+    m = _enviando(con)
+    envio.marcar_falha(con, m, "passageiro", "servidor_fora_do_ar", politica=POLITICA, agora=T0, avisar=avisos.append)
+    assert _estado_conta(con, CONTA[canal]) == "ativa" and _bloqueios(con) == [] and avisos == []
+    envio.marcar_enviando(con, m, CONTA[canal])
+    falha = envio.marcar_falha(con, m, envio.classe_da_falha(canal, "pede_codigo"), "a plataforma pediu codigo",
+                               politica=POLITICA, agora=_mais(T0, 5), avisar=avisos.append)
+    assert (falha.estado, _mensagem(con, m)["erro"]) == ("fila", "conta: a plataforma pediu codigo")
+    assert _estado_conta(con, CONTA[canal]) == "ativa" and _bloqueios(con) == []
+    assert [a.tipo for a in avisos] == ["conta_travada"] and "continua ativa" in avisos[0].corpo
+    # a mesma conta travada de novo, na rodada seguinte, não manda outro aviso nem gasta tentativa
+    envio.marcar_enviando(con, m, CONTA[canal])
+    envio.marcar_falha(con, m, "conta", "a plataforma pediu codigo", politica=POLITICA, agora=_mais(T0, 6),
+                       avisar=avisos.append)
+    assert len(avisos) == 1 and _mensagem(con, m)["tentativas"] == 1
+
+
+@pytest.mark.parametrize("canal", CANAIS)
+def test_a_conferencia_solta_o_canal_quando_o_bloqueio_some(abrir, canal):
+    con = abrir(canal)
+    m = _enviando(con)
+    envio.marcar_falha(con, m, "bloqueio", "bloqueada", politica=POLITICA, agora=T0)
+    respostas = iter([False, True])
+    meia_hora = _mais(T0, envio.CONFERENCIA_BLOQUEIO_MIN)
+    seguem = envio.conferir_bloqueios(con, {canal: lambda linha: next(respostas)}, agora=meia_hora)
+    assert (seguem.soltas, seguem.seguem) == ([], [CONTA[canal]])
+    assert _estado_conta(con, CONTA[canal]) == "pausada"
+    uma_hora = _mais(T0, 2 * envio.CONFERENCIA_BLOQUEIO_MIN)
+    soltas = envio.conferir_bloqueios(con, {canal: lambda linha: next(respostas)}, agora=uma_hora)
+    assert soltas.soltas == [CONTA[canal]]
+    assert _estado_conta(con, CONTA[canal]) == "ativa"
+    assert _bloqueios(con) == [(CONTA[canal], "bloqueada", T0, uma_hora, "pausa_canal")]
+    # o outro canal não respondeu: a mensagem volta a sair pelo canal que foi barrado
+    assert _ids(envio.prontas(con, canal, agora=uma_hora)) == [m]
+    envio.marcar_enviando(con, m, CONTA[canal])
+    assert _mensagem(con, m)["estado"] == "enviando"
+
+
+@pytest.mark.parametrize("canal", CANAIS)
+def test_o_canal_solto_nao_manda_se_o_outro_canal_ja_foi_respondido(abrir, canal):
+    con = abrir(canal)
+    m = _enviando(con)
+    envio.marcar_falha(con, m, "bloqueio", "bloqueada", politica=POLITICA, agora=T0)
+    pelo_outro = _enviando(con, porta_id=11)
+    envio.marcar_enviada(con, pelo_outro, "<a1@exemplo>")
+    _responder(con, 11, pelo_outro, classe="devolvido")  # aviso que ninguém escreveu não conta como resposta
+    assert envio.respondeu_por_outro_canal(con, 10) is False
+    envio.conferir_bloqueios(con, {canal: lambda linha: True}, agora=_mais(T0, 30))
+    _responder(con, 11, pelo_outro)
+    assert envio.respondeu_por_outro_canal(con, 10) is True
+    with pytest.raises(envio.EnvioRecusado):
+        envio.marcar_enviando(con, m, CONTA[canal])
+    linha = _mensagem(con, m)
+    assert (linha["estado"], linha["erro"], linha["classe_erro"]) == ("falhou", envio.ERRO_RESPONDEU_POR_OUTRO_CANAL, None)
+    assert envio.travadas(con) == [] and envio.paradas_por_conta(con) == []
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("respondeu", 11)
+
+
+def test_a_conferencia_na_duvida_deixa_o_canal_pausado(abrir):
+    con = abrir("whatsapp")
+    m = _enviando(con)
+    envio.marcar_falha(con, m, "bloqueio", "bloqueada", politica=POLITICA, agora=T0)
+
+    def caiu(linha):
+        raise TimeoutError("api fora do ar")
+
+    for conferidores, motivo in (({}, "sem conferidor"), ({"whatsapp": caiu}, "TimeoutError"),
+                                 ({"whatsapp": lambda linha: 1}, "fora do contrato")):
+        resultado = envio.conferir_bloqueios(con, conferidores, agora=_mais(T0, 30))
+        assert motivo in resultado.sem_conferencia[CONTA["whatsapp"]] and resultado.soltas == []
+    assert _estado_conta(con, CONTA["whatsapp"]) == "pausada"
+    with db.escrever(con), pytest.raises(RuntimeError):
+        envio.conferir_bloqueios(con, {"whatsapp": lambda linha: True}, agora=_mais(T0, 30))
+
+
+def test_a_conferencia_nao_solta_conta_pausada_a_mao(abrir):
+    con = abrir("email")
+    with db.escrever(con):
+        con.execute("UPDATE conta_envio SET estado = 'pausada' WHERE id = 1")
+    assert envio.conferir_bloqueios(con, {"email": lambda linha: True}, agora=T0).soltas == []
+    assert _estado_conta(con, 1) == "pausada"
+
+
+# 5. O 131049 da Meta: o e-mail sai na hora, e o WhatsApp tenta de novo depois de 24 horas
+
+
+def test_131049_abre_o_email_e_o_whatsapp_tenta_de_novo_em_24_horas(abrir):
+    con = abrir("whatsapp")
+    avisos = []
+    m = _enviando(con)
+    classe = envio.classe_da_falha("whatsapp", "131049")
+    assert classe == "espera_24h"
+    falha = envio.marcar_falha(con, m, classe, "131049: message not delivered", politica=POLITICA, agora=T0,
+                               avisar=avisos.append)
+    amanha = _mais(T0, 24 * 60)
+    assert (falha.estado, falha.tentativas, falha.agendada_para, falha.abre_porta_seguinte) == ("fila", 1, amanha, True)
+    assert _mensagem(con, m)["erro"] == "espera_24h: 131049: message not delivered" and avisos == []
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 11)
+    assert m not in _ids(envio.prontas(con, "whatsapp", agora=_mais(amanha, -1)))
+    assert _ids(envio.prontas(con, "whatsapp", agora=amanha)) == [m]
+    envio.marcar_enviando(con, m, CONTA["whatsapp"])  # o e-mail não foi respondido: o WhatsApp sai de novo
+    assert _mensagem(con, m)["estado"] == "enviando"
+
+
+def test_131049_nao_volta_se_o_orgao_respondeu_pelo_email(abrir):
+    con = abrir("whatsapp")
+    m = _enviando(con)
+    envio.marcar_falha(con, m, "espera_24h", "131049", politica=POLITICA, agora=T0)
+    email = _enviando(con, porta_id=11)
+    envio.marcar_enviada(con, email, "<a1@exemplo>")
+    _responder(con, 11, email)
+    with pytest.raises(envio.EnvioRecusado):
+        envio.marcar_enviando(con, m, CONTA["whatsapp"])
+    assert (_mensagem(con, m)["estado"], _mensagem(con, m)["erro"]) == ("falhou", envio.ERRO_RESPONDEU_POR_OUTRO_CANAL)
+
+
+def test_131049_repetido_gasta_as_tentativas_e_trava(abrir):
+    con = abrir("whatsapp")
+    avisos = []
+    m = _enviando(con)
+    hora = T0
+    for numero in (1, 2, 3):
+        falha = envio.marcar_falha(con, m, "espera_24h", "131049", politica=POLITICA, agora=hora, avisar=avisos.append)
+        assert (falha.tentativas, falha.agendada_para) == (numero, _mais(hora, 24 * 60))
+        hora = falha.agendada_para
+        envio.marcar_enviando(con, m, CONTA["whatsapp"])
+    falha = envio.marcar_falha(con, m, "espera_24h", "131049", politica=POLITICA, agora=hora, avisar=avisos.append)
+    assert (falha.estado, falha.travou, [a.tipo for a in avisos]) == ("falhou", True, ["mensagem_travada"])
+
+
+# 6. O canal seguinte ao WhatsApp barrado é sempre o e-mail
+
+
+@pytest.mark.parametrize("classe, erro", [("permanente", "131026"), ("espera_24h", "131049"), ("bloqueio", "bloqueada")])
+def test_depois_do_whatsapp_barrado_abre_o_email_e_nao_a_porta_seguinte_da_ordem(abrir, classe, erro):
+    con = abrir("whatsapp")
+    with db.escrever(con):
+        con.execute("UPDATE porta SET ordem = 3 WHERE id = 11")  # o e-mail
+        con.execute("INSERT INTO porta (id, cnpj_orgao, canal, endereco, setor, origem, ordem) "
+                    "VALUES (12, %s, 'telefone', '3132221111', 'atendimento', 'receita', 2)", (CNPJ,))
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 10)
+    m = _enviando(con)
+    envio.marcar_falha(con, m, classe, erro, politica=POLITICA, agora=T0)
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 11)
+
+
+def test_sem_porta_de_email_vale_a_ordem(abrir):
+    con = abrir("whatsapp")
+    with db.escrever(con):
+        con.execute("UPDATE porta SET canal = 'telefone', endereco = '3132221111' WHERE id = 11")
+    m = _enviando(con)
+    envio.marcar_falha(con, m, "permanente", "131026", politica=POLITICA, agora=T0)
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 11)
 
 
 @pytest.mark.parametrize("canal", CANAIS)
@@ -232,7 +416,7 @@ def test_conta_pausada_tira_o_canal_da_leitura_e_o_outro_continua(abrir, canal):
     assert envio.prontas(con, OUTRO[canal], agora=T0) == []
 
 
-# 5. O resultado incerto, o pedido de sair, os dois remetentes e as recusas
+# 7. O resultado incerto, o pedido de sair, os dois remetentes, as recusas e a travada
 
 
 def test_resultado_incerto_fica_em_enviando_e_a_reconciliacao_decide(abrir):
@@ -275,7 +459,9 @@ def test_classe_fora_hora_sem_fuso_e_codigo_desconhecido_sao_recusados(abrir):
         envio.marcar_falha(con, m, "passageiro", "erro", politica=POLITICA, agora="2026-11-30T09:10:00")
     assert _mensagem(con, m)["estado"] == "enviando"
     with pytest.raises(envio.FalhaDesconhecida):
-        envio.classe_da_falha("whatsapp", "131049")  # fica para a decisão sobre o 131049 (escopo, parte 10)
+        envio.classe_da_falha("whatsapp", "999999")
+    with pytest.raises(envio.FalhaDesconhecida):
+        envio.classe_da_falha("email", "131049")  # o código da Meta só vale no WhatsApp
     with db.escrever(con), pytest.raises(RuntimeError):
         envio.marcar_falha(con, m, "passageiro", "rede", politica=POLITICA, agora=T0)
 
@@ -294,7 +480,7 @@ def test_aviso_que_nao_sai_nao_perde_a_mensagem(abrir):
     assert _ids(envio.travadas(con)) == [m]
 
 
-def test_retomar_a_travada_da_uma_tentativa_e_trava_de_novo(abrir):
+def test_retomar_a_travada_da_o_ciclo_normal_de_novo(abrir):
     con = abrir("whatsapp")
     m = _enviando(con)
     with db.escrever(con):
@@ -303,11 +489,19 @@ def test_retomar_a_travada_da_uma_tentativa_e_trava_de_novo(abrir):
     nao_travada = _enviando(con, porta_id=11)
     with pytest.raises(envio.EnvioRecusado):
         envio.retomar_travada(con, nao_travada)
-    envio.retomar_travada(con, m, agora=_mais(T0, 180))
-    assert _ids(envio.prontas(con, "whatsapp", agora=_mais(T0, 180))) == [m]
-    envio.marcar_enviando(con, m, 2)
+    solta = _mais(T0, 180)
+    envio.retomar_travada(con, m, agora=solta)
+    assert _mensagem(con, m)["tentativas"] == 0
+    assert _ids(envio.prontas(con, "whatsapp", agora=solta)) == [m]
     avisos = []
-    falha = envio.marcar_falha(con, m, "passageiro", "rede", politica=POLITICA, agora=_mais(T0, 181), avisar=avisos.append)
+    hora = solta
+    for numero, espera in enumerate((5, 30, 120), start=1):  # a primeira tentativa e mais 3, com 5, 30 e 120 minutos
+        envio.marcar_enviando(con, m, 2)
+        falha = envio.marcar_falha(con, m, "passageiro", "rede", politica=POLITICA, agora=hora, avisar=avisos.append)
+        assert (falha.estado, falha.tentativas, falha.agendada_para) == ("fila", numero, _mais(hora, espera))
+        hora = falha.agendada_para
+    envio.marcar_enviando(con, m, 2)
+    falha = envio.marcar_falha(con, m, "passageiro", "rede", politica=POLITICA, agora=hora, avisar=avisos.append)
     assert falha.travou and len(avisos) == 1
 
 
@@ -319,11 +513,69 @@ def test_o_comando_lista_as_travadas_e_as_paradas_por_conta(novo_banco_url, caps
     assert json.loads(capsys.readouterr().out) == {"travadas": [], "paradas_por_conta": []}
 
 
-# 6. A trava da venda (16/11/2026)
+# 8. O aviso pelo tópico do SNS do alerta das cargas (resposta d de 16/11/2026)
+
+
+class _SnsFalso:
+    def __init__(self, erro: Exception | None = None):
+        self.publicados, self.erro = [], erro
+
+    def publish(self, **kw):
+        if self.erro is not None:
+            raise self.erro
+        self.publicados.append(kw)
+
+
+class _StsFalso:
+    def get_caller_identity(self):
+        return {"Account": "000000000000"}
+
+
+def test_o_aviso_sai_pelo_topico_do_alerta_das_cargas(abrir):
+    for instancia in config.INSTANCIAS:
+        envio.avisar_por_sns(config.carregar(instancia), sns=_SnsFalso(), sts=_StsFalso())  # o TOML tem o tópico
+    sns = _SnsFalso()
+    avisar = envio.avisar_por_sns(config.carregar("venda"), sns=sns, sts=_StsFalso())
+    con = abrir("whatsapp")
+    m = _enviando(con)
+    with db.escrever(con):
+        con.execute("UPDATE mensagem SET tentativas = 3 WHERE id = %s", (m,))
+    falha = envio.marcar_falha(con, m, "passageiro", "rede", politica=POLITICA, agora=T0, avisar=avisar)
+    assert falha.aviso_erro is None and len(sns.publicados) == 1
+    publicado = sns.publicados[0]
+    assert publicado["TopicArn"] == "arn:aws:sns:us-east-1:000000000000:carga-mapa-alerta"
+    assert publicado["Subject"] == f"Mensagem travada: whatsapp, passo primeira, mensagem {m}"
+    assert publicado["Message"].startswith("Para: ramon@bring-data.com\nTipo: mensagem_travada\n\n")
+    assert "Prefeitura de Alfenas" in publicado["Message"]
+
+
+def test_o_assunto_do_sns_fica_em_ascii_curto_e_sem_quebra():
+    sns = _SnsFalso()
+    avisar = envio.avisar_por_sns(config.carregar("venda"), sns=sns, sts=_StsFalso())
+    avisar(envio.Aviso(tipo="conta_travada", assunto="Conta bloqueada: órgão\nde São João " + "x" * 200, corpo="c"))
+    assunto = sns.publicados[0]["Subject"]
+    assert assunto.startswith("Conta bloqueada: orgao de Sao Joao x") and len(assunto) == envio.LIMITE_ASSUNTO_SNS
+    assert assunto.isascii() and "\n" not in assunto
+
+
+def test_o_sns_fora_do_ar_nao_perde_a_mensagem_e_o_toml_sem_topico_e_recusado(abrir):
+    avisar = envio.avisar_por_sns(config.carregar("venda"), sns=_SnsFalso(ConnectionError("x")), sts=_StsFalso())
+    con = abrir("email")
+    m = _enviando(con)
+    falha = envio.marcar_falha(con, m, "bloqueio", "bloqueada", politica=POLITICA, agora=T0, avisar=avisar)
+    assert falha.aviso_erro == "NuvemErro: aviso nao publicado no topico carga-mapa-alerta: ConnectionError"
+    assert _ids(envio.paradas_por_conta(con)) == [m]
+    for envio_cfg in ({}, {"aviso_topico": "carga-mapa-alerta"}, {"aviso_topico": " ", "aviso_regiao": "us-east-1"}):
+        cfg = config.Config(instancia="venda", caminho=Path("venda.toml"), dados={"envio": envio_cfg})
+        with pytest.raises(config.ConfigError):
+            envio.avisar_por_sns(cfg, sns=_SnsFalso(), sts=_StsFalso())
+
+
+# 9. A trava da venda (16/11/2026): uma lista de cargos só, e por enquanto em toda mensagem da venda
 
 
 @pytest.mark.parametrize("papel", envio.PAPEIS_FORA_DA_VENDA)
-def test_a_venda_recusa_governador_senador_e_deputados(abrir, papel):
+def test_a_venda_recusa_os_eleitos_de_2022_da_trava(abrir, papel):
     con = abrir("email")
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (9, 'MG', 'Exemplo', %s, 'tse_2022')", (papel,))
@@ -331,3 +583,15 @@ def test_a_venda_recusa_governador_senador_e_deputados(abrir, papel):
     assert envio.recusa(con, 20) == f"porta 20: a venda nao contata {papel} (trava da venda de 16/11/2026)"
     with pytest.raises(envio.EnvioRecusado):
         envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.")
+
+
+def test_a_lista_da_trava_tem_os_sete_cargos_e_deixa_o_vice_governador_de_fora(abrir):
+    assert set(envio.PAPEIS_FORA_DA_VENDA) == {
+        "governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital", "presidente",
+        "vice_presidente",
+    }
+    con = abrir("email")
+    with db.escrever(con):
+        con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (9, 'MG', 'Vice', 'vice_governador', 'tse_2022')")
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (20, 9, 'email', 'vice@exemplo.com.br', 'tse_2022')")
+    assert envio.recusa(con, 20) is None
