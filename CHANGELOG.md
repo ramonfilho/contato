@@ -2,6 +2,25 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.5, 16/11/2026
+
+- O download das fontes (`contato/fontes/comum.py`, `baixar`) confere o arquivo depois de cada tentativa. Arquivo vazio
+  ou `.zip` que não abre sai do disco, e o download recomeça do zero depois de uma espera que cresce (`ESPERAS_S`: 30,
+  60, 120 e 240 segundos, 7 minutos e meio no pior caso). Se a quinta tentativa também vem ruim, sai
+  `DownloadInvalido`, com o nome do arquivo e o motivo, e o comando de download para com código 1. Antes, o arquivo só
+  era conferido quando o servidor mandava Content-Length, e na rodada da Receita de 16/11/2026 o Estabelecimentos6 e o
+  7 chegaram com 0 bytes, passaram como baixados e pararam a extração em "File is not a zip file". A conexão cortada
+  no meio (`DownloadIncompleto`) continua como era: sai na hora e o pedaço fica no disco para a retomada.
+- `carga_mapa/receita_nuvem.py` confere os 20 zips antes da extração (`conferir_zips`). Zip que falta, vazio ou que não
+  abre para a rodada com `ZipsRuins` e a lista de todos os ruins, antes de apagar ou subir qualquer coisa no S3. Na
+  rodada de 16/11 a extração subiu 4,7 GB dos seis primeiros zips antes de parar.
+- O IBGE tenta a API uma vez só, sem espera, porque a DTB é a segunda via dela, e a DTB de um ano que vem ruim cede a
+  vez ao ano anterior, como o 404.
+- O bucket ganha a regra de ciclo de vida `apaga-o-bruto-da-receita`: `bruto/receita/` sai em 35 dias, o mesmo prazo de
+  `receita/mes=` (variável `dias_dos_pedacos_receita`). A rodada de 16/11 deixou ali 0,82 GB de zips de Empresas que
+  nenhuma regra apagava. O Terraform fica pronto e não foi aplicado.
+- `contato.__version__` passa a 0.5.5.
+
 ## v0.5.4, 16/11/2026
 
 - A venda passa a guardar o presidente e o vice-presidente eleitos em 2022 (16/11/2026), ligados a `pessoa.uf = 'BR'`.

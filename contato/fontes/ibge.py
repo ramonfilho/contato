@@ -51,10 +51,11 @@ def baixar(uf: str, pasta: Path) -> str:
         destino.unlink(missing_ok=True)
     origem = "dtb"
     if os.environ.get(VARIAVEL_ORIGEM, "api") != "dtb":
-        try:
-            comum.baixar(URL_LOCALIDADES.format(codigo=comum.UF_CODIGO[uf]), localidades, limite_s=LIMITE_API_S)
+        try:  # uma tentativa só, sem espera: a DTB logo abaixo é a segunda via quando a API cai ou responde vazio
+            comum.baixar(URL_LOCALIDADES.format(codigo=comum.UF_CODIGO[uf]), localidades, limite_s=LIMITE_API_S,
+                         esperas_s=())
             origem = "api"
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, comum.DownloadInvalido):
             localidades.unlink(missing_ok=True)
     if origem == "dtb":
         localidades.write_text(json.dumps(localidades_da_dtb(uf, pasta), ensure_ascii=False), encoding="utf-8")
@@ -71,7 +72,7 @@ def baixar_dtb(pasta: Path, hoje: date | None = None) -> Path:
             return destino
         try:
             comum.baixar(URL_DTB.format(ano=tentativa), destino)
-        except urllib.error.HTTPError:
+        except (urllib.error.HTTPError, comum.DownloadInvalido):  # o ano que não existe, ou o zip que não abre
             destino.unlink(missing_ok=True)
             continue
         if zipfile.is_zipfile(destino):
