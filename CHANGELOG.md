@@ -21,6 +21,9 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   não prometer prazo). O exemplo foi reescrito sem essa promessa. As cinco rodadas reais somaram US$ 0,0033.
 - A ligação do juiz com o envio (a lista de revisão no lote, o alerta na resposta por evento e o verificador de
   estilo antes do juiz) fica para quando o redator e a caixa da venda existirem.
+- As provas `--sonnet` e `--lote` mandam as regras da copy de venda como bloco fixo (16/11/2026). O arquivo novo
+  `contato/texto/copy_venda.md` reúne as regras da copy da página e dos vídeos das Câmaras e os dois links reais da
+  página, e serve também ao redator.
 - `contato.__version__` passa a 0.5.0.
 
 ## v0.4.0, 16/11/2026
