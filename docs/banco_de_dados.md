@@ -178,7 +178,7 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `suplente` | O candidato de 2024 ou de 2022 com situação "suplente" no TSE, e o 1º e o 2º suplente de senador, que saem "eleito" com a chapa. O suplente de vereador que assume a cadeira vira `vereador` | nunca | sim |
 | `lideranca` | Quem lidera associação, sindicato ou movimento da cidade, sem cargo público | nunca | sim |
 | `governador` | O governador eleito em 2022 (TSE, situação eleito no último turno) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `vice_governador` | O vice-governador eleito em 2022 | sim, o envio não recusa (fora da trava até a decisão sobre ele) | sim, depois do `liberado_em` |
+| `vice_governador` | O vice-governador eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
 | `senador` | O senador eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
 | `deputado_federal` | O deputado federal eleito em 2022 (por QP ou por média) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
 | `deputado_estadual` | O deputado estadual eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
@@ -190,8 +190,8 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
   TSE grava no partido todo candidato que foi a voto, eleito ou não, das duas eleições (prefeito e vice incluídos, que
   o envio continua recusando no partido), e na venda só os eleitos que ocupam o cargo: prefeito, vice e vereador de
   2024, e presidente, vice-presidente, governador, vice, senador e deputado de 2022 (o presidente e o vice-presidente
-  desde a v0.5.4). Sete dos oito papéis da eleição geral estão na trava da venda, `envio.PAPEIS_FORA_DA_VENDA`, a
-  única lista de cargos dela, e o `vice_governador` fica fora até a decisão sobre ele. A trava é por produto: nos
+  desde a v0.5.4). Os oito papéis da eleição geral estão na trava da venda, `envio.PAPEIS_FORA_DA_VENDA`, a única
+  lista de cargos dela, e o `vice_governador` foi o último a entrar, ainda em 16/11/2026. A trava é por produto: nos
   sistemas de Câmara e de prefeitura ela recusa esses cargos, e nos outros produtos não recusa ninguém pelo cargo.
   A mensagem ainda não sabe o produto (`mensagem` não aponta para `oportunidade`, e o eleito de 2022 não tem órgão,
   só a UF), então até ela ganhar o produto a trava vale para toda mensagem da venda.

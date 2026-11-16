@@ -2,7 +2,7 @@
 classificação do link e carga por instância."""
 import pytest
 
-from contato import envio
+from contato import db, envio
 from contato.fontes import tse
 
 
@@ -207,6 +207,15 @@ def test_a_venda_guarda_da_eleicao_geral_so_os_eleitos_no_cargo_ligados_ao_estad
     # a venda guarda o governador, mas a trava da venda de 16/11/2026 recusa o envio a ele
     gil = con.execute("SELECT porta_id FROM destino WHERE endereco = 'gil.governador'").fetchone()[0]
     assert envio.recusa(con, gil) == f"porta {gil}: a venda nao contata governador (trava da venda de 16/11/2026)"
+    # o vice-governador do CSV ("VICE-GOVERNADOR", CD_CARGO 4) chega como vice_governador, e a trava recusa a porta dele
+    vera = con.execute("SELECT id FROM pessoa WHERE nome = 'Vera Vice'").fetchone()[0]
+    assert con.execute("SELECT papel_publico FROM pessoa WHERE id = %s", (vera,)).fetchone()[0] == "vice_governador"
+    with db.escrever(con):
+        porta_vera = con.execute(
+            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (%s, 'instagram', 'vera.vice', 'tse_2022') "
+            "RETURNING id", (vera,)).fetchone()[0]
+    assert envio.recusa(con, porta_vera) == (
+        f"porta {porta_vera}: a venda nao contata vice_governador (trava da venda de 16/11/2026)")
 
 
 def test_carregar_uf_le_as_duas_eleicoes_e_o_partido_guarda_o_presidente(pasta_dados, abrir_banco):
