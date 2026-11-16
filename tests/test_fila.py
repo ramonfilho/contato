@@ -256,11 +256,45 @@ def test_erro_comum_e_pedido_de_codigo_nao_pausam(abrir, canal):
     assert (falha.estado, _mensagem(con, m)["erro"]) == ("fila", "conta: a plataforma pediu codigo")
     assert _estado_conta(con, CONTA[canal]) == "ativa" and _bloqueios(con) == []
     assert [a.tipo for a in avisos] == ["conta_travada"] and "continua ativa" in avisos[0].corpo
-    # a mesma conta travada de novo, na rodada seguinte, não manda outro aviso nem gasta tentativa
+    # o pedido de código de novo não manda outro aviso de conta, e gasta tentativa como o erro comum
     envio.marcar_enviando(con, m, CONTA[canal])
     envio.marcar_falha(con, m, "conta", "a plataforma pediu codigo", politica=POLITICA, agora=_mais(T0, 6),
                        avisar=avisos.append)
-    assert len(avisos) == 1 and _mensagem(con, m)["tentativas"] == 1
+    assert len(avisos) == 1 and _mensagem(con, m)["tentativas"] == 3
+    assert _estado_conta(con, CONTA[canal]) == "ativa" and _bloqueios(con) == []
+
+
+@pytest.mark.parametrize("canal", CANAIS)
+def test_pedido_de_codigo_segue_o_ciclo_do_erro_comum(abrir, canal):
+    """Decisão 5a: só o aviso explícito de conta bloqueada conta como bloqueio, e o pedido de código é erro comum. Ele
+    espera 5, 30 e 120 minutos gastando tentativa, e a quarta falha trava a mensagem com o aviso de mensagem travada,
+    em vez de voltar à fila na hora a cada rodada. O aviso de conta sai uma vez, na primeira, e o canal nunca pausa."""
+    con = abrir(canal)
+    avisos = []
+    m = _enviando(con)
+    hora = T0
+    for numero, espera in enumerate((5, 30, 120), start=1):
+        falha = envio.marcar_falha(con, m, envio.classe_da_falha(canal, "pede_codigo"), "a plataforma pediu codigo",
+                                   politica=POLITICA, agora=hora, avisar=avisos.append)
+        proxima = _mais(hora, espera)
+        assert (falha.estado, falha.tentativas, falha.agendada_para, falha.travou) == ("fila", numero, proxima, False)
+        assert falha.abre_porta_seguinte is (canal == "whatsapp")  # decisão 6a, como antes
+        linha = _mensagem(con, m)
+        assert (linha["estado"], linha["tentativas"], linha["erro"]) == ("fila", numero, "conta: a plataforma pediu codigo")
+        assert _ids(envio.paradas_por_conta(con)) == [m]
+        # a rodada seguinte não devolve a mensagem antes da espera, e devolve a partir dela
+        assert m not in _ids(envio.prontas(con, canal, agora=_mais(proxima, -1)))
+        assert m in _ids(envio.prontas(con, canal, agora=proxima))
+        envio.marcar_enviando(con, m, CONTA[canal])
+        hora = proxima
+    assert hora == "2026-11-30T11:45:00-03:00"  # 09:10, 09:15, 09:45 e 11:45: a primeira vez mais 3 (decisão 1b)
+    falha = envio.marcar_falha(con, m, "conta", "a plataforma pediu codigo", politica=POLITICA, agora=hora,
+                               avisar=avisos.append)
+    assert (falha.estado, falha.tentativas, falha.travou) == ("falhou", 3, True)
+    assert [a.tipo for a in avisos] == ["conta_travada", "mensagem_travada"]
+    assert _ids(envio.travadas(con)) == [m] and envio.paradas_por_conta(con) == []
+    assert envio.prontas(con, canal, agora=_mais(hora, 24 * 60)) == []
+    assert _estado_conta(con, CONTA[canal]) == "ativa" and _bloqueios(con) == []
 
 
 @pytest.mark.parametrize("canal", CANAIS)

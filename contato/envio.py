@@ -522,8 +522,10 @@ def _gravar_conferencia(
 #    uma linha em bloqueio (acao pausa_canal, fim nulo). O outro canal continua, e o aviso sai na hora, uma vez por
 #    pausa. conferir_bloqueios, que o agendador chama a cada CONFERENCIA_BLOQUEIO_MIN minutos, solta o canal quando
 #    a plataforma mostra a conta liberada. Erro comum não pausa nada.
-# 4- conta: outro erro da nossa conta que não é o aviso explícito de bloqueio (o pedido de código). A mensagem volta
-#    para a fila como no bloqueio e o aviso sai uma vez por canal, mas o canal não pausa.
+# 4- conta: outro erro da nossa conta que não é o aviso explícito de bloqueio (o pedido de código). Pela decisão 5a ele
+#    é erro comum, então segue o ciclo da passageira: espera do TOML, uma tentativa gasta a cada volta e a trava com o
+#    aviso de mensagem travada no limite. O erro começa por "conta: ", o aviso de conta sai uma vez por canal na
+#    primeira vez, e o canal não pausa.
 # 5- espera_24h: o erro 131049 da Meta (a Meta segurou a mensagem e pede 24 horas). A mensagem volta para a fila
 #    para daqui a 24 horas, gastando uma tentativa, com erro começando por "espera_24h: ". O limite e a trava são os
 #    da falha passageira, porque o banco não aceita mais de 3 tentativas.
@@ -684,7 +686,7 @@ class Falha:
     tentativas: int
     agendada_para: str | None
     porta_falhou: bool = False          # permanente: a porta foi para falhou
-    travou: bool = False                # passageiro no limite: a mensagem travou
+    travou: bool = False                # passageiro, conta ou espera_24h no limite: a mensagem travou
     abre_porta_seguinte: bool = False   # decisão 6a: a primeira de WhatsApp não chegou, e a porta de e-mail abre já
     aviso: Aviso | None = None
     aviso_erro: str | None = None       # o avisar levantou erro, e a mensagem continua gravada
@@ -792,8 +794,9 @@ def _aviso_conta(linha: db.Linha, erro: str, *, pausou: bool) -> Aviso:
         )
     else:
         efeito = (
-            "A mensagem voltou para a fila sem gastar tentativa. So o aviso explicito de conta bloqueada pausa o canal, "
-            "entao a conta continua ativa e o remetente tenta de novo na rodada seguinte."
+            "A mensagem voltou para a fila com a espera do erro comum e gastou uma tentativa. Se o pedido de codigo "
+            "seguir ate a ultima tentativa, a mensagem trava e sai o aviso de mensagem travada. So o aviso explicito de "
+            "conta bloqueada pausa o canal, entao a conta continua ativa."
         )
     return Aviso(
         tipo="conta_travada",
@@ -804,6 +807,10 @@ def _aviso_conta(linha: db.Linha, erro: str, *, pausou: bool) -> Aviso:
             f"Sinal: {erro}\n{efeito}"
         ),
     )
+
+
+def _erro_de_conta(erro: str) -> str:
+    return erro if erro.startswith(PREFIXO_CONTA) else PREFIXO_CONTA + erro
 
 
 def _canal_ja_parado(con: db.Conexao, canal: str) -> bool:
@@ -846,11 +853,14 @@ def marcar_falha(
         canal = str(linha["canal"])
         primeira_whatsapp = canal == "whatsapp" and linha["passo"] == "primeira"
         tentativas = int(linha["tentativas"])
-        if classe in ("passageiro", "espera_24h"):
+        if classe in ("passageiro", "espera_24h", "conta"):  # conta: o pedido de código é erro comum (decisão 5a)
+            avisa_conta = classe == "conta" and not _canal_ja_parado(con, canal)
             esperas = politica.do_passo(str(linha["passo"]))
             if tentativas < len(esperas):
                 if classe == "espera_24h":  # 131049: o WhatsApp tenta de novo depois de 24 horas, e o e-mail abre já
                     minutos, texto, abre = ESPERA_24H_MIN, PREFIXO_ESPERA_24H + erro, primeira_whatsapp
+                elif classe == "conta":  # o prefixo mantém o e-mail aberto (6a) e o caminho barrado (5a) entre as voltas
+                    minutos, texto, abre = esperas[tentativas], _erro_de_conta(erro), primeira_whatsapp
                 else:
                     minutos, texto, abre = esperas[tentativas], erro, False
                 proxima = _texto_hora(momento + dt.timedelta(minutes=minutos))
@@ -859,7 +869,8 @@ def marcar_falha(
                     "erro = %s, classe_erro = 'passageiro' WHERE id = %s",
                     (proxima, tentativas + 1, texto, mensagem_id),
                 )
-                falha = Falha(mensagem_id, classe, "fila", tentativas + 1, proxima, abre_porta_seguinte=abre)
+                falha = Falha(mensagem_id, classe, "fila", tentativas + 1, proxima, abre_porta_seguinte=abre,
+                              aviso=_aviso_conta(linha, erro, pausou=False) if avisa_conta else None)
             else:
                 con.execute(
                     "UPDATE mensagem SET estado = 'falhou', erro = %s, classe_erro = 'passageiro' WHERE id = %s",
@@ -879,20 +890,15 @@ def marcar_falha(
             ).fetchone()
             falha = Falha(mensagem_id, classe, "falhou", tentativas, None, porta_falhou=marcada is not None,
                           abre_porta_seguinte=primeira_whatsapp)
-        else:  # bloqueio ou conta: a falha é da nossa conta, e a mensagem não gasta tentativa
-            ja_parado = _canal_ja_parado(con, canal)
-            texto = erro if erro.startswith(PREFIXO_CONTA) else PREFIXO_CONTA + erro
+        else:  # bloqueio: o aviso explícito de conta bloqueada pausa o canal, e a mensagem não gasta tentativa
             con.execute(
                 "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, erro = %s, classe_erro = NULL WHERE id = %s",
-                (texto, mensagem_id),
+                (_erro_de_conta(erro), mensagem_id),
             )
-            if classe == "bloqueio":
-                avisa = pausar_canal(con, canal=canal, sinal=erro, agora=hora)
-            else:
-                avisa = not ja_parado
+            avisa = pausar_canal(con, canal=canal, sinal=erro, agora=hora)
             agendada = con.execute("SELECT agendada_para FROM mensagem WHERE id = %s", (mensagem_id,)).fetchone()[0]
             falha = Falha(mensagem_id, classe, "fila", tentativas, agendada, abre_porta_seguinte=primeira_whatsapp,
-                          aviso=_aviso_conta(linha, erro, pausou=classe == "bloqueio") if avisa else None)
+                          aviso=_aviso_conta(linha, erro, pausou=True) if avisa else None)
     if falha.aviso is not None and avisar is not None:
         try:
             avisar(falha.aviso)
