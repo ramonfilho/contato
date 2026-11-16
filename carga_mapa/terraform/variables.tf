@@ -44,6 +44,12 @@ variable "rota_pncp" {
   }
 }
 
+variable "funcao_banco" {
+  description = "A Lambda banco do contato (tarefa 3), que o laço chama para gravar cada compra lida na tabela compra do RDS. Vazio desliga a gravação."
+  type        = string
+  default     = "contato-venda-banco"
+}
+
 variable "imagem_laco_uri" {
   description = "O endereço da imagem Docker do laço no ECR, com a etiqueta. Vazio na primeira aplicação, porque o repositório nasce antes da imagem."
   type        = string

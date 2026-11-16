@@ -632,3 +632,96 @@ def test_glue_da_receita_usa_a_versao_do_pyspark_local_e_o_minimo_de_trabalhador
     # o contêiner da varredura chama o job pelo nome e leva os dois arquivos novos na imagem
     assert 'name = "CARGA_GLUE_JOB"' in (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
     assert "receita_nuvem.py receita_spark.py" in (PASTA / "Dockerfile").read_text(encoding="utf-8")
+
+
+# ---------- a compra anotada no banco (16/11/2026) ----------
+
+def test_rodada_grava_cada_compra_lida_no_banco_com_a_hora_de_brasilia(tmp_path):
+    from carga_mapa import compra as compra_laco
+
+    itens = [compra(n, encerra="2026-11-16T09:00:00" if n % 3 == 0 else None) for n in range(60)]
+    gravador = compra_laco.GravadorMemoria()
+    publicador = evento.PublicadorMemoria()
+    armazem = arm.ArmazemPasta(tmp_path)
+    resultado = laco.rodar(laco.Config(), cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA,
+                           registrar=lambda s: None, gravador=gravador)
+    resumo = resultado["modalidades"][0]
+    # toda compra lida vai para o banco, aberta ou não, e só a aberta vira evento
+    assert (resumo["novos"], resumo["abertas"], resumo["gravadas"]) == (60, 20, 60)
+    primeira = gravador.linhas[0]
+    assert set(primeira) == set(json.loads(publicador.entradas[0]["Detail"])) - {"chave"}
+    assert primeira["publicada_em"] == "2026-11-13T08:00:00-03:00"
+    assert primeira["encerra_em"] == "2026-11-16T09:00:00-03:00"
+    assert gravador.linhas[1]["encerra_em"] is None
+    assert primeira["numero_controle"] == itens[0]["numeroControlePNCP"] and primeira["modalidade"] == 8
+
+    de_novo = laco.rodar(laco.Config(), cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA,
+                         registrar=lambda s: None, gravador=gravador)
+    assert de_novo["modalidades"][0]["gravadas"] == 0 and len(gravador.linhas) == 60
+
+
+def test_banco_fora_nao_mexe_no_cursor_e_a_rodada_seguinte_grava(tmp_path):
+    from carga_mapa import compra as compra_laco
+
+    class Recusa:
+        def gravar(self, lista):
+            raise compra_laco.CompraNaoGravada("a Lambda contato-venda-banco nao gravou o lote: tempo esgotado")
+
+    fonte = FonteFalsa([compra(n) for n in range(5)])
+    armazem = arm.ArmazemPasta(tmp_path)
+    resultado = laco.rodar(laco.Config(), cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA,
+                           registrar=lambda s: None, gravador=Recusa())
+    assert resultado["modalidades"] == [] and "nao gravou" in resultado["erros"][0]
+    assert armazem.ler("estado/pncp_publicacao_8.json") is None  # o cursor não andou
+    gravador = compra_laco.GravadorMemoria()
+    laco.rodar(laco.Config(), cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None,
+               gravador=gravador)
+    assert len(gravador.linhas) == 5
+
+
+def test_hora_do_pncp_ganha_o_fuso_e_hora_ruim_fica_nula():
+    from carga_mapa import compra as compra_laco
+
+    item = compra(1, hora="2026-11-13T08:00:01.123", encerra="31/12/2026")
+    item["valorTotalEstimado"] = True  # tipo errado vira nulo, em vez de recusar o lote no banco
+    linha = compra_laco.linha(item, "dataPublicacaoPncp")
+    assert linha["publicada_em"] == "2026-11-13T08:00:01-03:00"
+    assert linha["encerra_em"] is None and linha["abre_em"] is None and linha["valor_estimado"] is None
+    repetidos = compra_laco.linhas([compra(1), compra(1, hora="2026-11-13T09:00:00"), {"objetoCompra": "sem número"}],
+                                   "dataPublicacaoPncp")
+    assert len(repetidos) == 1 and repetidos[0]["publicada_em"] == "2026-11-13T09:00:00-03:00"
+
+
+def test_gravador_lambda_para_com_erro_da_funcao():
+    import io
+
+    from carga_mapa import compra as compra_laco
+
+    class Cliente:
+        def __init__(self, resposta):
+            self.resposta = resposta
+            self.pedidos = []
+
+        def invoke(self, FunctionName, InvocationType, Payload):
+            self.pedidos.append((FunctionName, InvocationType, json.loads(Payload)))
+            erro = {"FunctionError": "Unhandled"} if b"errorMessage" in self.resposta else {}
+            return {"StatusCode": 200, "Payload": io.BytesIO(self.resposta), **erro}
+
+    ok = Cliente(json.dumps({"ok": True, "op": "compras.gravar", "resultado": {"gravadas": 3}}).encode())
+    assert compra_laco.GravadorLambda(ok, "contato-venda-banco").gravar([{"numero_controle": "x"}] * 3) == 3
+    assert ok.pedidos[0][:2] == ("contato-venda-banco", "RequestResponse")
+    assert ok.pedidos[0][2]["op"] == "compras.gravar"
+    for corpo in (b'{"ok": false, "op": "compras.gravar", "erro": "OperationalError: sem rede"}',
+                  b'{"errorMessage": "Task timed out after 15.00 seconds"}'):
+        with pytest.raises(compra_laco.CompraNaoGravada):
+            compra_laco.GravadorLambda(Cliente(corpo), "contato-venda-banco").gravar([{"numero_controle": "x"}])
+
+
+def test_a_imagem_e_o_terraform_levam_a_gravacao_da_compra():
+    assert "armazem.py compra.py evento.py" in (PASTA / "Dockerfile").read_text(encoding="utf-8")
+    texto = (PASTA / "terraform" / "laco.tf").read_text(encoding="utf-8")
+    assert "CARGA_FUNCAO_BANCO = var.funcao_banco" in texto and '"lambda:InvokeFunction"' in texto
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "funcao_banco" \{[^}]*default\s*=\s*"contato-venda-banco"', variaveis, re.DOTALL)
+    assert laco.config_do_ambiente({"CARGA_FUNCAO_BANCO": "contato-venda-banco"}).funcao_banco == "contato-venda-banco"
+    assert laco.config_do_ambiente({}).funcao_banco == ""

@@ -6,7 +6,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As seis operações:
+As sete operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -18,6 +18,8 @@ As seis operações:
    plano). Ela faz o que o molde (contato/jobs/base.py) faz com o job vazio do launchd: com a chave pausado em meta não
    grava nada, e sem ela grava em runs uma linha do job vazio, estado ok e 0 itens, que a visão heartbeat lê como
    batimento. Não chama modelo, não lê rede e não recebe campo. O resultado é o run_id e a hora, ou o motivo da pausa.
+7- compras.gravar: {"compras": [...]}, as compras que o laço do PNCP leu (carga_mapa/laco.py), com os campos de
+   contato.compra.CAMPOS, até 500 por pedido. Todas entram numa transação, e o resultado é {"gravadas": n}.
 """
 from __future__ import annotations
 
@@ -25,10 +27,10 @@ import re
 import sys
 import uuid
 
-from contato import __version__, config, db, registro
+from contato import __version__, compra, config, db, registro
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
-OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento")
+OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento", "compras.gravar")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
@@ -93,6 +95,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"run_id"}:
             raise EventoInvalido("runs.ler recebe so o campo run_id")
         return registro.ler(con, argumentos["run_id"])
+    if op == "compras.gravar":
+        if set(argumentos) != {"compras"}:
+            raise EventoInvalido("compras.gravar recebe so o campo compras")
+        return {"gravadas": compra.gravar(con, argumentos["compras"])}
     _sem_argumentos(op, argumentos)
     if op == "ping":
         registro.ping(con)

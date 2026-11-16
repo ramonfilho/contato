@@ -14,6 +14,7 @@ TABELAS_DO_DESENHO = {
     "municipio", "orgao", "pessoa", "porta", "oportunidade",
     "conta_envio", "mensagem", "resposta", "bloqueio", "nao_contatar",
     "varredura", "post_instagram", "interacao_instagram", "seguidores_dia", "runs",
+    "compra",  # migração 0003 (16/11/2026): a compra que o laço do PNCP lê
 }
 VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino"}
 URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"

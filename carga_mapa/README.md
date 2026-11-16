@@ -147,6 +147,18 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 - **Custo zero.** Os eventos dos serviços da AWS não cobram, e o SNS dá 1 milhão de publicações e 1.000 e-mails por mês
   sem custo, no plano gratuito e no pago.
 
+## O laço grava a compra no banco (v0.5.7, 16/11/2026)
+
+- **O que muda.** A cada 15 minutos o laço lê o PNCP, guarda o bruto, publica a `compra.aberta` das abertas e grava
+  todas as compras lidas na tabela `compra`, pela operação `compras.gravar` da Lambda `contato-venda-banco`. A chamada
+  passa pela API da AWS, então o laço fica fora da VPC, sem NAT e sem recurso novo.
+- **Ordem de subida.** A migração 0003 no banco da venda, `python -m carga_mapa.permissoes` com a URL do dono, o zip
+  novo na Lambda `contato-venda-banco` (`scripts/aws/montar_pacote_lambda.sh venda`), a imagem `carga-mapa-laco:0.5.7`
+  e o `terraform apply` com `-target` na política do papel do laço e na Lambda do laço.
+- **Custo.** As 96 rodadas do dia chamam a Lambda banco poucas vezes cada, dentro do plano gratuito da Lambda. A tabela
+  cresce umas 4 mil linhas por dia (o PNCP publicou 4.255 compras em 12/11/2026), e o disco de 20 GB do RDS tinha
+  18,27 GB livres em 16/11/2026, então o disco não muda.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.
