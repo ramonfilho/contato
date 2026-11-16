@@ -398,6 +398,177 @@ def test_a_prova_barrada_nao_mostra_a_chave_e_sai_com_erro(api, novo_banco_url, 
     assert api.pedidos == []
 
 
+def preparar_ambiente(api, novo_banco_url, monkeypatch):
+    """A chave falsa, um banco novo e a API simulada, sem resposta na fila."""
+    monkeypatch.setenv("CONTATO_VENDA_ANTHROPIC", CHAVE_FALSA)
+    url = novo_banco_url()
+    monkeypatch.setenv("CONTATO_VENDA_BANCO_URL", url)
+    monkeypatch.setattr(modelo, "URL_API", api.url)
+    monkeypatch.setattr(modelo, "INTERVALO_LOTE_S", 0)
+    return url
+
+
+def contar_runs(url):
+    conexao = db.conectar("venda", url)
+    try:
+        return conexao.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"]
+    finally:
+        conexao.close()
+
+
+def test_a_prova_do_sonnet_faz_uma_chamada_normal_e_confere_a_linha(api, novo_banco_url, monkeypatch, capsys):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem("Olá, temos o material.", nome=SONNET, entrada=124, saida=130))
+    assert modelo.main(["provar", "venda", "--sonnet"]) == 0
+    saida = capsys.readouterr()
+    relatorio = json.loads(saida.out)
+    assert (relatorio["passo"], relatorio["modelo"], relatorio["texto"]) == ("sonnet", SONNET, "Olá, temos o material.")
+    assert relatorio["conferencia"] == "ok"
+    assert relatorio["custo_usd"] == pytest.approx((124 * 2 + 130 * 10) / 1e6)
+    assert relatorio["linha_em_runs"]["job"] == "modelo.escrever_resposta"
+    assert relatorio["linha_em_runs"]["lote"] == 0
+    assert len(api.pedidos) == 1
+    corpo = api.pedidos[0]["corpo"]
+    assert (corpo["model"], corpo["messages"][0]["content"]) == (SONNET, modelo.TEXTO_PROVA_SONNET)
+    assert "system" not in corpo
+    assert CHAVE_FALSA not in saida.out + saida.err
+
+
+def test_a_prova_do_sonnet_acima_do_limite_sai_com_erro(api, novo_banco_url, monkeypatch, capsys):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(nome=SONNET, entrada=60_000))
+    assert modelo.main(["provar", "venda", "--sonnet"]) == 1
+    relatorio = json.loads(capsys.readouterr().out)
+    assert relatorio["abaixo_do_limite"] is False
+    assert relatorio["conferencia"] == "ok"
+
+
+def responder_lote_pronto(api, resultados, *, rodando_antes=0):
+    """O lote fica in_progress em rodando_antes perguntas e depois termina. O SDK lê o lote de novo antes de baixar
+    os resultados, por isso o ended vai duas vezes."""
+    url_resultados = f"{CAMINHO_LOTES}/msgbatch_1/results"
+    for _ in range(rodando_antes):
+        api.responder("GET", f"{CAMINHO_LOTES}/msgbatch_1", lote_em("in_progress"))
+    pronto = lote_em("ended", api.url + url_resultados)
+    api.responder("GET", f"{CAMINHO_LOTES}/msgbatch_1", pronto)
+    api.responder("GET", f"{CAMINHO_LOTES}/msgbatch_1", pronto)
+    api.responder("GET", url_resultados, "\n".join(json.dumps(linha) for linha in resultados))
+
+
+def test_a_prova_do_lote_submete_espera_e_confere_a_linha(api, novo_banco_url, monkeypatch, capsys):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_LOTES, lote_em("in_progress"))
+    resposta = mensagem("Prezados, apresentamos o atendimento.", nome=SONNET, entrada=110, saida=177)
+    responder_lote_pronto(api, [{"custom_id": "t1", "result": {"type": "succeeded", "message": resposta}}], rodando_antes=2)
+    assert modelo.main(["provar", "venda", "--lote"]) == 0
+    saida = capsys.readouterr()
+    relatorio = json.loads(saida.out)
+    assert (relatorio["passo"], relatorio["lote_id"]) == ("lote", "msgbatch_1")
+    assert relatorio["texto"] == "Prezados, apresentamos o atendimento."
+    assert relatorio["conferencia"] == "ok"
+    assert relatorio["custo_usd"] == pytest.approx((110 * 2 + 177 * 10) * 0.5 / 1e6)
+    assert relatorio["linha_em_runs"]["job"] == "modelo.escrever_abordagem"
+    assert relatorio["linha_em_runs"]["lote"] == 1
+    submissao = api.pedidos[0]["corpo"]["requests"]
+    assert [(p["custom_id"], p["params"]["messages"][0]["content"]) for p in submissao] == [
+        ("t1", modelo.TEXTO_PROVA_LOTE)
+    ]
+    assert [p["metodo"] for p in api.pedidos].count("POST") == 1
+    assert "msgbatch_1 submetido" in saida.err
+    assert CHAVE_FALSA not in saida.out + saida.err
+
+
+def test_o_lote_que_nao_termina_na_espera_sai_com_2_e_o_lote_id(api, novo_banco_url, monkeypatch, capsys):
+    url = preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_LOTES, lote_em("in_progress"))
+    api.responder("GET", f"{CAMINHO_LOTES}/msgbatch_1", lote_em("in_progress"))
+    assert modelo.main(["provar", "venda", "--lote", "--espera", "0"]) == 2
+    relatorio = json.loads(capsys.readouterr().out)
+    assert (relatorio["lote_id"], relatorio["situacao"]) == ("msgbatch_1", "ainda rodando")
+    assert contar_runs(url) == 0
+
+
+def test_o_lote_id_retoma_a_espera_sem_submeter_outro_lote(api, novo_banco_url, monkeypatch, capsys):
+    url = preparar_ambiente(api, novo_banco_url, monkeypatch)
+    resposta = mensagem("texto", nome=SONNET, entrada=110, saida=177)
+    responder_lote_pronto(api, [{"custom_id": "t1", "result": {"type": "succeeded", "message": resposta}}])
+    assert modelo.main(["provar", "venda", "--lote", "--lote-id", "msgbatch_1"]) == 0
+    assert json.loads(capsys.readouterr().out)["conferencia"] == "ok"
+    assert all(p["metodo"] == "GET" for p in api.pedidos)
+    assert contar_runs(url) == 1
+
+
+def test_o_lote_com_pedido_que_falhou_sai_com_erro(api, novo_banco_url, monkeypatch, capsys):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_LOTES, lote_em("in_progress"))
+    responder_lote_pronto(api, [{"custom_id": "t1", "result": {"type": "expired"}}])
+    assert modelo.main(["provar", "venda", "--lote"]) == 1
+    conferencia = json.loads(capsys.readouterr().out)["conferencia"]
+    assert any("falhas no lote" in erro for erro in conferencia)
+
+
+@pytest.mark.parametrize(
+    "argumentos",
+    [["--lote-id", "msgbatch_1"], ["--espera", "5"], ["--sonnet", "--lote"], ["--lote", "--espera", "-1"]],
+)
+def test_opcoes_que_nao_combinam_sao_recusadas_antes_de_qualquer_chamada(argumentos):
+    with pytest.raises(SystemExit) as saida:
+        modelo.main(["provar", "venda", *argumentos])
+    assert saida.value.code == 2
+
+
+def test_a_espera_do_lote_pergunta_ate_terminar_e_para_no_prazo(monkeypatch, cfg):
+    agora = [0.0]
+    dormidas = []
+
+    def dormir(segundos):
+        dormidas.append(segundos)
+        agora[0] += segundos
+
+    respostas = iter([None, None, "terminado"])
+    monkeypatch.setattr(modelo, "coletar_lote", lambda *a, **k: next(respostas))
+    opcoes = {"cliente": None, "registro": None, "intervalo_s": 20, "relogio": lambda: agora[0], "dormir": dormir}
+    assert modelo.esperar_lote(cfg, "escrever_abordagem", "msgbatch_1", espera_s=100, **opcoes) == "terminado"
+    assert dormidas == [20, 20]
+
+    agora[0] = 0.0
+    dormidas.clear()
+    monkeypatch.setattr(modelo, "coletar_lote", lambda *a, **k: None)
+    assert modelo.esperar_lote(cfg, "escrever_abordagem", "msgbatch_1", espera_s=30, **opcoes) is None
+    assert dormidas == [20, 10]
+
+
+def test_a_conferencia_acha_a_diferenca_entre_runs_e_a_resposta():
+    uso = Uso(entrada=124, saida=130)
+    custo = modelo.custo_usd(SONNET, uso)
+    linha = {"estado": "ok", "modelo": SONNET, "lote": 0, "tokens_entrada": 124, "tokens_saida": 130,
+             "tokens_cache_lidos": 0, "tokens_cache_escritos": 0, "custo_usd": custo}
+    assert modelo.conferir_linha(linha, nome_modelo=SONNET, uso=uso, custo=custo, lote=False) == []
+    errada = {**linha, "tokens_saida": 13, "custo_usd": custo * 2}
+    erros = modelo.conferir_linha(errada, nome_modelo=SONNET, uso=uso, custo=custo, lote=False)
+    assert any(erro.startswith("tokens_saida") for erro in erros)
+    assert any(erro.startswith("custo_usd") for erro in erros)
+    assert modelo.conferir_linha(None, nome_modelo=SONNET, uso=uso, custo=custo, lote=False) == [
+        "a linha nao existe em runs"
+    ]
+    assert modelo.conferir_linha(linha, nome_modelo=SONNET, uso=uso, custo=custo * 3, lote=False)[-1].startswith(
+        "custo refeito pela tabela"
+    )
+
+
+@pytest.mark.parametrize(
+    "nome, uso, lote",
+    [
+        (SONNET, Uso(124, 130), False),
+        (SONNET, Uso(110, 177, 3500, 0, 3500), True),
+        (HAIKU, Uso(20, 8, 0, 700, 0), False),
+        (HAIKU, Uso(150_000, 10), False),
+    ],
+)
+def test_o_custo_pela_tabela_bate_com_o_do_gateway(nome, uso, lote):
+    assert modelo.custo_pela_tabela(nome, uso, lote=lote) == pytest.approx(modelo.custo_usd(nome, uso, lote=lote))
+
+
 def test_o_bloco_da_prova_passa_do_minimo_de_cache():
     # A documentação pede 512 tokens, e o tokenizador atual dá uns 2,5 caracteres por token.
     assert len(modelo.BLOCO_PROVA) / 2.5 > 512
