@@ -287,6 +287,8 @@ locals {
       reserva       = local.nome_reserva
       hora_utc      = var.hora_diaria_utc
       dia_mensal    = var.dia_mensal
+      teto_receita  = "${var.teto_receita_horas}h"
+      teto_tse      = "${var.teto_tse_horas}h"
     })
   }
 }

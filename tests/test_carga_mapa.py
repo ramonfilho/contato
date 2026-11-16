@@ -464,9 +464,12 @@ def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
     comando = tarefa["overrides"]["containerOverrides"][0]["command"]
     assert comando[:2] == ["sh", "-c"] and len(comando) == 3
     passos = [p.strip() for p in comando[2].split(";")]
-    assert passos[0] == "python -m carga_mapa.fontes receita"
+    # cada comando tem um teto de tempo, e o comando que passa dele sai com 124 (o _fluxo troca o ${teto_*} por x)
+    assert passos[0] == "timeout -k 60 x python -m carga_mapa.fontes receita"
     assert passos[1] == "receita=$?"
     tse = passos[2].split()
+    assert tse[:4] == ["timeout", "-k", "60", "x"]
+    tse = tse[4:]
     assert tse[:4] == ["python", "-m", "carga_mapa.fontes", "tse"]
     # o TSE grava o bruto da própria pasta, sem levar os arquivos da Receita para bruto/tse/
     assert tse[tse.index("--pasta") + 1] == "/tmp/dados_tse"
@@ -534,6 +537,66 @@ def test_ecr_guarda_10_imagens_com_etiqueta_e_apaga_a_parte_sem_etiqueta_em_1_di
     assert 'tagStatus = "untagged"' in sem_etiqueta and 'countType = "sinceImagePushed"' in sem_etiqueta
     assert 'countUnit = "days"' in sem_etiqueta and re.search(r"countNumber = 1\b", sem_etiqueta)
     assert bloco.count('type = "expire"') == 2
+
+
+
+def test_fluxo_mensal_poe_teto_de_horas_em_cada_comando_pelas_variaveis_do_terraform():
+    texto = (PASTA / "fluxos" / "carga_mensal.yaml.tftpl").read_text(encoding="utf-8")
+    assert "timeout -k 60 ${teto_receita} python -m carga_mapa.fontes receita;" in texto
+    assert "timeout -k 60 ${teto_tse} python -m carga_mapa.fontes tse" in texto
+    fontes_tf = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    assert 'teto_receita  = "${var.teto_receita_horas}h"' in fontes_tf
+    assert 'teto_tse      = "${var.teto_tse_horas}h"' in fontes_tf
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    # o pior caso estimado da Receita é perto de 4 horas, e o TSE levou uns 6 minutos em 16/11/2026
+    assert re.search(r'variable "teto_receita_horas" \{[^}]*default\s*=\s*6\b', variaveis, re.DOTALL)
+    assert re.search(r'variable "teto_tse_horas" \{[^}]*default\s*=\s*1\b', variaveis, re.DOTALL)
+
+
+def _blocos_do_alerta() -> dict[str, str]:
+    texto = (PASTA / "terraform" / "alerta.tf").read_text(encoding="utf-8")
+    blocos = {}
+    for achado in re.finditer(r'^(resource|data) "([a-z_0-9]+)" "([a-z_0-9]+)" \{\n(.*?)^\}', texto, re.MULTILINE | re.DOTALL):
+        blocos[f"{achado.group(2)}.{achado.group(3)}"] = achado.group(4)
+    return blocos
+
+
+def test_alerta_manda_email_pelo_sns_a_partir_de_tres_regras_no_barramento_padrao():
+    blocos = _blocos_do_alerta()
+    regras = sorted(nome.split(".")[1] for nome in blocos if nome.startswith("aws_cloudwatch_event_rule."))
+    assert regras == ["fluxo_falhou", "glue_da_receita_falhou", "tarefa_parou_com_erro"]
+    for regra in regras:
+        # os eventos dos serviços da AWS só chegam ao barramento padrão, então a regra não leva event_bus_name
+        assert "event_bus_name" not in blocos[f"aws_cloudwatch_event_rule.{regra}"]
+        alvo = blocos[f"aws_cloudwatch_event_target.{regra}"]
+        assert f"rule = aws_cloudwatch_event_rule.{regra}.name" in alvo
+        assert "arn  = aws_sns_topic.alerta.arn" in alvo
+        # toda variável do texto do e-mail sai de um caminho do evento
+        caminhos = set(re.findall(r"^\s+([a-z_]+)\s+= \"\$", alvo, re.MULTILINE))
+        usadas = set(re.findall(r"<([a-z_]+)>", alvo[alvo.index("input_template"):]))
+        assert usadas and usadas <= caminhos, (regra, usadas - caminhos)
+        # só a regra publica no tópico
+        assert f"aws_cloudwatch_event_rule.{regra}.arn" in blocos["aws_iam_policy_document.alerta"]
+    assert 'protocol  = "email"' in blocos["aws_sns_topic_subscription.alerta_email"]
+    assert "endpoint  = var.email_alerta" in blocos["aws_sns_topic_subscription.alerta_email"]
+    # sem chave KMS: o EventBridge não publica em tópico cifrado sem permissão na chave
+    assert "kms_master_key_id" not in blocos["aws_sns_topic.alerta"]
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "email_alerta" \{[^}]*default\s*=\s*"ramon@bring-data.com"', variaveis, re.DOTALL)
+
+
+def test_alerta_pega_codigo_diferente_de_zero_glue_que_falha_e_fluxo_que_passa_do_tempo():
+    blocos = _blocos_do_alerta()
+    tarefa = blocos["aws_cloudwatch_event_rule.tarefa_parou_com_erro"]
+    assert "clusterArn = [aws_ecs_cluster.carga.arn]" in tarefa and 'lastStatus = ["STOPPED"]' in tarefa
+    assert "exitCode = [{ anything-but = 0 }]" in tarefa and 'stopCode = ["TaskFailedToStart"]' in tarefa
+    glue = blocos["aws_cloudwatch_event_rule.glue_da_receita_falhou"]
+    assert "jobName = [aws_glue_job.receita.name]" in glue
+    assert 'state   = ["FAILED", "TIMEOUT", "ERROR"]' in glue
+    fluxo = blocos["aws_cloudwatch_event_rule.fluxo_falhou"]
+    for tipo in ("Workflow Run Failed", "Workflow Run Timeout", "Task Timeout"):
+        assert f'"MWAA Serverless {tipo}"' in fluxo
+    assert "resources = [{ prefix = local.prefixo_fluxos }]" in fluxo
 
 
 def test_todo_nome_entre_chaves_do_fluxo_e_preenchido_pelo_terraform():

@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.6, 16/11/2026
+
+- O alerta por e-mail das cargas (`carga_mapa/terraform/alerta.tf`). Três regras do EventBridge no barramento padrão
+  publicam num tópico do SNS com inscrição de e-mail (variável `email_alerta`). A `tarefa_parou_com_erro` pega todo
+  contêiner do cluster que parou com código diferente de 0 ou não subiu, e é a única que vê a falha da carga mensal,
+  porque o fluxo mensal não espera o contêiner. A `glue_da_receita_falhou` pega o job da Receita em FAILED, TIMEOUT ou
+  ERROR. A `fluxo_falhou` pega a execução dos dois fluxos que falhou ou passou do tempo e a tarefa do fluxo que passou
+  do tempo. O e-mail diz o comando, o código de saída, o motivo e onde fica o log. Custo zero: os eventos dos serviços
+  da AWS não cobram, e o SNS dá 1 milhão de publicações e 1.000 e-mails por mês no plano gratuito e no pago.
+- O fluxo mensal põe um teto de tempo em cada comando (`timeout -k 60`, variáveis `teto_receita_horas`, 6, e
+  `teto_tse_horas`, 1). O comando que passa do teto sai com 124, o contêiner sai com 124 e o alerta manda o e-mail.
+- `contato.__version__` passa a 0.5.6. A imagem da varredura continua a 0.5.5, porque nada dentro dela mudou.
+
 ## v0.5.5, 16/11/2026
 
 - O download das fontes (`contato/fontes/comum.py`, `baixar`) confere o arquivo depois de cada tentativa. Arquivo vazio
