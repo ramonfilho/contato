@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 16/11/2026 (branch fila-envio)
+
+- A fila de envio com nova tentativa (engenharia 3.4, roadmap 3.8 e 4.2), em `contato/envio.py`, sem tabela nem migração
+  nova. `marcar_falha` grava a falha que o remetente recebe: a passageira volta para a fila com a espera do `.toml`
+  (a primeira vez mais 3, com 5, 30 e 120 minutos, e no passo `resposta` 5 e 30 minutos, pela chave nova
+  `espera_minutos_resposta`), e a falha depois da última espera trava a mensagem em `falhou` passageira com um aviso
+  por e-mail. A permanente fecha a mensagem e a porta na primeira vez. O erro de conta volta a mensagem para a fila
+  sem gastar tentativa e avisa uma vez por canal, e a pausa do canal fica em `pausar_canal`, sem comportamento, até
+  a decisão. `prontas` lê a fila pela hora, `travadas` e `paradas_por_conta` listam o que parou, `retomar_travada`
+  devolve a travada, e `python -m contato.envio travadas` imprime as listas. Teste em `tests/test_fila.py`.
+- O levantamento abre a porta seguinte do órgão quando a primeira mensagem de WhatsApp está parada pela nossa conta.
+- A venda recusa o envio a governador, senador, deputado federal e deputado estadual (`envio.PAPEIS_FORA_DA_VENDA`).
+
 ## v0.5.5, 16/11/2026
 
 - O download das fontes (`contato/fontes/comum.py`, `baixar`) confere o arquivo depois de cada tentativa. Arquivo vazio

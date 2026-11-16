@@ -233,6 +233,19 @@ def _por_porta(linhas) -> dict[int, list[db.Linha]]:
     return saida
 
 
+def _whatsapp_parado_por_conta(porta, mensagens) -> bool:
+    """A porta de WhatsApp cuja primeira mensagem está na fila só porque a nossa conta foi travada (erro começando
+    por envio.PREFIXO_CONTA). Pela decisão 6a de 16/11/2026, a porta seguinte do órgão abre na hora, e a mensagem
+    de WhatsApp continua na fila dela."""
+    if porta["canal"] != "whatsapp":
+        return False
+    vivas = [m for m in mensagens if m["estado"] in ("fila", "enviando", "falhou")]
+    return bool(vivas) and all(
+        m["passo"] == "primeira" and m["estado"] == "fila" and str(m["erro"] or "").startswith(envio.PREFIXO_CONTA)
+        for m in vivas
+    )
+
+
 def proxima_porta(
     con: db.Conexao,
     cnpj: str,
@@ -248,8 +261,10 @@ def proxima_porta(
        porta falhou ou desatualizada, mensagem que falhou com classe permanente, ou resposta devolvido ou
        sem_whatsapp à mensagem dela. Fecha também quando a pessoa deixou o cargo até hoje.
     3- A porta espera quando tem mensagem na fila, enviando ou com falha passageira. A falha passageira que gastou as
-       3 tentativas também espera: a engenharia 3.4 manda a linha BLOQUEIO para a gestora e não fecha a porta, e
-       assim uma queda de rede ou de servidor não faz o órgão pular de porta sozinho.
+       tentativas também espera: a engenharia 3.4 manda o aviso de mensagem travada e não fecha a porta, e
+       assim uma queda de rede ou de servidor não faz o órgão pular de porta sozinho. A exceção é a decisão 6a de
+       16/11/2026: a porta de WhatsApp cuja primeira mensagem está parada pela nossa conta travada não segura o
+       órgão, e a porta seguinte abre na hora (o número sem WhatsApp já fecha a porta pelo item 2).
     4- A porta espera quando a última mensagem enviada por ela tem menos de `prazo` dias úteis, ou quando ela ainda
        não enviou `cobrancas` cobranças. Cumpridas as duas e sem resposta, ela fica para trás e a seguinte abre.
        A cobrança pela mesma porta conta como a última mensagem e recomeça o prazo. O padrão cobrancas=0 é o
@@ -268,7 +283,7 @@ def proxima_porta(
     ids = [int(p["id"]) for p in portas]
     marcas = ", ".join("%s" for _ in ids)
     mensagens = _por_porta(con.execute(
-        f"SELECT m.porta_id, m.passo, m.estado, m.enviada_em, ({envio.FALHOU_DE_VEZ}) AS morta "
+        f"SELECT m.porta_id, m.passo, m.estado, m.enviada_em, m.erro, ({envio.FALHOU_DE_VEZ}) AS morta "
         f"FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.porta_id IN ({marcas})",
         ids,
     ))
@@ -288,6 +303,8 @@ def proxima_porta(
         if porta["estado"] in envio.PORTA_MORTA or _saiu_do_cargo(porta, dia) or any(m["morta"] for m in enviadas):
             continue
         if any(m["estado"] in ("fila", "enviando", "falhou") for m in enviadas):
+            if _whatsapp_parado_por_conta(porta, enviadas):
+                continue  # decisão 6a: a primeira de WhatsApp parada pela nossa conta não segura o órgão
             return Proxima("esperando", porta_id)  # na fila, saindo, ou falha passageira (nova tentativa ou BLOQUEIO)
         datas = [str(m["enviada_em"]) for m in enviadas if m["enviada_em"] is not None]
         datas += [str(porta["tentada_em"])] if porta["tentada_em"] is not None else []
