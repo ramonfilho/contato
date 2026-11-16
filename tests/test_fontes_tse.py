@@ -1,6 +1,7 @@
 """Os candidatos e as redes sociais do TSE 2024 (contato/fontes/tse.py): papel público, classificação do link e carga por instância."""
 import pytest
 
+from contato import envio
 from contato.fontes import tse
 
 
@@ -84,8 +85,8 @@ def test_ler_links_marca_o_que_nao_cabe_em_porta(pasta_dados):
     assert tse.contar_links(tse.ler_links(pasta_dados))["instagram"] == 4
 
 
-def test_a_venda_nao_carrega_quem_a_lei_proibe_e_o_partido_nao_carrega_agente_publico():
-    assert tse.papeis_da_instancia("venda") == {"prefeito", "vice", "vereador"}
+def test_a_venda_carrega_eleitos_e_nao_eleitos_e_o_partido_nao_carrega_agente_publico():
+    assert tse.papeis_da_instancia("venda") == {"prefeito", "vice", "vereador", "nao_eleito", "suplente"}
     assert tse.papeis_da_instancia("partido") == {"vereador", "nao_eleito", "suplente"}
 
 
@@ -93,8 +94,11 @@ def test_carga_da_venda(pasta_dados, abrir_banco):
     con = abrir_banco("venda")
     contagem = tse.carregar(con, "venda", tse.ler_candidatos(pasta_dados), tse.ler_links(pasta_dados))
     papeis = dict(con.execute("SELECT papel_publico, COUNT(*) FROM pessoa GROUP BY papel_publico").fetchall())
-    assert papeis == {"prefeito": 3, "vice": 1, "vereador": 2}
-    assert contagem["fora_da_instancia"] == 2 and contagem["sem_papel"] == 1
+    assert papeis == {"prefeito": 3, "vice": 1, "vereador": 2, "suplente": 1, "nao_eleito": 1}
+    assert "fora_da_instancia" not in contagem and contagem["sem_papel"] == 1
+    assert contagem["pessoa_nao_eleito"] == 1 and contagem["pessoa_suplente"] == 1
+    # o não eleito e o suplente não têm órgão: ficam ligados à cidade, como no partido
+    assert tuple(con.execute("SELECT cnpj_orgao, ibge FROM pessoa WHERE id_fonte = '6'").fetchone()) == (None, "3100203")
     assert con.execute("SELECT COUNT(DISTINCT base_legal) FROM pessoa WHERE base_legal = 'legitimo_interesse_LIA_v1'").fetchone()[0] == 1
     assert con.execute("SELECT COUNT(*) FROM pessoa WHERE base_legal IS NULL").fetchone()[0] == 0
     # Dona Euzébia: o TSE escreve DONA EUSÉBIA, o IBGE Dona Euzébia
@@ -112,11 +116,26 @@ def test_as_portas_da_venda_fecham_a_conta_dos_links(pasta_dados, abrir_banco):
     links = tse.ler_links(pasta_dados)
     contagem = tse.carregar(con, "venda", tse.ler_candidatos(pasta_dados), links)
     gravadas = sum(v for k, v in contagem.items() if k.startswith("porta_"))
-    assert gravadas == con.execute("SELECT COUNT(*) FROM porta WHERE origem = 'tse_2024'").fetchone()[0] == 3
+    assert gravadas == con.execute("SELECT COUNT(*) FROM porta WHERE origem = 'tse_2024'").fetchone()[0] == 5
     # cada link está em exatamente um destino
     assert gravadas + contagem["link_repetido_da_mesma_pessoa"] + contagem["link_sem_canal_de_porta"] + contagem["link_de_pessoa_fora"] == len(links)
     assert contagem["link_repetido_da_mesma_pessoa"] == 1  # o instagram que a Ana declarou duas vezes
-    assert con.execute("SELECT endereco FROM porta WHERE canal = 'instagram'").fetchall()[0][0] == "ana.prefeita"
+    assert con.execute("SELECT endereco FROM porta WHERE canal = 'instagram' ORDER BY id").fetchall()[0][0] == "ana.prefeita"
+
+
+def test_a_venda_grava_o_nao_eleito_e_o_suplente_mas_o_envio_recusa_os_dois(pasta_dados, abrir_banco):
+    con = abrir_banco("venda")
+    tse.carregar(con, "venda", tse.ler_candidatos(pasta_dados), tse.ler_links(pasta_dados))
+    portas = con.execute(
+        "SELECT t.id, p.papel_publico FROM porta t JOIN pessoa p ON p.id = t.pessoa_id "
+        "WHERE p.papel_publico IN ('nao_eleito', 'suplente') ORDER BY t.id"
+    ).fetchall()
+    assert [papel for _, papel in portas] == ["suplente", "nao_eleito"]
+    for porta_id, papel in portas:
+        assert envio.recusa(con, porta_id) == f"porta {porta_id}: a venda nunca contata {papel} (Lei 9.504, art. 57-E)"
+    # a trava do envio não mudou: o prefeito da mesma carga continua livre
+    ana = con.execute("SELECT t.id FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE p.id_fonte = '1' ORDER BY t.id").fetchone()[0]
+    assert envio.recusa(con, ana) is None
 
 
 def test_carga_do_partido(pasta_dados, abrir_banco):

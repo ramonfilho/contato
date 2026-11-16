@@ -156,7 +156,7 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 
 - **Sem CPF, sem título de eleitor, sem telefone pessoal, sem doação, nos dois bancos.** Nenhuma coluna desta tabela, nem de outra, guarda esses dados, e o teste `test_nenhuma_coluna_de_cpf_titulo_ou_doacao` confere.
 - **Chave:** `id` (PK). FKs: `cnpj_orgao` aponta para `orgao.cnpj`, `ibge` aponta para `municipio.ibge`.
-- **Regra:** a pessoa tem órgão **ou** cidade, nunca os dois e nunca nenhum. O secretário tem o órgão (a cidade sai do órgão). O não eleito do partido tem só a cidade. Assim a cidade nunca fica escrita em dois lugares.
+- **Regra:** a pessoa tem órgão **ou** cidade, nunca os dois e nunca nenhum. O secretário tem o órgão (a cidade sai do órgão). O não eleito e o suplente do TSE têm só a cidade, nas duas instâncias. Assim a cidade nunca fica escrita em dois lugares.
 - **Chave natural:** `fonte` mais `id_fonte` não se repetem (índice único parcial `idx_pessoa_fonte`, só nas linhas com `id_fonte`). A carga do TSE pode rodar de novo sem duplicar gente: o segundo INSERT do mesmo `SQ_CANDIDATO` é recusado. A pessoa sem `id_fonte` (o secretário lido no diário) não tem essa proteção, e o leitor procura pelo nome e pelo órgão antes de gravar.
 - **Escreve:** a carga das fontes (2.4, TSE e SAPL), os leitores do diário oficial (3.2), do PNCP (3.3) e do portal (3.4), a `varredura` (6.3), o `quem_quando` do partido (7.3, coluna `liberado_em`) e o `guarda_partido` (8.1), que apaga no prazo.
 - **Lê:** o job `mensagem` (4.7), o `levantamento` (3.6) e a visão `destino`.
@@ -177,6 +177,10 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `nao_eleito` | O candidato de 2024 com situação "não eleito" no TSE | nunca | sim |
 | `suplente` | O candidato de 2024 com situação "suplente" no TSE. Quando assume a cadeira, vira `vereador` | nunca | sim |
 | `lideranca` | Quem lidera associação, sindicato ou movimento da cidade, sem cargo público | nunca | sim |
+
+  As colunas Venda e Partido dizem quem cada instância pode contatar, e não quem ela grava. Desde 16/11/2026 a venda grava
+  também o `nao_eleito` e o `suplente` do TSE, com as portas que eles declararam, e o envio continua recusando a mensagem
+  de venda para os dois.
 
   O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. A tabela é aplicada no código: `envio.registrar` recusa (erro `EnvioRecusado`) a mensagem que a coluna "nunca" proíbe, e no partido também a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
 

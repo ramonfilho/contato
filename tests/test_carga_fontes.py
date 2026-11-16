@@ -26,8 +26,9 @@ def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
     assert _conta(con, "SELECT COUNT(*) FROM orgao") == 7
     assert _conta(con, "SELECT COUNT(*) FROM orgao WHERE tipo = 'prefeitura'") == 4
     assert _conta(con, "SELECT COUNT(*) FROM municipio WHERE sg_ue_tse IS NOT NULL") == 3
-    assert _conta(con, "SELECT COUNT(*) FROM pessoa") == 7  # 3 prefeitos, 1 vice, 2 vereadores do TSE e 1 do SAPL
-    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente', 'lideranca')") == 0
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa") == 9  # 3 prefeitos, 1 vice, 2 vereadores, 1 suplente e 1 não eleito do TSE, e 1 do SAPL
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente')") == 2
+    assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico = 'lideranca'") == 0
     run = con.execute("SELECT job, estado, itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run)[:2] == ("carga_fontes", "ok") and run["itens"] > 0
     marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM meta WHERE chave LIKE '%.ultima_data'")}

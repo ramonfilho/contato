@@ -7,9 +7,11 @@
 Entrada: a pasta de dados (fora do repositório) com ibge/, receita/filtrado/, tse/, sapl/ e dom_amm/, que os comandos
 `python -m contato.fontes.<fonte> baixar` ou `coletar` e `... receita filtrar` deixam prontos. O job não usa a rede.
 Processamento, na ordem ibge, receita, tse, sapl, dom_amm (a ordem importa: a pessoa precisa do município e do órgão já gravados):
-cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel público da instância. A venda não carrega
-nao_eleito, suplente nem lideranca. O partido não carrega prefeito, vice, secretario, chefe_gabinete, diretor, controlador,
-procurador nem servidor, e não carrega órgão da Receita. A lista de papéis é a de contato/envio.py, que recusa os mesmos no envio.
+cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel público da instância. A venda carrega
+do TSE os eleitos, os não eleitos e os suplentes (16/11/2026), e o envio recusa a mensagem de venda para nao_eleito,
+suplente e lideranca (contato/envio.py). O partido não carrega prefeito, vice, secretario, chefe_gabinete, diretor,
+controlador, procurador nem servidor, e não carrega órgão da Receita. A lista do partido é a de contato/envio.py, que
+recusa os mesmos no envio.
 Saída: as contagens de cada fonte na tela, a marca <fonte>.ultima_data em meta e uma linha em runs. Rodar de novo atualiza
 as linhas sem duplicar.
 """

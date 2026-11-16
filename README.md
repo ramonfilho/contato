@@ -105,7 +105,8 @@ repositório, em `~/sistemas/dados_fontes` (ou na pasta de `CONTATO_DADOS`).
     python -m contato.fontes.sapl coletar --uf MG
     python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG
 
-A venda carrega órgãos, prefeito, vice e vereador. O partido carrega vereador, suplente e não eleito, e nenhum órgão.
+A venda carrega órgãos, prefeito, vice, vereador, suplente e não eleito, e o envio recusa a mensagem de venda para
+o suplente e o não eleito. O partido carrega vereador, suplente e não eleito, e nenhum órgão.
 Os passos e as contagens esperadas estão em `docs/runbook.md`.
 
 ## Segredos
