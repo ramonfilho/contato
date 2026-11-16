@@ -23,15 +23,29 @@ valor só entra no cliente da Anthropic, e nunca em retorno, log ou runs. Os pre
 com a fonte. O teto é [modelo] teto_diario_usd do TOML da instância, e sem essa chave não há teto: a decisão dele de
 05/11 foi medir o gasto em runs antes de criar um (escopo da tarefa 3, item 3.4).
 
-Linha de comando, para a prova do aceite (uma chamada real ao Haiku, abaixo de US$ 0,01):
+Linha de comando, para a prova do aceite. Cada forma faz chamada real e cobrada, sem nova tentativa automática, e lê a
+linha de runs de volta:
     python -m contato.modelo provar venda
+        o Haiku classifica, com o bloco fixo em cache (saída 0 abaixo de US$ 0,01)
+    python -m contato.modelo provar venda --sonnet
+        o Sonnet escreve uma resposta, na chamada normal
+    python -m contato.modelo provar venda --lote
+        o Sonnet escreve uma abordagem pela Batch API, e o comando espera o lote terminar (--espera, em minutos, 30 por
+        padrão)
+    python -m contato.modelo provar venda --lote --lote-id msgbatch_...
+        retoma a espera de um lote já submetido, sem submeter outro
+No --sonnet e no --lote, a linha de runs é conferida contra a resposta (estado, modelo, lote, tokens e custo) e o custo
+é refeito pela tabela de precos_modelo.json sem passar por custo_usd. Saída 0 com a conferência boa e o custo até
+US$ 0,10, 1 com diferença, custo acima ou erro, e 2 quando o lote não terminou dentro da espera (o lote_id sai na
+resposta, para o --lote-id).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +62,9 @@ TEMPO_MAXIMO_S = 60
 HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-5-5"
 TETO_PROVA_USD = 0.01
+TETO_PROVA_SONNET_USD = 0.10  # por chamada, no --sonnet e no --lote (a rodada de 16/11/2026 gastou US$ 0,0015 e 0,0010)
+ESPERA_LOTE_MIN = 30.0
+INTERVALO_LOTE_S = 20
 MILHAO = 1_000_000
 
 
@@ -534,25 +551,237 @@ def relatorio_da_prova(cfg: config.Config, reg: registro_runs.Registro, cliente:
     }
 
 
-def provar(instancia: str) -> int:
-    """Uma chamada real, sem nova tentativa automática, e a linha de runs lida de volta. Saída 0 só abaixo de 1 centavo."""
+# A prova do Sonnet e do lote (--sonnet e --lote), que até 16/11/2026 era o script analises/modelo_sonnet_lote_prova.py.
+# Os dois textos são de teste, com município fictício, sem pessoa, sem preço e sem prazo, e vão sem bloco fixo.
+TEXTO_PROVA_SONNET = (
+    "Mensagem de teste do gateway, sem destinatário real. Um servidor de uma prefeitura fictícia escreveu: "
+    "\"Recebi a apresentação. Vocês têm um material curto explicando como funciona a implantação?\" "
+    "Escreva a resposta da Bring Data em português, com no máximo três frases, sem prometer prazo nem preço."
+)
+TEXTO_PROVA_LOTE = (
+    "Mensagem de teste do gateway, sem destinatário real. Escreva, em português e com no máximo três frases, uma "
+    "primeira mensagem curta para a secretaria de administração de um município fictício, apresentando um "
+    "atendimento automático ao cidadão. Não use nome de pessoa, preço nem prazo."
+)
+ID_DO_PEDIDO_DA_PROVA = "t1"
+
+
+def custo_pela_tabela(nome_modelo: str, uso: Uso, *, lote: bool, precos: dict | None = None) -> float:
+    """O custo de uma resposta refeito direto de precos_modelo.json, sem passar por parcelas nem por custo_usd, para a
+    conferência da prova não depender da conta que ela confere."""
+    tabela = precos if precos is not None else carregar_precos()
+    prompt = uso.entrada + uso.cache_lidos + uso.cache_escritos_5m + uso.cache_escritos_1h
+    faixa = next(
+        f for f in tabela["modelos"][nome_modelo]["faixas"]
+        if f["ate_tokens_prompt"] is None or prompt <= f["ate_tokens_prompt"]
+    )
+    soma = (
+        uso.entrada * faixa["entrada"]
+        + uso.saida * faixa["saida"]
+        + uso.cache_lidos * faixa["cache_leitura"]
+        + uso.cache_escritos_5m * faixa["cache_escrita_5m"]
+        + uso.cache_escritos_1h * faixa["cache_escrita_1h"]
+    )
+    fator = tabela["multiplicador_lote"] if lote else 1.0
+    return round(soma * fator / MILHAO, 10)
+
+
+def conferir_linha(linha: dict | None, *, nome_modelo: str, uso: Uso, custo: float, lote: bool) -> list[str]:
+    """As diferenças entre a linha de runs e o que a resposta devolveu, mais a do custo refeito pela tabela. Lista vazia
+    é conferência boa."""
+    if not linha:
+        return ["a linha nao existe em runs"]
+    esperado = {
+        "estado": "ok",
+        "modelo": nome_modelo,
+        "lote": int(lote),
+        "tokens_entrada": uso.entrada,
+        "tokens_saida": uso.saida,
+        "tokens_cache_lidos": uso.cache_lidos,
+        "tokens_cache_escritos": uso.cache_escritos,
+    }
+    erros = [
+        f"{campo}: runs tem {linha.get(campo)!r}, esperado {valor!r}"
+        for campo, valor in esperado.items()
+        if linha.get(campo) != valor
+    ]
+    if abs(float(linha.get("custo_usd") or 0) - custo) > 1e-9:
+        erros.append(f"custo_usd: runs tem {linha.get('custo_usd')!r}, o gateway devolveu {custo!r}")
+    refeito = custo_pela_tabela(nome_modelo, uso, lote=lote)
+    if abs(refeito - custo) > 1e-9:
+        erros.append(f"custo refeito pela tabela deu {refeito!r}, o gateway devolveu {custo!r}")
+    return erros
+
+
+def _relatorio_conferido(
+    passo: str,
+    *,
+    texto: str,
+    nome_modelo: str,
+    uso: Uso,
+    custo: float,
+    run_id: str,
+    linha: dict | None,
+    lote: bool,
+    erros_extra: list[str] | None = None,
+    extra: dict | None = None,
+) -> dict:
+    erros = conferir_linha(linha, nome_modelo=nome_modelo, uso=uso, custo=custo, lote=lote) + (erros_extra or [])
+    return {
+        "passo": passo,
+        "modelo": nome_modelo,
+        "texto": texto,
+        "tokens": {
+            "entrada": uso.entrada,
+            "saida": uso.saida,
+            "cache_lidos": uso.cache_lidos,
+            "cache_escritos": uso.cache_escritos,
+        },
+        "conta_usd": parcelas(nome_modelo, uso, lote=lote),
+        "custo_usd": custo,
+        "abaixo_do_limite": custo <= TETO_PROVA_SONNET_USD,
+        "run_id": run_id,
+        "linha_em_runs": {coluna: linha.get(coluna) for coluna in COLUNAS_DA_PROVA} if linha else None,
+        "conferencia": "ok" if not erros else erros,
+        **(extra or {}),
+    }
+
+
+def relatorio_da_prova_sonnet(cfg: config.Config, reg: registro_runs.Registro, cliente: anthropic.Anthropic) -> dict:
+    """Uma chamada normal ao Sonnet (escrever_resposta) e a linha de runs lida de volta e conferida."""
+    r = chamar(cfg, "escrever_resposta", TEXTO_PROVA_SONNET, cliente=cliente, registro=reg)
+    return _relatorio_conferido(
+        "sonnet",
+        texto=r.texto,
+        nome_modelo=r.modelo,
+        uso=r.uso,
+        custo=r.custo_usd,
+        run_id=r.run_id,
+        linha=reg.ler(r.run_id),
+        lote=False,
+        extra={"parada": r.parada},
+    )
+
+
+def esperar_lote(
+    cfg: config.Config,
+    tarefa: str,
+    lote_id: str,
+    *,
+    cliente: anthropic.Anthropic,
+    registro: registro_runs.Registro,
+    espera_s: float,
+    intervalo_s: float | None = None,
+    relogio: Callable[[], float] = time.monotonic,
+    dormir: Callable[[float], None] = time.sleep,
+) -> ResultadoLote | None:
+    """Pergunta ao coletar_lote a cada intervalo_s até o lote terminar ou a espera acabar. None é lote ainda rodando,
+    e nada é cancelado. O coletar_lote só grava em runs quando acha o lote terminado, então o custo entra uma vez."""
+    intervalo = INTERVALO_LOTE_S if intervalo_s is None else intervalo_s
+    fim = relogio() + espera_s
+    while True:
+        resultado = coletar_lote(cfg, tarefa, lote_id, cliente=cliente, registro=registro)
+        if resultado is not None:
+            return resultado
+        restante = fim - relogio()
+        if restante <= 0:
+            return None
+        dormir(min(intervalo, restante))
+
+
+def relatorio_da_prova_lote(
+    cfg: config.Config,
+    reg: registro_runs.Registro,
+    cliente: anthropic.Anthropic,
+    *,
+    espera_s: float,
+    lote_id: str | None = None,
+) -> dict:
+    """Submete um lote de um pedido (escrever_abordagem) e espera ele terminar. Com lote_id, não submete nada e só
+    retoma a espera daquele lote. Use o lote_id só de um lote que não foi coletado, porque cada coleta de um lote
+    terminado grava o custo de novo em runs."""
+    comeco = time.monotonic()
+    if lote_id is None:
+        submetido = chamar(
+            cfg, "escrever_abordagem", {ID_DO_PEDIDO_DA_PROVA: TEXTO_PROVA_LOTE}, cliente=cliente, registro=reg
+        )
+        lote_id = submetido.lote_id
+        print(f"[prova] lote {lote_id} submetido. Se a espera cair, retome com --lote --lote-id {lote_id}",
+              file=sys.stderr, flush=True)
+    r = esperar_lote(cfg, "escrever_abordagem", lote_id, cliente=cliente, registro=reg, espera_s=espera_s)
+    decorrido = round(time.monotonic() - comeco)
+    if r is None:
+        return {"passo": "lote", "lote_id": lote_id, "situacao": "ainda rodando", "decorrido_s": decorrido}
+    return _relatorio_conferido(
+        "lote",
+        texto=r.textos.get(ID_DO_PEDIDO_DA_PROVA, ""),
+        nome_modelo=r.modelo,
+        uso=r.uso,
+        custo=r.custo_usd,
+        run_id=r.run_id,
+        linha=reg.ler(r.run_id),
+        lote=True,
+        erros_extra=[f"falhas no lote: {r.falhas}"] if r.falhas else None,
+        extra={"lote_id": r.lote_id, "decorrido_s": decorrido},
+    )
+
+
+def provar(
+    instancia: str,
+    *,
+    sonnet: bool = False,
+    lote: bool = False,
+    lote_id: str | None = None,
+    espera_min: float = ESPERA_LOTE_MIN,
+) -> int:
+    """Chamada real, sem nova tentativa automática, e a linha de runs lida de volta. Sem opção é o Haiku, com saída 0
+    só abaixo de 1 centavo. Com --sonnet ou --lote, saída 0 com a conferência boa e o custo até TETO_PROVA_SONNET_USD,
+    e 2 quando o lote não terminou dentro da espera."""
     cfg = config.carregar(instancia)
     con = db.conectar(cfg)
     try:
-        relatorio = relatorio_da_prova(cfg, registro_runs.RegistroDireto(con), _cliente(cfg, max_retries=0))
+        reg = registro_runs.RegistroDireto(con)
+        cliente = _cliente(cfg, max_retries=0)
+        if lote:
+            relatorio = relatorio_da_prova_lote(cfg, reg, cliente, espera_s=espera_min * 60, lote_id=lote_id)
+        elif sonnet:
+            relatorio = relatorio_da_prova_sonnet(cfg, reg, cliente)
+        else:
+            relatorio = relatorio_da_prova(cfg, reg, cliente)
     finally:
         con.close()
     print(json.dumps(relatorio, ensure_ascii=False, indent=1))
-    return 0 if relatorio["abaixo_de_1_centavo"] else 1
+    if not (sonnet or lote):
+        return 0 if relatorio["abaixo_de_1_centavo"] else 1
+    if "conferencia" not in relatorio:
+        return 2
+    return 0 if relatorio["conferencia"] == "ok" and relatorio["abaixo_do_limite"] else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m contato.modelo", description="O gateway de modelo")
     parser.add_argument("comando", choices=["provar"])
     parser.add_argument("instancia", choices=config.INSTANCIAS)
+    qual = parser.add_mutually_exclusive_group()
+    qual.add_argument("--sonnet", action="store_true", help="o Sonnet escreve uma resposta, na chamada normal")
+    qual.add_argument("--lote", action="store_true", help="o Sonnet escreve uma abordagem pela Batch API")
+    parser.add_argument("--lote-id", help="com --lote: retoma a espera de um lote ja submetido, sem submeter outro")
+    parser.add_argument(
+        "--espera", type=float, metavar="MINUTOS", help=f"com --lote: quanto esperar o lote (padrao {ESPERA_LOTE_MIN:g})"
+    )
     args = parser.parse_args(argv)
+    if not args.lote and (args.lote_id is not None or args.espera is not None):
+        parser.error("--lote-id e --espera so valem com --lote")
+    if args.espera is not None and args.espera < 0:
+        parser.error("--espera nao pode ser negativa")
     try:
-        return provar(args.instancia)
+        return provar(
+            args.instancia,
+            sonnet=args.sonnet,
+            lote=args.lote,
+            lote_id=args.lote_id,
+            espera_min=ESPERA_LOTE_MIN if args.espera is None else args.espera,
+        )
     except (ModeloErro, config.ConfigError, anthropic.APIError) as erro:
         print(f"[modelo] RECUSADO: {type(erro).__name__}: {erro}", file=sys.stderr)
         return 1

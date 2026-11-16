@@ -2,8 +2,20 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
-## Não lançado
+## v0.4.0, 16/11/2026
 
+- Leva para uma etiqueta o que entrou na main desde a v0.3.0: o gateway de modelo da tarefa 3, com as duas Lambdas e
+  a prova real do Haiku, do Sonnet e do lote pelo mesmo comando, o preço de disputa, o filtro da Receita no Glue e o
+  padrão de desenvolvimento da Bring Data. Os itens abaixo contam cada passo.
+- `contato.__version__` passa a 0.4.0.
+- A prova do Sonnet e do lote entra em `python -m contato.modelo provar venda` (16/11/2026). `--sonnet` faz a chamada
+  normal ao Sonnet (`escrever_resposta`), `--lote` submete um lote de um pedido (`escrever_abordagem`) e espera até
+  `--espera` minutos (30 por padrão) que ele termine, e `--lote --lote-id <id>` retoma a espera de um lote já
+  submetido, sem submeter outro. Nas duas, a linha de runs é conferida contra a resposta (estado, modelo, lote, tokens
+  e custo) e o custo é refeito pela tabela de `precos_modelo.json` sem passar por `custo_usd`. A saída é 0 com a
+  conferência boa e o custo até US$ 0,10, 1 com diferença ou custo acima, e 2 para o lote que não terminou na espera.
+  O script `analises/modelo_sonnet_lote_prova.py` sai, e os testes novos de `tests/test_modelo.py` usam a API
+  simulada, sem chamada à Anthropic.
 - O filtro da Receita ganha a versão em PySpark para o AWS Glue 6.0 (13/11/2026): `carga_mapa/receita_spark.py` filtra
   as 27 UFs numa passada e grava os mesmos arquivos, byte a byte, que `contato.fontes.receita.preparar`. Na varredura
   mensal, `carga_mapa/receita_nuvem.py` regrava os zips em pedaços UTF-8 no S3, chama o job e baixa o filtrado, e o
