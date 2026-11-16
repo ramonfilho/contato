@@ -2,6 +2,24 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.1, 16/11/2026
+
+- A carga mensal do mapa passa a rodar sozinha no fluxo do Airflow (16/11/2026). A definição da tarefa da varredura
+  ganha `CONTATO_RECEITA_COMPARTILHAMENTO` (variável `receita_compartilhamento` do Terraform), sem a qual o download da
+  Receita parava no primeiro zip, e sem parâmetro no SSM.
+- O TSE pula o Distrito Federal, que não tem eleição municipal (`SEM_ELEICAO_MUNICIPAL` em `carga_mapa/fontes.py`). Antes
+  a carga do DF parava com KeyError e a varredura do TSE saía com código 1 com as outras 26 UFs gravadas. A linha de
+  JSON da varredura conta a UF em `puladas`.
+- O fluxo mensal tem uma tarefa só, `receita_e_tse`: o mesmo contêiner roda a Receita e, quando o comando dela termina
+  (Glue incluído), o TSE, numa pasta própria e com as 26 UFs. O contêiner sai com o maior código dos dois.
+- Toda tarefa dos dois fluxos tem `retries: 1`. A descrição de cada fluxo leva o resumo MD5 do YAML, para o Terraform
+  atualizar o fluxo quando o YAML muda (o serviço guarda uma cópia do YAML na criação).
+- A regra de ciclo de vida do bucket apaga a extração mensal da Receita (`receita/mes=<mês>/`) 35 dias depois da
+  gravação (variável `dias_dos_pedacos_receita`).
+- `PyYAML==6.0.3` entra em `requirements.txt`, e os testes dos fluxos em `tests/test_carga_mapa.py`, que eram pulados
+  sem ele, passam a rodar no Mac e na CI.
+- `contato.__version__` passa a 0.5.1.
+
 ## v0.5.0, 16/11/2026
 
 - O juiz por IA entra no gateway (16/11/2026): `modelo.julgar(instancia, mensagem, dados, canal=, tom=)` confere a

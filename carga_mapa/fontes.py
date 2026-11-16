@@ -11,13 +11,18 @@ O que acontece:
    200 MB (os 21 zips da Receita) não sobe, para o bucket não crescer 7 GB por mês, e o filtrado dele sobe.
 3- a carga grava no banco pelo `python -m contato.jobs.carga_fontes`, também uma UF por vez.
 4- a opção dbt não baixa nada: ela abre a URL do banco em variáveis e chama o `dbt build` das tabelas derivadas.
-Saída: uma linha de JSON com os comandos que rodaram, os que falharam e os arquivos enviados, e código 1 quando algo falhou.
+Saída: uma linha de JSON com os comandos que rodaram, os que falharam, os arquivos enviados e as UFs que a fonte não
+tem (puladas), e código 1 quando algo falhou.
 
 O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. A Receita é filtrada no Glue, numa
 passada só para as 27 UFs: o `carga_mapa.receita_nuvem` extrai os zips para o S3, roda o job do Spark e baixa o filtrado
 para a pasta, antes da carga. A coleta do SAPL e a carga da Receita leem a lista de municípios do IBGE no disco, e cada
 fonte roda num contêiner à parte, então essas duas baixam o IBGE de novo antes (ibge/municipios_<UF>.json, a DTB
 guardada uma vez só).
+
+O TSE pula o Distrito Federal: Brasília não tem prefeito nem vereador, e o zip nacional de candidatos de 2024 não tem o
+consulta_cand_2024_DF.csv. Antes de 16/11/2026 a carga do DF parava com KeyError e a varredura do TSE saía com código 1
+todo mês, mesmo com as outras 26 UFs gravadas.
 """
 from __future__ import annotations
 
@@ -37,8 +42,15 @@ from carga_mapa import evento
 UFS = ("AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR",
        "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO")
 FONTES = ("ibge", "sapl", "dom_amm", "tse", "receita")
+# A UF sem eleição municipal: o TSE de 2024 não tem candidato a prefeito nem a vereador no DF.
+SEM_ELEICAO_MUNICIPAL = ("DF",)
 TETO_ENVIO_BYTES = 200 * 1024 * 1024
 PY = "python"
+
+
+def ufs_puladas(fonte: str, ufs: tuple[str, ...]) -> tuple[str, ...]:
+    """As UFs pedidas que a fonte não tem: no TSE, a UF sem eleição municipal."""
+    return tuple(uf for uf in ufs if uf in SEM_ELEICAO_MUNICIPAL) if fonte == "tse" else ()
 
 
 def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] = UFS, mes: str | None = None,
@@ -46,6 +58,10 @@ def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] = UFS, mes
     """Os comandos de download e de carga da fonte, na ordem em que rodam."""
     if fonte not in FONTES:
         raise ValueError(f"fonte desconhecida: {fonte}")
+    puladas = ufs_puladas(fonte, ufs)
+    ufs = tuple(uf for uf in ufs if uf not in puladas)
+    if not ufs:
+        return []
     mes = mes or hoje.strftime("%Y-%m")
     modulo = [PY, "-m", f"contato.fontes.{fonte}"]
     carga = [PY, "-m", "contato.jobs.carga_fontes", "--instancia", instancia, "--fonte", fonte, "--pasta-dados", pasta]
@@ -127,7 +143,7 @@ def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] = UF
     envio = subir_pasta(armazem, pasta, fonte, hoje) if armazem is not None else {"enviados": [], "acima_do_teto": []}
     roda(cargas)
     return {"fonte": fonte, "comandos": len(lista), "falhas": falhas, "enviados": len(envio["enviados"]),
-            "acima_do_teto": envio["acima_do_teto"]}
+            "acima_do_teto": envio["acima_do_teto"], "puladas": list(ufs_puladas(fonte, ufs))}
 
 
 def main(argv: list[str] | None = None) -> int:

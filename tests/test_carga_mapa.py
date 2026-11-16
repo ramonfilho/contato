@@ -328,10 +328,31 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert receita[1][2] == "contato.fontes.ibge"
     assert receita[28] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
                            "--ufs", ",".join(fontes.UFS)]
-    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27
+    assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 26  # o DF não tem eleição municipal
     dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
     assert dom[0][3:6] == ["coletar", "--desde", "2026-11-12"] and dom[1][-4:] == ["--uf", "MG", "--desde", "2026-11-12"]
     assert fontes.comandos("dom_amm", "/d", date(2026, 11, 13), ufs=("SP",)) == []
+
+
+def test_tse_pula_o_df_que_nao_tem_eleicao_municipal_e_termina_sem_falha(tmp_path):
+    tse = fontes.comandos("tse", "/d", date(2026, 11, 13))
+    assert all("DF" not in comando for comando in tse)
+    assert tse[0][-4:] == ["--uf", "AC", "--pasta-dados", "/d"]  # o download dos zips nacionais roda uma vez
+    assert fontes.comandos("tse", "/d", date(2026, 11, 13), ufs=("DF",)) == []
+    # as outras fontes continuam com o DF: o SAPL da Câmara Legislativa e a Receita têm órgão em Brasília
+    assert any("DF" in comando for comando in fontes.comandos("sapl", "/d", date(2026, 11, 13)))
+
+    vistos: list[list[str]] = []
+
+    def executar(comando: list[str]) -> int:
+        vistos.append(comando)
+        return 1 if "DF" in comando else 0  # o KeyError do consulta_cand_2024_DF.csv de 16/11/2026
+
+    resumo = fontes.rodar("tse", str(tmp_path), None, date(2026, 11, 16), ufs=("AC", "DF", "MG"), executar=executar)
+    assert resumo["falhas"] == [] and resumo["puladas"] == ["DF"] and resumo["comandos"] == 3
+    assert [c[-1] for c in vistos[1:]] == ["AC", "MG"]
+    assert fontes.rodar("sapl", str(tmp_path), None, date(2026, 11, 16), ufs=("DF",),
+                        executar=lambda comando: 0)["puladas"] == []
 
 
 def test_varredura_sobe_o_bruto_entre_o_download_e_a_carga_e_conta_a_falha(tmp_path):
@@ -412,9 +433,63 @@ def test_fluxo_diario_respeita_a_ordem_que_a_carga_pede_e_o_sapl_cobre_as_27_ufs
     assert tarefas["reserva_pncp"]["invocation_type"] == "Event"
 
 
-def test_fluxo_mensal_nao_espera_a_receita():
+def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
     tarefas = _fluxo("carga_mensal.yaml.tftpl")["carga_mapa_mensal"]["tasks"]
-    assert tarefas["receita"]["wait_for_completion"] is False
+    # uma tarefa só: a Receita passa de 1 hora (o teto da tarefa no MWAA Serverless) e o serviço ignora trigger_rule,
+    # então a ordem fica no comando do contêiner, que roda o TSE depois que o comando da Receita (Glue incluído) termina
+    assert list(tarefas) == ["receita_e_tse"]
+    tarefa = tarefas["receita_e_tse"]
+    assert tarefa["wait_for_completion"] is False
+    comando = tarefa["overrides"]["containerOverrides"][0]["command"]
+    assert comando[:2] == ["sh", "-c"] and len(comando) == 3
+    passos = [p.strip() for p in comando[2].split(";")]
+    assert passos[0] == "python -m carga_mapa.fontes receita"
+    assert passos[1] == "receita=$?"
+    tse = passos[2].split()
+    assert tse[:4] == ["python", "-m", "carga_mapa.fontes", "tse"]
+    # o TSE grava o bruto da própria pasta, sem levar os arquivos da Receita para bruto/tse/
+    assert tse[tse.index("--pasta") + 1] == "/tmp/dados_tse"
+    ufs = tse[tse.index("--ufs") + 1].split(",")
+    assert ufs == [uf for uf in fontes.UFS if uf not in fontes.SEM_ELEICAO_MUNICIPAL] and "DF" not in ufs
+    # o contêiner sai com o maior código dos dois, então a falha de qualquer um aparece no ECS
+    assert passos[3:] == ["tse=$?", "exit $((receita > tse ? receita : tse))"]
+
+
+@pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl"])
+def test_toda_tarefa_dos_fluxos_tem_uma_nova_tentativa(nome):
+    (dag,) = _fluxo(nome).values()
+    for tarefa in dag["tasks"].values():
+        assert tarefa["retries"] == 1  # o MWAA Serverless aceita de 0 a 3
+
+
+def test_definicao_da_tarefa_leva_o_codigo_da_receita_sem_parametro_no_ssm():
+    fontes_tf = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    assert '{ name = "CONTATO_RECEITA_COMPARTILHAMENTO", value = var.receita_compartilhamento }' in fontes_tf
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    padrao = re.search(r'variable "receita_compartilhamento" \{[^}]*default\s*=\s*"([^"]*)"', variaveis, re.DOTALL)
+    assert padrao and re.fullmatch(r"[A-Za-z0-9]{10,}", padrao.group(1))
+    principal = "".join(p.read_text(encoding="utf-8") for p in sorted((PASTA / "terraform").glob("*.tf")))
+    assert 'resource "aws_ssm_parameter"' not in principal
+
+
+def test_fluxo_e_atualizado_quando_o_yaml_muda():
+    fontes_tf = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    # o serviço guarda a cópia do YAML na criação, então a descrição leva o resumo dele e muda junto
+    assert "md5(local.definicao_fluxo[each.key])" in fontes_tf
+    assert "content      = local.definicao_fluxo[each.key]" in fontes_tf
+
+
+def test_bucket_apaga_a_extracao_mensal_da_receita_depois_de_35_dias():
+    principal = (PASTA / "terraform" / "main.tf").read_text(encoding="utf-8")
+    bloco = principal[principal.index('resource "aws_s3_bucket_lifecycle_configuration" "dados"'):]
+    bloco = bloco[:bloco.index("\n}\n")]
+    assert 'prefix = "receita/mes="' in bloco and "days = var.dias_dos_pedacos_receita" in bloco
+    assert bloco.count("rule {") == 1 and "transition" not in bloco
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "dias_dos_pedacos_receita" \{[^}]*default\s*=\s*35\b', variaveis, re.DOTALL)
+    # os pedaços que o contêiner extrai ficam dentro desse prefixo
+    nuvem = (PASTA / "receita_nuvem.py").read_text(encoding="utf-8")
+    assert "s3://<balde>/receita/mes=<mês>/utf8/" in nuvem
 
 
 def test_todo_nome_entre_chaves_do_fluxo_e_preenchido_pelo_terraform():

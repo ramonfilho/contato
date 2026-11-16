@@ -6,7 +6,7 @@ A decisão de cada peça, as frases dele e o custo estão registrados no projeto
 
 ## Como funciona (entrada, o que acontece, saída)
 
-**Entrada.** O relógio da AWS (EventBridge Scheduler) chama o laço do PNCP de 15 em 15 minutos, e o Airflow sem servidor (MWAA Serverless) dispara a varredura diária às 06:00 de Brasília e a mensal no dia 16.
+**Entrada.** O relógio da AWS (EventBridge Scheduler) chama o laço do PNCP de 15 em 15 minutos, e o Airflow sem servidor (MWAA Serverless) dispara a varredura diária às 06:00 de Brasília e a mensal no dia 16. Na mensal, um contêiner só roda a Receita e, quando o comando dela termina (Glue incluído), o TSE, que liga cada prefeito e vereador ao CNPJ do órgão que a Receita grava.
 
 **O que acontece.**
 1. O laço (`laco.py`, função Lambda) lê só o fim da lista de compras do dia no PNCP, a partir do cursor guardado no S3. O PNCP não avisa nada (as 12 rotas da API são consulta), então o evento nasce aqui: cada compra nova que ainda aceita proposta vira o evento `compra.aberta` no barramento do EventBridge.
@@ -76,11 +76,33 @@ A prova de 13/11/2026:
 - A reserva leu o dia 12/11 inteiro em 653 segundos (86 páginas, 4.255 compras, 800 abertas), perto do limite de 900 segundos da Lambda.
 - A varredura diária à mão (IBGE, as 7 tarefas do SAPL, o DOM da AMM e o dbt) levou o banco de 0 para 5.571 municípios, 11.023 pessoas (10.925 do SAPL e 98 do DOM) e 10.731 portas, e o dbt criou as duas visões em `derivado` (PASS=7).
 
+## Mudança de 16/11/2026 (v0.5.1)
+
+O fluxo mensal, criado em 16/11/2026, falharia na Receita em 16/12/2026 e no TSE todo mês. O Terraform desta versão muda
+o seguinte, sem recurso novo na conta:
+- **O código do link da Receita na tarefa.** A definição da tarefa ganha `CONTATO_RECEITA_COMPARTILHAMENTO`, com o valor
+  da variável `receita_compartilhamento` (o código do link público de download do cadastro de CNPJ). Até a revisão 6 a
+  tarefa não tinha essa variável, e o download da Receita parava no primeiro zip (`contato/fontes/receita.py`).
+- **O TSE sem o DF.** O Distrito Federal não tem eleição municipal, e o zip nacional de 2024 não tem o
+  `consulta_cand_2024_DF.csv`, então a carga do DF parava com KeyError e a varredura saía com código 1. O `fontes.py`
+  pula o DF no TSE e conta a UF em `puladas` na linha de JSON. A imagem 0.1.4 ainda não tem esse código, por isso o
+  fluxo mensal passa a lista das 26 UFs no comando.
+- **O TSE depois da Receita.** O fluxo mensal tem uma tarefa só, `receita_e_tse`, que roda os dois comandos em sequência
+  no mesmo contêiner (detalhe no comentário de `fluxos/carga_mensal.yaml.tftpl`).
+- **Uma nova tentativa por tarefa.** Toda tarefa dos dois fluxos tem `retries: 1`, com o intervalo padrão do serviço
+  (300 segundos). No fluxo mensal, que não espera o contêiner, a nova tentativa cobre só o pedido ao ECS que falha.
+- **O fluxo acompanha o YAML.** O serviço guarda uma cópia do YAML quando cria ou atualiza o fluxo. A descrição do fluxo
+  leva o resumo MD5 do YAML, e assim o Terraform atualiza o fluxo (mesmo ARN, versão nova) toda vez que o YAML muda.
+- **A extração da Receita sai do bucket em 35 dias.** A regra de ciclo de vida do bucket apaga `receita/mes=<mês>/` 35
+  dias depois da gravação (variável `dias_dos_pedacos_receita`): os pedaços UTF-8 da extração e o filtrado do Glue, que
+  o contêiner baixa na mesma rodada e que também sobe para `bruto/receita/`.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.
-- **Receita no Glue.** A passada única das 27 UFs existe desde 13/11/2026 (`receita_spark.py`) e saiu igual ao filtro Python na amostra real. O job existe desde 13/11/2026 e saiu igual ao filtro Python também na nuvem, na mesma amostra. A duração e o custo na base inteira (uns 7 GB) só se medem na primeira varredura mensal, e o job começa com 2 trabalhadores G.1X, na classe STANDARD e com teto de 60 minutos (variáveis `glue_*`). Um registro de Empresas com quebra de linha dentro de aspas é o único caso em que as duas leituras podem diferir, e o job conta esses casos em `diagnostico_spark.json`. O contêiner da varredura chama o job desde 13/11/2026 às 18:28 (seção acima), e o que falta para a varredura mensal rodar sozinha é o fluxo mensal do Airflow.
+- **Receita no Glue.** A passada única das 27 UFs existe desde 13/11/2026 (`receita_spark.py`) e saiu igual ao filtro Python na amostra real. O job existe desde 13/11/2026 e saiu igual ao filtro Python também na nuvem, na mesma amostra. A duração e o custo na base inteira (uns 7 GB) só se medem na primeira varredura mensal, e o job começa com 2 trabalhadores G.1X, na classe STANDARD e com teto de 60 minutos (variáveis `glue_*`). Um registro de Empresas com quebra de linha dentro de aspas é o único caso em que as duas leituras podem diferir, e o job conta esses casos em `diagnostico_spark.json`. O contêiner da varredura chama o job desde 13/11/2026 às 18:28 (seção acima), e o fluxo mensal existe desde 16/11/2026.
 - **SAPL por UF.** O `coletar` lê cada UF por até 500 segundos, e por isso o fluxo diário tem 7 tarefas de até 5 UFs. Em 13/11/2026 as 7 tarefas levaram de 77 segundos (Norte 1) a 4 minutos e 48 segundos (Sudeste).
 - **Fluxos do Airflow.** Os dois fluxos esperam o plano pago da conta, decisão do Ramon. Sem eles, a varredura diária e a mensal não rodam sozinhas.
 - **SAPL no arquivo bruto.** As 7 tarefas gravam o mesmo `sapl/resultado.json` no S3 do dia, e fica só o da última. Os CSV por UF e o banco não perdem nada.
-- **Imagem no Fargate.** A tarefa do Sul falhou uma vez ao baixar a imagem do ECR (tempo esgotado na rede) e passou na segunda. O fluxo do Airflow precisa de nova tentativa em cada tarefa.
+- **Imagem no Fargate.** A tarefa do Sul falhou uma vez ao baixar a imagem do ECR (tempo esgotado na rede) e passou na segunda. Desde a v0.5.1 toda tarefa dos dois fluxos tem uma nova tentativa.
+- **A próxima imagem da varredura.** Ela leva o `fontes.py` que pula o DF no TSE sozinho. Até lá, a lista das 26 UFs fica no comando do fluxo mensal.
