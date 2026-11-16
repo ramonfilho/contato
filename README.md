@@ -26,7 +26,9 @@ Estado em 23/10/2026 (v0.1.0 mais o branch `banco-revisao-2026-10-23`): o banco 
 migração numerada, chave de envio única, o molde de job com `runs` (o batimento é a visão `heartbeat`), a rodada vazia no
 launchd (`com.bringdata.venda-batimento`, todo dia às 06:50, desligado em 11/11/2026), `rodada.sh`, `deploy.sh`, testes e CI.
 Nenhum job envia nada nem chama modelo ainda. Toda chamada de modelo passa pela porta única `contato/modelo.py`, que
-confere antes o portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`).
+confere antes o portão `contato/limite.py` (`python3 ~/.claude/limite/limite.py status`). O juiz por IA
+(`modelo.julgar`) mora no mesmo gateway: confere nome, cargo, número, data, órgão, tom e tamanho de uma mensagem
+antes de ela sair, e ainda não está ligado a envio nenhum.
 
 ## Como rodar
 

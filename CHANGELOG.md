@@ -2,6 +2,27 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.0, 16/11/2026
+
+- O juiz por IA entra no gateway (16/11/2026): `modelo.julgar(instancia, mensagem, dados, canal=, tom=)` confere a
+  mensagem antes de ela sair e devolve um `Veredito` com `aprovado` e os `motivos` (critério, trecho e explicação). O
+  Haiku confere nome, cargo, número, data, órgão e tom contra os dados que o redator recebeu, pela tarefa `julgar`,
+  com o esquema JSON do veredito em `output_config.format` e o bloco fixo do juiz no cache. O tamanho é contado no
+  código antes da chamada (120 palavras no e-mail, 400 caracteres no WhatsApp e 500 no Instagram, os limites de sessão
+  do desenho de 21/10), e a mensagem acima do limite é reprovada sem chamar o modelo. O veredito falha fechado:
+  qualquer motivo reprova, o reprovado sem motivo ganha o motivo `juiz`, e a resposta fora do esquema levanta
+  `JuizSemVeredito` com o custo já gravado em `runs`.
+- A prova do juiz entra em `python -m contato.modelo provar venda --juiz`. Um e-mail com os fatos iguais aos dados
+  passa, e o mesmo e-mail com o cargo trocado (o caso de Alfenas: "secretário de Obras" quando os dados dizem
+  secretária municipal de Fazenda) é reprovado com motivo de cargo. A pessoa da prova é inventada. A prova real de
+  16/11, com o texto final, deu a aprovada sem motivo e a reprovada só com o motivo de cargo em duas rodadas seguidas,
+  por US$ 0,00058 e US$ 0,00051 (duas chamadas cada, com o bloco do juiz lido do cache). Numa rodada anterior, o
+  e-mail de exemplo dizia que o atendimento "resolve os pedidos sem fila", e o juiz o reprovou por tom (o tom pedia
+  não prometer prazo). O exemplo foi reescrito sem essa promessa. As cinco rodadas reais somaram US$ 0,0033.
+- A ligação do juiz com o envio (a lista de revisão no lote, o alerta na resposta por evento e o verificador de
+  estilo antes do juiz) fica para quando o redator e a caixa da venda existirem.
+- `contato.__version__` passa a 0.5.0.
+
 ## v0.4.0, 16/11/2026
 
 - Leva para uma etiqueta o que entrou na main desde a v0.3.0: o gateway de modelo da tarefa 3, com as duas Lambdas e
