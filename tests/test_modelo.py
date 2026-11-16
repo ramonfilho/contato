@@ -430,7 +430,9 @@ def test_a_prova_do_sonnet_faz_uma_chamada_normal_e_confere_a_linha(api, novo_ba
     assert len(api.pedidos) == 1
     corpo = api.pedidos[0]["corpo"]
     assert (corpo["model"], corpo["messages"][0]["content"]) == (SONNET, modelo.TEXTO_PROVA_SONNET)
-    assert "system" not in corpo
+    assert corpo["system"] == [
+        {"type": "text", "text": modelo.bloco_copy_venda(), "cache_control": {"type": "ephemeral"}}
+    ]
     assert CHAVE_FALSA not in saida.out + saida.err
 
 
@@ -472,6 +474,9 @@ def test_a_prova_do_lote_submete_espera_e_confere_a_linha(api, novo_banco_url, m
     submissao = api.pedidos[0]["corpo"]["requests"]
     assert [(p["custom_id"], p["params"]["messages"][0]["content"]) for p in submissao] == [
         ("t1", modelo.TEXTO_PROVA_LOTE)
+    ]
+    assert submissao[0]["params"]["system"] == [
+        {"type": "text", "text": modelo.bloco_copy_venda(), "cache_control": {"type": "ephemeral", "ttl": "1h"}}
     ]
     assert [p["metodo"] for p in api.pedidos].count("POST") == 1
     assert "msgbatch_1 submetido" in saida.err
@@ -576,6 +581,19 @@ def test_o_bloco_da_prova_passa_do_minimo_de_cache():
 
 def test_o_uso_soma_campo_a_campo():
     assert Uso(1, 2, 3, 4, 5) + Uso(10, 20, 30, 40, 50) == Uso(11, 22, 33, 44, 55)
+
+
+def test_o_bloco_da_copy_traz_os_links_reais_e_a_regra_do_pedido_de_apresentacao():
+    """O bloco das provas do Sonnet e do lote: os dois links da página das Câmaras (a apresentação e a agenda da
+    conversa de 20 minutos), a frase de 16/11/2026 sobre mandar o link, e a escrita sem travessão e sem ponto e
+    vírgula."""
+    bloco = modelo.bloco_copy_venda()
+    assert "https://camaras.bring-data.com" in bloco
+    assert "https://calendar.app.google/11UW4wZ4thrgqu1S8" in bloco
+    assert "já envia e não diz que pode enviar" in bloco
+    assert "não necessariamente com IA" in bloco
+    assert "\u2014" not in bloco
+    assert ";" not in bloco
 
 
 # ------------------------------------------------------------------ o juiz por IA (tarefa julgar)
