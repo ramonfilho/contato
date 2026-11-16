@@ -11,14 +11,16 @@ O que acontece:
 2- item novo é o que está no piso ou depois dele e não está na lista de vistos. A chave é o número de controle mais a
    hora, então a mesma compra alterada conta como nova na rota atualizacao.
 3- os itens novos vão para o arquivo bruto com a data, as compras com proposta ainda aberta viram o evento
-   compra.aberta no barramento, e só depois o cursor é gravado. Se a função cair no meio, a rodada seguinte lê de novo
-   e o evento sai repetido em vez de se perder (entrega de pelo menos uma vez).
+   compra.aberta no barramento, cada item novo vira uma linha da tabela compra no banco do contato (compra.py, pela
+   Lambda banco, desde 16/11/2026), e só depois o cursor é gravado. Se a função cair no meio, a rodada seguinte lê de
+   novo, e o evento e a linha saem repetidos em vez de se perder (entrega de pelo menos uma vez, e a linha repetida só
+   atualiza a mesma compra).
 4- na virada do dia, a primeira rodada termina a lista de ontem antes de começar a de hoje.
 5- a leitura para quando acaba a lista, quando chega ao teto de páginas ou quando o tempo da função está no fim, e a
    rodada seguinte continua de onde esta parou.
-Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados e o
-atraso da fonte (agora menos a hora do item mais novo que o PNCP mostrou). Erro do PNCP não mexe no cursor e faz a
-função terminar com erro, para o alarme do CloudWatch contar.
+Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados,
+compras gravadas no banco e o atraso da fonte (agora menos a hora do item mais novo que o PNCP mostrou). Erro do PNCP
+ou da Lambda banco não mexe no cursor e faz a função terminar com erro, para o alarme do CloudWatch contar.
 
 O que este laço não cobre: item que entra com hora mais velha que o piso, e os dias em que o laço ficou parado. A
 varredura diária (fluxos/carga_diaria.yaml) relê o dia inteiro e fecha esses buracos.
@@ -33,9 +35,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from carga_mapa import armazem as arm
-from carga_mapa import evento, pncp
+from carga_mapa import compra, evento, pncp
 
-MARGEM_MS = 12_000  # a função para de pedir página quando faltam 12 s, que cobrem um pedido de 4 s, o S3 e o barramento
+# A função para de pedir página quando faltam 25 s, que cobrem um pedido de 4 s, o S3, o barramento e a gravação no
+# banco (a Lambda banco fria, dentro da VPC, e um lote de 100 compras por chamada).
+MARGEM_MS = 25_000
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,7 @@ class Config:
     barramento: str = "default"
     balde: str = ""
     paginas_max: int = 12
+    funcao_banco: str = ""  # a Lambda banco do contato que grava as compras, e vazio não grava
 
 
 def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
@@ -57,6 +62,7 @@ def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
         barramento=ambiente.get("CARGA_BARRAMENTO", "default"),
         balde=ambiente.get("CARGA_BALDE", ""),
         paginas_max=int(ambiente.get("CARGA_PAGINAS_MAX", "12")),
+        funcao_banco=ambiente.get("CARGA_FUNCAO_BANCO", ""),
     )
 
 
@@ -140,8 +146,10 @@ def _atraso_s(mais_nova: str | None, agora: datetime) -> int | None:
 
 
 def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
-                     tem_tempo: Callable[[], bool] = lambda: True) -> dict:
-    """Uma modalidade: lê, guarda o bruto, publica os eventos e grava o cursor, nessa ordem."""
+                     tem_tempo: Callable[[], bool] = lambda: True, gravador=None) -> dict:
+    """Uma modalidade: lê, guarda o bruto, publica os eventos, grava as compras no banco e grava o cursor, nessa ordem.
+
+    Sem gravador (a rodada local e a configuração sem CARGA_FUNCAO_BANCO), nada vai para o banco."""
     campo = pncp.CAMPO_HORA[cfg.rota]
     chave_e = arm.chave_estado(cfg.rota, modalidade)
     cursor = arm.ler_json(armazem, chave_e)
@@ -150,7 +158,7 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
     if cursor and cursor.get("dia") and cursor["dia"] < hoje:
         dias = [cursor["dia"], hoje]
     resumo = {"rota": cfg.rota, "modalidade": modalidade, "paginas": 0, "novos": 0, "abertas": 0, "eventos": 0,
-              "falhas": 0, "atraso_fonte_s": None, "dia": hoje, "fim": False}
+              "falhas": 0, "gravadas": 0, "atraso_fonte_s": None, "dia": hoje, "fim": False}
     for dia in dias:
         lido = ler_novos(cliente, cfg.rota, dia, modalidade, cursor, uf=cfg.uf,
                          paginas_max=cfg.paginas_max - resumo["paginas"], tem_tempo=tem_tempo)
@@ -169,6 +177,8 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
                 publicado = evento.publicar(publicador, lista)
                 resumo["eventos"] += publicado["enviados"]
                 resumo["falhas"] += publicado["falhas"]
+            if gravador is not None:
+                resumo["gravadas"] += gravador.gravar(compra.linhas(lido["novos"], campo))
         if lido["cursor"] != cursor:
             arm.gravar_json(armazem, chave_e, lido["cursor"])
         cursor = lido["cursor"]
@@ -180,7 +190,8 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
 
 
 def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
-          tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print) -> dict:
+          tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print,
+          gravador=None) -> dict:
     """Todas as modalidades da configuração. Devolve {'modalidades': [...], 'erros': [...], 'pedidos': n}."""
     resumos: list[dict] = []
     erros: list[str] = []
@@ -189,8 +200,8 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
             erros.append(f"modalidade {modalidade}: sem tempo nesta rodada")
             continue
         try:
-            resumo = rodar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, tem_tempo)
-        except pncp.FonteFora as erro:
+            resumo = rodar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, tem_tempo, gravador)
+        except (pncp.FonteFora, compra.CompraNaoGravada) as erro:
             erros.append(str(erro))
             registrar(json.dumps({"laco": "pncp", "modalidade": modalidade, "erro": str(erro)}, ensure_ascii=False))
             continue
@@ -213,8 +224,9 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
         return True if restante is None else restante() > MARGEM_MS
 
+    gravador = compra.GravadorLambda(boto3.client("lambda"), cfg.funcao_banco) if cfg.funcao_banco else None
     resultado = rodar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), evento.agora_brasilia(),
-                      tem_tempo)
+                      tem_tempo, gravador=gravador)
     if resultado["erros"]:
         print(json.dumps({"laco": "pncp", "erros": resultado["erros"]}, ensure_ascii=False), file=sys.stderr, flush=True)
         raise RuntimeError("; ".join(resultado["erros"]))
@@ -267,16 +279,19 @@ def handler_reconciliacao(evento_aws: object = None, contexto: object = None) ->
 
 def main(argv: list[str] | None = None) -> int:
     """Rodada local de leitura, sem AWS: python3 -m carga_mapa.laco <pasta> [paginas_max]. Lê o PNCP de verdade,
-    guarda o bruto e o cursor na pasta e mostra os eventos que sairiam, sem mandar nada a lugar nenhum."""
+    guarda o bruto e o cursor na pasta e mostra os eventos e as compras que sairiam, sem mandar nada a lugar nenhum."""
     argumentos = sys.argv[1:] if argv is None else argv
     if not argumentos:
         print("uso: python3 -m carga_mapa.laco <pasta de saida> [paginas_max]", file=sys.stderr)
         return 2
     cfg = config_do_ambiente({**os.environ, "CARGA_PAGINAS_MAX": argumentos[1] if len(argumentos) > 1 else "3"})
     publicador = evento.PublicadorMemoria()
-    resultado = rodar(cfg, pncp.Cliente(), arm.ArmazemPasta(argumentos[0]), publicador, evento.agora_brasilia())
+    gravador = compra.GravadorMemoria()
+    resultado = rodar(cfg, pncp.Cliente(), arm.ArmazemPasta(argumentos[0]), publicador, evento.agora_brasilia(),
+                      gravador=gravador)
     print(json.dumps({"pedidos": resultado["pedidos"], "erros": resultado["erros"],
-                      "eventos_que_sairiam": len(publicador.entradas)}, ensure_ascii=False))
+                      "eventos_que_sairiam": len(publicador.entradas),
+                      "compras_que_seriam_gravadas": len(gravador.linhas)}, ensure_ascii=False))
     return 1 if resultado["erros"] else 0
 
 

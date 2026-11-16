@@ -1,7 +1,9 @@
 # O laço do PNCP. Entrada: o relógio (EventBridge Scheduler) a cada var.intervalo_pncp_minutos. O que acontece: a
-# função Lambda lê o fim da lista do dia no PNCP, guarda o bruto no S3 e publica compra.aberta no barramento.
-# Saída: o evento, o arquivo bruto e uma linha de log por rodada. A função fica fora da VPC, porque precisa da
-# internet e a VPC padrão não tem NAT (que custaria uns US$ 36 por mês). Estes recursos só nascem com a imagem no ECR.
+# função Lambda lê o fim da lista do dia no PNCP, guarda o bruto no S3, publica compra.aberta no barramento e, desde
+# 16/11/2026, manda cada compra lida para a Lambda banco do contato (var.funcao_banco), que grava na tabela compra do
+# RDS. Saída: o evento, o arquivo bruto, a linha no banco e uma linha de log por rodada. A função fica fora da VPC,
+# porque precisa da internet e a VPC padrão não tem NAT (que custaria uns US$ 36 por mês), e por isso chama a Lambda
+# banco, que fica dentro da VPC, em vez de abrir o RDS. Estes recursos só nascem com a imagem no ECR.
 
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
@@ -38,6 +40,16 @@ data "aws_iam_policy_document" "laco" {
     sid       = "Evento"
     actions   = ["events:PutEvents"]
     resources = [aws_cloudwatch_event_bus.captacao.arn]
+  }
+
+  # A gravação da compra: só a chamada à Lambda banco do contato, que tem a lista fechada de operações no RDS.
+  dynamic "statement" {
+    for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]
+    content {
+      sid       = "GravaCompra"
+      actions   = ["lambda:InvokeFunction"]
+      resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${statement.value}"]
+    }
   }
 }
 
@@ -83,7 +95,8 @@ resource "aws_lambda_function" "laco" {
       CARGA_MODALIDADES = var.modalidades_pncp
       CARGA_ROTA        = var.rota_pncp
       # Cada pedido ao PNCP espera 3 s do anterior, então o teto de páginas cabe no tempo da função.
-      CARGA_PAGINAS_MAX = tostring(max(1, floor((local.limite_laco_s - 15) / 4)))
+      CARGA_PAGINAS_MAX  = tostring(max(1, floor((local.limite_laco_s - 15) / 4)))
+      CARGA_FUNCAO_BANCO = var.funcao_banco
     }
   }
 
