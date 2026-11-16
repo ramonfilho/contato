@@ -100,7 +100,7 @@ def test_ler_links_marca_o_que_nao_cabe_em_porta(pasta_dados):
 
 def test_a_venda_guarda_so_eleitos_no_cargo_e_o_partido_guarda_todo_mundo():
     assert tse.papeis_da_instancia("venda") == {
-        "prefeito", "vice", "vereador",
+        "prefeito", "vice", "vereador", "presidente", "vice_presidente",
         "governador", "vice_governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital",
     }
     assert tse.papeis_da_instancia("partido") == {
@@ -216,9 +216,16 @@ def test_carregar_uf_le_as_duas_eleicoes_e_o_partido_guarda_o_presidente(pasta_d
     df = tse.carregar_uf(venda, "venda", pasta_dados, "DF")
     assert df["tse_2022.pessoa_deputado_distrital"] == 1
     assert not any(chave.startswith("tse_2024.") for chave in df)
-    # o presidente e o vice-presidente ficam fora da venda
-    assert tse.carregar_uf(venda, "venda", pasta_dados, "BR")["tse_2022.fora_da_instancia"] == 3
-    assert venda.execute("SELECT COUNT(*) FROM pessoa WHERE uf = 'BR'").fetchone()[0] == 0
+    # a venda guarda o presidente e o vice-presidente eleitos (v0.5.4), ligados ao BR, e deixa fora o não eleito
+    br = tse.carregar_uf(venda, "venda", pasta_dados, "BR")
+    assert (br["tse_2022.pessoa_presidente"], br["tse_2022.pessoa_vice_presidente"]) == (1, 1)
+    assert br["tse_2022.fora_da_instancia"] == 1
+    linhas = venda.execute("SELECT papel_publico, uf, base_legal FROM pessoa WHERE uf = 'BR' ORDER BY papel_publico")
+    assert [tuple(linha) for linha in linhas] == [("presidente", "BR", tse.BASE_LEGAL_VENDA),
+                                                  ("vice_presidente", "BR", tse.BASE_LEGAL_VENDA)]
+    # a porta do presidente fica no BR, e o envio da venda não recusa o papel dele
+    pedro = venda.execute("SELECT porta_id, uf FROM destino WHERE endereco = 'pedro.presidente'").fetchone()
+    assert pedro[1] == "BR" and envio.recusa(venda, pedro[0]) is None
     with pytest.raises(ValueError):
         tse.carregar_uf(venda, "venda", pasta_dados, "XX")
 

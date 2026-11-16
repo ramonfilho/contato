@@ -183,14 +183,14 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `deputado_federal` | O deputado federal eleito em 2022 (por QP ou por média) | sim, o envio não recusa | sim, depois do `liberado_em` |
 | `deputado_estadual` | O deputado estadual eleito em 2022 | sim, o envio não recusa | sim, depois do `liberado_em` |
 | `deputado_distrital` | O deputado distrital eleito em 2022 (só no DF) | sim, o envio não recusa | sim, depois do `liberado_em` |
-| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | não é guardado na venda | sim, depois do `liberado_em` |
-| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | não é guardado na venda | sim, depois do `liberado_em` |
+| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | sim, o envio não recusa (guardado na venda desde a v0.5.4) | sim, depois do `liberado_em` |
+| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | sim, o envio não recusa (guardado na venda desde a v0.5.4) | sim, depois do `liberado_em` |
 
   As colunas Venda e Partido dizem quem cada instância pode contatar, e não quem ela grava. Desde 16/11/2026 a carga do
   TSE grava no partido todo candidato que foi a voto, eleito ou não, das duas eleições (prefeito e vice incluídos, que
   o envio continua recusando no partido), e na venda só os eleitos que ocupam o cargo: prefeito, vice e vereador de
-  2024, e governador, vice, senador e deputado de 2022. Os oito papéis da eleição geral não estão em nenhuma das duas
-  listas de `contato/envio.py`.
+  2024, e presidente, vice-presidente, governador, vice, senador e deputado de 2022 (o presidente e o vice-presidente
+  desde a v0.5.4). Os oito papéis da eleição geral não estão em nenhuma das duas listas de `contato/envio.py`.
 
   O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. A tabela é aplicada no código: `envio.registrar` recusa (erro `EnvioRecusado`) a mensagem que a coluna "nunca" proíbe, e no partido também a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
 

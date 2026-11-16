@@ -111,6 +111,18 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
   imagem desta versão, e por último o `terraform apply` com a imagem nova, o YAML das 27 UFs e a regra do ECR. O YAML
   novo não sobe com a imagem 0.1.4, que para no DF com KeyError.
 
+## O presidente na venda e a parte sem etiqueta no ECR (v0.5.4, 16/11/2026)
+
+- **O BR na varredura do TSE.** A venda passa a guardar o presidente e o vice-presidente eleitos em 2022
+  (`tse.PAPEIS_DA_VENDA`), ligados a `pessoa.uf = 'BR'`. O `fontes.py` roda o TSE nas 27 UFs e no BR (`UFS_TSE`) quando
+  o comando não passa `--ufs`, e as outras fontes continuam nas 27. O fluxo mensal já chama o TSE sem `--ufs`, então
+  o BR entra nele com a imagem 0.5.4.
+- **A parte sem etiqueta sai em 1 dia.** A regra de ciclo de vida do ECR ganha a prioridade 2, que apaga a imagem sem
+  etiqueta um dia depois do envio. A parte que um índice com etiqueta ainda cita não expira antes do índice (página de
+  ciclo de vida do ECR, lida em 16/11/2026), então ela só leva as partes de uma versão que a regra 1 já expirou.
+- **A imagem leva a versão do pacote.** A imagem da varredura desta versão é a `carga-mapa-fontes:0.5.4`, e a ordem de
+  subida é a da seção acima: a migração 0002 no banco da venda, a imagem e o `terraform apply`.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.
@@ -119,4 +131,4 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 - **Fluxos do Airflow.** Os dois fluxos esperam o plano pago da conta, decisão do Ramon. Sem eles, a varredura diária e a mensal não rodam sozinhas.
 - **SAPL no arquivo bruto.** As 7 tarefas gravam o mesmo `sapl/resultado.json` no S3 do dia, e fica só o da última. Os CSV por UF e o banco não perdem nada.
 - **Imagem no Fargate.** A tarefa do Sul falhou uma vez ao baixar a imagem do ECR (tempo esgotado na rede) e passou na segunda. Desde a v0.5.1 toda tarefa dos dois fluxos tem uma nova tentativa.
-- **A próxima imagem da varredura.** A da v0.5.3 leva a eleição geral de 2022 e o TSE nas 27 UFs, e espera o "pode criar" na ordem da seção acima. Até lá, a imagem 0.1.4 e o fluxo mensal com as 26 UFs continuam como estão.
+- **A próxima imagem da varredura.** A 0.5.4 leva a eleição geral de 2022 e o TSE nas 27 UFs e no BR, e sobe na ordem da seção da v0.5.3. Até ela subir, a imagem 0.1.4 e o fluxo mensal com as 26 UFs continuam como estão.

@@ -59,6 +59,13 @@ def test_a_uf_br_traz_o_presidente_so_com_a_fonte_tse(pasta_dados, novo_banco_ur
     con = db.conectar("partido", banco)
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE uf = 'BR'") == 3  # presidente, vice e o não eleito
     con.close()
+    # a venda guarda do BR só o presidente e o vice-presidente eleitos (v0.5.4)
+    venda = novo_banco_url()
+    assert _rodar(pasta_dados, venda, "venda", "--fonte", "tse", "--uf", "BR") == 0
+    con = db.conectar("venda", venda)
+    papeis = {p for (p,) in con.execute("SELECT papel_publico FROM pessoa WHERE uf = 'BR'")}
+    assert papeis == {"presidente", "vice_presidente"}
+    con.close()
     with pytest.raises(SystemExit):
         _rodar(pasta_dados, banco, "partido", "--uf", "BR")
 

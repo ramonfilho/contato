@@ -108,7 +108,8 @@ repositório, em `~/sistemas/dados_fontes` (ou na pasta de `CONTATO_DADOS`).
 O TSE entra com duas eleições, a municipal de 2024 e a geral de 2022. A venda carrega os órgãos e só os eleitos que
 ocupam o cargo: prefeito, vice e vereador de 2024, e governador, vice-governador, senador e deputado de 2022, ligados ao
 estado. O partido carrega todo candidato das duas eleições, eleito ou não (prefeito, vice, suplente e não eleito
-incluídos), e nenhum órgão, e o presidente e o vice-presidente vêm com `--fonte tse --uf BR`. O envio continua igual: o
+incluídos), e nenhum órgão. O presidente e o vice-presidente eleitos em 2022 vêm, nas duas instâncias, com
+`--fonte tse --uf BR`. O envio continua igual: o
 partido recusa a mensagem para prefeito, vice e os agentes públicos dos órgãos
 (`envio.PAPEIS_NUNCA_NO_PARTIDO`), e a venda para suplente, não eleito e liderança.
 Os passos e as contagens esperadas estão em `docs/runbook.md`.

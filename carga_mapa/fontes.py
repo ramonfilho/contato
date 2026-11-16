@@ -2,7 +2,8 @@
 
     python -m carga_mapa.fontes ibge|sapl|dom_amm|tse|receita|dbt [--ufs MG,SP] [--pasta /dados] [--mes 2026-11]
 
-Entrada: o nome da fonte, a lista de UFs (o padrão são as 27, porque o Ramon escreveu em 13/11/2026 "5.1- é Brasil."),
+Entrada: o nome da fonte, a lista de UFs (o padrão são as 27, porque o Ramon escreveu em 13/11/2026 "5.1- é Brasil.",
+e no TSE também o BR),
 a pasta de trabalho no disco do contêiner e as variáveis CARGA_BALDE (o bucket) e CONTATO_VENDA_BANCO_URL (o banco).
 O que acontece:
 1- a fonte é baixada pelos comandos que já existem no repositório contato (`python -m contato.fontes.<fonte> baixar`
@@ -20,10 +21,11 @@ para a pasta, antes da carga. A coleta do SAPL e a carga da Receita leem a lista
 fonte roda num contêiner à parte, então essas duas baixam o IBGE de novo antes (ibge/municipios_<UF>.json, a DTB
 guardada uma vez só).
 
-O TSE lê duas eleições, a municipal de 2024 e a geral de 2022, e roda nas 27 UFs. O Distrito Federal não tem eleição
-municipal, e o contato.fontes.tse lê nele só a geral (governador, senador e deputado distrital). Nas versões 0.5.1 e
-0.5.2, que liam só a municipal, a varredura pulava o DF, porque a carga dele parava com KeyError no
-consulta_cand_2024_DF.csv, que não existe.
+O TSE lê duas eleições, a municipal de 2024 e a geral de 2022, e roda nas 27 UFs e no BR (UFS_TSE). O Distrito
+Federal não tem eleição municipal, e o contato.fontes.tse lê nele só a geral (governador, senador e deputado distrital).
+Nas versões 0.5.1 e 0.5.2, que liam só a municipal, a varredura pulava o DF, porque a carga dele parava com KeyError no
+consulta_cand_2024_DF.csv, que não existe. O BR é a unidade do presidente e do vice-presidente de 2022, que a venda
+guarda desde a v0.5.4.
 """
 from __future__ import annotations
 
@@ -42,16 +44,27 @@ from carga_mapa import evento
 
 UFS = ("AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR",
        "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO")
+# A unidade eleitoral do presidente e do vice-presidente, a mesma de contato.fontes.tse.UE_NACIONAL. Fica escrita aqui
+# porque este arquivo entra também na imagem do laço, que não tem o pacote contato.
+UE_NACIONAL = "BR"
+UFS_TSE = UFS + (UE_NACIONAL,)
 FONTES = ("ibge", "sapl", "dom_amm", "tse", "receita")
 TETO_ENVIO_BYTES = 200 * 1024 * 1024
 PY = "python"
 
 
-def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] = UFS, mes: str | None = None,
+def ufs_padrao(fonte: str) -> tuple[str, ...]:
+    """As UFs da fonte quando o comando não passa --ufs: as 27, e no TSE também o BR do presidente e do vice."""
+    return UFS_TSE if fonte == "tse" else UFS
+
+
+def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] | None = None, mes: str | None = None,
              instancia: str = "venda") -> list[list[str]]:
-    """Os comandos de download e de carga da fonte, na ordem em que rodam."""
+    """Os comandos de download e de carga da fonte, na ordem em que rodam. Sem ufs, valem as de ufs_padrao."""
     if fonte not in FONTES:
         raise ValueError(f"fonte desconhecida: {fonte}")
+    if ufs is None:
+        ufs = ufs_padrao(fonte)
     if not ufs:
         return []
     mes = mes or hoje.strftime("%Y-%m")
@@ -117,7 +130,7 @@ def ambiente_dbt(url: str) -> dict[str, str]:
     }
 
 
-def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] = UFS, mes: str | None = None,
+def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] | None = None, mes: str | None = None,
           executar: Callable[[list[str]], int] = subprocess.call) -> dict:
     """Download, envio do bruto e carga. O envio acontece depois do último download e antes da primeira carga."""
     lista = comandos(fonte, pasta, hoje, ufs, mes)
@@ -141,7 +154,8 @@ def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] = UF
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="varredura de uma fonte do mapa publico, Brasil inteiro")
     parser.add_argument("fonte", choices=FONTES + ("dbt",))
-    parser.add_argument("--ufs", default=",".join(UFS))
+    parser.add_argument("--ufs", default=None,
+                        help="as UFs separadas por virgula (o padrao sao as 27, e no TSE tambem o BR)")
     parser.add_argument("--pasta", default="/tmp/dados_fontes")
     parser.add_argument("--mes", default=None)
     args = parser.parse_args(argv)
@@ -151,7 +165,10 @@ def main(argv: list[str] | None = None) -> int:
         return subprocess.call(["dbt", "build", "--project-dir", projeto, "--profiles-dir", projeto], env=ambiente)
     balde = os.environ.get("CARGA_BALDE", "")
     armazem = arm.ArmazemS3(balde) if balde else None
-    ufs = tuple(uf.strip().upper() for uf in args.ufs.split(",") if uf.strip())
+    if args.ufs is None:
+        ufs = ufs_padrao(args.fonte)
+    else:
+        ufs = tuple(uf.strip().upper() for uf in args.ufs.split(",") if uf.strip())
     resumo = rodar(args.fonte, args.pasta, armazem, evento.agora_brasilia().date(), ufs, args.mes)
     print(json.dumps({"varredura": resumo}, ensure_ascii=False), flush=True)
     return 1 if resumo["falhas"] else 0
