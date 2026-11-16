@@ -15,6 +15,10 @@ O que acontece:
 Saída: uma linha de JSON com as linhas e os pedaços de cada zip, o estado do job, os arquivos baixados e o resumo SHA-256
 do filtrado. Código 1 quando o job não termina em SUCCEEDED.
 
+Antes do passo 1, os 20 zips são conferidos (conferir_zips): zip que falta, vazio ou que não abre para tudo com a
+lista dos ruins, antes de apagar ou subir qualquer coisa no S3. Em 16/11/2026 o Estabelecimentos6 e o 7 chegaram com
+0 bytes, e a extração subiu 4,7 GB dos seis primeiros antes de parar em "File is not a zip file".
+
 Com --entrada-de <mês>, o passo 1 não roda: o job lê os pedaços que já estão em s3://<balde>/receita/mes=<mês>/utf8/ e
 grava em receita/mes=<--mes>/filtrado/. É assim que o contêiner prova a cadeia com a amostra que ficou no bucket.
 """
@@ -46,6 +50,28 @@ def _primeiro_arquivo(z: zipfile.ZipFile) -> str:
     if not nomes:
         raise ValueError("zip vazio")
     return nomes[0]
+
+
+class ZipsRuins(ValueError):
+    """Um ou mais dos 20 zips não servem para a extração. A mensagem lista cada um e o motivo."""
+
+
+def conferir_zips(pasta_receita: Path) -> None:
+    """Confere os 20 zips antes da extração e levanta ZipsRuins com todos os que faltam, estão vazios ou não abrem."""
+    ruins = []
+    for prefixo, _ in TIPOS:
+        for n in PARTES:
+            caminho = pasta_receita / f"{prefixo}{n}.zip"
+            if not caminho.exists():
+                ruins.append(f"{caminho.name} não existe")
+            elif caminho.stat().st_size == 0:
+                ruins.append(f"{caminho.name} tem 0 bytes")
+            elif not zipfile.is_zipfile(caminho):
+                ruins.append(f"{caminho.name} não abre como zip ({caminho.stat().st_size} bytes)")
+    if ruins:
+        raise ZipsRuins(f"{len(ruins)} de {len(TIPOS) * len(PARTES)} zips da Receita em {pasta_receita} não servem: "
+                        + ", ".join(ruins) + ". Nada foi extraído nem apagado no S3: baixe de novo "
+                        "(python -m contato.fontes.receita baixar) e rode a extração depois")
 
 
 def extrair_zip(zip_path: Path, destino: Path, linhas_por_pedaco: int = LINHAS_POR_PEDACO,
@@ -134,6 +160,8 @@ def nuvem(mes: str, pasta: Path, balde: str, job: str, ufs: tuple[str, ...] = UF
 
         s3 = s3 or boto3.client("s3")
         glue = glue or boto3.client("glue")
+    if entrada_de is None:
+        conferir_zips(Path(pasta) / "receita")  # antes de qualquer apagar ou subir no S3
     base = f"receita/mes={mes}"
     apagar_prefixo(s3, balde, f"{base}/filtrado/")
     if entrada_de is None:

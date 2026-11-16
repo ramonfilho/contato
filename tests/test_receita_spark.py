@@ -265,3 +265,30 @@ def test_script_do_glue_nao_sai_por_sys_exit_no_sucesso():
     final = fonte.split('if __name__ == "__main__":', 1)[1]
     assert "sys.exit(main(" not in final
     assert "if codigo:" in final
+
+
+def test_zip_vazio_ou_que_nao_abre_para_antes_de_mexer_no_s3(pasta, tmp_path):
+    """O caso de 16/11/2026: o Estabelecimentos6 e o 7 com 0 bytes. A extração não começa e o S3 fica como estava."""
+    _so_os_zips(pasta, tmp_path)
+    for nome, corpo in (("Estabelecimentos6.zip", b""), ("Estabelecimentos7.zip", b""), ("Empresas3.zip", b"<html>")):
+        (tmp_path / "receita" / nome).unlink()  # o link para o zip bom sai, e no lugar fica o arquivo ruim
+        (tmp_path / "receita" / nome).write_bytes(corpo)
+    (tmp_path / "receita" / "Empresas9.zip").unlink()
+    s3 = S3Falso()
+    s3.objetos["receita/mes=2026-11/utf8/estabelecimentos/Estabelecimentos0_0000.csv.gz"] = b"da rodada anterior"
+    s3.objetos["receita/mes=2026-11/filtrado/estab0_MG_alvo.csv"] = b"da rodada anterior"
+    antes = dict(s3.objetos)
+    glue = GlueFalso(s3, ["SUCCEEDED"])
+    with pytest.raises(receita_nuvem.ZipsRuins) as erro:
+        receita_nuvem.nuvem("2026-11", tmp_path, "balde", "j", ("MG",), s3=s3, glue=glue, dormir=lambda s: None)
+    mensagem = str(erro.value)
+    assert mensagem.startswith("4 de 20 zips da Receita")
+    for trecho in ("Estabelecimentos6.zip tem 0 bytes", "Estabelecimentos7.zip tem 0 bytes",
+                   "Empresas3.zip não abre como zip (6 bytes)", "Empresas9.zip não existe"):
+        assert trecho in mensagem
+    assert s3.objetos == antes and s3.apagados == [] and glue.chamadas == []
+
+
+def test_os_20_zips_bons_passam_na_conferencia(pasta, tmp_path):
+    _so_os_zips(pasta, tmp_path)
+    receita_nuvem.conferir_zips(tmp_path / "receita")  # não levanta

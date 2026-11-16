@@ -142,6 +142,29 @@ def test_com_a_variavel_dtb_a_api_nem_e_chamada_e_o_zip_e_reaproveitado(tmp_path
     assert [p.split("/")[-1] for p in pedidos] == ["entes"]
 
 
+def test_api_vazia_vai_para_a_dtb_sem_esperar_e_dtb_que_nao_abre_passa_ao_ano_anterior(tmp_path, monkeypatch):
+    """A API do IBGE tem a DTB como segunda via, então ela tenta uma vez só (esperas_s vazio). A DTB de um ano que vem
+    ruim depois das tentativas (DownloadInvalido) cede a vez ao ano anterior, como o 404."""
+    from datetime import date
+
+    pedidos: list[tuple[str, tuple | None]] = []
+    falso = _baixar_falso([])
+
+    def baixar(url, destino, **kwargs):
+        pedidos.append((url.split("/")[-1], kwargs.get("esperas_s")))
+        if url.startswith("https://servicodados.ibge.gov.br"):
+            raise ibge.comum.DownloadInvalido("municipios chegou com 0 bytes em 1 tentativas")
+        if "DTB_2026" in url:
+            raise ibge.comum.DownloadInvalido("DTB_2026.zip chegou com 9 bytes e não abre como zip em 5 tentativas")
+        return falso(url, destino, **kwargs)
+
+    monkeypatch.setattr(ibge.comum, "baixar", baixar)
+    monkeypatch.setattr(ibge, "date", type("Hoje", (), {"today": staticmethod(lambda: date(2026, 11, 13))}))
+    assert ibge.baixar("MG", tmp_path) == "dtb"
+    assert pedidos == [("municipios", ()), ("DTB_2026.zip", None), ("DTB_2025.zip", None), ("entes", None)]
+    assert (tmp_path / "ibge" / "DTB_2025.zip").exists() and not (tmp_path / "ibge" / "DTB_2026.zip").exists()
+
+
 def test_dtb_sem_municipio_da_uf_e_erro(tmp_path):
     _zip_dtb(tmp_path / "DTB_2025.zip")
     with pytest.raises(ValueError, match="AC"):

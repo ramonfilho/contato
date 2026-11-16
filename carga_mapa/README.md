@@ -123,6 +123,17 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 - **A imagem leva a versão do pacote.** A imagem da varredura desta versão é a `carga-mapa-fontes:0.5.4`, e a ordem de
   subida é a da seção acima: a migração 0002 no banco da venda, a imagem e o `terraform apply`.
 
+## O download que recusa arquivo vazio (v0.5.5, 16/11/2026, nada aplicado)
+
+- **Arquivo vazio ou zip que não abre tenta de novo.** O `contato/fontes/comum.py` confere cada arquivo baixado. Vazio
+  ou `.zip` que não abre sai do disco e é baixado de novo, com esperas de 30, 60, 120 e 240 segundos, e depois da quinta
+  tentativa o download para com `DownloadInvalido`. Na rodada da Receita de 16/11/2026 o Estabelecimentos6 e o 7
+  chegaram com 0 bytes às 17:10, e às 17:18 o mesmo servidor mandou os dois inteiros.
+- **A extração confere os 20 zips antes de começar.** O `receita_nuvem.py` para com `ZipsRuins` e a lista dos ruins
+  antes de apagar ou subir qualquer coisa no S3, então uma rodada com zip ruim não sobe pedaço nenhum.
+- **O bruto da Receita sai em 35 dias.** A segunda regra de ciclo de vida do bucket apaga `bruto/receita/` no mesmo prazo
+  de `receita/mes=`. O `terraform apply` e a imagem desta versão esperam o sim do Ramon.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.

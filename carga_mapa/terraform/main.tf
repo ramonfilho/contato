@@ -34,6 +34,9 @@ resource "aws_s3_bucket_public_access_block" "dados" {
 # do job do Glue, que o contêiner baixa na mesma rodada e que também sobem para bruto/receita/. Sem a regra, cada mês
 # somaria uma pasta nova. A expiração não cobra pedido no S3, e o bucket não tem versionamento, então o objeto expirado
 # sai de vez.
+# O arquivo bruto da Receita (bruto/receita/dt=<dia>/) sai no mesmo prazo, pela segunda regra. Ele guarda os zips de até
+# 200 MB (os de Empresas e o Municipios), o filtrado e o diagnóstico de cada rodada. A rodada de 16/11/2026 deixou ali
+# 0,82 GB de zips de Empresas que nenhuma regra apagava.
 resource "aws_s3_bucket_lifecycle_configuration" "dados" {
   bucket = aws_s3_bucket.dados.id
 
@@ -43,6 +46,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "dados" {
 
     filter {
       prefix = "receita/mes="
+    }
+
+    expiration {
+      days = var.dias_dos_pedacos_receita
+    }
+  }
+
+  rule {
+    id     = "apaga-o-bruto-da-receita"
+    status = "Enabled"
+
+    filter {
+      prefix = "bruto/receita/"
     }
 
     expiration {

@@ -122,7 +122,7 @@ variable "receita_compartilhamento" {
 }
 
 variable "dias_dos_pedacos_receita" {
-  description = "Depois de quantos dias o S3 apaga a extração mensal da Receita (receita/mes=<mês>/). Com 35, a extração de um mês ainda está no bucket quando a rodada do mês seguinte começa, no dia var.dia_mensal."
+  description = "Depois de quantos dias o S3 apaga a extração mensal da Receita (receita/mes=<mês>/) e o arquivo bruto dela (bruto/receita/). Com 35, a rodada de um mês ainda está no bucket quando a rodada do mês seguinte começa, no dia var.dia_mensal."
   type        = number
   default     = 35
 }

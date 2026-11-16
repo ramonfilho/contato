@@ -501,12 +501,20 @@ def test_fluxo_e_atualizado_quando_o_yaml_muda():
     assert "content      = local.definicao_fluxo[each.key]" in fontes_tf
 
 
-def test_bucket_apaga_a_extracao_mensal_da_receita_depois_de_35_dias():
+def test_bucket_apaga_a_extracao_mensal_e_o_bruto_da_receita_depois_de_35_dias():
     principal = (PASTA / "terraform" / "main.tf").read_text(encoding="utf-8")
     bloco = principal[principal.index('resource "aws_s3_bucket_lifecycle_configuration" "dados"'):]
     bloco = bloco[:bloco.index("\n}\n")]
-    assert 'prefix = "receita/mes="' in bloco and "days = var.dias_dos_pedacos_receita" in bloco
-    assert bloco.count("rule {") == 1 and "transition" not in bloco
+    regras = bloco.split("rule {")[1:]
+    assert len(regras) == 2 and "transition" not in bloco
+    prefixos = [re.search(r'prefix = "([^"]+)"', regra).group(1) for regra in regras]
+    assert prefixos == ["receita/mes=", "bruto/receita/"]
+    # as duas expiram no mesmo prazo, e os ids não se repetem (o S3 recusa id repetido na mesma configuração)
+    assert all("days = var.dias_dos_pedacos_receita" in regra and 'status = "Enabled"' in regra for regra in regras)
+    ids = re.findall(r'id\s*=\s*"([^"]+)"', bloco)
+    assert len(ids) == 2 and len(set(ids)) == 2
+    # o arquivo bruto da Receita é o que a varredura sobe em bruto/<fonte>/dt=<dia>/
+    assert fontes.chave_do_arquivo("receita", date(2026, 11, 16), "receita/Empresas0.zip").startswith("bruto/receita/")
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
     assert re.search(r'variable "dias_dos_pedacos_receita" \{[^}]*default\s*=\s*35\b', variaveis, re.DOTALL)
     # os pedaços que o contêiner extrai ficam dentro desse prefixo

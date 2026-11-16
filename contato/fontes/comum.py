@@ -1,13 +1,15 @@
-"""O que as quatro fontes repartem: nome sem acento, download com retomada e a marca de leitura em meta."""
+"""O que as quatro fontes repartem: nome sem acento, download com retomada e conferência, e a marca de leitura em meta."""
 from __future__ import annotations
 
 import gzip
 import os
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+import zipfile
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from contato import db
@@ -21,10 +23,18 @@ PASTA_DADOS_PADRAO = "~/sistemas/dados_fontes"
 USER_AGENT = "Mozilla/5.0 (contato, fase 0)"
 SEM_COMPRESSAO = {"Accept-Encoding": "identity"}  # o IBGE devolve gzip mesmo sem pedir, e o arquivo baixado tem de ser o texto
 BLOCO = 1 << 20
+# A espera antes de cada nova tentativa, quando o arquivo chega vazio ou o .zip não abre: 4 tentativas a mais, 7 minutos
+# e meio no pior caso. Em 16/11/2026 a Receita mandou o Estabelecimentos6 e o 7 com 0 bytes às 17:10, e às 17:18 o
+# mesmo servidor mandou os dois inteiros (368 MB e 337 MB), então a resposta vazia passa em minutos.
+ESPERAS_S = (30.0, 60.0, 120.0, 240.0)
 
 
 class DownloadIncompleto(RuntimeError):
     """O servidor cortou a conexão antes do fim. Rodar de novo retoma de onde parou."""
+
+
+class DownloadInvalido(RuntimeError):
+    """O arquivo chegou vazio, ou o .zip chegou e não abre, em todas as tentativas. O arquivo ruim não fica no disco."""
 
 
 def sem_acento(texto: str) -> str:
@@ -39,11 +49,44 @@ def pasta_dados(argumento: str | os.PathLike | None = None) -> Path:
     return Path(argumento or os.environ.get("CONTATO_DADOS") or PASTA_DADOS_PADRAO).expanduser()
 
 
-def baixar(url: str, destino: Path, *, cabecalhos: Mapping[str, str] | None = None, limite_s: float = 540.0) -> int:
+def defeito_do_arquivo(caminho: Path) -> str | None:
+    """O que impede o arquivo baixado de seguir para a leitura, ou None quando ele serve.
+
+    Arquivo vazio nunca serve. O .zip tem de abrir (zipfile.is_zipfile lê o diretório no fim do arquivo, sem extrair)."""
+    caminho = Path(caminho)
+    tamanho = caminho.stat().st_size if caminho.exists() else 0
+    if tamanho == 0:
+        return "chegou com 0 bytes"
+    if caminho.suffix.lower() == ".zip" and not zipfile.is_zipfile(caminho):
+        return f"chegou com {tamanho} bytes e não abre como zip"
+    return None
+
+
+def baixar(url: str, destino: Path, *, cabecalhos: Mapping[str, str] | None = None, limite_s: float = 540.0,
+           esperas_s: Sequence[float] | None = None, dormir: Callable[[float], None] = time.sleep) -> int:
     """Baixa url para destino, retomando de onde o arquivo parou (cabeçalho Range). Devolve o tamanho final em bytes.
 
-    Arquivo já completo não baixa de novo. Levanta DownloadIncompleto quando a conexão cai no meio."""
+    Arquivo já completo não baixa de novo. Levanta DownloadIncompleto quando a conexão cai no meio. Depois de cada
+    tentativa o arquivo é conferido (defeito_do_arquivo): vazio ou .zip que não abre sai do disco, e o download recomeça
+    do zero depois da espera seguinte de esperas_s (ESPERAS_S quando None). Se a última tentativa também vem ruim,
+    levanta DownloadInvalido, e quem chamou para antes de extrair ou ler o arquivo."""
     destino = Path(destino)
+    esperas = tuple(ESPERAS_S if esperas_s is None else esperas_s)
+    defeito = None
+    for tentativa in range(len(esperas) + 1):
+        if tentativa:
+            dormir(esperas[tentativa - 1])
+        tamanho = _baixar_uma_vez(url, destino, cabecalhos, limite_s)
+        defeito = defeito_do_arquivo(destino)
+        if defeito is None:
+            return tamanho
+        destino.unlink(missing_ok=True)  # sem o arquivo ruim, a tentativa seguinte pede o arquivo inteiro, sem Range
+    raise DownloadInvalido(
+        f"{destino.name} {defeito} em {len(esperas) + 1} tentativas ({url}). O arquivo ruim saiu do disco e nada foi "
+        "extraído: rode o download de novo quando o servidor voltar a mandar o arquivo inteiro")
+
+
+def _baixar_uma_vez(url: str, destino: Path, cabecalhos: Mapping[str, str] | None, limite_s: float) -> int:
     destino.parent.mkdir(parents=True, exist_ok=True)
     cab = {"User-Agent": USER_AGENT, **SEM_COMPRESSAO, **(cabecalhos or {})}
     tamanho = destino.stat().st_size if destino.exists() else 0
