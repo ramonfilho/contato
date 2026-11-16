@@ -11,7 +11,8 @@ a geral é lida.
 Quem cada instância guarda (16/11/2026): o partido guarda todo candidato que foi a voto, eleito ou não, das duas
 eleições. A venda guarda só quem foi eleito e ocupa o cargo: prefeito, vice e vereador de 2024, e presidente,
 vice-presidente, governador, vice, senador e deputado de 2022 (PAPEIS_DA_VENDA). Guardar não libera mensagem:
-contato/envio.py continua recusando o que a linha legal proíbe em cada instância.
+contato/envio.py continua recusando o que a linha legal proíbe em cada instância, e na venda
+também os cargos da trava (envio.PAPEIS_FORA_DA_VENDA).
 Nenhum perfil de rede social é aberto: o canal sai só do texto do link. CPF, e-mail e título de eleitor não são lidos.
 
     python -m contato.fontes.tse baixar --pasta-dados <pasta>

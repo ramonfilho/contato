@@ -25,6 +25,8 @@ teto_semana_visitas = 10
 tentativas_max = 3
 espera_minutos = [5, 30, 120]
 espera_minutos_resposta = [5, 30]   # o passo resposta: 5 e 30 minutos, e a falha seguinte trava (16/11/2026)
+aviso_topico = "carga-mapa-alerta"   # o aviso de mensagem travada e de conta bloqueada sai pelo topico do SNS do alerta
+aviso_regiao = "us-east-1"           # das cargas (carga_mapa/terraform/alerta.tf), inscrito ramon@bring-data.com (16/11/2026)
 enviando_vencido_minutos = 10
 
 [contas]

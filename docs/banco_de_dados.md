@@ -1,6 +1,6 @@
 # O banco de dados dos sistemas de contato
 
-Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql`, na `0002_pessoa_uf.sql` e na `0003_compra.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
+Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql`, na `0002_pessoa_uf.sql`, na `0003_compra.sql` e na `0004_bloqueio_pausa_canal.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
 
 Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 3 (16/11/2026) cria a tabela `compra`, onde o laço do PNCP anota cada compra que lê. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
 
@@ -178,19 +178,23 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `suplente` | O candidato de 2024 ou de 2022 com situação "suplente" no TSE, e o 1º e o 2º suplente de senador, que saem "eleito" com a chapa. O suplente de vereador que assume a cadeira vira `vereador` | nunca | sim |
 | `lideranca` | Quem lidera associação, sindicato ou movimento da cidade, sem cargo público | nunca | sim |
 | `governador` | O governador eleito em 2022 (TSE, situação eleito no último turno) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `vice_governador` | O vice-governador eleito em 2022 | sim, o envio não recusa | sim, depois do `liberado_em` |
+| `vice_governador` | O vice-governador eleito em 2022 | sim, o envio não recusa (fora da trava até a decisão sobre ele) | sim, depois do `liberado_em` |
 | `senador` | O senador eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
 | `deputado_federal` | O deputado federal eleito em 2022 (por QP ou por média) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
 | `deputado_estadual` | O deputado estadual eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `deputado_distrital` | O deputado distrital eleito em 2022 (só no DF) | sim, o envio não recusa | sim, depois do `liberado_em` |
-| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | sim, o envio não recusa (guardado na venda desde a v0.5.4) | sim, depois do `liberado_em` |
-| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | sim, o envio não recusa (guardado na venda desde a v0.5.4) | sim, depois do `liberado_em` |
+| `deputado_distrital` | O deputado distrital eleito em 2022 (só no DF) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`), e a venda guarda desde a v0.5.4 | sim, depois do `liberado_em` |
+| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`), e a venda guarda desde a v0.5.4 | sim, depois do `liberado_em` |
 
   As colunas Venda e Partido dizem quem cada instância pode contatar, e não quem ela grava. Desde 16/11/2026 a carga do
   TSE grava no partido todo candidato que foi a voto, eleito ou não, das duas eleições (prefeito e vice incluídos, que
   o envio continua recusando no partido), e na venda só os eleitos que ocupam o cargo: prefeito, vice e vereador de
   2024, e presidente, vice-presidente, governador, vice, senador e deputado de 2022 (o presidente e o vice-presidente
-  desde a v0.5.4). Os oito papéis da eleição geral não estão em nenhuma das duas listas de `contato/envio.py`.
+  desde a v0.5.4). Sete dos oito papéis da eleição geral estão na trava da venda, `envio.PAPEIS_FORA_DA_VENDA`, a
+  única lista de cargos dela, e o `vice_governador` fica fora até a decisão sobre ele. A trava é por produto: nos
+  sistemas de Câmara e de prefeitura ela recusa esses cargos, e nos outros produtos não recusa ninguém pelo cargo.
+  A mensagem ainda não sabe o produto (`mensagem` não aponta para `oportunidade`, e o eleito de 2022 não tem órgão,
+  só a UF), então até ela ganhar o produto a trava vale para toda mensagem da venda.
 
   O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. A tabela é aplicada no código: `envio.registrar` recusa (erro `EnvioRecusado`) a mensagem que a coluna "nunca" proíbe, e no partido também a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
 
@@ -324,7 +328,7 @@ VALUES (2, NULL, '3199902', 'conversa', '2027-01-04T07:00:00-03:00');
 - **Chave:** `id` (PK). `canal` mais `identificador` não se repetem, nem com diferença de caixa ou de espaço nas pontas (índice único `idx_conta_unica` sobre `lower(trim(identificador))`). Nenhuma FK de saída.
 - **O envio confere a conta:** `envio.registrar` e `envio.marcar_enviando` recusam a conta que não está `ativa`, a conta de outro canal que não o da porta e a conta de Instagram antes de 14 dias de aquecimento contados de `aquecimento_inicio` (3.9).
 - **O teto do dia ainda não tem código.** As regras que o `guarda_venda` (4.5 e 7.2) vai aplicar estão no roadmap: e-mail começa em 10 por dia e chega a 40 (5.2), Instagram começa em 10 e sobe 20% por semana até 40 (6.1), WhatsApp fica em 20 por chip depois de 10 dias de aquecimento (7.1), e o segundo bloqueio em 30 dias corta o teto pela metade ou a reserva assume.
-- **O erro de conta no envio** (`envio.marcar_falha` com a classe `conta`) não muda `estado` enquanto a pausa do canal for decisão aberta (`envio.pausar_canal`). A conta que não está `ativa` tira o canal da leitura da fila (`envio.prontas`).
+- **O bloqueio no envio** (decisão 5 de 16/11/2026): o aviso explícito da Meta ou do provedor de e-mail de que a conta foi bloqueada (`envio.marcar_falha` com a classe `bloqueio`) passa para `pausada` toda conta `ativa` daquele canal, por `envio.pausar_canal`, com uma linha em `bloqueio` para cada uma, e o outro canal continua enviando. A conferência de 30 em 30 minutos (`envio.conferir_bloqueios`, chamada pelo remetente) volta a conta para `ativa` quando a plataforma mostra a conta liberada, e deixa pausada na dúvida. A conta pausada à mão não é solta por ela. O pedido de código (classe `conta`) e o erro comum não mudam `estado`. A conta que não está `ativa` tira o canal da leitura da fila (`envio.prontas`).
 - **O que saiu daqui:** quantas a conta enviou hoje é contado em `mensagem`, e os bloqueios são contados em `bloqueio`. Os intervalos entre envios moram no `.toml` da instância e no código do remetente.
 - **Escreve:** a sessão no cadastro da conta (4.9 grava `aquecimento_inicio`) e o `guarda_venda` às 07:00 (4.5 e 7.2: `teto_dia` e `estado`).
 - **Lê:** os remetentes (5.2, 6.1, 6.2, 7.1, 8.3) e o `aquece` (3.9).
@@ -363,11 +367,13 @@ VALUES (2, 'instagram', 'exemplo.oficial', 'envia', '~/.config/venda/playwright'
 - **O que `envio.registrar` recusa antes de gravar**, nos dois bancos: a porta barrada em `nao_contatar` (erro `NaoContatar`), a linha legal da ficha de `pessoa`, a porta `falhou` ou `desatualizada`, a pessoa com `cargo_ate` até hoje e a conta que não pode enviar (ficha de `conta_envio`), todas com o erro `EnvioRecusado`. `envio.recusa(con, porta_id)` faz as mesmas conferências sem gravar (menos a conta) e devolve o motivo, ou nulo, e o `levantamento.proxima_porta` (3.6) só abre a porta que passa nela. `envio.marcar_enviando` e `envio.marcar_enviada` conferem `nao_contatar` de novo dentro da transação, e `nao_contatar.gravar` cancela na hora as mensagens na fila que o hash novo barra (`estado = 'falhou'`, `erro = 'nao_contatar'`).
 - **A fila mora aqui:** `agendada_para` é a próxima tentativa, e `tentativas`, `erro` e `classe_erro` contam as falhas. Não existe tabela de fila separada. O remetente lê a fila por `envio.prontas(con, canal)`, que devolve as mensagens em `fila` com `agendada_para` até agora, a mais antiga primeiro, e nada com a instância pausada ou no canal sem conta `ativa`.
 - **A falha no envio** (engenharia 3.4, roadmap 3.8 e 4.2, decisões de 16/11/2026) é gravada por `envio.marcar_falha`, que só aceita mensagem em `enviando` e grava numa transação só. As esperas vêm do `.toml` da instância (`envio.politica`: `tentativas_max`, `espera_minutos` e `espera_minutos_resposta`).
-  1. **Passageira** (rede caída, servidor fora do ar): `tentativas` sobe 1 e a mensagem volta para `fila`, com `agendada_para` igual à hora da falha mais a espera daquela posição. Nos passos fixos são a primeira vez mais 3 novas tentativas, com 5, 30 e 120 minutos. No passo `resposta` são 5 e 30 minutos. A falha seguinte à última espera leva a mensagem a `falhou` com `classe_erro = 'passageiro'` (a mensagem travada), manda um aviso por e-mail a ramon@bring-data.com e deixa a porta como está. A travada fica parada até a causa sumir, e `envio.retomar_travada` a devolve para a fila com uma tentativa.
-  2. **Permanente** (o erro 131026 do WhatsApp, o endereço inválido): a mensagem vai para `falhou` com `classe_erro = 'permanente'` na primeira vez, sem somar em `tentativas`, e a porta vai para `falhou` com o motivo em `falhou_motivo`. O levantamento abre a porta seguinte do órgão.
-  3. **Erro de conta** (bloqueio, pedido de código): a mensagem volta para `fila` sem gastar tentativa, com `erro` começando por `conta: ` e `classe_erro` nula, e sai um aviso por canal. A pausa do canal é uma decisão aberta e mora só em `envio.pausar_canal`, que hoje não muda a conta nem grava em `bloqueio`.
-  4. A primeira mensagem de WhatsApp que não chega (porta `falhou` pelo 131026, ou parada pela conta) abre a porta seguinte do órgão na hora.
-  5. `envio.travadas` e `envio.paradas_por_conta` listam as duas situações, e `python -m contato.envio travadas --instancia venda` as imprime para o check de abertura do Escritório. O teste é `tests/test_fila.py`.
+  1. **Passageira** (rede caída, servidor fora do ar): `tentativas` sobe 1 e a mensagem volta para `fila`, com `agendada_para` igual à hora da falha mais a espera daquela posição. Nos passos fixos são a primeira vez mais 3 novas tentativas, com 5, 30 e 120 minutos. No passo `resposta` são 5 e 30 minutos. A falha seguinte à última espera leva a mensagem a `falhou` com `classe_erro = 'passageiro'` (a mensagem travada), manda um aviso a ramon@bring-data.com e deixa a porta como está. O aviso sai pelo tópico do SNS do alerta das cargas (`envio.avisar_por_sns`, com `aviso_topico` e `aviso_regiao` no `.toml`), que chega por e-mail. A travada fica parada até a causa sumir, e `envio.retomar_travada` a devolve para a fila com o ciclo inteiro de novo (`tentativas` volta a 0: a primeira vez mais 3, com 5, 30 e 120 minutos).
+  2. **Permanente** (o erro 131026 do WhatsApp, o endereço inválido): a mensagem vai para `falhou` com `classe_erro = 'permanente'` na primeira vez, sem somar em `tentativas`, e a porta vai para `falhou` com o motivo em `falhou_motivo`. O levantamento abre a porta seguinte do órgão, que depois do WhatsApp é a de e-mail (item 6).
+  3. **Bloqueio e erro de conta**: a mensagem volta para `fila` sem gastar tentativa, com `erro` começando por `conta: ` e `classe_erro` nula. O bloqueio (o aviso explícito de conta bloqueada da Meta ou do provedor de e-mail) pausa o canal, como diz a ficha de `conta_envio`, e o aviso sai na hora, uma vez por pausa. O pedido de código não pausa, e sai um aviso por canal. Erro comum nunca conta como bloqueio.
+  4. **O 131049 da Meta** (a Meta segurou a mensagem e pede 24 horas): a porta de e-mail do órgão abre na hora, e a mensagem de WhatsApp volta para `fila` com `agendada_para` 24 horas depois, gastando uma tentativa, com `erro` começando por `espera_24h: `. Depois da última tentativa ela trava como a passageira.
+  5. **O caminho barrado só volta se o outro não respondeu.** A mensagem com `erro` começando por `conta: ` ou `espera_24h: ` só sai se o dono da porta (o órgão, ou a pessoa sem órgão) ainda não respondeu por outro canal. Respondeu: `envio.marcar_enviando` fecha a mensagem em `falhou` com `erro = 'respondeu por outro canal'` e `classe_erro` nula, e recusa. Conta como resposta a porta em `respondeu` ou a resposta com classe fora de `devolvido` e `sem_whatsapp`.
+  6. A primeira mensagem de WhatsApp que não chega (porta `falhou` pelo 131026, resposta `sem_whatsapp`, o 131049, ou parada pela conta) abre a porta de e-mail do órgão na hora, antes da ordem do levantamento. Sem porta de e-mail livre, vale a ordem.
+  7. `envio.travadas` e `envio.paradas_por_conta` listam as duas situações, e `python -m contato.envio travadas --instancia venda` as imprime para o check de abertura do Escritório. O teste é `tests/test_fila.py`.
 - **O enviando velho é conferido antes de repetir** (engenharia 3.3, tarefa 3.7): `envio.reconciliar` acha cada `enviando` com `enviando_em` mais de 10 minutos atrás e pergunta ao conferidor do canal (a pasta Enviados pelo IMAP no e-mail, a conversa aberta no navegador nos outros) se a mensagem saiu. Saiu: vira `enviada`, com `conferida = 1`, a `referencia` da plataforma e `enviada_em` igual ao `enviando_em`. Não saiu: volta para `fila`, com `enviando_em` nulo, `agendada_para` agora e `erro` começando por `reconciliacao:`, sem somar em `tentativas` (ou vai para `falhou` com `erro = 'nao_contatar'` se a pessoa pediu para sair). Sem conferidor do canal, com a plataforma fora do ar ou com uma resposta do conferidor fora do contrato (o texto vazio, `0`, `1`), a mensagem fica em `enviando` até a rodada seguinte, porque repetir sem conferir é o que a chave existe para evitar. A lista sai da mais antiga para a mais nova, com a sem hora primeiro (`NULLS FIRST`), e `reconciliar` roda fora de transação, porque a conferência usa rede. O teste é `tests/test_idempotencia.py`.
 - **O destino não se repete aqui:** o canal, o endereço, a pessoa e o órgão saem da porta. A visão `destino` traz tudo numa linha.
 - **Escreve:** `envio.registrar` (hoje, chamado pelos testes), o job `mensagem` (4.7), a `cobranca_venda` (5.5), o `caixa_venda` (5.4, passo `resposta` com `resposta_id`) e os remetentes, que mudam `estado`, e `envio.reconciliar`, que resolve o `enviando` velho.
@@ -455,8 +461,8 @@ A mensagem 3 é a resposta do robô à resposta 1. Ela mora em `mensagem`, com o
 
 - **Chave:** `id` (PK). FK: `conta_id` aponta para `conta_envio.id`.
 - **A regra que depende dela:** o segundo bloqueio da mesma conta em 30 dias faz a reserva assumir (desenho, seção 11). A contagem sai desta tabela (consulta 14).
-- **A fila ainda não grava aqui:** o erro de conta no envio é detectado e avisado por `envio.marcar_falha`, mas a linha nasce só em `envio.pausar_canal`, que espera a decisão sobre a pausa (a pausa de 48 horas foi recusada em 16/11/2026, e `acao` não aceita linha sem uma das quatro ações).
-- **Escreve:** os remetentes, quando a página mostra o sinal (6.1, 7.1), e o `guarda_venda` (7.2), que grava a ação.
+- **A fila grava aqui desde 16/11/2026:** `envio.pausar_canal` grava uma linha por conta pausada, com `acao = 'pausa_canal'` e `fim` nulo enquanto o bloqueio dura, e `envio.conferir_bloqueios` preenche `fim` quando a plataforma mostra a conta liberada (migração 0004, que pôs `pausa_canal` na lista de `acao`).
+- **Escreve:** os remetentes, quando a página mostra o sinal (6.1, 7.1), a fila (`envio.pausar_canal` e `envio.conferir_bloqueios`) e o `guarda_venda` (7.2), que grava a ação.
 - **Lê:** o `guarda_venda` (4.5 e 7.2).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -465,8 +471,8 @@ A mensagem 3 é a resposta do robô à resposta 1. Ela mora em `mensagem`, com o
 | `conta_id` | INTEGER | A conta travada (FK) | `2` | obrigatório |
 | `sinal` | TEXT | O texto que a página mostrou | `Tente novamente mais tarde` | obrigatório |
 | `inicio` | TEXT | Quando o sinal apareceu | `2026-12-05T10:31:00-03:00` | data e hora, obrigatório |
-| `fim` | TEXT | Quando a pausa acaba | `2026-12-07T10:31:00-03:00` | data e hora ou nulo |
-| `acao` | TEXT | O que o sistema fez | `pausa_48h` | `pausa_48h`, `teto_metade`, `aposentada`, `reserva_assumiu` |
+| `fim` | TEXT | Quando a pausa acaba. Na `pausa_canal`, nulo até a conferência soltar | `2026-12-07T10:31:00-03:00` | data e hora ou nulo |
+| `acao` | TEXT | O que o sistema fez | `pausa_48h` | `pausa_48h`, `teto_metade`, `aposentada`, `reserva_assumiu`, `pausa_canal` |
 
 ```sql
 INSERT INTO bloqueio (id, conta_id, sinal, inicio, fim, acao)
@@ -628,7 +634,7 @@ INSERT INTO meta (chave, valor) VALUES ('pncp.ultima_data', '2026-11-29');
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
-| `versao` | INTEGER | O número da migração | `1` | 1, 2, 3, sem salto |
+| `versao` | INTEGER | O número da migração | `1` | 1, 2, 3, 4, sem salto |
 | `nome` | TEXT | O nome do arquivo sem número | `init` | obrigatório |
 | `aplicada_em` | TEXT | Quando foi aplicada | `2026-10-23T16:00:00-03:00` | data e hora, obrigatório |
 | `pacote` | TEXT | A versão do pacote que aplicou | `0.1.0` | texto |

@@ -223,9 +223,10 @@ def test_carregar_uf_le_as_duas_eleicoes_e_o_partido_guarda_o_presidente(pasta_d
     linhas = venda.execute("SELECT papel_publico, uf, base_legal FROM pessoa WHERE uf = 'BR' ORDER BY papel_publico")
     assert [tuple(linha) for linha in linhas] == [("presidente", "BR", tse.BASE_LEGAL_VENDA),
                                                   ("vice_presidente", "BR", tse.BASE_LEGAL_VENDA)]
-    # a porta do presidente fica no BR, e o envio da venda não recusa o papel dele
+    # a porta do presidente fica no BR, e a trava da venda (envio.PAPEIS_FORA_DA_VENDA) recusa o envio a ele
     pedro = venda.execute("SELECT porta_id, uf FROM destino WHERE endereco = 'pedro.presidente'").fetchone()
-    assert pedro[1] == "BR" and envio.recusa(venda, pedro[0]) is None
+    assert pedro[1] == "BR"
+    assert envio.recusa(venda, pedro[0]) == f"porta {pedro[0]}: a venda nao contata presidente (trava da venda de 16/11/2026)"
     with pytest.raises(ValueError):
         tse.carregar_uf(venda, "venda", pasta_dados, "XX")
 

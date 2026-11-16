@@ -2,6 +2,26 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 16/11/2026 (branch fila-envio-2)
+
+- A pausa do canal na fila de envio. O aviso explícito de conta bloqueada (classe nova `bloqueio`) pausa só as contas
+  daquele canal (`envio.pausar_canal`, com linha em `bloqueio` e `acao = 'pausa_canal'`), e o outro canal continua.
+  `envio.conferir_bloqueios`, chamada pelo remetente de 30 em 30 minutos, solta o canal quando a plataforma mostra a
+  conta liberada, e na dúvida deixa pausado. O aviso sai na hora, uma vez por pausa. Erro comum e pedido de código não
+  pausam. A migração 0004 (`0004_bloqueio_pausa_canal.sql`) põe `pausa_canal` na lista de `acao`.
+- O caminho barrado (erro `conta: ` ou `espera_24h: `) só volta a enviar se o órgão ainda não respondeu por outro
+  canal. Respondeu: `marcar_enviando` fecha a mensagem com `erro = 'respondeu por outro canal'` e recusa.
+- O erro 131049 da Meta (classe nova `espera_24h`) abre a porta de e-mail na hora e devolve a mensagem de WhatsApp para
+  a fila 24 horas depois, gastando uma tentativa.
+- Depois do WhatsApp que não entregou (131026, `sem_whatsapp`, 131049, conta parada), o levantamento abre a porta de
+  e-mail do órgão antes da ordem. Sem porta de e-mail livre, vale a ordem.
+- `retomar_travada` devolve a mensagem com o ciclo inteiro (`tentativas` volta a 0).
+- O aviso de mensagem travada e de conta bloqueada sai pelo tópico do SNS do alerta das cargas
+  (`envio.avisar_por_sns`, chaves `aviso_topico` e `aviso_regiao` nos dois `.toml`). `nuvem.cliente` aceita a região.
+- A trava da venda passa a recusar também o deputado distrital, o presidente e o vice-presidente
+  (`envio.PAPEIS_FORA_DA_VENDA`, a única lista de cargos dela). Ela vale por enquanto em toda mensagem da venda, porque a
+  mensagem ainda não sabe o produto. O vice-governador fica fora.
+
 ## v0.5.7, 16/11/2026
 
 - O laço do PNCP (`carga_mapa/laco.py`), que consulta o portal de 15 em 15 minutos, passa a gravar no banco cada compra

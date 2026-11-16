@@ -27,8 +27,8 @@ Antes de gravar, o registro recusa (erro EnvioRecusado ou NaoContatar), nos dois
 - a linha legal (Lei 9.504, art. 57-E, e desenho A.6): no partido, porta de equipe de órgão, os oito papéis
   de agente público (prefeito, vice, secretario, chefe_gabinete, diretor, controlador, procurador, servidor)
   e quem ainda não tem liberado_em vencido (o vereador só 90 dias depois da janela de venda). Na venda,
-  nao_eleito, suplente e lideranca, e desde 16/11/2026 também governador, senador, deputado_federal e
-  deputado_estadual (PAPEIS_FORA_DA_VENDA, a trava da venda).
+  nao_eleito, suplente e lideranca, e desde 16/11/2026 também os eleitos de 2022 da trava da venda
+  (PAPEIS_FORA_DA_VENDA: governador, senador, os três deputados, presidente e vice-presidente).
 - a porta falhou ou desatualizada, e a pessoa com cargo_ate até hoje (saiu do cargo);
 - a conta que não está ativa, a conta de outro canal, e a DM de Instagram antes de 14 dias de aquecimento.
 
@@ -70,10 +70,12 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
-from contato import config, db, guarda, nao_contatar
+from contato import config, db, guarda, nao_contatar, nuvem
 
 ESTADOS = ("fila", "enviando", "enviada", "falhou")
 SEPARADOR = "\x1f"
@@ -83,8 +85,14 @@ PAPEIS_NUNCA_NO_PARTIDO = (
 )
 PAPEIS_NUNCA_NA_VENDA = ("nao_eleito", "suplente", "lideranca")
 # A trava da venda de 16/11/2026: a venda guarda estes eleitos de 2022 (tse.PAPEIS_DA_VENDA), mas o envio não fala
-# com eles. O motivo é a decisão daquele dia, e não a Lei 9.504, por isso a lista fica separada da de cima.
-PAPEIS_FORA_DA_VENDA = ("governador", "senador", "deputado_federal", "deputado_estadual")
+# com eles. O motivo é a decisão daquele dia, e não a Lei 9.504, por isso a lista fica separada da de cima. Esta é a
+# única lista de cargos da trava. A decisão é por produto: nos sistemas de Câmara e de prefeitura a trava recusa estes
+# cargos, e nos outros produtos não recusa ninguém pelo cargo. A mensagem não sabe o produto (a tabela mensagem não
+# aponta para oportunidade, e o eleito de 2022 não tem órgão, só a UF), então até a mensagem ganhar o produto a trava
+# vale para toda mensagem da venda. O vice_governador fica fora da lista até a resposta sobre ele.
+PAPEIS_FORA_DA_VENDA = (
+    "governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital", "presidente", "vice_presidente",
+)
 AQUECIMENTO_DIAS = {"instagram": 14}
 PORTA_MORTA = ("falhou", "desatualizada")
 ENVIANDO_VELHO_MIN = 10  # engenharia 3.3: um enviando com mais de 10 minutos é conferido na plataforma
@@ -298,10 +306,16 @@ def registrar(
 
 
 def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = None) -> None:
-    """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo."""
+    """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo.
+
+    A mensagem que parou num caminho barrado (a nossa conta bloqueada, ou o 131049 da Meta) só volta a sair se o dono
+    da porta ainda não respondeu por outro canal (decisão 5a de 16/11/2026). Se respondeu, ela vai para falhou, com
+    erro ERRO_RESPONDEU_POR_OUTRO_CANAL e classe_erro nula, e a chamada levanta EnvioRecusado depois do COMMIT."""
+    respondeu = False
     with db.escrever(con):
         linha = con.execute(
-            "SELECT m.porta_id, m.estado, m.conta_id, t.canal FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.id = %s",
+            "SELECT m.porta_id, m.estado, m.conta_id, m.erro, t.canal FROM mensagem m JOIN porta t ON t.id = m.porta_id "
+            "WHERE m.id = %s",
             (mensagem_id,),
         ).fetchone()
         if linha is None:
@@ -311,11 +325,20 @@ def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = No
         conta = conta_id if conta_id is not None else linha["conta_id"]
         _conferir_barrada(con, int(linha["porta_id"]))
         conferir_linha_legal(con, str(db.instancia_do_banco(con)), int(linha["porta_id"]))
-        conferir_conta(con, conta, str(linha["canal"]))
-        con.execute(
-            "UPDATE mensagem SET estado = 'enviando', enviando_em = %s, conta_id = %s WHERE id = %s",
-            (db.agora_iso(), conta, mensagem_id),
-        )
+        if caminho_barrado(linha["erro"]) and respondeu_por_outro_canal(con, int(linha["porta_id"])):
+            con.execute(
+                "UPDATE mensagem SET estado = 'falhou', erro = %s, classe_erro = NULL WHERE id = %s",
+                (ERRO_RESPONDEU_POR_OUTRO_CANAL, mensagem_id),
+            )
+            respondeu = True
+        else:
+            conferir_conta(con, conta, str(linha["canal"]))
+            con.execute(
+                "UPDATE mensagem SET estado = 'enviando', enviando_em = %s, conta_id = %s WHERE id = %s",
+                (db.agora_iso(), conta, mensagem_id),
+            )
+    if respondeu:
+        raise EnvioRecusado(f"mensagem {mensagem_id}: o caminho dela foi barrado e o dono ja respondeu por outro canal")
 
 
 def marcar_enviada(con: db.Conexao, mensagem_id: int, referencia: str | None = None) -> None:
@@ -489,38 +512,58 @@ def _gravar_conferencia(
 #    Nos passos fixos são a primeira vez mais 3 novas tentativas, com 5 min, 30 min e 2 h (decisão 1b). No passo
 #    resposta são 5 min e 30 min (decisão 2a). A falha seguinte à última espera leva a mensagem a falhou, com
 #    classe passageiro, e sai o aviso de mensagem travada, uma vez só (a passagem de enviando para falhou é única).
-#    A porta fica como está, e a mensagem travada fica parada até a causa sumir (decisão 4a, retomar_travada).
+#    A porta fica como está, e a mensagem travada fica parada até a causa sumir (decisão 4a). retomar_travada a
+#    devolve para a fila com o ciclo inteiro de novo: a primeira tentativa e mais 3.
 # 2- permanente: a mensagem vai para falhou na primeira vez, sem somar em tentativas, e a porta vai para falhou
 #    com o motivo. O levantamento abre a porta seguinte do órgão pelo FALHOU_DE_VEZ.
-# 3- conta: a falha é da nossa conta (bloqueio, pedido de código). A mensagem volta para a fila sem gastar
-#    tentativa, com erro começando por "conta: " e classe_erro nula (a coluna só aceita passageiro ou permanente),
-#    e sai o aviso de conta travada, uma vez por canal. A pausa do canal é a decisão 5, que está aberta: ela mora só
-#    em pausar_canal, que hoje não faz nada.
-# Sai: a mensagem no estado certo, a porta marcada, o aviso por e-mail a ramon@bring-data.com (decisão 3c, pelo
-# avisar que o remetente passa), e a leitura das mensagens prontas por canal (prontas), das travadas (travadas) e
-# das paradas por conta (paradas_por_conta), que o check de abertura do Escritório lista na primeira resposta do dia.
-# A primeira mensagem de WhatsApp que não chega (número sem WhatsApp ou conta nossa travada) abre a porta seguinte
-# do órgão na hora (decisão 6a): Falha.abre_porta_seguinte avisa o redator, e o levantamento deixa de esperar
-# por essa porta.
+# 3- bloqueio: o aviso explícito da plataforma de que a nossa conta foi bloqueada (decisão 5a). A mensagem volta
+#    para a fila sem gastar tentativa, com erro começando por "conta: " e classe_erro nula (a coluna só aceita
+#    passageiro ou permanente), e pausar_canal pausa só o canal dela: toda conta ativa do canal vai para pausada, com
+#    uma linha em bloqueio (acao pausa_canal, fim nulo). O outro canal continua, e o aviso sai na hora, uma vez por
+#    pausa. conferir_bloqueios, que o agendador chama a cada CONFERENCIA_BLOQUEIO_MIN minutos, solta o canal quando
+#    a plataforma mostra a conta liberada. Erro comum não pausa nada.
+# 4- conta: outro erro da nossa conta que não é o aviso explícito de bloqueio (o pedido de código). A mensagem volta
+#    para a fila como no bloqueio e o aviso sai uma vez por canal, mas o canal não pausa.
+# 5- espera_24h: o erro 131049 da Meta (a Meta segurou a mensagem e pede 24 horas). A mensagem volta para a fila
+#    para daqui a 24 horas, gastando uma tentativa, com erro começando por "espera_24h: ". O limite e a trava são os
+#    da falha passageira, porque o banco não aceita mais de 3 tentativas.
+# A mensagem parada pela conta ou pelo 131049 só volta a sair se o dono da porta não respondeu pelo outro canal no
+# meio tempo: marcar_enviando confere e, se ele respondeu, fecha a mensagem (decisão 5a e resposta a de 16/11/2026).
+# Sai: a mensagem no estado certo, a porta marcada, a conta pausada com a linha em bloqueio, o aviso por e-mail a
+# ramon@bring-data.com (decisão 3c, pelo avisar que o remetente passa, ou pelo tópico do SNS com avisar_por_sns), e a
+# leitura das mensagens prontas por canal (prontas), das travadas (travadas) e das paradas por conta
+# (paradas_por_conta), que o check de abertura do Escritório lista na primeira resposta do dia.
+# A primeira mensagem de WhatsApp que não chega (número sem WhatsApp, o 131049 ou a conta nossa travada) abre a porta
+# de e-mail do órgão na hora (decisão 6a, e o canal seguinte ao barrado é sempre o e-mail): Falha.abre_porta_seguinte
+# avisa o redator, e o levantamento abre a porta de e-mail em vez de esperar pela de WhatsApp.
 
-CLASSES_FALHA = ("passageiro", "permanente", "conta")
-PREFIXO_CONTA = "conta: "
+CLASSES_FALHA = ("passageiro", "permanente", "bloqueio", "conta", "espera_24h")
+PREFIXO_CONTA = "conta: "            # a mensagem parada pela nossa conta (classes bloqueio e conta)
+PREFIXO_ESPERA_24H = "espera_24h: "  # a mensagem de WhatsApp que a Meta segurou (131049)
+PREFIXOS_CAMINHO_BARRADO = (PREFIXO_CONTA, PREFIXO_ESPERA_24H)
+ERRO_RESPONDEU_POR_OUTRO_CANAL = "respondeu por outro canal"
+ESPERA_24H_MIN = 24 * 60             # a regra da Meta para o 131049
+CONFERENCIA_BLOQUEIO_MIN = 30        # o agendador chama conferir_bloqueios a cada 30 minutos (decisão 5a)
+ACAO_PAUSA_CANAL = "pausa_canal"     # bloqueio.acao da pausa da fila, sem prazo (migração 0004)
 AVISO_PARA = "ramon@bring-data.com"  # decisão 3c de 16/11/2026
 LIMITE_TENTATIVAS_BANCO = 3  # o CHECK de mensagem.tentativas (0 a 3), e o roadmap 3.8 não deixa migração nova
 
-# A tabela de falhas, no formato que a fila define: o código que o remetente recebe vira uma das três classes.
+# A tabela de falhas, no formato que a fila define: o código que o remetente recebe vira uma das classes.
 # FALHAS_COMUNS vale nos dois canais (engenharia 3.4). FALHAS_POR_CANAL guarda os códigos de cada plataforma, e o
-# remetente de cada canal (tarefas 14 e 19) acrescenta os dele aqui. O 131049 da Meta fica de fora de propósito:
-# o que acontece com a mensagem de WhatsApp depois dele é pergunta aberta (escopo, parte 10).
+# remetente de cada canal (tarefas 14 e 19) acrescenta os dele aqui. Só o aviso explícito de conta bloqueada entra
+# como bloqueio: o código que o remetente puser nessa classe precisa ser o texto da plataforma dizendo isso.
 FALHAS_COMUNS = {
     "rede": "passageiro",                # a rede caiu antes de o pedido sair
     "servidor_fora_do_ar": "passageiro", # o servidor da Meta ou da AWS está fora do ar
     "endereco_invalido": "permanente",   # o endereço não existe
-    "conta_bloqueada": "conta",          # a plataforma bloqueou a nossa conta
+    "conta_bloqueada": "bloqueio",       # a plataforma avisou que a nossa conta foi bloqueada
     "pede_codigo": "conta",              # a plataforma pede código para a nossa conta
 }
 FALHAS_POR_CANAL: dict[str, dict[str, str]] = {
-    "whatsapp": {"131026": "permanente"},  # Meta: o número não é de WhatsApp (pesquisa de 05/11/2026)
+    "whatsapp": {
+        "131026": "permanente",  # Meta: o número não é de WhatsApp (pesquisa de 05/11/2026)
+        "131049": "espera_24h",  # Meta: a mensagem foi segurada, e a Meta pede 24 horas antes de reenviar
+    },
     "email": {},
 }
 
@@ -589,6 +632,46 @@ class Aviso:
 
 
 Avisar = Callable[[Aviso], None]
+LIMITE_ASSUNTO_SNS = 99  # o SNS recusa assunto com 100 caracteres ou mais, com quebra de linha ou fora do ASCII
+
+
+def _assunto_sns(assunto: str) -> str:
+    texto = unicodedata.normalize("NFKD", assunto).encode("ascii", "ignore").decode("ascii")
+    texto = " ".join("".join(c if c.isprintable() else " " for c in texto).split())
+    return texto[:LIMITE_ASSUNTO_SNS] or "Aviso da fila de envio"
+
+
+def avisar_por_sns(cfg: config.Config, *, sns: Any = None, sts: Any = None) -> Avisar:
+    """O avisar que publica o aviso no tópico do SNS de [envio].aviso_topico, na região [envio].aviso_regiao.
+
+    O tópico é o alerta por e-mail das cargas (carga_mapa/terraform/alerta.tf), com a inscrição de
+    ramon@bring-data.com, então o aviso não pede recurso novo na AWS. O ARN se monta com a conta de quem roda (STS),
+    para o número da conta não entrar no repositório. Quem chama precisa da permissão sns:Publish nesse tópico. A
+    leitura do TOML roda já, na abertura do job (ConfigError), e a falha ao publicar vira nuvem.NuvemErro, que
+    marcar_falha guarda em Falha.aviso_erro sem perder a mensagem. sns e sts são os clientes do teste."""
+    origem = str(cfg.caminho)
+    secao = cfg.dados.get("envio") if isinstance(cfg.dados.get("envio"), dict) else {}
+    topico, regiao = secao.get("aviso_topico"), secao.get("aviso_regiao")
+    for nome, valor in (("aviso_topico", topico), ("aviso_regiao", regiao)):
+        if not isinstance(valor, str) or not valor.strip():
+            raise config.ConfigError(f"{origem}: [envio].{nome} precisa ser um texto")
+
+    def avisar(aviso: Aviso) -> None:
+        try:
+            api = sns if sns is not None else nuvem.cliente("sns", regiao=regiao)
+            identidade = sts if sts is not None else nuvem.cliente("sts", regiao=regiao)
+            conta = str(identidade.get_caller_identity()["Account"])
+            api.publish(
+                TopicArn=f"arn:aws:sns:{regiao}:{conta}:{topico}",
+                Subject=_assunto_sns(aviso.assunto),
+                Message=f"Para: {aviso.para}\nTipo: {aviso.tipo}\n\n{aviso.corpo}",
+            )
+        except nuvem.NuvemErro:
+            raise
+        except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
+            raise nuvem.NuvemErro(f"aviso nao publicado no topico {topico}: {type(erro).__name__}") from None
+
+    return avisar
 
 
 @dataclass
@@ -602,7 +685,7 @@ class Falha:
     agendada_para: str | None
     porta_falhou: bool = False          # permanente: a porta foi para falhou
     travou: bool = False                # passageiro no limite: a mensagem travou
-    abre_porta_seguinte: bool = False   # decisão 6a: a primeira de WhatsApp não chegou, e a porta seguinte abre já
+    abre_porta_seguinte: bool = False   # decisão 6a: a primeira de WhatsApp não chegou, e a porta de e-mail abre já
     aviso: Aviso | None = None
     aviso_erro: str | None = None       # o avisar levantou erro, e a mensagem continua gravada
 
@@ -619,16 +702,55 @@ def _texto_hora(momento: dt.datetime) -> str:
     return momento.isoformat(timespec="seconds")
 
 
-def pausar_canal(con: db.Conexao, *, canal: str, conta_id: int | None, sinal: str, agora: str) -> None:
-    """A pausa do canal quando a nossa conta é travada. A decisão 5 está aberta e esta função não faz nada.
+def _pausa_aberta(con: db.Conexao, canal: str) -> bool:
+    return con.execute(
+        "SELECT 1 FROM bloqueio b JOIN conta_envio c ON c.id = b.conta_id "
+        "WHERE c.canal = %s AND b.acao = %s AND b.fim IS NULL LIMIT 1",
+        (canal, ACAO_PAUSA_CANAL),
+    ).fetchone() is not None
 
-    Em 16/11/2026 a pausa de 48 horas foi recusada, porque um alerta falso do outro lado tiraria o sistema do ar por
-    dois dias. Até a decisão, a fila só detecta o erro de conta e avisa: a conta continua ativa, nenhuma linha entra
-    em bloqueio (a coluna acao só aceita pausa_48h, teto_metade, aposentada e reserva_assumiu, e escolher uma delas
-    seria escolher o comportamento), e o remetente volta a tentar a mensagem na rodada seguinte. Esta é a única
-    função que muda quando a decisão chegar. Ela roda dentro da transação de marcar_falha, então o que ela gravar
-    entra junto com a mensagem, ou nada entra."""
-    return None
+
+def pausar_canal(con: db.Conexao, *, canal: str, sinal: str, agora: str) -> bool:
+    """A pausa do canal quando a plataforma avisa que a nossa conta foi bloqueada (decisão 5a de 16/11/2026).
+
+    Pausa só o canal bloqueado, e o outro continua: toda conta ativa do canal vai para pausada, e cada uma ganha uma
+    linha em bloqueio com o sinal, a hora como inicio, fim nulo e acao pausa_canal. Não tem prazo: quem solta é
+    conferir_bloqueios, quando a plataforma mostra a conta liberada. A conta pausada à mão (sem essa linha) nunca é
+    solta pela fila. Roda dentro da transação de marcar_falha, então entra tudo junto com a mensagem, ou nada entra.
+    Devolve True quando o canal ainda não estava pausado pela fila, e só então o aviso sai."""
+    nova = not _pausa_aberta(con, canal)
+    contas = con.execute(
+        "UPDATE conta_envio SET estado = 'pausada' WHERE canal = %s AND estado = 'ativa' RETURNING id", (canal,)
+    ).fetchall()
+    for conta in contas:
+        con.execute(
+            "INSERT INTO bloqueio (conta_id, sinal, inicio, fim, acao) VALUES (%s, %s, %s, NULL, %s)",
+            (conta["id"], sinal, agora, ACAO_PAUSA_CANAL),
+        )
+    return nova
+
+
+def caminho_barrado(erro: str | None) -> bool:
+    """A mensagem parou num caminho barrado: a nossa conta (bloqueio ou pedido de código) ou o 131049 da Meta."""
+    return str(erro or "").startswith(PREFIXOS_CAMINHO_BARRADO)
+
+
+def respondeu_por_outro_canal(con: db.Conexao, porta_id: int) -> bool:
+    """O dono da porta já respondeu por uma porta de outro canal. O dono é o órgão (da porta de equipe ou da pessoa),
+    ou a própria pessoa quando ela não tem órgão. Responder é o mesmo critério do levantamento: a porta em respondeu,
+    ou uma resposta fora de RESPOSTA_DE_FALHA (o devolvido e o sem_whatsapp não foram escritos por ninguém)."""
+    falhas = ", ".join(f"'{classe}'" for classe in RESPOSTA_DE_FALHA)
+    return con.execute(
+        "WITH dono AS (SELECT t.canal, t.pessoa_id, COALESCE(t.cnpj_orgao, p.cnpj_orgao) AS orgao FROM porta t "
+        "LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.id = %s) "
+        "SELECT 1 FROM dono d JOIN porta o ON o.canal <> d.canal LEFT JOIN pessoa op ON op.id = o.pessoa_id "
+        "WHERE ((d.orgao IS NOT NULL AND COALESCE(o.cnpj_orgao, op.cnpj_orgao) = d.orgao) "
+        "    OR (d.orgao IS NULL AND o.pessoa_id = d.pessoa_id)) "
+        "AND (o.estado = 'respondeu' OR EXISTS (SELECT 1 FROM resposta r LEFT JOIN mensagem rm ON rm.id = r.mensagem_id "
+        f"    WHERE COALESCE(r.porta_id, rm.porta_id) = o.id AND (r.classe IS NULL OR r.classe NOT IN ({falhas})))) "
+        "LIMIT 1",
+        (porta_id,),
+    ).fetchone() is not None
 
 
 def _linha_da_falha(con: db.Conexao, mensagem_id: int) -> db.Linha:
@@ -654,21 +776,32 @@ def _aviso_travada(linha: db.Linha, erro: str, tentativas: int) -> Aviso:
             f"A mensagem {linha['id']} ({linha['canal']}, passo {linha['passo']}, porta {linha['porta_id']}, "
             f"orgao {linha['orgao'] or 'sem orgao'}) falhou {tentativas + 1} vezes por motivo passageiro e parou.\n"
             f"Ultimo erro: {erro}\n"
-            "Ela fica parada ate a causa sumir. Depois disso, envio.retomar_travada a devolve para a fila."
+            "Ela fica parada ate a causa sumir. Depois disso, envio.retomar_travada a devolve para a fila com o ciclo "
+            "inteiro (a primeira tentativa e mais 3)."
         ),
     )
 
 
-def _aviso_conta(linha: db.Linha, erro: str) -> Aviso:
+def _aviso_conta(linha: db.Linha, erro: str, *, pausou: bool) -> Aviso:
+    if pausou:
+        efeito = (
+            f"O canal {linha['canal']} ficou pausado, e o outro canal continua enviando. A conferencia de "
+            f"{CONFERENCIA_BLOQUEIO_MIN} em {CONFERENCIA_BLOQUEIO_MIN} minutos solta o canal quando a plataforma mostrar "
+            "a conta liberada. A mensagem voltou para a fila sem gastar tentativa, e so sai depois se o orgao nao "
+            "tiver respondido pelo outro canal."
+        )
+    else:
+        efeito = (
+            "A mensagem voltou para a fila sem gastar tentativa. So o aviso explicito de conta bloqueada pausa o canal, "
+            "entao a conta continua ativa e o remetente tenta de novo na rodada seguinte."
+        )
     return Aviso(
         tipo="conta_travada",
-        assunto=f"Conta travada no canal {linha['canal']}",
+        assunto=f"Conta {'bloqueada' if pausou else 'travada'} no canal {linha['canal']}",
         corpo=(
             f"A plataforma recusou a mensagem {linha['id']} por um erro da nossa conta "
             f"(conta {linha['conta_id'] if linha['conta_id'] is not None else 'sem conta'}, canal {linha['canal']}).\n"
-            f"Sinal: {erro}\n"
-            "A mensagem voltou para a fila sem gastar tentativa. A pausa do canal ainda nao tem comportamento "
-            "escolhido (decisao 5), entao a conta continua ativa e o remetente tenta de novo na rodada seguinte."
+            f"Sinal: {erro}\n{efeito}"
         ),
     )
 
@@ -694,7 +827,7 @@ def marcar_falha(
 ) -> Falha:
     """O remetente chama quando a plataforma recusou o envio. Só a mensagem em enviando aceita falha.
 
-    A classe fora das três e a hora sem fuso são recusadas antes de gravar, e a mensagem fica em enviando para a
+    A classe fora de CLASSES_FALHA e a hora sem fuso são recusadas antes de gravar, e a mensagem fica em enviando para a
     reconciliação, sem classe escolhida por padrão. O resultado incerto (o pedido saiu e a resposta não voltou)
     não passa por aqui: a mensagem fica em enviando e a reconciliação confere na plataforma. O aviso sai depois
     do COMMIT, para nunca avisar uma gravação desfeita. Se o avisar levantar erro, o erro vai para
@@ -713,16 +846,20 @@ def marcar_falha(
         canal = str(linha["canal"])
         primeira_whatsapp = canal == "whatsapp" and linha["passo"] == "primeira"
         tentativas = int(linha["tentativas"])
-        if classe == "passageiro":
+        if classe in ("passageiro", "espera_24h"):
             esperas = politica.do_passo(str(linha["passo"]))
             if tentativas < len(esperas):
-                proxima = _texto_hora(momento + dt.timedelta(minutes=esperas[tentativas]))
+                if classe == "espera_24h":  # 131049: o WhatsApp tenta de novo depois de 24 horas, e o e-mail abre já
+                    minutos, texto, abre = ESPERA_24H_MIN, PREFIXO_ESPERA_24H + erro, primeira_whatsapp
+                else:
+                    minutos, texto, abre = esperas[tentativas], erro, False
+                proxima = _texto_hora(momento + dt.timedelta(minutes=minutos))
                 con.execute(
                     "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, agendada_para = %s, tentativas = %s, "
                     "erro = %s, classe_erro = 'passageiro' WHERE id = %s",
-                    (proxima, tentativas + 1, erro, mensagem_id),
+                    (proxima, tentativas + 1, texto, mensagem_id),
                 )
-                falha = Falha(mensagem_id, classe, "fila", tentativas + 1, proxima)
+                falha = Falha(mensagem_id, classe, "fila", tentativas + 1, proxima, abre_porta_seguinte=abre)
             else:
                 con.execute(
                     "UPDATE mensagem SET estado = 'falhou', erro = %s, classe_erro = 'passageiro' WHERE id = %s",
@@ -742,17 +879,20 @@ def marcar_falha(
             ).fetchone()
             falha = Falha(mensagem_id, classe, "falhou", tentativas, None, porta_falhou=marcada is not None,
                           abre_porta_seguinte=primeira_whatsapp)
-        else:
+        else:  # bloqueio ou conta: a falha é da nossa conta, e a mensagem não gasta tentativa
             ja_parado = _canal_ja_parado(con, canal)
             texto = erro if erro.startswith(PREFIXO_CONTA) else PREFIXO_CONTA + erro
             con.execute(
                 "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, erro = %s, classe_erro = NULL WHERE id = %s",
                 (texto, mensagem_id),
             )
-            pausar_canal(con, canal=canal, conta_id=linha["conta_id"], sinal=erro, agora=hora)
+            if classe == "bloqueio":
+                avisa = pausar_canal(con, canal=canal, sinal=erro, agora=hora)
+            else:
+                avisa = not ja_parado
             agendada = con.execute("SELECT agendada_para FROM mensagem WHERE id = %s", (mensagem_id,)).fetchone()[0]
             falha = Falha(mensagem_id, classe, "fila", tentativas, agendada, abre_porta_seguinte=primeira_whatsapp,
-                          aviso=None if ja_parado else _aviso_conta(linha, erro))
+                          aviso=_aviso_conta(linha, erro, pausou=classe == "bloqueio") if avisa else None)
     if falha.aviso is not None and avisar is not None:
         try:
             avisar(falha.aviso)
@@ -801,7 +941,8 @@ def travadas(con: db.Conexao) -> list[db.Linha]:
 
 
 def paradas_por_conta(con: db.Conexao) -> list[db.Linha]:
-    """As mensagens na fila cujo último erro foi da nossa conta (decisão 5 aberta: a conta não foi pausada)."""
+    """As mensagens na fila cujo último erro foi da nossa conta (o bloqueio, com o canal pausado, ou o pedido de
+    código, sem pausa)."""
     return con.execute(
         f"SELECT {_COLUNAS_LISTA} WHERE m.estado = 'fila' AND m.erro LIKE %s ORDER BY m.id", (PREFIXO_CONTA + "%",)
     ).fetchall()
@@ -810,8 +951,9 @@ def paradas_por_conta(con: db.Conexao) -> list[db.Linha]:
 def retomar_travada(con: db.Conexao, mensagem_id: int, *, agora: str | None = None) -> None:
     """Devolve a mensagem travada para a fila, depois que a causa sumiu (decisão 4a).
 
-    tentativas fica como está, então a mensagem ganha uma tentativa só: se falhar de novo por motivo passageiro,
-    ela trava outra vez e o aviso sai de novo. A pessoa que pediu para sair continua barrada pelo marcar_enviando."""
+    tentativas volta a 0, então a mensagem ganha o ciclo normal do passo dela: nos passos fixos a primeira tentativa e
+    mais 3, com 5 minutos, 30 minutos e 2 horas, e no passo resposta 5 e 30 minutos. Se gastar o ciclo de novo, ela
+    trava outra vez e o aviso sai de novo. A pessoa que pediu para sair continua barrada pelo marcar_enviando."""
     hora = _texto_hora(_momento(agora))
     with db.escrever(con):
         linha = con.execute("SELECT porta_id, estado, classe_erro FROM mensagem WHERE id = %s", (mensagem_id,)).fetchone()
@@ -821,9 +963,78 @@ def retomar_travada(con: db.Conexao, mensagem_id: int, *, agora: str | None = No
             raise EnvioRecusado(f"mensagem {mensagem_id} nao esta travada (estado {linha['estado']}, classe {linha['classe_erro']})")
         _conferir_barrada(con, int(linha["porta_id"]))
         con.execute(
-            "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, agendada_para = %s, classe_erro = NULL WHERE id = %s",
+            "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, agendada_para = %s, tentativas = 0, "
+            "classe_erro = NULL WHERE id = %s",
             (hora, mensagem_id),
         )
+
+
+# O contrato do conferidor de conta (decisão 5a). Ele recebe a linha do bloqueio aberto (bloqueio_id, conta_id,
+# sinal, inicio, canal e identificador da conta) e pergunta à plataforma se a conta já está liberada:
+# - True: a plataforma mostra a conta liberada, e o canal volta.
+# - False: a conta continua bloqueada.
+# - levanta erro: não deu para conferir. Qualquer outro valor fica fora do contrato e é tratado como o erro.
+# Na dúvida o canal continua pausado, porque soltar sem conferir mandaria mensagem por uma conta bloqueada.
+ConferidorConta = Callable[[db.Linha], bool]
+
+
+@dataclass
+class ConferenciaBloqueios:
+    """O que conferir_bloqueios fez com cada conta pausada pela fila, pelo id da conta."""
+
+    soltas: list[int] = field(default_factory=list)             # a plataforma mostrou a conta liberada: ativa de novo
+    seguem: list[int] = field(default_factory=list)             # continua bloqueada
+    sem_conferencia: dict[int, str] = field(default_factory=dict)  # continua pausada, com o motivo
+
+
+def conferir_bloqueios(
+    con: db.Conexao, conferidores: Mapping[str, ConferidorConta], *, agora: str | None = None
+) -> ConferenciaBloqueios:
+    """Solta o canal assim que o bloqueio some (decisão 5a). O agendador chama a cada CONFERENCIA_BLOQUEIO_MIN minutos.
+
+    Para cada linha de bloqueio pausa_canal sem fim, pergunta ao conferidor do canal (um por canal, como os da
+    reconciliação, escritos com os remetentes) se a conta está liberada. Liberada: a linha ganha fim, e a conta volta a
+    ativa quando não tem outra pausa da fila aberta. As mensagens paradas pela conta voltam a aparecer em prontas, e
+    marcar_enviando fecha a que o dono já respondeu pelo outro canal. Roda fora de transação, porque a conferência
+    usa rede, e cada soltura grava numa transação curta."""
+    if con.in_transaction:
+        raise RuntimeError("conferir_bloqueios roda fora de transacao: a conferencia usa rede e seguraria a trava de escrita")
+    hora = _texto_hora(_momento(agora))
+    resultado = ConferenciaBloqueios()
+    abertos = con.execute(
+        "SELECT b.id AS bloqueio_id, b.conta_id, b.sinal, b.inicio, c.canal, c.identificador FROM bloqueio b "
+        "JOIN conta_envio c ON c.id = b.conta_id WHERE b.acao = %s AND b.fim IS NULL ORDER BY b.id",
+        (ACAO_PAUSA_CANAL,),
+    ).fetchall()
+    for linha in abertos:
+        conta_id = int(linha["conta_id"])
+        conferidor = conferidores.get(str(linha["canal"]))
+        if conferidor is None:
+            resultado.sem_conferencia[conta_id] = f"sem conferidor de conta para o canal {linha['canal']}"
+            continue
+        try:
+            liberada = conferidor(linha)
+        except Exception as erro:  # noqa: BLE001 - a plataforma fora do ar não pode virar "liberada"
+            resultado.sem_conferencia[conta_id] = f"{type(erro).__name__}: {erro}"
+            continue
+        if liberada is False:
+            resultado.seguem.append(conta_id)
+            continue
+        if liberada is not True:
+            resultado.sem_conferencia[conta_id] = f"o conferidor devolveu {liberada!r}, fora do contrato (True ou False)"
+            continue
+        with db.escrever(con):
+            fechou = con.execute(
+                "UPDATE bloqueio SET fim = %s WHERE id = %s AND fim IS NULL RETURNING id", (hora, linha["bloqueio_id"])
+            ).fetchone()
+            outra = con.execute(
+                "SELECT 1 FROM bloqueio WHERE conta_id = %s AND acao = %s AND fim IS NULL LIMIT 1",
+                (conta_id, ACAO_PAUSA_CANAL),
+            ).fetchone()
+            if fechou is not None and outra is None:
+                con.execute("UPDATE conta_envio SET estado = 'ativa' WHERE id = %s AND estado = 'pausada'", (conta_id,))
+        resultado.soltas.append(conta_id)
+    return resultado
 
 
 def _linhas_em_dict(linhas: list[db.Linha]) -> list[dict]:

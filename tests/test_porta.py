@@ -372,9 +372,12 @@ def test_segunda_porta_da_mesma_pessoa_abre_depois_de_falha_de_vez(banco, canal,
         else:
             con.execute("INSERT INTO resposta (mensagem_id, porta_id, remetente, recebida_em, classe) "
                         "VALUES (%s, 1, 'aviso', '2026-11-30T09:20:00-03:00', %s)", (mensagem, falha))
-    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("abre", 2)
-    envio.registrar(con, porta_id=2, passo="primeira", texto="Bom dia")
-    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("esperando", 2)
+    # o canal seguinte ao WhatsApp que não entregou é sempre o e-mail: o número sem WhatsApp abre o e-mail da equipe
+    # (porta 3) antes do segundo número do secretário, e no e-mail vale a ordem do levantamento
+    seguinte = 3 if canal == "whatsapp" else 2
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("abre", seguinte)
+    envio.registrar(con, porta_id=seguinte, passo="primeira", texto="Bom dia")
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("esperando", seguinte)
 
 
 def test_prazo_vencido_pula_a_segunda_porta_da_mesma_pessoa(banco):
