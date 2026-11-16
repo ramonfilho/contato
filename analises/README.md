@@ -47,6 +47,10 @@ Estes não vieram da pasta de trabalho. Eles nasceram numa sala do repositório,
   grava os mesmos bytes que o filtro Python. Ele monta em fluxo uma amostra real de até 50 mil linhas do cadastro
   de CNPJ, roda os dois filtros para as 27 UFs, com o Spark local abaixo de 2 GB, compara arquivo por arquivo e
   apaga a amostra. A primeira rodada, no mês 2026-10, deu 324 arquivos iguais em 31.163 linhas.
+- `modelo_sonnet_lote_prova.py` (16/11/2026): a primeira chamada real do Sonnet e do lote pelo gateway
+  (`contato/modelo.py`), com a linha de runs lida de volta e o custo refeito pela tabela de `precos_modelo.json`.
+  A rodada de 16/11/2026 deu US$ 0,001548 no Sonnet (124 tokens de entrada e 130 de saída) e US$ 0,000995 no lote
+  (110 e 177, com o desconto de 50%), que terminou 149 segundos depois da submissão.
 
 ## Segurados na pasta de trabalho
 
