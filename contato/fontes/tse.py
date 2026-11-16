@@ -194,11 +194,18 @@ def ler_links(pasta: Path, uf: str = "MG") -> list[dict]:
     return saida
 
 
+PAPEIS_TSE = frozenset({"prefeito", "vice", "vereador", "nao_eleito", "suplente"})
+
+
 def papeis_da_instancia(instancia: str) -> set[str]:
-    """Os papéis que a instância carrega: tudo o que a linha legal não proíbe no envio (contato/envio.py é a fonte única da lista)."""
-    todos = {"prefeito", "vice", "vereador", "nao_eleito", "suplente"}
-    proibidos = envio.PAPEIS_NUNCA_NA_VENDA if instancia == "venda" else envio.PAPEIS_NUNCA_NO_PARTIDO
-    return todos - set(proibidos)
+    """Os papéis do TSE que a instância grava.
+
+    A venda grava os cinco: os eleitos, os não eleitos e os suplentes (16/11/2026). Gravar não libera mensagem, porque
+    o envio continua recusando a venda para nao_eleito e suplente (envio.PAPEIS_NUNCA_NA_VENDA, em conferir_linha_legal).
+    O partido não grava o agente público que a linha legal proíbe no envio (envio.PAPEIS_NUNCA_NO_PARTIDO)."""
+    if instancia == "venda":
+        return set(PAPEIS_TSE)
+    return set(PAPEIS_TSE - set(envio.PAPEIS_NUNCA_NO_PARTIDO))
 
 
 def _orgaos_por_cidade(con: db.Conexao) -> dict[tuple[str, str], list[str]]:

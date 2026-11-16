@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.2, 16/11/2026
+
+- A carga do TSE na venda grava também os não eleitos e os suplentes de 2024 (16/11/2026), com as portas que eles
+  declararam. Antes ela lia todos os candidatos e gravava só prefeito, vice e vereador eleitos.
+  `tse.papeis_da_instancia("venda")` devolve os cinco papéis do TSE (`PAPEIS_TSE`), e o partido continua sem prefeito
+  e vice. O não eleito e o suplente ficam ligados à cidade, sem órgão, e entram com a mesma `base_legal` da venda.
+- O envio não muda: `envio.conferir_linha_legal` continua recusando a mensagem de venda para `nao_eleito`, `suplente`
+  e `lideranca` (`envio.PAPEIS_NUNCA_NA_VENDA`). O teste novo carrega o TSE na venda e confere que `envio.recusa` barra
+  as portas dos dois e deixa livre a do prefeito.
+- Na base de teste, a carga da venda passa de 6 para 8 pessoas do TSE (mais 1 suplente e 1 não eleito) e de 3 para 5
+  portas.
+- `contato.__version__` passa a 0.5.2.
+
 ## v0.5.1, 16/11/2026
 
 - A carga mensal do mapa passa a rodar sozinha no fluxo do Airflow (16/11/2026). A definição da tarefa da varredura
