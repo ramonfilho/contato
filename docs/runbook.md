@@ -79,8 +79,9 @@ lançador repassa só o caminho do script. Foi o que aconteceu às 16:27 de 22/1
 ## O banco é do esquema antigo
 
 O job sai com código 3 (RECUSADO) e o erro diz que o banco tem versão acima das migrações do código.
-É o banco das 37 tabelas de antes de 23/10/2026 (versão 2), aberto pelo código do esquema novo, que
-tem uma migração só. O dado não passa de um esquema para o outro. Pare os jobs (`python -m contato.db pausar venda`),
+É o banco das 37 tabelas de antes de 23/10/2026 (versão 2, no `venda.db` do SQLite), aberto pelo código do
+esquema novo, que na época tinha uma migração só. Desde a 0002 (16/11/2026) o código tem duas, e a recusa vale para
+banco acima da versão 2. O dado não passa de um esquema para o outro. Pare os jobs (`python -m contato.db pausar venda`),
 mova `venda.db`, `venda.db-wal` e `venda.db-shm` para `~/sistemas/backup/venda/` com a data no nome,
 rode `python -m contato.db migrar venda` e depois `python -m contato.jobs.vazio --instancia venda`
 para conferir. Para voltar ao código antigo (o `main` de antes da revisão), devolva o backup para
@@ -113,9 +114,12 @@ atualiza sem duplicar.
 5- `python -m contato.fontes.sapl coletar --uf MG` (chama as 853 câmaras, e as que não responderem entram como
    `fora_do_ar`). Repita até `faltam` ser 0.
 6- `python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG`, e o mesmo com `--instancia partido`.
+   O TSE lê as duas eleições da UF, a municipal de 2024 e a geral de 2022. O presidente e o vice-presidente de 2022
+   vêm com `--instancia partido --fonte tse --uf BR`, porque só o partido guarda os dois.
 
 Para conferir, as contagens saem na tela de cada fonte e ficam em `meta` (`ibge.municipios_lidos`,
-`receita.orgaos_lidos`, `tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `sapl.vereadores_lidos`). O que o TSE
+`receita.orgaos_lidos`, `tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `tse_2022.candidatos_lidos`,
+`tse_2022.links_lidos`, `sapl.vereadores_lidos`). O que o TSE
 publica e não cabe numa porta (TikTok, YouTube, X, site próprio, link de compartilhamento do Facebook, `wa.me/qr`) é
 contado e não gravado. A filiação partidária não é gravada em nenhuma instância.
 

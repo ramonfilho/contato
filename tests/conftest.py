@@ -126,6 +126,45 @@ LINKS = [
     ["6", "https://wa.me/5534999990001"],
     ["99", "https://instagram.com/quem.nao.esta"],
 ]
+# A eleição geral de 2022 (16/11/2026): Minas, o Distrito Federal e o BR, a unidade do presidente e do vice-presidente.
+# O SG_UE da eleição geral é a sigla do estado, e os SQ_CANDIDATO de 2022 são outros números, de outra fonte (tse_2022).
+CANDIDATOS_2022 = {
+    "MG": [
+        ["101", "1", "MG", "MINAS GERAIS", "3", "GOVERNADOR", "Gil Governador", "GIL EXEMPLO", "2º TURNO"],
+        ["101", "2", "MG", "MINAS GERAIS", "3", "GOVERNADOR", "Gil Governador", "GIL EXEMPLO", "ELEITO"],
+        ["102", "1", "MG", "MINAS GERAIS", "4", "VICE-GOVERNADOR", "Vera Vice", "VERA EXEMPLO", "2º TURNO"],
+        ["102", "2", "MG", "MINAS GERAIS", "4", "VICE-GOVERNADOR", "Vera Vice", "VERA EXEMPLO", "ELEITO"],
+        ["103", "1", "MG", "MINAS GERAIS", "5", "SENADOR", "Sara Senadora", "SARA EXEMPLO", "ELEITO"],
+        # o 1º suplente de senador sai ELEITO com a chapa e continua suplente
+        ["104", "1", "MG", "MINAS GERAIS", "9", "1º SUPLENTE", "Saulo Suplente", "SAULO EXEMPLO", "ELEITO"],
+        ["105", "1", "MG", "MINAS GERAIS", "6", "DEPUTADO FEDERAL", "Fred Federal", "FRED EXEMPLO", "ELEITO POR QP"],
+        ["106", "1", "MG", "MINAS GERAIS", "7", "DEPUTADO ESTADUAL", "Edna Estadual", "EDNA EXEMPLO", "SUPLENTE"],
+        ["107", "1", "MG", "MINAS GERAIS", "7", "DEPUTADO ESTADUAL", "Nilo Perdeu", "NILO EXEMPLO", "NÃO ELEITO"],
+        ["108", "1", "MG", "MINAS GERAIS", "3", "GOVERNADOR", "Gui Nulo", "GUI EXEMPLO", "#NULO"],
+    ],
+    "DF": [
+        ["301", "1", "DF", "DISTRITO FEDERAL", "3", "GOVERNADOR", "Dario Governador", "DARIO EXEMPLO", "ELEITO"],
+        ["302", "1", "DF", "DISTRITO FEDERAL", "8", "DEPUTADO DISTRITAL", "Dina Distrital", "DINA EXEMPLO", "ELEITO POR MÉDIA"],
+    ],
+    "BR": [
+        ["201", "1", "BR", "BRASIL", "1", "PRESIDENTE", "Pedro Presidente", "PEDRO EXEMPLO", "2º TURNO"],
+        ["201", "2", "BR", "BRASIL", "1", "PRESIDENTE", "Pedro Presidente", "PEDRO EXEMPLO", "ELEITO"],
+        ["202", "1", "BR", "BRASIL", "2", "VICE-PRESIDENTE", "Paula Vice", "PAULA EXEMPLO", "2º TURNO"],
+        ["202", "2", "BR", "BRASIL", "2", "VICE-PRESIDENTE", "Paula Vice", "PAULA EXEMPLO", "ELEITO"],
+        ["203", "1", "BR", "BRASIL", "1", "PRESIDENTE", "Rui Perdeu", "RUI EXEMPLO", "NÃO ELEITO"],
+    ],
+}
+LINKS_2022 = {
+    "MG": [
+        ["101", "https://www.instagram.com/gil.governador/"],
+        ["104", "https://www.instagram.com/saulo.suplente"],
+        ["105", "https://wa.me/5531988887777"],
+        ["106", "https://instagram.com/edna.estadual"],
+        ["107", "https://www.facebook.com/nilo.perdeu"],
+    ],
+    "DF": [["302", "https://www.instagram.com/dina.distrital"]],
+    "BR": [["201", "https://www.instagram.com/pedro.presidente"]],
+}
 SAPL = [
     # slug, id, nome_parlamentar, telefone, celular, email
     ["abadiadosdourados", "10", "Carlos da Câmara", "", "36981234", "carlos@camara.mg.leg.br"],
@@ -135,9 +174,14 @@ SAPL = [
 
 
 def _zip(caminho, nome_interno, texto, codificacao="latin-1"):
+    _zip_varios(caminho, {nome_interno: texto}, codificacao)
+
+
+def _zip_varios(caminho, arquivos, codificacao="latin-1"):
     caminho.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(nome_interno, texto.encode(codificacao))
+        for nome_interno, texto in arquivos.items():
+            z.writestr(nome_interno, texto.encode(codificacao))
 
 
 def _csv_texto(linhas, cabecalho=None):
@@ -172,6 +216,13 @@ def pasta_dados(tmp_path_factory):
     _zip(pasta / "tse" / "consulta_cand_2024.zip", "consulta_cand_2024_MG.csv", _csv_texto(CANDIDATOS, CABECALHO_CANDIDATOS))
     _zip(pasta / "tse" / "rede_social_candidato_2024.zip", "rede_social_candidato_2024_MG.csv",
          _csv_texto(LINKS, ["SQ_CANDIDATO", "DS_URL"]))
+    _zip_varios(pasta / "tse" / "consulta_cand_2022.zip", {
+        f"consulta_cand_2022_{uf}.csv": _csv_texto(linhas, CABECALHO_CANDIDATOS) for uf, linhas in CANDIDATOS_2022.items()
+    })
+    _zip_varios(pasta / "tse" / "rede_social_candidato_2022.zip", {
+        f"rede_social_candidato_2022_{uf}.csv": _csv_texto(linhas, ["SQ_CANDIDATO", "DS_URL"])
+        for uf, linhas in LINKS_2022.items()
+    })
 
     (pasta / "sapl").mkdir()
     with open(pasta / "sapl" / "vereadores_MG.csv", "w", newline="", encoding="utf-8") as f:

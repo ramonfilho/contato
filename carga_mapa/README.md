@@ -83,10 +83,10 @@ o seguinte, sem recurso novo na conta:
 - **O código do link da Receita na tarefa.** A definição da tarefa ganha `CONTATO_RECEITA_COMPARTILHAMENTO`, com o valor
   da variável `receita_compartilhamento` (o código do link público de download do cadastro de CNPJ). Até a revisão 6 a
   tarefa não tinha essa variável, e o download da Receita parava no primeiro zip (`contato/fontes/receita.py`).
-- **O TSE sem o DF.** O Distrito Federal não tem eleição municipal, e o zip nacional de 2024 não tem o
-  `consulta_cand_2024_DF.csv`, então a carga do DF parava com KeyError e a varredura saía com código 1. O `fontes.py`
-  pula o DF no TSE e conta a UF em `puladas` na linha de JSON. A imagem 0.1.4 ainda não tem esse código, por isso o
-  fluxo mensal passa a lista das 26 UFs no comando.
+- **O TSE sem o DF (v0.5.1, trocado na v0.5.3).** O Distrito Federal não tem eleição municipal, e o zip nacional de
+  2024 não tem o `consulta_cand_2024_DF.csv`, então a carga do DF parava com KeyError e a varredura saía com código 1.
+  Na v0.5.1 o `fontes.py` pulava o DF no TSE. Desde a v0.5.3 a carga lê também a eleição geral de 2022, que tem
+  candidato no DF, e o TSE roda nas 27 UFs (seção abaixo).
 - **O TSE depois da Receita.** O fluxo mensal tem uma tarefa só, `receita_e_tse`, que roda os dois comandos em sequência
   no mesmo contêiner (detalhe no comentário de `fluxos/carga_mensal.yaml.tftpl`).
 - **Uma nova tentativa por tarefa.** Toda tarefa dos dois fluxos tem `retries: 1`, com o intervalo padrão do serviço
@@ -97,6 +97,20 @@ o seguinte, sem recurso novo na conta:
   dias depois da gravação (variável `dias_dos_pedacos_receita`): os pedaços UTF-8 da extração e o filtrado do Glue, que
   o contêiner baixa na mesma rodada e que também sobe para `bruto/receita/`.
 
+## A eleição geral de 2022 na varredura (v0.5.3, 16/11/2026, nada aplicado)
+
+A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ramon:
+- **O TSE nas 27 UFs.** O `fontes.py` roda o TSE em toda UF, o DF incluído, e o fluxo mensal chama o TSE sem `--ufs`.
+  Na venda a carga grava os eleitos de 2024 e os de 2022 (governador, vice, senador e deputados), e o eleito de 2022
+  fica ligado ao estado pela coluna `pessoa.uf`.
+- **A imagem guardada no ECR.** A regra de ciclo de vida passa a guardar as 10 imagens com etiqueta mais novas. Ela
+  conta só imagem com etiqueta, porque o buildx sobe cada versão como um índice com etiqueta e filhos sem etiqueta (a
+  imagem da plataforma e o atestado), e o filho referenciado pelo índice não expira antes dele.
+- **A ordem de subida.** Primeiro a migração 0002 no banco da venda, com o usuário dono, pelo Mac
+  (`python -m contato.db migrar venda`), porque o contêiner abre o banco com `conectar_restrito` e não migra. Depois a
+  imagem desta versão, e por último o `terraform apply` com a imagem nova, o YAML das 27 UFs e a regra do ECR. O YAML
+  novo não sobe com a imagem 0.1.4, que para no DF com KeyError.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.
@@ -105,4 +119,4 @@ o seguinte, sem recurso novo na conta:
 - **Fluxos do Airflow.** Os dois fluxos esperam o plano pago da conta, decisão do Ramon. Sem eles, a varredura diária e a mensal não rodam sozinhas.
 - **SAPL no arquivo bruto.** As 7 tarefas gravam o mesmo `sapl/resultado.json` no S3 do dia, e fica só o da última. Os CSV por UF e o banco não perdem nada.
 - **Imagem no Fargate.** A tarefa do Sul falhou uma vez ao baixar a imagem do ECR (tempo esgotado na rede) e passou na segunda. Desde a v0.5.1 toda tarefa dos dois fluxos tem uma nova tentativa.
-- **A próxima imagem da varredura.** Ela leva o `fontes.py` que pula o DF no TSE sozinho. Até lá, a lista das 26 UFs fica no comando do fluxo mensal.
+- **A próxima imagem da varredura.** A da v0.5.3 leva a eleição geral de 2022 e o TSE nas 27 UFs, e espera o "pode criar" na ordem da seção acima. Até lá, a imagem 0.1.4 e o fluxo mensal com as 26 UFs continuam como estão.

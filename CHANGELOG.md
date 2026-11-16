@@ -2,6 +2,30 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.3, 16/11/2026
+
+- A venda volta a guardar do TSE só os eleitos que ocupam o cargo (16/11/2026), o que desfaz a parte da venda da v0.5.2.
+  `tse.papeis_da_instancia("venda")` devolve `PAPEIS_DA_VENDA`: prefeito, vice e vereador de 2024, e governador,
+  vice-governador, senador e os três deputados de 2022. Suplente e não eleito ficam fora da venda.
+- O partido guarda todo candidato do TSE, eleito ou não, prefeito e vice incluídos (`PAPEIS_TSE`). O envio não muda:
+  `envio.conferir_linha_legal` continua recusando no partido a mensagem para prefeito, vice e os agentes públicos dos
+  órgãos (`PAPEIS_NUNCA_NO_PARTIDO`), e na venda para suplente, não eleito e liderança. O teste novo carrega o prefeito no partido e confere a recusa.
+- A carga do TSE lê também a eleição geral de 2022 (`tse.GERAL_2022`, zips `consulta_cand_2022.zip` e
+  `rede_social_candidato_2022.zip`). `tse.carregar_uf` carrega as eleições que a UF tem (`tse.eleicoes_da_uf`): a
+  municipal de 2024 em 26 UFs, a geral de 2022 nas 27, e no DF só a geral. A UF `BR` traz o presidente e o
+  vice-presidente, só com `carga_fontes --fonte tse --uf BR`, e a venda não guarda os dois.
+- A migração 0002 (`0002_pessoa_uf.sql`) dá à pessoa a coluna `uf`, para o candidato da eleição geral ficar ligado ao
+  estado. A regra do lugar passa a ser órgão, cidade ou estado, um só (`pessoa_lugar_check`), a lista de papéis ganha os
+  oito da eleição geral, e a visão `destino` mostra `COALESCE(municipio.uf, pessoa.uf)`. Linha que já existe passa nas
+  regras novas sem mudar nada. O catálogo da Lambda do banco (`contato/lambdas/banco.py`) conta uma vez só a visão
+  que uma migração mais nova recria, e continua dizendo "4 de 4".
+- A varredura do TSE em `carga_mapa/fontes.py` volta a rodar nas 27 UFs, o DF incluído, e a linha de JSON perde a chave
+  `puladas`. O fluxo mensal chama o TSE sem `--ufs`, e esse YAML só sobe junto com a imagem desta versão, porque a 0.1.4
+  para no DF com KeyError.
+- A regra de ciclo de vida do ECR passa a guardar as 10 imagens com etiqueta mais novas (antes eram 3 imagens de
+  qualquer tipo). O Terraform fica pronto e não foi aplicado.
+- `contato.__version__` passa a 0.5.3.
+
 ## v0.5.2, 16/11/2026
 
 - A carga do TSE na venda grava também os não eleitos e os suplentes de 2024 (16/11/2026), com as portas que eles

@@ -2,16 +2,18 @@
 
     python -m contato.jobs.carga_fontes --instancia venda --fonte todas --uf MG --pasta-dados <pasta>
     python -m contato.jobs.carga_fontes --instancia partido --fonte tse --uf MG --pasta-dados <pasta>
+    python -m contato.jobs.carga_fontes --instancia partido --fonte tse --uf BR --pasta-dados <pasta>
     python -m contato.jobs.carga_fontes --instancia venda --fonte dom_amm --desde 2025-01-01 --pasta-dados <pasta>
 
 Entrada: a pasta de dados (fora do repositório) com ibge/, receita/filtrado/, tse/, sapl/ e dom_amm/, que os comandos
 `python -m contato.fontes.<fonte> baixar` ou `coletar` e `... receita filtrar` deixam prontos. O job não usa a rede.
 Processamento, na ordem ibge, receita, tse, sapl, dom_amm (a ordem importa: a pessoa precisa do município e do órgão já gravados):
-cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel público da instância. A venda carrega
-do TSE os eleitos, os não eleitos e os suplentes (16/11/2026), e o envio recusa a mensagem de venda para nao_eleito,
-suplente e lideranca (contato/envio.py). O partido não carrega prefeito, vice, secretario, chefe_gabinete, diretor,
-controlador, procurador nem servidor, e não carrega órgão da Receita. A lista do partido é a de contato/envio.py, que
-recusa os mesmos no envio.
+cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel público da instância. O TSE lê as duas
+eleições da UF, a municipal de 2024 e a geral de 2022 (16/11/2026). A venda carrega do TSE só os eleitos que ocupam o
+cargo, e o partido carrega todo candidato que foi a voto, eleito ou não, prefeito e vice incluídos (tse.papeis_da_instancia).
+O partido não carrega órgão da Receita. O envio continua recusando o que a linha legal proíbe em cada instância
+(contato/envio.py). A UF BR só vale com --fonte tse: ela traz o presidente e o vice-presidente de 2022, que só o
+partido guarda.
 Saída: as contagens de cada fonte na tela, a marca <fonte>.ultima_data em meta e uma linha em runs. Rodar de novo atualiza
 as linhas sem duplicar.
 """
@@ -52,7 +54,7 @@ def _carregar_receita(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
 
 
 def _carregar_tse(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
-    return tse.carregar(con, cfg.instancia, tse.ler_candidatos(pasta, uf), tse.ler_links(pasta, uf))
+    return tse.carregar_uf(con, cfg.instancia, pasta, uf)
 
 
 def _carregar_sapl(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
@@ -70,7 +72,8 @@ CARREGADORES = {"ibge": _carregar_ibge, "receita": _carregar_receita, "tse": _ca
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--fonte", choices=FONTES + ("todas",), default="todas")
-    parser.add_argument("--uf", default="MG", choices=sorted(comum.UF_CODIGO))
+    parser.add_argument("--uf", default="MG", choices=sorted(comum.UF_CODIGO) + [tse.UE_NACIONAL],
+                        help="a UF, ou BR (so com --fonte tse) para o presidente e o vice-presidente de 2022")
     parser.add_argument("--pasta-dados", default=None)
     parser.add_argument("--mes", default="2026-10", help="o mes do cadastro de CNPJ, vai em orgao.fonte e na marca de meta")
     parser.add_argument("--desde", default=None, type=dom_amm.data_iso,
@@ -80,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     escolhidas = FONTES if proprios.fonte == "todas" else (proprios.fonte,)
     if proprios.desde and "dom_amm" not in escolhidas:
         parser.error("--desde so vale com --fonte dom_amm ou todas")
+    if proprios.uf == tse.UE_NACIONAL and escolhidas != ("tse",):
+        parser.error("--uf BR so vale com --fonte tse")
 
     def corpo(cfg: config.Config, con) -> int:
         itens = 0

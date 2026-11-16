@@ -37,14 +37,15 @@ _conexao: db.Conexao | None = None
 
 
 def esperado() -> tuple[list[str], list[str]]:
-    """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos."""
+    """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
+    recria (a destino, na 0002) conta uma vez só."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
         sql = arquivo.read_text(encoding="utf-8")
         tabelas += _PADRAO_TABELA.findall(sql)
         visoes += _PADRAO_VISAO.findall(sql)
-    return tabelas, visoes
+    return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))
 
 
 def catalogo(con: db.Conexao) -> dict:

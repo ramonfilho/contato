@@ -122,17 +122,23 @@ def _base(con):
         )
 
 
-def test_0001_do_zero_da_a_versao_1_e_pessoa_exige_cidade_ou_orgao(banco_url):
-    """O aceite da 2.5, no esquema revisto: pessoa sem cidade e sem órgão é recusada (a cidade traz a UF)."""
+def test_banco_do_zero_da_a_versao_2_e_pessoa_exige_um_lugar_so(banco_url):
+    """O aceite da 2.5, no esquema revisto: pessoa sem lugar é recusada, e o lugar é o órgão, a cidade ou, desde a
+    0002 (16/11/2026), o estado do candidato da eleição geral, um só."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 1
+    assert db.versao_atual(con) == 2
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
-    assert nomes == ["init"]
+    assert nomes == ["init", "pessoa_uf"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
         con.execute("INSERT INTO pessoa (ibge, nome, papel_publico, fonte) VALUES ('3106200', 'Bento', 'nao_eleito', 'tse_2024')")
+        con.execute("INSERT INTO pessoa (uf, nome, papel_publico, fonte) VALUES ('MG', 'Gil', 'governador', 'tse_2022')")
+        con.execute("INSERT INTO pessoa (uf, nome, papel_publico, fonte) VALUES ('BR', 'Pedro', 'presidente', 'tse_2022')")
     recusadas = (
+        "INSERT INTO pessoa (ibge, uf, nome, papel_publico, fonte) VALUES ('3106200', 'MG', 'Cidade e estado', 'vereador', 'sapl')",
+        "INSERT INTO pessoa (uf, nome, papel_publico, fonte) VALUES ('XX', 'Estado que nao existe', 'senador', 'tse_2022')",
+        "INSERT INTO pessoa (uf, nome, papel_publico, fonte) VALUES ('MG', 'Cargo errado', 'ministro', 'tse_2022')",
         "INSERT INTO pessoa (nome, papel_publico, fonte) VALUES ('Sem lugar', 'secretario', 'dom_amm')",
         (
             "INSERT INTO pessoa (cnpj_orgao, ibge, nome, papel_publico, fonte) "
@@ -145,16 +151,18 @@ def test_0001_do_zero_da_a_versao_1_e_pessoa_exige_cidade_ou_orgao(banco_url):
     for sql in recusadas:
         with pytest.raises(db.IntegrityError), db.escrever(con):
             con.execute(sql)
-    assert con.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 4
     assert not con.in_transaction
     con.close()
 
 
 def test_banco_do_esquema_antigo_e_recusado(banco_url):
-    """Um banco na versão 2 (o esquema de 37 tabelas) não roda com o código de uma migração só."""
+    """Um banco numa versão acima das migrações do código (como o esquema de 37 tabelas, que era a versão 2 quando o
+    código tinha uma migração só) não roda com este código."""
     con = db.conectar("venda", banco_url)
+    acima = len(db.listar_migracoes()) + 1
     with db.escrever(con):
-        con.execute("INSERT INTO schema_version (versao, nome, aplicada_em) VALUES (2, 'contato', '2026-10-22')")
+        con.execute("INSERT INTO schema_version (versao, nome, aplicada_em) VALUES (%s, 'contato', '2026-10-22')", (acima,))
     with pytest.raises(db.MigracaoInvalida):
         db.migrar(con)
     con.close()

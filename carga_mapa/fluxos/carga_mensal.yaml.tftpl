@@ -4,8 +4,9 @@
 # de uma tarefa do Airflow sem servidor, então o fluxo sobe o contêiner e não espera, e o resultado sai no log do ECS.
 # O TSE liga cada prefeito e vereador ao CNPJ do órgão que a Receita grava, então ele roda só depois que o comando da
 # Receita termina, Glue incluído, no mesmo contêiner. O TSE roda também quando a Receita falha, porque o órgão do mês
-# anterior continua no banco. Ele usa outra pasta, para o bruto do TSE no S3 não levar os arquivos da Receita, e a
-# lista de UFs vai sem o DF, que não tem eleição municipal (a imagem 0.1.4 ainda não pula o DF sozinha). O contêiner
+# anterior continua no banco. Ele usa outra pasta, para o bruto do TSE no S3 não levar os arquivos da Receita, e roda
+# nas 27 UFs, porque desde a versão 0.5.3 ele lê também a eleição geral de 2022, que tem candidatos no DF. Este YAML
+# sobe junto com a imagem da versão 0.5.3: a imagem 0.1.4 lê só a municipal e para no DF com KeyError. O contêiner
 # sai com o maior código dos dois comandos. O MWAA Serverless ignora trigger_rule, por isso a ordem fica no comando.
 # A nova tentativa (retries) sobe o contêiner de novo quando o pedido ao ECS falha. Como o fluxo não espera o fim, a
 # falha dentro do contêiner aparece só no log do ECS, na linha de JSON varredura.
@@ -24,7 +25,7 @@ carga_mapa_mensal:
       overrides:
         containerOverrides:
           - name: fontes
-            command: ["sh", "-c", "python -m carga_mapa.fontes receita; receita=$?; python -m carga_mapa.fontes tse --ufs AC,AL,AM,AP,BA,CE,ES,GO,MA,MG,MS,MT,PA,PB,PE,PI,PR,RJ,RN,RO,RR,RS,SC,SE,SP,TO --pasta /tmp/dados_tse; tse=$?; exit $((receita > tse ? receita : tse))"]
+            command: ["sh", "-c", "python -m carga_mapa.fontes receita; receita=$?; python -m carga_mapa.fontes tse --pasta /tmp/dados_tse; tse=$?; exit $((receita > tse ? receita : tse))"]
       network_configuration:
         awsvpcConfiguration:
           subnets: ${subredes_json}

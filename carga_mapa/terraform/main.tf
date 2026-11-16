@@ -63,15 +63,19 @@ resource "aws_ecr_repository" "imagem" {
   }
 }
 
-# Só as 3 imagens mais novas ficam, porque o ECR cobra US$ 0,10 por GB por mês.
+# Só as 10 imagens mais novas de cada repositório ficam, e a 11ª mais antiga expira (16/11/2026, antes eram 3). A
+# regra conta só a imagem com etiqueta (0.1.4, 0.1.5), porque o docker buildx grava cada versão como um índice com
+# etiqueta e duas partes sem etiqueta (a imagem arm64 e o atestado), e com tagStatus any as partes contavam como imagem.
+# O ECR não apaga a parte que um índice ainda cita. O ECR cobra US$ 0,10 por GB por mês, e 10 imagens de uns 190 MB
+# custam perto de US$ 0,19 por mês em cada repositório.
 resource "aws_ecr_lifecycle_policy" "imagem" {
   for_each   = aws_ecr_repository.imagem
   repository = each.value.name
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "guarda as 3 imagens mais novas"
-      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 3 }
+      description  = "guarda as 10 imagens mais novas"
+      selection    = { tagStatus = "tagged", tagPatternList = ["*"], countType = "imageCountMoreThan", countNumber = 10 }
       action       = { type = "expire" }
     }]
   })
