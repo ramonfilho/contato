@@ -594,3 +594,218 @@ def test_o_bloco_da_copy_traz_os_links_reais_e_a_regra_do_pedido_de_apresentacao
     assert "não necessariamente com IA" in bloco
     assert "\u2014" not in bloco
     assert ";" not in bloco
+
+
+# ------------------------------------------------------------------ o juiz por IA (tarefa julgar)
+
+def veredito(aprovado=True, motivos=()):
+    return json.dumps({"motivos": [dict(zip(("criterio", "trecho", "explicacao"), m)) for m in motivos], "aprovado": aprovado})
+
+
+MOTIVO_CARGO = ("cargo", "secretário de Obras de Alfenas", "os dados dizem secretária municipal de Fazenda")
+
+
+def julgar(cfg, con, api, texto=modelo.MENSAGEM_PROVA_JUIZ_BOA, canal="email", **opcoes):
+    return modelo.julgar(cfg, texto, modelo.DADOS_PROVA_JUIZ, canal=canal, tom=modelo.TOM_PROVA_JUIZ, con=con,
+                         cliente=api.cliente(), **opcoes)
+
+
+def test_o_juiz_aprova_a_mensagem_com_os_fatos_iguais_aos_dados(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito()))
+    v = julgar(cfg, con, api)
+    assert (v.aprovado, v.motivos) == (True, ())
+    corpo = api.pedidos[0]["corpo"]
+    assert corpo["model"] == HAIKU
+    assert corpo["output_config"] == {"effort": "medium", "format": {"type": "json_schema", "schema": modelo.ESQUEMA_JUIZ}}
+    assert corpo["system"] == [{"type": "text", "text": modelo.BLOCO_JUIZ, "cache_control": {"type": "ephemeral"}}]
+    pedido = corpo["messages"][0]["content"]
+    assert "Helena Prado" in pedido and "secretária municipal de Fazenda" in pedido
+    assert modelo.TOM_PROVA_JUIZ in pedido
+    assert "<canal>email</canal>" in pedido
+    assert pedido.endswith(f"<mensagem>\n{modelo.MENSAGEM_PROVA_JUIZ_BOA}\n</mensagem>")
+
+
+def test_o_juiz_reprova_o_cargo_trocado_de_alfenas(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(False, [MOTIVO_CARGO])))
+    v = julgar(cfg, con, api, modelo.MENSAGEM_PROVA_JUIZ_ALFENAS)
+    assert v.aprovado is False
+    assert v.motivos == (modelo.Motivo(*MOTIVO_CARGO),)
+    assert "secretário de Obras de Alfenas" in api.pedidos[0]["corpo"]["messages"][0]["content"]
+
+
+def test_a_mensagem_de_alfenas_so_muda_o_cargo():
+    boa, alfenas = modelo.MENSAGEM_PROVA_JUIZ_BOA, modelo.MENSAGEM_PROVA_JUIZ_ALFENAS
+    assert boa != alfenas
+    assert alfenas.replace("secretário de Obras de Alfenas", "secretária municipal de Fazenda de Alfenas") == boa
+
+
+def test_cada_chamada_do_juiz_grava_modelo_tokens_e_custo_em_runs(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(), entrada=300, saida=120, em5m=1100))
+    v = julgar(cfg, con, api)
+    esperado = (300 * 0.1 + 120 * 0.5 + 1100 * 0.125) / 1e6
+    assert v.custo_usd == pytest.approx(esperado)
+    linha = linha_de(con, v.run_id)
+    assert (linha["job"], linha["estado"], linha["modelo"], linha["lote"]) == ("modelo.julgar", "ok", HAIKU, 0)
+    assert (linha["tokens_entrada"], linha["tokens_saida"], linha["tokens_cache_escritos"]) == (300, 120, 1100)
+    assert linha["custo_usd"] == pytest.approx(esperado)
+
+
+def test_dentro_de_um_job_o_custo_do_juiz_soma_na_linha_dele(api, con, cfg):
+    run_id = "d" * 32
+    with db.escrever(con):
+        con.execute("INSERT INTO runs (job, run_id, inicio, estado) VALUES ('mensagem', %s, %s, 'rodando')", (run_id, db.agora_iso()))
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(), entrada=300, saida=120))
+    julgar(cfg, con, api, run_id=run_id)
+    linha = linha_de(con, run_id)
+    assert (linha["job"], linha["tokens_entrada"], linha["tokens_saida"]) == ("mensagem", 300, 120)
+    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 1
+
+
+@pytest.mark.parametrize(
+    "canal, texto, medido, limite",
+    [("email", " ".join(["palavra"] * 121), 121, 120), ("whatsapp", "x" * 401, 401, 400), ("instagram", "x" * 501, 501, 500)],
+)
+def test_a_mensagem_que_nao_cabe_no_canal_e_reprovada_sem_chamar_o_modelo(api, con, cfg, canal, texto, medido, limite):
+    v = julgar(cfg, con, api, texto, canal=canal)
+    assert v.aprovado is False
+    assert [m.criterio for m in v.motivos] == ["tamanho"]
+    assert f"{medido}" in v.motivos[0].explicacao and f"{limite}" in v.motivos[0].explicacao
+    assert (v.tamanho.medido, v.tamanho.limite, v.tamanho.cabe) == (medido, limite, False)
+    assert (v.resultado, v.custo_usd, v.run_id) == (None, 0.0, None)
+    assert api.pedidos == []
+    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 0
+
+
+def test_o_tamanho_conta_palavras_no_email_e_caracteres_no_whatsapp():
+    assert modelo.medir("três palavras aqui", "email").medido == 3
+    assert modelo.medir("três palavras aqui", "whatsapp").medido == 18
+    assert modelo.medir(" ".join(["a"] * 120), "email").cabe is True
+    assert modelo.medir("x" * 400, "whatsapp").cabe is True
+    assert modelo.medir(modelo.MENSAGEM_PROVA_JUIZ_BOA, "email").cabe is True
+
+
+@pytest.mark.parametrize(
+    "texto, canal, tom", [("oi", "telegram", "formal"), ("   ", "email", "formal"), ("oi", "email", "  ")]
+)
+def test_canal_desconhecido_mensagem_vazia_e_tom_vazio_sao_recusados_sem_chamar(api, con, cfg, texto, canal, tom):
+    with pytest.raises(ValueError):
+        modelo.julgar(cfg, texto, {}, canal=canal, tom=tom, con=con, cliente=api.cliente())
+    assert api.pedidos == []
+
+
+def test_motivo_com_aprovado_true_reprova_porque_o_juiz_falha_fechado(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(True, [MOTIVO_CARGO])))
+    v = julgar(cfg, con, api)
+    assert v.aprovado is False
+    assert [m.criterio for m in v.motivos] == ["cargo"]
+
+
+def test_reprovado_sem_motivo_continua_reprovado_e_diz_que_faltou_o_motivo(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(False)))
+    v = julgar(cfg, con, api)
+    assert v.aprovado is False
+    assert [m.criterio for m in v.motivos] == ["juiz"]
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "isto nao e json",
+        json.dumps({"aprovado": True}),
+        json.dumps({"motivos": [], "aprovado": "sim"}),
+        json.dumps({"motivos": [{"criterio": "preco", "trecho": "x", "explicacao": "y"}], "aprovado": False}),
+        json.dumps({"motivos": [{"criterio": "cargo"}], "aprovado": False}),
+    ],
+)
+def test_resposta_fora_do_esquema_levanta_e_o_custo_fica_em_runs(api, con, cfg, texto):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(texto, entrada=300, saida=50))
+    with pytest.raises(modelo.JuizSemVeredito):
+        julgar(cfg, con, api)
+    linha = con.execute("SELECT job, custo_usd FROM runs").fetchone()
+    assert linha["job"] == "modelo.julgar"
+    assert linha["custo_usd"] == pytest.approx((300 * 0.1 + 50 * 0.5) / 1e6)
+
+
+def test_recusa_do_modelo_levanta_e_a_mensagem_nao_tem_veredito(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(None, parada="refusal"))
+    with pytest.raises(modelo.RespostaIncompleta, match="refusal"):
+        julgar(cfg, con, api)
+
+
+def test_o_teto_barra_o_juiz_antes_de_ele_chamar(api, con, cfg):
+    gasto_anterior(con, 0.002)
+    with pytest.raises(modelo.TetoEstourado):
+        julgar(com_teto(cfg, 0.001), con, api)
+    assert api.pedidos == []
+
+
+def test_o_bloco_do_juiz_passa_do_minimo_de_cache():
+    assert len(modelo.BLOCO_JUIZ) / 2.5 > 512
+
+
+def test_os_criterios_do_esquema_sao_os_da_decisao():
+    criterios = modelo.ESQUEMA_JUIZ["properties"]["motivos"]["items"]["properties"]["criterio"]["enum"]
+    assert criterios == ["nome", "cargo", "numero", "data", "orgao", "tom"]
+    for criterio in criterios:
+        assert f"\n{criterio}: " in modelo.BLOCO_JUIZ
+
+
+def test_as_outras_tarefas_nao_pedem_formato(api, con, cfg):
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem())
+    modelo.chamar(cfg, "classificar", "oi", con=con, cliente=api.cliente())
+    assert "format" not in api.pedidos[0]["corpo"]["output_config"]
+
+
+def test_a_prova_do_juiz_aprova_a_boa_e_reprova_a_de_alfenas(api, novo_banco_url, monkeypatch, capsys):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(), entrada=400, saida=150, em5m=1100))
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(False, [MOTIVO_CARGO]), entrada=400, saida=180, lidos=1100))
+    assert modelo.main(["provar", "venda", "--juiz"]) == 0
+    saida = capsys.readouterr()
+    relatorio = json.loads(saida.out)
+    assert (relatorio["passo"], relatorio["modelo"], relatorio["conferencia"]) == ("juiz", HAIKU, "ok")
+    boa, alfenas = relatorio["casos"]
+    assert (boa["caso"], boa["aprovado"], boa["motivos"]) == ("aprovada", True, [])
+    assert (alfenas["caso"], alfenas["aprovado"]) == ("reprovada", False)
+    assert alfenas["motivos"][0]["criterio"] == "cargo"
+    assert boa["linha_em_runs"]["job"] == alfenas["linha_em_runs"]["job"] == "modelo.julgar"
+    assert boa["custo_usd"] == pytest.approx((400 * 0.1 + 150 * 0.5 + 1100 * 0.125) / 1e6)
+    assert alfenas["custo_usd"] == pytest.approx((400 * 0.1 + 180 * 0.5 + 1100 * 0.01) / 1e6)
+    assert relatorio["custo_total_usd"] == pytest.approx(boa["custo_usd"] + alfenas["custo_usd"])
+    mensagens = [p["corpo"]["messages"][0]["content"] for p in api.pedidos]
+    assert mensagens[0].endswith(f"{modelo.MENSAGEM_PROVA_JUIZ_BOA}\n</mensagem>")
+    assert mensagens[1].endswith(f"{modelo.MENSAGEM_PROVA_JUIZ_ALFENAS}\n</mensagem>")
+    assert CHAVE_FALSA not in saida.out + saida.err
+
+
+@pytest.mark.parametrize(
+    "boa, alfenas, erro",
+    [
+        (veredito(), veredito(), "reprovada: o juiz devolveu aprovado=True"),
+        (veredito(False, [MOTIVO_CARGO]), veredito(False, [MOTIVO_CARGO]), "aprovada: o juiz devolveu aprovado=False"),
+        (veredito(), veredito(False, [("data", "12 de março", "x")]), "reprovada: nenhum motivo de cargo"),
+    ],
+)
+def test_a_prova_do_juiz_sai_com_erro_quando_o_veredito_nao_bate(api, novo_banco_url, monkeypatch, capsys, boa, alfenas, erro):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(boa))
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(alfenas))
+    assert modelo.main(["provar", "venda", "--juiz"]) == 1
+    conferencia = json.loads(capsys.readouterr().out)["conferencia"]
+    assert any(item.startswith(erro) for item in conferencia)
+
+
+def test_a_prova_do_juiz_acima_de_1_centavo_sai_com_erro(api, novo_banco_url, monkeypatch, capsys):
+    preparar_ambiente(api, novo_banco_url, monkeypatch)
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(), entrada=200_000))
+    api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(False, [MOTIVO_CARGO])))
+    assert modelo.main(["provar", "venda", "--juiz"]) == 1
+    conferencia = json.loads(capsys.readouterr().out)["conferencia"]
+    assert any(item.startswith("aprovada: custo") for item in conferencia)
+
+
+@pytest.mark.parametrize("argumentos", [["--juiz", "--sonnet"], ["--juiz", "--lote"], ["--juiz", "--espera", "5"]])
+def test_o_juiz_nao_combina_com_as_outras_provas(argumentos):
+    with pytest.raises(SystemExit) as saida:
+        modelo.main(["provar", "venda", *argumentos])
+    assert saida.value.code == 2
