@@ -24,6 +24,7 @@ teto_dia_frios = 40
 teto_semana_visitas = 10
 tentativas_max = 3
 espera_minutos = [5, 30, 120]
+espera_minutos_resposta = [5, 30]   # o passo resposta: 5 e 30 minutos, e a falha seguinte trava (16/11/2026)
 enviando_vencido_minutos = 10
 
 [contas]

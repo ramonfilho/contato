@@ -204,9 +204,9 @@ def test_a_venda_guarda_da_eleicao_geral_so_os_eleitos_no_cargo_ligados_ao_estad
         "SELECT canal, endereco, cidade, uf FROM destino WHERE origem = 'tse_2022' ORDER BY porta_id").fetchall()
     assert [tuple(d) for d in portas] == [("instagram", "gil.governador", None, "MG"),
                                           ("whatsapp", "31988887777", None, "MG")]
-    # a trava do envio não mudou: o governador não está em nenhuma das listas de envio.py
+    # a venda guarda o governador, mas a trava da venda de 16/11/2026 recusa o envio a ele
     gil = con.execute("SELECT porta_id FROM destino WHERE endereco = 'gil.governador'").fetchone()[0]
-    assert envio.recusa(con, gil) is None
+    assert envio.recusa(con, gil) == f"porta {gil}: a venda nao contata governador (trava da venda de 16/11/2026)"
 
 
 def test_carregar_uf_le_as_duas_eleicoes_e_o_partido_guarda_o_presidente(pasta_dados, abrir_banco):
