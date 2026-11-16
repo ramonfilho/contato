@@ -2,6 +2,14 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 16/11/2026 (branch envio/pede-codigo-ciclo-comum)
+
+- O pedido de código da plataforma (classe `conta` em `envio.marcar_falha`) passa a seguir o ciclo do erro comum:
+  espera do `.toml` (5, 30 e 120 minutos nos passos fixos), uma tentativa gasta a cada volta e a trava com o aviso de
+  mensagem travada no limite. Antes ele voltava para a fila na hora e sem gastar tentativa, e com o remetente no ar
+  seria tentado de novo a cada rodada, sem limite. Ele continua sem pausar o canal, com `erro` começando por `conta: `
+  na fila e o aviso de conta uma vez por canal na primeira vez.
+
 ## Sem tag, 16/11/2026 (branch envio/vice-governador-fora-da-venda)
 
 - A trava da venda passa a recusar também o vice-governador (`envio.PAPEIS_FORA_DA_VENDA`), e com ele os oito papéis
