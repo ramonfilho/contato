@@ -29,6 +29,9 @@ Antes de gravar, o registro recusa (erro EnvioRecusado ou NaoContatar), nos dois
   e quem ainda não tem liberado_em vencido (o vereador só 90 dias depois da janela de venda). Na venda,
   nao_eleito, suplente e lideranca, e desde 16/11/2026 também os eleitos de 2022 da trava da venda
   (PAPEIS_FORA_DA_VENDA: governador, vice-governador, senador, os três deputados, presidente e vice-presidente).
+  Desde 17/11/2026 a trava da venda é por produto: a mensagem guarda o produto (mensagem.produto, migração 0005), e a
+  trava vale na mensagem sem produto e na de um produto da lista [trava_da_venda] de instancias/produtos.toml;
+- na venda, o produto que não está no catálogo, e no partido, qualquer produto;
 - a porta falhou ou desatualizada, e a pessoa com cargo_ate até hoje (saiu do cargo);
 - a conta que não está ativa, a conta de outro canal, e a DM de Instagram antes de 14 dias de aquecimento.
 
@@ -87,9 +90,11 @@ PAPEIS_NUNCA_NA_VENDA = ("nao_eleito", "suplente", "lideranca")
 # A trava da venda de 16/11/2026: a venda guarda estes eleitos de 2022 (tse.PAPEIS_DA_VENDA), mas o envio não fala
 # com eles. O motivo é a decisão daquele dia, e não a Lei 9.504, por isso a lista fica separada da de cima. Esta é a
 # única lista de cargos da trava. A decisão é por produto: nos sistemas de Câmara e de prefeitura a trava recusa estes
-# cargos, e nos outros produtos não recusa ninguém pelo cargo. A mensagem não sabe o produto (a tabela mensagem não
-# aponta para oportunidade, e o eleito de 2022 não tem órgão, só a UF), então até a mensagem ganhar o produto a trava
-# vale para toda mensagem da venda. O vice_governador entrou na lista em 16/11/2026, e com ele a lista tem os oito papéis
+# cargos, e nos outros produtos não recusa ninguém pelo cargo. Desde 17/11/2026 a mensagem guarda o produto
+# (mensagem.produto, migração 0005), e a lista dos produtos com trava mora no catálogo ([trava_da_venda] produtos em
+# instancias/produtos.toml, lida por config.produtos_com_trava). Enquanto a lista dos sistemas de Câmara e de
+# prefeitura não é confirmada, ela tem o catálogo inteiro. A mensagem sem produto continua recusada, com qualquer lista
+# (trava_vale_no_produto). O vice_governador entrou na lista em 16/11/2026, e com ele a lista tem os oito papéis
 # da eleição geral que a venda guarda. O papel chega aqui na grafia do banco (minúscula, sem acento, com sublinhado),
 # porque a migração 0002 recusa qualquer outra grafia em pessoa.papel_publico.
 PAPEIS_FORA_DA_VENDA = (
@@ -151,8 +156,30 @@ def _hoje() -> str:
     return db.agora_iso()[:10]
 
 
-def conferir_linha_legal(con: db.Conexao, instancia: str, porta_id: int) -> None:
-    """A Lei 9.504, art. 57-E, e o desenho A.6: quem cada instância pode contatar (EnvioRecusado)."""
+def trava_vale_no_produto(produto: str | None) -> bool:
+    """A trava da venda vale na mensagem sem produto, no produto da lista [trava_da_venda] do catálogo e no produto que
+    o catálogo não conhece (uma linha gravada por fora do registrar). Só o produto do catálogo que ficou fora da lista
+    deixa passar os cargos de PAPEIS_FORA_DA_VENDA."""
+    if produto is None:
+        return True
+    return produto in config.produtos_com_trava() or produto not in config.produtos()
+
+
+def conferir_produto(instancia: str, porta_id: int, produto: str | None) -> None:
+    """O produto da mensagem é nulo ou um identificador do catálogo da venda. O partido não tem produto (EnvioRecusado)."""
+    if produto is None:
+        return
+    if instancia != "venda":
+        raise EnvioRecusado(f"porta {porta_id}: no partido a mensagem nao tem produto")
+    if produto not in config.produtos():
+        raise EnvioRecusado(f"porta {porta_id}: produto {produto!r} fora do catalogo instancias/produtos.toml")
+
+
+def conferir_linha_legal(con: db.Conexao, instancia: str, porta_id: int, produto: str | None = None) -> None:
+    """A Lei 9.504, art. 57-E, e o desenho A.6: quem cada instância pode contatar (EnvioRecusado).
+
+    produto é o produto da mensagem (mensagem.produto), ou None na mensagem sem produto. Ele só muda a trava da venda
+    (PAPEIS_FORA_DA_VENDA), que vale onde trava_vale_no_produto diz. O resto da linha legal vale em todo produto."""
     linha = con.execute(
         "SELECT pessoa_id, papel_publico, porta_estado, cargo_ate FROM destino WHERE porta_id = %s", (porta_id,)
     ).fetchone()
@@ -169,8 +196,9 @@ def conferir_linha_legal(con: db.Conexao, instancia: str, porta_id: int) -> None
             raise EnvioRecusado(f"porta {porta_id}: {papel} ainda nao liberado pelo quem_quando ({pessoa['liberado_em']})")
     elif papel in PAPEIS_NUNCA_NA_VENDA:
         raise EnvioRecusado(f"porta {porta_id}: a venda nunca contata {papel} (Lei 9.504, art. 57-E)")
-    elif papel in PAPEIS_FORA_DA_VENDA:
-        raise EnvioRecusado(f"porta {porta_id}: a venda nao contata {papel} (trava da venda de 16/11/2026)")
+    elif papel in PAPEIS_FORA_DA_VENDA and trava_vale_no_produto(produto):
+        onde = "" if produto is None else f" no produto {produto}"
+        raise EnvioRecusado(f"porta {porta_id}: a venda nao contata {papel}{onde} (trava da venda de 16/11/2026)")
     if linha["porta_estado"] in PORTA_MORTA:
         raise EnvioRecusado(f"porta {porta_id}: a porta esta {linha['porta_estado']}")
     if linha["cargo_ate"] is not None and linha["cargo_ate"] <= _hoje():
@@ -240,10 +268,12 @@ def _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id) -> 
     return chave
 
 
-def recusa(con: db.Conexao, porta_id: int, passo: str = "primeira") -> str | None:
+def recusa(con: db.Conexao, porta_id: int, passo: str = "primeira", produto: str | None = None) -> str | None:
     """Por que registrar recusaria este passo fixo (primeira, cobranca_1 ou cobranca_2) por esta porta, ou None
-    quando ele grava. Só lê. Confere nao_contatar, a linha legal (com o estado da porta e o cargo_ate) e as regras
-    4 e 5 da chave, nesta ordem, como registrar. A conta fica de fora porque só existe na hora de enviar."""
+    quando ele grava. Só lê. Confere nao_contatar, o produto, a linha legal (com o estado da porta e o cargo_ate) e as
+    regras 4 e 5 da chave, nesta ordem, como registrar. A conta fica de fora porque só existe na hora de enviar.
+
+    produto é o produto que a mensagem vai oferecer. Sem ele, a trava da venda vale como na mensagem sem produto."""
     instancia = db.instancia_do_banco(con)
     if instancia is None:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
@@ -252,7 +282,8 @@ def recusa(con: db.Conexao, porta_id: int, passo: str = "primeira") -> str | Non
         raise LookupError(f"porta {porta_id} nao existe")
     try:
         _conferir_barrada(con, porta_id)
-        conferir_linha_legal(con, instancia, porta_id)
+        conferir_produto(instancia, porta_id, produto)
+        conferir_linha_legal(con, instancia, porta_id, produto)
         chave = _chave_livre(con, instancia, porta, porta_id, str(porta["canal"]), passo, None)
     except (NaoContatar, EnvioRecusado, EnvioDuplicado) as erro:
         return str(erro)
@@ -272,10 +303,14 @@ def registrar(
     agendada_para: str | None = None,
     resposta_id: int | None = None,
     run_id: str | None = None,
+    produto: str | None = None,
 ) -> int:
     """Grava a mensagem no estado fila, pronta para o remetente. Devolve o id da mensagem.
 
-    No passo resposta, resposta_id é a resposta que esta mensagem responde (chave de envio, item 3)."""
+    No passo resposta, resposta_id é a resposta que esta mensagem responde (chave de envio, item 3). produto é o
+    identificador do catálogo (instancias/produtos.toml) do produto que a mensagem oferece, gravado em mensagem.produto,
+    ou None na mensagem que não fala de um produto só. Ele não entra na chave de envio: o mesmo destino continua
+    recebendo cada passo uma vez só, qualquer que seja o produto."""
     instancia = db.instancia_do_banco(con)
     if instancia is None:
         raise db.BancoErrado("banco sem instancia em meta: abra pelo db.conectar")
@@ -287,7 +322,8 @@ def registrar(
     if resposta_id is not None and con.execute("SELECT 1 FROM resposta WHERE id = %s", (resposta_id,)).fetchone() is None:
         raise LookupError(f"resposta {resposta_id} nao existe")
     canal = str(porta["canal"])
-    conferir_linha_legal(con, instancia, porta_id)
+    conferir_produto(instancia, porta_id, produto)
+    conferir_linha_legal(con, instancia, porta_id, produto)
     conferir_conta(con, conta_id, canal)
     agora = db.agora_iso()
     try:
@@ -295,8 +331,10 @@ def registrar(
             chave = _chave_livre(con, instancia, porta, porta_id, canal, passo, resposta_id)
             mensagem_id = int(con.execute(
                 "INSERT INTO mensagem (chave_envio, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, "
-                "estado, agendada_para, criada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'fila', %s, %s) RETURNING id",
-                (chave, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, agendada_para or agora, agora),
+                "produto, estado, agendada_para, criada_em) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'fila', %s, %s) RETURNING id",
+                (chave, porta_id, conta_id, passo, resposta_id, run_id, texto, gerado_por, produto,
+                 agendada_para or agora, agora),
             ).fetchone()[0])
     except db.IntegrityError as erro:
         if "chave_envio" not in str(erro):
@@ -309,7 +347,8 @@ def registrar(
 
 
 def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = None) -> None:
-    """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo.
+    """O remetente chama logo antes de enviar. Confere nao_contatar, a linha legal e a conta de novo. A trava da
+    venda lê o produto guardado na própria mensagem (mensagem.produto).
 
     A mensagem que parou num caminho barrado (a nossa conta bloqueada, ou o 131049 da Meta) só volta a sair se o dono
     da porta ainda não respondeu por outro canal (decisão 5a de 16/11/2026). Se respondeu, ela vai para falhou, com
@@ -317,8 +356,8 @@ def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = No
     respondeu = False
     with db.escrever(con):
         linha = con.execute(
-            "SELECT m.porta_id, m.estado, m.conta_id, m.erro, t.canal FROM mensagem m JOIN porta t ON t.id = m.porta_id "
-            "WHERE m.id = %s",
+            "SELECT m.porta_id, m.estado, m.conta_id, m.erro, m.produto, t.canal "
+            "FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.id = %s",
             (mensagem_id,),
         ).fetchone()
         if linha is None:
@@ -327,7 +366,7 @@ def marcar_enviando(con: db.Conexao, mensagem_id: int, conta_id: int | None = No
             raise EnvioRecusado(f"mensagem {mensagem_id} esta {linha['estado']}, e so a fila vai para enviando")
         conta = conta_id if conta_id is not None else linha["conta_id"]
         _conferir_barrada(con, int(linha["porta_id"]))
-        conferir_linha_legal(con, str(db.instancia_do_banco(con)), int(linha["porta_id"]))
+        conferir_linha_legal(con, str(db.instancia_do_banco(con)), int(linha["porta_id"]), linha["produto"])
         if caminho_barrado(linha["erro"]) and respondeu_por_outro_canal(con, int(linha["porta_id"])):
             con.execute(
                 "UPDATE mensagem SET estado = 'falhou', erro = %s, classe_erro = NULL WHERE id = %s",

@@ -15,6 +15,20 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   na base `python:3.13-slim` (Debian 13): sem o pacote, `shutil.which("pdftotext")` devolve `None`, e com ele o
   programa fica em `/usr/bin/pdftotext` (poppler-utils 25.03.0) e o comando do leitor lê um PDF de uma linha.
 
+## Sem tag, 17/11/2026 (branch envio/trava-por-produto)
+
+- A mensagem guarda o produto que ela oferece: a migração `0005_mensagem_produto.sql` cria `mensagem.produto` (o
+  identificador do catálogo `instancias/produtos.toml`, nulo na mensagem sem produto e nas linhas que já existem), e
+  `envio.registrar` e `envio.recusa` recebem `produto`. O registro recusa o produto que não está no catálogo e qualquer
+  produto no partido. O produto não entra na chave de envio.
+- A trava da venda (`envio.PAPEIS_FORA_DA_VENDA`) passa a recusar os oito cargos só na mensagem de um produto da lista
+  `[trava_da_venda] produtos` do catálogo (`config.produtos_com_trava`) e na mensagem sem produto
+  (`envio.trava_vale_no_produto`). `envio.marcar_enviando` lê o produto da própria mensagem. A lista entra com os 13
+  produtos do catálogo, então nenhuma mensagem que era recusada passa a sair: a trava só abre num produto quando o
+  identificador dele sair da lista. A lista ausente, com produto fora do catálogo ou repetido levanta `ConfigError`.
+- A migração 0005 chega ao RDS só na próxima etiqueta com deploy. O pacote da Lambda `banco` não leva o catálogo
+  `instancias/produtos.toml`, e hoje nenhuma Lambda chama o envio. O remetente que rodar na nuvem leva o catálogo junto.
+
 ## Sem tag, 17/11/2026 (branch envio/segundo-numero-e-pausa-do-chip)
 
 - O número sem WhatsApp de uma pessoa (o 131026 da Meta ou a resposta `sem_whatsapp`) abre o segundo número de

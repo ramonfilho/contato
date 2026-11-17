@@ -4,6 +4,18 @@
 # Regra: o identificador nunca muda depois que existe oportunidade com ele. Produto novo entra no fim.
 # Só a venda usa este arquivo. No partido, oportunidade.produto é sempre nulo.
 
+# A trava da venda por produto (contato/envio.py, PAPEIS_FORA_DA_VENDA): o envio recusa governador, vice-governador,
+# senador, os três deputados, presidente e vice-presidente só na mensagem de um produto desta lista, e na mensagem sem
+# produto. A decisão de 16/11/2026 põe na lista os sistemas de Câmara e de prefeitura. Enquanto essa lista não é
+# confirmada, entram os 13 produtos do catálogo, que é o comportamento de antes da coluna mensagem.produto (migração
+# 0005, 17/11/2026). Para a trava deixar de valer num produto, tire o identificador dele daqui. Produto novo do
+# catálogo entra aqui ou fica de fora por escolha, e o teste de tests/test_fila.py compara as duas listas.
+[trava_da_venda]
+produtos = [
+  "atendimento", "ouvidoria", "contribuinte", "lembrete_consulta", "saae", "camara", "rpps", "transitolandia",
+  "central_voz", "ata_legislativa", "protocolo", "plataforma_contribuinte", "assistente_servidor",
+]
+
 [produtos.atendimento]
 nome = "Atendimento ao cidadão no WhatsApp e no portal"
 secao_v2 = "3.1"
