@@ -2,6 +2,17 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 17/11/2026 (branch fluxo/portal-fora-da-rodada)
+
+- O leitor do portal da prefeitura (`carga_portal_prefeitura`) sai do fluxo diário (`carga_mapa/fluxos/
+  carga_diaria.yaml.tftpl`), que passa de 13 para 12 tarefas. Na prova de 17/11/2026, 22 de 100 portais recusaram o
+  pedido vindo da nuvem (HTTP 403), e o site que recusa fica marcado em `meta` e não é tentado de novo. A rodada de
+  18/11/2026 às 06:00 leria até 600 prefeituras da Virgínia e gastaria as prefeituras ainda não tentadas, que a prova
+  das regiões (a mesma leitura saindo da Virgínia e de São Paulo) precisa.
+- O leitor do PNCP (`carga_pncp_assinatura`) e as outras 11 tarefas continuam como estavam. O job do portal continua
+  na imagem `carga-mapa-fontes:0.5.10` e roda à mão. Sem imagem nova e sem etiqueta: a subida é só o `terraform apply`
+  no arquivo do fluxo diário e no fluxo diário.
+
 ## v0.5.10, 17/11/2026
 
 - A etiqueta leva as duas seções "Sem tag" abaixo, das PRs #37 e #38, que entraram na main depois da v0.5.9: os dois
