@@ -96,6 +96,28 @@ def produtos(caminho: Path | None = None) -> dict[str, dict]:
     return itens
 
 
+def produtos_com_trava(caminho: Path | None = None) -> tuple[str, ...]:
+    """Os produtos em que a trava da venda recusa os cargos de envio.PAPEIS_FORA_DA_VENDA, na ordem do arquivo.
+
+    É a lista [trava_da_venda] produtos do catálogo instancias/produtos.toml. A lista vazia é aceita e deixa a trava
+    só na mensagem sem produto. A lista ausente, o item que não é texto, o produto fora do catálogo e o produto
+    repetido levantam ConfigError, para a trava nunca abrir por um erro de digitação."""
+    arquivo = Path(caminho or CATALOGO_PRODUTOS)
+    with open(arquivo, "rb") as aberto:
+        dados = tomllib.load(aberto)
+    secao = dados.get("trava_da_venda")
+    lista = secao.get("produtos") if isinstance(secao, dict) else None
+    if not isinstance(lista, list) or not all(isinstance(item, str) for item in lista):
+        raise ConfigError(f"{arquivo}: falta [trava_da_venda] produtos, uma lista de identificadores do catalogo")
+    catalogo = produtos(arquivo)
+    fora = [item for item in lista if item not in catalogo]
+    if fora:
+        raise ConfigError(f"{arquivo}: [trava_da_venda] produtos cita {', '.join(fora)}, que nao esta no catalogo")
+    if len(set(lista)) != len(lista):
+        raise ConfigError(f"{arquivo}: [trava_da_venda] produtos repete um produto")
+    return tuple(lista)
+
+
 def _recusar_segredo(dados: dict, origem: str) -> None:
     """Na seção [segredos] só entra nome de variável. Fora dela, chave com nome suspeito não tem valor."""
     for chave, valor in dados.get("segredos", {}).items():
