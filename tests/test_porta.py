@@ -157,6 +157,53 @@ def test_leitor_novo_passa_captura(novo_banco_url, tmp_path):
     con.close()
 
 
+def _sem_rodada_das_oito(con):
+    """A ordem saiu da rodada do leitor: nenhuma linha de runs do job levantamento."""
+    return con.execute("SELECT COUNT(*) FROM runs WHERE job = 'levantamento'").fetchone()[0] == 0
+
+
+def test_leitor_de_assinatura_do_pncp_ordena_a_porta_na_mesma_rodada(pasta_dados, novo_banco_url, capsys):
+    """A porta de licitação que o leitor do PNCP acha sai com ordem, à frente do cadastro da Receita, sem esperar a
+    rodada das 08:00. A rede e o texto dos editais são os simulados de tests/test_pncp_assinatura.py."""
+    from contato.jobs import carga_pncp_assinatura
+    from tests.test_carga_pncp_assinatura import _banco_com_prefeituras
+    from tests.test_pncp_assinatura import TEXTOS, _api_de_editais, _rede
+
+    caminho = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+    argv = ["--instancia", "venda", "--banco", str(caminho), "--ate", "2026-10-20", "--dias", "3", "--sem-modelo"]
+    assert carga_pncp_assinatura.main(argv, rede=_rede(_api_de_editais())[0], ler_texto=TEXTOS.get) == 0
+    saida = capsys.readouterr().out
+    con = db.conectar("venda", caminho)
+    licitacao = con.execute("SELECT id, cnpj_orgao, ordem FROM porta WHERE origem = 'pncp' AND setor = 'licitacao'").fetchone()
+    assert licitacao["ordem"] == 1  # o degrau licitacao vem antes do institucional da Receita
+    ordens = [p["ordem"] for p in con.execute("SELECT ordem FROM porta WHERE cnpj_orgao = %s ORDER BY ordem",
+                                               (licitacao["cnpj_orgao"],))]
+    assert ordens == list(range(1, len(ordens) + 1))
+    assert con.execute("SELECT COUNT(*) FROM porta WHERE ordem IS NULL").fetchone()[0] == 0
+    assert _sem_rodada_das_oito(con)
+    con.close()
+    assert "depois de carga_pncp_assinatura: 1 portas novas em ordem" in saida
+
+
+def test_leitor_do_portal_da_prefeitura_ordena_as_portas_na_mesma_rodada(pasta_dados, novo_banco_url, capsys):
+    """O telefone, o e-mail e o formulário que o leitor do portal acha saem com ordem na própria rodada. As páginas são
+    as gravadas de tests/fixtures (o portal de Reduto), lidas sem rede."""
+    from contato.jobs import carga_portal_prefeitura
+    from tests.test_carga_portal_prefeitura import _banco_com_prefeituras, _leitor_gravado
+
+    caminho = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+    argv = ["--instancia", "venda", "--banco", str(caminho), "--max-orgaos", "1", "--sem-modelo", "--trabalhadores", "1"]
+    assert carga_portal_prefeitura.main(argv, leitor=_leitor_gravado("reduto")) == 0
+    saida = capsys.readouterr().out
+    con = db.conectar("venda", caminho)
+    do_site = con.execute("SELECT COUNT(*) AS todas, COUNT(ordem) AS com_ordem FROM porta WHERE origem = 'site_prefeitura'").fetchone()
+    assert do_site["todas"] > 0 and do_site["com_ordem"] == do_site["todas"]
+    assert con.execute("SELECT COUNT(*) FROM porta WHERE ordem IS NULL").fetchone()[0] == 0
+    assert _sem_rodada_das_oito(con)
+    con.close()
+    assert "depois de carga_portal_prefeitura:" in saida
+
+
 def test_captura_seguinte_encaixa_a_porta_nova(duas_portas):
     con = duas_portas
     with db.escrever(con):

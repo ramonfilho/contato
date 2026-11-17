@@ -11,7 +11,7 @@ edital mais recente é baixado e lido pela regra. Quando a regra falha, a janela
 --sem-modelo, sem a chave anthropic da instância ou com o gestor de limite fechado.
 Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
 pncp_assinatura.ultima_data em meta, e uma linha em runs com os tokens e o custo do modelo, gravados mesmo quando a
-rodada cai no meio. O partido não roda este job:
+rodada cai no meio. O job está em levantamento.JOBS_DE_CAPTURA, então a porta nova sai da rodada já com ordem. O partido não roda este job:
 quem assina edital é agente público, e o partido não carrega agente público (contato/envio.py).
 """
 from __future__ import annotations

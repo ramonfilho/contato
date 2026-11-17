@@ -12,7 +12,8 @@ WhatsApp e formulário. Cada site tem pausa de 1 segundo entre pedidos e limite 
 vai ao Haiku 5.5 num trecho de 2 KB, salvo com --sem-modelo, sem a chave anthropic da instância ou com o gestor de
 limite fechado.
 Saída: orgao.site e orgao.horario_atendimento, uma pessoa por titular (fonte portal, com o órgão e sem ibge), as portas
-(origem site_prefeitura) e uma linha em runs com os tokens e o custo do modelo. O partido não roda este job: o titular de
+(origem site_prefeitura), já com ordem porque o job está em levantamento.JOBS_DE_CAPTURA, e uma linha em runs com os
+tokens e o custo do modelo. O partido não roda este job: o titular de
 secretaria é agente público, e o partido não carrega agente público (contato/envio.py).
 """
 from __future__ import annotations
