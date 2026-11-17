@@ -454,6 +454,35 @@ def test_fluxo_diario_respeita_a_ordem_que_a_carga_pede_e_o_sapl_cobre_as_27_ufs
     assert tarefas["reserva_pncp"]["invocation_type"] == "Event"
 
 
+def test_fluxo_diario_roda_os_dois_leitores_de_pessoa_depois_do_dom_amm_com_teto_de_prefeituras():
+    from contato.jobs import levantamento
+
+    tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
+    jobs = PASTA.parent / "contato" / "jobs"
+    opcao = re.compile(r'add_argument\(\s*"(--[a-z-]+)"')
+    comuns = set(opcao.findall((jobs / "base.py").read_text(encoding="utf-8")))
+    # a prova de 17/11/2026 na nuvem, uma rodada de cada leitor: o do PNCP gastou 893 s na consulta das compras de 45
+    # dias e 4,44 s por prefeitura (200 em 888 s), e o do portal 1,83 s por prefeitura (100 em 183 s), sem parte fixa
+    medido = {"carga_pncp_assinatura": (893, 4.44), "carga_portal_prefeitura": (0, 1.83)}
+    for nome, (fixo_s, por_prefeitura_s) in medido.items():
+        tarefa = tarefas[nome]
+        comando = tarefa["overrides"]["containerOverrides"][0]["command"]
+        # o leitor é um job do pacote contato e entra direto, porque o carga_mapa.fontes só conhece as fontes de download
+        assert comando[:3] == ["python", "-m", f"contato.jobs.{nome}"]
+        assert nome in levantamento.JOBS_DE_CAPTURA  # a porta nova sai da rodada já com ordem
+        assert len(comando) % 2 == 1
+        opcoes = dict(zip(comando[3::2], comando[4::2]))
+        assert opcoes["--instancia"] == "venda" and opcoes["--uf"] == "MG"
+        # a opção que o job não conhece derruba o contêiner no argparse, com código 2, antes da primeira linha em runs
+        assert set(opcoes) <= comuns | set(opcao.findall((jobs / f"{nome}.py").read_text(encoding="utf-8")))
+        # o MWAA Serverless dá 1 hora por tarefa: pela medida, o teto de prefeituras cabe em 40 minutos, com 20 de folga
+        assert int(opcoes["--max-orgaos"]) > 0
+        assert fixo_s + int(opcoes["--max-orgaos"]) * por_prefeitura_s <= 40 * 60
+        assert tarefa["dependencies"] == ["dom_amm"]
+    # as tabelas derivadas do dbt são visões, então o dbt não espera os leitores e o leitor que falha não segura o dbt
+    assert tarefas["dbt"]["dependencies"] == ["dom_amm"]
+
+
 def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
     tarefas = _fluxo("carga_mensal.yaml.tftpl")["carga_mapa_mensal"]["tasks"]
     # uma tarefa só: a Receita passa de 1 hora (o teto da tarefa no MWAA Serverless) e o serviço ignora trigger_rule,
