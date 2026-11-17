@@ -36,8 +36,12 @@ from contato.jobs import base
 NOME = "levantamento"
 
 # Os jobs de captura de hoje e os já desenhados no roadmap. Um leitor novo (3.2 a 3.5) que rode como job próprio
-# entra aqui ou passa captura=True para base.executar.
-JOBS_DE_CAPTURA = ("carga_fontes", "busca_individual", "varredura")
+# entra aqui ou passa captura=True para base.executar. Os dois leitores que já rodam como job próprio são o das
+# assinaturas dos editais do PNCP (a porta de licitação) e o do portal da prefeitura (telefone, e-mail e formulário).
+# O leitor do diário da AMM roda dentro da carga_fontes.
+JOBS_DE_CAPTURA = (
+    "carga_fontes", "busca_individual", "varredura", "carga_pncp_assinatura", "carga_portal_prefeitura",
+)
 
 # Os degraus do Permaneo, na ordem do desenho A.1. O que não cabe em nenhum (o prefeito, o vereador, a porta de
 # equipe sem setor) vem depois do formulário, e a pessoa que deixou o cargo vem por último.

@@ -2,6 +2,14 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 17/11/2026 (branch captura/levantamento-leitores)
+
+- Os leitores `carga_pncp_assinatura` e `carga_portal_prefeitura` entram em `levantamento.JOBS_DE_CAPTURA`, então o
+  molde chama `levantamento.ordenar_pendentes` no fim da rodada deles, como já fazia na `carga_fontes`. Antes, a porta
+  de licitação do edital e o telefone, o e-mail e o formulário do site ficavam com `ordem` nula até a rodada das 08:00,
+  e nesse intervalo a escolha da próxima porta os punha no fim da fila do órgão. Nenhuma regra de ordem mudou. Os dois
+  testes novos em `tests/test_porta.py` rodam cada leitor com fixture e conferem a ordem na mesma rodada.
+
 ## Sem tag, 16/11/2026 (branch envio/pede-codigo-ciclo-comum)
 
 - O pedido de código da plataforma (classe `conta` em `envio.marcar_falha`) passa a seguir o ciclo do erro comum:
