@@ -865,6 +865,8 @@ def test_levantar_sem_edital_e_com_rede_caida(abrir_banco):
     resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 20), fim=date(2026, 10, 20), modalidades=(6,),
                            rede=_rede(api)[0], usar_modelo=False, ler_texto=TEXTOS.get)
     assert resultado["sem_edital"] == 2 and resultado["pessoas"] == 0
+    hoje = comum.hoje()
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {ABADIA: f"{hoje} sem_edital", ABAETE: f"{hoje} sem_edital"}
 
     def caido(url, limite_s, maximo_bytes):
         if url.endswith("/arquivos"):
@@ -874,3 +876,52 @@ def test_levantar_sem_edital_e_com_rede_caida(abrir_banco):
     resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 20), fim=date(2026, 10, 20), modalidades=(6,),
                            rede=_rede(caido, tentativas=2)[0], usar_modelo=False, ler_texto=TEXTOS.get)
     assert resultado["falha_rede"] == 2 and resultado["pedidos_perdidos"] == 2
+    assert resultado["do_fim_da_fila"] == 2
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {ABADIA: f"{hoje} falha_rede", ABAETE: f"{hoje} falha_rede"}
+
+
+SEM_ASSINATURA = "{cidade}, 20 de outubro de 2026\n\nsem assinatura legivel\n"
+
+
+def test_prefeitura_sem_pessoa_vai_para_o_fim_da_fila_com_a_data_da_tentativa(abrir_banco):
+    """Abadia tem o CNPJ menor e o edital dela não dá pessoa. Com o teto de 1 prefeitura por rodada, a ordem do CNPJ lia
+    Abadia de novo em toda rodada e nunca chegava em Abaeté."""
+    con = abrir_banco("venda")
+    textos = {b"%PDF-" + ABADIA.encode(): SEM_ASSINATURA.format(cidade="Abadia dos Dourados"),
+              b"%PDF-" + ABAETE.encode(): _texto("caratinga_2026_210")}
+    argumentos = dict(inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,), max_orgaos=1, usar_modelo=False)
+    hoje = comum.hoje()
+
+    def lidos():
+        return {x[0] for x in con.execute("SELECT cnpj_orgao FROM pessoa WHERE fonte = 'pncp'")}
+
+    primeira = p.levantar(con, "venda", VARIAVEL, rede=_rede(_api_de_editais())[0], ler_texto=textos.get, **argumentos)
+    assert (primeira["orgaos_lidos"], primeira["sem_assinatura"], primeira["do_fim_da_fila"]) == (1, 1, 0)
+    assert lidos() == set()
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {ABADIA: f"{hoje} sem_assinatura"}
+    # a rodada seguinte lê Abaeté, que ainda não tinha sido tentada, e deixa Abadia para o fim
+    segunda = p.levantar(con, "venda", VARIAVEL, rede=_rede(_api_de_editais())[0], ler_texto=textos.get, **argumentos)
+    assert (segunda["orgaos_lidos"], segunda["pessoas"], segunda["do_fim_da_fila"]) == (1, 1, 0)
+    assert lidos() == {ABAETE}
+    # sem mais ninguém na frente, a rodada volta em Abadia, e a data da tentativa continua gravada
+    terceira = p.levantar(con, "venda", VARIAVEL, rede=_rede(_api_de_editais())[0], ler_texto=textos.get, **argumentos)
+    assert (terceira["ja_lidos"], terceira["orgaos_lidos"], terceira["do_fim_da_fila"]) == (1, 1, 1)
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {ABADIA: f"{hoje} sem_assinatura"}
+    # quando o edital de Abadia passa a dar pessoa, ela sai do fim da fila
+    textos[b"%PDF-" + ABADIA.encode()] = _texto("caratinga_2026_210")
+    quarta = p.levantar(con, "venda", VARIAVEL, rede=_rede(_api_de_editais())[0], ler_texto=textos.get, **argumentos)
+    assert (quarta["orgaos_lidos"], quarta["pessoas"], quarta["do_fim_da_fila"]) == (1, 1, 1)
+    assert lidos() == {ABADIA, ABAETE} and comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {}
+
+
+def test_no_fim_da_fila_a_tentativa_mais_antiga_vem_primeiro(abrir_banco):
+    con = abrir_banco("venda")
+    with p.db.escrever(con):
+        for cnpj, valor in ((ABADIA, "2026-10-19 sem_assinatura"), (ABAETE, "2026-10-18 sem_edital")):
+            con.execute("INSERT INTO meta (chave, valor) VALUES (%s, %s)", (f"pncp_assinatura.tentativa.{cnpj}", valor))
+    textos = {b"%PDF-" + cnpj.encode(): _texto("caratinga_2026_210") for cnpj in (ABADIA, ABAETE)}
+    resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,),
+                           max_orgaos=1, usar_modelo=False, rede=_rede(_api_de_editais())[0], ler_texto=textos.get)
+    assert (resultado["orgaos_lidos"], resultado["do_fim_da_fila"]) == (1, 1)
+    assert {x[0] for x in con.execute("SELECT cnpj_orgao FROM pessoa WHERE fonte = 'pncp'")} == {ABAETE}
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {ABADIA: "2026-10-19 sem_assinatura"}

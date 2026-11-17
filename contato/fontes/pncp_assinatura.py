@@ -22,6 +22,9 @@ Processamento:
 Saída: pessoa (fonte pncp, com cnpj_orgao e sem ibge) e a porta de e-mail do órgão com setor licitacao. Rodar de novo
 atualiza as linhas sem duplicar, e o órgão cujo edital mais recente já foi lido não é baixado de novo. A porta que o
 órgão já tinha por outra origem (a Receita, com setor institucional) fica como estava.
+A fila: a prefeitura em que a tentativa não deu pessoa (sem edital, sem assinatura ou com a rede caída) fica com o
+dia e o motivo em meta (pncp_assinatura.tentativa.<cnpj>) e vai para o fim da fila da rodada seguinte, atrás das que
+nunca ficaram sem pessoa (comum.fila).
 """
 from __future__ import annotations
 
@@ -83,6 +86,7 @@ PRECO_ENTRADA_USD_MTOK = 0.10
 PRECO_SAIDA_USD_MTOK = 0.50
 JANELA_BYTES = 2048
 SEGREDO = "anthropic"
+CHAVE_META = "pncp_assinatura"  # o prefixo das chaves deste leitor em meta
 INSTRUCAO_MODELO = (
     "Você lê um trecho de edital de licitação de uma prefeitura brasileira. Devolva quem assina o edital: o nome de "
     "cada pessoa exatamente como está escrito no trecho e o cargo escrito junto do nome. Ignore carimbo de assinatura "
@@ -1194,7 +1198,9 @@ def levantar(
     modelo: Callable[..., list[Assinatura]] = assinaturas_pelo_modelo,
 ) -> dict[str, Any]:
     """Consulta as compras da UF, baixa o edital mais recente de cada prefeitura do banco, lê as assinaturas e grava.
-    `max_orgaos` conta só as prefeituras baixadas nesta rodada: a já lida numa rodada anterior não gasta a cota."""
+    `max_orgaos` conta só as prefeituras baixadas nesta rodada: a já lida numa rodada anterior não gasta a cota. A
+    prefeitura que ficou sem pessoa numa rodada anterior é tentada por último (comum.fila), e a que fica sem pessoa
+    nesta rodada ganha o dia e o motivo em meta."""
     rede = rede or Rede(pausa_s=0.3)
     uso = uso if uso is not None else UsoModelo()
     alvo = prefeituras(con, uf)
@@ -1208,8 +1214,10 @@ def levantar(
         "janelas_partidas": coleta.janelas_partidas, "janelas_perdidas": len(coleta.perdas), "orgaos_lidos": 0,
         "ja_lidos": 0, "sem_edital": 0, "falha_rede": 0, "por_regra": 0, "pelo_modelo": 0, "sem_assinatura": 0,
         "pessoas": 0, "portas_email": 0, "portas_de_outra_origem": 0, "emails_pulados": {}, "bytes_baixados": 0,
+        "do_fim_da_fila": 0,
     }
-    for cnpj in sorted(por_orgao):
+    tentativas = comum.tentativas_sem_pessoa(con, CHAVE_META)
+    for cnpj in comum.fila(por_orgao, tentativas):
         if max_orgaos and contagem["orgaos_lidos"] >= max_orgaos:
             break
         compras = por_orgao[cnpj]
@@ -1218,14 +1226,17 @@ def levantar(
             contagem["ja_lidos"] += 1
             continue
         contagem["orgaos_lidos"] += 1
+        contagem["do_fim_da_fila"] += cnpj in tentativas
         try:
             edital = baixar_edital(rede, cnpj, compras, ler_texto=ler_texto)
         except (FalhaDeRede, urllib.error.HTTPError) as erro:
             LOG.warning("%s (%s): edital nao veio: %s", alvo[cnpj], cnpj, erro)
             contagem["falha_rede"] += 1
+            comum.gravar_tentativa(con, CHAVE_META, cnpj, "falha_rede")
             continue
         if edital is None:
             contagem["sem_edital"] += 1
+            comum.gravar_tentativa(con, CHAVE_META, cnpj, "sem_edital")
             continue
         contagem["bytes_baixados"] += edital.bytes
         assinaturas = sem_nome_da_cidade(ler_assinaturas(edital.texto), alvo[cnpj], cidades_uf)
@@ -1243,8 +1254,12 @@ def levantar(
         gravado = gravar(con, cnpj, assinaturas, email.endereco, edital.url, instancia)
         for chave in ("pessoas", "portas_email", "portas_de_outra_origem"):
             contagem[chave] += gravado[chave]
+        if not assinaturas:
+            comum.gravar_tentativa(con, CHAVE_META, cnpj, "sem_assinatura")
+        elif cnpj in tentativas:
+            comum.gravar_tentativa(con, CHAVE_META, cnpj, comum.TENTATIVA_OK)  # deu pessoa: sai do fim da fila
     with db.escrever(con):
-        comum.gravar_marca(con, "pncp_assinatura", fim.isoformat())
+        comum.gravar_marca(con, CHAVE_META, fim.isoformat())
         comum.gravar_contagem(con, "pncp_assinatura.prefeituras_com_compra", len(por_orgao))
     contagem.update({
         "pedidos": rede.pedidos, "tentativas_extra": rede.tentativas_extra, "pedidos_perdidos": rede.falhas,

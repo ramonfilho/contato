@@ -4,6 +4,13 @@
 # Regra: o identificador nunca muda depois que existe oportunidade com ele. Produto novo entra no fim.
 # Só a venda usa este arquivo. No partido, oportunidade.produto é sempre nulo.
 
+# A implantação (17/11/2026): cada produto diz, no campo implantacao, que o curso de treinamento de como usar vem dentro
+# da implantação. A frase é a da página das Câmaras, e diz o mesmo que a abertura da seção 3 do portfólio de prefeituras
+# v2, o bloco de proposta dos modelos de prefeitura e o argumento de venda 17. O curso fica dentro da implantação em vez
+# de ser serviço à parte, então ele não tem preço nem prazo próprios. O campo não diz o formato, a duração nem quem dá
+# o curso, porque nada disso foi definido. Vale para os doze produtos da Bring Data e para o produto representado. O
+# teste de tests/test_conserto_banco.py confere a frase em todo produto.
+
 # A trava da venda por produto (contato/envio.py, PAPEIS_FORA_DA_VENDA): o envio recusa governador, vice-governador,
 # senador, os três deputados, presidente e vice-presidente só na mensagem de um produto desta lista, e na mensagem sem
 # produto. A decisão de 16/11/2026 põe na lista os sistemas de Câmara e de prefeitura. Enquanto essa lista não é
@@ -20,64 +27,77 @@ produtos = [
 nome = "Atendimento ao cidadão no WhatsApp e no portal"
 secao_v2 = "3.1"
 quem_compra = ["prefeitura"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.ouvidoria]
 nome = "Ouvidoria, e-SIC e pesquisa de satisfação"
 secao_v2 = "3.2"
 quem_compra = ["prefeitura"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.contribuinte]
 nome = "Módulo do contribuinte (Fazenda)"
 secao_v2 = "3.3"
 quem_compra = ["prefeitura"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.lembrete_consulta]
 nome = "Lembrete e confirmação de consulta (Saúde)"
 secao_v2 = "3.4"
 quem_compra = ["fundo_saude"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.saae]
 nome = "Atendimento do SAAE (água e esgoto)"
 secao_v2 = "3.5"
 quem_compra = ["saae"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.camara]
 nome = "Atendimento da Câmara Municipal"
 secao_v2 = "3.6"
 quem_compra = ["camara"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.rpps]
 nome = "Atendimento do instituto de previdência (RPPS)"
 secao_v2 = "3.7"
 quem_compra = ["rpps"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.transitolandia]
 nome = "Transitolândia (produto da Engetran, representado pela Bring Data)"
 secao_v2 = "3.8"
 quem_compra = ["prefeitura"]
 no_roadmap = false                   # A.12 do desenho de 21/10: fora do roadmap, fica no catálogo
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.central_voz]
 nome = "Central de voz com IA (telefone)"
 secao_v2 = "3.9"
 quem_compra = ["prefeitura", "camara", "saae", "fundo_saude"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.ata_legislativa]
 nome = "Ata, transcrição e redação legislativa da Câmara por IA"
 secao_v2 = "3.10"
 quem_compra = ["camara"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.protocolo]
 nome = "Plataforma de atendimento, protocolo e processo digital"
 secao_v2 = "3.11"
 quem_compra = ["prefeitura", "camara"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.plataforma_contribuinte]
 nome = "Plataforma do contribuinte e cobrança (IPTU, ISS e dívida ativa)"
 secao_v2 = "3.12"
 quem_compra = ["prefeitura"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.assistente_servidor]
 nome = "Assistente do servidor (IA interna)"
 secao_v2 = "3.13"
 quem_compra = ["prefeitura", "camara"]
+implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."

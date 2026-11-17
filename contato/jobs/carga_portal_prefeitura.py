@@ -8,7 +8,9 @@ Processamento: contato/fontes/portal_prefeitura.py. Para cada prefeitura sem sit
 endereços em ordem (www.<cidade>.mg.gov.br, <cidade>.mg.gov.br, as variações sem conectivo, com hífen, prefeitura<cidade>,
 pm<cidade> e <cidade>.com.br), acha a página de secretarias e a de contato e extrai nome, pasta, telefone, e-mail,
 WhatsApp e formulário. Cada site tem pausa de 1 segundo entre pedidos e limite de tempo. O site que bloqueia (401, 403,
-429 ou página de desafio) fica registrado como bloqueado em meta e não é tentado de novo. A página que a regra não leu
+429 ou página de desafio) fica registrado como bloqueado em meta e não é tentado de novo. A prefeitura em que nenhum
+endereço abriu ganha o dia e o motivo em meta (portal_prefeitura.tentativa.<cnpj>) e, na rodada seguinte, é tentada
+depois de todas as outras, para não gastar o --max-orgaos na frente das que ainda não foram lidas. A página que a regra não leu
 vai ao Haiku 5.5 num trecho de 2 KB, salvo com --sem-modelo, sem a chave anthropic da instância ou com o gestor de
 limite fechado.
 Saída: orgao.site e orgao.horario_atendimento, uma pessoa por titular (fonte portal, com o órgão e sem ibge), as portas

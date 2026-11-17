@@ -8,7 +8,9 @@ pública do PNCP. O job usa a rede.
 Processamento: contato/fontes/pncp_assinatura.py. A consulta das compras dos últimos --dias dias é fatiada em janelas de
 --fatia-dias dias, com nova tentativa e espera crescente em cada pedido. Para cada prefeitura com compra na janela, o
 edital mais recente é baixado e lido pela regra. Quando a regra falha, a janela de 2 KB vai ao Haiku 5.5, salvo com
---sem-modelo, sem a chave anthropic da instância ou com o gestor de limite fechado.
+--sem-modelo, sem a chave anthropic da instância ou com o gestor de limite fechado. A prefeitura que fica sem pessoa
+ganha o dia e o motivo em meta (pncp_assinatura.tentativa.<cnpj>) e, na rodada seguinte, é tentada depois de todas as
+outras, para não gastar o --max-orgaos na frente das que ainda não foram lidas.
 Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
 pncp_assinatura.ultima_data em meta, e uma linha em runs com os tokens e o custo do modelo, gravados mesmo quando a
 rodada cai no meio. O job está em levantamento.JOBS_DE_CAPTURA, então a porta nova sai da rodada já com ordem. O partido não roda este job:

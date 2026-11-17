@@ -12,6 +12,7 @@ from psycopg import sql
 
 from carga_mapa import permissoes
 from contato import db
+from contato.fontes import comum
 from contato.jobs import base
 
 
@@ -88,4 +89,16 @@ def test_restrito_grava_municipio_e_meta_mas_nao_apaga_nem_cria_tabela(url_carga
         con.execute("CREATE TABLE nova_tabela (x int)")
     con.execute(f'CREATE VIEW "{derivado}".visao_teste AS SELECT count(*) AS n FROM municipio')
     assert con.execute(f'SELECT n FROM "{derivado}".visao_teste').fetchone()[0] == 1
+    con.close()
+
+
+def test_restrito_grava_e_troca_a_tentativa_sem_pessoa_dos_leitores(url_carga):
+    """A marca da fila dos leitores (meta.<leitor>.tentativa.<cnpj>) só pede leitura, inserção e atualização em meta."""
+    url_carga, _ = url_carga
+    con = db.conectar_restrito("venda", url_carga)
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000001000101", "sem_edital")
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000001000101", "sem_assinatura")
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {"18000001000101": f"{comum.hoje()} sem_assinatura"}
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000001000101", comum.TENTATIVA_OK)
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {}
     con.close()

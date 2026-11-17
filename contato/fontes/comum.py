@@ -9,7 +9,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from contato import db
@@ -139,6 +139,42 @@ def gravar_contagem(con: db.Conexao, chave: str, valor: int) -> None:
 
 def hoje() -> str:
     return db.agora_iso()[:10]
+
+
+# A fila dos dois leitores de pessoa (pncp_assinatura e portal_prefeitura). A prefeitura em que a tentativa não deu
+# pessoa fica com o dia e o motivo em meta, na chave <fonte>.tentativa.<cnpj>, e a rodada seguinte só chega nela depois
+# de todas as que nunca ficaram sem pessoa. Na primeira rodada da nuvem, em 17/11/2026, 20 das 200 prefeituras do PNCP
+# e 12 das 100 do portal ficaram sem pessoa. Na ordem do CNPJ elas voltavam todo dia para a frente da fila e gastavam o
+# teto de prefeituras da rodada (--max-orgaos) antes das que ainda não tinham sido lidas.
+TENTATIVA_OK = "ok"
+
+
+def tentativas_sem_pessoa(con: db.Conexao, fonte: str) -> dict[str, str]:
+    """{cnpj: "AAAA-MM-DD motivo"} das prefeituras em que a última tentativa da fonte não deu pessoa."""
+    prefixo = f"{fonte}.tentativa."
+    saida: dict[str, str] = {}
+    for linha in con.execute("SELECT chave, valor FROM meta WHERE starts_with(chave, %s)", (prefixo,)):
+        if not linha[1].endswith(f" {TENTATIVA_OK}"):
+            saida[linha[0][len(prefixo):]] = linha[1]
+    return saida
+
+
+def gravar_tentativa(con: db.Conexao, fonte: str, cnpj: str, motivo: str) -> None:
+    """meta.<fonte>.tentativa.<cnpj> = "AAAA-MM-DD motivo": o dia da última tentativa e por que ela não deu pessoa.
+
+    O motivo TENTATIVA_OK tira a prefeitura do fim da fila, quando uma tentativa posterior dá pessoa. A linha é
+    trocada e nunca apagada, porque o usuário restrito da nuvem não apaga linha (carga_mapa/permissoes.py)."""
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            (f"{fonte}.tentativa.{cnpj}", f"{hoje()} {motivo}"),
+        )
+
+
+def fila(cnpjs: Iterable[str], tentativas: Mapping[str, str]) -> list[str]:
+    """A ordem em que a rodada tenta as prefeituras: primeiro as que nunca ficaram sem pessoa, na ordem do CNPJ, e
+    depois as que ficaram, da tentativa mais antiga para a mais nova."""
+    return sorted(cnpjs, key=lambda cnpj: (tentativas.get(cnpj, "")[:10], cnpj))
 
 
 PADRAO_SO_DIGITOS = re.compile(r"\D")
