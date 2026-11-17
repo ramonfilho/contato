@@ -725,3 +725,34 @@ def test_a_imagem_e_o_terraform_levam_a_gravacao_da_compra():
     assert re.search(r'variable "funcao_banco" \{[^}]*default\s*=\s*"contato-venda-banco"', variaveis, re.DOTALL)
     assert laco.config_do_ambiente({"CARGA_FUNCAO_BANCO": "contato-venda-banco"}).funcao_banco == "contato-venda-banco"
     assert laco.config_do_ambiente({}).funcao_banco == ""
+
+
+# ---------- o pdftotext na imagem da varredura (17/11/2026) ----------
+
+def _alvo_do_dockerfile(nome: str) -> str:
+    """O trecho do Dockerfile de um alvo, do FROM dele até o FROM seguinte, com a linha quebrada por barra emendada."""
+    texto = (PASTA / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+    alvos = [alvo for alvo in re.split(r"(?m)^(?=FROM\s)", texto) if re.match(rf"FROM\s+\S+\s+AS\s+{nome}\b", alvo)]
+    assert len(alvos) == 1, nome
+    return alvos[0]
+
+
+def test_imagem_da_varredura_instala_o_pdftotext_que_o_leitor_do_pncp_chama():
+    # O leitor do PNCP (contato/fontes/pncp_assinatura.py) tira o texto do edital em PDF pelo pdftotext. No Debian da
+    # python:3.13-slim o programa vem do pacote poppler-utils, em /usr/bin/pdftotext. A imagem 0.5.8 nasceu sem ele, e
+    # nela o texto_pdf devolve vazio: o edital em PDF conta como "sem_edital" e a rodada não grava pessoa nem porta.
+    alvo = _alvo_do_dockerfile("fontes")
+    assert alvo.startswith("FROM python:3.13-slim AS fontes")
+    comandos = [linha for linha in alvo.splitlines() if linha.startswith("RUN ") and "apt-get install" in linha]
+    assert comandos, "o alvo fontes não instala pacote do sistema"
+    instalados = {
+        palavra
+        for comando in comandos
+        for trecho in re.findall(r"apt-get install\s+([^&;]+)", comando)
+        for palavra in trecho.split() if not palavra.startswith("-")
+    }
+    assert "poppler-utils" in instalados
+    # a imagem slim nasce sem a lista de pacotes, então a instalação só acha o pacote depois do apt-get update
+    assert all(re.search(r"apt-get update\s+&&\s+apt-get install", comando) for comando in comandos)
+    # a Lambda do laço não lê edital e continua sem pacote do sistema
+    assert "apt-get" not in _alvo_do_dockerfile("laco")
