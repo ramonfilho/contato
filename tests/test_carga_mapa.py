@@ -454,7 +454,7 @@ def test_fluxo_diario_respeita_a_ordem_que_a_carga_pede_e_o_sapl_cobre_as_27_ufs
     assert tarefas["reserva_pncp"]["invocation_type"] == "Event"
 
 
-def test_fluxo_diario_roda_os_dois_leitores_de_pessoa_depois_do_dom_amm_com_teto_de_prefeituras():
+def test_fluxo_diario_roda_o_leitor_do_pncp_depois_do_dom_amm_e_deixa_o_do_portal_fora():
     from contato.jobs import levantamento
 
     tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
@@ -463,7 +463,13 @@ def test_fluxo_diario_roda_os_dois_leitores_de_pessoa_depois_do_dom_amm_com_teto
     comuns = set(opcao.findall((jobs / "base.py").read_text(encoding="utf-8")))
     # a prova de 17/11/2026 na nuvem, uma rodada de cada leitor: o do PNCP gastou 893 s na consulta das compras de 45
     # dias e 4,44 s por prefeitura (200 em 888 s), e o do portal 1,83 s por prefeitura (100 em 183 s), sem parte fixa
-    medido = {"carga_pncp_assinatura": (893, 4.44), "carga_portal_prefeitura": (0, 1.83)}
+    # o leitor do portal saiu do fluxo em 17/11/2026 (22 de 100 portais recusaram o pedido vindo da nuvem), e volta
+    # com a medida dele (1,83 s por prefeitura, sem parte fixa) depois da prova das regiões
+    medido = {"carga_pncp_assinatura": (893, 4.44)}
+    assert "carga_portal_prefeitura" not in tarefas
+    assert not any("carga_portal_prefeitura" in " ".join(t["overrides"]["containerOverrides"][0]["command"])
+                   for t in tarefas.values() if "overrides" in t)
+    assert "carga_portal_prefeitura" in levantamento.JOBS_DE_CAPTURA  # o job continua existindo e roda à mão
     for nome, (fixo_s, por_prefeitura_s) in medido.items():
         tarefa = tarefas[nome]
         comando = tarefa["overrides"]["containerOverrides"][0]["command"]
