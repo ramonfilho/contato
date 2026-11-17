@@ -2,6 +2,31 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 17/11/2026 (branch carga/leitores-no-fluxo-diario)
+
+- O fluxo diário (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`) ganha duas tarefas depois do `dom_amm`, lado a lado: a
+  `carga_pncp_assinatura` (`--instancia venda --uf MG --max-orgaos 300`) e a `carga_portal_prefeitura` (`--instancia
+  venda --uf MG --max-orgaos 600`). Até aqui nada chamava os dois leitores de pessoa na nuvem. O fluxo passa de 11
+  para 13 tarefas, e o `dbt` continua esperando só o `dom_amm`, porque as tabelas derivadas são visões.
+- O teto de cada leitor sai da prova de 17/11/2026 na revisão 11 da tarefa `carga-mapa-fontes` (imagem 0.5.9), uma
+  rodada de cada. O leitor do PNCP terminou em 1.780,8 s com `--max-orgaos 200`: 893 s na consulta das 7.172 compras
+  de 45 dias e 4,44 s por prefeitura. Ele gravou 228 pessoas e 144 portas de e-mail de licitação, e 749 das 853
+  prefeituras de MG tinham compra na janela. O leitor do portal terminou em 182,8 s com `--max-orgaos 100`: 67 sites
+  abriram, 21 responderam 403 na entrada, 1 respondeu 403 no meio da leitura e 12 não abriram em nenhum dos sete
+  padrões de endereço. Ele gravou 379 pessoas e 561 portas. Por essa medida, 300 prefeituras do PNCP levam perto de
+  37 minutos e 600 do portal perto de 18, dentro da hora que o MWAA Serverless dá a cada tarefa.
+- O que a prova mostrou e esta mudança não conserta. Da nuvem, 22 de 100 portais responderam 403, contra 3 de 40 na
+  amostra de 29/10/2026 do cabeçalho do leitor, feita antes de a tarefa existir na AWS. O site que bloqueia fica
+  marcado em `meta` (`portal_prefeitura.bloqueado.<cnpj>`) e não é tentado de novo, de nenhuma máquina. A prefeitura
+  que não deu pessoa (20 de 200 no PNCP) e a que não abriu (12 de 100 no portal) voltam todo dia na frente da fila, que
+  anda na ordem do CNPJ, e gastam o teto.
+- A tarefa não tem a chave `anthropic`, então os dois leitores rodam só pela regra. Na prova, 13 editais e 15 páginas
+  de secretarias ficaram sem a leitura do modelo.
+- O teste novo em `tests/test_carga_mapa.py` confere o comando, as opções contra o argparse de cada job, a dependência
+  e o teto pela medida da prova, com 20 minutos de folga na hora da tarefa. Ele falha sem as duas tarefas no YAML.
+- Esta mudança não cria etiqueta nem imagem. Na AWS mudam o arquivo do fluxo no S3 e o fluxo `carga-mapa-diario`, por
+  `terraform apply`, e nenhum recurso novo entra.
+
 ## v0.5.9, 17/11/2026
 
 - A etiqueta leva as três seções "Sem tag" abaixo, das PRs #33 a #35, que entraram na main depois da v0.5.8: o segundo
