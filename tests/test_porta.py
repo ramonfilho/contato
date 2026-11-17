@@ -419,12 +419,55 @@ def test_segunda_porta_da_mesma_pessoa_abre_depois_de_falha_de_vez(banco, canal,
         else:
             con.execute("INSERT INTO resposta (mensagem_id, porta_id, remetente, recebida_em, classe) "
                         "VALUES (%s, 1, 'aviso', '2026-11-30T09:20:00-03:00', %s)", (mensagem, falha))
-    # o canal seguinte ao WhatsApp que não entregou é sempre o e-mail: o número sem WhatsApp abre o e-mail da equipe
-    # (porta 3) antes do segundo número do secretário, e no e-mail vale a ordem do levantamento
-    seguinte = 3 if canal == "whatsapp" else 2
-    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("abre", seguinte)
-    envio.registrar(con, porta_id=seguinte, passo="primeira", texto="Bom dia")
-    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("esperando", seguinte)
+    # o número sem WhatsApp abre o segundo número de WhatsApp do secretário antes do e-mail da equipe (decisão de
+    # 17/11/2026), e no e-mail vale a ordem do levantamento: nos dois canais a segunda porta dele é a seguinte
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("abre", 2)
+    envio.registrar(con, porta_id=2, passo="primeira", texto="Bom dia")
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-12-01") == ("esperando", 2)
+
+
+POLITICA = envio.Politica(esperas=(5, 30, 120), esperas_resposta=(5, 30))
+
+
+def _numero_sem_whatsapp(con, porta_id, conta, falha):
+    """A primeira de WhatsApp pela porta, e o aviso de que o número não tem WhatsApp: o 131026 da Meta na hora do envio
+    (falha permanente, a porta vai para falhou) ou a resposta sem_whatsapp depois da mensagem enviada."""
+    if falha == "131026":
+        mensagem = envio.registrar(con, porta_id=porta_id, passo="primeira", texto="Bom dia")
+        envio.marcar_enviando(con, mensagem, conta_id=conta)
+        envio.marcar_falha(con, mensagem, envio.classe_da_falha("whatsapp", falha), falha, politica=POLITICA, agora=SEGUNDA)
+        return
+    mensagem = _envia(con, porta_id, SEGUNDA, conta=conta)
+    with db.escrever(con):
+        con.execute("INSERT INTO resposta (mensagem_id, porta_id, remetente, recebida_em, classe) "
+                    "VALUES (%s, %s, 'aviso', '2026-11-30T09:20:00-03:00', 'sem_whatsapp')", (mensagem, porta_id))
+
+
+@pytest.mark.parametrize("falha", ["131026", "sem_whatsapp"])
+def test_numero_sem_whatsapp_tenta_o_segundo_numero_antes_do_email(banco, falha):
+    """Decisão de 17/11/2026 (escopo da tarefa 7, seção 11.4, item 3, opção b): quando o número de WhatsApp do
+    secretário não tem WhatsApp, o segundo número de WhatsApp dele abre antes do e-mail da equipe. Quando o segundo
+    número também não tem WhatsApp, a vez é do e-mail."""
+    con = banco
+    conta = _secretario_com_duas_portas(con, "whatsapp")
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 1)
+    _numero_sem_whatsapp(con, 1, conta, falha)
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 2)
+    _numero_sem_whatsapp(con, 2, conta, falha)
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 3)
+
+
+@pytest.mark.parametrize("classe, erro", [("espera_24h", "131049"), ("bloqueio", "bloqueada")])
+def test_whatsapp_barrado_do_secretario_abre_o_email_e_nao_o_segundo_numero(banco, classe, erro):
+    """O caminho barrado (a Meta segurou a mensagem, ou a nossa conta foi bloqueada) não diz nada do número dele: a
+    mensagem continua na fila, o segundo número fica de fora pela regra 4 da chave, e o e-mail abre na hora (6a)."""
+    con = banco
+    conta = _secretario_com_duas_portas(con, "whatsapp")
+    mensagem = envio.registrar(con, porta_id=1, passo="primeira", texto="Bom dia")
+    envio.marcar_enviando(con, mensagem, conta_id=conta)
+    envio.marcar_falha(con, mensagem, classe, erro, politica=POLITICA, agora=SEGUNDA)
+    assert envio.recusa(con, 2) is not None
+    assert levantamento.proxima_porta(con, CNPJ, hoje="2026-11-30") == ("abre", 3)
 
 
 def test_prazo_vencido_pula_a_segunda_porta_da_mesma_pessoa(banco):

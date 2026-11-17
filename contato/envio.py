@@ -522,8 +522,9 @@ def _gravar_conferencia(
 # 3- bloqueio: o aviso explícito da plataforma de que a nossa conta foi bloqueada (decisão 5a). A mensagem volta
 #    para a fila sem gastar tentativa, com erro começando por "conta: " e classe_erro nula (a coluna só aceita
 #    passageiro ou permanente), e pausar_canal pausa só o canal dela: toda conta ativa do canal vai para pausada, com
-#    uma linha em bloqueio (acao pausa_canal, fim nulo). O outro canal continua, e o aviso sai na hora, uma vez por
-#    pausa. conferir_bloqueios, que o agendador chama a cada CONFERENCIA_BLOQUEIO_MIN minutos, solta o canal quando
+#    uma linha em bloqueio (acao pausa_canal, fim nulo). No WhatsApp, com o chip da mensagem conhecido, pausa só esse
+#    chip, e o chip reserva continua (decisão de 17/11/2026). O outro canal continua, e o aviso sai na hora, uma vez
+#    por pausa. conferir_bloqueios, que o agendador chama a cada CONFERENCIA_BLOQUEIO_MIN minutos, solta o canal quando
 #    a plataforma mostra a conta liberada. Erro comum não pausa nada.
 # 4- conta: outro erro da nossa conta que não é o aviso explícito de bloqueio (o pedido de código). Pela decisão 5a ele
 #    é erro comum, então segue o ciclo da passageira: espera do TOML, uma tentativa gasta a cada volta e a trava com o
@@ -540,7 +541,9 @@ def _gravar_conferencia(
 # (paradas_por_conta), que o check de abertura do Escritório lista na primeira resposta do dia.
 # A primeira mensagem de WhatsApp que não chega (número sem WhatsApp, o 131049 ou a conta nossa travada) abre a porta
 # de e-mail do órgão na hora (decisão 6a, e o canal seguinte ao barrado é sempre o e-mail): Falha.abre_porta_seguinte
-# avisa o redator, e o levantamento abre a porta de e-mail em vez de esperar pela de WhatsApp.
+# avisa o redator, e o levantamento abre a porta de e-mail em vez de esperar pela de WhatsApp. A exceção é o número sem
+# WhatsApp de uma pessoa (o 131026 ou a resposta sem_whatsapp) que tem um segundo número de WhatsApp: o segundo número
+# abre antes do e-mail (decisão de 17/11/2026), e o e-mail vem quando ele também não entrega.
 
 CLASSES_FALHA = ("passageiro", "permanente", "bloqueio", "conta", "espera_24h")
 PREFIXO_CONTA = "conta: "            # a mensagem parada pela nossa conta (classes bloqueio e conta)
@@ -707,26 +710,43 @@ def _texto_hora(momento: dt.datetime) -> str:
     return momento.isoformat(timespec="seconds")
 
 
-def _pausa_aberta(con: db.Conexao, canal: str) -> bool:
+def _pausa_aberta(con: db.Conexao, canal: str, conta_id: int | None = None) -> bool:
+    """O canal (ou, com conta_id, só aquela conta) já tem pausa da fila aberta."""
+    filtro, valor = ("b.conta_id = %s", conta_id) if conta_id is not None else ("c.canal = %s", canal)
     return con.execute(
         "SELECT 1 FROM bloqueio b JOIN conta_envio c ON c.id = b.conta_id "
-        "WHERE c.canal = %s AND b.acao = %s AND b.fim IS NULL LIMIT 1",
-        (canal, ACAO_PAUSA_CANAL),
+        f"WHERE {filtro} AND b.acao = %s AND b.fim IS NULL LIMIT 1",
+        (valor, ACAO_PAUSA_CANAL),
     ).fetchone() is not None
 
 
-def pausar_canal(con: db.Conexao, *, canal: str, sinal: str, agora: str) -> bool:
-    """A pausa do canal quando a plataforma avisa que a nossa conta foi bloqueada (decisão 5a de 16/11/2026).
+def pausa_so_o_chip(canal: str, conta_id: int | None) -> bool:
+    """No WhatsApp, a pausa pega só o chip bloqueado, e o chip reserva continua (decisão de 17/11/2026). No e-mail, e
+    no WhatsApp quando a mensagem não diz por qual chip saiu, a pausa pega o canal inteiro (decisão 5a)."""
+    return canal == "whatsapp" and conta_id is not None
 
-    Pausa só o canal bloqueado, e o outro continua: toda conta ativa do canal vai para pausada, e cada uma ganha uma
-    linha em bloqueio com o sinal, a hora como inicio, fim nulo e acao pausa_canal. Não tem prazo: quem solta é
-    conferir_bloqueios, quando a plataforma mostra a conta liberada. A conta pausada à mão (sem essa linha) nunca é
-    solta pela fila. Roda dentro da transação de marcar_falha, então entra tudo junto com a mensagem, ou nada entra.
-    Devolve True quando o canal ainda não estava pausado pela fila, e só então o aviso sai."""
-    nova = not _pausa_aberta(con, canal)
-    contas = con.execute(
-        "UPDATE conta_envio SET estado = 'pausada' WHERE canal = %s AND estado = 'ativa' RETURNING id", (canal,)
-    ).fetchall()
+
+def pausar_canal(con: db.Conexao, *, canal: str, sinal: str, agora: str, conta_id: int | None = None) -> bool:
+    """A pausa quando a plataforma avisa que a nossa conta foi bloqueada (decisão 5a de 16/11/2026).
+
+    Pausa só o canal bloqueado, e o outro continua. No WhatsApp, com o chip conhecido (conta_id da mensagem), pausa só
+    esse chip, e o chip reserva continua enviando (decisão de 17/11/2026). Sem o chip, e no e-mail, toda conta ativa do
+    canal vai para pausada. Cada conta pausada ganha uma linha em bloqueio com o sinal, a hora como inicio, fim nulo e
+    acao pausa_canal. Não tem prazo: quem solta é conferir_bloqueios, quando a plataforma mostra a conta liberada. A
+    conta pausada à mão (sem essa linha) nunca é solta pela fila. Roda dentro da transação de marcar_falha, então entra
+    tudo junto com a mensagem, ou nada entra. Devolve True quando o chip (ou o canal) ainda não estava pausado pela
+    fila, e só então o aviso sai."""
+    if pausa_so_o_chip(canal, conta_id):
+        nova = not _pausa_aberta(con, canal, conta_id)
+        contas = con.execute(
+            "UPDATE conta_envio SET estado = 'pausada' WHERE id = %s AND canal = %s AND estado = 'ativa' RETURNING id",
+            (conta_id, canal),
+        ).fetchall()
+    else:
+        nova = not _pausa_aberta(con, canal)
+        contas = con.execute(
+            "UPDATE conta_envio SET estado = 'pausada' WHERE canal = %s AND estado = 'ativa' RETURNING id", (canal,)
+        ).fetchall()
     for conta in contas:
         con.execute(
             "INSERT INTO bloqueio (conta_id, sinal, inicio, fim, acao) VALUES (%s, %s, %s, NULL, %s)",
@@ -788,7 +808,14 @@ def _aviso_travada(linha: db.Linha, erro: str, tentativas: int) -> Aviso:
 
 
 def _aviso_conta(linha: db.Linha, erro: str, *, pausou: bool) -> Aviso:
-    if pausou:
+    if pausou and pausa_so_o_chip(str(linha["canal"]), linha["conta_id"]):
+        efeito = (
+            f"So o chip {linha['conta_id']} do WhatsApp ficou pausado. O chip reserva, quando existir, e o canal de e-mail "
+            f"continuam enviando. A conferencia de {CONFERENCIA_BLOQUEIO_MIN} em {CONFERENCIA_BLOQUEIO_MIN} minutos solta o "
+            "chip quando a plataforma mostrar a conta liberada. A mensagem voltou para a fila sem gastar tentativa, presa "
+            "a esse chip, e so sai depois se o orgao nao tiver respondido pelo outro canal."
+        )
+    elif pausou:
         efeito = (
             f"O canal {linha['canal']} ficou pausado, e o outro canal continua enviando. A conferencia de "
             f"{CONFERENCIA_BLOQUEIO_MIN} em {CONFERENCIA_BLOQUEIO_MIN} minutos solta o canal quando a plataforma mostrar "
@@ -898,7 +925,8 @@ def marcar_falha(
                 "UPDATE mensagem SET estado = 'fila', enviando_em = NULL, erro = %s, classe_erro = NULL WHERE id = %s",
                 (_erro_de_conta(erro), mensagem_id),
             )
-            avisa = pausar_canal(con, canal=canal, sinal=erro, agora=hora)
+            conta_id = int(linha["conta_id"]) if linha["conta_id"] is not None else None
+            avisa = pausar_canal(con, canal=canal, sinal=erro, agora=hora, conta_id=conta_id)
             agendada = con.execute("SELECT agendada_para FROM mensagem WHERE id = %s", (mensagem_id,)).fetchone()[0]
             falha = Falha(mensagem_id, classe, "fila", tentativas, agendada, abre_porta_seguinte=primeira_whatsapp,
                           aviso=_aviso_conta(linha, erro, pausou=True) if avisa else None)

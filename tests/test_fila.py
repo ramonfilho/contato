@@ -244,6 +244,48 @@ def test_o_bloqueio_que_chega_com_o_canal_ja_pausado_nao_avisa_de_novo(abrir):
     assert len(avisos) == 1 and len(_bloqueios(con)) == 1
 
 
+def test_bloqueio_do_chip_pausa_so_o_chip_e_o_reserva_continua(abrir):
+    """Decisão de 17/11/2026 (escopo da tarefa 7, seção 11.4, item 6, opção b): o aviso de conta bloqueada no WhatsApp
+    pausa só o chip bloqueado. O chip reserva fica ativo e o canal segue enviando por ele. A mensagem presa ao chip
+    bloqueado espera a conferência soltar o chip, e o aviso sai uma vez por chip pausado."""
+    con = abrir("whatsapp")
+    with db.escrever(con):
+        con.execute("INSERT INTO conta_envio (id, canal, identificador, papel) VALUES (3, 'whatsapp', '31900000001', 'reserva')")
+        con.execute("UPDATE porta SET canal = 'whatsapp', endereco = '31977776666' WHERE id = 11")
+    avisos = []
+    m = _enviando(con)  # pelo chip 2
+    envio.marcar_falha(con, m, "bloqueio", "Sua conta foi bloqueada", politica=POLITICA, agora=T0, avisar=avisos.append)
+    assert (_estado_conta(con, 2), _estado_conta(con, 3), _estado_conta(con, 1)) == ("pausada", "ativa", "ativa")
+    assert _bloqueios(con) == [(2, "Sua conta foi bloqueada", T0, None, "pausa_canal")]
+    assert [a.tipo for a in avisos] == ["conta_travada"] and "chip reserva" in avisos[0].corpo
+    # o canal continua saindo pelo reserva, e a mensagem presa ao chip bloqueado fica de fora
+    outra = envio.registrar(con, porta_id=11, passo="primeira", texto="Bom dia.", agendada_para=T0)
+    assert _ids(envio.prontas(con, "whatsapp", agora=_mais(T0, 60))) == [outra]
+    envio.marcar_enviando(con, outra, 3)
+    with pytest.raises(envio.EnvioRecusado):
+        envio.marcar_enviando(con, m, 2)
+    # o bloqueio do reserva depois pausa o reserva, com o aviso dele
+    envio.marcar_falha(con, outra, "bloqueio", "Sua conta foi bloqueada", politica=POLITICA, agora=_mais(T0, 61),
+                       avisar=avisos.append)
+    assert (_estado_conta(con, 2), _estado_conta(con, 3)) == ("pausada", "pausada") and len(avisos) == 2
+    # a conferência solta cada chip quando a plataforma mostra a conta dele liberada
+    resultado = envio.conferir_bloqueios(con, {"whatsapp": lambda linha: linha["conta_id"] == 2}, agora=_mais(T0, 90))
+    assert (resultado.soltas, resultado.seguem) == ([2], [3])
+    assert (_estado_conta(con, 2), _estado_conta(con, 3)) == ("ativa", "pausada")
+
+
+def test_bloqueio_sem_chip_conhecido_pausa_o_whatsapp_inteiro(abrir):
+    """A mensagem que chegou ao bloqueio sem conta gravada não diz qual chip caiu: a pausa pega o canal inteiro, como
+    antes de 17/11/2026, porque soltar um chip bloqueado mandaria mensagem por ele."""
+    con = abrir("whatsapp")
+    with db.escrever(con):
+        con.execute("INSERT INTO conta_envio (id, canal, identificador, papel) VALUES (3, 'whatsapp', '31900000001', 'reserva')")
+    m = envio.registrar(con, porta_id=10, passo="primeira", texto="Bom dia.", agendada_para=T0)
+    envio.marcar_enviando(con, m)
+    envio.marcar_falha(con, m, "bloqueio", "Sua conta foi bloqueada", politica=POLITICA, agora=T0)
+    assert (_estado_conta(con, 2), _estado_conta(con, 3), _estado_conta(con, 1)) == ("pausada", "pausada", "ativa")
+
+
 @pytest.mark.parametrize("canal", CANAIS)
 def test_erro_comum_e_pedido_de_codigo_nao_pausam(abrir, canal):
     con = abrir(canal)
