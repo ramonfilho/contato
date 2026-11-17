@@ -2,6 +2,20 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.9, 17/11/2026
+
+- A etiqueta leva as três seções "Sem tag" abaixo, das PRs #33 a #35, que entraram na main depois da v0.5.8: o segundo
+  número de WhatsApp antes do e-mail com a pausa só do chip bloqueado, a trava da venda por produto com a migração 0005
+  e o `poppler-utils` na imagem da varredura.
+- A subida segue a ordem da v0.5.8: a migração 0005 no banco da venda (`python -m contato.db migrar venda`, com a URL
+  do dono), o zip novo na Lambda `contato-venda-banco` (`scripts/aws/montar_pacote_lambda.sh venda`), a imagem
+  `carga-mapa-fontes:0.5.9` e o `terraform apply` com `-target` só na definição da tarefa da varredura, que já existe.
+  Nenhum recurso novo entra na AWS.
+- `contato.__version__` passa a 0.5.9, e a imagem da varredura é a `carga-mapa-fontes:0.5.9`, a primeira que leva o
+  `pdftotext`. O laço continua na `carga-mapa-laco:0.5.7`, porque a PR #35 mexeu só no alvo `fontes` do Dockerfile.
+- Os leitores `carga_pncp_assinatura` e `carga_portal_prefeitura` continuam fora da agenda, e esta etiqueta não roda
+  nenhum dos dois.
+
 ## Sem tag, 17/11/2026 (branch carga/poppler-na-imagem)
 
 - A imagem da varredura (`carga_mapa/Dockerfile`, alvo `fontes`) passa a instalar o `poppler-utils`, o pacote do Debian
