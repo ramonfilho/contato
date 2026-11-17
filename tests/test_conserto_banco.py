@@ -55,6 +55,14 @@ def test_catalogo_de_produtos_tem_os_13_da_v2():
     assert all(config.PADRAO_PRODUTO.match(ident) for ident in produtos)
 
 
+def test_todo_produto_do_catalogo_diz_que_o_curso_de_treinamento_vem_dentro_da_implantacao():
+    """O curso fica dentro da implantação de cada produto, com a mesma frase nos 13, e não vira produto à parte."""
+    frase = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
+    produtos = config.produtos()
+    assert {ident: item.get("implantacao") for ident, item in produtos.items()} == dict.fromkeys(produtos, frase)
+    assert not [ident for ident in produtos if "curso" in ident or "treinamento" in ident]
+
+
 def _resposta(con, texto, referencia):
     with db.escrever(con):
         return int(

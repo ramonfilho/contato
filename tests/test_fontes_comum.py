@@ -36,6 +36,30 @@ def test_marca_e_contagem_vao_para_meta_e_atualizam(novo_banco_url, tmp_path):
     con.close()
 
 
+def test_fila_poe_no_fim_quem_ficou_sem_pessoa_da_tentativa_mais_antiga_para_a_mais_nova():
+    tentativas = {"03": "2026-11-17 sem_edital", "01": "2026-11-18 dns", "05": "2026-11-17 sem_assinatura"}
+    assert comum.fila({"05", "04", "03", "02", "01"}, tentativas) == ["02", "04", "03", "05", "01"]
+    assert comum.fila(["02", "01"], {}) == ["01", "02"]  # sem tentativa nenhuma, a ordem é a do CNPJ, como antes
+
+
+def test_tentativa_sem_pessoa_guarda_o_dia_e_o_motivo_e_o_ok_tira_do_fim_da_fila(novo_banco_url):
+    con = db.conectar("venda", novo_banco_url())
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000001000101", "sem_edital")
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000002000102", "falha_rede")
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000002000102", "sem_assinatura")  # a segunda tentativa troca a linha
+    comum.gravar_tentativa(con, "portal_prefeitura", "18000003000103", "dns")
+    hoje = comum.hoje()
+    assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {
+        "18000001000101": f"{hoje} sem_edital", "18000002000102": f"{hoje} sem_assinatura"}
+    assert comum.tentativas_sem_pessoa(con, "portal_prefeitura") == {"18000003000103": f"{hoje} dns"}  # uma fila por leitor
+    comum.gravar_tentativa(con, "pncp_assinatura", "18000001000101", comum.TENTATIVA_OK)
+    assert set(comum.tentativas_sem_pessoa(con, "pncp_assinatura")) == {"18000002000102"}
+    # a linha do ok fica no banco, trocada e não apagada (o usuário restrito da nuvem não apaga linha)
+    assert con.execute("SELECT valor FROM meta WHERE chave = 'pncp_assinatura.tentativa.18000001000101'"
+                       ).fetchone()[0] == f"{hoje} ok"
+    con.close()
+
+
 class _ServidorComRange(http.server.SimpleHTTPRequestHandler):
     """Serve a pasta e entende Range: bytes=N- como o servidor da Receita."""
 

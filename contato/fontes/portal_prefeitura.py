@@ -32,6 +32,9 @@ Saída: uma pessoa por titular (fonte portal, com cnpj_orgao e sem ibge, sem uf)
 setor atendimento, ouvidoria, licitacao, gabinete ou institucional, dona a pessoa quando o contato é da secretaria
 dela e o órgão quando é do site todo), orgao.site e orgao.horario_atendimento. Rodar de novo atualiza as linhas sem
 duplicar, e a porta que o órgão já tinha por outra origem (a Receita) fica como estava.
+A fila: a prefeitura em que nenhum dos sete endereços abriu fica sem site e sem pessoa, com o dia e o motivo em meta
+(portal_prefeitura.tentativa.<cnpj>), e vai para o fim da fila da rodada seguinte, atrás das que nunca foram tentadas
+(comum.fila). O site que bloqueia continua com a marca dele (portal_prefeitura.bloqueado.<cnpj>) e fora da fila.
 """
 from __future__ import annotations
 
@@ -97,6 +100,7 @@ PRECO_ENTRADA_USD_MTOK = 0.10
 PRECO_SAIDA_USD_MTOK = 0.50
 JANELA_BYTES = 2048
 SEGREDO = "anthropic"
+CHAVE_META = "portal_prefeitura"  # o prefixo das chaves deste leitor em meta
 INSTRUCAO_MODELO = (
     "Você lê um trecho da página de secretarias de uma prefeitura de Minas Gerais. Devolva o titular de cada "
     "secretaria ou setor: o nome da pessoa exatamente como está escrito no trecho, o cargo escrito junto do nome e o "
@@ -2182,7 +2186,9 @@ def levantar(
 ) -> dict[str, Any]:
     """Lê o site de cada prefeitura do banco e grava. A leitura (rede e regra) roda em `trabalhadores` threads, uma
     cidade por thread, e o banco e o modelo ficam na thread principal. `max_orgaos` conta só os sites tentados nesta
-    rodada. A prefeitura com site já gravado (e sem `refazer`) e a que bloqueou antes são puladas."""
+    rodada. A prefeitura com site já gravado (e sem `refazer`) e a que bloqueou antes são puladas. A prefeitura em que
+    nenhum endereço abriu numa rodada anterior é tentada por último (comum.fila), e a que não abre nesta rodada ganha
+    o dia e o motivo em meta."""
     rede = rede or Rede()
     uso = uso if uso is not None else UsoModelo()
     alvo = prefeituras(con, uf)
@@ -2192,10 +2198,11 @@ def levantar(
         "por_padrao": {}, "bloqueados": {}, "nao_abriram": {}, "precisaria_navegador": 0, "sem_pagina_de_secretarias": 0,
         "com_titular": 0, "titulares": 0, "fora_do_padrao": 0, "pelo_modelo": 0, "pessoas": 0, "portas_email": 0,
         "portas_telefone": 0, "portas_whatsapp": 0, "portas_formulario": 0, "portas_de_outra_origem": 0,
-        "com_horario": 0, "paginas_lidas": 0, "descartes": {},
+        "com_horario": 0, "paginas_lidas": 0, "descartes": {}, "do_fim_da_fila": 0,
     }
+    tentativas = comum.tentativas_sem_pessoa(con, CHAVE_META)
     pendentes: list[str] = []
-    for cnpj in sorted(alvo):
+    for cnpj in comum.fila(alvo, tentativas):
         if escolhidos is not None and cnpj not in escolhidos:
             continue
         if alvo[cnpj][2] and not refazer:
@@ -2221,9 +2228,12 @@ def levantar(
             except Exception as erro:  # noqa: BLE001  (uma cidade que quebra não derruba a rodada)
                 LOG.warning("%s (%s): a leitura quebrou: %s: %s", cidade, cnpj, type(erro).__name__, erro)
                 contagem["tentados"] += 1
+                contagem["do_fim_da_fila"] += cnpj in tentativas
                 nao_abriram["erro_do_leitor"] += 1
+                comum.gravar_tentativa(con, CHAVE_META, cnpj, "erro_do_leitor")
                 continue
             contagem["tentados"] += 1
+            contagem["do_fim_da_fila"] += cnpj in tentativas
             contagem["paginas_lidas"] += leitura.paginas
             descartes.update(leitura.descartes)
             if leitura.estado == "bloqueado":
@@ -2232,6 +2242,7 @@ def levantar(
                 continue
             if leitura.estado != "ok":
                 nao_abriram[str(leitura.motivo)] += 1
+                comum.gravar_tentativa(con, CHAVE_META, cnpj, str(leitura.motivo))
                 continue
             contagem["abriram"] += 1
             por_padrao[str(leitura.padrao)] += 1
@@ -2255,8 +2266,10 @@ def levantar(
             for chave in ("pessoas", "portas_email", "portas_telefone", "portas_whatsapp", "portas_formulario",
                           "portas_de_outra_origem"):
                 contagem[chave] += gravado[chave]
+            if cnpj in tentativas:
+                comum.gravar_tentativa(con, CHAVE_META, cnpj, comum.TENTATIVA_OK)  # o site abriu: sai do fim da fila
     with db.escrever(con):
-        comum.gravar_marca(con, "portal_prefeitura", comum.hoje())
+        comum.gravar_marca(con, CHAVE_META, comum.hoje())
         comum.gravar_contagem(con, "portal_prefeitura.abriram", contagem["abriram"])
     contagem.update({
         "por_padrao": dict(sorted(por_padrao.items())), "bloqueados": dict(bloqueados), "nao_abriram": dict(nao_abriram),

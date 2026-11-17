@@ -839,6 +839,69 @@ def test_levantar_respeita_max_orgaos(abrir_banco):
     assert resultado["tentados"] == 2
 
 
+def _leitor_que_anota(por_cidade, chamadas):
+    def leitor(rede, cidade):
+        chamadas.append(cidade)
+        return por_cidade[cidade]()
+    return leitor
+
+
+def _abre(cidade):
+    return lambda: pp.Leitura(cidade=cidade, estado="ok", padrao=1, site=f"https://www.{comum.sem_acento(cidade).lower().replace(' ', '')}.mg.gov.br")
+
+
+def _nao_abre(cidade, motivo="dns"):
+    return lambda: pp.Leitura(cidade=cidade, estado="nao_abriu", motivo=motivo)
+
+
+def test_prefeitura_que_nao_abriu_vai_para_o_fim_da_fila_com_a_data_da_tentativa(abrir_banco):
+    """As duas prefeituras de CNPJ menor não abrem. Com o teto de 2 por rodada, a ordem do CNPJ tentava as mesmas duas em
+    toda rodada e nunca chegava nas outras duas."""
+    con = abrir_banco("venda")
+    alvo = pp.prefeituras(con, "MG")
+    primeiro, segundo, terceiro, quarto = (alvo[cnpj][0] for cnpj in sorted(alvo))
+    cnpj_1, cnpj_2 = sorted(alvo)[:2]
+    por_cidade = {primeiro: _nao_abre(primeiro), segundo: _nao_abre(segundo, "http_404"), terceiro: _abre(terceiro),
+                  quarto: _abre(quarto)}
+    chamadas: list[str] = []
+    argumentos = dict(max_orgaos=2, rede=pp.Rede(), leitor=_leitor_que_anota(por_cidade, chamadas), usar_modelo=False,
+                      trabalhadores=1)
+    hoje = comum.hoje()
+
+    primeira = pp.levantar(con, "venda", "x", **argumentos)
+    assert chamadas == [primeiro, segundo]
+    assert (primeira["tentados"], primeira["abriram"], primeira["do_fim_da_fila"]) == (2, 0, 0)
+    assert comum.tentativas_sem_pessoa(con, "portal_prefeitura") == {cnpj_1: f"{hoje} dns", cnpj_2: f"{hoje} http_404"}
+    # a rodada seguinte lê as duas que ainda não tinham sido tentadas, e deixa as que não abriram para o fim
+    del chamadas[:]
+    segunda = pp.levantar(con, "venda", "x", **argumentos)
+    assert chamadas == [terceiro, quarto]
+    assert (segunda["tentados"], segunda["abriram"], segunda["do_fim_da_fila"]) == (2, 2, 0)
+    # sem mais ninguém na frente, a rodada volta nas duas, e a que abre agora sai do fim da fila
+    por_cidade[primeiro] = _abre(primeiro)
+    del chamadas[:]
+    terceira = pp.levantar(con, "venda", "x", **argumentos)
+    assert chamadas == [primeiro, segundo]
+    assert (terceira["ja_lidos"], terceira["tentados"], terceira["abriram"], terceira["do_fim_da_fila"]) == (2, 2, 1, 2)
+    assert comum.tentativas_sem_pessoa(con, "portal_prefeitura") == {cnpj_2: f"{hoje} http_404"}
+
+
+def test_no_fim_da_fila_do_portal_a_tentativa_mais_antiga_vem_primeiro_e_o_bloqueio_fica_como_estava(abrir_banco):
+    con = abrir_banco("venda")
+    alvo = pp.prefeituras(con, "MG")
+    cnpj_1, cnpj_2, cnpj_3, cnpj_4 = sorted(alvo)
+    with pp.db.escrever(con):
+        for cnpj, valor in ((cnpj_1, "2026-11-17 dns"), (cnpj_2, "2026-11-16 dns"), (cnpj_4, "2026-11-15 erro_do_leitor")):
+            con.execute("INSERT INTO meta (chave, valor) VALUES (%s, %s)", (f"portal_prefeitura.tentativa.{cnpj}", valor))
+    pp.gravar_bloqueio(con, cnpj_3, "403")  # a que bloqueou continua fora da fila, com a marca dela
+    chamadas: list[str] = []
+    leitor = _leitor_que_anota({alvo[cnpj][0]: _nao_abre(alvo[cnpj][0]) for cnpj in alvo}, chamadas)
+    resultado = pp.levantar(con, "venda", "x", rede=pp.Rede(), leitor=leitor, usar_modelo=False, trabalhadores=1)
+    assert chamadas == [alvo[cnpj_4][0], alvo[cnpj_2][0], alvo[cnpj_1][0]]
+    assert (resultado["bloqueados_antes"], resultado["tentados"], resultado["do_fim_da_fila"]) == (1, 3, 3)
+    assert pp.bloqueado_antes(con, cnpj_3).endswith(" 403") and cnpj_3 not in comum.tentativas_sem_pessoa(con, "portal_prefeitura")
+
+
 def test_pagina_fora_do_padrao_conta_e_nao_chama_o_modelo_com_sem_modelo(abrir_banco):
     con = abrir_banco("venda")
     leitura = _leitura_pronta()

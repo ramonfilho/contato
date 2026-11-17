@@ -83,9 +83,10 @@ def carregar(instancia: str, pasta: Path | None = None) -> Config:
 
 
 def produtos(caminho: Path | None = None) -> dict[str, dict]:
-    """O catálogo instancias/produtos.toml: {identificador: {nome, secao_v2, quem_compra, ...}}.
+    """O catálogo instancias/produtos.toml: {identificador: {nome, secao_v2, quem_compra, implantacao, ...}}.
 
-    O identificador é o valor de oportunidade.produto na venda (docs/banco_de_dados.md, oportunidade)."""
+    O identificador é o valor de oportunidade.produto na venda (docs/banco_de_dados.md, oportunidade). O campo
+    implantacao é a frase que diz o que a implantação do produto já traz (o curso de treinamento de como usar)."""
     arquivo = Path(caminho or CATALOGO_PRODUTOS)
     with open(arquivo, "rb") as aberto:
         dados = tomllib.load(aberto)
