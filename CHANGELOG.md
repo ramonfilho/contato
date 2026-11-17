@@ -2,6 +2,44 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.10, 17/11/2026
+
+- A etiqueta leva as duas seções "Sem tag" abaixo, das PRs #37 e #38, que entraram na main depois da v0.5.9: os dois
+  leitores de pessoa no fluxo diário, a prefeitura sem pessoa no fim da fila dos dois leitores e o curso de treinamento
+  no catálogo de produtos.
+- A subida tem dois passos: a imagem `carga-mapa-fontes:0.5.10` e o `terraform apply` na definição da tarefa da
+  varredura, que já existe. O plano roda inteiro, sem `-target`, e o apply só sai quando o plano mostra só a troca da
+  imagem da varredura. Esta versão não tem migração. A Lambda `contato-venda-banco` fica como está, porque nada do que
+  ela roda mudou: os dois leitores rodam só na imagem da varredura, e o catálogo de produtos não entra no zip dela.
+  Nenhum recurso novo entra na AWS.
+- `contato.__version__` passa a 0.5.10, e a imagem da varredura é a `carga-mapa-fontes:0.5.10`. O laço continua na
+  `carga-mapa-laco:0.5.7`, porque nada da pasta `carga_mapa` que ele usa mudou. O fluxo diário já tem as duas tarefas
+  dos leitores desde a PR #37, que foi aplicada na AWS no mesmo dia.
+
+## Sem tag, 17/11/2026 (branch carga/fila-leitores-e-curso)
+
+- A prefeitura em que o leitor não acha pessoa vai para o fim da fila, nos dois leitores. A fila andava na ordem do
+  CNPJ, então as 20 de 200 que ficaram sem pessoa no `carga_pncp_assinatura` e as 12 de 100 que não abriram no
+  `carga_portal_prefeitura`, na rodada de 17/11/2026, voltariam todo dia para a frente e gastariam o teto de
+  prefeituras (`--max-orgaos`) antes das que ainda não tinham sido lidas.
+- A tentativa que não dá pessoa grava em `meta` a chave `<leitor>.tentativa.<cnpj>`, com o dia e o motivo
+  (`2026-11-18 sem_edital`, `2026-11-18 dns`). No PNCP os motivos são `sem_edital`, `sem_assinatura` e `falha_rede`, e
+  no portal é o motivo de nenhum dos sete endereços ter aberto, ou `erro_do_leitor`. A rodada ordena a fila pelo
+  `comum.fila`: primeiro as prefeituras sem marca, na ordem do CNPJ, e depois as marcadas, da tentativa mais antiga
+  para a mais nova.
+- Quando uma tentativa posterior dá pessoa (PNCP) ou o site abre (portal), o motivo vira `ok` e a prefeitura sai do
+  fim da fila. A linha é trocada e nunca apagada, porque o usuário restrito da tarefa na nuvem só lê, insere e
+  atualiza em `meta` (`carga_mapa/permissoes.py`). A saída de cada leitor ganha o contador `do_fim_da_fila`.
+- A marca do site que bloqueia o leitor do portal (`portal_prefeitura.bloqueado.<cnpj>`) fica como estava, e o site
+  bloqueado continua fora da fila.
+- O catálogo `instancias/produtos.toml` ganha o campo `implantacao` nos 13 produtos, com a frase "Cada sistema já vem
+  com o curso de treinamento de como usar, dentro da implantação.". O curso fica dentro da implantação em vez de virar
+  produto ou serviço à parte, e o campo não diz formato, duração nem quem dá o curso.
+- Oito testes novos: a ordem da fila e a marca (`tests/test_fontes_comum.py`), a rodada de cada leitor com teto
+  (`tests/test_pncp_assinatura.py` e `tests/test_fontes_portal_prefeitura.py`), a gravação da marca pelo usuário
+  restrito (`tests/test_banco_restrito_carga.py`) e a frase em todo produto (`tests/test_conserto_banco.py`). Os
+  testes de rodada falham sem a mudança nos leitores. A suíte passou de 1.211 para 1.219 testes.
+
 ## Sem tag, 17/11/2026 (branch carga/leitores-no-fluxo-diario)
 
 - O fluxo diário (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`) ganha duas tarefas depois do `dom_amm`, lado a lado: a
