@@ -1,6 +1,6 @@
 # O banco de dados dos sistemas de contato
 
-Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql`, na `0002_pessoa_uf.sql`, na `0003_compra.sql` e na `0004_bloqueio_pausa_canal.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
+Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql`, na `0002_pessoa_uf.sql`, na `0003_compra.sql`, na `0004_bloqueio_pausa_canal.sql` e na `0005_mensagem_produto.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
 
 Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 3 (16/11/2026) cria a tabela `compra`, onde o laço do PNCP anota cada compra que lê. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
 
@@ -193,8 +193,11 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
   desde a v0.5.4). Os oito papéis da eleição geral estão na trava da venda, `envio.PAPEIS_FORA_DA_VENDA`, a única
   lista de cargos dela, e o `vice_governador` foi o último a entrar, ainda em 16/11/2026. A trava é por produto: nos
   sistemas de Câmara e de prefeitura ela recusa esses cargos, e nos outros produtos não recusa ninguém pelo cargo.
-  A mensagem ainda não sabe o produto (`mensagem` não aponta para `oportunidade`, e o eleito de 2022 não tem órgão,
-  só a UF), então até ela ganhar o produto a trava vale para toda mensagem da venda.
+  Desde 17/11/2026 a mensagem guarda o produto (`mensagem.produto`, migração 0005), e a trava lê a lista
+  `[trava_da_venda] produtos` do catálogo `instancias/produtos.toml` (`config.produtos_com_trava`). A trava vale na
+  mensagem de um produto dessa lista e na mensagem sem produto (`envio.trava_vale_no_produto`). Enquanto a lista dos
+  sistemas de Câmara e de prefeitura não é confirmada, ela tem os 13 produtos do catálogo, então a trava continua
+  valendo em toda mensagem da venda. Para soltar um produto, o identificador dele sai da lista.
 
   O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. A tabela é aplicada no código: `envio.registrar` recusa (erro `EnvioRecusado`) a mensagem que a coluna "nunca" proíbe, e no partido também a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
 
@@ -376,6 +379,7 @@ VALUES (2, 'instagram', 'exemplo.oficial', 'envia', '~/.config/venda/playwright'
   7. `envio.travadas` e `envio.paradas_por_conta` listam as duas situações, e `python -m contato.envio travadas --instancia venda` as imprime para o check de abertura do Escritório. O teste é `tests/test_fila.py`.
 - **O enviando velho é conferido antes de repetir** (engenharia 3.3, tarefa 3.7): `envio.reconciliar` acha cada `enviando` com `enviando_em` mais de 10 minutos atrás e pergunta ao conferidor do canal (a pasta Enviados pelo IMAP no e-mail, a conversa aberta no navegador nos outros) se a mensagem saiu. Saiu: vira `enviada`, com `conferida = 1`, a `referencia` da plataforma e `enviada_em` igual ao `enviando_em`. Não saiu: volta para `fila`, com `enviando_em` nulo, `agendada_para` agora e `erro` começando por `reconciliacao:`, sem somar em `tentativas` (ou vai para `falhou` com `erro = 'nao_contatar'` se a pessoa pediu para sair). Sem conferidor do canal, com a plataforma fora do ar ou com uma resposta do conferidor fora do contrato (o texto vazio, `0`, `1`), a mensagem fica em `enviando` até a rodada seguinte, porque repetir sem conferir é o que a chave existe para evitar. A lista sai da mais antiga para a mais nova, com a sem hora primeiro (`NULLS FIRST`), e `reconciliar` roda fora de transação, porque a conferência usa rede. O teste é `tests/test_idempotencia.py`.
 - **O destino não se repete aqui:** o canal, o endereço, a pessoa e o órgão saem da porta. A visão `destino` traz tudo numa linha.
+- **O produto fica junto da mensagem** (migração 0005, 17/11/2026): `produto` guarda o identificador do catálogo `instancias/produtos.toml` do produto que a mensagem oferece, e é nulo na mensagem que oferece o portfólio inteiro, em toda mensagem do partido e nas linhas de antes da 0005. `envio.registrar` recebe o produto, recusa o que não está no catálogo e recusa qualquer produto no partido, e o banco confere só a forma, como em `oportunidade.produto`. O produto não entra na chave de envio. A trava da venda lê esta coluna em `envio.marcar_enviando`, na hora do envio, e a regra dela está na ficha de `pessoa` (os papéis da eleição geral).
 - **Escreve:** `envio.registrar` (hoje, chamado pelos testes), o job `mensagem` (4.7), a `cobranca_venda` (5.5), o `caixa_venda` (5.4, passo `resposta` com `resposta_id`) e os remetentes, que mudam `estado`, e `envio.reconciliar`, que resolve o `enviando` velho.
 - **Lê:** os remetentes, a `cobranca_venda` (5.5) e o `caixa_venda` (5.4).
 
@@ -401,6 +405,7 @@ VALUES (2, 'instagram', 'exemplo.oficial', 'envia', '~/.config/venda/playwright'
 | `erro` | TEXT | O último erro | `timeout no SMTP` | texto ou nulo |
 | `classe_erro` | TEXT | Se o erro passa sozinho ou não | `passageiro` | `passageiro`, `permanente`, ou nulo |
 | `criada_em` | TEXT | Quando a mensagem entrou na fila | `2026-11-30T08:45:00-03:00` | data e hora, obrigatório |
+| `produto` | TEXT | O produto do catálogo que a mensagem oferece, lido pela trava da venda na hora do envio | `atendimento` | identificador de `instancias/produtos.toml` (minúsculas, dígitos e `_`, 2 caracteres ou mais), ou nulo na mensagem sem produto |
 
 ```sql
 INSERT INTO mensagem (id, chave_envio, porta_id, conta_id, passo, texto, gerado_por, checado_em, estado, agendada_para,

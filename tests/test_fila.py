@@ -718,3 +718,190 @@ def test_a_grafia_fora_do_padrao_nao_entra_no_banco_e_a_do_padrao_e_recusada_pel
         con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (9, 'MG', 'Certo', %s, 'tse_2022')", (papel,))
         con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (20, 9, 'email', 'certo@exemplo.com.br', 'tse_2022')")
     assert envio.recusa(con, 20) == f"porta 20: a venda nao contata {papel} (trava da venda de 16/11/2026)"
+
+
+# 10. A trava da venda por produto (17/11/2026): a mensagem guarda o produto (migração 0005), e a trava recusa os
+# oito cargos só nos produtos da lista [trava_da_venda] do catálogo. A mensagem sem produto continua recusada.
+
+CATALOGO_CURTO = """
+[produtos.camara]
+nome = "Atendimento da Câmara Municipal"
+quem_compra = ["camara"]
+
+[produtos.saae]
+nome = "Atendimento do SAAE (água e esgoto)"
+quem_compra = ["saae"]
+
+[produtos.central_voz]
+nome = "Central de voz com IA (telefone)"
+quem_compra = ["prefeitura", "camara", "saae"]
+"""
+
+
+@pytest.fixture
+def catalogo_curto(tmp_path, monkeypatch):
+    """catalogo_curto(lista) troca o catálogo por um de três produtos, com a trava valendo só nos da lista."""
+    arquivo = tmp_path / "produtos.toml"
+    monkeypatch.setattr(config, "CATALOGO_PRODUTOS", arquivo)
+
+    def trocar(com_trava: list[str]) -> None:
+        arquivo.write_text(f"[trava_da_venda]\nprodutos = {json.dumps(com_trava)}\n{CATALOGO_CURTO}", encoding="utf-8")
+
+    return trocar
+
+
+def _eleito(con, papel: str = "governador", pessoa_id: int = 9, porta_id: int = 20) -> None:
+    """Uma pessoa da eleição geral de 2022 (sem órgão, só a UF), com uma porta de e-mail."""
+    with db.escrever(con):
+        con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (%s, 'MG', 'Exemplo', %s, 'tse_2022')",
+                    (pessoa_id, papel))
+        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, 'email', %s, 'tse_2022')",
+                    (porta_id, pessoa_id, f"exemplo{porta_id}@exemplo.com.br"))
+
+
+def _produto(con, mensagem_id: int):
+    return con.execute("SELECT produto FROM mensagem WHERE id = %s", (mensagem_id,)).fetchone()[0]
+
+
+def test_a_mensagem_guarda_o_produto_e_sem_produto_fica_nula(abrir):
+    con = abrir("email")
+    com = envio.registrar(con, porta_id=10, passo="primeira", texto="Bom dia.", produto="atendimento")
+    sem = envio.registrar(con, porta_id=11, passo="primeira", texto="Bom dia.")
+    assert _produto(con, com) == "atendimento"
+    assert _produto(con, sem) is None
+    # o produto não entra na chave: a mesma porta não recebe o mesmo passo de novo por outro produto
+    with pytest.raises(envio.EnvioDuplicado):
+        envio.registrar(con, porta_id=10, passo="primeira", texto="Bom dia.", produto="ouvidoria")
+
+
+def test_a_lista_da_trava_tem_todo_o_catalogo_ate_a_confirmacao_da_lista():
+    """Enquanto a lista dos sistemas de Câmara e de prefeitura não é confirmada, a trava vale em todo produto. Quando
+    a lista confirmada entrar em instancias/produtos.toml, este teste passa a conferir essa lista."""
+    assert set(config.produtos_com_trava()) == set(config.produtos())
+    assert len(config.produtos_com_trava()) == 13
+
+
+@pytest.mark.parametrize("papel", envio.PAPEIS_FORA_DA_VENDA)
+def test_a_trava_recusa_o_cargo_em_todo_produto_do_catalogo_e_sem_produto(abrir, papel):
+    con = abrir("email")
+    _eleito(con, papel)
+    assert envio.recusa(con, 20) == f"porta 20: a venda nao contata {papel} (trava da venda de 16/11/2026)"
+    for produto in config.produtos():
+        assert envio.recusa(con, 20, produto=produto) == (
+            f"porta 20: a venda nao contata {papel} no produto {produto} (trava da venda de 16/11/2026)")
+        with pytest.raises(envio.EnvioRecusado, match="trava da venda"):
+            envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.", produto=produto)
+    assert con.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 0
+
+
+def test_o_produto_fora_da_lista_nao_e_recusado_pelo_cargo(abrir, catalogo_curto):
+    catalogo_curto(["camara"])
+    con = abrir("email")
+    _eleito(con, "governador")
+    assert envio.recusa(con, 20, produto="saae") is None
+    assert envio.recusa(con, 20, produto="camara") == (
+        "porta 20: a venda nao contata governador no produto camara (trava da venda de 16/11/2026)")
+    assert envio.recusa(con, 20) == "porta 20: a venda nao contata governador (trava da venda de 16/11/2026)"
+    with pytest.raises(envio.EnvioRecusado, match="trava da venda"):
+        envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.")
+    with pytest.raises(envio.EnvioRecusado, match="no produto camara"):
+        envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.", produto="camara")
+    mensagem_id = envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.", produto="saae", agendada_para=T0)
+    assert _produto(con, mensagem_id) == "saae"
+    envio.marcar_enviando(con, mensagem_id, CONTA["email"])
+    assert _mensagem(con, mensagem_id)["estado"] == "enviando"
+    # a lista só solta a trava da venda: a linha legal continua valendo em todo produto
+    _eleito(con, "suplente", pessoa_id=8, porta_id=21)
+    assert envio.recusa(con, 21, produto="saae") == "porta 21: a venda nunca contata suplente (Lei 9.504, art. 57-E)"
+
+
+def test_a_trava_na_hora_do_envio_le_o_produto_guardado_na_mensagem(abrir, catalogo_curto):
+    catalogo_curto(["camara"])
+    con = abrir("email")
+    _eleito(con, "senador")
+    mensagem_id = envio.registrar(con, porta_id=20, passo="primeira", texto="Bom dia.", produto="saae", agendada_para=T0)
+    catalogo_curto(["camara", "saae"])  # o produto entrou na lista depois de a mensagem ir para a fila
+    with pytest.raises(envio.EnvioRecusado, match="no produto saae"):
+        envio.marcar_enviando(con, mensagem_id, CONTA["email"])
+    assert _mensagem(con, mensagem_id)["estado"] == "fila"
+    catalogo_curto(["camara"])
+    envio.marcar_enviando(con, mensagem_id, CONTA["email"])
+    assert _mensagem(con, mensagem_id)["estado"] == "enviando"
+
+
+def test_a_mensagem_sem_produto_continua_recusada_na_hora_do_envio(abrir, catalogo_curto):
+    """A linha gravada antes da migração 0005 tem produto nulo, e a trava vale para ela com qualquer lista."""
+    catalogo_curto([])
+    con = abrir("email")
+    _eleito(con, "deputado_federal")
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO mensagem (id, chave_envio, porta_id, passo, texto, gerado_por, agendada_para, criada_em) "
+            "VALUES (1, %s, 20, 'primeira', 'Bom dia.', 'molde', %s, %s)",
+            (envio.chave_envio("venda", 9, "email", "primeira"), T0, T0),
+        )
+    with pytest.raises(envio.EnvioRecusado, match="trava da venda"):
+        envio.marcar_enviando(con, 1, CONTA["email"])
+    assert _mensagem(con, 1)["estado"] == "fila"
+    assert config.produtos_com_trava() == ()  # a lista vazia não solta a mensagem sem produto
+
+
+def test_o_produto_que_o_catalogo_nao_conhece_nao_solta_a_trava_na_hora_do_envio(abrir, catalogo_curto):
+    """A linha gravada por fora do registrar, com um produto que o catálogo não tem, fica com a trava."""
+    catalogo_curto(["camara"])
+    con = abrir("email")
+    _eleito(con, "deputado_estadual")
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO mensagem (id, chave_envio, porta_id, passo, texto, gerado_por, produto, agendada_para, criada_em) "
+            "VALUES (1, %s, 20, 'primeira', 'Bom dia.', 'molde', 'rpps', %s, %s)",
+            (envio.chave_envio("venda", 9, "email", "primeira"), T0, T0),
+        )
+    with pytest.raises(envio.EnvioRecusado, match="no produto rpps"):
+        envio.marcar_enviando(con, 1, CONTA["email"])
+    assert _mensagem(con, 1)["estado"] == "fila"
+
+
+def test_o_produto_fora_do_catalogo_e_o_produto_no_partido_sao_recusados(abrir, novo_banco_url):
+    con = abrir("email")
+    with pytest.raises(envio.EnvioRecusado, match="fora do catalogo"):
+        envio.registrar(con, porta_id=10, passo="primeira", texto="Bom dia.", produto="atendimeto")
+    assert envio.recusa(con, 10, produto="atendimeto") == (
+        "porta 10: produto 'atendimeto' fora do catalogo instancias/produtos.toml")
+    assert con.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 0
+    partido = db.conectar("partido", novo_banco_url())
+    try:
+        with db.escrever(partido):
+            partido.execute(
+                "INSERT INTO pessoa (id, uf, nome, papel_publico, fonte, liberado_em) "
+                "VALUES (9, 'MG', 'Vice', 'vice_governador', 'tse_2022', '2026-01-01')")
+            partido.execute(
+                "INSERT INTO porta (id, pessoa_id, canal, endereco, origem) "
+                "VALUES (20, 9, 'email', 'vice@exemplo.com.br', 'tse_2022')")
+        with pytest.raises(envio.EnvioRecusado, match="no partido a mensagem nao tem produto"):
+            envio.registrar(partido, porta_id=20, passo="primeira", texto="Bom dia.", produto="camara")
+        assert partido.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 0
+        assert envio.registrar(partido, porta_id=20, passo="primeira", texto="Bom dia.") > 0
+    finally:
+        partido.close()
+
+
+@pytest.mark.parametrize("trava", [
+    "",                                                      # sem a lista, a trava não sabe onde vale
+    '[trava_da_venda]\nprodutos = ["camara", "sae"]\n',       # produto que não está no catálogo
+    '[trava_da_venda]\nprodutos = ["camara", "camara"]\n',    # produto repetido
+    '[trava_da_venda]\nprodutos = "camara"\n',                # texto no lugar da lista
+    '[trava_da_venda]\nprodutos = ["camara", 7]\n',           # item que não é texto
+    "[trava_da_venda]\n",                                    # a seção sem a chave produtos
+])
+def test_a_lista_da_trava_com_erro_e_recusada_na_leitura(tmp_path, trava):
+    arquivo = tmp_path / "produtos.toml"
+    arquivo.write_text(trava + CATALOGO_CURTO, encoding="utf-8")
+    with pytest.raises(config.ConfigError):
+        config.produtos_com_trava(arquivo)
+
+
+def test_a_lista_da_trava_e_lida_na_ordem_do_arquivo(tmp_path):
+    arquivo = tmp_path / "produtos.toml"
+    arquivo.write_text('[trava_da_venda]\nprodutos = ["saae", "camara"]\n' + CATALOGO_CURTO, encoding="utf-8")
+    assert config.produtos_com_trava(arquivo) == ("saae", "camara")

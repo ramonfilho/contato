@@ -122,14 +122,14 @@ def _base(con):
         )
 
 
-def test_banco_do_zero_da_a_versao_4_e_pessoa_exige_um_lugar_so(banco_url):
+def test_banco_do_zero_da_a_versao_5_e_pessoa_exige_um_lugar_so(banco_url):
     """O aceite da 2.5, no esquema revisto: pessoa sem lugar é recusada, e o lugar é o órgão, a cidade ou, desde a
-    0002 (16/11/2026), o estado do candidato da eleição geral, um só. A 0003 (16/11/2026) cria a tabela compra, e a
-    0004 (16/11/2026) acrescenta a ação pausa_canal em bloqueio."""
+    0002 (16/11/2026), o estado do candidato da eleição geral, um só. A 0003 (16/11/2026) cria a tabela compra, a
+    0004 (16/11/2026) acrescenta a ação pausa_canal em bloqueio, e a 0005 (17/11/2026) põe o produto em mensagem."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 4
+    assert db.versao_atual(con) == 5
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
-    assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal"]
+    assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal", "mensagem_produto"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
@@ -154,6 +154,41 @@ def test_banco_do_zero_da_a_versao_4_e_pessoa_exige_um_lugar_so(banco_url):
             con.execute(sql)
     assert con.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 4
     assert not con.in_transaction
+    con.close()
+
+
+def test_a_0005_poe_o_produto_na_mensagem_que_ja_existe_sem_mudar_a_linha(banco_url, tmp_path):
+    """A mensagem gravada até a 0004 ganha a coluna produto nula, e o banco só aceita o produto na grafia do catálogo
+    (minúsculas, dígitos e sublinhado, com 2 caracteres ou mais), a mesma regra de oportunidade.produto."""
+    antigas = tmp_path / "migrations"
+    antigas.mkdir()
+    for _numero, _nome, arquivo in db.listar_migracoes()[:4]:
+        (antigas / arquivo.name).write_text(arquivo.read_text(encoding="utf-8"), encoding="utf-8")
+    con = db.conectar("venda", banco_url, pasta_migracoes=antigas)
+    assert db.versao_atual(con) == 4
+    assert "produto" not in db.colunas(con, "mensagem")
+    _base(con)
+    insere = (
+        "INSERT INTO mensagem (id, chave_envio, porta_id, passo, texto, gerado_por, criada_em{coluna}) "
+        "VALUES (%s, %s, 1, 'primeira', 'Bom dia.', 'molde', '2026-11-17T09:00:00-03:00'{valor})"
+    )
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO porta (id, cnpj_orgao, canal, endereco, setor, origem) "
+            "VALUES (1, '11111111000111', 'email', 'atendimento@exemplo.mg.gov.br', 'atendimento', 'receita')"
+        )
+        con.execute(insere.format(coluna="", valor=""), (1, "a" * 64))
+    assert db.migrar(con) == [5]
+    assert db.versao_atual(con) == 5
+    assert tuple(con.execute("SELECT produto, texto, estado FROM mensagem WHERE id = 1").fetchone()) == (None, "Bom dia.", "fila")
+    with db.escrever(con):
+        con.execute(insere.format(coluna=", produto", valor=", 'camara'"), (2, "b" * 64))
+        con.execute(insere.format(coluna=", produto", valor=", NULL"), (3, "c" * 64))
+    for numero, errado in enumerate(("Atendimento Novo", "câmara", "a", "", "camara-municipal"), start=4):
+        with pytest.raises(db.IntegrityError), db.escrever(con):
+            con.execute(insere.format(coluna=", produto", valor=", %s"), (numero, f"{numero:x}" * 64, errado))
+    produtos = [linha[0] for linha in con.execute("SELECT produto FROM mensagem ORDER BY id")]
+    assert produtos == [None, "camara", None]
     con.close()
 
 
