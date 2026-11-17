@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 17/11/2026 (branch carga/poppler-na-imagem)
+
+- A imagem da varredura (`carga_mapa/Dockerfile`, alvo `fontes`) passa a instalar o `poppler-utils`, o pacote do Debian
+  que traz o `pdftotext`. O leitor `carga_pncp_assinatura` tira o texto do edital em PDF por esse programa, e a
+  `carga-mapa-fontes:0.5.8` nasceu sem ele. Nela o `texto_pdf` avisa "pdftotext nao encontrado" e devolve vazio, o
+  órgão conta como `sem_edital` e a rodada não grava pessoa nem porta. O edital em DOCX não passa pelo programa. O que
+  o leitor faz sem o programa não mudou.
+- A imagem que está no ECR continua sendo a 0.5.8, sem o programa. O conserto chega à nuvem com a próxima imagem
+  construída desta receita, e esta mudança não cria etiqueta nem sobe imagem.
+- O teste novo em `tests/test_carga_mapa.py` lê o alvo `fontes` do Dockerfile e falha sem a instalação. A prova rodou
+  na base `python:3.13-slim` (Debian 13): sem o pacote, `shutil.which("pdftotext")` devolve `None`, e com ele o
+  programa fica em `/usr/bin/pdftotext` (poppler-utils 25.03.0) e o comando do leitor lê um PDF de uma linha.
+
 ## Sem tag, 17/11/2026 (branch envio/trava-por-produto)
 
 - A mensagem guarda o produto que ela oferece: a migração `0005_mensagem_produto.sql` cria `mensagem.produto` (o

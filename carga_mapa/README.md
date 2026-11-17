@@ -31,7 +31,7 @@ A decisão de cada peça, as frases dele e o custo estão registrados no projeto
 | `terraform/` | Bucket, dois repositórios de imagem, barramento, regra, as duas Lambdas, relógio, alarme, cluster e tarefa do Fargate, o job do Glue da Receita (`glue.tf`), papéis e os dois fluxos do Airflow |
 | `fluxos/` | Os dois fluxos do Airflow em YAML, que o Terraform preenche e manda para o S3 |
 | `dbt/` | O projeto dbt: `cobertura_uf` (quanto do Brasil a carga cobriu) e `calendario_cidade` (a visão da migração 0001, portada) |
-| `Dockerfile` | Uma receita e duas imagens arm64: `laco` (Lambda) e `fontes` (Fargate, com o pacote contato e o dbt) |
+| `Dockerfile` | Uma receita e duas imagens arm64: `laco` (Lambda) e `fontes` (Fargate, com o pacote contato, o dbt e o `pdftotext` do poppler-utils, que o leitor do PNCP chama para ler o edital em PDF) |
 
 Os testes ficam em `tests/test_carga_mapa.py` e `tests/test_receita_spark.py`, ao lado dos outros testes do repositório contato. A prova com dado real da Receita fica em `analises/receita_spark_prova.py` (Spark local) e em `analises/receita_glue_prova.py` (o job do Glue na AWS).
 

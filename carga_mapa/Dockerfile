@@ -16,6 +16,10 @@ CMD ["carga_mapa.laco.handler"]
 FROM python:3.13-slim AS fontes
 ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app:/app/contato_repo
 WORKDIR /app
+# O leitor do PNCP (contato/fontes/pncp_assinatura.py) tira o texto do edital em PDF pelo pdftotext, que no Debian vem
+# do pacote poppler-utils. Sem o programa o leitor não quebra: ele lê o PDF como texto vazio, conta o órgão como
+# "sem_edital" e não grava pessoa nem porta. O pacote entra antes das cópias para a camada valer entre as versões.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 # O clone entra inteiro porque o contato/config.py lê instancias/<instancia>.toml ao lado do pacote.
 COPY --from=contato contato /app/contato_repo/contato
 COPY --from=contato instancias /app/contato_repo/instancias
