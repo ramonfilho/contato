@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## v0.5.8, 17/11/2026
+
+- A etiqueta leva as quatro seções "Sem tag" abaixo, das PRs #28 a #31, que entraram na main depois da v0.5.7: a fila
+  com a pausa do canal e a migração 0004, o vice-governador fora da venda, o pedido de código no ciclo do erro comum e
+  o levantamento no fim da rodada dos leitores do PNCP e do portal da prefeitura.
+- A subida segue a ordem da v0.5.7: a migração 0004 no banco da venda (`python -m contato.db migrar venda`, com a URL
+  do dono), o zip novo na Lambda `contato-venda-banco` (`scripts/aws/montar_pacote_lambda.sh venda`), a imagem
+  `carga-mapa-fontes:0.5.8` e o `terraform apply` com `-target` só na definição da tarefa da varredura, que já existe.
+  Nenhum recurso novo entra na AWS.
+- `contato.__version__` passa a 0.5.8, e a imagem da varredura é a `carga-mapa-fontes:0.5.8`, porque o pacote
+  `contato` que ela leva mudou. O laço continua na `carga-mapa-laco:0.5.7`, porque nada da pasta `carga_mapa` mudou.
+
 ## Sem tag, 17/11/2026 (branch captura/levantamento-leitores)
 
 - Os leitores `carga_pncp_assinatura` e `carga_portal_prefeitura` entram em `levantamento.JOBS_DE_CAPTURA`, então o
