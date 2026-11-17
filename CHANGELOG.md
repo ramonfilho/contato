@@ -2,6 +2,16 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 17/11/2026 (branch envio/segundo-numero-e-pausa-do-chip)
+
+- O número sem WhatsApp de uma pessoa (o 131026 da Meta ou a resposta `sem_whatsapp`) abre o segundo número de
+  WhatsApp dela antes do e-mail (`levantamento.proxima_porta`). Antes abria o e-mail da equipe primeiro. Quando o
+  segundo número também não entrega, a vez é do e-mail. O caminho barrado (a nossa conta ou o 131049) continua
+  abrindo o e-mail, porque não diz nada do número.
+- O aviso de conta bloqueada no WhatsApp pausa só o chip por onde a mensagem saiu (`envio.pausar_canal` com
+  `conta_id`), e o chip reserva continua enviando. Sem o chip gravado na mensagem, e no e-mail, a pausa pega o canal
+  inteiro, como antes. O aviso sai uma vez por chip pausado.
+
 ## Sem tag, 17/11/2026 (branch captura/levantamento-leitores)
 
 - Os leitores `carga_pncp_assinatura` e `carga_portal_prefeitura` entram em `levantamento.JOBS_DE_CAPTURA`, então o

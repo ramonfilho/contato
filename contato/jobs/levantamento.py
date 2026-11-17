@@ -249,12 +249,17 @@ def _whatsapp_barrado(porta, mensagens) -> bool:
     )
 
 
+def _numero_sem_whatsapp(porta, mensagens) -> bool:
+    """A primeira mensagem de WhatsApp desta porta falhou de vez: o número não tem WhatsApp (o 131026 da Meta ou a
+    resposta sem_whatsapp), ou a porta falhou ou ficou desatualizada."""
+    return porta["canal"] == "whatsapp" and any(m["passo"] == "primeira" and m["morta"] for m in mensagens)
+
+
 def _whatsapp_nao_entregou(porta, mensagens) -> bool:
     """A primeira mensagem de WhatsApp desta porta não chegou: falhou de vez (o 131026, o sem_whatsapp) ou está
-    parada num caminho barrado. Depois dela, o canal seguinte é sempre o e-mail."""
-    if porta["canal"] != "whatsapp":
-        return False
-    return _whatsapp_barrado(porta, mensagens) or any(m["passo"] == "primeira" and m["morta"] for m in mensagens)
+    parada num caminho barrado. Depois dela, o canal seguinte é o e-mail, salvo o segundo número de WhatsApp da mesma
+    pessoa quando o primeiro não tem WhatsApp (proxima_porta, item 5)."""
+    return _whatsapp_barrado(porta, mensagens) or _numero_sem_whatsapp(porta, mensagens)
 
 
 def proxima_porta(
@@ -287,7 +292,11 @@ def proxima_porta(
        que já recebeu a primeira por outra porta sem falha de vez (regras 4 e 5 da chave). Sem essa conferência o
        órgão travaria numa porta que o envio recusa todo dia. Depois de uma primeira mensagem de WhatsApp que não
        chegou (item 2 ou a exceção do item 3), a porta que abre é a primeira de e-mail que passa nessas conferências,
-       porque o canal seguinte ao WhatsApp barrado é sempre o e-mail. Sem porta de e-mail livre, vale a ordem.
+       porque o canal seguinte ao WhatsApp barrado é sempre o e-mail. Sem porta de e-mail livre, vale a ordem. A
+       exceção é o número sem WhatsApp de uma pessoa (item 2: o 131026 ou a resposta sem_whatsapp): o segundo número de
+       WhatsApp dela que passa nas conferências abre antes do e-mail (decisão de 17/11/2026, "Conversa via WhatsApp é
+       sempre preferível à de e-mail", 05/11/2026). O caminho barrado (a nossa conta ou o 131049) não diz nada do
+       número, e o segundo número continua recusado pela regra 4 da chave enquanto a primeira mensagem está na fila.
     6- Sem porta para abrir, acabou: é a vez da varredura (A.2)."""
     dia = _hoje(hoje)
     portas = sorted(_portas_do_orgao(con, cnpj), key=lambda p: (p["ordem"] is None, p["ordem"] or 0, p["id"]))
@@ -311,10 +320,16 @@ def proxima_porta(
             return Proxima("respondeu", int(porta["id"]))
     livre = livre_email = None
     whatsapp_nao_entregou = False
+    sem_whatsapp = {  # as pessoas cujo número de WhatsApp não tem WhatsApp
+        int(p["pessoa_id"]) for p in portas
+        if p["pessoa_id"] is not None and _numero_sem_whatsapp(p, mensagens.get(int(p["id"]), []))
+    }
+    segundo_numero: dict[int, int] = {}  # pessoa de sem_whatsapp -> a primeira porta de WhatsApp dela que o envio aceita
     for porta in portas:
         porta_id = int(porta["id"])
         enviadas = mensagens.get(porta_id, [])
         whatsapp_nao_entregou = whatsapp_nao_entregou or _whatsapp_nao_entregou(porta, enviadas)
+        pessoa = int(porta["pessoa_id"]) if porta["pessoa_id"] is not None else None
         if porta["estado"] in envio.PORTA_MORTA or _saiu_do_cargo(porta, dia) or any(m["morta"] for m in enviadas):
             continue
         if any(m["estado"] in ("fila", "enviando", "falhou") for m in enviadas):
@@ -330,10 +345,17 @@ def proxima_porta(
             continue
         if porta["estado"] == "tentada":
             return Proxima("esperando", porta_id)  # tentada sem data: não abre outra no escuro
-        if (livre is None or (livre_email is None and porta["canal"] == "email")) and envio.recusa(con, porta_id) is None:
+        quer_segundo = porta["canal"] == "whatsapp" and pessoa in sem_whatsapp and pessoa not in segundo_numero
+        quer = livre is None or (livre_email is None and porta["canal"] == "email") or quer_segundo
+        if quer and envio.recusa(con, porta_id) is None:
             livre = porta_id if livre is None else livre
             if porta["canal"] == "email" and livre_email is None:
                 livre_email = porta_id
+            if quer_segundo:
+                segundo_numero[pessoa] = porta_id
+    segundo = next(iter(segundo_numero.values()), None)
+    if segundo is not None:
+        return Proxima("abre", segundo)  # o número sem WhatsApp: o segundo número da pessoa vem antes do e-mail
     if whatsapp_nao_entregou and livre_email is not None:
         return Proxima("abre", livre_email)  # o canal seguinte ao WhatsApp barrado é sempre o e-mail
     return Proxima("abre", livre) if livre is not None else Proxima("acabou", None)
