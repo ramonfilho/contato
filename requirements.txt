@@ -6,37 +6,37 @@
 # pip install -r requirements.txt. O PyPI tem wheel das quatro para o Linux x86_64 do Python 3.11 da CI
 # (conferido em 29/10/2026).
 # O Chromium do Playwright não vem do pip: instala uma vez com `python -m playwright install chromium`.
-coverage==7.17.0
-greenlet==3.5.4
+coverage==7.17.3
+greenlet==3.5.6
 iniconfig==2.3.1
 packaging==26.3
-playwright==1.62.0
+playwright==1.65.2
 pluggy==1.7.0
 pyee==13.0.1
 Pygments==2.21.0
-pytest==9.1.1
+pytest==9.2.0
 pytest-cov==7.1.0
-ruff==0.16.7
+ruff==0.17.6
 typing_extensions==4.16.0
 # psycopg 3 (o driver do Postgres) entrou em 05/11/2026 com a fase 1 do porte do banco (banco/postgres-fase1),
 # versão do pip show no Python 3.11.6 do pyenv do Mac no mesmo dia. O psycopg-binary traz a libpq compilada,
 # então nem o Mac nem a CI precisam de libpq instalada à parte.
-psycopg==3.3.8
-psycopg-binary==3.3.8
+psycopg==3.3.9
+psycopg-binary==3.3.9
 # O SDK da Anthropic entrou em 06/11/2026 com o gateway de modelo (contato/modelo.py, tarefa 3), e estas linhas vêm do
 # pip freeze do venv ~/.venvs/contato no mesmo dia. O pip subiu typing_extensions de 4.15.0 para 4.16.0.
 annotated-types==0.8.0
-anthropic==2.6.0
+anthropic==2.11.0
 anyio==4.16.0
 docstring_parser==0.18.0
 h11==0.16.0
-httpcore2==2.16.0
-httpx2==2.16.0
+httpcore2==2.16.2
+httpx2==2.16.2
 idna==3.20
-jiter==0.18.0
+jiter==0.19.0
 opentelemetry-api==1.45.2
-pydantic==2.14.3
-pydantic_core==2.50.4
+pydantic==2.14.4
+pydantic_core==2.50.5
 sniffio==1.3.1
 truststore==0.10.5
 typing-inspection==0.4.5
@@ -44,7 +44,7 @@ typing-inspection==0.4.5
 # Glue 6.0 (Spark 4.1.1, docs.aws.amazon.com/glue/latest/dg/release-notes.html, lida no mesmo dia), e o py4j é o que o pip
 # instalou junto no venv ~/.venvs/contato. O pyspark precisa de um Java 17: no Mac, brew install openjdk@17, e na CI o
 # ci.yml aponta o JAVA_HOME para o Java 17 que o runner já traz.
-pyspark==4.1.1
+pyspark==4.3.0
 py4j==0.10.9.9
 # O PyYAML entrou em 16/11/2026 para os testes dos fluxos do Airflow (tests/test_carga_mapa.py, que leem os YAML de
 # carga_mapa/fluxos/). Sem ele, o pytest.importorskip pulava esses testes no Mac e na CI. A versão é a do pip show no
