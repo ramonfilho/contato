@@ -48,7 +48,12 @@ Data, e a seção 5 diz o que mudou.
    com o segredo `CLAUDE_CODE_OAUTH_TOKEN` no repositório (seção 4) e nunca segura o merge: o `feature-finish.sh`
    espera só os checks do workflow CI. Quando ela falha, o passo "motivo da falha da revisão" mostra no log e no
    resumo da execução a mensagem final do Claude (o texto do erro), sem a conversa e sem o segredo.
-4- **O Dependabot** (`.github/dependabot.yml`) abre, toda segunda, PRs agrupadas de versão menor e de correção.
+4- **O Dependabot** (`.github/dependabot.yml`) abre, toda segunda, PRs agrupadas de versão menor e de correção, e
+   `.github/workflows/dependabot-merge.yml` funde sozinho, por squash, a PR do Dependabot quando o workflow CI termina
+   verde nela (26/11/2026). PR vermelha fica aberta até alguém consertar numa sala, e PR de outro autor não é tocada.
+4.1- **A trava do commit** fica em `.githooks/pre-commit` (26/11/2026) e recusa commit na main e commit na pasta
+   principal em qualquer ramo, com a mensagem apontando o `feature-start.sh`, porque em 16/11/2026 um agente do
+   escritorio criou um ramo na pasta principal, commitou ali e pulou o `feature-finish.sh`. Na sala o commit passa.
 5- **Dois hooks do Claude Code** moram em `.claude/hooks/`, com teste em `tests/test_padrao_desenvolvimento.py`:
    5.1- `codigo_na_principal.py` (antes de editar) recusa editar código na pasta principal e manda abrir uma sala.
    5.2- `commit_pendente.py` (no fim do turno) devolve o turno à sessão, uma vez, quando ela editou arquivo de um

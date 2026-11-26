@@ -1,0 +1,50 @@
+# Funde sozinho a PR do Dependabot quando a CI fica verde (26/11/2026).
+#
+# Por que existe: o scripts/feature-finish.sh só fecha a PR da própria sala, então a PR do Dependabot ficava aberta
+# até alguém fundir à mão. Aqui o GitHub faz isso: quando o workflow CI termina verde numa PR cujo autor é o
+# Dependabot, este workflow faz o squash merge, o mesmo do feature-finish. PR vermelha continua aberta, porque o job
+# só roda com conclusion == success, e PR de outro autor nunca é tocada.
+#
+# Por que workflow_run e não um passo no ci.yml: o token de um workflow disparado por PR do Dependabot é só de
+# leitura e não funde nada. O workflow_run roda no contexto da main, com o token do repositório, e pede
+# contents: write. O push na main feito por esse token não dispara a CI de novo (regra do GitHub para o
+# GITHUB_TOKEN), e a CI da PR já rodou no mesmo commit que entra.
+name: Dependabot merge
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  fundir:
+    name: squash merge da PR do Dependabot com a CI verde
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: achar a PR do Dependabot e fundir
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RAMO: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          # Só a PR aberta desse ramo, no commit exato que a CI aprovou, e com o Dependabot como autor.
+          num="$(gh pr list --repo "$REPO" --head "$RAMO" --state open --json number,author,headRefOid \
+            --jq ".[] | select(.headRefOid == \"$SHA\")
+                      | select(.author.login == \"app/dependabot\" or .author.login == \"dependabot\" or .author.login == \"dependabot[bot]\")
+                      | .number")"
+          if [ -z "$num" ]; then
+            echo "Nenhuma PR aberta do Dependabot no ramo $RAMO com o commit $SHA (já fundida, fechada ou com commit novo). Nada a fazer."
+            exit 0
+          fi
+          echo "PR #$num do Dependabot com a CI verde: squash merge"
+          gh pr merge "$num" --repo "$REPO" --squash

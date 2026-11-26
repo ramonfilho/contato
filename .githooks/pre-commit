@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Trava local do commit (26/11/2026), ao lado da trava do push: a pasta principal fica na main e não recebe commit.
+# Ligada por `git config core.hooksPath .githooks`, que o scripts/feature-start.sh faz, e vale para o clone inteiro.
+#
+# Recusa duas coisas:
+#   1. commit na main, em qualquer pasta (a main só muda pelo squash merge da PR, no GitHub);
+#   2. commit na pasta principal do clone, em qualquer ramo. Em 16/11/2026 um agente criou um ramo na pasta principal
+#      com git checkout -b, commitou ali e pulou o feature-finish. A pasta principal é a que roda, e a frente nasce
+#      numa sala (worktree) aberta pelo scripts/feature-start.sh. Na sala o diretório git é só dela
+#      (.git/worktrees/<sala>) e difere do diretório comum, e é por isso que a trava sabe onde está.
+set -u
+
+ramo="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo HEAD)"
+if [ "$ramo" = "main" ]; then
+  echo "pre-commit: commit na main recusado. A frente nasce numa sala: bash scripts/feature-start.sh <ramo>, e fecha com bash scripts/feature-finish.sh \"mensagem\"." >&2
+  exit 1
+fi
+
+git_dir="$(git rev-parse --path-format=absolute --git-dir)"
+comum="$(git rev-parse --path-format=absolute --git-common-dir)"
+if [ "$git_dir" = "$comum" ]; then
+  echo "pre-commit: commit na pasta principal (ramo $ramo) recusado. A pasta principal fica na main. Abra uma sala: bash scripts/feature-start.sh <ramo>, e feche com bash scripts/feature-finish.sh \"mensagem\"." >&2
+  exit 1
+fi
+exit 0
