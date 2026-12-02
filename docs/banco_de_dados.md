@@ -9,14 +9,14 @@ Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde 
 ### 1.1 Em 10 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **18 tabelas**, **4 visões** e **3 gatilhos** (o que um gatilho é está no glossário). Antes eram 37 tabelas.
+2- O desenho tem **21 tabelas**, **5 visões** e **3 gatilhos** (o que um gatilho é está no glossário). Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `porta` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
 5- `oportunidade` guarda o andamento da negociação. Na venda é uma linha por órgão e produto, porque cada órgão pode comprar mais de um produto. No partido é uma linha por cidade (a comissão).
 6- `conta_envio` guarda as nossas contas. `mensagem` guarda o que sai por uma porta, `resposta` guarda o que volta e `bloqueio` guarda quando uma plataforma travou uma conta nossa.
 7- `nao_contatar` guarda o hash de quem pediu para sair, e o envio confere essa tabela antes de toda mensagem, nos dois bancos.
 8- `varredura` guarda a busca de contatos da tarefa 6.3. `post_instagram`, `interacao_instagram` e `seguidores_dia` guardam o aquecimento do Instagram da tarefa 3.9: os posts, o que seguimos, curtimos, comentamos e respondemos, e a curva de seguidores por dia.
-9- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `compra` guarda cada compra que o laço do PNCP leu (desde a versão 3).
+9- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `compra` guarda cada compra que o laço do PNCP leu (desde a versão 3). Na proposta da versão 6, `contrato_publicado`, `contrato_produto` e `leitura_cidade` guardam os contratos de cada cidade, os produtos nossos dentro deles e quando cada fonte leu cada cidade.
 10- As visões `destino`, `heartbeat`, `calendario_cidade` e `gargalo` são consultas prontas com nome de tabela, que não guardam dado nenhum.
 
 ### 1.2 O diagrama das ligações
@@ -45,12 +45,13 @@ erDiagram
     post_instagram ||--o{ interacao_instagram : "comentário recebido"
     interacao_instagram ||--o| interacao_instagram : "nossa resposta"
     resposta ||--o{ mensagem : "respondida por (passo resposta)"
+    contrato_publicado ||--o{ contrato_produto : "é do produto"
     runs ||--o{ varredura : "rodada que fez"
     runs ||--o{ mensagem : "rodada que escreveu"
     runs ||--o{ interacao_instagram : "rodada que fez"
 ```
 
-Ficam fora do diagrama as tabelas sem ligação: `nao_contatar` (só hash, de propósito), `meta`, `schema_version` e `compra` (o órgão da compra pode estar fora da tabela `orgao`, ficha de `compra`). A resposta que chegou sem casar não tem seta: ela é apagada pelo gatilho `porta_apaga_resposta_solta` quando a porta do mesmo endereço é apagada (ficha de `resposta`). O mesmo gatilho apaga o rastro do aquecimento com um perfil de Instagram apagado, que também não tem seta (`interacao_instagram.perfil` é texto).
+Ficam fora do diagrama as tabelas sem ligação: `nao_contatar` (só hash, de propósito), `meta`, `schema_version`, `leitura_cidade` (a cidade é por valor), `contrato_publicado` (a ligação com `municipio` é por valor, como em `compra`) e `compra` (o órgão da compra pode estar fora da tabela `orgao`, ficha de `compra`). A resposta que chegou sem casar não tem seta: ela é apagada pelo gatilho `porta_apaga_resposta_solta` quando a porta do mesmo endereço é apagada (ficha de `resposta`). O mesmo gatilho apaga o rastro do aquecimento com um perfil de Instagram apagado, que também não tem seta (`interacao_instagram.perfil` é texto).
 
 ### 1.3 O caminho de uma mensagem, em entrada, processamento e saída
 
@@ -749,6 +750,104 @@ VALUES ('11111111000111-1-000123/2026', '11111111000111', 'MUNICIPIO DE EXEMPLOP
         'https://exemplopolis.mg.gov.br/compras/123', '2026-11-16T10:15:04-03:00', '2026-11-16T10:15:04-03:00');
 ```
 
+### `contrato_publicado`
+
+**O que guarda:** uma linha por publicação de contratação que uma fonte pública trouxe, de qualquer cidade (proposta de 02/12/2026, migração 0006, ainda não aplicada). A fonte pode ser o Portal Nacional (PNCP), o relatório de dispensa e inexigibilidade do Tribunal de Contas de Minas (SICOM), um diário oficial ou um portal de transparência. A etapa diz o que a linha é: compra aberta, contrato ou ata de registro de preço.
+
+- **Chave:** `id` (PK) e a dupla `fonte` mais `chave_origem` (única). A chave de origem é o `numero_controle_pncp` no Portal Nacional, o ibge mais o ano, o código do órgão e o número sequencial no relatório do tribunal, e o código da matéria mais a ordem do extrato no diário. Ler de novo a mesma publicação troca os campos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura.
+- **A cidade é o `ibge`:** o relatório do tribunal traz o código do município no cabeçalho e não traz CNPJ de órgão, então `cnpj_orgao` pode ficar nulo.
+- **Sem chave estrangeira, de propósito, como em `compra`:** a ligação com `municipio` é por valor, com `LEFT JOIN`.
+- **CPF nunca entra:** `fornecedor_cnpj` aceita só 14 dígitos e `fornecedor_nome` só vem de pessoa jurídica. O leitor deixa os dois nulos quando o fornecedor é pessoa física.
+- **Escreve:** o leitor de cada fonte, um por fonte e o mesmo leitor para o contrato e para quem decide (o texto lido fica guardado em `texto_ref`, e dele saem os dois dados). **Lê:** a visão `cidade_contrato` e a consulta 19.
+- **Relação com `compra`:** a tabela `compra` continua como está, escrita pelo laço do PNCP. A decisão de escrever as duas ou só esta ainda é do Ramon.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `id` | INTEGER | O número da linha | `1` | gerado pelo banco |
+| `fonte` | TEXT | De onde veio a linha | `pncp` | minúsculas, dígitos e sublinhado: `pncp`, `tcemg_sicom`, `diario_oficial`, `portal_transparencia` |
+| `chave_origem` | TEXT | O que identifica a linha dentro da fonte | `26119529000112-1-000021/2026` | obrigatório, único junto com `fonte` |
+| `etapa` | TEXT | O que a linha é | `contrato` | `compra`, `contrato` ou `ata` |
+| `ibge` | TEXT | A cidade da unidade que publicou | `3151305` | 7 dígitos |
+| `uf` | TEXT | A UF da unidade que publicou | `MG` | 2 letras |
+| `esfera` | TEXT | A esfera do órgão, como o PNCP escreve | `M` | `M` municipal, `E` estadual, `F` federal, `D` distrital |
+| `poder` | TEXT | O poder do órgão, quando a fonte diz | `L` | `E`, `L`, `J`, ou nulo |
+| `cnpj_orgao` | TEXT | O CNPJ do órgão, quando a fonte traz | `26119529000112` | 14 dígitos, ou nulo |
+| `orgao_nome` | TEXT | O nome do órgão como a fonte escreveu | `CAMARA MUNICIPAL DE PIRAUBA` | obrigatório |
+| `orgao_codigo` | TEXT | O código do órgão dentro da fonte | `01` | texto, ou nulo |
+| `numero_processo` | TEXT | O número da contratação | `018` | texto, ou nulo |
+| `numero_contrato` | TEXT | O número do contrato ou do empenho | `20000000000002` | texto, ou nulo |
+| `modalidade` | TEXT | A modalidade como a fonte escreveu | `Inexigibilidade` | texto, ou nulo |
+| `amparo_legal` | TEXT | O artigo da lei que a fonte cita | `Lei 14.133, Art. 74, III` | texto, ou nulo |
+| `objeto` | TEXT | O que o órgão contratou | `Contratação de sistema de ouvidoria` | obrigatório |
+| `fornecedor_cnpj` | TEXT | O CNPJ do fornecedor, só pessoa jurídica | `11111111000111` | 14 dígitos, ou nulo |
+| `fornecedor_nome` | TEXT | O nome do fornecedor, só pessoa jurídica | `EXEMPLO SISTEMAS LTDA` | texto, ou nulo |
+| `valor` | REAL | O valor em reais: global do contrato, estimado da compra ou o do relatório | `58000.0` | número maior ou igual a zero, ou nulo |
+| `publicada_em` | TEXT | Quando a fonte publicou | `2026-11-16T16:39:54-03:00` | data e hora, ou nulo |
+| `encerra_em` | TEXT | Quando a compra para de aceitar proposta | `2026-11-20T08:00:00-03:00` | data e hora, ou nulo |
+| `data_assinatura` | TEXT | Quando o contrato foi assinado | `2026-11-13` | data, ou nulo |
+| `vigencia_inicio` | TEXT | O primeiro dia da vigência | `2026-11-13` | data, ou nulo |
+| `vigencia_fim` | TEXT | O último dia da vigência | `2027-11-12` | data, ou nulo |
+| `situacao` | TEXT | A situação como a fonte escreveu | `Divulgada no PNCP` | texto, ou nulo |
+| `cancelado` | INTEGER | 1 quando a fonte marca a linha como cancelada | `0` | `0` ou `1` |
+| `link_origem` | TEXT | O endereço da publicação no sistema do órgão | `https://exemplopolis.mg.gov.br/compras/123` | texto, ou nulo |
+| `documento_url` | TEXT | O endereço do PDF ou do extrato, que só se baixa do alvo de venda | `https://pncp.gov.br/pncp-api/v1/orgaos/26119529000112/compras/2026/21/arquivos/1` | texto, ou nulo |
+| `texto_ref` | TEXT | Onde o texto lido ficou guardado | `s3://exemplo/texto/pncp/26119529000112-1-000021-2026.txt` | texto, ou nulo |
+| `lido_em` | TEXT | A primeira leitura | `2026-11-17T07:28:45-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | A última gravação | `2026-11-17T07:28:45-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO contrato_publicado (fonte, chave_origem, etapa, ibge, uf, esfera, poder, cnpj_orgao, orgao_nome, objeto,
+                                modalidade, valor, data_assinatura, vigencia_fim, lido_em, atualizado_em)
+VALUES ('pncp', '11111111000111-1-000021/2026', 'contrato', '3199901', 'MG', 'M', 'L', '11111111000111',
+        'CAMARA MUNICIPAL DE EXEMPLOPOLIS', 'Contratação de sistema de ouvidoria', 'Inexigibilidade', 58000.0,
+        '2026-11-13', '2027-11-12', '2026-11-17T07:28:45-03:00', '2026-11-17T07:28:45-03:00');
+```
+
+### `contrato_produto`
+
+**O que guarda:** qual produto nosso a publicação é (proposta de 02/12/2026, migração 0006). Uma publicação pode ser de zero produtos (nenhuma linha aqui), de um, ou de vários (o pacote). A tabela é à parte para a regra de classificação poder mudar sem reler a fonte: a regra nova apaga as linhas da publicação e grava as novas, com a versão dela em `regra`.
+
+- **Chave:** `contrato_id` e `produto` juntos. `contrato_id` aponta para `contrato_publicado.id` e apagar a publicação apaga as linhas daqui.
+- **O produto** é o identificador de `instancias/produtos.toml`, na mesma grafia de `oportunidade.produto`. O banco confere o formato, e quem confere se o produto existe no catálogo é o classificador, porque o catálogo mora num arquivo.
+- **Escreve:** o classificador, depois do leitor. **Lê:** a visão `cidade_contrato`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `contrato_id` | INTEGER | `contrato_publicado.id` | `1` | obrigatório |
+| `produto` | TEXT | O produto nosso que a publicação é | `ouvidoria` | formato do catálogo: minúsculas, dígitos e sublinhado, 2 caracteres ou mais |
+| `termo` | TEXT | A palavra do objeto que fez a classificação dizer este produto | `ouvidoria` | texto, ou nulo |
+| `regra` | TEXT | A versão da regra que classificou | `praticados_2026-11-13` | obrigatório |
+| `classificado_em` | TEXT | Quando a classificação foi gravada | `2026-11-17T08:00:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO contrato_produto (contrato_id, produto, termo, regra, classificado_em)
+SELECT id, 'ouvidoria', 'ouvidoria', 'praticados_2026-11-13', '2026-11-17T08:00:00-03:00'
+FROM contrato_publicado WHERE fonte = 'pncp' AND chave_origem = '11111111000111-1-000021/2026';
+```
+
+### `leitura_cidade`
+
+**O que guarda:** quando cada fonte leu cada cidade e com que resultado (proposta de 02/12/2026, migração 0006). Serve para não confundir cidade sem contrato com cidade que a fonte nunca leu. Sem esta tabela, uma cidade que nenhum leitor visitou apareceria na lista das cidades sem contrato.
+
+- **Chave:** `ibge` e `fonte` juntos, uma linha por cidade e fonte, regravada a cada leitura.
+- **O resultado:** `ok` quando a fonte respondeu e a leitura terminou, `sem_painel` quando a fonte abriu e não tem nada da cidade (a cidade conta como lida), `falhou` quando a leitura caiu (a cidade não conta como lida).
+- **Fonte nacional:** o Portal Nacional lê o Brasil numa passada só, e o leitor grava uma linha por cidade no fim de cada passada completa, com `desde` na data mais antiga que ela alcançou.
+- **Escreve:** o leitor de cada fonte. **Lê:** a visão `cidade_contrato`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `ibge` | TEXT | A cidade lida | `3111200` | 7 dígitos |
+| `fonte` | TEXT | A fonte que leu | `tcemg_sicom` | mesma grafia de `contrato_publicado.fonte` |
+| `lida_em` | TEXT | O fim da última leitura | `2026-11-17T07:28:45-03:00` | data e hora, obrigatório |
+| `resultado` | TEXT | Como a leitura terminou | `ok` | `ok`, `falhou` ou `sem_painel` |
+| `linhas` | INTEGER | Quantas publicações a leitura trouxe | `196` | zero ou mais |
+| `desde` | TEXT | A data mais antiga que a leitura alcançou | `2022-01-01` | data, ou nulo |
+
+```sql
+INSERT INTO leitura_cidade (ibge, fonte, lida_em, resultado, linhas, desde)
+VALUES ('3199901', 'pncp', '2026-11-17T07:28:45-03:00', 'ok', 1, '2026-01-01');
+```
+
 ## 4. As visões
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão.
@@ -844,6 +943,26 @@ SELECT ibge, nome, onda, semana_venda, fim_janela, liberado_partido_em FROM cale
 
 ```sql
 SELECT semana, oportunidades_quentes FROM gargalo ORDER BY semana DESC;
+```
+
+### `cidade_contrato`
+
+**O que mostra:** para cada município, quantas publicações de produto nosso a cidade tem e quais fontes já leram a cidade (proposta de 02/12/2026, migração 0006). Com as duas colunas a consulta 19 acha as cidades sem contrato de nenhum produto nosso sem confundir com cidade que ninguém leu.
+
+- **Lê de:** `municipio`, `contrato_publicado` (só esfera municipal e não cancelada, para o contrato do governo do estado dentro da cidade não contar), `contrato_produto` e `leitura_cidade`.
+- **`publicacoes`** conta as publicações distintas que têm ao menos um produto nosso, de qualquer etapa (compra, contrato ou ata) e de qualquer vigência.
+- **`fontes_lidas`** junta, em ordem alfabética e separadas por vírgula, as fontes com leitura `ok` ou `sem_painel` na cidade.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `ibge` | TEXT | `municipio.ibge` | `3199901` | |
+| `nome` | TEXT | `municipio.nome` | `Exemplópolis` | |
+| `uf` | TEXT | `municipio.uf` | `MG` | |
+| `publicacoes` | BIGINT | Quantas publicações de produto nosso a cidade tem | `1` | zero ou mais |
+| `fontes_lidas` | TEXT | As fontes que leram a cidade, separadas por vírgula | `pncp,tcemg_sicom` | vazio quando nenhuma leu |
+
+```sql
+SELECT ibge, nome, publicacoes, fontes_lidas FROM cidade_contrato ORDER BY uf, nome;
 ```
 
 ## 5. Glossário
@@ -1187,6 +1306,18 @@ ORDER BY r.recebida_em;
 ```
 
 Na venda, a lista é o que falta casar à mão. No partido, o `guarda_partido` apaga as que têm mais de 48 horas, com `DELETE FROM resposta WHERE porta_id IS NULL AND mensagem_id IS NULL AND recebida_em::timestamptz < now() - interval '2 days'` (a hora gravada leva o fuso `-03:00`, então a conversão para `timestamptz` compara o instante certo). A que é de uma pessoa apagada já sumiu antes, pelo gatilho da ficha de `resposta`.
+
+**19. Quais cidades ainda não têm contrato publicado de nenhum dos nossos produtos?** (nova, proposta de 02/12/2026)
+
+```sql
+SELECT ibge, nome, uf, fontes_lidas
+FROM cidade_contrato
+WHERE publicacoes = 0
+  AND string_to_array(fontes_lidas, ',') @> ARRAY['pncp', 'diario_oficial']
+ORDER BY uf, nome;
+```
+
+A lista exige que a cidade tenha sido lida por todas as fontes do `ARRAY`, e esse conjunto é decisão do Ramon (o exemplo usa o Portal Nacional e o diário oficial). Sem a exigência, a cidade que nenhum leitor visitou apareceria como cidade sem contrato. Para saber quantas cidades ficam de fora por falta de leitura, a conta é `SELECT count(*) FROM cidade_contrato WHERE NOT string_to_array(fontes_lidas, ',') @> ARRAY['pncp', 'diario_oficial']`. Só o contrato assinado, sem a compra aberta, pede um filtro de etapa que a visão não tem, e fica como variante se o Ramon quiser.
 
 ## 7. Como conectar
 
