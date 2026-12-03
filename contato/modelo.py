@@ -767,7 +767,7 @@ def relatorio_da_prova(cfg: config.Config, reg: registro_runs.Registro, cliente:
 
 # A prova do Sonnet e do lote (--sonnet e --lote), que até 16/11/2026 era o script analises/modelo_sonnet_lote_prova.py.
 # Os dois textos são de teste, com cidade fictícia e sem pessoa. As regras da copy (preço, prazo, links, o nome do
-# produto e o fim na conversa de 20 minutos) vão no bloco fixo, lido de contato/texto/copy_venda.md, o mesmo arquivo
+# produto e o fim na conversa de 30 minutos) vão no bloco fixo, lido de contato/texto/copy_venda.md, o mesmo arquivo
 # que o redator (tarefa 11) vai usar. A Câmara entra na prova do Sonnet porque a única página de apresentação que
 # existe é a das Câmaras, e o link da resposta tem de ser real.
 TEXTO_PROVA_SONNET = (
