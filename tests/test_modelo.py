@@ -585,11 +585,13 @@ def test_o_uso_soma_campo_a_campo():
 
 def test_o_bloco_da_copy_traz_os_links_reais_e_a_regra_do_pedido_de_apresentacao():
     """O bloco das provas do Sonnet e do lote: os dois links da página das Câmaras (a apresentação e a agenda da
-    conversa de 20 minutos), a frase de 16/11/2026 sobre mandar o link, e a escrita sem travessão e sem ponto e
+    conversa de 30 minutos), a frase de 16/11/2026 sobre mandar o link, e a escrita sem travessão e sem ponto e
     vírgula."""
     bloco = modelo.bloco_copy_venda()
     assert "https://camaras.bring-data.com" in bloco
     assert "https://calendar.app.google/11UW4wZ4thrgqu1S8" in bloco
+    assert "conversa de 30 minutos" in bloco
+    assert "20 minutos" not in bloco
     assert "já envia e não diz que pode enviar" in bloco
     assert "não necessariamente com IA" in bloco
     assert "\u2014" not in bloco

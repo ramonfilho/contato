@@ -2,6 +2,13 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 03/12/2026 (branch texto/conversa-30-minutos)
+
+- A conversa que a mensagem da Bring Data oferece aos órgãos passa de 20 para 30 minutos em
+  `contato/texto/copy_venda.md` (o link da agenda, o fim da mensagem e a regra do prazo), para casar com a página de
+  agendamento, que passa a ter 30 minutos. O teste da copy confere os 30 minutos. Sem imagem nova e sem etiqueta,
+  porque o texto só entra nas provas do Sonnet e do lote, que leem o arquivo do pacote.
+
 ## Sem tag, 17/11/2026 (branch fluxo/portal-fora-da-rodada)
 
 - O leitor do portal da prefeitura (`carga_portal_prefeitura`) sai do fluxo diário (`carga_mapa/fluxos/
