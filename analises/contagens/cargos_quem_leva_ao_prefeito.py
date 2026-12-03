@@ -95,6 +95,8 @@ WITH base AS (
 ), pastas AS (
   -- exclui: trechos apagados do texto antes de testar o inclui (agricultura não é cultura, serviços urbanos não é
   -- urbanismo, comunicação social não é assistência social). \\m é começo de palavra no regex do Postgres.
+  -- socia(l|is) pega também o plural (políticas sociais), e infra-?estru pega infraestrutura escrita com erro
+  -- de digitação no cargo (conserto de 03/12/2026: os 4 secretários iam para a linha da pasta não lida).
   SELECT * FROM (VALUES
     (1, 'saúde', 'saude', NULL),
     (2, 'educação', 'educa', NULL),
@@ -102,12 +104,12 @@ WITH base AS (
     (4, 'governo', 'governo', NULL),
     (5, 'fazenda e finanças', 'fazenda|financ|tesour|tribut|arrecad|orcament|contab', NULL),
     (6, 'planejamento', 'planejamento', NULL),
-    (7, 'obras e infraestrutura', '\\mobras|infraestrutura|infra-estrutura|servicos urbanos|servicos publicos', NULL),
+    (7, 'obras e infraestrutura', '\\mobras|infra-?estru|servicos urbanos|servicos publicos', NULL),
     (8, 'urbanismo, habitação e regularização fundiária', '\\murban|habita|fundiari',
         'servicos urbanos|mobilidade urbana|limpeza urbana|transporte urbano|transito urbano|infraestrutura urbana|infra-estrutura urbana'),
     (9, 'meio ambiente', 'ambiente|ambiental|sustentab', NULL),
-    (10, 'assistência e desenvolvimento social', 'assistencia|social|cidadania',
-        'defesa social|comunicacao social|previdencia social'),
+    (10, 'assistência e desenvolvimento social', 'assistencia|socia(l|is)|cidadania',
+        'defesa socia(l|is)|comunicacao socia(l|is)|previdencia socia(l|is)'),
     (11, 'agricultura e desenvolvimento rural', 'agricult|agropecu|pecuaria|rural|abastecimento', NULL),
     (12, 'cultura e turismo', '\\mcultura|turismo', NULL),
     (13, 'esporte e lazer', 'esporte|desporto|lazer|juventude', NULL),
