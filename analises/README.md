@@ -36,8 +36,9 @@ para o contato (ver `CLAUDE.md`).
 | `dados/sistemas/transferegov` | 3 |
 | `pesquisas/lucro_estimado.py` | 1 |
 | `pesquisas/lucro_estimado_v2.py` | 1 |
+| `pesquisas/contato_proprio_institucional_2026-12-03.py` | 1 |
 
-Total: 103 scripts.
+Total: 104 scripts. O último nasceu numa sala, e não na pasta de trabalho: ele lê o banco da instância venda só para leitura e roda daqui, com `~/.venvs/contato/bin/python`.
 
 ## Nascidos aqui
 
