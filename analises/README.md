@@ -48,6 +48,12 @@ Estes não vieram da pasta de trabalho. Eles nasceram numa sala do repositório,
   de CNPJ, roda os dois filtros para as 27 UFs, com o Spark local abaixo de 2 GB, compara arquivo por arquivo e
   apaga a amostra. A primeira rodada, no mês 2026-10, deu 324 arquivos iguais em 31.163 linhas.
 
+- `contagens/cargos_quem_leva_ao_prefeito.py` (03/12/2026): conta, só com leitura no banco da venda, quantas
+  pessoas de cada cargo têm contato próprio (e-mail, telefone ou WhatsApp delas), quantas têm só o canal do órgão
+  ligado a elas e quantas não têm nenhum, no Brasil e em Minas, com o corte por fonte e por pasta do secretário.
+  Ele respondeu à pergunta de 03/12 sobre quem pode levar ao prefeito. A primeira rodada achou 77.407 pessoas em
+  17 cargos, e o presidente da câmara não aparece como cargo no banco.
+
 ## Saíram daqui para o pacote
 
 - `modelo_sonnet_lote_prova.py` (16/11/2026) virou as opções `--sonnet` e `--lote` de
