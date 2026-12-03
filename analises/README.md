@@ -54,6 +54,8 @@ Estes não vieram da pasta de trabalho. Eles nasceram numa sala do repositório,
   ligado a elas e quantas não têm nenhum, no Brasil e em Minas, com o corte por fonte e por pasta do secretário.
   Ele respondeu à pergunta de 03/12 sobre quem pode levar ao prefeito. A primeira rodada achou 77.407 pessoas em
   17 cargos, e o presidente da câmara não aparece como cargo no banco.
+  A fase `regua` confere, só com contagens, a leitura de pasta por palavra (agricultura não entra em cultura, e
+  serviços urbanos não entram em urbanismo).
 
 ## Saíram daqui para o pacote
 

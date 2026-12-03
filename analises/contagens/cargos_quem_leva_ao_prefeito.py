@@ -10,6 +10,7 @@ Saída: JSON só com contagens (nenhum nome, telefone ou e-mail), no stdout.
 
 Uso, com o Python do venv do contato:
     python analises/contagens/cargos_quem_leva_ao_prefeito.py explora
+    python analises/contagens/cargos_quem_leva_ao_prefeito.py regua
     python analises/contagens/cargos_quem_leva_ao_prefeito.py conta
 """
 import json
@@ -92,6 +93,8 @@ WITH base AS (
   UNION ALL
   SELECT 'Minas Gerais' AS escopo, b.* FROM base b WHERE b.uf_efetiva = 'MG'
 ), pastas AS (
+  -- exclui: trechos apagados do texto antes de testar o inclui (agricultura não é cultura, serviços urbanos não é
+  -- urbanismo, comunicação social não é assistência social). \\m é começo de palavra no regex do Postgres.
   SELECT * FROM (VALUES
     (1, 'saúde', 'saude', NULL),
     (2, 'educação', 'educa', NULL),
@@ -99,16 +102,18 @@ WITH base AS (
     (4, 'governo', 'governo', NULL),
     (5, 'fazenda e finanças', 'fazenda|financ|tesour|tribut|arrecad|orcament|contab', NULL),
     (6, 'planejamento', 'planejamento', NULL),
-    (7, 'obras e infraestrutura', 'obras|infraestrutura|infra-estrutura|servicos urbanos|servicos publicos', NULL),
-    (8, 'urbanismo, habitação e regularização fundiária', 'urban|habita|fundiari|regularizacao', NULL),
+    (7, 'obras e infraestrutura', '\\mobras|infraestrutura|infra-estrutura|servicos urbanos|servicos publicos', NULL),
+    (8, 'urbanismo, habitação e regularização fundiária', '\\murban|habita|fundiari',
+        'servicos urbanos|mobilidade urbana|limpeza urbana|transporte urbano|transito urbano|infraestrutura urbana|infra-estrutura urbana'),
     (9, 'meio ambiente', 'ambiente|ambiental|sustentab', NULL),
-    (10, 'assistência e desenvolvimento social', 'assistencia|social|cidadania', 'defesa social'),
+    (10, 'assistência e desenvolvimento social', 'assistencia|social|cidadania',
+        'defesa social|comunicacao social|previdencia social'),
     (11, 'agricultura e desenvolvimento rural', 'agricult|agropecu|pecuaria|rural|abastecimento', NULL),
-    (12, 'cultura e turismo', 'cultura|turismo', NULL),
+    (12, 'cultura e turismo', '\\mcultura|turismo', NULL),
     (13, 'esporte e lazer', 'esporte|desporto|lazer|juventude', NULL),
     (14, 'transporte e trânsito', 'transporte|transito|mobilidade', NULL),
     (15, 'desenvolvimento econômico', 'desenvolvimento economico|industria|comercio|emprego|empreend', NULL),
-    (16, 'segurança e defesa civil', 'seguranca|defesa', NULL),
+    (16, 'segurança e defesa civil', 'seguranca|defesa', 'defesa do consumidor|seguranca alimentar'),
     (17, 'gestão de pessoas', 'recursos humanos|gestao de pessoas|pessoal', NULL),
     (18, 'comunicação', 'comunica', NULL),
     (19, 'tecnologia e inovação', 'tecnologia|inovacao|ciencia|informatica', NULL),
@@ -125,7 +130,8 @@ CONTAS = """count(*) AS total,
   count(*) FILTER (WHERE NOT proprio AND NOT institucional AND orgao_da_cidade) AS sem_nenhum_orgao_da_cidade_tem,
   count(*) FILTER (WHERE cargo_ate IS NOT NULL) AS ja_saiu_do_cargo"""
 
-CASA_PASTA = "e.texto ~ v.inclui AND (v.exclui IS NULL OR e.texto !~ v.exclui)"
+CASA_PASTA = ("CASE WHEN v.exclui IS NULL THEN e.texto "
+              "ELSE regexp_replace(e.texto, v.exclui, '', 'g') END ~ v.inclui")
 
 CONTA = {
     "quem_sou": EXPLORA["quem_sou"],
@@ -152,7 +158,41 @@ CONTA = {
         FROM pessoa p""",
 }
 
-FASES = {"explora": EXPLORA, "conta": CONTA}
+# Régua da leitura de pasta: quantos secretários caem em cada termo, só com booleanos e contagens (nenhum texto sai).
+REGUA = {
+    "urbano": BASE + """
+        SELECT (texto ~ 'urbanis|urbaniz') AS urbanismo, (texto ~ 'habita') AS habitacao,
+               (texto ~ 'fundiari') AS fundiaria, (texto ~ 'regulariza') AS regularizacao,
+               (texto ~ 'desenvolvimento urbano|planejamento urbano|politica urbana|politicas urbanas') AS politica_urbana,
+               (texto ~ 'servicos urbanos') AS servicos_urbanos,
+               (texto ~ 'mobilidade urbana|transporte urbano|transito urbano') AS mobilidade_urbana,
+               (texto ~ 'limpeza urbana') AS limpeza_urbana,
+               (texto ~ 'infraestrutura urbana|infra-estrutura urbana') AS infraestrutura_urbana,
+               (texto ~ 'urban') AS qualquer_urban, count(*) AS n
+        FROM base WHERE papel_publico = 'secretario' AND texto ~ 'urban|habita|fundiari|regulariza'
+        GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ORDER BY n DESC""",
+    "cultura": BASE + """
+        SELECT (texto ~ '\\mcultura') AS cultura_palavra, (texto ~ 'agricultura') AS agricultura,
+               (texto ~ 'turismo') AS turismo, count(*) AS n
+        FROM base WHERE papel_publico = 'secretario' AND texto ~ 'cultura|turismo'
+        GROUP BY 1, 2, 3 ORDER BY n DESC""",
+    "social": BASE + """
+        SELECT (texto ~ 'assistencia') AS assistencia, (texto ~ 'cidadania') AS cidadania,
+               (texto ~ 'comunicacao social') AS comunicacao_social, (texto ~ 'previdencia social') AS previdencia_social,
+               (texto ~ 'defesa social') AS defesa_social,
+               (regexp_replace(texto, 'defesa social|comunicacao social|previdencia social', '', 'g') ~ 'social') AS social_resto,
+               count(*) AS n
+        FROM base WHERE papel_publico = 'secretario' AND texto ~ 'assistencia|social|cidadania'
+        GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY n DESC""",
+    "seguranca": BASE + """
+        SELECT (texto ~ 'seguranca alimentar') AS seguranca_alimentar, (texto ~ 'defesa do consumidor') AS consumidor,
+               (texto ~ 'defesa civil') AS defesa_civil, (texto ~ 'defesa social') AS defesa_social,
+               (texto ~ 'seguranca publica|seguranca e') AS seguranca_publica, count(*) AS n
+        FROM base WHERE papel_publico = 'secretario' AND texto ~ 'seguranca|defesa'
+        GROUP BY 1, 2, 3, 4, 5 ORDER BY n DESC""",
+}
+
+FASES = {"explora": EXPLORA, "regua": REGUA, "conta": CONTA}
 
 
 def sem_literais(sql: str) -> str:
