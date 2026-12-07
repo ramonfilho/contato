@@ -6,7 +6,8 @@ alvos e que a etapa é da família certa. Esta função confere o resto, que o S
 1- a instância do banco (meta.instancia): a venda grava órgão e produto, o partido grava só a cidade;
 2- o produto existe no catálogo instancias/produtos.toml (config.produtos());
 3- o tipo do órgão está em quem_compra do produto (o produto saae não entra numa câmara);
-4- produto com no_roadmap = false (transitolandia) não entra pela fila automática (origem 'fila').
+4- produto com no_roadmap = false não entra pela fila automática (origem 'fila'). O único com essa marca é a
+   transitolandia, que desde 07/12/2026 está com ativo = false no catálogo e é recusada antes, na conferência 2.
 Sai o id da oportunidade, ou ValueError com o motivo.
 """
 from __future__ import annotations

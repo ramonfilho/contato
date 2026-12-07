@@ -4,7 +4,7 @@ solta apagada junto com a pessoa, o Message-ID da resposta, o fuso único e o co
 
 import pytest
 
-from contato import config, db, envio, instagram, nao_contatar
+from contato import config, db, envio, instagram, nao_contatar, oportunidade
 
 
 def _base(con, pessoa=True):
@@ -48,17 +48,54 @@ def test_oportunidade_e_por_orgao_e_produto(venda):
     venda.execute("INSERT INTO oportunidade (ibge, criada_em) VALUES ('3106200', '2026-11-30T07:00:00-03:00')")
 
 
-def test_catalogo_de_produtos_tem_os_13_da_v2():
+def test_catalogo_de_produtos_tem_os_12_ativos_e_a_transitolandia_fica_escrita_e_inativa():
+    """Em 07/12/2026 a Transitolândia saiu do catálogo por enquanto: o bloco fica no arquivo com ativo = false."""
     produtos = config.produtos()
-    assert len(produtos) == 13
+    assert len(produtos) == 12
     assert {"atendimento", "camara", "rpps", "central_voz"} <= set(produtos)
     assert all(config.PADRAO_PRODUTO.match(ident) for ident in produtos)
+    assert "transitolandia" not in produtos
+    assert "transitolandia" not in config.produtos_com_trava()
+    inteiro = config.produtos(com_inativos=True)
+    assert set(inteiro) - set(produtos) == {"transitolandia"}
+    assert inteiro["transitolandia"]["ativo"] is False
+
+
+def test_o_produto_inativo_volta_ao_catalogo_quando_a_linha_ativo_false_sai(tmp_path):
+    """O caminho de volta é apagar uma linha do catálogo, e a trava da venda volta junto."""
+    texto = config.CATALOGO_PRODUTOS.read_text(encoding="utf-8")
+    linhas = [linha for linha in texto.splitlines() if not linha.startswith("ativo = false")]
+    assert len(texto.splitlines()) - len(linhas) == 1
+    arquivo = tmp_path / "produtos.toml"
+    arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    assert len(config.produtos(arquivo)) == 13
+    assert "transitolandia" in config.produtos(arquivo)
+    assert "transitolandia" in config.produtos_com_trava(arquivo)
+
+
+def test_ativo_que_nao_e_verdadeiro_nem_falso_e_recusado_na_leitura(tmp_path):
+    arquivo = tmp_path / "produtos.toml"
+    arquivo.write_text('[produtos.camara]\nnome = "Câmara"\nativo = "nao"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="ativo"):
+        config.produtos(arquivo)
+
+
+def test_a_venda_recusa_oportunidade_e_mensagem_do_produto_inativo(venda):
+    """Fora do catálogo, o produto não entra nem pela mão da gestora (origem 'pessoa') nem numa mensagem."""
+    with pytest.raises(oportunidade.OportunidadeRecusada, match="fora do catalogo"):
+        oportunidade.criar(venda, cnpj_orgao="11111111000111", produto="transitolandia", origem="pessoa")
+    with pytest.raises(envio.EnvioRecusado, match="fora do catalogo"):
+        envio.conferir_produto("venda", 1, "transitolandia")
+    assert envio.trava_vale_no_produto("transitolandia") is True
+    assert venda.execute("SELECT COUNT(*) FROM oportunidade").fetchone()[0] == 0
 
 
 def test_todo_produto_do_catalogo_diz_que_o_curso_de_treinamento_vem_dentro_da_implantacao():
-    """O curso fica dentro da implantação de cada produto, com a mesma frase nos 13, e não vira produto à parte."""
+    """O curso fica dentro da implantação de cada produto, com a mesma frase nos 13 blocos do arquivo (os 12 ativos e
+    o inativo), e não vira produto à parte."""
     frase = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
-    produtos = config.produtos()
+    produtos = config.produtos(com_inativos=True)
+    assert len(produtos) == 13
     assert {ident: item.get("implantacao") for ident, item in produtos.items()} == dict.fromkeys(produtos, frase)
     assert not [ident for ident in produtos if "curso" in ident or "treinamento" in ident]
 

@@ -4,6 +4,11 @@
 # Regra: o identificador nunca muda depois que existe oportunidade com ele. Produto novo entra no fim.
 # Só a venda usa este arquivo. No partido, oportunidade.produto é sempre nulo.
 
+# Produto fora do catálogo por enquanto (07/12/2026): o bloco com ativo = false continua escrito aqui e
+# config.produtos() não o devolve, então a venda não cria oportunidade nem registra mensagem dele. Hoje só a
+# Transitolândia está assim, e o catálogo em uso tem os doze produtos da Bring Data. Para o produto voltar, apague a
+# linha ativo = false do bloco dele. O identificador continua reservado, e nada no banco muda nos dois sentidos.
+
 # A implantação (17/11/2026): cada produto diz, no campo implantacao, que o curso de treinamento de como usar vem dentro
 # da implantação. A frase é a da página das Câmaras, e diz o mesmo que a abertura da seção 3 do portfólio de prefeituras
 # v2, o bloco de proposta dos modelos de prefeitura e o argumento de venda 17. O curso fica dentro da implantação em vez
@@ -16,7 +21,9 @@
 # produto. A decisão de 16/11/2026 põe na lista os sistemas de Câmara e de prefeitura. Enquanto essa lista não é
 # confirmada, entram os 13 produtos do catálogo, que é o comportamento de antes da coluna mensagem.produto (migração
 # 0005, 17/11/2026). Para a trava deixar de valer num produto, tire o identificador dele daqui. Produto novo do
-# catálogo entra aqui ou fica de fora por escolha, e o teste de tests/test_fila.py compara as duas listas.
+# catálogo entra aqui ou fica de fora por escolha, e o teste de tests/test_fila.py compara as duas listas. O produto
+# com ativo = false fica nesta lista sem efeito (config.produtos_com_trava devolve só os ativos, 12 desde 07/12/2026),
+# para a trava voltar junto quando ele voltar.
 [trava_da_venda]
 produtos = [
   "atendimento", "ouvidoria", "contribuinte", "lembrete_consulta", "saae", "camara", "rpps", "transitolandia",
@@ -69,6 +76,7 @@ implantacao = "Cada sistema já vem com o curso de treinamento de como usar, den
 nome = "Transitolândia (produto da Engetran, representado pela Bring Data)"
 secao_v2 = "3.8"
 quem_compra = ["prefeitura"]
+ativo = false                        # 07/12/2026: fora do catálogo por enquanto. Para voltar, apague esta linha
 no_roadmap = false                   # A.12 do desenho de 21/10: fora do roadmap, fica no catálogo
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 

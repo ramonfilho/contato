@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 07/12/2026 (branch transitolandia-inativa-2026-12-07)
+
+- A Transitolândia sai do catálogo de produtos da venda por enquanto. O bloco `[produtos.transitolandia]` de
+  `instancias/produtos.toml` ganha `ativo = false`, e `config.produtos()` passa a devolver só os ativos, que são 12.
+  `oportunidade.criar` e `envio.conferir_produto` recusam o produto como fora do catálogo, e a trava da venda continua
+  valendo nele. `config.produtos(com_inativos=True)` devolve os 13 blocos do arquivo.
+- Para a Transitolândia voltar, a linha `ativo = false` sai do bloco dela. Nenhuma migração e nenhum dado do banco
+  mudam, nem na saída nem na volta.
+
 ## Sem tag, 03/12/2026 (branch texto/conversa-30-minutos)
 
 - A conversa que a mensagem da Bring Data oferece aos órgãos passa de 20 para 30 minutos em
