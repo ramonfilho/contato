@@ -82,11 +82,16 @@ def carregar(instancia: str, pasta: Path | None = None) -> Config:
     return Config(instancia=instancia, caminho=caminho, dados=dados)
 
 
-def produtos(caminho: Path | None = None) -> dict[str, dict]:
+def produtos(caminho: Path | None = None, *, com_inativos: bool = False) -> dict[str, dict]:
     """O catálogo instancias/produtos.toml: {identificador: {nome, secao_v2, quem_compra, implantacao, ...}}.
 
     O identificador é o valor de oportunidade.produto na venda (docs/banco_de_dados.md, oportunidade). O campo
-    implantacao é a frase que diz o que a implantação do produto já traz (o curso de treinamento de como usar)."""
+    implantacao é a frase que diz o que a implantação do produto já traz (o curso de treinamento de como usar).
+
+    O produto com ativo = false continua escrito no arquivo e sai do catálogo: a venda não cria oportunidade nem
+    registra mensagem dele (oportunidade.criar e envio.conferir_produto recusam como produto fora do catálogo). Para
+    o produto voltar, a linha ativo = false sai do bloco dele. com_inativos=True devolve o arquivo inteiro, para
+    quem confere o que está escrito (produtos_com_trava)."""
     arquivo = Path(caminho or CATALOGO_PRODUTOS)
     with open(arquivo, "rb") as aberto:
         dados = tomllib.load(aberto)
@@ -94,7 +99,11 @@ def produtos(caminho: Path | None = None) -> dict[str, dict]:
     for ident, item in itens.items():
         if not PADRAO_PRODUTO.match(ident) or not item.get("nome"):
             raise ConfigError(f"{arquivo}: produto {ident!r} fora do padrao (minusculas, digitos e _) ou sem nome")
-    return itens
+        if not isinstance(item.get("ativo", True), bool):
+            raise ConfigError(f"{arquivo}: produto {ident!r} com ativo que nao e true nem false")
+    if com_inativos:
+        return itens
+    return {ident: item for ident, item in itens.items() if item.get("ativo", True)}
 
 
 def produtos_com_trava(caminho: Path | None = None) -> tuple[str, ...]:
@@ -102,7 +111,9 @@ def produtos_com_trava(caminho: Path | None = None) -> tuple[str, ...]:
 
     É a lista [trava_da_venda] produtos do catálogo instancias/produtos.toml. A lista vazia é aceita e deixa a trava
     só na mensagem sem produto. A lista ausente, o item que não é texto, o produto fora do catálogo e o produto
-    repetido levantam ConfigError, para a trava nunca abrir por um erro de digitação."""
+    repetido levantam ConfigError, para a trava nunca abrir por um erro de digitação. O produto com ativo = false
+    pode continuar na lista e não sai no resultado: ele está fora do catálogo, e envio.trava_vale_no_produto já
+    mantém a trava no produto que o catálogo não conhece."""
     arquivo = Path(caminho or CATALOGO_PRODUTOS)
     with open(arquivo, "rb") as aberto:
         dados = tomllib.load(aberto)
@@ -110,13 +121,13 @@ def produtos_com_trava(caminho: Path | None = None) -> tuple[str, ...]:
     lista = secao.get("produtos") if isinstance(secao, dict) else None
     if not isinstance(lista, list) or not all(isinstance(item, str) for item in lista):
         raise ConfigError(f"{arquivo}: falta [trava_da_venda] produtos, uma lista de identificadores do catalogo")
-    catalogo = produtos(arquivo)
+    catalogo = produtos(arquivo, com_inativos=True)
     fora = [item for item in lista if item not in catalogo]
     if fora:
         raise ConfigError(f"{arquivo}: [trava_da_venda] produtos cita {', '.join(fora)}, que nao esta no catalogo")
     if len(set(lista)) != len(lista):
         raise ConfigError(f"{arquivo}: [trava_da_venda] produtos repete um produto")
-    return tuple(lista)
+    return tuple(item for item in lista if catalogo[item].get("ativo", True))
 
 
 def _recusar_segredo(dados: dict, origem: str) -> None:

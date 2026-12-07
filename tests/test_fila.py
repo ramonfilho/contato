@@ -778,7 +778,7 @@ def test_a_lista_da_trava_tem_todo_o_catalogo_ate_a_confirmacao_da_lista():
     """Enquanto a lista dos sistemas de Câmara e de prefeitura não é confirmada, a trava vale em todo produto. Quando
     a lista confirmada entrar em instancias/produtos.toml, este teste passa a conferir essa lista."""
     assert set(config.produtos_com_trava()) == set(config.produtos())
-    assert len(config.produtos_com_trava()) == 13
+    assert len(config.produtos_com_trava()) == 12  # 13 no arquivo, e a transitolandia está com ativo = false (07/12/2026)
 
 
 @pytest.mark.parametrize("papel", envio.PAPEIS_FORA_DA_VENDA)
