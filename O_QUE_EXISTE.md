@@ -1,0 +1,197 @@
+# O que existe e o que ainda não existe no sistema de captação
+
+Este arquivo é o documento único do sistema de captação, que é o código deste repositório. Ele tem duas listas: o que
+já existe, com o lugar de cada peça, e o que ainda não existe. Quem vai mexer no sistema lê este arquivo antes de
+pesquisar o código.
+
+A regra é de 08/12/2026. O Ramon escreveu às 07:27: "Vamos tornar parte do processo de programação a documentação do
+que já temos, e do que não temos, pois se tivessemos isso documentado, vc não estaria tendo que pesquisar isso agora,
+confere?" Às 07:40 ele aprovou a forma: "Sim, para os três." Os três pontos são um arquivo por sistema dentro da pasta
+de código com as duas listas, um teste automático que reprova a mudança de código que não atualiza o arquivo, e a
+primeira versão tirada do levantamento da base de contratos feito no mesmo dia.
+
+## Como manter
+
+Toda PR (o pacote de mudança que pede para entrar na linha principal do código) que muda código muda também este
+arquivo. O teste da seção 3 reprova a que não muda.
+
+1. Peça nova, peça que saiu ou peça que mudou de lugar altera a lista 1.
+2. O que faltava e passou a existir sai da lista 2 e entra na lista 1.
+3. Falta descoberta no meio do trabalho entra na lista 2.
+4. Mudança que não mexe em nenhuma das duas listas (um conserto dentro de uma peça, por exemplo) ganha uma linha na
+   seção 4, com a data e o que mudou.
+
+Esta primeira versão cobre a parte que o levantamento de 08/12/2026 leu: a leitura das compras públicas e o que liga
+uma compra a uma cidade, a um órgão e a um produto. As outras partes do sistema ainda não estão nas listas, e isso é o
+item 14 da lista 2.
+
+## 1. O que existe (e onde fica)
+
+### 1.1 A leitura das compras no Portal Nacional de Contratações Públicas
+
+O Portal Nacional de Contratações Públicas (PNCP) é o site do governo federal em que os órgãos públicos publicam
+compras, contratos e atas. O sistema lê dele uma lista só: as compras por dispensa (a compra sem licitação, que o
+Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amazon desde 13/11/2026 e grava a tabela
+`compra` desde 16/11/2026.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O cliente do Portal | Pede uma página da lista de compras à API de consulta do Portal, com 50 compras por página e 3 segundos entre um pedido e o seguinte. | `carga_mapa/pncp.py` |
+| O leitor | Acorda de 15 em 15 minutos e lê só o fim da lista do dia, a partir do cursor (a marca de até onde a rodada anterior leu). | `carga_mapa/laco.py`, pela entrada `handler`. Na nuvem ele é a função `carga-mapa-laco-pncp`. O relógio está em `carga_mapa/terraform/laco.tf`, e o intervalo, a modalidade e a lista lida estão em `carga_mapa/terraform/variables.tf`. |
+| O arquivo bruto | Guarda a resposta do Portal sem mexer, um arquivo por página lida, e guarda o cursor. | `carga_mapa/armazem.py`. No armazenamento de arquivos da Amazon (o S3), as páginas ficam na pasta `bruto/pncp/publicacao/` e o cursor na pasta `estado/`. |
+| O aviso `compra.aberta` | Sai para o canal de avisos da nuvem a cada compra que ainda aceita proposta. Pelo código, a única regra do canal copia o aviso para um registro de log, e nenhum programa age em cima dele. | `carga_mapa/evento.py`. O canal e a regra do log estão em `carga_mapa/terraform/main.tf`. |
+| A linha da compra | Cada compra lida, aberta ou não, vira uma linha da tabela `compra`. Ler a mesma compra de novo atualiza a linha em vez de criar outra. | `carga_mapa/compra.py` monta a linha e chama a função do banco. `contato/compra.py` confere e grava. A tabela nasce em `contato/migrations/0003_compra.sql`. |
+| A função do banco | É a única peça da nuvem que abre o banco. Ela aceita uma lista fechada de operações, e a que grava compra se chama `compras.gravar`. | `contato/lambdas/banco.py`. Na nuvem ela é a função `contato-venda-banco`, e o banco é o PostgreSQL `contato-venda`, na Virgínia. |
+| A permissão do usuário restrito | Dá ao usuário do banco que a nuvem usa (ele lê e grava linha, e não cria tabela) a escrita nas tabelas que a carga grava. O programa roda à mão, com o usuário dono do banco. | `carga_mapa/permissoes.py` |
+| A releitura diária | Relê o dia anterior inteiro no Portal e guarda só o arquivo bruto. Ela não grava na tabela `compra`. | `carga_mapa/laco.py`, pela entrada `handler_reconciliacao`. Na nuvem ela é a função `carga-mapa-reserva-pncp`, chamada pela varredura diária de `carga_mapa/fluxos/carga_diaria.yaml.tftpl`. |
+| Os testes dessas peças | Rodam sem rede e sem a nuvem. | `tests/test_carga_mapa.py`, `tests/test_lambdas.py` e `tests/test_banco_restrito_carga.py` |
+| A documentação | A ficha de cada tabela do banco é conferida por teste contra o banco de verdade. O guia da pasta da nuvem tem a ordem de subida de cada versão. | `docs/banco_de_dados.md`, com o teste em `tests/test_documentacao_banco.py`, e `carga_mapa/README.md` |
+
+### 1.2 O que a tabela `compra` guarda
+
+Ela guarda, de cada compra: o número de controle do Portal, o CNPJ e o nome do órgão, o estado, o código e o nome da
+cidade, a modalidade, o modo de disputa, o objeto, o valor estimado, as datas de publicação, de abertura e de fim das
+propostas, o link do sistema de origem e as datas da nossa leitura. A ficha completa, coluna por coluna, está em
+`docs/banco_de_dados.md`. Pelo documento do banco, nenhum programa lê essa tabela ainda.
+
+### 1.3 O mapa de cidades e órgãos, que liga a compra à cidade e ao órgão
+
+| Tabela | O que guarda | Onde fica |
+|---|---|---|
+| `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
+| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, autarquia ou outro. | `contato/migrations/0001_init.sql` |
+| `pessoa` e `porta` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
+
+Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
+`contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
+
+A ligação da compra com o mapa funciona assim hoje:
+
+1. **À cidade.** O código da cidade vem em toda compra e casa com a tabela `municipio`.
+2. **Ao órgão.** O CNPJ da compra casa com a tabela `orgao` quando o órgão está no mapa. Órgão estadual e federal não
+   está no mapa. A ligação é por valor, sem chave entre as tabelas, porque o Portal publica compra de qualquer órgão.
+3. **À prefeitura ou à Câmara.** Quem diz se o órgão é prefeitura ou Câmara é a coluna `tipo` da tabela `orgao`. O
+   campo de poder que o Portal manda não resolve: nas 2.134 dispensas municipais de 03/12/2026, 1.560 vieram com o
+   poder marcado como "não se aplica", 421 como executivo e 153 como legislativo.
+
+### 1.4 O catálogo de produtos
+
+O catálogo é o arquivo `instancias/produtos.toml`, lido por `contato/config.py`. Em 08/12/2026 ele tem 12 produtos
+ativos, e a Transitolândia está desligada desde 07/12/2026. Ele é usado na tabela das negociações
+(`contato/oportunidade.py`) e na trava de envio por produto (`contato/envio.py`). Nada liga o catálogo à tabela
+`compra`.
+
+### 1.5 Outros programas que leem o Portal Nacional, fora da base de contratos
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O leitor das assinaturas dos editais | Para cada prefeitura, baixa o edital mais recente e lê quem assina e o e-mail de licitação. Grava pessoa e canal de contato, e não grava compra nem contrato. | `contato/fontes/pncp_assinatura.py` e `contato/jobs/carga_pncp_assinatura.py` |
+| Os preços já praticados | Busca contratos assinados na busca pública do Portal, pelos termos de cada sistema, para a planilha de preço das Câmaras. Grava um arquivo fora do repositório e não grava no banco. | `contato/precos/praticados.py` |
+
+### 1.6 O ramo local de 02/12/2026, fora da linha principal
+
+No Mac existe o ramo `captura/banco-contratos` (commit `ffc5ffd`), com a mudança de banco número 6 (três tabelas e uma
+consulta guardada) e 4 testes. Ele nunca foi enviado ao GitHub nem aplicado em banco nenhum. O desenho de 08/12/2026
+aproveita esse ramo com seis ajustes.
+
+## 2. O que ainda não existe
+
+1. **Um lugar único para toda publicação de contrato.** Hoje só existe a tabela `compra`, com as dispensas do Portal
+   Nacional. Tabela de contrato assinado não existe. O desenho de 08/12/2026 prevê uma tabela com uma linha por compra,
+   contrato ou ata, de qualquer fonte.
+2. **A marca que liga uma publicação a um produto nosso, ao treinamento de IA ou à área de tecnologia.** Nada liga
+   compra a produto, e a tabela `compra` não tem coluna de produto.
+3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
+   de produto nosso.
+4. **O registro de leitura.** É a tabela que diria o que cada fonte já leu, quantos registros a fonte disse ter e
+   quantos entraram. Sem ela, a cidade que nenhum leitor visitou aparece como cidade sem contrato. Ela é proposta da
+   sessão e espera o sim do Ramon.
+5. **A leitura das outras listas do Portal Nacional.** O leitor não lê inexigibilidade (a compra sem licitação porque
+   só um fornecedor pode entregar), pregão, concorrência, contrato assinado nem ata de registro de preço. Sem a lista
+   de contratos, a base não tem fornecedor, assinatura nem vigência.
+6. **A esfera, o poder e o lado em cada compra lida.** A tabela `compra` não guarda a esfera do órgão (municipal,
+   estadual ou federal), o poder (executivo ou legislativo) nem o lado (prefeitura, Câmara ou nenhum).
+7. **A releitura diária que grava.** A releitura do dia anterior guarda só o arquivo bruto, e a compra que só ela viu
+   não chega à tabela.
+8. **A leitura completa de todos os dias.** Em 3 dos 4 dias conferidos contra o Portal em 08/12/2026, a tabela `compra`
+   tinha de 19% a 35% das dispensas publicadas (os números estão na seção 5). A causa ainda não foi achada. Sem o
+   conserto, o lugar novo herda o mesmo buraco.
+9. **A recarga dos dias já lidos.** Os dias de 16/11/2026 em diante precisam ser relidos do Portal para o lugar novo,
+   porque a tabela `compra` tem buraco e não tem esfera. Nenhum programa faz isso.
+10. **Um programa que aja no aviso `compra.aberta`.** O aviso sai a cada compra aberta e só vai para o log.
+11. **Leitor de contrato em outras fontes.** Diário oficial, portal de transparência e tribunal de contas não têm leitor
+    de contrato. A única fonte de compra é o Portal Nacional.
+12. **A nota de prioridade e a onda de cada cidade.** As colunas `nota` e `onda` da tabela `municipio` existem e
+    estavam vazias nas 5.571 cidades em 08/12/2026.
+13. **Duas regras que esperam decisão do Ramon.** A primeira é se a base guarda todo contrato público lido ou só o da
+    área de tecnologia. A segunda é a lista dos produtos que contam como nossos na marca. A medição de termos de busca
+    de 02/12/2026 foi feita com critério que não era dele e não vale como regra.
+14. **O resto do sistema nestas duas listas.** O envio, a porta única do modelo de IA, o Instagram, o preço de disputa
+    e a carga das fontes de pessoa ainda não estão listados aqui. Até entrarem, o mapa dessas partes está no
+    `README.md`, em `docs/arquitetura.md`, em `docs/banco_de_dados.md` e em `carga_mapa/README.md`.
+
+## 3. Como o teste segura este documento
+
+O teste é o arquivo `tests/test_o_que_existe.py`. Ele roda com a suíte inteira em dois lugares: no
+`scripts/feature-finish.sh`, antes do push, e na CI do GitHub, que decide o merge.
+
+1. **O que entra.** A lista dos arquivos que o ramo mudou desde o ponto em que saiu da linha principal. O teste pede
+   esse ponto ao git (`git merge-base origin/main HEAD`) e compara a pasta com ele (`git diff --name-only`), o que pega
+   também a mudança que ainda está sem commit.
+2. **O que acontece.** O teste separa os arquivos de código. Conta como código todo arquivo dentro de uma pasta do
+   repositório, fora as pastas `tests`, `docs`, `.github`, `.githooks` e `.claude`. Arquivo solto na raiz não conta, como
+   o `requirements.txt` e o `README.md`. Por isso a PR automática de atualização de dependências continua passando sem
+   mexer neste arquivo.
+3. **O que sai.** Quando há código mudado e este arquivo não está entre os mudados, o teste reprova e lista o código
+   que ficou sem o documento. A PR com teste reprovado não entra na linha principal.
+
+Três detalhes fazem o teste valer na CI:
+
+1. O trabalho `test` de `.github/workflows/ci.yml` baixa o histórico inteiro (`fetch-depth: 0`), porque a cópia rasa
+   não tem a `origin/main` para comparar.
+2. Na CI, quando a `origin/main` não existe, o teste reprova em vez de ser pulado. Fora da CI ele é pulado, para a
+   suíte rodar numa cópia do código sem o git.
+3. No push da linha principal e no push de etiqueta de versão, a comparação dá vazio e o teste passa.
+
+O mesmo arquivo de teste confere a forma deste documento: as duas listas existem, nesta ordem, e todo caminho do
+repositório citado entre crases na lista 1 é um arquivo ou uma pasta de verdade. Peça que muda de lugar sem a lista 1
+ser corrigida reprova por esse segundo teste.
+
+O limite do teste: ele confere que o arquivo mudou, e não confere se o texto novo está certo. Isso continua com quem
+escreve e com a revisão automática, que comenta a PR.
+
+## 4. Mudanças de código que não mexeram nas duas listas
+
+Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos. Ainda não há nenhuma linha.
+
+## 5. Números medidos em 08/12/2026
+
+Os números saíram do levantamento da base de contratos, que está fora deste repositório, em
+`/Users/ramonmoreira/Desktop/empregabilidade/estrategia/escritorio_2026-10/captacao_base_contratos_desenho_2026-12-08.md`.
+O banco da nuvem foi lido às 07:30:55, pela conexão só de leitura, e o Portal Nacional às 07:32.
+
+| O que foi medido | Número |
+|---|---|
+| Cidades na tabela `municipio` | 5.571 |
+| Órgãos na tabela `orgao` | 49.429, dos quais 5.570 são prefeituras e 5.416 são Câmaras |
+| Compras na tabela `compra` | 26.396, todas de dispensa, lidas de 16/11 a 08/12/2026 |
+| Cidades e órgãos com compra | 2.732 cidades e 5.001 órgãos |
+| Prefeituras com compra | 2.215 das 5.570 (40%), com 13.378 compras |
+| Câmaras com compra | 704 das 5.416 (13%), com 1.500 compras |
+| Compras de órgão que o mapa não tem | 7.791 |
+| Compras com o link do sistema de origem vazio | 17.091 (65%) |
+| Pessoas e canais de contato | 77.456 linhas em `pessoa` e 162.088 em `porta` |
+| Tamanho | A tabela `compra` ocupa 14 MB, e o banco inteiro 123 MB de um disco de 20 GB |
+| Versão do banco da nuvem | 5, aplicada em 17/11/2026 |
+
+O buraco da leitura, medido pela mesma lista que o leitor lê:
+
+| Dia | O Portal publicou | A tabela tem | Parte que a tabela tem |
+|---|---|---|---|
+| 01/12/2026 | 2.895 | 560 | 19% |
+| 03/12/2026 | 2.942 | 2.946 | 100% |
+| 04/12/2026 | 2.510 | 742 | 30% |
+| 07/12/2026 | 2.389 | 838 | 35% |
+
+Outros quatro dias úteis têm contagem baixa na tabela e não foram conferidos contra o Portal: 24/11 tem 1.274, 26/11
+tem 1.500, 27/11 tem 1.182 e 30/11 tem 1.079. Os dias de contagem mais alta têm de 1.913 a 3.153.
