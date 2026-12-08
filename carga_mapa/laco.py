@@ -15,7 +15,10 @@ O que acontece:
    Lambda banco, desde 16/11/2026), e só depois o cursor é gravado. Se a função cair no meio, a rodada seguinte lê de
    novo, e o evento e a linha saem repetidos em vez de se perder (entrega de pelo menos uma vez, e a linha repetida só
    atualiza a mesma compra).
-4- na virada do dia, a primeira rodada termina a lista de ontem antes de começar a de hoje.
+4- ontem e anteontem continuam abertos (DIAS_ABERTOS): cada rodada lê o fim da lista de hoje e depois o fim das listas
+   de ontem e de anteontem, cada dia com o seu cursor, porque o PNCP entrega o fim da lista de um dia depois da
+   meia-noite (medido em 08/12/2026: em 11 de 15 dias úteis, de 30% a 81% das dispensas do dia). O arquivo de estado
+   guarda o cursor de hoje no nível de cima, como sempre guardou, e os cursores dos dias abertos em "abertos".
 5- a leitura para quando acaba a lista, quando chega ao teto de páginas ou quando o tempo da função está no fim, e a
    rodada seguinte continua de onde esta parou.
 Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados,
@@ -145,27 +148,57 @@ def _atraso_s(mais_nova: str | None, agora: datetime) -> int | None:
         return None
 
 
+# Quantos dias para trás continuam abertos, além de hoje: ontem e anteontem. O PNCP entrega o fim da lista de um dia
+# depois da meia-noite, e a leitura que fechava o dia na primeira rodada depois da meia-noite perdia esse fim.
+DIAS_ABERTOS = 2
+
+
+def dias_da_rodada(agora: datetime) -> list[str]:
+    """Hoje primeiro, depois ontem e anteontem, porque a compra de hoje é a que ainda aceita proposta."""
+    return [(agora - timedelta(days=n)).strftime("%Y%m%d") for n in range(DIAS_ABERTOS + 1)]
+
+
+def _cursores(estado: dict | None, dias: list[str]) -> dict[str, dict]:
+    """Um cursor por dia desta rodada. O estado antigo, de um cursor só, vale como o cursor do dia que ele traz."""
+    if not estado:
+        return {}
+    guardados = dict(estado.get("abertos") or {})
+    if estado.get("dia"):
+        guardados[estado["dia"]] = {k: v for k, v in estado.items() if k != "abertos"}
+    return {dia: cursor for dia, cursor in guardados.items() if dia in dias}
+
+
+def _estado(cursores: dict[str, dict], hoje: str) -> dict:
+    """O cursor de hoje no nível de cima, como o arquivo sempre guardou, e os dos dias abertos em 'abertos'."""
+    estado = dict(cursores.get(hoje) or {})
+    abertos = {dia: cursores[dia] for dia in sorted(cursores) if dia != hoje}
+    if abertos:
+        estado["abertos"] = abertos
+    return estado
+
+
 def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
                      tem_tempo: Callable[[], bool] = lambda: True, gravador=None) -> dict:
     """Uma modalidade: lê, guarda o bruto, publica os eventos, grava as compras no banco e grava o cursor, nessa ordem.
 
+    A rodada lê hoje, ontem e anteontem, cada dia a partir do seu cursor, e o teto de páginas vale para os três juntos.
     Sem gravador (a rodada local e a configuração sem CARGA_FUNCAO_BANCO), nada vai para o banco."""
     campo = pncp.CAMPO_HORA[cfg.rota]
     chave_e = arm.chave_estado(cfg.rota, modalidade)
-    cursor = arm.ler_json(armazem, chave_e)
     hoje = agora.strftime("%Y%m%d")
-    dias = [hoje]
-    if cursor and cursor.get("dia") and cursor["dia"] < hoje:
-        dias = [cursor["dia"], hoje]
+    dias = dias_da_rodada(agora)
+    cursores = _cursores(arm.ler_json(armazem, chave_e), dias)
     resumo = {"rota": cfg.rota, "modalidade": modalidade, "paginas": 0, "novos": 0, "abertas": 0, "eventos": 0,
-              "falhas": 0, "gravadas": 0, "atraso_fonte_s": None, "dia": hoje, "fim": False}
+              "falhas": 0, "gravadas": 0, "atraso_fonte_s": None, "dia": hoje, "dias": [], "fim": False}
     for dia in dias:
+        if resumo["dias"] and (resumo["paginas"] >= cfg.paginas_max or not tem_tempo()):
+            break  # o teto chegou antes deste dia: a rodada seguinte continua daqui
+        cursor = cursores.get(dia)
         lido = ler_novos(cliente, cfg.rota, dia, modalidade, cursor, uf=cfg.uf,
                          paginas_max=cfg.paginas_max - resumo["paginas"], tem_tempo=tem_tempo)
+        resumo["dias"].append(dia)
         resumo["paginas"] += lido["paginas"]
         resumo["novos"] += len(lido["novos"])
-        resumo["fim"] = lido["fim"]
-        resumo["dia"] = dia
         if lido["novos"]:
             pacote = {"lido_em": agora.isoformat(timespec="seconds"), "rota": cfg.rota, "dia": dia,
                       "modalidade": modalidade, "itens": lido["novos"]}
@@ -180,12 +213,14 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
             if gravador is not None:
                 resumo["gravadas"] += gravador.gravar(compra.linhas(lido["novos"], campo))
         if lido["cursor"] != cursor:
-            arm.gravar_json(armazem, chave_e, lido["cursor"])
-        cursor = lido["cursor"]
+            cursores[dia] = lido["cursor"]
+            arm.gravar_json(armazem, chave_e, _estado(cursores, hoje))
         if dia == hoje:
             resumo["atraso_fonte_s"] = _atraso_s(lido["mais_nova"], agora)
-        if not lido["fim"] or resumo["paginas"] >= cfg.paginas_max or not tem_tempo():
-            break  # a lista deste dia não acabou, ou o teto chegou: a rodada seguinte continua daqui
+        if not lido["fim"]:
+            break  # a lista deste dia não acabou: a rodada seguinte continua daqui
+    else:
+        resumo["fim"] = True  # as listas de hoje, de ontem e de anteontem foram lidas até o fim
     return resumo
 
 

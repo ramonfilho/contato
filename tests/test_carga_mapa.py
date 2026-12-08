@@ -278,7 +278,7 @@ def test_queda_antes_do_cursor_repete_o_evento_em_vez_de_perder(tmp_path):
     assert len(publicador.entradas) == 5
 
 
-def test_virada_do_dia_termina_ontem_antes_de_comecar_hoje(tmp_path):
+def test_virada_do_dia_le_o_comeco_de_hoje_e_o_fim_de_ontem_na_mesma_rodada(tmp_path):
     ontem = [compra(n, hora=f"2026-11-12T23:{n:02d}:00") for n in range(10)]
     fonte = FonteFalsa(list(ontem))
     armazem = arm.ArmazemPasta(tmp_path)
@@ -291,7 +291,69 @@ def test_virada_do_dia_termina_ontem_antes_de_comecar_hoje(tmp_path):
     assert resultado["modalidades"][0]["novos"] == 2
     chaves = sorted(json.loads(e["Detail"])["publicada_em"] for e in publicador.entradas)
     assert chaves == ["2026-11-12T23:58:00", "2026-11-13T00:01:00"]
-    assert arm.ler_json(armazem, "estado/pncp_publicacao_8.json")["dia"] == "20261113"
+    estado = arm.ler_json(armazem, "estado/pncp_publicacao_8.json")
+    assert estado["dia"] == "20261113" and estado["abertos"]["20261112"]["dia"] == "20261112"  # ontem não fecha
+
+
+def test_ontem_e_anteontem_continuam_abertos_e_o_que_o_pncp_entrega_depois_da_meia_noite_entra(tmp_path):
+    from carga_mapa import compra as compra_laco
+
+    fonte = FonteFalsa([compra(n, hora=f"2026-11-12T10:{n:02d}:00") for n in range(10)])
+    armazem = arm.ArmazemPasta(tmp_path)
+    gravador = compra_laco.GravadorMemoria()
+
+    def roda(quando: datetime) -> dict:
+        return laco.rodar(laco.Config(), cliente_de(fonte), armazem, evento.PublicadorMemoria(), quando,
+                          registrar=lambda s: None, gravador=gravador)["modalidades"][0]
+
+    roda(datetime(2026, 11, 12, 23, 55))
+    primeira = roda(datetime(2026, 11, 13, 0, 8))  # a primeira rodada do dia 13 não fecha o dia 12
+    assert primeira["dias"] == ["20261113", "20261112", "20261111"] and primeira["novos"] == 0
+    # o PNCP entrega o fim da lista do dia 12 de madrugada, e mais um pedaço só no dia 14
+    fonte.itens += [compra(n, hora=f"2026-11-12T17:{n:02d}:00") for n in range(10, 25)]
+    assert roda(datetime(2026, 11, 13, 3, 8))["novos"] == 15
+    fonte.itens += [compra(n, hora=f"2026-11-12T18:{n:02d}:00") for n in range(25, 30)]
+    assert roda(datetime(2026, 11, 14, 9, 8))["novos"] == 5  # o dia 12 é anteontem e ainda está aberto
+    fonte.itens.append(compra(30, hora="2026-11-12T19:00:00"))
+    fora = roda(datetime(2026, 11, 15, 9, 8))  # no dia 15 o dia 12 saiu da janela de 2 dias
+    assert fora["dias"] == ["20261115", "20261114", "20261113"] and fora["novos"] == 0
+    assert len(gravador.linhas) == 30  # nenhuma compra perdida nem repetida enquanto o dia esteve aberto
+    assert sorted(arm.ler_json(armazem, "estado/pncp_publicacao_8.json")["abertos"]) == ["20261113", "20261114"]
+
+
+def test_teto_de_paginas_serve_hoje_primeiro_e_o_dia_aberto_continua_na_rodada_seguinte(tmp_path):
+    ontem = [compra(n, hora=f"2026-11-12T{9 + n // 60:02d}:{n % 60:02d}:00") for n in range(120)]
+    hoje = [compra(1000 + n, hora=f"2026-11-13T08:{n:02d}:00") for n in range(60)]
+    fonte = FonteFalsa(ontem + hoje)
+    armazem = arm.ArmazemPasta(tmp_path)
+    cfg = laco.Config(paginas_max=3)
+
+    def roda() -> dict:
+        return laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA,
+                          registrar=lambda s: None)["modalidades"][0]
+
+    primeira = roda()  # 2 páginas de hoje e 1 de ontem, que não tinha cursor e começa da página 1
+    assert (primeira["dias"], primeira["paginas"], primeira["novos"], primeira["fim"]) == (
+        ["20261113", "20261112"], 3, 110, False)
+    segunda = roda()  # 1 página de hoje, sem nada novo, e mais 2 de ontem
+    assert (segunda["novos"], segunda["fim"]) == (50, False)
+    terceira = roda()  # ontem acaba e o teto chega antes de anteontem
+    assert (terceira["dias"], terceira["novos"], terceira["fim"]) == (["20261113", "20261112"], 20, False)
+    quarta = roda()
+    assert (quarta["dias"], quarta["novos"], quarta["fim"]) == (["20261113", "20261112", "20261111"], 0, True)
+
+
+def test_estado_antigo_de_um_cursor_so_continua_valendo_na_primeira_rodada_da_versao_nova(tmp_path):
+    fonte = FonteFalsa([compra(n, hora=f"2026-11-12T10:{n:02d}:00") for n in range(10)])
+    armazem = arm.ArmazemPasta(tmp_path)
+    antigo = laco.ler_novos(cliente_de(fonte), "publicacao", "20261112", 8, None)["cursor"]
+    arm.gravar_json(armazem, "estado/pncp_publicacao_8.json", antigo)  # o estado da versão anterior: um cursor só
+    fonte.itens.append(compra(10, hora="2026-11-12T17:00:00"))
+    resumo = laco.rodar(laco.Config(), cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA,
+                        registrar=lambda s: None)["modalidades"][0]
+    assert resumo["novos"] == 1  # só a compra que entrou depois, sem reler as 10 que o cursor já cobria
+    estado = arm.ler_json(armazem, "estado/pncp_publicacao_8.json")
+    assert estado["dia"] == DIA and estado["abertos"]["20261112"]["vistos"][-1][1] == "2026-11-12T17:00:00"
 
 
 def test_reconciliacao_rele_o_dia_inteiro_sem_cursor(tmp_path):

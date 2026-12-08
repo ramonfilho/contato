@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch carga/leitor-dias-abertos)
+
+- O laço do PNCP (`carga_mapa/laco.py`) mantém ontem e anteontem abertos: cada rodada lê o fim da lista de hoje e
+  depois o das listas dos dois dias anteriores, cada dia com o seu cursor, e o teto de páginas vale para os três
+  juntos. O PNCP entrega o fim da lista de um dia depois da meia-noite (em 11 de 15 dias úteis medidos em 08/12/2026,
+  de 30% a 81% das dispensas do dia), e o laço fechava o dia na primeira rodada depois da meia-noite, o que deixou a
+  tabela `compra` com 26.387 das 45.473 dispensas publicadas de 16/11 a 07/12/2026 (58%). O arquivo de estado guarda
+  o cursor de hoje no nível de cima, como antes, e os dos dias abertos em `abertos`, e o estado antigo continua sendo
+  lido. A linha de log de cada rodada ganha o campo `dias`, com os dias pedidos. Na nuvem a função ainda roda a
+  `carga-mapa-laco:0.5.7`, e a publicação pede imagem nova e `terraform apply` só da função do laço. Na primeira
+  rodada da versão nova, ontem e anteontem são relidos do começo, e a compra ainda aberta desses dias repete o evento.
+
 ## Sem tag, 08/12/2026 (branch doc/o-que-existe-captacao)
 
 - O repositório ganha o `O_QUE_EXISTE.md`, na raiz: o documento único do sistema de captação, com a lista do que
