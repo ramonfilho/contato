@@ -132,7 +132,7 @@ data "aws_iam_policy_document" "confianca" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.repositorio}:ref:refs/heads/${var.ramo}"]
+      values   = ["${var.sujeito}:ref:refs/heads/${var.ramo}"]
     }
   }
 }

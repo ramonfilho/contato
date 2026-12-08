@@ -45,3 +45,12 @@ variable "dias_das_versoes_antigas" {
   type        = number
   default     = 90
 }
+
+# O repositório usa o sujeito imutável do GitHub: o token traz o nome do dono e o do repositório seguidos do número de
+# cada um, que não muda quando o nome muda de mão. O valor vem do campo sub_claim_prefix de
+# `gh api repos/<dono>/<repositório>/actions/oidc/customization/sub`.
+variable "sujeito" {
+  description = "Começo do sujeito (sub) do token OIDC do GitHub para este repositório, com os números do dono e do repositório"
+  type        = string
+  default     = "repo:ramonfilho@89781420/contato@1430086165"
+}
