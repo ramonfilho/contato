@@ -13,16 +13,19 @@ O que acontece:
    marca copia. Quando mais de um termo do mesmo produto casa, fica o primeiro com evidência "especifico", e sem ele
    o primeiro que casou, na ordem do catálogo. A marca nunca tira órgão de lista nenhuma: ela só diz o que o objeto
    cita e com que tipo de evidência;
-4- a marca entra na mesma transação da publicação (gravar). A gravação só acrescenta e atualiza, porque o usuário
-   restrito do banco não apaga linha. Quem apaga a marca que deixou de valer é recalcular, que refaz a base inteira a
-   partir do objeto guardado, sem reler fonte, e pede o usuário dono.
+4- a marca entra na mesma transação da publicação (gravar), dentro de um SAVEPOINT: a marca que falha é desfeita
+   sozinha, a publicação é gravada assim mesmo e o erro volta contado para quem chamou (contato.publicacao). A
+   gravação só acrescenta e atualiza, porque o usuário restrito do banco não apaga linha;
+5- quem marca o que ficou sem marca e apaga a marca que deixou de valer é recalcular, que refaz a base em lotes a
+   partir do objeto guardado, sem reler fonte, e pede o usuário dono. Na nuvem ele roda pela operação
+   recalcular_marcas da função da migração (contato/lambdas/migracao.py).
 Saída: as linhas de publicacao_produto, uma por publicação e produto casado.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -175,27 +178,52 @@ def gravar(cursor, publicacoes: Sequence[Mapping], agora: str, lista: Iterable[T
     return len(marcas)
 
 
-def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int = LOTE_DO_RECALCULO) -> dict:
-    """Refaz a marca da base inteira com os termos de agora, a partir do objeto guardado em publicacao.
+_LER_LOTE = (
+    "SELECT fonte, chave_origem, objeto FROM publicacao WHERE (fonte, chave_origem) > (%s, %s) "
+    "ORDER BY fonte, chave_origem LIMIT %s"
+)
+# Só as marcas das publicações lidas no lote saem, pela chave de cada uma. A publicação que o leitor grava no meio do
+# recálculo fica com a marca que a gravação dela escreveu.
+_APAGAR_DO_LOTE = (
+    "DELETE FROM publicacao_produto AS m USING unnest(%s::text[], %s::text[]) AS p (fonte, chave_origem) "
+    "WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem"
+)
 
-    É o que faz valer uma mudança de veredito no catálogo sem reler fonte nenhuma. Numa transação só, apaga todas as
-    marcas e grava de novo, lendo as publicações em páginas pela chave. Pede uma conexão do usuário dono do banco,
-    porque o usuário restrito não apaga linha. Devolve quantas publicações leu e quantas marcas gravou."""
-    lista = termos() if lista is None else tuple(lista)
-    agora = db.agora_iso()
+
+def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int = LOTE_DO_RECALCULO,
+               depois_de: Sequence[str] | None = None, maximo: int | None = None,
+               tem_tempo: Callable[[], bool] = lambda: True) -> dict:
+    """Refaz a marca das publicações já gravadas (compra, contrato e ata), em lotes, a partir do objeto guardado.
+
+    Serve para marcar o que entrou antes de a marca existir, para cobrir a publicação cuja marca falhou na gravação e
+    para fazer valer uma mudança de termo no catálogo, sem reler fonte nenhuma. As publicações são lidas em páginas
+    pela chave (fonte, chave_origem). Cada lote é uma transação: apaga as marcas das publicações do lote e grava as de
+    agora. Por isso rodar de novo não duplica nada, e a rodada interrompida deixa pronto o que já passou.
+    depois_de é a chave em que a rodada anterior parou, maximo é o teto de publicações desta rodada e tem_tempo é
+    perguntado antes de cada lote. Devolve quantas publicações leu, quantas marcas gravou, se chegou ao fim (fim) e a
+    chave para continuar (proxima, que entra como depois_de na rodada seguinte).
+    Pede uma conexão do usuário dono do banco, porque o usuário restrito não apaga linha. Sem o arquivo do catálogo a
+    rotina recusa rodar, porque sem termo ela apagaria todas as marcas."""
+    if lista is None:
+        if not Path(config.CATALOGO_PRODUTOS).exists():
+            raise config.ConfigError("recalculo da marca sem o catalogo instancias/produtos.toml: nada foi apagado")
+        lista = termos()
+    lista = tuple(lista)
+    ultima = (str(depois_de[0]), str(depois_de[1])) if depois_de else ("", "")
     lidas = marcas = 0
-    ultima = ("", "")
-    with db.escrever(con), con.cursor() as cursor:
-        cursor.execute("DELETE FROM publicacao_produto")
-        while True:
-            pagina = con.execute(
-                "SELECT fonte, chave_origem, objeto FROM publicacao WHERE (fonte, chave_origem) > (%s, %s) "
-                "ORDER BY fonte, chave_origem LIMIT %s",
-                (*ultima, lote),
-            ).fetchall()
-            if not pagina:
-                break
-            marcas += gravar(cursor, pagina, agora, lista)
+    fim = False
+    while not fim and tem_tempo() and (maximo is None or lidas < maximo):
+        tamanho = lote if maximo is None else min(lote, maximo - lidas)
+        agora = db.agora_iso()
+        with db.escrever(con), con.cursor() as cursor:
+            pagina = con.execute(_LER_LOTE, (*ultima, tamanho)).fetchall()
+            if pagina:
+                cursor.execute(_APAGAR_DO_LOTE, ([linha["fonte"] for linha in pagina],
+                                                 [linha["chave_origem"] for linha in pagina]))
+                marcas += gravar(cursor, pagina, agora, lista)
+        if not pagina:
+            fim = True
+        else:
             lidas += len(pagina)
             ultima = (pagina[-1]["fonte"], pagina[-1]["chave_origem"])
-    return {"publicacoes": lidas, "marcas": marcas}
+    return {"publicacoes": lidas, "marcas": marcas, "fim": fim, "proxima": None if fim else list(ultima)}

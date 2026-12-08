@@ -77,7 +77,8 @@ def test_publicacoes_gravar_grava_a_compra_do_pncp_e_a_segunda_leitura_so_atuali
     linhas = leitor.linhas([item(1, "2026-11-13"),
                             item(2, "2026-11-13", srp=True, situacaoCompraId=3, valorTotalHomologado=41000.5)], CAMPO)
     r = banco.handler({"op": "publicacoes.gravar", "publicacoes": linhas}, None)
-    assert r == {"ok": True, "op": "publicacoes.gravar", "resultado": {"gravadas": 2}}
+    assert r == {"ok": True, "op": "publicacoes.gravar",
+                 "resultado": {"gravadas": 2, "marcas": 0, "erro_marca": None}}
     antes = {linha["chave_origem"]: linha for linha in ler(na_banco, "SELECT * FROM publicacao")}
     uma = antes[item(1)["numeroControlePNCP"]]
     assert (uma["fonte"], uma["etapa"], uma["esfera"], uma["poder"]) == ("pncp", "compra", "M", "E")
@@ -91,7 +92,7 @@ def test_publicacoes_gravar_grava_a_compra_do_pncp_e_a_segunda_leitura_so_atuali
 
     alterada = leitor.linhas([item(1, "2026-11-13", objetoCompra="objeto alterado")], CAMPO)
     r = banco.handler({"op": "publicacoes.gravar", "publicacoes": alterada}, None)
-    assert r["ok"] is True and r["resultado"] == {"gravadas": 1}
+    assert r["ok"] is True and r["resultado"]["gravadas"] == 1
     depois = {linha["chave_origem"]: linha for linha in ler(na_banco, "SELECT * FROM publicacao")}
     assert len(depois) == 2
     assert depois[uma["chave_origem"]]["objeto"] == "objeto alterado"

@@ -62,6 +62,12 @@ variable "grava_contratos" {
   default     = true
 }
 
+variable "grava_marca" {
+  description = "Liga, na gravação da publicação, a marca de produto (tabela publicacao_produto, migração 0008 do contato). Desligada, o laço manda marcar = false e a função do banco grava a publicação sem marca. A falha da marca nunca impede a gravação da publicação."
+  type        = bool
+  default     = true
+}
+
 variable "imagem_laco_uri" {
   description = "O endereço da imagem Docker do laço no ECR, com a etiqueta. Vazio na primeira aplicação, porque o repositório nasce antes da imagem."
   type        = string

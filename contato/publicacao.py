@@ -111,15 +111,34 @@ _GRAVAR = (
 
 
 def gravar(con: db.Conexao, publicacoes: Any) -> int:
-    """Grava a lista numa transação e devolve quantas publicações entraram ou foram atualizadas."""
+    """Grava ou atualiza as publicações e devolve quantas foram gravadas. A marca de produto vai junto, e a falha
+    dela não muda o que esta função devolve (gravar_com_marca)."""
+    return int(gravar_com_marca(con, publicacoes)["gravadas"])
+
+
+def gravar_com_marca(con: db.Conexao, publicacoes: Any, marcar: bool = True) -> dict:
+    """Grava ou atualiza as publicações e, na mesma transação, a marca de produto de cada uma (migração 0008).
+
+    A lista é conferida inteira antes de qualquer escrita (conferir), e um item fora da regra recusa tudo. A marca roda
+    dentro de um SAVEPOINT: quando ela falha (catálogo malformado, tabela que ainda não existe, permissão que falta), o
+    banco desfaz só a marca, as publicações são gravadas assim mesmo e o erro volta em erro_marca. Quem cobre a
+    publicação que ficou sem marca é o recálculo (contato.marca.recalcular). marcar=False pula a marca: é a chave
+    CARGA_GRAVA_MARCA do laço desligada.
+    Devolve {"gravadas": n, "marcas": m, "erro_marca": None ou o texto do erro}."""
     linhas = conferir(publicacoes)
     if not linhas:
-        return 0
+        return {"gravadas": 0, "marcas": 0, "erro_marca": None}
     agora = db.agora_iso()
+    marcas, erro = 0, None
     with db.escrever(con), con.cursor() as cursor:
         cursor.executemany(_GRAVAR, [(*(linha[c] for c in CAMPOS), agora, agora) for linha in linhas])
-        marca.gravar(cursor, linhas, agora)  # a marca de produto de cada publicação, na mesma transação (migração 0008)
-    return len(linhas)
+        if marcar:
+            try:
+                with db.escrever(con):  # dentro da transação aberta ele vira SAVEPOINT (contato.db.escrever)
+                    marcas = marca.gravar(cursor, linhas, agora)
+            except Exception as falha:  # noqa: BLE001 - a marca nunca impede a gravação da publicação
+                marcas, erro = 0, f"{type(falha).__name__}: {falha}"[:300]
+    return {"gravadas": len(linhas), "marcas": marcas, "erro_marca": erro}
 
 
 def _data(texto: Any) -> dt.date | None:

@@ -6,10 +6,19 @@ confere. Os testes do catálogo leem o arquivo de verdade e conferem só a estru
 """
 from __future__ import annotations
 
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
-from carga_mapa import permissoes
+from carga_mapa import laco, permissoes
+from carga_mapa import publicacao as leitor
 from contato import config, db, marca, publicacao
+from contato.lambdas import migracao
+from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: F401 - fixtures do pytest
 
 
 def termos(*itens: dict, produto: str = "ouvidoria") -> tuple[marca.Termo, ...]:
@@ -234,14 +243,42 @@ def test_a_compra_e_a_ata_tambem_sao_marcadas(con, com_a_lista):
     assert [linha[1] for linha in marcas(con)] == ["atendimento", "atendimento"]
 
 
-def test_a_marca_que_falha_desfaz_a_publicacao_do_mesmo_pedido(con, monkeypatch):
+def test_a_marca_que_falha_nao_impede_a_gravacao_da_publicacao(con, monkeypatch):
     def quebra(cursor, publicacoes, agora, lista=None):
         raise RuntimeError("marca quebrada")
 
     monkeypatch.setattr(marca, "gravar", quebra)
-    with pytest.raises(RuntimeError, match="marca quebrada"):
-        publicacao.gravar(con, [contrato(1, "Licença de chatbot")])
-    assert con.execute("SELECT COUNT(*) AS n FROM publicacao").fetchone()["n"] == 0
+    resultado = publicacao.gravar_com_marca(con, [contrato(1, "Licença de chatbot"), contrato(2, "Merenda escolar")])
+    assert resultado == {"gravadas": 2, "marcas": 0, "erro_marca": "RuntimeError: marca quebrada"}
+    assert con.execute("SELECT COUNT(*) AS n FROM publicacao").fetchone()["n"] == 2
+    assert marcas(con) == []
+    assert publicacao.gravar(con, [contrato(3, "Licença de chatbot")]) == 1  # quem só pede a contagem não vê a falha
+
+
+def test_o_erro_do_banco_na_marca_desfaz_so_a_marca(con, com_a_lista):
+    """O caso da nuvem: o pacote novo da função do banco roda com a tabela da marca ainda sem existir."""
+    con.execute("DROP TABLE publicacao_produto")
+    resultado = publicacao.gravar_com_marca(con, [contrato(1, "Licença de chatbot")])
+    assert (resultado["gravadas"], resultado["marcas"]) == (1, 0)
+    assert "publicacao_produto" in resultado["erro_marca"]
+    assert con.execute("SELECT objeto FROM publicacao").fetchone()["objeto"] == "Licença de chatbot"
+    assert publicacao.gravar(con, [contrato(2, "Merenda escolar")]) == 1  # a conexão continua boa para o lote seguinte
+
+
+def test_o_catalogo_malformado_nao_impede_a_gravacao_da_publicacao(con, monkeypatch):
+    def quebra(caminho=None):
+        raise config.ConfigError("produto 'x': veredito tem de ser um de ['entra']")
+
+    monkeypatch.setattr(marca, "termos", quebra)
+    resultado = publicacao.gravar_com_marca(con, [contrato(1, "Licença de chatbot")])
+    assert resultado["gravadas"] == 1 and resultado["erro_marca"].startswith("ConfigError: produto 'x'")
+    assert con.execute("SELECT COUNT(*) AS n FROM publicacao").fetchone()["n"] == 1
+
+
+def test_marcar_false_grava_a_publicacao_sem_marca(con, com_a_lista):
+    resultado = publicacao.gravar_com_marca(con, [contrato(1, "Licença de chatbot")], marcar=False)
+    assert resultado == {"gravadas": 1, "marcas": 0, "erro_marca": None}
+    assert marcas(con) == []
 
 
 def test_a_tabela_da_marca_recusa_marca_sem_publicacao_e_some_junto_com_ela(con, com_a_lista):
@@ -258,7 +295,7 @@ def test_recalcular_refaz_a_base_inteira_com_os_termos_de_agora(con, com_a_lista
     assert len(marcas(con)) == 10
     # o veredito do chatbot muda para nao_entra, e o e-SIC passa a ser evidência específica
     nova = (*termos({"termo": "chatbot", "veredito": "nao_entra"}, produto="atendimento"), *termos({"termo": "e-SIC"}))
-    assert marca.recalcular(con, nova, lote=2) == {"publicacoes": 5, "marcas": 5}
+    assert marca.recalcular(con, nova, lote=2) == {"publicacoes": 5, "marcas": 5, "fim": True, "proxima": None}
     assert {linha[1:] for linha in marcas(con)} == {("ouvidoria", "e-SIC", "especifico")}
     assert len(marcas(con)) == 5
 
@@ -271,3 +308,118 @@ def test_o_catalogo_de_verdade_marca_um_objeto_de_chatbot(con):
                 for m in marca.casar("Contratação de plataforma de chatbot", marca.termos())}
     publicacao.gravar(con, [contrato(8, "Contratação de plataforma de chatbot")])
     assert {linha[1:] for linha in marcas(con)} == esperado
+
+
+def test_recalcular_marca_o_que_entrou_antes_da_marca_e_rodar_de_novo_nao_duplica(con, com_a_lista):
+    publicacao.gravar_com_marca(con, [{**contrato(1, "Licença de chatbot"), "etapa": "compra"},
+                                      contrato(2, "Portal da transparência com e-SIC"),
+                                      {**contrato(3, "Ata de registro de preços de chatbots"), "etapa": "ata"},
+                                      contrato(4, "Aquisição de merenda escolar")], marcar=False)
+    assert marcas(con) == []
+    assert marca.recalcular(con, lote=3) == {"publicacoes": 4, "marcas": 3, "fim": True, "proxima": None}
+    primeira = marcas(con)
+    assert sorted(linha[1] for linha in primeira) == ["atendimento", "atendimento", "ouvidoria"]  # compra, contrato e ata
+    assert marca.recalcular(con, lote=3) == {"publicacoes": 4, "marcas": 3, "fim": True, "proxima": None}
+    assert marcas(con) == primeira
+
+
+def test_recalcular_para_no_teto_e_continua_da_chave_que_devolveu(con, com_a_lista):
+    lista = [contrato(n, "Licença de chatbot") for n in range(1, 6)]
+    publicacao.gravar_com_marca(con, lista, marcar=False)
+    terceira = sorted((item["fonte"], item["chave_origem"]) for item in lista)[2]
+    primeira = marca.recalcular(con, lote=2, maximo=3)
+    assert primeira == {"publicacoes": 3, "marcas": 3, "fim": False, "proxima": list(terceira)}
+    assert len(marcas(con)) == 3
+    segunda = marca.recalcular(con, lote=2, depois_de=primeira["proxima"])
+    assert segunda == {"publicacoes": 2, "marcas": 2, "fim": True, "proxima": None}
+    assert len(marcas(con)) == 5
+    assert marca.recalcular(con, tem_tempo=lambda: False) == {"publicacoes": 0, "marcas": 0, "fim": False,
+                                                               "proxima": ["", ""]}
+    assert len(marcas(con)) == 5
+
+
+def test_recalcular_sem_o_catalogo_recusa_antes_de_apagar(con, com_a_lista, monkeypatch, tmp_path):
+    publicacao.gravar(con, [contrato(1, "Licença de chatbot")])
+    monkeypatch.setattr(config, "CATALOGO_PRODUTOS", tmp_path / "produtos.toml")
+    with pytest.raises(config.ConfigError, match="nada foi apagado"):
+        marca.recalcular(con)
+    assert len(marcas(con)) == 1
+
+
+def test_a_funcao_da_migracao_recalcula_as_marcas_com_o_dono(novo_banco_url, monkeypatch, com_a_lista):
+    url = novo_banco_url()
+    dono = db.conectar("venda", url)
+    publicacao.gravar_com_marca(dono, [contrato(n, "Licença de chatbot") for n in range(1, 4)], marcar=False)
+    dono.close()
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "carga-mapa-migracao")
+    monkeypatch.setenv("CONTATO_INSTANCIA", "venda")
+    monkeypatch.setenv("CONTATO_VENDA_BANCO_URL", url)
+    primeira = migracao.handler({"op": "recalcular_marcas", "maximo": 2})
+    assert primeira["ok"] is True, primeira
+    assert {c: primeira["resultado"][c] for c in ("publicacoes", "marcas", "fim")} == {
+        "publicacoes": 2, "marcas": 2, "fim": False}
+    segunda = migracao.handler({"op": "recalcular_marcas", "depois_de": primeira["resultado"]["proxima"]})
+    assert (segunda["resultado"]["marcas"], segunda["resultado"]["fim"]) == (1, True)
+    recusada = migracao.handler({"op": "recalcular_marcas", "depois_de": "pncp"})
+    assert recusada["ok"] is False and "depois_de" in recusada["erro"]
+
+
+def test_a_lambda_banco_grava_a_publicacao_e_o_laco_conta_a_falha_da_marca(na_banco, monkeypatch):
+    nuvem = leitor.BancoLambda(InvocadorLocal(), FUNCAO_BANCO)
+    assert nuvem.gravar_publicacoes([contrato(1, "Contratação de plataforma de chatbot")]) == 1
+    assert nuvem.resumo_da_marca()["lotes_com_falha"] == 0 and nuvem.resumo_da_marca()["gravadas"] >= 1
+
+    def quebra(cursor, publicacoes, agora, lista=None):
+        raise RuntimeError("marca quebrada")
+
+    monkeypatch.setattr(marca, "gravar", quebra)
+    assert nuvem.gravar_publicacoes([contrato(2, "Chatbot"), contrato(3, "Merenda escolar")]) == 2  # a base segue
+    resumo = nuvem.resumo_da_marca()
+    assert resumo["ligada"] is True
+    assert (resumo["lotes_com_falha"], resumo["publicacoes_sem_marca"]) == (1, 2)
+    assert resumo["erro"] == "RuntimeError: marca quebrada"
+    con = db.conectar("venda", na_banco)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == 3
+    finally:
+        con.close()
+
+
+def test_a_chave_desligada_manda_marcar_false_e_ligada_o_pedido_nao_muda(na_banco):
+    ligado, desligado = InvocadorLocal(), InvocadorLocal()
+    leitor.BancoLambda(ligado, FUNCAO_BANCO).gravar_publicacoes([contrato(1, "Contratação de plataforma de chatbot")])
+    assert set(ligado.eventos[0]) == {"op", "publicacoes"}  # o pedido de sempre, que o pacote antigo da banco aceita
+    nuvem = leitor.BancoLambda(desligado, FUNCAO_BANCO, marcar=False)
+    assert nuvem.gravar_publicacoes([contrato(2, "Contratação de plataforma de chatbot")]) == 1
+    assert desligado.eventos[0]["marcar"] is False
+    assert nuvem.resumo_da_marca() == {"ligada": False, "gravadas": 0, "lotes_com_falha": 0,
+                                       "publicacoes_sem_marca": 0, "erro": None}
+    con = db.conectar("venda", na_banco)
+    try:
+        chaves = [linha[0] for linha in con.execute("SELECT chave_origem FROM publicacao_produto")]
+    finally:
+        con.close()
+    assert chaves and set(chaves) == {contrato(1, "x")["chave_origem"]}
+
+
+def test_a_chave_da_marca_esta_no_terraform_ligada_e_o_laco_le_do_ambiente():
+    terraform = Path(__file__).resolve().parents[1] / "carga_mapa" / "terraform"
+    laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
+    variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
+    assert laco_tf.count('CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"') == 1
+    assert re.search(r'variable "grava_marca" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
+    assert laco.config_do_ambiente({}).grava_marca is True  # sem a variável a marca fica ligada
+    assert laco.config_do_ambiente({"CARGA_GRAVA_MARCA": "1"}).grava_marca is True
+    assert laco.config_do_ambiente({"CARGA_GRAVA_MARCA": "0"}).grava_marca is False
+
+
+def test_o_resumo_da_rodada_traz_a_conta_da_marca_sem_virar_erro():
+    class Banco:
+        def resumo_da_marca(self):
+            return {"ligada": True, "gravadas": 7, "lotes_com_falha": 1, "publicacoes_sem_marca": 100, "erro": "x"}
+
+    linhas = []
+    resultado = laco.rodar(laco.Config(modalidades=()), SimpleNamespace(pedidos=0), None, None,
+                           datetime(2026, 12, 8, 16, 0), registrar=linhas.append, banco=Banco())
+    assert resultado["marca"]["lotes_com_falha"] == 1 and resultado["erros"] == []
+    assert json.loads(linhas[-1]) == {"laco": "pncp", "marca": resultado["marca"]}

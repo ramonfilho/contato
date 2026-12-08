@@ -86,6 +86,7 @@ class Config:
     paginas_releitura: int = 30  # o teto de páginas da releitura por rodada, além do tempo da função
     grava_contratos: bool = False  # liga a leitura da lista de contratos, e só vale junto com grava_publicacao
     paginas_contratos: int = 10  # a fatia de contratos por rodada: 10 páginas de 500 são até 5.000 contratos
+    grava_marca: bool = True  # desligada, a Lambda banco grava a publicação sem a marca de produto (migração 0008)
 
 
 def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
@@ -102,6 +103,9 @@ def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
         paginas_releitura=int(ambiente.get("CARGA_PAGINAS_RELEITURA", "30")),
         grava_contratos=ambiente.get("CARGA_GRAVA_CONTRATOS", "") == "1",
         paginas_contratos=int(ambiente.get("CARGA_PAGINAS_CONTRATOS", "10")),
+        # A marca só desliga com o "0" escrito. Sem a variável ela fica ligada, porque a falha dela nunca impede a
+        # gravação da publicação, e o pedido à Lambda banco só muda quando a chave está desligada.
+        grava_marca=ambiente.get("CARGA_GRAVA_MARCA", "1") != "0",
     )
 
 
@@ -507,6 +511,12 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
                              ensure_ascii=False))
         if leitor is not cliente:
             resultado["pedidos"] += leitor.pedidos
+    resumo_da_marca = getattr(banco, "resumo_da_marca", None)
+    if resumo_da_marca is not None:
+        # A marca de produto que falha não impede a publicação nem vira erro da rodada: ela entra contada aqui, e o
+        # recálculo (contato.marca.recalcular) marca depois o que ficou sem marca.
+        resultado["marca"] = resumo_da_marca()
+        registrar(json.dumps({"laco": "pncp", "marca": resultado["marca"]}, ensure_ascii=False))
     return resultado
 
 
@@ -545,7 +555,7 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
 
     cliente_lambda = boto3.client("lambda") if cfg.funcao_banco else None
     gravador = compra.GravadorLambda(cliente_lambda, cfg.funcao_banco) if cfg.funcao_banco else None
-    banco = (publicacao.BancoLambda(cliente_lambda, cfg.funcao_banco)
+    banco = (publicacao.BancoLambda(cliente_lambda, cfg.funcao_banco, marcar=cfg.grava_marca)
              if cfg.funcao_banco and cfg.grava_publicacao else None)
     def tem_tempo_contratos() -> bool:
         restante = getattr(contexto, "get_remaining_time_in_millis", None)

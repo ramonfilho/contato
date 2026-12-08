@@ -12,6 +12,11 @@ O que acontece:
   migrar  confere o portão (o pacote não pode trazer migração da lista RECUSADAS), abre o banco com o dono, aplica uma
           a uma as migrações acima da versão do banco (contato.db.migrar, cada uma na própria transação) e concede ao
           usuário restrito as permissões da carga (carga_mapa.permissoes.aplicar). Rodar de novo não muda nada.
+  recalcular_marcas  refaz a marca de produto das publicações já gravadas, em lotes, com o dono, porque o recálculo
+          apaga a marca que deixou de valer (contato.marca.recalcular). Aceita depois_de (a chave em que a rodada
+          anterior parou) e maximo (o teto de publicações da rodada), e para de abrir lote a um minuto do limite da
+          função. Devolve fim e proxima, e quem chama repete com depois_de = proxima até fim vir true. Rodar de novo
+          não duplica nada. O workflow não chama esta operação: um administrador a chama com aws lambda invoke.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sempre sem senha e sem o
 endereço do banco. Falha nenhuma vira exceção da função: quem chama confere o campo ok.
 
@@ -26,10 +31,11 @@ import sys
 
 from psycopg import sql
 
-from contato import config, db
+from contato import config, db, marca
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
-OPERACOES = ("estado", "migrar")
+OPERACOES = ("estado", "migrar", "recalcular_marcas")
+MARGEM_DO_RECALCULO_MS = 60_000  # o recálculo para de abrir lote quando falta um minuto para o limite da função
 PASTA = db.PASTA_MIGRACOES
 PAPEL_RESTRITO = "contato_lambda"
 SCRIPT_DO_SEGREDO = "scripts/aws/segredo_migracao.sh"
@@ -107,6 +113,34 @@ def migrar(instancia: str, papel: str, derivado: str | None) -> dict:
         con.close()
 
 
+def recalcular_marcas(instancia: str, depois_de: list[str] | None, maximo: int | None, tem_tempo) -> dict:
+    """Refaz a marca de produto das publicações já gravadas, em lotes, com o usuário dono (contato.marca.recalcular)."""
+    con = db.conectar(instancia, _url_do_dono(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
+    try:
+        resultado = marca.recalcular(con, depois_de=depois_de, maximo=maximo, tem_tempo=tem_tempo)
+        return {**resultado, "versao": db.versao_atual(con), "usuario": _usuario(con)}
+    finally:
+        con.close()
+
+
+def _chave(argumentos: dict) -> list[str] | None:
+    valor = argumentos.get("depois_de")
+    if valor is None:
+        return None
+    if not isinstance(valor, list) or len(valor) != 2 or not all(isinstance(parte, str) for parte in valor):
+        raise EventoInvalido("depois_de tem de ser a lista [fonte, chave_origem] que a rodada anterior devolveu em proxima")
+    return valor
+
+
+def _maximo(argumentos: dict) -> int | None:
+    valor = argumentos.get("maximo")
+    if valor is None:
+        return None
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 1:
+        raise EventoInvalido("maximo tem de ser um numero inteiro de 1 para cima")
+    return valor
+
+
 def _so_estes(op: str, argumentos: dict, permitidos: tuple[str, ...]) -> None:
     a_mais = sorted(set(argumentos) - set(permitidos))
     if a_mais:
@@ -130,6 +164,17 @@ def handler(evento: object, contexto: object = None) -> dict:
         if op == "estado":
             _so_estes(op, argumentos, ())
             return ok(op, estado(instancia))
+        if op == "recalcular_marcas":
+            _so_estes(op, argumentos, ("depois_de", "maximo"))
+            restante = getattr(contexto, "get_remaining_time_in_millis", None)
+            resultado = recalcular_marcas(instancia, _chave(argumentos), _maximo(argumentos),
+                                          lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS)
+            print(
+                f"[contato-migracao] marcas recalculadas: {resultado['publicacoes']} publicacoes, "
+                f"{resultado['marcas']} marcas, fim {resultado['fim']}",
+                flush=True,
+            )
+            return ok(op, resultado)
         _so_estes(op, argumentos, ("papel", "derivado"))
         papel = _nome(argumentos, "papel", PAPEL_RESTRITO)
         resultado = migrar(instancia, str(papel), _nome(argumentos, "derivado", None))

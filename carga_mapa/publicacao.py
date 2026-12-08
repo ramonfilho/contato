@@ -220,9 +220,11 @@ def leitura(dia: str, modalidade: int, total_fonte: int | None) -> dict:
 class BancoLambda:
     """Chama as operações publicacoes.gravar, leituras.gravar e leituras.ler da Lambda banco."""
 
-    def __init__(self, cliente_lambda, funcao: str) -> None:
+    def __init__(self, cliente_lambda, funcao: str, marcar: bool = True) -> None:
         self.cliente = cliente_lambda
         self.funcao = funcao
+        self.marcar = marcar  # a chave CARGA_GRAVA_MARCA do laço: desligada, a Lambda banco grava sem marca de produto
+        self.marca = {"gravadas": 0, "lotes_com_falha": 0, "publicacoes_sem_marca": 0, "erro": None}
 
     def _pedir(self, pedido: dict) -> dict:
         resposta = self.cliente.invoke(FunctionName=self.funcao, InvocationType="RequestResponse",
@@ -238,11 +240,26 @@ class BancoLambda:
         return dado["resultado"]
 
     def gravar_publicacoes(self, lista: list[dict]) -> int:
+        """Grava em lotes e devolve quantas publicações entraram. A marca de produto que falha num lote não impede a
+        gravação dele: a Lambda banco grava as publicações e devolve o erro, que entra na conta de resumo_da_marca."""
         gravadas = 0
         for inicio in range(0, len(lista), LOTE):
-            resultado = self._pedir({"op": "publicacoes.gravar", "publicacoes": lista[inicio:inicio + LOTE]})
+            pedido = {"op": "publicacoes.gravar", "publicacoes": lista[inicio:inicio + LOTE]}
+            if not self.marcar:
+                pedido["marcar"] = False  # o campo só vai com a chave desligada, e ligado o pedido é o de sempre
+            resultado = self._pedir(pedido)
             gravadas += int(resultado["gravadas"])
+            self.marca["gravadas"] += int(resultado.get("marcas") or 0)
+            if resultado.get("erro_marca"):
+                self.marca["lotes_com_falha"] += 1
+                self.marca["publicacoes_sem_marca"] += int(resultado["gravadas"])
+                self.marca["erro"] = str(resultado["erro_marca"])
         return gravadas
+
+    def resumo_da_marca(self) -> dict:
+        """A conta da marca de produto na rodada: se a chave está ligada, quantas marcas saíram, quantos lotes ficaram
+        sem marca por falha, quantas publicações eles tinham e o último erro."""
+        return {"ligada": self.marcar, **self.marca}
 
     def gravar_leituras(self, lista: list[dict]) -> list[dict]:
         return list(self._pedir({"op": "leituras.gravar", "leituras": lista})["leituras"]) if lista else []
