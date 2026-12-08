@@ -1,11 +1,19 @@
 # A carga do mapa público na AWS. Nada aqui foi aplicado: a regra do Ramon é que nenhum recurso nasce na AWS sem o
 # custo na frente e o "pode criar" dele. O que este código cria e quanto custa está no README.md da pasta de cima.
 terraform {
-  required_version = ">= 1.9"
+  # O use_lockfile (a trava do estado no próprio S3, sem tabela no DynamoDB) existe desde o Terraform 1.10.
+  required_version = ">= 1.10"
 
-  # O estado fica fora do repositório e fora da sala, para não sumir quando a sala é removida. O caminho entra no
-  # init: terraform init -backend-config="path=$HOME/sistemas/carga_mapa/terraform.tfstate"
-  backend "local" {}
+  # O estado fica num bucket do S3 só dele desde 08/12/2026 (criado em infra/github), para o workflow de publicação
+  # do GitHub (.github/workflows/publica.yml) ler e gravar o mesmo estado que o Mac. Até essa data ele ficava no
+  # arquivo ~/sistemas/carga_mapa/terraform.tfstate do Mac. O bucket entra no init, porque o nome dele leva o número
+  # da conta: terraform init -backend-config="bucket=captacao-terraform-estado-<conta>"
+  backend "s3" {
+    key          = "carga_mapa/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
 
   required_providers {
     aws = {

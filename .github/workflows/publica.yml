@@ -1,0 +1,178 @@
+# Publicação do sistema de captação na AWS, a cada mudança que entra na main (08/12/2026).
+#
+# Entrada: o commit que acabou de entrar na main. A PR só entra com a CI verde (scripts/feature-finish.sh), então o
+# código que chega aqui já passou pela suíte inteira.
+#
+# O que acontece no trabalho "publica":
+#   1. A etiqueta da publicação nasce aqui: a versão do pacote (contato/__init__.py) mais os 7 primeiros caracteres
+#      do commit, como 0.5.10-47a80c7. O repositório de imagens recusa etiqueta repetida, e o commit a torna única.
+#   2. O GitHub troca o token dele por uma credencial temporária da AWS (OIDC). Nenhuma chave fica guardada: o papel
+#      só aceita este repositório na branch main (infra/github/main.tf), e o ARN dele vem da variável
+#      AWS_PAPEL_PUBLICACAO do repositório.
+#   3. A imagem do leitor do PNCP (alvo laco do carga_mapa/Dockerfile) é montada aqui, para arm64, e vai para o ECR.
+#   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
+#   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso.
+#   6. terraform apply do mesmo plano que a trava leu.
+#
+# Saída: as funções carga-mapa-laco-pncp e carga-mapa-reserva-pncp na imagem nova, e os recursos da pasta
+# carga_mapa/terraform iguais à main.
+#
+# O trabalho "pacote" monta o zip das funções banco e porta e o guarda como artefato, sem trocar o código de nenhuma
+# função. O que este workflow ainda não faz está na lista 2 do O_QUE_EXISTE.md: a migração do banco, a troca do pacote
+# das funções banco e porta, e a imagem da varredura das fontes, que é mantida como está no ar.
+name: Publicação
+
+on:
+  push:
+    branches: [main]
+    # Mudança só de documento ou de teste não muda o que roda na nuvem, e não publica.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "tests/**"
+  workflow_dispatch:
+
+# Uma publicação por vez, na ordem em que os commits entraram. A que está rodando nunca é cancelada no meio do apply.
+concurrency:
+  group: publicacao-aws
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  PREFIXO: carga-mapa
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  publica:
+    name: imagem do leitor, plano, trava e apply
+    # O papel da AWS só aceita a main. A execução à mão em outra branch para aqui, antes de pedir a credencial.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: etiqueta da publicação
+        id: etiqueta
+        shell: bash
+        run: |
+          versao="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' contato/__init__.py)"
+          if [ -z "$versao" ]; then
+            echo "não achei a versão em contato/__init__.py"
+            exit 1
+          fi
+          echo "valor=${versao}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "etiqueta da publicação: ${versao}-${GITHUB_SHA::7}"
+
+      - name: credencial temporária da AWS (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: publicacao-${{ github.run_id }}
+
+      # A imagem das fontes não é montada aqui ainda. O plano recebe a que a definição de tarefa já usa, para o
+      # Terraform não mexer nela.
+      - name: endereços da conta e imagem das fontes que está no ar
+        id: conta
+        shell: bash
+        run: |
+          conta="$(aws sts get-caller-identity --query Account --output text)"
+          registro="${conta}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          fontes="$(aws ecs describe-task-definition --task-definition "${PREFIXO}-fontes" --query 'taskDefinition.containerDefinitions[0].image' --output text)"
+          case "$fontes" in
+            "${registro}/${PREFIXO}-fontes:"*) ;;
+            *)
+              echo "a definição de tarefa ${PREFIXO}-fontes não devolveu uma imagem do repositório esperado: ${fontes}"
+              exit 1
+              ;;
+          esac
+          {
+            echo "registro=${registro}"
+            echo "balde_estado=captacao-terraform-estado-${conta}"
+            echo "imagem_laco=${registro}/${PREFIXO}-laco:${{ steps.etiqueta.outputs.valor }}"
+            echo "imagem_fontes=${fontes}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      # O alvo laco só copia arquivos para a imagem base arm64 da Lambda, então não precisa de emulação. O
+      # --provenance=false grava um manifesto simples, o mesmo formato das imagens que a função já usava.
+      - name: imagem do leitor no ECR (arm64)
+        shell: bash
+        run: |
+          if aws ecr describe-images --repository-name "${PREFIXO}-laco" --image-ids imageTag="${{ steps.etiqueta.outputs.valor }}" > /dev/null 2> /dev/null; then
+            echo "A etiqueta ${{ steps.etiqueta.outputs.valor }} já está no ECR (o mesmo commit publicado de novo), e a imagem não é montada outra vez."
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${{ steps.conta.outputs.registro }}"
+          docker buildx build --platform linux/arm64 --target laco --provenance=false --push \
+            --tag "${{ steps.conta.outputs.imagem_laco }}" carga_mapa
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.16.3"
+          terraform_wrapper: false
+
+      - name: terraform init (estado no bucket do S3)
+        working-directory: carga_mapa/terraform
+        run: terraform init -input=false -backend-config="bucket=${{ steps.conta.outputs.balde_estado }}"
+
+      # A chave que liga a gravação nova do leitor fica só no padrão do variables.tf. O workflow nunca passa o valor
+      # dela, então ligar a chave é uma PR que muda o padrão.
+      - name: terraform plan
+        working-directory: carga_mapa/terraform
+        shell: bash
+        run: |
+          terraform plan -input=false -lock-timeout=120s -out=plano.tfplan \
+            -var "imagem_laco_uri=${{ steps.conta.outputs.imagem_laco }}" \
+            -var "imagem_fontes_uri=${{ steps.conta.outputs.imagem_fontes }}"
+          terraform show -json plano.tfplan > plano.json
+
+      - name: trava (o plano que destrói recurso não aplica)
+        run: python3 scripts/aws/trava_destruicao.py carga_mapa/terraform/plano.json
+
+      - name: terraform apply (o mesmo plano que a trava leu)
+        working-directory: carga_mapa/terraform
+        run: terraform apply -input=false -lock-timeout=120s plano.tfplan
+
+      - name: o que ficou no ar
+        shell: bash
+        run: |
+          {
+            echo "## Publicação ${{ steps.etiqueta.outputs.valor }}"
+            echo
+            echo '```'
+            for funcao in laco-pncp reserva-pncp; do
+              aws lambda get-function --function-name "${PREFIXO}-${funcao}" \
+                --query '[Configuration.FunctionName, Code.ImageUri, Configuration.LastUpdateStatus]' --output text
+            done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pacote:
+    name: pacote das funções banco e porta (artefato, sem publicar)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: zip arm64 das funções banco e porta
+        run: bash scripts/aws/montar_pacote_lambda.sh venda
+      - uses: actions/upload-artifact@v7
+        with:
+          name: contato_lambda_venda_arm64-${{ github.sha }}
+          path: |
+            dist/contato_lambda_venda_arm64.zip
+            dist/contato_lambda_venda_arm64.versoes.txt
+          retention-days: 30
+          if-no-files-found: error

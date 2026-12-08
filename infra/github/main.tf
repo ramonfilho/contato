@@ -1,0 +1,289 @@
+# Entrada: a conta do login de administrador. Saída: o bucket do estado, o provedor OIDC do GitHub, o papel que o
+# workflow .github/workflows/publica.yml assume e as três políticas dele.
+
+data "aws_caller_identity" "conta" {}
+
+locals {
+  conta        = data.aws_caller_identity.conta.account_id
+  rc           = "${var.regiao}:${local.conta}"
+  balde_estado = "${var.nome_estado}-${local.conta}"
+  dados        = "arn:aws:s3:::${var.prefixo}-${local.conta}"
+  papeis       = "arn:aws:iam::${local.conta}:role/${var.prefixo}-*"
+  funcoes      = "arn:aws:lambda:${local.rc}:function:${var.prefixo}-*"
+  topicos      = "arn:aws:sns:${local.rc}:${var.prefixo}-*"
+  jobs_glue    = "arn:aws:glue:${local.rc}:job/${var.prefixo}-*"
+  # Os serviços que recebem um papel carga-mapa-* (laço, relógio, contêiner, Glue e Airflow sem servidor).
+  servicos = [
+    "lambda.amazonaws.com",
+    "scheduler.amazonaws.com",
+    "ecs-tasks.amazonaws.com",
+    "glue.amazonaws.com",
+    "airflow-serverless.amazonaws.com",
+  ]
+}
+
+# ---------- o bucket do estado do Terraform ----------
+
+resource "aws_s3_bucket" "estado" {
+  bucket = local.balde_estado
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_s3_bucket_versioning" "estado" {
+  bucket = aws_s3_bucket.estado.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "estado" {
+  bucket = aws_s3_bucket.estado.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "estado" {
+  bucket                  = aws_s3_bucket.estado.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# O bucket recusa pedido sem TLS.
+data "aws_iam_policy_document" "estado_so_tls" {
+  statement {
+    sid       = "SoComTLS"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.estado.arn, "${aws_s3_bucket.estado.arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "estado" {
+  bucket     = aws_s3_bucket.estado.id
+  policy     = data.aws_iam_policy_document.estado_so_tls.json
+  depends_on = [aws_s3_bucket_public_access_block.estado]
+}
+
+# Cada apply grava uma versão nova do estado. A versão antiga fica var.dias_das_versoes_antigas dias, para voltar atrás.
+resource "aws_s3_bucket_lifecycle_configuration" "estado" {
+  bucket     = aws_s3_bucket.estado.id
+  depends_on = [aws_s3_bucket_versioning.estado]
+
+  rule {
+    id     = "apaga-a-versao-antiga-do-estado"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.dias_das_versoes_antigas
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+# ---------- o vínculo com o GitHub (OIDC) ----------
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+# Só o workflow do repositório var.repositorio, rodando na branch var.ramo, troca o token do GitHub por credencial.
+data "aws_iam_policy_document" "confianca" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.repositorio}:ref:refs/heads/${var.ramo}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github" {
+  name                 = var.nome_papel
+  description          = "Publicacao da captacao pelo GitHub Actions (OIDC), so da branch ${var.ramo} de ${var.repositorio}"
+  assume_role_policy   = data.aws_iam_policy_document.confianca.json
+  max_session_duration = 3600
+}
+
+# ---------- as permissões do papel ----------
+# A regra das três políticas: o papel lê o que o terraform plan precisa ler, escreve só no que uma publicação muda
+# (recurso com o nome carga-mapa-*), e não apaga nada, fora a revisão antiga da definição de tarefa e a trava do
+# estado. Rede (grupo de segurança), configuração de bucket e de repositório de imagem ficam só de leitura: mudança
+# nelas falha no apply com acesso negado, até um administrador ampliar esta pasta.
+
+locals {
+  politicas = {
+    # O estado do carga_mapa/terraform (só o objeto dele e a trava) e as imagens do ECR.
+    "estado-e-imagem" = [
+      { Sid = "ListaOEstado", Effect = "Allow", Action = "s3:ListBucket", Resource = aws_s3_bucket.estado.arn },
+      {
+        Sid      = "LeEGravaOEstado", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"],
+        Resource = "${aws_s3_bucket.estado.arn}/${var.chave_estado}"
+      },
+      {
+        Sid      = "TravaDoEstado", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+        Resource = "${aws_s3_bucket.estado.arn}/${var.chave_estado}.tflock"
+      },
+      { Sid = "EntraNoRegistroDeImagens", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
+      {
+        Sid = "MandaELeAImagem", Effect = "Allow",
+        Action = [
+          "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+          "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+          "ecr:DescribeImages", "ecr:DescribeRepositories", "ecr:ListTagsForResource", "ecr:GetLifecyclePolicy",
+          "ecr:GetRepositoryPolicy",
+        ],
+        Resource = "arn:aws:ecr:${local.rc}:repository/${var.prefixo}-*"
+      },
+    ]
+
+    # O que o terraform plan lê. Nada aqui devolve dado de tabela, conteúdo de log nem valor de segredo.
+    "leitura" = [
+      {
+        Sid = "DescreveSemDado", Effect = "Allow",
+        Action = [
+          "ec2:Describe*", "ecs:Describe*", "ecs:List*", "logs:Describe*", "logs:List*", "cloudwatch:Describe*",
+          "cloudwatch:List*", "events:Describe*", "events:List*", "scheduler:Get*", "scheduler:List*",
+          "airflow-serverless:Get*", "airflow-serverless:List*", "sns:GetSubscriptionAttributes",
+          "cloudformation:GetResource", "cloudformation:GetResourceRequestStatus", "cloudformation:ListResources",
+        ],
+        Resource = "*"
+      },
+      {
+        Sid = "PapeisDaCarga", Effect = "Allow",
+        Action = [
+          "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
+          "iam:ListInstanceProfilesForRole", "iam:ListRoleTags",
+        ],
+        Resource = local.papeis
+      },
+      { Sid = "FuncoesDaCarga", Effect = "Allow", Action = ["lambda:Get*", "lambda:List*"], Resource = local.funcoes },
+      { Sid = "TopicoDeAlerta", Effect = "Allow", Action = ["sns:Get*", "sns:List*"], Resource = local.topicos },
+      { Sid = "JobDoGlue", Effect = "Allow", Action = ["glue:GetJob", "glue:GetTags"], Resource = local.jobs_glue },
+      { Sid = "BaldeDeDados", Effect = "Allow", Action = ["s3:Get*", "s3:ListBucket"], Resource = local.dados },
+      {
+        Sid      = "FluxosEScript", Effect = "Allow", Action = "s3:GetObject*",
+        Resource = ["${local.dados}/fluxos/*", "${local.dados}/glue/*"]
+      },
+    ]
+
+    # O que uma publicação muda. Nenhuma ação apaga recurso, fora a revisão antiga da definição de tarefa.
+    "escrita" = [
+      {
+        Sid = "FuncoesDaCarga", Effect = "Allow",
+        Action = [
+          "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:CreateFunction",
+          "lambda:PutFunctionEventInvokeConfig", "lambda:UpdateFunctionEventInvokeConfig", "lambda:TagResource",
+        ],
+        Resource = local.funcoes
+      },
+      {
+        Sid    = "DefinicaoDeTarefa", Effect = "Allow",
+        Action = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition", "ecs:TagResource"], Resource = "*"
+      },
+      {
+        Sid      = "FluxosEScript", Effect = "Allow", Action = ["s3:PutObject", "s3:PutObjectTagging"],
+        Resource = ["${local.dados}/fluxos/*", "${local.dados}/glue/*"]
+      },
+      {
+        Sid      = "RegrasDeEvento", Effect = "Allow", Action = ["events:PutRule", "events:PutTargets", "events:TagResource"],
+        Resource = "arn:aws:events:${local.rc}:rule/${var.prefixo}*"
+      },
+      { Sid = "TopicoDeAlerta", Effect = "Allow", Action = ["sns:SetTopicAttributes", "sns:TagResource"], Resource = local.topicos },
+      {
+        Sid      = "Relogio", Effect = "Allow", Action = ["scheduler:UpdateSchedule", "scheduler:CreateSchedule"],
+        Resource = "arn:aws:scheduler:${local.rc}:schedule/default/${var.prefixo}-*"
+      },
+      {
+        Sid      = "Alarme", Effect = "Allow", Action = ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"],
+        Resource = "arn:aws:cloudwatch:${local.rc}:alarm:${var.prefixo}-*"
+      },
+      {
+        Sid      = "GruposDeLog", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource"],
+        Resource = "arn:aws:logs:${local.rc}:log-group:*${var.prefixo}*"
+      },
+      { Sid = "JobDoGlue", Effect = "Allow", Action = ["glue:UpdateJob", "glue:TagResource"], Resource = local.jobs_glue },
+      {
+        Sid      = "FluxosDoAirflow", Effect = "Allow",
+        Action   = ["airflow-serverless:UpdateWorkflow", "airflow-serverless:CreateWorkflow", "airflow-serverless:TagResource"],
+        Resource = "arn:aws:airflow-serverless:${local.rc}:workflow/${var.prefixo}-*"
+      },
+      # O provedor awscc fala com o Airflow sem servidor pelo Cloud Control, que não aceita restrição por recurso.
+      { Sid = "CloudControl", Effect = "Allow", Action = ["cloudformation:UpdateResource", "cloudformation:CreateResource"], Resource = "*" },
+      # Papel de IAM: só cria e muda papel com o nome carga-mapa-*, e nunca apaga.
+      {
+        Sid      = "PapeisDaCarga", Effect = "Allow",
+        Action   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:TagRole"],
+        Resource = local.papeis
+      },
+      # Das políticas prontas da AWS, só as duas que o carga_mapa/terraform usa podem ser anexadas.
+      {
+        Sid = "SoAsDuasPoliticasDaAWS", Effect = "Allow", Action = "iam:AttachRolePolicy", Resource = local.papeis,
+        Condition = {
+          ArnEquals = {
+            "iam:PolicyARN" = [
+              "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+              "arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole",
+            ]
+          }
+        }
+      },
+      {
+        Sid       = "EntregaOsPapeisAosServicos", Effect = "Allow", Action = "iam:PassRole", Resource = local.papeis,
+        Condition = { StringEquals = { "iam:PassedToService" = local.servicos } }
+      },
+    ]
+  }
+}
+
+resource "aws_iam_policy" "github" {
+  for_each    = local.politicas
+  name        = "${var.nome_papel}-${each.key}"
+  description = "Papel ${var.nome_papel}: ${each.key}"
+  policy      = jsonencode({ Version = "2012-10-17", Statement = each.value })
+}
+
+resource "aws_iam_role_policy_attachment" "github" {
+  for_each   = aws_iam_policy.github
+  role       = aws_iam_role.github.name
+  policy_arn = each.value.arn
+}

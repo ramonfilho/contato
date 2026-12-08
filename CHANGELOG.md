@@ -2,6 +2,23 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch publicacao/github-oidc)
+
+- A publicação na AWS passa a sair do GitHub a cada mudança que entra na main, pelo workflow
+  `.github/workflows/publica.yml`: etiqueta gerada no próprio workflow (a versão do pacote mais 7 caracteres do commit),
+  imagem do laço montada no runner para arm64 e enviada ao ECR, `terraform plan`, trava e `terraform apply` do mesmo
+  plano. A credencial é temporária, por OIDC, sem senha nem chave guardada.
+- A trava `scripts/aws/trava_destruicao.py` reprova o plano que apaga ou substitui recurso, e o apply não roda. A única
+  substituição que passa é a revisão nova da definição de tarefa do ECS.
+- O estado do `carga_mapa/terraform` sai do arquivo do Mac e vai para um bucket do S3 só dele (backend `s3` com
+  `use_lockfile`). O bucket de dados ganha `prevent_destroy`.
+- A pasta nova `infra/github` é um Terraform à parte, aplicado com login de administrador: o bucket do estado, o
+  provedor OIDC do GitHub e o papel `github-publica-captacao`, que só aceita este repositório na branch main, só
+  escreve em recurso `carga-mapa-*` e não apaga recurso.
+- O workflow aplica a pasta inteira, sem `-target`, então a função da reserva passa a usar a mesma imagem do laço. A
+  chave `grava_publicacao` continua desligada, e a migração, o pacote das funções banco e porta e a imagem das fontes
+  continuam saindo do Mac.
+
 ## Sem tag, 08/12/2026 (branch captura/publicacao-registro-leitura)
 
 - A migração `0006_publicacao.sql` cria a tabela única `publicacao` (uma linha por compra, contrato ou ata, de qualquer

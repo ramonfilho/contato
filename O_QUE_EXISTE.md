@@ -33,12 +33,13 @@ O Portal Nacional de Contratações Públicas (PNCP) é o site do governo federa
 compras, contratos e atas. O sistema lê dele uma lista só: as compras por dispensa (a compra sem licitação, que o
 Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amazon desde 13/11/2026 e grava a tabela
 `compra` desde 16/11/2026. Desde 08/12/2026 o código grava também a tabela única `publicacao` e o registro de leitura
-`leitura_fonte`, e relê sozinho o dia incompleto. Essa parte ainda não foi publicada na nuvem.
+`leitura_fonte`, e relê sozinho o dia incompleto. Essa parte sobe para a nuvem desligada, pela publicação da seção
+1.7, e só grava depois que a chave `grava_publicacao` ligar (item 4 da lista 2).
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
 | O cliente do Portal | Pede uma página da lista de compras à API de consulta do Portal, com 50 compras por página e 3 segundos entre um pedido e o seguinte. | `carga_mapa/pncp.py` |
-| O leitor | Acorda de 15 em 15 minutos e lê o fim da lista de hoje, de ontem e de anteontem, cada dia a partir do seu cursor (a marca de até onde a rodada anterior leu). Ontem e anteontem continuam abertos porque o Portal entrega o fim da lista de um dia depois da meia-noite. Essa leitura dos três dias está no código desde 08/12/2026 e ainda não foi publicada na nuvem, onde a função fecha o dia na primeira rodada depois da meia-noite. | `carga_mapa/laco.py`, pela entrada `handler`. Na nuvem ele é a função `carga-mapa-laco-pncp`. O relógio está em `carga_mapa/terraform/laco.tf`, e o intervalo, a modalidade e a lista lida estão em `carga_mapa/terraform/variables.tf`. |
+| O leitor | Acorda de 15 em 15 minutos e lê o fim da lista de hoje, de ontem e de anteontem, cada dia a partir do seu cursor (a marca de até onde a rodada anterior leu). Ontem e anteontem continuam abertos porque o Portal entrega o fim da lista de um dia depois da meia-noite. Essa leitura dos três dias está no código desde 08/12/2026 e chega à nuvem pela publicação automática da seção 1.7. A imagem anterior da função (0.5.7) fechava o dia na primeira rodada depois da meia-noite. | `carga_mapa/laco.py`, pela entrada `handler`. Na nuvem ele é a função `carga-mapa-laco-pncp`. O relógio está em `carga_mapa/terraform/laco.tf`, e o intervalo, a modalidade e a lista lida estão em `carga_mapa/terraform/variables.tf`. |
 | O arquivo bruto | Guarda a resposta do Portal sem mexer, um arquivo por página lida, e guarda o cursor. | `carga_mapa/armazem.py`. No armazenamento de arquivos da Amazon (o S3), as páginas ficam na pasta `bruto/pncp/publicacao/` e o cursor na pasta `estado/`. |
 | O aviso `compra.aberta` | Sai para o canal de avisos da nuvem a cada compra que ainda aceita proposta. Pelo código, a única regra do canal copia o aviso para um registro de log, e nenhum programa age em cima dele. | `carga_mapa/evento.py`. O canal e a regra do log estão em `carga_mapa/terraform/main.tf`. |
 | A linha da compra | Cada compra lida, aberta ou não, vira uma linha da tabela `compra`. Ler a mesma compra de novo atualiza a linha em vez de criar outra. | `carga_mapa/compra.py` monta a linha e chama a função do banco. `contato/compra.py` confere e grava. A tabela nasce em `contato/migrations/0003_compra.sql`. |
@@ -105,6 +106,23 @@ consulta guardada) e 4 testes. Ele nunca foi enviado ao GitHub nem aplicado em b
 aproveita esse ramo com seis ajustes. A mudança de banco número 6 da linha principal é outra, a de 08/12/2026
 (`contato/migrations/0006_publicacao.sql`), e o arquivo de mesmo número desse ramo não entra junto com ela.
 
+### 1.7 A publicação na nuvem pelo GitHub
+
+Desde 08/12/2026 a publicação na AWS sai do GitHub a cada mudança que entra na linha principal, sem login no Mac e
+sem senha nem chave guardada. O GitHub troca o token de cada execução por uma credencial temporária da AWS (o vínculo
+OIDC), e o papel que ele assume só aceita este repositório na branch principal.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O workflow de publicação | Roda a cada push na linha principal, fora a mudança só de documento ou de teste. Ele gera a etiqueta (a versão do pacote mais 7 caracteres do commit), monta a imagem do leitor para arm64 e manda para o registro de imagens, roda o plano do Terraform, passa o plano pela trava e aplica o mesmo plano. Um segundo trabalho monta o zip das funções banco e porta e guarda como artefato, sem trocar o código de nenhuma função. | `.github/workflows/publica.yml` |
+| A trava da destruição | Lê o plano em JSON e reprova o que apaga ou substitui recurso. Com ela reprovada o apply não roda. A única substituição que passa é a revisão nova da definição de tarefa do contêiner. | `scripts/aws/trava_destruicao.py`, com os testes em `tests/test_trava_destruicao.py` |
+| O estado do Terraform | Fica num bucket do S3 só dele, privado, criptografado e com versionamento, e a trava do estado é um objeto ao lado dele. Até 08/12/2026 o estado ficava num arquivo do Mac. | O backend está em `carga_mapa/terraform/versions.tf`, e o bucket nasce em `infra/github/main.tf`. |
+| O vínculo com o GitHub | O provedor OIDC, o papel que o workflow assume e as três políticas dele: o estado e as imagens, a leitura que o plano pede, e a escrita só em recurso com o nome da carga. O papel não apaga recurso e não muda rede, bucket nem o próprio papel. É um Terraform à parte, que só roda no Mac, com login de administrador. | `infra/github/main.tf`, com o passo a passo em `infra/github/README.md` |
+| A proteção do que guarda dado | O bucket de dados e o bucket do estado recusam o plano que os apaga. O banco não está no Terraform: ele tem a proteção contra exclusão ligada na própria AWS, e o papel do GitHub não tem permissão nenhuma sobre ele. | `carga_mapa/terraform/main.tf` e `infra/github/main.tf` |
+
+A chave `grava_publicacao` continua desligada. O workflow nunca passa o valor dela, então ligar a chave é uma PR que
+muda o padrão em `carga_mapa/terraform/variables.tf`.
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado e a ata no lugar único.** A tabela única `publicacao` existe desde 08/12/2026 (lista 1.1) e só
@@ -115,8 +133,8 @@ aproveita esse ramo com seis ajustes. A mudança de banco número 6 da linha pri
 3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
    de produto nosso.
 4. **O registro de leitura na nuvem e nas outras fontes.** A tabela `leitura_fonte` existe desde 08/12/2026 e o leitor
-   de dispensa grava nela (lista 1.1). Falta publicar na nuvem: a mudança de banco número 6, a permissão, o pacote da
-   função do banco, a imagem do leitor e a chave ligada. Falta também a linha por cidade e por ano das fontes lidas
+   de dispensa grava nela (lista 1.1). Falta na nuvem: a mudança de banco número 6, a permissão, o pacote da função do
+   banco e a chave ligada. A imagem do leitor já sobe pela publicação da lista 1.7, com a chave desligada. Falta também a linha por cidade e por ano das fontes lidas
    cidade por cidade, que ainda não têm leitor.
 5. **A leitura das outras listas do Portal Nacional.** O leitor não lê inexigibilidade (a compra sem licitação porque
    só um fornecedor pode entregar), pregão, concorrência, contrato assinado nem ata de registro de preço. Sem a lista
@@ -129,9 +147,9 @@ aproveita esse ramo com seis ajustes. A mudança de banco número 6 da linha pri
 8. **A leitura completa de todos os dias, na nuvem.** Em 3 dos 4 dias conferidos contra o Portal em 08/12/2026, a
    tabela `compra` tinha de 19% a 35% das dispensas publicadas (os números estão na seção 5). A causa foi achada no
    mesmo dia: o Portal entrega o fim da lista de um dia depois da meia-noite, e o leitor fechava o dia na primeira
-   rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos e a releitura do dia com menos de 98% do
-   total do Portal (lista 1.1) estão no código desde 08/12/2026 e ainda não foram publicados na nuvem. Sem a
-   publicação, a tabela `compra` continua com o buraco.
+   rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos chega à nuvem pela publicação da lista
+   1.7. A releitura do dia com menos de 98% do total do Portal (lista 1.1) fica desligada na nuvem até a chave
+   `grava_publicacao` ligar, e até lá os dias já lidos pela metade continuam com o buraco na tabela `compra`.
 9. **A recarga dos dias com mais de 30 dias.** A releitura do leitor enche o lugar novo com os dias fechados dos
    últimos 30 dias, contados do dia em que ela for publicada na nuvem. O dia mais velho que isso não é relido por
    nenhum programa, e a tabela `compra` começa em 16/11/2026.
@@ -140,12 +158,23 @@ aproveita esse ramo com seis ajustes. A mudança de banco número 6 da linha pri
     de contrato. A única fonte de compra é o Portal Nacional.
 12. **A nota de prioridade e a onda de cada cidade.** As colunas `nota` e `onda` da tabela `municipio` existem e
     estavam vazias nas 5.571 cidades em 08/12/2026.
-13. **Duas regras que esperam decisão do Ramon.** A primeira é se a base guarda todo contrato público lido ou só o da
-    área de tecnologia. A segunda é a lista dos produtos que contam como nossos na marca. A medição de termos de busca
-    de 02/12/2026 foi feita com critério que não era dele e não vale como regra.
+13. **Uma regra que espera decisão do Ramon.** É a lista dos produtos que contam como nossos na marca. A medição de
+    termos de busca de 02/12/2026 foi feita com critério que não era dele e não vale como regra. A outra regra que
+    esperava foi decidida em 08/12/2026: a base guarda todo contrato público lido, e o que é da área de tecnologia
+    vira marca.
 14. **O resto do sistema nestas duas listas.** O envio, a porta única do modelo de IA, o Instagram, o preço de disputa
     e a carga das fontes de pessoa ainda não estão listados aqui. Até entrarem, o mapa dessas partes está no
     `README.md`, em `docs/arquitetura.md`, em `docs/banco_de_dados.md` e em `carga_mapa/README.md`.
+15. **A migração do banco pela publicação.** A mudança de estrutura do banco ainda roda do Mac, com o usuário dono.
+    Falta a função dentro da rede privada da nuvem que o workflow chama antes do Terraform.
+16. **O pacote das funções banco e porta pela publicação.** O workflow monta o zip e guarda como artefato, e nada troca
+    o código das duas funções por ele. Elas também não estão no Terraform.
+17. **A imagem da varredura das fontes pela publicação.** O workflow mantém a imagem que a definição de tarefa já usa.
+    A imagem nova das fontes ainda sai do Mac, com o Docker.
+18. **O teto de permissão dos papéis da carga.** O papel do GitHub escreve política em linha nos papéis da carga,
+    porque o Terraform precisa disso. Falta o teto (permissions boundary) que limita o que essas políticas dão.
+19. **A publicação que confere a CI do commit já fundido.** O workflow começa no push, junto com a CI do mesmo
+    commit. A PR só entra com a CI verde, e nada confere de novo a CI da linha principal antes de publicar.
 
 ## 3. Como o teste segura este documento
 

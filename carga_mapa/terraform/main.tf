@@ -20,6 +20,12 @@ locals {
 
 resource "aws_s3_bucket" "dados" {
   bucket = local.balde
+
+  # O bucket guarda o arquivo bruto de cada fonte e o cursor do laço. O Terraform recusa o plano que apaga o bucket,
+  # e a trava do workflow de publicação (scripts/aws/trava_destruicao.py) reprova esse plano antes do apply.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "dados" {

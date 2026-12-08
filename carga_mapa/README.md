@@ -61,7 +61,10 @@ O que ainda **não** foi conferido: o YAML dos fluxos aceito pelo Airflow sem se
 
 ## O que existe na AWS desde 13/11/2026
 
-O estado do Terraform fica em `~/sistemas/carga_mapa/terraform.tfstate`, fora do git e fora da sala, e entra no init: `terraform init -backend-config="path=$HOME/sistemas/carga_mapa/terraform.tfstate"`. A ordem foi a da primeira versão deste README: o `apply` sem imagem (26 recursos), as duas imagens arm64 no ECR e o `apply` com as imagens (mais 13).
+O estado do Terraform fica, desde 08/12/2026, num bucket do S3 só dele (`captacao-terraform-estado-<conta>`, criado em
+`infra/github`), e o bucket entra no init: `terraform init -backend-config="bucket=captacao-terraform-estado-<conta>"`.
+Até essa data ele ficava no arquivo `~/sistemas/carga_mapa/terraform.tfstate` do Mac, que ficou lá como cópia parada.
+A subida de cada mudança sai pelo GitHub, como diz a seção "A publicação pelo GitHub", no fim deste arquivo.
 
 - **Criado:** o bucket, os dois repositórios de imagem, o barramento com a regra e o log da `compra.aberta`, as duas Lambdas, o relógio de 15 minutos, o alarme, o cluster e a tarefa do Fargate, os papéis e os dois YAML dos fluxos no S3.
 - **Criado às 17:58, depois do "pode" do Ramon para o Spark:** o job do Glue da Receita (`glue.tf`), com o papel, a política do papel, o grupo de log e o script no S3, 6 recursos, por `terraform apply` com `-target` nesses 6 e sem tocar nos outros. O job se chama `carga-mapa-receita` (saída `job_receita` do Terraform).
@@ -194,3 +197,28 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 - **SAPL no arquivo bruto.** As 7 tarefas gravam o mesmo `sapl/resultado.json` no S3 do dia, e fica só o da última. Os CSV por UF e o banco não perdem nada.
 - **Imagem no Fargate.** A tarefa do Sul falhou uma vez ao baixar a imagem do ECR (tempo esgotado na rede) e passou na segunda. Desde a v0.5.1 toda tarefa dos dois fluxos tem uma nova tentativa.
 - **A próxima imagem da varredura.** A 0.5.4 leva a eleição geral de 2022 e o TSE nas 27 UFs e no BR, e sobe na ordem da seção da v0.5.3. Até ela subir, a imagem 0.1.4 e o fluxo mensal com as 26 UFs continuam como estão.
+
+## A publicação pelo GitHub (08/12/2026)
+
+Desde 08/12/2026 a subida não depende mais do Mac. O workflow `.github/workflows/publica.yml` roda a cada mudança que
+entra na main (fora a que só mexe em documento ou em teste) e faz, nesta ordem: a etiqueta da publicação (a versão do
+pacote mais 7 caracteres do commit, como `0.5.10-47a80c7`), a imagem do laço para arm64 no ECR, o `terraform plan`
+desta pasta com o estado no S3, a trava (`scripts/aws/trava_destruicao.py`, que reprova o plano que apaga ou substitui
+recurso) e o `terraform apply` do mesmo plano. A credencial é temporária, trocada pelo token do GitHub (OIDC), e o
+papel `github-publica-captacao` só aceita este repositório na branch main. O papel, o provedor OIDC e o bucket do
+estado ficam em `infra/github`, que só roda no Mac, com login de administrador.
+
+O que mudou em relação à ordem de subida das versões anteriores:
+
+1. **Sem `-target`.** O workflow aplica a pasta inteira, então a função da reserva passa a andar na mesma imagem do
+   laço. Ela estava na 0.1.0, porque as subidas com `-target` só trocavam o laço.
+2. **A imagem das fontes não muda.** O workflow passa ao plano a imagem que a definição de tarefa já usa. A imagem nova
+   das fontes ainda sai do Mac.
+3. **A migração e o pacote das funções banco e porta continuam fora.** O workflow monta o zip e guarda como artefato,
+   sem trocar o código de nenhuma função. A migração ainda roda do Mac, com o usuário dono.
+4. **A chave `grava_publicacao` só muda por PR**, no padrão do `terraform/variables.tf`. O workflow não passa o valor.
+5. **Mudança de rede, de bucket ou de repositório de imagem** falha no apply do GitHub com acesso negado, porque o
+   papel só lê essas peças. Ela sai do Mac, com login, depois de ampliar o `infra/github`.
+
+Para rodar o plano no Mac, com login: `terraform init -backend-config="bucket=captacao-terraform-estado-<conta>"` e
+`terraform plan` com as duas variáveis de imagem (`imagem_laco_uri` e `imagem_fontes_uri`) iguais às que estão no ar.
