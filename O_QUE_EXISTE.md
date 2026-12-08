@@ -37,7 +37,7 @@ Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amaz
 | Peça | O que faz | Onde fica |
 |---|---|---|
 | O cliente do Portal | Pede uma página da lista de compras à API de consulta do Portal, com 50 compras por página e 3 segundos entre um pedido e o seguinte. | `carga_mapa/pncp.py` |
-| O leitor | Acorda de 15 em 15 minutos e lê só o fim da lista do dia, a partir do cursor (a marca de até onde a rodada anterior leu). | `carga_mapa/laco.py`, pela entrada `handler`. Na nuvem ele é a função `carga-mapa-laco-pncp`. O relógio está em `carga_mapa/terraform/laco.tf`, e o intervalo, a modalidade e a lista lida estão em `carga_mapa/terraform/variables.tf`. |
+| O leitor | Acorda de 15 em 15 minutos e lê o fim da lista de hoje, de ontem e de anteontem, cada dia a partir do seu cursor (a marca de até onde a rodada anterior leu). Ontem e anteontem continuam abertos porque o Portal entrega o fim da lista de um dia depois da meia-noite. Essa leitura dos três dias está no código desde 08/12/2026 e ainda não foi publicada na nuvem, onde a função fecha o dia na primeira rodada depois da meia-noite. | `carga_mapa/laco.py`, pela entrada `handler`. Na nuvem ele é a função `carga-mapa-laco-pncp`. O relógio está em `carga_mapa/terraform/laco.tf`, e o intervalo, a modalidade e a lista lida estão em `carga_mapa/terraform/variables.tf`. |
 | O arquivo bruto | Guarda a resposta do Portal sem mexer, um arquivo por página lida, e guarda o cursor. | `carga_mapa/armazem.py`. No armazenamento de arquivos da Amazon (o S3), as páginas ficam na pasta `bruto/pncp/publicacao/` e o cursor na pasta `estado/`. |
 | O aviso `compra.aberta` | Sai para o canal de avisos da nuvem a cada compra que ainda aceita proposta. Pelo código, a única regra do canal copia o aviso para um registro de log, e nenhum programa age em cima dele. | `carga_mapa/evento.py`. O canal e a regra do log estão em `carga_mapa/terraform/main.tf`. |
 | A linha da compra | Cada compra lida, aberta ou não, vira uma linha da tabela `compra`. Ler a mesma compra de novo atualiza a linha em vez de criar outra. | `carga_mapa/compra.py` monta a linha e chama a função do banco. `contato/compra.py` confere e grava. A tabela nasce em `contato/migrations/0003_compra.sql`. |
@@ -113,9 +113,12 @@ aproveita esse ramo com seis ajustes.
    estadual ou federal), o poder (executivo ou legislativo) nem o lado (prefeitura, Câmara ou nenhum).
 7. **A releitura diária que grava.** A releitura do dia anterior guarda só o arquivo bruto, e a compra que só ela viu
    não chega à tabela.
-8. **A leitura completa de todos os dias.** Em 3 dos 4 dias conferidos contra o Portal em 08/12/2026, a tabela `compra`
-   tinha de 19% a 35% das dispensas publicadas (os números estão na seção 5). A causa ainda não foi achada. Sem o
-   conserto, o lugar novo herda o mesmo buraco.
+8. **A leitura completa de todos os dias, na nuvem.** Em 3 dos 4 dias conferidos contra o Portal em 08/12/2026, a
+   tabela `compra` tinha de 19% a 35% das dispensas publicadas (os números estão na seção 5). A causa foi achada no
+   mesmo dia: o Portal entrega o fim da lista de um dia depois da meia-noite, e o leitor fechava o dia na primeira
+   rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos está no código desde 08/12/2026 e ainda
+   não foi publicado na nuvem. Também não existe a conferência diária que compara o total do Portal com a tabela
+   `compra` e avisa quando um dia fica abaixo de 98%. Sem a publicação, o lugar novo herda o mesmo buraco.
 9. **A recarga dos dias já lidos.** Os dias de 16/11/2026 em diante precisam ser relidos do Portal para o lugar novo,
    porque a tabela `compra` tem buraco e não tem esfera. Nenhum programa faz isso.
 10. **Um programa que aja no aviso `compra.aberta`.** O aviso sai a cada compra aberta e só vai para o log.
