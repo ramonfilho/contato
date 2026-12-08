@@ -156,11 +156,14 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
    adesão e do endereço do documento estão vazias.
 2. **A marca de produto na nuvem, o recálculo por comando e a marca da área de tecnologia.** A marca de produto existe
    no código desde 08/12/2026 (lista 1.4), e o treinamento de IA entrou nela como o produto `treino_ia`. Ela ainda não
-   roda na nuvem: faltam a mudança de banco número 8, a permissão e o pacote novo da função do banco, e a gravação
-   depende das mesmas chaves desligadas dos itens 1 e 4. Nenhum comando e nenhuma operação da nuvem chama o recálculo,
-   então trocar um termo no catálogo só muda a marca das publicações gravadas depois da troca. A marca não olha quem
-   compra o produto (prefeitura ou Câmara) nem a etapa da publicação, e a tabela `compra` continua sem produto. A
-   marca da área de tecnologia não existe, e os termos dela ainda não têm bloco no catálogo.
+   roda na nuvem: faltam a mudança de banco número 8, a permissão e o pacote novo da função do banco, que saem pela
+   publicação da lista 1.7 quando este código entrar na linha principal. A marca é gravada junto com a publicação,
+   então ela só grava onde a chave `grava_publicacao` estiver ligada, e a publicação gravada antes disso fica sem
+   marca até um recálculo. Nenhum comando e nenhuma operação da nuvem chama o recálculo, então trocar um termo no
+   catálogo só muda a marca das publicações gravadas depois da troca. O catálogo malformado faz a gravação da
+   publicação falhar inteira, e quem segura isso é o teste que lê o catálogo de verdade (`tests/test_marca.py`). A
+   marca não olha quem compra o produto (prefeitura ou Câmara) nem a etapa da publicação, e a tabela `compra`
+   continua sem produto. A marca da área de tecnologia não existe, e os termos dela ainda não têm bloco no catálogo.
 3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
    de produto nosso.
 4. **O registro de leitura na nuvem e nas outras fontes.** A tabela `leitura_fonte` existe desde 08/12/2026 e o leitor
