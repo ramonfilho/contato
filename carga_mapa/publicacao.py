@@ -1,0 +1,194 @@
+"""A compra do PNCP na tabela única publicacao, e o registro de leitura, pela Lambda banco do contato (08/12/2026).
+
+Entrada: os itens novos que o laço leu do PNCP, como vieram da API, e o total de registros que o PNCP disse ter no dia.
+O que acontece:
+1- cada item vira uma linha da tabela publicacao (migração 0006 do contato), com a fonte pncp, a etapa compra e o número
+   de controle como chave dentro da fonte. Além dos campos da tabela compra, a linha leva a esfera e o poder do órgão,
+   a unidade, o processo, a base legal, o registro de preços, o valor homologado, a situação, a marca de cancelada e o
+   sistema que publicou. As horas ganham o -03:00 e a hora inválida fica nula, como em compra.py. O fornecedor, a
+   vigência, a adesão e o endereço do documento ficam nulos, porque a lista de compras do PNCP não traz esses campos.
+2- as linhas vão em lotes de 100 para a operação publicacoes.gravar da Lambda contato-venda-banco.
+3- a leitura de um dia vira uma linha do registro (a operação leituras.gravar): o laço manda quantas compras o PNCP
+   disse ter naquele dia, e o banco conta quantas ele tem gravadas. A operação leituras.ler devolve as linhas dos
+   últimos dias, e é com elas que o laço acha o dia incompleto (laco.reler_incompletos).
+Saída: quantas publicações a Lambda banco gravou, e as linhas do registro como ficaram. Resposta com erro vira
+PublicacaoNaoGravada, que o laço trata como a CompraNaoGravada: a rodada termina com erro e o cursor não anda.
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+from carga_mapa import compra
+
+FONTE = "pncp"
+ETAPA = "compra"
+LOTE = 100
+SITUACOES_CANCELADAS = (2, 3)  # situacaoCompraId do PNCP: 2 é revogada e 3 é anulada
+
+
+class PublicacaoNaoGravada(compra.CompraNaoGravada):
+    """A Lambda banco não gravou a publicação ou a linha do registro. O laço para sem mexer no cursor."""
+
+
+def lista_de(modalidade: int) -> str:
+    """O nome da lista no registro de leitura: a etapa e a modalidade, como compra/8."""
+    return f"{ETAPA}/{modalidade}"
+
+
+def _texto(valor: object) -> str | None:
+    if valor is None or isinstance(valor, (dict, list)):
+        return None
+    texto = str(valor).strip()
+    return texto or None
+
+
+def _valor(valor: object) -> float | int | None:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
+        return None
+    return valor
+
+
+def _marca(valor: object) -> int | None:
+    return int(valor) if isinstance(valor, bool) else None
+
+
+def linha(item: dict, campo_hora: str) -> dict:
+    """A linha da tabela publicacao para uma compra do PNCP. O campo_hora fica na assinatura para casar com compra.linha."""
+    orgao = item.get("orgaoEntidade") or {}
+    unidade = item.get("unidadeOrgao") or {}
+    amparo = item.get("amparoLegal") or {}
+    modalidade = item.get("modalidadeId")
+    return {
+        "fonte": FONTE,
+        "chave_origem": str(item.get("numeroControlePNCP")),
+        "etapa": ETAPA,
+        "cnpj_orgao": _texto(orgao.get("cnpj")),
+        "orgao": _texto(orgao.get("razaoSocial")),
+        "esfera": _texto(orgao.get("esferaId")),
+        "poder": _texto(orgao.get("poderId")),
+        "unidade_codigo": _texto(unidade.get("codigoUnidade")),
+        "unidade": _texto(unidade.get("nomeUnidade")),
+        "uf": _texto(unidade.get("ufSigla")),
+        "ibge": _texto(unidade.get("codigoIbge")),
+        "municipio": _texto(unidade.get("municipioNome")),
+        "processo": _texto(item.get("processo")),
+        "modalidade": modalidade if isinstance(modalidade, int) and not isinstance(modalidade, bool) else None,
+        "modalidade_nome": _texto(item.get("modalidadeNome")),
+        "modo_disputa": _texto(item.get("modoDisputaNome")),
+        "amparo_legal": _texto(amparo.get("nome")),
+        "registro_preco": _marca(item.get("srp")),
+        "permite_adesao": None,
+        "objeto": _texto(item.get("objetoCompra")),
+        "valor_estimado": _valor(item.get("valorTotalEstimado")),
+        "valor_final": _valor(item.get("valorTotalHomologado")),
+        "fornecedor_cnpj": None,
+        "fornecedor": None,
+        "assinada_em": None,
+        "vigencia_inicio": None,
+        "vigencia_fim": None,
+        "situacao": _texto(item.get("situacaoCompraNome")),
+        "cancelada": 1 if item.get("situacaoCompraId") in SITUACOES_CANCELADAS else 0,
+        "publicada_em": compra._hora(item.get("dataPublicacaoPncp")),
+        "abre_em": compra._hora(item.get("dataAberturaProposta")),
+        "encerra_em": compra._hora(item.get("dataEncerramentoProposta")),
+        "plataforma": _texto(item.get("usuarioNome")),
+        "link_origem": _texto(item.get("linkSistemaOrigem")),
+        "documento_url": None,
+    }
+
+
+def linhas(itens: list[dict], campo_hora: str) -> list[dict]:
+    """Uma linha por item com número de controle. A última leitura de um número repetido na mesma lista vale."""
+    por_chave: dict[str, dict] = {}
+    for item in itens:
+        if item.get("numeroControlePNCP"):
+            nova = linha(item, campo_hora)
+            por_chave[nova["chave_origem"]] = nova
+    return list(por_chave.values())
+
+
+def dia_iso(dia: str) -> str:
+    """O dia AAAAMMDD do PNCP como AAAA-MM-DD, a forma do registro de leitura."""
+    return f"{dia[:4]}-{dia[4:6]}-{dia[6:8]}"
+
+
+def leitura(dia: str, modalidade: int, total_fonte: int | None) -> dict:
+    """A linha do registro de leitura de um dia da lista de compras: o que o PNCP disse ter naquele dia."""
+    iso = dia_iso(dia)
+    return {"fonte": FONTE, "lista": lista_de(modalidade), "pedaco": iso, "etapa": ETAPA, "modalidade": modalidade,
+            "dia": iso, "total_fonte": total_fonte}
+
+
+class BancoLambda:
+    """Chama as operações publicacoes.gravar, leituras.gravar e leituras.ler da Lambda banco."""
+
+    def __init__(self, cliente_lambda, funcao: str) -> None:
+        self.cliente = cliente_lambda
+        self.funcao = funcao
+
+    def _pedir(self, pedido: dict) -> dict:
+        resposta = self.cliente.invoke(FunctionName=self.funcao, InvocationType="RequestResponse",
+                                       Payload=json.dumps(pedido, ensure_ascii=False).encode("utf-8"))
+        corpo = resposta["Payload"].read()
+        try:
+            dado = json.loads(corpo)
+        except ValueError:
+            dado = None
+        if resposta.get("FunctionError") or not isinstance(dado, dict) or not dado.get("ok"):
+            motivo = dado.get("erro") if isinstance(dado, dict) else corpo[:300]
+            raise PublicacaoNaoGravada(f"a Lambda {self.funcao} recusou {pedido['op']}: {motivo}")
+        return dado["resultado"]
+
+    def gravar_publicacoes(self, lista: list[dict]) -> int:
+        gravadas = 0
+        for inicio in range(0, len(lista), LOTE):
+            resultado = self._pedir({"op": "publicacoes.gravar", "publicacoes": lista[inicio:inicio + LOTE]})
+            gravadas += int(resultado["gravadas"])
+        return gravadas
+
+    def gravar_leituras(self, lista: list[dict]) -> list[dict]:
+        return list(self._pedir({"op": "leituras.gravar", "leituras": lista})["leituras"]) if lista else []
+
+    def ler_leituras(self, fonte: str, lista: str, desde: str) -> list[dict]:
+        return list(self._pedir({"op": "leituras.ler", "fonte": fonte, "lista": lista, "desde": desde})["leituras"])
+
+
+class BancoMemoria:
+    """O banco do teste e da rodada local: guarda as publicações e o registro em dicionários, com a mesma contagem."""
+
+    def __init__(self, agora: str = "2026-12-08T10:00:00-03:00") -> None:
+        self.publicacoes: dict[tuple[str, str], dict] = {}
+        self.leituras: dict[tuple[str, str, str], dict] = {}
+        self.agora = agora  # a hora que o banco escreveria, trocada pelo teste
+
+    def gravar_publicacoes(self, lista: list[dict]) -> int:
+        for item in lista:
+            self.publicacoes[(item["fonte"], item["chave_origem"])] = item
+        return len(lista)
+
+    def _contar(self, item: dict) -> int:
+        seguinte = (date.fromisoformat(item["dia"]) + timedelta(days=1)).isoformat()
+        return sum(
+            1 for p in self.publicacoes.values()
+            if p["fonte"] == item["fonte"] and p["etapa"] == item["etapa"]
+            and (item["modalidade"] is None or p["modalidade"] == item["modalidade"])
+            and p["publicada_em"] is not None and item["dia"] <= p["publicada_em"] < seguinte
+        )
+
+    def gravar_leituras(self, lista: list[dict]) -> list[dict]:
+        gravadas = []
+        for item in lista:
+            chave = (item["fonte"], item["lista"], item["pedaco"])
+            anterior = self.leituras.get(chave)
+            nova = {**item, "total_gravado": self._contar(item),
+                    "primeira_leitura_em": anterior["primeira_leitura_em"] if anterior else self.agora,
+                    "lido_em": self.agora}
+            self.leituras[chave] = nova
+            gravadas.append(dict(nova))
+        return gravadas
+
+    def ler_leituras(self, fonte: str, lista: str, desde: str) -> list[dict]:
+        achadas = [dict(l) for l in self.leituras.values()
+                   if l["fonte"] == fonte and l["lista"] == lista and l["dia"] >= desde]
+        return sorted(achadas, key=lambda l: l["dia"])

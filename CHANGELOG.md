@@ -2,6 +2,24 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch captura/publicacao-registro-leitura)
+
+- A migração `0006_publicacao.sql` cria a tabela única `publicacao` (uma linha por compra, contrato ou ata, de qualquer
+  fonte, com a chave fonte mais chave dentro da fonte) e o registro de leitura `leitura_fonte` (por fonte, por lista e
+  por dia: o total que a fonte disse ter, o total que o banco tem e quando leu). A tabela `compra` continua como está.
+- A Lambda banco ganha as operações `publicacoes.gravar`, `leituras.gravar` e `leituras.ler` (`contato/publicacao.py`),
+  e o usuário restrito ganha a escrita nas duas tabelas (`carga_mapa/permissoes.py`).
+- O laço do PNCP grava cada compra lida também na `publicacao` e grava a linha de cada dia lido no registro
+  (`carga_mapa/publicacao.py`), atrás da chave `CARGA_GRAVA_PUBLICACAO`, que nasce desligada.
+- Com a chave ligada, o laço confere a cada rodada os dias fechados dos últimos 30 dias e relê do PNCP o dia sem linha
+  no registro ou com menos de 98% do total no banco, do mais novo para o mais velho, em lotes de 10 páginas e até 30
+  páginas por rodada (`reler_incompletos`, em `carga_mapa/laco.py`). O dia relido até o fim que continua abaixo espera
+  24 horas, e o que continua abaixo dois dias depois vira o evento `leitura.incompleta`, que a regra nova de
+  `carga_mapa/terraform/alerta.tf` manda ao tópico de alerta por e-mail.
+- O tempo máximo da função do laço passa de 2 para 10 minutos no Terraform, e ela para de pedir página quando faltam 2
+  minutos, porque um pedido ao PNCP leva até 108 s no pior caso.
+- Nada foi publicado na nuvem. A ordem de subida está em `carga_mapa/README.md`.
+
 ## Sem tag, 08/12/2026 (branch carga/leitor-dias-abertos)
 
 - O laço do PNCP (`carga_mapa/laco.py`) mantém ontem e anteontem abertos: cada rodada lê o fim da lista de hoje e

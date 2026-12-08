@@ -15,6 +15,7 @@ TABELAS_DO_DESENHO = {
     "conta_envio", "mensagem", "resposta", "bloqueio", "nao_contatar",
     "varredura", "post_instagram", "interacao_instagram", "seguidores_dia", "runs",
     "compra",  # migração 0003 (16/11/2026): a compra que o laço do PNCP lê
+    "publicacao", "leitura_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
 }
 VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino"}
 URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"

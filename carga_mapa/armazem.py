@@ -23,6 +23,11 @@ def chave_estado(rota: str, modalidade: int) -> str:
     return f"estado/pncp_{rota}_{modalidade}.json"
 
 
+def chave_releitura(rota: str, modalidade: int) -> str:
+    """O estado da releitura dos dias incompletos: o cursor de cada dia em releitura e as marcas de relido e de alerta."""
+    return f"estado/pncp_releitura_{rota}_{modalidade}.json"
+
+
 class ArmazemPasta:
     """O armazém do teste e da rodada local: cada chave vira um arquivo debaixo da pasta."""
 
