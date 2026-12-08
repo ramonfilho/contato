@@ -99,6 +99,8 @@ resource "aws_lambda_function" "laco" {
       CARGA_FUNCAO_BANCO = var.funcao_banco
       # Liga a tabela publicacao, o registro de leitura e a releitura dos dias incompletos (migração 0006 do contato).
       CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
+      # Liga a leitura da lista de contratos (migração 0007 do contato). Só vale com a chave de cima ligada.
+      CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"
     }
   }
 

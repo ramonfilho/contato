@@ -337,7 +337,7 @@ def test_a_imagem_e_o_terraform_levam_a_publicacao_a_chave_e_o_alerta():
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
     assert 'CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"' in laco_tf
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
-    assert re.search(r'variable "grava_publicacao" \{[^}]*default\s*=\s*false', variaveis, re.DOTALL)
+    assert re.search(r'variable "grava_publicacao" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
     alerta = (terraform / "alerta.tf").read_text(encoding="utf-8")
     assert f'source      = ["{evento.FONTE}"]' in alerta
     assert f'detail-type = ["{evento.TIPO_LEITURA_INCOMPLETA}"]' in alerta

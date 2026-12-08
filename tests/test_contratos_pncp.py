@@ -5,6 +5,7 @@ O banco é o Postgres de teste, pela Lambda banco chamada direto, e o PNCP é a 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import urllib.parse
 from datetime import datetime, timedelta
@@ -156,6 +157,17 @@ def test_a_linha_do_registro_dos_contratos_nao_tem_modalidade():
 
 
 # ---------- a chave e a janela ----------
+
+def test_o_terraform_leva_a_chave_dos_contratos_e_ela_esta_ligada():
+    terraform = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
+    laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
+    assert 'CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"' in laco_tf
+    # a chave entra só na função do laço, porque a reserva diária não lê contrato
+    assert laco_tf.count("CARGA_GRAVA_CONTRATOS") == 1
+    variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
+    # ligada desde 08/12/2026, e desligar é uma PR que volta o padrão para false
+    assert re.search(r'variable "grava_contratos" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
+
 
 def test_a_chave_dos_contratos_nasce_desligada_e_so_vale_junto_com_o_banco(tmp_path):
     assert laco.config_do_ambiente({}).grava_contratos is False

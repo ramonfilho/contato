@@ -51,9 +51,15 @@ variable "funcao_banco" {
 }
 
 variable "grava_publicacao" {
-  description = "Liga, no laço, a gravação na tabela publicacao, o registro de leitura e a releitura dos dias incompletos. Só vira true depois da migração 0006 no banco da venda, das permissões e do pacote novo da Lambda banco, porque a Lambda banco antiga recusa as operações novas e a rodada termina com erro."
+  description = "Liga, no laço, a gravação na tabela publicacao, o registro de leitura e a releitura dos dias incompletos. Só vira true depois da migração 0006 no banco da venda, das permissões e do pacote novo da Lambda banco, porque a Lambda banco antiga recusa as operações novas e a rodada termina com erro. Ligada em 08/12/2026, depois de a publicação aplicar a migração 0006, conceder as permissões e trocar o pacote da Lambda banco. Desligar é uma PR que volta o padrão para false."
   type        = bool
-  default     = false
+  default     = true
+}
+
+variable "grava_contratos" {
+  description = "Liga, no laço, a leitura da lista de contratos do PNCP, que grava na tabela publicacao com a etapa contrato. Só vale com a grava_publicacao ligada, e pede a migração 0007 no banco da venda e o pacote novo da Lambda banco, porque a Lambda banco antiga recusa as três colunas novas e a rodada termina com erro. Ligada em 08/12/2026, na mesma publicação que aplica a migração 0007 e troca o pacote da Lambda banco. Desligar é uma PR que volta o padrão para false."
+  type        = bool
+  default     = true
 }
 
 variable "imagem_laco_uri" {
@@ -78,6 +84,24 @@ variable "nome_sg_banco" {
   description = "O nome do grupo de segurança do RDS, criado na tarefa 2."
   type        = string
   default     = "contato-venda-db"
+}
+
+variable "nome_sg_lambda_banco" {
+  description = "O nome do grupo de segurança da Lambda banco do contato (tarefa 3), que o grupo do RDS já aceita na porta 5432. A função da migração usa o mesmo grupo, e por isso nenhuma regra de rede muda."
+  type        = string
+  default     = "contato-venda-banco-lambda"
+}
+
+variable "zona_do_banco" {
+  description = "A zona de disponibilidade do RDS e da Lambda banco. A função da migração fica na sub-rede padrão dessa zona."
+  type        = string
+  default     = "us-east-1d"
+}
+
+variable "pacote_funcoes_zip" {
+  description = "O caminho do zip das funções do contato (scripts/aws/montar_pacote_lambda.sh venda), visto da pasta em que o terraform roda. É o código da função da migração, e o zip precisa existir antes do plano."
+  type        = string
+  default     = "../../dist/contato_lambda_venda_arm64.zip"
 }
 
 variable "parametro_banco_url" {

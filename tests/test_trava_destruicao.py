@@ -127,12 +127,18 @@ def test_workflow_so_publica_da_main_e_sem_chave_guardada():
 
 
 def test_workflow_nao_liga_a_chave_da_gravacao():
-    # A chave grava_publicacao só muda no variables.tf, por PR. O workflow nunca passa o valor dela.
+    # A chave grava_publicacao só muda no variables.tf, por PR. O workflow nunca passa o valor dela. Ela está ligada
+    # desde 08/12/2026, depois da migração 0006 no banco da nuvem.
     assert "grava_publicacao" not in WORKFLOW
     variaveis = (RAIZ / "carga_mapa" / "terraform" / "variables.tf").read_text(encoding="utf-8")
     bloco = variaveis[variaveis.index('variable "grava_publicacao"'):]
     bloco = bloco[:bloco.index("\n}\n")]
-    assert "default     = false" in bloco
+    assert "default     = true" in bloco
+    # A chave grava_contratos segue a mesma regra, e está ligada desde 08/12/2026, com a migração 0007.
+    assert "grava_contratos" not in WORKFLOW
+    bloco = variaveis[variaveis.index('variable "grava_contratos"'):]
+    bloco = bloco[:bloco.index("\n}\n")]
+    assert "default     = true" in bloco
 
 
 def test_bucket_de_dados_e_bucket_do_estado_recusam_destruicao():
