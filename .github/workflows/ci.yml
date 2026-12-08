@@ -9,7 +9,8 @@
 #   test     - pytest em Python 3.11 (a versão do pyenv do Mac), sem credencial nenhuma, com
 #              cobertura mínima de 60%. O passo usa `shell: bash` para ligar o pipefail: sem ele
 #              o exit do passo era o do `tee`, e o job da V2 ficou verde com teste falhando em
-#              17 e 18/09/2026 (anotação #287 no ci.yml da V2).
+#              17 e 18/09/2026 (anotação #287 no ci.yml da V2). Desde 08/12/2026 o job baixa o
+#              histórico inteiro, porque o teste do O_QUE_EXISTE.md compara o ramo com a main.
 name: CI
 
 on:
@@ -74,7 +75,11 @@ jobs:
     env:
       CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
     steps:
+      # O histórico inteiro (fetch-depth: 0) traz a origin/main, que o tests/test_o_que_existe.py compara com o ramo
+      # para reprovar a PR que muda código sem atualizar o O_QUE_EXISTE.md. Na cópia rasa esse teste reprova.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"

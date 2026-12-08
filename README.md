@@ -8,6 +8,9 @@ separação é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31), e
 
 O desenho fica fora deste repositório. Os caminhos estão em `docs/arquitetura.md`.
 
+O que o sistema já tem e o que ainda não tem está em `O_QUE_EXISTE.md`, na raiz, com o lugar de cada peça. Toda PR que
+muda código atualiza esse arquivo, e o teste `tests/test_o_que_existe.py` reprova a que não atualiza (08/12/2026).
+
 Estado em 11/11/2026 (ramo `modelo/gateway`): o batimento roda na nuvem. O agendamento `contato-venda-batimento` da AWS
 (EventBridge Scheduler, us-east-1) chama a operação `batimento` da Lambda `contato-venda-banco` todo dia às 06:50 de
 Brasília, desde 11/11/2026, e ela grava em `runs` a linha do job `vazio` que a visão `heartbeat` lê. O job do Mac

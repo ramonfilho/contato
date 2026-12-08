@@ -2,6 +2,16 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch doc/o-que-existe-captacao)
+
+- O repositório ganha o `O_QUE_EXISTE.md`, na raiz: o documento único do sistema de captação, com a lista do que
+  existe (e onde fica cada peça) e a lista do que ainda não existe. A primeira versão cobre a leitura das compras do
+  PNCP e o que liga uma compra a cidade, órgão e produto, tirada do levantamento de 08/12/2026.
+- O teste `tests/test_o_que_existe.py` reprova o ramo que muda código sem mudar o documento. Ele compara o ramo com o
+  ponto em que saiu da `origin/main`, e conta como código todo arquivo dentro de uma pasta, fora `tests`, `docs`,
+  `.github`, `.githooks` e `.claude`. O job `test` da CI passa a baixar o histórico inteiro (`fetch-depth: 0`), porque
+  a cópia rasa não tem a `origin/main`. Sem código novo no pacote, sem migração e sem etiqueta.
+
 ## Sem tag, 07/12/2026 (branch transitolandia-inativa-2026-12-07)
 
 - A Transitolândia sai do catálogo de produtos da venda por enquanto. O bloco `[produtos.transitolandia]` de
