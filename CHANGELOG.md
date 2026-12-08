@@ -8,6 +8,9 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `leitura_fonte`, e a reler sozinho o dia com menos de 98% do total do Portal. O padrão da variável em
   `carga_mapa/terraform/variables.tf` vira verdadeiro, depois de a publicação aplicar a migração 0006, conceder as
   permissões e trocar o pacote da função do banco.
+- O `scripts/aws/segredo_migracao.sh` passa as variáveis da função pelo parâmetro `--environment`, lido da entrada
+  padrão. Com o `--cli-input-json` lido da entrada padrão, o AWS CLI 2.39 devolvia "Invalid JSON received" mesmo com o
+  JSON certo, e a URL do dono não chegava à função da migração.
 
 ## Sem tag, 08/12/2026 (branch publicacao/migracao-na-vpc)
 
