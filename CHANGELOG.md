@@ -2,6 +2,13 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch publicacao/liga-grava-publicacao)
+
+- A chave `grava_publicacao` liga na nuvem: o leitor passa a gravar a tabela `publicacao` e o registro
+  `leitura_fonte`, e a reler sozinho o dia com menos de 98% do total do Portal. O padrão da variável em
+  `carga_mapa/terraform/variables.tf` vira verdadeiro, depois de a publicação aplicar a migração 0006, conceder as
+  permissões e trocar o pacote da função do banco.
+
 ## Sem tag, 08/12/2026 (branch publicacao/migracao-na-vpc)
 
 - A mudança de estrutura do banco da nuvem passa a rodar na função `carga-mapa-migracao`, dentro da rede privada, no
