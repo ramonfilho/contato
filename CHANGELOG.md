@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch passo3-contratos)
+
+- A migração `0007_publicacao_contrato.sql` põe na tabela `publicacao` três colunas que o contrato pede: `chave_compra`
+  (a compra de origem), `link_fonte` (a página do contrato no Portal) e `tipo` (contrato ou empenho).
+- O laço do PNCP ganha a leitura da lista de contratos por data de publicação (`carga_mapa/laco.py`, na função
+  `rodar_contratos`), depois das compras da mesma rodada, com página de 500, espera de 55 segundos por pedido e até 10
+  páginas por rodada. Cada dia fecha contra o total do Portal no registro de leitura, na lista `contrato`.
+- A conferência dos dias fechados vale para os contratos com janela de 365 dias, do dia mais novo para o mais velho, e
+  é por ela que os 12 meses passados entram.
+- A leitura fica atrás da chave `CARGA_GRAVA_CONTRATOS`, que nasce desligada e só vale com a `CARGA_GRAVA_PUBLICACAO`
+  ligada. A variável do Terraform para essa chave ainda não existe.
+
 ## Sem tag, 08/12/2026 (branch publicacao/sujeito-imutavel)
 
 - O papel `github-publica-captacao` passa a conferir o sujeito imutável do token do GitHub, que traz o número do dono e

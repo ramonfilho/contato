@@ -755,7 +755,7 @@ VALUES ('11111111000111-1-000123/2026', '11111111000111', 'MUNICIPIO DE EXEMPLOP
 
 - **Chave:** o par `fonte` e `chave_origem` (PK). Só o PNCP tem número de controle, e cada fonte nova entra com a chave dela. Ler a mesma publicação de novo troca os campos pelos novos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura (`contato/publicacao.py`, `gravar`).
 - **A etapa:** `compra` é a compra aberta ou encerrada, `contrato` é o contrato assinado e `ata` é a ata de registro de preços. Em 08/12/2026 só existe leitor de `compra`.
-- **Colunas que nascem vazias na compra do PNCP:** `fornecedor_cnpj`, `fornecedor`, `assinada_em`, `vigencia_inicio`, `vigencia_fim`, `permite_adesao` e `documento_url`, porque a lista de compras do PNCP não traz esses campos. Quem enche é o leitor da lista de contratos e o da lista de atas, que ainda não existem.
+- **Colunas que nascem vazias na compra do PNCP:** `fornecedor_cnpj`, `fornecedor`, `assinada_em`, `vigencia_inicio`, `vigencia_fim`, `permite_adesao` e `documento_url`, porque a lista de compras do PNCP não traz esses campos. O leitor da lista de contratos (migração 0007, 08/12/2026) enche as de fornecedor, de assinatura e de vigência, e também `chave_compra`, `link_fonte` e `tipo`. O leitor da lista de atas ainda não existe.
 - **Sem chave estrangeira, de propósito:** como na `compra`, a ligação com `orgao` e `municipio` é por valor, com `LEFT JOIN`.
 - **Escreve:** o laço do PNCP, pela operação `publicacoes.gravar` da Lambda banco (`contato/lambdas/banco.py`). **Lê:** a contagem do registro de leitura (`contato/publicacao.py`, `contar_do_dia`).
 
@@ -798,6 +798,9 @@ VALUES ('11111111000111-1-000123/2026', '11111111000111', 'MUNICIPIO DE EXEMPLOP
 | `documento_url` | TEXT | O endereço do PDF do edital, do contrato ou da ata, sem baixar o arquivo | `https://exemplopolis.mg.gov.br/compras/123/edital.pdf` | texto, ou nulo |
 | `lido_em` | TEXT | A primeira gravação | `2026-12-08T10:15:04-03:00` | data e hora, obrigatório |
 | `atualizado_em` | TEXT | A última gravação | `2026-12-08T10:15:04-03:00` | data e hora, obrigatório |
+| `chave_compra` | TEXT | A chave, na mesma fonte, da compra que deu origem ao contrato ou à ata (migração 0007). Ela casa com a `chave_origem` da linha da compra | `12345678000199-1-000123/2026` | texto não vazio, ou nulo |
+| `link_fonte` | TEXT | O endereço da publicação na própria fonte (migração 0007). No PNCP é a página do contrato no Portal | `https://pncp.gov.br/app/contratos/12345678000199/2026/45` | texto, ou nulo |
+| `tipo` | TEXT | O tipo do instrumento como a fonte escreveu (migração 0007). No PNCP ele separa o contrato do empenho | `Contrato (termo inicial)` | texto, ou nulo |
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, poder, unidade_codigo, unidade, uf, ibge,

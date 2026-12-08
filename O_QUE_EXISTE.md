@@ -30,11 +30,13 @@ item 14 da lista 2.
 ### 1.1 A leitura das compras no Portal Nacional de Contratações Públicas
 
 O Portal Nacional de Contratações Públicas (PNCP) é o site do governo federal em que os órgãos públicos publicam
-compras, contratos e atas. O sistema lê dele uma lista só: as compras por dispensa (a compra sem licitação, que o
-Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amazon desde 13/11/2026 e grava a tabela
-`compra` desde 16/11/2026. Desde 08/12/2026 o código grava também a tabela única `publicacao` e o registro de leitura
-`leitura_fonte`, e relê sozinho o dia incompleto. Essa parte sobe para a nuvem desligada, pela publicação da seção
-1.7, e só grava depois que a chave `grava_publicacao` ligar (item 4 da lista 2).
+compras, contratos e atas. Na nuvem, o sistema lê dele uma lista só: as compras por dispensa (a compra sem licitação,
+que o Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amazon desde 13/11/2026 e grava a
+tabela `compra` desde 16/11/2026. Desde 08/12/2026 o código grava também a tabela única `publicacao` e o registro de
+leitura `leitura_fonte`, e relê sozinho o dia incompleto. Essa parte sobe para a nuvem desligada, pela publicação da
+seção 1.7, e só grava depois que a chave `grava_publicacao` ligar (item 4 da lista 2). No mesmo dia o código ganhou a
+leitura da lista de contratos do Portal, atrás de outra chave que nasce desligada e que ainda não tem variável no
+Terraform (item 1 da lista 2).
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
@@ -46,10 +48,11 @@ Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amaz
 | A linha da publicação | Cada compra lida vira também uma linha da tabela única `publicacao`, com a fonte, a etapa, a esfera e o poder do órgão, a unidade, o processo, a base legal, o registro de preços, o valor homologado, a situação e o sistema que publicou. A gravação fica atrás da chave `CARGA_GRAVA_PUBLICACAO`, que nasce desligada. | `carga_mapa/publicacao.py` monta a linha e chama a função do banco. `contato/publicacao.py` confere e grava. A tabela nasce em `contato/migrations/0006_publicacao.sql`. |
 | O registro de leitura | Guarda, por fonte, por lista e por dia, quantas compras o Portal disse ter, quantas o banco tem e quando a leitura aconteceu. O leitor grava a linha de cada dia que lê. | A tabela `leitura_fonte` nasce em `contato/migrations/0006_publicacao.sql`, e quem grava e lê a linha é `contato/publicacao.py`. |
 | A releitura do dia incompleto | A cada rodada, depois dos três dias abertos, o leitor confere no registro os dias fechados dos últimos 30 dias e relê do Portal o dia sem linha ou com menos de 98% do total no banco, em lotes de 10 páginas e até 30 páginas por rodada. O dia que continua abaixo dois dias depois vira um e-mail pelo tópico de alerta, uma vez por dia. | `carga_mapa/laco.py`, na função `reler_incompletos`. A regra do e-mail está em `carga_mapa/terraform/alerta.tf`. |
+| A leitura dos contratos | Depois das compras, a mesma rodada lê a lista de contratos do Portal por data de publicação, com 500 contratos por página, e grava cada contrato (e cada empenho) na tabela `publicacao` com a etapa contrato: o órgão e o CNPJ, a cidade, o objeto, o fornecedor quando é empresa, o valor, a assinatura, o início e o fim da vigência, o link da página do contrato no Portal e a chave da compra de origem. Ela usa a mesma conferência dos dias fechados, com janela de 365 dias, do dia mais novo para o mais velho e até 10 páginas por rodada, e fecha cada dia contra o total do Portal no registro de leitura (a lista `contrato`). É assim que os 12 meses passados entram, sem script rodado à mão. Contrato não vira aviso nem linha da tabela `compra`. A leitura fica atrás da chave `CARGA_GRAVA_CONTRATOS`, que nasce desligada e só vale com a `CARGA_GRAVA_PUBLICACAO` ligada. | `carga_mapa/laco.py`, nas funções `rodar_contratos` e `reler_incompletos`. `carga_mapa/pncp.py` monta o pedido, com espera de 55 segundos. `carga_mapa/publicacao.py` monta a linha, na função `linha_contrato`. As três colunas novas nascem em `contato/migrations/0007_publicacao_contrato.sql`. No S3, as páginas ficam na pasta `bruto/pncp/contratos/`. |
 | A função do banco | É a única peça da nuvem que abre o banco. Ela aceita uma lista fechada de operações. A que grava compra se chama `compras.gravar`, e as do lugar novo se chamam `publicacoes.gravar`, `leituras.gravar` e `leituras.ler`. | `contato/lambdas/banco.py`. Na nuvem ela é a função `contato-venda-banco`, e o banco é o PostgreSQL `contato-venda`, na Virgínia. |
 | A permissão do usuário restrito | Dá ao usuário do banco que a nuvem usa (ele lê e grava linha, e não cria tabela) a escrita nas tabelas que a carga grava. O programa roda à mão, com o usuário dono do banco. | `carga_mapa/permissoes.py` |
 | A releitura diária | Relê o dia anterior inteiro no Portal e guarda só o arquivo bruto. Ela não grava na tabela `compra`. | `carga_mapa/laco.py`, pela entrada `handler_reconciliacao`. Na nuvem ela é a função `carga-mapa-reserva-pncp`, chamada pela varredura diária de `carga_mapa/fluxos/carga_diaria.yaml.tftpl`. |
-| Os testes dessas peças | Rodam sem rede e sem a nuvem. | `tests/test_carga_mapa.py`, `tests/test_publicacao.py`, `tests/test_lambdas.py` e `tests/test_banco_restrito_carga.py` |
+| Os testes dessas peças | Rodam sem rede e sem a nuvem. | `tests/test_carga_mapa.py`, `tests/test_publicacao.py`, `tests/test_contratos_pncp.py`, `tests/test_lambdas.py` e `tests/test_banco_restrito_carga.py` |
 | A documentação | A ficha de cada tabela do banco é conferida por teste contra o banco de verdade. O guia da pasta da nuvem tem a ordem de subida de cada versão. | `docs/banco_de_dados.md`, com o teste em `tests/test_documentacao_banco.py`, e `carga_mapa/README.md` |
 
 ### 1.2 O que a tabela `compra` guarda
@@ -61,9 +64,11 @@ propostas, o link do sistema de origem e as datas da nossa leitura. A ficha comp
 
 A tabela `publicacao` guarda o que a `compra` guarda e mais a fonte, a etapa (compra, contrato ou ata), a esfera e o
 poder do órgão, a unidade, o processo, a base legal, o registro de preços, o valor fechado, a situação, a marca de
-cancelada e o sistema que publicou. As colunas de fornecedor, de assinatura, de vigência, de adesão e do endereço do
-documento existem e ficam vazias até existir o leitor de contratos e de atas. A chave é a fonte mais a chave dentro
-da fonte. A ficha das duas tabelas novas está no mesmo documento.
+cancelada e o sistema que publicou. As colunas de fornecedor, de assinatura e de vigência são preenchidas pela leitura
+dos contratos (lista 1.1), junto com as três colunas de 08/12/2026: a chave da compra de origem (`chave_compra`), o
+link da página do contrato no Portal (`link_fonte`) e o tipo do instrumento (`tipo`, que separa contrato de empenho).
+As colunas de adesão e do endereço do documento continuam vazias, porque a lista de contratos não as traz. A chave é
+a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no mesmo documento.
 
 ### 1.3 O mapa de cidades e órgãos, que liga a compra à cidade e ao órgão
 
@@ -125,9 +130,13 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
 
 ## 2. O que ainda não existe
 
-1. **O contrato assinado e a ata no lugar único.** A tabela única `publicacao` existe desde 08/12/2026 (lista 1.1) e só
-   recebe a compra por dispensa do Portal Nacional. Nenhum leitor grava nela contrato assinado nem ata, e por isso as
-   colunas de fornecedor, de assinatura, de vigência, de adesão e do endereço do documento estão vazias.
+1. **O contrato assinado na nuvem, e a ata no lugar único.** O código que lê a lista de contratos do Portal Nacional e
+   grava na tabela `publicacao` existe desde 08/12/2026 (lista 1.1), com a chave desligada. A imagem do leitor sobe
+   com esse código pela publicação da seção 1.7. Faltam, para ligar: a mudança de banco número 7 e o pacote da função
+   do banco, que saem do Mac nessa ordem, e a variável da chave `CARGA_GRAVA_CONTRATOS` no Terraform (ela ainda não
+   está em `carga_mapa/terraform/laco.tf`). A leitura pede a função com 10 minutos de limite: com 120 segundos ela não
+   pede página nenhuma, porque guarda 150 segundos para um pedido inteiro. Nenhum leitor grava ata, e as colunas de
+   adesão e do endereço do documento estão vazias.
 2. **A marca que liga uma publicação a um produto nosso, ao treinamento de IA ou à área de tecnologia.** Nada liga
    compra a produto, e a tabela `compra` não tem coluna de produto.
 3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
@@ -137,8 +146,11 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
    banco e a chave ligada. A imagem do leitor já sobe pela publicação da lista 1.7, com a chave desligada. Falta também a linha por cidade e por ano das fontes lidas
    cidade por cidade, que ainda não têm leitor.
 5. **A leitura das outras listas do Portal Nacional.** O leitor não lê inexigibilidade (a compra sem licitação porque
-   só um fornecedor pode entregar), pregão, concorrência, contrato assinado nem ata de registro de preço. Sem a lista
-   de contratos, a base não tem fornecedor, assinatura nem vigência.
+   só um fornecedor pode entregar), pregão, concorrência nem ata de registro de preço. A lista de contratos é lida só
+   por data de publicação (lista 1.1). Faltam a lista de contratos por data de atualização e a lista dos termos de
+   cada contrato: o contrato que muda depois de lido, como o que ganha prorrogação, não é lido de novo, e em 1 dos 2
+   contratos prorrogados conferidos em 08/12/2026 o fim de vigência novo só aparecia na lista de termos (seção 5). O
+   contrato dos três dias abertos também espera o dia fechar para entrar.
 6. **O lado em cada publicação.** A tabela `publicacao` guarda a esfera e o poder do órgão como o Portal escreve, e não
    guarda o lado (prefeitura, Câmara ou nenhum), que hoje sai da coluna `tipo` da tabela `orgao` (lista 1.3). A tabela
    `compra` continua sem esfera e sem poder.
@@ -150,9 +162,10 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
    rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos chega à nuvem pela publicação da lista
    1.7. A releitura do dia com menos de 98% do total do Portal (lista 1.1) fica desligada na nuvem até a chave
    `grava_publicacao` ligar, e até lá os dias já lidos pela metade continuam com o buraco na tabela `compra`.
-9. **A recarga dos dias com mais de 30 dias.** A releitura do leitor enche o lugar novo com os dias fechados dos
-   últimos 30 dias, contados do dia em que ela for publicada na nuvem. O dia mais velho que isso não é relido por
-   nenhum programa, e a tabela `compra` começa em 16/11/2026.
+9. **A recarga das compras com mais de 30 dias e dos contratos com mais de 365.** A releitura do leitor enche o lugar
+   novo com as compras dos dias fechados dos últimos 30 dias e com os contratos dos últimos 365, contados do dia em que
+   ela for publicada na nuvem. O dia mais velho que isso não é relido por nenhum programa, e a tabela `compra` começa
+   em 16/11/2026.
 10. **Um programa que aja no aviso `compra.aberta`.** O aviso sai a cada compra aberta e só vai para o log.
 11. **Leitor de contrato em outras fontes.** Diário oficial, portal de transparência e tribunal de contas não têm leitor
     de contrato. A única fonte de compra é o Portal Nacional.
@@ -241,3 +254,17 @@ O buraco da leitura, medido pela mesma lista que o leitor lê:
 
 Outros quatro dias úteis têm contagem baixa na tabela e não foram conferidos contra o Portal: 24/11 tem 1.274, 26/11
 tem 1.500, 27/11 tem 1.182 e 30/11 tem 1.079. Os dias de contagem mais alta têm de 1.913 a 3.153.
+
+A lista de contratos do Portal foi medida em 08/12/2026, pela API pública de consulta, sem credencial:
+
+| O que foi medido | Número |
+|---|---|
+| Contratos publicados por dia, em 6 dias de semana de 12/2025 a 10/2026 | De 7.918 a 9.709, com média de 9.057, o que dá de 16 a 20 páginas de 500 |
+| Maior página aceita | 500 contratos. Com 501 o Portal recusa o pedido |
+| Tempo de um pedido | De 17 a 43 segundos, tanto na página de 10 contratos quanto na de 500 |
+| Uma página de 500 contratos de 25/08/2026 | 245 empenhos e 236 contratos. 473 com fornecedor empresa e 27 com pessoa física. Os 500 com a compra de origem e com o fim de vigência. 384 de órgão municipal |
+| A lista por data de atualização | 13.473 contratos em 01/12/2026, e 156 dos 500 primeiros tinham sido publicados antes de 01/09/2026 |
+| A prorrogação em 4 contratos antigos | As duas listas devolveram o mesmo registro. Dos 2 com prorrogação de prazo, 1 já mostrava o fim de vigência novo, e o outro só na lista de termos do contrato |
+| Os 12 meses passados na leitura | Umas 5.100 páginas. Com 10 páginas por rodada e 96 rodadas por dia, uns 6 a 7 dias. Com 4 páginas por rodada, uns 19 dias |
+
+O fim de semana não foi medido, e a conta dos 12 meses supõe umas 350 páginas para os fins de semana.
