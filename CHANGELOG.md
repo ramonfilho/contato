@@ -2,6 +2,12 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch publicacao/sujeito-imutavel)
+
+- O papel `github-publica-captacao` passa a conferir o sujeito imutável do token do GitHub, que traz o número do dono e
+  o do repositório ao lado dos nomes. Com o sujeito só de nomes, a primeira publicação parou no passo da credencial,
+  antes de montar a imagem e de rodar o Terraform.
+
 ## Sem tag, 08/12/2026 (branch publicacao/github-oidc)
 
 - A publicação na AWS passa a sair do GitHub a cada mudança que entra na main, pelo workflow

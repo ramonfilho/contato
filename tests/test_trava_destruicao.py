@@ -148,7 +148,7 @@ def test_bucket_de_dados_e_bucket_do_estado_recusam_destruicao():
 
 def test_papel_do_github_so_aceita_o_repositorio_na_main_e_nao_apaga():
     texto = (RAIZ / "infra" / "github" / "main.tf").read_text(encoding="utf-8")
-    assert 'values   = ["repo:${var.repositorio}:ref:refs/heads/${var.ramo}"]' in texto
+    assert 'values   = ["${var.sujeito}:ref:refs/heads/${var.ramo}"]' in texto
     variaveis = (RAIZ / "infra" / "github" / "variables.tf").read_text(encoding="utf-8")
     assert 'default     = "ramonfilho/contato"' in variaveis
     assert 'default     = "main"' in variaveis
@@ -157,3 +157,17 @@ def test_papel_do_github_so_aceita_o_repositorio_na_main_e_nao_apaga():
     assert len(apagam) == 2
     assert any("ecs:DeregisterTaskDefinition" in linha for linha in apagam)
     assert any("s3:DeleteObject" in linha and "TravaDoEstado" in linha for linha in apagam)
+
+
+def test_papel_confere_o_sujeito_imutavel_do_github():
+    """O token do GitHub deste repositório traz o número do dono e o do repositório ao lado dos nomes. Com o sujeito
+    só de nomes, a primeira publicação falhou em 08/12/2026 sem conseguir assumir o papel."""
+    import re
+    from pathlib import Path
+
+    pasta = Path(__file__).resolve().parents[1] / "infra" / "github"
+    variaveis = (pasta / "variables.tf").read_text(encoding="utf-8")
+    principal = (pasta / "main.tf").read_text(encoding="utf-8")
+    assert re.search(r'default\s*=\s*"repo:[^"@/]+@\d+/[^"@/]+@\d+"', variaveis)
+    assert "${var.sujeito}:ref:refs/heads/" in principal
+    assert "repo:${var.repositorio}" not in principal

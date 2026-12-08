@@ -59,3 +59,11 @@ O bucket não existia, então o primeiro apply rodou com o estado num arquivo lo
 bucket logo depois (`terraform init -migrate-state`). No mesmo dia o estado do `carga_mapa/terraform` saiu de
 `~/sistemas/carga_mapa/terraform.tfstate` para o bucket, com os mesmos 65 recursos e o mesmo plano antes e depois da
 mudança.
+
+## O sujeito do token (08/12/2026)
+
+O repositório usa o sujeito imutável do GitHub. O `sub` do token vem como
+`repo:<dono>@<número do dono>/<repositório>@<número do repositório>:ref:refs/heads/main`, em vez de vir só com os nomes.
+O papel confere esse valor inteiro, e o começo dele fica na variável `sujeito`. Com o valor só de nomes, a primeira
+publicação falhou em 08/12/2026 com "Not authorized to perform sts:AssumeRoleWithWebIdentity". Para conferir o começo
+do sujeito: `gh api repos/<dono>/<repositório>/actions/oidc/customization/sub`.
