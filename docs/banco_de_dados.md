@@ -9,7 +9,7 @@ Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde 
 ### 1.1 Em 10 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **18 tabelas**, **4 visões** e **3 gatilhos** (o que um gatilho é está no glossário). Antes eram 37 tabelas.
+2- O desenho tem **20 tabelas**, **4 visões** e **3 gatilhos** (o que um gatilho é está no glossário). Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `porta` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
 5- `oportunidade` guarda o andamento da negociação. Na venda é uma linha por órgão e produto, porque cada órgão pode comprar mais de um produto. No partido é uma linha por cidade (a comissão).
@@ -747,6 +747,98 @@ VALUES ('11111111000111-1-000123/2026', '11111111000111', 'MUNICIPIO DE EXEMPLOP
         'Dispensa Com Disputa', 'Contratação de sistema de atendimento ao cidadão', 48000.0,
         '2026-11-16T10:12:31-03:00', '2026-11-17T08:00:00-03:00', '2026-11-20T08:00:00-03:00',
         'https://exemplopolis.mg.gov.br/compras/123', '2026-11-16T10:15:04-03:00', '2026-11-16T10:15:04-03:00');
+```
+
+### `publicacao`
+
+**O que guarda:** uma linha por compra, contrato ou ata de registro de preços (o contrato que fixa preço para compras futuras), de qualquer fonte e de qualquer assunto. Nasceu na migração 0006, em 08/12/2026, e o laço do PNCP grava nela cada compra por dispensa que lê, em paralelo com a tabela `compra`, quando a chave `CARGA_GRAVA_PUBLICACAO` da função está ligada.
+
+- **Chave:** o par `fonte` e `chave_origem` (PK). Só o PNCP tem número de controle, e cada fonte nova entra com a chave dela. Ler a mesma publicação de novo troca os campos pelos novos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura (`contato/publicacao.py`, `gravar`).
+- **A etapa:** `compra` é a compra aberta ou encerrada, `contrato` é o contrato assinado e `ata` é a ata de registro de preços. Em 08/12/2026 só existe leitor de `compra`.
+- **Colunas que nascem vazias na compra do PNCP:** `fornecedor_cnpj`, `fornecedor`, `assinada_em`, `vigencia_inicio`, `vigencia_fim`, `permite_adesao` e `documento_url`, porque a lista de compras do PNCP não traz esses campos. Quem enche é o leitor da lista de contratos e o da lista de atas, que ainda não existem.
+- **Sem chave estrangeira, de propósito:** como na `compra`, a ligação com `orgao` e `municipio` é por valor, com `LEFT JOIN`.
+- **Escreve:** o laço do PNCP, pela operação `publicacoes.gravar` da Lambda banco (`contato/lambdas/banco.py`). **Lê:** a contagem do registro de leitura (`contato/publicacao.py`, `contar_do_dia`).
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | De onde a linha veio | `pncp` | obrigatório, em letras minúsculas, números e sublinhado |
+| `chave_origem` | TEXT | A chave da publicação dentro da fonte (no PNCP, o número de controle) | `11111111000111-1-000123/2026` | obrigatório, único junto com a `fonte` |
+| `etapa` | TEXT | O que a linha é | `compra` | `compra`, `contrato` ou `ata` |
+| `cnpj_orgao` | TEXT | O CNPJ do órgão, como a fonte escreveu | `11111111000111` | texto, ou nulo |
+| `orgao` | TEXT | O nome do órgão na fonte | `MUNICIPIO DE EXEMPLOPOLIS` | texto, ou nulo |
+| `esfera` | TEXT | A esfera do órgão, como a fonte escreveu | `M` | no PNCP, `F` federal, `E` estadual, `M` municipal, `D` distrital ou `N` não se aplica, ou nulo |
+| `poder` | TEXT | O poder do órgão, como a fonte escreveu | `E` | no PNCP, `E` executivo, `L` legislativo, `J` judiciário ou `N` não se aplica, ou nulo |
+| `unidade_codigo` | TEXT | O código da unidade do órgão que publicou | `1` | texto, ou nulo |
+| `unidade` | TEXT | O nome da unidade do órgão que publicou | `Prefeitura Municipal` | texto, ou nulo |
+| `uf` | TEXT | A UF da unidade que publicou | `MG` | texto, ou nulo |
+| `ibge` | TEXT | O código IBGE da cidade da unidade que publicou | `3106200` | texto, ou nulo |
+| `municipio` | TEXT | O nome da cidade da unidade que publicou | `Exemplópolis` | texto, ou nulo |
+| `processo` | TEXT | O número do processo no órgão | `45/2026` | texto, ou nulo |
+| `modalidade` | INTEGER | O código da modalidade na fonte | `8` | no PNCP `8` é dispensa, ou nulo |
+| `modalidade_nome` | TEXT | O nome da modalidade, como a fonte escreveu | `Dispensa` | texto, ou nulo |
+| `modo_disputa` | TEXT | O modo de disputa, como a fonte escreveu | `Dispensa Com Disputa` | texto, ou nulo |
+| `amparo_legal` | TEXT | A base legal da contratação, como a fonte escreveu | `Lei 14.133/2021, Art. 75, II` | texto, ou nulo |
+| `registro_preco` | INTEGER | Se a contratação é registro de preços | `0` | `1` sim, `0` não, ou nulo |
+| `permite_adesao` | INTEGER | Se outro órgão pode aderir à ata | `1` | `1` sim, `0` não, e nulo quando a fonte não diz |
+| `objeto` | TEXT | O que o órgão contrata | `Contratação de sistema de atendimento ao cidadão` | texto, ou nulo |
+| `valor_estimado` | DOUBLE PRECISION | O valor total estimado, em reais | `48000.0` | número de zero para cima, ou nulo |
+| `valor_final` | DOUBLE PRECISION | O valor fechado, em reais: o homologado da compra, o do contrato ou o da ata | `41000.5` | número de zero para cima, ou nulo |
+| `fornecedor_cnpj` | TEXT | O CNPJ de quem foi contratado | `22222222000122` | os 14 caracteres do CNPJ, ou nulo |
+| `fornecedor` | TEXT | O nome de quem foi contratado | `EMPRESA EXEMPLO LTDA` | texto, só junto com o `fornecedor_cnpj`, ou nulo |
+| `assinada_em` | TEXT | A data da assinatura do contrato ou da ata | `2026-12-15` | data, ou nulo |
+| `vigencia_inicio` | TEXT | O primeiro dia da vigência | `2026-12-15` | data, ou nulo |
+| `vigencia_fim` | TEXT | O último dia da vigência | `2027-12-14` | data, ou nulo |
+| `situacao` | TEXT | A situação, como a fonte escreveu | `Divulgada no PNCP` | texto, ou nulo |
+| `cancelada` | INTEGER | Se a fonte diz que a publicação foi revogada ou anulada | `0` | `1` sim, `0` não, obrigatório |
+| `publicada_em` | TEXT | Quando a publicação entrou na fonte | `2026-12-08T10:12:31-03:00` | data e hora, ou nulo |
+| `abre_em` | TEXT | Quando a compra começa a aceitar proposta | `2026-12-09T08:00:00-03:00` | data e hora, ou nulo |
+| `encerra_em` | TEXT | Quando a compra para de aceitar proposta | `2026-12-12T08:00:00-03:00` | data e hora, ou nulo |
+| `plataforma` | TEXT | O sistema que publicou a contratação na fonte | `Sistema de Compras Exemplo` | texto, ou nulo |
+| `link_origem` | TEXT | O endereço da publicação no sistema onde o órgão publicou | `https://exemplopolis.mg.gov.br/compras/123` | texto, ou nulo |
+| `documento_url` | TEXT | O endereço do PDF do edital, do contrato ou da ata, sem baixar o arquivo | `https://exemplopolis.mg.gov.br/compras/123/edital.pdf` | texto, ou nulo |
+| `lido_em` | TEXT | A primeira gravação | `2026-12-08T10:15:04-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | A última gravação | `2026-12-08T10:15:04-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, poder, unidade_codigo, unidade, uf, ibge,
+                        municipio, processo, modalidade, modalidade_nome, modo_disputa, amparo_legal, registro_preco,
+                        objeto, valor_estimado, situacao, cancelada, publicada_em, abre_em, encerra_em, plataforma,
+                        link_origem, lido_em, atualizado_em)
+VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUNICIPIO DE EXEMPLOPOLIS', 'M', 'E', '1',
+        'Prefeitura Municipal', 'MG', '3106200', 'Exemplópolis', '45/2026', 8, 'Dispensa', 'Dispensa Com Disputa',
+        'Lei 14.133/2021, Art. 75, II', 0, 'Contratação de sistema de atendimento ao cidadão', 48000.0,
+        'Divulgada no PNCP', 0, '2026-12-08T10:12:31-03:00', '2026-12-09T08:00:00-03:00', '2026-12-12T08:00:00-03:00',
+        'Sistema de Compras Exemplo', 'https://exemplopolis.mg.gov.br/compras/123', '2026-12-08T10:15:04-03:00',
+        '2026-12-08T10:15:04-03:00');
+```
+
+### `leitura_fonte`
+
+**O que guarda:** o registro de leitura. Cada linha é uma fonte, uma lista e um pedaço lido, com quantas publicações a fonte disse ter naquele pedaço, quantas o banco tinha na tabela `publicacao` na hora da leitura e quando a leitura aconteceu. No PNCP o pedaço é um dia da lista de compras de uma modalidade. Nasceu na migração 0006, em 08/12/2026.
+
+- **Chave:** `fonte`, `lista` e `pedaco` (PK). Registrar o mesmo pedaço de novo troca os totais e o `lido_em`, e o `primeira_leitura_em` fica (`contato/publicacao.py`, `gravar_leituras`).
+- **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia.
+- **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos de 98% do total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
+- **Escreve:** o laço do PNCP, pela operação `leituras.gravar` da Lambda banco. **Lê:** o laço do PNCP, pela operação `leituras.ler`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte lida, com o mesmo nome da coluna `fonte` de `publicacao` | `pncp` | obrigatório |
+| `lista` | TEXT | A lista lida dentro da fonte (no PNCP, a etapa e a modalidade) | `compra/8` | obrigatório |
+| `pedaco` | TEXT | O pedaço lido da lista, que é o dia na fonte lida por data | `2026-12-08` | obrigatório, único junto com `fonte` e `lista` |
+| `etapa` | TEXT | A etapa das publicações que a lista traz | `compra` | `compra`, `contrato` ou `ata` |
+| `modalidade` | INTEGER | A modalidade da lista | `8` | número, e nulo quando a lista não separa por modalidade |
+| `dia` | TEXT | O dia do pedaço | `2026-12-08` | data, e nulo na fonte lida cidade por cidade |
+| `total_fonte` | INTEGER | Quantas publicações a fonte disse ter no pedaço | `2787` | zero para cima, e nulo quando a fonte não diz |
+| `total_gravado` | INTEGER | Quantas o banco tinha em `publicacao` na hora da leitura | `2787` | zero para cima, obrigatório |
+| `primeira_leitura_em` | TEXT | A primeira vez que o pedaço entrou no registro | `2026-12-08T00:15:04-03:00` | data e hora, obrigatório |
+| `lido_em` | TEXT | A leitura mais recente do pedaço | `2026-12-11T10:15:04-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO leitura_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
+                           primeira_leitura_em, lido_em)
+VALUES ('pncp', 'compra/8', '2026-12-08', 'compra', 8, '2026-12-08', 2787, 2787,
+        '2026-12-08T00:15:04-03:00', '2026-12-11T10:15:04-03:00');
 ```
 
 ## 4. As visões

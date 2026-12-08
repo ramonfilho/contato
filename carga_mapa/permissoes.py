@@ -5,7 +5,8 @@
 Entrada: a URL do dono (contato_admin), lida do Keychain pelo contato.segredos, e o nome do usuário restrito (o padrão é
 contato_lambda, o da URL do Parameter Store /contato/venda/banco_url, que o contêiner da varredura recebe).
 O que acontece: leitura, inserção e atualização nas tabelas que a carga das fontes grava (municipio, orgao, pessoa,
-porta e meta) e na compra, que o laço do PNCP grava pela Lambda banco com o mesmo usuário, e o esquema derivado, onde
+porta e meta), na compra, na publicacao e na leitura_fonte, que o laço do PNCP grava pela Lambda banco com o mesmo
+usuário, e o esquema derivado, onde
 o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
 public. Rodar de novo não muda nada.
 Saída: a lista do que foi concedido, sem a URL.
@@ -16,7 +17,9 @@ import sys
 
 from psycopg import sql
 
-ESCRITA = ("municipio", "orgao", "pessoa", "porta", "meta", "compra")  # compra: o laço do PNCP, desde 16/11/2026
+# compra: o laço do PNCP, desde 16/11/2026. publicacao e leitura_fonte: a tabela única e o registro de leitura da
+# migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
+ESCRITA = ("municipio", "orgao", "pessoa", "porta", "meta", "compra", "publicacao", "leitura_fonte")
 ESQUEMA_DERIVADO = "derivado"
 
 

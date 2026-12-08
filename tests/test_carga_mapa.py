@@ -658,16 +658,21 @@ def _blocos_do_alerta() -> dict[str, str]:
     return blocos
 
 
-def test_alerta_manda_email_pelo_sns_a_partir_de_tres_regras_no_barramento_padrao():
+def test_alerta_manda_email_pelo_sns_a_partir_de_quatro_regras():
     blocos = _blocos_do_alerta()
     regras = sorted(nome.split(".")[1] for nome in blocos if nome.startswith("aws_cloudwatch_event_rule."))
-    assert regras == ["fluxo_falhou", "glue_da_receita_falhou", "tarefa_parou_com_erro"]
+    assert regras == ["fluxo_falhou", "glue_da_receita_falhou", "leitura_incompleta", "tarefa_parou_com_erro"]
     for regra in regras:
-        # os eventos dos serviços da AWS só chegam ao barramento padrão, então a regra não leva event_bus_name
-        assert "event_bus_name" not in blocos[f"aws_cloudwatch_event_rule.{regra}"]
         alvo = blocos[f"aws_cloudwatch_event_target.{regra}"]
-        assert f"rule = aws_cloudwatch_event_rule.{regra}.name" in alvo
-        assert "arn  = aws_sns_topic.alerta.arn" in alvo
+        if regra == "leitura_incompleta":
+            # o evento do laço sai no barramento da captação, então a regra e o alvo ficam nele
+            assert "event_bus_name = aws_cloudwatch_event_bus.captacao.name" in blocos[f"aws_cloudwatch_event_rule.{regra}"]
+            assert "event_bus_name = aws_cloudwatch_event_bus.captacao.name" in alvo
+        else:
+            # os eventos dos serviços da AWS só chegam ao barramento padrão, então a regra não leva event_bus_name
+            assert "event_bus_name" not in blocos[f"aws_cloudwatch_event_rule.{regra}"]
+        assert re.search(rf"rule\s+= aws_cloudwatch_event_rule\.{regra}\.name", alvo)
+        assert re.search(r"arn\s+= aws_sns_topic\.alerta\.arn", alvo)
         # toda variável do texto do e-mail sai de um caminho do evento
         caminhos = set(re.findall(r"^\s+([a-z_]+)\s+= \"\$", alvo, re.MULTILINE))
         usadas = set(re.findall(r"<([a-z_]+)>", alvo[alvo.index("input_template"):]))

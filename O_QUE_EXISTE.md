@@ -32,7 +32,8 @@ item 14 da lista 2.
 O Portal Nacional de Contratações Públicas (PNCP) é o site do governo federal em que os órgãos públicos publicam
 compras, contratos e atas. O sistema lê dele uma lista só: as compras por dispensa (a compra sem licitação, que o
 Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amazon desde 13/11/2026 e grava a tabela
-`compra` desde 16/11/2026.
+`compra` desde 16/11/2026. Desde 08/12/2026 o código grava também a tabela única `publicacao` e o registro de leitura
+`leitura_fonte`, e relê sozinho o dia incompleto. Essa parte ainda não foi publicada na nuvem.
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
@@ -41,10 +42,13 @@ Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amaz
 | O arquivo bruto | Guarda a resposta do Portal sem mexer, um arquivo por página lida, e guarda o cursor. | `carga_mapa/armazem.py`. No armazenamento de arquivos da Amazon (o S3), as páginas ficam na pasta `bruto/pncp/publicacao/` e o cursor na pasta `estado/`. |
 | O aviso `compra.aberta` | Sai para o canal de avisos da nuvem a cada compra que ainda aceita proposta. Pelo código, a única regra do canal copia o aviso para um registro de log, e nenhum programa age em cima dele. | `carga_mapa/evento.py`. O canal e a regra do log estão em `carga_mapa/terraform/main.tf`. |
 | A linha da compra | Cada compra lida, aberta ou não, vira uma linha da tabela `compra`. Ler a mesma compra de novo atualiza a linha em vez de criar outra. | `carga_mapa/compra.py` monta a linha e chama a função do banco. `contato/compra.py` confere e grava. A tabela nasce em `contato/migrations/0003_compra.sql`. |
-| A função do banco | É a única peça da nuvem que abre o banco. Ela aceita uma lista fechada de operações, e a que grava compra se chama `compras.gravar`. | `contato/lambdas/banco.py`. Na nuvem ela é a função `contato-venda-banco`, e o banco é o PostgreSQL `contato-venda`, na Virgínia. |
+| A linha da publicação | Cada compra lida vira também uma linha da tabela única `publicacao`, com a fonte, a etapa, a esfera e o poder do órgão, a unidade, o processo, a base legal, o registro de preços, o valor homologado, a situação e o sistema que publicou. A gravação fica atrás da chave `CARGA_GRAVA_PUBLICACAO`, que nasce desligada. | `carga_mapa/publicacao.py` monta a linha e chama a função do banco. `contato/publicacao.py` confere e grava. A tabela nasce em `contato/migrations/0006_publicacao.sql`. |
+| O registro de leitura | Guarda, por fonte, por lista e por dia, quantas compras o Portal disse ter, quantas o banco tem e quando a leitura aconteceu. O leitor grava a linha de cada dia que lê. | A tabela `leitura_fonte` nasce em `contato/migrations/0006_publicacao.sql`, e quem grava e lê a linha é `contato/publicacao.py`. |
+| A releitura do dia incompleto | A cada rodada, depois dos três dias abertos, o leitor confere no registro os dias fechados dos últimos 30 dias e relê do Portal o dia sem linha ou com menos de 98% do total no banco, em lotes de 10 páginas e até 30 páginas por rodada. O dia que continua abaixo dois dias depois vira um e-mail pelo tópico de alerta, uma vez por dia. | `carga_mapa/laco.py`, na função `reler_incompletos`. A regra do e-mail está em `carga_mapa/terraform/alerta.tf`. |
+| A função do banco | É a única peça da nuvem que abre o banco. Ela aceita uma lista fechada de operações. A que grava compra se chama `compras.gravar`, e as do lugar novo se chamam `publicacoes.gravar`, `leituras.gravar` e `leituras.ler`. | `contato/lambdas/banco.py`. Na nuvem ela é a função `contato-venda-banco`, e o banco é o PostgreSQL `contato-venda`, na Virgínia. |
 | A permissão do usuário restrito | Dá ao usuário do banco que a nuvem usa (ele lê e grava linha, e não cria tabela) a escrita nas tabelas que a carga grava. O programa roda à mão, com o usuário dono do banco. | `carga_mapa/permissoes.py` |
 | A releitura diária | Relê o dia anterior inteiro no Portal e guarda só o arquivo bruto. Ela não grava na tabela `compra`. | `carga_mapa/laco.py`, pela entrada `handler_reconciliacao`. Na nuvem ela é a função `carga-mapa-reserva-pncp`, chamada pela varredura diária de `carga_mapa/fluxos/carga_diaria.yaml.tftpl`. |
-| Os testes dessas peças | Rodam sem rede e sem a nuvem. | `tests/test_carga_mapa.py`, `tests/test_lambdas.py` e `tests/test_banco_restrito_carga.py` |
+| Os testes dessas peças | Rodam sem rede e sem a nuvem. | `tests/test_carga_mapa.py`, `tests/test_publicacao.py`, `tests/test_lambdas.py` e `tests/test_banco_restrito_carga.py` |
 | A documentação | A ficha de cada tabela do banco é conferida por teste contra o banco de verdade. O guia da pasta da nuvem tem a ordem de subida de cada versão. | `docs/banco_de_dados.md`, com o teste em `tests/test_documentacao_banco.py`, e `carga_mapa/README.md` |
 
 ### 1.2 O que a tabela `compra` guarda
@@ -53,6 +57,12 @@ Ela guarda, de cada compra: o número de controle do Portal, o CNPJ e o nome do 
 cidade, a modalidade, o modo de disputa, o objeto, o valor estimado, as datas de publicação, de abertura e de fim das
 propostas, o link do sistema de origem e as datas da nossa leitura. A ficha completa, coluna por coluna, está em
 `docs/banco_de_dados.md`. Pelo documento do banco, nenhum programa lê essa tabela ainda.
+
+A tabela `publicacao` guarda o que a `compra` guarda e mais a fonte, a etapa (compra, contrato ou ata), a esfera e o
+poder do órgão, a unidade, o processo, a base legal, o registro de preços, o valor fechado, a situação, a marca de
+cancelada e o sistema que publicou. As colunas de fornecedor, de assinatura, de vigência, de adesão e do endereço do
+documento existem e ficam vazias até existir o leitor de contratos e de atas. A chave é a fonte mais a chave dentro
+da fonte. A ficha das duas tabelas novas está no mesmo documento.
 
 ### 1.3 O mapa de cidades e órgãos, que liga a compra à cidade e ao órgão
 
@@ -92,35 +102,39 @@ ativos, e a Transitolândia está desligada desde 07/12/2026. Ele é usado na ta
 
 No Mac existe o ramo `captura/banco-contratos` (commit `ffc5ffd`), com a mudança de banco número 6 (três tabelas e uma
 consulta guardada) e 4 testes. Ele nunca foi enviado ao GitHub nem aplicado em banco nenhum. O desenho de 08/12/2026
-aproveita esse ramo com seis ajustes.
+aproveita esse ramo com seis ajustes. A mudança de banco número 6 da linha principal é outra, a de 08/12/2026
+(`contato/migrations/0006_publicacao.sql`), e o arquivo de mesmo número desse ramo não entra junto com ela.
 
 ## 2. O que ainda não existe
 
-1. **Um lugar único para toda publicação de contrato.** Hoje só existe a tabela `compra`, com as dispensas do Portal
-   Nacional. Tabela de contrato assinado não existe. O desenho de 08/12/2026 prevê uma tabela com uma linha por compra,
-   contrato ou ata, de qualquer fonte.
+1. **O contrato assinado e a ata no lugar único.** A tabela única `publicacao` existe desde 08/12/2026 (lista 1.1) e só
+   recebe a compra por dispensa do Portal Nacional. Nenhum leitor grava nela contrato assinado nem ata, e por isso as
+   colunas de fornecedor, de assinatura, de vigência, de adesão e do endereço do documento estão vazias.
 2. **A marca que liga uma publicação a um produto nosso, ao treinamento de IA ou à área de tecnologia.** Nada liga
    compra a produto, e a tabela `compra` não tem coluna de produto.
 3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
    de produto nosso.
-4. **O registro de leitura.** É a tabela que diria o que cada fonte já leu, quantos registros a fonte disse ter e
-   quantos entraram. Sem ela, a cidade que nenhum leitor visitou aparece como cidade sem contrato. Ela é proposta da
-   sessão e espera o sim do Ramon.
+4. **O registro de leitura na nuvem e nas outras fontes.** A tabela `leitura_fonte` existe desde 08/12/2026 e o leitor
+   de dispensa grava nela (lista 1.1). Falta publicar na nuvem: a mudança de banco número 6, a permissão, o pacote da
+   função do banco, a imagem do leitor e a chave ligada. Falta também a linha por cidade e por ano das fontes lidas
+   cidade por cidade, que ainda não têm leitor.
 5. **A leitura das outras listas do Portal Nacional.** O leitor não lê inexigibilidade (a compra sem licitação porque
    só um fornecedor pode entregar), pregão, concorrência, contrato assinado nem ata de registro de preço. Sem a lista
    de contratos, a base não tem fornecedor, assinatura nem vigência.
-6. **A esfera, o poder e o lado em cada compra lida.** A tabela `compra` não guarda a esfera do órgão (municipal,
-   estadual ou federal), o poder (executivo ou legislativo) nem o lado (prefeitura, Câmara ou nenhum).
+6. **O lado em cada publicação.** A tabela `publicacao` guarda a esfera e o poder do órgão como o Portal escreve, e não
+   guarda o lado (prefeitura, Câmara ou nenhum), que hoje sai da coluna `tipo` da tabela `orgao` (lista 1.3). A tabela
+   `compra` continua sem esfera e sem poder.
 7. **A releitura diária que grava.** A releitura do dia anterior guarda só o arquivo bruto, e a compra que só ela viu
    não chega à tabela.
 8. **A leitura completa de todos os dias, na nuvem.** Em 3 dos 4 dias conferidos contra o Portal em 08/12/2026, a
    tabela `compra` tinha de 19% a 35% das dispensas publicadas (os números estão na seção 5). A causa foi achada no
    mesmo dia: o Portal entrega o fim da lista de um dia depois da meia-noite, e o leitor fechava o dia na primeira
-   rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos está no código desde 08/12/2026 e ainda
-   não foi publicado na nuvem. Também não existe a conferência diária que compara o total do Portal com a tabela
-   `compra` e avisa quando um dia fica abaixo de 98%. Sem a publicação, o lugar novo herda o mesmo buraco.
-9. **A recarga dos dias já lidos.** Os dias de 16/11/2026 em diante precisam ser relidos do Portal para o lugar novo,
-   porque a tabela `compra` tem buraco e não tem esfera. Nenhum programa faz isso.
+   rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos e a releitura do dia com menos de 98% do
+   total do Portal (lista 1.1) estão no código desde 08/12/2026 e ainda não foram publicados na nuvem. Sem a
+   publicação, a tabela `compra` continua com o buraco.
+9. **A recarga dos dias com mais de 30 dias.** A releitura do leitor enche o lugar novo com os dias fechados dos
+   últimos 30 dias, contados do dia em que ela for publicada na nuvem. O dia mais velho que isso não é relido por
+   nenhum programa, e a tabela `compra` começa em 16/11/2026.
 10. **Um programa que aja no aviso `compra.aberta`.** O aviso sai a cada compra aberta e só vai para o log.
 11. **Leitor de contrato em outras fontes.** Diário oficial, portal de transparência e tribunal de contas não têm leitor
     de contrato. A única fonte de compra é o Portal Nacional.

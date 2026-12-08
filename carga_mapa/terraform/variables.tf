@@ -50,6 +50,12 @@ variable "funcao_banco" {
   default     = "contato-venda-banco"
 }
 
+variable "grava_publicacao" {
+  description = "Liga, no laço, a gravação na tabela publicacao, o registro de leitura e a releitura dos dias incompletos. Só vira true depois da migração 0006 no banco da venda, das permissões e do pacote novo da Lambda banco, porque a Lambda banco antiga recusa as operações novas e a rodada termina com erro."
+  type        = bool
+  default     = false
+}
+
 variable "imagem_laco_uri" {
   description = "O endereço da imagem Docker do laço no ECR, com a etiqueta. Vazio na primeira aplicação, porque o repositório nasce antes da imagem."
   type        = string

@@ -159,6 +159,31 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
   cresce umas 4 mil linhas por dia (o PNCP publicou 4.255 compras em 12/11/2026), e o disco de 20 GB do RDS tinha
   18,27 GB livres em 16/11/2026, então o disco não muda.
 
+## A tabela das publicações, o registro de leitura e a releitura do dia incompleto (sem tag, 08/12/2026, nada aplicado)
+
+- **O que muda.** O laço grava cada compra lida também na tabela única `publicacao` e grava no registro `leitura_fonte`
+  quantas compras o PNCP disse ter em cada dia e quantas o banco tem. Depois dos três dias abertos, ele confere os dias
+  fechados dos últimos 30 dias e relê o dia sem linha no registro ou com menos de 98% do total no banco, em lotes de 10
+  páginas e até 30 páginas por rodada. O dia que continua abaixo dois dias depois vira e-mail pelo tópico de alerta,
+  uma vez por dia.
+- **A chave.** Tudo isso fica atrás da variável `grava_publicacao` do Terraform (`CARGA_GRAVA_PUBLICACAO` na função),
+  que nasce `false`. Com a chave desligada, a imagem desta versão lê como a da v0.5.7 mais os três dias abertos de
+  08/12/2026.
+- **Ordem de subida.** Primeiro a imagem nova do laço com a chave desligada (`terraform apply` com `-target` na Lambda
+  do laço), que já leva os três dias abertos e o teto de 10 minutos. Depois a migração 0006 no banco da venda, com o
+  usuário dono, `python -m carga_mapa.permissoes` com a URL do dono, o zip novo na Lambda `contato-venda-banco`
+  (`scripts/aws/montar_pacote_lambda.sh venda`), e por último o `terraform apply` com `-var grava_publicacao=true` e
+  `-target` na Lambda do laço, na regra `leitura_incompleta`, no alvo dela e na política do tópico de alerta.
+- **O portão.** A migração 0006 desta versão é o arquivo `0006_publicacao.sql`. O arquivo `0006_contrato_publicado.sql`,
+  do ramo local de 02/12/2026, não está na linha principal e não sobe junto.
+- **A primeira carga.** A tabela `publicacao` nasce vazia, então os 28 dias fechados da janela entram na releitura, do
+  mais novo para o mais velho. A conta de 28 dias com até 56 páginas, a 30 páginas por rodada, dá umas 53 rodadas, perto
+  de 13 horas, e mais que isso quando o Portal está lento, porque a rodada para de pedir página quando faltam 2
+  minutos. A releitura grava também a tabela `compra`, e é ela que fecha os dias de 30/11, 01/12, 04/12 e 07/12/2026.
+- **Custo.** A função do laço passa de 2 para 10 minutos de teto, com 256 MB. A rodada sem dia incompleto continua
+  terminando em segundos. As 53 rodadas longas da primeira carga gastam umas 8 mil GB-segundo, e o plano gratuito da
+  Lambda dá 400 mil por mês. O evento `leitura.incompleta` sai no máximo uma vez por dia para cada dia incompleto.
+
 ## Pendências desta pasta
 
 - **Estado do Terraform e segredos fora do git.** O `.gitignore` da raiz deixa de fora a pasta `.terraform/`, o `terraform.tfstate` e os `*.tfvars`. A URL do banco fica só no parâmetro SecureString do SSM.

@@ -12,6 +12,11 @@
 # 2- glue_da_receita_falhou: o job do Glue que termina em FAILED, TIMEOUT (o teto var.glue_teto_minutos) ou ERROR.
 # 3- fluxo_falhou: a execução de um dos dois fluxos que falhou ou passou do tempo, e a tarefa do fluxo que passou do
 #    tempo. Pega também a falha que nem chega a subir contêiner, como uma permissão que falta no RunTask.
+# 4- leitura_incompleta (08/12/2026): a quarta regra, e a única que não vem de serviço da AWS. O laço do PNCP publica
+#    o evento leitura.incompleta no barramento da captação quando um dia fechado continua com menos de 98% das
+#    compras no banco dois dias depois de entrar na releitura (carga_mapa/laco.py, reler_incompletos), e a regra
+#    fica nesse barramento. O evento de barramento próprio cobra 1 dólar por milhão, e este sai no máximo uma vez
+#    por dia para cada dia incompleto.
 #
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
@@ -33,7 +38,7 @@ resource "aws_sns_topic_subscription" "alerta_email" {
   endpoint  = var.email_alerta
 }
 
-# Só as três regras abaixo publicam no tópico.
+# Só as quatro regras deste arquivo publicam no tópico.
 data "aws_iam_policy_document" "alerta" {
   statement {
     sid       = "AsRegrasDaCargaPublicam"
@@ -52,6 +57,7 @@ data "aws_iam_policy_document" "alerta" {
         aws_cloudwatch_event_rule.tarefa_parou_com_erro.arn,
         aws_cloudwatch_event_rule.glue_da_receita_falhou.arn,
         aws_cloudwatch_event_rule.fluxo_falhou.arn,
+        aws_cloudwatch_event_rule.leitura_incompleta.arn,
       ]
     }
   }
@@ -183,6 +189,40 @@ resource "aws_cloudwatch_event_target" "fluxo_falhou" {
       "Tarefa (vazio quando o evento é da execução inteira): <tarefa>"
       "Hora (UTC): <hora>"
       "O log fica no grupo ${aws_cloudwatch_log_group.fluxos.name}."
+    EOT
+  }
+}
+
+# ---------- 4. o dia do PNCP que continua incompleto no banco ----------
+
+resource "aws_cloudwatch_event_rule" "leitura_incompleta" {
+  name           = "${local.nome_alerta}-leitura"
+  description    = "Dia da lista do PNCP que continua abaixo do mínimo no banco dois dias depois de entrar na releitura"
+  event_bus_name = aws_cloudwatch_event_bus.captacao.name
+  event_pattern = jsonencode({
+    source      = ["bringdata.carga_mapa"]
+    detail-type = ["leitura.incompleta"]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "leitura_incompleta" {
+  rule           = aws_cloudwatch_event_rule.leitura_incompleta.name
+  event_bus_name = aws_cloudwatch_event_bus.captacao.name
+  arn            = aws_sns_topic.alerta.arn
+
+  input_transformer {
+    input_paths = {
+      lista   = "$.detail.lista"
+      quantos = "$.detail.quantos"
+      dias    = "$.detail.dias"
+      minimo  = "$.detail.minimo_pct"
+      hora    = "$.time"
+    }
+    input_template = <<-EOT
+      "Carga do mapa: <quantos> dia(s) da lista <lista> do PNCP continuam com menos de <minimo>% das compras no banco, dois dias depois de entrar na releitura."
+      "Dias, com as compras gravadas e o total que o PNCP disse ter: <dias>"
+      "Hora (UTC): <hora>"
+      "O laço relê cada um desses dias uma vez a cada 24 horas. A linha de cada dia fica na tabela leitura_fonte do banco da venda, e o resumo de cada rodada fica no log da função ${local.nome_laco}, no campo releitura."
     EOT
   }
 }

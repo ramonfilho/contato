@@ -11,7 +11,8 @@ locals {
   com_laco     = var.imagem_laco_uri != ""
   com_fontes   = var.imagem_fontes_uri != ""
   # O tempo máximo do laço fica 10 s abaixo do intervalo, para duas rodadas nunca andarem juntas com o mesmo cursor.
-  limite_laco_s = min(120, var.intervalo_pncp_minutos * 60 - 10)
+  # O teto é de 10 minutos desde 08/12/2026 (era de 2), para a releitura dos dias incompletos caber na rodada.
+  limite_laco_s = min(600, var.intervalo_pncp_minutos * 60 - 10)
   ritmo         = var.intervalo_pncp_minutos == 1 ? "rate(1 minute)" : "rate(${var.intervalo_pncp_minutos} minutes)"
 }
 

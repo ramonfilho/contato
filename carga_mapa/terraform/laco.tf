@@ -97,6 +97,8 @@ resource "aws_lambda_function" "laco" {
       # Cada pedido ao PNCP espera 3 s do anterior, então o teto de páginas cabe no tempo da função.
       CARGA_PAGINAS_MAX  = tostring(max(1, floor((local.limite_laco_s - 15) / 4)))
       CARGA_FUNCAO_BANCO = var.funcao_banco
+      # Liga a tabela publicacao, o registro de leitura e a releitura dos dias incompletos (migração 0006 do contato).
+      CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
     }
   }
 
