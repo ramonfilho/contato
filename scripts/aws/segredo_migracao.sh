@@ -5,7 +5,8 @@
 # Entrada: a URL do dono no Keychain do Mac (item <instancia>.banco_url, lido pelo contato.segredos) e a sessão do
 #   perfil da AWS (o padrão é ramon-admin).
 # O que acontece: a URL vai do Keychain para a variável CONTATO_<INSTANCIA>_BANCO_URL da função, pela entrada padrão
-#   do comando da AWS. Ela não aparece na linha de comando, na tela, em arquivo, no Terraform nem no GitHub.
+#   do comando da AWS. Ela não aparece na linha de comando, na tela, em arquivo do Mac nem no repositório. O
+#   Terraform lê a função a cada plano, então o valor fica também no estado dele, no bucket privado e criptografado.
 # Saída: o nome da função, o estado da troca e os NOMES das variáveis dela. Sai 1 quando o Keychain não tem a URL.
 #
 # Por que a URL fica na variável da função: dentro da rede privada a função não alcança o Parameter Store (a VPC padrão

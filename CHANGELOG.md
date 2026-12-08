@@ -18,8 +18,8 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   02/12/2026 do ramo pausado é recusado antes de abrir o banco.
 - O workflow troca o pacote da função do banco (`contato-venda-banco`) depois da migração. O zip leva junto o
   `carga_mapa/permissoes.py`.
-- A URL do usuário dono entra na função pelo `scripts/aws/segredo_migracao.sh`, do Mac, com login de administrador,
-  fora do Terraform e do GitHub.
+- A URL do usuário dono entra na função pelo `scripts/aws/segredo_migracao.sh`, do Mac, com login de administrador.
+  O Terraform não a escreve, mas a lê junto com a função, e o valor fica no estado dele, no bucket privado.
 - O papel do GitHub ganha duas permissões: chamar a função da migração e trocar o código da função do banco.
 
 ## Sem tag, 08/12/2026 (branch publicacao/sujeito-imutavel)
