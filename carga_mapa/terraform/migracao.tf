@@ -6,8 +6,9 @@
 # A função mora no mesmo lugar da rede que a Lambda banco do contato: a sub-rede padrão da zona do banco e o grupo de
 # segurança que o grupo do RDS já aceita na porta 5432. Por isso nenhuma regra de rede muda aqui. Dentro da VPC ela
 # não alcança a internet nem os serviços da AWS (a VPC padrão não tem NAT), e por isso a URL do dono fica na variável
-# de ambiente da própria função, gravada uma vez por um administrador (scripts/aws/segredo_migracao.sh). O
-# ignore_changes abaixo deixa essa variável fora do Terraform e do estado dele.
+# de ambiente da própria função, gravada uma vez por um administrador (scripts/aws/segredo_migracao.sh). Com o
+# ignore_changes abaixo o Terraform não escreve nem apaga essa variável. Ele continua lendo a função a cada plano, e
+# por isso o valor aparece no estado, que fica no bucket privado e criptografado.
 
 locals {
   nome_migracao = "${var.prefixo}-migracao"
@@ -94,8 +95,8 @@ resource "aws_lambda_function" "migracao" {
     }
   }
 
-  # A URL do usuário dono entra na variável de ambiente por fora, com login de administrador, e o Terraform não a lê
-  # nem a apaga.
+  # A URL do usuário dono entra na variável de ambiente por fora, com login de administrador. O Terraform não a
+  # escreve nem a apaga, mas a lê junto com a função, e o valor fica no estado.
   lifecycle {
     ignore_changes = [environment]
   }

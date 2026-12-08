@@ -33,8 +33,8 @@ O Portal Nacional de Contratações Públicas (PNCP) é o site do governo federa
 compras, contratos e atas. O sistema lê dele uma lista só: as compras por dispensa (a compra sem licitação, que o
 Portal chama de modalidade 8), do Brasil inteiro. O leitor roda na nuvem da Amazon desde 13/11/2026 e grava a tabela
 `compra` desde 16/11/2026. Desde 08/12/2026 o código grava também a tabela única `publicacao` e o registro de leitura
-`leitura_fonte`, e relê sozinho o dia incompleto. Essa parte sobe para a nuvem desligada, pela publicação da seção
-1.7, e só grava depois que a chave `grava_publicacao` ligar (item 4 da lista 2).
+`leitura_fonte`, e relê sozinho o dia incompleto. Essa parte está ligada na nuvem desde
+08/12/2026, pela chave `grava_publicacao` (seção 1.7).
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
@@ -115,14 +115,14 @@ OIDC), e o papel que ele assume só aceita este repositório na branch principal
 | Peça | O que faz | Onde fica |
 |---|---|---|
 | O workflow de publicação | Roda a cada push na linha principal, fora a mudança só de documento ou de teste. Ele gera a etiqueta (a versão do pacote mais 7 caracteres do commit), monta a imagem do leitor para arm64 e manda para o registro de imagens, monta o zip das funções do contato, roda o plano do Terraform, passa o plano pela trava e aplica o mesmo plano. Depois do apply ele chama a função da migração, que para a publicação quando responde com erro, e por último troca o pacote da função do banco pelo mesmo zip. Um segundo trabalho guarda o zip como artefato. | `.github/workflows/publica.yml` |
-| A função da migração | Mora dentro da rede privada da nuvem, no mesmo lugar da rede que a função do banco, e é a única peça que abre o banco com o usuário dono. A operação `migrar` aplica as mudanças de banco que o pacote traz e que ainda faltam, e concede ao usuário restrito as permissões da carga. A operação `estado` só lê: devolve a versão do banco e quantas linhas cada tabela tem. O pacote que traz a mudança de banco de 02/12/2026 do ramo pausado é recusado antes de abrir o banco. A URL do dono fica na variável de ambiente da função, gravada do Mac por um administrador, fora do Terraform e do GitHub. | `contato/lambdas/migracao.py`, `carga_mapa/terraform/migracao.tf` e `scripts/aws/segredo_migracao.sh`, com os testes em `tests/test_lambda_migracao.py`. Na nuvem ela se chama `carga-mapa-migracao`. O zip sai de `scripts/aws/montar_pacote_lambda.sh`, que leva junto o `carga_mapa/permissoes.py`. |
+| A função da migração | Mora dentro da rede privada da nuvem, no mesmo lugar da rede que a função do banco, e é a única peça que abre o banco com o usuário dono. A operação `migrar` aplica as mudanças de banco que o pacote traz e que ainda faltam, e concede ao usuário restrito as permissões da carga. A operação `estado` só lê: devolve a versão do banco e quantas linhas cada tabela tem. O pacote que traz a mudança de banco de 02/12/2026 do ramo pausado é recusado antes de abrir o banco. A URL do dono fica na variável de ambiente da função, gravada do Mac por um administrador. O Terraform não escreve essa variável, mas lê a função a cada plano, então o valor fica também no estado dele, no bucket privado e criptografado, ao alcance do papel do GitHub. | `contato/lambdas/migracao.py`, `carga_mapa/terraform/migracao.tf` e `scripts/aws/segredo_migracao.sh`, com os testes em `tests/test_lambda_migracao.py`. Na nuvem ela se chama `carga-mapa-migracao`. O zip sai de `scripts/aws/montar_pacote_lambda.sh`, que leva junto o `carga_mapa/permissoes.py`. |
 | A trava da destruição | Lê o plano em JSON e reprova o que apaga ou substitui recurso. Com ela reprovada o apply não roda. A única substituição que passa é a revisão nova da definição de tarefa do contêiner. | `scripts/aws/trava_destruicao.py`, com os testes em `tests/test_trava_destruicao.py` |
 | O estado do Terraform | Fica num bucket do S3 só dele, privado, criptografado e com versionamento, e a trava do estado é um objeto ao lado dele. Até 08/12/2026 o estado ficava num arquivo do Mac. | O backend está em `carga_mapa/terraform/versions.tf`, e o bucket nasce em `infra/github/main.tf`. |
 | O vínculo com o GitHub | O provedor OIDC, o papel que o workflow assume e as três políticas dele: o estado e as imagens, a leitura que o plano pede, e a escrita só em recurso com o nome da carga. O papel não apaga recurso e não muda rede, bucket nem o próprio papel. É um Terraform à parte, que só roda no Mac, com login de administrador. O papel confere o sujeito imutável do token, que traz o número do dono e o do repositório ao lado dos nomes. | `infra/github/main.tf`, com o passo a passo em `infra/github/README.md` |
 | A proteção do que guarda dado | O bucket de dados e o bucket do estado recusam o plano que os apaga. O banco não está no Terraform: ele tem a proteção contra exclusão ligada na própria AWS, e o papel do GitHub não tem permissão nenhuma sobre ele. | `carga_mapa/terraform/main.tf` e `infra/github/main.tf` |
 
-A chave `grava_publicacao` continua desligada. O workflow nunca passa o valor dela, então ligar a chave é uma PR que
-muda o padrão em `carga_mapa/terraform/variables.tf`.
+A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
+a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 
 ## 2. O que ainda não existe
 
@@ -134,9 +134,9 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
 3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
    de produto nosso.
 4. **O registro de leitura na nuvem e nas outras fontes.** A tabela `leitura_fonte` existe desde 08/12/2026 e o leitor
-   de dispensa grava nela (lista 1.1). Falta na nuvem: a mudança de banco número 6, a permissão, o pacote da função do
-   banco e a chave ligada. A imagem do leitor já sobe pela publicação da lista 1.7, com a chave desligada. Falta também a linha por cidade e por ano das fontes lidas
-   cidade por cidade, que ainda não têm leitor.
+   de dispensa grava nela (lista 1.1), na nuvem desde 08/12/2026, quando a publicação aplicou a mudança de banco
+   número 6, concedeu a permissão, trocou o pacote da função do banco e ligou a chave. Falta a linha por cidade e
+   por ano das fontes lidas cidade por cidade, que ainda não têm leitor.
 5. **A leitura das outras listas do Portal Nacional.** O leitor não lê inexigibilidade (a compra sem licitação porque
    só um fornecedor pode entregar), pregão, concorrência, contrato assinado nem ata de registro de preço. Sem a lista
    de contratos, a base não tem fornecedor, assinatura nem vigência.
@@ -149,8 +149,8 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
    tabela `compra` tinha de 19% a 35% das dispensas publicadas (os números estão na seção 5). A causa foi achada no
    mesmo dia: o Portal entrega o fim da lista de um dia depois da meia-noite, e o leitor fechava o dia na primeira
    rodada depois da meia-noite. O leitor que mantém ontem e anteontem abertos chega à nuvem pela publicação da lista
-   1.7. A releitura do dia com menos de 98% do total do Portal (lista 1.1) fica desligada na nuvem até a chave
-   `grava_publicacao` ligar, e até lá os dias já lidos pela metade continuam com o buraco na tabela `compra`.
+   1.7. A releitura do dia com menos de 98% do total do Portal (lista 1.1) roda na nuvem desde 08/12/2026, com a chave
+   `grava_publicacao` ligada, e fecha aos poucos, a cada rodada, os dias já lidos pela metade.
 9. **A recarga dos dias com mais de 30 dias.** A releitura do leitor enche o lugar novo com os dias fechados dos
    últimos 30 dias, contados do dia em que ela for publicada na nuvem. O dia mais velho que isso não é relido por
    nenhum programa, e a tabela `compra` começa em 16/11/2026.
@@ -170,7 +170,8 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
     `terraform apply`, então o leitor fica alguns segundos na imagem nova com o banco na versão anterior. Por isso o
     que depende de mudança de banco nasce atrás de chave desligada. Falta a ordem inversa, com a migração antes da
     troca da imagem. Falta também tirar do Mac a gravação da URL do dono na função, que hoje pede login de
-    administrador quando a senha do dono troca.
+    administrador quando a senha do dono troca, e tirar essa URL da variável de ambiente da função, porque dali ela
+    chega ao estado do Terraform.
 16. **O pacote da função porta pela publicação.** O workflow troca o pacote da função do banco a cada publicação
     (lista 1.7). A função porta, que recebe as mensagens, continua com o pacote que foi posto nela à mão, e as duas
     funções não estão no Terraform.

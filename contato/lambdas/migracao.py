@@ -4,7 +4,8 @@ banco deixa de rodar do Mac e passa a rodar numa função dentro da VPC, chamada
 Entrada: o evento {"op": "estado"} ou {"op": "migrar"}, mandado pelo workflow de publicação
 (.github/workflows/publica.yml) depois do terraform apply. A URL do usuário dono do banco vem da variável
 CONTATO_<INSTANCIA>_BANCO_URL da própria função. Quem grava essa variável é um administrador, uma vez, com
-scripts/aws/segredo_migracao.sh: ela não passa pelo Terraform, pelo estado dele nem pelo repositório.
+scripts/aws/segredo_migracao.sh. Ela não entra no repositório. O Terraform não a escreve, mas lê a função a cada
+plano, então o valor fica também no estado dele, no bucket privado e criptografado.
 O que acontece:
   estado  abre o banco só para leitura e devolve a versão do esquema, as migrações que o pacote traz e quantas linhas
           cada tabela tem. Não muda nada.

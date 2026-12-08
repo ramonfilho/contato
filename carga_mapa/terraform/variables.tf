@@ -51,9 +51,9 @@ variable "funcao_banco" {
 }
 
 variable "grava_publicacao" {
-  description = "Liga, no laço, a gravação na tabela publicacao, o registro de leitura e a releitura dos dias incompletos. Só vira true depois da migração 0006 no banco da venda, das permissões e do pacote novo da Lambda banco, porque a Lambda banco antiga recusa as operações novas e a rodada termina com erro."
+  description = "Liga, no laço, a gravação na tabela publicacao, o registro de leitura e a releitura dos dias incompletos. Só vira true depois da migração 0006 no banco da venda, das permissões e do pacote novo da Lambda banco, porque a Lambda banco antiga recusa as operações novas e a rodada termina com erro. Ligada em 08/12/2026, depois de a publicação aplicar a migração 0006, conceder as permissões e trocar o pacote da Lambda banco. Desligar é uma PR que volta o padrão para false."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "imagem_laco_uri" {
