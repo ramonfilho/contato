@@ -14,9 +14,16 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   Eletrônico fica como segundo nome do produto `protocolo`.
 - A migração `0008_publicacao_produto.sql` cria a tabela `publicacao_produto`, com uma linha por publicação e produto
   casado, o termo que casou e o tipo de evidência copiado do termo.
-- O módulo `contato/marca.py` casa o objeto com os termos por palavra inteira, sem acento e sem maiúscula, e grava a
-  marca na mesma transação da publicação (`contato/publicacao.py`, função `gravar`). A função `recalcular` refaz a base
-  inteira a partir do objeto guardado, e ainda não tem comando que a chame.
+- O módulo `contato/marca.py` casa o objeto com os termos por palavra inteira, sem acento e sem maiúscula. A gravação
+  da publicação grava a marca junto (`contato/publicacao.py`, função `gravar_com_marca`), num ponto de retorno próprio:
+  a marca que falha é desfeita sozinha, a publicação entra assim mesmo e o erro volta em `erro_marca`.
+- O leitor conta a marca de cada rodada (marcas gravadas, lotes com falha, publicações sem marca e o último erro) no
+  campo `marca` do resumo, sem virar erro da rodada (`carga_mapa/publicacao.py` e `carga_mapa/laco.py`).
+- A chave `grava_marca` do Terraform (`CARGA_GRAVA_MARCA` no leitor) nasce ligada. Desligada, o leitor manda
+  `marcar = false` na operação `publicacoes.gravar` e a publicação entra sem marca.
+- A função `recalcular` de `contato/marca.py` refaz a marca do que já está gravado em lotes, uma transação por lote,
+  e pode rodar de novo sem duplicar. Na nuvem ela roda pela operação `recalcular_marcas` da função da migração
+  (`contato/lambdas/migracao.py`), que devolve a chave para continuar.
 - O usuário restrito ganha escrita na tabela da marca (`carga_mapa/permissoes.py`), e o zip da função do banco da venda
   passa a levar o catálogo (`scripts/aws/montar_pacote_lambda.sh`). Nada disso foi aplicado na nuvem.
 
@@ -29,8 +36,35 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   páginas por rodada. Cada dia fecha contra o total do Portal no registro de leitura, na lista `contrato`.
 - A conferência dos dias fechados vale para os contratos com janela de 365 dias, do dia mais novo para o mais velho, e
   é por ela que os 12 meses passados entram.
-- A leitura fica atrás da chave `CARGA_GRAVA_CONTRATOS`, que nasce desligada e só vale com a `CARGA_GRAVA_PUBLICACAO`
-  ligada. A variável do Terraform para essa chave ainda não existe.
+- A leitura fica atrás da chave `CARGA_GRAVA_CONTRATOS`, que só vale com a `CARGA_GRAVA_PUBLICACAO` ligada. No
+  Terraform ela é a variável `grava_contratos` (`carga_mapa/terraform/variables.tf`), que entra ligada nesta mesma
+  publicação. Desligar é uma PR que volta o padrão para falso.
+- A migração 0007 e o pacote novo da função do banco sobem pela publicação do GitHub, com a migração antes do
+  pacote. A imagem do leitor sobe antes dos dois, e a leitura de contratos só começa depois das compras da rodada,
+  com o tempo que sobrar: ela só pede página com mais de 150 segundos de tempo na função.
+
+## Sem tag, 08/12/2026 (branch publicacao/liga-grava-publicacao)
+
+- A chave `grava_publicacao` liga na nuvem: o leitor passa a gravar a tabela `publicacao` e o registro
+  `leitura_fonte`, e a reler sozinho o dia com menos de 98% do total do Portal. O padrão da variável em
+  `carga_mapa/terraform/variables.tf` vira verdadeiro, depois de a publicação aplicar a migração 0006, conceder as
+  permissões e trocar o pacote da função do banco.
+- O `scripts/aws/segredo_migracao.sh` passa as variáveis da função pelo parâmetro `--environment`, lido da entrada
+  padrão. Com o `--cli-input-json` lido da entrada padrão, o AWS CLI 2.39 devolvia "Invalid JSON received" mesmo com o
+  JSON certo, e a URL do dono não chegava à função da migração.
+
+## Sem tag, 08/12/2026 (branch publicacao/migracao-na-vpc)
+
+- A mudança de estrutura do banco da nuvem passa a rodar na função `carga-mapa-migracao`, dentro da rede privada, no
+  mesmo lugar da rede que a função do banco. O workflow de publicação a chama depois do `terraform apply`, e a
+  publicação para quando ela responde com erro (`contato/lambdas/migracao.py` e `carga_mapa/terraform/migracao.tf`).
+- A mesma chamada concede ao usuário restrito as permissões da carga, e o pacote que traz a mudança de banco de
+  02/12/2026 do ramo pausado é recusado antes de abrir o banco.
+- O workflow troca o pacote da função do banco (`contato-venda-banco`) depois da migração. O zip leva junto o
+  `carga_mapa/permissoes.py`.
+- A URL do usuário dono entra na função pelo `scripts/aws/segredo_migracao.sh`, do Mac, com login de administrador.
+  O Terraform não a escreve, mas a lê junto com a função, e o valor fica no estado dele, no bucket privado.
+- O papel do GitHub ganha duas permissões: chamar a função da migração e trocar o código da função do banco.
 
 ## Sem tag, 08/12/2026 (branch publicacao/sujeito-imutavel)
 
