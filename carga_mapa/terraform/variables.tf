@@ -80,6 +80,24 @@ variable "nome_sg_banco" {
   default     = "contato-venda-db"
 }
 
+variable "nome_sg_lambda_banco" {
+  description = "O nome do grupo de segurança da Lambda banco do contato (tarefa 3), que o grupo do RDS já aceita na porta 5432. A função da migração usa o mesmo grupo, e por isso nenhuma regra de rede muda."
+  type        = string
+  default     = "contato-venda-banco-lambda"
+}
+
+variable "zona_do_banco" {
+  description = "A zona de disponibilidade do RDS e da Lambda banco. A função da migração fica na sub-rede padrão dessa zona."
+  type        = string
+  default     = "us-east-1d"
+}
+
+variable "pacote_funcoes_zip" {
+  description = "O caminho do zip das funções do contato (scripts/aws/montar_pacote_lambda.sh venda), visto da pasta em que o terraform roda. É o código da função da migração, e o zip precisa existir antes do plano."
+  type        = string
+  default     = "../../dist/contato_lambda_venda_arm64.zip"
+}
+
 variable "parametro_banco_url" {
   description = "O nome do parâmetro do SSM (SecureString) com a URL do banco, criado na tarefa 3. O Terraform só monta o ARN com o nome e nunca lê o valor."
   type        = string

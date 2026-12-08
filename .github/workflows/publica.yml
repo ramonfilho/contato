@@ -12,14 +12,20 @@
 #   3. A imagem do leitor do PNCP (alvo laco do carga_mapa/Dockerfile) é montada aqui, para arm64, e vai para o ECR.
 #   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
 #   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso.
-#   6. terraform apply do mesmo plano que a trava leu.
+#   6. terraform apply do mesmo plano que a trava leu. O apply também põe o zip novo na função da migração.
+#   7. A função da migração (carga-mapa-migracao, dentro da rede privada) aplica no banco as migrações que faltam, com
+#      o usuário dono, e concede as permissões da carga ao usuário restrito. Resposta com ok falso para a publicação.
+#   8. O mesmo zip entra na função do banco (contato-venda-banco), depois da migração, porque o código novo conta com
+#      o esquema novo.
 #
-# Saída: as funções carga-mapa-laco-pncp e carga-mapa-reserva-pncp na imagem nova, e os recursos da pasta
-# carga_mapa/terraform iguais à main.
+# Saída: as funções carga-mapa-laco-pncp e carga-mapa-reserva-pncp na imagem nova, o banco na versão do pacote, a
+# função do banco com o código da main e os recursos da pasta carga_mapa/terraform iguais à main.
 #
-# O trabalho "pacote" monta o zip das funções banco e porta e o guarda como artefato, sem trocar o código de nenhuma
-# função. O que este workflow ainda não faz está na lista 2 do O_QUE_EXISTE.md: a migração do banco, a troca do pacote
-# das funções banco e porta, e a imagem da varredura das fontes, que é mantida como está no ar.
+# A ordem dos passos 6 e 7 deixa o leitor alguns segundos na imagem nova com o banco ainda na versão anterior. Por
+# isso o que depende de migração nova nasce atrás de chave desligada, e a chave liga numa PR seguinte.
+#
+# O trabalho "pacote" guarda o mesmo zip como artefato. O que este workflow ainda não faz está na lista 2 do
+# O_QUE_EXISTE.md: a troca do pacote da função porta e a imagem da varredura das fontes, mantida como está no ar.
 name: Publicação
 
 on:
@@ -43,6 +49,8 @@ permissions:
 env:
   AWS_REGION: us-east-1
   PREFIXO: carga-mapa
+  FUNCAO_BANCO: contato-venda-banco
+  ZIP_FUNCOES: dist/contato_lambda_venda_arm64.zip
   TF_IN_AUTOMATION: "1"
 
 jobs:
@@ -115,6 +123,14 @@ jobs:
           docker buildx build --platform linux/arm64 --target laco --provenance=false --push \
             --tag "${{ steps.conta.outputs.imagem_laco }}" carga_mapa
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # O zip é o código da função da migração (o Terraform o lê no plano) e o da função do banco (último passo).
+      - name: zip arm64 das funções do contato
+        run: bash scripts/aws/montar_pacote_lambda.sh venda
+
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.16.3"
@@ -142,6 +158,34 @@ jobs:
         working-directory: carga_mapa/terraform
         run: terraform apply -input=false -lock-timeout=120s plano.tfplan
 
+      # A função responde {"ok": true|false, ...} e nunca levanta exceção, então quem para a publicação é a conferência
+      # do campo ok. A resposta não traz senha nem endereço do banco, e vai inteira para o resumo.
+      - name: migração do banco (função na rede privada, com o usuário dono)
+        shell: bash
+        run: |
+          aws lambda invoke --function-name "${PREFIXO}-migracao" --cli-binary-format raw-in-base64-out \
+            --cli-read-timeout 330 --payload '{"op": "migrar"}' resposta_migracao.json \
+            --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json
+          python3 - <<'PY'
+          import json
+          import sys
+
+          resposta = json.load(open("resposta_migracao.json", encoding="utf-8"))
+          print(json.dumps(resposta, ensure_ascii=False, indent=1))
+          if not (isinstance(resposta, dict) and resposta.get("ok") is True):
+              print("::error::a migração do banco não terminou com ok, e a publicação para aqui")
+              sys.exit(1)
+          PY
+
+      # A função do banco fica fora do Terraform e fora do prefixo. A consulta só devolve o nome, o resumo do código e
+      # o estado da troca, porque a resposta inteira traz as variáveis de ambiente da função.
+      - name: pacote novo na função do banco (depois da migração)
+        shell: bash
+        run: |
+          aws lambda update-function-code --function-name "${FUNCAO_BANCO}" --zip-file "fileb://${ZIP_FUNCOES}" \
+            --query '{funcao: FunctionName, codigo: CodeSha256, estado: LastUpdateStatus}' --output json
+          aws lambda wait function-updated --function-name "${FUNCAO_BANCO}"
+
       - name: o que ficou no ar
         shell: bash
         run: |
@@ -154,10 +198,16 @@ jobs:
                 --query '[Configuration.FunctionName, Code.ImageUri, Configuration.LastUpdateStatus]' --output text
             done
             echo '```'
+            echo
+            echo "Migração do banco:"
+            echo
+            echo '```json'
+            python3 -c 'import json; r = json.load(open("resposta_migracao.json", encoding="utf-8"))["resultado"]; print(json.dumps({c: r[c] for c in ("versao_antes", "versao", "aplicadas", "papel")}, ensure_ascii=False))'
+            echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   pacote:
-    name: pacote das funções banco e porta (artefato, sem publicar)
+    name: pacote das funções do contato (artefato)
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -114,7 +114,8 @@ OIDC), e o papel que ele assume só aceita este repositório na branch principal
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
-| O workflow de publicação | Roda a cada push na linha principal, fora a mudança só de documento ou de teste. Ele gera a etiqueta (a versão do pacote mais 7 caracteres do commit), monta a imagem do leitor para arm64 e manda para o registro de imagens, roda o plano do Terraform, passa o plano pela trava e aplica o mesmo plano. Um segundo trabalho monta o zip das funções banco e porta e guarda como artefato, sem trocar o código de nenhuma função. | `.github/workflows/publica.yml` |
+| O workflow de publicação | Roda a cada push na linha principal, fora a mudança só de documento ou de teste. Ele gera a etiqueta (a versão do pacote mais 7 caracteres do commit), monta a imagem do leitor para arm64 e manda para o registro de imagens, monta o zip das funções do contato, roda o plano do Terraform, passa o plano pela trava e aplica o mesmo plano. Depois do apply ele chama a função da migração, que para a publicação quando responde com erro, e por último troca o pacote da função do banco pelo mesmo zip. Um segundo trabalho guarda o zip como artefato. | `.github/workflows/publica.yml` |
+| A função da migração | Mora dentro da rede privada da nuvem, no mesmo lugar da rede que a função do banco, e é a única peça que abre o banco com o usuário dono. A operação `migrar` aplica as mudanças de banco que o pacote traz e que ainda faltam, e concede ao usuário restrito as permissões da carga. A operação `estado` só lê: devolve a versão do banco e quantas linhas cada tabela tem. O pacote que traz a mudança de banco de 02/12/2026 do ramo pausado é recusado antes de abrir o banco. A URL do dono fica na variável de ambiente da função, gravada do Mac por um administrador, fora do Terraform e do GitHub. | `contato/lambdas/migracao.py`, `carga_mapa/terraform/migracao.tf` e `scripts/aws/segredo_migracao.sh`, com os testes em `tests/test_lambda_migracao.py`. Na nuvem ela se chama `carga-mapa-migracao`. O zip sai de `scripts/aws/montar_pacote_lambda.sh`, que leva junto o `carga_mapa/permissoes.py`. |
 | A trava da destruição | Lê o plano em JSON e reprova o que apaga ou substitui recurso. Com ela reprovada o apply não roda. A única substituição que passa é a revisão nova da definição de tarefa do contêiner. | `scripts/aws/trava_destruicao.py`, com os testes em `tests/test_trava_destruicao.py` |
 | O estado do Terraform | Fica num bucket do S3 só dele, privado, criptografado e com versionamento, e a trava do estado é um objeto ao lado dele. Até 08/12/2026 o estado ficava num arquivo do Mac. | O backend está em `carga_mapa/terraform/versions.tf`, e o bucket nasce em `infra/github/main.tf`. |
 | O vínculo com o GitHub | O provedor OIDC, o papel que o workflow assume e as três políticas dele: o estado e as imagens, a leitura que o plano pede, e a escrita só em recurso com o nome da carga. O papel não apaga recurso e não muda rede, bucket nem o próprio papel. É um Terraform à parte, que só roda no Mac, com login de administrador. O papel confere o sujeito imutável do token, que traz o número do dono e o do repositório ao lado dos nomes. | `infra/github/main.tf`, com o passo a passo em `infra/github/README.md` |
@@ -165,10 +166,14 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
 14. **O resto do sistema nestas duas listas.** O envio, a porta única do modelo de IA, o Instagram, o preço de disputa
     e a carga das fontes de pessoa ainda não estão listados aqui. Até entrarem, o mapa dessas partes está no
     `README.md`, em `docs/arquitetura.md`, em `docs/banco_de_dados.md` e em `carga_mapa/README.md`.
-15. **A migração do banco pela publicação.** A mudança de estrutura do banco ainda roda do Mac, com o usuário dono.
-    Falta a função dentro da rede privada da nuvem que o workflow chama antes do Terraform.
-16. **O pacote das funções banco e porta pela publicação.** O workflow monta o zip e guarda como artefato, e nada troca
-    o código das duas funções por ele. Elas também não estão no Terraform.
+15. **A migração do banco antes da imagem nova.** A função da migração existe (lista 1.7) e roda depois do
+    `terraform apply`, então o leitor fica alguns segundos na imagem nova com o banco na versão anterior. Por isso o
+    que depende de mudança de banco nasce atrás de chave desligada. Falta a ordem inversa, com a migração antes da
+    troca da imagem. Falta também tirar do Mac a gravação da URL do dono na função, que hoje pede login de
+    administrador quando a senha do dono troca.
+16. **O pacote da função porta pela publicação.** O workflow troca o pacote da função do banco a cada publicação
+    (lista 1.7). A função porta, que recebe as mensagens, continua com o pacote que foi posto nela à mão, e as duas
+    funções não estão no Terraform.
 17. **A imagem da varredura das fontes pela publicação.** O workflow mantém a imagem que a definição de tarefa já usa.
     A imagem nova das fontes ainda sai do Mac, com o Docker.
 18. **O teto de permissão dos papéis da carga.** O papel do GitHub escreve política em linha nos papéis da carga,

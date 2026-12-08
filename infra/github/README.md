@@ -21,12 +21,18 @@ guardada, e só roda no Mac, com login de administrador. O workflow de publicaç
 | Política | O que dá |
 |---|---|
 | `estado-e-imagem` | Ler e gravar o objeto `carga_mapa/terraform.tfstate` e a trava dele, e mandar e ler imagem nos repositórios `carga-mapa-*` do ECR. |
-| `leitura` | O que o `terraform plan` precisa ler. Nada aqui devolve linha de tabela, conteúdo de log nem valor de segredo. |
+| `leitura` | O que o `terraform plan` precisa ler. Nada aqui devolve linha de tabela nem conteúdo de log. O único segredo ao alcance é a variável de ambiente da função da migração (a URL do dono do banco), pela leitura das funções `carga-mapa-*`. |
 | `escrita` | O que uma publicação muda, sempre em recurso com o nome `carga-mapa-*`: funções, definição de tarefa, fluxos e script no S3, regras de evento, política do tópico de alerta, relógio, alarme, grupos de log, job do Glue, fluxos do Airflow e papéis de IAM. |
+
+Desde 08/12/2026 a política `escrita` tem duas permissões fora dessa regra geral. O papel chama uma função só, a
+`carga-mapa-migracao`, que aplica a mudança de banco de dentro da rede privada com o usuário dono. E ele troca o
+código da função `contato-venda-banco`, que fica fora do prefixo, sem poder chamá-la nem mudar a configuração dela.
+Quem publica na branch principal roda, portanto, código com o usuário dono do banco, e é essa a decisão de pôr a
+migração na publicação.
 
 O papel não apaga recurso. As duas exceções são a revisão antiga da definição de tarefa do ECS e o objeto da trava
 do estado. Ele também não muda rede (grupo de segurança), configuração de bucket nem de repositório de imagem, e não
-alcança o banco, o próprio papel, o provedor OIDC nem o estado desta pasta. Uma mudança dessas no
+alcança o banco por fora da função da migração, o próprio papel, o provedor OIDC nem o estado desta pasta. Uma mudança dessas no
 `carga_mapa/terraform` falha no apply do GitHub com acesso negado, e sai do Mac, com login.
 
 Papel de IAM: o papel do GitHub só cria e muda papel com o nome `carga-mapa-*`, só anexa as duas políticas prontas
