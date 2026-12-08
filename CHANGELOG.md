@@ -2,6 +2,24 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch passo4-termos)
+
+- O catálogo `instancias/produtos.toml` ganha os termos de busca de cada produto, como dado: 111 termos em 25
+  produtos, cada um com veredito (`entra`, `entra_com_condicao` ou `nao_entra`), outras grafias, palavras acompanhantes,
+  palavras que excluem e tipo de evidência. Todos entram com `conferido = false`, porque são sugestão ainda não
+  conferida. O programa `scripts/carrega_termos.py` carregou os termos dos arquivos da medição, sem digitação à mão.
+- O catálogo ganha os 14 produtos que faltavam, com `venda = false`: a captação conhece e a venda por mensagem não
+  enxerga (`config.produtos()` continua devolvendo os 13 de antes, e `config.produtos_da_captacao()` devolve os 27). A
+  ouvidoria passa a ter a Câmara como compradora, a ata e a redação legislativa viram duas entradas, e o Processo
+  Eletrônico fica como segundo nome do produto `protocolo`.
+- A migração `0008_publicacao_produto.sql` cria a tabela `publicacao_produto`, com uma linha por publicação e produto
+  casado, o termo que casou e o tipo de evidência copiado do termo.
+- O módulo `contato/marca.py` casa o objeto com os termos por palavra inteira, sem acento e sem maiúscula, e grava a
+  marca na mesma transação da publicação (`contato/publicacao.py`, função `gravar`). A função `recalcular` refaz a base
+  inteira a partir do objeto guardado, e ainda não tem comando que a chame.
+- O usuário restrito ganha escrita na tabela da marca (`carga_mapa/permissoes.py`), e o zip da função do banco da venda
+  passa a levar o catálogo (`scripts/aws/montar_pacote_lambda.sh`). Nada disso foi aplicado na nuvem.
+
 ## Sem tag, 08/12/2026 (branch passo3-contratos)
 
 - A migração `0007_publicacao_contrato.sql` põe na tabela `publicacao` três colunas que o contrato pede: `chave_compra`

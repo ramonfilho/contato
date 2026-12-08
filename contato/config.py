@@ -91,7 +91,26 @@ def produtos(caminho: Path | None = None, *, com_inativos: bool = False) -> dict
     O produto com ativo = false continua escrito no arquivo e sai do catálogo: a venda não cria oportunidade nem
     registra mensagem dele (oportunidade.criar e envio.conferir_produto recusam como produto fora do catálogo). Para
     o produto voltar, a linha ativo = false sai do bloco dele. com_inativos=True devolve o arquivo inteiro, para
-    quem confere o que está escrito (produtos_com_trava)."""
+    quem confere o que está escrito (produtos_com_trava).
+
+    O produto com venda = false (08/12/2026) é o que a captação já conhece e a venda por mensagem ainda não usa. Ele
+    não sai aqui em nenhum dos dois modos, então oportunidade, mensagem e trava continuam com os blocos de antes.
+    Quem lê todos os blocos é produtos_da_captacao."""
+    itens = {ident: item for ident, item in _blocos(caminho).items() if item.get("venda", True)}
+    if com_inativos:
+        return itens
+    return {ident: item for ident, item in itens.items() if item.get("ativo", True)}
+
+
+def produtos_da_captacao(caminho: Path | None = None) -> dict[str, dict]:
+    """Todos os blocos do catálogo, na ordem do arquivo: os da venda, o que está com ativo = false e os que têm
+    venda = false. É a lista que a marca de produto usa (contato/marca.py), porque o contrato de um órgão diz o que
+    ele já tem, esteja o produto na venda por mensagem ou não. Os termos de cada produto vêm no campo termos."""
+    return _blocos(caminho)
+
+
+def _blocos(caminho: Path | None) -> dict[str, dict]:
+    """Os blocos [produtos.<id>] do arquivo, conferidos: identificador no padrão, nome, e ativo e venda booleanos."""
     arquivo = Path(caminho or CATALOGO_PRODUTOS)
     with open(arquivo, "rb") as aberto:
         dados = tomllib.load(aberto)
@@ -99,11 +118,10 @@ def produtos(caminho: Path | None = None, *, com_inativos: bool = False) -> dict
     for ident, item in itens.items():
         if not PADRAO_PRODUTO.match(ident) or not item.get("nome"):
             raise ConfigError(f"{arquivo}: produto {ident!r} fora do padrao (minusculas, digitos e _) ou sem nome")
-        if not isinstance(item.get("ativo", True), bool):
-            raise ConfigError(f"{arquivo}: produto {ident!r} com ativo que nao e true nem false")
-    if com_inativos:
-        return itens
-    return {ident: item for ident, item in itens.items() if item.get("ativo", True)}
+        for campo in ("ativo", "venda"):
+            if not isinstance(item.get(campo, True), bool):
+                raise ConfigError(f"{arquivo}: produto {ident!r} com {campo} que nao e true nem false")
+    return itens
 
 
 def produtos_com_trava(caminho: Path | None = None) -> tuple[str, ...]:

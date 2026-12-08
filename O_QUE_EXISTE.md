@@ -90,12 +90,29 @@ A ligação da compra com o mapa funciona assim hoje:
    campo de poder que o Portal manda não resolve: nas 2.134 dispensas municipais de 03/12/2026, 1.560 vieram com o
    poder marcado como "não se aplica", 421 como executivo e 153 como legislativo.
 
-### 1.4 O catálogo de produtos
+### 1.4 O catálogo de produtos e a marca de produto
 
-O catálogo é o arquivo `instancias/produtos.toml`, lido por `contato/config.py`. Em 08/12/2026 ele tem 12 produtos
-ativos, e a Transitolândia está desligada desde 07/12/2026. Ele é usado na tabela das negociações
-(`contato/oportunidade.py`) e na trava de envio por produto (`contato/envio.py`). Nada liga o catálogo à tabela
-`compra`.
+O catálogo é o arquivo `instancias/produtos.toml`, lido por `contato/config.py`. Em 08/12/2026 ele tem 27 produtos, em
+dois grupos. Os 13 da venda por mensagem (12 ativos, e a Transitolândia desligada desde 07/12/2026) são usados na
+tabela das negociações (`contato/oportunidade.py`) e na trava de envio por produto (`contato/envio.py`). Os outros 14
+entraram em 08/12/2026 com `venda = false`: a captação conhece esses produtos, e a venda por mensagem não enxerga nem
+oferece nenhum deles. Os 14 têm a Câmara como compradora. No mesmo dia a ouvidoria ganhou a Câmara como compradora, a
+ata e a redação legislativa viraram duas entradas (`ata_legislativa` e `redacao_legislativa`), e o Processo Eletrônico
+ficou como segundo nome do produto `protocolo`.
+
+Desde 08/12/2026 cada produto carrega no catálogo os termos de busca dele, e o código marca qual publicação cita qual
+produto. A marca olha o objeto da tabela `publicacao`. Nada liga o catálogo à tabela `compra`.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| Os termos de cada produto | São 111 termos em 25 produtos, e os produtos `crm` e `repositorio` ficam sem termo. Cada termo tem o veredito (`entra`, `entra_com_condicao` ou `nao_entra`), as outras grafias, as palavras acompanhantes (uma delas precisa estar no objeto), as palavras que excluem, o tipo de evidência e o motivo. São 41 com `entra`, 29 com `entra_com_condicao` e 41 com `nao_entra`. Todos estão com `conferido = false`, porque são sugestão de programa que o Ramon ainda não conferiu (item 13 da lista 2). | `instancias/produtos.toml`, na lista `termos` de cada produto. O cabeçalho do arquivo explica cada campo. |
+| O carregador dos termos | Rodou uma vez, em 08/12/2026, e escreveu no catálogo os 14 produtos novos e os 111 termos, a partir dos arquivos da medição de termos, que ficam fora do repositório. Ele recusa escrever por cima do trecho que já gerou. Daí em diante o catálogo é editado à mão. | `scripts/carrega_termos.py` |
+| O casamento | Compara o objeto da publicação com os termos sem acento, sem maiúscula e por palavra inteira (a sigla URA não casa com "procuradoria"). O termo com `nao_entra` fica escrito e não marca. Cada produto sai uma vez por publicação: fica o primeiro termo de evidência específica, e sem ele o primeiro na ordem do catálogo. | `contato/marca.py`, nas funções `ler_termos` e `casar` |
+| A tabela da marca | Guarda uma linha por publicação e produto casado, com o termo que casou e o tipo de evidência copiado do termo: `especifico`, `pacote` (o produto como módulo de um sistema maior), `sem_ia` (a versão comum, sem inteligência artificial) ou `servico_de_gente`. A marca não tira órgão de lista nenhuma, ela só registra a evidência. Dos 70 termos que marcam, 58 são de evidência específica, 9 de pacote, 2 da versão sem IA e 1 de serviço de gente. | A tabela `publicacao_produto` nasce em `contato/migrations/0008_publicacao_produto.sql`, e a ficha dela está em `docs/banco_de_dados.md`. |
+| A gravação da marca | Acontece na mesma transação que grava a publicação, para compra, contrato e ata. Gravar a publicação de novo atualiza a marca dela. | `contato/publicacao.py`, na função `gravar`, que chama a função `gravar` de `contato/marca.py` |
+| O recálculo | Apaga todas as marcas e refaz a partir do objeto guardado, sem reler as fontes, para quando o catálogo muda. Ele pede o usuário dono do banco, e nenhum comando o chama ainda (item 2 da lista 2). | `contato/marca.py`, na função `recalcular` |
+| A permissão e o pacote | O usuário restrito da nuvem ganha leitura e escrita na tabela da marca, sem poder apagar. O zip da função do banco da venda leva o catálogo, porque é ela que grava a marca. O zip do partido não leva, e lá a marca não grava nada. | `carga_mapa/permissoes.py` e `scripts/aws/montar_pacote_lambda.sh` |
+| Os testes | Cobrem o casamento, a leitura do catálogo de verdade e a gravação no banco de teste. | `tests/test_marca.py` |
 
 ### 1.5 Outros programas que leem o Portal Nacional, fora da base de contratos
 
@@ -137,8 +154,13 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
    está em `carga_mapa/terraform/laco.tf`). A leitura pede a função com 10 minutos de limite: com 120 segundos ela não
    pede página nenhuma, porque guarda 150 segundos para um pedido inteiro. Nenhum leitor grava ata, e as colunas de
    adesão e do endereço do documento estão vazias.
-2. **A marca que liga uma publicação a um produto nosso, ao treinamento de IA ou à área de tecnologia.** Nada liga
-   compra a produto, e a tabela `compra` não tem coluna de produto.
+2. **A marca de produto na nuvem, o recálculo por comando e a marca da área de tecnologia.** A marca de produto existe
+   no código desde 08/12/2026 (lista 1.4), e o treinamento de IA entrou nela como o produto `treino_ia`. Ela ainda não
+   roda na nuvem: faltam a mudança de banco número 8, a permissão e o pacote novo da função do banco, e a gravação
+   depende das mesmas chaves desligadas dos itens 1 e 4. Nenhum comando e nenhuma operação da nuvem chama o recálculo,
+   então trocar um termo no catálogo só muda a marca das publicações gravadas depois da troca. A marca não olha quem
+   compra o produto (prefeitura ou Câmara) nem a etapa da publicação, e a tabela `compra` continua sem produto. A
+   marca da área de tecnologia não existe, e os termos dela ainda não têm bloco no catálogo.
 3. **A resposta pronta por prefeitura e por Câmara.** É a consulta guardada no banco que diz quem ainda não tem contrato
    de produto nosso.
 4. **O registro de leitura na nuvem e nas outras fontes.** A tabela `leitura_fonte` existe desde 08/12/2026 e o leitor
@@ -171,10 +193,13 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
     de contrato. A única fonte de compra é o Portal Nacional.
 12. **A nota de prioridade e a onda de cada cidade.** As colunas `nota` e `onda` da tabela `municipio` existem e
     estavam vazias nas 5.571 cidades em 08/12/2026.
-13. **Uma regra que espera decisão do Ramon.** É a lista dos produtos que contam como nossos na marca. A medição de
-    termos de busca de 02/12/2026 foi feita com critério que não era dele e não vale como regra. A outra regra que
-    esperava foi decidida em 08/12/2026: a base guarda todo contrato público lido, e o que é da área de tecnologia
-    vira marca.
+13. **A conferência dos termos pelo Ramon.** Os 111 termos do catálogo entraram como sugestão de programa, com
+    `conferido = false`, e nenhum foi conferido por ele. As condições dos 29 termos com `entra_com_condicao` (a palavra
+    que acompanha, a que exclui e o tipo de evidência) foram tiradas do texto de cada sugestão. O produto
+    `redacao_legislativa` tem 3 termos, os três com `nao_entra`, e os produtos `crm` e `repositorio` não têm termo.
+    Por isso esses três produtos não marcam nada. As duas regras que esperavam foram decididas em 08/12/2026: os
+    produtos que contam como nossos são os 27 do catálogo, e a base guarda todo contrato público lido, com marca no
+    que é da área de tecnologia. A medição de termos de busca de 02/12/2026 continua sem valer como regra.
 14. **O resto do sistema nestas duas listas.** O envio, a porta única do modelo de IA, o Instagram, o preço de disputa
     e a carga das fontes de pessoa ainda não estão listados aqui. Até entrarem, o mapa dessas partes está no
     `README.md`, em `docs/arquitetura.md`, em `docs/banco_de_dados.md` e em `carga_mapa/README.md`.
@@ -188,6 +213,9 @@ muda o padrão em `carga_mapa/terraform/variables.tf`.
     porque o Terraform precisa disso. Falta o teto (permissions boundary) que limita o que essas políticas dão.
 19. **A publicação que confere a CI do commit já fundido.** O workflow começa no push, junto com a CI do mesmo
     commit. A PR só entra com a CI verde, e nada confere de novo a CI da linha principal antes de publicar.
+20. **A ordem de prioridade que usa a evidência da marca.** A marca guarda se o termo é do produto específico, de um
+    pacote maior, da versão sem IA ou do serviço feito por gente. Nenhum programa lê esse campo, e as classes de
+    prioridade ainda não existem.
 
 ## 3. Como o teste segura este documento
 

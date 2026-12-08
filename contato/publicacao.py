@@ -12,6 +12,8 @@ O que acontece:
 2- a leitura é uma linha do registro de leitura: a fonte, a lista, o pedaço (o dia) e quantas publicações a fonte disse
    ter. Quem conta as gravadas é o banco, na hora de escrever a linha: as publicações daquela fonte, etapa e
    modalidade com publicada_em naquele dia. A primeira_leitura_em fica a da primeira vez, e o lido_em é o de agora.
+3- na mesma transação da publicação entra a marca de produto dela (contato/marca.py, migração 0008): uma linha em
+   publicacao_produto por produto do catálogo que o objeto cita, com o termo que casou e o tipo de evidência.
 Saída: quantas publicações foram gravadas, e as linhas do registro como ficaram, com o total gravado. Um item fora da
 regra recusa a lista inteira com PedidoInvalido, e nada entra.
 """
@@ -22,7 +24,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from contato import db
+from contato import db, marca
 
 ETAPAS = ("compra", "contrato", "ata")
 CAMPOS_CHAVE = ("fonte", "chave_origem", "etapa")
@@ -116,6 +118,7 @@ def gravar(con: db.Conexao, publicacoes: Any) -> int:
     agora = db.agora_iso()
     with db.escrever(con), con.cursor() as cursor:
         cursor.executemany(_GRAVAR, [(*(linha[c] for c in CAMPOS), agora, agora) for linha in linhas])
+        marca.gravar(cursor, linhas, agora)  # a marca de produto de cada publicação, na mesma transação (migração 0008)
     return len(linhas)
 
 

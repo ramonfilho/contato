@@ -24,6 +24,29 @@
 # catálogo entra aqui ou fica de fora por escolha, e o teste de tests/test_fila.py compara as duas listas. O produto
 # com ativo = false fica nesta lista sem efeito (config.produtos_com_trava devolve só os ativos, 12 desde 07/12/2026),
 # para a trava voltar junto quando ele voltar.
+# A captação e a venda leem o mesmo catálogo (08/12/2026). O bloco com venda = false é produto que a captação já
+# conhece e a venda por mensagem ainda não usa: config.produtos() não o devolve, então nada muda em oportunidade, em
+# mensagem nem na trava abaixo, e config.produtos_da_captacao() devolve todos os blocos. Para o produto entrar na venda
+# por mensagem, apague a linha venda = false do bloco, escreva o campo implantacao e decida a trava dele. Os blocos com
+# venda = false ficam no trecho gerado, no fim do arquivo, com o campo origem dizendo de onde o produto veio.
+#
+# Os termos de busca de cada produto (08/12/2026) ficam em [[produtos.<id>.termos]], também no fim do arquivo. A marca
+# de produto (contato/marca.py) lê esses termos e grava, para cada publicação, qual produto o objeto cita. Os campos:
+#   termo          o que precisa estar escrito no objeto, como palavra inteira. Acento e maiúscula não contam, então
+#                  "URA" casa com "sistema de URA" e não casa com "procuradoria".
+#   variantes      outras formas de escrever o mesmo termo (plural, junto ou separado). Opcional.
+#   veredito       "entra", "entra_com_condicao" ou "nao_entra". O termo com "nao_entra" fica escrito e não marca nada.
+#   evidencia      o tipo de evidência que a marca copia: "especifico" (o objeto é o produto), "pacote" (o produto vem
+#                  dentro de um sistema maior), "sem_ia" (a versão comum, sem inteligência artificial) ou
+#                  "servico_de_gente" (o serviço feito por pessoas). Nenhum deles tira o órgão da lista de captação.
+#   acompanhantes  o termo só casa quando o objeto traz pelo menos uma destas palavras. Elas casam pelo começo da
+#                  palavra, então "sistema" vale para "sistemas". Opcional.
+#   excluem        o termo não casa quando o objeto traz uma destas palavras, também pelo começo. Opcional.
+#   conferido      false enquanto o veredito for sugestão de agente, e true depois que o Ramon conferir.
+#   motivo         o que a medição leu nos contratos para sugerir o veredito.
+# Os vereditos de hoje vieram da medição de 08/12/2026 no Portal Nacional de Contratações Públicas, carregados por
+# scripts/carrega_termos.py, e nenhum foi conferido. Mudar um veredito é editar a linha dele aqui.
+
 [trava_da_venda]
 produtos = [
   "atendimento", "ouvidoria", "contribuinte", "lembrete_consulta", "saae", "camara", "rpps", "transitolandia",
@@ -39,7 +62,7 @@ implantacao = "Cada sistema já vem com o curso de treinamento de como usar, den
 [produtos.ouvidoria]
 nome = "Ouvidoria, e-SIC e pesquisa de satisfação"
 secao_v2 = "3.2"
-quem_compra = ["prefeitura"]
+quem_compra = ["prefeitura", "camara"]  # 08/12/2026: a Câmara também compra
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.contribuinte]
@@ -86,14 +109,18 @@ secao_v2 = "3.9"
 quem_compra = ["prefeitura", "camara", "saae", "fundo_saude"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
+# 08/12/2026: a ata e a redação legislativa são duas entradas. Este bloco fica com a ata, com o identificador de
+# sempre, e a redação é o bloco redacao_legislativa, no fim do arquivo. O nome de antes era "Ata, transcrição e redação
+# legislativa da Câmara por IA".
 [produtos.ata_legislativa]
-nome = "Ata, transcrição e redação legislativa da Câmara por IA"
+nome = "Ata da sessão"
 secao_v2 = "3.10"
 quem_compra = ["camara"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.protocolo]
 nome = "Plataforma de atendimento, protocolo e processo digital"
+tambem_chamado = ["Processo Eletrônico"]  # 08/12/2026: é o mesmo produto, com os dois nomes
 secao_v2 = "3.11"
 quem_compra = ["prefeitura", "camara"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
@@ -109,3 +136,900 @@ nome = "Assistente do servidor (IA interna)"
 secao_v2 = "3.13"
 quem_compra = ["prefeitura", "camara"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
+
+# ==== INÍCIO DO TRECHO GERADO por scripts/carrega_termos.py: produtos da captação e termos de busca ====
+# Gerado da medição de 08/12/2026. Daqui para baixo o arquivo se edita à mão, e o cabeçalho explica os campos.
+
+[produtos.redacao_legislativa]
+nome = "Redação legislativa"
+quem_compra = ["camara"]
+venda = false
+origem = "catálogo de hoje"
+
+[produtos.processo_legislativo]
+nome = "Processo Legislativo (no lugar do SAPL)"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 2.1) e proposta de Pedro Leopoldo"
+
+[produtos.papel_zero]
+nome = "Papel Zero"
+quem_compra = ["camara"]
+venda = false
+origem = "site das Câmaras (cartão 06), portfólio das Câmaras (item 1.1) e propostas de Augusto de Lima e de Pedro Leopoldo"
+
+[produtos.treino_ia]
+nome = "Treinamento de IA para vereadores e servidores"
+quem_compra = ["camara"]
+venda = false
+origem = "site das Câmaras (cartão 07), portfólio das Câmaras (item 3.2) e proposta de Augusto de Lima"
+
+[produtos.emendas]
+nome = "Portal de transparência das emendas"
+quem_compra = ["camara"]
+venda = false
+origem = "site das Câmaras (cartão 08) e proposta de Campo Belo"
+
+[produtos.crm]
+nome = "CRM para vereadores"
+quem_compra = ["camara"]
+venda = false
+origem = "site das Câmaras (cartão 09) e portfólio das Câmaras (item 5.3)"
+
+[produtos.redes]
+nome = "Leitura das redes sociais"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 1.9)"
+
+[produtos.site]
+nome = "Site da Câmara (no lugar do Portal Modelo do Interlegis)"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 2.2)"
+
+[produtos.hospedagem]
+nome = "Hospedagem dos sistemas da Câmara, com backup e suporte"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 2.3)"
+
+[produtos.email]
+nome = "E-mail da Câmara (no lugar do E-mail Legislativo)"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 2.4)"
+
+[produtos.participacao]
+nome = "Participação do cidadão (no lugar do E-Democracia)"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 2.5)"
+
+[produtos.gabinete]
+nome = "Gestão de gabinete (no lugar do SAAP)"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 2.6)"
+
+[produtos.repositorio]
+nome = "Repositório de propostas"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 5.1)"
+
+[produtos.automacao]
+nome = "IA para automação de tarefas do gabinete"
+quem_compra = ["camara"]
+venda = false
+origem = "portfólio das Câmaras (item 5.2)"
+
+# Atendimento ao cidadão no WhatsApp e no portal (atendimento)
+[[produtos.atendimento.termos]]
+termo = "chatbot"
+variantes = ["chatbots", "chat bot"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os objetos lidos são sistema de atendimento por chatbot"
+
+[[produtos.atendimento.termos]]
+termo = "assistente virtual"
+variantes = ["assistentes virtuais"]
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["atendimento", "WhatsApp"]
+conferido = false
+motivo = "um dos lidos é licença do Copilot, então ele fica só quando o objeto também fala de atendimento ou de WhatsApp"
+
+[[produtos.atendimento.termos]]
+termo = "atendimento virtual"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são aluguel de imóvel e certificado para um posto de atendimento virtual"
+
+[[produtos.atendimento.termos]]
+termo = "atendimento via whatsapp"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são programa de atendimento pelo WhatsApp"
+
+[[produtos.atendimento.termos]]
+termo = "atendimento digital"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["chatbot", "WhatsApp"]
+conferido = false
+motivo = "um dos lidos é plataforma de processo digital, então ele fica só quando o objeto também diz chatbot ou WhatsApp"
+
+[[produtos.atendimento.termos]]
+termo = "atendente virtual"
+variantes = ["atendentes virtuais"]
+veredito = "nao_entra"
+conferido = false
+motivo = "a busca devolveu 0 contratos"
+
+[[produtos.atendimento.termos]]
+termo = "omnichannel"
+variantes = ["omnicanal"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são solução de atendimento em vários canais com WhatsApp"
+
+[[produtos.atendimento.termos]]
+termo = "atendimento automatizado"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são atendimento automatizado pelo WhatsApp"
+
+# Atendimento da Câmara Municipal (camara)
+[[produtos.camara.termos]]
+termo = "chatbot"
+variantes = ["chatbots", "chat bot"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é acerto e o outro é um pacote de comunicação que traz o chatbot"
+
+[[produtos.camara.termos]]
+termo = "assistente virtual"
+variantes = ["assistentes virtuais"]
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["atendimento", "WhatsApp"]
+conferido = false
+motivo = "um dos lidos é licença do Copilot, a mesma condição da prefeitura"
+
+[[produtos.camara.termos]]
+termo = "atendimento via whatsapp"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos novos são acerto"
+
+# Central de voz com IA (telefone) (central_voz)
+[[produtos.central_voz.termos]]
+termo = "atendimento telefônico automatizado"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o único contrato cita o robô de voz dentro de um pacote maior"
+
+[[produtos.central_voz.termos]]
+termo = "atendimento telefônico"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são rede de ramais e número de telefone"
+
+[[produtos.central_voz.termos]]
+termo = "serviço de telefonista"
+veredito = "nao_entra"
+conferido = false
+motivo = "nenhum dos lidos traz o termo escrito, porque a busca casa as palavras soltas"
+
+[[produtos.central_voz.termos]]
+termo = "recepcionista"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são mão de obra terceirizada, e na planilha de preço você decidiu que contrato feito por pessoas entra, então aqui a escolha é sua"
+
+[[produtos.central_voz.termos]]
+termo = "agente de voz"
+veredito = "nao_entra"
+conferido = false
+motivo = "a busca devolveu 0 contratos"
+
+[[produtos.central_voz.termos]]
+termo = "voicebot"
+veredito = "nao_entra"
+conferido = false
+motivo = "a busca devolveu 0 contratos"
+
+[[produtos.central_voz.termos]]
+termo = "central de atendimento"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são suporte de informática e compra de periféricos"
+
+[[produtos.central_voz.termos]]
+termo = "unidade de resposta audível"
+veredito = "entra_com_condicao"
+evidencia = "sem_ia"
+conferido = false
+motivo = "os lidos são central telefônica com a resposta gravada comum, sem IA, e ele fica se você contar essa central como o mesmo produto"
+
+[[produtos.central_voz.termos]]
+termo = "URA"
+veredito = "entra_com_condicao"
+evidencia = "sem_ia"
+conferido = false
+motivo = "um erro veio de texto com acento quebrado e os outros são central telefônica comum, a mesma condição do termo por extenso"
+
+# Ouvidoria, e-SIC e pesquisa de satisfação (ouvidoria)
+[[produtos.ouvidoria.termos]]
+termo = "ouvidoria"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["sistema", "software", "licença"]
+conferido = false
+motivo = "os lidos são um pacote maior e um curso, então ela fica só junto de sistema, software ou licença"
+
+[[produtos.ouvidoria.termos]]
+termo = "serviço de informação ao cidadão"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 8 lidos, 2 são o produto e 6 são pacote maior (portal de transparência, site ou sistema administrativo com o e-SIC dentro), então ele entra com prioridade menor quando vem só como módulo"
+
+[[produtos.ouvidoria.termos]]
+termo = "e-SIC"
+variantes = ["esic"]
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 4 lidos, 1 é o produto e 3 são pacote maior (sistema de gestão inteiro com o e-SIC dentro), então ele entra com prioridade menor quando vem só como módulo"
+
+[[produtos.ouvidoria.termos]]
+termo = "acesso à informação"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos novos são manutenção de site que cita a lei"
+
+[[produtos.ouvidoria.termos]]
+termo = "sistema de ouvidoria"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 10 lidos, 3 são o produto e 7 são pacote maior (site, portal e transparência com a ouvidoria dentro), então ele entra com prioridade menor quando vem só como módulo"
+
+[[produtos.ouvidoria.termos]]
+termo = "software de ouvidoria"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são software de ouvidoria"
+
+[[produtos.ouvidoria.termos]]
+termo = "pesquisa de satisfação"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são pesquisa feita por empresa, sem sistema"
+
+# Módulo do contribuinte (Fazenda) (contribuinte)
+[[produtos.contribuinte.termos]]
+termo = "atendimento ao contribuinte"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são aluguel de imóvel e um sistema tributário maior"
+
+[[produtos.contribuinte.termos]]
+termo = "portal do contribuinte"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 10 lidos, 2 são o produto e 8 são sistema tributário ou de gestão com o portal do contribuinte como módulo, então ele entra com prioridade menor quando vem só como módulo"
+
+[[produtos.contribuinte.termos]]
+termo = "autoatendimento do contribuinte"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o único contrato com o termo é acerto"
+
+[[produtos.contribuinte.termos]]
+termo = "serviços ao contribuinte"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o único contrato com o termo é acerto"
+
+# Plataforma do contribuinte e cobrança (IPTU, ISS e dívida ativa) (plataforma_contribuinte)
+[[produtos.plataforma_contribuinte.termos]]
+termo = "dívida ativa"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são banco arrecadador e Correios"
+
+[[produtos.plataforma_contribuinte.termos]]
+termo = "cobrança da dívida ativa"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são licença de sistema de cobrança"
+
+[[produtos.plataforma_contribuinte.termos]]
+termo = "recuperação de créditos"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são crédito previdenciário e advocacia"
+
+[[produtos.plataforma_contribuinte.termos]]
+termo = "cobrança administrativa"
+veredito = "entra_com_condicao"
+evidencia = "servico_de_gente"
+conferido = false
+motivo = "um lido é serviço de cobrança feito por empresa e o outro é consulta ao SPC, e ele fica se você contar serviço de cobrança sem sistema"
+
+# Lembrete e confirmação de consulta (Saúde) (lembrete_consulta)
+[[produtos.lembrete_consulta.termos]]
+termo = "confirmação de consulta"
+variantes = ["confirmação de consultas"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o único contrato do Portal é o produto"
+
+[[produtos.lembrete_consulta.termos]]
+termo = "agendamento de consultas"
+variantes = ["agendamento de consulta"]
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são assessoria de saúde feita por pessoas"
+
+[[produtos.lembrete_consulta.termos]]
+termo = "absenteísmo"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são medicina do trabalho dos servidores"
+
+[[produtos.lembrete_consulta.termos]]
+termo = "lembrete de consulta"
+variantes = ["lembrete de consultas", "lembretes de consultas", "lembretes de consulta"]
+veredito = "nao_entra"
+conferido = false
+motivo = "a busca devolveu 0 contratos com essa escrita, e o único contrato do produto escreve lembretes e confirmação de consultas"
+
+[[produtos.lembrete_consulta.termos]]
+termo = "confirmação de agendamento"
+veredito = "nao_entra"
+conferido = false
+motivo = "nenhum dos lidos traz o termo escrito"
+
+# Atendimento do SAAE (água e esgoto) (saae)
+[[produtos.saae.termos]]
+termo = "~SAAE atendimento"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são compras comuns do serviço de água"
+
+[[produtos.saae.termos]]
+termo = "autoatendimento"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são totens"
+
+[[produtos.saae.termos]]
+termo = "agência virtual"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "os lidos são sistema comercial de água que traz a agência virtual como módulo, e ele fica se módulo de sistema maior contar"
+
+[[produtos.saae.termos]]
+termo = "segunda via de conta"
+variantes = ["segunda via de contas", "2ª via de conta", "segunda via da conta"]
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são talões impressos"
+
+# Atendimento do instituto de previdência (RPPS) (rpps)
+[[produtos.rpps.termos]]
+termo = "gestão previdenciária"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são consultoria de certificação e censo"
+
+[[produtos.rpps.termos]]
+termo = "~RPPS atendimento"
+veredito = "nao_entra"
+conferido = false
+motivo = "as duas palavras soltas não acharam o produto nos lidos"
+
+[[produtos.rpps.termos]]
+termo = "atendimento ao segurado"
+veredito = "nao_entra"
+conferido = false
+motivo = "nenhum dos lidos traz o termo escrito"
+
+[[produtos.rpps.termos]]
+termo = "portal do segurado"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "o único contrato é um sistema de gestão do instituto que traz o portal do segurado como módulo"
+
+# Transitolândia (produto da Engetran, representado pela Bring Data) (transitolandia)
+[[produtos.transitolandia.termos]]
+termo = "Transitolândia"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os dois contratos do Portal são o produto"
+
+[[produtos.transitolandia.termos]]
+termo = "educação para o trânsito"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["circuito", "minicidade", "escolinha"]
+conferido = false
+motivo = "um dos lidos é material de consumo, então ele fica junto de circuito, minicidade ou escolinha"
+
+[[produtos.transitolandia.termos]]
+termo = "minicidade"
+variantes = ["mini cidade", "minicidades"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são compra de minicidade de trânsito"
+
+# Plataforma de atendimento, protocolo e processo digital (inclui o Processo Eletrônico) (protocolo)
+[[produtos.protocolo.termos]]
+termo = "processo administrativo eletrônico"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["sistema", "aplicativo", "licença"]
+conferido = false
+motivo = "um dos lidos é só o número de um processo, então ele fica junto de sistema, aplicativo ou licença"
+
+[[produtos.protocolo.termos]]
+termo = "protocolo eletrônico"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é a plataforma e o outro é o sistema de acesso à informação que cita o protocolo"
+
+[[produtos.protocolo.termos]]
+termo = "protocolo digital"
+veredito = "nao_entra"
+conferido = false
+motivo = "dos 10 lidos, 8 são só o número de um protocolo de empenho ou de processo escrito no texto e 2 são pacote maior, nenhum é a plataforma"
+
+[[produtos.protocolo.termos]]
+termo = "processo digital"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são número de processo"
+
+[[produtos.protocolo.termos]]
+termo = "tramitação eletrônica"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["sistema", "plataforma", "licença"]
+conferido = false
+motivo = "dos 11 lidos, 5 são plataforma de tramitação e 5 são curso, organização de documentos ou capacitação, então ele fica só junto de sistema, plataforma ou licença"
+
+# Assistente do servidor (IA interna) (assistente_servidor)
+[[produtos.assistente_servidor.termos]]
+termo = "inteligência artificial generativa"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são licença de ferramenta de IA"
+
+[[produtos.assistente_servidor.termos]]
+termo = "inteligência artificial"
+veredito = "nao_entra"
+conferido = false
+motivo = "sozinho ele trouxe plataforma de compras e pacote de serviços, e é o termo largo que você descartou em 02/12"
+
+[[produtos.assistente_servidor.termos]]
+termo = "assistente jurídico"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["inteligência artificial"]
+conferido = false
+motivo = "dos 10 lidos, 3 são assistente virtual de IA, 2 são pessoa que assiste advogado e 5 são plataforma de jurisprudência (Jusbrasil) com o assistente de IA como módulo, então ele fica só junto de inteligência artificial"
+
+[[produtos.assistente_servidor.termos]]
+termo = "documentos legislativos"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["inteligência artificial"]
+conferido = false
+motivo = "um dos lidos é sistema de guarda de documentos, então ele fica junto de inteligência artificial"
+
+[[produtos.assistente_servidor.termos]]
+termo = "IA generativa"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["licença", "assistente"]
+conferido = false
+motivo = "os lidos são um pacote maior e um módulo de outro sistema, então ele fica junto de licença ou assistente"
+
+[[produtos.assistente_servidor.termos]]
+termo = "ChatGPT"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são licença do ChatGPT"
+
+[[produtos.assistente_servidor.termos]]
+termo = "Copilot"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 10 lidos, 3 são licença de IA, 1 é notebook com tecla Copilot e 6 são pacote de licenças Microsoft ou de software com o Copilot dentro, então ele entra com prioridade menor"
+
+[[produtos.assistente_servidor.termos]]
+termo = "modelo de linguagem"
+variantes = ["modelos de linguagem"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é IA generativa por assinatura e o outro não deixa decidir"
+
+[[produtos.assistente_servidor.termos]]
+termo = "assistente de inteligência artificial"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é acerto e o outro é módulo de um sistema de saúde"
+
+# Ata da sessão (ata_legislativa)
+[[produtos.ata_legislativa.termos]]
+termo = "degravação"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são degravação das sessões"
+
+[[produtos.ata_legislativa.termos]]
+termo = "transcrição das sessões"
+variantes = ["transcrição de sessões", "transcrição da sessão", "transcrição de sessão"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são transmissão e transcrição das sessões"
+
+[[produtos.ata_legislativa.termos]]
+termo = "taquigrafia"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são mouse e fone para o setor de taquigrafia"
+
+[[produtos.ata_legislativa.termos]]
+termo = "atas das sessões"
+variantes = ["ata das sessões", "atas de sessões", "ata da sessão"]
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são encadernação das atas"
+
+[[produtos.ata_legislativa.termos]]
+termo = "transcrição de áudio"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são transcrição de áudio das sessões"
+
+# Redação legislativa (redacao_legislativa)
+[[produtos.redacao_legislativa.termos]]
+termo = "redação legislativa"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são manual de redação legislativa"
+
+[[produtos.redacao_legislativa.termos]]
+termo = "revisão de textos"
+variantes = ["revisão de texto"]
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são revisão de texto e serviço de comunicação"
+
+[[produtos.redacao_legislativa.termos]]
+termo = "elaboração de proposições"
+variantes = ["elaboração das proposições"]
+veredito = "nao_entra"
+conferido = false
+motivo = "dos 10 lidos, só 1 é o produto, 8 são assessoria jurídica de pessoa, curso ou notebook e 1 não deixa decidir"
+
+# Processo Legislativo (no lugar do SAPL) (processo_legislativo)
+[[produtos.processo_legislativo.termos]]
+termo = "processo legislativo eletrônico"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são sistema de Câmara com o processo legislativo"
+
+[[produtos.processo_legislativo.termos]]
+termo = "sistema legislativo"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 11 lidos, 3 são o produto, 2 são outra coisa e 6 são pacote maior (site, e-mail, votação, transmissão), então ele entra com prioridade menor quando vem só como módulo"
+
+[[produtos.processo_legislativo.termos]]
+termo = "SAPL"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+excluem = ["notebook", "tablet", "aquisição de equipamento"]
+conferido = false
+motivo = "os lidos são compra de notebook e tablet para usar o SAPL, então ele fica só sem aquisição de equipamento"
+
+[[produtos.processo_legislativo.termos]]
+termo = "sistema de apoio ao processo legislativo"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+excluem = ["notebook", "tablet", "aquisição de equipamento"]
+conferido = false
+motivo = "os lidos são a mesma compra de equipamento do SAPL"
+
+[[produtos.processo_legislativo.termos]]
+termo = "gestão legislativa"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é sistema de gestão legislativa e o outro não deixa decidir"
+
+# Papel Zero (papel_zero)
+[[produtos.papel_zero.termos]]
+termo = "gestão eletrônica de documentos"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são licença e serviço de gestão eletrônica de documentos"
+
+[[produtos.papel_zero.termos]]
+termo = "digitalização de documentos"
+variantes = ["digitalização de documento", "digitalização dos documentos"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é digitalização para a Câmara e o outro é digitalização de prestação de contas"
+
+[[produtos.papel_zero.termos]]
+termo = "digitalização de acervo"
+variantes = ["digitalização do acervo", "digitalização de acervos"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são digitalização do acervo"
+
+[[produtos.papel_zero.termos]]
+termo = "gestão documental"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são sistema de gestão documental"
+
+# Treinamento de IA para vereadores e servidores (treino_ia)
+[[produtos.treino_ia.termos]]
+termo = "capacitação em inteligência artificial"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o contrato de Câmara com o termo é o curso"
+
+[[produtos.treino_ia.termos]]
+termo = "curso de inteligência artificial"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são curso de IA"
+
+[[produtos.treino_ia.termos]]
+termo = "treinamento em inteligência artificial"
+veredito = "nao_entra"
+conferido = false
+motivo = "a busca devolveu 0 contratos de Câmara"
+
+[[produtos.treino_ia.termos]]
+termo = "inteligência artificial"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos novos são câmera de segurança e módulo de ata"
+
+# Portal de transparência das emendas (emendas)
+[[produtos.emendas.termos]]
+termo = "emendas impositivas"
+variantes = ["emenda impositiva"]
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são curso"
+
+[[produtos.emendas.termos]]
+termo = "emendas parlamentares"
+variantes = ["emenda parlamentar"]
+veredito = "nao_entra"
+conferido = false
+motivo = "um lido é curso e o outro não deixa decidir"
+
+[[produtos.emendas.termos]]
+termo = "gestão de emendas"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é licença de software de gestão de emendas e o outro é consultoria"
+
+# CRM para vereadores (crm): sem termo. Nenhum dos 2 termos medidos passou.
+
+# Leitura das redes sociais (redes)
+[[produtos.redes.termos]]
+termo = "monitoramento de redes sociais"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são monitoramento de redes sociais"
+
+[[produtos.redes.termos]]
+termo = "monitoramento de mídias sociais"
+veredito = "nao_entra"
+conferido = false
+motivo = "nenhum dos lidos traz o termo escrito"
+
+[[produtos.redes.termos]]
+termo = "análise de sentimento"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o único contrato é plataforma com IA que lê o sentimento"
+
+# Site da Câmara (no lugar do Portal Modelo do Interlegis) (site)
+[[produtos.site.termos]]
+termo = "site institucional"
+variantes = ["sítio institucional", "sites institucionais"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "um lido é hospedagem e manutenção do site e o outro é gestão de conteúdo"
+
+[[produtos.site.termos]]
+termo = "portal institucional"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são portal institucional da Câmara"
+
+[[produtos.site.termos]]
+termo = "sítio eletrônico"
+variantes = ["sítios eletrônicos"]
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["hospedagem", "manutenção", "desenvolvimento"]
+conferido = false
+motivo = "um dos lidos é serviço de compilação de leis ligado ao site, então ele fica junto de hospedagem, manutenção ou desenvolvimento"
+
+# Hospedagem dos sistemas da Câmara, com backup e suporte (hospedagem)
+[[produtos.hospedagem.termos]]
+termo = "hospedagem de site"
+variantes = ["hospedagem de sites", "hospedagem do site", "hospedagem de website"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são hospedagem do site"
+
+[[produtos.hospedagem.termos]]
+termo = "hospedagem de sistemas"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são hospedagem de sistemas"
+
+[[produtos.hospedagem.termos]]
+termo = "hospedagem em nuvem"
+veredito = "entra_com_condicao"
+evidencia = "pacote"
+conferido = false
+motivo = "dos 10 lidos, 1 é hospedagem dos sistemas da Câmara e 9 são software de gestão com a hospedagem em nuvem como item do pacote, então ele entra com prioridade menor"
+
+# E-mail da Câmara (no lugar do E-mail Legislativo) (email)
+[[produtos.email.termos]]
+termo = "e-mail institucional"
+variantes = ["email institucional", "e-mails institucionais"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são hospedagem de e-mail institucional"
+
+[[produtos.email.termos]]
+termo = "correio eletrônico"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["hospedagem", "contas", "serviço de"]
+conferido = false
+motivo = "um dos lidos é boletim enviado por e-mail, então ele fica junto de hospedagem, contas ou serviço de"
+
+[[produtos.email.termos]]
+termo = "contas de e-mail"
+variantes = ["conta de e-mail", "contas de email", "contas de e-mails"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são contas de e-mail com site"
+
+[[produtos.email.termos]]
+termo = "Google Workspace"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "os lidos são licença do Google Workspace"
+
+# Participação do cidadão (no lugar do E-Democracia) (participacao)
+[[produtos.participacao.termos]]
+termo = "participação popular"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são curso e material didático"
+
+[[produtos.participacao.termos]]
+termo = "participação cidadã"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["plataforma", "portal", "sistema"]
+conferido = false
+motivo = "dos 10 lidos, 4 são plataforma de participação, 5 são curso ou serviço de comunicação pública e 1 é pacote maior, então ele fica só junto de plataforma, portal ou sistema"
+
+# Gestão de gabinete (no lugar do SAAP) (gabinete)
+[[produtos.gabinete.termos]]
+termo = "gestão de gabinete"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+acompanhantes = ["software", "sistema"]
+conferido = false
+motivo = "um dos lidos é curso, então ele fica junto de software ou sistema"
+
+[[produtos.gabinete.termos]]
+termo = "gabinete digital"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "o único contrato é aplicativo de gabinete digital"
+
+[[produtos.gabinete.termos]]
+termo = "atividade parlamentar"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são justificativa de outra compra"
+
+[[produtos.gabinete.termos]]
+termo = "SAAP"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são um sistema de prestação de contas do Maranhão com a mesma sigla"
+
+# Repositório de propostas (repositorio): sem termo. Nenhum dos 2 termos medidos passou.
+
+# IA para automação de tarefas do gabinete (automacao)
+[[produtos.automacao.termos]]
+termo = "automação de processos"
+veredito = "entra_com_condicao"
+evidencia = "especifico"
+excluem = ["licitatório"]
+conferido = false
+motivo = "um dos lidos é software de licitação, então ele fica sem a palavra licitatório no objeto"
+
+[[produtos.automacao.termos]]
+termo = "automação de tarefas"
+veredito = "nao_entra"
+conferido = false
+motivo = "nenhum dos lidos traz o termo escrito"
+
+[[produtos.automacao.termos]]
+termo = "RPA"
+veredito = "nao_entra"
+conferido = false
+motivo = "os lidos são drone e placa de carro"
+
+# ==== FIM DO TRECHO GERADO por scripts/carrega_termos.py ====
