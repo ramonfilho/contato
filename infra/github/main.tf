@@ -176,7 +176,8 @@ locals {
       },
     ]
 
-    # O que o terraform plan lê. Nada aqui devolve dado de tabela, conteúdo de log nem valor de segredo.
+    # O que o terraform plan lê. Nada aqui devolve dado de tabela nem conteúdo de log. O único segredo ao alcance é a
+    # variável de ambiente da função da migração (a URL do dono do banco), pelo lambda:Get* das funções da carga.
     "leitura" = [
       {
         Sid = "DescreveSemDado", Effect = "Allow",
@@ -215,6 +216,20 @@ locals {
           "lambda:PutFunctionEventInvokeConfig", "lambda:UpdateFunctionEventInvokeConfig", "lambda:TagResource",
         ],
         Resource = local.funcoes
+      },
+      # A migração do banco (decisão de 08/12/2026): o workflow chama a função da rede privada, que abre o banco com
+      # o usuário dono. É a única função que o papel chama. A URL do dono fica na variável de ambiente dela, então o
+      # lambda:Get* da política de leitura mostra essa URL a este papel, que já roda código com ela ao publicar.
+      {
+        Sid      = "ChamaAMigracao", Effect = "Allow", Action = "lambda:InvokeFunction",
+        Resource = "arn:aws:lambda:${local.rc}:function:${var.prefixo}-migracao"
+      },
+      # A função do banco do contato fica fora do prefixo e fora do Terraform. O papel só troca o código dela e lê o
+      # estado da troca. Ele não chama a função nem muda a configuração dela.
+      {
+        Sid      = "PacoteDaFuncaoDoBanco", Effect = "Allow",
+        Action   = ["lambda:UpdateFunctionCode", "lambda:GetFunctionConfiguration"],
+        Resource = "arn:aws:lambda:${local.rc}:function:contato-venda-banco"
       },
       {
         Sid    = "DefinicaoDeTarefa", Effect = "Allow",

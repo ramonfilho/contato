@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch publicacao/migracao-na-vpc)
+
+- A mudança de estrutura do banco da nuvem passa a rodar na função `carga-mapa-migracao`, dentro da rede privada, no
+  mesmo lugar da rede que a função do banco. O workflow de publicação a chama depois do `terraform apply`, e a
+  publicação para quando ela responde com erro (`contato/lambdas/migracao.py` e `carga_mapa/terraform/migracao.tf`).
+- A mesma chamada concede ao usuário restrito as permissões da carga, e o pacote que traz a mudança de banco de
+  02/12/2026 do ramo pausado é recusado antes de abrir o banco.
+- O workflow troca o pacote da função do banco (`contato-venda-banco`) depois da migração. O zip leva junto o
+  `carga_mapa/permissoes.py`.
+- A URL do usuário dono entra na função pelo `scripts/aws/segredo_migracao.sh`, do Mac, com login de administrador,
+  fora do Terraform e do GitHub.
+- O papel do GitHub ganha duas permissões: chamar a função da migração e trocar o código da função do banco.
+
 ## Sem tag, 08/12/2026 (branch publicacao/sujeito-imutavel)
 
 - O papel `github-publica-captacao` passa a conferir o sujeito imutável do token do GitHub, que traz o número do dono e
