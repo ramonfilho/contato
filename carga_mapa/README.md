@@ -174,6 +174,12 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
   usuário dono, `python -m carga_mapa.permissoes` com a URL do dono, o zip novo na Lambda `contato-venda-banco`
   (`scripts/aws/montar_pacote_lambda.sh venda`), e por último o `terraform apply` com `-var grava_publicacao=true` e
   `-target` na Lambda do laço, na regra `leitura_incompleta`, no alvo dela e na política do tópico de alerta.
+- **A lista de contratos (08/12/2026, ainda sem variável no Terraform).** A leitura de contratos fica atrás de
+  `CARGA_GRAVA_CONTRATOS` na função, que nasce desligada e só vale com a `CARGA_GRAVA_PUBLICACAO` ligada. A ordem de
+  subida dela: a migração 0007 no banco da venda, o zip novo na Lambda `contato-venda-banco`, a imagem nova do laço e,
+  por último, a chave. A migração vem antes do zip porque a função do banco nova grava as três colunas da 0007 em toda
+  publicação. O laço precisa do teto de 10 minutos: com 120 segundos ele não pede página de contrato, porque guarda
+  150 segundos para um pedido inteiro.
 - **O portão.** A migração 0006 desta versão é o arquivo `0006_publicacao.sql`. O arquivo `0006_contrato_publicado.sql`,
   do ramo local de 02/12/2026, não está na linha principal e não sobe junto.
 - **A primeira carga.** A tabela `publicacao` nasce vazia, então os 28 dias fechados da janela entram na releitura, do

@@ -108,6 +108,103 @@ def linhas(itens: list[dict], campo_hora: str) -> list[dict]:
     return list(por_chave.values())
 
 
+ETAPA_CONTRATO = "contrato"
+LISTA_CONTRATOS = "contrato"  # a lista de contratos não separa por modalidade, e o nome dela no registro é a etapa
+PAGINA_CONTRATO = "https://pncp.gov.br/app/contratos/{cnpj}/{ano}/{sequencial}"
+
+
+def _dia(texto: object) -> str | None:
+    """A data AAAA-MM-DD de um campo que o PNCP manda como data ou como data e hora, e nulo quando não é data."""
+    if not isinstance(texto, str) or len(texto) < 10:
+        return None
+    try:
+        return date.fromisoformat(texto[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _numero(valor: object) -> int | None:
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else None
+
+
+def linha_contrato(item: dict, campo_hora: str) -> dict:
+    """A linha da tabela publicacao para um contrato (ou empenho) da lista de contratos do PNCP.
+
+    O órgão, a unidade e a cidade saem dos mesmos campos da compra. O fornecedor só entra quando é pessoa jurídica,
+    para o nome de pessoa física nunca sair do leitor. O valor inicial vai para valor_estimado e o valor global para
+    valor_final. A chave_compra é o número de controle da compra de origem, e o link_fonte é a página do contrato no
+    Portal. A lista não traz modalidade, base legal, situação nem endereço de documento, e essas colunas ficam nulas."""
+    orgao = item.get("orgaoEntidade") or {}
+    unidade = item.get("unidadeOrgao") or {}
+    cnpj = _texto(orgao.get("cnpj"))
+    ano, sequencial = _numero(item.get("anoContrato")), _numero(item.get("sequencialContrato"))
+    empresa = item.get("tipoPessoa") == "PJ"
+    return {
+        "fonte": FONTE,
+        "chave_origem": str(item.get("numeroControlePNCP")),
+        "etapa": ETAPA_CONTRATO,
+        "cnpj_orgao": cnpj,
+        "orgao": _texto(orgao.get("razaoSocial")),
+        "esfera": _texto(orgao.get("esferaId")),
+        "poder": _texto(orgao.get("poderId")),
+        "unidade_codigo": _texto(unidade.get("codigoUnidade")),
+        "unidade": _texto(unidade.get("nomeUnidade")),
+        "uf": _texto(unidade.get("ufSigla")),
+        "ibge": _texto(unidade.get("codigoIbge")),
+        "municipio": _texto(unidade.get("municipioNome")),
+        "processo": _texto(item.get("processo")),
+        "modalidade": None,
+        "modalidade_nome": None,
+        "modo_disputa": None,
+        "amparo_legal": None,
+        "registro_preco": None,
+        "permite_adesao": None,
+        "objeto": _texto(item.get("objetoContrato")),
+        "valor_estimado": _valor(item.get("valorInicial")),
+        "valor_final": _valor(item.get("valorGlobal")),
+        "fornecedor_cnpj": _texto(item.get("niFornecedor")) if empresa else None,
+        "fornecedor": _texto(item.get("nomeRazaoSocialFornecedor")) if empresa else None,
+        "assinada_em": _dia(item.get("dataAssinatura")),
+        "vigencia_inicio": _dia(item.get("dataVigenciaInicio")),
+        "vigencia_fim": _dia(item.get("dataVigenciaFim")),
+        "situacao": None,
+        "cancelada": 0,
+        "publicada_em": compra._hora(item.get("dataPublicacaoPncp")),
+        "abre_em": None,
+        "encerra_em": None,
+        "plataforma": _texto(item.get("usuarioNome")),
+        "link_origem": None,
+        "documento_url": None,
+        "chave_compra": _texto(item.get("numeroControlePncpCompra")),
+        "link_fonte": (PAGINA_CONTRATO.format(cnpj=cnpj, ano=ano, sequencial=sequencial)
+                       if cnpj and ano is not None and sequencial is not None else None),
+        "tipo": _texto((item.get("tipoContrato") or {}).get("nome")),
+    }
+
+
+def linhas_contratos(itens: list[dict], campo_hora: str, uf: str | None = None) -> list[dict]:
+    """Uma linha por contrato com número de controle, e a última leitura de um número repetido vale.
+
+    A regra do órgão é a da leitura de compras: o Brasil inteiro, ou só a UF da configuração. Na compra a UF vai na
+    consulta. A lista de contratos não tem esse filtro, e por isso o corte por UF acontece aqui."""
+    por_chave: dict[str, dict] = {}
+    for item in itens:
+        if not item.get("numeroControlePNCP"):
+            continue
+        nova = linha_contrato(item, campo_hora)
+        if uf and nova["uf"] != uf:
+            continue
+        por_chave[nova["chave_origem"]] = nova
+    return list(por_chave.values())
+
+
+def leitura_contratos(dia: str, total_fonte: int | None) -> dict:
+    """A linha do registro de leitura de um dia da lista de contratos, que não separa por modalidade."""
+    iso = dia_iso(dia)
+    return {"fonte": FONTE, "lista": LISTA_CONTRATOS, "pedaco": iso, "etapa": ETAPA_CONTRATO, "modalidade": None,
+            "dia": iso, "total_fonte": total_fonte}
+
+
 def dia_iso(dia: str) -> str:
     """O dia AAAAMMDD do PNCP como AAAA-MM-DD, a forma do registro de leitura."""
     return f"{dia[:4]}-{dia[4:6]}-{dia[6:8]}"

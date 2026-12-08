@@ -29,7 +29,9 @@ CAMPOS_CHAVE = ("fonte", "chave_origem", "etapa")
 CAMPOS_TEXTO = ("cnpj_orgao", "orgao", "esfera", "poder", "unidade_codigo", "unidade", "uf", "ibge", "municipio",
                 "processo", "modalidade_nome", "modo_disputa", "amparo_legal", "objeto", "fornecedor_cnpj", "fornecedor",
                 "assinada_em", "vigencia_inicio", "vigencia_fim", "situacao", "publicada_em", "abre_em", "encerra_em",
-                "plataforma", "link_origem", "documento_url")
+                "plataforma", "link_origem", "documento_url",
+                # as três da migração 0007, que o contrato do PNCP enche e a compra deixa nulas
+                "chave_compra", "link_fonte", "tipo")
 CAMPOS_VALOR = ("valor_estimado", "valor_final")
 CAMPOS_MARCA = ("registro_preco", "permite_adesao", "cancelada")  # 0 ou 1, e a cancelada sem valor vale 0
 CAMPOS = (*CAMPOS_CHAVE, *CAMPOS_TEXTO, "modalidade", *CAMPOS_VALOR, *CAMPOS_MARCA)

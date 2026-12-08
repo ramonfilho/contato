@@ -31,13 +31,24 @@ O que acontece:
    continua de onde esta parou. O dia relido até o fim que continua abaixo espera 24 horas pela releitura seguinte, e
    o dia que continua abaixo dois dias depois de entrar na releitura vira o evento leitura.incompleta, que a regra do
    barramento manda ao tópico de alerta por e-mail, uma vez por dia.
+8- com a chave CARGA_GRAVA_CONTRATOS ligada junto com a do item 6 (08/12/2026), a rodada lê também a lista de contratos
+   do PNCP, depois de todo o trabalho das compras e só com o tempo que sobrou. O contrato não tem proposta aberta,
+   então ele não é lido nos dias abertos: o dia entra na conferência quando fecha, e a conferência dos contratos olha
+   365 dias para trás, do mais novo para o mais velho (é assim que os 12 meses passados entram). O mecanismo é o do
+   item 7, com a mesma regra de 98%, a mesma espera de 24 horas e o mesmo alerta, e muda o que a Lista diz: a rota, o
+   nome no registro (contrato), o teto de páginas por rodada (CARGA_PAGINAS_CONTRATOS) e o destino, que é só o arquivo
+   bruto e a tabela publicacao, com a etapa contrato. A leitura de contratos só pede página com mais de 150 s de
+   tempo na função, porque um pedido dessa lista leva até 119 s no pior caso.
 Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados,
 compras gravadas no banco, o atraso da fonte (agora menos a hora do item mais novo que o PNCP mostrou) e, quando a
 releitura rodou, o resumo dela em "releitura". Erro do PNCP ou da Lambda banco não mexe no cursor e faz a função
 terminar com erro, para o alarme do CloudWatch contar. O PNCP fora no meio da releitura só para a releitura.
 
-O que este laço não cobre: o dia fechado há mais de 30 dias. A reserva diária (reconciliar, chamada por
-fluxos/carga_diaria.yaml) relê o dia anterior pela rota atualizacao e guarda só o arquivo bruto, sem gravar no banco.
+O que este laço não cobre: o dia de compras fechado há mais de 30 dias e o dia de contratos fechado há mais de 365.
+A reserva diária (reconciliar, chamada por fluxos/carga_diaria.yaml) relê o dia anterior pela rota atualizacao e guarda
+só o arquivo bruto, sem gravar no banco. O contrato que muda depois de lido também fica de fora: a prorrogação não
+devolve o contrato à lista do dia em que ele foi publicado, e só aparece na lista por data de atualização, que este
+laço não lê (medido em 08/12/2026, em O_QUE_EXISTE.md).
 """
 from __future__ import annotations
 
@@ -73,6 +84,8 @@ class Config:
     funcao_banco: str = ""  # a Lambda banco do contato que grava as compras, e vazio não grava
     grava_publicacao: bool = False  # liga a tabela publicacao, o registro de leitura e a releitura dos dias incompletos
     paginas_releitura: int = 30  # o teto de páginas da releitura por rodada, além do tempo da função
+    grava_contratos: bool = False  # liga a leitura da lista de contratos, e só vale junto com grava_publicacao
+    paginas_contratos: int = 10  # a fatia de contratos por rodada: 10 páginas de 500 são até 5.000 contratos
 
 
 def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
@@ -87,6 +100,8 @@ def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
         funcao_banco=ambiente.get("CARGA_FUNCAO_BANCO", ""),
         grava_publicacao=ambiente.get("CARGA_GRAVA_PUBLICACAO", "") == "1",
         paginas_releitura=int(ambiente.get("CARGA_PAGINAS_RELEITURA", "30")),
+        grava_contratos=ambiente.get("CARGA_GRAVA_CONTRATOS", "") == "1",
+        paginas_contratos=int(ambiente.get("CARGA_PAGINAS_CONTRATOS", "10")),
     )
 
 
@@ -189,15 +204,45 @@ HORAS_ENTRE_RELEITURAS = 24  # o dia relido até o fim que continua abaixo esper
 HORAS_ENTRE_ALERTAS = 24  # o mesmo dia não vira e-mail mais de uma vez neste intervalo
 LOTE_RELEITURA = 10  # páginas por lote: cada lote é gravado e guarda o cursor antes do lote seguinte
 
+# A lista de contratos (08/12/2026). A conferência dela olha 12 meses para trás (decisão 870 do Ramon: "A primeira
+# versão lê 12 meses da lista de contratos"), e é por ela que o passado entra, sem script rodado à mão. O dia de semana
+# teve de 7.918 a 9.709 contratos nos 6 dias medidos, que são 16 a 20 páginas de 500.
+DIAS_CONFERIDOS_CONTRATOS = 365
+# Um pedido da lista de contratos levou de 17 a 43 s na medição e leva até 119 s no pior caso (pncp.py). A leitura de
+# contratos só pede página com mais do que isso de tempo na função, e os 30 s a mais são para gravar a página. Numa
+# função de 120 s ela nunca roda, e numa de 600 s cabem perto de 10 páginas por rodada.
+MARGEM_CONTRATOS_MS = 150_000
+
 
 def dias_da_rodada(agora: datetime) -> list[str]:
     """Hoje primeiro, depois ontem e anteontem, porque a compra de hoje é a que ainda aceita proposta."""
     return [(agora - timedelta(days=n)).strftime("%Y%m%d") for n in range(DIAS_ABERTOS + 1)]
 
 
-def dias_fechados(agora: datetime) -> list[date]:
+def dias_fechados(agora: datetime, conferidos: int = DIAS_CONFERIDOS) -> list[date]:
     """Os dias que saíram da janela aberta e ainda estão na conferência, do mais novo para o mais velho."""
-    return [agora.date() - timedelta(days=n) for n in range(DIAS_ABERTOS + 1, DIAS_CONFERIDOS + 1)]
+    return [agora.date() - timedelta(days=n) for n in range(DIAS_ABERTOS + 1, conferidos + 1)]
+
+
+@dataclass(frozen=True)
+class Lista:
+    """O que muda de uma lista do PNCP para a outra na conferência dos dias fechados (reler_incompletos)."""
+    rota: str  # a rota do PNCP, uma das chaves de pncp.CAMPO_HORA
+    modalidade: int  # a modalidade da lista, e 0 na lista de contratos, que não separa por modalidade
+    nome: str  # o nome da lista no registro de leitura
+    dias: int  # quantos dias para trás a conferência olha
+    paginas: int  # o teto de páginas por rodada
+    contratos: bool = False  # a lista de contratos grava só o bruto e a tabela publicacao, sem evento e sem compra
+
+
+def lista_de_compras(cfg: Config, modalidade: int) -> Lista:
+    return Lista(rota=cfg.rota, modalidade=modalidade, nome=publicacao.lista_de(modalidade), dias=DIAS_CONFERIDOS,
+                 paginas=cfg.paginas_releitura)
+
+
+def lista_de_contratos(cfg: Config) -> Lista:
+    return Lista(rota=pncp.ROTA_CONTRATOS, modalidade=0, nome=publicacao.LISTA_CONTRATOS,
+                 dias=DIAS_CONFERIDOS_CONTRATOS, paginas=cfg.paginas_contratos, contratos=True)
 
 
 def completo(linha: dict | None) -> bool:
@@ -303,9 +348,31 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
     return resumo
 
 
+def _despachar_contratos(cfg: Config, dia: str, lido: dict, armazem, agora: datetime, banco, resumo: dict) -> None:
+    """Os contratos novos de um dia: o bruto e a tabela publicacao. Contrato não vira evento nem linha da tabela compra."""
+    if not lido["novos"]:
+        return
+    rota = pncp.ROTA_CONTRATOS
+    pacote = {"lido_em": agora.isoformat(timespec="seconds"), "rota": rota, "dia": dia, "itens": lido["novos"]}
+    armazem.gravar(arm.chave_bruta(rota, dia, 0, agora, lido["cursor"]["pagina"]),
+                   json.dumps(pacote, ensure_ascii=False).encode("utf-8"))
+    resumo["publicacoes"] += banco.gravar_publicacoes(
+        publicacao.linhas_contratos(lido["novos"], pncp.CAMPO_HORA[rota], cfg.uf))
+
+
+def _leitura(cfg: Config, lista: Lista, dia: str, total: int) -> dict:
+    """A linha do registro do dia. Com a UF na configuração o total do PNCP é do Brasil e não serve de régua."""
+    if lista.contratos:
+        return publicacao.leitura_contratos(dia, None if cfg.uf else total)
+    return publicacao.leitura(dia, lista.modalidade, total)
+
+
 def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
-                      tem_tempo: Callable[[], bool], gravador, banco) -> dict:
+                      tem_tempo: Callable[[], bool], gravador, banco, lista: Lista | None = None) -> dict:
     """A conferência e o conserto dos dias fechados: compara o registro de leitura e relê o dia abaixo de 98%.
+
+    Sem a Lista, a conferência é a da lista de compras da modalidade, com 30 dias. Com a Lista dos contratos
+    (lista_de_contratos), ela olha 365 dias e manda cada lote só para o bruto e para a tabela publicacao.
 
     Entra o registro dos dias fechados dos últimos 30 dias (leituras.ler) e o estado da releitura, guardado no armazém
     em estado/pncp_releitura_<rota>_<modalidade>.json: o cursor de cada dia em releitura, a hora em que cada dia foi
@@ -315,11 +382,11 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     linha do dia no registro e guarda o cursor. O teto de páginas da releitura e o tempo da rodada param o trabalho, e
     a rodada seguinte continua do cursor. O dia relido até o fim que continua abaixo espera 24 horas.
     Sai o resumo da releitura, com os dias mexidos, os dias que continuam abaixo e os dias que viraram alerta."""
-    lista = publicacao.lista_de(modalidade)
-    fechados = dias_fechados(agora)
+    lista = lista or lista_de_compras(cfg, modalidade)
+    fechados = dias_fechados(agora, lista.dias)
     isos = [data.isoformat() for data in fechados]
-    registro = {linha["dia"]: linha for linha in banco.ler_leituras(publicacao.FONTE, lista, isos[-1])}
-    chave_r = arm.chave_releitura(cfg.rota, modalidade)
+    registro = {linha["dia"]: linha for linha in banco.ler_leituras(publicacao.FONTE, lista.nome, isos[-1])}
+    chave_r = arm.chave_releitura(lista.rota, lista.modalidade)
     guardado = arm.ler_json(armazem, chave_r) or {}
     estado = {parte: {dia: valor for dia, valor in (guardado.get(parte) or {}).items() if dia in isos}
               for parte in ("cursores", "relidos", "alertados")}
@@ -327,16 +394,20 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
               "publicacoes": 0, "abaixo": [], "alertas": [], "erro": None}
 
     def falta() -> int:
-        return cfg.paginas_releitura - resumo["paginas"]
+        return lista.paginas - resumo["paginas"]
 
     try:
         for data, iso in zip(fechados, isos):
-            if completo(registro.get(iso)) or _ha_menos_de(estado["relidos"].get(iso), agora, HORAS_ENTRE_RELEITURAS):
+            # na lista de contratos, o dia com cursor guardado ainda não foi lido até o fim, mesmo quando o registro o
+            # dá por completo (com a UF na configuração o registro não tem o total do PNCP)
+            no_meio = lista.contratos and iso in estado["cursores"]
+            if not no_meio and (completo(registro.get(iso))
+                                or _ha_menos_de(estado["relidos"].get(iso), agora, HORAS_ENTRE_RELEITURAS)):
                 continue
             dia = data.strftime("%Y%m%d")
             # com menos de 2 páginas a leitura só repetiria a página do cursor, sem andar
             while falta() >= 2 and tem_tempo():
-                lido = ler_novos(cliente, cfg.rota, dia, modalidade, estado["cursores"].get(iso), uf=cfg.uf,
+                lido = ler_novos(cliente, lista.rota, dia, lista.modalidade, estado["cursores"].get(iso), uf=cfg.uf,
                                  paginas_max=min(LOTE_RELEITURA, falta()), tem_tempo=tem_tempo)
                 resumo["paginas"] += lido["paginas"]
                 if lido["total"] is None:
@@ -344,8 +415,11 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 resumo["novos"] += len(lido["novos"])
                 if iso not in resumo["dias"]:
                     resumo["dias"].append(iso)
-                _despachar(cfg, modalidade, dia, lido, armazem, publicador, agora, gravador, banco, resumo)
-                registro[iso] = banco.gravar_leituras([publicacao.leitura(dia, modalidade, lido["total"])])[0]
+                if lista.contratos:
+                    _despachar_contratos(cfg, dia, lido, armazem, agora, banco, resumo)
+                else:
+                    _despachar(cfg, modalidade, dia, lido, armazem, publicador, agora, gravador, banco, resumo)
+                registro[iso] = banco.gravar_leituras([_leitura(cfg, lista, dia, lido["total"])])[0]
                 if lido["fim"]:
                     estado["cursores"].pop(iso, None)
                     estado["relidos"][iso] = agora.isoformat(timespec="seconds")
@@ -375,7 +449,7 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 and not _ha_menos_de(estado["alertados"].get(iso), agora, HORAS_ENTRE_ALERTAS)):
             pendentes.append(linha)
     if pendentes:
-        detalhe = {"fonte": publicacao.FONTE, "lista": lista, "minimo_pct": MINIMO_GRAVADO_PCT,
+        detalhe = {"fonte": publicacao.FONTE, "lista": lista.nome, "minimo_pct": MINIMO_GRAVADO_PCT,
                    "quantos": len(pendentes),
                    "dias": ". ".join(f"{linha['dia']}: {linha['total_gravado']} de {linha['total_fonte']}"
                                      for linha in pendentes)}
@@ -392,11 +466,13 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
 
 def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
           tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print,
-          gravador=None, banco=None) -> dict:
+          gravador=None, banco=None, cliente_contratos: pncp.Cliente | None = None,
+          tem_tempo_contratos: Callable[[], bool] | None = None) -> dict:
     """Todas as modalidades da configuração. Devolve {'modalidades': [...], 'erros': [...], 'pedidos': n}.
 
     Com o banco, a releitura dos dias incompletos roda depois que os três dias abertos foram lidos até o fim, porque a
-    compra de hoje é a que ainda aceita proposta."""
+    compra de hoje é a que ainda aceita proposta. Com o banco e a chave dos contratos, a lista de contratos vem por
+    último, com o tempo que as compras deixaram, e o resumo dela sai em 'contratos'."""
     resumos: list[dict] = []
     erros: list[str] = []
     for modalidade in cfg.modalidades:
@@ -422,7 +498,36 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
             erros.append(f"modalidade {modalidade}: o barramento recusou {falhas} eventos")
         resumos.append(resumo)
         registrar(json.dumps({"laco": "pncp", **resumo}, ensure_ascii=False))
-    return {"modalidades": resumos, "erros": erros, "pedidos": cliente.pedidos}
+    resultado = {"modalidades": resumos, "erros": erros, "pedidos": cliente.pedidos}
+    if banco is not None and cfg.grava_contratos:
+        leitor = cliente_contratos or cliente
+        resultado["contratos"] = rodar_contratos(cfg, leitor, armazem, publicador, agora,
+                                                 tem_tempo_contratos or tem_tempo, banco, erros)
+        registrar(json.dumps({"laco": "pncp", "lista": publicacao.LISTA_CONTRATOS, **resultado["contratos"]},
+                             ensure_ascii=False))
+        if leitor is not cliente:
+            resultado["pedidos"] += leitor.pedidos
+    return resultado
+
+
+def rodar_contratos(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
+                    tem_tempo: Callable[[], bool], banco, erros: list[str]) -> dict:
+    """A lista de contratos na rodada: a conferência dos dias fechados dos últimos 365 dias, uma fatia por rodada.
+
+    Entra o tempo que as compras deixaram. Sem tempo para um pedido inteiro, a rodada não pede página nenhuma e diz
+    isso no resumo. O PNCP fora só para a leitura de contratos, e a Lambda banco que recusa a gravação vira erro da
+    rodada, como nas compras."""
+    if not tem_tempo():
+        return {"sem_tempo": True}
+    try:
+        resumo = reler_incompletos(cfg, 0, cliente, armazem, publicador, agora, tem_tempo, None, banco,
+                                   lista_de_contratos(cfg))
+    except compra.CompraNaoGravada as erro:
+        erros.append(f"contratos: {erro}")
+        return {"erro": str(erro)}
+    if resumo["falhas"]:
+        erros.append(f"contratos: o barramento recusou {resumo['falhas']} eventos")
+    return resumo
 
 
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
@@ -442,8 +547,13 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     gravador = compra.GravadorLambda(cliente_lambda, cfg.funcao_banco) if cfg.funcao_banco else None
     banco = (publicacao.BancoLambda(cliente_lambda, cfg.funcao_banco)
              if cfg.funcao_banco and cfg.grava_publicacao else None)
+    def tem_tempo_contratos() -> bool:
+        restante = getattr(contexto, "get_remaining_time_in_millis", None)
+        return True if restante is None else restante() > max(margem, MARGEM_CONTRATOS_MS)
+
     resultado = rodar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), evento.agora_brasilia(),
-                      tem_tempo, gravador=gravador, banco=banco)
+                      tem_tempo, gravador=gravador, banco=banco, cliente_contratos=pncp.cliente_contratos(),
+                      tem_tempo_contratos=tem_tempo_contratos)
     if resultado["erros"]:
         print(json.dumps({"laco": "pncp", "erros": resultado["erros"]}, ensure_ascii=False), file=sys.stderr, flush=True)
         raise RuntimeError("; ".join(resultado["erros"]))
@@ -508,11 +618,13 @@ def main(argv: list[str] | None = None) -> int:
     gravador = compra.GravadorMemoria()
     banco = publicacao.BancoMemoria() if cfg.grava_publicacao else None
     resultado = rodar(cfg, pncp.Cliente(), arm.ArmazemPasta(argumentos[0]), publicador, evento.agora_brasilia(),
-                      gravador=gravador, banco=banco)
+                      gravador=gravador, banco=banco, cliente_contratos=pncp.cliente_contratos())
+    contratos = [p for p in banco.publicacoes.values() if p["etapa"] == publicacao.ETAPA_CONTRATO] if banco else []
     print(json.dumps({"pedidos": resultado["pedidos"], "erros": resultado["erros"],
                       "eventos_que_sairiam": len(publicador.entradas),
                       "compras_que_seriam_gravadas": len(gravador.linhas),
-                      "publicacoes_que_seriam_gravadas": len(banco.publicacoes) if banco else 0}, ensure_ascii=False))
+                      "publicacoes_que_seriam_gravadas": len(banco.publicacoes) if banco else 0,
+                      "contratos_que_seriam_gravados": len(contratos)}, ensure_ascii=False))
     return 1 if resultado["erros"] else 0
 
 

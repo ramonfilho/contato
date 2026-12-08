@@ -22,8 +22,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 BASE = "https://pncp.gov.br/api/consulta/v1/contratacoes/"
-CAMPO_HORA = {"publicacao": "dataPublicacaoPncp", "atualizacao": "dataAtualizacaoGlobal"}
+# A lista de contratos por data de publicação (medida em 08/12/2026). Ela não separa por modalidade nem por UF, aceita
+# até 500 itens por página (501 devolve HTTP 400) e vem em ordem crescente de dataPublicacaoPncp, como a de compras.
+# Um pedido levou de 17 a 43 s, com 10 ou com 500 itens, então a página é a maior e o pedido espera 55 s em vez de 30.
+BASE_CONTRATOS = "https://pncp.gov.br/api/consulta/v1/contratos"
+ROTA_CONTRATOS = "contratos"
+CAMPO_HORA = {"publicacao": "dataPublicacaoPncp", "atualizacao": "dataAtualizacaoGlobal",
+              ROTA_CONTRATOS: "dataPublicacaoPncp"}
 TAMANHO_PAGINA = 50
+TAMANHO_PAGINA_CONTRATOS = 500
+LIMITE_CONTRATOS_S = 55.0
+TENTATIVAS_CONTRATOS = 2  # duas tentativas de 55 s, a espera de 6 s e o intervalo de 3 s somam 119 s no pior caso
 ESPERA_ENTRE_PEDIDOS_S = 3.0
 USER_AGENT = "carga-mapa/1.0"
 
@@ -42,10 +51,16 @@ class Pagina:
 
 
 def montar_url(rota: str, dia: str, modalidade: int, pagina: int, uf: str | None = None,
-               tamanho: int = TAMANHO_PAGINA) -> str:
-    """O endereço da consulta. O dia entra como início e fim, e a UF só entra quando a carga não é o Brasil inteiro."""
+               tamanho: int | None = None) -> str:
+    """O endereço da consulta. O dia entra como início e fim, e a UF só entra quando a carga não é o Brasil inteiro.
+
+    Na rota contratos a modalidade e a UF não entram, porque a lista de contratos do PNCP não tem esses dois filtros."""
     if rota not in CAMPO_HORA:
         raise ValueError(f"rota desconhecida: {rota}")
+    if rota == ROTA_CONTRATOS:
+        return BASE_CONTRATOS + "?" + urllib.parse.urlencode(
+            {"dataInicial": dia, "dataFinal": dia, "pagina": pagina, "tamanhoPagina": tamanho or TAMANHO_PAGINA_CONTRATOS})
+    tamanho = tamanho or TAMANHO_PAGINA
     parametros: dict[str, str | int] = {
         "dataInicial": dia,
         "dataFinal": dia,
@@ -66,6 +81,16 @@ def buscar_http(url: str, limite_s: float = 30.0) -> tuple[int, bytes]:
             return resposta.status, resposta.read()
     except urllib.error.HTTPError as erro:
         return erro.code, b""
+
+
+def buscar_contratos(url: str) -> tuple[int, bytes]:
+    """O GET da lista de contratos, que espera 55 s pela resposta."""
+    return buscar_http(url, LIMITE_CONTRATOS_S)
+
+
+def cliente_contratos() -> Cliente:
+    """O cliente da lista de contratos: o mesmo intervalo entre pedidos, a espera maior e duas tentativas."""
+    return Cliente(buscar=buscar_contratos, tentativas=TENTATIVAS_CONTRATOS)
 
 
 class Cliente:
