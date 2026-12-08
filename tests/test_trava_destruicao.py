@@ -134,6 +134,11 @@ def test_workflow_nao_liga_a_chave_da_gravacao():
     bloco = variaveis[variaveis.index('variable "grava_publicacao"'):]
     bloco = bloco[:bloco.index("\n}\n")]
     assert "default     = true" in bloco
+    # A chave grava_contratos segue a mesma regra, e está ligada desde 08/12/2026, com a migração 0007.
+    assert "grava_contratos" not in WORKFLOW
+    bloco = variaveis[variaveis.index('variable "grava_contratos"'):]
+    bloco = bloco[:bloco.index("\n}\n")]
+    assert "default     = true" in bloco
 
 
 def test_bucket_de_dados_e_bucket_do_estado_recusam_destruicao():

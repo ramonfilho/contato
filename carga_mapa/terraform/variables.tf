@@ -56,6 +56,12 @@ variable "grava_publicacao" {
   default     = true
 }
 
+variable "grava_contratos" {
+  description = "Liga, no laço, a leitura da lista de contratos do PNCP, que grava na tabela publicacao com a etapa contrato. Só vale com a grava_publicacao ligada, e pede a migração 0007 no banco da venda e o pacote novo da Lambda banco, porque a Lambda banco antiga recusa as três colunas novas e a rodada termina com erro. Ligada em 08/12/2026, na mesma publicação que aplica a migração 0007 e troca o pacote da Lambda banco. Desligar é uma PR que volta o padrão para false."
+  type        = bool
+  default     = true
+}
+
 variable "imagem_laco_uri" {
   description = "O endereço da imagem Docker do laço no ECR, com a etiqueta. Vazio na primeira aplicação, porque o repositório nasce antes da imagem."
   type        = string

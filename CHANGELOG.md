@@ -2,6 +2,22 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch passo3-contratos)
+
+- A migração `0007_publicacao_contrato.sql` põe na tabela `publicacao` três colunas que o contrato pede: `chave_compra`
+  (a compra de origem), `link_fonte` (a página do contrato no Portal) e `tipo` (contrato ou empenho).
+- O laço do PNCP ganha a leitura da lista de contratos por data de publicação (`carga_mapa/laco.py`, na função
+  `rodar_contratos`), depois das compras da mesma rodada, com página de 500, espera de 55 segundos por pedido e até 10
+  páginas por rodada. Cada dia fecha contra o total do Portal no registro de leitura, na lista `contrato`.
+- A conferência dos dias fechados vale para os contratos com janela de 365 dias, do dia mais novo para o mais velho, e
+  é por ela que os 12 meses passados entram.
+- A leitura fica atrás da chave `CARGA_GRAVA_CONTRATOS`, que só vale com a `CARGA_GRAVA_PUBLICACAO` ligada. No
+  Terraform ela é a variável `grava_contratos` (`carga_mapa/terraform/variables.tf`), que entra ligada nesta mesma
+  publicação. Desligar é uma PR que volta o padrão para falso.
+- A migração 0007 e o pacote novo da função do banco sobem pela publicação do GitHub, com a migração antes do
+  pacote. A imagem do leitor sobe antes dos dois, e a leitura de contratos só começa depois das compras da rodada,
+  com o tempo que sobrar: ela só pede página com mais de 150 segundos de tempo na função.
+
 ## Sem tag, 08/12/2026 (branch publicacao/liga-grava-publicacao)
 
 - A chave `grava_publicacao` liga na nuvem: o leitor passa a gravar a tabela `publicacao` e o registro

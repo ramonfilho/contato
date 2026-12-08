@@ -144,7 +144,8 @@ def test_pedido_fora_do_formato_e_recusado_sem_gravar(na_banco, pedido):
 
 
 def test_o_leitor_manda_os_campos_que_o_banco_confere_e_a_permissao_cobre_as_tabelas_novas():
-    assert set(LINHA) == set(publicacao.CAMPOS)
+    # a linha da compra não leva os três campos da migração 0007, que só o contrato preenche (test_contratos_pncp.py)
+    assert set(LINHA) == set(publicacao.CAMPOS) - {"chave_compra", "link_fonte", "tipo"}
     assert set(LEITURA) == set(publicacao.CAMPOS_LEITURA)
     assert {"publicacoes.gravar", "leituras.gravar", "leituras.ler"} <= set(banco.OPERACOES)
     assert {"publicacao", "leitura_fonte"} <= set(permissoes.ESCRITA)
