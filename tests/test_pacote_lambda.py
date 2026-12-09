@@ -68,6 +68,7 @@ def test_o_zip_leva_o_pacote_as_dependencias_e_so_o_toml_da_venda(tmp_path):
         infos = z.infolist()
     for nome in ("contato/lambdas/banco.py", "contato/lambdas/porta.py", "contato/registro.py", "contato/nuvem.py",
                  "contato/migrations/0001_init.sql", "contato/precos_modelo.json", "instancias/venda.toml",
+                 "instancias/produtos.toml", "contato/marca.py",
                  "psycopg/__init__.py", "anthropic/__init__.py", "boto3/__init__.py"):
         assert nome in nomes
     assert "instancias/partido.toml" not in nomes

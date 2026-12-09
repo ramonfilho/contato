@@ -844,6 +844,36 @@ VALUES ('pncp', 'compra/8', '2026-12-08', 'compra', 8, '2026-12-08', 2787, 2787,
         '2026-12-08T00:15:04-03:00', '2026-12-11T10:15:04-03:00');
 ```
 
+### `publicacao_produto`
+
+**O que guarda:** a marca de produto. Cada linha diz que o objeto de uma publicação cita um produto do catálogo (`instancias/produtos.toml`), com o termo de busca que casou e o tipo de evidência desse termo. A publicação que cita dois produtos tem duas linhas, e a que não cita nenhum não tem linha. Nasceu na migração 0008, em 08/12/2026.
+
+- **Chave:** `fonte`, `chave_origem` e `produto` (PK). O par `fonte` e `chave_origem` aponta para a tabela `publicacao` (FK), e a marca some junto com a publicação apagada.
+- **Quem calcula:** `contato/marca.py`, na função `casar`. Ela compara o objeto com os termos do catálogo sem acento, sem maiúscula e por palavra inteira. Só marca o termo com veredito `entra` ou `entra_com_condicao`. O termo com condição pede uma das palavras acompanhantes no objeto e nenhuma das que excluem.
+- **Uma linha por produto:** quando dois termos do mesmo produto casam, fica o primeiro com evidência `especifico`, e sem ele o primeiro na ordem do catálogo.
+- **A evidência:** é um campo do termo, e a marca copia. `especifico` é o produto contratado sozinho, `pacote` é o produto como módulo de um sistema maior, `sem_ia` é a versão comum sem inteligência artificial e `servico_de_gente` é o serviço feito por pessoas. A marca não tira órgão de lista nenhuma: a evidência só fica registrada, para a ordem de prioridade usar depois.
+- **Escreve:** a gravação da publicação (`contato/publicacao.py`, `gravar_com_marca`), pela operação `publicacoes.gravar` da Lambda banco, na mesma transação e num ponto de retorno próprio: a marca que falha é desfeita sozinha, a publicação é gravada assim mesmo e o erro volta em `erro_marca`. Com a chave `CARGA_GRAVA_MARCA` do laço desligada, a publicação entra sem marca. Gravar a publicação de novo troca o termo, a evidência e a hora da marca. A marca que deixou de casar, e a que faltou, só mudam no recálculo (`contato/marca.py`, `recalcular`), que passa pelas publicações em lotes, apaga as marcas de cada lote e grava as de agora a partir do `objeto` guardado, com o usuário dono do banco (operação `recalcular_marcas` de `contato/lambdas/migracao.py`). **Lê:** nenhum programa ainda.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte da publicação marcada | `pncp` | obrigatório, o mesmo valor da linha de `publicacao` |
+| `chave_origem` | TEXT | A chave da publicação marcada dentro da fonte | `11111111000111-2-000045/2026` | obrigatório, e junto com a `fonte` é uma linha de `publicacao` |
+| `produto` | TEXT | O identificador do produto no catálogo | `ouvidoria` | obrigatório, em letras minúsculas, números e sublinhado, com 2 caracteres ou mais |
+| `termo` | TEXT | O termo que casou com o objeto, como está escrito no catálogo | `ouvidoria` | obrigatório, texto não vazio |
+| `evidencia` | TEXT | O tipo de evidência do termo que casou | `especifico` | `especifico`, `pacote`, `sem_ia` ou `servico_de_gente`. A lista fechada fica em `contato/marca.py`, e o banco confere só a grafia |
+| `marcada_em` | TEXT | Quando a marca foi gravada ou recalculada | `2026-12-08T15:40:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, fornecedor_cnpj, fornecedor, assinada_em,
+                        vigencia_inicio, vigencia_fim, cancelada, lido_em, atualizado_em)
+VALUES ('pncp', '11111111000111-2-000045/2026', 'contrato', '11111111000111', 'MUNICIPIO DE EXEMPLOPOLIS',
+        'Licença de uso de software de ouvidoria', '22222222000122', 'EMPRESA EXEMPLO LTDA', '2026-12-15',
+        '2026-12-15', '2027-12-14', 0, '2026-12-08T15:40:00-03:00', '2026-12-08T15:40:00-03:00');
+
+INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em)
+VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'especifico', '2026-12-08T15:40:00-03:00');
+```
+
 ## 4. As visões
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão.

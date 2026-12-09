@@ -2,6 +2,31 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 08/12/2026 (branch passo4-termos)
+
+- O catálogo `instancias/produtos.toml` ganha os termos de busca de cada produto, como dado: 111 termos em 25
+  produtos, cada um com veredito (`entra`, `entra_com_condicao` ou `nao_entra`), outras grafias, palavras acompanhantes,
+  palavras que excluem e tipo de evidência. Todos entram com `conferido = false`, porque são sugestão ainda não
+  conferida. O programa `scripts/carrega_termos.py` carregou os termos dos arquivos da medição, sem digitação à mão.
+- O catálogo ganha os 14 produtos que faltavam, com `venda = false`: a captação conhece e a venda por mensagem não
+  enxerga (`config.produtos()` continua devolvendo os 13 de antes, e `config.produtos_da_captacao()` devolve os 27). A
+  ouvidoria passa a ter a Câmara como compradora, a ata e a redação legislativa viram duas entradas, e o Processo
+  Eletrônico fica como segundo nome do produto `protocolo`.
+- A migração `0008_publicacao_produto.sql` cria a tabela `publicacao_produto`, com uma linha por publicação e produto
+  casado, o termo que casou e o tipo de evidência copiado do termo.
+- O módulo `contato/marca.py` casa o objeto com os termos por palavra inteira, sem acento e sem maiúscula. A gravação
+  da publicação grava a marca junto (`contato/publicacao.py`, função `gravar_com_marca`), num ponto de retorno próprio:
+  a marca que falha é desfeita sozinha, a publicação entra assim mesmo e o erro volta em `erro_marca`.
+- O leitor conta a marca de cada rodada (marcas gravadas, lotes com falha, publicações sem marca e o último erro) no
+  campo `marca` do resumo, sem virar erro da rodada (`carga_mapa/publicacao.py` e `carga_mapa/laco.py`).
+- A chave `grava_marca` do Terraform (`CARGA_GRAVA_MARCA` no leitor) nasce ligada. Desligada, o leitor manda
+  `marcar = false` na operação `publicacoes.gravar` e a publicação entra sem marca.
+- A função `recalcular` de `contato/marca.py` refaz a marca do que já está gravado em lotes, uma transação por lote,
+  e pode rodar de novo sem duplicar. Na nuvem ela roda pela operação `recalcular_marcas` da função da migração
+  (`contato/lambdas/migracao.py`), que devolve a chave para continuar.
+- O usuário restrito ganha escrita na tabela da marca (`carga_mapa/permissoes.py`), e o zip da função do banco da venda
+  passa a levar o catálogo (`scripts/aws/montar_pacote_lambda.sh`). Nada disso foi aplicado na nuvem.
+
 ## Sem tag, 08/12/2026 (branch passo3-contratos)
 
 - A migração `0007_publicacao_contrato.sql` põe na tabela `publicacao` três colunas que o contrato pede: `chave_compra`

@@ -101,6 +101,8 @@ resource "aws_lambda_function" "laco" {
       CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
       # Liga a leitura da lista de contratos (migração 0007 do contato). Só vale com a chave de cima ligada.
       CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"
+      # Liga a marca de produto na gravação da publicação (migração 0008 do contato). Desligada, a publicação entra sem marca.
+      CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"
     }
   }
 

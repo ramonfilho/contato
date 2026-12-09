@@ -108,9 +108,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("compras.gravar recebe so o campo compras")
         return {"gravadas": compra.gravar(con, argumentos["compras"])}
     if op == "publicacoes.gravar":
-        if set(argumentos) != {"publicacoes"}:
-            raise EventoInvalido("publicacoes.gravar recebe so o campo publicacoes")
-        return {"gravadas": publicacao.gravar(con, argumentos["publicacoes"])}
+        # marcar é opcional e só vem como false, quando a chave CARGA_GRAVA_MARCA do laço está desligada. Sem o campo a
+        # marca de produto é gravada junto, e a falha dela volta em erro_marca sem impedir a publicação.
+        if not {"publicacoes"} <= set(argumentos) <= {"publicacoes", "marcar"}:
+            raise EventoInvalido("publicacoes.gravar recebe so o campo publicacoes (e o campo marcar, opcional)")
+        marcar = argumentos.get("marcar", True)
+        if not isinstance(marcar, bool):
+            raise EventoInvalido("publicacoes.gravar: marcar tem de ser true ou false")
+        resultado = publicacao.gravar_com_marca(con, argumentos["publicacoes"], marcar)
+        if resultado["erro_marca"]:
+            print(f"[contato-banco] publicacoes.gravar: a marca de produto falhou: {resultado['erro_marca']}",
+                  file=sys.stderr, flush=True)
+        return resultado
     if op == "leituras.gravar":
         if set(argumentos) != {"leituras"}:
             raise EventoInvalido("leituras.gravar recebe so o campo leituras")

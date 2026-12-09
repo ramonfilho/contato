@@ -3,13 +3,15 @@
 # (contato-<instancia>-banco e contato-<instancia>-porta) para Linux arm64 e python3.13, sem tocar na AWS.
 # Tarefa 3 da captação, plano de 06/11/2026: um zip só para as duas Lambdas, sem bucket no S3, com o boto3 dentro.
 #
-# Entrada: o pacote contato do clone, instancias/<instancia>.toml e scripts/aws/requisitos_lambda.txt.
+# Entrada: o pacote contato do clone, instancias/<instancia>.toml, na venda também instancias/produtos.toml (o catálogo
+# de produtos, que a marca de produto lê dentro da Lambda banco) e scripts/aws/requisitos_lambda.txt.
 # O que acontece:
 #   1- o pip baixa as rodas (wheels) para Linux arm64 e CPython 3.13 numa pasta temporária nova
 #      (--platform manylinux2014_aarch64, manylinux_2_28_aarch64 e manylinux_2_34_aarch64, --only-binary=:all:),
 #      porque o Mac roda outra plataforma e o zip roda na Lambda arm64;
 #   2- o pacote contato entra inteiro, sem __pycache__, e só o TOML da instância pedida entra em instancias/,
-#      porque a venda e o partido não compartilham nada (Lei 9.504, art. 57-E);
+#      porque a venda e o partido não compartilham nada (Lei 9.504, art. 57-E). O catálogo de produtos
+#      (instancias/produtos.toml) é da venda e entra só no pacote dela;
 #   3- o zip sai com a ordem dos arquivos e a data fixas, e todo arquivo legível por todos (0644), como a Lambda pede.
 # Saída: <saída>/contato_lambda_<instancia>_arm64.zip, a lista do que entrou em
 #   <saída>/contato_lambda_<instancia>_arm64.versoes.txt e um JSON no stdout com os tamanhos. Sai 1 quando o zip passa
@@ -87,6 +89,11 @@ for nome in ("__init__.py", "permissoes.py"):
     shutil.copy2(raiz / "carga_mapa" / nome, montagem / "carga_mapa" / nome)
 (montagem / "instancias").mkdir()
 shutil.copy2(raiz / "instancias" / f"{instancia}.toml", montagem / "instancias" / f"{instancia}.toml")
+# O catálogo de produtos é da venda e só entra no pacote dela: a Lambda banco lê os termos dele para marcar a
+# publicação (contato/marca.py). No pacote do partido ele não entra, e lá a marca não grava nada.
+da_venda = ["instancias/produtos.toml"] if instancia == "venda" else []
+for nome in da_venda:
+    shutil.copy2(raiz / nome, montagem / nome)
 
 arquivos = sorted(
     p for p in montagem.rglob("*")
@@ -101,12 +108,14 @@ obrigatorios = [
     "contato/migrations/0001_init.sql",
     "contato/precos_modelo.json",
     f"instancias/{instancia}.toml",
+    *da_venda,
+    "contato/marca.py",
     "psycopg/__init__.py",
     "anthropic/__init__.py",
     "boto3/__init__.py",
 ]
 faltam = [nome for nome in obrigatorios if nome not in nomes]
-outra = [n for n in nomes if n.startswith("instancias/") and n != f"instancias/{instancia}.toml"]
+outra = [n for n in nomes if n.startswith("instancias/") and n not in (f"instancias/{instancia}.toml", *da_venda)]
 if faltam or outra:
     print(json.dumps({"faltam": faltam, "de_outra_instancia": outra}, ensure_ascii=False), file=sys.stderr)
     sys.exit(1)
