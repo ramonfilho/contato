@@ -172,6 +172,12 @@ def _conferir_leitura(numero: int, item: Any) -> dict:
     return {campo: item[campo] for campo in CAMPOS_LEITURA}
 
 
+# A compra que a migração 0010 copiou da tabela compra e que nenhum leitor regravou ainda. A cópia trouxe só as
+# colunas da tabela antiga, e o leitor preenche estas quatro em toda compra que grava. Na medição de 09/12/2026 o
+# banco tinha 62.762 compras gravadas pelo leitor, nenhuma com uma das quatro vazia, e 3.261 copiadas, todas com as
+# quatro vazias.
+COPIADA_SEM_LEITOR = ("etapa = 'compra' AND situacao IS NULL AND modalidade_nome IS NULL AND esfera IS NULL "
+                      "AND poder IS NULL")
 _CONTAR = ("SELECT COUNT(*) AS total FROM publicacao WHERE fonte = %s AND etapa = %s "
            "AND publicada_em >= %s AND publicada_em < %s")
 _GRAVAR_LEITURA = (
@@ -183,9 +189,14 @@ _GRAVAR_LEITURA = (
 
 
 def contar_do_dia(con: db.Conexao, fonte: str, etapa: str, modalidade: int | None, dia: str) -> int:
-    """Quantas publicações da fonte, da etapa e da modalidade o banco tem com publicada_em naquele dia."""
+    """Quantas publicações da fonte, da etapa e da modalidade o banco tem com publicada_em naquele dia.
+
+    A compra copiada da tabela antiga que nenhum leitor regravou fica fora da conta (COPIADA_SEM_LEITOR). Com ela na
+    conta, o dia copiado parecia inteiro no registro de leitura e a conferência do laço não o relia."""
     seguinte = (dt.date.fromisoformat(dia) + dt.timedelta(days=1)).isoformat()
     sql, valores = _CONTAR, [fonte, etapa, dia, seguinte]
+    if etapa == "compra":
+        sql += f" AND NOT ({COPIADA_SEM_LEITOR})"
     if modalidade is not None:
         sql += " AND modalidade = %s"
         valores.append(modalidade)
