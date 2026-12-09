@@ -2,6 +2,20 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 09/12/2026 (branches leitor-avisos-outras-modalidades e compra-parada-nao-conta)
+
+- O Portal Nacional ganha um segundo leitor de avisos de compra, a função
+  `carga-mapa-leitor-pregao-concorrencia-inexigibilidade`, com relógio de uma rodada por hora, limite de 900 s, chave
+  e alarme próprios. Ele lê pregão eletrônico (6), pregão presencial (7), concorrência eletrônica (4), concorrência
+  presencial (5) e inexigibilidade (9), grava só na tabela `publicacao` e para em 60 pedidos ao Portal por rodada.
+- A consulta da situação deixa de contar como comprando agora a compra que o Portal suspendeu, revogou ou anulou, em
+  todas as modalidades. O campo do Portal é o `situacaoCompraId` (1 divulgada, 2 revogada, 3 anulada e 4 suspensa). A
+  consulta lê o nome guardado na coluna `situacao` da tabela `publicacao` e a coluna `cancelada`, e a evidência ganha
+  o campo `situacao_na_fonte`.
+- O bloco `fontes` da consulta e da contagem das situações passa a trazer também as cinco listas do leitor de hora em
+  hora (`compra/6`, `compra/7`, `compra/4`, `compra/5` e `compra/9`). Só a lista dos contratos continua entrando na
+  regra do órgão lido.
+
 ## Sem tag, 08/12/2026 (branch passo4-termos)
 
 - O catálogo `instancias/produtos.toml` ganha os termos de busca de cada produto, como dado: 111 termos em 25

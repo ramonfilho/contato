@@ -12,7 +12,8 @@ As seis situações, nas palavras da decisão de 09/12/2026:
 3- comprando_agora: existe compra aberta do órgão que cita o produto. O nome vale para dispensa, inexigibilidade e
    pregão. Desde 09/12/2026 o Portal Nacional tem dois leitores (carga_mapa/laco.py): o de 15 minutos lê a dispensa, e
    o de hora em hora lê pregão, concorrência e inexigibilidade. Os dois gravam na mesma tabela e passam pela mesma
-   marca de produto, e por isso a compra aberta de qualquer uma dessas modalidades aparece aqui.
+   marca de produto, e por isso a compra aberta de qualquer uma dessas modalidades aparece aqui. A compra que o
+   Portal suspendeu, revogou ou anulou não conta, em nenhuma modalidade (SITUACOES_DE_COMPRA_PARADA).
 4- contrato_vencido: o contrato venceu ou foi cancelado. A rescisão lida na conferência de prorrogação entra aqui.
 5- sem_evidencia: o período foi lido inteiro e nada do órgão cita o produto.
 6- nao_lido_ainda: o período do órgão ainda não foi lido inteiro.
@@ -21,14 +22,16 @@ Como a linha escolhe entre as seis. Cada publicação marcada ganha a situação
 ordem: tem, vence, comprando_agora, contrato_vencido. Dois contratos do mesmo produto, um acabando e outro novo, dão
 "tem". Sem nenhuma das quatro, a linha sai sem_evidencia quando o período foi lido inteiro e nao_lido_ainda quando
 não foi.
-A compra que já fechou não define situação, mas aparece na lista de evidências e liga o campo
-so_compra_que_ja_fechou, porque nenhuma das seis descreve esse caso.
+A compra que já fechou e a compra parada na fonte (suspensa, revogada ou anulada) não definem situação, mas aparecem
+na lista de evidências e ligam o campo so_compra_que_ja_fechou, porque nenhuma das seis descreve esses casos. A
+evidência traz em situacao_na_fonte o nome que a fonte deu à situação da compra, para quem lê separar os dois casos.
 
 Órgão lido. A fonte é lida por data, e não órgão por órgão, então a resposta vale para todos de uma vez: o período
 conta como lido quando todo dia fechado dos últimos 365 dias da lista de contratos do Portal Nacional tem, no registro
 de leitura, pelo menos 98% do total que o Portal disse ter. São os mesmos números do leitor (carga_mapa/laco.py), e o
 teste tests/test_situacao.py confere que os dois lados continuam iguais. A resposta traz em fontes cada lista lida,
-quantos dias do período ela tem inteiros e se ela entra na regra.
+quantos dias do período ela tem inteiros e se ela entra na regra. São sete listas: a dos contratos, a da dispensa e as
+cinco do leitor de hora em hora. Só a dos contratos entra na regra.
 
 Quem assinou. O contrato conta para o órgão que assinou e, quando quem assinou é o fundo de saúde, o fundo de
 assistência ou um órgão do tipo "outro" com SECRETARIA ou FUNDO na razão social, conta também para a prefeitura da
@@ -80,6 +83,12 @@ DIAS_PARA_VENCER = 120
 # Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação. Enquanto
 # ele vale, vira critério de prioridade baixa. Vencido, cancelado ou rescindido, sai da conta.
 EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
+# A compra que a fonte suspendeu, revogou ou anulou não está comprando agora (regra de 09/12/2026). No Portal o campo é
+# o situacaoCompraId, com o nome em situacaoCompraNome: 1 "Divulgada no PNCP", 2 "Revogada", 3 "Anulada" e 4
+# "Suspensa". O leitor (carga_mapa/publicacao.py) guarda o nome na coluna situacao e liga a coluna cancelada nos
+# códigos 2 e 3. A suspensa só tem o nome, e por isso a consulta olha as duas colunas. A compra sem situação guardada
+# (as linhas que a migração 0010 copiou da tabela antiga) continua contando pela data, porque nada diz que ela parou.
+SITUACOES_DE_COMPRA_PARADA = ("suspensa", "revogada", "anulada")
 
 TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio", "autarquia",
                   "outro")
@@ -93,10 +102,17 @@ DIAS_ABERTOS_NA_FONTE = 2
 MINIMO_GRAVADO_PCT = 98
 LISTA_DAS_COMPRAS = "compra/8"
 DIAS_DAS_COMPRAS = 30
+# As cinco listas do leitor de hora em hora (MODALIDADES_OUTRAS de carga_mapa/laco.py), na ordem dele, com o nome que a
+# resposta mostra. O teste tests/test_situacao.py confere que as listas são as mesmas do leitor.
+LISTAS_DO_LEITOR_DE_HORA_EM_HORA = (("compra/6", "pregão eletrônico"), ("compra/7", "pregão presencial"),
+                                    ("compra/4", "concorrência eletrônica"), ("compra/5", "concorrência presencial"),
+                                    ("compra/9", "inexigibilidade"))
 _LISTAS = (
     (LISTA_DOS_CONTRATOS, DIAS_DO_PERIODO, "contratos e empenhos do Portal Nacional de Contratações Públicas", True),
     (LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS, "compras por dispensa de licitação do Portal Nacional, a lista do leitor de 15 minutos",
      False),
+    *((lista, DIAS_DAS_COMPRAS, f"avisos de {nome} do Portal Nacional, uma das cinco listas do leitor de hora em hora",
+       False) for lista, nome in LISTAS_DO_LEITOR_DE_HORA_EM_HORA),
 )
 
 LIMITE_PADRAO = 100
@@ -108,6 +124,8 @@ _PADRAO_IBGE = re.compile(r"^[0-9]{7}$")
 _PADRAO_UF = re.compile(r"^[A-Z]{2}$")
 
 _FIM = "GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)"
+_COMPRA_PARADA = ("(p.cancelada = 1 OR LOWER(BTRIM(COALESCE(p.situacao, ''))) IN ("
+                  + ", ".join(f"'{nome}'" for nome in SITUACOES_DE_COMPRA_PARADA) + "))")
 # ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade
 # baixa. _ENTRA tira da evidência o contrato de prioridade baixa que já venceu (a ordem 4).
 _ORDEM_DO_DOCUMENTO = f"""CASE
@@ -115,7 +133,7 @@ _ORDEM_DO_DOCUMENTO = f"""CASE
       WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} <= %(vence_ate)s THEN 2
       WHEN p.etapa = 'contrato' THEN 1
-      WHEN p.etapa = 'compra' AND p.cancelada = 0 AND p.encerra_em > %(agora)s THEN 3
+      WHEN p.etapa = 'compra' AND NOT {_COMPRA_PARADA} AND p.encerra_em > %(agora)s THEN 3
     END"""
 _BAIXA = ("(p.etapa = 'contrato' AND m.evidencia IN ("
           + ", ".join(f"'{rotulo}'" for rotulo in EVIDENCIAS_DE_PRIORIDADE_BAIXA) + "))")
@@ -124,7 +142,7 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     p.unidade AS unidade_que_assinou, a.tipo AS tipo_de_quem_assinou, p.objeto, p.valor_estimado, p.valor_final,
     p.assinada_em, p.vigencia_inicio, p.vigencia_fim, {_FIM} AS fim_da_vigencia_conferido,
     c.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(c.rescindido, 0) AS rescindido, p.encerra_em,
-    p.link_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
+    p.link_fonte, p.situacao AS situacao_na_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
     CASE WHEN {_BAIXA} THEN NULL ELSE {_ORDEM_DO_DOCUMENTO} END AS ordem"""
 _ENTRA = f"p.etapa IN ('contrato', 'compra') AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)"
 _MARCADA = """FROM publicacao_produto m
@@ -181,7 +199,7 @@ _CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "
                         "cnpj_de_quem_assinou", "quem_assinou", "unidade_que_assinou", "tipo_de_quem_assinou", "objeto",
                         "valor_estimado", "valor_final", "assinada_em", "vigencia_inicio", "vigencia_fim",
                         "fim_da_vigencia_conferido", "prorrogacao_conferida_em", "cancelada", "rescindido", "encerra_em",
-                        "link_fonte")
+                        "situacao_na_fonte", "link_fonte")
 
 
 def pares_vendidos(caminho: Path | None = None) -> list[tuple[str, str]]:
@@ -321,7 +339,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
                     "rotulo": achada["tipo_de_evidencia"],
                     "situacao_do_contrato": _COM_EVIDENCIA.get(achada["ordem_do_documento"]), **item})
             else:
-                item["situacao"] = _COM_EVIDENCIA.get(achada["ordem"])  # None na compra que já fechou
+                item["situacao"] = _COM_EVIDENCIA.get(achada["ordem"])  # None na compra que já fechou ou parou na fonte
                 evidencias.setdefault(chave, []).append(item)
     linhas = [{"cnpj_do_orgao": linha["cnpj"], "orgao": linha["razao"], "tipo_de_orgao": linha["tipo"],
                "ibge": linha["ibge"], "municipio": linha["municipio"], "uf": linha["uf"], "produto": linha["produto"],
