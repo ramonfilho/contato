@@ -6,7 +6,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As dez operações:
+As doze operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -27,6 +27,11 @@ As dez operações:
    resultado é {"leituras": [...]}, com as linhas como ficaram.
 10- leituras.ler: {"fonte": ..., "lista": ..., "desde": "AAAA-MM-DD"}, e o resultado é {"leituras": [...]}, as linhas
    do registro daquela fonte e daquela lista do dia pedido em diante. É por ela que o leitor acha o dia incompleto.
+11- contratos_potenciais.listar: {"produto": ..., "depois_de": [...], "limite": n}, os três opcionais. Só lê: devolve
+   {"linhas": [...], "proxima": ...}, uma linha por publicação e produto marcado (contato/contrato_potencial.py), com o
+   produto, o termo que marcou, o órgão, o objeto, o valor e a vigência. proxima entra como depois_de na página seguinte.
+12- contratos_potenciais.contar: sem campos. Só lê: quantas publicações a base tem por etapa e por tipo de documento, e
+   quantos contratos potenciais há por produto.
 """
 from __future__ import annotations
 
@@ -34,11 +39,12 @@ import re
 import sys
 import uuid
 
-from contato import __version__, compra, config, db, publicacao, registro
+from contato import __version__, compra, config, contrato_potencial, db, publicacao, registro
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento", "compras.gravar",
-             "publicacoes.gravar", "leituras.gravar", "leituras.ler")
+             "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
+             "contratos_potenciais.contar")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
@@ -128,7 +134,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"fonte", "lista", "desde"}:
             raise EventoInvalido("leituras.ler recebe so os campos fonte, lista e desde")
         return {"leituras": publicacao.ler_leituras(con, argumentos["fonte"], argumentos["lista"], argumentos["desde"])}
+    if op == "contratos_potenciais.listar":
+        if not set(argumentos) <= {"produto", "depois_de", "limite"}:
+            raise EventoInvalido("contratos_potenciais.listar recebe so os campos produto, depois_de e limite")
+        return contrato_potencial.listar(con, argumentos.get("produto"), argumentos.get("depois_de"),
+                                         argumentos.get("limite"))
     _sem_argumentos(op, argumentos)
+    if op == "contratos_potenciais.contar":
+        return contrato_potencial.contar(con)
     if op == "ping":
         registro.ping(con)
         return "pong"
