@@ -17,6 +17,8 @@ O que acontece:
           anterior parou) e maximo (o teto de publicações da rodada), e para de abrir lote a um minuto do limite da
           função. Devolve fim e proxima, e quem chama repete com depois_de = proxima até fim vir true. Rodar de novo
           não duplica nada. O workflow não chama esta operação: um administrador a chama com aws lambda invoke.
+          Com so_copiadas true, a rodada passa só pelas compras copiadas da tabela antiga que nenhum leitor
+          regravou (migração 0010), e a marca das outras publicações fica como está.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sempre sem senha e sem o
 endereço do banco. Falha nenhuma vira exceção da função: quem chama confere o campo ok.
 
@@ -113,11 +115,15 @@ def migrar(instancia: str, papel: str, derivado: str | None) -> dict:
         con.close()
 
 
-def recalcular_marcas(instancia: str, depois_de: list[str] | None, maximo: int | None, tem_tempo) -> dict:
-    """Refaz a marca de produto das publicações já gravadas, em lotes, com o usuário dono (contato.marca.recalcular)."""
+def recalcular_marcas(instancia: str, depois_de: list[str] | None, maximo: int | None, tem_tempo,
+                      so_copiadas: bool = False) -> dict:
+    """Refaz a marca de produto das publicações já gravadas, em lotes, com o usuário dono (contato.marca.recalcular).
+
+    Com so_copiadas, a rodada passa só pelas compras copiadas da tabela antiga que nenhum leitor regravou."""
     con = db.conectar(instancia, _url_do_dono(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
     try:
-        resultado = marca.recalcular(con, depois_de=depois_de, maximo=maximo, tem_tempo=tem_tempo)
+        resultado = marca.recalcular(con, depois_de=depois_de, maximo=maximo, tem_tempo=tem_tempo,
+                                     so_copiadas=so_copiadas)
         return {**resultado, "versao": db.versao_atual(con), "usuario": _usuario(con)}
     finally:
         con.close()
@@ -138,6 +144,13 @@ def _maximo(argumentos: dict) -> int | None:
         return None
     if isinstance(valor, bool) or not isinstance(valor, int) or valor < 1:
         raise EventoInvalido("maximo tem de ser um numero inteiro de 1 para cima")
+    return valor
+
+
+def _so_copiadas(argumentos: dict) -> bool:
+    valor = argumentos.get("so_copiadas", False)
+    if not isinstance(valor, bool):
+        raise EventoInvalido("so_copiadas tem de ser true ou false")
     return valor
 
 
@@ -165,10 +178,11 @@ def handler(evento: object, contexto: object = None) -> dict:
             _so_estes(op, argumentos, ())
             return ok(op, estado(instancia))
         if op == "recalcular_marcas":
-            _so_estes(op, argumentos, ("depois_de", "maximo"))
+            _so_estes(op, argumentos, ("depois_de", "maximo", "so_copiadas"))
             restante = getattr(contexto, "get_remaining_time_in_millis", None)
             resultado = recalcular_marcas(instancia, _chave(argumentos), _maximo(argumentos),
-                                          lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS)
+                                          lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS,
+                                          _so_copiadas(argumentos))
             print(
                 f"[contato-migracao] marcas recalculadas: {resultado['publicacoes']} publicacoes, "
                 f"{resultado['marcas']} marcas, fim {resultado['fim']}",

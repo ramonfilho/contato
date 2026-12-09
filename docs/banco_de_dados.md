@@ -820,7 +820,7 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
 **O que guarda:** o registro de leitura. Cada linha é uma fonte, uma lista e um pedaço lido, com quantas publicações a fonte disse ter naquele pedaço, quantas o banco tinha na tabela `publicacao` na hora da leitura e quando a leitura aconteceu. No PNCP o pedaço é um dia da lista de compras de uma modalidade. Nasceu na migração 0006, em 08/12/2026.
 
 - **Chave:** `fonte`, `lista` e `pedaco` (PK). Registrar o mesmo pedaço de novo troca os totais e o `lido_em`, e o `primeira_leitura_em` fica (`contato/publicacao.py`, `gravar_leituras`).
-- **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia.
+- **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia. A compra que a migração 0010 copiou da tabela `compra` fica fora da conta enquanto nenhum leitor a regrava (ela está sem `situacao`, `modalidade_nome`, `esfera` e `poder`), porque com ela na conta o dia copiado parecia inteiro e a conferência do laço não o relia.
 - **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos de 98% do total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
 - **Escreve:** o laço do PNCP, pela operação `leituras.gravar` da Lambda banco. **Lê:** o laço do PNCP, pela operação `leituras.ler`.
 
@@ -833,7 +833,7 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
 | `modalidade` | INTEGER | A modalidade da lista | `8` | número, e nulo quando a lista não separa por modalidade |
 | `dia` | TEXT | O dia do pedaço | `2026-12-08` | data, e nulo na fonte lida cidade por cidade |
 | `total_fonte` | INTEGER | Quantas publicações a fonte disse ter no pedaço | `2787` | zero para cima, e nulo quando a fonte não diz |
-| `total_gravado` | INTEGER | Quantas o banco tinha em `publicacao` na hora da leitura | `2787` | zero para cima, obrigatório |
+| `total_gravado` | INTEGER | Quantas o banco tinha em `publicacao` na hora da leitura, sem a compra copiada da tabela antiga que nenhum leitor regravou | `2787` | zero para cima, obrigatório |
 | `primeira_leitura_em` | TEXT | A primeira vez que o pedaço entrou no registro | `2026-12-08T00:15:04-03:00` | data e hora, obrigatório |
 | `lido_em` | TEXT | A leitura mais recente do pedaço | `2026-12-11T10:15:04-03:00` | data e hora, obrigatório |
 

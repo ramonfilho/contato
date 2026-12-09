@@ -178,8 +178,9 @@ def gravar(cursor, publicacoes: Sequence[Mapping], agora: str, lista: Iterable[T
     return len(marcas)
 
 
+# O {so} recebe o filtro das compras copiadas quando o recálculo é só delas, e fica vazio no recálculo geral.
 _LER_LOTE = (
-    "SELECT fonte, chave_origem, objeto FROM publicacao WHERE (fonte, chave_origem) > (%s, %s) "
+    "SELECT fonte, chave_origem, objeto FROM publicacao WHERE (fonte, chave_origem) > (%s, %s){so} "
     "ORDER BY fonte, chave_origem LIMIT %s"
 )
 # Só as marcas das publicações lidas no lote saem, pela chave de cada uma. A publicação que o leitor grava no meio do
@@ -192,7 +193,7 @@ _APAGAR_DO_LOTE = (
 
 def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int = LOTE_DO_RECALCULO,
                depois_de: Sequence[str] | None = None, maximo: int | None = None,
-               tem_tempo: Callable[[], bool] = lambda: True) -> dict:
+               tem_tempo: Callable[[], bool] = lambda: True, so_copiadas: bool = False) -> dict:
     """Refaz a marca das publicações já gravadas (compra, contrato e ata), em lotes, a partir do objeto guardado.
 
     Serve para marcar o que entrou antes de a marca existir, para cobrir a publicação cuja marca falhou na gravação e
@@ -202,6 +203,8 @@ def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int 
     depois_de é a chave em que a rodada anterior parou, maximo é o teto de publicações desta rodada e tem_tempo é
     perguntado antes de cada lote. Devolve quantas publicações leu, quantas marcas gravou, se chegou ao fim (fim) e a
     chave para continuar (proxima, que entra como depois_de na rodada seguinte).
+    Com so_copiadas, a rotina passa só pelas compras que a migração 0010 copiou da tabela antiga e que nenhum
+    leitor regravou (contato.publicacao.COPIADA_SEM_LEITOR), e a marca das outras publicações fica como está.
     Pede uma conexão do usuário dono do banco, porque o usuário restrito não apaga linha. Sem o arquivo do catálogo a
     rotina recusa rodar, porque sem termo ela apagaria todas as marcas."""
     if lista is None:
@@ -209,6 +212,9 @@ def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int 
             raise config.ConfigError("recalculo da marca sem o catalogo instancias/produtos.toml: nada foi apagado")
         lista = termos()
     lista = tuple(lista)
+    from contato import publicacao  # importado aqui dentro, porque contato.publicacao importa este módulo
+
+    ler_lote = _LER_LOTE.format(so=f" AND {publicacao.COPIADA_SEM_LEITOR}" if so_copiadas else "")
     ultima = (str(depois_de[0]), str(depois_de[1])) if depois_de else ("", "")
     lidas = marcas = 0
     fim = False
@@ -216,7 +222,7 @@ def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int 
         tamanho = lote if maximo is None else min(lote, maximo - lidas)
         agora = db.agora_iso()
         with db.escrever(con), con.cursor() as cursor:
-            pagina = con.execute(_LER_LOTE, (*ultima, tamanho)).fetchall()
+            pagina = con.execute(ler_lote, (*ultima, tamanho)).fetchall()
             if pagina:
                 cursor.execute(_APAGAR_DO_LOTE, ([linha["fonte"] for linha in pagina],
                                                  [linha["chave_origem"] for linha in pagina]))
