@@ -107,7 +107,7 @@ def test_as_seis_situacoes_e_o_empenho_conta_como_tem(con):
     publicacao.gravar(con, AS_SEIS)
     resposta = consultar(con, produto="ouvidoria")
     assert situacoes(resposta) == {
-        (2, "ouvidoria"): "tem", (12, "ouvidoria"): "vence", (22, "ouvidoria"): situacao.LICITANDO,
+        (2, "ouvidoria"): "tem", (12, "ouvidoria"): "vence", (22, "ouvidoria"): situacao.COMPRANDO_AGORA,
         (1, "ouvidoria"): "contrato_vencido", (11, "ouvidoria"): "contrato_vencido",
         (21, "ouvidoria"): "nao_lido_ainda"}
     assert resposta["periodo_lido_inteiro"] is False and resposta["hoje"] == "2026-12-09"
@@ -149,7 +149,7 @@ def test_a_linha_fica_com_a_melhor_situacao_e_mostra_ate_cinco_evidencias(con):
     linhas = {int(linha["cnpj_do_orgao"]): linha for linha in resposta["linhas"]}
     assert linhas[1]["situacao"] == "tem" and linhas[1]["evidencias"] == 7
     assert [item["situacao"] for item in linhas[1]["evidencia"]] == [
-        "tem", "vence", situacao.LICITANDO, "contrato_vencido", "contrato_vencido"]
+        "tem", "vence", situacao.COMPRANDO_AGORA, "contrato_vencido", "contrato_vencido"]
     assert linhas[1]["evidencia"][3]["vigencia_fim"] == "2026-04-30"  # entre os vencidos, o que acabou por último
     assert linhas[11]["situacao"] == "nao_lido_ainda" and linhas[11]["so_compra_que_ja_fechou"] is True
     assert [item["situacao"] for item in linhas[11]["evidencia"]] == [None]
@@ -269,7 +269,7 @@ def test_contar_soma_os_orgaos_por_produto_tipo_de_orgao_e_situacao(con):
     assert list(por_par) == [tuple(par) for par in PARES]
     assert por_par[("ouvidoria", "camara")]["orgaos"] == 3
     assert por_par[("ouvidoria", "camara")]["por_situacao"] == {
-        "tem": 1, "vence": 1, situacao.LICITANDO: 1, "contrato_vencido": 0, "sem_evidencia": 0, "nao_lido_ainda": 0}
+        "tem": 1, "vence": 1, situacao.COMPRANDO_AGORA: 1, "contrato_vencido": 0, "sem_evidencia": 0, "nao_lido_ainda": 0}
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["contrato_vencido"] == 2
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 1
     assert por_par[("atendimento", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 3
@@ -359,9 +359,9 @@ def test_o_criterio_sai_ao_lado_da_situacao_que_o_contrato_especifico_define(con
     # O contrato sem IA que já venceu deixa de gerar o critério e não aparece na linha.
     assert (linhas[12]["situacao"], linhas[12]["evidencias"], linhas[12]["contratos_de_prioridade_baixa"],
             linhas[12]["criterio_de_prioridade_baixa"]) == ("tem", 1, 0, [])
-    # A compra aberta vale como licitando com qualquer rótulo, porque a decisão fala só de contrato.
+    # A compra aberta vale como comprando_agora com qualquer rótulo, porque a decisão fala só de contrato.
     assert (linhas[22]["situacao"], linhas[22]["contratos_de_prioridade_baixa"],
-            linhas[22]["evidencia"][0]["tipo_de_evidencia"]) == (situacao.LICITANDO, 0, "servico_de_gente")
+            linhas[22]["evidencia"][0]["tipo_de_evidencia"]) == (situacao.COMPRANDO_AGORA, 0, "servico_de_gente")
     assert sorted(situacoes(consultar(con, prioridade_baixa=True))) == [(2, "ouvidoria")]
     assert len(consultar(con, prioridade_baixa=False)["linhas"]) == 8
     contagem = situacao.contar(con, agora=AGORA, pares=PARES)["por_produto_e_tipo_de_orgao"]
@@ -404,7 +404,7 @@ def test_o_pacote_vencido_que_foi_prorrogado_volta_a_gerar_o_criterio_e_o_rescin
 
 
 def test_o_nome_de_cada_situacao_mora_so_nas_constantes():
-    assert situacao.SITUACOES == (situacao.TEM, situacao.VENCE, situacao.LICITANDO, situacao.CONTRATO_VENCIDO,
+    assert situacao.SITUACOES == (situacao.TEM, situacao.VENCE, situacao.COMPRANDO_AGORA, situacao.CONTRATO_VENCIDO,
                                   situacao.SEM_EVIDENCIA, situacao.NAO_LIDO_AINDA)
     depois_das_constantes = Path(situacao.__file__).read_text(encoding="utf-8").split("SITUACOES = (", 1)[1]
     for nome in situacao.SITUACOES:  # nenhum nome escrito de novo no código que vem depois das constantes
@@ -412,3 +412,11 @@ def test_o_nome_de_cada_situacao_mora_so_nas_constantes():
     for modulo in (prorrogacao, banco):  # os outros módulos só citam o nome em texto de explicação, sem aspas
         codigo = Path(modulo.__file__).read_text(encoding="utf-8")
         assert not [nome for nome in situacao.SITUACOES if f'"{nome}"' in codigo]
+
+
+def test_a_compra_aberta_se_chama_comprando_agora():
+    """O nome fala de compra porque serve para dispensa, inexigibilidade e pregão (decisão de 09/12/2026)."""
+    assert situacao.COMPRANDO_AGORA == "comprando_agora" and situacao.SITUACOES[2] == situacao.COMPRANDO_AGORA
+    antigo = "licit" + "ando"  # o nome que saiu, montado aqui para o arquivo não o trazer escrito
+    for modulo in (situacao, prorrogacao, banco):
+        assert antigo not in Path(modulo.__file__).read_text(encoding="utf-8")

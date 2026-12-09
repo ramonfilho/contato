@@ -9,15 +9,17 @@ As seis situações, nas palavras da decisão de 09/12/2026:
 1- tem: contrato dentro do período em que vale e sem cancelamento. O empenho conta como contrato, e a linha mostra o
    tipo do documento (tipo_do_documento) para quem lê separar um do outro.
 2- vence: esse contrato acaba em até 120 dias (DIAS_PARA_VENCER).
-3- licitando: existe compra aberta do órgão que cita o produto. O leitor do Portal Nacional só lê a dispensa de
-   licitação, e por isso pregão e concorrência abertos não aparecem aqui.
+3- comprando_agora: existe compra aberta do órgão que cita o produto. O nome vale para dispensa, inexigibilidade e
+   pregão. O leitor do Portal Nacional só lê a dispensa de licitação, e por isso pregão e concorrência abertos não
+   aparecem aqui.
 4- contrato_vencido: o contrato venceu ou foi cancelado. A rescisão lida na conferência de prorrogação entra aqui.
 5- sem_evidencia: o período foi lido inteiro e nada do órgão cita o produto.
 6- nao_lido_ainda: o período do órgão ainda não foi lido inteiro.
 
 Como a linha escolhe entre as seis. Cada publicação marcada ganha a situação dela, e o órgão fica com a primeira desta
-ordem: tem, vence, licitando, contrato_vencido. Dois contratos do mesmo produto, um acabando e outro novo, dão "tem".
-Sem nenhuma das quatro, a linha sai sem_evidencia quando o período foi lido inteiro e nao_lido_ainda quando não foi.
+ordem: tem, vence, comprando_agora, contrato_vencido. Dois contratos do mesmo produto, um acabando e outro novo, dão
+"tem". Sem nenhuma das quatro, a linha sai sem_evidencia quando o período foi lido inteiro e nao_lido_ainda quando
+não foi.
 A compra que já fechou não define situação, mas aparece na lista de evidências e liga o campo
 so_compra_que_ja_fechou, porque nenhuma das seis descreve esse caso.
 
@@ -47,10 +49,11 @@ Enquanto esse contrato vale, ele volta ao lado, em criterio_de_prioridade_baixa,
 a situação em que o próprio contrato está (tem ou vence). É um critério para a conta de prioridade, que outra peça
 faz: esta consulta entrega o fato e não calcula prioridade nenhuma. O contrato desses rótulos que já venceu, foi
 cancelado ou rescindido deixa de gerar o critério e não aparece na linha. O critério sai também quando a linha tem
-outra situação por um contrato específico. A compra aberta vale como "licitando" com qualquer rótulo.
+outra situação por um contrato específico. A compra aberta vale como "comprando_agora" com qualquer rótulo.
 
-O nome de cada situação mora num lugar só: as seis constantes logo abaixo (TEM, VENCE, LICITANDO, CONTRATO_VENCIDO,
-SEM_EVIDENCIA e NAO_LIDO_AINDA). Trocar um nome é trocar o texto de uma delas, e o SQL usa só o número da ordem.
+O nome de cada situação mora num lugar só: as seis constantes logo abaixo (TEM, VENCE, COMPRANDO_AGORA,
+CONTRATO_VENCIDO, SEM_EVIDENCIA e NAO_LIDO_AINDA). Trocar um nome é trocar o texto de uma delas, e o SQL usa só o
+número da ordem.
 """
 from __future__ import annotations
 
@@ -66,12 +69,12 @@ from contato.publicacao import PedidoInvalido
 # O nome de cada situação, num lugar só. O resto do código usa a constante, e o SQL usa o número da ordem.
 TEM = "tem"
 VENCE = "vence"
-LICITANDO = "licitando"
+COMPRANDO_AGORA = "comprando_agora"
 CONTRATO_VENCIDO = "contrato_vencido"
 SEM_EVIDENCIA = "sem_evidencia"
 NAO_LIDO_AINDA = "nao_lido_ainda"
-SITUACOES = (TEM, VENCE, LICITANDO, CONTRATO_VENCIDO, SEM_EVIDENCIA, NAO_LIDO_AINDA)
-_COM_EVIDENCIA = {1: TEM, 2: VENCE, 3: LICITANDO, 4: CONTRATO_VENCIDO}  # a ordem em que a linha escolhe
+SITUACOES = (TEM, VENCE, COMPRANDO_AGORA, CONTRATO_VENCIDO, SEM_EVIDENCIA, NAO_LIDO_AINDA)
+_COM_EVIDENCIA = {1: TEM, 2: VENCE, 3: COMPRANDO_AGORA, 4: CONTRATO_VENCIDO}  # a ordem em que a linha escolhe
 DIAS_PARA_VENCER = 120
 # Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação. Enquanto
 # ele vale, vira critério de prioridade baixa. Vencido, cancelado ou rescindido, sai da conta.
