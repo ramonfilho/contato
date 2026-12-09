@@ -1,0 +1,70 @@
+# A conferência de prorrogação (09/12/2026). Entrada: o relógio próprio, uma vez por dia, às 04:30 de Brasília. O que
+# acontece: a mesma imagem do laço, pela entrada carga_mapa.prorrogacao.handler, pede à Lambda banco a fila dos
+# contratos marcados com produto que estão perto do fim da vigência ou venceram há até 12 meses, e relê cada um no
+# Portal com dois pedidos (a página do contrato e a lista de termos dele). Saída: o fim de vigência achado na tabela
+# conferencia_de_prorrogacao, pela Lambda banco, e uma linha de log por rodada, com os contratos conferidos, os
+# prorrogados e os pedidos feitos ao Portal. A rodada não usa cursor no S3 nem o registro de leitura: o que ela já
+# conferiu fica na tabela dela, e o contrato conferido só volta à fila 7 dias depois. Por isso ela não disputa cursor
+# com o laço de 15 minutos, com a reserva nem com o robô de histórico, e o tempo dela é o da função dela (900 s,
+# parando de pedir 90 s antes do fim). Uma rodada por dia basta, porque a releitura de cada contrato é semanal.
+
+locals {
+  nome_prorrogacao = "${var.prefixo}-conferencia-prorrogacao"
+  # A conferência grava pela Lambda banco na tabela da migração 0009, então só anda com a tabela publicacao ligada.
+  # Para desligar, uma PR põe false em var.conferencia_prorrogacao_ligada: o relógio para, e a função continua.
+  prorrogacao_ligada = var.conferencia_prorrogacao_ligada && var.grava_publicacao
+}
+
+resource "aws_cloudwatch_log_group" "prorrogacao" {
+  name              = "/aws/lambda/${local.nome_prorrogacao}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_lambda_function" "prorrogacao" {
+  count         = local.com_laco ? 1 : 0
+  function_name = local.nome_prorrogacao
+  role          = aws_iam_role.laco.arn
+  package_type  = "Image"
+  image_uri     = var.imagem_laco_uri
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = 900
+
+  image_config {
+    command = ["carga_mapa.prorrogacao.handler"]
+  }
+
+  environment {
+    variables = {
+      CARGA_FUNCAO_BANCO = var.funcao_banco
+      # O teto de pedidos ao Portal por rodada. Cada contrato custa dois pedidos.
+      CARGA_PEDIDOS_PRORROGACAO = tostring(var.pedidos_conferencia_prorrogacao)
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.prorrogacao, aws_iam_role_policy.laco]
+}
+
+resource "aws_scheduler_schedule" "prorrogacao" {
+  count                        = local.com_laco ? 1 : 0
+  name                         = local.nome_prorrogacao
+  description                  = "Chama a conferencia de prorrogacao uma vez por dia"
+  schedule_expression          = var.horario_conferencia_prorrogacao
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = local.prorrogacao_ligada ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.prorrogacao[0].arn
+    role_arn = aws_iam_role.relogio[0].arn
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.relogio]
+}

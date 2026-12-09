@@ -492,7 +492,7 @@ def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_d
     assert laco.MARGEM_HISTORICO_MS == 90_000  # a rodada de 900 s para de pedir página 90 s antes do fim
     # a rodada que falha não é repetida pela Lambda, e o papel do relógio chama a função do robô
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
-    assert "historico = aws_lambda_function.historico[0].function_name" in laco_tf
+    assert re.search(r"historico\s+= aws_lambda_function\.historico\[0\]\.function_name", laco_tf)
 
 
 # ---------- a queda do Portal no meio do lote de contratos (09/12/2026) ----------
