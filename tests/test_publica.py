@@ -1,0 +1,304 @@
+"""A publicação num comando só (scripts/publica.py): merge com a CI verde, espera da rodada de publicação, leitura do
+plano do Terraform e conferência da primeira rodada do leitor depois dela. O gh e o aws são um objeto de mentira que
+responde a cada comando no formato real (copiado da publicação da PR 60, em 09/12/2026). Nenhum teste usa rede."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "scripts"))
+import publica  # noqa: E402
+
+COMMIT = "9270a1c" + "0" * 33
+LINK = "https://github.com/ramonfilho/contato/actions/runs/48266727504"
+FIM_DA_PUBLICACAO = "2026-12-09T09:05:10Z"
+T0 = publica.ms_de(FIM_DA_PUBLICACAO)
+PEDIDO = "6a6b1913-560f-4221-a178-c98015c81d77"
+ESC = "\x1b"
+
+ANTES = {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "leitura_fonte": 32, "orgao": 49429}}
+DEPOIS = {"versao": 8, "linhas": {"compra": 55739, "publicacao": 76081, "publicacao_produto": 41, "leitura_fonte": 33}}
+MARCA_BOA = {"ligada": True, "gravadas": 12, "lotes_com_falha": 0, "publicacoes_sem_marca": 0, "erro": None}
+
+
+def log(cria=0, muda=3, destroi=0):
+    return "\n".join([
+        f"publica\tterraform plan\t2026-12-09T09:04:20Z {ESC}[1mPlan:{ESC}[0m {ESC}[0m{cria} to add, {muda} to change, "
+        f"{destroi} to destroy.",
+        "publica\ttrava\t2026-12-09T09:04:22Z trava: nenhum recurso destruído, o apply pode rodar.",
+        f"publica\tterraform apply\t2026-12-09T09:04:40Z Apply complete! Resources: {cria} added, {muda} changed, "
+        f"{destroi} destroyed.{ESC}[0m",
+    ])
+
+
+def rodadas_gh(status="completed", conclusao="success"):
+    return [{"databaseId": 48266727504, "status": status, "conclusion": conclusao if status == "completed" else None,
+             "url": LINK, "updatedAt": FIM_DA_PUBLICACAO}]
+
+
+def eventos(falhas=0, erro=None, duracao_ms=436414.88, marca=MARCA_BOA, com_fim=True, estouro=False):
+    """O registro do leitor: o fim de uma rodada antiga, e a rodada que começou 197 s depois da publicação."""
+    compras = {"laco": "pncp", "rota": "publicacao", "modalidade": 8, "paginas": 3, "novos": 1, "falhas": falhas,
+               "gravadas": 1, "publicacoes": 1,
+               "releitura": {"dias": ["2026-11-11"], "paginas": 30, "falhas": 0, "gravadas": 1350, "publicacoes": 1350,
+                             "erro": erro}}
+    contratos = {"laco": "pncp", "lista": "contrato", "dias": ["2026-12-03"], "paginas": 10, "novos": 4500,
+                 "falhas": 0, "gravadas": 0, "publicacoes": 4500, "erro": None}
+    linhas = [
+        [T0 - 400_000, "REPORT RequestId: rodada-antiga\tDuration: 461516.61 ms\tBilled Duration: 461708 ms"],
+        [T0 + 197_000, f"START RequestId: {PEDIDO} Version: $LATEST\n"],
+        [T0 + 500_000, json.dumps(compras) + "\n"],
+        [T0 + 600_000, json.dumps(contratos) + "\n"],
+    ]
+    if marca is not None:
+        linhas.append([T0 + 600_100, json.dumps({"laco": "pncp", "marca": marca}) + "\n"])
+    if estouro:
+        linhas.append([T0 + 797_000, f"2026-12-09T09:18:27.000Z {PEDIDO} Task timed out after 600.00 seconds\n"])
+    if com_fim:
+        linhas.append([T0 + 797_100, f"REPORT RequestId: {PEDIDO}\tDuration: {duracao_ms} ms\tBilled Duration: 436654 ms"])
+    return linhas
+
+
+class Resposta:
+    def __init__(self, stdout="", returncode=0, stderr=""):
+        self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
+
+
+class Mundo:
+    """O gh e o aws de mentira, com relógio próprio. Cada lista de respostas anda uma casa por chamada, e a última
+    resposta se repete."""
+
+    def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
+                 registro=None, estados=None):
+        fundida = pr_estado == "MERGED"
+        self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
+                   "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste"}
+        self.sessao, self.ci = sessao, ci
+        self.rodadas = list(rodadas if rodadas is not None else [rodadas_gh("in_progress"), rodadas_gh()])
+        self.texto_do_log = log() if texto_do_log is None else texto_do_log
+        self.registro = list(registro if registro is not None else [[], eventos(com_fim=False), eventos()])
+        self.estados = list(estados if estados is not None else [ANTES, DEPOIS])
+        self.chamadas, self.relogio, self.saida = [], 0.0, []
+
+    @staticmethod
+    def _proxima(lista):
+        return lista.pop(0) if len(lista) > 1 else lista[0]
+
+    def __call__(self, args):
+        args = [str(a) for a in args]
+        self.chamadas.append(args)
+        if args[:3] == ["gh", "pr", "view"]:
+            return Resposta(json.dumps(self.pr))
+        if "espera_ci.py" in args[1]:
+            return Resposta("CI da PR #60 verde e terminada: o merge pode sair.\n" if self.ci == 0 else "", self.ci)
+        if args[:3] == ["gh", "pr", "merge"]:
+            self.pr = {**self.pr, "state": "MERGED", "mergeCommit": {"oid": COMMIT}}
+            return Resposta()
+        if args[:3] == ["gh", "run", "list"]:
+            assert COMMIT in args
+            return Resposta(json.dumps(self._proxima(self.rodadas)))
+        if args[:3] == ["gh", "run", "view"]:
+            return Resposta(self.texto_do_log)
+        if args[:2] == ["aws", "sts"]:
+            return Resposta("123456789012\n") if self.sessao else Resposta("", 255, "Your session has expired.")
+        if args[:2] == ["aws", "lambda"]:
+            resposta = {"ok": True, "op": "estado", "resultado": {**self._proxima(self.estados), "usuario": "dono"}}
+            return Resposta(json.dumps(resposta) + json.dumps({"StatusCode": 200, "ExecutedVersion": "$LATEST"}))
+        if args[:2] == ["aws", "logs"]:
+            return Resposta(json.dumps(self._proxima(self.registro)))
+        raise AssertionError(f"comando que o teste não esperava: {args}")
+
+    def roda_o_programa(self, *opcoes):
+        def dorme(segundos):
+            self.relogio += segundos
+
+        return publica.publica(["60", *opcoes], roda=self, agora=lambda: self.relogio, dorme=dorme,
+                               escreve=self.saida.append)
+
+    def chamou(self, *comeco):
+        return [c for c in self.chamadas if c[:len(comeco)] == list(comeco)]
+
+    @property
+    def texto(self):
+        return "\n".join(self.saida)
+
+
+# ---------------------------------------------------------------- o caminho inteiro
+
+
+def test_verde_faz_o_merge_espera_a_publicacao_e_confere_a_rodada():
+    mundo = Mundo()
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+    assert "--squash" in mundo.chamou("gh", "pr", "merge")[0]
+    assert LINK in mundo.texto
+    assert "O Terraform criou 0 recursos, mudou 3 e destruiu 0." in mundo.texto
+    assert "A tabela compra tinha 54387 linhas antes e tem 55739 depois." in mundo.texto
+    assert "A tabela publicacao_produto tinha nenhuma linha (ainda não existia) antes e tem 41 depois." in mundo.texto
+    assert "terminou em 436 s" in mundo.texto
+    assert "1351 compras, 4500 contratos e 12 marcas" in mundo.texto
+
+
+def test_a_espera_usa_o_intervalo_pedido():
+    mundo = Mundo()
+    assert mundo.roda_o_programa("--intervalo", "20") == publica.CERTO
+    # Uma espera pela publicação e duas pela rodada do leitor, de 20 s cada uma.
+    assert mundo.relogio == 60
+
+
+def test_pr_que_ja_entrou_pula_o_merge():
+    mundo = Mundo(pr_estado="MERGED")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert mundo.chamou("gh", "pr", "merge") == []
+    assert "o merge foi pulado" in mundo.texto
+
+
+def test_sem_merge_recusa_a_pr_aberta():
+    mundo = Mundo()
+    assert mundo.roda_o_programa("--sem-merge") == publica.FALHOU
+    assert mundo.chamou("gh", "pr", "merge") == []
+    assert mundo.chamou("gh", "run", "list") == []
+
+
+def test_pr_em_rascunho_nao_publica():
+    mundo = Mundo(rascunho=True)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.chamou("gh", "pr", "merge") == []
+    assert "rascunho" in mundo.texto
+
+
+def test_ci_vermelha_nao_faz_o_merge():
+    mundo = Mundo(ci=1)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.chamou("gh", "pr", "merge") == []
+    assert "A CI da PR 60 não está verde" in mundo.texto
+
+
+# ---------------------------------------------------------------- a publicação
+
+
+def test_publicacao_que_falha_sai_com_1_o_link_e_o_caminho_da_chave():
+    mundo = Mundo(rodadas=[rodadas_gh(conclusao="failure")])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "terminou em failure" in mundo.texto
+    assert LINK in mundo.texto
+    assert "carga_mapa/terraform/variables.tf" in mundo.texto
+    assert mundo.chamou("aws", "logs") == []
+
+
+def test_recurso_destruido_falha():
+    mundo = Mundo(texto_do_log=log(cria=1, muda=2, destroi=1))
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
+    assert LINK in mundo.texto
+    assert mundo.chamou("aws", "logs") == []
+
+
+def test_destruicao_esperada_passa():
+    mundo = Mundo(texto_do_log=log(cria=1, muda=2, destroi=1))
+    assert mundo.roda_o_programa("--destruicoes-esperadas", "1") == publica.CERTO
+
+
+def test_log_sem_plano_falha():
+    mundo = Mundo(texto_do_log="publica\tetiqueta\t2026-12-09T09:03:00Z etiqueta da publicação: 0.5.10-9270a1c")
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "Não achei o plano do Terraform" in mundo.texto
+
+
+def test_plano_sem_mudanca_e_lido():
+    plano = publica.le_plano(1, "dono/nome", lambda args: Resposta("x\ty\tNo changes. Your infrastructure matches."))
+    assert plano == {"cria": 0, "muda": 0, "destroi": 0, "aplicou": False, "sem_mudanca": True}
+
+
+def test_prazo_da_publicacao_estourado():
+    mundo = Mundo(rodadas=[rodadas_gh("in_progress")])
+    assert mundo.roda_o_programa("--teto-publicacao", "100") == publica.FALHOU
+    assert "A publicação passou de 100 s sem terminar." in mundo.texto
+    assert LINK in mundo.texto
+
+
+def test_nenhuma_rodada_de_publicacao_no_prazo():
+    mundo = Mundo(rodadas=[[]])
+    assert mundo.roda_o_programa("--teto-publicacao", "60") == publica.FALHOU
+    assert "Nenhuma rodada de publicação apareceu para o commit 9270a1c" in mundo.texto
+
+
+# ---------------------------------------------------------------- a rodada do leitor
+
+
+@pytest.mark.parametrize("registro, trecho", [
+    (eventos(falhas=2), "A rodada teve 2 falhas"),
+    (eventos(erro="o Portal respondeu 502"), "A rodada trouxe erro no resumo: o Portal respondeu 502"),
+    (eventos(duracao_ms=600000.0), "passou do limite de 600 s"),
+    (eventos(estouro=True), "passou do limite de 600 s"),
+    (eventos(marca=None), "não trouxe o campo marca"),
+    (eventos(marca={**MARCA_BOA, "lotes_com_falha": 1, "publicacoes_sem_marca": 500, "erro": "tabela não existe"}),
+     "A marca falhou em 1 lotes, com 500 publicações sem marca"),
+])
+def test_rodada_com_problema_sai_com_1(registro, trecho):
+    mundo = Mundo(registro=[registro])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert trecho in mundo.texto
+    assert LINK in mundo.texto
+    assert "carga_mapa/terraform/variables.tf" in mundo.texto
+
+
+def test_prazo_da_rodada_estourado():
+    mundo = Mundo(registro=[eventos(com_fim=False)])
+    assert mundo.roda_o_programa("--teto-rodada", "100") == publica.FALHOU
+    assert "não terminou em 100 s" in mundo.texto
+
+
+def test_rodada_que_comecou_antes_da_publicacao_nao_conta():
+    antiga = [[T0 - 1000, f"START RequestId: {PEDIDO} Version: $LATEST"],
+              [T0 + 5000, f"REPORT RequestId: {PEDIDO}\tDuration: 436414.88 ms"]]
+    assert publica.acha_rodada(antiga, T0) is None
+
+
+def test_tabela_que_perde_linhas_falha():
+    mundo = Mundo(estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "compra": 100}}])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "A tabela compra perdeu linhas" in mundo.texto
+
+
+# ---------------------------------------------------------------- a sessão e o segredo
+
+
+def test_sessao_vencida_faz_o_github_e_sai_com_codigo_proprio():
+    mundo = Mundo(sessao=False)
+    assert mundo.roda_o_programa() == publica.SEM_NUVEM
+    assert publica.SEM_NUVEM not in (publica.CERTO, publica.FALHOU)
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+    assert len(mundo.chamou("gh", "run", "view")) == 1
+    assert mundo.chamou("aws", "lambda") == [] and mundo.chamou("aws", "logs") == []
+    assert "A conferência na nuvem ficou sem fazer" in mundo.texto
+    assert "python3 scripts/publica.py 60 --sem-merge" in mundo.texto
+    assert LINK in mundo.texto
+
+
+def test_sessao_vencida_com_recurso_destruido_continua_falhando():
+    mundo = Mundo(sessao=False, texto_do_log=log(destroi=2))
+    assert mundo.roda_o_programa() == publica.FALHOU
+
+
+def test_erro_da_marca_nunca_mostra_endereco_de_banco():
+    endereco = "postgresql" + "://" + "banco.interno:5432/contato"
+    marca = {**MARCA_BOA, "lotes_com_falha": 1, "erro": f"falha ao abrir {endereco} na gravação"}
+    mundo = Mundo(registro=[eventos(marca=marca)])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "banco.interno" not in mundo.texto
+    assert "<endereço oculto>" in mundo.texto
+
+
+def test_a_resposta_da_funcao_vem_antes_do_resumo_da_chamada():
+    texto = json.dumps({"ok": True, "resultado": {"versao": 8}}) + "\n" + json.dumps({"StatusCode": 200})
+    assert publica.documentos_json(texto) == [{"ok": True, "resultado": {"versao": 8}}, {"StatusCode": 200}]
+
+
+def test_o_estado_so_guarda_contagem_e_versao():
+    mundo = Mundo()
+    estado = publica.le_estado("perfil", "us-east-1", mundo)
+    assert estado == {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "publicacao_produto": None,
+                                              "leitura_fonte": 32}}
