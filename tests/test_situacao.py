@@ -234,7 +234,9 @@ def test_consultar_recusa_pedido_fora_da_regra(con, filtros):
 
 
 def test_o_periodo_so_conta_como_lido_com_todo_dia_fechado_em_98_por_cento(con):
-    contratos, compras = situacao.fontes_lidas(con, datetime(2026, 12, 9).date())
+    contratos, compras, *de_hora_em_hora = situacao.fontes_lidas(con, datetime(2026, 12, 9).date())
+    assert [(fonte["lista"], fonte["dias_do_periodo"], fonte["conta_para_orgao_lido"]) for fonte in de_hora_em_hora] == [
+        (f"compra/{modalidade}", 28, False) for modalidade in laco.MODALIDADES_OUTRAS]
     assert (contratos["lista"], contratos["primeiro_dia"], contratos["ultimo_dia"], contratos["dias_do_periodo"],
             contratos["dias_lidos_inteiros"], contratos["lida_inteira"], contratos["conta_para_orgao_lido"]) == (
         "contrato", "2025-12-09", "2026-12-06", 363, 0, False, True)
@@ -253,6 +255,9 @@ def test_o_periodo_so_conta_como_lido_com_todo_dia_fechado_em_98_por_cento(con):
 
 
 def test_os_numeros_do_periodo_sao_os_do_leitor():
+    assert [lista for lista, _ in situacao.LISTAS_DO_LEITOR_DE_HORA_EM_HORA] == [
+        leitor.lista_de(modalidade) for modalidade in laco.MODALIDADES_OUTRAS]
+    assert leitor.SITUACOES_CANCELADAS == (2, 3)  # revogada e anulada, as duas que o leitor marca como cancelada
     assert (situacao.DIAS_DO_PERIODO, situacao.DIAS_ABERTOS_NA_FONTE, situacao.MINIMO_GRAVADO_PCT,
             situacao.DIAS_DAS_COMPRAS) == (laco.DIAS_CONFERIDOS_CONTRATOS, laco.DIAS_ABERTOS, laco.MINIMO_GRAVADO_PCT,
                                            laco.DIAS_CONFERIDOS)
@@ -273,7 +278,7 @@ def test_contar_soma_os_orgaos_por_produto_tipo_de_orgao_e_situacao(con):
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["contrato_vencido"] == 2
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 1
     assert por_par[("atendimento", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 3
-    assert resposta["periodo_lido_inteiro"] is False and len(resposta["fontes"]) == 2
+    assert resposta["periodo_lido_inteiro"] is False and len(resposta["fontes"]) == 7
     assert resposta["orgaos_que_assinam_pela_prefeitura"] == {"fundo_saude": 1, "outro": 1}  # o fundo e a secretaria
 
 
@@ -420,3 +425,66 @@ def test_a_compra_aberta_se_chama_comprando_agora():
     antigo = "licit" + "ando"  # o nome que saiu, montado aqui para o arquivo não o trazer escrito
     for modulo in (situacao, prorrogacao, banco):
         assert antigo not in Path(modulo.__file__).read_text(encoding="utf-8")
+
+
+def aviso_do_portal(orgao: int, numero: int, modalidade: int, codigo: int = 1, nome: str = "Divulgada no PNCP") -> dict:
+    """Um aviso de compra como a lista do Portal manda, só com os campos que o leitor (carga_mapa/publicacao.py) lê."""
+    return {"numeroControlePNCP": f"{cnpj(orgao)}-1-{numero:06d}/2026", "modalidadeId": modalidade,
+            "orgaoEntidade": {"cnpj": cnpj(orgao), "razaoSocial": f"ORGAO {orgao}"}, "objetoCompra": OUVIDORIA,
+            "situacaoCompraId": codigo, "situacaoCompraNome": nome, "dataPublicacaoPncp": "2026-12-08T10:00:00",
+            "dataEncerramentoProposta": "2026-12-20T09:00:00"}
+
+
+def linha_do_orgao(resposta: dict, orgao: int) -> dict:
+    return next(linha for linha in resposta["linhas"] if linha["cnpj_do_orgao"] == cnpj(orgao))
+
+
+def test_o_aviso_de_cada_modalidade_do_leitor_de_hora_em_hora_conta_e_o_suspenso_fica_de_fora(con):
+    """Um aviso aberto de cada uma das cinco modalidades, um órgão por modalidade, e um aviso suspenso na Câmara de C. O
+    aviso passa pelo mesmo caminho da nuvem: o item do Portal vira linha no leitor e a linha é gravada com a marca."""
+    orgaos = dict(zip(laco.MODALIDADES_OUTRAS, (1, 2, 11, 12, 21)))  # as modalidades 6, 7, 4, 5 e 9
+    avisos = [aviso_do_portal(orgao, modalidade, modalidade) for modalidade, orgao in orgaos.items()]
+    avisos.append(aviso_do_portal(22, 5, 5, codigo=4, nome="Suspensa"))  # concorrência presencial suspensa, como a de Itajaí
+    publicacao.gravar(con, [leitor.linha(aviso, "dataPublicacaoPncp") for aviso in avisos])
+    resposta = consultar(con, produto="ouvidoria")
+    assert situacoes(resposta) == {**{(orgao, "ouvidoria"): situacao.COMPRANDO_AGORA for orgao in orgaos.values()},
+                                   (22, "ouvidoria"): "nao_lido_ainda"}
+    for modalidade, orgao in orgaos.items():
+        evidencia = linha_do_orgao(resposta, orgao)["evidencia"][0]
+        assert (evidencia["etapa"], evidencia["situacao"], evidencia["situacao_na_fonte"]) == (
+            "compra", situacao.COMPRANDO_AGORA, "Divulgada no PNCP"), modalidade
+    suspensa = linha_do_orgao(resposta, 22)
+    assert suspensa["so_compra_que_ja_fechou"] is True and suspensa["evidencias"] == 1
+    assert (suspensa["evidencia"][0]["situacao"], suspensa["evidencia"][0]["situacao_na_fonte"]) == (None, "Suspensa")
+    por_par = {(item["produto"], item["tipo_de_orgao"]): item["por_situacao"]
+               for item in situacao.contar(con, agora=AGORA, pares=PARES)["por_produto_e_tipo_de_orgao"]}
+    assert por_par[("ouvidoria", "prefeitura")][situacao.COMPRANDO_AGORA] == 3  # os órgãos 1, 11 e 21
+    assert por_par[("ouvidoria", "camara")][situacao.COMPRANDO_AGORA] == 2      # os órgãos 2 e 12, sem a Câmara de C
+
+
+@pytest.mark.parametrize("modalidade, codigo, nome", [
+    (8, 4, "Suspensa"), (8, 2, "Revogada"), (8, 3, "Anulada"),  # a dispensa, do leitor de 15 minutos
+    (6, 4, "Suspensa"), (9, 2, "Revogada"), (4, 3, "Anulada"),  # três das modalidades do leitor de hora em hora
+])
+def test_a_compra_que_a_fonte_parou_deixa_de_contar_quando_o_leitor_grava_por_cima(con, modalidade, codigo, nome):
+    aberta = aviso_do_portal(22, 1, modalidade)
+    publicacao.gravar(con, [leitor.linha(aberta, "dataPublicacaoPncp")])
+    assert situacoes(consultar(con, produto="ouvidoria"))[(22, "ouvidoria")] == situacao.COMPRANDO_AGORA
+    parada = {**aberta, "situacaoCompraId": codigo, "situacaoCompraNome": nome}
+    publicacao.gravar(con, [leitor.linha(parada, "dataPublicacaoPncp")])
+    da_camara = linha_do_orgao(consultar(con, produto="ouvidoria"), 22)
+    assert (da_camara["situacao"], da_camara["so_compra_que_ja_fechou"]) == ("nao_lido_ainda", True)
+    assert (da_camara["evidencia"][0]["situacao"], da_camara["evidencia"][0]["situacao_na_fonte"]) == (None, nome)
+
+
+@pytest.mark.parametrize("campos, esperada", [
+    ({}, situacao.COMPRANDO_AGORA),                                          # a linha copiada da tabela antiga, sem situação
+    ({"situacao": "Divulgada no PNCP"}, situacao.COMPRANDO_AGORA),
+    ({"situacao": "Suspensa"}, "nao_lido_ainda"),                            # a suspensa não vem marcada como cancelada
+    ({"situacao": "SUSPENSA"}, "nao_lido_ainda"),                            # o nome vale com qualquer caixa
+    ({"situacao": "Divulgada no PNCP", "cancelada": 1}, "nao_lido_ainda"),   # a marca de cancelada continua valendo
+])
+def test_o_nome_da_situacao_na_fonte_decide_se_a_compra_aberta_conta(con, campos, esperada):
+    publicacao.gravar(con, [pub(22, 1, etapa="compra", encerra_em="2026-12-20T18:00:00-03:00", **campos)])
+    assert situacoes(consultar(con, produto="ouvidoria"))[(22, "ouvidoria")] == esperada
+    assert set(situacao.SITUACOES_DE_COMPRA_PARADA) == {"suspensa", "revogada", "anulada"}
