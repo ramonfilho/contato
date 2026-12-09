@@ -1,0 +1,336 @@
+"""A situação de cada órgão com cada produto do catálogo, calculada na hora da consulta (09/12/2026).
+
+Entrada: a marca de produto (publicacao_produto), a publicação (publicacao), o mapa de órgãos (orgao e municipio), a
+conferência de prorrogação (conferencia_de_prorrogacao) e o registro de leitura (leitura_fonte). Saída: uma linha por
+órgão e por produto, com uma de seis situações e as publicações que a explicam. Nada disso fica guardado: toda
+consulta recalcula, e por isso a situação muda sozinha no dia em que o contrato vence.
+
+As seis situações, nas palavras da decisão de 09/12/2026:
+1- tem: contrato dentro do período em que vale e sem cancelamento. O empenho conta como contrato, e a linha mostra o
+   tipo do documento (tipo_do_documento) para quem lê separar um do outro.
+2- vence: esse contrato acaba em até 120 dias (DIAS_PARA_VENCER).
+3- licitando: existe compra aberta do órgão que cita o produto. O leitor do Portal Nacional só lê a dispensa de
+   licitação, e por isso pregão e concorrência abertos não aparecem aqui.
+4- contrato_vencido: o contrato venceu ou foi cancelado. A rescisão lida na conferência de prorrogação entra aqui.
+5- sem_evidencia: o período foi lido inteiro e nada do órgão cita o produto.
+6- nao_lido_ainda: o período do órgão ainda não foi lido inteiro.
+
+Como a linha escolhe entre as seis. Cada publicação marcada ganha a situação dela, e o órgão fica com a primeira desta
+ordem: tem, vence, licitando, contrato_vencido. Dois contratos do mesmo produto, um acabando e outro novo, dão "tem".
+Sem nenhuma das quatro, a linha sai sem_evidencia quando o período foi lido inteiro e nao_lido_ainda quando não foi.
+A compra que já fechou não define situação, mas aparece na lista de evidências e liga o campo
+so_compra_que_ja_fechou, porque nenhuma das seis descreve esse caso.
+
+Órgão lido. A fonte é lida por data, e não órgão por órgão, então a resposta vale para todos de uma vez: o período
+conta como lido quando todo dia fechado dos últimos 365 dias da lista de contratos do Portal Nacional tem, no registro
+de leitura, pelo menos 98% do total que o Portal disse ter. São os mesmos números do leitor (carga_mapa/laco.py), e o
+teste tests/test_situacao.py confere que os dois lados continuam iguais. A resposta traz em fontes cada lista lida,
+quantos dias do período ela tem inteiros e se ela entra na regra.
+
+Quem assinou. O contrato conta para o órgão que assinou e, quando quem assinou é o fundo de saúde, o fundo de
+assistência ou um órgão do tipo "outro" com SECRETARIA ou FUNDO na razão social, conta também para a prefeitura da
+mesma cidade. Autarquia, serviço de água, instituto de previdência, consórcio e Câmara não contam para a prefeitura. A
+secretaria sem CNPJ próprio assina com o CNPJ da prefeitura e já entra pelo primeiro caminho, com o nome dela no campo
+unidade_que_assinou. O contrato de órgão que o mapa não tem fica guardado e não aparece.
+
+Só o que a empresa vende. A consulta responde pelos pares de produto e tipo de órgão do campo quem_compra do catálogo
+(instancias/produtos.toml). A marca de um produto num órgão de tipo que não compra aquele produto fica guardada e não
+vira linha.
+
+A data de fim que vale é a mais distante entre a da publicação e as duas da conferência de prorrogação, porque a
+prorrogação não devolve o contrato à lista que o leitor lê.
+
+Prioridade baixa (decisão de 09/12/2026). O contrato em que o produto aparece só como módulo de um sistema maior
+(evidência pacote), na versão comum sem inteligência artificial (sem_ia) ou como serviço feito por pessoas
+(servico_de_gente) não conta para "tem", "vence" nem "contrato_vencido": a situação da linha é calculada sem ele. Ele
+volta ao lado, em avisos_de_prioridade_baixa, com o rótulo, os dados do contrato e a situação em que o próprio
+contrato está. O aviso sai para o contrato que vale e para o que já venceu, e também quando a linha tem outra
+situação por um contrato específico. A compra aberta continua valendo como "licitando" com qualquer rótulo, porque a
+decisão fala só de contrato.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from pathlib import Path
+from typing import Any
+
+from contato import config, db
+from contato.contrato_potencial import conferir_limite, conferir_produto
+from contato.publicacao import PedidoInvalido
+
+SITUACOES = ("tem", "vence", "licitando", "contrato_vencido", "sem_evidencia", "nao_lido_ainda")
+_COM_EVIDENCIA = {1: "tem", 2: "vence", 3: "licitando", 4: "contrato_vencido"}  # a ordem em que a linha escolhe
+DIAS_PARA_VENCER = 120
+# Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação e vira aviso.
+EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
+
+TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio", "autarquia",
+                  "outro")
+
+# O período do órgão lido. Os três números são os do leitor: DIAS_CONFERIDOS_CONTRATOS, DIAS_ABERTOS e
+# MINIMO_GRAVADO_PCT de carga_mapa/laco.py. Eles ficam repetidos aqui porque a Lambda banco não leva o pacote do leitor.
+FONTE = "pncp"
+LISTA_DOS_CONTRATOS = "contrato"
+DIAS_DO_PERIODO = 365
+DIAS_ABERTOS_NA_FONTE = 2
+MINIMO_GRAVADO_PCT = 98
+LISTA_DAS_COMPRAS = "compra/8"
+DIAS_DAS_COMPRAS = 30
+_LISTAS = (
+    (LISTA_DOS_CONTRATOS, DIAS_DO_PERIODO, "contratos e empenhos do Portal Nacional de Contratações Públicas", True),
+    (LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS, "compras por dispensa de licitação do Portal Nacional, a única modalidade lida",
+     False),
+)
+
+LIMITE_PADRAO = 100
+LIMITE_MAXIMO = 500
+EVIDENCIAS_POR_LINHA = 5
+
+_PADRAO_CNPJ = re.compile(r"^[0-9A-Z]{14}$")
+_PADRAO_IBGE = re.compile(r"^[0-9]{7}$")
+_PADRAO_UF = re.compile(r"^[A-Z]{2}$")
+
+_FIM = "GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)"
+# ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade baixa.
+_ORDEM_DO_DOCUMENTO = f"""CASE
+      WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(c.rescindido, 0) = 1) THEN 4
+      WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
+      WHEN p.etapa = 'contrato' AND {_FIM} <= %(vence_ate)s THEN 2
+      WHEN p.etapa = 'contrato' THEN 1
+      WHEN p.etapa = 'compra' AND p.cancelada = 0 AND p.encerra_em > %(agora)s THEN 3
+    END"""
+_BAIXA = ("(p.etapa = 'contrato' AND m.evidencia IN ("
+          + ", ".join(f"'{rotulo}'" for rotulo in EVIDENCIAS_DE_PRIORIDADE_BAIXA) + "))")
+_COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia AS tipo_de_evidencia, p.fonte,
+    p.chave_origem, p.etapa, p.tipo AS tipo_do_documento, p.cnpj_orgao AS cnpj_de_quem_assinou, p.orgao AS quem_assinou,
+    p.unidade AS unidade_que_assinou, a.tipo AS tipo_de_quem_assinou, p.objeto, p.valor_estimado, p.valor_final,
+    p.assinada_em, p.vigencia_inicio, p.vigencia_fim, {_FIM} AS fim_da_vigencia_conferido,
+    c.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(c.rescindido, 0) AS rescindido, p.encerra_em,
+    p.link_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
+    CASE WHEN {_BAIXA} THEN NULL ELSE {_ORDEM_DO_DOCUMENTO} END AS ordem"""
+_MARCADA = """FROM publicacao_produto m
+    JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
+    JOIN orgao a ON a.cnpj = p.cnpj_orgao
+    LEFT JOIN conferencia_de_prorrogacao c ON c.fonte = p.fonte AND c.chave_origem = p.chave_origem"""
+# Quem assina pela prefeitura: os dois tipos de fundo do mapa, e a secretaria e o fundo que o mapa guarda como "outro".
+_CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
+                            r"OR (a.tipo = 'outro' AND a.razao ~* '\m(SECRETARIA|FUNDO)\M'))")
+# As duas junções ficam separadas, cada uma por igualdade, para o banco usar o índice do CNPJ nas duas.
+_EVIDENCIA = f"""SELECT {_COLUNAS.format(dono="a")} {_MARCADA}
+    JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = a.tipo
+    WHERE p.etapa IN ('contrato', 'compra'){{filtro_do_orgao}}
+  UNION ALL
+  SELECT {_COLUNAS.format(dono="prefeitura")} {_MARCADA}
+    JOIN orgao prefeitura ON prefeitura.ibge = a.ibge AND prefeitura.tipo = 'prefeitura' AND prefeitura.cnpj <> a.cnpj
+    JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = 'prefeitura'
+    WHERE p.etapa IN ('contrato', 'compra') AND {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
+_PAR = "par (produto, tipo_de_orgao) AS (SELECT * FROM unnest(%(produtos)s::text[], %(tipos)s::text[]))"
+_MELHOR = ("melhor AS (SELECT cnpj_do_orgao, produto, MIN(ordem) AS ordem, "
+           "COUNT(*) FILTER (WHERE NOT prioridade_baixa) AS evidencias, "
+           "COUNT(*) FILTER (WHERE prioridade_baixa) AS de_prioridade_baixa "
+           "FROM evidencia GROUP BY cnpj_do_orgao, produto)")
+_LINHAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
+  SELECT o.cnpj, o.razao, o.tipo, o.ibge, mu.nome AS municipio, mu.uf, par.produto, melhor.ordem,
+         COALESCE(melhor.evidencias, 0) AS evidencias, COALESCE(melhor.de_prioridade_baixa, 0) AS de_prioridade_baixa
+  FROM orgao o
+  JOIN municipio mu ON mu.ibge = o.ibge
+  JOIN par ON par.tipo_de_orgao = o.tipo
+  LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
+  WHERE (o.cnpj, par.produto) > (%(depois_cnpj)s, %(depois_produto)s){{filtro}}
+  ORDER BY o.cnpj, par.produto LIMIT %(limite)s"""
+_EVIDENCIAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA})
+  SELECT * FROM (
+    SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.cnpj_do_orgao, e.produto, e.prioridade_baixa
+                                   ORDER BY e.ordem_do_documento, e.fim_da_vigencia_conferido DESC NULLS LAST, e.fonte,
+                                            e.chave_origem) AS posicao
+    FROM evidencia e) numerada
+  WHERE posicao <= %(por_linha)s ORDER BY cnpj_do_orgao, produto, prioridade_baixa, posicao"""
+_CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
+  SELECT par.produto, o.tipo AS tipo_de_orgao, melhor.ordem,
+         COALESCE(melhor.de_prioridade_baixa, 0) > 0 AS com_aviso, COUNT(*) AS orgaos
+  FROM orgao o
+  JOIN par ON par.tipo_de_orgao = o.tipo
+  LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
+  GROUP BY 1, 2, 3, 4"""
+_DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM leitura_fonte
+  WHERE fonte = %(fonte)s AND lista = %(lista)s AND dia BETWEEN %(primeiro)s AND %(ultimo)s
+    AND (total_fonte IS NULL OR total_gravado * 100 >= total_fonte * %(minimo)s)"""
+_CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "termo", "tipo_de_evidencia",
+                        "cnpj_de_quem_assinou", "quem_assinou", "unidade_que_assinou", "tipo_de_quem_assinou", "objeto",
+                        "valor_estimado", "valor_final", "assinada_em", "vigencia_inicio", "vigencia_fim",
+                        "fim_da_vigencia_conferido", "prorrogacao_conferida_em", "cancelada", "rescindido", "encerra_em",
+                        "link_fonte")
+
+
+def pares_vendidos(caminho: Path | None = None) -> list[tuple[str, str]]:
+    """Os pares de produto e tipo de órgão que a empresa vende, na ordem do catálogo: o campo quem_compra de cada bloco.
+
+    O produto sem quem_compra não tem par e não aparece na consulta. O tipo que não existe no mapa de órgãos levanta
+    ConfigError, para um erro de digitação no catálogo não esconder um produto inteiro."""
+    pares: list[tuple[str, str]] = []
+    for produto, bloco in config.produtos_da_captacao(caminho).items():
+        tipos = bloco.get("quem_compra") or []
+        if not isinstance(tipos, list) or any(tipo not in TIPOS_DE_ORGAO for tipo in tipos):
+            raise config.ConfigError(f"produto {produto!r} com quem_compra fora dos tipos de orgao: {tipos!r}")
+        pares.extend((produto, tipo) for tipo in tipos)
+    return pares
+
+
+def _momento(agora: str | None) -> tuple[str, dt.date]:
+    agora = agora or db.agora_iso()
+    return agora, dt.date.fromisoformat(agora[:10])
+
+
+def fontes_lidas(con: db.Conexao, hoje: dt.date) -> list[dict]:
+    """Cada lista lida, quantos dias fechados do período ela tem inteiros e se ela entra na regra do órgão lido."""
+    fontes = []
+    for lista, dias, o_que_e, conta in _LISTAS:
+        primeiro = hoje - dt.timedelta(days=dias)
+        ultimo = hoje - dt.timedelta(days=DIAS_ABERTOS_NA_FONTE + 1)
+        esperados = dias - DIAS_ABERTOS_NA_FONTE
+        inteiros = int(con.execute(_DIAS_INTEIROS, {
+            "fonte": FONTE, "lista": lista, "primeiro": primeiro.isoformat(), "ultimo": ultimo.isoformat(),
+            "minimo": MINIMO_GRAVADO_PCT}).fetchone()["inteiros"])
+        fontes.append({"fonte": FONTE, "lista": lista, "o_que_e": o_que_e, "primeiro_dia": primeiro.isoformat(),
+                       "ultimo_dia": ultimo.isoformat(), "dias_do_periodo": esperados, "dias_lidos_inteiros": inteiros,
+                       "lida_inteira": inteiros >= esperados, "conta_para_orgao_lido": conta})
+    return fontes
+
+
+def periodo_lido(fontes: list[dict]) -> bool:
+    """O período conta como lido quando toda lista que entra na regra está inteira."""
+    return all(fonte["lida_inteira"] for fonte in fontes if fonte["conta_para_orgao_lido"])
+
+
+def _situacao(ordem: Any, lido: bool) -> str:
+    if ordem is not None:
+        return _COM_EVIDENCIA[int(ordem)]
+    return "sem_evidencia" if lido else "nao_lido_ainda"
+
+
+def _texto(valor: Any, nome: str, padrao: re.Pattern, exemplo: str) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str) or not padrao.match(valor):
+        raise PedidoInvalido(f"{nome} tem de vir no formato de {exemplo}")
+    return valor
+
+
+def _depois_de(depois_de: Any) -> tuple[str, str]:
+    if depois_de is None:
+        return ("", "")
+    if (not isinstance(depois_de, (list, tuple)) or len(depois_de) != 2
+            or not all(isinstance(parte, str) for parte in depois_de)):
+        raise PedidoInvalido("depois_de tem de ser a lista [cnpj_do_orgao, produto] que a pagina anterior devolveu")
+    return (depois_de[0], depois_de[1])
+
+
+def _valores(agora: str, hoje: dt.date, pares: list[tuple[str, str]]) -> dict:
+    return {"agora": agora, "hoje": hoje.isoformat(),
+            "vence_ate": (hoje + dt.timedelta(days=DIAS_PARA_VENCER)).isoformat(),
+            "produtos": [produto for produto, _ in pares], "tipos": [tipo for _, tipo in pares]}
+
+
+def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_de_orgao: Any = None, cnpj: Any = None,
+              ibge: Any = None, uf: Any = None, prioridade_baixa: Any = None, depois_de: Any = None,
+              limite: Any = None, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:
+    """Uma página de linhas de órgão e produto, cada uma com a situação e as publicações que a explicam.
+
+    Os sete filtros são opcionais e somam: produto, situacao, tipo_de_orgao, cnpj, ibge (a cidade), uf e
+    prioridade_baixa (true traz só a linha com aviso, false só a sem aviso). depois_de é o campo proxima da página
+    anterior, e limite é o tamanho da página (100 quando não vem, 500 no máximo). Cada linha traz até 5 evidências, da
+    que define a situação para as demais, e até 5 avisos de prioridade baixa, com a contagem de cada grupo ao lado.
+    agora e pares são trocados no teste: a hora de Brasília e os pares do catálogo quando não vêm."""
+    produto = conferir_produto(produto)
+    if situacao is not None and situacao not in SITUACOES:
+        raise PedidoInvalido(f"situacao tem de ser uma de: {', '.join(SITUACOES)}")
+    if prioridade_baixa is not None and not isinstance(prioridade_baixa, bool):
+        raise PedidoInvalido("prioridade_baixa tem de ser true ou false")
+    if tipo_de_orgao is not None and tipo_de_orgao not in TIPOS_DE_ORGAO:
+        raise PedidoInvalido(f"tipo_de_orgao tem de ser um de: {', '.join(TIPOS_DE_ORGAO)}")
+    cnpj = _texto(cnpj, "cnpj", _PADRAO_CNPJ, "14 caracteres, sem ponto nem barra")
+    ibge = _texto(ibge, "ibge", _PADRAO_IBGE, "7 digitos")
+    uf = _texto(uf, "uf", _PADRAO_UF, "duas letras maiusculas")
+    limite = conferir_limite(limite, LIMITE_PADRAO, LIMITE_MAXIMO)
+    depois_cnpj, depois_produto = _depois_de(depois_de)
+    agora, hoje = _momento(agora)
+    fontes = fontes_lidas(con, hoje)
+    lido = periodo_lido(fontes)
+
+    valores = {**_valores(agora, hoje, pares_vendidos() if pares is None else pares), "depois_cnpj": depois_cnpj,
+               "depois_produto": depois_produto, "limite": limite + 1}
+    filtro, do_orgao, da_prefeitura = "", "", ""
+    for nome, valor, coluna, na_evidencia in (("produto", produto, "par.produto", "m.produto"),
+                                              ("tipo_de_orgao", tipo_de_orgao, "o.tipo", None),
+                                              ("cnpj", cnpj, "o.cnpj", "{dono}.cnpj"),
+                                              ("ibge", ibge, "o.ibge", "{dono}.ibge"), ("uf", uf, "mu.uf", None)):
+        if valor is None:
+            continue
+        valores[nome] = valor
+        filtro += f" AND {coluna} = %({nome})s"
+        if na_evidencia:  # o mesmo corte dentro da evidência, para o banco não somar a base inteira
+            do_orgao += f" AND {na_evidencia.format(dono='a')} = %({nome})s"
+            da_prefeitura += f" AND {na_evidencia.format(dono='prefeitura')} = %({nome})s"
+    if situacao in _COM_EVIDENCIA.values():
+        valores["ordem"] = next(ordem for ordem, nome in _COM_EVIDENCIA.items() if nome == situacao)
+        filtro += " AND melhor.ordem = %(ordem)s"
+    elif situacao is not None:  # sem_evidencia e nao_lido_ainda são a mesma linha, e o período lido diz qual das duas
+        filtro += " AND melhor.ordem IS NULL" if (situacao == "sem_evidencia") == lido else " AND FALSE"
+    if prioridade_baixa is not None:
+        filtro += " AND COALESCE(melhor.de_prioridade_baixa, 0) " + ("> 0" if prioridade_baixa else "= 0")
+
+    lidas = con.execute(_LINHAS.format(filtro=filtro, filtro_do_orgao=do_orgao, filtro_da_prefeitura=da_prefeitura),
+                        valores).fetchall()
+    pagina = lidas[:limite]
+    evidencias: dict[tuple[str, str], list[dict]] = {}
+    avisos: dict[tuple[str, str], list[dict]] = {}
+    cnpjs = sorted({linha["cnpj"] for linha in pagina if linha["evidencias"] or linha["de_prioridade_baixa"]})
+    if cnpjs:
+        corte = " AND {dono}.cnpj = ANY(%(cnpjs)s)"
+        achadas = con.execute(
+            _EVIDENCIAS.format(filtro_do_orgao=corte.format(dono="a"),
+                               filtro_da_prefeitura=corte.format(dono="prefeitura")),
+            {**valores, "cnpjs": cnpjs, "por_linha": EVIDENCIAS_POR_LINHA}).fetchall()
+        for achada in achadas:
+            item = {campo: achada[campo] for campo in _CAMPOS_DA_EVIDENCIA}
+            chave = (achada["cnpj_do_orgao"], achada["produto"])
+            if achada["prioridade_baixa"]:  # o contrato que não define a situação e volta como aviso
+                avisos.setdefault(chave, []).append({
+                    "rotulo": achada["tipo_de_evidencia"],
+                    "situacao_do_contrato": _COM_EVIDENCIA.get(achada["ordem_do_documento"]), **item})
+            else:
+                item["situacao"] = _COM_EVIDENCIA.get(achada["ordem"])  # None na compra que já fechou
+                evidencias.setdefault(chave, []).append(item)
+    linhas = [{"cnpj_do_orgao": linha["cnpj"], "orgao": linha["razao"], "tipo_de_orgao": linha["tipo"],
+               "ibge": linha["ibge"], "municipio": linha["municipio"], "uf": linha["uf"], "produto": linha["produto"],
+               "situacao": _situacao(linha["ordem"], lido),
+               "so_compra_que_ja_fechou": linha["ordem"] is None and int(linha["evidencias"]) > 0,
+               "evidencias": int(linha["evidencias"]),
+               "evidencia": evidencias.get((linha["cnpj"], linha["produto"]), []),
+               "contratos_de_prioridade_baixa": int(linha["de_prioridade_baixa"]),
+               "avisos_de_prioridade_baixa": avisos.get((linha["cnpj"], linha["produto"]), [])} for linha in pagina]
+    proxima = [pagina[-1]["cnpj"], pagina[-1]["produto"]] if len(lidas) > limite else None
+    return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes, "linhas": linhas,
+            "proxima": proxima}
+
+
+def contar(con: db.Conexao, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:
+    """Quantos órgãos do mapa estão em cada situação, por produto e por tipo de órgão, na ordem do catálogo, e quantos
+    deles têm aviso de prioridade baixa."""
+    agora, hoje = _momento(agora)
+    fontes = fontes_lidas(con, hoje)
+    lido = periodo_lido(fontes)
+    pares = pares_vendidos() if pares is None else pares
+    por_par = {par: {"produto": par[0], "tipo_de_orgao": par[1], "orgaos": 0,
+                     "por_situacao": {situacao: 0 for situacao in SITUACOES},
+                     "com_aviso_de_prioridade_baixa": 0} for par in pares}
+    consulta = _CONTAGEM.format(filtro_do_orgao="", filtro_da_prefeitura="")
+    for linha in con.execute(consulta, _valores(agora, hoje, pares)).fetchall():
+        item = por_par[(linha["produto"], linha["tipo_de_orgao"])]
+        item["orgaos"] += int(linha["orgaos"])
+        item["por_situacao"][_situacao(linha["ordem"], lido)] += int(linha["orgaos"])
+        if linha["com_aviso"]:
+            item["com_aviso_de_prioridade_baixa"] += int(linha["orgaos"])
+    return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes,
+            "por_produto_e_tipo_de_orgao": list(por_par.values())}

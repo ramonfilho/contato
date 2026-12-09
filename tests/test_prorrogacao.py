@@ -1,0 +1,248 @@
+"""A conferência de prorrogação: a fila dos contratos a reler, a gravação e a leitura do Portal (09/12/2026).
+
+O Portal do teste é um dicionário de endereço para resposta, e nenhum pedido sai para a rede. O dia do teste da fila
+é 09/12/2026, e o contrato entra nela quando acaba até 08/04/2027. O banco é o Postgres de teste.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+import pytest
+
+from carga_mapa import prorrogacao as leitor
+from contato import db, marca, prorrogacao, publicacao
+from contato.lambdas import banco
+from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest
+from tests.test_marca import termos
+
+AGORA = "2026-12-09T10:00:00-03:00"
+LISTA = termos({"termo": "software de ouvidoria"})
+OUVIDORIA = "Licença de software de ouvidoria"
+CNPJ = "11111111000111"
+
+
+def chave(numero: int) -> str:
+    return f"{CNPJ}-2-{numero:06d}/2025"
+
+
+def contrato(numero: int, objeto: str = OUVIDORIA, etapa: str = "contrato", **campos) -> dict:
+    return {"fonte": "pncp", "chave_origem": chave(numero), "etapa": etapa, "objeto": objeto, "cnpj_orgao": CNPJ,
+            "orgao": "MUNICIPIO DE EXEMPLOPOLIS", **campos}
+
+
+CONTRATOS = [
+    contrato(1, vigencia_fim="2027-02-01"),                 # perto do fim
+    contrato(2, vigencia_fim="2026-10-01"),                 # vencido
+    contrato(3, vigencia_fim="2027-12-31"),                 # longe do fim
+    contrato(4, "Aquisição de merenda escolar", vigencia_fim="2026-10-01"),  # sem marca de produto
+    contrato(5, vigencia_fim="2026-10-01", cancelada=1),    # cancelado
+    contrato(6),                                            # sem data de fim
+    contrato(7, etapa="compra", encerra_em="2026-12-20T18:00:00-03:00"),     # compra, que não tem vigência
+]
+
+
+@pytest.fixture
+def com_a_lista(monkeypatch):
+    monkeypatch.setattr(marca, "termos", lambda caminho=None: LISTA)
+
+
+@pytest.fixture
+def con(novo_banco_url, com_a_lista):
+    conexao = db.conectar("venda", novo_banco_url())
+    publicacao.gravar(conexao, CONTRATOS)
+    yield conexao
+    conexao.close()
+
+
+def fila(con, **argumentos) -> list[str]:
+    return [item["chave_origem"] for item in prorrogacao.a_conferir(con, "pncp", agora=AGORA, **argumentos)["contratos"]]
+
+
+def conferida(numero: int, **campos) -> dict:
+    return {"fonte": "pncp", "chave_origem": chave(numero), **campos}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A fila e a gravação, no banco
+
+
+def test_a_fila_tem_so_o_contrato_marcado_perto_do_fim_ou_vencido(con):
+    resposta = prorrogacao.a_conferir(con, "pncp", agora=AGORA)
+    assert (resposta["hoje"], resposta["vence_ate"]) == ("2026-12-09", "2027-04-08")
+    assert [item["chave_origem"] for item in resposta["contratos"]] == [chave(1), chave(2)]
+    assert resposta["contratos"][0] == {"fonte": "pncp", "chave_origem": chave(1), "cnpj_orgao": CNPJ,
+                                        "vigencia_fim": "2027-02-01", "conferida_em": None}
+    assert fila(con, limite=1) == [chave(1)]
+    assert prorrogacao.a_conferir(con, "outra_fonte", agora=AGORA)["contratos"] == []
+
+
+def test_o_contrato_conferido_sai_da_fila_ate_a_hora_pedida_e_o_prorrogado_sai_de_vez(con):
+    assert prorrogacao.gravar(con, [conferida(1, fim_da_vigencia_no_contrato="2027-02-01")], agora=AGORA) == {
+        "gravadas": 1, "sem_publicacao": 0}
+    assert fila(con) == [chave(2)]  # sem hora pedida vale o começo de hoje, e o conferido hoje fica fora
+    assert fila(con, conferidas_antes_de="2026-12-09T12:00:00-03:00") == [chave(2), chave(1)]  # o nunca conferido antes
+    prorrogacao.gravar(con, [conferida(2, fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=1)], agora=AGORA)
+    assert fila(con, conferidas_antes_de="2026-12-09T12:00:00-03:00") == [chave(1)]  # prorrogado para longe
+    prorrogacao.gravar(con, [conferida(1, aditivos=1, rescindido=True)], agora=AGORA)
+    assert fila(con, conferidas_antes_de="2026-12-09T12:00:00-03:00") == []  # a rescisão lida encerra a conferência
+
+
+def test_a_segunda_conferencia_troca_a_primeira_e_o_contrato_fora_da_base_nao_entra(con):
+    prorrogacao.gravar(con, [conferida(1, fim_da_vigencia_no_contrato="2027-02-01")], agora=AGORA)
+    depois = "2026-12-16T10:00:00-03:00"
+    assert prorrogacao.gravar(con, [conferida(1, fim_da_vigencia_nos_aditivos="2028-02-01", aditivos=2),
+                                    conferida(99)], agora=depois) == {"gravadas": 1, "sem_publicacao": 1}
+    linhas = con.execute("SELECT * FROM conferencia_de_prorrogacao").fetchall()
+    assert len(linhas) == 1
+    assert (linhas[0]["conferida_em"], linhas[0]["fim_da_vigencia_no_contrato"],
+            linhas[0]["fim_da_vigencia_nos_aditivos"], linhas[0]["aditivos"], linhas[0]["rescindido"]) == (
+        depois, None, "2028-02-01", 2, 0)
+    with db.escrever(con):  # a conferência sai junto com a publicação apagada
+        con.execute("DELETE FROM publicacao WHERE chave_origem = %s", (chave(1),))
+    assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("conferencias", [
+    "nao e lista", [{"fonte": "pncp"}], [{"chave_origem": "x"}], [conferida(1, campo_a_mais=1)],
+    [conferida(1, fim_da_vigencia_no_contrato="31/12/2026")], [conferida(1, fim_da_vigencia_nos_aditivos="2026-02-30")],
+    [conferida(1, aditivos=-1)], [conferida(1, aditivos=True)], [conferida(1, rescindido="sim")],
+    [{"fonte": "PNCP", "chave_origem": "x"}],
+])
+def test_gravar_recusa_a_lista_fora_da_regra_sem_gravar_nada(con, conferencias):
+    with pytest.raises(ValueError):
+        prorrogacao.gravar(con, conferencias, agora=AGORA)
+    assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("argumentos", [
+    {"fonte": "PNCP"}, {"fonte": "pncp", "limite": 0}, {"fonte": "pncp", "conferidas_antes_de": "2026-12-09"},
+])
+def test_a_fila_recusa_pedido_fora_da_regra(con, argumentos):
+    with pytest.raises(ValueError):
+        prorrogacao.a_conferir(con, agora=AGORA, **argumentos)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A leitura do Portal
+
+
+class PortalDeTeste:
+    """As respostas do Portal por endereço. O endereço que falta responde 500, e o valor OSError simula a rede fora."""
+
+    def __init__(self, respostas: dict) -> None:
+        self.respostas = respostas
+        self.pedidos: list[str] = []
+        self.esperas: list[float] = []
+
+    def buscar(self, url: str) -> tuple[int, bytes]:
+        self.pedidos.append(url)
+        resposta = self.respostas.get(url, (500, None))
+        if resposta is OSError:
+            raise OSError("sem rede")
+        codigo, corpo = resposta
+        return codigo, b"" if corpo is None else json.dumps(corpo).encode("utf-8")
+
+    def portal(self) -> leitor.Portal:
+        return leitor.Portal(buscar=self.buscar, dormir=self.esperas.append, relogio=lambda: 0.0)
+
+
+URL_1 = "https://pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/1"
+URL_2 = "https://pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/2"
+
+
+def test_o_endereco_sai_da_chave_do_contrato():
+    assert leitor.endereco(chave(1)) == URL_1
+    assert leitor.endereco("11111111000111-1-000001/2025") is None  # a chave de compra não é de contrato
+    assert leitor.endereco("") is None
+
+
+def test_ler_contrato_junta_a_pagina_e_os_termos_com_intervalo_entre_os_pedidos():
+    fonte = PortalDeTeste({
+        URL_1: (200, {"dataVigenciaFim": "2026-12-31", "numeroControlePNCP": chave(1)}),
+        URL_1 + "/termos": (200, [{"dataVigenciaFim": "2027-06-30T00:00:00", "tipoTermoContratoId": 2},
+                                  {"dataVigenciaFim": "2027-12-31", "tipoTermoContratoNome": "Termo Aditivo"},
+                                  {"tipoTermoContratoId": 3}]),
+    })
+    assert leitor.ler_contrato(fonte.portal(), chave(1)) == {
+        "fim_da_vigencia_no_contrato": "2026-12-31", "fim_da_vigencia_nos_aditivos": "2027-12-31", "aditivos": 3,
+        "rescindido": False}
+    assert fonte.pedidos == [URL_1, URL_1 + "/termos"] and fonte.esperas == [3.0]
+
+
+@pytest.mark.parametrize("termos_do_portal, esperado", [
+    ((204, None), {"fim_da_vigencia_nos_aditivos": None, "aditivos": 0, "rescindido": False}),
+    ((200, {"data": [{"dataVigenciaFim": "2027-01-31"}]}),
+     {"fim_da_vigencia_nos_aditivos": "2027-01-31", "aditivos": 1, "rescindido": False}),
+    ((200, [{"tipoTermoContratoId": 1}]), {"fim_da_vigencia_nos_aditivos": None, "aditivos": 1, "rescindido": True}),
+    ((200, [{"tipoTermoContratoNome": "Termo de Rescisão"}]),
+     {"fim_da_vigencia_nos_aditivos": None, "aditivos": 1, "rescindido": True}),
+    ((200, [{"dataVigenciaFim": "sem data"}, "texto solto"]),
+     {"fim_da_vigencia_nos_aditivos": None, "aditivos": 1, "rescindido": False}),
+])
+def test_ler_contrato_aceita_as_formas_da_lista_de_termos(termos_do_portal, esperado):
+    fonte = PortalDeTeste({URL_1: (200, {"dataVigenciaFim": "2026-12-31"}), URL_1 + "/termos": termos_do_portal})
+    assert leitor.ler_contrato(fonte.portal(), chave(1)) == {"fim_da_vigencia_no_contrato": "2026-12-31", **esperado}
+
+
+def test_o_portal_que_nao_responde_deixa_o_contrato_para_depois_e_o_404_vira_conferencia_vazia():
+    assert leitor.ler_contrato(PortalDeTeste({}).portal(), chave(1)) is None                      # 500 na página
+    assert leitor.ler_contrato(PortalDeTeste({URL_1: OSError}).portal(), chave(1)) is None        # rede fora
+    assert leitor.ler_contrato(PortalDeTeste({URL_1: (200, {})}).portal(), chave(1)) is None      # 500 nos termos
+    assert leitor.ler_contrato(PortalDeTeste({URL_1: (200, [])}).portal(), chave(1)) is None      # página que não é contrato
+    assert leitor.ler_contrato(PortalDeTeste({URL_1: (404, None)}).portal(), chave(1)) == leitor.VAZIA
+    fora_do_formato = PortalDeTeste({})
+    assert leitor.ler_contrato(fora_do_formato.portal(), "chave-de-outra-fonte") == leitor.VAZIA
+    assert fora_do_formato.pedidos == []
+
+
+def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con):
+    """O contrato 2 venceu em 01/10/2026 e continua vencido em qualquer dia em que o teste rodar. A fila aqui usa a
+    hora de verdade, porque a rodada chama as operações como a Lambda banco as executa."""
+    with db.escrever(con):  # sai da fila o contrato 1, que só está perto do fim enquanto o teste roda antes de 2027
+        con.execute("DELETE FROM publicacao WHERE chave_origem = %s", (chave(1),))
+    fonte = PortalDeTeste({URL_2: (200, {"dataVigenciaFim": "2026-10-01"}),
+                           URL_2 + "/termos": (200, [{"dataVigenciaFim": "2099-10-01", "tipoTermoContratoId": 2}])})
+
+    def pedir(pedido: dict) -> dict:
+        return banco.executar(con, pedido["op"], {campo: valor for campo, valor in pedido.items() if campo != "op"})
+
+    agora = datetime.now()
+    assert leitor.conferir(pedir, fonte.portal(), agora, tem_tempo=lambda: False) == {
+        "na_fila": 1, "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0, "rescindidos": 0,
+        "pedidos_ao_portal": 0}
+    assert leitor.conferir(pedir, fonte.portal(), agora) == {
+        "na_fila": 1, "conferidos": 1, "gravados": 1, "sem_resposta": 0, "prorrogados": 1, "rescindidos": 0,
+        "pedidos_ao_portal": 2}
+    linha = con.execute("SELECT * FROM conferencia_de_prorrogacao").fetchone()
+    assert (linha["chave_origem"], linha["fim_da_vigencia_nos_aditivos"], linha["aditivos"]) == (chave(2), "2099-10-01", 1)
+    assert leitor.conferir(pedir, fonte.portal(), agora)["na_fila"] == 0  # prorrogado, não volta à fila
+
+
+def test_a_rodada_conta_o_contrato_sem_resposta_e_nao_grava_nada_dele(con):
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao WHERE chave_origem = %s", (chave(1),))
+
+    def pedir(pedido: dict) -> dict:
+        return banco.executar(con, pedido["op"], {campo: valor for campo, valor in pedido.items() if campo != "op"})
+
+    resumo = leitor.conferir(pedir, PortalDeTeste({}).portal(), datetime.now())
+    assert (resumo["na_fila"], resumo["conferidos"], resumo["gravados"], resumo["sem_resposta"]) == (1, 0, 0, 1)
+    assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
+
+
+def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lista):
+    assert {"prorrogacoes.a_conferir", "prorrogacoes.gravar"} <= set(banco.OPERACOES)
+    dono = db.conectar("venda", na_banco)
+    publicacao.gravar(dono, [contrato(2, vigencia_fim="2026-10-01")])
+    dono.close()
+    fila_da_lambda = banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp"}, None)
+    assert fila_da_lambda["ok"] is True
+    assert [item["chave_origem"] for item in fila_da_lambda["resultado"]["contratos"]] == [chave(2)]
+    gravada = banco.handler({"op": "prorrogacoes.gravar", "conferencias": [conferida(2, aditivos=0)]}, None)
+    assert gravada["ok"] is True and gravada["resultado"] == {"gravadas": 1, "sem_publicacao": 0}
+    assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp"}, None)["resultado"]["contratos"] == []
+    assert banco.handler({"op": "prorrogacoes.a_conferir"}, None)["ok"] is False
+    assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "etapa": "contrato"}, None)["ok"] is False
+    assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [{"fonte": "pncp"}]}, None)["ok"] is False
+    assert banco.handler({"op": "prorrogacoes.gravar"}, None)["ok"] is False
