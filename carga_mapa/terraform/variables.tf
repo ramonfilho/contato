@@ -204,3 +204,21 @@ variable "paginas_historico_contratos" {
   type        = number
   default     = 40
 }
+
+variable "conferencia_prorrogacao_ligada" {
+  description = "Liga a conferência de prorrogação (a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia). Ela relê no Portal os contratos marcados com produto que estão perto do fim da vigência. Só vale com a grava_publicacao ligada. Desligada, o relógio para e a função continua existindo."
+  type        = bool
+  default     = true
+}
+
+variable "pedidos_conferencia_prorrogacao" {
+  description = "O teto de pedidos ao Portal por rodada da conferência de prorrogação (CARGA_PEDIDOS_PRORROGACAO na função dela). Cada contrato custa dois pedidos, a página do contrato e a lista de termos: 120 pedidos são 60 contratos por dia, e o resto da fila fica para o dia seguinte."
+  type        = number
+  default     = 120
+}
+
+variable "horario_conferencia_prorrogacao" {
+  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 04:30, fora dos horários da reserva (das 6 às 11)."
+  type        = string
+  default     = "cron(30 4 * * ? *)"
+}

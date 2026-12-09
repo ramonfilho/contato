@@ -15,7 +15,9 @@ O que foi conferido no Portal em 09/12/2026 e o que não foi:
 
 O contrato que o Portal não respondeu fica para a rodada seguinte, sem gravar nada. O contrato que o Portal diz não
 existir (404) e a chave fora do formato do Portal ganham a conferência vazia, para não voltarem à frente da fila todo
-dia. Nenhum relógio chama a entrada handler ainda: a função na nuvem e o horário dela são a parte da publicação.
+dia. Na nuvem a entrada handler é a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia pelo
+relógio dela (carga_mapa/terraform/prorrogacao.tf). A rodada para no teto de pedidos ao Portal da variável
+CARGA_PEDIDOS_PRORROGACAO, e o resto da fila fica para o dia seguinte.
 """
 from __future__ import annotations
 
@@ -34,6 +36,9 @@ PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequenc
 TERMO_DE_RESCISAO = 1  # o código do tipo de termo no manual do Portal: 1 rescisão, 2 aditivo, 3 apostilamento
 DIAS_ENTRE_CONFERENCIAS = 7  # o contrato conferido volta à fila uma semana depois, enquanto estiver perto do fim
 CONTRATOS_POR_RODADA = 200
+PEDIDOS_POR_CONTRATO = 2  # a página do contrato e a lista de termos dele
+PEDIDOS_POR_RODADA = 120  # o teto de pedidos ao Portal quando a variável CARGA_PEDIDOS_PRORROGACAO não vem
+EXEMPLOS_NO_RESUMO = 5  # quantas chaves de contrato com termo a linha de log da rodada mostra
 LOTE = 20  # a rodada grava a cada 20 contratos, para a função que acaba no meio não perder o que já leu
 MARGEM_MS = 90_000  # um contrato são dois pedidos de até 30 s com 3 s de intervalo, e sobra tempo para gravar
 VAZIA = {"fim_da_vigencia_no_contrato": None, "fim_da_vigencia_nos_aditivos": None, "aditivos": 0, "rescindido": False}
@@ -125,16 +130,21 @@ def _prorrogado(contrato: dict, achado: dict) -> bool:
 
 def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
              tem_tempo: Callable[[], bool] = lambda: True, limite: int = CONTRATOS_POR_RODADA,
-             dias: int = DIAS_ENTRE_CONFERENCIAS) -> dict:
+             dias: int = DIAS_ENTRE_CONFERENCIAS, teto_de_pedidos: int | None = None) -> dict:
     """Uma rodada: pede a fila à Lambda banco, relê cada contrato no Portal enquanto há tempo e grava em lotes.
+
+    teto_de_pedidos é o máximo de pedidos ao Portal da rodada. O contrato que não cabe nele fica para a rodada
+    seguinte, e o resumo sai com parou_no_teto verdadeiro. O resumo conta também os contratos que tinham termo
+    (aditivo, apostilamento ou rescisão), quantos desses traziam fim de vigência no termo e as primeiras chaves.
 
     pedir recebe o pedido de uma operação da Lambda banco e devolve o resultado dela. agora é a hora de Brasília sem
     fuso, como o resto do leitor usa."""
     antes_de = (agora - timedelta(days=dias)).replace(tzinfo=None).isoformat(timespec="seconds") + "-03:00"
     fila = pedir({"op": "prorrogacoes.a_conferir", "fonte": publicacao.FONTE, "conferidas_antes_de": antes_de,
                   "limite": limite})["contratos"]
-    resumo = {"na_fila": len(fila), "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0,
-              "rescindidos": 0}
+    resumo: dict = {"na_fila": len(fila), "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0,
+                    "rescindidos": 0, "com_termo": 0, "com_fim_nos_termos": 0, "parou_no_teto": False,
+                    "contratos_com_termo": []}
     lote: list[dict] = []
 
     def gravar_o_lote() -> None:
@@ -145,6 +155,9 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
     for contrato in fila:
         if not tem_tempo():
             break
+        if teto_de_pedidos is not None and portal.pedidos + PEDIDOS_POR_CONTRATO > teto_de_pedidos:
+            resumo["parou_no_teto"] = True
+            break
         achado = ler_contrato(portal, contrato["chave_origem"])
         if achado is None:
             resumo["sem_resposta"] += 1
@@ -152,6 +165,11 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
         resumo["conferidos"] += 1
         resumo["prorrogados"] += int(_prorrogado(contrato, achado))
         resumo["rescindidos"] += int(achado["rescindido"])
+        if achado["aditivos"]:
+            resumo["com_termo"] += 1
+            resumo["com_fim_nos_termos"] += int(achado["fim_da_vigencia_nos_aditivos"] is not None)
+            if len(resumo["contratos_com_termo"]) < EXEMPLOS_NO_RESUMO:
+                resumo["contratos_com_termo"].append(contrato["chave_origem"])
         lote.append({"fonte": contrato["fonte"], "chave_origem": contrato["chave_origem"], **achado})
         if len(lote) >= LOTE:
             gravar_o_lote()
@@ -159,8 +177,19 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
     return {**resumo, "pedidos_ao_portal": portal.pedidos}
 
 
+def teto_do_ambiente() -> int:
+    """O teto de pedidos ao Portal por rodada, da variável CARGA_PEDIDOS_PRORROGACAO. Sem ela, ou com valor que não é
+    número inteiro de 2 para cima, vale o padrão PEDIDOS_POR_RODADA."""
+    try:
+        teto = int(os.environ.get("CARGA_PEDIDOS_PRORROGACAO", ""))
+    except ValueError:
+        return PEDIDOS_POR_RODADA
+    return teto if teto >= PEDIDOS_POR_CONTRATO else PEDIDOS_POR_RODADA
+
+
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
-    """A entrada da Lambda da conferência. Ela só precisa da variável CARGA_FUNCAO_BANCO, com o nome da Lambda banco."""
+    """A entrada da Lambda da conferência. Ela precisa da variável CARGA_FUNCAO_BANCO, com o nome da Lambda banco, e lê
+    na CARGA_PEDIDOS_PRORROGACAO o teto de pedidos ao Portal da rodada."""
     import boto3  # só existe na nuvem e na imagem
 
     funcao = os.environ.get("CARGA_FUNCAO_BANCO", "")
@@ -172,6 +201,9 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         return True if restante is None else restante() > MARGEM_MS
 
     banco = publicacao.BancoLambda(boto3.client("lambda"), funcao)
-    resultado = conferir(banco._pedir, Portal(), evento.agora_brasilia(), tem_tempo)  # noqa: SLF001
-    print(json.dumps({"conferencia": "prorrogacao", **resultado}, ensure_ascii=False), flush=True)
+    teto = teto_do_ambiente()
+    resultado = conferir(banco._pedir, Portal(), evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
+                         limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto)
+    print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado}, ensure_ascii=False),
+          flush=True)
     return resultado

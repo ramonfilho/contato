@@ -6,7 +6,11 @@ O Portal do teste é um dicionário de endereço para resposta, e nenhum pedido 
 from __future__ import annotations
 
 import json
+import re
+import sys
+import types
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -222,9 +226,11 @@ def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con, m
     agora = datetime(2026, 12, 9, 10)
     assert leitor.conferir(pedir, fonte.portal(), agora, tem_tempo=lambda: False) == {
         "na_fila": 1, "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0, "rescindidos": 0,
+        "com_termo": 0, "com_fim_nos_termos": 0, "parou_no_teto": False, "contratos_com_termo": [],
         "pedidos_ao_portal": 0}
     assert leitor.conferir(pedir, fonte.portal(), agora) == {
         "na_fila": 1, "conferidos": 1, "gravados": 1, "sem_resposta": 0, "prorrogados": 1, "rescindidos": 0,
+        "com_termo": 1, "com_fim_nos_termos": 1, "parou_no_teto": False, "contratos_com_termo": [chave(2)],
         "pedidos_ao_portal": 2}
     linha = con.execute("SELECT * FROM conferencia_de_prorrogacao").fetchone()
     assert (linha["chave_origem"], linha["fim_da_vigencia_nos_aditivos"], linha["aditivos"]) == (chave(2), "2099-10-01", 1)
@@ -260,3 +266,86 @@ def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lis
     assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "etapa": "contrato"}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [{"fonte": "pncp"}]}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar"}, None)["ok"] is False
+
+
+def test_a_rodada_para_no_teto_de_pedidos_e_diz_qual_contrato_tinha_termo():
+    """Sem banco: a fila e a gravação são de mentira, para o teste olhar só o teto e o resumo da rodada."""
+    fila = [{"fonte": "pncp", "chave_origem": chave(n), "vigencia_fim": "2026-10-01"} for n in (1, 2, 3)]
+    gravadas: list[dict] = []
+
+    def pedir(pedido: dict) -> dict:
+        if pedido["op"] == "prorrogacoes.a_conferir":
+            return {"contratos": fila[: pedido["limite"]]}
+        gravadas.extend(pedido["conferencias"])
+        return {"gravadas": len(pedido["conferencias"])}
+
+    respostas: dict = {}
+    for n in (1, 2, 3):
+        respostas[leitor.endereco(chave(n))] = (200, {"dataVigenciaFim": "2026-10-01"})
+        respostas[leitor.endereco(chave(n)) + "/termos"] = (204, None)
+    respostas[leitor.endereco(chave(2)) + "/termos"] = (200, [{"tipoTermoContratoId": 3}])  # apostilamento sem data
+    agora = datetime(2026, 12, 9, 10)
+    resumo = leitor.conferir(pedir, PortalDeTeste(respostas).portal(), agora, teto_de_pedidos=5)
+    assert (resumo["conferidos"], resumo["gravados"], resumo["pedidos_ao_portal"], resumo["parou_no_teto"]) == (2, 2, 4, True)
+    assert (resumo["com_termo"], resumo["com_fim_nos_termos"], resumo["contratos_com_termo"]) == (1, 0, [chave(2)])
+    assert [gravada["chave_origem"] for gravada in gravadas] == [chave(1), chave(2)]
+    sem_teto = leitor.conferir(pedir, PortalDeTeste(respostas).portal(), agora)
+    assert (sem_teto["conferidos"], sem_teto["pedidos_ao_portal"], sem_teto["parou_no_teto"]) == (3, 6, False)
+
+
+@pytest.mark.parametrize("valor, esperado", [(None, 120), ("40", 40), ("1", 120), ("muitos", 120)])
+def test_o_teto_de_pedidos_vem_da_variavel_da_funcao_e_o_valor_errado_cai_no_padrao(monkeypatch, valor, esperado):
+    if valor is None:
+        monkeypatch.delenv("CARGA_PEDIDOS_PRORROGACAO", raising=False)
+    else:
+        monkeypatch.setenv("CARGA_PEDIDOS_PRORROGACAO", valor)
+    assert leitor.teto_do_ambiente() == esperado
+
+
+def test_a_entrada_da_funcao_pede_a_fila_do_tamanho_do_teto_e_escreve_o_resumo_no_log(monkeypatch, capsys):
+    pedidos: list[dict] = []
+
+    class BancoDeTeste:
+        def __init__(self, cliente: object, funcao: str) -> None:
+            assert funcao == "banco-de-teste"
+
+        def _pedir(self, pedido: dict) -> dict:
+            pedidos.append(pedido)
+            return {"contratos": []}
+
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda nome: None))
+    monkeypatch.setattr(leitor.publicacao, "BancoLambda", BancoDeTeste)
+    monkeypatch.setenv("CARGA_FUNCAO_BANCO", "banco-de-teste")
+    monkeypatch.setenv("CARGA_PEDIDOS_PRORROGACAO", "40")
+    resumo = leitor.handler({}, None)
+    assert [pedido["op"] for pedido in pedidos] == ["prorrogacoes.a_conferir"]  # fila vazia, nada a gravar
+    assert pedidos[0]["limite"] == 20 and resumo["na_fila"] == 0  # 40 pedidos são 20 contratos
+    linha = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (linha["conferencia"], linha["teto_de_pedidos"], linha["pedidos_ao_portal"]) == ("prorrogacao", 40, 0)
+
+
+def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e_chave_para_desligar():
+    pasta = Path(__file__).resolve().parent.parent / "carga_mapa"
+    tf = (pasta / "terraform" / "prorrogacao.tf").read_text(encoding="utf-8")
+    funcao = re.search(r'resource "aws_lambda_function" "prorrogacao" \{(.+?)\n\}', tf, re.DOTALL).group(1)
+    assert 'command = ["carga_mapa.prorrogacao.handler"]' in funcao and re.search(r"timeout\s*=\s*900\b", funcao)
+    assert re.search(r"image_uri\s*=\s*var\.imagem_laco_uri", funcao)  # a mesma imagem do leitor
+    assert re.search(r"CARGA_PEDIDOS_PRORROGACAO\s*=\s*tostring\(var\.pedidos_conferencia_prorrogacao\)", funcao)
+    assert re.search(r"CARGA_FUNCAO_BANCO\s*=\s*var\.funcao_banco", funcao)
+    assert "CARGA_BALDE" not in funcao  # a conferência não lê nem grava cursor no S3
+    relogio = re.search(r'resource "aws_scheduler_schedule" "prorrogacao" \{(.+?)\n\}', tf, re.DOTALL).group(1)
+    assert re.search(r"schedule_expression\s*=\s*var\.horario_conferencia_prorrogacao", relogio)
+    assert 'schedule_expression_timezone = "America/Sao_Paulo"' in relogio and "maximum_retry_attempts = 0" in relogio
+    assert re.search(r'state\s*=\s*local\.prorrogacao_ligada \? "ENABLED" : "DISABLED"', relogio)
+    assert "prorrogacao_ligada = var.conferencia_prorrogacao_ligada" in tf
+    variaveis = (pasta / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "conferencia_prorrogacao_ligada" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
+    assert re.search(r'variable "pedidos_conferencia_prorrogacao" \{[^}]*default\s*=\s*120\b', variaveis, re.DOTALL)
+    assert re.search(r'variable "horario_conferencia_prorrogacao" \{[^}]*default\s*=\s*"cron\(30 4 \* \* \? \*\)"',
+                     variaveis, re.DOTALL)  # uma vez por dia, às 04:30
+    laco_tf = (pasta / "terraform" / "laco.tf").read_text(encoding="utf-8")
+    assert "aws_cloudwatch_log_group.prorrogacao.arn" in laco_tf  # o papel escreve no log da função nova
+    assert laco_tf.count("aws_lambda_function.prorrogacao[0]") == 2  # a rodada sem repetição e o relógio que a chama
+    imagem = (pasta / "Dockerfile").read_text(encoding="utf-8")
+    assert "pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}" in imagem  # a entrada vai na imagem do laço
+    assert leitor.MARGEM_MS == 90_000 and leitor.PEDIDOS_POR_RODADA == 120
