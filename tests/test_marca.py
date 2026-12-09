@@ -423,3 +423,40 @@ def test_o_resumo_da_rodada_traz_a_conta_da_marca_sem_virar_erro():
                            datetime(2026, 12, 8, 16, 0), registrar=linhas.append, banco=Banco())
     assert resultado["marca"]["lotes_com_falha"] == 1 and resultado["erros"] == []
     assert json.loads(linhas[-1]) == {"laco": "pncp", "marca": resultado["marca"]}
+
+
+def test_o_recalculo_so_das_copiadas_marca_a_compra_copiada_e_deixa_as_outras(con, com_a_lista, compra_copiada):
+    """O recálculo só das copiadas marca a compra que a migração 0010 copiou e não refaz a marca de mais ninguém."""
+    publicacao.gravar(con, [contrato(1, "Licença de chatbot")])
+    velha = "2026-12-01T00:00:00-03:00"
+    with db.escrever(con):
+        con.execute("UPDATE publicacao_produto SET marcada_em = %s", (velha,))
+    compra_copiada(con, "11111111000111-1-000001/2026", "Licença de chatbot")
+    compra_copiada(con, "11111111000111-1-000002/2026", "Compra de papel")
+    assert marca.recalcular(con, lote=1, so_copiadas=True) == {"publicacoes": 2, "marcas": 1, "fim": True,
+                                                              "proxima": None}
+    assert marcas(con) == [("00000000000001-2-000001/2026", "atendimento", "chatbot", "especifico"),
+                           ("11111111000111-1-000001/2026", "atendimento", "chatbot", "especifico")]
+    datas = {linha["chave_origem"]: linha["marcada_em"]
+             for linha in con.execute("SELECT chave_origem, marcada_em FROM publicacao_produto")}
+    assert datas["00000000000001-2-000001/2026"] == velha  # a marca do contrato não foi refeita
+    assert datas["11111111000111-1-000001/2026"] != velha
+    # rodar de novo não duplica nada
+    assert marca.recalcular(con, so_copiadas=True)["marcas"] == 1 and len(marcas(con)) == 2
+
+
+def test_a_funcao_da_migracao_recalcula_so_as_copiadas(novo_banco_url, monkeypatch, com_a_lista, compra_copiada):
+    url = novo_banco_url()
+    dono = db.conectar("venda", url)
+    publicacao.gravar_com_marca(dono, [contrato(1, "Licença de chatbot")], marcar=False)
+    compra_copiada(dono, "11111111000111-1-000001/2026", "Licença de chatbot")
+    dono.close()
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "carga-mapa-migracao")
+    monkeypatch.setenv("CONTATO_INSTANCIA", "venda")
+    monkeypatch.setenv("CONTATO_VENDA_BANCO_URL", url)
+    so_copiadas = migracao.handler({"op": "recalcular_marcas", "so_copiadas": True})
+    assert so_copiadas["ok"] is True, so_copiadas
+    assert {c: so_copiadas["resultado"][c] for c in ("publicacoes", "marcas", "fim")} == {
+        "publicacoes": 1, "marcas": 1, "fim": True}
+    recusada = migracao.handler({"op": "recalcular_marcas", "so_copiadas": "sim"})
+    assert recusada["ok"] is False and "so_copiadas" in recusada["erro"]

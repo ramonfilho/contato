@@ -11,10 +11,17 @@
 -- tem. Cada coluna da compra vai para a coluna de mesmo nome, a fonte é pncp e a etapa é compra, porque a tabela antiga
 -- só guarda compra do Portal Nacional. A coluna que a tabela antiga não tem (esfera, poder, situação, valor final e as
 -- outras) fica nula, e cancelada fica com o padrão da tabela (0), porque a antiga nunca guardou a situação da compra.
--- A compra que o Portal ainda lista é completada pela releitura, que regrava a linha inteira pela mesma chave.
 -- A compra com valor negativo ou com número de controle vazio fica de fora, porque a tabela nova recusa os dois.
--- Rodar de novo não copia nada. A linha copiada fica sem marca de produto até o recálculo (contato/marca.py) ou a
--- releitura passar por ela.
+-- Rodar de novo não copia nada.
+--
+-- Correção de 09/12/2026, feita depois da cópia. Este comentário dizia que a releitura completava a compra que o
+-- Portal ainda lista, e a medição do mesmo dia mostrou que a cópia sozinha impedia isso. A linha copiada entrou na
+-- conta do registro de leitura, os dias 07 e 08/12 passaram a parecer inteiros (2.398 gravadas para 2.380 listadas, e
+-- 2.634 para 2.615) e a conferência do laço, que só relê o dia com menos de 98 por cento gravado, deixaria os dois de
+-- fora. O conserto está em contato/publicacao.py: a conta do dia (contar_do_dia) deixa de fora a compra copiada que
+-- nenhum leitor regravou. Com isso a conferência relê o dia quando ele sai da janela aberta, e a releitura regrava a
+-- linha inteira pela mesma chave. A compra que o Portal não lista mais fica como copiada, e a marca de produto dela
+-- vem do recálculo só das copiadas (contato/marca.py, recalcular com so_copiadas), que não refaz a marca das outras.
 
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, uf, ibge, municipio, modalidade, modo_disputa,
                         objeto, valor_estimado, publicada_em, abre_em, encerra_em, link_origem, lido_em, atualizado_em)

@@ -259,3 +259,28 @@ def abrir_banco(pasta_dados, novo_banco_url):
     yield abrir
     for con in abertos:
         con.close()
+
+
+@pytest.fixture
+def compra_copiada():
+    """Devolve a função que põe uma dispensa na tabela compra e roda a migração 0010, que a copia para a publicacao.
+
+    A linha sai como as 3.261 que a cópia deixou na nuvem em 09/12/2026: só com as colunas que a tabela antiga tem."""
+    from pathlib import Path
+
+    from contato import db
+
+    copia = (Path(db.__file__).resolve().parent / "migrations" / "0010_compra_para_publicacao.sql").read_text(
+        encoding="utf-8")
+
+    def copiar(con, numero: str, objeto: str, publicada_em: str = "2026-12-07T10:00:00-03:00") -> None:
+        with db.escrever(con):
+            con.execute(
+                "INSERT INTO compra (numero_controle, cnpj_orgao, orgao, uf, ibge, municipio, modalidade, modo_disputa, "
+                "objeto, valor_estimado, publicada_em, encerra_em, link_origem, lido_em, atualizado_em) "
+                "VALUES (%s, '11111111000111', 'Prefeitura de Reduto', 'MG', '3154150', 'Reduto', 8, 'Dispensa', %s, "
+                "100.0, %s, '2026-12-20T18:00:00-03:00', 'https://exemplo.gov.br/compra', %s, %s)",
+                (numero, objeto, publicada_em, publicada_em, publicada_em))
+            con.execute(copia)
+
+    return copiar

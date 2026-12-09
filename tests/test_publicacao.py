@@ -345,3 +345,22 @@ def test_a_imagem_e_o_terraform_levam_a_publicacao_a_chave_e_o_alerta():
     # o laço tem até 10 minutos, 10 s abaixo do intervalo, e para de pedir página quando faltam 2 minutos
     assert "limite_laco_s = min(600, var.intervalo_pncp_minutos * 60 - 10)" in (terraform / "main.tf").read_text(encoding="utf-8")
     assert laco.MARGEM_MS == 120_000
+
+
+def test_a_compra_copiada_so_conta_como_lida_depois_que_o_leitor_a_regrava(novo_banco_url, compra_copiada):
+    """A cópia da migração 0010 não fecha o dia no registro: a copiada fica fora da conta até o leitor a regravar."""
+    con = db.conectar("venda", novo_banco_url())
+    try:
+        lida, copiada = item(1, "2026-12-07"), item(2, "2026-12-07")
+        publicacao.gravar_com_marca(con, leitor.linhas([lida], CAMPO), marcar=False)
+        compra_copiada(con, copiada["numeroControlePNCP"], copiada["objetoCompra"])
+        assert publicacao.contar_do_dia(con, "pncp", "compra", 8, "2026-12-07") == 1
+        (antes,) = publicacao.gravar_leituras(con, [leitor.leitura("20261207", 8, 2)])
+        assert (antes["total_fonte"], antes["total_gravado"]) == (2, 1) and not laco.completo(antes)
+        # a releitura do dia regrava a copiada pela mesma chave, com as colunas que só o leitor preenche
+        publicacao.gravar_com_marca(con, leitor.linhas([copiada], CAMPO), marcar=False)
+        (depois,) = publicacao.gravar_leituras(con, [leitor.leitura("20261207", 8, 2)])
+        assert (depois["total_fonte"], depois["total_gravado"]) == (2, 2) and laco.completo(depois)
+        assert con.execute("SELECT COUNT(*) AS n FROM publicacao").fetchone()["n"] == 2
+    finally:
+        con.close()
