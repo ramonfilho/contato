@@ -2,6 +2,7 @@
 esperam a trava consultiva em vez de cair, e dois processos abrindo um banco novo ao mesmo tempo aplicam cada
 migração uma vez só. Os processos são de verdade (subprocess), não threads, e desde 05/11/2026 (fase 1 do porte)
 escrevem no mesmo esquema do Postgres de teste, pela URL que a fixture banco_url dá."""
+from pathlib import Path
 import subprocess
 import sys
 
@@ -128,12 +129,13 @@ def test_banco_do_zero_da_a_versao_9_e_pessoa_exige_um_lugar_so(banco_url):
     0004 (16/11/2026) acrescenta a ação pausa_canal em bloqueio, a 0005 (17/11/2026) põe o produto em mensagem, e a
     0006 (08/12/2026) cria a tabela publicacao e o registro de leitura. A 0007 (08/12/2026) põe na publicacao as três
     colunas do contrato, e a 0008 (08/12/2026) cria a tabela publicacao_produto, a marca de produto. A 0009
-    (09/12/2026) cria a conferência de prorrogação e os dois índices que a consulta da situação do órgão usa."""
+    (09/12/2026) cria a conferência de prorrogação e os dois índices que a consulta da situação do órgão usa. A 0010
+    (09/12/2026) copia para a publicacao as compras que só existem na tabela compra."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 9
+    assert db.versao_atual(con) == 10
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
     assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal", "mensagem_produto", "publicacao",
-                     "publicacao_contrato", "publicacao_produto", "situacao_do_orgao"]
+                     "publicacao_contrato", "publicacao_produto", "situacao_do_orgao", "compra_para_publicacao"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
@@ -182,8 +184,8 @@ def test_a_0005_poe_o_produto_na_mensagem_que_ja_existe_sem_mudar_a_linha(banco_
             "VALUES (1, '11111111000111', 'email', 'atendimento@exemplo.mg.gov.br', 'atendimento', 'receita')"
         )
         con.execute(insere.format(coluna="", valor=""), (1, "a" * 64))
-    assert db.migrar(con) == [5, 6, 7, 8, 9]  # da 0006 à 0009 vêm junto: migrar aplica todas as pendentes
-    assert db.versao_atual(con) == 9
+    assert db.migrar(con) == [5, 6, 7, 8, 9, 10]  # da 0006 à 0010 vêm junto: migrar aplica todas as pendentes
+    assert db.versao_atual(con) == 10
     assert tuple(con.execute("SELECT produto, texto, estado FROM mensagem WHERE id = 1").fetchone()) == (None, "Bom dia.", "fila")
     with db.escrever(con):
         con.execute(insere.format(coluna=", produto", valor=", 'camara'"), (2, "b" * 64))
@@ -321,3 +323,49 @@ def test_visoes_de_batimento_calendario_e_gargalo(banco_url):
     batimento = con.execute("SELECT instancia, ultima_ok, ultima_falha, falhas_seguidas FROM heartbeat").fetchone()
     assert tuple(batimento) == ("venda", "2026-10-20T06:50:01-03:00", "2026-10-22T06:50:01-03:00", 2)
     con.close()
+
+
+def test_migracao_0010_copia_para_a_publicacao_so_a_compra_que_falta_e_nao_mexe_na_tabela_compra(banco_url):
+    """A 0010 copia a compra que só existe na tabela compra, com as colunas de mesmo nome, a fonte pncp e a etapa compra.
+
+    A compra que a publicacao já tem fica como a releitura deixou, a compra com valor negativo fica de fora (a tabela
+    nova recusa o valor), a tabela compra sai igual e rodar de novo não copia nada."""
+    con = db.conectar("venda", banco_url)
+    lida, relida = "2026-12-07T10:00:00-03:00", "2026-12-08T16:00:00-03:00"
+    compras = [("11111111000111-1-000001/2026", "Compra de papel", 100.0),
+               ("11111111000111-1-000002/2026", "Compra de caneta", 50.0),
+               ("11111111000111-1-000003/2026", "Compra com valor errado", -1.0)]
+    with db.escrever(con):
+        for numero, objeto, valor in compras:
+            con.execute(
+                "INSERT INTO compra (numero_controle, cnpj_orgao, orgao, uf, ibge, municipio, modalidade, modo_disputa, "
+                "objeto, valor_estimado, publicada_em, encerra_em, link_origem, lido_em, atualizado_em) "
+                "VALUES (%s, '11111111000111', 'Prefeitura de Reduto', 'MG', '3154150', 'Reduto', 8, 'Dispensa', %s, %s, "
+                "%s, '2026-12-20T18:00:00-03:00', 'https://exemplo.gov.br/compra', %s, %s)",
+                (numero, objeto, valor, lida, lida, relida))
+        con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, objeto, situacao, cancelada, lido_em, "
+                    "atualizado_em) VALUES ('pncp', %s, 'compra', 'Compra de caneta, relida', 'Revogada', 1, %s, %s)",
+                    (compras[1][0], relida, relida))
+    antes = [dict(linha) for linha in con.execute("SELECT * FROM compra ORDER BY numero_controle")]
+    copia = (Path(db.__file__).resolve().parent / "migrations" / "0010_compra_para_publicacao.sql").read_text(
+        encoding="utf-8")
+    for _ in range(2):  # a segunda passada não copia nada
+        with db.escrever(con):
+            con.execute(copia)
+    publicacoes = {linha["chave_origem"]: linha
+                   for linha in (dict(linha) for linha in con.execute("SELECT * FROM publicacao"))}
+    assert sorted(publicacoes) == [compras[0][0], compras[1][0]]
+    copiada = publicacoes[compras[0][0]]
+    assert (copiada["fonte"], copiada["etapa"], copiada["cnpj_orgao"], copiada["orgao"], copiada["uf"],
+            copiada["ibge"], copiada["municipio"], copiada["modalidade"], copiada["modo_disputa"], copiada["objeto"],
+            copiada["valor_estimado"], copiada["publicada_em"], copiada["abre_em"], copiada["encerra_em"],
+            copiada["link_origem"], copiada["lido_em"], copiada["atualizado_em"]) == (
+        "pncp", "compra", "11111111000111", "Prefeitura de Reduto", "MG", "3154150", "Reduto", 8, "Dispensa",
+        "Compra de papel", 100.0, lida, None, "2026-12-20T18:00:00-03:00", "https://exemplo.gov.br/compra", lida, relida)
+    # a tabela antiga não guarda estas colunas, então a cópia não as preenche e cancelada fica no padrão da tabela
+    assert (copiada["situacao"], copiada["esfera"], copiada["modalidade_nome"], copiada["valor_final"],
+            copiada["cancelada"]) == (None, None, None, None, 0)
+    ja_estava = publicacoes[compras[1][0]]
+    assert (ja_estava["objeto"], ja_estava["situacao"], ja_estava["cancelada"]) == (
+        "Compra de caneta, relida", "Revogada", 1)
+    assert [dict(linha) for linha in con.execute("SELECT * FROM compra ORDER BY numero_controle")] == antes

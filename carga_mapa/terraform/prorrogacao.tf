@@ -68,3 +68,25 @@ resource "aws_scheduler_schedule" "prorrogacao" {
 
   depends_on = [aws_iam_role_policy.relogio]
 }
+
+# ---------- o alarme: a rodada do dia terminou com erro ----------
+# O molde é o alarme do leitor (laco.tf), que roda de 15 em 15 minutos e espera 3 erros em 1 hora. A conferência roda
+# uma vez por dia e o relógio não repete a rodada que falha, então 1 erro em 24 horas já liga o alarme.
+
+resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" {
+  count               = local.com_laco ? 1 : 0
+  alarm_name          = "${local.nome_prorrogacao}-com-erro"
+  alarm_description   = "A conferencia de prorrogacao terminou com erro na rodada do dia"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 86400
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.prorrogacao[0].function_name
+  }
+}

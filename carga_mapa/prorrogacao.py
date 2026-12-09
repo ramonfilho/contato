@@ -9,9 +9,11 @@ prorrogacoes.gravar. Este programa não abre o banco.
 O que foi conferido no Portal em 09/12/2026 e o que não foi:
 1- a página do contrato responde em .../orgaos/{cnpj}/contratos/{ano}/{sequencial} com o campo dataVigenciaFim.
 2- a lista de termos responde em .../termos, com o código 204 e sem corpo quando o contrato não tem termo.
-3- os nomes dos campos de um termo (dataVigenciaFim, tipoTermoContratoId e tipoTermoContratoNome) vêm do manual do
-   Portal e não foram vistos numa resposta de verdade, porque os 8 contratos consultados não tinham termo. O leitor
-   aceita a lista solta e a lista dentro de "data", e o termo sem esses campos só entra na contagem de aditivos.
+3- a lista de termos de um contrato com termo foi vista em 09/12/2026, no contrato 51501484000193-2-000005/2025: ela
+   vem como lista solta, e o termo traz dataVigenciaFim e tipoTermoContratoNome ("Termo Aditivo"), sem o campo
+   tipoTermoContratoId que o manual do Portal cita. Como o identificador não vem, a rescisão só pode ser
+   reconhecida pelo nome do tipo, e nenhum termo de rescisão apareceu ainda numa resposta. O leitor aceita a lista
+   solta e a lista dentro de "data", e o termo sem esses campos só entra na contagem de aditivos.
 
 O contrato que o Portal não respondeu fica para a rodada seguinte, sem gravar nada. O contrato que o Portal diz não
 existir (404) e a chave fora do formato do Portal ganham a conferência vazia, para não voltarem à frente da fila todo
