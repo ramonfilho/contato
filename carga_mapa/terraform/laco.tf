@@ -23,6 +23,7 @@ data "aws_iam_policy_document" "laco" {
     resources = [
       "${aws_cloudwatch_log_group.laco.arn}:*", "${aws_cloudwatch_log_group.reserva.arn}:*",
       "${aws_cloudwatch_log_group.historico.arn}:*", "${aws_cloudwatch_log_group.prorrogacao.arn}:*",
+      "${aws_cloudwatch_log_group.outras_modalidades.arn}:*",
     ]
   }
 
@@ -144,10 +145,11 @@ resource "aws_lambda_function" "reserva" {
 # A rodada que falha não é repetida pela Lambda: a rodada seguinte do relógio retoma do cursor.
 resource "aws_lambda_function_event_invoke_config" "sem_repeticao" {
   for_each = local.com_laco ? {
-    laco        = aws_lambda_function.laco[0].function_name
-    reserva     = aws_lambda_function.reserva[0].function_name
-    historico   = aws_lambda_function.historico[0].function_name
-    prorrogacao = aws_lambda_function.prorrogacao[0].function_name
+    laco               = aws_lambda_function.laco[0].function_name
+    reserva            = aws_lambda_function.reserva[0].function_name
+    historico          = aws_lambda_function.historico[0].function_name
+    prorrogacao        = aws_lambda_function.prorrogacao[0].function_name
+    outras_modalidades = aws_lambda_function.outras_modalidades[0].function_name
   } : {}
   function_name          = each.value
   maximum_retry_attempts = 0
@@ -190,6 +192,7 @@ resource "aws_iam_role_policy" "relogio" {
       Resource = [
         aws_lambda_function.laco[0].arn, aws_lambda_function.reserva[0].arn, aws_lambda_function.historico[0].arn,
         aws_lambda_function.prorrogacao[0].arn,
+        aws_lambda_function.outras_modalidades[0].arn,
       ]
     }]
   })

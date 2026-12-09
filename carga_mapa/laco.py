@@ -44,6 +44,12 @@ O que acontece:
    e enquanto o relógio dele está ligado o Terraform desliga a CARGA_GRAVA_CONTRATOS deste laço, para os dois nunca
    lerem a mesma página nem gravarem o mesmo cursor. O dia de contratos que fecha continua entrando pelo robô, que lê
    do dia fechado mais novo para o mais velho.
+10- desde 09/12/2026 as outras modalidades têm um leitor só delas (handler_outras_modalidades, a função
+   carga-mapa-leitor-pregao-concorrencia-inexigibilidade, uma rodada por hora, com 900 s). Ele lê pregão eletrônico
+   (6), pregão presencial (7), concorrência eletrônica (4), concorrência presencial (5) e inexigibilidade (9) pelos
+   itens 1 a 7, com um cursor e uma linha do registro de leitura por modalidade, e grava só o arquivo bruto e a
+   tabela publicacao: nada vai para a tabela compra nem vira o evento compra.aberta. A dispensa (8) continua só
+   neste laço, e os dois leitores nunca leem a mesma modalidade nem gravam o mesmo cursor.
 Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados,
 compras gravadas no banco, o atraso da fonte (agora menos a hora do item mais novo que o PNCP mostrou) e, quando a
 releitura rodou, o resumo dela em "releitura". Erro do PNCP ou da Lambda banco não mexe no cursor e faz a função
@@ -92,6 +98,8 @@ class Config:
     grava_contratos: bool = False  # liga a leitura da lista de contratos, e só vale junto com grava_publicacao
     paginas_contratos: int = 10  # a fatia de contratos por rodada: 10 páginas de 500 são até 5.000 contratos
     grava_marca: bool = True  # desligada, a Lambda banco grava a publicação sem a marca de produto (migração 0008)
+    avisa_compra_aberta: bool = True  # desligada, a compra aberta entra na conta do resumo e não vira evento
+    pedidos_rodada: int = 60  # o teto de pedidos ao PNCP por rodada do leitor das outras modalidades, somadas todas
 
 
 def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
@@ -111,6 +119,7 @@ def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
         # A marca só desliga com o "0" escrito. Sem a variável ela fica ligada, porque a falha dela nunca impede a
         # gravação da publicação, e o pedido à Lambda banco só muda quando a chave está desligada.
         grava_marca=ambiente.get("CARGA_GRAVA_MARCA", "1") != "0",
+        pedidos_rodada=int(ambiente.get("CARGA_PEDIDOS_RODADA", "60")),
     )
 
 
@@ -333,7 +342,7 @@ def _despachar(cfg: Config, modalidade: int, dia: str, lido: dict, armazem, publ
                    json.dumps(pacote, ensure_ascii=False).encode("utf-8"))
     lista = evento.entradas(lido["novos"], cfg.barramento, agora, campo)
     resumo["abertas"] += len(lista)
-    if lista:
+    if lista and cfg.avisa_compra_aberta:  # o leitor das outras modalidades conta a compra aberta e não avisa
         publicado = evento.publicar(publicador, lista)
         resumo["eventos"] += publicado["enviados"]
         resumo["falhas"] += publicado["falhas"]
@@ -702,6 +711,127 @@ def handler_historico(evento_aws: object = None, contexto: object = None) -> dic
                                 evento.agora_brasilia(), tem_tempo, banco)
     if resultado["erros"]:
         print(json.dumps({"historico": publicacao.LISTA_CONTRATOS, "erros": resultado["erros"]}, ensure_ascii=False),
+              file=sys.stderr, flush=True)
+        raise RuntimeError("; ".join(resultado["erros"]))
+    return resultado
+
+
+# O leitor de pregão, concorrência e inexigibilidade (09/12/2026). O laço de 15 minutos lê só a dispensa (8), e as
+# outras modalidades têm função e relógio próprios (terraform/outras_modalidades.tf), uma rodada por hora, com 900 s.
+# Os códigos foram conferidos no Portal em 09/12/2026, na lista de 08/12/2026: 6 é "Pregão - Eletrônico" (1.092 avisos,
+# 22 páginas de 50), 7 é "Pregão - Presencial" (25, 1 página), 4 é "Concorrência - Eletrônica" (203, 5), 5 é
+# "Concorrência - Presencial" (16, 1) e 9 é "Inexigibilidade" (676, 14). A soma é 2.012 avisos em 43 páginas.
+MODALIDADES_OUTRAS = (6, 7, 4, 5, 9)
+MODALIDADE_DO_LACO = 8  # a dispensa tem o leitor de 15 minutos e o cursor dela, e nunca entra neste leitor
+LEITOR_OUTRAS = "pregao_concorrencia_inexigibilidade"  # o nome deste leitor nas linhas de log
+
+
+def ordem_da_rodada(modalidades: tuple[int, ...], agora: datetime) -> list[int]:
+    """A modalidade que abre a rodada muda a cada hora, para o tempo curto nunca deixar sempre a mesma por último."""
+    if not modalidades:
+        return []
+    passo = (agora.toordinal() * 24 + agora.hour) % len(modalidades)
+    return list(modalidades[passo:] + modalidades[:passo])
+
+
+def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
+                             tem_tempo: Callable[[], bool], banco,
+                             registrar: Callable[[str], None] = print) -> dict:
+    """Uma rodada do leitor de pregão, concorrência e inexigibilidade.
+
+    Entra a configuração com as modalidades, o cursor de cada uma no armazém (estado/pncp_publicacao_<modalidade>.json
+    e estado/pncp_releitura_publicacao_<modalidade>.json) e o registro de leitura de cada lista (compra/<modalidade>).
+    O que acontece, em duas voltas pelas modalidades:
+    1- os dias abertos (hoje, ontem e anteontem) de cada modalidade, pelo mesmo rodar_modalidade do laço, com até
+       cfg.paginas_max páginas por modalidade;
+    2- a conferência dos dias fechados dos últimos 30 dias (reler_incompletos) de cada modalidade que leu os dias
+       abertos até o fim, com até cfg.paginas_releitura páginas por modalidade. É por ela que a primeira carga traz os
+       avisos publicados nos últimos 30 dias, do dia mais novo para o mais velho.
+    A rodada inteira para no teto de pedidos ao PNCP (cfg.pedidos_rodada, contadas as tentativas repetidas) ou no fim
+    do tempo da função, e a rodada seguinte continua dos cursores. A modalidade que ficou sem vez entra em 'sem_vez' e
+    não é erro. Cada aviso vai para o arquivo bruto e para a tabela publicacao, com a marca de produto, e nada vai
+    para a tabela compra nem vira o evento compra.aberta.
+    Sai {'modalidades': [...], 'ordem': [...], 'sem_vez': [...], 'pedidos': n, 'publicacoes': n, 'erros': [...]}, com
+    uma linha de JSON no log por modalidade em cada volta e uma linha da rodada no fim. O PNCP fora nos dias abertos de
+    uma modalidade e a Lambda banco que recusa a gravação viram erro da rodada, e as outras modalidades continuam."""
+    if MODALIDADE_DO_LACO in cfg.modalidades:
+        raise RuntimeError(f"a modalidade {MODALIDADE_DO_LACO} (dispensa) é do laço de 15 minutos e não entra neste leitor")
+    cfg = replace(cfg, avisa_compra_aberta=False)
+    ordem = ordem_da_rodada(cfg.modalidades, agora)
+    partida = cliente.pedidos
+    resumos: dict[int, dict] = {}
+    sem_vez: list[int] = []
+    erros: list[str] = []
+
+    def falta() -> int:
+        return cfg.pedidos_rodada - (cliente.pedidos - partida)
+
+    for modalidade in ordem:  # a primeira volta: os dias abertos
+        teto = min(cfg.paginas_max, falta())
+        if teto < 1 or not tem_tempo():
+            sem_vez.append(modalidade)
+            continue
+        try:
+            resumo = rodar_modalidade(replace(cfg, paginas_max=teto), modalidade, cliente, armazem, publicador, agora,
+                                      tem_tempo, None, banco)
+        except (pncp.FonteFora, compra.CompraNaoGravada) as erro:
+            erros.append(f"modalidade {modalidade}: {erro}")
+            registrar(json.dumps({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "erro": str(erro)},
+                                 ensure_ascii=False))
+            continue
+        resumos[modalidade] = resumo
+        registrar(json.dumps({"leitor": LEITOR_OUTRAS, **resumo}, ensure_ascii=False))
+
+    for modalidade in ordem:  # a segunda volta: a conferência dos 30 dias, só de quem leu os dias abertos até o fim
+        resumo = resumos.get(modalidade)
+        teto = min(cfg.paginas_releitura, falta())
+        if resumo is None or not resumo["fim"] or teto < 2 or not tem_tempo():
+            continue
+        try:
+            releitura = reler_incompletos(cfg, modalidade, cliente, armazem, publicador, agora, tem_tempo, None, banco,
+                                          replace(lista_de_compras(cfg, modalidade), paginas=teto),
+                                          insistir=TENTATIVAS_A_MAIS)
+        except compra.CompraNaoGravada as erro:
+            releitura = {"erro": str(erro)}
+            erros.append(f"modalidade {modalidade}: releitura: {erro}")
+        resumo["releitura"] = releitura
+        if releitura.get("falhas"):
+            erros.append(f"modalidade {modalidade}: o barramento recusou {releitura['falhas']} eventos")
+        registrar(json.dumps({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "releitura": releitura},
+                             ensure_ascii=False))
+
+    publicacoes = sum(r["publicacoes"] + int((r.get("releitura") or {}).get("publicacoes") or 0)
+                      for r in resumos.values())
+    resultado = {"modalidades": [resumos[m] for m in ordem if m in resumos], "ordem": ordem, "sem_vez": sem_vez,
+                 "pedidos": cliente.pedidos - partida, "teto_de_pedidos": cfg.pedidos_rodada,
+                 "publicacoes": publicacoes, "erros": erros}
+    resumo_da_marca = getattr(banco, "resumo_da_marca", None)
+    if resumo_da_marca is not None:
+        resultado["marca"] = resumo_da_marca()  # a marca que falha entra contada aqui e não vira erro da rodada
+    registrar(json.dumps({"leitor": LEITOR_OUTRAS,
+                          "rodada": {campo: valor for campo, valor in resultado.items() if campo != "modalidades"}},
+                         ensure_ascii=False))
+    return resultado
+
+
+def handler_outras_modalidades(evento_aws: object = None, contexto: object = None) -> dict:
+    """A entrada da Lambda do leitor de pregão, concorrência e inexigibilidade, chamada pelo relógio dele de hora em hora."""
+    import boto3  # só existe na nuvem e na imagem
+
+    cfg = config_do_ambiente()
+    if not (cfg.balde and cfg.funcao_banco):
+        raise RuntimeError("faltam as variaveis CARGA_BALDE e CARGA_FUNCAO_BANCO")
+    margem = margem_ms(contexto)
+    restante = getattr(contexto, "get_remaining_time_in_millis", None)
+
+    def tem_tempo() -> bool:
+        return True if restante is None else restante() > margem
+
+    banco = publicacao.BancoLambda(boto3.client("lambda"), cfg.funcao_banco, marcar=cfg.grava_marca)
+    resultado = rodar_outras_modalidades(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"),
+                                         evento.agora_brasilia(), tem_tempo, banco)
+    if resultado["erros"]:
+        print(json.dumps({"leitor": LEITOR_OUTRAS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)
         raise RuntimeError("; ".join(resultado["erros"]))
     return resultado

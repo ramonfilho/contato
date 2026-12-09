@@ -10,8 +10,9 @@ As seis situações, nas palavras da decisão de 09/12/2026:
    tipo do documento (tipo_do_documento) para quem lê separar um do outro.
 2- vence: esse contrato acaba em até 120 dias (DIAS_PARA_VENCER).
 3- comprando_agora: existe compra aberta do órgão que cita o produto. O nome vale para dispensa, inexigibilidade e
-   pregão. O leitor do Portal Nacional só lê a dispensa de licitação, e por isso pregão e concorrência abertos não
-   aparecem aqui.
+   pregão. Desde 09/12/2026 o Portal Nacional tem dois leitores (carga_mapa/laco.py): o de 15 minutos lê a dispensa, e
+   o de hora em hora lê pregão, concorrência e inexigibilidade. Os dois gravam na mesma tabela e passam pela mesma
+   marca de produto, e por isso a compra aberta de qualquer uma dessas modalidades aparece aqui.
 4- contrato_vencido: o contrato venceu ou foi cancelado. A rescisão lida na conferência de prorrogação entra aqui.
 5- sem_evidencia: o período foi lido inteiro e nada do órgão cita o produto.
 6- nao_lido_ainda: o período do órgão ainda não foi lido inteiro.
@@ -94,7 +95,7 @@ LISTA_DAS_COMPRAS = "compra/8"
 DIAS_DAS_COMPRAS = 30
 _LISTAS = (
     (LISTA_DOS_CONTRATOS, DIAS_DO_PERIODO, "contratos e empenhos do Portal Nacional de Contratações Públicas", True),
-    (LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS, "compras por dispensa de licitação do Portal Nacional, a única modalidade lida",
+    (LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS, "compras por dispensa de licitação do Portal Nacional, a lista do leitor de 15 minutos",
      False),
 )
 
