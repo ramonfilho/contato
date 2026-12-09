@@ -203,8 +203,8 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
    existe, e os termos dela ainda não têm bloco no catálogo.
 3. **A situação do órgão rodando na nuvem, e o que ela ainda não enxerga.** A consulta da situação de cada órgão com
    cada produto existe no código desde 09/12/2026 (lista 1.4) e é calculada a cada leitura, sem tabela guardada. Ela
-   roda na nuvem desde 09/12/2026, com o banco na versão 9 e as operações dela na função do banco. A situação "comprando agora" só enxerga dispensa de
-   licitação, porque é a única modalidade que o leitor lê (item 5). O contrato assinado há mais de 12 meses e ainda
+   roda na nuvem desde 09/12/2026, com o banco na versão 9 e as operações dela na função do banco. A situação "comprando agora" enxerga dispensa,
+   pregão, concorrência e inexigibilidade, as modalidades que os dois leitores leem (item 5). O contrato assinado há mais de 12 meses e ainda
    valendo não aparece, porque o leitor só carrega os últimos 365 dias (item 9). Enquanto essa carga não fechar, todo
    órgão sem publicação marcada sai como "não lido ainda". A ata não entra em situação nenhuma, porque nenhum leitor
    grava ata. A compra que já fechou e ainda não tem contrato lido não muda a situação e fica só na lista de
