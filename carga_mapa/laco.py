@@ -39,14 +39,19 @@ O que acontece:
    nome no registro (contrato), o teto de páginas por rodada (CARGA_PAGINAS_CONTRATOS) e o destino, que é só o arquivo
    bruto e a tabela publicacao, com a etapa contrato. A leitura de contratos só pede página com mais de 150 s de
    tempo na função, porque um pedido dessa lista leva até 119 s no pior caso.
+9- desde 09/12/2026 a lista de contratos tem um robô só dela (handler_historico, a função
+   carga-mapa-historico-contratos, de 15 em 15 minutos, com 900 s). Ele roda só o item 8, com o mesmo arquivo de estado,
+   e enquanto o relógio dele está ligado o Terraform desliga a CARGA_GRAVA_CONTRATOS deste laço, para os dois nunca
+   lerem a mesma página nem gravarem o mesmo cursor. O dia de contratos que fecha continua entrando pelo robô, que lê
+   do dia fechado mais novo para o mais velho.
 Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados,
 compras gravadas no banco, o atraso da fonte (agora menos a hora do item mais novo que o PNCP mostrou) e, quando a
 releitura rodou, o resumo dela em "releitura". Erro do PNCP ou da Lambda banco não mexe no cursor e faz a função
 terminar com erro, para o alarme do CloudWatch contar. O PNCP fora no meio da releitura só para a releitura.
 
 O que este laço não cobre: o dia de compras fechado há mais de 30 dias e o dia de contratos fechado há mais de 365.
-A reserva diária (reconciliar, chamada por fluxos/carga_diaria.yaml) relê o dia anterior pela rota atualizacao e guarda
-só o arquivo bruto, sem gravar no banco. O contrato que muda depois de lido também fica de fora: a prorrogação não
+A reserva diária (reconciliar, chamada por fluxos/carga_diaria.yaml e pelo relógio da reserva) relê o dia anterior pela
+rota atualizacao, em lotes e com um cursor por dia, e guarda só o arquivo bruto, sem gravar no banco. O contrato que muda depois de lido também fica de fora: a prorrogação não
 devolve o contrato à lista do dia em que ele foi publicado, e só aparece na lista por data de atualização, que este
 laço não lê (medido em 08/12/2026, em O_QUE_EXISTE.md).
 """
@@ -570,48 +575,288 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     return resultado
 
 
-def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime, dia: str,
-                tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print) -> dict:
-    """A reserva diária: relê o dia inteiro pela rota atualizacao, sem cursor, e guarda tudo no bruto.
+# O robô de histórico dos contratos (09/12/2026). Ele tem função e relógio próprios (terraform/historico.tf), com 900 s,
+# e para de pedir página 90 s antes do fim. Um pedido da lista de contratos levou de 16 a 43 s na medição. O pedido que
+# passar dos 90 s (o pior caso é de 119 s, pncp.py) é cortado pelo limite da função: o lote em leitura se perde, o
+# cursor do lote anterior já está guardado e a rodada seguinte refaz o lote.
+MARGEM_HISTORICO_MS = 90_000
 
-    A compra que ainda aceita proposta vira evento de novo, e quem ouve descarta a repetida pela chave."""
-    resumos: list[dict] = []
-    for modalidade in cfg.modalidades:
-        lido = ler_novos(cliente, "atualizacao", dia, modalidade, None, uf=cfg.uf, paginas_max=cfg.paginas_max,
-                         tem_tempo=tem_tempo)
-        if lido["novos"]:
-            pacote = {"lido_em": agora.isoformat(timespec="seconds"), "rota": "atualizacao_dia", "dia": dia,
-                      "modalidade": modalidade, "itens": lido["novos"]}
-            armazem.gravar(arm.chave_bruta("atualizacao_dia", dia, modalidade, agora, lido["cursor"]["pagina"]),
-                           json.dumps(pacote, ensure_ascii=False).encode("utf-8"))
-        lista = evento.entradas(lido["novos"], cfg.barramento, agora, pncp.CAMPO_HORA["atualizacao"])
-        publicado = evento.publicar(publicador, lista) if lista else {"enviados": 0, "falhas": 0}
-        resumo = {"reconciliacao": "pncp", "dia": dia, "modalidade": modalidade, "paginas": lido["paginas"],
-                  "itens": len(lido["novos"]), "abertas": len(lista), "eventos": publicado["enviados"],
-                  "falhas": publicado["falhas"], "fim": lido["fim"]}
+
+def rodar_historico(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
+                    tem_tempo: Callable[[], bool], banco, registrar: Callable[[str], None] = print) -> dict:
+    """O robô de histórico: só a lista de contratos, pela conferência dos dias fechados que o laço já usava.
+
+    Entra o estado da releitura dos contratos (estado/pncp_releitura_contratos_0.json, o mesmo arquivo que o laço de 15
+    minutos gravava), então o robô continua do dia e da página em que a leitura parou. Entra também o registro de
+    leitura da lista contrato, que diz quais dias da janela de 365 dias já estão completos.
+    A rodada lê do dia fechado mais novo para o mais velho, em lotes, até o teto de páginas (CARGA_PAGINAS_CONTRATOS)
+    ou o fim do tempo, e guarda o cursor a cada lote (rodar_contratos). Sem dia para ler, ela não pede página nenhuma.
+    Sai o resumo da rodada, numa linha de log: as páginas lidas, os contratos gravados, quantos dias da janela ainda
+    não estão completos (faltam_dias), e o dia e a página em que a leitura parou. O Portal fora vai para "erro" sem
+    derrubar a rodada, e a Lambda banco que recusa a gravação vai para "erros", que a entrada transforma em erro."""
+    erros: list[str] = []
+    resumo = rodar_contratos(cfg, cliente, armazem, publicador, agora, tem_tempo, banco, erros)
+    fechados = [data.isoformat() for data in dias_fechados(agora, DIAS_CONFERIDOS_CONTRATOS)]
+    guardado = arm.ler_json(armazem, arm.chave_releitura(pncp.ROTA_CONTRATOS, 0)) or {}
+    cursores = {dia: cursor for dia, cursor in (guardado.get("cursores") or {}).items() if dia in fechados}
+    faltam: list[str] | None = None
+    registro: dict = {}
+    try:
+        registro = {linha["dia"]: linha
+                    for linha in banco.ler_leituras(publicacao.FONTE, publicacao.LISTA_CONTRATOS, fechados[-1])}
+        faltam = [iso for iso in fechados if iso in cursores or not completo(registro.get(iso))]
+    except compra.CompraNaoGravada as erro:
+        erros.append(f"historico: {erro}")
+    em_leitura = max(cursores, default=None)  # a conferência lê um dia por vez, e o cursor guardado é o dele
+    total = (registro.get(em_leitura) or {}).get("total_fonte") if em_leitura else None
+    saida = {
+        "historico": publicacao.LISTA_CONTRATOS,
+        "paginas": resumo.get("paginas", 0),
+        "contratos_gravados": resumo.get("publicacoes", 0),
+        "dias": resumo.get("dias", []),
+        "faltam_dias": None if faltam is None else len(faltam),
+        "janela_dias": len(fechados),
+        "dia_em_leitura": em_leitura,
+        "pagina": cursores[em_leitura].get("pagina") if em_leitura else None,
+        "total_paginas_do_dia": -(-int(total) // pncp.TAMANHO_PAGINA_CONTRATOS) if total else None,
+        "fim": faltam == [],
+        "sem_tempo": bool(resumo.get("sem_tempo")),
+        "alertas": resumo.get("alertas", []),
+        "erro": resumo.get("erro"),
+        "erros": erros,
+    }
+    resumo_da_marca = getattr(banco, "resumo_da_marca", None)
+    if resumo_da_marca is not None:
+        saida["marca"] = resumo_da_marca()  # o contrato potencial: a conta dos lotes marcados e dos que falharam
+    registrar(json.dumps(saida, ensure_ascii=False))
+    return saida
+
+
+def handler_historico(evento_aws: object = None, contexto: object = None) -> dict:
+    """A entrada da Lambda do robô de histórico dos contratos, chamada pelo relógio dele de 15 em 15 minutos."""
+    import boto3  # só existe na nuvem e na imagem
+
+    cfg = config_do_ambiente()
+    if not (cfg.balde and cfg.funcao_banco):
+        raise RuntimeError("faltam as variaveis CARGA_BALDE e CARGA_FUNCAO_BANCO")
+    restante = getattr(contexto, "get_remaining_time_in_millis", None)
+    margem = MARGEM_HISTORICO_MS if restante is None else min(MARGEM_HISTORICO_MS, restante() // 5)
+
+    def tem_tempo() -> bool:
+        return True if restante is None else restante() > margem
+
+    banco = publicacao.BancoLambda(boto3.client("lambda"), cfg.funcao_banco, marcar=cfg.grava_marca)
+    resultado = rodar_historico(cfg, pncp.cliente_contratos(), arm.ArmazemS3(cfg.balde), boto3.client("events"),
+                                evento.agora_brasilia(), tem_tempo, banco)
+    if resultado["erros"]:
+        print(json.dumps({"historico": publicacao.LISTA_CONTRATOS, "erros": resultado["erros"]}, ensure_ascii=False),
+              file=sys.stderr, flush=True)
+        raise RuntimeError("; ".join(resultado["erros"]))
+    return resultado
+
+
+# A reserva diária (09/12/2026). O estado dela fica no armazém, em estado/pncp_reserva_atualizacao_<modalidade>.json: o
+# cursor de cada dia que ainda não fechou e a hora em que cada dia fechou, só dos últimos 7 dias. Antes a reserva relia o
+# dia desde a primeira página a cada chamada, e o dia 08/12/2026 tinha mais páginas do que cabem em 900 s (51 lidas às
+# 06:00 e 47 às 06:52, com o Portal a uns 16 s por página), então repetir a chamada nunca chegava ao fim da lista.
+ROTA_RESERVA = "atualizacao"
+DIAS_RETOMADA = 7  # o dia que não fechou é retomado sozinho enquanto está nesta janela, que termina em ontem
+LOTE_RESERVA = 10  # páginas por lote: cada lote vai para o bruto e para o barramento e guarda o cursor antes do seguinte
+LIMITE_RESERVA_S = 900  # o tempo da função na nuvem, que é por quanto tempo uma chamada segura a vez
+
+
+def janela_da_reserva(agora: datetime) -> list[date]:
+    """Os dias que a reserva lê e retoma, do mais velho para o mais novo. O último é ontem, o dia mais novo já fechado."""
+    ontem = agora.date() - timedelta(days=1)
+    return [ontem - timedelta(days=n) for n in range(DIAS_RETOMADA - 1, -1, -1)]
+
+
+def pendentes_da_reserva(estado: dict, agora: datetime, pedido: str | None = None) -> list[date]:
+    """Os dias que esta chamada lê, do mais velho para o mais novo, para o dia que ficou para trás fechar antes de ontem.
+
+    Sem pedido (a chamada do relógio), entram ontem e todo dia da janela a partir do primeiro que o estado conhece,
+    menos os que já fecharam. O dia anterior ao primeiro que o estado conhece não entra, para a primeira chamada desta
+    versão não reler a semana inteira. Com pedido, entra só o dia pedido, se ele ainda não fechou."""
+    janela = janela_da_reserva(agora)
+    if pedido:
+        data = datetime.strptime(pedido, "%Y%m%d").date()
+        if data not in janela:
+            raise ValueError(f"o dia {pedido} esta fora da janela da reserva, de {janela[0]:%Y%m%d} a {janela[-1]:%Y%m%d}")
+        return [] if data.isoformat() in estado["fechados"] else [data]
+    primeiro = min([*estado["cursores"], *estado["fechados"]], default=janela[-1].isoformat())
+    return [data for data in janela if data.isoformat() >= primeiro and data.isoformat() not in estado["fechados"]]
+
+
+def _ocupada(guardado: dict, agora: datetime) -> bool:
+    """Outra chamada da reserva ainda está dentro do tempo dela. A marca vence sozinha quando a função morre."""
+    ate = _momento(guardado.get("ocupada_ate")) if guardado.get("ocupada_ate") else None
+    return ate is not None and agora < ate
+
+
+def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, chave_e: str, cliente: pncp.Cliente,
+                     armazem, publicador, agora: datetime, tem_tempo: Callable[[], bool],
+                     registrar: Callable[[str], None], resumo: dict) -> dict:
+    """Um dia da reserva: lê do cursor em diante, lote por lote, e devolve o resumo do dia.
+
+    Cada lote vai para o bruto, vira evento das compras ainda abertas e só depois guarda o cursor. A chamada que morre
+    entre o evento e o cursor faz a seguinte repetir no máximo esse lote, e quem ouve descarta o repetido pela chave."""
+    iso, dia = data.isoformat(), data.strftime("%Y%m%d")
+    campo = pncp.CAMPO_HORA[ROTA_RESERVA]
+    comeco = int((estado["cursores"].get(iso) or {}).get("pagina") or 0)
+    r = {"dia": dia, "da_pagina": comeco, "pagina": comeco, "total_paginas": None, "paginas": 0, "itens": 0,
+         "abertas": 0, "eventos": 0, "falhas": 0, "fim": False, "erro": None}
+    parou = None  # o motivo, quando quem parou a leitura foi o Portal, e não o tempo nem o teto de páginas
+    try:
+        # com menos de 2 páginas a leitura só repetiria a página do cursor, sem andar
+        while cfg.paginas_max - resumo["paginas"] >= 2 and tem_tempo():
+            lido = ler_novos(cliente, ROTA_RESERVA, dia, modalidade, estado["cursores"].get(iso), uf=cfg.uf,
+                             paginas_max=min(LOTE_RESERVA, cfg.paginas_max - resumo["paginas"]), tem_tempo=tem_tempo)
+            resumo["paginas"] += lido["paginas"]
+            r["paginas"] += lido["paginas"]
+            if lido["total"] is None:
+                parou = "o PNCP devolveu pagina vazia para um dia que tinha itens"
+                break
+            lote = {"itens": len(lido["novos"]), "abertas": 0, "eventos": 0, "falhas": 0}
+            if lido["novos"]:
+                pacote = {"lido_em": agora.isoformat(timespec="seconds"), "rota": "atualizacao_dia", "dia": dia,
+                          "modalidade": modalidade, "itens": lido["novos"]}
+                # O nome do arquivo leva a hora da chamada e a página do cursor. Um segundo a mais por lote impede que
+                # dois lotes da mesma chamada que terminam na mesma página gravem um por cima do outro.
+                nome = arm.chave_bruta("atualizacao_dia", dia, modalidade, agora + timedelta(seconds=resumo["lotes"]),
+                                       lido["cursor"]["pagina"])
+                armazem.gravar(nome, json.dumps(pacote, ensure_ascii=False).encode("utf-8"))
+                entradas = evento.entradas(lido["novos"], cfg.barramento, agora, campo)
+                if entradas:
+                    publicado = evento.publicar(publicador, entradas)
+                    lote.update(abertas=len(entradas), eventos=publicado["enviados"], falhas=publicado["falhas"])
+            for conta in ("itens", "abertas", "eventos", "falhas"):
+                r[conta] += lote[conta]
+                resumo[conta] += lote[conta]
+            anterior = r["pagina"]
+            r["pagina"] = int(lido["cursor"].get("pagina") or 0)
+            r["total_paginas"] = -(-lido["total"] // pncp.TAMANHO_PAGINA)
+            if lido["fim"]:
+                estado["cursores"].pop(iso, None)
+                estado["fechados"][iso] = agora.isoformat(timespec="seconds")
+                r["fim"] = True
+            else:
+                estado["cursores"][iso] = lido["cursor"]
+            arm.gravar_json(armazem, chave_e, estado)
+            resumo["lotes"] += 1
+            registrar(json.dumps({"reconciliacao": "pncp", "lote": resumo["lotes"], "dia": dia, "modalidade": modalidade,
+                                  "da_pagina": anterior, "pagina": r["pagina"], "total_paginas": r["total_paginas"],
+                                  **lote}, ensure_ascii=False))
+            if r["fim"]:
+                break
+            if not lido["novos"] and r["pagina"] <= anterior:
+                if tem_tempo():
+                    parou = "o PNCP nao entregou pagina nova"
+                break  # sem tempo para a página seguinte: a chamada seguinte continua daqui
+    except pncp.FonteFora as erro:
+        parou = str(erro)  # o Portal caiu no meio do lote, e o cursor do lote anterior já está guardado
+    r["erro"] = parou
+    if not r["fim"]:
+        resumo["faltam"].append({"dia": dia, "pagina": r["pagina"], "total_paginas": r["total_paginas"]})
+        if parou and not r["itens"] and r["pagina"] <= comeco:
+            resumo["sem_avanco"].append(dia)
+    return r
+
+
+def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
+                            pedido: str | None, tem_tempo: Callable[[], bool], registrar: Callable[[str], None],
+                            limite_s: int) -> dict:
+    chave_e = arm.chave_reserva(ROTA_RESERVA, modalidade)
+    guardado = arm.ler_json(armazem, chave_e) or {}
+    isos = {data.isoformat() for data in janela_da_reserva(agora)}
+    estado = {parte: {iso: valor for iso, valor in (guardado.get(parte) or {}).items() if iso in isos}
+              for parte in ("cursores", "fechados")}
+    resumo = {"reconciliacao": "pncp", "modalidade": modalidade, "dias": [], "lotes": 0, "paginas": 0, "itens": 0,
+              "abertas": 0, "eventos": 0, "falhas": 0, "faltam": [], "sem_avanco": [],
+              # o dia que saiu da janela sem fechar: o cursor dele é apagado e a leitura dele não volta sozinha
+              "abandonados": sorted(set(guardado.get("cursores") or {}) - isos), "fim": False}
+
+    def fecha(**extra: object) -> dict:
+        resumo.update(extra)
         registrar(json.dumps(resumo, ensure_ascii=False))
-        resumos.append(resumo)
+        return resumo
+
+    if _ocupada(guardado, agora):
+        return fecha(ocupada_ate=guardado["ocupada_ate"])
+    pendentes = pendentes_da_reserva(estado, agora, pedido)
+    if not pendentes:
+        if estado != guardado:
+            arm.gravar_json(armazem, chave_e, estado)
+        return fecha(nada_a_fazer=True, fim=True)
+    estado["ocupada_ate"] = (agora + timedelta(seconds=limite_s)).isoformat(timespec="seconds")
+    arm.gravar_json(armazem, chave_e, estado)
+    try:
+        for data in pendentes:
+            resumo["dias"].append(_reconciliar_dia(cfg, modalidade, data, estado, chave_e, cliente, armazem, publicador,
+                                                   agora, tem_tempo, registrar, resumo))
+    finally:
+        estado.pop("ocupada_ate", None)
+        arm.gravar_json(armazem, chave_e, estado)
+    return fecha(fim=not resumo["faltam"])
+
+
+def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime, dia: str | None = None,
+                tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print,
+                limite_s: int = LIMITE_RESERVA_S) -> dict:
+    """A reserva diária: relê pela rota atualizacao os dias fechados que ainda não leu até o fim e guarda tudo no bruto.
+
+    Entra o estado da reserva (o cursor de cada dia que não fechou e os dias já fechados dos últimos 7 dias) e, quando
+    alguém chama à mão, o dia AAAAMMDD. Sem dia, a chamada lê os dias que ficaram para trás e depois o dia de ontem.
+    Cada dia é lido do cursor em diante, em lotes de LOTE_RESERVA páginas. O lote vai para o bruto, a compra que ainda
+    aceita proposta vira evento de novo (quem ouve descarta a repetida pela chave) e o cursor é guardado. O tempo da
+    função e o teto de páginas param a leitura, e a chamada seguinte continua da página do cursor, sem voltar à
+    primeira e sem repetir o evento do que já foi lido. O Portal fora num dia não impede a leitura do dia seguinte.
+    A chamada que chega enquanto outra ainda está no tempo dela (ocupada_ate) sai sem ler nada.
+    Sai uma linha de log por lote e o resumo por modalidade: os dias lidos, as páginas, os eventos, o que falta em cada
+    dia (faltam) e os dias em que o Portal não deixou a leitura andar nada (sem_avanco)."""
+    resumos = [_reconciliar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, dia, tem_tempo, registrar,
+                                       limite_s) for modalidade in cfg.modalidades]
     return {"modalidades": resumos, "pedidos": cliente.pedidos}
 
 
+def falha_da_reserva(resultado: dict) -> str | None:
+    """O texto do erro da chamada, ou None. Avançar sem fechar o dia não é erro: a chamada seguinte do relógio continua.
+
+    Vira erro o dia em que a leitura tentou e não andou nada (o Portal fora ou sem página nova) e o evento que o
+    barramento recusou."""
+    partes: list[str] = []
+    for resumo in resultado["modalidades"]:
+        if resumo.get("sem_avanco"):
+            motivos = ". ".join(f"{d['dia']}: {d['erro']}" for d in resumo["dias"] if d["dia"] in resumo["sem_avanco"])
+            partes.append(f"reserva sem avanco na modalidade {resumo['modalidade']}: {motivos}")
+        if resumo.get("falhas"):
+            partes.append(f"modalidade {resumo['modalidade']}: o barramento recusou {resumo['falhas']} eventos")
+    return "; ".join(partes) or None
+
+
 def handler_reconciliacao(evento_aws: object = None, contexto: object = None) -> dict:
-    """A entrada da Lambda da reserva diária. Lê o dia de ontem, ou o dia AAAAMMDD que vier em {"dia": ...}."""
+    """A entrada da Lambda da reserva diária, chamada pela varredura diária das 06:00 e pelo relógio da reserva.
+
+    Sem dia no pedido, lê os dias que ficaram para trás e o dia de ontem. Com {"dia": "AAAAMMDD"}, lê só esse dia, e
+    {"paginas": n} troca o teto de páginas da chamada. A função nunca chama a si mesma: quem repete é o relógio."""
     import boto3  # só existe na nuvem e na imagem
 
-    cfg = replace(config_do_ambiente(), paginas_max=int(os.environ.get("CARGA_PAGINAS_MAX_DIA", "250")))
+    pedido = evento_aws if isinstance(evento_aws, dict) else {}
+    paginas = pedido.get("paginas") or os.environ.get("CARGA_PAGINAS_MAX_DIA", "250")
+    cfg = replace(config_do_ambiente(), paginas_max=int(paginas))
     agora = evento.agora_brasilia()
-    pedido = evento_aws.get("dia") if isinstance(evento_aws, dict) else None
-    dia = str(pedido) if pedido else (agora - timedelta(days=1)).strftime("%Y%m%d")
+    dia = str(pedido["dia"]) if pedido.get("dia") else None
     margem = margem_ms(contexto)
+    restante = getattr(contexto, "get_remaining_time_in_millis", None)
+    limite_s = LIMITE_RESERVA_S if restante is None else restante() // 1000
 
     def tem_tempo() -> bool:
-        restante = getattr(contexto, "get_remaining_time_in_millis", None)
         return True if restante is None else restante() > margem
 
-    resultado = reconciliar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), agora, dia, tem_tempo)
-    incompletas = [r["modalidade"] for r in resultado["modalidades"] if not r["fim"] or r["falhas"]]
-    if incompletas:
-        raise RuntimeError(f"reconciliacao do dia {dia} incompleta nas modalidades {incompletas}")
+    resultado = reconciliar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), agora, dia, tem_tempo,
+                            limite_s=limite_s)
+    falha = falha_da_reserva(resultado)
+    if falha:
+        raise RuntimeError(falha)
     return resultado
 
 

@@ -18,9 +18,12 @@ data "aws_iam_policy_document" "lambda_assume" {
 
 data "aws_iam_policy_document" "laco" {
   statement {
-    sid       = "Log"
-    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.laco.arn}:*", "${aws_cloudwatch_log_group.reserva.arn}:*"]
+    sid     = "Log"
+    actions = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = [
+      "${aws_cloudwatch_log_group.laco.arn}:*", "${aws_cloudwatch_log_group.reserva.arn}:*",
+      "${aws_cloudwatch_log_group.historico.arn}:*",
+    ]
   }
 
   statement {
@@ -99,8 +102,9 @@ resource "aws_lambda_function" "laco" {
       CARGA_FUNCAO_BANCO = var.funcao_banco
       # Liga a tabela publicacao, o registro de leitura e a releitura dos dias incompletos (migração 0006 do contato).
       CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
-      # Liga a leitura da lista de contratos (migração 0007 do contato). Só vale com a chave de cima ligada.
-      CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"
+      # Liga a leitura da lista de contratos (migração 0007 do contato). Só vale com a chave de cima ligada. Com o robô
+      # de histórico ligado (historico.tf), só ele lê contrato, e o laço fica com as compras.
+      CARGA_GRAVA_CONTRATOS = var.grava_contratos && !var.historico_contratos_ligado ? "1" : "0"
       # Liga a marca de produto na gravação da publicação (migração 0008 do contato). Desligada, a publicação entra sem marca.
       CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"
     }
@@ -109,7 +113,8 @@ resource "aws_lambda_function" "laco" {
   depends_on = [aws_cloudwatch_log_group.laco, aws_iam_role_policy.laco]
 }
 
-# A reserva diária: a mesma imagem, outra entrada, 15 minutos para reler o dia de ontem inteiro.
+# A reserva diária: a mesma imagem, outra entrada, 15 minutos por chamada. Ela guarda no S3 até onde leu cada dia, e
+# a chamada seguinte (a da varredura diária ou a do relógio da reserva, mais abaixo) continua dali.
 resource "aws_lambda_function" "reserva" {
   count         = local.com_laco ? 1 : 0
   function_name = local.nome_reserva
@@ -139,8 +144,9 @@ resource "aws_lambda_function" "reserva" {
 # A rodada que falha não é repetida pela Lambda: a rodada seguinte do relógio retoma do cursor.
 resource "aws_lambda_function_event_invoke_config" "sem_repeticao" {
   for_each = local.com_laco ? {
-    laco    = aws_lambda_function.laco[0].function_name
-    reserva = aws_lambda_function.reserva[0].function_name
+    laco      = aws_lambda_function.laco[0].function_name
+    reserva   = aws_lambda_function.reserva[0].function_name
+    historico = aws_lambda_function.historico[0].function_name
   } : {}
   function_name          = each.value
   maximum_retry_attempts = 0
@@ -178,9 +184,11 @@ resource "aws_iam_role_policy" "relogio" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "lambda:InvokeFunction"
-      Resource = aws_lambda_function.laco[0].arn
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
+      Resource = [
+        aws_lambda_function.laco[0].arn, aws_lambda_function.reserva[0].arn, aws_lambda_function.historico[0].arn,
+      ]
     }]
   })
 }
@@ -204,6 +212,35 @@ resource "aws_scheduler_schedule" "laco" {
       maximum_retry_attempts = 0
     }
   }
+}
+
+# O relógio da reserva (09/12/2026). A varredura diária chama a reserva às 06:00, e o dia grande não cabe numa chamada
+# de 15 minutos (o de 08/12/2026 passou de 50 páginas). Este relógio chama a mesma função nos horários de
+# var.horarios_reserva, na hora de Brasília, e cada chamada continua do cursor que a anterior guardou. A chamada que não
+# tem nada a fazer sai em segundos, sem pedir página ao Portal. A função nunca chama a si mesma.
+resource "aws_scheduler_schedule" "reserva" {
+  count                        = local.com_laco ? 1 : 0
+  name                         = local.nome_reserva
+  description                  = "Chama a reserva do PNCP nos horarios a mais, para o dia que nao fechou ser retomado"
+  schedule_expression          = var.horarios_reserva
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.laco_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.reserva[0].arn
+    role_arn = aws_iam_role.relogio[0].arn
+    input    = "{}"
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.relogio]
 }
 
 # ---------- o alarme: 3 rodadas com erro em 1 hora ----------
