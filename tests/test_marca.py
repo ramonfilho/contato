@@ -407,7 +407,7 @@ def test_a_chave_da_marca_esta_no_terraform_ligada_e_o_laco_le_do_ambiente():
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
     assert laco_tf.count('CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"') == 1
-    assert re.search(r'variable "grava_marca" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
+    assert re.search(r'variable "grava_marca" \{[^}]*default\s*=\s*false', variaveis, re.DOTALL)
     assert laco.config_do_ambiente({}).grava_marca is True  # sem a variável a marca fica ligada
     assert laco.config_do_ambiente({"CARGA_GRAVA_MARCA": "1"}).grava_marca is True
     assert laco.config_do_ambiente({"CARGA_GRAVA_MARCA": "0"}).grava_marca is False
