@@ -6,6 +6,7 @@ teste é 09/12/2026: o contrato vence quando acaba até 08/04/2027, 120 dias dep
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -106,7 +107,7 @@ def test_as_seis_situacoes_e_o_empenho_conta_como_tem(con):
     publicacao.gravar(con, AS_SEIS)
     resposta = consultar(con, produto="ouvidoria")
     assert situacoes(resposta) == {
-        (2, "ouvidoria"): "tem", (12, "ouvidoria"): "vence", (22, "ouvidoria"): "licitando",
+        (2, "ouvidoria"): "tem", (12, "ouvidoria"): "vence", (22, "ouvidoria"): situacao.LICITANDO,
         (1, "ouvidoria"): "contrato_vencido", (11, "ouvidoria"): "contrato_vencido",
         (21, "ouvidoria"): "nao_lido_ainda"}
     assert resposta["periodo_lido_inteiro"] is False and resposta["hoje"] == "2026-12-09"
@@ -148,7 +149,7 @@ def test_a_linha_fica_com_a_melhor_situacao_e_mostra_ate_cinco_evidencias(con):
     linhas = {int(linha["cnpj_do_orgao"]): linha for linha in resposta["linhas"]}
     assert linhas[1]["situacao"] == "tem" and linhas[1]["evidencias"] == 7
     assert [item["situacao"] for item in linhas[1]["evidencia"]] == [
-        "tem", "vence", "licitando", "contrato_vencido", "contrato_vencido"]
+        "tem", "vence", situacao.LICITANDO, "contrato_vencido", "contrato_vencido"]
     assert linhas[1]["evidencia"][3]["vigencia_fim"] == "2026-04-30"  # entre os vencidos, o que acabou por último
     assert linhas[11]["situacao"] == "nao_lido_ainda" and linhas[11]["so_compra_que_ja_fechou"] is True
     assert [item["situacao"] for item in linhas[11]["evidencia"]] == [None]
@@ -268,11 +269,12 @@ def test_contar_soma_os_orgaos_por_produto_tipo_de_orgao_e_situacao(con):
     assert list(por_par) == [tuple(par) for par in PARES]
     assert por_par[("ouvidoria", "camara")]["orgaos"] == 3
     assert por_par[("ouvidoria", "camara")]["por_situacao"] == {
-        "tem": 1, "vence": 1, "licitando": 1, "contrato_vencido": 0, "sem_evidencia": 0, "nao_lido_ainda": 0}
+        "tem": 1, "vence": 1, situacao.LICITANDO: 1, "contrato_vencido": 0, "sem_evidencia": 0, "nao_lido_ainda": 0}
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["contrato_vencido"] == 2
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 1
     assert por_par[("atendimento", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 3
     assert resposta["periodo_lido_inteiro"] is False and len(resposta["fontes"]) == 2
+    assert resposta["orgaos_que_assinam_pela_prefeitura"] == {"fundo_saude": 1, "outro": 1}  # o fundo e a secretaria
 
 
 def test_os_pares_vem_do_catalogo_e_o_tipo_de_orgao_errado_e_recusado(tmp_path):
@@ -322,50 +324,91 @@ def test_o_usuario_restrito_da_nuvem_consulta_a_situacao_e_grava_a_conferencia(u
 
 
 # ---------------------------------------------------------------------------------------------------------
-# A prioridade baixa: o contrato de pacote, sem IA ou de serviço de gente não define a situação e vira aviso
+# A prioridade baixa: o contrato de pacote, sem IA ou de serviço de gente não define a situação e vira critério de prioridade enquanto vale
 
 
 @pytest.mark.parametrize("rotulo", situacao.EVIDENCIAS_DE_PRIORIDADE_BAIXA)
-def test_o_contrato_de_prioridade_baixa_nao_define_a_situacao_e_volta_como_aviso(con, rotulo):
+def test_o_contrato_de_prioridade_baixa_nao_define_a_situacao_e_volta_como_criterio(con, rotulo):
     contrato = pub(2, 1, OBJETO_DO_ROTULO[rotulo], tipo="Contrato (termo inicial)", vigencia_fim="2027-12-31")
     publicacao.gravar(con, [contrato])
     linha = consultar(con, cnpj=cnpj(2))["linhas"][0]
     assert (linha["situacao"], linha["evidencias"], linha["evidencia"], linha["so_compra_que_ja_fechou"]) == (
         "nao_lido_ainda", 0, [], False)
     assert linha["contratos_de_prioridade_baixa"] == 1
-    aviso = linha["avisos_de_prioridade_baixa"][0]
-    assert (aviso["rotulo"], aviso["chave_origem"], aviso["situacao_do_contrato"], aviso["vigencia_fim"],
-            aviso["cnpj_de_quem_assinou"], aviso["tipo_do_documento"]) == (
+    criterio = linha["criterio_de_prioridade_baixa"][0]
+    assert (criterio["rotulo"], criterio["chave_origem"], criterio["situacao_do_contrato"], criterio["vigencia_fim"],
+            criterio["cnpj_de_quem_assinou"], criterio["tipo_do_documento"]) == (
         rotulo, contrato["chave_origem"], "tem", "2027-12-31", cnpj(2), "Contrato (termo inicial)")
     ler_o_periodo(con)
     linha = consultar(con, cnpj=cnpj(2))["linhas"][0]
-    assert linha["situacao"] == "sem_evidencia" and len(linha["avisos_de_prioridade_baixa"]) == 1
+    assert linha["situacao"] == "sem_evidencia" and len(linha["criterio_de_prioridade_baixa"]) == 1
 
 
-def test_o_aviso_sai_ao_lado_da_situacao_que_o_contrato_especifico_define(con):
+def test_o_criterio_sai_ao_lado_da_situacao_que_o_contrato_especifico_define(con):
     publicacao.gravar(con, [
         pub(2, 1, OBJETO_DO_ROTULO["pacote"], vigencia_fim="2027-12-31"),    # o pacote ainda vale
         pub(2, 2, vigencia_fim="2026-10-01"),                                # o específico venceu
-        pub(12, 1, OBJETO_DO_ROTULO["sem_ia"], vigencia_fim="2026-10-01"),   # o sem IA venceu
+        pub(12, 1, OBJETO_DO_ROTULO["sem_ia"], vigencia_fim="2026-10-01"),   # o sem IA já venceu
         pub(12, 2, vigencia_fim="2027-12-31"),                               # o específico ainda vale
         pub(22, 1, OBJETO_DO_ROTULO["servico_de_gente"], etapa="compra", encerra_em="2026-12-20T18:00:00-03:00"),
     ])
     linhas = {int(linha["cnpj_do_orgao"]): linha for linha in consultar(con, tipo_de_orgao="camara")["linhas"]}
     assert (linhas[2]["situacao"], linhas[2]["evidencias"], linhas[2]["contratos_de_prioridade_baixa"]) == (
         "contrato_vencido", 1, 1)
-    assert linhas[2]["avisos_de_prioridade_baixa"][0]["situacao_do_contrato"] == "tem"
-    do_sem_ia = linhas[12]["avisos_de_prioridade_baixa"][0]
-    assert (linhas[12]["situacao"], do_sem_ia["rotulo"], do_sem_ia["situacao_do_contrato"]) == (
-        "tem", "sem_ia", "contrato_vencido")
+    assert linhas[2]["criterio_de_prioridade_baixa"][0]["situacao_do_contrato"] == "tem"
+    # O contrato sem IA que já venceu deixa de gerar o critério e não aparece na linha.
+    assert (linhas[12]["situacao"], linhas[12]["evidencias"], linhas[12]["contratos_de_prioridade_baixa"],
+            linhas[12]["criterio_de_prioridade_baixa"]) == ("tem", 1, 0, [])
     # A compra aberta vale como licitando com qualquer rótulo, porque a decisão fala só de contrato.
     assert (linhas[22]["situacao"], linhas[22]["contratos_de_prioridade_baixa"],
-            linhas[22]["evidencia"][0]["tipo_de_evidencia"]) == ("licitando", 0, "servico_de_gente")
-    assert sorted(situacoes(consultar(con, prioridade_baixa=True))) == [(2, "ouvidoria"), (12, "ouvidoria")]
-    assert len(consultar(con, prioridade_baixa=False)["linhas"]) == 7
+            linhas[22]["evidencia"][0]["tipo_de_evidencia"]) == (situacao.LICITANDO, 0, "servico_de_gente")
+    assert sorted(situacoes(consultar(con, prioridade_baixa=True))) == [(2, "ouvidoria")]
+    assert len(consultar(con, prioridade_baixa=False)["linhas"]) == 8
     contagem = situacao.contar(con, agora=AGORA, pares=PARES)["por_produto_e_tipo_de_orgao"]
-    assert [item["com_aviso_de_prioridade_baixa"] for item in contagem] == [0, 2, 0]
+    assert [item["com_criterio_de_prioridade_baixa"] for item in contagem] == [0, 1, 0]
 
 
 def test_os_rotulos_de_prioridade_baixa_sao_rotulos_da_marca_e_o_especifico_fica_fora():
     assert set(situacao.EVIDENCIAS_DE_PRIORIDADE_BAIXA) <= set(marca.EVIDENCIAS)
     assert marca.ESPECIFICO not in situacao.EVIDENCIAS_DE_PRIORIDADE_BAIXA
+
+
+@pytest.mark.parametrize("campos, esperada", [
+    ({"vigencia_fim": "2027-02-01"}, "vence"),                 # acabando, ainda gera o critério
+    ({"vigencia_fim": "2026-12-09"}, "vence"),                 # o último dia da vigência
+    ({"vigencia_fim": "2026-12-08"}, None),                    # acabou ontem
+    ({"vigencia_fim": "2027-12-31", "cancelada": 1}, None),    # cancelado
+])
+def test_o_contrato_de_pacote_so_gera_o_criterio_enquanto_vale(con, campos, esperada):
+    publicacao.gravar(con, [pub(2, 1, OBJETO_DO_ROTULO["pacote"], **campos)])
+    linha = consultar(con, cnpj=cnpj(2))["linhas"][0]
+    assert (linha["situacao"], linha["evidencias"], linha["evidencia"]) == ("nao_lido_ainda", 0, [])
+    assert [item["situacao_do_contrato"] for item in linha["criterio_de_prioridade_baixa"]] == (
+        [esperada] if esperada else [])
+    assert linha["contratos_de_prioridade_baixa"] == (1 if esperada else 0)
+    assert len(consultar(con, cnpj=cnpj(2), prioridade_baixa=True)["linhas"]) == (1 if esperada else 0)
+
+
+def test_o_pacote_vencido_que_foi_prorrogado_volta_a_gerar_o_criterio_e_o_rescindido_sai(con):
+    contrato = pub(2, 1, OBJETO_DO_ROTULO["pacote"], vigencia_fim="2026-11-30")
+    publicacao.gravar(con, [contrato])
+    assert consultar(con, cnpj=cnpj(2))["linhas"][0]["criterio_de_prioridade_baixa"] == []
+    chave = {"fonte": "pncp", "chave_origem": contrato["chave_origem"]}
+    prorrogacao.gravar(con, [{**chave, "fim_da_vigencia_nos_aditivos": "2027-11-30", "aditivos": 1}], agora=AGORA)
+    criterio = consultar(con, cnpj=cnpj(2))["linhas"][0]["criterio_de_prioridade_baixa"]
+    assert [(item["rotulo"], item["situacao_do_contrato"], item["fim_da_vigencia_conferido"]) for item in criterio] == [
+        ("pacote", "tem", "2027-11-30")]
+    prorrogacao.gravar(con, [{**chave, "fim_da_vigencia_nos_aditivos": "2027-11-30", "aditivos": 2,
+                              "rescindido": True}], agora=AGORA)
+    assert consultar(con, cnpj=cnpj(2))["linhas"][0]["criterio_de_prioridade_baixa"] == []
+
+
+def test_o_nome_de_cada_situacao_mora_so_nas_constantes():
+    assert situacao.SITUACOES == (situacao.TEM, situacao.VENCE, situacao.LICITANDO, situacao.CONTRATO_VENCIDO,
+                                  situacao.SEM_EVIDENCIA, situacao.NAO_LIDO_AINDA)
+    depois_das_constantes = Path(situacao.__file__).read_text(encoding="utf-8").split("SITUACOES = (", 1)[1]
+    for nome in situacao.SITUACOES:  # nenhum nome escrito de novo no código que vem depois das constantes
+        assert f'"{nome}"' not in depois_das_constantes
+    for modulo in (prorrogacao, banco):  # os outros módulos só citam o nome em texto de explicação, sem aspas
+        codigo = Path(modulo.__file__).read_text(encoding="utf-8")
+        assert not [nome for nome in situacao.SITUACOES if f'"{nome}"' in codigo]

@@ -40,13 +40,17 @@ vira linha.
 A data de fim que vale é a mais distante entre a da publicação e as duas da conferência de prorrogação, porque a
 prorrogação não devolve o contrato à lista que o leitor lê.
 
-Prioridade baixa (decisão de 09/12/2026). O contrato em que o produto aparece só como módulo de um sistema maior
+Prioridade baixa (decisões de 09/12/2026). O contrato em que o produto aparece só como módulo de um sistema maior
 (evidência pacote), na versão comum sem inteligência artificial (sem_ia) ou como serviço feito por pessoas
-(servico_de_gente) não conta para "tem", "vence" nem "contrato_vencido": a situação da linha é calculada sem ele. Ele
-volta ao lado, em avisos_de_prioridade_baixa, com o rótulo, os dados do contrato e a situação em que o próprio
-contrato está. O aviso sai para o contrato que vale e para o que já venceu, e também quando a linha tem outra
-situação por um contrato específico. A compra aberta continua valendo como "licitando" com qualquer rótulo, porque a
-decisão fala só de contrato.
+(servico_de_gente) não conta para "tem", "vence" nem "contrato_vencido": a situação da linha é calculada sem ele.
+Enquanto esse contrato vale, ele volta ao lado, em criterio_de_prioridade_baixa, com o rótulo, os dados do contrato e
+a situação em que o próprio contrato está (tem ou vence). É um critério para a conta de prioridade, que outra peça
+faz: esta consulta entrega o fato e não calcula prioridade nenhuma. O contrato desses rótulos que já venceu, foi
+cancelado ou rescindido deixa de gerar o critério e não aparece na linha. O critério sai também quando a linha tem
+outra situação por um contrato específico. A compra aberta vale como "licitando" com qualquer rótulo.
+
+O nome de cada situação mora num lugar só: as seis constantes logo abaixo (TEM, VENCE, LICITANDO, CONTRATO_VENCIDO,
+SEM_EVIDENCIA e NAO_LIDO_AINDA). Trocar um nome é trocar o texto de uma delas, e o SQL usa só o número da ordem.
 """
 from __future__ import annotations
 
@@ -59,10 +63,18 @@ from contato import config, db
 from contato.contrato_potencial import conferir_limite, conferir_produto
 from contato.publicacao import PedidoInvalido
 
-SITUACOES = ("tem", "vence", "licitando", "contrato_vencido", "sem_evidencia", "nao_lido_ainda")
-_COM_EVIDENCIA = {1: "tem", 2: "vence", 3: "licitando", 4: "contrato_vencido"}  # a ordem em que a linha escolhe
+# O nome de cada situação, num lugar só. O resto do código usa a constante, e o SQL usa o número da ordem.
+TEM = "tem"
+VENCE = "vence"
+LICITANDO = "licitando"
+CONTRATO_VENCIDO = "contrato_vencido"
+SEM_EVIDENCIA = "sem_evidencia"
+NAO_LIDO_AINDA = "nao_lido_ainda"
+SITUACOES = (TEM, VENCE, LICITANDO, CONTRATO_VENCIDO, SEM_EVIDENCIA, NAO_LIDO_AINDA)
+_COM_EVIDENCIA = {1: TEM, 2: VENCE, 3: LICITANDO, 4: CONTRATO_VENCIDO}  # a ordem em que a linha escolhe
 DIAS_PARA_VENCER = 120
-# Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação e vira aviso.
+# Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação. Enquanto
+# ele vale, vira critério de prioridade baixa. Vencido, cancelado ou rescindido, sai da conta.
 EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
 
 TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio", "autarquia",
@@ -92,7 +104,8 @@ _PADRAO_IBGE = re.compile(r"^[0-9]{7}$")
 _PADRAO_UF = re.compile(r"^[A-Z]{2}$")
 
 _FIM = "GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)"
-# ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade baixa.
+# ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade
+# baixa. _ENTRA tira da evidência o contrato de prioridade baixa que já venceu (a ordem 4).
 _ORDEM_DO_DOCUMENTO = f"""CASE
       WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(c.rescindido, 0) = 1) THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
@@ -109,6 +122,7 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     c.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(c.rescindido, 0) AS rescindido, p.encerra_em,
     p.link_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
     CASE WHEN {_BAIXA} THEN NULL ELSE {_ORDEM_DO_DOCUMENTO} END AS ordem"""
+_ENTRA = f"p.etapa IN ('contrato', 'compra') AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)"
 _MARCADA = """FROM publicacao_produto m
     JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
     JOIN orgao a ON a.cnpj = p.cnpj_orgao
@@ -119,12 +133,12 @@ _CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
 # As duas junções ficam separadas, cada uma por igualdade, para o banco usar o índice do CNPJ nas duas.
 _EVIDENCIA = f"""SELECT {_COLUNAS.format(dono="a")} {_MARCADA}
     JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = a.tipo
-    WHERE p.etapa IN ('contrato', 'compra'){{filtro_do_orgao}}
+    WHERE {_ENTRA}{{filtro_do_orgao}}
   UNION ALL
   SELECT {_COLUNAS.format(dono="prefeitura")} {_MARCADA}
     JOIN orgao prefeitura ON prefeitura.ibge = a.ibge AND prefeitura.tipo = 'prefeitura' AND prefeitura.cnpj <> a.cnpj
     JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = 'prefeitura'
-    WHERE p.etapa IN ('contrato', 'compra') AND {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
+    WHERE {_ENTRA} AND {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
 _PAR = "par (produto, tipo_de_orgao) AS (SELECT * FROM unnest(%(produtos)s::text[], %(tipos)s::text[]))"
 _MELHOR = ("melhor AS (SELECT cnpj_do_orgao, produto, MIN(ordem) AS ordem, "
            "COUNT(*) FILTER (WHERE NOT prioridade_baixa) AS evidencias, "
@@ -148,11 +162,14 @@ _EVIDENCIAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA})
   WHERE posicao <= %(por_linha)s ORDER BY cnpj_do_orgao, produto, prioridade_baixa, posicao"""
 _CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   SELECT par.produto, o.tipo AS tipo_de_orgao, melhor.ordem,
-         COALESCE(melhor.de_prioridade_baixa, 0) > 0 AS com_aviso, COUNT(*) AS orgaos
+         COALESCE(melhor.de_prioridade_baixa, 0) > 0 AS com_criterio, COUNT(*) AS orgaos
   FROM orgao o
   JOIN par ON par.tipo_de_orgao = o.tipo
   LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
   GROUP BY 1, 2, 3, 4"""
+# Quantos órgãos do mapa contam para a prefeitura da cidade, por tipo: os dois fundos e o "outro" reconhecido pelo nome.
+_QUEM_ASSINA_PELA_PREFEITURA = (f"SELECT a.tipo, COUNT(*) AS orgaos FROM orgao a WHERE {_CONTA_PARA_A_PREFEITURA} "
+                                "GROUP BY a.tipo ORDER BY a.tipo")
 _DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM leitura_fonte
   WHERE fonte = %(fonte)s AND lista = %(lista)s AND dia BETWEEN %(primeiro)s AND %(ultimo)s
     AND (total_fonte IS NULL OR total_gravado * 100 >= total_fonte * %(minimo)s)"""
@@ -206,7 +223,7 @@ def periodo_lido(fontes: list[dict]) -> bool:
 def _situacao(ordem: Any, lido: bool) -> str:
     if ordem is not None:
         return _COM_EVIDENCIA[int(ordem)]
-    return "sem_evidencia" if lido else "nao_lido_ainda"
+    return SEM_EVIDENCIA if lido else NAO_LIDO_AINDA
 
 
 def _texto(valor: Any, nome: str, padrao: re.Pattern, exemplo: str) -> str | None:
@@ -238,9 +255,9 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     """Uma página de linhas de órgão e produto, cada uma com a situação e as publicações que a explicam.
 
     Os sete filtros são opcionais e somam: produto, situacao, tipo_de_orgao, cnpj, ibge (a cidade), uf e
-    prioridade_baixa (true traz só a linha com aviso, false só a sem aviso). depois_de é o campo proxima da página
+    prioridade_baixa (true traz só a linha com o critério, false só a sem ele). depois_de é o campo proxima da página
     anterior, e limite é o tamanho da página (100 quando não vem, 500 no máximo). Cada linha traz até 5 evidências, da
-    que define a situação para as demais, e até 5 avisos de prioridade baixa, com a contagem de cada grupo ao lado.
+    que define a situação para as demais, e até 5 contratos do critério de prioridade baixa, com a contagem de cada grupo ao lado.
     agora e pares são trocados no teste: a hora de Brasília e os pares do catálogo quando não vêm."""
     produto = conferir_produto(produto)
     if situacao is not None and situacao not in SITUACOES:
@@ -276,7 +293,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
         valores["ordem"] = next(ordem for ordem, nome in _COM_EVIDENCIA.items() if nome == situacao)
         filtro += " AND melhor.ordem = %(ordem)s"
     elif situacao is not None:  # sem_evidencia e nao_lido_ainda são a mesma linha, e o período lido diz qual das duas
-        filtro += " AND melhor.ordem IS NULL" if (situacao == "sem_evidencia") == lido else " AND FALSE"
+        filtro += " AND melhor.ordem IS NULL" if (situacao == SEM_EVIDENCIA) == lido else " AND FALSE"
     if prioridade_baixa is not None:
         filtro += " AND COALESCE(melhor.de_prioridade_baixa, 0) " + ("> 0" if prioridade_baixa else "= 0")
 
@@ -284,7 +301,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
                         valores).fetchall()
     pagina = lidas[:limite]
     evidencias: dict[tuple[str, str], list[dict]] = {}
-    avisos: dict[tuple[str, str], list[dict]] = {}
+    criterios: dict[tuple[str, str], list[dict]] = {}
     cnpjs = sorted({linha["cnpj"] for linha in pagina if linha["evidencias"] or linha["de_prioridade_baixa"]})
     if cnpjs:
         corte = " AND {dono}.cnpj = ANY(%(cnpjs)s)"
@@ -295,8 +312,8 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
         for achada in achadas:
             item = {campo: achada[campo] for campo in _CAMPOS_DA_EVIDENCIA}
             chave = (achada["cnpj_do_orgao"], achada["produto"])
-            if achada["prioridade_baixa"]:  # o contrato que não define a situação e volta como aviso
-                avisos.setdefault(chave, []).append({
+            if achada["prioridade_baixa"]:  # o contrato que não define a situação e volta como critério de prioridade
+                criterios.setdefault(chave, []).append({
                     "rotulo": achada["tipo_de_evidencia"],
                     "situacao_do_contrato": _COM_EVIDENCIA.get(achada["ordem_do_documento"]), **item})
             else:
@@ -309,7 +326,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
                "evidencias": int(linha["evidencias"]),
                "evidencia": evidencias.get((linha["cnpj"], linha["produto"]), []),
                "contratos_de_prioridade_baixa": int(linha["de_prioridade_baixa"]),
-               "avisos_de_prioridade_baixa": avisos.get((linha["cnpj"], linha["produto"]), [])} for linha in pagina]
+               "criterio_de_prioridade_baixa": criterios.get((linha["cnpj"], linha["produto"]), [])} for linha in pagina]
     proxima = [pagina[-1]["cnpj"], pagina[-1]["produto"]] if len(lidas) > limite else None
     return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes, "linhas": linhas,
             "proxima": proxima}
@@ -317,20 +334,21 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
 
 def contar(con: db.Conexao, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:
     """Quantos órgãos do mapa estão em cada situação, por produto e por tipo de órgão, na ordem do catálogo, e quantos
-    deles têm aviso de prioridade baixa."""
+    deles têm o critério de prioridade baixa. Traz também quantos órgãos do mapa assinam pela prefeitura, por tipo."""
     agora, hoje = _momento(agora)
     fontes = fontes_lidas(con, hoje)
     lido = periodo_lido(fontes)
     pares = pares_vendidos() if pares is None else pares
     por_par = {par: {"produto": par[0], "tipo_de_orgao": par[1], "orgaos": 0,
                      "por_situacao": {situacao: 0 for situacao in SITUACOES},
-                     "com_aviso_de_prioridade_baixa": 0} for par in pares}
+                     "com_criterio_de_prioridade_baixa": 0} for par in pares}
     consulta = _CONTAGEM.format(filtro_do_orgao="", filtro_da_prefeitura="")
     for linha in con.execute(consulta, _valores(agora, hoje, pares)).fetchall():
         item = por_par[(linha["produto"], linha["tipo_de_orgao"])]
         item["orgaos"] += int(linha["orgaos"])
         item["por_situacao"][_situacao(linha["ordem"], lido)] += int(linha["orgaos"])
-        if linha["com_aviso"]:
-            item["com_aviso_de_prioridade_baixa"] += int(linha["orgaos"])
+        if linha["com_criterio"]:
+            item["com_criterio_de_prioridade_baixa"] += int(linha["orgaos"])
+    assinam = {linha["tipo"]: int(linha["orgaos"]) for linha in con.execute(_QUEM_ASSINA_PELA_PREFEITURA).fetchall()}
     return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes,
-            "por_produto_e_tipo_de_orgao": list(por_par.values())}
+            "por_produto_e_tipo_de_orgao": list(por_par.values()), "orgaos_que_assinam_pela_prefeitura": assinam}

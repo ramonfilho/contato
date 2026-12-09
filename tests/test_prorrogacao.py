@@ -103,6 +103,17 @@ def test_a_segunda_conferencia_troca_a_primeira_e_o_contrato_fora_da_base_nao_en
     assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
 
 
+def test_o_contrato_vencido_ha_mais_de_doze_meses_sai_da_fila(con):
+    publicacao.gravar(con, [contrato(8, vigencia_fim="2025-12-09"), contrato(9, vigencia_fim="2025-12-08")])
+    resposta = prorrogacao.a_conferir(con, "pncp", agora=AGORA)
+    assert resposta["vencido_desde"] == "2025-12-09"  # 365 dias antes de hoje
+    assert [item["chave_origem"] for item in resposta["contratos"]] == [chave(1), chave(2), chave(8)]
+    # A conferência antiga que achou um fim dentro dos 12 meses devolve o contrato 9 à fila.
+    prorrogacao.gravar(con, [conferida(9, fim_da_vigencia_nos_aditivos="2026-06-30", aditivos=1)],
+                       agora="2026-12-01T10:00:00-03:00")
+    assert fila(con) == [chave(1), chave(2), chave(8), chave(9)]
+
+
 @pytest.mark.parametrize("conferencias", [
     "nao e lista", [{"fonte": "pncp"}], [{"chave_origem": "x"}], [conferida(1, campo_a_mais=1)],
     [conferida(1, fim_da_vigencia_no_contrato="31/12/2026")], [conferida(1, fim_da_vigencia_nos_aditivos="2026-02-30")],
@@ -196,10 +207,11 @@ def test_o_portal_que_nao_responde_deixa_o_contrato_para_depois_e_o_404_vira_con
     assert fora_do_formato.pedidos == []
 
 
-def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con):
-    """O contrato 2 venceu em 01/10/2026 e continua vencido em qualquer dia em que o teste rodar. A fila aqui usa a
-    hora de verdade, porque a rodada chama as operações como a Lambda banco as executa."""
-    with db.escrever(con):  # sai da fila o contrato 1, que só está perto do fim enquanto o teste roda antes de 2027
+def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con, monkeypatch):
+    """A rodada chama as operações como a Lambda banco as executa, e a hora do banco fica presa em 09/12/2026 para a
+    fila do teste não mudar com o calendário."""
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)
+    with db.escrever(con):  # fica na fila só o contrato 2, que venceu em 01/10/2026
         con.execute("DELETE FROM publicacao WHERE chave_origem = %s", (chave(1),))
     fonte = PortalDeTeste({URL_2: (200, {"dataVigenciaFim": "2026-10-01"}),
                            URL_2 + "/termos": (200, [{"dataVigenciaFim": "2099-10-01", "tipoTermoContratoId": 2}])})
@@ -207,7 +219,7 @@ def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con):
     def pedir(pedido: dict) -> dict:
         return banco.executar(con, pedido["op"], {campo: valor for campo, valor in pedido.items() if campo != "op"})
 
-    agora = datetime.now()
+    agora = datetime(2026, 12, 9, 10)
     assert leitor.conferir(pedir, fonte.portal(), agora, tem_tempo=lambda: False) == {
         "na_fila": 1, "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0, "rescindidos": 0,
         "pedidos_ao_portal": 0}
@@ -219,19 +231,21 @@ def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con):
     assert leitor.conferir(pedir, fonte.portal(), agora)["na_fila"] == 0  # prorrogado, não volta à fila
 
 
-def test_a_rodada_conta_o_contrato_sem_resposta_e_nao_grava_nada_dele(con):
+def test_a_rodada_conta_o_contrato_sem_resposta_e_nao_grava_nada_dele(con, monkeypatch):
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)
     with db.escrever(con):
         con.execute("DELETE FROM publicacao WHERE chave_origem = %s", (chave(1),))
 
     def pedir(pedido: dict) -> dict:
         return banco.executar(con, pedido["op"], {campo: valor for campo, valor in pedido.items() if campo != "op"})
 
-    resumo = leitor.conferir(pedir, PortalDeTeste({}).portal(), datetime.now())
+    resumo = leitor.conferir(pedir, PortalDeTeste({}).portal(), datetime(2026, 12, 9, 10))
     assert (resumo["na_fila"], resumo["conferidos"], resumo["gravados"], resumo["sem_resposta"]) == (1, 0, 0, 1)
     assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
 
 
-def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lista):
+def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lista, monkeypatch):
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)  # a fila não muda com o calendário
     assert {"prorrogacoes.a_conferir", "prorrogacoes.gravar"} <= set(banco.OPERACOES)
     dono = db.conectar("venda", na_banco)
     publicacao.gravar(dono, [contrato(2, vigencia_fim="2026-10-01")])

@@ -38,11 +38,11 @@ As dezessete operações:
    "depois_de", "limite"}, todos opcionais. Só lê: uma linha por órgão e por produto que a empresa vende àquele tipo de
    órgão, com uma de seis situações (tem, vence, licitando, contrato_vencido, sem_evidencia, nao_lido_ainda), as
    publicações que a explicam, quem assinou e quais fontes já foram lidas (contato/situacao.py). O contrato com
-   evidência pacote, sem_ia ou servico_de_gente não define a situação e volta em avisos_de_prioridade_baixa. proxima
+   evidência pacote, sem_ia ou servico_de_gente não define a situação e, enquanto vale, volta em criterio_de_prioridade_baixa. proxima
    entra como depois_de.
 15- situacao_do_orgao.contar: sem campos. Só lê: quantos órgãos estão em cada situação, por produto e tipo de órgão.
 16- prorrogacoes.a_conferir: {"fonte": ..., "conferidas_antes_de": ..., "limite": n}, os dois últimos opcionais. Só lê:
-   os contratos marcados com produto, perto do fim da vigência ou vencidos, que pedem releitura na fonte
+   os contratos marcados com produto, perto do fim da vigência ou vencidos há no máximo 12 meses, que pedem releitura
    (contato/prorrogacao.py). Quem relê é carga_mapa/prorrogacao.py.
 17- prorrogacoes.gravar: {"conferencias": [...]}, o que a releitura achou, até 500 por pedido, numa transação, na
    tabela conferencia_de_prorrogacao (migração 0009). O resultado é {"gravadas": n, "sem_publicacao": n}.

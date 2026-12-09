@@ -6,7 +6,7 @@ e com o fim da vigência perto ou já vencido, em vez de reler todo dia a lista 
 
 Entrada e saída das duas operações:
 1- a_conferir devolve os contratos que precisam de releitura: marcados com produto, sem cancelamento, sem rescisão já
-   lida, com o fim da vigência até 120 dias à frente (o mesmo prazo da situação "vence") ou já passado, e nunca
+   lida, com o fim da vigência até 120 dias à frente (o prazo DIAS_PARA_VENCER, da consulta da situação) ou já passado há no máximo 12 meses, e nunca
    conferidos ou conferidos antes da hora pedida. O fim que conta é o mais distante entre o da publicação e os da
    última conferência, e assim o contrato prorrogado por um ano sai da fila até chegar perto do fim de novo.
 2- gravar guarda o que a releitura achou, uma linha por contrato na tabela conferencia_de_prorrogacao. A conferência
@@ -28,6 +28,7 @@ from contato.situacao import DIAS_PARA_VENCER
 
 LIMITE_PADRAO = 50
 LIMITE_MAXIMO = 500
+DIAS_DEPOIS_DO_VENCIMENTO = 365  # o contrato vencido há mais de 12 meses deixa de ser relido
 CAMPOS = ("fonte", "chave_origem", "fim_da_vigencia_no_contrato", "fim_da_vigencia_nos_aditivos", "aditivos",
           "rescindido")
 _PADRAO_FONTE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -40,7 +41,8 @@ _A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, c
   LEFT JOIN conferencia_de_prorrogacao c ON c.fonte = p.fonte AND c.chave_origem = p.chave_origem
   WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
     AND COALESCE(c.rescindido, 0) = 0
-    AND GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos) <= %(vence_ate)s
+    AND GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)
+        BETWEEN %(vencido_desde)s AND %(vence_ate)s
     AND (c.conferida_em IS NULL OR c.conferida_em < %(conferidas_antes_de)s)
     AND EXISTS (SELECT 1 FROM publicacao_produto m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
   ORDER BY c.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
@@ -89,9 +91,10 @@ def a_conferir(con: db.Conexao, fonte: Any, conferidas_antes_de: Any = None, lim
     elif not isinstance(conferidas_antes_de, str) or not _PADRAO_HORA.match(conferidas_antes_de):
         raise PedidoInvalido("conferidas_antes_de tem de ser uma hora AAAA-MM-DDTHH:MM:SS-03:00")
     vence_ate = (hoje + dt.timedelta(days=DIAS_PARA_VENCER)).isoformat()
-    linhas = con.execute(_A_CONFERIR, {"fonte": fonte, "vence_ate": vence_ate, "limite": limite,
-                                       "conferidas_antes_de": conferidas_antes_de}).fetchall()
-    return {"hoje": hoje.isoformat(), "vence_ate": vence_ate,
+    vencido_desde = (hoje - dt.timedelta(days=DIAS_DEPOIS_DO_VENCIMENTO)).isoformat()
+    linhas = con.execute(_A_CONFERIR, {"fonte": fonte, "vence_ate": vence_ate, "vencido_desde": vencido_desde,
+                                       "limite": limite, "conferidas_antes_de": conferidas_antes_de}).fetchall()
+    return {"hoje": hoje.isoformat(), "vence_ate": vence_ate, "vencido_desde": vencido_desde,
             "contratos": [{campo: linha[campo] for campo in ("fonte", "chave_origem", "cnpj_orgao", "vigencia_fim",
                                                              "conferida_em")} for linha in linhas]}
 

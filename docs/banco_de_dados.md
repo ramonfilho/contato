@@ -880,7 +880,7 @@ VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'espec
 
 - **Chave:** `fonte` e `chave_origem` (PK), uma linha por contrato. O par aponta para a tabela `publicacao` (FK), e a conferência some junto com a publicação apagada.
 - **A publicação não muda:** a linha de `publicacao` continua com a data que a lista trouxe, porque o leitor regrava a linha inteira a cada leitura e apagaria a data nova. Quem junta as duas é a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `publicacao.vigencia_fim` e as duas datas desta tabela.
-- **Quem entra na fila:** o contrato marcado com produto, sem cancelamento e sem rescisão já lida, com o fim da vigência até 120 dias à frente ou já passado (`contato/prorrogacao.py`, `a_conferir`). O contrato conferido volta à fila 7 dias depois, enquanto continuar perto do fim.
+- **Quem entra na fila:** o contrato marcado com produto, sem cancelamento e sem rescisão já lida, com o fim da vigência até 120 dias à frente ou já passado há no máximo 12 meses (`contato/prorrogacao.py`, `a_conferir`). O contrato conferido volta à fila 7 dias depois, enquanto continuar perto do fim.
 - **Escreve:** a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`, `gravar`), chamada por `carga_mapa/prorrogacao.py`, que lê o Portal. A segunda conferência do mesmo contrato troca a primeira. **Lê:** as operações `situacao_do_orgao.consultar`, `situacao_do_orgao.contar` e `prorrogacoes.a_conferir`.
 - **Índices da mesma migração:** a 0009 também criou na tabela `publicacao` o índice `idx_publicacao_fim_da_vigencia`, na coluna `vigencia_fim`, e o índice `idx_publicacao_etapa_tipo`, nas colunas `etapa` e `tipo`.
 
