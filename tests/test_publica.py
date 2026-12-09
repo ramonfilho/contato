@@ -16,7 +16,7 @@ LINK = "https://github.com/ramonfilho/contato/actions/runs/48266727504"
 FIM_DA_PUBLICACAO = "2026-12-09T09:05:10Z"
 T0 = publica.ms_de(FIM_DA_PUBLICACAO)
 PEDIDO = "6a6b1913-560f-4221-a178-c98015c81d77"
-ESC = "\x1b"
+ESC = "^["  # o log baixado pelo gh traz o escape da cor escrito assim, com o acento circunflexo e o colchete
 
 ANTES = {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "leitura_fonte": 32, "orgao": 49429}}
 DEPOIS = {"versao": 8, "linhas": {"compra": 55739, "publicacao": 76081, "publicacao_produto": 41, "leitura_fonte": 33}}
@@ -210,6 +210,14 @@ def test_log_sem_plano_falha():
 def test_plano_sem_mudanca_e_lido():
     plano = publica.le_plano(1, "dono/nome", lambda args: Resposta("x\ty\tNo changes. Your infrastructure matches."))
     assert plano == {"cria": 0, "muda": 0, "destroi": 0, "aplicou": False, "sem_mudanca": True}
+
+
+@pytest.mark.parametrize("escape", ["^[", "\x1b"])
+def test_plano_com_cor_e_lido_nas_duas_formas_do_escape(escape):
+    texto = (f"publica\tterraform plan\t2026-12-09T09:04:07Z {escape}[1mPlan:{escape}[0m {escape}[0m0 to add, "
+             "3 to change, 0 to destroy.")
+    plano = publica.le_plano(1, "dono/nome", lambda args: Resposta(texto))
+    assert (plano["cria"], plano["muda"], plano["destroi"]) == (0, 3, 0)
 
 
 def test_prazo_da_publicacao_estourado():

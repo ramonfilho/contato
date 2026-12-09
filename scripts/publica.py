@@ -49,7 +49,9 @@ ESPERA_CI = Path(__file__).resolve().parent / "espera_ci.py"
 COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o padrão da variável para false em "
                  "carga_mapa/terraform/variables.tf (grava_marca, grava_contratos ou grava_publicacao).")
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# O código de cor do Terraform. O log baixado pelo gh traz o caractere de escape escrito com dois caracteres (o acento
+# circunflexo e o colchete), e o terminal traz o caractere de verdade. As duas formas saem.
+_ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 _PLANO = re.compile(r"Plan: (\d+) to add, (\d+) to change, (\d+) to destroy")
 _APPLY = re.compile(r"Apply complete! Resources: (\d+) added, (\d+) changed, (\d+) destroyed")
 _SEM_MUDANCA = re.compile(r"No changes\.")
