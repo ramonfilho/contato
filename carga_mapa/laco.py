@@ -119,8 +119,13 @@ def _chave(item: dict, campo: str) -> tuple[str, str]:
 
 
 def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, cursor: dict | None, *,
-              uf: str | None = None, paginas_max: int = 12, tem_tempo: Callable[[], bool] = lambda: True) -> dict:
-    """Lê o fim da lista do dia e devolve {'novos', 'cursor', 'fim', 'paginas', 'mais_nova', 'total'}.
+              uf: str | None = None, paginas_max: int = 12, tem_tempo: Callable[[], bool] = lambda: True,
+              parcial: bool = False) -> dict:
+    """Lê o fim da lista do dia e devolve {'novos', 'cursor', 'fim', 'paginas', 'mais_nova', 'total', 'erro'}.
+
+    Com parcial ligado, o Portal que cai numa página do meio não joga fora as páginas já lidas: a leitura devolve o
+    que leu, com o cursor na última página lida, 'fim' falso e o motivo em 'erro'. Isso só vale quando houve item
+    novo ou página andada. Sem avanço nenhum, e sempre que parcial está desligado, o erro sobe como pncp.FonteFora.
 
     O total é quantos registros o PNCP disse ter no dia. Ele vem nulo quando o dia já tinha itens vistos e o PNCP
     devolveu só página vazia, porque aí a resposta não diz nada sobre o tamanho da lista."""
@@ -158,6 +163,8 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
     novos: list[dict] = []
     desta_rodada: set[tuple[str, str]] = set()
     numero = inicio
+    pagina_do_cursor = int(cursor.get("pagina") or 1) if mesmo_dia else 0
+    erro: str | None = None
     while True:
         pagina = pega(numero)
         for item in pagina.itens:
@@ -168,6 +175,13 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
             novos.append(item)
         fim = numero >= pagina.total_paginas
         if fim or not pode_mais():
+            break
+        try:
+            pega(numero + 1)
+        except pncp.FonteFora as fora:
+            if not parcial or not (novos or numero > pagina_do_cursor):
+                raise
+            erro = str(fora)  # o que já foi lido sai deste lote, e a página que falhou fica para a tentativa seguinte
             break
         numero += 1
 
@@ -186,6 +200,7 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
         "paginas": len(lidas),
         "mais_nova": chaves_ultima[-1][1] if chaves_ultima else None,
         "total": max(totais) if totais else (None if vistos else 0),
+        "erro": erro,
     }
 
 
@@ -252,6 +267,19 @@ def lista_de_compras(cfg: Config, modalidade: int) -> Lista:
 def lista_de_contratos(cfg: Config) -> Lista:
     return Lista(rota=pncp.ROTA_CONTRATOS, modalidade=0, nome=publicacao.LISTA_CONTRATOS,
                  dias=DIAS_CONFERIDOS_CONTRATOS, paginas=cfg.paginas_contratos, contratos=True)
+
+
+# A queda do Portal no meio da leitura (09/12/2026). A reserva diária e o robô de histórico guardam o lote parcial
+# (ler_novos com parcial) e tentam de novo a página que falhou, até TENTATIVAS_A_MAIS vezes, com uma pausa curta antes
+# de cada tentativa. O laço de 15 minutos não insiste, porque a rodada dele tem 600 s e a seguinte vem em 15 minutos.
+TENTATIVAS_A_MAIS = 2
+PAUSA_TENTATIVA_S = 20.0
+
+
+def _pausar(cliente: pncp.Cliente, resumo: dict) -> None:
+    """A pausa curta antes de tentar de novo a página que o Portal não entregou, contada no resumo de quem chama."""
+    resumo["novas_tentativas"] = resumo.get("novas_tentativas", 0) + 1
+    cliente.pausar(PAUSA_TENTATIVA_S)
 
 
 def completo(linha: dict | None) -> bool:
@@ -377,7 +405,8 @@ def _leitura(cfg: Config, lista: Lista, dia: str, total: int) -> dict:
 
 
 def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
-                      tem_tempo: Callable[[], bool], gravador, banco, lista: Lista | None = None) -> dict:
+                      tem_tempo: Callable[[], bool], gravador, banco, lista: Lista | None = None,
+                      insistir: int = 0) -> dict:
     """A conferência e o conserto dos dias fechados: compara o registro de leitura e relê o dia abaixo de 98%.
 
     Sem a Lista, a conferência é a da lista de compras da modalidade, com 30 dias. Com a Lista dos contratos
@@ -405,6 +434,7 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     def falta() -> int:
         return lista.paginas - resumo["paginas"]
 
+    falhou = 0  # quantas vezes seguidas a mesma página falhou
     try:
         for data, iso in zip(fechados, isos):
             # na lista de contratos, o dia com cursor guardado ainda não foi lido até o fim, mesmo quando o registro o
@@ -416,8 +446,17 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
             dia = data.strftime("%Y%m%d")
             # com menos de 2 páginas a leitura só repetiria a página do cursor, sem andar
             while falta() >= 2 and tem_tempo():
-                lido = ler_novos(cliente, lista.rota, dia, lista.modalidade, estado["cursores"].get(iso), uf=cfg.uf,
-                                 paginas_max=min(LOTE_RELEITURA, falta()), tem_tempo=tem_tempo)
+                try:
+                    # a lista de contratos guarda o lote parcial quando o Portal cai no meio (ler_novos com parcial)
+                    lido = ler_novos(cliente, lista.rota, dia, lista.modalidade, estado["cursores"].get(iso), uf=cfg.uf,
+                                     paginas_max=min(LOTE_RELEITURA, falta()), tem_tempo=tem_tempo,
+                                     parcial=lista.contratos)
+                except pncp.FonteFora:
+                    falhou += 1  # a página falhou sem a leitura andar
+                    if falhou > insistir or not tem_tempo():
+                        raise
+                    _pausar(cliente, resumo)
+                    continue
                 resumo["paginas"] += lido["paginas"]
                 if lido["total"] is None:
                     break  # o PNCP devolveu página vazia para um dia que tinha itens: a rodada seguinte tenta de novo
@@ -437,10 +476,19 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 arm.gravar_json(armazem, chave_r, estado)
                 if lido["fim"]:
                     break
+                if not lido["erro"]:
+                    falhou = 0
+                    continue
+                # O Portal caiu depois de o lote andar. O que foi lido já está gravado, com o cursor na última página
+                # lida, e a página que falhou ganha as tentativas a mais de quem pediu para insistir.
+                falhou = 1
+                if falhou > insistir or not tem_tempo():
+                    raise pncp.FonteFora(lido["erro"])
+                _pausar(cliente, resumo)
             else:
                 break  # o teto de páginas ou o tempo da rodada acabou: a rodada seguinte continua deste dia
     except pncp.FonteFora as erro:
-        resumo["erro"] = str(erro)  # o PNCP caiu no meio da releitura, e o cursor do lote anterior já está guardado
+        resumo["erro"] = str(erro)  # o PNCP caiu no meio da releitura, e o que foi gravado antes já tem cursor
 
     pendentes: list[dict] = []
     for data, iso in zip(fechados, isos):
@@ -526,7 +574,7 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
 
 
 def rodar_contratos(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
-                    tem_tempo: Callable[[], bool], banco, erros: list[str]) -> dict:
+                    tem_tempo: Callable[[], bool], banco, erros: list[str], insistir: int = 0) -> dict:
     """A lista de contratos na rodada: a conferência dos dias fechados dos últimos 365 dias, uma fatia por rodada.
 
     Entra o tempo que as compras deixaram. Sem tempo para um pedido inteiro, a rodada não pede página nenhuma e diz
@@ -536,7 +584,7 @@ def rodar_contratos(cfg: Config, cliente: pncp.Cliente, armazem, publicador, ago
         return {"sem_tempo": True}
     try:
         resumo = reler_incompletos(cfg, 0, cliente, armazem, publicador, agora, tem_tempo, None, banco,
-                                   lista_de_contratos(cfg))
+                                   lista_de_contratos(cfg), insistir=insistir)
     except compra.CompraNaoGravada as erro:
         erros.append(f"contratos: {erro}")
         return {"erro": str(erro)}
@@ -578,7 +626,8 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
 # O robô de histórico dos contratos (09/12/2026). Ele tem função e relógio próprios (terraform/historico.tf), com 900 s,
 # e para de pedir página 90 s antes do fim. Um pedido da lista de contratos levou de 16 a 43 s na medição. O pedido que
 # passar dos 90 s (o pior caso é de 119 s, pncp.py) é cortado pelo limite da função: o lote em leitura se perde, o
-# cursor do lote anterior já está guardado e a rodada seguinte refaz o lote.
+# cursor do lote anterior já está guardado e a rodada seguinte refaz o lote. Quando é o Portal que cai no meio do
+# lote, nada se perde: as páginas lidas são gravadas, e a página que falhou ganha 2 tentativas a mais.
 MARGEM_HISTORICO_MS = 90_000
 
 
@@ -595,7 +644,9 @@ def rodar_historico(cfg: Config, cliente: pncp.Cliente, armazem, publicador, ago
     não estão completos (faltam_dias), e o dia e a página em que a leitura parou. O Portal fora vai para "erro" sem
     derrubar a rodada, e a Lambda banco que recusa a gravação vai para "erros", que a entrada transforma em erro."""
     erros: list[str] = []
-    resumo = rodar_contratos(cfg, cliente, armazem, publicador, agora, tem_tempo, banco, erros)
+    # o robô insiste na página que falhou, e a queda do Portal no meio do lote não joga fora as páginas já lidas
+    resumo = rodar_contratos(cfg, cliente, armazem, publicador, agora, tem_tempo, banco, erros,
+                             insistir=TENTATIVAS_A_MAIS)
     fechados = [data.isoformat() for data in dias_fechados(agora, DIAS_CONFERIDOS_CONTRATOS)]
     guardado = arm.ler_json(armazem, arm.chave_releitura(pncp.ROTA_CONTRATOS, 0)) or {}
     cursores = {dia: cursor for dia, cursor in (guardado.get("cursores") or {}).items() if dia in fechados}
@@ -621,6 +672,7 @@ def rodar_historico(cfg: Config, cliente: pncp.Cliente, armazem, publicador, ago
         "total_paginas_do_dia": -(-int(total) // pncp.TAMANHO_PAGINA_CONTRATOS) if total else None,
         "fim": faltam == [],
         "sem_tempo": bool(resumo.get("sem_tempo")),
+        "novas_tentativas": resumo.get("novas_tentativas", 0),
         "alertas": resumo.get("alertas", []),
         "erro": resumo.get("erro"),
         "erros": erros,
@@ -698,6 +750,8 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
                      registrar: Callable[[str], None], resumo: dict) -> dict:
     """Um dia da reserva: lê do cursor em diante, lote por lote, e devolve o resumo do dia.
 
+    Quando o Portal cai no meio do lote, as páginas já lidas saem como lote parcial, e a página que falhou é tentada
+    de novo até TENTATIVAS_A_MAIS vezes, com pausa de PAUSA_TENTATIVA_S segundos.
     Cada lote vai para o bruto, vira evento das compras ainda abertas e só depois guarda o cursor. A chamada que morre
     entre o evento e o cursor faz a seguinte repetir no máximo esse lote, e quem ouve descarta o repetido pela chave."""
     iso, dia = data.isoformat(), data.strftime("%Y%m%d")
@@ -706,11 +760,20 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
     r = {"dia": dia, "da_pagina": comeco, "pagina": comeco, "total_paginas": None, "paginas": 0, "itens": 0,
          "abertas": 0, "eventos": 0, "falhas": 0, "fim": False, "erro": None}
     parou = None  # o motivo, quando quem parou a leitura foi o Portal, e não o tempo nem o teto de páginas
+    falhou = 0  # quantas vezes seguidas a mesma página falhou
     try:
         # com menos de 2 páginas a leitura só repetiria a página do cursor, sem andar
         while cfg.paginas_max - resumo["paginas"] >= 2 and tem_tempo():
-            lido = ler_novos(cliente, ROTA_RESERVA, dia, modalidade, estado["cursores"].get(iso), uf=cfg.uf,
-                             paginas_max=min(LOTE_RESERVA, cfg.paginas_max - resumo["paginas"]), tem_tempo=tem_tempo)
+            try:
+                lido = ler_novos(cliente, ROTA_RESERVA, dia, modalidade, estado["cursores"].get(iso), uf=cfg.uf,
+                                 paginas_max=min(LOTE_RESERVA, cfg.paginas_max - resumo["paginas"]), tem_tempo=tem_tempo,
+                                 parcial=True)
+            except pncp.FonteFora:
+                falhou += 1  # a página falhou sem a leitura andar
+                if falhou > TENTATIVAS_A_MAIS or not tem_tempo():
+                    raise
+                _pausar(cliente, r)
+                continue
             resumo["paginas"] += lido["paginas"]
             r["paginas"] += lido["paginas"]
             if lido["total"] is None:
@@ -745,15 +808,24 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
             resumo["lotes"] += 1
             registrar(json.dumps({"reconciliacao": "pncp", "lote": resumo["lotes"], "dia": dia, "modalidade": modalidade,
                                   "da_pagina": anterior, "pagina": r["pagina"], "total_paginas": r["total_paginas"],
-                                  **lote}, ensure_ascii=False))
+                                  **lote, **({"erro": lido["erro"]} if lido["erro"] else {})}, ensure_ascii=False))
             if r["fim"]:
                 break
+            if lido["erro"]:
+                # O Portal caiu depois de o lote andar. O que foi lido já virou evento e cursor, e a página que falhou
+                # ganha as tentativas a mais.
+                falhou = 1
+                if falhou > TENTATIVAS_A_MAIS or not tem_tempo():
+                    raise pncp.FonteFora(lido["erro"])
+                _pausar(cliente, r)
+                continue
+            falhou = 0
             if not lido["novos"] and r["pagina"] <= anterior:
                 if tem_tempo():
                     parou = "o PNCP nao entregou pagina nova"
                 break  # sem tempo para a página seguinte: a chamada seguinte continua daqui
     except pncp.FonteFora as erro:
-        parou = str(erro)  # o Portal caiu no meio do lote, e o cursor do lote anterior já está guardado
+        parou = str(erro)  # o Portal não entregou a página depois das tentativas, e o que foi lido já tem cursor
     r["erro"] = parou
     if not r["fim"]:
         resumo["faltam"].append({"dia": dia, "pagina": r["pagina"], "total_paginas": r["total_paginas"]})

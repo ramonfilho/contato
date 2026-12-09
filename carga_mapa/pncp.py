@@ -114,6 +114,10 @@ class Cliente:
                 self._dormir(falta)
         self._ultimo = self._relogio()
 
+    def pausar(self, segundos: float) -> None:
+        """A pausa de quem chama o cliente antes de tentar de novo a página que falhou (a reserva e o robô usam)."""
+        self._dormir(segundos)
+
     def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None) -> Pagina:
         url = montar_url(rota, dia, modalidade, numero, uf)
         motivo = "sem tentativa"

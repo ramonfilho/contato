@@ -17,7 +17,7 @@ from carga_mapa import compra, laco, pncp  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import publicacao  # noqa: E402
 from contato.lambdas import banco  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa, FonteQueCai, cliente_de  # noqa: E402
+from tests.test_carga_mapa import FonteFalsa, FonteQueCai, cliente_de, cliente_que_volta  # noqa: E402
 from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: E402, F401
 from tests.test_publicacao import AGORA, item, ler, marcar_completos, pecas, quantas  # noqa: E402
 
@@ -493,3 +493,58 @@ def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_d
     # a rodada que falha não é repetida pela Lambda, e o papel do relógio chama a função do robô
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
     assert "historico = aws_lambda_function.historico[0].function_name" in laco_tf
+
+
+# ---------- a queda do Portal no meio do lote de contratos (09/12/2026) ----------
+
+
+def test_o_robo_grava_as_paginas_lidas_quando_o_portal_cai_no_meio_do_lote(tmp_path):
+    armazem, publicador, _ = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_contratos_completos(memoria, AGORA, DIA)
+    fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})  # 5 páginas de 500, e a página 4 responde 503
+    cfg = laco.Config(grava_publicacao=True, paginas_contratos=40)
+    pausas = []
+    primeira = laco.rodar_historico(cfg, cliente_que_volta(fonte, pausas, volta_na=99), armazem, publicador, AGORA,
+                                    lambda: True, memoria, registrar=lambda _: None)
+    # as páginas 1 a 3 do lote de 10 foram gravadas, em vez de se perderem com a queda na página 4
+    assert (primeira["paginas"], primeira["contratos_gravados"], len(memoria.publicacoes)) == (3, 1500, 1500)
+    assert (primeira["dia_em_leitura"], primeira["pagina"], primeira["fim"]) == (DIA, 3, False)
+    assert arm.ler_json(armazem, CHAVE_CONTRATOS)["cursores"][DIA]["pagina"] == 3
+    # a página 4 ganhou 2 tentativas a mais, e o Portal fora não vira erro da função
+    assert (pausas, primeira["novas_tentativas"]) == ([laco.PAUSA_TENTATIVA_S] * 2, 2)
+    assert "pagina 4" in primeira["erro"] and primeira["erros"] == []
+
+    fonte.fora.clear()
+    antes = len(fonte.urls)
+    segunda = historico(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=15), memoria)
+    assert paginas_de(fonte.urls[antes:]) == [3, 4, 5]
+    assert (segunda["contratos_gravados"], segunda["erro"], segunda["fim"]) == (700, None, True)
+    assert len(memoria.publicacoes) == 2200
+
+
+def test_o_robo_tenta_de_novo_a_pagina_que_falhou_e_termina_o_dia_na_mesma_rodada(tmp_path):
+    armazem, publicador, _ = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_contratos_completos(memoria, AGORA, DIA)
+    fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})
+    cfg = laco.Config(grava_publicacao=True, paginas_contratos=40)
+    pausas = []
+    resumo = laco.rodar_historico(cfg, cliente_que_volta(fonte, pausas, volta_na=1), armazem, publicador, AGORA,
+                                  lambda: True, memoria, registrar=lambda _: None)
+    assert (resumo["contratos_gravados"], resumo["erro"], resumo["fim"]) == (2200, None, True)
+    assert (pausas, resumo["novas_tentativas"]) == ([laco.PAUSA_TENTATIVA_S], 1)
+    assert len(memoria.publicacoes) == 2200
+
+
+def test_o_leitor_de_15_minutos_guarda_o_lote_parcial_dos_contratos_mas_nao_insiste(tmp_path, monkeypatch):
+    pausas = []
+    monkeypatch.setattr(pncp.Cliente, "pausar", lambda self, segundos: pausas.append(segundos))
+    armazem, publicador, _ = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_contratos_completos(memoria, AGORA, DIA)
+    fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})
+    do_leitor = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=40)
+    ler_contratos(do_leitor, fonte, armazem, publicador, AGORA, memoria)
+    assert len(memoria.publicacoes) == 1500 and pausas == []  # a rodada de 600 s não gasta tempo com nova tentativa
+    assert arm.ler_json(armazem, CHAVE_CONTRATOS)["cursores"][DIA]["pagina"] == 3
