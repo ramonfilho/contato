@@ -222,3 +222,27 @@ variable "horario_conferencia_prorrogacao" {
   type        = string
   default     = "cron(30 4 * * ? *)"
 }
+
+variable "leitor_pregao_concorrencia_inexigibilidade_ligado" {
+  description = "Liga o leitor de pregão, concorrência e inexigibilidade (a função carga-mapa-leitor-pregao-concorrencia-inexigibilidade, chamada uma vez por hora). Só vale com a grava_publicacao ligada. Desligada, o relógio para e a função continua existindo."
+  type        = bool
+  default     = true
+}
+
+variable "modalidades_pregao_concorrencia_inexigibilidade" {
+  description = "Os códigos de modalidade do Portal que esse leitor lê, conferidos no Portal em 09/12/2026: 6 é pregão eletrônico, 7 é pregão presencial, 4 é concorrência eletrônica, 5 é concorrência presencial e 9 é inexigibilidade. A dispensa (8) é do laço de 15 minutos e não entra aqui."
+  type        = string
+  default     = "6,7,4,5,9"
+}
+
+variable "pedidos_pregao_concorrencia_inexigibilidade" {
+  description = "O teto de pedidos ao Portal por rodada desse leitor, somadas as cinco modalidades (CARGA_PEDIDOS_RODADA na função dele). Com o Portal a uns 12 s por página, 60 pedidos são perto de 720 s, e a função para de pedir aos 780 s."
+  type        = number
+  default     = 60
+}
+
+variable "horario_pregao_concorrencia_inexigibilidade" {
+  description = "O relógio desse leitor: uma rodada por hora, contada da hora em que o relógio nasceu."
+  type        = string
+  default     = "rate(1 hour)"
+}
