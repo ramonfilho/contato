@@ -1,0 +1,132 @@
+"""A conferência de prorrogação pelo lado do banco: quais contratos reler na fonte e o que a releitura achou (09/12/2026).
+
+O contrato prorrogado não volta à lista por data de publicação que o leitor lê, e a situação do órgão erraria para
+"contrato vencido" num contrato que ainda vale. A decisão de 09/12/2026 mandou reler só o contrato marcado com produto
+e com o fim da vigência perto ou já vencido, em vez de reler todo dia a lista de contratos alterados.
+
+Entrada e saída das duas operações:
+1- a_conferir devolve os contratos que precisam de releitura: marcados com produto, sem cancelamento, sem rescisão já
+   lida, com o fim da vigência até 120 dias à frente (o prazo DIAS_PARA_VENCER, da consulta da situação) ou já passado há no máximo 12 meses, e nunca
+   conferidos ou conferidos antes da hora pedida. O fim que conta é o mais distante entre o da publicação e os da
+   última conferência, e assim o contrato prorrogado por um ano sai da fila até chegar perto do fim de novo.
+2- gravar guarda o que a releitura achou, uma linha por contrato na tabela conferencia_de_prorrogacao. A conferência
+   de um contrato que a base não tem é contada em sem_publicacao e não entra.
+
+Quem lê a fonte é carga_mapa/prorrogacao.py, que não abre o banco e chama estas duas operações pela Lambda banco. A
+linha da publicacao não muda aqui: a consulta da situação (contato/situacao.py) junta as duas tabelas na leitura.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from typing import Any
+
+from contato import db
+from contato.contrato_potencial import conferir_limite
+from contato.publicacao import PedidoInvalido
+from contato.situacao import DIAS_PARA_VENCER
+
+LIMITE_PADRAO = 50
+LIMITE_MAXIMO = 500
+DIAS_DEPOIS_DO_VENCIMENTO = 365  # o contrato vencido há mais de 12 meses deixa de ser relido
+CAMPOS = ("fonte", "chave_origem", "fim_da_vigencia_no_contrato", "fim_da_vigencia_nos_aditivos", "aditivos",
+          "rescindido")
+_PADRAO_FONTE = re.compile(r"^[a-z][a-z0-9_]*$")
+_PADRAO_HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-03:00$")
+
+# vigencia_fim aparece sozinha na primeira condição para o banco usar o índice dela. O contrato sem data de fim nunca
+# entra na fila, porque não tem fim para conferir.
+_A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, c.conferida_em
+  FROM publicacao p
+  LEFT JOIN conferencia_de_prorrogacao c ON c.fonte = p.fonte AND c.chave_origem = p.chave_origem
+  WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
+    AND COALESCE(c.rescindido, 0) = 0
+    AND GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)
+        BETWEEN %(vencido_desde)s AND %(vence_ate)s
+    AND (c.conferida_em IS NULL OR c.conferida_em < %(conferidas_antes_de)s)
+    AND EXISTS (SELECT 1 FROM publicacao_produto m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
+  ORDER BY c.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
+  LIMIT %(limite)s"""
+_GRAVAR = """INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato,
+                                          fim_da_vigencia_nos_aditivos, aditivos, rescindido)
+  SELECT %(fonte)s::text, %(chave_origem)s::text, %(agora)s::text, %(fim_da_vigencia_no_contrato)s::text,
+         %(fim_da_vigencia_nos_aditivos)s::text, %(aditivos)s::integer, %(rescindido)s::integer
+  WHERE EXISTS (SELECT 1 FROM publicacao WHERE fonte = %(fonte)s::text AND chave_origem = %(chave_origem)s::text)
+  ON CONFLICT (fonte, chave_origem) DO UPDATE SET
+    conferida_em = EXCLUDED.conferida_em, fim_da_vigencia_no_contrato = EXCLUDED.fim_da_vigencia_no_contrato,
+    fim_da_vigencia_nos_aditivos = EXCLUDED.fim_da_vigencia_nos_aditivos, aditivos = EXCLUDED.aditivos,
+    rescindido = EXCLUDED.rescindido"""
+
+
+def _fonte(fonte: Any) -> str:
+    if not isinstance(fonte, str) or not _PADRAO_FONTE.match(fonte):
+        raise PedidoInvalido("fonte tem de ser o nome de uma fonte, em minusculas")
+    return fonte
+
+
+def _data(valor: Any, nome: str) -> str | None:
+    if valor is None:
+        return None
+    try:
+        if not isinstance(valor, str) or dt.date.fromisoformat(valor).isoformat() != valor:
+            raise ValueError
+    except ValueError:
+        raise PedidoInvalido(f"{nome} tem de ser uma data AAAA-MM-DD ou vir sem valor") from None
+    return valor
+
+
+def a_conferir(con: db.Conexao, fonte: Any, conferidas_antes_de: Any = None, limite: Any = None, *,
+               agora: str | None = None) -> dict:
+    """Os contratos da fonte que pedem releitura, dos nunca conferidos para os conferidos há mais tempo.
+
+    conferidas_antes_de é uma hora no fuso -03:00: o contrato conferido depois dela fica fora. Sem ela vale o começo
+    do dia de hoje, e o contrato é relido no máximo uma vez por dia. limite é quantos contratos voltam (50 quando não
+    vem, 500 no máximo)."""
+    fonte = _fonte(fonte)
+    limite = conferir_limite(limite, LIMITE_PADRAO, LIMITE_MAXIMO)
+    agora = agora or db.agora_iso()
+    hoje = dt.date.fromisoformat(agora[:10])
+    if conferidas_antes_de is None:
+        conferidas_antes_de = f"{hoje.isoformat()}T00:00:00-03:00"
+    elif not isinstance(conferidas_antes_de, str) or not _PADRAO_HORA.match(conferidas_antes_de):
+        raise PedidoInvalido("conferidas_antes_de tem de ser uma hora AAAA-MM-DDTHH:MM:SS-03:00")
+    vence_ate = (hoje + dt.timedelta(days=DIAS_PARA_VENCER)).isoformat()
+    vencido_desde = (hoje - dt.timedelta(days=DIAS_DEPOIS_DO_VENCIMENTO)).isoformat()
+    linhas = con.execute(_A_CONFERIR, {"fonte": fonte, "vence_ate": vence_ate, "vencido_desde": vencido_desde,
+                                       "limite": limite, "conferidas_antes_de": conferidas_antes_de}).fetchall()
+    return {"hoje": hoje.isoformat(), "vence_ate": vence_ate, "vencido_desde": vencido_desde,
+            "contratos": [{campo: linha[campo] for campo in ("fonte", "chave_origem", "cnpj_orgao", "vigencia_fim",
+                                                             "conferida_em")} for linha in linhas]}
+
+
+def _conferida(item: Any) -> dict:
+    if not isinstance(item, dict) or not set(item) <= set(CAMPOS) or not {"fonte", "chave_origem"} <= set(item):
+        raise PedidoInvalido(f"cada conferencia tem fonte e chave_origem, e so os campos: {', '.join(CAMPOS)}")
+    if not isinstance(item["chave_origem"], str) or not item["chave_origem"]:
+        raise PedidoInvalido("chave_origem tem de ser um texto nao vazio")
+    aditivos = item.get("aditivos", 0)
+    if isinstance(aditivos, bool) or not isinstance(aditivos, int) or aditivos < 0:
+        raise PedidoInvalido("aditivos tem de ser um numero inteiro de zero para cima")
+    rescindido = item.get("rescindido", False)
+    if rescindido not in (True, False, 0, 1):
+        raise PedidoInvalido("rescindido tem de ser verdadeiro ou falso")
+    return {"fonte": _fonte(item["fonte"]), "chave_origem": item["chave_origem"],
+            "fim_da_vigencia_no_contrato": _data(item.get("fim_da_vigencia_no_contrato"), "fim_da_vigencia_no_contrato"),
+            "fim_da_vigencia_nos_aditivos": _data(item.get("fim_da_vigencia_nos_aditivos"),
+                                                  "fim_da_vigencia_nos_aditivos"),
+            "aditivos": aditivos, "rescindido": int(bool(rescindido))}
+
+
+def gravar(con: db.Conexao, conferencias: Any, *, agora: str | None = None) -> dict:
+    """Grava o que a releitura achou, uma linha por contrato, e a segunda conferência do contrato troca a primeira.
+
+    A lista inteira é conferida antes da primeira gravação, e todas entram na mesma transação."""
+    if not isinstance(conferencias, list) or len(conferencias) > LIMITE_MAXIMO:
+        raise PedidoInvalido(f"conferencias tem de ser uma lista de ate {LIMITE_MAXIMO} itens")
+    conferidas = [_conferida(item) for item in conferencias]
+    agora = agora or db.agora_iso()
+    gravadas = 0
+    with db.escrever(con):
+        for item in conferidas:
+            gravadas += con.execute(_GRAVAR, {**item, "agora": agora}).rowcount
+    return {"gravadas": gravadas, "sem_publicacao": len(conferidas) - gravadas}

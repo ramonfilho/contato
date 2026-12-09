@@ -1,0 +1,177 @@
+"""A conferência de prorrogação pelo lado da fonte: relê no Portal Nacional o contrato e os aditivos dele (09/12/2026).
+
+Entrada: a fila que a operação prorrogacoes.a_conferir da Lambda banco devolve, com os contratos marcados com produto
+que estão perto do fim da vigência ou já venceram. Para cada um a rodada faz dois pedidos ao Portal: a página do
+contrato e a lista de termos dele (aditivo, apostilamento e rescisão). Saída: o fim de vigência que a página mostra, o
+fim mais distante entre os termos, quantos termos existem e se algum é rescisão, gravados pela operação
+prorrogacoes.gravar. Este programa não abre o banco.
+
+O que foi conferido no Portal em 09/12/2026 e o que não foi:
+1- a página do contrato responde em .../orgaos/{cnpj}/contratos/{ano}/{sequencial} com o campo dataVigenciaFim.
+2- a lista de termos responde em .../termos, com o código 204 e sem corpo quando o contrato não tem termo.
+3- os nomes dos campos de um termo (dataVigenciaFim, tipoTermoContratoId e tipoTermoContratoNome) vêm do manual do
+   Portal e não foram vistos numa resposta de verdade, porque os 8 contratos consultados não tinham termo. O leitor
+   aceita a lista solta e a lista dentro de "data", e o termo sem esses campos só entra na contagem de aditivos.
+
+O contrato que o Portal não respondeu fica para a rodada seguinte, sem gravar nada. O contrato que o Portal diz não
+existir (404) e a chave fora do formato do Portal ganham a conferência vazia, para não voltarem à frente da fila todo
+dia. Nenhum relógio chama a entrada handler ainda: a função na nuvem e o horário dela são a parte da publicação.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import unicodedata
+from datetime import date, datetime, timedelta
+from typing import Callable
+
+from carga_mapa import evento, pncp, publicacao
+
+ROTA_CONTRATO = "https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
+PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequencial/ano, a chave do contrato no Portal
+TERMO_DE_RESCISAO = 1  # o código do tipo de termo no manual do Portal: 1 rescisão, 2 aditivo, 3 apostilamento
+DIAS_ENTRE_CONFERENCIAS = 7  # o contrato conferido volta à fila uma semana depois, enquanto estiver perto do fim
+CONTRATOS_POR_RODADA = 200
+LOTE = 20  # a rodada grava a cada 20 contratos, para a função que acaba no meio não perder o que já leu
+MARGEM_MS = 90_000  # um contrato são dois pedidos de até 30 s com 3 s de intervalo, e sobra tempo para gravar
+VAZIA = {"fim_da_vigencia_no_contrato": None, "fim_da_vigencia_nos_aditivos": None, "aditivos": 0, "rescindido": False}
+
+
+class Portal:
+    """Faz os pedidos ao Portal com o intervalo do leitor entre um e outro. buscar, dormir e relogio são trocados no
+    teste. pedir devolve o código HTTP e o JSON lido, e o código 0 quando a rede falhou."""
+
+    def __init__(self, buscar: Callable[[str], tuple[int, bytes]] = pncp.buscar_http,
+                 dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
+                 espera_s: float = pncp.ESPERA_ENTRE_PEDIDOS_S) -> None:
+        self._buscar = buscar
+        self._dormir = dormir
+        self._relogio = relogio
+        self._espera_s = espera_s
+        self._ultimo: float | None = None
+        self.pedidos = 0
+
+    def pedir(self, url: str) -> tuple[int, object]:
+        if self._ultimo is not None:
+            falta = self._espera_s - (self._relogio() - self._ultimo)
+            if falta > 0:
+                self._dormir(falta)
+        self._ultimo = self._relogio()
+        self.pedidos += 1
+        try:
+            codigo, corpo = self._buscar(url)
+        except OSError:  # sem rede, tempo esgotado ou conexão recusada
+            return 0, None
+        try:
+            return codigo, json.loads(corpo) if corpo else None
+        except ValueError:
+            return codigo, None
+
+
+def endereco(chave: str) -> str | None:
+    """O endereço da página do contrato no Portal, tirado da chave. None quando a chave não é de contrato do Portal."""
+    casou = PADRAO_CHAVE.match(chave or "")
+    if not casou:
+        return None
+    cnpj, sequencial, ano = casou.groups()
+    return ROTA_CONTRATO.format(cnpj=cnpj, ano=ano, sequencial=int(sequencial))
+
+
+def _data(valor: object) -> str | None:
+    """A data AAAA-MM-DD de um campo do Portal, que vem como data ou como data e hora. None quando não é data."""
+    try:
+        return date.fromisoformat(str(valor)[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _termos(dado: object) -> list[dict]:
+    if isinstance(dado, dict):
+        dado = dado.get("data")
+    return [termo for termo in dado if isinstance(termo, dict)] if isinstance(dado, list) else []
+
+
+def _rescisao(termo: dict) -> bool:
+    nome = unicodedata.normalize("NFKD", str(termo.get("tipoTermoContratoNome") or "")).lower()
+    return termo.get("tipoTermoContratoId") == TERMO_DE_RESCISAO or "rescis" in nome
+
+
+def ler_contrato(portal: Portal, chave: str) -> dict | None:
+    """O que o Portal diz hoje do contrato. None quando ele não respondeu, e o contrato fica para a rodada seguinte."""
+    url = endereco(chave)
+    if url is None:
+        return dict(VAZIA)
+    codigo, contrato = portal.pedir(url)
+    if codigo == 404:
+        return dict(VAZIA)
+    if codigo != 200 or not isinstance(contrato, dict):
+        return None
+    codigo, dado = portal.pedir(url + "/termos")
+    if codigo not in (200, 204):
+        return None
+    termos = _termos(dado)
+    fins = [fim for fim in (_data(termo.get("dataVigenciaFim")) for termo in termos) if fim]
+    return {"fim_da_vigencia_no_contrato": _data(contrato.get("dataVigenciaFim")),
+            "fim_da_vigencia_nos_aditivos": max(fins) if fins else None, "aditivos": len(termos),
+            "rescindido": any(_rescisao(termo) for termo in termos)}
+
+
+def _prorrogado(contrato: dict, achado: dict) -> bool:
+    fins = [fim for fim in (achado["fim_da_vigencia_no_contrato"], achado["fim_da_vigencia_nos_aditivos"]) if fim]
+    return bool(fins and contrato.get("vigencia_fim") and max(fins) > contrato["vigencia_fim"])
+
+
+def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
+             tem_tempo: Callable[[], bool] = lambda: True, limite: int = CONTRATOS_POR_RODADA,
+             dias: int = DIAS_ENTRE_CONFERENCIAS) -> dict:
+    """Uma rodada: pede a fila à Lambda banco, relê cada contrato no Portal enquanto há tempo e grava em lotes.
+
+    pedir recebe o pedido de uma operação da Lambda banco e devolve o resultado dela. agora é a hora de Brasília sem
+    fuso, como o resto do leitor usa."""
+    antes_de = (agora - timedelta(days=dias)).replace(tzinfo=None).isoformat(timespec="seconds") + "-03:00"
+    fila = pedir({"op": "prorrogacoes.a_conferir", "fonte": publicacao.FONTE, "conferidas_antes_de": antes_de,
+                  "limite": limite})["contratos"]
+    resumo = {"na_fila": len(fila), "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0,
+              "rescindidos": 0}
+    lote: list[dict] = []
+
+    def gravar_o_lote() -> None:
+        if lote:
+            resumo["gravados"] += int(pedir({"op": "prorrogacoes.gravar", "conferencias": list(lote)})["gravadas"])
+            lote.clear()
+
+    for contrato in fila:
+        if not tem_tempo():
+            break
+        achado = ler_contrato(portal, contrato["chave_origem"])
+        if achado is None:
+            resumo["sem_resposta"] += 1
+            continue
+        resumo["conferidos"] += 1
+        resumo["prorrogados"] += int(_prorrogado(contrato, achado))
+        resumo["rescindidos"] += int(achado["rescindido"])
+        lote.append({"fonte": contrato["fonte"], "chave_origem": contrato["chave_origem"], **achado})
+        if len(lote) >= LOTE:
+            gravar_o_lote()
+    gravar_o_lote()
+    return {**resumo, "pedidos_ao_portal": portal.pedidos}
+
+
+def handler(evento_aws: object = None, contexto: object = None) -> dict:
+    """A entrada da Lambda da conferência. Ela só precisa da variável CARGA_FUNCAO_BANCO, com o nome da Lambda banco."""
+    import boto3  # só existe na nuvem e na imagem
+
+    funcao = os.environ.get("CARGA_FUNCAO_BANCO", "")
+    if not funcao:
+        raise RuntimeError("falta a variavel CARGA_FUNCAO_BANCO com o nome da Lambda banco")
+    restante = getattr(contexto, "get_remaining_time_in_millis", None)
+
+    def tem_tempo() -> bool:
+        return True if restante is None else restante() > MARGEM_MS
+
+    banco = publicacao.BancoLambda(boto3.client("lambda"), funcao)
+    resultado = conferir(banco._pedir, Portal(), evento.agora_brasilia(), tem_tempo)  # noqa: SLF001
+    print(json.dumps({"conferencia": "prorrogacao", **resultado}, ensure_ascii=False), flush=True)
+    return resultado

@@ -17,6 +17,7 @@ TABELAS_DO_DESENHO = {
     "compra",  # migração 0003 (16/11/2026): a compra que o laço do PNCP lê
     "publicacao", "leitura_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
     "publicacao_produto",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
+    "conferencia_de_prorrogacao",  # migração 0009 (09/12/2026): o que a releitura do contrato perto do fim achou
 }
 VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino"}
 URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"
