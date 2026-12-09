@@ -186,3 +186,21 @@ variable "teto_tse_horas" {
   type        = number
   default     = 1
 }
+
+variable "horarios_reserva" {
+  description = "Os horários a mais da reserva do PNCP, na hora de Brasília: aos 20 e aos 40 minutos de cada hora, das 6 às 11. A chamada das 06:00 sai da varredura diária."
+  type        = string
+  default     = "cron(20/20 6-11 * * ? *)"
+}
+
+variable "historico_contratos_ligado" {
+  description = "Liga o robô de histórico dos contratos (a função carga-mapa-historico-contratos, chamada de 15 em 15 minutos). Ligado, só ele lê a lista de contratos, e o laço de 15 minutos fica com as compras. Quando a carga dos 12 meses fechar, uma PR põe false aqui: o relógio do robô para, e o laço volta a ler os contratos de cada dia que fecha."
+  type        = bool
+  default     = true
+}
+
+variable "paginas_historico_contratos" {
+  description = "O teto de páginas de contrato por rodada do robô de histórico (CARGA_PAGINAS_CONTRATOS na função dele). A rodada tem 810 s de leitura: 40 páginas cabem com o Portal a 16 a 20 s por página, e a 43 s por página o tempo da função para a leitura perto da página 18."
+  type        = number
+  default     = 40
+}

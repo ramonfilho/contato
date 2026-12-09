@@ -356,16 +356,158 @@ def test_estado_antigo_de_um_cursor_so_continua_valendo_na_primeira_rodada_da_ve
     assert estado["dia"] == DIA and estado["abertos"]["20261112"]["vistos"][-1][1] == "2026-11-12T17:00:00"
 
 
-def test_reconciliacao_rele_o_dia_inteiro_sem_cursor(tmp_path):
-    fonte = FonteFalsa([compra(n, encerra="2026-11-16T09:00:00" if n < 4 else None) for n in range(70)])
-    armazem = arm.ArmazemPasta(tmp_path)
-    publicador = evento.PublicadorMemoria()
-    cfg = laco.Config(paginas_max=250)
-    resultado = laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, AGORA, DIA, registrar=lambda s: None)
-    resumo = resultado["modalidades"][0]
-    assert (resumo["itens"], resumo["abertas"], resumo["fim"]) == (70, 4, True)
-    assert len(list((tmp_path / "bruto/pncp/atualizacao_dia/dt=2026-11-13/modalidade=8").glob("*.json"))) == 1
+# ---------- a reserva diária com cursor (09/12/2026) ----------
+
+ONTEM = "20261112"  # o dia que a chamada do relógio lê, com AGORA em 13/11/2026
+CHAVE_RESERVA = "estado/pncp_reserva_atualizacao_8.json"
+
+
+def compras_do_dia(dia_iso: str, quantas: int, abertas: int = 0) -> list[dict]:
+    """As compras alteradas num dia, em ordem crescente de hora. As primeiras ainda aceitam proposta."""
+    return [compra(n, hora=f"{dia_iso}T{8 + n // 3600:02d}:{n // 60 % 60:02d}:{n % 60:02d}",
+                   encerra="2026-11-20T09:00:00" if n < abertas else None) for n in range(quantas)]
+
+
+class FonteQueCai(FonteFalsa):
+    """O Portal que responde 503 nas páginas marcadas, até o teste tirar a marca."""
+
+    def __init__(self, itens: list[dict], fora: set[int]) -> None:
+        super().__init__(itens)
+        self.fora = set(fora)
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        pagina = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["pagina"][0])
+        if pagina in self.fora:
+            self.urls.append(url)
+            return 503, b""
+        return super().__call__(url)
+
+
+def paginas_pedidas(fonte: FonteFalsa, desde: int = 0) -> list[tuple[str, int]]:
+    consultas = [urllib.parse.parse_qs(urllib.parse.urlsplit(url).query) for url in fonte.urls[desde:]]
+    return [(c["dataInicial"][0], int(c["pagina"][0])) for c in consultas]
+
+
+def chaves_dos_eventos(publicador: evento.PublicadorMemoria) -> list[str]:
+    return [json.loads(entrada["Detail"])["chave"] for entrada in publicador.entradas]
+
+
+def reserva(fonte, armazem, publicador, dia=None, paginas_max=250, tem_tempo=lambda: True):
+    resultado = laco.reconciliar(laco.Config(paginas_max=paginas_max), cliente_de(fonte), armazem, publicador, AGORA,
+                                 dia, tem_tempo=tem_tempo, registrar=lambda s: None)
+    return resultado, resultado["modalidades"][0]
+
+
+def test_reserva_retoma_do_meio_sem_voltar_a_primeira_pagina_e_sem_repetir_evento(tmp_path):
+    fonte = FonteFalsa(compras_do_dia("2026-11-12", 230, abertas=230))  # 5 páginas, e toda compra ainda aceita proposta
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    resultado, primeira = reserva(fonte, armazem, publicador, dia=ONTEM, paginas_max=3)
+    assert (primeira["dias"][0]["da_pagina"], primeira["dias"][0]["pagina"], primeira["fim"]) == (0, 3, False)
+    assert primeira["faltam"] == [{"dia": ONTEM, "pagina": 3, "total_paginas": 5}]
+    assert laco.falha_da_reserva(resultado) is None  # avançou sem fechar o dia: a chamada termina sem erro
+    antes = len(fonte.urls)
+    resultado, segunda = reserva(fonte, armazem, publicador, dia=ONTEM, paginas_max=3)
+    assert paginas_pedidas(fonte, antes) == [(ONTEM, 3), (ONTEM, 4), (ONTEM, 5)]  # continua da página do cursor
+    assert (segunda["dias"][0]["da_pagina"], segunda["dias"][0]["pagina"], segunda["fim"]) == (3, 5, True)
+    chaves = chaves_dos_eventos(publicador)
+    assert len(chaves) == 230 and len(set(chaves)) == 230  # cada compra aberta virou evento uma vez só
+    assert (primeira["eventos"], segunda["eventos"]) == (150, 80)
+    assert arm.ler_json(armazem, CHAVE_RESERVA) == {"cursores": {}, "fechados": {"2026-11-12": "2026-11-13T12:30:00"}}
+    assert len(list((tmp_path / "bruto/pncp/atualizacao_dia/dt=2026-11-12/modalidade=8").glob("*.json"))) == 2
     assert armazem.ler("estado/pncp_atualizacao_8.json") is None  # a reserva não mexe no cursor do laço
+
+
+def test_reserva_do_relogio_fecha_o_dia_em_duas_chamadas_e_a_terceira_nao_tem_nada_a_fazer(tmp_path, monkeypatch):
+    monkeypatch.setattr(laco, "LOTE_RESERVA", 2)
+    fonte = FonteFalsa(compras_do_dia("2026-11-12", 180, abertas=7))  # 4 páginas
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    resultado, primeira = reserva(fonte, armazem, publicador, tem_tempo=lambda: len(fonte.urls) < 3)  # o tempo acaba
+    assert primeira["faltam"] == [{"dia": ONTEM, "pagina": 2, "total_paginas": 4}] and primeira["sem_avanco"] == []
+    assert primeira["fim"] is False and laco.falha_da_reserva(resultado) is None
+    resultado, segunda = reserva(fonte, armazem, publicador)
+    assert (segunda["fim"], segunda["faltam"], segunda["dias"][0]["da_pagina"]) == (True, [], 2)
+    assert primeira["itens"] + segunda["itens"] == 180
+    assert len(publicador.entradas) == 7 and len(set(chaves_dos_eventos(publicador))) == 7
+    antes = len(fonte.urls)
+    resultado, terceira = reserva(fonte, armazem, publicador)
+    assert terceira["nada_a_fazer"] is True and terceira["dias"] == [] and len(fonte.urls) == antes
+    assert laco.falha_da_reserva(resultado) is None
+
+
+def test_reserva_pedida_para_um_dia_ja_fechado_nao_le_o_portal_de_novo(tmp_path):
+    fonte = FonteFalsa(compras_do_dia("2026-11-12", 70, abertas=4))
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _, primeira = reserva(fonte, armazem, publicador, dia=ONTEM)
+    assert (primeira["itens"], primeira["abertas"], primeira["eventos"], primeira["fim"]) == (70, 4, 4, True)
+    antes = len(fonte.urls)
+    _, segunda = reserva(fonte, armazem, publicador, dia=ONTEM)
+    assert segunda["nada_a_fazer"] is True and len(fonte.urls) == antes and len(publicador.entradas) == 4
+
+
+def test_reserva_guarda_o_que_leu_quando_o_portal_cai_no_meio_e_so_vira_erro_sem_avanco(tmp_path, monkeypatch):
+    monkeypatch.setattr(laco, "LOTE_RESERVA", 2)
+    fonte = FonteQueCai(compras_do_dia("2026-11-12", 230, abertas=230), fora={4})
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    resultado, primeira = reserva(fonte, armazem, publicador)
+    assert (primeira["dias"][0]["pagina"], primeira["itens"], primeira["sem_avanco"]) == (3, 150, [])
+    assert "pagina 4" in primeira["dias"][0]["erro"] and laco.falha_da_reserva(resultado) is None
+    resultado, segunda = reserva(fonte, armazem, publicador)  # o Portal continua fora: a chamada não anda nada
+    assert (segunda["sem_avanco"], segunda["itens"], segunda["faltam"][0]["pagina"]) == ([ONTEM], 0, 3)
+    assert "sem avanco" in laco.falha_da_reserva(resultado) and "pagina 4" in laco.falha_da_reserva(resultado)
+    fonte.fora.clear()
+    resultado, terceira = reserva(fonte, armazem, publicador)
+    assert (terceira["dias"][0]["da_pagina"], terceira["fim"], terceira["itens"]) == (3, True, 80)
+    chaves = chaves_dos_eventos(publicador)
+    assert len(chaves) == 230 and len(set(chaves)) == 230  # a retomada depois da queda não repetiu evento
+
+
+def test_reserva_do_relogio_retoma_o_dia_que_ficou_para_tras_antes_de_ontem(tmp_path):
+    fonte = FonteFalsa(compras_do_dia("2026-11-10", 60, abertas=60) + compras_do_dia("2026-11-11", 120, abertas=3)
+                       + compras_do_dia("2026-11-12", 60, abertas=2))
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _, pedida = reserva(fonte, armazem, publicador, dia="20261111", paginas_max=2)  # o dia 11 para na página 2 de 3
+    assert pedida["faltam"] == [{"dia": "20261111", "pagina": 2, "total_paginas": 3}]
+    antes = len(fonte.urls)
+    resultado, relogio = reserva(fonte, armazem, publicador)
+    assert paginas_pedidas(fonte, antes) == [("20261111", 2), ("20261111", 3), ("20261112", 1), ("20261112", 2)]
+    assert [d["dia"] for d in relogio["dias"]] == ["20261111", "20261112"] and relogio["fim"] is True
+    assert len(publicador.entradas) == 5  # o dia 10, anterior ao primeiro que o estado conhece, não entra sozinho
+    assert laco.falha_da_reserva(resultado) is None
+
+
+def test_reserva_recusa_dia_fora_da_janela_e_nao_le_junto_com_outra_chamada(tmp_path):
+    fonte = FonteFalsa(compras_do_dia("2026-11-12", 60))
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    for fora in ("20261113", "20261105"):  # hoje ainda não fechou, e o dia 5 saiu da janela de 7 dias
+        with pytest.raises(ValueError):
+            reserva(fonte, armazem, publicador, dia=fora)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-13T12:40:00"})
+    resultado, ocupada = reserva(fonte, armazem, publicador)
+    assert ocupada["ocupada_ate"] == "2026-11-13T12:40:00" and fonte.urls == []
+    assert laco.falha_da_reserva(resultado) is None
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-13T12:20:00"})
+    _, livre = reserva(fonte, armazem, publicador)  # a vez venceu: a chamada que morreu não segura a seguinte
+    assert livre["fim"] is True and "ocupada_ate" not in arm.ler_json(armazem, CHAVE_RESERVA)
+
+
+def test_falha_da_reserva_conta_o_evento_que_o_barramento_recusou():
+    resultado = {"modalidades": [{"modalidade": 8, "sem_avanco": [], "falhas": 2, "dias": []}]}
+    assert laco.falha_da_reserva(resultado) == "modalidade 8: o barramento recusou 2 eventos"
+
+
+def test_terraform_chama_a_reserva_em_mais_horarios_pelo_relogio():
+    terraform = PASTA / "terraform"
+    laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
+    bloco = re.search(r'resource "aws_scheduler_schedule" "reserva" \{(.+?)\n\}', laco_tf, re.DOTALL).group(1)
+    assert "schedule_expression          = var.horarios_reserva" in bloco
+    assert 'schedule_expression_timezone = "America/Sao_Paulo"' in bloco
+    assert "aws_lambda_function.reserva[0].arn" in bloco and "maximum_retry_attempts = 0" in bloco
+    # o papel do relógio chama as duas funções, e a política continua com o mesmo nome para não ser recriada
+    assert "aws_lambda_function.laco[0].arn, aws_lambda_function.reserva[0].arn, aws_lambda_function.historico[0].arn" in laco_tf
+    assert 'name  = "chama-o-laco"' in laco_tf
+    variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "horarios_reserva" \{[^}]*default\s*=\s*"cron\(20/20 6-11 \* \* \? \*\)"', variaveis,
+                     re.DOTALL)
 
 
 def test_config_do_ambiente():

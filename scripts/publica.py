@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Publica uma PR e confere a publicação na nuvem, num comando só e sem modelo.
+
+Por que existe (09/12/2026): a publicação da PR 60 foi conferida à mão, passo a passo, por um agente. Os passos são
+sempre os mesmos, então viraram este programa.
+
+Entrada: o número da PR.
+
+O que acontece, nesta ordem:
+  1. Confere se a sessão da AWS vale e, valendo, lê quantas linhas cada tabela tem antes (operação estado da função
+     da migração, que só lê).
+  2. Confere a CI da PR com o scripts/espera_ci.py e faz o squash merge, como o scripts/feature-finish.sh. A PR que já
+     entrou na linha principal pula este passo sozinha, e o --sem-merge recusa fazer o merge.
+  3. Espera a rodada do workflow Publicação do commit que entrou, consultando o gh a cada intervalo, e imprime o link.
+  4. Lê no log da publicação quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha.
+  5. Espera a primeira rodada do leitor carga-mapa-laco-pncp que começou depois da publicação e confere o resumo dela:
+     0 falhas, nenhum erro, tempo abaixo de 600 s e o campo marca sem erro.
+  6. Lê as contagens das tabelas de novo e mostra o antes e o depois.
+
+Saída: 0 com tudo conferido, 1 com qualquer falha (com o link da rodada e o caminho para desligar a chave), e 2 quando
+a sessão da AWS está vencida: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer.
+
+O programa nunca imprime senha, variável de ambiente nem endereço de banco. Das respostas da nuvem ele mostra só
+contagens, e o texto de erro passa por sem_segredo antes de sair.
+
+Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil ramon-admin] [--regiao us-east-1]
+          [--teto-ci 1800] [--teto-publicacao 900] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+CERTO, FALHOU, SEM_NUVEM = 0, 1, 2
+REPO = "ramonfilho/contato"
+WORKFLOW = "publica.yml"
+FUNCAO_LEITOR = "carga-mapa-laco-pncp"
+FUNCAO_MIGRACAO = "carga-mapa-migracao"
+GRUPO_DO_LEITOR = f"/aws/lambda/{FUNCAO_LEITOR}"
+LIMITE_DA_RODADA_MS = 600_000
+TABELAS = ("compra", "publicacao", "publicacao_produto", "leitura_fonte")
+NAO_ENCOLHEM = ("compra", "publicacao")
+FILTRO = '?"START RequestId" ?"REPORT RequestId" ?"laco" ?"timed out"'
+ESPERA_CI = Path(__file__).resolve().parent / "espera_ci.py"
+COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o padrão da variável para false em "
+                 "carga_mapa/terraform/variables.tf (grava_marca, grava_contratos ou grava_publicacao).")
+
+# O código de cor do Terraform. O log baixado pelo gh traz o caractere de escape escrito com dois caracteres (o acento
+# circunflexo e o colchete), e o terminal traz o caractere de verdade. As duas formas saem.
+_ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
+_PLANO = re.compile(r"Plan: (\d+) to add, (\d+) to change, (\d+) to destroy")
+_APPLY = re.compile(r"Apply complete! Resources: (\d+) added, (\d+) changed, (\d+) destroyed")
+_SEM_MUDANCA = re.compile(r"No changes\.")
+_ENDERECO = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+_START = re.compile(r"^START RequestId: (\S+)")
+_REPORT = re.compile(r"^REPORT RequestId: (\S+)\s+Duration: ([0-9.]+) ms")
+
+
+class Falha(RuntimeError):
+    """Um passo não passou. O texto é a frase que vai para o resumo."""
+
+
+def roda_de_verdade(args):
+    return subprocess.run([str(a) for a in args], capture_output=True, text=True)
+
+
+def sem_segredo(texto):
+    """O texto sem nenhum endereço com esquema (postgresql://..., https://...), que é onde uma senha poderia vir."""
+    return _ENDERECO.sub("<endereço oculto>", str(texto or "")).strip()
+
+
+def documentos_json(texto):
+    """Os documentos JSON de um texto, na ordem. O aws lambda invoke escreve a resposta da função e o resumo da
+    chamada um depois do outro na mesma saída."""
+    texto = texto or ""
+    leitor = json.JSONDecoder()
+    achados, i = [], 0
+    while i < len(texto):
+        if texto[i] not in "{[":
+            i += 1
+            continue
+        try:
+            dado, fim = leitor.raw_decode(texto, i)
+        except json.JSONDecodeError:
+            i += 1
+            continue
+        achados.append(dado)
+        i = fim
+    return achados
+
+
+def ms_de(instante):
+    """Milissegundos desde 1970 de um instante do GitHub, como 2026-12-09T09:05:10Z."""
+    quando = datetime.strptime(instante, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return int(quando.timestamp() * 1000)
+
+
+# ---------------------------------------------------------------- GitHub
+
+
+def le_pr(pr, repo, roda):
+    r = roda(["gh", "pr", "view", pr, "--repo", repo, "--json", "state,isDraft,mergeCommit,url,title"])
+    try:
+        dados = json.loads(r.stdout or "")
+    except json.JSONDecodeError as e:
+        raise Falha(f"O gh não devolveu a PR {pr}: {sem_segredo(r.stderr)[:300]}") from e
+    return dados
+
+
+def faz_o_merge(pr, repo, teto_ci, intervalo, roda, dorme, escreve):
+    """CI verde pelo scripts/espera_ci.py e squash merge, os dois últimos passos do scripts/feature-finish.sh."""
+    r = roda([sys.executable, ESPERA_CI, pr, "--repo", repo, "--workflow", "CI", "--teto", teto_ci])
+    for linha in (r.stdout or "").splitlines():
+        escreve(linha)
+    if r.returncode != 0:
+        raise Falha(f"A CI da PR {pr} não está verde (o espera_ci.py saiu com {r.returncode}), e o merge não saiu.")
+    r = roda(["gh", "pr", "merge", pr, "--repo", repo, "--squash"])
+    if r.returncode != 0:
+        raise Falha(f"O squash merge da PR {pr} falhou: {sem_segredo(r.stderr)[:300]}")
+    for _ in range(6):
+        dados = le_pr(pr, repo, roda)
+        if dados.get("state") == "MERGED" and (dados.get("mergeCommit") or {}).get("oid"):
+            return dados
+        dorme(min(intervalo, 5))
+    raise Falha(f"O merge da PR {pr} saiu, mas o GitHub ainda não mostrou o commit dela.")
+
+
+def espera_publicacao(commit, repo, teto, intervalo, roda, agora, dorme, escreve):
+    """A rodada do workflow Publicação do commit, já terminada. O link sai assim que a rodada aparece."""
+    inicio = agora()
+    avisou = False
+    while True:
+        r = roda(["gh", "run", "list", "--repo", repo, "--workflow", WORKFLOW, "--commit", commit, "--limit", "5",
+                  "--json", "databaseId,status,conclusion,url,updatedAt"])
+        try:
+            rodadas = json.loads(r.stdout or "[]")
+        except json.JSONDecodeError:
+            rodadas = []
+        if rodadas:
+            rodada = rodadas[0]
+            if not avisou:
+                escreve(f"A rodada de publicação é {rodada.get('url')}.")
+                avisou = True
+            if rodada.get("status") == "completed":
+                return rodada
+        if agora() - inicio >= teto:
+            if avisou:
+                raise Falha(f"A publicação passou de {int(teto)} s sem terminar.")
+            raise Falha(f"Nenhuma rodada de publicação apareceu para o commit {commit[:7]} em {int(teto)} s. O workflow "
+                        "não publica o commit que só muda documento (.md), docs/ ou tests/.")
+        dorme(intervalo)
+
+
+def le_plano(rodada, repo, roda):
+    """O que o Terraform fez, lido do log da rodada: {"cria", "muda", "destroi", "aplicou", "sem_mudanca"}."""
+    r = roda(["gh", "run", "view", rodada, "--repo", repo, "--log"])
+    texto = _ANSI.sub("", r.stdout or "")
+    planos, applies = _PLANO.findall(texto), _APPLY.findall(texto)
+    if not planos and not _SEM_MUDANCA.search(texto):
+        raise Falha("Não achei o plano do Terraform no log da publicação, então não dá para dizer o que mudou.")
+    cria, muda, destroi = (int(n) for n in planos[-1]) if planos else (0, 0, 0)
+    if applies:
+        destroi = max(destroi, int(applies[-1][2]))
+    return {"cria": cria, "muda": muda, "destroi": destroi, "aplicou": bool(applies), "sem_mudanca": not planos}
+
+
+# ---------------------------------------------------------------- AWS
+
+
+def sessao_vale(perfil, regiao, roda):
+    """Verdadeiro quando o perfil ainda tem sessão. A resposta do aws não é impressa."""
+    r = roda(["aws", "sts", "get-caller-identity", "--profile", perfil, "--region", regiao,
+              "--query", "Account", "--output", "text"])
+    return r.returncode == 0
+
+
+def le_estado(perfil, regiao, roda):
+    """A versão do banco e as linhas das tabelas da base de contratos, pela operação estado, que só lê."""
+    r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
+              "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "60",
+              "--payload", json.dumps({"op": "estado"}), "/dev/stdout"])
+    if r.returncode != 0:
+        raise Falha(f"A função {FUNCAO_MIGRACAO} não respondeu à operação estado: {sem_segredo(r.stderr)[:300]}")
+    resposta = next((d for d in documentos_json(r.stdout) if isinstance(d, dict) and "ok" in d), None)
+    if not (resposta and resposta.get("ok") is True):
+        raise Falha(f"A operação estado da função {FUNCAO_MIGRACAO} voltou sem ok.")
+    resultado = resposta.get("resultado") or {}
+    linhas = resultado.get("linhas") or {}
+    return {"versao": resultado.get("versao"), "linhas": {t: linhas.get(t) for t in TABELAS}}
+
+
+def le_eventos(desde_ms, perfil, regiao, roda):
+    """As linhas do registro do leitor desde um instante: começo e fim de rodada, resumos e estouro de tempo."""
+    r = roda(["aws", "logs", "filter-log-events", "--profile", perfil, "--region", regiao,
+              "--log-group-name", GRUPO_DO_LEITOR, "--start-time", str(int(desde_ms)), "--filter-pattern", FILTRO,
+              "--query", "events[].[timestamp,message]", "--output", "json"])
+    if r.returncode != 0:
+        raise Falha(f"O registro da função {FUNCAO_LEITOR} não pôde ser lido: {sem_segredo(r.stderr)[:300]}")
+    try:
+        dados = json.loads(r.stdout or "[]") or []
+    except json.JSONDecodeError as e:
+        raise Falha(f"O registro da função {FUNCAO_LEITOR} não veio em JSON.") from e
+    return [(int(ts), str(mensagem)) for ts, mensagem in dados]
+
+
+def acha_rodada(eventos, depois_ms):
+    """A primeira rodada do leitor que começou depois do instante dado, ou None quando nenhuma começou ainda."""
+    eventos = sorted(eventos, key=lambda e: e[0])
+    comeco = next(((ts, m.group(1)) for ts, texto in eventos
+                   if ts >= depois_ms and (m := _START.match(texto.strip()))), None)
+    if comeco is None:
+        return None
+    ts0, pedido = comeco
+    rodada = {"pedido": pedido, "inicio_ms": ts0, "terminou": False, "duracao_ms": None, "resumos": [],
+              "estourou": False}
+    for ts, texto in eventos:
+        texto = texto.strip()
+        if ts < ts0:
+            continue
+        fim = _REPORT.match(texto)
+        if fim and fim.group(1) == pedido:
+            rodada["terminou"], rodada["duracao_ms"] = True, float(fim.group(2))
+            break
+        if "Task timed out" in texto and pedido in texto:
+            rodada["estourou"] = True
+        elif texto.startswith("{"):
+            try:
+                linha = json.loads(texto)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(linha, dict) and linha.get("laco"):
+                rodada["resumos"].append(linha)
+    return rodada
+
+
+def espera_rodada(depois_ms, perfil, regiao, teto, intervalo, roda, agora, dorme, escreve):
+    inicio = agora()
+    avisou = False
+    while True:
+        rodada = acha_rodada(le_eventos(depois_ms, perfil, regiao, roda), depois_ms)
+        if rodada and not avisou:
+            escreve("A primeira rodada do leitor depois da publicação começou, e o programa espera ela terminar.")
+            avisou = True
+        if rodada and rodada["terminou"]:
+            return rodada
+        if agora() - inicio >= teto:
+            raise Falha(f"A rodada do leitor depois da publicação não terminou em {int(teto)} s.")
+        dorme(intervalo)
+
+
+def conta_da_rodada(rodada):
+    """O que a rodada gravou, somado dos resumos: compras, contratos e marcas."""
+    conta = {"compras": 0, "contratos": 0, "marcas": 0}
+    for r in rodada["resumos"]:
+        if r.get("lista") == "contrato":
+            conta["contratos"] += int(r.get("publicacoes") or 0)
+        elif "rota" in r:
+            releitura = r.get("releitura") if isinstance(r.get("releitura"), dict) else {}
+            conta["compras"] += int(r.get("gravadas") or 0) + int(releitura.get("gravadas") or 0)
+        if isinstance(r.get("marca"), dict):
+            conta["marcas"] += int(r["marca"].get("gravadas") or 0)
+    return conta
+
+
+def confere_rodada(rodada):
+    """A lista dos problemas da rodada, em frases. Lista vazia quer dizer rodada boa."""
+    problemas = []
+    duracao = rodada.get("duracao_ms") or 0
+    if rodada.get("estourou") or duracao >= LIMITE_DA_RODADA_MS:
+        problemas.append(f"A rodada levou {duracao / 1000:.0f} s e passou do limite de {LIMITE_DA_RODADA_MS // 1000} s.")
+    if not rodada["resumos"]:
+        problemas.append("A rodada não escreveu nenhuma linha de resumo no registro.")
+    falhas, erros, marca = 0, [], None
+    for r in rodada["resumos"]:
+        if isinstance(r.get("marca"), dict):
+            marca = r["marca"]
+        releitura = r.get("releitura") if isinstance(r.get("releitura"), dict) else None
+        for pedaco in (r, releitura):
+            if pedaco:
+                falhas += int(pedaco.get("falhas") or 0)
+                if pedaco.get("erro"):
+                    erros.append(str(pedaco["erro"]))
+        erros.extend(str(e) for e in (r.get("erros") or []))
+    if falhas:
+        problemas.append(f"A rodada teve {falhas} falhas de leitura ou de gravação.")
+    if erros:
+        problemas.append(f"A rodada trouxe erro no resumo: {sem_segredo(erros[-1])[:200]}")
+    if marca is None:
+        problemas.append("O resumo da rodada não trouxe o campo marca.")
+    elif int(marca.get("lotes_com_falha") or 0) or marca.get("erro"):
+        problemas.append(f"A marca falhou em {int(marca.get('lotes_com_falha') or 0)} lotes, com "
+                         f"{int(marca.get('publicacoes_sem_marca') or 0)} publicações sem marca. O último erro foi: "
+                         f"{sem_segredo(marca.get('erro'))[:200]}")
+    return problemas
+
+
+def compara_tabelas(antes, depois):
+    """As frases do antes e do depois de cada tabela, e a lista das tabelas que encolheram e não podiam."""
+    frases, encolheram = [], []
+    for tabela in TABELAS:
+        a, d = antes["linhas"].get(tabela), depois["linhas"].get(tabela)
+        if a is None and d is None:
+            continue
+        frases.append(f"A tabela {tabela} tinha {'nenhuma linha (ainda não existia)' if a is None else f'{a} linhas'} "
+                      f"antes e tem {d} depois.")
+        if tabela in NAO_ENCOLHEM and a is not None and d is not None and d < a:
+            encolheram.append(tabela)
+    return frases, encolheram
+
+
+# ---------------------------------------------------------------- o comando
+
+
+def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sleep, escreve=None):
+    """O programa inteiro. Devolve o código de saída."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("pr")
+    p.add_argument("--repo", default=REPO)
+    p.add_argument("--sem-merge", action="store_true", help="recusa fazer o merge: a PR precisa já ter entrado")
+    p.add_argument("--perfil", default="ramon-admin")
+    p.add_argument("--regiao", default="us-east-1")
+    p.add_argument("--teto-ci", type=float, default=1800)
+    p.add_argument("--teto-publicacao", type=float, default=900)
+    p.add_argument("--teto-rodada", type=float, default=1800)
+    p.add_argument("--intervalo", type=float, default=20)
+    p.add_argument("--destruicoes-esperadas", type=int, default=0)
+    a = p.parse_args(argv)
+    escreve = escreve or (lambda s: print(s, flush=True))
+    link = None
+    try:
+        nuvem = sessao_vale(a.perfil, a.regiao, roda)
+        antes = None
+        if nuvem:
+            antes = le_estado(a.perfil, a.regiao, roda)
+        else:
+            escreve(f"A sessão da AWS do perfil {a.perfil} está vencida. O programa faz a parte do GitHub e para "
+                    "antes da conferência na nuvem.")
+
+        pr = le_pr(a.pr, a.repo, roda)
+        if pr.get("state") == "MERGED":
+            escreve(f"A PR {a.pr} já entrou na linha principal, e o merge foi pulado.")
+        elif a.sem_merge:
+            raise Falha(f"O --sem-merge pede uma PR que já entrou, e a PR {a.pr} está em {pr.get('state')}.")
+        elif pr.get("state") != "OPEN":
+            raise Falha(f"A PR {a.pr} está em {pr.get('state')}, e só PR aberta ou já fundida pode ser publicada.")
+        elif pr.get("isDraft"):
+            raise Falha(f"A PR {a.pr} está em rascunho. Tire do rascunho com gh pr ready {a.pr} e rode de novo.")
+        else:
+            pr = faz_o_merge(a.pr, a.repo, a.teto_ci, a.intervalo, roda, dorme, escreve)
+            escreve(f"A PR {a.pr} entrou na linha principal por squash merge.")
+        commit = (pr.get("mergeCommit") or {}).get("oid")
+        if not commit:
+            raise Falha(f"O GitHub não informou o commit da PR {a.pr} na linha principal.")
+
+        rodada = espera_publicacao(commit, a.repo, a.teto_publicacao, a.intervalo, roda, agora, dorme, escreve)
+        link = rodada.get("url")
+        if rodada.get("conclusion") != "success":
+            raise Falha(f"A publicação do commit {commit[:7]} terminou em {rodada.get('conclusion')}.")
+        plano = le_plano(rodada.get("databaseId"), a.repo, roda)
+        if plano["sem_mudanca"]:
+            escreve("O Terraform não achou nada para mudar.")
+        else:
+            escreve(f"O Terraform criou {plano['cria']} recursos, mudou {plano['muda']} e destruiu {plano['destroi']}.")
+        if plano["destroi"] > a.destruicoes_esperadas:
+            raise Falha(f"A publicação destruiu {plano['destroi']} recursos, e o esperado era "
+                        f"{a.destruicoes_esperadas}.")
+
+        if not nuvem:
+            escreve(f"A publicação do commit {commit[:7]} terminou verde: {link}")
+            escreve("A conferência na nuvem ficou sem fazer: a rodada do leitor e as contagens das tabelas não foram "
+                    f"lidas. Renove a sessão no Terminal com aws login --remote --profile {a.perfil} e rode de novo "
+                    f"com python3 scripts/publica.py {a.pr} --sem-merge.")
+            return SEM_NUVEM
+
+        do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), a.perfil, a.regiao, a.teto_rodada, a.intervalo,
+                                  roda, agora, dorme, escreve)
+        problemas = confere_rodada(do_leitor)
+        depois = le_estado(a.perfil, a.regiao, roda)
+        frases, encolheram = compara_tabelas(antes, depois)
+        for frase in frases:
+            escreve(frase)
+        problemas.extend(f"A tabela {t} perdeu linhas depois da publicação." for t in encolheram)
+        if problemas:
+            raise Falha(" ".join(problemas))
+        conta = conta_da_rodada(do_leitor)
+        escreve(f"A primeira rodada do leitor depois da publicação terminou em {do_leitor['duracao_ms'] / 1000:.0f} s, "
+                f"sem falha e sem erro na marca. Ela gravou {conta['compras']} compras, {conta['contratos']} "
+                f"contratos e {conta['marcas']} marcas.")
+        escreve(f"O banco está na versão {depois['versao']}. A publicação do commit {commit[:7]} foi conferida: {link}")
+        return CERTO
+    except Falha as e:
+        escreve(f"A publicação não foi dada por boa. {e}")
+        if link:
+            escreve(f"A rodada de publicação é {link}.")
+        escreve(COMO_DESLIGAR)
+        return FALHOU
+
+
+if __name__ == "__main__":
+    sys.exit(publica())

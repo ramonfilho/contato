@@ -17,7 +17,7 @@ from carga_mapa import compra, laco, pncp  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import publicacao  # noqa: E402
 from contato.lambdas import banco  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa, cliente_de  # noqa: E402
+from tests.test_carga_mapa import FonteFalsa, FonteQueCai, cliente_de  # noqa: E402
 from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: E402, F401
 from tests.test_publicacao import AGORA, item, ler, marcar_completos, pecas, quantas  # noqa: E402
 
@@ -161,7 +161,8 @@ def test_a_linha_do_registro_dos_contratos_nao_tem_modalidade():
 def test_o_terraform_leva_a_chave_dos_contratos_e_ela_esta_ligada():
     terraform = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
-    assert 'CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"' in laco_tf
+    # com o robô de histórico ligado, só ele lê contrato, e a chave do laço fica em 0
+    assert 'CARGA_GRAVA_CONTRATOS = var.grava_contratos && !var.historico_contratos_ligado ? "1" : "0"' in laco_tf
     # a chave entra só na função do laço, porque a reserva diária não lê contrato
     assert laco_tf.count("CARGA_GRAVA_CONTRATOS") == 1
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
@@ -362,3 +363,133 @@ def test_os_contratos_entram_no_banco_de_verdade_com_as_colunas_da_migracao_0007
     (das_compras,) = nuvem.gravar_leituras([leitor.leitura("20261204", 8, 1)])
     (dos_contratos,) = nuvem.gravar_leituras([leitor.leitura_contratos("20261204", 8)])
     assert (das_compras["total_gravado"], dos_contratos["total_gravado"]) == (1, 8)
+
+
+# ---------- o robô de histórico dos contratos (09/12/2026) ----------
+
+CHAVE_CONTRATOS = arm.chave_releitura(pncp.ROTA_CONTRATOS, 0)
+
+
+def historico(cfg: laco.Config, fonte, armazem, publicador, agora: datetime, memoria, tem_tempo=lambda: True) -> dict:
+    return laco.rodar_historico(cfg, cliente_de(fonte), armazem, publicador, agora, tem_tempo, memoria,
+                                registrar=lambda _: None)
+
+
+def paginas_de(urls: list[str]) -> list[int]:
+    return [int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["pagina"][0]) for url in urls]
+
+
+def test_o_robo_de_historico_le_so_contratos_e_sai_sem_pedir_pagina_quando_o_historico_fechou(tmp_path):
+    armazem, publicador, _ = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_contratos_completos(memoria, AGORA, DIA, "2026-12-03")
+    fonte = FonteDasDuas([item(n, "2026-12-08") for n in range(3)],
+                         [contrato(n) for n in range(1200)] + [contrato(n + 5000, dia="2026-12-03") for n in range(300)])
+    cfg = laco.Config(grava_publicacao=True, paginas_contratos=3)
+
+    primeira = historico(cfg, fonte, armazem, publicador, AGORA, memoria)  # o dia 04 inteiro, e o teto chega antes do 03
+    assert (primeira["paginas"], primeira["contratos_gravados"], primeira["dias"]) == (3, 1200, [DIA])
+    assert (primeira["faltam_dias"], primeira["janela_dias"], primeira["fim"]) == (1, 363, False)
+    assert primeira["erros"] == [] and primeira["erro"] is None
+
+    segunda = historico(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=15), memoria)
+    assert (segunda["paginas"], segunda["contratos_gravados"], segunda["dias"]) == (1, 300, ["2026-12-03"])
+    assert (segunda["faltam_dias"], segunda["fim"]) == (0, True)
+
+    antes = len(fonte.urls)
+    terceira = historico(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=30), memoria)
+    assert len(fonte.urls) == antes  # o histórico fechou: a rodada sai sem pedir página ao Portal
+    assert (terceira["paginas"], terceira["contratos_gravados"], terceira["fim"]) == (0, 0, True)
+    # o robô só pede a lista de contratos, e não grava compra, evento nem cursor das compras
+    assert all("/v1/contratos?" in url for url in fonte.urls)
+    assert publicador.entradas == [] and armazem.ler("estado/pncp_publicacao_8.json") is None
+    assert len(memoria.publicacoes) == 1500
+
+
+def test_o_robo_de_historico_continua_da_pagina_em_que_o_leitor_parou(tmp_path):
+    armazem, publicador, _ = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_contratos_completos(memoria, AGORA, DIA)
+    fonte = FonteFalsa([contrato(n) for n in range(1700)])  # 4 páginas de 500
+    do_leitor = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=2)
+    ler_contratos(do_leitor, fonte, armazem, publicador, AGORA, memoria)  # o leitor de 15 minutos parou na página 2
+    antes = len(fonte.urls)
+
+    cfg = laco.Config(grava_publicacao=True, paginas_contratos=2)
+    primeira = historico(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=15), memoria)
+    assert paginas_de(fonte.urls[antes:]) == [2, 3]  # continua do cursor que o leitor guardou, sem voltar à página 1
+    assert (primeira["paginas"], primeira["contratos_gravados"], primeira["faltam_dias"]) == (2, 500, 1)
+    assert (primeira["dia_em_leitura"], primeira["pagina"], primeira["total_paginas_do_dia"]) == (DIA, 3, 4)
+
+    antes = len(fonte.urls)
+    segunda = historico(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=30), memoria)
+    assert paginas_de(fonte.urls[antes:]) == [3, 4]
+    assert (segunda["contratos_gravados"], segunda["faltam_dias"], segunda["dia_em_leitura"], segunda["fim"]) == (
+        200, 0, None, True)
+    assert len(memoria.publicacoes) == 1700
+
+
+def test_portal_fora_no_meio_do_historico_guarda_o_lote_anterior_e_a_rodada_seguinte_continua(tmp_path, monkeypatch):
+    monkeypatch.setattr(laco, "LOTE_RELEITURA", 2)
+    armazem, publicador, _ = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_contratos_completos(memoria, AGORA, DIA)
+    fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})  # 5 páginas de 500, e a página 4 responde 503
+    cfg = laco.Config(grava_publicacao=True, paginas_contratos=40)
+
+    primeira = historico(cfg, fonte, armazem, publicador, AGORA, memoria)
+    assert (primeira["contratos_gravados"], primeira["dia_em_leitura"], primeira["pagina"]) == (1500, DIA, 3)
+    assert "pagina 4" in primeira["erro"] and primeira["erros"] == []  # o Portal fora não vira erro da função
+    assert arm.ler_json(armazem, CHAVE_CONTRATOS)["cursores"][DIA]["pagina"] == 3
+
+    fonte.fora.clear()
+    antes = len(fonte.urls)
+    segunda = historico(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=15), memoria)
+    assert paginas_de(fonte.urls[antes:]) == [3, 4, 4, 5]  # dois lotes de 2 páginas, do cursor em diante
+    assert (segunda["contratos_gravados"], segunda["erro"], segunda["fim"]) == (700, None, True)
+    assert len(memoria.publicacoes) == 2200
+
+
+def test_com_o_robo_ligado_o_leitor_e_o_robo_nao_disputam_cursor(tmp_path):
+    armazem, publicador, gravador = pecas(tmp_path)
+    memoria = leitor.BancoMemoria()
+    marcar_completos(memoria, AGORA)
+    marcar_contratos_completos(memoria, AGORA, DIA)
+    fonte = FonteDasDuas([item(n, "2026-12-08") for n in range(3)], [contrato(n) for n in range(700)])
+    # o leitor como o Terraform o deixa com o robô ligado: a chave dos contratos em 0
+    do_leitor = laco.config_do_ambiente({"CARGA_GRAVA_PUBLICACAO": "1", "CARGA_GRAVA_CONTRATOS": "0"})
+    resultado = laco.rodar(do_leitor, cliente_de(fonte), armazem, publicador, AGORA, registrar=lambda _: None,
+                           gravador=gravador, banco=memoria)
+    assert resultado["erros"] == [] and "contratos" not in resultado and len(gravador.linhas) == 3
+    assert not fonte.pediu_contratos() and armazem.ler(CHAVE_CONTRATOS) is None  # o leitor não toca no cursor do robô
+
+    das_compras = ("estado/pncp_publicacao_8.json", arm.chave_releitura("publicacao", 8))
+    cursores_antes = {chave: armazem.ler(chave) for chave in das_compras}
+    assert cursores_antes["estado/pncp_publicacao_8.json"] is not None
+    antes = len(fonte.urls)
+    resumo = historico(laco.Config(grava_publicacao=True, paginas_contratos=40), fonte, armazem, publicador, AGORA,
+                       memoria)
+    assert resumo["contratos_gravados"] == 700 and all("/v1/contratos?" in url for url in fonte.urls[antes:])
+    assert {chave: armazem.ler(chave) for chave in das_compras} == cursores_antes  # o robô não toca nos das compras
+    assert armazem.ler(CHAVE_CONTRATOS) is not None and len(gravador.linhas) == 3
+
+
+def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_desligar():
+    terraform = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
+    historico_tf = (terraform / "historico.tf").read_text(encoding="utf-8")
+    funcao = re.search(r'resource "aws_lambda_function" "historico" \{(.+?)\n\}', historico_tf, re.DOTALL).group(1)
+    assert 'command = ["carga_mapa.laco.handler_historico"]' in funcao and re.search(r"timeout\s*=\s*900\b", funcao)
+    assert "image_uri     = var.imagem_laco_uri" in funcao  # a mesma imagem do leitor
+    assert "CARGA_PAGINAS_CONTRATOS = tostring(var.paginas_historico_contratos)" in funcao
+    assert "CARGA_GRAVA_CONTRATOS" not in funcao  # o robô lê contrato pela entrada dele, sem a chave do laço
+    relogio = re.search(r'resource "aws_scheduler_schedule" "historico" \{(.+?)\n\}', historico_tf, re.DOTALL).group(1)
+    assert 'schedule_expression = "rate(15 minutes)"' in relogio and "maximum_retry_attempts = 0" in relogio
+    assert 'state               = local.historico_ligado ? "ENABLED" : "DISABLED"' in relogio
+    assert "historico_ligado = var.historico_contratos_ligado" in historico_tf
+    variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "historico_contratos_ligado" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
+    assert re.search(r'variable "paginas_historico_contratos" \{[^}]*default\s*=\s*40\b', variaveis, re.DOTALL)
+    assert laco.MARGEM_HISTORICO_MS == 90_000  # a rodada de 900 s para de pedir página 90 s antes do fim
+    # a rodada que falha não é repetida pela Lambda, e o papel do relógio chama a função do robô
+    laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
+    assert "historico = aws_lambda_function.historico[0].function_name" in laco_tf
