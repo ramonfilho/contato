@@ -1000,3 +1000,82 @@ def test_imagem_da_varredura_instala_o_pdftotext_que_o_leitor_do_pncp_chama():
     assert all(re.search(r"apt-get update\s+&&\s+apt-get install", comando) for comando in comandos)
     # a Lambda do laço não lê edital e continua sem pacote do sistema
     assert "apt-get" not in _alvo_do_dockerfile("laco")
+
+
+# ---------- a queda do Portal no meio do lote (09/12/2026) ----------
+
+
+def cliente_que_volta(fonte: FonteQueCai, pausas: list[float], volta_na: int = 1) -> pncp.Cliente:
+    """O cliente do teste que anota as pausas do laço. O Portal volta a responder na pausa de número volta_na."""
+    relogio = iter(range(10_000_000))
+
+    def dormir(segundos: float) -> None:
+        if segundos == laco.PAUSA_TENTATIVA_S:
+            pausas.append(segundos)
+            if len(pausas) >= volta_na:
+                fonte.fora.clear()
+
+    return pncp.Cliente(buscar=fonte, dormir=dormir, relogio=lambda: next(relogio) * 0.001)
+
+
+def test_ler_novos_com_parcial_devolve_o_que_leu_antes_da_queda_e_sem_avanco_o_erro_sobe():
+    fonte = FonteQueCai(compras_do_dia("2026-11-12", 230), fora={4})
+    with pytest.raises(pncp.FonteFora):  # sem parcial, a queda na página 4 joga fora as páginas 1 a 3
+        laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, None)
+    lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, None, parcial=True)
+    assert (len(lido["novos"]), lido["cursor"]["pagina"], lido["fim"], lido["paginas"]) == (150, 3, False, 3)
+    assert "pagina 4" in lido["erro"]
+    with pytest.raises(pncp.FonteFora):  # do cursor em diante a leitura não anda, e o erro sobe
+        laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, lido["cursor"], parcial=True)
+    fonte.fora.clear()
+    resto = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, lido["cursor"], parcial=True)
+    assert (len(resto["novos"]), resto["fim"], resto["erro"]) == (80, True, None)
+
+
+def test_reserva_guarda_as_paginas_lidas_quando_o_portal_cai_no_meio_do_lote(tmp_path):
+    fonte = FonteQueCai(compras_do_dia("2026-11-12", 430, abertas=430), fora={5})  # 9 páginas, e a 5 responde 503
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    pausas, linhas = [], []
+    resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_que_volta(fonte, pausas, volta_na=99), armazem,
+                                 publicador, AGORA, None, registrar=linhas.append)
+    resumo = resultado["modalidades"][0]
+    dia = resumo["dias"][0]
+    # as páginas 1 a 4 do lote de 10 viraram evento e cursor, em vez de se perderem com a queda na página 5
+    assert (dia["pagina"], dia["itens"], dia["eventos"], dia["fim"]) == (4, 200, 200, False)
+    assert arm.ler_json(armazem, CHAVE_RESERVA)["cursores"]["2026-11-12"]["pagina"] == 4
+    assert "pagina 5" in dia["erro"] and "pagina 5" in json.loads(linhas[0])["erro"]
+    # a página 5 ganhou 2 tentativas a mais, e a rodada que andou não termina como erro
+    assert (pausas, dia["novas_tentativas"]) == ([laco.PAUSA_TENTATIVA_S] * 2, 2)
+    assert resumo["sem_avanco"] == [] and laco.falha_da_reserva(resultado) is None
+
+    fonte.fora.clear()
+    resultado, segunda = reserva(fonte, armazem, publicador)
+    assert (segunda["dias"][0]["da_pagina"], segunda["fim"], segunda["itens"]) == (4, True, 230)
+    chaves = chaves_dos_eventos(publicador)
+    assert len(chaves) == 430 and len(set(chaves)) == 430  # o lote parcial e a retomada não repetiram evento
+
+
+def test_reserva_tenta_de_novo_a_pagina_que_falhou_e_fecha_o_dia_na_mesma_chamada(tmp_path):
+    fonte = FonteQueCai(compras_do_dia("2026-11-12", 430, abertas=430), fora={5})
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    pausas = []
+    resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_que_volta(fonte, pausas, volta_na=1), armazem,
+                                 publicador, AGORA, None, registrar=lambda s: None)
+    resumo = resultado["modalidades"][0]
+    dia = resumo["dias"][0]
+    assert (dia["fim"], dia["itens"], dia["erro"], resumo["faltam"]) == (True, 430, None, [])
+    assert pausas == [laco.PAUSA_TENTATIVA_S] and laco.falha_da_reserva(resultado) is None
+    chaves = chaves_dos_eventos(publicador)
+    assert len(chaves) == 430 and len(set(chaves)) == 430
+
+
+def test_reserva_que_nao_anda_nenhuma_pagina_so_vira_erro_depois_das_duas_tentativas_a_mais(tmp_path):
+    fonte = FonteQueCai(compras_do_dia("2026-11-12", 430, abertas=430), fora={1})
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    pausas = []
+    resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_que_volta(fonte, pausas, volta_na=99), armazem,
+                                 publicador, AGORA, None, registrar=lambda s: None)
+    resumo = resultado["modalidades"][0]
+    assert pausas == [laco.PAUSA_TENTATIVA_S] * laco.TENTATIVAS_A_MAIS == [20.0, 20.0]
+    assert (resumo["sem_avanco"], resumo["itens"], publicador.entradas) == ([ONTEM], 0, [])
+    assert "sem avanco" in laco.falha_da_reserva(resultado) and "pagina 1" in laco.falha_da_reserva(resultado)
