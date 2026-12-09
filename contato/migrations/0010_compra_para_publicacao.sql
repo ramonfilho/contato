@@ -1,0 +1,28 @@
+-- Migração 0010 (09/12/2026): as compras que só existem na tabela antiga compra entram na tabela publicacao.
+--
+-- A tabela compra recebe as compras do Portal Nacional desde 16/11/2026, e a tabela publicacao só começou a receber em
+-- 08/12/2026, às 15:23. O retrato de 09/12/2026 (analises/contagens/compras_so_na_tabela_antiga.py) achou 3.261 compras
+-- só na antiga, todas de dispensa (modalidade 8), publicadas de 16/11 a 08/12/2026. Delas, 2.857 são dos dias 07 e
+-- 08/12 e foram lidas antes de a gravação na tabela nova começar. As outras 404 são de dias em que a tabela nova já
+-- tem o total que o Portal lista hoje: o Portal listava essas compras quando elas foram lidas e, pelo registro de
+-- leitura, deixou de listar. Nenhuma das 3.261 tinha valor negativo nem número de controle fora do padrão.
+--
+-- A cópia só insere. Ela não apaga nem altera linha da tabela compra, e não mexe na publicação que a tabela nova já
+-- tem. Cada coluna da compra vai para a coluna de mesmo nome, a fonte é pncp e a etapa é compra, porque a tabela antiga
+-- só guarda compra do Portal Nacional. A coluna que a tabela antiga não tem (esfera, poder, situação, valor final e as
+-- outras) fica nula, e cancelada fica com o padrão da tabela (0), porque a antiga nunca guardou a situação da compra.
+-- A compra que o Portal ainda lista é completada pela releitura, que regrava a linha inteira pela mesma chave.
+-- A compra com valor negativo ou com número de controle vazio fica de fora, porque a tabela nova recusa os dois.
+-- Rodar de novo não copia nada. A linha copiada fica sem marca de produto até o recálculo (contato/marca.py) ou a
+-- releitura passar por ela.
+
+INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, uf, ibge, municipio, modalidade, modo_disputa,
+                        objeto, valor_estimado, publicada_em, abre_em, encerra_em, link_origem, lido_em, atualizado_em)
+SELECT 'pncp', c.numero_controle, 'compra', c.cnpj_orgao, c.orgao, c.uf, c.ibge, c.municipio, c.modalidade,
+       c.modo_disputa, c.objeto, c.valor_estimado, c.publicada_em, c.abre_em, c.encerra_em, c.link_origem, c.lido_em,
+       c.atualizado_em
+FROM compra c
+WHERE c.numero_controle <> ''
+  AND (c.valor_estimado IS NULL OR c.valor_estimado >= 0)
+  AND NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.fonte = 'pncp' AND p.chave_origem = c.numero_controle)
+ON CONFLICT (fonte, chave_origem) DO NOTHING;

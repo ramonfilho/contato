@@ -36,7 +36,7 @@ As dezessete operações:
    tabela publicacao, quantas nas duas e quantas só em cada uma, pela chave da compra no Portal.
 14- situacao_do_orgao.consultar: {"produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa",
    "depois_de", "limite"}, todos opcionais. Só lê: uma linha por órgão e por produto que a empresa vende àquele tipo de
-   órgão, com uma de seis situações (tem, vence, licitando, contrato_vencido, sem_evidencia, nao_lido_ainda), as
+   órgão, com uma de seis situações (tem, vence, comprando_agora, contrato_vencido, sem_evidencia, nao_lido_ainda), as
    publicações que a explicam, quem assinou e quais fontes já foram lidas (contato/situacao.py). O contrato com
    evidência pacote, sem_ia ou servico_de_gente não define a situação e, enquanto vale, volta em criterio_de_prioridade_baixa. proxima
    entra como depois_de.

@@ -1,6 +1,6 @@
 -- 0009_situacao_do_orgao.sql: o que a consulta da situação de cada órgão com cada produto pede ao banco (09/12/2026).
 -- A consulta (contato/situacao.py) junta a marca de produto, a publicação e o mapa de órgãos e responde uma de seis
--- situações por órgão e por produto: tem, vence em até 120 dias, licitando, contrato vencido, sem evidência ou não
+-- situações por órgão e por produto: tem, vence em até 120 dias, comprando agora, contrato vencido, sem evidência ou não
 -- lido ainda. Ela é calculada a cada leitura, e nada dela fica guardado. Esta migração traz só o que faltava ao banco:
 -- 1- o índice no fim da vigência, para achar o contrato que está perto do fim ou já venceu.
 -- 2- o índice na etapa e no tipo do documento, para a contagem das publicações por tipo não ler a tabela inteira.
