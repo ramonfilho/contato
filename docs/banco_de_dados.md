@@ -16,7 +16,7 @@ Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde 
 6- `conta_envio` guarda as nossas contas. `mensagem` guarda o que sai por uma porta, `resposta` guarda o que volta e `bloqueio` guarda quando uma plataforma travou uma conta nossa.
 7- `nao_contatar` guarda o hash de quem pediu para sair, e o envio confere essa tabela antes de toda mensagem, nos dois bancos.
 8- `varredura` guarda a busca de contatos da tarefa 6.3. `post_instagram`, `interacao_instagram` e `seguidores_dia` guardam o aquecimento do Instagram da tarefa 3.9: os posts, o que seguimos, curtimos, comentamos e respondemos, e a curva de seguidores por dia.
-9- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `compra` guarda cada compra que o laço do PNCP leu (desde a versão 3).
+9- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `compra` guardou cada compra que o laço do PNCP leu da versão 3 à 10, e a versão 11 (10/12/2026) a apaga, porque a `publicacao` guarda as mesmas compras.
 10- As visões `destino`, `heartbeat`, `calendario_cidade` e `gargalo` são consultas prontas com nome de tabela, que não guardam dado nenhum.
 
 ### 1.2 O diagrama das ligações
@@ -50,7 +50,7 @@ erDiagram
     runs ||--o{ interacao_instagram : "rodada que fez"
 ```
 
-Ficam fora do diagrama as tabelas sem ligação: `nao_contatar` (só hash, de propósito), `meta`, `schema_version` e `compra` (o órgão da compra pode estar fora da tabela `orgao`, ficha de `compra`). A resposta que chegou sem casar não tem seta: ela é apagada pelo gatilho `porta_apaga_resposta_solta` quando a porta do mesmo endereço é apagada (ficha de `resposta`). O mesmo gatilho apaga o rastro do aquecimento com um perfil de Instagram apagado, que também não tem seta (`interacao_instagram.perfil` é texto).
+Ficam fora do diagrama as tabelas sem ligação: `nao_contatar` (só hash, de propósito), `meta` e `schema_version`. A resposta que chegou sem casar não tem seta: ela é apagada pelo gatilho `porta_apaga_resposta_solta` quando a porta do mesmo endereço é apagada (ficha de `resposta`). O mesmo gatilho apaga o rastro do aquecimento com um perfil de Instagram apagado, que também não tem seta (`interacao_instagram.perfil` é texto).
 
 ### 1.3 O caminho de uma mensagem, em entrada, processamento e saída
 
@@ -712,44 +712,9 @@ INSERT INTO seguidores_dia (conta_id, dia, seguidores, seguindo, posts, lido_em)
 VALUES (2, '2026-11-18', 37, 60, 2, '2026-11-18T16:30:00-03:00');
 ```
 
-### `compra`
-
-**O que guarda:** uma linha por compra que o laço do PNCP leu (o portal nacional das compras públicas, consultado de 15 em 15 minutos por `carga_mapa/laco.py` desde 13/11/2026). Os campos são os mesmos do evento `compra.aberta`, e a linha entra para toda compra lida, aberta ou não.
-
-- **Chave:** `numero_controle` (PK), o número de controle do PNCP. Ler a mesma compra de novo troca os campos pelos novos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura (era o `gravar` de `contato/compra.py`, retirado em 10/12/2026).
-- **Sem chave estrangeira, de propósito:** o PNCP publica compra de qualquer órgão do Brasil, federal, estadual ou municipal, e a tabela `orgao` só tem os órgãos que a carga do mapa grava. `cnpj_orgao` e `ibge` guardam o que o PNCP escreveu, e a ligação com `orgao` e `municipio` é por valor, com `LEFT JOIN`.
-- **As horas:** o PNCP manda a hora de Brasília sem fuso, e o laço acrescenta o `-03:00` antes de gravar. Hora que não é data e hora válida entra nula.
-- **Escreve:** ninguém desde 10/12/2026. De 16/11 a 10/12/2026 escrevia o laço do PNCP, pela operação `compras.gravar` da Lambda banco, que saiu junto. As mesmas compras ficam na tabela `publicacao`. **Lê:** ainda ninguém. O sinal de compra (tarefa 6 da captação) vai ler daqui.
-
-| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
-|---|---|---|---|---|
-| `numero_controle` | TEXT | O número de controle da compra no PNCP | `11111111000111-1-000123/2026` | obrigatório, único |
-| `cnpj_orgao` | TEXT | O CNPJ do órgão, como o PNCP escreveu | `11111111000111` | texto, ou nulo |
-| `orgao` | TEXT | A razão social do órgão no PNCP | `MUNICIPIO DE EXEMPLOPOLIS` | texto, ou nulo |
-| `uf` | TEXT | A UF da unidade que publicou | `MG` | texto, ou nulo |
-| `ibge` | TEXT | O código IBGE da cidade da unidade que publicou | `3106200` | texto, ou nulo |
-| `municipio` | TEXT | O nome da cidade da unidade que publicou | `Exemplópolis` | texto, ou nulo |
-| `modalidade` | INTEGER | O código da modalidade no PNCP | `8` | `8` é dispensa, ou nulo |
-| `modo_disputa` | TEXT | O modo de disputa, como o PNCP escreveu | `Dispensa Com Disputa` | texto, ou nulo |
-| `objeto` | TEXT | O que o órgão quer comprar | `Contratação de sistema de atendimento ao cidadão` | texto, ou nulo |
-| `valor_estimado` | REAL | O valor total estimado, em reais | `48000.0` | número, ou nulo |
-| `publicada_em` | TEXT | Quando a compra entrou no PNCP | `2026-11-16T10:12:31-03:00` | data e hora, ou nulo |
-| `abre_em` | TEXT | Quando a compra começa a aceitar proposta | `2026-11-17T08:00:00-03:00` | data e hora, ou nulo |
-| `encerra_em` | TEXT | Quando a compra para de aceitar proposta (nula na dispensa sem disputa) | `2026-11-20T08:00:00-03:00` | data e hora, ou nulo |
-| `link_origem` | TEXT | O endereço da compra no sistema onde o órgão publicou | `https://exemplopolis.mg.gov.br/compras/123` | texto, ou nulo |
-| `lido_em` | TEXT | A primeira gravação pelo laço | `2026-11-16T10:15:04-03:00` | data e hora, obrigatório |
-| `atualizado_em` | TEXT | A última gravação pelo laço | `2026-11-16T10:15:04-03:00` | data e hora, obrigatório |
-
-```sql
-INSERT INTO compra (numero_controle, cnpj_orgao, orgao, uf, ibge, municipio, modalidade, modo_disputa, objeto,
-                    valor_estimado, publicada_em, abre_em, encerra_em, link_origem, lido_em, atualizado_em)
-VALUES ('11111111000111-1-000123/2026', '11111111000111', 'MUNICIPIO DE EXEMPLOPOLIS', 'MG', '3106200', 'Exemplópolis', 8,
-        'Dispensa Com Disputa', 'Contratação de sistema de atendimento ao cidadão', 48000.0,
-        '2026-11-16T10:12:31-03:00', '2026-11-17T08:00:00-03:00', '2026-11-20T08:00:00-03:00',
-        'https://exemplopolis.mg.gov.br/compras/123', '2026-11-16T10:15:04-03:00', '2026-11-16T10:15:04-03:00');
-```
-
 ### `publicacao`
+
+A tabela antiga `compra` (migração 0003), que guardou as compras do PNCP de 16/11 a 10/12/2026, foi apagada pela migração 0011. As mesmas compras ficam aqui, com a etapa `compra`, e a 0011 só apaga quando toda compra da tabela antiga está nesta tabela.
 
 **O que guarda:** uma linha por compra, contrato ou ata de registro de preços (o contrato que fixa preço para compras futuras), de qualquer fonte e de qualquer assunto. Nasceu na migração 0006, em 08/12/2026, e o laço do PNCP grava nela cada compra por dispensa que lê, em paralelo com a tabela `compra`, quando a chave `CARGA_GRAVA_PUBLICACAO` da função está ligada.
 

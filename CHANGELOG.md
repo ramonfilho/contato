@@ -2,6 +2,12 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 10/12/2026 (branch apaga-tabela-compra)
+
+- A migração 0011 apaga a tabela antiga `compra`. Ela só apaga quando toda compra da tabela está na `publicacao`,
+  e não toca em nenhuma linha da `publicacao`. Saem junto a operação `compras.comparar_com_publicacao`, o estudo
+  `compras_so_na_tabela_antiga.py` e a permissão do usuário restrito na tabela.
+
 ## Sem tag, 10/12/2026 (branch leitor-larga-tabela-compra)
 
 - O leitor de 15 minutos deixa de gravar cada compra na tabela antiga `compra`. A compra lida vai só para a tabela

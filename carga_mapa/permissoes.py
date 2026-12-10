@@ -5,7 +5,7 @@
 Entrada: a URL do dono (contato_admin), lida do Keychain pelo contato.segredos, e o nome do usuário restrito (o padrão é
 contato_lambda, o da URL do Parameter Store /contato/venda/banco_url, que o contêiner da varredura recebe).
 O que acontece: leitura, inserção e atualização nas tabelas que a carga das fontes grava (municipio, orgao, pessoa,
-porta e meta), na compra, na publicacao, na leitura_fonte e na publicacao_produto, que o laço do PNCP grava pela
+porta e meta), na publicacao, na leitura_fonte e na publicacao_produto, que o laço do PNCP grava pela
 Lambda banco com o mesmo usuário, e o esquema derivado, onde
 o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
 public. Rodar de novo não muda nada.
@@ -17,11 +17,11 @@ import sys
 
 from psycopg import sql
 
-# compra: o laço do PNCP, desde 16/11/2026. publicacao e leitura_fonte: a tabela única e o registro de leitura da
+# A tabela compra saiu da lista em 10/12/2026, com a migração 0011, que a apaga. publicacao e leitura_fonte: a tabela única e o registro de leitura da
 # migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
 # publicacao_produto: a marca de produto da migração 0008, que a Lambda banco grava junto com a publicação.
 # conferencia_de_prorrogacao: a releitura do contrato perto do fim, da migração 0009, gravada pela Lambda banco.
-ESCRITA = ("municipio", "orgao", "pessoa", "porta", "meta", "compra", "publicacao", "leitura_fonte",
+ESCRITA = ("municipio", "orgao", "pessoa", "porta", "meta", "publicacao", "leitura_fonte",
            "publicacao_produto", "conferencia_de_prorrogacao")
 ESQUEMA_DERIVADO = "derivado"
 

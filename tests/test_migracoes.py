@@ -130,12 +130,13 @@ def test_banco_do_zero_da_a_versao_9_e_pessoa_exige_um_lugar_so(banco_url):
     0006 (08/12/2026) cria a tabela publicacao e o registro de leitura. A 0007 (08/12/2026) põe na publicacao as três
     colunas do contrato, e a 0008 (08/12/2026) cria a tabela publicacao_produto, a marca de produto. A 0009
     (09/12/2026) cria a conferência de prorrogação e os dois índices que a consulta da situação do órgão usa. A 0010
-    (09/12/2026) copia para a publicacao as compras que só existem na tabela compra."""
+    (09/12/2026) copia para a publicacao as compras que só existem na tabela compra, e a 0011 (10/12/2026) apaga a
+    tabela compra."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 10
+    assert db.versao_atual(con) == 11
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
     assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal", "mensagem_produto", "publicacao",
-                     "publicacao_contrato", "publicacao_produto", "situacao_do_orgao", "compra_para_publicacao"]
+                     "publicacao_contrato", "publicacao_produto", "situacao_do_orgao", "compra_para_publicacao", "apaga_compra"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
@@ -184,8 +185,8 @@ def test_a_0005_poe_o_produto_na_mensagem_que_ja_existe_sem_mudar_a_linha(banco_
             "VALUES (1, '11111111000111', 'email', 'atendimento@exemplo.mg.gov.br', 'atendimento', 'receita')"
         )
         con.execute(insere.format(coluna="", valor=""), (1, "a" * 64))
-    assert db.migrar(con) == [5, 6, 7, 8, 9, 10]  # da 0006 à 0010 vêm junto: migrar aplica todas as pendentes
-    assert db.versao_atual(con) == 10
+    assert db.migrar(con) == [5, 6, 7, 8, 9, 10, 11]  # da 0006 à 0011 vêm junto: migrar aplica todas as pendentes
+    assert db.versao_atual(con) == 11
     assert tuple(con.execute("SELECT produto, texto, estado FROM mensagem WHERE id = 1").fetchone()) == (None, "Bom dia.", "fila")
     with db.escrever(con):
         con.execute(insere.format(coluna=", produto", valor=", 'camara'"), (2, "b" * 64))
@@ -325,12 +326,54 @@ def test_visoes_de_batimento_calendario_e_gargalo(banco_url):
     con.close()
 
 
-def test_migracao_0010_copia_para_a_publicacao_so_a_compra_que_falta_e_nao_mexe_na_tabela_compra(banco_url):
+def _banco_ate_a_versao(banco_url, tmp_path, versao: int):
+    """O banco com as migrações só até a versão pedida, como ele estava na nuvem antes da migração seguinte."""
+    antigas = tmp_path / "migrations"
+    antigas.mkdir()
+    for _numero, _nome, arquivo in db.listar_migracoes()[:versao]:
+        (antigas / arquivo.name).write_text(arquivo.read_text(encoding="utf-8"), encoding="utf-8")
+    con = db.conectar("venda", banco_url, pasta_migracoes=antigas)
+    assert db.versao_atual(con) == versao
+    return con
+
+
+def test_migracao_0011_apaga_a_tabela_compra_so_quando_toda_compra_dela_esta_na_publicacao(banco_url, tmp_path):
+    """A 0011 recusa apagar enquanto uma compra da tabela antiga não está na publicacao, e a recusa deixa o banco como
+    estava. Com tudo na publicacao ela apaga a tabela compra e não toca em nenhuma linha da publicacao."""
+    con = _banco_ate_a_versao(banco_url, tmp_path, 10)
+    hora = "2026-12-07T10:00:00-03:00"
+    numeros = ("11111111000111-1-000001/2026", "11111111000111-1-000002/2026")
+    na_publicacao = ("INSERT INTO publicacao (fonte, chave_origem, etapa, objeto, lido_em, atualizado_em) "
+                     "VALUES ('pncp', %s, 'compra', 'Compra de papel', %s, %s)")
+    with db.escrever(con):
+        for numero in numeros:
+            con.execute("INSERT INTO compra (numero_controle, objeto, lido_em, atualizado_em) "
+                        "VALUES (%s, 'Compra de papel', %s, %s)", (numero, hora, hora))
+        con.execute(na_publicacao, (numeros[0], hora, hora))
+    with pytest.raises(Exception, match="1 compras dela nao estao na publicacao"):
+        db.migrar(con)
+    if con.in_transaction:
+        con.execute("ROLLBACK")
+    assert db.versao_atual(con) == 10
+    assert con.execute("SELECT COUNT(*) FROM compra").fetchone()[0] == 2  # a recusa não apagou nada
+    with db.escrever(con):
+        con.execute(na_publicacao, (numeros[1], hora, hora))
+    antes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
+    assert db.migrar(con) == [11]
+    assert db.versao_atual(con) == 11
+    assert con.execute("SELECT to_regclass('compra')").fetchone()[0] is None  # a tabela antiga saiu
+    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")] == antes
+    assert len(antes) == 2
+    con.close()
+
+
+def test_migracao_0010_copia_para_a_publicacao_so_a_compra_que_falta_e_nao_mexe_na_tabela_compra(banco_url, tmp_path):
     """A 0010 copia a compra que só existe na tabela compra, com as colunas de mesmo nome, a fonte pncp e a etapa compra.
 
     A compra que a publicacao já tem fica como a releitura deixou, a compra com valor negativo fica de fora (a tabela
-    nova recusa o valor), a tabela compra sai igual e rodar de novo não copia nada."""
-    con = db.conectar("venda", banco_url)
+    nova recusa o valor), a tabela compra sai igual e rodar de novo não copia nada. O banco do teste para na versão
+    10, porque a 0011 apaga a tabela compra."""
+    con = _banco_ate_a_versao(banco_url, tmp_path, 10)
     lida, relida = "2026-12-07T10:00:00-03:00", "2026-12-08T16:00:00-03:00"
     compras = [("11111111000111-1-000001/2026", "Compra de papel", 100.0),
                ("11111111000111-1-000002/2026", "Compra de caneta", 50.0),
