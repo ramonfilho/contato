@@ -18,9 +18,9 @@ As vinte e uma operações:
    plano). Ela faz o que o molde (contato/jobs/base.py) faz com o job vazio do launchd: com a chave pausado em meta não
    grava nada, e sem ela grava em runs uma linha do job vazio, estado ok e 0 itens, que a visão heartbeat lê como
    batimento. Não chama modelo, não lê rede e não recebe campo. O resultado é o run_id e a hora, ou o motivo da pausa.
-7- compras.gravar: {"compras": [...]}, as compras que o laço do PNCP leu (carga_mapa/laco.py), com os campos de
-   contato.compra.CAMPOS, até 500 por pedido. Todas entram numa transação, e o resultado é {"gravadas": n}.
-8- publicacoes.gravar: {"publicacoes": [...]}, as mesmas compras na tabela única publicacao (migração 0006), com os
+7- (retirada em 10/12/2026) compras.gravar gravava na tabela antiga compra as compras que o laço do PNCP leu. O laço
+   deixou de chamá-la, porque a tabela publicacao (operação 8) guarda as mesmas compras.
+8- publicacoes.gravar: {"publicacoes": [...]}, as compras que o laço do PNCP leu, na tabela única publicacao (migração 0006), com os
    campos de contato.publicacao.CAMPOS, até 500 por pedido, numa transação. O resultado é {"gravadas": n}.
 9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela leitura_fonte), com os campos de
    contato.publicacao.CAMPOS_LEITURA. O banco conta as publicações gravadas de cada dia na hora de escrever, e o
@@ -65,11 +65,11 @@ import re
 import sys
 import uuid
 
-from contato import (__version__, compra, compra_aberta, config, contrato_potencial, db, medicao, prorrogacao, publicacao,
+from contato import (__version__, compra_aberta, config, contrato_potencial, db, medicao, prorrogacao, publicacao,
                      registro, situacao)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
-OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento", "compras.gravar",
+OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "compras.comparar_com_publicacao", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
@@ -140,10 +140,6 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"run_id"}:
             raise EventoInvalido("runs.ler recebe so o campo run_id")
         return registro.ler(con, argumentos["run_id"])
-    if op == "compras.gravar":
-        if set(argumentos) != {"compras"}:
-            raise EventoInvalido("compras.gravar recebe so o campo compras")
-        return {"gravadas": compra.gravar(con, argumentos["compras"])}
     if op == "publicacoes.gravar":
         # marcar é opcional e só vem como false, quando a chave CARGA_GRAVA_MARCA do laço está desligada. Sem o campo a
         # marca de produto é gravada junto, e a falha dela volta em erro_marca sem impedir a publicação.

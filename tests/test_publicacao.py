@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from carga_mapa import armazem as arm  # noqa: E402
-from carga_mapa import compra, evento, laco, permissoes, pncp  # noqa: E402
+from carga_mapa import evento, laco, permissoes, pncp  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import db, publicacao  # noqa: E402
 from contato.lambdas import banco  # noqa: E402
@@ -152,10 +152,10 @@ def test_o_leitor_manda_os_campos_que_o_banco_confere_e_a_permissao_cobre_as_tab
     assert {"publicacao", "leitura_fonte"} <= set(permissoes.ESCRITA)
 
 
-# ---------- o laço: a gravação em paralelo, o registro e a releitura ----------
+# ---------- o laço: a gravação, o registro e a releitura ----------
 
 def pecas(tmp_path):
-    return arm.ArmazemPasta(str(tmp_path)), evento.PublicadorMemoria(), compra.GravadorMemoria()
+    return arm.ArmazemPasta(str(tmp_path)), evento.PublicadorMemoria()
 
 
 def marcar_completos(memoria: leitor.BancoMemoria, agora: datetime, *menos: str) -> None:
@@ -177,24 +177,22 @@ def test_o_dia_completo_tem_98_por_cento_do_total_da_fonte():
     assert fechados[:2] == ["2026-12-05", "2026-12-04"] and fechados[-1] == "2026-11-08" and len(fechados) == 28
 
 
-def test_rodada_grava_compra_e_publicacao_em_paralelo_e_o_registro_dos_dias_abertos(tmp_path):
+def test_rodada_grava_a_publicacao_e_o_registro_dos_dias_abertos(tmp_path):
     itens = ([item(n, "2026-12-08") for n in range(3)] + [item(n, "2026-12-07") for n in range(10, 12)]
              + [item(20, "2026-12-06")])
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     cfg = laco.Config(grava_publicacao=True)
     fonte = FonteFalsa(itens)
-    resumo = laco.rodar_modalidade(cfg, 8, cliente_de(fonte), armazem, publicador, AGORA, gravador=gravador,
-                                   banco=memoria)
+    resumo = laco.rodar_modalidade(cfg, 8, cliente_de(fonte), armazem, publicador, AGORA, banco=memoria)
     assert resumo["fim"] is True
-    assert (resumo["novos"], resumo["gravadas"], resumo["publicacoes"]) == (6, 6, 6)
-    assert {linha["numero_controle"] for linha in gravador.linhas} == {chave for _, chave in memoria.publicacoes}
+    assert (resumo["novos"], resumo["publicacoes"]) == (6, 6)
     registro = {pedaco: (linha["total_fonte"], linha["total_gravado"])
                 for (_, _, pedaco), linha in memoria.leituras.items()}
     assert registro == {"2026-12-08": (3, 3), "2026-12-07": (2, 2), "2026-12-06": (1, 1)}
     # a rodada seguinte não acha compra nova e o registro continua dizendo o total do dia
     resumo = laco.rodar_modalidade(cfg, 8, cliente_de(fonte), armazem, publicador, AGORA + timedelta(minutes=15),
-                                   gravador=gravador, banco=memoria)
+                                   banco=memoria)
     assert (resumo["novos"], resumo["publicacoes"]) == (0, 0)
     assert memoria.leituras[("pncp", "compra/8", "2026-12-08")]["total_gravado"] == 3
 
@@ -202,11 +200,10 @@ def test_rodada_grava_compra_e_publicacao_em_paralelo_e_o_registro_dos_dias_aber
 def test_sem_a_chave_o_laco_nao_toca_a_tabela_nova_nem_rele(tmp_path):
     assert laco.config_do_ambiente({}).grava_publicacao is False
     assert laco.config_do_ambiente({"CARGA_GRAVA_PUBLICACAO": "1"}).grava_publicacao is True
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     cliente = cliente_de(FonteFalsa([item(n, "2026-12-08") for n in range(3)]))
-    resultado = laco.rodar(laco.Config(), cliente, armazem, publicador, AGORA, registrar=lambda _: None,
-                           gravador=gravador)
-    assert resultado["erros"] == [] and len(gravador.linhas) == 3
+    resultado = laco.rodar(laco.Config(), cliente, armazem, publicador, AGORA, registrar=lambda _: None)
+    assert resultado["erros"] == []
     (resumo,) = resultado["modalidades"]
     assert resumo["publicacoes"] == 0 and "releitura" not in resumo
     assert resultado["pedidos"] == 3  # só as listas de hoje, de ontem e de anteontem
@@ -214,24 +211,24 @@ def test_sem_a_chave_o_laco_nao_toca_a_tabela_nova_nem_rele(tmp_path):
 
 def test_rodar_com_a_chave_confere_os_dias_fechados_depois_dos_dias_abertos(tmp_path):
     itens = [item(n, "2026-12-08") for n in range(3)] + [item(n, "2026-12-03") for n in range(100, 160)]
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     cfg = laco.Config(grava_publicacao=True, paginas_releitura=40)
     resultado = laco.rodar(cfg, cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA, registrar=lambda _: None,
-                           gravador=gravador, banco=memoria)
+                           banco=memoria)
     assert resultado["erros"] == []
     releitura = resultado["modalidades"][0]["releitura"]
     # os 27 dias fechados sem compra custam 1 página cada, e o dia 03/12 custa 2
     assert releitura["paginas"] == 29 and releitura["abaixo"] == [] and releitura["erro"] is None
     assert memoria.leituras[("pncp", "compra/8", "2026-12-03")]["total_gravado"] == 60
-    assert len(gravador.linhas) == 63 and len(memoria.publicacoes) == 63
+    assert len(memoria.publicacoes) == 63
     assert len(memoria.leituras) == 31  # os 3 dias abertos e os 28 fechados
 
 
 def test_releitura_anda_em_lotes_e_a_rodada_seguinte_continua_do_cursor(tmp_path):
     dia = "2026-12-04"
     itens = [item(n, dia) for n in range(120)]  # 3 páginas de 50
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     memoria.gravar_publicacoes(leitor.linhas(itens[:40], CAMPO))
     memoria.gravar_leituras([leitor.leitura("20261204", 8, 120)])  # o banco tem 40 das 120
@@ -241,8 +238,7 @@ def test_releitura_anda_em_lotes_e_a_rodada_seguinte_continua_do_cursor(tmp_path
     chave = ("pncp", "compra/8", dia)
 
     def rodada(agora: datetime) -> dict:
-        return laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, publicador, agora, lambda: True, gravador,
-                                      memoria)
+        return laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, publicador, agora, lambda: True, memoria)
 
     primeira = rodada(AGORA)
     assert (primeira["dias"], primeira["paginas"], primeira["novos"]) == ([dia], 2, 100)
@@ -256,7 +252,7 @@ def test_releitura_anda_em_lotes_e_a_rodada_seguinte_continua_do_cursor(tmp_path
     assert memoria.leituras[chave]["total_gravado"] == 120
     estado = arm.ler_json(armazem, arm.chave_releitura("publicacao", 8))
     assert estado["cursores"] == {} and dia in estado["relidos"]
-    assert len({linha["numero_controle"] for linha in gravador.linhas}) == 120  # a tabela compra recebeu o dia inteiro
+    assert len(memoria.publicacoes) == 120  # o banco ficou com o dia inteiro
 
     terceira = rodada(AGORA + timedelta(minutes=30))
     assert (terceira["paginas"], terceira["dias"]) == (0, [])  # o dia completo não é relido
@@ -266,7 +262,7 @@ def test_releitura_anda_em_lotes_e_a_rodada_seguinte_continua_do_cursor(tmp_path
 def test_dia_que_continua_abaixo_dois_dias_depois_vira_um_alerta_por_dia(tmp_path):
     dia = "2026-12-01"
     itens = [item(n, dia) for n in range(90)] + [item(0, dia)] * 10  # o PNCP diz 100, e só 90 são compras diferentes
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria(agora="2026-12-05T10:00:00-03:00")
     memoria.gravar_leituras([leitor.leitura("20261201", 8, 100)])  # o registro viu o dia pela primeira vez em 05/12
     memoria.agora = "2026-12-08T12:30:00-03:00"
@@ -276,8 +272,7 @@ def test_dia_que_continua_abaixo_dois_dias_depois_vira_um_alerta_por_dia(tmp_pat
     fonte = FonteFalsa(itens)
 
     def rodada(agora: datetime) -> dict:
-        return laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, publicador, agora, lambda: True, gravador,
-                                      memoria)
+        return laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, publicador, agora, lambda: True, memoria)
 
     primeira = rodada(AGORA)
     assert (primeira["dias"], primeira["abaixo"], primeira["alertas"]) == ([dia], [dia], [dia])
@@ -301,10 +296,10 @@ def test_pncp_fora_no_meio_da_releitura_para_a_releitura_e_a_rodada_termina_sem_
                 return 500, b""
             return super().__call__(url)
 
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     resultado = laco.rodar(laco.Config(grava_publicacao=True), cliente_de(FonteQueCai([item(1, "2026-12-08")])),
-                           armazem, publicador, AGORA, registrar=lambda _: None, gravador=gravador, banco=memoria)
+                           armazem, publicador, AGORA, registrar=lambda _: None, banco=memoria)
     assert resultado["erros"] == []
     releitura = resultado["modalidades"][0]["releitura"]
     assert "HTTP 500" in releitura["erro"] and releitura["dias"] == []
@@ -319,12 +314,11 @@ def test_releitura_fecha_o_dia_incompleto_no_banco_de_verdade(na_banco, tmp_path
     assert nuvem.gravar_publicacoes(leitor.linhas(itens[:40], CAMPO)) == 40
     (linha,) = nuvem.gravar_leituras([leitor.leitura("20261204", 8, 120)])
     assert (linha["total_fonte"], linha["total_gravado"]) == (120, 40)
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     cfg = laco.Config(grava_publicacao=True, paginas_releitura=40)
-    resumo = laco.reler_incompletos(cfg, 8, cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA, lambda: True,
-                                    gravador, nuvem)
+    resumo = laco.reler_incompletos(cfg, 8, cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA, lambda: True, nuvem)
     assert resumo["erro"] is None and dia in resumo["dias"] and resumo["abaixo"] == []
-    assert resumo["publicacoes"] == 120 and len(gravador.linhas) == 120  # a tabela compra recebe as mesmas compras
+    assert resumo["publicacoes"] == 120
     registro = {linha["dia"]: linha for linha in nuvem.ler_leituras("pncp", "compra/8", "2026-11-08")}
     assert (registro[dia]["total_fonte"], registro[dia]["total_gravado"]) == (120, 120)
     # os outros 27 dias fechados entram no registro com o total que a fonte disse ter, que nesta fonte falsa é zero

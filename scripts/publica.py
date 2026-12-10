@@ -265,7 +265,7 @@ def conta_da_rodada(rodada):
             conta["contratos"] += int(r.get("publicacoes") or 0)
         elif "rota" in r:
             releitura = r.get("releitura") if isinstance(r.get("releitura"), dict) else {}
-            conta["compras"] += int(r.get("gravadas") or 0) + int(releitura.get("gravadas") or 0)
+            conta["compras"] += int(r.get("publicacoes") or 0) + int(releitura.get("publicacoes") or 0)
         if isinstance(r.get("marca"), dict):
             conta["marcas"] += int(r["marca"].get("gravadas") or 0)
     return conta

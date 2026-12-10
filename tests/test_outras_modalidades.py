@@ -113,11 +113,11 @@ def test_a_rodada_le_as_cinco_modalidades_grava_so_a_publicacao_e_nao_manda_even
     assert {linha["modalidade"] for linha in memoria.linhas} == set(laco.MODALIDADES_OUTRAS)
     assert {linha["etapa"] for linha in memoria.linhas} == {"compra"} and len(memoria.linhas) == 10
     assert {linha["modalidade_nome"] for linha in memoria.linhas} == {NOMES[m] for m in laco.MODALIDADES_OUTRAS}
-    # a compra aberta entra na conta e não vira o evento compra.aberta, e nada vai para a tabela compra
+    # a compra aberta entra na conta e não vira o evento compra.aberta
     assert publicador.entradas == []
     for resumo in resultado["modalidades"]:
-        assert (resumo["novos"], resumo["abertas"], resumo["eventos"], resumo["gravadas"], resumo["publicacoes"]) == (
-            2, 2, 0, 0, 2)
+        assert (resumo["novos"], resumo["abertas"], resumo["eventos"], resumo["publicacoes"]) == (
+            2, 2, 0, 2)
         assert resumo["fim"] is True and resumo["releitura"]["erro"] is None
     for modalidade in laco.MODALIDADES_OUTRAS:
         # o cursor, o registro de leitura e o arquivo bruto são de cada modalidade

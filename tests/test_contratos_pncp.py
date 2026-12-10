@@ -79,8 +79,8 @@ def marcar_contratos_completos(memoria: leitor.BancoMemoria, agora: datetime, *m
 
 
 def ler_contratos(cfg: laco.Config, fonte, armazem, publicador, agora: datetime, banco_do_teste) -> dict:
-    return laco.reler_incompletos(cfg, 0, cliente_de(fonte), armazem, publicador, agora, lambda: True, None,
-                                  banco_do_teste, laco.lista_de_contratos(cfg))
+    return laco.reler_incompletos(cfg, 0, cliente_de(fonte), armazem, publicador, agora, lambda: True, banco_do_teste,
+                                  laco.lista_de_contratos(cfg))
 
 
 # ---------- o pedido ao PNCP ----------
@@ -175,17 +175,17 @@ def test_a_chave_dos_contratos_nasce_desligada_e_so_vale_junto_com_o_banco(tmp_p
     assert laco.config_do_ambiente({"CARGA_GRAVA_CONTRATOS": "1"}).grava_contratos is True
     assert laco.config_do_ambiente({}).paginas_contratos == 10
     assert laco.config_do_ambiente({"CARGA_PAGINAS_CONTRATOS": "4"}).paginas_contratos == 4
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_completos(memoria, AGORA)
     # sem a chave dos contratos, o laço com o banco não pede a lista de contratos
     fonte = FonteDasDuas([item(1, "2026-12-08")], [contrato(1)])
     resultado = laco.rodar(laco.Config(grava_publicacao=True), cliente_de(fonte), armazem, publicador, AGORA,
-                           registrar=lambda _: None, gravador=gravador, banco=memoria)
+                           registrar=lambda _: None, banco=memoria)
     assert resultado["erros"] == [] and "contratos" not in resultado and not fonte.pediu_contratos()
     # com a chave dos contratos e sem o banco (a chave da publicação desligada), também não pede
     resultado = laco.rodar(laco.Config(grava_contratos=True), cliente_de(fonte), armazem, publicador,
-                           AGORA + timedelta(minutes=15), registrar=lambda _: None, gravador=gravador)
+                           AGORA + timedelta(minutes=15), registrar=lambda _: None)
     assert resultado["erros"] == [] and "contratos" not in resultado and not fonte.pediu_contratos()
     assert all(linha["etapa"] == "compra" for linha in memoria.publicacoes.values())
 
@@ -197,7 +197,7 @@ def test_a_janela_dos_contratos_tem_365_dias_e_anda_do_dia_mais_novo_para_o_mais
     assert len(laco.dias_fechados(AGORA)) == 28  # a janela das compras continua com 30 dias
     antigo, novo = "2025-12-10", "2026-12-03"
     itens = [contrato(n, antigo) for n in range(3)] + [contrato(n, novo) for n in range(10, 15)]
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, antigo, novo)
     cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=3)
@@ -211,7 +211,7 @@ def test_a_janela_dos_contratos_tem_365_dias_e_anda_do_dia_mais_novo_para_o_mais
 
 def test_a_leitura_dos_contratos_anda_em_fatias_e_a_rodada_seguinte_continua_do_cursor(tmp_path):
     itens = [contrato(n) for n in range(1200)]  # 3 páginas de 500
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=2)
@@ -235,8 +235,8 @@ def test_a_leitura_dos_contratos_anda_em_fatias_e_a_rodada_seguinte_continua_do_
 
     terceira = ler_contratos(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=30), memoria)
     assert (terceira["paginas"], terceira["dias"]) == (0, [])  # o dia completo não é lido de novo
-    # contrato não vira evento nem linha da tabela compra, e o bruto fica na pasta da rota de contratos
-    assert publicador.entradas == [] and (primeira["eventos"], primeira["gravadas"], primeira["abertas"]) == (0, 0, 0)
+    # contrato não vira evento, e o bruto fica na pasta da rota de contratos
+    assert publicador.entradas == [] and (primeira["eventos"], primeira["abertas"]) == (0, 0)
     assert len(memoria.publicacoes) == 1200
     assert all(linha["etapa"] == "contrato" for linha in memoria.publicacoes.values())
     assert len(list(tmp_path.glob("bruto/pncp/contratos/**/*.json"))) == 2  # um arquivo por fatia
@@ -244,7 +244,7 @@ def test_a_leitura_dos_contratos_anda_em_fatias_e_a_rodada_seguinte_continua_do_
 
 def test_com_uf_na_configuracao_o_registro_fica_sem_o_total_e_o_dia_no_meio_continua_do_cursor(tmp_path):
     itens = [contrato(n) for n in range(1100)] + [contrato(n, unidadeOrgao=DE_SP) for n in range(1100, 1200)]
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     cfg = laco.Config(uf="MG", grava_publicacao=True, grava_contratos=True, paginas_contratos=2)
@@ -262,7 +262,7 @@ def test_com_uf_na_configuracao_o_registro_fica_sem_o_total_e_o_dia_no_meio_cont
 # ---------- a rodada inteira ----------
 
 def test_rodar_le_os_contratos_depois_das_compras_e_sem_tempo_nao_pede_pagina(tmp_path):
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_completos(memoria, AGORA)
     marcar_contratos_completos(memoria, AGORA, DIA)
@@ -271,14 +271,14 @@ def test_rodar_le_os_contratos_depois_das_compras_e_sem_tempo_nao_pede_pagina(tm
     registros: list[str] = []
     # sem tempo para um pedido inteiro de contratos, a rodada lê as compras e não pede a lista de contratos
     resultado = laco.rodar(cfg, cliente_de(fonte), armazem, publicador, AGORA, registrar=registros.append,
-                           gravador=gravador, banco=memoria, tem_tempo_contratos=lambda: False)
+                           banco=memoria, tem_tempo_contratos=lambda: False)
     assert resultado["erros"] == [] and resultado["contratos"] == {"sem_tempo": True}
-    assert len(gravador.linhas) == 3 and not fonte.pediu_contratos()
+    assert not fonte.pediu_contratos()
     assert json.loads(registros[-1]) == {"laco": "pncp", "lista": "contrato", "sem_tempo": True}
 
     das_compras, dos_contratos = cliente_de(fonte), cliente_de(fonte)
     resultado = laco.rodar(cfg, das_compras, armazem, publicador, AGORA + timedelta(minutes=15),
-                           registrar=registros.append, gravador=gravador, banco=memoria,
+                           registrar=registros.append, banco=memoria,
                            cliente_contratos=dos_contratos)
     assert resultado["erros"] == []
     assert (resultado["contratos"]["dias"], resultado["contratos"]["publicacoes"]) == ([DIA], 4)
@@ -288,12 +288,11 @@ def test_rodar_le_os_contratos_depois_das_compras_e_sem_tempo_nao_pede_pagina(tm
     assert all("/v1/contratos" in url for url in fonte.urls[primeiro:])
     etapas = sorted(linha["etapa"] for linha in memoria.publicacoes.values())
     assert etapas == ["compra"] * 3 + ["contrato"] * 4
-    assert len(gravador.linhas) == 3  # a tabela compra não recebe contrato
     assert json.loads(registros[-1])["lista"] == "contrato"
 
 
 def test_pncp_fora_so_na_lista_de_contratos_nao_derruba_a_rodada_das_compras(tmp_path):
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_completos(memoria, AGORA)
     marcar_contratos_completos(memoria, AGORA, DIA)
@@ -301,9 +300,9 @@ def test_pncp_fora_so_na_lista_de_contratos_nao_derruba_a_rodada_das_compras(tmp
     fonte = FonteDasDuas([item(n, "2026-12-08") for n in range(3)], [contrato(n) for n in range(4)])
     fonte.contratos.falhas = [500] * 40
     resultado = laco.rodar(cfg, cliente_de(fonte), armazem, publicador, AGORA, registrar=lambda _: None,
-                           gravador=gravador, banco=memoria)
+                           banco=memoria)
     assert resultado["erros"] == [] and resultado["contratos"]["erro"]
-    assert len(gravador.linhas) == 3 and resultado["contratos"]["publicacoes"] == 0
+    assert resultado["contratos"]["publicacoes"] == 0
 
 
 def test_banco_que_recusa_o_contrato_vira_erro_da_rodada_sem_perder_as_compras(tmp_path):
@@ -313,17 +312,17 @@ def test_banco_que_recusa_o_contrato_vira_erro_da_rodada_sem_perder_as_compras(t
                 raise compra.CompraNaoGravada("a função do banco recusou o contrato")
             return super().gravar_publicacoes(lista)
 
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = BancoQueRecusaContrato()
     marcar_completos(memoria, AGORA)
     marcar_contratos_completos(memoria, AGORA, DIA)
     cfg = laco.Config(grava_publicacao=True, grava_contratos=True)
     fonte = FonteDasDuas([item(n, "2026-12-08") for n in range(3)], [contrato(n) for n in range(4)])
     resultado = laco.rodar(cfg, cliente_de(fonte), armazem, publicador, AGORA, registrar=lambda _: None,
-                           gravador=gravador, banco=memoria)
+                           banco=memoria)
     assert resultado["erros"] == ["contratos: a função do banco recusou o contrato"]
     assert resultado["contratos"] == {"erro": "a função do banco recusou o contrato"}
-    assert len(gravador.linhas) == 3 and len(memoria.publicacoes) == 3
+    assert len(memoria.publicacoes) == 3
 
 
 # ---------- o banco de verdade ----------
@@ -333,7 +332,7 @@ def test_os_contratos_entram_no_banco_de_verdade_com_as_colunas_da_migracao_0007
     itens = [contrato(n) for n in range(7)] + [
         contrato(7, tipoPessoa="PF", niFornecedor="***000000**", nomeRazaoSocialFornecedor="PESSOA DE EXEMPLO")]
     nuvem = leitor.BancoLambda(InvocadorLocal(), FUNCAO_BANCO)
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=400)
     resumo = ler_contratos(cfg, FonteFalsa(itens), armazem, publicador, AGORA, nuvem)
     assert resumo["erro"] is None and resumo["publicacoes"] == 8 and resumo["abaixo"] == []
@@ -380,7 +379,7 @@ def paginas_de(urls: list[str]) -> list[int]:
 
 
 def test_o_robo_de_historico_le_so_contratos_e_sai_sem_pedir_pagina_quando_o_historico_fechou(tmp_path):
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA, "2026-12-03")
     fonte = FonteDasDuas([item(n, "2026-12-08") for n in range(3)],
@@ -407,7 +406,7 @@ def test_o_robo_de_historico_le_so_contratos_e_sai_sem_pedir_pagina_quando_o_his
 
 
 def test_o_robo_de_historico_continua_da_pagina_em_que_o_leitor_parou(tmp_path):
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     fonte = FonteFalsa([contrato(n) for n in range(1700)])  # 4 páginas de 500
@@ -431,7 +430,7 @@ def test_o_robo_de_historico_continua_da_pagina_em_que_o_leitor_parou(tmp_path):
 
 def test_portal_fora_no_meio_do_historico_guarda_o_lote_anterior_e_a_rodada_seguinte_continua(tmp_path, monkeypatch):
     monkeypatch.setattr(laco, "LOTE_RELEITURA", 2)
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})  # 5 páginas de 500, e a página 4 responde 503
@@ -451,7 +450,7 @@ def test_portal_fora_no_meio_do_historico_guarda_o_lote_anterior_e_a_rodada_segu
 
 
 def test_com_o_robo_ligado_o_leitor_e_o_robo_nao_disputam_cursor(tmp_path):
-    armazem, publicador, gravador = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_completos(memoria, AGORA)
     marcar_contratos_completos(memoria, AGORA, DIA)
@@ -459,8 +458,8 @@ def test_com_o_robo_ligado_o_leitor_e_o_robo_nao_disputam_cursor(tmp_path):
     # o leitor como o Terraform o deixa com o robô ligado: a chave dos contratos em 0
     do_leitor = laco.config_do_ambiente({"CARGA_GRAVA_PUBLICACAO": "1", "CARGA_GRAVA_CONTRATOS": "0"})
     resultado = laco.rodar(do_leitor, cliente_de(fonte), armazem, publicador, AGORA, registrar=lambda _: None,
-                           gravador=gravador, banco=memoria)
-    assert resultado["erros"] == [] and "contratos" not in resultado and len(gravador.linhas) == 3
+                           banco=memoria)
+    assert resultado["erros"] == [] and "contratos" not in resultado
     assert not fonte.pediu_contratos() and armazem.ler(CHAVE_CONTRATOS) is None  # o leitor não toca no cursor do robô
 
     das_compras = ("estado/pncp_publicacao_8.json", arm.chave_releitura("publicacao", 8))
@@ -471,7 +470,7 @@ def test_com_o_robo_ligado_o_leitor_e_o_robo_nao_disputam_cursor(tmp_path):
                        memoria)
     assert resumo["contratos_gravados"] == 700 and all("/v1/contratos?" in url for url in fonte.urls[antes:])
     assert {chave: armazem.ler(chave) for chave in das_compras} == cursores_antes  # o robô não toca nos das compras
-    assert armazem.ler(CHAVE_CONTRATOS) is not None and len(gravador.linhas) == 3
+    assert armazem.ler(CHAVE_CONTRATOS) is not None
 
 
 def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_desligar():
@@ -499,7 +498,7 @@ def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_d
 
 
 def test_o_robo_grava_as_paginas_lidas_quando_o_portal_cai_no_meio_do_lote(tmp_path):
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})  # 5 páginas de 500, e a página 4 responde 503
@@ -524,7 +523,7 @@ def test_o_robo_grava_as_paginas_lidas_quando_o_portal_cai_no_meio_do_lote(tmp_p
 
 
 def test_o_robo_tenta_de_novo_a_pagina_que_falhou_e_termina_o_dia_na_mesma_rodada(tmp_path):
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})
@@ -540,7 +539,7 @@ def test_o_robo_tenta_de_novo_a_pagina_que_falhou_e_termina_o_dia_na_mesma_rodad
 def test_o_leitor_de_15_minutos_guarda_o_lote_parcial_dos_contratos_mas_nao_insiste(tmp_path, monkeypatch):
     pausas = []
     monkeypatch.setattr(pncp.Cliente, "pausar", lambda self, segundos: pausas.append(segundos))
-    armazem, publicador, _ = pecas(tmp_path)
+    armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
     marcar_contratos_completos(memoria, AGORA, DIA)
     fonte = FonteQueCai([contrato(n) for n in range(2200)], fora={4})
