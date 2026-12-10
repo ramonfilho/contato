@@ -958,7 +958,57 @@ def test_gravador_lambda_para_com_erro_da_funcao():
     for corpo in (b'{"ok": false, "op": "compras.gravar", "erro": "OperationalError: sem rede"}',
                   b'{"errorMessage": "Task timed out after 15.00 seconds"}'):
         with pytest.raises(compra_laco.CompraNaoGravada):
-            compra_laco.GravadorLambda(Cliente(corpo), "contato-venda-banco").gravar([{"numero_controle": "x"}])
+            compra_laco.GravadorLambda(Cliente(corpo), "contato-venda-banco",
+                                       dormir=lambda segundos: None).gravar([{"numero_controle": "x"}])
+
+
+def test_a_funcao_do_banco_que_estoura_o_tempo_ganha_duas_chamadas_a_mais():
+    # 10/12/2026, 06:08: a carga diária das Câmaras segurou a trava de escrita do banco por mais de 15 s, a função do
+    # banco morreu no limite de tempo e o robô de histórico terminou com "recusou publicacoes.gravar: None".
+    import io
+
+    from carga_mapa import compra as compra_laco
+    from carga_mapa import publicacao as publicacao_laco
+
+    estouro = (b'{"errorMessage": "2026-12-10T09:08:30.394Z b712d34f Task timed out after 15.00 seconds", '
+               b'"errorType": "Sandbox.Timedout"}')
+
+    class Cliente:
+        def __init__(self, respostas):
+            self.respostas = list(respostas)
+            self.pedidos = []
+
+        def invoke(self, FunctionName, InvocationType, Payload):
+            self.pedidos.append(json.loads(Payload)["op"])
+            corpo = self.respostas.pop(0)
+            erro = {"FunctionError": "Unhandled"} if b"errorMessage" in corpo else {}
+            return {"StatusCode": 200, "Payload": io.BytesIO(corpo), **erro}
+
+    pausas: list = []
+    linha = {"fonte": "pncp", "chave_origem": "x"}
+    ok = json.dumps({"ok": True, "op": "publicacoes.gravar", "resultado": {"gravadas": 1, "marcas": 0}}).encode()
+    # a função ocupada na primeira chamada grava na segunda, e o lote não se perde
+    cliente = Cliente([estouro, ok])
+    banco = publicacao_laco.BancoLambda(cliente, "contato-venda-banco", dormir=pausas.append)
+    assert banco.gravar_publicacoes([linha]) == 1
+    assert cliente.pedidos == ["publicacoes.gravar"] * 2 and pausas == [compra_laco.PAUSA_BANCO_S]
+    # três estouros seguidos viram erro, com o texto que a AWS escreveu no lugar do None
+    cliente = Cliente([estouro] * 3)
+    banco = publicacao_laco.BancoLambda(cliente, "contato-venda-banco", dormir=pausas.append)
+    with pytest.raises(publicacao_laco.PublicacaoNaoGravada, match="Task timed out after 15.00 seconds"):
+        banco.gravar_publicacoes([linha])
+    assert len(cliente.pedidos) == compra_laco.TENTATIVAS_BANCO == 3
+    # a recusa com resposta (pedido malformado, erro do banco) não ganha chamada nova
+    recusa = b'{"ok": false, "op": "compras.gravar", "erro": "EventoInvalido: campo desconhecido"}'
+    ok_compra = json.dumps({"ok": True, "op": "compras.gravar", "resultado": {"gravadas": 1}}).encode()
+    cliente = Cliente([recusa, ok_compra])
+    with pytest.raises(compra_laco.CompraNaoGravada, match="EventoInvalido"):
+        compra_laco.GravadorLambda(cliente, "contato-venda-banco", dormir=pausas.append).gravar([{"numero_controle": "x"}])
+    assert len(cliente.pedidos) == 1
+    # a gravação de compras segue a mesma regra
+    cliente = Cliente([estouro, estouro, ok_compra])
+    gravador = compra_laco.GravadorLambda(cliente, "contato-venda-banco", dormir=pausas.append)
+    assert gravador.gravar([{"numero_controle": "x"}]) == 1 and len(cliente.pedidos) == 3
 
 
 def test_a_imagem_e_o_terraform_levam_a_gravacao_da_compra():

@@ -2,6 +2,14 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 10/12/2026 (branch banco-ocupado-tenta-de-novo)
+
+- O leitor repete a chamada à função do banco quando ela estoura o limite de 15 s, até 2 vezes, com 10 s de pausa
+  (`pedir`, em `carga_mapa/compra.py`). Vale para `compras.gravar`, `publicacoes.gravar`, `leituras.gravar` e
+  `leituras.ler`, que gravam pela chave ou só leem. Em 10/12/2026, às 06:08, a carga diária das Câmaras segurou a
+  trava de escrita do banco por mais de 15 s, e o robô de histórico dos contratos terminou com erro, sem perder dado.
+- O erro da função que morre no limite de tempo passa a trazer o texto da AWS ("Task timed out"), no lugar de `None`.
+
 ## Sem tag, 09/12/2026 (branches leitor-avisos-outras-modalidades e compra-parada-nao-conta)
 
 - O Portal Nacional ganha um segundo leitor de avisos de compra, a função
