@@ -220,24 +220,19 @@ def leitura(dia: str, modalidade: int, total_fonte: int | None) -> dict:
 class BancoLambda:
     """Chama as operações publicacoes.gravar, leituras.gravar e leituras.ler da Lambda banco."""
 
-    def __init__(self, cliente_lambda, funcao: str, marcar: bool = True) -> None:
+    def __init__(self, cliente_lambda, funcao: str, marcar: bool = True, dormir=None) -> None:
         self.cliente = cliente_lambda
         self.funcao = funcao
+        self.dormir = dormir  # a pausa antes de repetir a chamada que estourou o tempo, trocada pelo teste
         self.marcar = marcar  # a chave CARGA_GRAVA_MARCA do laço: desligada, a Lambda banco grava sem marca de produto
         self.marca = {"gravadas": 0, "lotes_com_falha": 0, "publicacoes_sem_marca": 0, "erro": None}
 
     def _pedir(self, pedido: dict) -> dict:
-        resposta = self.cliente.invoke(FunctionName=self.funcao, InvocationType="RequestResponse",
-                                       Payload=json.dumps(pedido, ensure_ascii=False).encode("utf-8"))
-        corpo = resposta["Payload"].read()
-        try:
-            dado = json.loads(corpo)
-        except ValueError:
-            dado = None
-        if resposta.get("FunctionError") or not isinstance(dado, dict) or not dado.get("ok"):
-            motivo = dado.get("erro") if isinstance(dado, dict) else corpo[:300]
-            raise PublicacaoNaoGravada(f"a Lambda {self.funcao} recusou {pedido['op']}: {motivo}")
-        return dado["resultado"]
+        # A função que estoura o limite de tempo dela ganha nova chamada (compra.pedir), e as outras recusas não.
+        gravou, resultado = compra.pedir(self.cliente, self.funcao, pedido, self.dormir)
+        if not gravou:
+            raise PublicacaoNaoGravada(f"a Lambda {self.funcao} recusou {pedido['op']}: {resultado}")
+        return resultado
 
     def gravar_publicacoes(self, lista: list[dict]) -> int:
         """Grava em lotes e devolve quantas publicações entraram. A marca de produto que falha num lote não impede a
