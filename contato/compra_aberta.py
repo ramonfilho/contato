@@ -7,10 +7,17 @@ ainda estão abertas e têm marca de produto, que são poucas (18 em 10/12/2026)
 
 Entrada, processamento e saída:
 1- a_conferir só lê, sem trava de escrita: devolve as compras da fonte com marca de produto, não canceladas e com o
-   prazo de proposta ainda aberto, da que encerra primeiro para a que encerra por último. A compra suspensa continua
-   na fila, porque o órgão pode retomar, e a revogada ou anulada sai (cancelada = 1).
+   prazo de proposta ainda aberto. A compra suspensa continua na fila, porque o órgão pode retomar, e a revogada ou
+   anulada sai (cancelada = 1).
 2- gravar_situacao recebe o que o Portal respondeu e troca só as colunas situacao, cancelada e atualizado_em da linha
    da compra, numa transação curta. Nenhuma linha é apagada nem criada, e a chave que não existe é contada à parte.
+
+O rodízio. A rodada diária não cobre a fila inteira: em 10/12/2026 ela releu 21 das 53 compras, porque o Portal levou
+perto de 18 segundos por pedido nessa rota. Por isso a fila sai da compra gravada há mais tempo para a gravada há menos
+(coluna atualizado_em), e a conferência grava toda compra que releu, mesmo a que não mudou. A compra relida vai para o
+fim da fila, e a rodada seguinte continua de onde a anterior parou. O atualizado_em é a hora da última gravação da
+linha a partir do Portal, pelo leitor ou pela conferência, e as duas contam como situação lida de novo. Nenhuma coluna
+nova foi criada, e o tempo e os pedidos da rodada são os mesmos.
 """
 from __future__ import annotations
 
@@ -25,14 +32,15 @@ LIMITE_MAXIMO = 500
 CAMPOS_DA_SITUACAO = ("fonte", "chave_origem", "situacao", "cancelada")
 
 _FILA = """
-SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total
+SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total,
+       p.atualizado_em
   FROM publicacao p
  WHERE p.fonte = %(fonte)s
    AND p.etapa = 'compra'
    AND p.cancelada = 0
    AND p.encerra_em > %(agora)s
    AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM publicacao_produto m WHERE m.fonte = %(fonte)s)
- ORDER BY p.encerra_em, p.chave_origem
+ ORDER BY p.atualizado_em, p.encerra_em, p.chave_origem
  LIMIT %(limite)s
 """
 
@@ -50,7 +58,7 @@ def a_conferir(con: db.Conexao, fonte: Any, limite: Any = None, *, agora: str | 
     limite = conferir_limite(limite, LIMITE_PADRAO, LIMITE_MAXIMO)
     linhas = con.execute(_FILA, {"fonte": fonte, "agora": agora or db.agora_iso(), "limite": limite}).fetchall()
     compras = [{"fonte": linha[0], "chave_origem": linha[1], "cnpj_orgao": linha[2], "situacao": linha[3],
-                "cancelada": linha[4], "encerra_em": linha[5]} for linha in linhas]
+                "cancelada": linha[4], "encerra_em": linha[5], "atualizado_em": linha[7]} for linha in linhas]
     return {"compras": compras, "total": linhas[0][6] if linhas else 0}
 
 
@@ -69,7 +77,8 @@ def _situacao(item: Any) -> dict:
 
 
 def gravar_situacao(con: db.Conexao, situacoes: Any, *, agora: str | None = None) -> dict:
-    """Troca a situação das compras relidas. A lista inteira é conferida antes da primeira gravação."""
+    """Grava a situação das compras relidas, mudada ou não, e a hora da gravação manda a compra para o fim da fila.
+    A lista inteira é conferida antes da primeira gravação."""
     if not isinstance(situacoes, list) or len(situacoes) > LIMITE_MAXIMO:
         raise PedidoInvalido(f"situacoes tem de ser uma lista de ate {LIMITE_MAXIMO} itens")
     conferidas = [_situacao(item) for item in situacoes]

@@ -53,6 +53,10 @@ COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o pad
 # circunflexo e o colchete), e o terminal traz o caractere de verdade. As duas formas saem.
 _ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 _PLANO = re.compile(r"Plan: (\d+) to add, (\d+) to change, (\d+) to destroy")
+# A definição de tarefa do ECS é imutável: a imagem nova das fontes registra uma revisão e aposenta a anterior, e o
+# Terraform conta isso como 1 recurso destruído. A trava do workflow (scripts/aws/trava_destruicao.py) já deixa essa
+# substituição passar, e aqui ela sai da conta dos destruídos.
+_REVISAO_DE_TAREFA = re.compile(r"# (aws_ecs_task_definition\.\S+) must be replaced")
 _APPLY = re.compile(r"Apply complete! Resources: (\d+) added, (\d+) changed, (\d+) destroyed")
 _SEM_MUDANCA = re.compile(r"No changes\.")
 _ENDERECO = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
@@ -165,6 +169,7 @@ def le_plano(rodada, repo, roda):
     cria, muda, destroi = (int(n) for n in planos[-1]) if planos else (0, 0, 0)
     if applies:
         destroi = max(destroi, int(applies[-1][2]))
+    destroi = max(0, destroi - len(set(_REVISAO_DE_TAREFA.findall(texto))))
     return {"cria": cria, "muda": muda, "destroi": destroi, "aplicou": bool(applies), "sem_mudanca": not planos}
 
 
