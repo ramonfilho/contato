@@ -56,3 +56,15 @@ def test_o_topico_do_alerta_aceita_a_publicacao_dos_alarmes_desta_conta():
     assert 'identifiers = ["cloudwatch.amazonaws.com"]' in politica
     assert "alarm:${var.prefixo}-*" in politica and "${local.conta}" in politica
     assert 'identifiers = ["events.amazonaws.com"]' in politica  # as quatro regras continuam publicando
+
+
+def test_a_publicacao_monta_a_imagem_das_fontes_prova_que_ela_sobe_e_confere_a_tarefa():
+    workflow = (TERRAFORM.parent.parent / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    monta = workflow.index("--target fontes --build-context contato=.")
+    prova = workflow.index("import carga_mapa.fontes, contato.jobs.carga_fontes")
+    plano = workflow.index("terraform plan -input=false")
+    aplica = workflow.index("terraform apply -input=false")
+    confere = workflow.index("não aponta para a imagem desta publicação")
+    assert monta < prova < plano < aplica < confere  # a imagem que não sobe não chega à definição de tarefa
+    assert 'imagem_fontes=${registro}/${PREFIXO}-fontes:${{ steps.etiqueta.outputs.valor }}' in workflow
+    assert "tonistiigi/binfmt --install arm64" in workflow  # a máquina do GitHub é x86 e a tarefa é arm64

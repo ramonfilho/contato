@@ -209,13 +209,14 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
     """Relê no Portal a situação das compras abertas com marca de produto e grava a que mudou (10/12/2026).
 
     O leitor grava a situação no dia em que lê a compra. A que o órgão suspende, revoga ou anula depois continuava
-    contando como aberta. Aqui cada compra da fila (operação compras_abertas.a_conferir) custa um pedido ao Portal, e
-    só a que mudou vai para compras_abertas.gravar_situacao. Compra que o Portal não devolve (404) ou pedido sem
-    resposta não mudam nada no banco, e nenhuma linha é apagada."""
+    contando como aberta. Aqui cada compra da fila (operação compras_abertas.a_conferir) custa um pedido ao Portal.
+    Toda compra relida vai para compras_abertas.gravar_situacao, mudada ou não: a gravação renova a hora da linha, a
+    fila sai da gravada há mais tempo, e assim a rodada seguinte continua de onde esta parou (o rodízio). Compra que o
+    Portal não devolve (404) ou pedido sem resposta não mudam nada no banco, e nenhuma linha é apagada."""
     fila = pedir({"op": "compras_abertas.a_conferir", "fonte": publicacao.FONTE, "limite": limite})
     resumo: dict = {"na_fila": len(fila["compras"]), "abertas_com_produto": fila["total"], "conferidas": 0,
                     "sem_resposta": 0, "fora_do_portal": 0, "chave_fora_do_padrao": 0, "gravadas": 0, "mudaram": []}
-    mudadas: list[dict] = []
+    relidas: list[dict] = []
     for compra in fila["compras"]:
         if not tem_tempo():
             break
@@ -233,12 +234,12 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
         resumo["conferidas"] += 1
         nome = str(corpo.get("situacaoCompraNome") or "").strip() or None
         cancelada = 1 if corpo.get("situacaoCompraId") in publicacao.SITUACOES_CANCELADAS else 0
+        relidas.append({"fonte": compra["fonte"], "chave_origem": compra["chave_origem"], "situacao": nome,
+                        "cancelada": cancelada})
         if nome != compra.get("situacao") or cancelada != (compra.get("cancelada") or 0):
-            mudadas.append({"fonte": compra["fonte"], "chave_origem": compra["chave_origem"], "situacao": nome,
-                            "cancelada": cancelada})
             resumo["mudaram"].append({"chave_origem": compra["chave_origem"], "de": compra.get("situacao"), "para": nome})
-    if mudadas:
-        resumo["gravadas"] = pedir({"op": "compras_abertas.gravar_situacao", "situacoes": mudadas})["atualizadas"]
+    if relidas:
+        resumo["gravadas"] = pedir({"op": "compras_abertas.gravar_situacao", "situacoes": relidas})["atualizadas"]
     resumo["pedidos_ao_portal"] = portal.pedidos
     return resumo
 

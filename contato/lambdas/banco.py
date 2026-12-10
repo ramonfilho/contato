@@ -48,10 +48,11 @@ As vinte e uma operações:
    tabela conferencia_de_prorrogacao (migração 0009). O resultado é {"gravadas": n, "sem_publicacao": n}.
 18- compras_abertas.a_conferir: {"fonte": ..., "limite": n}, o limite opcional. Só lê: as compras com marca de produto
    que ainda aceitam proposta e não estão canceladas, para a conferência diária reler a situação delas no Portal
-   (contato/compra_aberta.py). O resultado é {"compras": [...], "total": n}.
+   (contato/compra_aberta.py). A fila sai da compra gravada há mais tempo, que é o rodízio da conferência. O
+   resultado é {"compras": [...], "total": n}.
 19- compras_abertas.gravar_situacao: {"situacoes": [...]}, a situação que o Portal mostrou na releitura, até 500 por
-   pedido, numa transação curta. Troca só situacao, cancelada e atualizado_em da linha da compra, e não apaga nem
-   cria linha. O resultado é {"atualizadas": n, "sem_publicacao": n}.
+   pedido, numa transação curta. Troca só situacao, cancelada e atualizado_em da linha da compra, mudada ou não, e
+   não apaga nem cria linha. O resultado é {"atualizadas": n, "sem_publicacao": n}.
 20- contratos.atraso_de_publicacao: {"fonte": ..., "publicada_de": ..., "publicada_ate": ...}, os três opcionais. Só
    lê, sem trava de escrita: o histograma dos dias entre a assinatura e a publicação dos contratos de uma fatia de
    publicada_em (contato/medicao.py). Quem soma as fatias é scripts/mede_base.py.

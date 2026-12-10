@@ -58,7 +58,7 @@ def guardada(con, numero: int) -> tuple:
 
 def test_a_fila_tem_so_a_compra_aberta_com_marca_de_produto_e_a_suspensa_continua_nela(con):
     fila = compra_aberta.a_conferir(con, "pncp", agora=AGORA)
-    assert [item["chave_origem"] for item in fila["compras"]] == [chave(2), chave(1)]  # a que encerra primeiro na frente
+    assert [item["chave_origem"] for item in fila["compras"]] == [chave(2), chave(1)]  # gravadas na mesma hora: a que encerra primeiro
     assert fila["total"] == 2
     curta = compra_aberta.a_conferir(con, "pncp", 1, agora=AGORA)
     assert ([item["chave_origem"] for item in curta["compras"]], curta["total"]) == ([chave(2)], 2)
@@ -79,7 +79,7 @@ def test_a_compra_suspensa_ou_anulada_depois_da_leitura_tem_a_situacao_trocada_e
     assert guardada(con, 1) == ("Suspensa", 0)
     assert guardada(con, 2) == ("Anulada", 1)
     assert con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == linhas_antes
-    # na rodada seguinte a anulada saiu da fila, e a suspensa, que não mudou, não é gravada de novo
+    # na rodada seguinte a anulada saiu da fila, e a suspensa, que não mudou, só tem a hora da gravação renovada
     pedidos: list[str] = []
 
     def pedir(pedido: dict) -> dict:
@@ -87,8 +87,9 @@ def test_a_compra_suspensa_ou_anulada_depois_da_leitura_tem_a_situacao_trocada_e
         return pela_banco(con)(pedido)
 
     de_novo = leitor.conferir_compras_abertas(pedir, PortalDeTeste(respostas).portal())
-    assert (de_novo["na_fila"], de_novo["conferidas"], de_novo["gravadas"], de_novo["mudaram"]) == (1, 1, 0, [])
-    assert pedidos == ["compras_abertas.a_conferir"]
+    assert (de_novo["na_fila"], de_novo["conferidas"], de_novo["gravadas"], de_novo["mudaram"]) == (1, 1, 1, [])
+    assert pedidos == ["compras_abertas.a_conferir", "compras_abertas.gravar_situacao"]
+    assert guardada(con, 1) == ("Suspensa", 0)
 
 
 def test_a_compra_retomada_pelo_orgao_volta_a_contar_como_divulgada(con):
@@ -97,8 +98,39 @@ def test_a_compra_retomada_pelo_orgao_volta_a_contar_como_divulgada(con):
                  leitor.endereco_da_compra(chave(1)): (200, {"situacaoCompraId": 1,
                                                              "situacaoCompraNome": "Divulgada no PNCP"})}
     resumo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal())
-    assert (resumo["conferidas"], resumo["gravadas"]) == (2, 1)
+    assert (resumo["conferidas"], resumo["gravadas"], len(resumo["mudaram"])) == (2, 2, 1)
     assert guardada(con, 2) == ("Divulgada no PNCP", 0)
+
+
+def test_o_rodizio_faz_a_rodada_seguinte_continuar_de_onde_a_anterior_parou(con, monkeypatch):
+    divulgada = (200, {"situacaoCompraId": 1, "situacaoCompraNome": "Divulgada no PNCP"})
+    suspensa = (200, {"situacaoCompraId": 4, "situacaoCompraNome": "Suspensa"})
+    respostas = {leitor.endereco_da_compra(chave(1)): divulgada, leitor.endereco_da_compra(chave(2)): suspensa}
+    relidas: list[str] = []
+    for hora in ("11", "12", "13", "14"):  # quatro rodadas que só têm tempo para uma compra cada
+        monkeypatch.setattr(db, "agora_iso", lambda hora=hora: f"2026-12-09T{hora}:00:00-03:00")
+        portal = PortalDeTeste(respostas)
+        resumo = leitor.conferir_compras_abertas(pela_banco(con), portal.portal(), limite=1)
+        assert (resumo["na_fila"], resumo["abertas_com_produto"], resumo["conferidas"], resumo["mudaram"]) == (1, 2, 1, [])
+        relidas += portal.pedidos
+    # nenhuma compra mudou, e mesmo assim as duas se revezam: a relida vai para o fim da fila
+    assert relidas == [leitor.endereco_da_compra(chave(numero)) for numero in (2, 1, 2, 1)]
+    assert [item["chave_origem"] for item in compra_aberta.a_conferir(con, "pncp")["compras"]] == [chave(2), chave(1)]
+
+
+def test_a_rodada_que_fica_sem_tempo_grava_o_que_releu_e_a_seguinte_pega_o_resto(con, monkeypatch):
+    divulgada = (200, {"situacaoCompraId": 1, "situacaoCompraNome": "Divulgada no PNCP"})
+    respostas = {leitor.endereco_da_compra(chave(1)): divulgada, leitor.endereco_da_compra(chave(2)): divulgada}
+    monkeypatch.setattr(db, "agora_iso", lambda: "2026-12-09T11:00:00-03:00")
+    tempo = iter([True, False])
+    primeira = PortalDeTeste(respostas)
+    resumo = leitor.conferir_compras_abertas(pela_banco(con), primeira.portal(), lambda: next(tempo))
+    assert (resumo["na_fila"], resumo["conferidas"], resumo["gravadas"]) == (2, 1, 1)  # o tempo acabou na segunda
+    monkeypatch.setattr(db, "agora_iso", lambda: "2026-12-09T12:00:00-03:00")
+    segunda = PortalDeTeste(respostas)
+    leitor.conferir_compras_abertas(pela_banco(con), segunda.portal(), limite=1)
+    assert primeira.pedidos == [leitor.endereco_da_compra(chave(2))]
+    assert segunda.pedidos == [leitor.endereco_da_compra(chave(1))]  # a que ficou de fora é a primeira da vez seguinte
 
 
 def test_o_portal_fora_do_ar_ou_sem_a_compra_nao_muda_nada_no_banco(con):

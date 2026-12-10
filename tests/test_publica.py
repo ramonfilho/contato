@@ -310,3 +310,14 @@ def test_o_estado_so_guarda_contagem_e_versao():
     estado = publica.le_estado("perfil", "us-east-1", mundo)
     assert estado == {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "publicacao_produto": None,
                                               "leitura_fonte": 32}}
+
+
+def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destruicao():
+    troca_da_tarefa = (f"publica\tterraform plan\t2026-12-10T16:40:00Z {ESC}[1m  # aws_ecs_task_definition.fontes[0]{ESC}[0m "
+                       "must be replaced")
+    mundo = Mundo(texto_do_log=troca_da_tarefa + "\n" + log(cria=1, muda=2, destroi=1))
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "destruiu 0" in mundo.texto
+    outro_recurso = Mundo(texto_do_log=troca_da_tarefa + "\n" + log(cria=1, muda=2, destroi=2))
+    assert outro_recurso.roda_o_programa() == publica.FALHOU  # a revisão sai da conta, e a outra destruição continua barrando
+    assert "destruiu 1 recursos, e o esperado era 0" in outro_recurso.texto
