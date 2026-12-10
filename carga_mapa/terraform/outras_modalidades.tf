@@ -2,8 +2,8 @@
 # que acontece: a mesma imagem do laço, pela entrada carga_mapa.laco.handler_outras_modalidades, lê no Portal Nacional
 # os avisos de pregão eletrônico (6), pregão presencial (7), concorrência eletrônica (4), concorrência presencial (5)
 # e inexigibilidade (9), que o laço de 15 minutos não lê, porque ele fica só com a dispensa (8). Saída: o arquivo bruto
-# no S3 e a linha na tabela publicacao, pela Lambda banco, com a busca dos produtos do catálogo. Nada vai para a tabela
-# compra nem vira o evento compra.aberta. Cada modalidade tem o cursor dela no S3 (estado/pncp_publicacao_<modalidade>
+# no S3 e a linha na tabela publicacao, pela Lambda banco, com a busca dos produtos do catálogo. Nada vira o evento
+# compra.aberta. Cada modalidade tem o cursor dela no S3 (estado/pncp_publicacao_<modalidade>
 # e estado/pncp_releitura_publicacao_<modalidade>) e a linha dela no registro de leitura (compra/<modalidade>), então
 # este leitor não disputa cursor com o laço, com a reserva nem com o robô de histórico. A rodada para no teto de
 # pedidos ao Portal ou aos 780 s, e a rodada seguinte continua de onde esta parou.

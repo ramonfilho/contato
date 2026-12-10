@@ -152,27 +152,3 @@ def test_o_usuario_restrito_da_nuvem_le_os_contratos_potenciais(url_carga, com_a
         assert contrato_potencial.contar(restrito)["publicacoes"] == 4
     finally:
         restrito.close()
-
-
-def test_a_comparacao_conta_a_compra_que_esta_nas_duas_tabelas_e_a_que_esta_so_numa(con):
-    """A publicação 4 de PUBLICACOES é uma compra. Na tabela compra entram ela e uma que a publicacao não tem."""
-    hora = "2026-12-09T10:00:00-03:00"
-    with db.escrever(con):
-        for numero_controle in (PUBLICACOES[3]["chave_origem"], "00000000000009-1-000001/2026"):
-            con.execute("INSERT INTO compra (numero_controle, lido_em, atualizado_em) VALUES (%s, %s, %s)",
-                        (numero_controle, hora, hora))
-    assert contrato_potencial.comparar_compra_com_publicacao(con) == {
-        "na_tabela_compra": 2, "na_tabela_publicacao": 1, "nas_duas": 1, "so_na_tabela_compra": 1,
-        "so_na_tabela_publicacao": 0}
-    publicacao.gravar(con, [linha(5, "Compra de papel", etapa="compra")])
-    assert contrato_potencial.comparar_compra_com_publicacao(con)["so_na_tabela_publicacao"] == 1
-
-
-def test_a_lambda_banco_compara_as_duas_tabelas_de_compra(na_banco, com_a_lista):
-    dono = db.conectar("venda", na_banco)
-    publicacao.gravar(dono, PUBLICACOES)
-    dono.close()
-    resposta = banco.handler({"op": "compras.comparar_com_publicacao"}, None)
-    assert resposta["ok"] is True and resposta["resultado"]["na_tabela_publicacao"] == 1
-    assert resposta["resultado"]["nas_duas"] == 0
-    assert banco.handler({"op": "compras.comparar_com_publicacao", "fonte": "pncp"}, None)["ok"] is False

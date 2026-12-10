@@ -112,21 +112,3 @@ def contar(con: db.Conexao) -> dict:
         "contratos_potenciais": sum(item["total"] for item in por_produto.values()),
         "contratos_potenciais_por_produto": list(por_produto.values()),
     }
-
-
-# A mesma compra do Portal é gravada em duas tabelas desde 08/12/2026: a compra (migração 0003) e a publicacao
-# (migração 0006), que tem as mesmas colunas e mais as do contrato. A chave é a mesma, o número de controle do Portal.
-_COMPRA_E_PUBLICACAO = """SELECT
-  (SELECT COUNT(*) FROM compra) AS na_compra,
-  (SELECT COUNT(*) FROM publicacao WHERE fonte = 'pncp' AND etapa = 'compra') AS na_publicacao,
-  (SELECT COUNT(*) FROM compra c
-     JOIN publicacao p ON p.fonte = 'pncp' AND p.chave_origem = c.numero_controle AND p.etapa = 'compra') AS nas_duas"""
-
-
-def comparar_compra_com_publicacao(con: db.Conexao) -> dict:
-    """Quantas compras do Portal estão na tabela compra, quantas na publicacao, quantas nas duas e quantas só em cada
-    uma, pela chave da compra no Portal (numero_controle numa, chave_origem na outra). Só lê."""
-    linha = con.execute(_COMPRA_E_PUBLICACAO).fetchone()
-    na_compra, na_publicacao, nas_duas = int(linha["na_compra"]), int(linha["na_publicacao"]), int(linha["nas_duas"])
-    return {"na_tabela_compra": na_compra, "na_tabela_publicacao": na_publicacao, "nas_duas": nas_duas,
-            "so_na_tabela_compra": na_compra - nas_duas, "so_na_tabela_publicacao": na_publicacao - nas_duas}

@@ -32,8 +32,8 @@ As vinte e uma operações:
    produto, o termo que marcou, o órgão, o objeto, o valor e a vigência. proxima entra como depois_de na página seguinte.
 12- contratos_potenciais.contar: sem campos. Só lê: quantas publicações a base tem por etapa e por tipo de documento, e
    quantos contratos potenciais há por produto.
-13- compras.comparar_com_publicacao: sem campos. Só lê: quantas compras do Portal estão na tabela compra, quantas na
-   tabela publicacao, quantas nas duas e quantas só em cada uma, pela chave da compra no Portal.
+13- (retirada em 10/12/2026) compras.comparar_com_publicacao comparava a tabela antiga compra com a publicacao. Ela
+   saiu com a migração 0011, que apaga a tabela antiga.
 14- situacao_do_orgao.consultar: {"produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa",
    "depois_de", "limite"}, todos opcionais. Só lê: uma linha por órgão e por produto que a empresa vende àquele tipo de
    órgão, com uma de seis situações (tem, vence, comprando_agora, contrato_vencido, sem_evidencia, nao_lido_ainda), as
@@ -71,7 +71,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
-             "contratos_potenciais.contar", "compras.comparar_com_publicacao", "situacao_do_orgao.consultar",
+             "contratos_potenciais.contar", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
@@ -79,17 +79,20 @@ _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", 
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
+_PADRAO_APAGA = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
 
 _conexao: db.Conexao | None = None
 
 
 def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
-    recria (a destino, na 0002) conta uma vez só."""
+    recria (a destino, na 0002) conta uma vez só, e a tabela que uma migração mais nova apaga (a compra, na 0011) sai."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
         sql = arquivo.read_text(encoding="utf-8")
+        apagadas = set(_PADRAO_APAGA.findall(sql))
+        tabelas = [nome for nome in tabelas if nome not in apagadas]
         tabelas += _PADRAO_TABELA.findall(sql)
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))
@@ -198,8 +201,6 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     _sem_argumentos(op, argumentos)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)
-    if op == "compras.comparar_com_publicacao":
-        return contrato_potencial.comparar_compra_com_publicacao(con)
     if op == "situacao_do_orgao.contar":
         return situacao.contar(con)
     if op == "ping":

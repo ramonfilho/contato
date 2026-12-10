@@ -10,6 +10,8 @@
 #      só aceita este repositório na branch main (infra/github/main.tf), e o ARN dele vem da variável
 #      AWS_PAPEL_PUBLICACAO do repositório.
 #   3. A imagem do leitor do PNCP (alvo laco do carga_mapa/Dockerfile) é montada aqui, para arm64, e vai para o ECR.
+#      A imagem das fontes (alvo fontes) só é montada quando muda um arquivo de que ela depende: a etiqueta dela é
+#      o resumo desses arquivos (scripts/aws/etiqueta_fontes.py), e a etiqueta que já está no ECR não é montada.
 #   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
 #   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso.
 #   6. terraform apply do mesmo plano que a trava leu. O apply também põe o zip novo na função da migração.
@@ -25,7 +27,7 @@
 # isso o que depende de migração nova nasce atrás de chave desligada, e a chave liga numa PR seguinte.
 #
 # O trabalho "pacote" guarda o mesmo zip como artefato. O que este workflow ainda não faz está na lista 2 do
-# O_QUE_EXISTE.md: a troca do pacote da função porta e a imagem da varredura das fontes, mantida como está no ar.
+# O_QUE_EXISTE.md: a troca do pacote da função porta.
 name: Publicação
 
 on:
@@ -85,8 +87,10 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: publicacao-${{ github.run_id }}
 
-      # Desde 10/12/2026 a imagem das fontes é montada aqui, com a mesma etiqueta da imagem do leitor. Antes ela saía
-      # do Mac, e o código novo das fontes não chegava à tarefa carga-mapa-fontes pela publicação.
+      # Desde 10/12/2026 a imagem das fontes é montada aqui. Antes ela saía do Mac, e o código novo das fontes não
+      # chegava à tarefa carga-mapa-fontes pela publicação. A etiqueta dela sai do conteúdo dos arquivos que entram
+      # na imagem, e não do commit: a publicação que não mexe neles cai na mesma etiqueta, não monta a imagem e
+      # deixa a definição de tarefa na imagem que já estava no ar.
       - name: endereços da conta e das duas imagens
         id: conta
         shell: bash
@@ -95,11 +99,14 @@ jobs:
           registro="${conta}.dkr.ecr.${AWS_REGION}.amazonaws.com"
           no_ar="$(aws ecs describe-task-definition --task-definition "${PREFIXO}-fontes" --query 'taskDefinition.containerDefinitions[0].image' --output text)"
           echo "imagem das fontes que estava no ar antes desta publicação: ${no_ar}"
+          etiqueta_fontes="$(python3 scripts/aws/etiqueta_fontes.py)"
+          echo "etiqueta da imagem das fontes para o conteúdo deste commit: ${etiqueta_fontes}"
           {
             echo "registro=${registro}"
             echo "balde_estado=captacao-terraform-estado-${conta}"
             echo "imagem_laco=${registro}/${PREFIXO}-laco:${{ steps.etiqueta.outputs.valor }}"
-            echo "imagem_fontes=${registro}/${PREFIXO}-fontes:${{ steps.etiqueta.outputs.valor }}"
+            echo "etiqueta_fontes=${etiqueta_fontes}"
+            echo "imagem_fontes=${registro}/${PREFIXO}-fontes:${etiqueta_fontes}"
           } >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
@@ -117,20 +124,22 @@ jobs:
           docker buildx build --platform linux/arm64 --target laco --provenance=false --push \
             --tag "${{ steps.conta.outputs.imagem_laco }}" carga_mapa
 
-      # O alvo fontes roda apt-get e pip dentro da imagem arm64, e a máquina do GitHub é x86: o binfmt liga a emulação.
-      # Antes de o Terraform apontar a tarefa para a imagem nova, ela é baixada e o Python dela importa a carga, para
-      # a imagem que não sobe não chegar à definição de tarefa.
-      - name: imagem das fontes no ECR (arm64, com emulação) e prova de que ela importa a carga
+      # A imagem só é montada quando a etiqueta do conteúdo ainda não está no ECR, ou seja, quando mudou um arquivo
+      # que entra nela. Com a etiqueta no ECR o passo acaba aqui, sem emulação e sem montar nada, e a definição de
+      # tarefa fica na imagem que já existe. O alvo fontes roda apt-get e pip dentro da imagem arm64, e a máquina do
+      # GitHub é x86: o binfmt liga a emulação. Antes de o Terraform apontar a tarefa para a imagem nova, ela é
+      # baixada e o Python dela importa a carga, para a imagem que não sobe não chegar à definição de tarefa.
+      - name: imagem das fontes no ECR, só quando mudou um arquivo de que ela depende (arm64, com emulação)
         shell: bash
         run: |
+          if aws ecr describe-images --repository-name "${PREFIXO}-fontes" --image-ids imageTag="${{ steps.conta.outputs.etiqueta_fontes }}" > /dev/null 2> /dev/null; then
+            echo "A etiqueta ${{ steps.conta.outputs.etiqueta_fontes }} já está no ECR: nenhum arquivo que entra na imagem das fontes mudou desde que ela foi montada, e ela não é montada outra vez."
+            exit 0
+          fi
           aws ecr get-login-password | docker login --username AWS --password-stdin "${{ steps.conta.outputs.registro }}"
           docker run --privileged --rm tonistiigi/binfmt --install arm64
-          if aws ecr describe-images --repository-name "${PREFIXO}-fontes" --image-ids imageTag="${{ steps.etiqueta.outputs.valor }}" > /dev/null 2> /dev/null; then
-            echo "A etiqueta ${{ steps.etiqueta.outputs.valor }} já está no ECR (o mesmo commit publicado de novo), e a imagem das fontes não é montada outra vez."
-          else
-            docker buildx build --platform linux/arm64 --target fontes --build-context contato=. --provenance=false --push \
-              --tag "${{ steps.conta.outputs.imagem_fontes }}" carga_mapa
-          fi
+          docker buildx build --platform linux/arm64 --target fontes --build-context contato=. --provenance=false --push \
+            --tag "${{ steps.conta.outputs.imagem_fontes }}" carga_mapa
           docker run --rm --platform linux/arm64 "${{ steps.conta.outputs.imagem_fontes }}" python -c \
             "import carga_mapa.fontes, contato.jobs.carga_fontes; from contato.fontes import sapl; print('a imagem das fontes importa a carga, com', sapl.LOTE_DA_TRANSACAO, 'vereadores por transacao do SAPL')"
 
@@ -170,7 +179,8 @@ jobs:
         run: terraform apply -input=false -lock-timeout=120s plano.tfplan
 
       # A definição de tarefa é imutável: a imagem nova registra uma revisão nova, e é ela que a carga das 06:00 usa.
-      - name: a tarefa das fontes aponta para a imagem desta publicação
+      # Sem imagem nova o plano não mexe na definição, e ela tem de continuar na imagem da etiqueta do conteúdo.
+      - name: a tarefa das fontes aponta para a imagem da etiqueta do conteúdo
         shell: bash
         run: |
           no_ar="$(aws ecs describe-task-definition --task-definition "${PREFIXO}-fontes" --query 'taskDefinition.[containerDefinitions[0].image, revision]' --output text)"
@@ -178,7 +188,7 @@ jobs:
           case "$no_ar" in
             "${{ steps.conta.outputs.imagem_fontes }}"*) ;;
             *)
-              echo "a definição de tarefa ${PREFIXO}-fontes não aponta para a imagem desta publicação"
+              echo "a definição de tarefa ${PREFIXO}-fontes não aponta para a imagem das fontes desta etiqueta"
               exit 1
               ;;
           esac
