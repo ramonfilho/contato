@@ -136,6 +136,9 @@ def _chave_nome(nome: str) -> str:
     return comum.sem_acento(nome)
 
 
+LOTE_DA_TRANSACAO = 50  # vereadores por transação: perto de 1 s com a trava de escrita, medido a 60 vereadores por segundo
+
+
 def carregar(con: db.Conexao, instancia: str, vereadores: list[dict], uf: str = "MG") -> dict[str, int]:
     """Grava as portas do SAPL na pessoa do TSE que casa pelo nome (mesma cidade, igualdade exata e sem sobra),
     e cria a pessoa fonte sapl quando não casa. Rodar de novo não duplica."""
@@ -153,55 +156,62 @@ def carregar(con: db.Conexao, instancia: str, vereadores: list[dict], uf: str = 
     ):
         do_tse.setdefault((linha["ibge"], _chave_nome(linha["nome"])), []).append(linha["id"])
     contagem: Counter = Counter()
+    # Uma transação curta por lote, em vez de uma por UF. A transação segura a trava única de escrita do banco
+    # (db.escrever), e a da UF inteira a segurava por até 26 s, com os seis contêineres do SAPL em fila: em 09 e
+    # 10/12/2026 a função do banco morreu no limite dela esperando, e um contêiner caiu no lock_timeout. Cada linha é
+    # gravada por chave (ON CONFLICT), então a carga que para no meio é completada pela rodada seguinte, e a marca e
+    # as contagens só são gravadas no fim, depois do último lote.
+    for inicio in range(0, len(vereadores), LOTE_DA_TRANSACAO):
+        with db.escrever(con):
+            for v in vereadores[inicio:inicio + LOTE_DA_TRANSACAO]:
+                ibge = ibge_por_slug.get(v["slug"])
+                if ibge is None:
+                    contagem["slug_sem_cidade"] += 1
+                    continue
+                contagem["vereadores_lidos"] += 1
+                candidatos = do_tse.get((ibge, _chave_nome(v["nome_parlamentar"])), [])
+                if len(candidatos) == 1:
+                    pessoa_id = candidatos[0]
+                    contagem["casados_com_tse"] += 1
+                else:
+                    cnpj = camaras.get(ibge, [])
+                    cnpj = cnpj[0] if len(cnpj) == 1 else None
+                    con.execute(
+                        "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, lido_em) "
+                        "VALUES (%s, %s, %s, 'Vereador', 'vereador', 'sapl', %s, %s, %s, %s) "
+                        "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET nome = excluded.nome, "
+                        "url_fonte = excluded.url_fonte, lido_em = excluded.lido_em",
+                        (cnpj, None if cnpj else ibge, v["nome_parlamentar"], f"{v['slug']}:{v['id']}",
+                         f"https://sapl.{v['slug']}.{uf.lower()}.leg.br/parlamentar/{v['id']}",
+                         BASE_LEGAL_VENDA if instancia == "venda" else None, agora),
+                    )
+                    pessoa_id = con.execute(
+                        "SELECT id FROM pessoa WHERE fonte = 'sapl' AND id_fonte = %s", (f"{v['slug']}:{v['id']}",)
+                    ).fetchone()[0]
+                    contagem["pessoa_nova"] += 1
+                ddd = _ddd_da_cidade(con, ibge)
+                portas = []
+                email = email_da_porta(v["email"]) if v["email"] else None
+                if email:
+                    portas.append(("email", email))
+                elif v["email"]:
+                    contagem["email_invalido"] += 1
+                for campo in ("telefone", "celular"):
+                    if v[campo]:
+                        numero = _telefone(v[campo], ddd)
+                        if numero:
+                            portas.append(("telefone", numero))
+                        else:
+                            contagem["telefone_sem_ddd_ou_invalido"] += 1
+                for canal, endereco in dict.fromkeys(portas):
+                    con.execute(
+                        "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, 'sapl', %s, %s) "
+                        "ON CONFLICT (pessoa_id, canal, endereco) WHERE pessoa_id IS NOT NULL DO UPDATE SET "
+                        "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
+                        (pessoa_id, canal, endereco, f"{base_url(v['slug'], uf)}/parlamentar/{v['id']}/", agora),
+                    )
+                    contagem[f"porta_{canal}"] += 1
     with db.escrever(con):
-        for v in vereadores:
-            ibge = ibge_por_slug.get(v["slug"])
-            if ibge is None:
-                contagem["slug_sem_cidade"] += 1
-                continue
-            contagem["vereadores_lidos"] += 1
-            candidatos = do_tse.get((ibge, _chave_nome(v["nome_parlamentar"])), [])
-            if len(candidatos) == 1:
-                pessoa_id = candidatos[0]
-                contagem["casados_com_tse"] += 1
-            else:
-                cnpj = camaras.get(ibge, [])
-                cnpj = cnpj[0] if len(cnpj) == 1 else None
-                con.execute(
-                    "INSERT INTO pessoa (cnpj_orgao, ibge, nome, cargo, papel_publico, fonte, id_fonte, url_fonte, base_legal, lido_em) "
-                    "VALUES (%s, %s, %s, 'Vereador', 'vereador', 'sapl', %s, %s, %s, %s) "
-                    "ON CONFLICT (fonte, id_fonte) WHERE id_fonte IS NOT NULL DO UPDATE SET nome = excluded.nome, "
-                    "url_fonte = excluded.url_fonte, lido_em = excluded.lido_em",
-                    (cnpj, None if cnpj else ibge, v["nome_parlamentar"], f"{v['slug']}:{v['id']}",
-                     f"https://sapl.{v['slug']}.{uf.lower()}.leg.br/parlamentar/{v['id']}",
-                     BASE_LEGAL_VENDA if instancia == "venda" else None, agora),
-                )
-                pessoa_id = con.execute(
-                    "SELECT id FROM pessoa WHERE fonte = 'sapl' AND id_fonte = %s", (f"{v['slug']}:{v['id']}",)
-                ).fetchone()[0]
-                contagem["pessoa_nova"] += 1
-            ddd = _ddd_da_cidade(con, ibge)
-            portas = []
-            email = email_da_porta(v["email"]) if v["email"] else None
-            if email:
-                portas.append(("email", email))
-            elif v["email"]:
-                contagem["email_invalido"] += 1
-            for campo in ("telefone", "celular"):
-                if v[campo]:
-                    numero = _telefone(v[campo], ddd)
-                    if numero:
-                        portas.append(("telefone", numero))
-                    else:
-                        contagem["telefone_sem_ddd_ou_invalido"] += 1
-            for canal, endereco in dict.fromkeys(portas):
-                con.execute(
-                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, 'sapl', %s, %s) "
-                    "ON CONFLICT (pessoa_id, canal, endereco) WHERE pessoa_id IS NOT NULL DO UPDATE SET "
-                    "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
-                    (pessoa_id, canal, endereco, f"{base_url(v['slug'], uf)}/parlamentar/{v['id']}/", agora),
-                )
-                contagem[f"porta_{canal}"] += 1
         comum.gravar_marca(con, FONTE, comum.hoje())
         comum.gravar_contagem(con, "sapl.vereadores_lidos", contagem["vereadores_lidos"])
         comum.gravar_contagem(con, "sapl.vereadores_casados_com_tse", contagem["casados_com_tse"])

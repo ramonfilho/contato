@@ -1,0 +1,58 @@
+"""Os alarmes dos programas agendados de leitura: todo alarme manda e-mail e todo leitor tem alarme (10/12/2026)."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+TERRAFORM = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
+LEITORES_AGENDADOS = {"laco", "reserva", "historico", "outras_modalidades", "prorrogacao"}
+
+
+def alarmes() -> dict[str, str]:
+    achados: dict[str, str] = {}
+    for arquivo in sorted(TERRAFORM.glob("*.tf")):
+        texto = arquivo.read_text(encoding="utf-8")
+        for nome, corpo in re.findall(r'resource "aws_cloudwatch_metric_alarm" "(\w+)" \{(.+?)\n\}', texto, re.DOTALL):
+            achados[nome] = corpo
+    return achados
+
+
+def numero(corpo: str, campo: str) -> int:
+    return int(re.search(rf"\b{campo}\s*=\s*(\d+)", corpo).group(1))
+
+
+def test_todo_alarme_manda_e_mail_pelo_topico_do_alerta():
+    achados = alarmes()
+    assert len(achados) >= 5
+    for nome, corpo in achados.items():
+        assert re.search(r"alarm_actions\s*=\s*\[aws_sns_topic\.alerta\.arn\]", corpo), f"o alarme {nome} não avisa ninguém"
+
+
+def test_todo_programa_agendado_de_leitura_tem_alarme_sobre_os_erros_da_funcao():
+    vigiadas = set()
+    for corpo in alarmes().values():
+        funcao = re.search(r"FunctionName\s*=\s*aws_lambda_function\.(\w+)", corpo)
+        if funcao and 'metric_name         = "Errors"' in corpo:
+            vigiadas.add(funcao.group(1))
+    assert LEITORES_AGENDADOS <= vigiadas
+
+
+def test_os_dois_alarmes_novos_toleram_a_queda_isolada_do_portal():
+    achados = alarmes()
+    historico, reserva = achados["historico_com_erro"], achados["reserva_com_erro"]
+    # histórico: 3 das 4 rodadas da hora com erro, em 2 horas seguidas. Uma queda de 41 minutos não chega a isso.
+    assert [numero(historico, campo) for campo in ("period", "threshold", "evaluation_periods", "datapoints_to_alarm")] == [
+        3600, 3, 2, 2]
+    # reserva: 2 chamadas com erro na hora, em 2 das últimas 6 horas
+    assert [numero(reserva, campo) for campo in ("period", "threshold", "evaluation_periods", "datapoints_to_alarm")] == [
+        3600, 2, 6, 2]
+    for corpo in (historico, reserva):
+        assert 'treat_missing_data  = "notBreaching"' in corpo and "local.com_laco ? 1 : 0" in corpo
+
+
+def test_o_topico_do_alerta_aceita_a_publicacao_dos_alarmes_desta_conta():
+    tf = (TERRAFORM / "alerta.tf").read_text(encoding="utf-8")
+    politica = re.search(r'data "aws_iam_policy_document" "alerta" \{(.+?)\n\}', tf, re.DOTALL).group(1)
+    assert 'identifiers = ["cloudwatch.amazonaws.com"]' in politica
+    assert "alarm:${var.prefixo}-*" in politica and "${local.conta}" in politica
+    assert 'identifiers = ["events.amazonaws.com"]' in politica  # as quatro regras continuam publicando

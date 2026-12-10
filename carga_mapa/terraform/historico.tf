@@ -70,3 +70,29 @@ resource "aws_scheduler_schedule" "historico" {
 
   depends_on = [aws_iam_role_policy.relogio]
 }
+
+# ---------- o alarme: 2 horas seguidas com 3 rodadas com erro ou mais ----------
+# O robô roda de 15 em 15 minutos, 4 vezes por hora. A queda isolada do Portal não liga o alarme: em 10/12/2026 o
+# Portal deu timeout e 503 das 04:08 às 04:49, o que derruba no máximo 3 rodadas, todas na mesma hora ou divididas
+# entre duas horas, e a rodada seguinte continua do cursor. O alarme liga quando duas horas seguidas tiveram, cada
+# uma, 3 rodadas com erro ou mais, que é perto de 1 hora e meia de falha. Ligado, manda e-mail pelo tópico do alerta.
+
+resource "aws_cloudwatch_metric_alarm" "historico_com_erro" {
+  count               = local.com_laco ? 1 : 0
+  alarm_name          = "${local.nome_historico}-com-erro"
+  alarm_description   = "O robo de historico dos contratos terminou com erro em 3 rodadas ou mais por hora, em 2 horas seguidas"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    FunctionName = aws_lambda_function.historico[0].function_name
+  }
+}

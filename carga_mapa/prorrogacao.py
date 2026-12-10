@@ -42,6 +42,12 @@ PEDIDOS_POR_CONTRATO = 2  # a página do contrato e a lista de termos dele
 PEDIDOS_POR_RODADA = 120  # o teto de pedidos ao Portal quando a variável CARGA_PEDIDOS_PRORROGACAO não vem
 EXEMPLOS_NO_RESUMO = 5  # quantas chaves de contrato com termo a linha de log da rodada mostra
 LOTE = 20  # a rodada grava a cada 20 contratos, para a função que acaba no meio não perder o que já leu
+# A conferência das compras abertas (10/12/2026): um pedido por compra, na rota de uma compra só do Portal, conferida em
+# 10/12/2026 (situacaoCompraId 1 divulgada, 2 revogada, 3 anulada e 4 suspensa, com o nome em situacaoCompraNome).
+ROTA_COMPRA = "https://pncp.gov.br/api/consulta/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}"
+PADRAO_CHAVE_COMPRA = re.compile(r"^([0-9A-Z]{14})-1-(\d+)/(\d{4})$")
+COMPRAS_POR_RODADA = 60
+MARGEM_COMPRAS_MS = 510_000  # dos 900 s da função, as compras param de pedir quando faltam 510 s, que ficam para a prorrogação
 MARGEM_MS = 90_000  # um contrato são dois pedidos de até 30 s com 3 s de intervalo, e sobra tempo para gravar
 VAZIA = {"fim_da_vigencia_no_contrato": None, "fim_da_vigencia_nos_aditivos": None, "aditivos": 0, "rescindido": False}
 
@@ -189,6 +195,54 @@ def teto_do_ambiente() -> int:
     return teto if teto >= PEDIDOS_POR_CONTRATO else PEDIDOS_POR_RODADA
 
 
+def endereco_da_compra(chave: str) -> str | None:
+    """O endereço da página da compra no Portal, pela chave dela (CNPJ-1-sequencial/ano). Chave fora do padrão: None."""
+    casou = PADRAO_CHAVE_COMPRA.match(chave or "")
+    if not casou:
+        return None
+    cnpj, sequencial, ano = casou.groups()
+    return ROTA_COMPRA.format(cnpj=cnpj, ano=ano, sequencial=int(sequencial))
+
+
+def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
+                             tem_tempo: Callable[[], bool] = lambda: True, limite: int = COMPRAS_POR_RODADA) -> dict:
+    """Relê no Portal a situação das compras abertas com marca de produto e grava a que mudou (10/12/2026).
+
+    O leitor grava a situação no dia em que lê a compra. A que o órgão suspende, revoga ou anula depois continuava
+    contando como aberta. Aqui cada compra da fila (operação compras_abertas.a_conferir) custa um pedido ao Portal, e
+    só a que mudou vai para compras_abertas.gravar_situacao. Compra que o Portal não devolve (404) ou pedido sem
+    resposta não mudam nada no banco, e nenhuma linha é apagada."""
+    fila = pedir({"op": "compras_abertas.a_conferir", "fonte": publicacao.FONTE, "limite": limite})
+    resumo: dict = {"na_fila": len(fila["compras"]), "abertas_com_produto": fila["total"], "conferidas": 0,
+                    "sem_resposta": 0, "fora_do_portal": 0, "chave_fora_do_padrao": 0, "gravadas": 0, "mudaram": []}
+    mudadas: list[dict] = []
+    for compra in fila["compras"]:
+        if not tem_tempo():
+            break
+        url = endereco_da_compra(compra["chave_origem"])
+        if url is None:
+            resumo["chave_fora_do_padrao"] += 1
+            continue
+        codigo, corpo = portal.pedir(url)
+        if codigo == 404:
+            resumo["fora_do_portal"] += 1
+            continue
+        if codigo != 200 or not isinstance(corpo, dict) or corpo.get("situacaoCompraId") is None:
+            resumo["sem_resposta"] += 1
+            continue
+        resumo["conferidas"] += 1
+        nome = str(corpo.get("situacaoCompraNome") or "").strip() or None
+        cancelada = 1 if corpo.get("situacaoCompraId") in publicacao.SITUACOES_CANCELADAS else 0
+        if nome != compra.get("situacao") or cancelada != (compra.get("cancelada") or 0):
+            mudadas.append({"fonte": compra["fonte"], "chave_origem": compra["chave_origem"], "situacao": nome,
+                            "cancelada": cancelada})
+            resumo["mudaram"].append({"chave_origem": compra["chave_origem"], "de": compra.get("situacao"), "para": nome})
+    if mudadas:
+        resumo["gravadas"] = pedir({"op": "compras_abertas.gravar_situacao", "situacoes": mudadas})["atualizadas"]
+    resumo["pedidos_ao_portal"] = portal.pedidos
+    return resumo
+
+
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda da conferência. Ela precisa da variável CARGA_FUNCAO_BANCO, com o nome da Lambda banco, e lê
     na CARGA_PEDIDOS_PRORROGACAO o teto de pedidos ao Portal da rodada."""
@@ -204,8 +258,21 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
 
     banco = publicacao.BancoLambda(boto3.client("lambda"), funcao)
     teto = teto_do_ambiente()
+    # As compras abertas vêm primeiro e são poucas (18 em 10/12/2026). Elas só usam o tempo acima de MARGEM_COMPRAS_MS,
+    # para a conferência de prorrogação ficar com o resto, e a falha delas não impede a prorrogação: o erro sobe no fim,
+    # depois do resumo no log, e conta no alarme da função.
+    falha_das_compras: Exception | None = None
+    try:
+        compras = conferir_compras_abertas(
+            banco._pedir, Portal(),  # noqa: SLF001
+            lambda: True if restante is None else restante() > MARGEM_COMPRAS_MS)
+    except Exception as erro:  # noqa: BLE001 - a prorrogação roda mesmo assim, e o erro sobe no fim
+        falha_das_compras = erro
+        compras = {"erro": f"{type(erro).__name__}: {erro}"[:300]}
     resultado = conferir(banco._pedir, Portal(), evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
                          limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto)
-    print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado}, ensure_ascii=False),
-          flush=True)
-    return resultado
+    print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras},
+                     ensure_ascii=False), flush=True)
+    if falha_das_compras is not None:
+        raise falha_das_compras
+    return {**resultado, "compras_abertas": compras}

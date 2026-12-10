@@ -18,6 +18,11 @@
 #    fica nesse barramento. O evento de barramento próprio cobra 1 dólar por milhão, e este sai no máximo uma vez
 #    por dia para cada dia incompleto.
 #
+# 5- os alarmes dos leitores (10/12/2026): os cinco programas agendados de leitura do Portal têm, cada um, um alarme do
+#    CloudWatch sobre os erros da função, e todos mandam e-mail por este tópico quando ligam. A regra de cada alarme
+#    fica ao lado da função dele (laco.tf, outras_modalidades.tf, prorrogacao.tf e historico.tf). Dez alarmes sem
+#    custo cabem na faixa gratuita do CloudWatch.
+#
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
 # clique no link que a AWS manda para o endereço ("AWS Notification - Subscription Confirmation").
@@ -38,8 +43,29 @@ resource "aws_sns_topic_subscription" "alerta_email" {
   endpoint  = var.email_alerta
 }
 
-# Só as quatro regras deste arquivo publicam no tópico.
+# Só as quatro regras deste arquivo e os alarmes dos leitores publicam no tópico.
 data "aws_iam_policy_document" "alerta" {
+  # Os cinco alarmes dos programas agendados de leitura (10/12/2026): o laço de 15 minutos e a reserva (laco.tf), o
+  # leitor de pregão, concorrência e inexigibilidade (outras_modalidades.tf), a conferência de prorrogação
+  # (prorrogacao.tf) e o robô de histórico dos contratos (historico.tf). O CloudWatch só publica no tópico com esta
+  # permissão, e ela vale só para alarme desta conta com o nome começando pelo prefixo.
+  statement {
+    sid       = "OsAlarmesDosLeitoresPublicam"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerta.arn]
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:cloudwatch:${var.regiao}:${local.conta}:alarm:${var.prefixo}-*"]
+    }
+  }
+
   statement {
     sid       = "AsRegrasDaCargaPublicam"
     actions   = ["sns:Publish"]

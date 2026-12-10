@@ -1,0 +1,139 @@
+"""A conferência das compras abertas: a fila, a releitura no Portal e a gravação da situação (10/12/2026).
+
+O Portal do teste é um dicionário de endereço para resposta, e nenhum pedido sai para a rede. O banco é o Postgres de
+teste. O dia do teste é 09/12/2026 às 10:00, e a compra está aberta quando o prazo de proposta acaba depois disso.
+"""
+from __future__ import annotations
+
+import pytest
+
+from carga_mapa import prorrogacao as leitor
+from contato import compra_aberta, db, publicacao
+from contato.lambdas import EventoInvalido, banco
+from contato.publicacao import PedidoInvalido
+from tests.test_prorrogacao import AGORA, CNPJ, OUVIDORIA, PortalDeTeste, com_a_lista  # noqa: F401 - fixture do pytest
+
+ABERTA = "2026-12-20T18:00:00-03:00"
+
+
+def chave(numero: int) -> str:
+    return f"{CNPJ}-1-{numero:06d}/2026"
+
+
+def compra(numero: int, objeto: str = OUVIDORIA, **campos) -> dict:
+    return {"fonte": "pncp", "chave_origem": chave(numero), "etapa": "compra", "objeto": objeto, "cnpj_orgao": CNPJ,
+            "orgao": "MUNICIPIO DE EXEMPLOPOLIS", **campos}
+
+
+CONTRATO = f"{CNPJ}-2-000006/2026"
+COMPRAS = [
+    compra(1, encerra_em=ABERTA, situacao="Divulgada no PNCP"),
+    compra(2, encerra_em="2026-12-15T18:00:00-03:00", situacao="Suspensa"),          # suspensa continua na fila
+    compra(3, encerra_em=ABERTA, situacao="Revogada", cancelada=1),                  # cancelada sai
+    compra(4, encerra_em="2026-12-01T18:00:00-03:00", situacao="Divulgada no PNCP"),  # o prazo já fechou
+    compra(5, "Aquisição de merenda escolar", encerra_em=ABERTA),                    # sem marca de produto
+    {**compra(6, vigencia_fim="2027-02-01"), "etapa": "contrato", "chave_origem": CONTRATO},
+]
+
+
+@pytest.fixture
+def con(novo_banco_url, com_a_lista, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)
+    conexao = db.conectar("venda", novo_banco_url())
+    publicacao.gravar(conexao, COMPRAS)
+    yield conexao
+    conexao.close()
+
+
+def pela_banco(con):
+    def pedir(pedido: dict) -> dict:
+        return banco.executar(con, pedido["op"], {campo: valor for campo, valor in pedido.items() if campo != "op"})
+    return pedir
+
+
+def guardada(con, numero: int) -> tuple:
+    linha = con.execute("SELECT situacao, cancelada FROM publicacao WHERE chave_origem = %s", (chave(numero),)).fetchone()
+    return linha[0], linha[1]
+
+
+def test_a_fila_tem_so_a_compra_aberta_com_marca_de_produto_e_a_suspensa_continua_nela(con):
+    fila = compra_aberta.a_conferir(con, "pncp", agora=AGORA)
+    assert [item["chave_origem"] for item in fila["compras"]] == [chave(2), chave(1)]  # a que encerra primeiro na frente
+    assert fila["total"] == 2
+    curta = compra_aberta.a_conferir(con, "pncp", 1, agora=AGORA)
+    assert ([item["chave_origem"] for item in curta["compras"]], curta["total"]) == ([chave(2)], 2)
+    assert compra_aberta.a_conferir(con, "outra_fonte", agora=AGORA) == {"compras": [], "total": 0}
+
+
+def test_a_compra_suspensa_ou_anulada_depois_da_leitura_tem_a_situacao_trocada_e_nenhuma_linha_some(con):
+    respostas = {
+        leitor.endereco_da_compra(chave(1)): (200, {"situacaoCompraId": 4, "situacaoCompraNome": "Suspensa"}),
+        leitor.endereco_da_compra(chave(2)): (200, {"situacaoCompraId": 3, "situacaoCompraNome": "Anulada"}),
+    }
+    linhas_antes = con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0]
+    resumo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal())
+    assert (resumo["na_fila"], resumo["abertas_com_produto"], resumo["conferidas"], resumo["gravadas"]) == (2, 2, 2, 2)
+    assert resumo["pedidos_ao_portal"] == 2
+    assert {item["chave_origem"]: (item["de"], item["para"]) for item in resumo["mudaram"]} == {
+        chave(1): ("Divulgada no PNCP", "Suspensa"), chave(2): ("Suspensa", "Anulada")}
+    assert guardada(con, 1) == ("Suspensa", 0)
+    assert guardada(con, 2) == ("Anulada", 1)
+    assert con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == linhas_antes
+    # na rodada seguinte a anulada saiu da fila, e a suspensa, que não mudou, não é gravada de novo
+    pedidos: list[str] = []
+
+    def pedir(pedido: dict) -> dict:
+        pedidos.append(pedido["op"])
+        return pela_banco(con)(pedido)
+
+    de_novo = leitor.conferir_compras_abertas(pedir, PortalDeTeste(respostas).portal())
+    assert (de_novo["na_fila"], de_novo["conferidas"], de_novo["gravadas"], de_novo["mudaram"]) == (1, 1, 0, [])
+    assert pedidos == ["compras_abertas.a_conferir"]
+
+
+def test_a_compra_retomada_pelo_orgao_volta_a_contar_como_divulgada(con):
+    respostas = {leitor.endereco_da_compra(chave(2)): (200, {"situacaoCompraId": 1,
+                                                             "situacaoCompraNome": "Divulgada no PNCP"}),
+                 leitor.endereco_da_compra(chave(1)): (200, {"situacaoCompraId": 1,
+                                                             "situacaoCompraNome": "Divulgada no PNCP"})}
+    resumo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal())
+    assert (resumo["conferidas"], resumo["gravadas"]) == (2, 1)
+    assert guardada(con, 2) == ("Divulgada no PNCP", 0)
+
+
+def test_o_portal_fora_do_ar_ou_sem_a_compra_nao_muda_nada_no_banco(con):
+    respostas = {leitor.endereco_da_compra(chave(1)): (404, None), leitor.endereco_da_compra(chave(2)): OSError}
+    resumo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal())
+    assert (resumo["fora_do_portal"], resumo["sem_resposta"], resumo["conferidas"], resumo["gravadas"]) == (1, 1, 0, 0)
+    assert (guardada(con, 1), guardada(con, 2)) == (("Divulgada no PNCP", 0), ("Suspensa", 0))
+    sem_tempo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal(), lambda: False)
+    assert (sem_tempo["na_fila"], sem_tempo["pedidos_ao_portal"]) == (2, 0)
+
+
+def test_a_gravacao_so_troca_a_linha_da_compra_e_recusa_o_pedido_torto(con):
+    nova = {"fonte": "pncp", "situacao": "Suspensa", "cancelada": 0}
+    resultado = compra_aberta.gravar_situacao(con, [
+        {**nova, "chave_origem": chave(1)}, {**nova, "chave_origem": CONTRATO}, {**nova, "chave_origem": chave(99)}])
+    assert resultado == {"atualizadas": 1, "sem_publicacao": 2}  # o contrato e a chave que não existe ficam de fora
+    assert con.execute("SELECT situacao FROM publicacao WHERE chave_origem = %s", (CONTRATO,)).fetchone()[0] is None
+    for torto in ({"fonte": "pncp"}, {**nova, "chave_origem": chave(1), "cancelada": 2},
+                  {**nova, "chave_origem": chave(1), "situacao": 7}, {**nova, "chave_origem": ""}):
+        with pytest.raises(PedidoInvalido):
+            compra_aberta.gravar_situacao(con, [torto])
+    with pytest.raises(PedidoInvalido):
+        compra_aberta.gravar_situacao(con, "tudo")
+
+
+def test_o_endereco_da_compra_sai_da_chave_e_a_chave_de_contrato_nao_tem_endereco():
+    assert leitor.endereco_da_compra("83102277000152-1-000662/2026") == (
+        "https://pncp.gov.br/api/consulta/v1/orgaos/83102277000152/compras/2026/662")
+    assert leitor.endereco_da_compra(CONTRATO) is None
+    assert leitor.endereco_da_compra("") is None
+
+
+def test_a_funcao_do_banco_tem_as_duas_operacoes_e_confere_os_campos(con):
+    assert {"compras_abertas.a_conferir", "compras_abertas.gravar_situacao"} <= set(banco.OPERACOES)
+    for op, argumentos in (("compras_abertas.a_conferir", {}), ("compras_abertas.a_conferir", {"fonte": "pncp", "x": 1}),
+                           ("compras_abertas.gravar_situacao", {}), ("compras_abertas.gravar_situacao", {"compras": []})):
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, op, argumentos)

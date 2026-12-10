@@ -85,6 +85,7 @@ resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
 
   dimensions = {
     FunctionName = aws_lambda_function.prorrogacao[0].function_name
