@@ -41,11 +41,11 @@ def rodadas_gh(status="completed", conclusao="success"):
 def eventos(falhas=0, erro=None, duracao_ms=436414.88, marca=MARCA_BOA, com_fim=True, estouro=False):
     """O registro do leitor: o fim de uma rodada antiga, e a rodada que começou 197 s depois da publicação."""
     compras = {"laco": "pncp", "rota": "publicacao", "modalidade": 8, "paginas": 3, "novos": 1, "falhas": falhas,
-               "gravadas": 1, "publicacoes": 1,
-               "releitura": {"dias": ["2026-11-11"], "paginas": 30, "falhas": 0, "gravadas": 1350, "publicacoes": 1350,
+               "publicacoes": 1,
+               "releitura": {"dias": ["2026-11-11"], "paginas": 30, "falhas": 0, "publicacoes": 1350,
                              "erro": erro}}
     contratos = {"laco": "pncp", "lista": "contrato", "dias": ["2026-12-03"], "paginas": 10, "novos": 4500,
-                 "falhas": 0, "gravadas": 0, "publicacoes": 4500, "erro": None}
+                 "falhas": 0, "publicacoes": 4500, "erro": None}
     linhas = [
         [T0 - 400_000, "REPORT RequestId: rodada-antiga\tDuration: 461516.61 ms\tBilled Duration: 461708 ms"],
         [T0 + 197_000, f"START RequestId: {PEDIDO} Version: $LATEST\n"],

@@ -45,7 +45,7 @@ variable "rota_pncp" {
 }
 
 variable "funcao_banco" {
-  description = "A Lambda banco do contato (tarefa 3), que o laço chama para gravar cada compra lida na tabela compra do RDS. Vazio desliga a gravação."
+  description = "A Lambda banco do contato (tarefa 3), que o laço chama para gravar cada compra lida na tabela publicacao do RDS. Vazio desliga a gravação."
   type        = string
   default     = "contato-venda-banco"
 }

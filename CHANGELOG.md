@@ -2,6 +2,14 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 10/12/2026 (branch leitor-larga-tabela-compra)
+
+- O leitor de 15 minutos deixa de gravar cada compra na tabela antiga `compra`. A compra lida vai só para a tabela
+  `publicacao`, que guarda as mesmas compras desde 08/12/2026, e a falha dessa gravação continua parando a rodada
+  sem mexer no cursor. A operação `compras.gravar` saiu da função do banco, com o módulo `contato/compra.py`.
+- O resumo da rodada no registro perde o campo `gravadas`, que contava as linhas da tabela antiga, e o
+  `scripts/publica.py` passa a contar as compras da rodada pelo campo `publicacoes`.
+
 ## Sem tag, 10/12/2026 (branch banco-ocupado-tenta-de-novo)
 
 - O leitor repete a chamada à função do banco quando ela estoura o limite de 15 s, até 2 vezes, com 10 s de pausa

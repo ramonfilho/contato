@@ -716,10 +716,10 @@ VALUES (2, '2026-11-18', 37, 60, 2, '2026-11-18T16:30:00-03:00');
 
 **O que guarda:** uma linha por compra que o laço do PNCP leu (o portal nacional das compras públicas, consultado de 15 em 15 minutos por `carga_mapa/laco.py` desde 13/11/2026). Os campos são os mesmos do evento `compra.aberta`, e a linha entra para toda compra lida, aberta ou não.
 
-- **Chave:** `numero_controle` (PK), o número de controle do PNCP. Ler a mesma compra de novo troca os campos pelos novos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura (`contato/compra.py`, `gravar`).
+- **Chave:** `numero_controle` (PK), o número de controle do PNCP. Ler a mesma compra de novo troca os campos pelos novos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura (era o `gravar` de `contato/compra.py`, retirado em 10/12/2026).
 - **Sem chave estrangeira, de propósito:** o PNCP publica compra de qualquer órgão do Brasil, federal, estadual ou municipal, e a tabela `orgao` só tem os órgãos que a carga do mapa grava. `cnpj_orgao` e `ibge` guardam o que o PNCP escreveu, e a ligação com `orgao` e `municipio` é por valor, com `LEFT JOIN`.
 - **As horas:** o PNCP manda a hora de Brasília sem fuso, e o laço acrescenta o `-03:00` antes de gravar. Hora que não é data e hora válida entra nula.
-- **Escreve:** o laço do PNCP, pela operação `compras.gravar` da Lambda banco (`contato/lambdas/banco.py`), porque o laço fica fora da VPC e não abre o RDS. **Lê:** ainda ninguém. O sinal de compra (tarefa 6 da captação) vai ler daqui.
+- **Escreve:** ninguém desde 10/12/2026. De 16/11 a 10/12/2026 escrevia o laço do PNCP, pela operação `compras.gravar` da Lambda banco, que saiu junto. As mesmas compras ficam na tabela `publicacao`. **Lê:** ainda ninguém. O sinal de compra (tarefa 6 da captação) vai ler daqui.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|

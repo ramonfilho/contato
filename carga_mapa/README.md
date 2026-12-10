@@ -154,6 +154,8 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 
 ## O laço grava a compra no banco (v0.5.7, 16/11/2026)
 
+- **Desde 10/12/2026 isto é histórico.** O laço deixou de gravar na tabela `compra` e de chamar `compras.gravar`, e
+  a compra lida vai só para a tabela `publicacao`, pela operação `publicacoes.gravar`.
 - **O que muda.** A cada 15 minutos o laço lê o PNCP, guarda o bruto, publica a `compra.aberta` das abertas e grava
   todas as compras lidas na tabela `compra`, pela operação `compras.gravar` da Lambda `contato-venda-banco`. A chamada
   passa pela API da AWS, então o laço fica fora da VPC, sem NAT e sem recurso novo.

@@ -1,7 +1,7 @@
 # O laço do PNCP. Entrada: o relógio (EventBridge Scheduler) a cada var.intervalo_pncp_minutos. O que acontece: a
-# função Lambda lê o fim da lista do dia no PNCP, guarda o bruto no S3, publica compra.aberta no barramento e, desde
-# 16/11/2026, manda cada compra lida para a Lambda banco do contato (var.funcao_banco), que grava na tabela compra do
-# RDS. Saída: o evento, o arquivo bruto, a linha no banco e uma linha de log por rodada. A função fica fora da VPC,
+# função Lambda lê o fim da lista do dia no PNCP, guarda o bruto no S3, publica compra.aberta no barramento e manda
+# cada compra lida para a Lambda banco do contato (var.funcao_banco), que grava na tabela publicacao do RDS (até
+# 10/12/2026 gravava também na tabela antiga compra). Saída: o evento, o arquivo bruto, a linha no banco e uma linha de log por rodada. A função fica fora da VPC,
 # porque precisa da internet e a VPC padrão não tem NAT (que custaria uns US$ 36 por mês), e por isso chama a Lambda
 # banco, que fica dentro da VPC, em vez de abrir o RDS. Estes recursos só nascem com a imagem no ECR.
 
