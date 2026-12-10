@@ -42,8 +42,9 @@ FUNCAO_LEITOR = "carga-mapa-laco-pncp"
 FUNCAO_MIGRACAO = "carga-mapa-migracao"
 GRUPO_DO_LEITOR = f"/aws/lambda/{FUNCAO_LEITOR}"
 LIMITE_DA_RODADA_MS = 600_000
-TABELAS = ("compra", "publicacao", "publicacao_produto", "leitura_fonte")
-NAO_ENCOLHEM = ("compra", "publicacao")
+# A tabela antiga compra saiu daqui em 10/12/2026, com a migração 0011, que a apaga.
+TABELAS = ("publicacao", "publicacao_produto", "leitura_fonte")
+NAO_ENCOLHEM = ("publicacao",)
 FILTRO = '?"START RequestId" ?"REPORT RequestId" ?"laco" ?"timed out"'
 ESPERA_CI = Path(__file__).resolve().parent / "espera_ci.py"
 COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o padrão da variável para false em "

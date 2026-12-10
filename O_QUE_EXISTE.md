@@ -271,8 +271,11 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 16. **O pacote da função porta pela publicação.** O workflow troca o pacote da função do banco a cada publicação
     (lista 1.7). A função porta, que recebe as mensagens, continua com o pacote que foi posto nela à mão, e as duas
     funções não estão no Terraform.
-17. **O cache da imagem das fontes na publicação.** Desde 10/12/2026 o workflow monta a imagem das fontes a cada
-    publicação, com emulação de arm64 e sem cache de camadas, e isso soma alguns minutos a toda publicação.
+17. **O cache de camadas da imagem das fontes.** Desde 10/12/2026 a publicação só monta a imagem das fontes quando
+    muda um arquivo que entra nela (o pacote `contato`, as instâncias, os requisitos, os programas da pasta
+    `carga_mapa`, o dbt ou o Dockerfile), porque a etiqueta da imagem sai do conteúdo desses arquivos
+    (`scripts/aws/etiqueta_fontes.py`). Quando monta, ainda é com emulação de arm64 e sem cache de camadas, e isso
+    soma uns 6 minutos à publicação que mexe nesses arquivos.
 18. **O teto de permissão dos papéis da carga.** O papel do GitHub escreve política em linha nos papéis da carga,
     porque o Terraform precisa disso. Falta o teto (permissions boundary) que limita o que essas políticas dão.
 19. **A publicação que confere a CI do commit já fundido.** O workflow começa no push, junto com a CI do mesmo

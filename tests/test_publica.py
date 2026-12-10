@@ -135,7 +135,8 @@ def test_verde_faz_o_merge_espera_a_publicacao_e_confere_a_rodada():
     assert "--squash" in mundo.chamou("gh", "pr", "merge")[0]
     assert LINK in mundo.texto
     assert "O Terraform criou 0 recursos, mudou 3 e destruiu 0." in mundo.texto
-    assert "A tabela compra tinha 54387 linhas antes e tem 55739 depois." in mundo.texto
+    assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
+    assert "tabela compra" not in mundo.texto  # a tabela antiga saiu da conferência com a migração 0011
     assert "A tabela publicacao_produto tinha nenhuma linha (ainda não existia) antes e tem 41 depois." in mundo.texto
     assert "terminou em 436 s" in mundo.texto
     assert "1351 compras, 4500 contratos e 12 marcas" in mundo.texto
@@ -266,9 +267,9 @@ def test_rodada_que_comecou_antes_da_publicacao_nao_conta():
 
 
 def test_tabela_que_perde_linhas_falha():
-    mundo = Mundo(estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "compra": 100}}])
+    mundo = Mundo(estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 100}}])
     assert mundo.roda_o_programa() == publica.FALHOU
-    assert "A tabela compra perdeu linhas" in mundo.texto
+    assert "A tabela publicacao perdeu linhas" in mundo.texto
 
 
 # ---------------------------------------------------------------- a sessão e o segredo
@@ -308,7 +309,7 @@ def test_a_resposta_da_funcao_vem_antes_do_resumo_da_chamada():
 def test_o_estado_so_guarda_contagem_e_versao():
     mundo = Mundo()
     estado = publica.le_estado("perfil", "us-east-1", mundo)
-    assert estado == {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "publicacao_produto": None,
+    assert estado == {"versao": 7, "linhas": {"publicacao": 70230, "publicacao_produto": None,
                                               "leitura_fonte": 32}}
 
 
