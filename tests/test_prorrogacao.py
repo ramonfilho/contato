@@ -311,17 +311,20 @@ def test_a_entrada_da_funcao_pede_a_fila_do_tamanho_do_teto_e_escreve_o_resumo_n
 
         def _pedir(self, pedido: dict) -> dict:
             pedidos.append(pedido)
-            return {"contratos": []}
+            return {"compras": [], "total": 0} if pedido["op"] == "compras_abertas.a_conferir" else {"contratos": []}
 
     monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda nome: None))
     monkeypatch.setattr(leitor.publicacao, "BancoLambda", BancoDeTeste)
     monkeypatch.setenv("CARGA_FUNCAO_BANCO", "banco-de-teste")
     monkeypatch.setenv("CARGA_PEDIDOS_PRORROGACAO", "40")
     resumo = leitor.handler({}, None)
-    assert [pedido["op"] for pedido in pedidos] == ["prorrogacoes.a_conferir"]  # fila vazia, nada a gravar
-    assert pedidos[0]["limite"] == 20 and resumo["na_fila"] == 0  # 40 pedidos são 20 contratos
+    # as duas filas vazias, nada a gravar: primeiro as compras abertas, depois a prorrogação
+    assert [pedido["op"] for pedido in pedidos] == ["compras_abertas.a_conferir", "prorrogacoes.a_conferir"]
+    assert pedidos[1]["limite"] == 20 and resumo["na_fila"] == 0  # 40 pedidos são 20 contratos
+    assert resumo["compras_abertas"]["na_fila"] == 0
     linha = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (linha["conferencia"], linha["teto_de_pedidos"], linha["pedidos_ao_portal"]) == ("prorrogacao", 40, 0)
+    assert linha["compras_abertas"]["abertas_com_produto"] == 0
 
 
 def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e_chave_para_desligar():

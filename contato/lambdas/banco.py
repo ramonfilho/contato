@@ -6,7 +6,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As dezessete operações:
+As vinte e uma operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -46,6 +46,17 @@ As dezessete operações:
    (contato/prorrogacao.py). Quem relê é carga_mapa/prorrogacao.py.
 17- prorrogacoes.gravar: {"conferencias": [...]}, o que a releitura achou, até 500 por pedido, numa transação, na
    tabela conferencia_de_prorrogacao (migração 0009). O resultado é {"gravadas": n, "sem_publicacao": n}.
+18- compras_abertas.a_conferir: {"fonte": ..., "limite": n}, o limite opcional. Só lê: as compras com marca de produto
+   que ainda aceitam proposta e não estão canceladas, para a conferência diária reler a situação delas no Portal
+   (contato/compra_aberta.py). O resultado é {"compras": [...], "total": n}.
+19- compras_abertas.gravar_situacao: {"situacoes": [...]}, a situação que o Portal mostrou na releitura, até 500 por
+   pedido, numa transação curta. Troca só situacao, cancelada e atualizado_em da linha da compra, e não apaga nem
+   cria linha. O resultado é {"atualizadas": n, "sem_publicacao": n}.
+20- contratos.atraso_de_publicacao: {"fonte": ..., "publicada_de": ..., "publicada_ate": ...}, os três opcionais. Só
+   lê, sem trava de escrita: o histograma dos dias entre a assinatura e a publicação dos contratos de uma fatia de
+   publicada_em (contato/medicao.py). Quem soma as fatias é scripts/mede_base.py.
+21- orgaos_municipais.por_tipo: {"cnpj_de": ..., "cnpj_ate": ...}, os dois opcionais. Só lê, sem trava de escrita: os
+   órgãos da esfera municipal de uma fatia de CNPJ, por poder e tipo, com contratos e contratos marcados por produto.
 """
 from __future__ import annotations
 
@@ -53,13 +64,15 @@ import re
 import sys
 import uuid
 
-from contato import __version__, compra, config, contrato_potencial, db, prorrogacao, publicacao, registro, situacao
+from contato import (__version__, compra, compra_aberta, config, contrato_potencial, db, medicao, prorrogacao, publicacao,
+                     registro, situacao)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento", "compras.gravar",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "compras.comparar_com_publicacao", "situacao_do_orgao.consultar",
-             "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar")
+             "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
+             "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -169,6 +182,22 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"conferencias"}:
             raise EventoInvalido("prorrogacoes.gravar recebe so o campo conferencias")
         return prorrogacao.gravar(con, argumentos["conferencias"])
+    if op == "compras_abertas.a_conferir":
+        if not {"fonte"} <= set(argumentos) <= {"fonte", "limite"}:
+            raise EventoInvalido("compras_abertas.a_conferir recebe o campo fonte, e limite opcional")
+        return compra_aberta.a_conferir(con, argumentos["fonte"], argumentos.get("limite"))
+    if op == "compras_abertas.gravar_situacao":
+        if set(argumentos) != {"situacoes"}:
+            raise EventoInvalido("compras_abertas.gravar_situacao recebe so o campo situacoes")
+        return compra_aberta.gravar_situacao(con, argumentos["situacoes"])
+    if op == "contratos.atraso_de_publicacao":
+        if not set(argumentos) <= {"fonte", "publicada_de", "publicada_ate"}:
+            raise EventoInvalido("contratos.atraso_de_publicacao recebe so fonte, publicada_de e publicada_ate")
+        return medicao.atraso_de_publicacao(con, **argumentos)
+    if op == "orgaos_municipais.por_tipo":
+        if not set(argumentos) <= {"cnpj_de", "cnpj_ate"}:
+            raise EventoInvalido("orgaos_municipais.por_tipo recebe so cnpj_de e cnpj_ate")
+        return medicao.orgaos_municipais_por_tipo(con, **argumentos)
     _sem_argumentos(op, argumentos)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)

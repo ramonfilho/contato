@@ -88,6 +88,7 @@ resource "aws_cloudwatch_metric_alarm" "outras_modalidades_com_erro" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
 
   dimensions = {
     FunctionName = aws_lambda_function.outras_modalidades[0].function_name

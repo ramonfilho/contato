@@ -262,8 +262,36 @@ resource "aws_cloudwatch_metric_alarm" "laco_com_erro" {
   threshold           = 3
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
 
   dimensions = {
     FunctionName = aws_lambda_function.laco[0].function_name
+  }
+}
+
+# ---------- o alarme da reserva: 2 das últimas 6 horas com 2 chamadas com erro ou mais ----------
+# A reserva é chamada às 06:00 pela varredura diária e aos 20 e aos 40 minutos de cada hora, das 6 às 11, pelo relógio
+# dela: 13 chamadas por dia, 3 na hora das 6 e 2 em cada uma das outras. A queda isolada do Portal não liga o alarme:
+# uma queda de 41 minutos, como a de 10/12/2026, derruba no máximo 2 ou 3 chamadas e deixa no máximo 1 hora com 2
+# erros, e a chamada seguinte continua do cursor. O alarme liga quando 2 das últimas 6 horas tiveram, cada uma, 2
+# chamadas com erro ou mais, que são pelo menos 4 das 13 chamadas do dia. Ligado, manda e-mail pelo tópico do alerta.
+
+resource "aws_cloudwatch_metric_alarm" "reserva_com_erro" {
+  count               = local.com_laco ? 1 : 0
+  alarm_name          = "${local.nome_reserva}-com-erro"
+  alarm_description   = "A reserva do PNCP terminou com erro em 2 chamadas ou mais por hora, em 2 das ultimas 6 horas"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 6
+  datapoints_to_alarm = 2
+  threshold           = 2
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    FunctionName = aws_lambda_function.reserva[0].function_name
   }
 }

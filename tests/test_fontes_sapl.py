@@ -145,3 +145,28 @@ def test_carregar_de_novo_nao_duplica(pasta_dados, venda_com_tse):
     assert sapl.carregar(con, "venda", vereadores) == primeira
     assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")] == antes
     assert con.execute("SELECT valor FROM meta WHERE chave = 'sapl.vereadores_casados_com_tse'").fetchone()[0] == "1"
+
+
+def test_a_carga_grava_em_transacoes_curtas_e_da_o_mesmo_resultado(pasta_dados, venda_com_tse, monkeypatch):
+    from contextlib import contextmanager
+
+    con = venda_com_tse
+    vereadores = sapl.ler_csv(pasta_dados / "sapl" / "vereadores_MG.csv")
+    de_uma_vez = sapl.carregar(con, "venda", vereadores)
+    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")]
+    abertas: list[int] = []
+    original = sapl.db.escrever
+
+    @contextmanager
+    def contando(conexao):
+        abertas.append(1)
+        with original(conexao) as valor:
+            yield valor
+
+    monkeypatch.setattr(sapl.db, "escrever", contando)
+    monkeypatch.setattr(sapl, "LOTE_DA_TRANSACAO", 1)
+    assert sapl.carregar(con, "venda", vereadores) == de_uma_vez
+    # uma transação por lote e mais a da marca: a trava de escrita é solta entre um lote e o outro
+    assert len(vereadores) >= 2 and len(abertas) > len(vereadores)
+    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")] == antes
+    assert sapl.LOTE_DA_TRANSACAO == 1

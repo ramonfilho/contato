@@ -1,0 +1,81 @@
+"""A conferência das compras abertas pelo lado do banco: a fila a reler e a gravação da situação (10/12/2026).
+
+O leitor do Portal Nacional grava a situação da compra no dia em que a lê (colunas situacao e cancelada de publicacao).
+A compra que o órgão suspende, revoga ou anula depois dessa leitura continuava contando como aberta, porque a janela
+do leitor não volta nela todo dia. A conferência diária (carga_mapa/prorrogacao.py) relê no Portal as compras que
+ainda estão abertas e têm marca de produto, que são poucas (18 em 10/12/2026), e grava a situação que mudou.
+
+Entrada, processamento e saída:
+1- a_conferir só lê, sem trava de escrita: devolve as compras da fonte com marca de produto, não canceladas e com o
+   prazo de proposta ainda aberto, da que encerra primeiro para a que encerra por último. A compra suspensa continua
+   na fila, porque o órgão pode retomar, e a revogada ou anulada sai (cancelada = 1).
+2- gravar_situacao recebe o que o Portal respondeu e troca só as colunas situacao, cancelada e atualizado_em da linha
+   da compra, numa transação curta. Nenhuma linha é apagada nem criada, e a chave que não existe é contada à parte.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from contato import db
+from contato.contrato_potencial import conferir_limite
+from contato.publicacao import PedidoInvalido
+
+LIMITE_PADRAO = 200
+LIMITE_MAXIMO = 500
+CAMPOS_DA_SITUACAO = ("fonte", "chave_origem", "situacao", "cancelada")
+
+_FILA = """
+SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total
+  FROM publicacao p
+ WHERE p.fonte = %(fonte)s
+   AND p.etapa = 'compra'
+   AND p.cancelada = 0
+   AND p.encerra_em > %(agora)s
+   AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM publicacao_produto m WHERE m.fonte = %(fonte)s)
+ ORDER BY p.encerra_em, p.chave_origem
+ LIMIT %(limite)s
+"""
+
+_GRAVAR = """
+UPDATE publicacao
+   SET situacao = %(situacao)s, cancelada = %(cancelada)s, atualizado_em = %(agora)s
+ WHERE fonte = %(fonte)s AND chave_origem = %(chave_origem)s AND etapa = 'compra'
+"""
+
+
+def a_conferir(con: db.Conexao, fonte: Any, limite: Any = None, *, agora: str | None = None) -> dict:
+    """As compras abertas com marca de produto, para a conferência reler no Portal. Só lê."""
+    if not isinstance(fonte, str) or not fonte:
+        raise PedidoInvalido("fonte tem de ser um texto")
+    limite = conferir_limite(limite, LIMITE_PADRAO, LIMITE_MAXIMO)
+    linhas = con.execute(_FILA, {"fonte": fonte, "agora": agora or db.agora_iso(), "limite": limite}).fetchall()
+    compras = [{"fonte": linha[0], "chave_origem": linha[1], "cnpj_orgao": linha[2], "situacao": linha[3],
+                "cancelada": linha[4], "encerra_em": linha[5]} for linha in linhas]
+    return {"compras": compras, "total": linhas[0][6] if linhas else 0}
+
+
+def _situacao(item: Any) -> dict:
+    if not isinstance(item, dict) or set(item) != set(CAMPOS_DA_SITUACAO):
+        raise PedidoInvalido("cada situacao tem so os campos " + ", ".join(CAMPOS_DA_SITUACAO))
+    for campo in ("fonte", "chave_origem"):
+        if not isinstance(item[campo], str) or not item[campo]:
+            raise PedidoInvalido(f"{campo} tem de ser um texto")
+    situacao = item["situacao"]
+    if situacao is not None and (not isinstance(situacao, str) or not situacao.strip() or len(situacao) > 80):
+        raise PedidoInvalido("situacao tem de ser um texto de ate 80 letras, ou nulo")
+    if isinstance(item["cancelada"], bool) or item["cancelada"] not in (0, 1):
+        raise PedidoInvalido("cancelada tem de ser 0 ou 1")
+    return {**item, "situacao": situacao.strip() if situacao else None}
+
+
+def gravar_situacao(con: db.Conexao, situacoes: Any, *, agora: str | None = None) -> dict:
+    """Troca a situação das compras relidas. A lista inteira é conferida antes da primeira gravação."""
+    if not isinstance(situacoes, list) or len(situacoes) > LIMITE_MAXIMO:
+        raise PedidoInvalido(f"situacoes tem de ser uma lista de ate {LIMITE_MAXIMO} itens")
+    conferidas = [_situacao(item) for item in situacoes]
+    agora = agora or db.agora_iso()
+    atualizadas = 0
+    with db.escrever(con):
+        for item in conferidas:
+            atualizadas += con.execute(_GRAVAR, {**item, "agora": agora}).rowcount
+    return {"atualizadas": atualizadas, "sem_publicacao": len(conferidas) - atualizadas}
