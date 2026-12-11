@@ -51,7 +51,9 @@ def test_o_papel_le_tudo_menos_pessoa_porta_e_a_visao_que_le_as_duas(con, papeis
     primeira = permissoes.aplicar_consulta(con, membro, papel=consulta, esquema=esquema_de(con))
     assert primeira["criado"] is True and primeira["papel"] == consulta and primeira["membro"] == membro
     assert primeira["fora"] == ["destino", "pessoa", "porta"]
-    assert {"publicacao", "publicacao_produto", "leitura_fonte", "municipio", "orgao"} <= set(primeira["leitura"])
+    # As 10 tabelas da migração 0013 menos pessoa e porta, e as 2 visões que não leem nenhuma das duas.
+    assert primeira["leitura"] == ["calendario_cidade", "heartbeat", "leitura_fonte", "meta", "municipio", "orgao",
+                                   "publicacao", "publicacao_produto", "runs", "schema_version"]
     assert set(primeira["leitura"]) | set(primeira["fora"]) == set(db.tabelas(con)) | set(db.visoes(con))
     for relacao in primeira["leitura"]:
         assert pode(con, consulta, relacao)

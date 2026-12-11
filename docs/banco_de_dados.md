@@ -1,8 +1,8 @@
 # O banco de dados dos sistemas de contato
 
-Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora em `contato/migrations/0001_init.sql`, na `0002_pessoa_uf.sql`, na `0003_compra.sql`, na `0004_bloqueio_pausa_canal.sql` e na `0005_mensagem_produto.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
+Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora nas migrações da pasta `contato/migrations/`, da `0001_init.sql` à `0013_conferencia_na_publicacao.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
 
-Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 3 (16/11/2026) cria a tabela `compra`, onde o laço do PNCP anota cada compra que lê. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
+Versão do esquema: **13**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 6 (08/12/2026) cria a `publicacao` e a `leitura_fonte`, a 8 cria a `publicacao_produto`, a 11 e a 12 apagam as tabelas que ficaram sem uso, e a 13 (11/12/2026) leva a conferência de prorrogação para 5 colunas da `publicacao`. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
 
 ## 1. O desenho inteiro
 
@@ -12,7 +12,7 @@ Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde 
 2- O desenho tem **10 tabelas** e **3 visões**. Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `porta` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
-5- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `compra` guardou cada compra que o laço do PNCP leu da versão 3 à 10, e a versão 11 (10/12/2026) a apaga, porque a `publicacao` guarda as mesmas compras.
+5- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `publicacao` guarda cada compra, contrato e ata lidos das fontes, `leitura_fonte` guarda o registro de cada leitura, e `publicacao_produto` guarda a marca de produto de cada publicação.
 6- As visões `destino`, `heartbeat` e `calendario_cidade` são consultas prontas com nome de tabela, que não guardam dado nenhum.
 
 ### 1.2 O diagrama das ligações
@@ -34,7 +34,7 @@ Ficam fora do diagrama as tabelas sem ligação: `meta` e `schema_version`.
 
 1- **Entra** a carga das fontes públicas (IBGE, Receita, TSE, diário oficial, PNCP). Ela grava `municipio`, `orgao`, `pessoa`, `porta` e `publicacao`.
 2- **Processa:** o `levantamento` põe as portas de cada órgão em ordem (`porta.ordem`), e a marca de produto grava em `publicacao_produto` a publicação que cita um produto do catálogo.
-3- **Sai** a situação de cada órgão com cada produto, calculada na hora pela operação `situacao_do_orgao.consultar`. O envio de mensagens, a caixa de respostas, a negociação e o Instagram não têm tabela no banco: as 10 tabelas deles saíram vazias na migração 0012 (11/12/2026), e cada uma nasce de novo quando o sistema dela for desenhado. As fichas abaixo ainda citam, em "Escreve" e "Lê", jobs do envio que não existem.
+3- **Sai** a situação de cada órgão com cada produto, calculada na hora pela operação `situacao_do_orgao.consultar`. O envio de mensagens, a caixa de respostas, a negociação e o Instagram não têm tabela no banco: as 10 tabelas deles saíram vazias na migração 0012 (11/12/2026), e cada uma nasce de novo quando o sistema dela for desenhado.
 
 ## 2. Como ler as tabelas
 
@@ -48,7 +48,7 @@ Ficam fora do diagrama as tabelas sem ligação: `meta` e `schema_version`.
 4- **Chave estrangeira (FK):** a coluna que aponta para a linha de outra tabela. O banco recusa um valor que não existe lá, e o Postgres confere isso em toda gravação, de qualquer ferramenta.
 5- **Valores possíveis:** quando a coluna tem lista fechada, o banco tem um `CHECK` com a lista. Um erro de grafia (`secretaria` em vez de `secretario`) é recusado na gravação, em vez de sumir da consulta depois.
 6- **Nos dois bancos:** toda tabela existe nos dois. Quando uma coluna só faz sentido num deles, a ficha diz "só no partido" ou "só na venda", e no outro banco ela fica nula.
-7- **Quem escreve e quem lê:** o número entre parênteses é a tarefa do roadmap de 22/10 (`roadmap_execucao_2026-10-22.md`). Em 23/10 existem seis módulos que gravam ou leem o banco: o molde de job (`contato/jobs/base.py`, que grava `runs`), o registro e o envio de mensagem (`contato/envio.py`: `registrar`, `marcar_enviando`, `marcar_enviada`, `enviando_velhos`, `reconciliar`), quem pediu para sair (`contato/nao_contatar.py`: `gravar`, `barrada`, `apagar_pessoa`, `sair_sem_hash` e o comando `listar`, `procurar`, `pessoa` e `conferir`), o aquecimento do Instagram (`contato/instagram.py`: `registrar_interacao`, `gravar_seguidores`, `pode_deixar_de_seguir`, `comentarios_pendentes`), a oportunidade (`contato/oportunidade.py`: `criar`) e o batimento (`contato/heartbeat.py`, que lê a visão `heartbeat`). Os jobs do roadmap ainda vão ser escritos e chamam esses módulos.
+7- **Quem escreve e quem lê:** o número entre parênteses é a tarefa do roadmap de 22/10 (`roadmap_execucao_2026-10-22.md`). Os módulos que gravam ou leem o banco hoje são o molde de job (`contato/jobs/base.py`, que grava `runs`), a carga das fontes e os leitores (`contato/fontes/` e `contato/jobs/`), a gravação da publicação e da marca de produto (`contato/publicacao.py` e `contato/marca.py`), a conferência de prorrogação (`contato/prorrogacao.py`), a consulta da situação (`contato/situacao.py`) e o batimento (`contato/heartbeat.py`, que lê a visão `heartbeat`). Os módulos do envio de mensagem, de quem pediu para sair, do Instagram e da oportunidade saíram em 11/12/2026, com as tabelas deles, e o job citado numa ficha com o número do roadmap e sem arquivo ainda não foi escrito.
 8- **O que o banco impede e o que o código garante:** quando a ficha diz "o banco recusa", é um `CHECK`, um índice único ou um gatilho, e vale até para quem grava à mão pelo `psql`. Quando diz "o código garante", a regra precisa de uma conta que o banco não faz (o sha256, o catálogo de produtos, a lei eleitoral, o aquecimento), e só vale para quem grava pelos módulos do item 7.
 
 ## 3. As tabelas
@@ -58,8 +58,8 @@ Ficam fora do diagrama as tabelas sem ligação: `meta` e `schema_version`.
 **O que guarda:** uma linha por cidade do Brasil que o sistema conhece, com o código do IBGE, e a posição da cidade no calendário de venda.
 
 - **Chave:** `ibge` (PK). Nenhuma FK de saída.
-- **Escreve:** a carga das fontes (2.4, fonte IBGE) grava a cidade. O `contato/calendario.py` (7.3) grava `nota` e `onda`, com a mesma função nos dois bancos, e a onda é gravada uma vez e não muda depois.
-- **Lê:** o `fila` (6.0), o `visita_lista` (6.7), o `quem_quando` (7.3) e as visões `calendario_cidade` e `destino`.
+- **Escreve:** a carga das fontes (2.4, fonte IBGE) grava a cidade. Nenhum programa grava `nota` e `onda` hoje.
+- **Lê:** as visões `calendario_cidade` e `destino`.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
@@ -101,7 +101,7 @@ VALUES ('3199902', 'Vila Modelo', 'MG', 18110, 6.2, 2, '2026-10-23T08:00:00-03:0
 
 - **Chave:** `cnpj` (PK). FK: `ibge` aponta para `municipio.ibge`.
 - **Escreve:** a carga das fontes (2.4, Receita e Siconfi) e a `busca_individual` (5.6).
-- **Lê:** os leitores 3.2 a 3.4 (para casar o nome do órgão), o `levantamento` (3.6), a `varredura` (6.3) e a visão `destino`.
+- **Lê:** os leitores 3.2 a 3.4 (para casar o nome do órgão), o `levantamento` (3.6) e a visão `destino`.
 - **O telefone e o e-mail do órgão não ficam aqui.** Eles são linhas de `porta` com o órgão como dono.
 - **O site, o portal e o horário ficam aqui** porque são do órgão e não são um jeito de mandar mensagem: o leitor do portal (3.4) grava `site` quando um dos sete padrões de endereço abre, o leitor de transparência (3.5) grava `portal_url` e `portal_fornecedor`, e o `visita_lista` (6.7) põe `horario_atendimento` no dossiê da visita (5.1).
 
@@ -136,8 +136,8 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 - **Chave:** `id` (PK). FKs: `cnpj_orgao` aponta para `orgao.cnpj`, `ibge` aponta para `municipio.ibge`.
 - **Regra:** a pessoa tem um lugar só, o órgão, a cidade ou o estado, e nunca nenhum (regra `pessoa_lugar_check`, da migração 0002). O secretário tem o órgão (a cidade sai do órgão). O candidato de 2024 sem órgão tem só a cidade, e o candidato da eleição geral de 2022 tem só o estado (`uf`, ou `BR` no presidente e no vice-presidente). Assim a cidade e o estado nunca ficam escritos em dois lugares.
 - **Chave natural:** `fonte` mais `id_fonte` não se repetem (índice único parcial `idx_pessoa_fonte`, só nas linhas com `id_fonte`). A carga do TSE pode rodar de novo sem duplicar gente: o segundo INSERT do mesmo `SQ_CANDIDATO` é recusado. A pessoa sem `id_fonte` (o secretário lido no diário) não tem essa proteção, e o leitor procura pelo nome e pelo órgão antes de gravar.
-- **Escreve:** a carga das fontes (2.4, TSE e SAPL), os leitores do diário oficial (3.2), do PNCP (3.3) e do portal (3.4), a `varredura` (6.3), o `quem_quando` do partido (7.3, coluna `liberado_em`) e o `guarda_partido` (8.1), que apaga no prazo.
-- **Lê:** o job `mensagem` (4.7), o `levantamento` (3.6) e a visão `destino`.
+- **Escreve:** a carga das fontes (2.4, TSE e SAPL) e os leitores do diário oficial (3.2), do PNCP (3.3) e do portal (3.4). Nenhum programa grava `liberado_em` nem apaga pessoa hoje.
+- **Lê:** o `levantamento` (3.6) e a visão `destino`.
 - **Apagar uma pessoa** apaga as portas dela pela cascata da chave estrangeira. O registro de quem pediu para sair saiu do banco na migração 0012 e volta quando o envio for desenhado.
 - **O critério de cada `papel_publico`** (desenho de 21/10, A.6). O leitor grava o papel pelo cargo que a fonte publica, e o papel decide quem a venda e o partido podem contatar:
 
@@ -155,29 +155,28 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `nao_eleito` | O candidato de 2024 ou de 2022 com situação "não eleito" no TSE | nunca | sim |
 | `suplente` | O candidato de 2024 ou de 2022 com situação "suplente" no TSE, e o 1º e o 2º suplente de senador, que saem "eleito" com a chapa. O suplente de vereador que assume a cadeira vira `vereador` | nunca | sim |
 | `lideranca` | Quem lidera associação, sindicato ou movimento da cidade, sem cargo público | nunca | sim |
-| `governador` | O governador eleito em 2022 (TSE, situação eleito no último turno) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `vice_governador` | O vice-governador eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `senador` | O senador eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `deputado_federal` | O deputado federal eleito em 2022 (por QP ou por média) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `deputado_estadual` | O deputado estadual eleito em 2022 | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `deputado_distrital` | O deputado distrital eleito em 2022 (só no DF) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
-| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`), e a venda guarda desde a v0.5.4 | sim, depois do `liberado_em` |
-| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | nunca, o envio recusa desde 16/11/2026 (`envio.PAPEIS_FORA_DA_VENDA`), e a venda guarda desde a v0.5.4 | sim, depois do `liberado_em` |
+| `governador` | O governador eleito em 2022 (TSE, situação eleito no último turno) | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `vice_governador` | O vice-governador eleito em 2022 | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `senador` | O senador eleito em 2022 | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `deputado_federal` | O deputado federal eleito em 2022 (por QP ou por média) | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `deputado_estadual` | O deputado estadual eleito em 2022 | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `deputado_distrital` | O deputado distrital eleito em 2022 (só no DF) | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`) | sim, depois do `liberado_em` |
+| `presidente` | O candidato a presidente eleito em 2022 (uf `BR`) | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`), e a venda guarda desde a v0.5.4 | sim, depois do `liberado_em` |
+| `vice_presidente` | O candidato a vice-presidente eleito em 2022 (uf `BR`) | nunca, pela trava da venda de 16/11/2026 (`papeis.PAPEIS_FORA_DA_VENDA`), e a venda guarda desde a v0.5.4 | sim, depois do `liberado_em` |
 
   As colunas Venda e Partido dizem quem cada instância pode contatar, e não quem ela grava. Desde 16/11/2026 a carga do
   TSE grava no partido todo candidato que foi a voto, eleito ou não, das duas eleições (prefeito e vice incluídos, que
-  o envio continua recusando no partido), e na venda só os eleitos que ocupam o cargo: prefeito, vice e vereador de
+  a lista `papeis.PAPEIS_NUNCA_NO_PARTIDO` deixa fora do contato do partido), e na venda só os eleitos que ocupam o cargo: prefeito, vice e vereador de
   2024, e presidente, vice-presidente, governador, vice, senador e deputado de 2022 (o presidente e o vice-presidente
-  desde a v0.5.4). Os oito papéis da eleição geral estão na trava da venda, `envio.PAPEIS_FORA_DA_VENDA`, a única
+  desde a v0.5.4). Os oito papéis da eleição geral estão na trava da venda, `papeis.PAPEIS_FORA_DA_VENDA` (`contato/papeis.py`), a única
   lista de cargos dela, e o `vice_governador` foi o último a entrar, ainda em 16/11/2026. A trava é por produto: nos
   sistemas de Câmara e de prefeitura ela recusa esses cargos, e nos outros produtos não recusa ninguém pelo cargo.
-  Desde 17/11/2026 a mensagem guarda o produto (`mensagem.produto`, migração 0005), e a trava lê a lista
-  `[trava_da_venda] produtos` do catálogo `instancias/produtos.toml` (`config.produtos_com_trava`). A trava vale na
-  mensagem de um produto dessa lista e na mensagem sem produto (`envio.trava_vale_no_produto`). Enquanto a lista dos
+  A trava lê a lista `[trava_da_venda] produtos` do catálogo `instancias/produtos.toml`
+  (`config.produtos_com_trava`). Enquanto a lista dos
   sistemas de Câmara e de prefeitura não é confirmada, ela tem os 13 produtos do catálogo, então a trava continua
   valendo em toda mensagem da venda. Para soltar um produto, o identificador dele sai da lista.
 
-  O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. A tabela é aplicada no código: `envio.registrar` recusa (erro `EnvioRecusado`) a mensagem que a coluna "nunca" proíbe, e no partido também a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
+  O caso de dúvida (um "assessor especial" sem pasta, um diretor de escola) entra como `servidor` na venda e não entra no partido. As três listas de cargos moram em `contato/papeis.py`, e o sistema de envio que for desenhado lê as listas de lá. No partido também fica fora a pessoa sem `liberado_em` ou com `liberado_em` no futuro (Lei 9.504, art. 57-E).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
@@ -194,7 +193,7 @@ VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópol
 | `data_ato` | TEXT | Data do ato que deu o cargo (nomeação, posse) | `2025-01-02` | data |
 | `cargo_ate` | TEXT | Data em que a pessoa deixou o cargo (exoneração no diário). Nula enquanto ela está no cargo. Preenchida até hoje, o envio recusa e as consultas 2, 11, 11b e 13 deixam a pessoa de fora | `2026-09-30` | data ou nulo |
 | `base_legal` | TEXT | A base da LGPD para guardar o nome | `legitimo_interesse_LIA_v1` | `legitimo_interesse_LIA_v1`, `consentimento` |
-| `liberado_em` | TEXT | Só no partido: a data em que o `quem_quando` liberou a pessoa para contato | `2027-01-04` | data ou nulo |
+| `liberado_em` | TEXT | Só no partido: a data a partir da qual o partido pode contatar a pessoa | `2027-01-04` | data ou nulo |
 | `eliminar_em` | TEXT | Só no partido: o prazo de guarda. Passada a data, o `guarda_partido` apaga a linha | `2027-04-04` | data ou nulo |
 | `lido_em` | TEXT | Quando a fonte foi lida | `2026-10-23T08:10:00-03:00` | data e hora |
 | `uf` | TEXT | O estado, só quando a pessoa não tem órgão nem cidade: o candidato da eleição geral de 2022 (migração 0002) | `MG` | nulo quando a pessoa tem órgão ou cidade, a sigla de uma das 27 UFs, ou `BR` no presidente e no vice-presidente |
@@ -217,11 +216,11 @@ VALUES (2, NULL, '3199902', 'Bruno Modelo', 'nao_eleito', 'tse_2024', '130001234
 - **Chave:** `id` (PK). FKs: `cnpj_orgao` aponta para `orgao.cnpj`, `pessoa_id` aponta para `pessoa.id`.
 - **Regra:** uma porta tem um dono só. Porta de equipe (o atendimento, a ouvidoria, a licitação) tem o órgão como dono. Porta pessoal tem a pessoa como dono, e o órgão sai da pessoa.
 - **Sem repetição:** o mesmo dono não tem o mesmo endereço duas vezes no mesmo canal (dois índices únicos), e a captura pode rodar de novo sem duplicar.
-- **O endereço entra já normalizado**, e um `CHECK` recusa o resto. E-mail e perfil vão em minúsculas, sem espaço nem quebra de linha nas pontas e sem @ na frente. Telefone e WhatsApp vão só com os dígitos, com DDD, sem o 55 do país e com o nono dígito do celular (`31999990000`). `Atendimento@...`, `atendimento@... ` e `+55 31 99999-0000` são recusados. Assim duas portas não diferem só por caixa alta ou espaço, e o hash de `nao_contatar` e o gatilho da resposta solta comparam o mesmo texto.
-- **O mesmo endereço com dois donos** (a porta de equipe e a porta pessoal com o mesmo e-mail) pode existir, e `envio.registrar` manda cada passo uma vez só para aquele endereço.
+- **O endereço entra já normalizado**, e um `CHECK` recusa o resto. E-mail e perfil vão em minúsculas, sem espaço nem quebra de linha nas pontas e sem @ na frente. Telefone e WhatsApp vão só com os dígitos, com DDD, sem o 55 do país e com o nono dígito do celular (`31999990000`). `Atendimento@...`, `atendimento@... ` e `+55 31 99999-0000` são recusados. Assim duas portas não diferem só por caixa alta ou espaço.
+- **O mesmo endereço com dois donos** (a porta de equipe e a porta pessoal com o mesmo e-mail) pode existir.
 - **A ordem do Permaneo** (desenho A.1): canal de equipe antes do pessoal. Atendimento e ouvidoria, licitação, gabinete, secretário da pasta, chefe de gabinete, e-mail institucional da Receita, formulário do site. O `levantamento` (3.6) preenche `ordem` dentro do órgão dono (ou dentro da pessoa, quando ela não tem órgão).
-- **Escreve:** a carga das fontes (2.4), os leitores (3.2 a 3.5), a `busca_individual` (5.6) e a `varredura` (6.3) criam portas. O `levantamento` (3.6) preenche `ordem`. Os remetentes marcam `tentada` e `falhou`. A `leitura` (5.3) marca `desatualizada` quando o e-mail volta.
-- **Lê:** o job `mensagem` (4.7), a `cobranca_venda` (5.5), a medida de cobertura (F.1) e a visão `destino`.
+- **Escreve:** a carga das fontes (2.4), os leitores (3.2 a 3.5) e a `busca_individual` (5.6) criam portas. O `levantamento` (3.6) preenche `ordem`. Nenhum programa marca `tentada`, `falhou` ou `desatualizada` hoje.
+- **Lê:** a medida de cobertura (F.1) e a visão `destino`.
 - **O perfil lido** (7.4 e 9.4): quando a porta é um perfil de Instagram ou Facebook, o `instagram_perfil` grava `bio`, `link_externo` e `cidade_lida`. A 9.4 usa a bio e a cidade lida para decidir o casamento duvidoso de nome. Nas outras portas as três ficam nulas.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -262,7 +261,7 @@ VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:0
 - **O batimento sai daqui:** a visão `heartbeat` calcula a última rodada boa, a última falha e as falhas seguidas destas linhas. Não existe tabela de batimento separada.
 - **A instância não se repete aqui:** ela mora uma vez em `meta`.
 - **Escreve:** `contato/jobs/base.py`, em toda rodada (hoje: grava `rodando` antes do corpo e `ok` ou `falhou` depois). O gateway de modelo (4.6) grava tokens e custo.
-- **Lê:** a visão `heartbeat`, o `guarda_venda` (4.5) e a cobrança mensal por cliente (F.4).
+- **Lê:** a visão `heartbeat` e a cobrança mensal por cliente (F.4).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
@@ -300,7 +299,7 @@ VALUES (2, 'vazio', '74af17772fc5474e933d34fead7e07ec', 'v0.2.0', '2026-12-05T06
 - **As fontes que gravam marca hoje** são `pncp`, `dom_amm`, `imap` e `sapl`. Uma fonte nova usa o mesmo formato, `<fonte>.ultima_data`.
 - **As chaves que existem:** `instancia` (`venda` ou `partido`, a guarda de instância lê), `criado_em`, `criado_por`, `calendario.inicio_onda_1` (a segunda-feira da onda 1, que a visão `calendario_cidade` lê, gravada pela migração com `2026-11-30` e trocada com `INSERT OR REPLACE` quando ele mudar a data), `<fonte>.ultima_data` e `<fonte>.ultima_pagina` (onde cada coletor parou, como `pncp.ultima_data`), `gargalo.avisado_em` (a última semana em que o guarda avisou do gargalo) e `<leitor>.tentativa.<cnpj>` (a fila dos leitores de pessoa, abaixo).
 - **A fila dos leitores de pessoa:** quando o `pncp_assinatura` ou o `portal_prefeitura` tenta uma prefeitura e não acha pessoa, ele grava `<leitor>.tentativa.<cnpj>` com o dia e o motivo (`2026-11-18 sem_edital`, `2026-11-18 dns`). A rodada seguinte tenta primeiro as prefeituras sem essa marca, na ordem do CNPJ, e só depois as que têm, da tentativa mais antiga para a mais nova (`comum.fila`). Quando uma tentativa posterior dá pessoa, o motivo vira `ok` e a prefeitura sai do fim da fila. A linha é trocada e nunca apagada, porque o usuário da carga na nuvem não apaga linha. O site que bloqueia o leitor do portal tem outra marca, `portal_prefeitura.bloqueado.<cnpj>`, e fica fora da fila.
-- **Escreve:** `contato/db.py` (as três primeiras, no primeiro acesso), o `calendario.py` (7.3), os coletores e o `guarda_venda` (7.2).
+- **Escreve:** `contato/db.py` (as três primeiras, no primeiro acesso) e os coletores.
 - **Lê:** `contato/guarda.py` (a dona do banco) e as visões `heartbeat` e `calendario_cidade`.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -334,14 +333,14 @@ SELECT versao, nome, aplicada_em, pacote FROM schema_version;
 
 ### `publicacao`
 
-A tabela antiga `compra` (migração 0003), que guardou as compras do PNCP de 16/11 a 10/12/2026, foi apagada pela migração 0011. As mesmas compras ficam aqui, com a etapa `compra`, e a 0011 só apaga quando toda compra da tabela antiga está nesta tabela.
+As compras do PNCP lidas de 16/11 a 10/12/2026 ficam aqui, com a etapa `compra`. A tabela separada que as guardava foi apagada pela migração 0011, que só apagou depois de conferir que toda compra dela estava nesta tabela.
 
-**O que guarda:** uma linha por compra, contrato ou ata de registro de preços (o contrato que fixa preço para compras futuras), de qualquer fonte e de qualquer assunto. Nasceu na migração 0006, em 08/12/2026, e o laço do PNCP grava nela cada compra por dispensa que lê, em paralelo com a tabela `compra`, quando a chave `CARGA_GRAVA_PUBLICACAO` da função está ligada.
+**O que guarda:** uma linha por compra, contrato ou ata de registro de preços (o contrato que fixa preço para compras futuras), de qualquer fonte e de qualquer assunto. Nasceu na migração 0006, em 08/12/2026, e o laço do PNCP grava nela cada compra por dispensa que lê, quando a chave `CARGA_GRAVA_PUBLICACAO` da função está ligada.
 
 - **Chave:** o par `fonte` e `chave_origem` (PK). Só o PNCP tem número de controle, e cada fonte nova entra com a chave dela. Ler a mesma publicação de novo troca os campos pelos novos e o `atualizado_em`, e o `lido_em` fica o da primeira leitura (`contato/publicacao.py`, `gravar`).
 - **A etapa:** `compra` é a compra aberta ou encerrada, `contrato` é o contrato assinado e `ata` é a ata de registro de preços. Em 08/12/2026 só existe leitor de `compra`.
 - **Colunas que nascem vazias na compra do PNCP:** `fornecedor_cnpj`, `fornecedor`, `assinada_em`, `vigencia_inicio`, `vigencia_fim`, `permite_adesao` e `documento_url`, porque a lista de compras do PNCP não traz esses campos. O leitor da lista de contratos (migração 0007, 08/12/2026) enche as de fornecedor, de assinatura e de vigência, e também `chave_compra`, `link_fonte` e `tipo`. O leitor da lista de atas ainda não existe.
-- **Sem chave estrangeira, de propósito:** como na `compra`, a ligação com `orgao` e `municipio` é por valor, com `LEFT JOIN`.
+- **Sem chave estrangeira, de propósito:** a ligação com `orgao` e `municipio` é por valor, com `LEFT JOIN`.
 - **Escreve:** o laço do PNCP, pela operação `publicacoes.gravar` da Lambda banco (`contato/lambdas/banco.py`). **Lê:** a contagem do registro de leitura (`contato/publicacao.py`, `contar_do_dia`).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -405,7 +404,7 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
         '2026-12-08T10:15:04-03:00');
 ```
 
-**A conferência de prorrogação mora aqui desde a migração 0013 (11/12/2026).** As 5 últimas colunas da tabela guardam o que a releitura de um contrato na fonte achou: `conferida_em`, `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`. Antes elas ficavam na tabela `conferencia_de_prorrogacao`, com a mesma chave. Quem grava é a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`), chamada uma vez por dia por `carga_mapa/prorrogacao.py`, e a segunda conferência do mesmo contrato troca a primeira. O leitor da lista (`publicacoes.gravar`) atualiza só as colunas dele e não toca nestas 5. Quem lê são a fila do que reler (`prorrogacoes.a_conferir`) e a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `vigencia_fim` e as duas datas da conferência.
+**A conferência de prorrogação mora aqui desde a migração 0013 (11/12/2026).** As 5 últimas colunas da tabela guardam o que a releitura de um contrato na fonte achou: `conferida_em`, `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`. Antes elas ficavam numa tabela separada, com a mesma chave, apagada pela mesma migração. Quem grava é a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`), chamada uma vez por dia por `carga_mapa/prorrogacao.py`, e a segunda conferência do mesmo contrato troca a primeira. O leitor da lista (`publicacoes.gravar`) atualiza só as colunas dele e não toca nestas 5. Quem lê são a fila do que reler (`prorrogacoes.a_conferir`) e a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `vigencia_fim` e as duas datas da conferência.
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, assinada_em, vigencia_inicio, vigencia_fim,
@@ -425,7 +424,7 @@ WHERE fonte = 'pncp' AND chave_origem = '11111111000111-2-000046/2025';
 **O que guarda:** o registro de leitura. Cada linha é uma fonte, uma lista e um pedaço lido, com quantas publicações a fonte disse ter naquele pedaço, quantas o banco tinha na tabela `publicacao` na hora da leitura e quando a leitura aconteceu. No PNCP o pedaço é um dia da lista de compras de uma modalidade. Nasceu na migração 0006, em 08/12/2026.
 
 - **Chave:** `fonte`, `lista` e `pedaco` (PK). Registrar o mesmo pedaço de novo troca os totais e o `lido_em`, e o `primeira_leitura_em` fica (`contato/publicacao.py`, `gravar_leituras`).
-- **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia. A compra que a migração 0010 copiou da tabela `compra` fica fora da conta enquanto nenhum leitor a regrava (ela está sem `situacao`, `modalidade_nome`, `esfera` e `poder`), porque com ela na conta o dia copiado parecia inteiro e a conferência do laço não o relia.
+- **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia. A compra que a migração 0010 copiou da tabela antiga de compras fica fora da conta enquanto nenhum leitor a regrava (ela está sem `situacao`, `modalidade_nome`, `esfera` e `poder`), porque com ela na conta o dia copiado parecia inteiro e a conferência do laço não o relia.
 - **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos de 98% do total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
 - **Escreve:** o laço do PNCP, pela operação `leituras.gravar` da Lambda banco. **Lê:** o laço do PNCP, pela operação `leituras.ler`.
 
@@ -520,7 +519,7 @@ SELECT porta_id, canal, endereco, pessoa_nome, orgao_razao, cidade, uf FROM dest
 **O que mostra:** o batimento de cada job: a última rodada boa, a última falha e quantas falhas seguidas desde a última boa (engenharia 3.7).
 
 - **Lê de:** `runs` e `meta`.
-- **Quem usa:** `contato/heartbeat.py` e o `guarda_venda` das 07:00 (4.5), que avisa falha dupla (`falhas_seguidas` 2 ou mais) e silêncio (job sem `ultima_ok` de ontem). O aceite da 4.5 passa apagando as linhas de ontem do job em `runs`.
+- **Quem usa:** `contato/heartbeat.py`.
 - **Uma rodada que morreu no meio** fica `rodando` em `runs` e não conta como falha aqui. O guarda a acha por `estado = 'rodando'` com `inicio` antigo.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -543,7 +542,7 @@ SELECT job, instancia, ultima_ok, ultima_falha, falhas_seguidas FROM heartbeat;
 - **A segunda-feira:** a data de `calendario.inicio_onda_1` vira a segunda-feira daquela semana (`2026-12-01`, uma terça, dá `2026-11-30`). Sem a chave em `meta` a visão sai vazia, e por isso a migração grava `2026-11-30`, a data do roadmap.
 - **A conta:** a semana de venda é a segunda da onda 1 mais 7 dias por onda. A janela vai até a sexta da oitava semana seguinte (60 dias depois da segunda). O partido libera 90 dias depois do fim da janela. Para a onda 1 de 30/11/2026: janela até 29/01/2027 e partido em 29/04/2027, as mesmas datas da tarefa 10.2.
 - **Os dois bancos dão a mesma ordem** porque a `nota` e a `onda` saem da mesma função sobre os mesmos arquivos públicos, e nada passa da venda ao partido.
-- **Quem usa:** o `fila` (6.0), o `visita_lista` (6.7) e o `quem_quando` (7.3).
+- **Quem usa:** nenhum programa hoje.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
@@ -593,7 +592,7 @@ SELECT ibge, nome, onda, semana_venda, fim_janela, liberado_partido_em FROM cale
 | SAVEPOINT | Dentro de outra transação, `db.escrever` abre um SAVEPOINT, que desfaz só a parte de dentro quando ela falha e deixa o COMMIT com a de fora |
 | lock_timeout | Quanto um job espera a trava de outro antes de desistir: 30 segundos (`db.LOCK_TIMEOUT_MS`) |
 | sha256 | A conta que gera o hash: 64 caracteres hexadecimais, sempre o mesmo para o mesmo texto. `printf '%s' 'x' \| shasum -a 256` faz a mesma conta no terminal |
-| 0x1F | O caractere invisível que separa os pedaços da chave de envio e da chave da pessoa (`envio.SEPARADOR`). Ele não aparece em nome nem em e-mail, e por isso dois pedaços não se confundem |
+| 0x1F | O caractere invisível que separa os pedaços da chave da pessoa. Ele não aparece em nome nem em e-mail, e por isso dois pedaços não se confundem |
 
 
 ## 6. As consultas
@@ -707,7 +706,7 @@ for linha in con.execute("SELECT job, ultima_ok, falhas_seguidas FROM heartbeat"
 con.close()
 ```
 
-Só para leitura, pelo pacote (é o que `python -m contato.nao_contatar` usa):
+Só para leitura, pelo pacote:
 
 ```python
 from contato import config, db

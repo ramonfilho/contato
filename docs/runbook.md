@@ -236,12 +236,14 @@ publicação do dia a dia:
 4. Aplicar no `carga_mapa/terraform` uma mudança que o papel do GitHub não alcança: rede, configuração de bucket
    ou de repositório de imagem, e os 6 recursos do `glue.tf` com `-target`.
 
-O que o perfil `agentes` ainda não lê, testado em 11/12/2026 com um comando de leitura para cada item: os atributos
-e as inscrições do tópico `carga-mapa-alerta` (SNS), a definição de tarefa, os clusters e as tarefas do ECS, as
-imagens e os repositórios do ECR, as regras do EventBridge, o job e as execuções do Glue, os fluxos do Airflow, as
-métricas do CloudWatch (o estado dos alarmes ele lê) e a própria política no IAM. A conferência da publicação não
-usa nenhuma dessas leituras. Hoje a revisão da definição de tarefa e a imagem das fontes são lidas no registro do
-workflow de publicação (`gh run view <rodada> --log`).
+O que o perfil `agentes` lê desde 11/12/2026, quando a política `agentes-leitura-da-carga` (PR 80,
+`infra/github/agentes.tf`) foi aplicada no usuário `agentes-captacao`: os atributos e as inscrições do tópico
+`carga-mapa-alerta` (SNS), a definição de tarefa, os clusters e as tarefas do ECS, as imagens e os repositórios do
+ECR, as regras do EventBridge, o job `carga-mapa-receita` e as execuções dele no Glue, os fluxos do Airflow e as
+métricas do CloudWatch. O teste de 11/12/2026 leu, às 18:39, a definição de tarefa `carga-mapa-fontes`, as imagens
+do repositório, a inscrição do tópico e as regras de evento, e, às 19:27, o job do Glue, os fluxos do Airflow e as
+métricas. O que ele continua sem ler é a lista das políticas do próprio usuário no IAM (`iam:ListUserPolicies`),
+que a política antiga dele nega. A conferência da publicação não usa nenhuma dessas leituras.
 
 ## Fazer uma consulta de leitura na base
 
@@ -274,6 +276,20 @@ O que a operação aceita e o que ela recusa (`contato/consulta_livre.py`):
 Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo), `SELECT * FROM pessoa` (tabela
 bloqueada) e `SELECT * FROM destino` (visão que lê tabela bloqueada).
 
+Consulta na `publicacao` inteira precisa de filtro numa coluna com índice. A tabela tem mais de 2,2 milhões de
+linhas, e a consulta que varre todas elas passa dos 10 segundos: em 11/12/2026 um `SELECT count(*) FROM publicacao`
+foi cancelado pelo limite, e a contagem por etapa do exemplo acima levou uns 7 segundos. As colunas com índice são
+o par `fonte` e `chave_origem` (a chave da tabela), `fonte` com `chave_compra`, `fonte` com `etapa` e
+`publicada_em`, `cnpj_orgao`, `ibge`, `vigencia_fim`, e `etapa` com `tipo`. A consulta que parte de uma tabela pequena
+e chega à `publicacao` pela chave também cabe no limite. Esta, que parte das 4.197 linhas da `publicacao_produto`,
+respondeu em menos de 2 segundos em 11/12/2026:
+
+```sql
+SELECT count(*) AS marcas, count(p.conferida_em) AS de_contrato_conferido
+FROM publicacao_produto pp
+JOIN publicacao p ON p.fonte = pp.fonte AND p.chave_origem = pp.chave_origem
+```
+
 A conferência do texto é uma lista de proibições, e por isso a barreira do próprio banco é o papel
 `contato_consulta`: ele só tem `SELECT`, não alcança `pessoa`, `porta` nem a visão `destino`, e não tem login nem
 senha. O usuário restrito da função (`contato_lambda`) é membro dele, e a transação da consulta troca para ele com
@@ -288,11 +304,13 @@ Quem cria o papel é o dono do banco, pela operação `papel_de_consulta` da fun
 com o perfil do administrador, depois de a PR do papel entrar na `main` e ser publicada:
 
 ```bash
-export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && aws lambda invoke --profile ramon-admin --region us-east-1 --function-name carga-mapa-migracao --cli-binary-format raw-in-base64-out --payload '{"op": "papel_de_consulta"}' /tmp/papel_de_consulta.json >/dev/null && cat /tmp/papel_de_consulta.json
+export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && aws lambda invoke --profile ramon-admin --region us-east-1 --function-name arn:aws:lambda:us-east-1:205138673153:function:carga-mapa-migracao --cli-binary-format raw-in-base64-out --payload '{"op": "papel_de_consulta"}' /tmp/papel_de_consulta.json >/dev/null && cat /tmp/papel_de_consulta.json
 ```
 
-A resposta certa traz `"ok": true`, `"criado": true`, `"membro": "contato_lambda"`, a lista `leitura` com as tabelas
-que o papel lê e `"fora": ["destino", "pessoa", "porta"]`. Rodar de novo refaz as concessões do zero: a tabela nova
+A resposta certa traz `"ok": true`, `"criado": true`, `"membro": "contato_lambda"`, a lista `leitura` com as 8 tabelas
+(`leitura_fonte`, `meta`, `municipio`, `orgao`, `publicacao`, `publicacao_produto`, `runs` e `schema_version`) e as 2
+visões (`calendario_cidade` e `heartbeat`) que o papel lê, e `"fora": ["destino", "pessoa", "porta"]`. O banco tem 10
+tabelas desde a migração 0013, de 11/12/2026. Rodar de novo refaz as concessões do zero: a tabela nova
 entra na leitura, e a que passar a ser bloqueada sai. Se a resposta trouxer `permission denied to create role`, o
 dono do banco (`contato_admin`) não pode criar papel, e o papel precisa nascer pelo usuário mestre do RDS antes.
 
