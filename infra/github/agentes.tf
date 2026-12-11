@@ -82,3 +82,72 @@ resource "aws_iam_user_policy" "agentes_leitura_da_carga" {
     ]
   })
 }
+
+# A chamada ao modelo de linguagem pelo Bedrock (o serviço da AWS que cobra o modelo por uso), para o perfil agentes
+# medir e rodar a conferência dos contratos que os termos de busca acham. Entrada: a lista de modelos da variável
+# abaixo. Saída: uma política gerenciada (um documento de permissão com nome próprio na conta), anexada ao usuário,
+# que lê a lista de modelos e chama só os modelos nomeados, e só pelo perfil de inferência dos Estados Unidos (o
+# endereço "us." que reparte o pedido entre regiões americanas).
+#
+# Por que não é política em linha: a soma das políticas em linha de um usuário tem teto de 2.048 caracteres na AWS.
+# A agentes-leitura-da-carga, acima, ocupa 1.595, e esta ocuparia 1.173. A política gerenciada tem teto próprio, de
+# 6.144 caracteres. Permissão nova do usuário entra aqui ou em outra política gerenciada, e não na política em linha.
+#
+# Por que existe (11/12/2026): o perfil agentes teve negadas a lista dos modelos, a lista dos perfis de inferência e
+# a chamada mínima ao Claude Haiku 4.5, as três com "no identity-based policy allows". Sem a lista, os identificadores
+# abaixo vieram da resposta da própria AWS à chamada negada (o Haiku 4.5) e da documentação pública (o Sonnet 4.5), e
+# o primeiro uso depois de aplicada é conferir os dois na lista.
+#
+# A política não cria, muda nem apaga recurso. O que ela gasta é o uso do modelo, cobrado por pedaço de texto.
+
+variable "modelos_do_agente" {
+  description = "Os modelos de linguagem que o perfil agentes chama, pelo identificador do Bedrock sem o prefixo do perfil de inferência."
+  type        = list(string)
+  default = [
+    "anthropic.claude-haiku-4-5-20251001-v1:0",
+    "anthropic.claude-sonnet-4-5-20250929-v1:0",
+  ]
+}
+
+locals {
+  perfis_de_inferencia = [for m in var.modelos_do_agente : "arn:aws:bedrock:${local.rc}:inference-profile/us.${m}"]
+  modelos_base         = [for m in var.modelos_do_agente : "arn:aws:bedrock:*::foundation-model/${m}"]
+}
+
+resource "aws_iam_policy" "agentes_modelo_de_linguagem" {
+  name        = "agentes-modelo-de-linguagem"
+  description = "O perfil agentes le a lista de modelos do Bedrock e chama so os modelos nomeados."
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # A lista dos modelos e dos perfis de inferência, e se a conta já tem cada modelo liberado. Só leitura.
+        # Estas ações do Bedrock não aceitam recurso mais estreito que "*".
+        Sid       = "ListaDosModelos", Effect = "Allow",
+        Action    = ["bedrock:ListFoundationModels", "bedrock:GetFoundationModel", "bedrock:ListInferenceProfiles", "bedrock:GetInferenceProfile", "bedrock:GetFoundationModelAvailability"],
+        Resource  = "*",
+        Condition = local.so_nesta_regiao
+      },
+      {
+        # A chamada entra pelo perfil de inferência de cada modelo nomeado, na região da conta.
+        Sid      = "ChamadaPeloPerfilDeInferencia", Effect = "Allow",
+        Action   = ["bedrock:InvokeModel"],
+        Resource = local.perfis_de_inferencia
+      },
+      {
+        # O perfil de inferência entrega o pedido ao modelo numa das regiões americanas. A AWS confere a permissão
+        # também nesse modelo, e a condição só deixa passar o pedido que veio por um dos perfis acima.
+        Sid       = "ChamadaNoModeloSoPeloPerfil", Effect = "Allow",
+        Action    = ["bedrock:InvokeModel"],
+        Resource  = local.modelos_base,
+        Condition = { StringLike = { "bedrock:InferenceProfileArn" = local.perfis_de_inferencia } }
+      },
+    ]
+  })
+}
+
+resource "aws_iam_user_policy_attachment" "agentes_modelo_de_linguagem" {
+  user       = var.usuario_agentes
+  policy_arn = aws_iam_policy.agentes_modelo_de_linguagem.arn
+}

@@ -102,3 +102,36 @@ export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd
 O plano mostra 1 recurso a criar e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar. Depois
 disso o perfil `agentes` passa a ler essas peças sem login, porque a chave dele fica no Keychain e não vence.
 
+## A chamada ao modelo de linguagem pelo perfil agentes (11/12/2026)
+
+O arquivo `agentes.tf` ganhou uma política gerenciada (um documento de permissão com nome próprio na conta),
+`agentes-modelo-de-linguagem`, anexada ao mesmo usuário `agentes-captacao`. Ela não é política em linha porque a
+soma das políticas em linha de um usuário tem teto de 2.048 caracteres na AWS: a `agentes-leitura-da-carga` ocupa
+1.595 e esta ocuparia 1.173. A primeira versão, em linha, foi aplicada pelo comando em 11/12/2026 às 20:12 e a
+permissão não apareceu no perfil. Ela serve para medir, e depois rodar, a conferência por modelo de linguagem dos contratos que os
+termos de busca acham.
+
+| Bloco | O que libera |
+|---|---|
+| `ListaDosModelos` | Ler a lista dos modelos e dos perfis de inferência do Bedrock na região da conta, e se a conta já tem cada modelo liberado. |
+| `ChamadaPeloPerfilDeInferencia` | Chamar os modelos da variável `modelos_do_agente` pelo perfil de inferência dos Estados Unidos (o endereço que começa com `us.`). |
+| `ChamadaNoModeloSoPeloPerfil` | A mesma chamada, no modelo para onde o perfil entrega o pedido, só quando o pedido veio por um desses perfis. |
+
+A variável nasce com dois modelos: o Claude Haiku 4.5 e o Claude Sonnet 4.5. Nenhum outro modelo passa, e a política
+não tem a chamada com resposta em pedaços nem a criação de recurso.
+
+Em 11/12/2026 o perfil `agentes` teve negadas a lista dos modelos, a lista dos perfis de inferência e uma chamada
+mínima ao Haiku 4.5. Como a lista foi negada, os dois identificadores não foram conferidos na conta: o do Haiku 4.5
+apareceu na resposta da AWS à chamada negada, e o do Sonnet 4.5 veio da documentação pública. O Claude 3 Haiku
+respondeu "This model version has reached the end of its life" e ficou fora. O que também não foi conferido: se a
+conta já mandou o formulário de uso que a Anthropic pede no primeiro uso dos modelos dela no Bedrock.
+
+A aplicação pede o administrador uma vez, com um comando só, no Terminal, de dentro da pasta do repositório:
+
+```
+export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target=aws_iam_user_policy_attachment.agentes_modelo_de_linguagem
+```
+
+O plano deve mostrar 2 recursos a criar (a política e o anexo dela ao usuário) e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar.
+O primeiro passo do agente depois disso é a lista (`aws bedrock list-inference-profiles --profile agentes`), para
+trocar na variável o identificador que não existir.

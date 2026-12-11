@@ -191,6 +191,18 @@ reprova o programa de `scripts/` que volte a ter o `ramon-admin` como padrão, e
 `scripts/aws/segredo_migracao.sh`. O que cada perfil faz, e o que o perfil `agentes` ainda não lê, está em
 `docs/runbook.md`, na seção "Publicar e conferir a publicação".
 
+**A chamada ao modelo de linguagem pelo perfil agentes (11/12/2026, declarada e ainda não aplicada).** O arquivo
+`infra/github/agentes.tf` declara uma política gerenciada, anexada ao usuário dos agentes (ela não cabe como política em linha, que tem teto
+de 2.048 caracteres por usuário). Ela lê a lista dos modelos e
+dos perfis de inferência do Bedrock (o serviço da AWS que cobra o modelo de linguagem por uso) e chama só os dois
+modelos nomeados na variável do arquivo, o Claude Haiku 4.5 e o Claude Sonnet 4.5, pelo perfil de inferência dos
+Estados Unidos. O `tests/test_agentes_modelo.py` reprova a política que passe a chamar qualquer modelo ou que ganhe
+ação de escrita na parte da lista. A política só vale depois que o administrador aplicar, com o comando único que
+está em `infra/github/README.md`. Em 11/12/2026 o perfil teve negadas a lista e a chamada, e por isso os dois
+identificadores ainda não foram conferidos na conta. O programa `analises/medicao_modelo_termos_2026-12-11/extrai_rotulados.py`
+guarda os rótulos dados à mão no estudo dos termos e monta o conjunto de exemplos que a medição do modelo vai usar.
+O passo que chama o modelo para cada contrato achado ainda não existe.
+
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 
