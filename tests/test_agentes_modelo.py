@@ -18,9 +18,16 @@ def _depois_de(marca: str) -> str:
 
 def _declaracoes() -> dict[str, str]:
     """Cada declaração da política, pelo nome dela (o Sid)."""
-    bloco = _depois_de('resource "aws_iam_user_policy" "agentes_modelo_de_linguagem"')
+    bloco = _depois_de('resource "aws_iam_policy" "agentes_modelo_de_linguagem"')
     pedacos = re.split(r'Sid\s*=\s*"', bloco)[1:]
     return {pedaco.split('"', 1)[0]: pedaco for pedaco in pedacos}
+
+
+def test_a_politica_e_gerenciada_e_nao_em_linha():
+    """A soma das políticas em linha de um usuário tem teto de 2.048 caracteres, e a da leitura da carga ocupa 1.595."""
+    assert 'resource "aws_iam_user_policy" "agentes_modelo_de_linguagem"' not in TEXTO
+    anexo = _depois_de('resource "aws_iam_user_policy_attachment" "agentes_modelo_de_linguagem"')
+    assert "aws_iam_policy.agentes_modelo_de_linguagem.arn" in anexo
 
 
 def test_a_politica_tem_as_tres_declaracoes():

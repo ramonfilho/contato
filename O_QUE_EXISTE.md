@@ -192,7 +192,8 @@ reprova o programa de `scripts/` que volte a ter o `ramon-admin` como padrão, e
 `docs/runbook.md`, na seção "Publicar e conferir a publicação".
 
 **A chamada ao modelo de linguagem pelo perfil agentes (11/12/2026, declarada e ainda não aplicada).** O arquivo
-`infra/github/agentes.tf` declara uma segunda política em linha no usuário dos agentes. Ela lê a lista dos modelos e
+`infra/github/agentes.tf` declara uma política gerenciada, anexada ao usuário dos agentes (ela não cabe como política em linha, que tem teto
+de 2.048 caracteres por usuário). Ela lê a lista dos modelos e
 dos perfis de inferência do Bedrock (o serviço da AWS que cobra o modelo de linguagem por uso) e chama só os dois
 modelos nomeados na variável do arquivo, o Claude Haiku 4.5 e o Claude Sonnet 4.5, pelo perfil de inferência dos
 Estados Unidos. O `tests/test_agentes_modelo.py` reprova a política que passe a chamar qualquer modelo ou que ganhe

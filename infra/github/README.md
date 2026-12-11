@@ -104,8 +104,11 @@ disso o perfil `agentes` passa a ler essas peças sem login, porque a chave dele
 
 ## A chamada ao modelo de linguagem pelo perfil agentes (11/12/2026)
 
-O arquivo `agentes.tf` ganhou uma segunda política em linha, `agentes-modelo-de-linguagem`, no mesmo usuário
-`agentes-captacao`. Ela serve para medir, e depois rodar, a conferência por modelo de linguagem dos contratos que os
+O arquivo `agentes.tf` ganhou uma política gerenciada (um documento de permissão com nome próprio na conta),
+`agentes-modelo-de-linguagem`, anexada ao mesmo usuário `agentes-captacao`. Ela não é política em linha porque a
+soma das políticas em linha de um usuário tem teto de 2.048 caracteres na AWS: a `agentes-leitura-da-carga` ocupa
+1.595 e esta ocuparia 1.173. A primeira versão, em linha, foi aplicada pelo comando em 11/12/2026 às 20:12 e a
+permissão não apareceu no perfil. Ela serve para medir, e depois rodar, a conferência por modelo de linguagem dos contratos que os
 termos de busca acham.
 
 | Bloco | O que libera |
@@ -126,9 +129,9 @@ conta já mandou o formulário de uso que a Anthropic pede no primeiro uso dos m
 A aplicação pede o administrador uma vez, com um comando só, no Terminal, de dentro da pasta do repositório:
 
 ```
-export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target=aws_iam_user_policy.agentes_modelo_de_linguagem
+export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target=aws_iam_user_policy_attachment.agentes_modelo_de_linguagem
 ```
 
-O plano deve mostrar 1 recurso a criar e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar.
+O plano deve mostrar 2 recursos a criar (a política e o anexo dela ao usuário) e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar.
 O primeiro passo do agente depois disso é a lista (`aws bedrock list-inference-profiles --profile agentes`), para
 trocar na variável o identificador que não existir.

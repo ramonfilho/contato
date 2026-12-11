@@ -85,8 +85,13 @@ resource "aws_iam_user_policy" "agentes_leitura_da_carga" {
 
 # A chamada ao modelo de linguagem pelo Bedrock (o serviço da AWS que cobra o modelo por uso), para o perfil agentes
 # medir e rodar a conferência dos contratos que os termos de busca acham. Entrada: a lista de modelos da variável
-# abaixo. Saída: uma política em linha no usuário, que lê a lista de modelos e chama só os modelos nomeados, e só pelo
-# perfil de inferência dos Estados Unidos (o endereço "us." que reparte o pedido entre regiões americanas).
+# abaixo. Saída: uma política gerenciada (um documento de permissão com nome próprio na conta), anexada ao usuário,
+# que lê a lista de modelos e chama só os modelos nomeados, e só pelo perfil de inferência dos Estados Unidos (o
+# endereço "us." que reparte o pedido entre regiões americanas).
+#
+# Por que não é política em linha: a soma das políticas em linha de um usuário tem teto de 2.048 caracteres na AWS.
+# A agentes-leitura-da-carga, acima, ocupa 1.595, e esta ocuparia 1.173. A política gerenciada tem teto próprio, de
+# 6.144 caracteres. Permissão nova do usuário entra aqui ou em outra política gerenciada, e não na política em linha.
 #
 # Por que existe (11/12/2026): o perfil agentes teve negadas a lista dos modelos, a lista dos perfis de inferência e
 # a chamada mínima ao Claude Haiku 4.5, as três com "no identity-based policy allows". Sem a lista, os identificadores
@@ -109,9 +114,9 @@ locals {
   modelos_base         = [for m in var.modelos_do_agente : "arn:aws:bedrock:*::foundation-model/${m}"]
 }
 
-resource "aws_iam_user_policy" "agentes_modelo_de_linguagem" {
-  name = "agentes-modelo-de-linguagem"
-  user = var.usuario_agentes
+resource "aws_iam_policy" "agentes_modelo_de_linguagem" {
+  name        = "agentes-modelo-de-linguagem"
+  description = "O perfil agentes le a lista de modelos do Bedrock e chama so os modelos nomeados."
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -140,4 +145,9 @@ resource "aws_iam_user_policy" "agentes_modelo_de_linguagem" {
       },
     ]
   })
+}
+
+resource "aws_iam_user_policy_attachment" "agentes_modelo_de_linguagem" {
+  user       = var.usuario_agentes
+  policy_arn = aws_iam_policy.agentes_modelo_de_linguagem.arn
 }
