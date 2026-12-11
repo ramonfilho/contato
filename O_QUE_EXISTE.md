@@ -170,7 +170,7 @@ OIDC), e o papel que ele assume só aceita este repositório na branch principal
 | O estado do Terraform | Fica num bucket do S3 só dele, privado, criptografado e com versionamento, e a trava do estado é um objeto ao lado dele. Até 08/12/2026 o estado ficava num arquivo do Mac. | O backend está em `carga_mapa/terraform/versions.tf`, e o bucket nasce em `infra/github/main.tf`. |
 | O vínculo com o GitHub | O provedor OIDC, o papel que o workflow assume e as três políticas dele: o estado e as imagens, a leitura que o plano pede, e a escrita só em recurso com o nome da carga. O papel não apaga recurso e não muda rede, bucket nem o próprio papel. É um Terraform à parte, que só roda no Mac, com login de administrador. O papel confere o sujeito imutável do token, que traz o número do dono e o do repositório ao lado dos nomes. | `infra/github/main.tf`, com o passo a passo em `infra/github/README.md` |
 | A proteção do que guarda dado | O bucket de dados e o bucket do estado recusam o plano que os apaga. O banco não está no Terraform: ele tem a proteção contra exclusão ligada na própria AWS, e o papel do GitHub não tem permissão nenhuma sobre ele. | `carga_mapa/terraform/main.tf` e `infra/github/main.tf` |
-| A publicação e a conferência num comando só | Recebe o número da PR. Confere a CI com o `scripts/espera_ci.py` e faz o squash merge (a PR que já entrou pula esse passo sozinha, e a opção `--sem-merge` recusa o merge). Espera a rodada do workflow de publicação do commit, imprime o link e lê no log quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha. Depois espera a primeira rodada do leitor que começou depois da publicação e confere o resumo dela: 0 falhas, nenhum erro, menos de 600 segundos e o campo `marca` sem erro. Por último mostra as linhas das tabelas `compra`, `publicacao`, `publicacao_produto` e `leitura_fonte` antes e depois, lidas pela operação `estado` da função da migração. Sai com 0 quando tudo passou, com 1 em qualquer falha (com o link da rodada e o caminho para desligar a chave) e com 2 quando a sessão da AWS está vencida. Nesse último caso ele faz a parte do GitHub e avisa que a conferência na nuvem ficou sem fazer. Não imprime senha nem endereço de banco, e usa só a biblioteca padrão, o `gh` e o `aws`. | `scripts/publica.py`, com os testes em `tests/test_publica.py` |
+| A publicação e a conferência num comando só | Recebe o número da PR. Confere a CI com o `scripts/espera_ci.py` e faz o squash merge (a PR que já entrou pula esse passo sozinha, e a opção `--sem-merge` recusa o merge). Espera a rodada do workflow de publicação do commit, imprime o link e lê no log quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha. Depois espera a primeira rodada do leitor que começou depois da publicação e confere o resumo dela: 0 falhas, nenhum erro, menos de 600 segundos e o campo `marca` sem erro. Por último mostra as linhas das tabelas `compra`, `publicacao`, `publicacao_produto` e `leitura_fonte` antes e depois, lidas pela operação `estado` da função da migração. Sai com 0 quando tudo passou, com 1 em qualquer falha (com o link da rodada e o caminho para desligar a chave) e com 2 quando nenhum perfil da AWS responde. Nesse último caso ele faz a parte do GitHub e avisa que a conferência na nuvem ficou sem fazer. Não imprime senha nem endereço de banco, e usa só a biblioteca padrão, o `gh` e o `aws`. | `scripts/publica.py`, com os testes em `tests/test_publica.py` |
 
 **Como publicar num comando só.** O programa roda no Mac, de dentro da pasta do repositório, com o número da PR:
 
@@ -178,9 +178,17 @@ OIDC), e o papel que ele assume só aceita este repositório na branch principal
 python3 scripts/publica.py 60
 ```
 
-A opção `--perfil` escolhe o perfil da AWS (o padrão é `ramon-admin`), a `--sem-merge` confere uma PR que já entrou,
+A opção `--perfil` escolhe o perfil da AWS (o padrão é `agentes`, desde 11/12/2026), a `--sem-merge` confere uma PR que já entrou,
 e os prazos saem de `--teto-publicacao`, `--teto-rodada` e `--intervalo`, em segundos. Em 09/12/2026 ele conferiu a
 publicação da PR 60 depois do merge, com o perfil `agentes`.
+
+O programa não usa o login do administrador (o perfil `ramon-admin`, que vence em 12 horas). O perfil `agentes` é o
+usuário `agentes-captacao`, que lê a chave no Keychain do Mac a cada comando e por isso não vence. Ele já lia tudo o
+que a conferência lê: a identidade, a operação `estado` da função da migração e o registro do leitor. Quando alguém
+pede `--perfil` com a sessão vencida, a conferência segue sozinha com o perfil `agentes`. O `tests/test_perfil_aws.py`
+reprova o programa de `scripts/` que volte a ter o `ramon-admin` como padrão, e a única exceção é o
+`scripts/aws/segredo_migracao.sh`. O que cada perfil faz, e o que o perfil `agentes` ainda não lê, está em
+`docs/runbook.md`, na seção "Publicar e conferir a publicação".
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
@@ -326,6 +334,7 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
 
 - 10/12/2026: a publicação monta também a imagem das fontes (a tarefa `carga-mapa-fontes` do contêiner), com a mesma etiqueta da imagem do leitor. Antes de o Terraform apontar a tarefa para ela, o workflow baixa a imagem e o Python dela importa a carga, e depois do apply ele confere que a definição de tarefa aponta para a imagem nova. A revisão nova da definição de tarefa deixa de contar como destruição no `scripts/publica.py`. A conferência das compras abertas ganhou rodízio: a fila sai da compra gravada há mais tempo e toda compra relida é gravada, então a rodada seguinte continua de onde a anterior parou, com o mesmo tempo e os mesmos pedidos. Arquivos: `.github/workflows/publica.yml`, `scripts/publica.py`, `contato/compra_aberta.py`, `carga_mapa/prorrogacao.py`, `tests/test_compra_aberta.py`, `tests/test_publica.py` e `tests/test_alarmes.py`.
 - 10/12/2026: a carga do SAPL (os vereadores das Câmaras) grava em transações de 50 vereadores em vez de uma transação por UF, que segurava a trava única de escrita por até 26 segundos e, com seis contêineres em fila, fazia a função do banco morrer no limite de 15 segundos. Arquivos: `contato/fontes/sapl.py` e `tests/test_fontes_sapl.py`.
+- 11/12/2026: a conferência da publicação (`scripts/publica.py`) passou a usar o perfil `agentes` como padrão, no lugar do login do administrador, que vence em 12 horas e tinha parado a conferência da PR 76. O perfil pedido com a sessão vencida cai sozinho no perfil `agentes`, e o `tests/test_perfil_aws.py` reprova a volta do padrão antigo.
 
 ## 5. Números medidos em 08/12/2026
 

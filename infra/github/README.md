@@ -45,7 +45,7 @@ linha nesses papéis, porque o Terraform da carga precisa disso. O teto de permi
 A mudança entra por PR, como todo código, e depois do merge alguém aplica no Mac:
 
 ```
-aws login --profile ramon-admin
+aws login --remote --profile ramon-admin
 cd infra/github
 terraform init -backend-config="bucket=captacao-terraform-estado-$(aws sts get-caller-identity --profile ramon-admin --query Account --output text)"
 AWS_PROFILE=ramon-admin terraform plan
