@@ -243,3 +243,37 @@ métricas do CloudWatch (o estado dos alarmes ele lê) e a própria política no
 usa nenhuma dessas leituras. Hoje a revisão da definição de tarefa e a imagem das fontes são lidas no registro do
 workflow de publicação (`gh run view <rodada> --log`).
 
+## Fazer uma consulta de leitura na base
+
+A função `contato-venda-banco` tem, desde 11/12/2026, a operação `consulta.ler`, que roda uma consulta de leitura
+escrita na hora. Ela serve para a pergunta que nenhuma operação pronta responde (quantas publicações de um dia, quais
+órgãos de um tipo), sem PR e sem abrir o banco pelo Mac. O agente chama com o perfil `agentes`, que não pede login:
+
+```bash
+aws lambda invoke --profile agentes --region us-east-1 --function-name contato-venda-banco \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"op": "consulta.ler", "sql": "SELECT etapa, count(*) AS linhas FROM publicacao GROUP BY etapa ORDER BY etapa"}' \
+  /tmp/consulta.json >/dev/null && cat /tmp/consulta.json
+```
+
+A resposta é `{"ok": true, "op": "consulta.ler", "resultado": {...}}`. O `resultado` traz `colunas` (os nomes),
+`linhas` (uma lista por linha, na ordem das colunas), `total`, `cortada` e `tabelas_lidas`. Data, hora e número
+decimal chegam como texto.
+
+O que a operação aceita e o que ela recusa (`contato/consulta_livre.py`):
+
+| Regra | O que acontece quando a consulta foge dela |
+|---|---|
+| Um comando só, que comece por `SELECT` ou `WITH` | Recusada antes de chegar ao banco. Ponto e vírgula no meio do texto é recusado, mesmo dentro de aspas, e comentário (`--` ou `/*`) também |
+| Só leitura | A transação é aberta como só de leitura e termina sempre em `ROLLBACK`. O Postgres recusa `INSERT`, `UPDATE` e `DELETE` escondidos num `WITH`, e o `SELECT ... INTO` |
+| Limite de 10 segundos | O banco cancela a consulta, e a resposta vem com `"ok": false` e o texto `statement timeout`. A função inteira tem 15 segundos |
+| Limite de 500 linhas | A resposta traz as 500 primeiras e `"cortada": true`. Para ver o resto, agregue (`count`, `GROUP BY`) ou pagine com `WHERE` numa coluna ordenada |
+| Tabelas `pessoa` e `porta` bloqueadas (dado pessoal) | Recusada quando a palavra aparece no texto, mesmo dentro de aspas, e quando o plano da consulta mostra que ela leria uma das duas por uma visão (a `destino` lê as duas) |
+| Funções que rodam SQL montado, travam o banco ou mexem na sessão | Recusadas pelo nome: toda `pg_*` fora das de medida (`pg_total_relation_size`, `pg_size_pretty` e parecidas), `set_config`, `nextval`, as `*_to_xml`, `ts_stat` e `dblink` |
+
+Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo), `SELECT * FROM pessoa` (tabela
+bloqueada) e `SELECT * FROM destino` (visão que lê tabela bloqueada).
+
+A conferência do texto é uma lista de proibições, e por isso a barreira definitiva contra a leitura de `pessoa` e
+`porta` é o usuário do banco só com `SELECT`, sem essas duas tabelas (o passo 2, que entra por PR própria e por um
+comando do administrador). Até ele ser aplicado, a operação roda com o usuário restrito da função (`contato_lambda`).
