@@ -1,4 +1,4 @@
-# A conferência de prorrogação (09/12/2026). Entrada: o relógio próprio, uma vez por dia, às 04:30 de Brasília. O que
+# A conferência de prorrogação (09/12/2026). Entrada: o relógio próprio, uma vez por dia, às 05:15 de Brasília. O que
 # acontece: a mesma imagem do laço, pela entrada carga_mapa.prorrogacao.handler, pede à Lambda banco a fila dos
 # contratos marcados com produto que estão perto do fim da vigência ou venceram há até 12 meses, e relê cada um no
 # Portal com dois pedidos (a página do contrato e a lista de termos dele). Saída: o fim de vigência achado na tabela

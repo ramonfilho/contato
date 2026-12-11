@@ -44,7 +44,8 @@ O que acontece:
    carga-mapa-historico-contratos, de 15 em 15 minutos, com 900 s). Ele roda só o item 8, com o mesmo arquivo de estado,
    e enquanto o relógio dele está ligado o Terraform desliga a CARGA_GRAVA_CONTRATOS deste laço, para os dois nunca
    lerem a mesma página nem gravarem o mesmo cursor. O dia de contratos que fecha continua entrando pelo robô, que lê
-   do dia fechado mais novo para o mais velho.
+   do dia fechado mais novo para o mais velho. Desde 11/12/2026 o relógio do robô está desligado, porque a carga dos
+   12 meses fechou em 10/12/2026, e o item 8 voltou a valer neste laço.
 10- desde 09/12/2026 as outras modalidades têm um leitor só delas (handler_outras_modalidades, a função
    carga-mapa-leitor-pregao-concorrencia-inexigibilidade, uma rodada por hora, com 900 s). Ele lê pregão eletrônico
    (6), pregão presencial (7), concorrência eletrônica (4), concorrência presencial (5) e inexigibilidade (9) pelos

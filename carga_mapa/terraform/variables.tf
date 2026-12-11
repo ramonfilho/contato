@@ -194,9 +194,9 @@ variable "horarios_reserva" {
 }
 
 variable "historico_contratos_ligado" {
-  description = "Liga o robô de histórico dos contratos (a função carga-mapa-historico-contratos, chamada de 15 em 15 minutos). Ligado, só ele lê a lista de contratos, e o laço de 15 minutos fica com as compras. Quando a carga dos 12 meses fechar, uma PR põe false aqui: o relógio do robô para, e o laço volta a ler os contratos de cada dia que fecha."
+  description = "Liga o robô de histórico dos contratos (a função carga-mapa-historico-contratos, chamada de 15 em 15 minutos). Ligado, só ele lê a lista de contratos, e o laço de 15 minutos fica com as compras. A carga dos 12 meses fechou em 10/12/2026 às 20:49:40, e desde 11/12/2026 o padrão é false: o relógio do robô fica parado (a função, o log e o cursor continuam existindo), e o laço volta a ler os contratos de cada dia que fecha. Para religar, uma PR põe true aqui."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "paginas_historico_contratos" {
@@ -218,9 +218,9 @@ variable "pedidos_conferencia_prorrogacao" {
 }
 
 variable "horario_conferencia_prorrogacao" {
-  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 04:30, fora dos horários da reserva (das 6 às 11)."
+  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 05:15, fora dos horários da reserva (das 6 às 11). Até 11/12/2026 era 04:30, e o Portal respondeu HTTP 503 das 04:00 às 04:53 nos 7 dias de 05/12 a 11/12/2026. A rodada leva uns 9 minutos e a função para aos 900 s, então ela termina antes da carga das Câmaras das 06:00."
   type        = string
-  default     = "cron(30 4 * * ? *)"
+  default     = "cron(15 5 * * ? *)"
 }
 
 variable "leitor_pregao_concorrencia_inexigibilidade_ligado" {
