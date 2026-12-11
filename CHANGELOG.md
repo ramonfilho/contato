@@ -2,6 +2,12 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 11/12/2026 (branch banco-backup-7-dias)
+
+- A cópia de segurança automática do banco `contato-venda` passa a guardar 7 dias em vez de 1. O valor
+  `RETENCAO_BACKUP_DIAS` do `scripts/aws/criar_banco_rds.sh` sobe para 7, e a instância que já existia foi trocada
+  na nuvem no mesmo dia, sem reinício. O `O_QUE_EXISTE.md` ganha a linha da cópia de segurança.
+
 ## Sem tag, 10/12/2026 (branch apaga-tabela-compra)
 
 - A publicação só monta a imagem das fontes quando muda um arquivo que entra nela. A etiqueta da imagem passa a

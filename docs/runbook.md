@@ -128,7 +128,8 @@ contado e não gravado. A filiação partidária não é gravada em nenhuma inst
 
 A escrever junto com o job de backup (engenharia 3.6). No Postgres a cópia é
 `pg_dump "$CONTATO_VENDA_BANCO_URL" -Fc -f ~/sistemas/backup/venda/<data>.dump` (o RDS da AWS guarda
-também o backup automático diário), e restaurar é pausar a instância (`python -m contato.db pausar venda
+também o backup automático diário, por 7 dias desde 11/12/2026), e restaurar é pausar a instância
+(`python -m contato.db pausar venda
 "restauracao"`), rodar `pg_restore --clean -d "$CONTATO_VENDA_BANCO_URL" <arquivo>` e conferir com
 `python -m contato.db versao venda`. Até 05/11/2026 a cópia era o `.backup` do `sqlite3`.
 
