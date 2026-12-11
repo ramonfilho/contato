@@ -73,3 +73,32 @@ O repositório usa o sujeito imutável do GitHub. O `sub` do token vem como
 O papel confere esse valor inteiro, e o começo dele fica na variável `sujeito`. Com o valor só de nomes, a primeira
 publicação falhou em 08/12/2026 com "Not authorized to perform sts:AssumeRoleWithWebIdentity". Para conferir o começo
 do sujeito: `gh api repos/<dono>/<repositório>/actions/oidc/customization/sub`.
+
+## A leitura do perfil agentes (11/12/2026)
+
+O arquivo `agentes.tf` põe uma política em linha, `agentes-leitura-da-carga`, no usuário `agentes-captacao`, que é o
+perfil `agentes` da linha de comando. Ela só tem ação de leitura. O usuário nasceu fora deste Terraform em 06/11/2026,
+então o arquivo só cita o nome dele, e a política antiga (`agentes-captacao-politica`) fica como está.
+
+| Bloco | O que libera |
+|---|---|
+| `InscricaoDoAlerta` | Ler quantas inscrições do tópico `carga-mapa-alerta` estão confirmadas ou pendentes, e a lista delas. |
+| `TarefaDoConteiner` | Ler a revisão da definição de tarefa da carga, a imagem para onde ela aponta e a tarefa que rodou ou parou. |
+| `ImagensDaCarga` | Ler as etiquetas e as datas das imagens dos repositórios `carga-mapa-*`, sem baixar imagem. |
+| `RegrasDeEvento` | Ler as regras que mandam o e-mail de alerta e o alvo de cada uma. |
+| `JobDaReceita` | Ler o job da Receita no Glue e o resultado de cada execução. |
+| `FluxosDaCarga` | Ler os fluxos diário e mensal do Airflow e o resultado de cada rodada. |
+| `MetricasDosAlarmes` | Ler os números por trás dos alarmes, como erros e duração de cada função por hora. |
+| `APropriaPolitica` | Ler o texto da política antiga do próprio usuário. |
+
+Em 11/12/2026 as oito leituras foram testadas com o perfil `agentes`, uma a uma, e todas voltaram negadas. O usuário
+não aplica a política sozinho, porque a política antiga dele nega toda ação de IAM com "User" no nome, e o papel do
+GitHub não alcança usuário de IAM. A aplicação pede o administrador uma vez, com um comando só, no Terminal:
+
+```
+export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target=aws_iam_user_policy.agentes_leitura_da_carga
+```
+
+O plano mostra 1 recurso a criar e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar. Depois
+disso o perfil `agentes` passa a ler essas peças sem login, porque a chave dele fica no Keychain e não vence.
+
