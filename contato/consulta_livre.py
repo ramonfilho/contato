@@ -16,13 +16,17 @@ O que acontece, nesta ordem:
      máximo LIMITE_LINHAS + 1 linhas. O resto do resultado não sai do banco.
   5. A transação termina sempre em ROLLBACK, então nada do que a consulta ajustou na sessão continua valendo.
 Saída: {"colunas": [...], "linhas": [[...], ...], "total": n, "cortada": true ou false, "limite_linhas": 500,
-"limite_segundos": 10, "tabelas_lidas": [...]}. cortada vem true quando a consulta tinha mais de 500 linhas, e a
+"limite_segundos": 10, "tabelas_lidas": [...], "papel": "..."}. cortada vem true quando a consulta tinha mais de 500 linhas, e a
 resposta traz só as 500 primeiras. A consulta recusada levanta ConsultaRecusada, com o motivo.
 
-O que esta trava não garante: a conferência do texto é uma lista de proibições, e lista de proibições nunca é
-completa. A barreira definitiva contra a leitura de pessoa e porta é o usuário do banco só com SELECT, sem essas duas
-tabelas (o passo 2, em contato/migrations e docs/runbook.md). Até ele ser aplicado, a operação roda com o usuário
-restrito da função (contato_lambda) e conta com as travas daqui.
+O que a conferência do texto não garante: ela é uma lista de proibições, e lista de proibições nunca é completa.
+A barreira do próprio banco é o papel PAPEL_CONSULTA (contato_consulta), que só tem SELECT e não alcança pessoa nem
+porta, nem a visão que lê uma das duas. Ele não tem login nem senha: o usuário restrito da função (contato_lambda) é
+membro dele, e a transação da consulta troca para ele com SET LOCAL ROLE antes de rodar qualquer coisa. Quem cria o
+papel é o dono do banco, pela operação papel_de_consulta da função da migração (carga_mapa/permissoes.py). Enquanto
+o papel não existe no banco, a consulta roda com o usuário restrito e conta só com as travas daqui, e a resposta
+diz em papel com qual dos dois ela rodou. A volta ao usuário restrito no meio da consulta pediria set_config, que
+a conferência do texto recusa.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ import json
 import re
 import uuid
 
+from psycopg import sql as _sql
 from psycopg.rows import tuple_row
 
 from contato import db
@@ -37,6 +42,8 @@ from contato.lambdas import EventoInvalido
 
 # Dado pessoal: as duas tabelas ficam fora da consulta livre até decisão em contrário.
 TABELAS_BLOQUEADAS = ("pessoa", "porta")
+# O papel do banco só com SELECT, sem as tabelas bloqueadas. Nasce pela operação papel_de_consulta da função da migração.
+PAPEL_CONSULTA = "contato_consulta"
 LIMITE_LINHAS = 500
 LIMITE_MS = 10_000
 MAXIMO_DE_CARACTERES = 20_000
@@ -118,6 +125,17 @@ def _valor(valor: object) -> object:
     return json.loads(json.dumps(valor, default=str))
 
 
+def _troca_de_papel(con: db.Conexao) -> str:
+    """Dentro da transação, passa a rodar como PAPEL_CONSULTA quando ele existe e o usuário da conexão é membro dele.
+    Devolve o nome do papel com que a consulta vai rodar. O SET LOCAL acaba no ROLLBACK da transação."""
+    membro = con.execute(
+        "SELECT pg_has_role(current_user, oid, 'MEMBER') FROM pg_roles WHERE rolname = %s", (PAPEL_CONSULTA,)).fetchone()
+    if membro is None or not membro[0]:
+        return str(con.execute("SELECT current_user").fetchone()[0])
+    con.execute(_sql.SQL("SET LOCAL ROLE {}").format(_sql.Identifier(PAPEL_CONSULTA)))
+    return PAPEL_CONSULTA
+
+
 def ler(con: db.Conexao, sql: object) -> dict:
     """Roda a consulta com as travas do cabeçalho e devolve as linhas, no máximo LIMITE_LINHAS."""
     texto = validar(sql)
@@ -126,6 +144,7 @@ def ler(con: db.Conexao, sql: object) -> dict:
     con.execute("BEGIN TRANSACTION READ ONLY")
     try:
         con.execute(f"SET LOCAL statement_timeout = {int(LIMITE_MS)}")
+        papel = _troca_de_papel(con)
         plano = con.execute("EXPLAIN (FORMAT JSON) " + texto).fetchone()[0]
         if isinstance(plano, str):
             plano = json.loads(plano)
@@ -153,4 +172,5 @@ def ler(con: db.Conexao, sql: object) -> dict:
         "limite_linhas": LIMITE_LINHAS,
         "limite_segundos": LIMITE_MS // 1000,
         "tabelas_lidas": lidas,
+        "papel": papel,
     }

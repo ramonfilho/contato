@@ -10,12 +10,20 @@ Lambda banco com o mesmo usuário, e o esquema derivado, onde
 o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
 public. Rodar de novo não muda nada.
 Saída: a lista do que foi concedido, sem a URL.
+
+O papel da consulta livre (aplicar_consulta, de 11/12/2026): o papel contato_consulta, sem login e sem senha, só com
+SELECT nas tabelas e nas visões do esquema, fora pessoa e porta e fora toda visão que lê uma das duas (a destino). O
+usuário restrito vira membro dele, e a operação consulta.ler da função do banco troca para ele dentro da transação
+(contato/consulta_livre.py). Quem roda é o dono do banco, pela operação papel_de_consulta da função da migração.
+Rodar de novo refaz as concessões do zero, então a tabela nova entra e a que passou a ser bloqueada sai.
 """
 from __future__ import annotations
 
 import sys
 
 from psycopg import sql
+
+from contato.consulta_livre import PAPEL_CONSULTA, TABELAS_BLOQUEADAS
 
 # A tabela compra saiu da lista em 10/12/2026, com a migração 0011, que a apaga. publicacao e leitura_fonte: a tabela única e o registro de leitura da
 # migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
@@ -40,6 +48,45 @@ def aplicar(con, papel: str, esquema: str = "public", derivado: str = ESQUEMA_DE
     con.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA {} TO {}").format(sql.Identifier(derivado), sql.Identifier(papel)))
     feitos.append(f"USAGE, CREATE no esquema {derivado}")
     return feitos
+
+
+def _visoes_que_leem(con, esquema: str, bloqueadas: set[str]) -> set[str]:
+    """As visões do esquema que leem uma tabela bloqueada, direto ou por outra visão."""
+    usos = con.execute(
+        "SELECT view_name, table_name FROM information_schema.view_table_usage "
+        "WHERE view_schema = %s AND table_schema = %s", (esquema, esquema)).fetchall()
+    fora: set[str] = set()
+    mudou = True
+    while mudou:
+        mudou = False
+        for visao, lida in usos:
+            if visao not in fora and (lida in bloqueadas or lida in fora):
+                fora.add(visao)
+                mudou = True
+    return fora
+
+
+def aplicar_consulta(con, membro: str, papel: str = PAPEL_CONSULTA, esquema: str = "public",
+                     bloqueadas: tuple[str, ...] = TABELAS_BLOQUEADAS) -> dict:
+    """Cria (se faltar) o papel só de leitura da consulta livre, refaz as concessões dele e põe o membro dentro.
+
+    Devolve {"papel", "criado", "membro", "leitura": [...], "fora": [...]}: o que o papel lê e o que ficou fora."""
+    criado = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (papel,)).fetchone() is None
+    nome, onde = sql.Identifier(papel), sql.Identifier(esquema)
+    if criado:
+        con.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(nome))
+    con.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {} FROM {}").format(onde, nome))
+    con.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(onde, nome))
+    relacoes = [str(linha[0]) for linha in con.execute(
+        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = %s AND c.relkind IN ('r', 'p', 'v', 'm') ORDER BY c.relname", (esquema,)).fetchall()]
+    fora = set(bloqueadas) | _visoes_que_leem(con, esquema, set(bloqueadas))
+    leitura = [relacao for relacao in relacoes if relacao not in fora]
+    for relacao in leitura:
+        con.execute(sql.SQL("GRANT SELECT ON {}.{} TO {}").format(onde, sql.Identifier(relacao), nome))
+    con.execute(sql.SQL("GRANT {} TO {}").format(nome, sql.Identifier(membro)))
+    return {"papel": papel, "criado": criado, "membro": membro, "leitura": leitura,
+            "fora": sorted(relacao for relacao in relacoes if relacao in fora)}
 
 
 def main(argv: list[str] | None = None) -> int:
