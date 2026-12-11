@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 11/12/2026 (branch conferencia-na-publicacao)
+
+- A migração 0013 leva a conferência de prorrogação para 5 colunas da tabela `publicacao` (`conferida_em`,
+  `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`), copia as linhas da
+  tabela `conferencia_de_prorrogacao` e apaga a tabela. As colunas nascem sem valor padrão e a regra de formato
+  entra como `NOT VALID`, então a `publicacao` não é regravada nem varrida. A operação `prorrogacoes.gravar` passa
+  a atualizar a linha do contrato, e a fila do que reler e a consulta da situação leem as colunas da própria
+  `publicacao`, sem a junção.
+
 ## Sem tag, 11/12/2026 (branch remove-tabelas-vazias)
 
 - A migração 0012 apaga as 10 tabelas vazias do envio de mensagens, da venda e do Instagram (`varredura`,

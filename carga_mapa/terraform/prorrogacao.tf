@@ -2,7 +2,7 @@
 # acontece: a mesma imagem do laço, pela entrada carga_mapa.prorrogacao.handler, pede à Lambda banco a fila dos
 # contratos marcados com produto que estão perto do fim da vigência ou venceram há até 12 meses, e relê cada um no
 # Portal com dois pedidos (a página do contrato e a lista de termos dele). Saída: o fim de vigência achado na tabela
-# conferencia_de_prorrogacao, pela Lambda banco, e uma linha de log por rodada, com os contratos conferidos, os
+# publicacao (as 5 colunas da conferência), pela Lambda banco, e uma linha de log por rodada, com os contratos conferidos, os
 # prorrogados e os pedidos feitos ao Portal. A rodada não usa cursor no S3 nem o registro de leitura: o que ela já
 # conferiu fica na tabela dela, e o contrato conferido só volta à fila 7 dias depois. Por isso ela não disputa cursor
 # com o laço de 15 minutos, com a reserva nem com o robô de histórico, e o tempo dela é o da função dela (900 s,

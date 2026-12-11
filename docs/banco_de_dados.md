@@ -9,7 +9,7 @@ Versão do esquema: **3**. A 1 é a revisão de 23/10/2026, consertada na tarde 
 ### 1.1 Em 6 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **11 tabelas** e **3 visões**. Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
+2- O desenho tem **10 tabelas** e **3 visões**. Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `porta` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
 5- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `compra` guardou cada compra que o laço do PNCP leu da versão 3 à 10, e a versão 11 (10/12/2026) a apaga, porque a `publicacao` guarda as mesmas compras.
@@ -386,6 +386,11 @@ A tabela antiga `compra` (migração 0003), que guardou as compras do PNCP de 16
 | `chave_compra` | TEXT | A chave, na mesma fonte, da compra que deu origem ao contrato ou à ata (migração 0007). Ela casa com a `chave_origem` da linha da compra | `12345678000199-1-000123/2026` | texto não vazio, ou nulo |
 | `link_fonte` | TEXT | O endereço da publicação na própria fonte (migração 0007). No PNCP é a página do contrato no Portal | `https://pncp.gov.br/app/contratos/12345678000199/2026/45` | texto, ou nulo |
 | `tipo` | TEXT | O tipo do instrumento como a fonte escreveu (migração 0007). No PNCP ele separa o contrato do empenho | `Contrato (termo inicial)` | texto, ou nulo |
+| `conferida_em` | TEXT | Quando o contrato foi relido na fonte pela última vez | `2026-12-09T09:10:00-03:00` | data e hora, ou vazio no contrato nunca relido |
+| `fim_da_vigencia_no_contrato` | TEXT | O fim da vigência que a página do contrato mostrava na releitura | `2026-12-31` | data, ou vazio quando a fonte não respondeu com data |
+| `fim_da_vigencia_nos_aditivos` | TEXT | O fim de vigência mais distante entre os aditivos do contrato | `2027-12-31` | data, ou vazio quando nenhum aditivo traz data |
+| `aditivos` | INTEGER | Quantos termos a fonte listou para o contrato (aditivo, apostilamento e rescisão) | `1` | número inteiro de zero para cima, ou vazio no contrato nunca relido |
+| `rescindido` | INTEGER | Se a fonte lista um termo de rescisão do contrato | `0` | `0` (não) ou `1` (sim), ou vazio no contrato nunca relido |
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, poder, unidade_codigo, unidade, uf, ibge,
@@ -398,6 +403,21 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
         'Divulgada no PNCP', 0, '2026-12-08T10:12:31-03:00', '2026-12-09T08:00:00-03:00', '2026-12-12T08:00:00-03:00',
         'Sistema de Compras Exemplo', 'https://exemplopolis.mg.gov.br/compras/123', '2026-12-08T10:15:04-03:00',
         '2026-12-08T10:15:04-03:00');
+```
+
+**A conferência de prorrogação mora aqui desde a migração 0013 (11/12/2026).** As 5 últimas colunas da tabela guardam o que a releitura de um contrato na fonte achou: `conferida_em`, `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`. Antes elas ficavam na tabela `conferencia_de_prorrogacao`, com a mesma chave. Quem grava é a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`), chamada uma vez por dia por `carga_mapa/prorrogacao.py`, e a segunda conferência do mesmo contrato troca a primeira. O leitor da lista (`publicacoes.gravar`) atualiza só as colunas dele e não toca nestas 5. Quem lê são a fila do que reler (`prorrogacoes.a_conferir`) e a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `vigencia_fim` e as duas datas da conferência.
+
+```sql
+INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, assinada_em, vigencia_inicio, vigencia_fim,
+                        cancelada, lido_em, atualizado_em)
+VALUES ('pncp', '11111111000111-2-000046/2025', 'contrato', '11111111000111', 'MUNICIPIO DE EXEMPLOPOLIS',
+        'Licença de uso de software de ouvidoria', '2025-12-31', '2026-01-01', '2026-12-31', 0,
+        '2026-12-08T15:40:00-03:00', '2026-12-08T15:40:00-03:00');
+
+UPDATE publicacao
+SET conferida_em = '2026-12-09T09:10:00-03:00', fim_da_vigencia_no_contrato = '2026-12-31',
+    fim_da_vigencia_nos_aditivos = '2027-12-31', aditivos = 1, rescindido = 0
+WHERE fonte = 'pncp' AND chave_origem = '11111111000111-2-000046/2025';
 ```
 
 ### `leitura_fonte`
@@ -457,38 +477,6 @@ VALUES ('pncp', '11111111000111-2-000045/2026', 'contrato', '11111111000111', 'M
 
 INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em)
 VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'especifico', '2026-12-08T15:40:00-03:00');
-```
-
-### `conferencia_de_prorrogacao`
-
-**O que guarda:** o que a releitura de um contrato na fonte achou. Cada linha é um contrato marcado com produto que estava perto do fim da vigência, ou já vencido, e foi relido no Portal Nacional junto com os aditivos dele. A linha guarda o fim de vigência que a página do contrato mostrava, o fim mais distante entre os aditivos, quantos termos o contrato tem e se algum é rescisão. Ela existe porque o contrato prorrogado não volta à lista por data de publicação que o leitor lê, e sem ela a situação do órgão erraria para "contrato vencido". Nasceu na migração 0009, em 09/12/2026.
-
-- **Chave:** `fonte` e `chave_origem` (PK), uma linha por contrato. O par aponta para a tabela `publicacao` (FK), e a conferência some junto com a publicação apagada.
-- **A publicação não muda:** a linha de `publicacao` continua com a data que a lista trouxe, porque o leitor regrava a linha inteira a cada leitura e apagaria a data nova. Quem junta as duas é a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `publicacao.vigencia_fim` e as duas datas desta tabela.
-- **Quem entra na fila:** o contrato marcado com produto, sem cancelamento e sem rescisão já lida, com o fim da vigência até 120 dias à frente ou já passado há no máximo 12 meses (`contato/prorrogacao.py`, `a_conferir`). O contrato conferido volta à fila 7 dias depois, enquanto continuar perto do fim.
-- **Escreve:** a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`, `gravar`), chamada por `carga_mapa/prorrogacao.py`, que lê o Portal. A segunda conferência do mesmo contrato troca a primeira. **Lê:** as operações `situacao_do_orgao.consultar`, `situacao_do_orgao.contar` e `prorrogacoes.a_conferir`.
-- **Índices da mesma migração:** a 0009 também criou na tabela `publicacao` o índice `idx_publicacao_fim_da_vigencia`, na coluna `vigencia_fim`, e o índice `idx_publicacao_etapa_tipo`, nas colunas `etapa` e `tipo`.
-
-| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
-|---|---|---|---|---|
-| `fonte` | TEXT | A fonte do contrato conferido | `pncp` | obrigatório, o mesmo valor da linha de `publicacao` |
-| `chave_origem` | TEXT | A chave do contrato conferido dentro da fonte | `11111111000111-2-000046/2025` | obrigatório, e junto com a `fonte` é uma linha de `publicacao` |
-| `conferida_em` | TEXT | Quando o contrato foi relido na fonte pela última vez | `2026-12-09T09:10:00-03:00` | data e hora, obrigatório |
-| `fim_da_vigencia_no_contrato` | TEXT | O fim da vigência que a página do contrato mostrava na releitura | `2026-12-31` | data, ou vazio quando a fonte não respondeu com data |
-| `fim_da_vigencia_nos_aditivos` | TEXT | O fim de vigência mais distante entre os aditivos do contrato | `2027-12-31` | data, ou vazio quando nenhum aditivo traz data |
-| `aditivos` | INTEGER | Quantos termos a fonte listou para o contrato (aditivo, apostilamento e rescisão) | `1` | número inteiro de zero para cima, e zero quando não vem |
-| `rescindido` | INTEGER | Se a fonte lista um termo de rescisão do contrato | `0` | `0` (não) ou `1` (sim) |
-
-```sql
-INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, assinada_em, vigencia_inicio, vigencia_fim,
-                        cancelada, lido_em, atualizado_em)
-VALUES ('pncp', '11111111000111-2-000046/2025', 'contrato', '11111111000111', 'MUNICIPIO DE EXEMPLOPOLIS',
-        'Licença de uso de software de ouvidoria', '2025-12-31', '2026-01-01', '2026-12-31', 0,
-        '2026-12-08T15:40:00-03:00', '2026-12-08T15:40:00-03:00');
-
-INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato,
-                                        fim_da_vigencia_nos_aditivos, aditivos, rescindido)
-VALUES ('pncp', '11111111000111-2-000046/2025', '2026-12-09T09:10:00-03:00', '2026-12-31', '2027-12-31', 1, 0);
 ```
 
 ## 4. As visões
