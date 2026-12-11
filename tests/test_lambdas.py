@@ -192,8 +192,8 @@ def test_o_erro_longo_e_cortado(con):
 def test_o_catalogo_mostra_as_tabelas_e_visoes_das_migracoes_e_o_endereco(na_banco):
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
-    assert r["resultado"]["tabelas_das_migracoes"] == "19 de 19"  # eram 20 até a migração 0011, que apaga a tabela compra
-    assert r["resultado"]["visoes_das_migracoes"] == "4 de 4"
+    assert r["resultado"]["tabelas_das_migracoes"] == "9 de 9"  # eram 19 até a migração 0012, que apaga as 10 tabelas vazias
+    assert r["resultado"]["visoes_das_migracoes"] == "3 de 3"
     assert r["resultado"]["faltam"] == []
     assert r["resultado"]["versao_esquema"] == len(db.listar_migracoes())
     # O esperado é o endereço que o servidor vê numa conexão do próprio teste: 127.0.0.1 no Postgres local do Mac e o
@@ -216,13 +216,13 @@ def test_o_usuario_restrito_ve_as_16_tabelas_no_catalogo_sem_ler_as_outras(na_ba
         ).fetchone()[0]
         assert escondidas == 3  # meta, runs e schema_version: o teste reproduz o usuário do RDS
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            restrita.execute("SELECT count(*) FROM mensagem").fetchone()
+            restrita.execute("SELECT count(*) FROM porta").fetchone()
     finally:
         restrita.close()
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
-    assert r["resultado"]["tabelas_das_migracoes"] == "19 de 19"  # eram 20 até a migração 0011, que apaga a tabela compra
-    assert r["resultado"]["visoes_das_migracoes"] == "4 de 4"
+    assert r["resultado"]["tabelas_das_migracoes"] == "9 de 9"  # eram 19 até a migração 0012, que apaga as 10 tabelas vazias
+    assert r["resultado"]["visoes_das_migracoes"] == "3 de 3"
     assert r["resultado"]["faltam"] == []
 
 

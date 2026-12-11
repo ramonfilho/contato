@@ -2,7 +2,7 @@
 classificação do link e carga por instância."""
 import pytest
 
-from contato import db, envio
+from contato import papeis
 from contato.fontes import tse
 
 
@@ -47,48 +47,6 @@ def test_um_candidato_por_sq_e_vale_o_ultimo_turno(pasta_dados):
     assert "cpf" not in " ".join(candidatos["1"]).lower()  # a leitura não carrega documento
 
 
-@pytest.mark.parametrize(
-    ("url", "rede"),
-    [
-        ("https://www.instagram.com/fulano/", "instagram"),
-        ("instagran.com/fulano", "instagram"),  # o erro de digitação comum é aceito
-        ("https://m.facebook.com/fulano", "facebook"),
-        ("https://wa.me/5531999990000", "whatsapp"),
-        ("https://www.linkedin.com/in/fulano", "linkedin"),
-        ("https://www.tiktok.com/@fulano", "tiktok"),
-        ("https://x.com/fulano", "x_twitter"),
-        ("https://linktr.ee/fulano", "agregador_links"),
-        ("https://www.fulano.com.br", "site_proprio"),
-        ("https://camara.mg.gov.br/fulano", "site_publico"),
-        ("fulano@gmail.com", "email_no_campo"),
-        ("", "sem_endereco_reconhecivel"),
-    ],
-)
-def test_classificar_link(url, rede):
-    assert tse.classificar_link(url) == rede
-
-
-@pytest.mark.parametrize(
-    ("canal", "url", "esperado"),
-    [
-        ("instagram", "https://www.instagram.com/Ana.Prefeita/?hl=pt", "ana.prefeita"),
-        ("instagram", "https://www.instagram.com/p/Cxyz123/", None),  # post, não perfil
-        ("instagram", "https://www.instagram.com/reel/Cxyz123/", None),
-        ("instagram", "https://www.instagram.com/stories/fulano/123/", None),
-        ("facebook", "https://www.facebook.com/ana.prefeita", "ana.prefeita"),
-        ("facebook", "https://www.facebook.com/profile.php?id=100012345", "profile.php?id=100012345"),
-        ("facebook", "https://www.facebook.com/share/p/abc", None),
-        ("whatsapp", "https://wa.me/5534999990001", "34999990001"),
-        ("whatsapp", "https://wa.me/qr/ABCDEF", None),
-        ("whatsapp", "https://api.whatsapp.com/send?phone=5534999990001", "34999990001"),
-        ("linkedin", "https://www.linkedin.com/in/Carlos-Exemplo", "in/carlos-exemplo"),
-        ("linkedin", "https://www.linkedin.com/feed/", None),
-    ],
-)
-def test_endereco_da_porta(canal, url, esperado):
-    assert tse.endereco_da_porta(canal, url) == esperado
-
-
 def test_ler_links_marca_o_que_nao_cabe_em_porta(pasta_dados):
     por_sq = {}
     for link in tse.ler_links(pasta_dados):
@@ -108,7 +66,7 @@ def test_a_venda_guarda_so_eleitos_no_cargo_e_o_partido_guarda_todo_mundo():
         "governador", "vice_governador", "senador", "deputado_federal", "deputado_estadual", "deputado_distrital",
     }
     # a venda não guarda nenhum papel que o envio recusa nela
-    assert tse.papeis_da_instancia("venda").isdisjoint(envio.PAPEIS_NUNCA_NA_VENDA)
+    assert tse.papeis_da_instancia("venda").isdisjoint(papeis.PAPEIS_NUNCA_NA_VENDA)
 
 
 def test_eleicoes_de_cada_uf():
@@ -168,13 +126,6 @@ def test_carga_do_partido(pasta_dados, abrir_banco):
     assert con.execute("SELECT endereco FROM porta WHERE canal = 'whatsapp'").fetchone()[0] == "34999990001"
 
 
-def test_o_partido_guarda_o_prefeito_mas_o_envio_continua_recusando(pasta_dados, abrir_banco):
-    con = abrir_banco("partido")
-    tse.carregar(con, "partido", tse.ler_candidatos(pasta_dados), tse.ler_links(pasta_dados))
-    ana = con.execute("SELECT t.id FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE p.id_fonte = '1' ORDER BY t.id").fetchone()[0]
-    assert envio.recusa(con, ana) == f"porta {ana}: o partido nunca contata prefeito (Lei 9.504, art. 57-E)"
-
-
 def test_leitura_da_eleicao_geral(pasta_dados):
     candidatos = tse.ler_candidatos(pasta_dados, "MG", tse.GERAL_2022)
     assert len(candidatos) == 8
@@ -185,71 +136,6 @@ def test_leitura_da_eleicao_geral(pasta_dados):
     assert [(l["sq"], l["canal"], l["endereco"]) for l in links][:2] == [
         ("101", "instagram", "gil.governador"), ("104", "instagram", "saulo.suplente")]
     assert tse.ler_candidatos(pasta_dados, "BR", tse.GERAL_2022)["201"]["papel"] == "presidente"
-
-
-def test_a_venda_guarda_da_eleicao_geral_so_os_eleitos_no_cargo_ligados_ao_estado(pasta_dados, abrir_banco):
-    con = abrir_banco("venda")
-    geral = tse.GERAL_2022
-    contagem = tse.carregar(con, "venda", tse.ler_candidatos(pasta_dados, "MG", geral),
-                            tse.ler_links(pasta_dados, "MG", geral), geral)
-    papeis = dict(con.execute("SELECT papel_publico, COUNT(*) FROM pessoa GROUP BY papel_publico").fetchall())
-    assert papeis == {"governador": 1, "vice_governador": 1, "senador": 1, "deputado_federal": 1}
-    # o suplente de senador, o suplente de deputado e o não eleito ficam fora, e o #NULO não tem papel
-    assert contagem["fora_da_instancia"] == 3 and contagem["sem_papel"] == 1
-    lugares = {tuple(linha) for linha in con.execute("SELECT fonte, cnpj_orgao, ibge, uf, base_legal FROM pessoa")}
-    assert lugares == {("tse_2022", None, None, "MG", "legitimo_interesse_LIA_v1")}
-    assert "ues_sem_cidade" not in contagem and "sem_estado" not in contagem
-    assert con.execute("SELECT COUNT(*) FROM municipio WHERE sg_ue_tse IS NOT NULL").fetchone()[0] == 0
-    portas = con.execute(
-        "SELECT canal, endereco, cidade, uf FROM destino WHERE origem = 'tse_2022' ORDER BY porta_id").fetchall()
-    assert [tuple(d) for d in portas] == [("instagram", "gil.governador", None, "MG"),
-                                          ("whatsapp", "31988887777", None, "MG")]
-    # a venda guarda o governador, mas a trava da venda de 16/11/2026 recusa o envio a ele
-    gil = con.execute("SELECT porta_id FROM destino WHERE endereco = 'gil.governador'").fetchone()[0]
-    assert envio.recusa(con, gil) == f"porta {gil}: a venda nao contata governador (trava da venda de 16/11/2026)"
-    # o vice-governador do CSV ("VICE-GOVERNADOR", CD_CARGO 4) chega como vice_governador, e a trava recusa a porta dele
-    vera = con.execute("SELECT id FROM pessoa WHERE nome = 'Vera Vice'").fetchone()[0]
-    assert con.execute("SELECT papel_publico FROM pessoa WHERE id = %s", (vera,)).fetchone()[0] == "vice_governador"
-    with db.escrever(con):
-        porta_vera = con.execute(
-            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (%s, 'instagram', 'vera.vice', 'tse_2022') "
-            "RETURNING id", (vera,)).fetchone()[0]
-    assert envio.recusa(con, porta_vera) == (
-        f"porta {porta_vera}: a venda nao contata vice_governador (trava da venda de 16/11/2026)")
-
-
-def test_carregar_uf_le_as_duas_eleicoes_e_o_partido_guarda_o_presidente(pasta_dados, abrir_banco):
-    venda = abrir_banco("venda")
-    contagem = tse.carregar_uf(venda, "venda", pasta_dados, "MG")
-    assert contagem["tse_2024.pessoa_prefeito"] == 3 and contagem["tse_2022.pessoa_governador"] == 1
-    df = tse.carregar_uf(venda, "venda", pasta_dados, "DF")
-    assert df["tse_2022.pessoa_deputado_distrital"] == 1
-    assert not any(chave.startswith("tse_2024.") for chave in df)
-    # a venda guarda o presidente e o vice-presidente eleitos (v0.5.4), ligados ao BR, e deixa fora o não eleito
-    br = tse.carregar_uf(venda, "venda", pasta_dados, "BR")
-    assert (br["tse_2022.pessoa_presidente"], br["tse_2022.pessoa_vice_presidente"]) == (1, 1)
-    assert br["tse_2022.fora_da_instancia"] == 1
-    linhas = venda.execute("SELECT papel_publico, uf, base_legal FROM pessoa WHERE uf = 'BR' ORDER BY papel_publico")
-    assert [tuple(linha) for linha in linhas] == [("presidente", "BR", tse.BASE_LEGAL_VENDA),
-                                                  ("vice_presidente", "BR", tse.BASE_LEGAL_VENDA)]
-    # a porta do presidente fica no BR, e a trava da venda (envio.PAPEIS_FORA_DA_VENDA) recusa o envio a ele
-    pedro = venda.execute("SELECT porta_id, uf FROM destino WHERE endereco = 'pedro.presidente'").fetchone()
-    assert pedro[1] == "BR"
-    assert envio.recusa(venda, pedro[0]) == f"porta {pedro[0]}: a venda nao contata presidente (trava da venda de 16/11/2026)"
-    with pytest.raises(ValueError):
-        tse.carregar_uf(venda, "venda", pasta_dados, "XX")
-
-    partido = abrir_banco("partido")
-    for uf in ("MG", "DF", "BR"):
-        tse.carregar_uf(partido, "partido", pasta_dados, uf)
-    papeis = dict(partido.execute(
-        "SELECT papel_publico, COUNT(*) FROM pessoa WHERE fonte = 'tse_2022' GROUP BY papel_publico").fetchall())
-    assert papeis == {"governador": 2, "vice_governador": 1, "senador": 1, "suplente": 2, "deputado_federal": 1,
-                      "nao_eleito": 2, "deputado_distrital": 1, "presidente": 1, "vice_presidente": 1}
-    ufs = dict(partido.execute("SELECT uf, COUNT(*) FROM pessoa WHERE fonte = 'tse_2022' GROUP BY uf").fetchall())
-    assert ufs == {"MG": 7, "DF": 2, "BR": 3}
-    assert partido.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'tse_2024'").fetchone()[0] == 8
-    assert partido.execute("SELECT COUNT(*) FROM porta WHERE origem = 'tse_2022'").fetchone()[0] == 7
 
 
 @pytest.mark.parametrize("instancia", ["venda", "partido"])
