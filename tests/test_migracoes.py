@@ -133,11 +133,11 @@ def test_banco_do_zero_da_a_versao_9_e_pessoa_exige_um_lugar_so(banco_url):
     (09/12/2026) copia para a publicacao as compras que só existem na tabela compra, e a 0011 (10/12/2026) apaga a
     tabela compra. A 0012 (11/12/2026) apaga as 10 tabelas vazias do envio, da venda e do Instagram."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 12
+    assert db.versao_atual(con) == 13
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
     assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal", "mensagem_produto", "publicacao",
                      "publicacao_contrato", "publicacao_produto", "situacao_do_orgao", "compra_para_publicacao", "apaga_compra",
-                     "remove_tabelas_vazias"]
+                     "remove_tabelas_vazias", "conferencia_na_publicacao"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
@@ -273,10 +273,12 @@ def test_migracao_0011_apaga_a_tabela_compra_so_quando_toda_compra_dela_esta_na_
     with db.escrever(con):
         con.execute(na_publicacao, (numeros[1], hora, hora))
     antes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
-    assert db.migrar(con) == [11, 12]  # a 0012 vem junto: migrar aplica todas as pendentes
-    assert db.versao_atual(con) == 12
+    assert db.migrar(con) == [11, 12, 13]  # a 0012 e a 0013 vêm junto: migrar aplica todas as pendentes
+    assert db.versao_atual(con) == 13
     assert con.execute("SELECT to_regclass('compra')").fetchone()[0] is None  # a tabela antiga saiu
-    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")] == antes
+    depois = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
+    # a 0013 só acrescenta à publicacao as 5 colunas da conferência, vazias: o que já existia fica igual
+    assert [{campo: linha[campo] for campo in antes[0]} for linha in depois] == antes
     assert len(antes) == 2
     con.close()
 
@@ -348,12 +350,40 @@ def test_migracao_0012_apaga_as_dez_tabelas_so_quando_todas_estao_vazias(banco_u
     assert set(dez) <= set(db.tabelas(con))  # a recusa não apagou nada
     with db.escrever(con):
         con.execute("DELETE FROM oportunidade")
-    assert db.migrar(con) == [12]
-    assert db.versao_atual(con) == 12
+    assert db.migrar(con) == [12, 13]
+    assert db.versao_atual(con) == 13
     assert set(dez).isdisjoint(db.tabelas(con))
     assert "gargalo" not in db.visoes(con)
     assert con.execute("SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'porta'::regclass").fetchone()[0] == 0
     with db.escrever(con):
         con.execute("DELETE FROM porta WHERE id = 1")  # sem o gatilho da resposta solta, o apagamento passa
     assert con.execute("SELECT COUNT(*) FROM porta").fetchone()[0] == 0
+    con.close()
+
+
+def test_migracao_0013_leva_a_conferencia_de_prorrogacao_para_a_publicacao_e_apaga_a_tabela(banco_url, tmp_path):
+    """A 0013 cria as 5 colunas da conferência na publicacao, copia cada linha da tabela antiga para o contrato dela e
+    apaga a tabela. A publicação sem conferência fica com as 5 vazias, nenhuma linha some, e a regra de formato vale
+    para a gravação nova."""
+    con = _banco_ate_a_versao(banco_url, tmp_path, 12)
+    hora = "2026-12-08T15:40:00-03:00"
+    chaves = ("11111111000111-2-000046/2025", "11111111000111-2-000047/2025")
+    with db.escrever(con):
+        for chave in chaves:
+            con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, objeto, vigencia_fim, lido_em, atualizado_em) "
+                        "VALUES ('pncp', %s, 'contrato', 'Licença de software', '2026-12-31', %s, %s)", (chave, hora, hora))
+        con.execute("INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato, "
+                    "fim_da_vigencia_nos_aditivos, aditivos, rescindido) "
+                    "VALUES ('pncp', %s, '2026-12-09T09:10:00-03:00', '2026-12-31', '2027-12-31', 1, 0)", (chaves[0],))
+    assert db.migrar(con) == [13]
+    assert con.execute("SELECT to_regclass('conferencia_de_prorrogacao')").fetchone()[0] is None
+    colunas = "conferida_em, fim_da_vigencia_no_contrato, fim_da_vigencia_nos_aditivos, aditivos, rescindido"
+    linhas = {linha["chave_origem"]: tuple(linha)[1:]
+              for linha in con.execute(f"SELECT chave_origem, {colunas} FROM publicacao")}
+    assert linhas == {chaves[0]: ("2026-12-09T09:10:00-03:00", "2026-12-31", "2027-12-31", 1, 0), chaves[1]: (None,) * 5}
+    with pytest.raises(Exception, match="publicacao_rescindido_check"):
+        with db.escrever(con):
+            con.execute("UPDATE publicacao SET rescindido = 2 WHERE chave_origem = %s", (chaves[1],))
+    if con.in_transaction:
+        con.execute("ROLLBACK")
     con.close()

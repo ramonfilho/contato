@@ -16,7 +16,6 @@ PublicacaoNaoGravada, que o laço trata como a CompraNaoGravada: a rodada termin
 """
 from __future__ import annotations
 
-import json
 from datetime import date, timedelta
 
 from carga_mapa import compra

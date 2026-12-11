@@ -9,11 +9,13 @@ Entrada e saída das duas operações:
    lida, com o fim da vigência até 120 dias à frente (o prazo DIAS_PARA_VENCER, da consulta da situação) ou já passado há no máximo 12 meses, e nunca
    conferidos ou conferidos antes da hora pedida. O fim que conta é o mais distante entre o da publicação e os da
    última conferência, e assim o contrato prorrogado por um ano sai da fila até chegar perto do fim de novo.
-2- gravar guarda o que a releitura achou, uma linha por contrato na tabela conferencia_de_prorrogacao. A conferência
-   de um contrato que a base não tem é contada em sem_publicacao e não entra.
+2- gravar guarda o que a releitura achou nas 5 colunas da conferência, na linha do contrato na tabela publicacao
+   (migração 0013, de 11/12/2026). A conferência de um contrato que a base não tem é contada em sem_publicacao e
+   não entra.
 
 Quem lê a fonte é carga_mapa/prorrogacao.py, que não abre o banco e chama estas duas operações pela Lambda banco. A
-linha da publicacao não muda aqui: a consulta da situação (contato/situacao.py) junta as duas tabelas na leitura.
+gravação do leitor (publicacoes.gravar) atualiza só as colunas que ela lista e não toca nestas 5, e a consulta da
+situação (contato/situacao.py) lê as 5 na própria linha da publicacao.
 """
 from __future__ import annotations
 
@@ -36,26 +38,22 @@ _PADRAO_HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-03:00$")
 
 # vigencia_fim aparece sozinha na primeira condição para o banco usar o índice dela. O contrato sem data de fim nunca
 # entra na fila, porque não tem fim para conferir.
-_A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, c.conferida_em
+_A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p.conferida_em
   FROM publicacao p
-  LEFT JOIN conferencia_de_prorrogacao c ON c.fonte = p.fonte AND c.chave_origem = p.chave_origem
   WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
-    AND COALESCE(c.rescindido, 0) = 0
-    AND GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)
+    AND COALESCE(p.rescindido, 0) = 0
+    AND GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)
         BETWEEN %(vencido_desde)s AND %(vence_ate)s
-    AND (c.conferida_em IS NULL OR c.conferida_em < %(conferidas_antes_de)s)
+    AND (p.conferida_em IS NULL OR p.conferida_em < %(conferidas_antes_de)s)
     AND EXISTS (SELECT 1 FROM publicacao_produto m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
-  ORDER BY c.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
+  ORDER BY p.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
   LIMIT %(limite)s"""
-_GRAVAR = """INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato,
-                                          fim_da_vigencia_nos_aditivos, aditivos, rescindido)
-  SELECT %(fonte)s::text, %(chave_origem)s::text, %(agora)s::text, %(fim_da_vigencia_no_contrato)s::text,
-         %(fim_da_vigencia_nos_aditivos)s::text, %(aditivos)s::integer, %(rescindido)s::integer
-  WHERE EXISTS (SELECT 1 FROM publicacao WHERE fonte = %(fonte)s::text AND chave_origem = %(chave_origem)s::text)
-  ON CONFLICT (fonte, chave_origem) DO UPDATE SET
-    conferida_em = EXCLUDED.conferida_em, fim_da_vigencia_no_contrato = EXCLUDED.fim_da_vigencia_no_contrato,
-    fim_da_vigencia_nos_aditivos = EXCLUDED.fim_da_vigencia_nos_aditivos, aditivos = EXCLUDED.aditivos,
-    rescindido = EXCLUDED.rescindido"""
+# A conferência grava só as 5 colunas dela. O contrato que a base não tem não casa com nenhuma linha (rowcount 0).
+_GRAVAR = """UPDATE publicacao
+  SET conferida_em = %(agora)s::text, fim_da_vigencia_no_contrato = %(fim_da_vigencia_no_contrato)s::text,
+      fim_da_vigencia_nos_aditivos = %(fim_da_vigencia_nos_aditivos)s::text, aditivos = %(aditivos)s::integer,
+      rescindido = %(rescindido)s::integer
+  WHERE fonte = %(fonte)s::text AND chave_origem = %(chave_origem)s::text"""
 
 
 def _fonte(fonte: Any) -> str:
@@ -118,7 +116,7 @@ def _conferida(item: Any) -> dict:
 
 
 def gravar(con: db.Conexao, conferencias: Any, *, agora: str | None = None) -> dict:
-    """Grava o que a releitura achou, uma linha por contrato, e a segunda conferência do contrato troca a primeira.
+    """Grava o que a releitura achou na linha do contrato, e a segunda conferência do contrato troca a primeira.
 
     A lista inteira é conferida antes da primeira gravação, e todas entram na mesma transação."""
     if not isinstance(conferencias, list) or len(conferencias) > LIMITE_MAXIMO:
