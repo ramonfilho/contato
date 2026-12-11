@@ -7,8 +7,10 @@ sempre os mesmos, então viraram este programa.
 Entrada: o número da PR.
 
 O que acontece, nesta ordem:
-  1. Confere se a sessão da AWS vale e, valendo, lê quantas linhas cada tabela tem antes (operação estado da função
-     da migração, que só lê).
+  1. Confere se o perfil da AWS responde e, respondendo, lê quantas linhas cada tabela tem antes (operação estado da
+     função da migração, que só lê). O perfil padrão é o agentes, o usuário agentes-captacao, que tem chave própria
+     no Keychain do Mac e não vence. Quando o perfil pedido em --perfil está com a sessão vencida, a conferência
+     segue sozinha com o perfil agentes.
   2. Confere a CI da PR com o scripts/espera_ci.py e faz o squash merge, como o scripts/feature-finish.sh. A PR que já
      entrou na linha principal pula este passo sozinha, e o --sem-merge recusa fazer o merge.
   3. Espera a rodada do workflow Publicação do commit que entrou, consultando o gh a cada intervalo, e imprime o link.
@@ -18,12 +20,16 @@ O que acontece, nesta ordem:
   6. Lê as contagens das tabelas de novo e mostra o antes e o depois.
 
 Saída: 0 com tudo conferido, 1 com qualquer falha (com o link da rodada e o caminho para desligar a chave), e 2 quando
-a sessão da AWS está vencida: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer.
+nenhum perfil da AWS responde: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer.
+
+Nenhum passo daqui usa o login do administrador (perfil ramon-admin, que vence em 12 horas). Em 11/12/2026 o padrão
+do --perfil era esse login, e a conferência da PR 76 parou nele. Tudo o que o programa lê na nuvem (a identidade, a
+operação estado e o registro do leitor) o perfil agentes já lia, sem permissão nova.
 
 O programa nunca imprime senha, variável de ambiente nem endereço de banco. Das respostas da nuvem ele mostra só
 contagens, e o texto de erro passa por sem_segredo antes de sair.
 
-Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil ramon-admin] [--regiao us-east-1]
+Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
           [--teto-ci 1800] [--teto-publicacao 900] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
 """
 import argparse
@@ -38,6 +44,9 @@ from pathlib import Path
 CERTO, FALHOU, SEM_NUVEM = 0, 1, 2
 REPO = "ramonfilho/contato"
 WORKFLOW = "publica.yml"
+# O perfil da conferência. O tests/test_perfil_aws.py reprova o programa de scripts/ que volte a ter o login do
+# administrador como padrão.
+PERFIL_PADRAO = "agentes"
 FUNCAO_LEITOR = "carga-mapa-laco-pncp"
 FUNCAO_MIGRACAO = "carga-mapa-migracao"
 GRUPO_DO_LEITOR = f"/aws/lambda/{FUNCAO_LEITOR}"
@@ -187,6 +196,18 @@ def sessao_vale(perfil, regiao, roda):
     return r.returncode == 0
 
 
+def perfil_que_responde(pedido, regiao, roda, escreve):
+    """O perfil que a conferência usa: o pedido, quando ele responde, e o perfil agentes quando a sessão do pedido
+    venceu. None quando nenhum dos dois responde."""
+    if sessao_vale(pedido, regiao, roda):
+        return pedido
+    if pedido != PERFIL_PADRAO and sessao_vale(PERFIL_PADRAO, regiao, roda):
+        escreve(f"A sessão da AWS do perfil {pedido} está vencida, e a conferência segue com o perfil "
+                f"{PERFIL_PADRAO}, que lê tudo o que este programa lê.")
+        return PERFIL_PADRAO
+    return None
+
+
 def le_estado(perfil, regiao, roda):
     """A versão do banco e as linhas das tabelas da base de contratos, pela operação estado, que só lê."""
     r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
@@ -330,7 +351,7 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("pr")
     p.add_argument("--repo", default=REPO)
     p.add_argument("--sem-merge", action="store_true", help="recusa fazer o merge: a PR precisa já ter entrado")
-    p.add_argument("--perfil", default="ramon-admin")
+    p.add_argument("--perfil", default=PERFIL_PADRAO)
     p.add_argument("--regiao", default="us-east-1")
     p.add_argument("--teto-ci", type=float, default=1800)
     p.add_argument("--teto-publicacao", type=float, default=900)
@@ -341,13 +362,14 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     escreve = escreve or (lambda s: print(s, flush=True))
     link = None
     try:
-        nuvem = sessao_vale(a.perfil, a.regiao, roda)
+        perfil = perfil_que_responde(a.perfil, a.regiao, roda, escreve)
+        nuvem = perfil is not None
         antes = None
         if nuvem:
-            antes = le_estado(a.perfil, a.regiao, roda)
+            antes = le_estado(perfil, a.regiao, roda)
         else:
-            escreve(f"A sessão da AWS do perfil {a.perfil} está vencida. O programa faz a parte do GitHub e para "
-                    "antes da conferência na nuvem.")
+            escreve(f"O perfil {a.perfil} da AWS não respondeu. O programa faz a parte do GitHub e para antes da "
+                    "conferência na nuvem.")
 
         pr = le_pr(a.pr, a.repo, roda)
         if pr.get("state") == "MERGED":
@@ -381,14 +403,15 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         if not nuvem:
             escreve(f"A publicação do commit {commit[:7]} terminou verde: {link}")
             escreve("A conferência na nuvem ficou sem fazer: a rodada do leitor e as contagens das tabelas não foram "
-                    f"lidas. Renove a sessão no Terminal com aws login --remote --profile {a.perfil} e rode de novo "
-                    f"com python3 scripts/publica.py {a.pr} --sem-merge.")
+                    f"lidas. O perfil {PERFIL_PADRAO} lê a chave no Keychain do Mac (item aws-agentes) e não pede "
+                    f"login. Confira com aws sts get-caller-identity --profile {PERFIL_PADRAO} e rode de novo com "
+                    f"python3 scripts/publica.py {a.pr} --sem-merge.")
             return SEM_NUVEM
 
-        do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), a.perfil, a.regiao, a.teto_rodada, a.intervalo,
+        do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
                                   roda, agora, dorme, escreve)
         problemas = confere_rodada(do_leitor)
-        depois = le_estado(a.perfil, a.regiao, roda)
+        depois = le_estado(perfil, a.regiao, roda)
         frases, encolheram = compara_tabelas(antes, depois)
         for frase in frases:
             escreve(frase)

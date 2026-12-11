@@ -71,11 +71,12 @@ class Mundo:
     resposta se repete."""
 
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
-                 registro=None, estados=None):
+                 registro=None, estados=None, sessoes=None):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste"}
         self.sessao, self.ci = sessao, ci
+        self.sessoes = dict(sessoes or {})  # perfil -> a sessão dele vale. O perfil fora daqui segue o campo sessao.
         self.rodadas = list(rodadas if rodadas is not None else [rodadas_gh("in_progress"), rodadas_gh()])
         self.texto_do_log = log() if texto_do_log is None else texto_do_log
         self.registro = list(registro if registro is not None else [[], eventos(com_fim=False), eventos()])
@@ -102,7 +103,8 @@ class Mundo:
         if args[:3] == ["gh", "run", "view"]:
             return Resposta(self.texto_do_log)
         if args[:2] == ["aws", "sts"]:
-            return Resposta("123456789012\n") if self.sessao else Resposta("", 255, "Your session has expired.")
+            vale = self.sessoes.get(args[args.index("--profile") + 1], self.sessao)
+            return Resposta("123456789012\n") if vale else Resposta("", 255, "Your session has expired.")
         if args[:2] == ["aws", "lambda"]:
             resposta = {"ok": True, "op": "estado", "resultado": {**self._proxima(self.estados), "usuario": "dono"}}
             return Resposta(json.dumps(resposta) + json.dumps({"StatusCode": 200, "ExecutedVersion": "$LATEST"}))
@@ -285,6 +287,40 @@ def test_sessao_vencida_faz_o_github_e_sai_com_codigo_proprio():
     assert "A conferência na nuvem ficou sem fazer" in mundo.texto
     assert "python3 scripts/publica.py 60 --sem-merge" in mundo.texto
     assert LINK in mundo.texto
+
+
+def perfis_usados(mundo):
+    return {c[c.index("--profile") + 1] for c in mundo.chamou("aws")}
+
+
+def test_o_padrao_e_o_perfil_dos_agentes_e_nenhum_comando_usa_o_do_administrador():
+    mundo = Mundo()
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert publica.PERFIL_PADRAO == "agentes"
+    assert perfis_usados(mundo) == {"agentes"}
+    assert len(mundo.chamou("aws", "lambda")) == 2 and "A tabela publicacao tinha" in mundo.texto
+
+
+def test_perfil_pedido_com_sessao_vencida_segue_com_o_perfil_dos_agentes():
+    mundo = Mundo(sessoes={"ramon-admin": False, "agentes": True})
+    assert mundo.roda_o_programa("--perfil", "ramon-admin") == publica.CERTO
+    assert {c[c.index("--profile") + 1] for c in mundo.chamou("aws", "lambda")} == {"agentes"}
+    assert {c[c.index("--profile") + 1] for c in mundo.chamou("aws", "logs")} == {"agentes"}
+    assert "a conferência segue com o perfil agentes" in mundo.texto
+    assert "A tabela publicacao tinha" in mundo.texto
+
+
+def test_perfil_pedido_que_responde_e_usado():
+    mundo = Mundo(sessoes={"outro": True, "agentes": False})
+    assert mundo.roda_o_programa("--perfil", "outro") == publica.CERTO
+    assert perfis_usados(mundo) == {"outro"}
+
+
+def test_sem_perfil_nenhum_a_saida_nao_manda_fazer_login():
+    mundo = Mundo(sessao=False)
+    assert mundo.roda_o_programa("--perfil", "ramon-admin") == publica.SEM_NUVEM
+    assert "aws login" not in mundo.texto
+    assert "aws sts get-caller-identity --profile agentes" in mundo.texto
 
 
 def test_sessao_vencida_com_recurso_destruido_continua_falhando():

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from contato import db, medicao, publicacao
+from contato import db, marca, medicao, publicacao
 from contato.lambdas import EventoInvalido, banco
 from contato.publicacao import PedidoInvalido
 from tests.test_prorrogacao import OUVIDORIA, com_a_lista  # noqa: F401 - fixture do pytest
@@ -123,3 +123,101 @@ def test_a_funcao_do_banco_tem_as_duas_medicoes_e_recusa_campo_estranho(con):
     for op in ("contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo"):
         with pytest.raises(EventoInvalido):
             banco.executar(con, op, {"sql": "SELECT 1"})
+
+
+CATALOGO = {"ouvidoria": {"termos": [
+    {"termo": "ouvidoria", "veredito": "entra_com_condicao", "acompanhantes": ["software"], "conferido": False},
+    {"termo": "merenda", "variantes": ["merendas"], "veredito": "nao_entra", "conferido": False},
+    {"termo": "URA", "veredito": "entra", "conferido": False},
+]}}
+
+
+def por_termo(resultado: dict) -> dict:
+    return {item["termo"]: item for item in resultado["termos"]}
+
+
+def test_a_contagem_por_termo_conta_so_contrato_inclusive_o_termo_que_nao_entra_e_separa_prefeitura_e_camara(con):
+    tudo = medicao.termos_nos_contratos(con, catalogo=CATALOGO)
+    assert (tudo["lidos"], tudo["fim"], tudo["proxima"], tudo["termos_no_catalogo"]) == (5, True, None, 3)
+    termos = por_termo(tudo)
+    assert set(termos) == {"ouvidoria", "merenda"}  # URA não aparece em objeto nenhum, e a compra não é contada
+    assert [termos["ouvidoria"][campo] for campo in ("so_o_termo", "achou", "prefeitura", "camara")] == [1, 1, 1, 0]
+    assert [termos["merenda"][campo] for campo in ("so_o_termo", "achou", "prefeitura", "camara")] == [4, 4, 1, 1]
+    assert termos["merenda"]["veredito"] == "nao_entra"
+    exemplos = termos["merenda"]["exemplos"]
+    assert len(exemplos) == 4 and [e["sorteio"] for e in exemplos] == sorted(e["sorteio"] for e in exemplos)
+    assert {(e["objeto"], e["municipio"], e["uf"]) for e in exemplos} == {(MERENDA, "Exemplópolis", "MG")}
+    assert {(e["orgao"], e["ano"]) for e in exemplos} == {
+        ("MUNICIPIO DE EXEMPLOPOLIS", "2026"), ("CAMARA MUNICIPAL DE EXEMPLOPOLIS", "2026"),
+        ("CONSORCIO INTERMUNICIPAL DE SAUDE DO VALE", "2026"), ("MINISTERIO DE EXEMPLO", "2026")}
+    assert termos["ouvidoria"]["exemplos"][0]["sorteio"] == medicao.sorteio_do_exemplo(
+        medicao.SEMENTE_DO_SORTEIO, "ouvidoria", "ouvidoria", LINHAS[0]["chave_origem"])
+    assert medicao.termos_nos_contratos(con, catalogo=CATALOGO) == tudo  # a mesma semente dá o mesmo sorteio
+    outra = por_termo(medicao.termos_nos_contratos(con, catalogo=CATALOGO, semente="outra"))["merenda"]["exemplos"]
+    assert {e["sorteio"] for e in outra}.isdisjoint({e["sorteio"] for e in exemplos})
+
+
+def test_a_contagem_por_termo_segue_as_condicoes_do_termo_e_a_mesma_regra_da_marca(con):
+    sem_a_palavra = {"ouvidoria": {"termos": [
+        {"termo": "ouvidoria", "veredito": "entra_com_condicao", "acompanhantes": ["hardware"], "conferido": False},
+        {"termo": "software", "veredito": "entra_com_condicao", "excluem": ["licenca"], "conferido": False}]}}
+    termos = por_termo(medicao.termos_nos_contratos(con, catalogo=sem_a_palavra))
+    assert [(t["termo"], t["so_o_termo"], t["achou"], t["exemplos"]) for t in termos.values()] == [
+        ("ouvidoria", 1, 0, []), ("software", 1, 0, [])]
+    lista = marca.ler_termos(CATALOGO)
+    for objeto in (OUVIDORIA, MERENDA, "Sistema de URA", "Procuradoria", "Serviço de ouvidoria"):
+        texto = marca.normalizar(objeto)
+        marcados = {m["termo"] for m in marca.casar(objeto, lista)}
+        assert marcados == {t.termo for t in lista if t.veredito != "nao_entra" and marca.casa_no_texto(t, texto)}
+    # sem catálogo no pedido valem os termos em uso, que a fixture troca por "software de ouvidoria"
+    em_uso = medicao.termos_nos_contratos(con)
+    assert [(t["termo"], t["achou"], t["prefeitura"]) for t in em_uso["termos"]] == [("software de ouvidoria", 1, 1)]
+
+
+def test_a_contagem_por_termo_continua_de_onde_parou_e_as_fatias_somam_a_base_inteira(con, monkeypatch):
+    tudo = por_termo(medicao.termos_nos_contratos(con, catalogo=CATALOGO))
+    pedacos, depois, pedidos = [], None, 0
+    while True:
+        pedaco = medicao.termos_nos_contratos(con, catalogo=CATALOGO, depois_de=depois, maximo=2)
+        pedacos.append(pedaco)
+        pedidos += 1
+        if pedaco["fim"]:
+            break
+        assert pedaco["lidos"] == 2 and pedaco["proxima"]
+        depois = pedaco["proxima"]
+    assert sum(p["lidos"] for p in pedacos) == 5 and pedidos == 3
+    for termo, inteiro in tudo.items():
+        partes = [por_termo(p)[termo] for p in pedacos if termo in por_termo(p)]
+        for campo in ("so_o_termo", "achou", "prefeitura", "camara"):
+            assert sum(parte[campo] for parte in partes) == inteiro[campo]
+        juntos = sorted((e for parte in partes for e in parte["exemplos"]), key=lambda e: e["sorteio"])
+        assert juntos[:medicao.EXEMPLOS_POR_TERMO] == inteiro["exemplos"]
+    fatias = [medicao.termos_nos_contratos(con, catalogo=CATALOGO, chave_de=de, chave_ate=ate)
+              for de, ate in ((None, "2"), ("2", "3"), ("3", None))]
+    assert [f["lidos"] for f in fatias] == [2, 1, 2] and all(f["fim"] for f in fatias)
+    assert [(t["termo"], t["achou"], t["camara"]) for t in fatias[1]["termos"]] == [("merenda", 1, 1)]
+    # o relógio que passa do teto fecha o pedido depois do primeiro lote, com a chave para continuar
+    monkeypatch.setattr(medicao, "LOTE_DOS_TERMOS", 2)
+    horas = iter([0.0, 100.0])
+    cortado = medicao.termos_nos_contratos(con, catalogo=CATALOGO, relogio=lambda: next(horas))
+    assert (cortado["lidos"], cortado["fim"]) == (2, False) and cortado["proxima"]
+
+
+def test_a_contagem_por_termo_so_le_e_recusa_pedido_estranho(con, monkeypatch):
+    padrao = con.execute("SHOW statement_timeout").fetchone()[0]
+    assert "contratos.contar_por_termo" in banco.OPERACOES
+    pela_funcao = banco.executar(con, "contratos.contar_por_termo", {"catalogo": CATALOGO, "maximo": 3})
+    assert (pela_funcao["lidos"], pela_funcao["fim"]) == (3, False)
+    with pytest.raises(EventoInvalido):
+        banco.executar(con, "contratos.contar_por_termo", {"sql": "SELECT 1"})
+    for pedido in ({"catalogo": {"ouvidoria": {"termos": [{"termo": "x"}]}}}, {"catalogo": ["ouvidoria"]},
+                   {"catalogo": {}}, {"maximo": 0}, {"maximo": True}, {"depois_de": 7}, {"semente": ""}):
+        with pytest.raises(PedidoInvalido):
+            medicao.termos_nos_contratos(con, **pedido)
+
+    def proibida(conexao):
+        raise AssertionError("a contagem por termo não pode pegar a trava de escrita")
+
+    monkeypatch.setattr(db, "escrever", proibida)
+    medicao.termos_nos_contratos(con, catalogo=CATALOGO)
+    assert con.execute("SHOW statement_timeout").fetchone()[0] == padrao
