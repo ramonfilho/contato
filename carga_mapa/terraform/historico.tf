@@ -10,7 +10,9 @@
 locals {
   nome_historico = "${var.prefixo}-historico-contratos"
   # O robô só anda com a leitura de contratos e a tabela publicacao ligadas. Para desligar, uma PR põe false em
-  # var.historico_contratos_ligado: o relógio para, e o laço volta a ler os contratos de cada dia que fecha.
+  # var.historico_contratos_ligado: o relógio para, e o laço volta a ler os contratos de cada dia que fecha. Desde
+  # 11/12/2026 a variável está em false, porque a carga dos 12 meses fechou em 10/12/2026 às 20:49:40 e o robô rodava
+  # vazio de 15 em 15 minutos. A função, o log, o alarme e o cursor no S3 continuam existindo.
   historico_ligado = var.historico_contratos_ligado && var.grava_contratos && var.grava_publicacao
 }
 
