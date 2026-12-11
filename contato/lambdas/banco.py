@@ -3,8 +3,8 @@
 Entrada: um evento {"op": ..., ...} invocado pela Lambda porta, ou pelo `aws lambda invoke` da prova.
 O que acontece: a operação precisa estar na lista fechada abaixo. Nenhuma operação aceita SQL que grave. Desde
 11/12/2026 a operação 22 (consulta.ler) aceita uma consulta de leitura escrita na hora, com as travas de
-contato/consulta_livre.py: um comando só, transação só de leitura, 10 segundos, 500 linhas, e as tabelas pessoa e
-porta bloqueadas. A conexão abre
+contato/consulta_livre.py: um comando só, transação só de leitura, 10 segundos, 500 linhas, e a visão destino
+fora (pessoa e porta entraram na leitura em 11/12/2026). A conexão abre
 pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com a URL do segredo banco_url, que na Lambda
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.

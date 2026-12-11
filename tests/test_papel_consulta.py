@@ -46,14 +46,14 @@ def pode(con, papel, relacao, privilegio="SELECT"):
                        (papel, f"{esquema_de(con)}.{relacao}", privilegio)).fetchone()[0]
 
 
-def test_o_papel_le_tudo_menos_pessoa_porta_e_a_visao_que_le_as_duas(con, papeis):
+def test_o_papel_le_as_10_tabelas_e_fica_sem_a_visao_destino(con, papeis):
     consulta, membro = papeis
     primeira = permissoes.aplicar_consulta(con, membro, papel=consulta, esquema=esquema_de(con))
     assert primeira["criado"] is True and primeira["papel"] == consulta and primeira["membro"] == membro
-    assert primeira["fora"] == ["destino", "pessoa", "porta"]
-    # As 10 tabelas da migração 0013 menos pessoa e porta, e as 2 visões que não leem nenhuma das duas.
+    assert primeira["fora"] == ["destino"]
+    # As 10 tabelas da migração 0013, com pessoa e porta desde 11/12/2026, e as 2 visões fora a destino.
     assert primeira["leitura"] == ["calendario_cidade", "heartbeat", "leitura_fonte", "meta", "municipio", "orgao",
-                                   "publicacao", "publicacao_produto", "runs", "schema_version"]
+                                   "pessoa", "porta", "publicacao", "publicacao_produto", "runs", "schema_version"]
     assert set(primeira["leitura"]) | set(primeira["fora"]) == set(db.tabelas(con)) | set(db.visoes(con))
     for relacao in primeira["leitura"]:
         assert pode(con, consulta, relacao)
@@ -82,12 +82,15 @@ def test_a_consulta_roda_com_o_papel_e_o_proprio_banco_recusa_a_tabela_bloqueada
     monkeypatch.setattr(consulta_livre, "PAPEL_CONSULTA", consulta)
     resposta = banco.executar(con, "consulta.ler", {"sql": "SELECT count(*) AS n FROM publicacao"})
     assert resposta["papel"] == consulta and resposta["linhas"] == [[0]]
+    for tabela in ("pessoa", "porta"):
+        contagem = banco.executar(con, "consulta.ler", {"sql": f"SELECT count(*) AS n FROM {tabela}"})
+        assert contagem["papel"] == consulta and contagem["linhas"] == [[0]]
     assert con.execute("SELECT current_user").fetchone()[0] == usuario
     # Sem a conferência do texto e sem a do plano, sobra só a barreira do banco.
     monkeypatch.setattr(consulta_livre, "validar", lambda texto: texto)
     monkeypatch.setattr(consulta_livre, "_tabelas_do_plano", lambda plano, achadas: set())
-    for texto in ("SELECT count(*) FROM pessoa", "SELECT count(*) FROM porta", "SELECT * FROM destino",
-                  "SELECT query_to_xml('SELECT * FROM pes' || 'soa', true, false, '')",
+    for texto in ("SELECT * FROM destino",
+                  "SELECT query_to_xml('SELECT * FROM des' || 'tino', true, false, '')",
                   "WITH x AS (DELETE FROM publicacao RETURNING *) SELECT count(*) FROM x"):
         with pytest.raises(psycopg.Error) as erro:
             banco.executar(con, "consulta.ler", {"sql": texto})
@@ -95,7 +98,7 @@ def test_a_consulta_roda_com_o_papel_e_o_proprio_banco_recusa_a_tabela_bloqueada
         assert not con.in_transaction
         assert con.execute("SELECT current_user").fetchone()[0] == usuario
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        banco.executar(con, "consulta.ler", {"sql": "SELECT count(*) FROM pessoa"})
+        banco.executar(con, "consulta.ler", {"sql": "SELECT count(*) FROM destino"})
 
 
 def test_sem_o_papel_no_banco_a_consulta_roda_com_o_usuario_da_conexao(con, monkeypatch):
