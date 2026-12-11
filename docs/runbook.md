@@ -270,11 +270,12 @@ O que a operação aceita e o que ela recusa (`contato/consulta_livre.py`):
 | Só leitura | A transação é aberta como só de leitura e termina sempre em `ROLLBACK`. O Postgres recusa `INSERT`, `UPDATE` e `DELETE` escondidos num `WITH`, e o `SELECT ... INTO` |
 | Limite de 10 segundos | O banco cancela a consulta, e a resposta vem com `"ok": false` e o texto `statement timeout`. A função inteira tem 15 segundos |
 | Limite de 500 linhas | A resposta traz as 500 primeiras e `"cortada": true`. Para ver o resto, agregue (`count`, `GROUP BY`) ou pagine com `WHERE` numa coluna ordenada |
-| Tabelas `pessoa` e `porta` bloqueadas (dado pessoal) | Recusada quando a palavra aparece no texto, mesmo dentro de aspas, e quando o plano da consulta mostra que ela leria uma das duas por uma visão (a `destino` lê as duas) |
+| Visão `destino` fora da consulta | Recusada quando a palavra `destino` aparece no texto, mesmo dentro de aspas. As tabelas `pessoa` e `porta` (dado pessoal) entram na leitura desde 11/12/2026, por decisão do Ramon. O que vem delas (nome, telefone, e-mail) não vai para arquivo nem para relatório, só a contagem |
 | Funções que rodam SQL montado, travam o banco ou mexem na sessão | Recusadas pelo nome: toda `pg_*` fora das de medida (`pg_total_relation_size`, `pg_size_pretty` e parecidas), `set_config`, `nextval`, as `*_to_xml`, `ts_stat` e `dblink` |
 
-Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo), `SELECT * FROM pessoa` (tabela
-bloqueada) e `SELECT * FROM destino` (visão que lê tabela bloqueada).
+Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo) e `SELECT * FROM destino`
+(visão fora da consulta). A `destino` mostra uma linha por canal de contato da tabela `porta`, com a pessoa dona, o
+órgão e a cidade ao lado, e continua fora até decisão do Ramon.
 
 Consulta na `publicacao` inteira precisa de filtro numa coluna com índice. A tabela tem mais de 2,2 milhões de
 linhas, e a consulta que varre todas elas passa dos 10 segundos: em 11/12/2026 um `SELECT count(*) FROM publicacao`
@@ -291,7 +292,7 @@ JOIN publicacao p ON p.fonte = pp.fonte AND p.chave_origem = pp.chave_origem
 ```
 
 A conferência do texto é uma lista de proibições, e por isso a barreira do próprio banco é o papel
-`contato_consulta`: ele só tem `SELECT`, não alcança `pessoa`, `porta` nem a visão `destino`, e não tem login nem
+`contato_consulta`: ele só tem `SELECT`, lê as 10 tabelas, não alcança a visão `destino`, e não tem login nem
 senha. O usuário restrito da função (`contato_lambda`) é membro dele, e a transação da consulta troca para ele com
 `SET LOCAL ROLE` antes de rodar qualquer coisa. O campo `papel` da resposta diz com qual dos dois a consulta rodou.
 Enquanto o papel não existe no banco, a resposta traz `"papel": "contato_lambda"` e a consulta conta só com as travas
@@ -307,9 +308,9 @@ com o perfil do administrador, depois de a PR do papel entrar na `main` e ser pu
 export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && aws lambda invoke --profile ramon-admin --region us-east-1 --function-name arn:aws:lambda:us-east-1:205138673153:function:carga-mapa-migracao --cli-binary-format raw-in-base64-out --payload '{"op": "papel_de_consulta"}' /tmp/papel_de_consulta.json >/dev/null && cat /tmp/papel_de_consulta.json
 ```
 
-A resposta certa traz `"ok": true`, `"criado": true`, `"membro": "contato_lambda"`, a lista `leitura` com as 8 tabelas
-(`leitura_fonte`, `meta`, `municipio`, `orgao`, `publicacao`, `publicacao_produto`, `runs` e `schema_version`) e as 2
-visões (`calendario_cidade` e `heartbeat`) que o papel lê, e `"fora": ["destino", "pessoa", "porta"]`. O banco tem 10
+A resposta certa traz `"ok": true`, `"criado": true`, `"membro": "contato_lambda"`, a lista `leitura` com as 10 tabelas
+(`leitura_fonte`, `meta`, `municipio`, `orgao`, `pessoa`, `porta`, `publicacao`, `publicacao_produto`, `runs` e
+`schema_version`) e as 2 visões (`calendario_cidade` e `heartbeat`) que o papel lê, e `"fora": ["destino"]`. O banco tem 10
 tabelas desde a migração 0013, de 11/12/2026. Rodar de novo refaz as concessões do zero: a tabela nova
 entra na leitura, e a que passar a ser bloqueada sai. Se a resposta trouxer `permission denied to create role`, o
 dono do banco (`contato_admin`) não pode criar papel, e o papel precisa nascer pelo usuário mestre do RDS antes.

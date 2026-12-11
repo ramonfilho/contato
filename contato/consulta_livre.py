@@ -7,11 +7,11 @@ abrir o banco pelo Mac e sem conseguir gravar.
 Entrada: o texto de uma consulta, em {"op": "consulta.ler", "sql": "..."}.
 O que acontece, nesta ordem:
   1. O texto é conferido antes de chegar ao banco (validar): um comando só, que começa por SELECT ou WITH, sem
-     comentário, sem citar tabela bloqueada e sem chamar função que roda SQL montado, trava o banco ou mexe na sessão.
+     comentário, sem citar a visão bloqueada (destino) e sem chamar função que roda SQL montado, trava o banco ou mexe na sessão.
   2. A conexão abre uma transação só de leitura, com limite de LIMITE_MS por comando. O Postgres recusa nela qualquer
      gravação, e não deixa a transação voltar a aceitar escrita.
-  3. O plano da consulta (EXPLAIN, que não executa) mostra as tabelas que ela leria de verdade. É assim que a visão
-     que lê tabela bloqueada (a destino lê pessoa e porta) também é recusada, mesmo sem o nome no texto.
+  3. O plano da consulta (EXPLAIN, que não executa) mostra as tabelas que ela leria de verdade, e a lista sai na
+     resposta, em tabelas_lidas.
   4. A consulta roda dentro de um cursor do servidor (DECLARE CURSOR), que só aceita leitura, e a função busca no
      máximo LIMITE_LINHAS + 1 linhas. O resto do resultado não sai do banco.
   5. A transação termina sempre em ROLLBACK, então nada do que a consulta ajustou na sessão continua valendo.
@@ -20,8 +20,8 @@ Saída: {"colunas": [...], "linhas": [[...], ...], "total": n, "cortada": true o
 resposta traz só as 500 primeiras. A consulta recusada levanta ConsultaRecusada, com o motivo.
 
 O que a conferência do texto não garante: ela é uma lista de proibições, e lista de proibições nunca é completa.
-A barreira do próprio banco é o papel PAPEL_CONSULTA (contato_consulta), que só tem SELECT e não alcança pessoa nem
-porta, nem a visão que lê uma das duas. Ele não tem login nem senha: o usuário restrito da função (contato_lambda) é
+A barreira do próprio banco é o papel PAPEL_CONSULTA (contato_consulta), que só tem SELECT e não alcança a visão
+destino. Ele não tem login nem senha: o usuário restrito da função (contato_lambda) é
 membro dele, e a transação da consulta troca para ele com SET LOCAL ROLE antes de rodar qualquer coisa. Quem cria o
 papel é o dono do banco, pela operação papel_de_consulta da função da migração (carga_mapa/permissoes.py). Enquanto
 o papel não existe no banco, a consulta roda com o usuário restrito e conta só com as travas daqui, e a resposta
@@ -40,9 +40,10 @@ from psycopg.rows import tuple_row
 from contato import db
 from contato.lambdas import EventoInvalido
 
-# Dado pessoal: as duas tabelas ficam fora da consulta livre até decisão em contrário.
-TABELAS_BLOQUEADAS = ("pessoa", "porta")
-# O papel do banco só com SELECT, sem as tabelas bloqueadas. Nasce pela operação papel_de_consulta da função da migração.
+# As tabelas pessoa e porta (dado pessoal) entraram na consulta livre em 11/12/2026, por decisão do Ramon. A visão
+# destino, que junta cada porta à pessoa, ao órgão e à cidade, continua fora, como estava.
+RELACOES_BLOQUEADAS = ("destino",)
+# O papel do banco só com SELECT, sem as relações bloqueadas. Nasce pela operação papel_de_consulta da função da migração.
 PAPEL_CONSULTA = "contato_consulta"
 LIMITE_LINHAS = 500
 LIMITE_MS = 10_000
@@ -56,7 +57,7 @@ FUNCOES_PG_LIBERADAS = frozenset({
 })
 _COMECO = re.compile(r"^\s*(select|with)(?![a-z0-9_])", re.IGNORECASE)
 _PALAVRA_BLOQUEADA = re.compile(
-    r"(?<![a-z0-9_])(" + "|".join(TABELAS_BLOQUEADAS) + r")(?![a-z0-9_])", re.IGNORECASE)
+    r"(?<![a-z0-9_])(" + "|".join(RELACOES_BLOQUEADAS) + r")(?![a-z0-9_])", re.IGNORECASE)
 _FUNCAO_PG = re.compile(r"(?<![a-z0-9_])(pg_[a-z0-9_]*)\s*\(", re.IGNORECASE)
 # Funções que rodam um texto de SQL montado na hora (o nome da tabela chegaria escondido numa concatenação), que mudam
 # a sessão ou que mexem em sequência e em objeto grande.
@@ -91,8 +92,8 @@ def validar(sql: object) -> str:
     sem_aspas = texto.replace('"', "")
     bloqueada = _PALAVRA_BLOQUEADA.search(sem_aspas)
     if bloqueada:
-        raise ConsultaRecusada(f"a tabela {bloqueada.group(1).lower()} guarda dado pessoal e esta bloqueada na "
-                               "consulta livre, e a palavra nao pode aparecer no texto")
+        raise ConsultaRecusada(f"a visao {bloqueada.group(1).lower()} esta fora da consulta livre, e a palavra nao "
+                               "pode aparecer no texto")
     proibida = _FUNCAO_PROIBIDA.search(sem_aspas)
     if proibida:
         raise ConsultaRecusada(f"a funcao {proibida.group(1).lower()} nao entra na consulta livre")
@@ -149,10 +150,6 @@ def ler(con: db.Conexao, sql: object) -> dict:
         if isinstance(plano, str):
             plano = json.loads(plano)
         lidas = sorted(_tabelas_do_plano(plano, set()))
-        bloqueadas = [nome for nome in lidas if nome.lower() in TABELAS_BLOQUEADAS]
-        if bloqueadas:
-            raise ConsultaRecusada(f"a consulta leria {', '.join(bloqueadas)} (por uma visao ou por nome escrito de "
-                                   "outro jeito), que guarda dado pessoal e esta bloqueada")
         with con.cursor(name=f"consulta_{uuid.uuid4().hex[:12]}", row_factory=tuple_row) as cursor:
             cursor.execute(texto)
             linhas = cursor.fetchmany(LIMITE_LINHAS + 1)

@@ -1,7 +1,7 @@
 """A consulta livre de leitura (contato/consulta_livre.py e a operação consulta.ler da função do banco).
 
 Entra um esquema migrado do Postgres de teste. Cada teste manda uma consulta pela função do banco e confere a trava que
-deveria segurar: comando duplo, gravação disfarçada, tabela bloqueada (pelo nome e por uma visão), estouro de tempo e
+deveria segurar: comando duplo, gravação disfarçada, a visão bloqueada (pelo nome), estouro de tempo e
 estouro de linhas. Nenhum teste fala com a AWS."""
 from __future__ import annotations
 
@@ -110,19 +110,26 @@ def test_gravacao_disfarcada_de_leitura_e_recusada_pelo_banco_e_nao_grava(con):
     "SELECT 1 FROM publicacao WHERE objeto ILIKE '%PORTA%'",
     "SELECT p.nome FROM municipio m JOIN Pessoa p ON true",
 ])
-def test_tabela_bloqueada_e_recusada_pelo_nome(con, sql, monkeypatch):
-    monkeypatch.setattr(con, "execute", lambda *a, **k: pytest.fail("a consulta chegou ao banco"))
-    with pytest.raises(ConsultaRecusada, match="dado pessoal"):
-        ler(con, sql)
+def test_pessoa_e_porta_passam_na_conferencia_do_texto(sql):
+    assert consulta_livre.validar(sql) == sql
 
 
-def test_a_visao_que_le_tabela_bloqueada_e_recusada_pelo_plano(con):
-    assert not consulta_livre._PALAVRA_BLOQUEADA.search("SELECT * FROM destino")
-    with pytest.raises(ConsultaRecusada, match="leria"):
-        ler(con, "SELECT * FROM destino")
-    with pytest.raises(ConsultaRecusada, match="leria"):
-        ler(con, "SELECT count(*) FROM (SELECT * FROM destino) AS d")
+def test_pessoa_e_porta_sao_lidas_desde_11_12_2026(con):
+    for tabela in ("pessoa", "porta"):
+        resposta = ler(con, f"SELECT count(*) AS n FROM {tabela}")
+        assert resposta["linhas"] == [[0]] and resposta["tabelas_lidas"] == [tabela]
     assert not con.in_transaction
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM destino",
+    "SELECT count(*) FROM (SELECT * FROM Destino) AS d",
+    "SELECT count(*) FROM public.\"destino\" AS d",
+])
+def test_a_visao_destino_continua_recusada_pelo_nome(con, sql, monkeypatch):
+    monkeypatch.setattr(con, "execute", lambda *a, **k: pytest.fail("a consulta chegou ao banco"))
+    with pytest.raises(ConsultaRecusada, match="destino"):
+        ler(con, sql)
 
 
 def test_estouro_de_tempo_cancela_a_consulta_e_devolve_o_teto_ao_padrao(con, monkeypatch):
@@ -146,8 +153,8 @@ def test_estouro_de_linhas_corta_em_500_e_avisa(con):
 def test_pela_funcao_do_banco_a_recusa_volta_como_resposta_e_a_conexao_continua_boa(na_banco):  # noqa: F811
     contagem = banco.handler({"op": "consulta.ler", "sql": "SELECT count(*) AS n FROM publicacao"}, None)
     assert contagem["ok"] is True and contagem["resultado"]["linhas"] == [[0]]
-    recusada = banco.handler({"op": "consulta.ler", "sql": "SELECT * FROM pessoa"}, None)
-    assert recusada["ok"] is False and "ConsultaRecusada" in recusada["erro"] and "pessoa" in recusada["erro"]
+    recusada = banco.handler({"op": "consulta.ler", "sql": "SELECT * FROM destino"}, None)
+    assert recusada["ok"] is False and "ConsultaRecusada" in recusada["erro"] and "destino" in recusada["erro"]
     disfarcada = banco.handler(
         {"op": "consulta.ler", "sql": "WITH x AS (DELETE FROM schema_version RETURNING *) SELECT * FROM x"}, None)
     assert disfarcada["ok"] is False

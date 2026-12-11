@@ -19,8 +19,8 @@ O que acontece:
           não duplica nada. O workflow não chama esta operação: um administrador a chama com aws lambda invoke.
           Com so_copiadas true, a rodada passa só pelas compras copiadas da tabela antiga que nenhum leitor
           regravou (migração 0010), e a marca das outras publicações fica como está.
-  papel_de_consulta  cria (se faltar) o papel contato_consulta, sem login, só com SELECT e sem as tabelas pessoa e
-          porta, e põe o usuário restrito dentro dele (carga_mapa.permissoes.aplicar_consulta). É o papel com que
+  papel_de_consulta  cria (se faltar) o papel contato_consulta, sem login, só com SELECT e sem a visão destino,
+          e põe o usuário restrito dentro dele (carga_mapa.permissoes.aplicar_consulta). É o papel com que
           a consulta.ler da função do banco passa a rodar. O workflow não chama esta operação: um administrador
           a chama uma vez, com aws lambda invoke (docs/runbook.md). Rodar de novo refaz as concessões.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sempre sem senha e sem o
