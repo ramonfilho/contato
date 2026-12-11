@@ -200,3 +200,46 @@ stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `run
 
 Edite `teto_dia_frios` em `instancias/venda.toml`, abra um pull request e instale a tag nova
 com o `deploy.sh`. Nenhum número de teto muda sem ordem dele.
+
+## Publicar e conferir a publicação
+
+A publicação sai sozinha pelo GitHub a cada commit que entra na `main` (`.github/workflows/publica.yml`). O workflow
+assume o papel `github-publica-captacao` pelo vínculo de confiança com a AWS, sem senha nem chave guardada. No Mac
+roda só a conferência, num comando, de dentro da pasta do repositório:
+
+```bash
+python3 scripts/publica.py <número da PR>
+```
+
+Nenhum passo desse comando pede login. O perfil padrão é o `agentes` (o usuário `agentes-captacao`), que lê a chave
+no Keychain do Mac a cada comando e por isso não vence. O login do administrador (o perfil `ramon-admin`) vence em 12
+horas e saiu do programa em 11/12/2026, depois de parar a conferência da PR 76.
+
+| Passo | Quem faz | Pede login no Mac? |
+|---|---|---|
+| CI verde, squash merge e espera da rodada de publicação | o `gh`, com a conta do GitHub já logada | não |
+| Imagens, `terraform apply` e mudança de banco | o papel `github-publica-captacao`, dentro do GitHub | não |
+| Linhas das tabelas antes e depois (operação `estado` da função `carga-mapa-migracao`, que só lê) | o perfil `agentes` | não |
+| Primeira rodada do leitor depois da publicação (registro `/aws/lambda/carga-mapa-laco-pncp`) | o perfil `agentes` | não |
+
+O programa saiu com 2: nenhum perfil respondeu. Rode `aws sts get-caller-identity --profile agentes`. Se ele falhar,
+o Keychain do Mac está bloqueado ou o item `aws-agentes` sumiu, e `aws login` não resolve. Depois rode de novo com
+`python3 scripts/publica.py <número da PR> --sem-merge`.
+
+O login do administrador (`aws login --remote --profile ramon-admin`) só é preciso nestes casos, todos fora da
+publicação do dia a dia:
+
+1. Mudar o papel do GitHub, o provedor OIDC ou o bucket do estado (`infra/github`, que só roda no Mac).
+2. Mudar a permissão do próprio usuário `agentes-captacao`, que não lê nem muda IAM.
+3. Gravar de novo a URL do dono do banco na função da migração, quando a senha troca
+   (`scripts/aws/segredo_migracao.sh`).
+4. Aplicar no `carga_mapa/terraform` uma mudança que o papel do GitHub não alcança: rede, configuração de bucket
+   ou de repositório de imagem, e os 6 recursos do `glue.tf` com `-target`.
+
+O que o perfil `agentes` ainda não lê, testado em 11/12/2026 com um comando de leitura para cada item: os atributos
+e as inscrições do tópico `carga-mapa-alerta` (SNS), a definição de tarefa, os clusters e as tarefas do ECS, as
+imagens e os repositórios do ECR, as regras do EventBridge, o job e as execuções do Glue, os fluxos do Airflow, as
+métricas do CloudWatch (o estado dos alarmes ele lê) e a própria política no IAM. A conferência da publicação não
+usa nenhuma dessas leituras. Hoje a revisão da definição de tarefa e a imagem das fontes são lidas no registro do
+workflow de publicação (`gh run view <rodada> --log`).
+
