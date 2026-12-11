@@ -147,8 +147,8 @@ def sao_de(n: int, de_quem: str) -> str:
     return f"1 é de {de_quem}" if n == 1 else f"{milhar(n)} são de {de_quem}"
 
 
-def lista_em_frase(itens: list[str]) -> str:
-    return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
+def lista_em_frase(itens: list[str], liga: str = "e") -> str:
+    return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + f" {liga} " + itens[-1]
 
 
 def limpa(texto: str | None, corte: int | None = None) -> str:
@@ -214,14 +214,14 @@ def escreve(catalogo: dict, soma: dict, lidos: int, contado_em: str, nota: str) 
                 linhas.append(f"O termo achou {contratos(achado['achou'])}. Desses, "
                               f"{sao_de(achado['prefeitura'], 'prefeitura')} e {sao_de(achado['camara'], 'Câmara')}.")
             if termo.get("variantes"):
-                escritas = lista_em_frase([f'"{forma}"' for forma in termo["variantes"]])
+                escritas = lista_em_frase([f'"{forma}"' for forma in termo["variantes"]], "ou")
                 linhas.append(f"A conta também vale para o termo escrito assim: {escritas}.")
             if termo.get("acompanhantes"):
                 linhas.append("A regra de hoje só conta o contrato que traz junto uma palavra começada por "
-                              f"{lista_em_frase(termo['acompanhantes'])}.")
+                              f"{lista_em_frase(termo['acompanhantes'], 'ou')}.")
             if termo.get("excluem"):
                 linhas.append("A regra de hoje deixa de fora o contrato que traz uma palavra começada por "
-                              f"{lista_em_frase(termo['excluem'])}.")
+                              f"{lista_em_frase(termo['excluem'], 'ou')}.")
             if (termo.get("acompanhantes") or termo.get("excluem")) and achado["so_o_termo"] != achado["achou"]:
                 linhas.append(f"Sem essa condição, o termo aparece em {contratos(achado['so_o_termo'])}.")
             situacao = f'No catálogo de hoje o termo está como "{VEREDITO[termo["veredito"]]}"'
