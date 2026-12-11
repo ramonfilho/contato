@@ -28,9 +28,9 @@ from contato.consulta_livre import PAPEL_CONSULTA, TABELAS_BLOQUEADAS
 # A tabela compra saiu da lista em 10/12/2026, com a migração 0011, que a apaga. publicacao e leitura_fonte: a tabela única e o registro de leitura da
 # migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
 # publicacao_produto: a marca de produto da migração 0008, que a Lambda banco grava junto com a publicação.
-# conferencia_de_prorrogacao: a releitura do contrato perto do fim, da migração 0009, gravada pela Lambda banco.
+# A conferência de prorrogação mora em 5 colunas da publicacao desde a migração 0013, de 11/12/2026.
 ESCRITA = ("municipio", "orgao", "pessoa", "porta", "meta", "publicacao", "leitura_fonte",
-           "publicacao_produto", "conferencia_de_prorrogacao")
+           "publicacao_produto")
 ESQUEMA_DERIVADO = "derivado"
 
 

@@ -48,7 +48,7 @@ As vinte e duas operações:
    os contratos marcados com produto, perto do fim da vigência ou vencidos há no máximo 12 meses, que pedem releitura
    (contato/prorrogacao.py). Quem relê é carga_mapa/prorrogacao.py.
 17- prorrogacoes.gravar: {"conferencias": [...]}, o que a releitura achou, até 500 por pedido, numa transação, na
-   tabela conferencia_de_prorrogacao (migração 0009). O resultado é {"gravadas": n, "sem_publicacao": n}.
+   tabela publicacao, nas 5 colunas da conferência (migração 0013). O resultado é {"gravadas": n, "sem_publicacao": n}.
 18- compras_abertas.a_conferir: {"fonte": ..., "limite": n}, o limite opcional. Só lê: as compras com marca de produto
    que ainda aceitam proposta e não estão canceladas, para a conferência diária reler a situação delas no Portal
    (contato/compra_aberta.py). A fila sai da compra gravada há mais tempo, que é o rodízio da conferência. O
