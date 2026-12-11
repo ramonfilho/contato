@@ -73,7 +73,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
-             "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo")
+             "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
+             "contratos.contar_por_termo")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -198,6 +199,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not set(argumentos) <= {"cnpj_de", "cnpj_ate"}:
             raise EventoInvalido("orgaos_municipais.por_tipo recebe so cnpj_de e cnpj_ate")
         return medicao.orgaos_municipais_por_tipo(con, **argumentos)
+    if op == "contratos.contar_por_termo":
+        # Só lê: conta, numa fatia de chave_origem, os contratos que cada termo de busca acha, com exemplos sorteados.
+        if not set(argumentos) <= {"fonte", "chave_de", "chave_ate", "depois_de", "semente", "catalogo", "maximo"}:
+            raise EventoInvalido("contratos.contar_por_termo recebe so fonte, chave_de, chave_ate, depois_de, semente, "
+                                 "catalogo e maximo")
+        return medicao.termos_nos_contratos(con, **argumentos)
     _sem_argumentos(op, argumentos)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)

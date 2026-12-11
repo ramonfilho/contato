@@ -132,12 +132,21 @@ def termos(caminho: Path | None = None) -> tuple[Termo, ...]:
     return guardado[1]
 
 
-def _casa(termo: Termo, texto: str) -> bool:
-    if termo.veredito == "nao_entra" or not any(forma in texto for forma in termo.formas):
+def casa_no_texto(termo: Termo, texto: str) -> bool:
+    """A regra do texto, sem olhar o veredito: o termo (ou uma variante) como palavra inteira no texto já
+    normalizado, com pelo menos uma acompanhante quando o termo tem acompanhantes, e sem nenhuma palavra de excluem.
+
+    A marca (_casa) e a contagem por termo (contato.medicao.termos_nos_contratos) usam esta mesma função, para a
+    contagem dizer o que a marca acharia."""
+    if not any(forma in texto for forma in termo.formas):
         return False
     if termo.acompanhantes and not any(palavra in texto for palavra in termo.acompanhantes):
         return False
     return not any(palavra in texto for palavra in termo.excluem)
+
+
+def _casa(termo: Termo, texto: str) -> bool:
+    return termo.veredito != "nao_entra" and casa_no_texto(termo, texto)
 
 
 def casar(objeto: Any, lista: Iterable[Termo] | None = None) -> list[dict]:
