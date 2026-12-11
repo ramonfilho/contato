@@ -1,12 +1,15 @@
 """A Lambda contato-venda-banco: a única peça da nuvem que abre o RDS (tarefa 3, item 10 do plano de 06/11/2026).
 
 Entrada: um evento {"op": ..., ...} invocado pela Lambda porta, ou pelo `aws lambda invoke` da prova.
-O que acontece: a operação precisa estar na lista fechada abaixo, e não existe operação de SQL livre. A conexão abre
+O que acontece: a operação precisa estar na lista fechada abaixo. Nenhuma operação aceita SQL que grave. Desde
+11/12/2026 a operação 22 (consulta.ler) aceita uma consulta de leitura escrita na hora, com as travas de
+contato/consulta_livre.py: um comando só, transação só de leitura, 10 segundos, 500 linhas, e as tabelas pessoa e
+porta bloqueadas. A conexão abre
 pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com a URL do segredo banco_url, que na Lambda
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As vinte e uma operações:
+As vinte e duas operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -58,6 +61,11 @@ As vinte e uma operações:
    publicada_em (contato/medicao.py). Quem soma as fatias é scripts/mede_base.py.
 21- orgaos_municipais.por_tipo: {"cnpj_de": ..., "cnpj_ate": ...}, os dois opcionais. Só lê, sem trava de escrita: os
    órgãos da esfera municipal de uma fatia de CNPJ, por poder e tipo, com contratos e contratos marcados por produto.
+22- consulta.ler: {"sql": "..."}. Só lê: roda uma consulta escrita na hora, que comece por SELECT ou WITH, numa
+   transação só de leitura que termina em ROLLBACK, com 10 segundos e 500 linhas de limite. Recusa comando duplo,
+   comentário, gravação, a consulta que cita ou que leria pessoa ou porta (dado pessoal) e as funções que rodam SQL
+   montado, travam o banco ou mexem na sessão (contato/consulta_livre.py). O resultado é {"colunas": [...],
+   "linhas": [[...]], "total": n, "cortada": true ou false, "tabelas_lidas": [...]}.
 """
 from __future__ import annotations
 
@@ -65,8 +73,8 @@ import re
 import sys
 import uuid
 
-from contato import (__version__, compra_aberta, config, contrato_potencial, db, medicao, prorrogacao, publicacao,
-                     registro, situacao)
+from contato import (__version__, compra_aberta, config, consulta_livre, contrato_potencial, db, medicao, prorrogacao,
+                     publicacao, registro, situacao)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
@@ -74,7 +82,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
-             "contratos.contar_por_termo")
+             "contratos.contar_por_termo", "consulta.ler")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -205,6 +213,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("contratos.contar_por_termo recebe so fonte, chave_de, chave_ate, depois_de, semente, "
                                  "catalogo e maximo")
         return medicao.termos_nos_contratos(con, **argumentos)
+    if op == "consulta.ler":
+        # Só lê: a consulta escrita na hora, com as travas de contato/consulta_livre.py.
+        if set(argumentos) != {"sql"}:
+            raise EventoInvalido("consulta.ler recebe so o campo sql")
+        return consulta_livre.ler(con, argumentos["sql"])
     _sem_argumentos(op, argumentos)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)

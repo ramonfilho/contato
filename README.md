@@ -66,8 +66,12 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       modelo.py          o gateway de modelo: a porta única até a Anthropic, com cache, lote, teto e custo em runs
       registro.py        o custo em runs: conexão direta no Mac e nos testes, ou a Lambda banco na nuvem
       nuvem.py           o pouco de AWS do pacote (Parameter Store e invocação de Lambda), com o boto3 importado na hora
-      lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de 6 operações, dentro da VPC, com o
-                         batimento das 06:50 da nuvem) e porta.py (só a operação provar, fora da VPC)
+      lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de operações, dentro da VPC, com o
+                         batimento das 06:50 da nuvem) e porta.py (só a operação provar, fora da VPC). Nenhuma
+                         operação aceita SQL que grave, e a consulta.ler aceita uma consulta de leitura escrita
+                         na hora
+      consulta_livre.py  as travas da consulta.ler: um comando só, SELECT ou WITH, transação só de leitura, 10
+                         segundos, 500 linhas, e as tabelas pessoa e porta bloqueadas (docs/runbook.md)
       precos_modelo.json a tabela oficial de preços, com a data da conferência e a fonte
       precos/            o preço de disputa: planilha.py (a planilha de preço das Câmaras, o piso de R$ 2 mil de
                          lucro por mês e o valor por dispensa, em planilha_camara.json), praticados.py (o que as
