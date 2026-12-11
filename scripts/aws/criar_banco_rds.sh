@@ -21,7 +21,7 @@
 #      lê (serviço contato, conta venda.banco_url), uma URL provisória com o host pendente.invalid, que nunca
 #      resolve. Assim a senha já está guardada antes de a instância existir.
 #   4- cria a instância contato-venda: db.t4g.micro, uma zona só, 20 GB de gp3 sem autoscaling de disco, acesso
-#      público, criptografia, backup automático de 1 dia (o máximo do plano gratuito, nota em RETENCAO_BACKUP_DIAS),
+#      público, criptografia, backup automático de 7 dias (nota em RETENCAO_BACKUP_DIAS),
 #      proteção contra exclusão, Performance Insights e monitoramento
 #      avançado desligados, banco inicial contato e usuário mestre contato_admin. A senha chega à CLI pela entrada
 #      padrão (--master-user-password file:///dev/stdin), e por isso não aparece na lista de processos.
@@ -44,11 +44,13 @@ NOME_AWS="contato-venda"
 GRUPO="contato-venda-db"
 CLASSE="db.t4g.micro"
 DISCO_GB="20"
-# O backup automático fica em 1 dia porque o plano gratuito recusa mais que isso: em 05/11/2026 às 15:24 o pedido com
-# 7 dias voltou com FreeTierRestrictionError ("The specified backup retention period exceeds the maximum available to
-# free tier customers"). Na troca para o plano pago (tarefa 21) a retenção sobe para 7 dias com
+# O backup automático guarda 7 dias desde 11/12/2026, por decisão do Ramon desse dia às 07:31. Na instância que já
+# existia a troca foi feita no mesmo dia, sem reinício, com
 # aws rds modify-db-instance --db-instance-identifier contato-venda --backup-retention-period 7 --apply-immediately.
-RETENCAO_BACKUP_DIAS="1"
+# Na criação, em 05/11/2026 às 15:24, o pedido com 7 dias voltou com FreeTierRestrictionError ("The specified backup
+# retention period exceeds the maximum available to free tier customers"), e o valor ficou em 1 dia até 11/12/2026,
+# quando a nuvem aceitou os 7 dias.
+RETENCAO_BACKUP_DIAS="7"
 BANCO="contato"
 USUARIO="contato_admin"
 PORTA="5432"
