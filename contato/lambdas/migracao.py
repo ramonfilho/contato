@@ -19,6 +19,10 @@ O que acontece:
           não duplica nada. O workflow não chama esta operação: um administrador a chama com aws lambda invoke.
           Com so_copiadas true, a rodada passa só pelas compras copiadas da tabela antiga que nenhum leitor
           regravou (migração 0010), e a marca das outras publicações fica como está.
+  papel_de_consulta  cria (se faltar) o papel contato_consulta, sem login, só com SELECT e sem as tabelas pessoa e
+          porta, e põe o usuário restrito dentro dele (carga_mapa.permissoes.aplicar_consulta). É o papel com que
+          a consulta.ler da função do banco passa a rodar. O workflow não chama esta operação: um administrador
+          a chama uma vez, com aws lambda invoke (docs/runbook.md). Rodar de novo refaz as concessões.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sempre sem senha e sem o
 endereço do banco. Falha nenhuma vira exceção da função: quem chama confere o campo ok.
 
@@ -36,7 +40,7 @@ from psycopg import sql
 from contato import config, db, marca
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
-OPERACOES = ("estado", "migrar", "recalcular_marcas")
+OPERACOES = ("estado", "migrar", "recalcular_marcas", "papel_de_consulta")
 MARGEM_DO_RECALCULO_MS = 60_000  # o recálculo para de abrir lote quando falta um minuto para o limite da função
 PASTA = db.PASTA_MIGRACOES
 PAPEL_RESTRITO = "contato_lambda"
@@ -169,6 +173,18 @@ def _nome(argumentos: dict, chave: str, padrao: str | None) -> str | None:
     return valor
 
 
+def papel_de_consulta(instancia: str, membro: str) -> dict:
+    """O papel só de leitura da consulta livre, criado e concedido pelo dono do banco."""
+    from carga_mapa import permissoes
+
+    con = db.conectar(instancia, _url_do_dono(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
+    try:
+        esquema = str(con.execute("SELECT current_schema()").fetchone()[0])
+        return {"usuario": _usuario(con), **permissoes.aplicar_consulta(con, membro, esquema=esquema)}
+    finally:
+        con.close()
+
+
 def handler(evento: object, contexto: object = None) -> dict:
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
@@ -177,6 +193,12 @@ def handler(evento: object, contexto: object = None) -> dict:
         if op == "estado":
             _so_estes(op, argumentos, ())
             return ok(op, estado(instancia))
+        if op == "papel_de_consulta":
+            _so_estes(op, argumentos, ("membro",))
+            resultado = papel_de_consulta(instancia, str(_nome(argumentos, "membro", PAPEL_RESTRITO)))
+            print(f"[contato-migracao] papel {resultado['papel']}: le {len(resultado['leitura'])} relacoes, "
+                  f"fora {resultado['fora']}, membro {resultado['membro']}", flush=True)
+            return ok(op, resultado)
         if op == "recalcular_marcas":
             _so_estes(op, argumentos, ("depois_de", "maximo", "so_copiadas"))
             restante = getattr(contexto, "get_remaining_time_in_millis", None)

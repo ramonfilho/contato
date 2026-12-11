@@ -274,6 +274,27 @@ O que a operação aceita e o que ela recusa (`contato/consulta_livre.py`):
 Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo), `SELECT * FROM pessoa` (tabela
 bloqueada) e `SELECT * FROM destino` (visão que lê tabela bloqueada).
 
-A conferência do texto é uma lista de proibições, e por isso a barreira definitiva contra a leitura de `pessoa` e
-`porta` é o usuário do banco só com `SELECT`, sem essas duas tabelas (o passo 2, que entra por PR própria e por um
-comando do administrador). Até ele ser aplicado, a operação roda com o usuário restrito da função (`contato_lambda`).
+A conferência do texto é uma lista de proibições, e por isso a barreira do próprio banco é o papel
+`contato_consulta`: ele só tem `SELECT`, não alcança `pessoa`, `porta` nem a visão `destino`, e não tem login nem
+senha. O usuário restrito da função (`contato_lambda`) é membro dele, e a transação da consulta troca para ele com
+`SET LOCAL ROLE` antes de rodar qualquer coisa. O campo `papel` da resposta diz com qual dos dois a consulta rodou.
+Enquanto o papel não existe no banco, a resposta traz `"papel": "contato_lambda"` e a consulta conta só com as travas
+da tabela acima.
+
+### Criar o papel só de leitura (uma vez, pelo administrador)
+
+Quem cria o papel é o dono do banco, pela operação `papel_de_consulta` da função `carga-mapa-migracao`
+(`carga_mapa/permissoes.py`, função `aplicar_consulta`). A publicação não chama essa operação. O comando roda uma vez,
+com o perfil do administrador, depois de a PR do papel entrar na `main` e ser publicada:
+
+```bash
+export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && aws lambda invoke --profile ramon-admin --region us-east-1 --function-name carga-mapa-migracao --cli-binary-format raw-in-base64-out --payload '{"op": "papel_de_consulta"}' /tmp/papel_de_consulta.json >/dev/null && cat /tmp/papel_de_consulta.json
+```
+
+A resposta certa traz `"ok": true`, `"criado": true`, `"membro": "contato_lambda"`, a lista `leitura` com as tabelas
+que o papel lê e `"fora": ["destino", "pessoa", "porta"]`. Rodar de novo refaz as concessões do zero: a tabela nova
+entra na leitura, e a que passar a ser bloqueada sai. Se a resposta trouxer `permission denied to create role`, o
+dono do banco (`contato_admin`) não pode criar papel, e o papel precisa nascer pelo usuário mestre do RDS antes.
+
+Para conferir depois, com o perfil `agentes`: a consulta `SELECT current_user AS papel` pela `consulta.ler` devolve
+`contato_consulta` na linha e no campo `papel` da resposta.
