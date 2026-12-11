@@ -780,7 +780,9 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
         '2026-12-08T10:15:04-03:00');
 ```
 
-### `leitura_fonte`
+### `progresso_da_leitura_por_data_e_fonte`
+
+**O nome:** até 11/12/2026 a tabela se chamava `leitura_fonte`. O nome novo é escolha do Ramon, de 09/12/2026, e entrou na migração 0012. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** o registro de leitura. Cada linha é uma fonte, uma lista e um pedaço lido, com quantas publicações a fonte disse ter naquele pedaço, quantas o banco tinha na tabela `publicacao` na hora da leitura e quando a leitura aconteceu. No PNCP o pedaço é um dia da lista de compras de uma modalidade. Nasceu na migração 0006, em 08/12/2026.
 
@@ -803,13 +805,15 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
 | `lido_em` | TEXT | A leitura mais recente do pedaço | `2026-12-11T10:15:04-03:00` | data e hora, obrigatório |
 
 ```sql
-INSERT INTO leitura_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
+INSERT INTO progresso_da_leitura_por_data_e_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
                            primeira_leitura_em, lido_em)
 VALUES ('pncp', 'compra/8', '2026-12-08', 'compra', 8, '2026-12-08', 2787, 2787,
         '2026-12-08T00:15:04-03:00', '2026-12-11T10:15:04-03:00');
 ```
 
-### `publicacao_produto`
+### `contrato_potencial`
+
+**O nome:** até 11/12/2026 a tabela se chamava `publicacao_produto`. O nome novo é escolha do Ramon, de 09/12/2026, e entrou na migração 0012. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** a marca de produto. Cada linha diz que o objeto de uma publicação cita um produto do catálogo (`instancias/produtos.toml`), com o termo de busca que casou e o tipo de evidência desse termo. A publicação que cita dois produtos tem duas linhas, e a que não cita nenhum não tem linha. Nasceu na migração 0008, em 08/12/2026.
 
@@ -835,7 +839,7 @@ VALUES ('pncp', '11111111000111-2-000045/2026', 'contrato', '11111111000111', 'M
         'Licença de uso de software de ouvidoria', '22222222000122', 'EMPRESA EXEMPLO LTDA', '2026-12-15',
         '2026-12-15', '2027-12-14', 0, '2026-12-08T15:40:00-03:00', '2026-12-08T15:40:00-03:00');
 
-INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em)
+INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em)
 VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'especifico', '2026-12-08T15:40:00-03:00');
 ```
 
@@ -873,7 +877,7 @@ VALUES ('pncp', '11111111000111-2-000046/2025', '2026-12-09T09:10:00-03:00', '20
 
 ## 4. As visões
 
-Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão.
+Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das duas visões de nome antigo (`publicacao_produto` e `leitura_fonte`), que repassam a gravação para a tabela de nome novo.
 
 ### `destino`
 
@@ -967,6 +971,44 @@ SELECT ibge, nome, onda, semana_venda, fim_janela, liberado_partido_em FROM cale
 ```sql
 SELECT semana, oportunidades_quentes FROM gargalo ORDER BY semana DESC;
 ```
+
+### `publicacao_produto`
+
+**O que mostra:** as mesmas linhas da tabela `contrato_potencial`, pelo nome que ela tinha até 11/12/2026. A visão nasceu na migração 0012, junto com a troca do nome, e sai numa migração seguinte.
+
+- **Lê de:** `contrato_potencial`, coluna por coluna, sem filtro.
+- **Grava em:** `contrato_potencial`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, e o programa de fora do repositório que ainda lê pelo nome antigo. Código novo usa `contrato_potencial`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | `contrato_potencial.fonte` | `pncp` | os de `contrato_potencial` |
+| `chave_origem` | TEXT | `contrato_potencial.chave_origem` | `11111111000111-2-000045/2026` | os de `contrato_potencial` |
+| `produto` | TEXT | `contrato_potencial.produto` | `ouvidoria` | os de `contrato_potencial` |
+| `termo` | TEXT | `contrato_potencial.termo` | `ouvidoria` | os de `contrato_potencial` |
+| `evidencia` | TEXT | `contrato_potencial.evidencia` | `especifico` | os de `contrato_potencial` |
+| `marcada_em` | TEXT | `contrato_potencial.marcada_em` | `2026-12-08T15:40:00-03:00` | os de `contrato_potencial` |
+
+### `leitura_fonte`
+
+**O que mostra:** as mesmas linhas da tabela `progresso_da_leitura_por_data_e_fonte`, pelo nome que ela tinha até 11/12/2026. A visão nasceu na migração 0012, junto com a troca do nome, e sai numa migração seguinte.
+
+- **Lê de:** `progresso_da_leitura_por_data_e_fonte`, coluna por coluna, sem filtro.
+- **Grava em:** `progresso_da_leitura_por_data_e_fonte`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, e o programa de fora do repositório que ainda lê pelo nome antigo. Código novo usa `progresso_da_leitura_por_data_e_fonte`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | `progresso_da_leitura_por_data_e_fonte.fonte` | `pncp` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `lista` | TEXT | `progresso_da_leitura_por_data_e_fonte.lista` | `compra/8` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `pedaco` | TEXT | `progresso_da_leitura_por_data_e_fonte.pedaco` | `2026-12-08` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `etapa` | TEXT | `progresso_da_leitura_por_data_e_fonte.etapa` | `compra` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `modalidade` | INTEGER | `progresso_da_leitura_por_data_e_fonte.modalidade` | `8` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `dia` | TEXT | `progresso_da_leitura_por_data_e_fonte.dia` | `2026-12-08` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `total_fonte` | INTEGER | `progresso_da_leitura_por_data_e_fonte.total_fonte` | `2787` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `total_gravado` | INTEGER | `progresso_da_leitura_por_data_e_fonte.total_gravado` | `2787` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `primeira_leitura_em` | TEXT | `progresso_da_leitura_por_data_e_fonte.primeira_leitura_em` | `2026-12-08T10:15:00-03:00` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `lido_em` | TEXT | `progresso_da_leitura_por_data_e_fonte.lido_em` | `2026-12-08T10:45:00-03:00` | os de `progresso_da_leitura_por_data_e_fonte` |
 
 ## 5. Glossário
 

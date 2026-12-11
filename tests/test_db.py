@@ -14,11 +14,13 @@ TABELAS_DO_DESENHO = {
     "municipio", "orgao", "pessoa", "porta", "oportunidade",
     "conta_envio", "mensagem", "resposta", "bloqueio", "nao_contatar",
     "varredura", "post_instagram", "interacao_instagram", "seguidores_dia", "runs",
-    "publicacao", "leitura_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
-    "publicacao_produto",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
+    "publicacao", "progresso_da_leitura_por_data_e_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
+    "contrato_potencial",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
     "conferencia_de_prorrogacao",  # migração 0009 (09/12/2026): o que a releitura do contrato perto do fim achou
 }
-VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino"}
+# publicacao_produto e leitura_fonte: os nomes antigos de contrato_potencial e de progresso_da_leitura_por_data_e_fonte,
+# que a migração 0012 (11/12/2026) deixou como visão até os programas de fora do repositório serem trocados.
+VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino", "publicacao_produto", "leitura_fonte"}
 URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"
 
 

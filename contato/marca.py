@@ -19,7 +19,7 @@ O que acontece:
 5- quem marca o que ficou sem marca e apaga a marca que deixou de valer é recalcular, que refaz a base em lotes a
    partir do objeto guardado, sem reler fonte, e pede o usuário dono. Na nuvem ele roda pela operação
    recalcular_marcas da função da migração (contato/lambdas/migracao.py).
-Saída: as linhas de publicacao_produto, uma por publicação e produto casado.
+Saída: as linhas de contrato_potencial, uma por publicação e produto casado.
 """
 from __future__ import annotations
 
@@ -156,7 +156,7 @@ def casar(objeto: Any, lista: Iterable[Termo] | None = None) -> list[dict]:
 
 
 _GRAVAR = (
-    "INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
+    "INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
     "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (fonte, chave_origem, produto) DO UPDATE SET "
     "termo = EXCLUDED.termo, evidencia = EXCLUDED.evidencia, marcada_em = EXCLUDED.marcada_em"
 )
@@ -186,7 +186,7 @@ _LER_LOTE = (
 # Só as marcas das publicações lidas no lote saem, pela chave de cada uma. A publicação que o leitor grava no meio do
 # recálculo fica com a marca que a gravação dela escreveu.
 _APAGAR_DO_LOTE = (
-    "DELETE FROM publicacao_produto AS m USING unnest(%s::text[], %s::text[]) AS p (fonte, chave_origem) "
+    "DELETE FROM contrato_potencial AS m USING unnest(%s::text[], %s::text[]) AS p (fonte, chave_origem) "
     "WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem"
 )
 

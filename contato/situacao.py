@@ -1,7 +1,7 @@
 """A situação de cada órgão com cada produto do catálogo, calculada na hora da consulta (09/12/2026).
 
-Entrada: a marca de produto (publicacao_produto), a publicação (publicacao), o mapa de órgãos (orgao e municipio), a
-conferência de prorrogação (conferencia_de_prorrogacao) e o registro de leitura (leitura_fonte). Saída: uma linha por
+Entrada: a marca de produto (contrato_potencial), a publicação (publicacao), o mapa de órgãos (orgao e municipio), a
+conferência de prorrogação (conferencia_de_prorrogacao) e o registro de leitura (progresso_da_leitura_por_data_e_fonte). Saída: uma linha por
 órgão e por produto, com uma de seis situações e as publicações que a explicam. Nada disso fica guardado: toda
 consulta recalcula, e por isso a situação muda sozinha no dia em que o contrato vence.
 
@@ -145,7 +145,7 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     p.link_fonte, p.situacao AS situacao_na_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
     CASE WHEN {_BAIXA} THEN NULL ELSE {_ORDEM_DO_DOCUMENTO} END AS ordem"""
 _ENTRA = f"p.etapa IN ('contrato', 'compra') AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)"
-_MARCADA = """FROM publicacao_produto m
+_MARCADA = """FROM contrato_potencial m
     JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
     JOIN orgao a ON a.cnpj = p.cnpj_orgao
     LEFT JOIN conferencia_de_prorrogacao c ON c.fonte = p.fonte AND c.chave_origem = p.chave_origem"""
@@ -192,7 +192,7 @@ _CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
 # Quantos órgãos do mapa contam para a prefeitura da cidade, por tipo: os dois fundos e o "outro" reconhecido pelo nome.
 _QUEM_ASSINA_PELA_PREFEITURA = (f"SELECT a.tipo, COUNT(*) AS orgaos FROM orgao a WHERE {_CONTA_PARA_A_PREFEITURA} "
                                 "GROUP BY a.tipo ORDER BY a.tipo")
-_DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM leitura_fonte
+_DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM progresso_da_leitura_por_data_e_fonte
   WHERE fonte = %(fonte)s AND lista = %(lista)s AND dia BETWEEN %(primeiro)s AND %(ultimo)s
     AND (total_fonte IS NULL OR total_gravado * 100 >= total_fonte * %(minimo)s)"""
 _CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "termo", "tipo_de_evidencia",

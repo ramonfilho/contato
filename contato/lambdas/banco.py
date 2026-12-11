@@ -22,7 +22,7 @@ As vinte e uma operações:
    deixou de chamá-la, porque a tabela publicacao (operação 8) guarda as mesmas compras.
 8- publicacoes.gravar: {"publicacoes": [...]}, as compras que o laço do PNCP leu, na tabela única publicacao (migração 0006), com os
    campos de contato.publicacao.CAMPOS, até 500 por pedido, numa transação. O resultado é {"gravadas": n}.
-9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela leitura_fonte), com os campos de
+9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela progresso_da_leitura_por_data_e_fonte), com os campos de
    contato.publicacao.CAMPOS_LEITURA. O banco conta as publicações gravadas de cada dia na hora de escrever, e o
    resultado é {"leituras": [...]}, com as linhas como ficaram.
 10- leituras.ler: {"fonte": ..., "lista": ..., "desde": "AAAA-MM-DD"}, e o resultado é {"leituras": [...]}, as linhas
@@ -80,19 +80,23 @@ JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para 
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_APAGA = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
+_PADRAO_RENOMEIA = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+RENAME\s+TO\s+(\w+)", re.IGNORECASE | re.MULTILINE)
 
 _conexao: db.Conexao | None = None
 
 
 def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
-    recria (a destino, na 0002) conta uma vez só, e a tabela que uma migração mais nova apaga (a compra, na 0011) sai."""
+    recria (a destino, na 0002) conta uma vez só, e a tabela que uma migração mais nova apaga (a compra, na 0011) sai. A
+    tabela que uma migração mais nova renomeia (as duas da 0012) conta pelo nome novo."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
         sql = arquivo.read_text(encoding="utf-8")
         apagadas = set(_PADRAO_APAGA.findall(sql))
         tabelas = [nome for nome in tabelas if nome not in apagadas]
+        renomeadas = dict(_PADRAO_RENOMEIA.findall(sql))
+        tabelas = [renomeadas.get(nome, nome) for nome in tabelas]
         tabelas += _PADRAO_TABELA.findall(sql)
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))

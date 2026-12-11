@@ -193,7 +193,7 @@ def test_o_catalogo_mostra_as_tabelas_e_visoes_das_migracoes_e_o_endereco(na_ban
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
     assert r["resultado"]["tabelas_das_migracoes"] == "19 de 19"  # eram 20 até a migração 0011, que apaga a tabela compra
-    assert r["resultado"]["visoes_das_migracoes"] == "4 de 4"
+    assert r["resultado"]["visoes_das_migracoes"] == "6 de 6"  # eram 4 até a migração 0012, que deixa dois nomes antigos como visão
     assert r["resultado"]["faltam"] == []
     assert r["resultado"]["versao_esquema"] == len(db.listar_migracoes())
     # O esperado é o endereço que o servidor vê numa conexão do próprio teste: 127.0.0.1 no Postgres local do Mac e o
@@ -222,7 +222,7 @@ def test_o_usuario_restrito_ve_as_16_tabelas_no_catalogo_sem_ler_as_outras(na_ba
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
     assert r["resultado"]["tabelas_das_migracoes"] == "19 de 19"  # eram 20 até a migração 0011, que apaga a tabela compra
-    assert r["resultado"]["visoes_das_migracoes"] == "4 de 4"
+    assert r["resultado"]["visoes_das_migracoes"] == "6 de 6"  # eram 4 até a migração 0012, que deixa dois nomes antigos como visão
     assert r["resultado"]["faltam"] == []
 
 

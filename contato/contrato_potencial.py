@@ -4,7 +4,7 @@ Entrada: o produto (opcional), a chave em que a página anterior parou (opcional
 nuvem eles chegam pelas operações contratos_potenciais.listar e contratos_potenciais.contar da Lambda banco
 (contato/lambdas/banco.py).
 O que acontece:
-1- listar junta a marca de produto (a tabela publicacao_produto, migração 0008) com a publicação dela (a tabela
+1- listar junta a marca de produto (a tabela contrato_potencial, migração 0008) com a publicação dela (a tabela
    publicacao) e devolve uma linha por publicação e produto: o produto, o termo que marcou, o órgão, o objeto, o valor
    e a vigência. A página anda pela chave da marca (fonte, chave_origem e produto), então a leitura seguinte continua
    de onde a anterior parou mesmo com marca nova entrando no meio.
@@ -24,7 +24,7 @@ from contato.publicacao import PedidoInvalido
 LIMITE_PADRAO = 100
 LIMITE_MAXIMO = 500  # 500 linhas com o objeto inteiro ficam bem abaixo do limite de resposta da Lambda
 CHAVE = ("fonte", "chave_origem", "produto")
-# O nome de cada campo da resposta e a coluna de onde ele sai. m é a marca (publicacao_produto) e p é a publicação.
+# O nome de cada campo da resposta e a coluna de onde ele sai. m é a marca (contrato_potencial) e p é a publicação.
 CAMPOS = (
     ("fonte", "m.fonte"), ("chave_origem", "m.chave_origem"),
     ("produto", "m.produto"), ("termo", "m.termo"), ("evidencia", "m.evidencia"),
@@ -35,7 +35,7 @@ CAMPOS = (
     ("assinada_em", "p.assinada_em"), ("vigencia_inicio", "p.vigencia_inicio"), ("vigencia_fim", "p.vigencia_fim"),
     ("cancelada", "p.cancelada"), ("encerra_em", "p.encerra_em"), ("link_fonte", "p.link_fonte"),
 )
-_JUNCAO = "publicacao_produto m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem"
+_JUNCAO = "contrato_potencial m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem"
 _LISTAR = (
     f"SELECT {', '.join(f'{coluna} AS {campo}' for campo, coluna in CAMPOS)} FROM {_JUNCAO} "
     "WHERE (m.fonte, m.chave_origem, m.produto) > (%s, %s, %s){filtro} "

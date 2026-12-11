@@ -44,7 +44,7 @@ _A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, c
     AND GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)
         BETWEEN %(vencido_desde)s AND %(vence_ate)s
     AND (c.conferida_em IS NULL OR c.conferida_em < %(conferidas_antes_de)s)
-    AND EXISTS (SELECT 1 FROM publicacao_produto m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
+    AND EXISTS (SELECT 1 FROM contrato_potencial m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
   ORDER BY c.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
   LIMIT %(limite)s"""
 _GRAVAR = """INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato,

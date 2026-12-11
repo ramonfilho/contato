@@ -13,7 +13,7 @@ O que acontece:
    ter. Quem conta as gravadas é o banco, na hora de escrever a linha: as publicações daquela fonte, etapa e
    modalidade com publicada_em naquele dia. A primeira_leitura_em fica a da primeira vez, e o lido_em é o de agora.
 3- na mesma transação da publicação entra a marca de produto dela (contato/marca.py, migração 0008): uma linha em
-   publicacao_produto por produto do catálogo que o objeto cita, com o termo que casou e o tipo de evidência.
+   contrato_potencial por produto do catálogo que o objeto cita, com o termo que casou e o tipo de evidência.
 Saída: quantas publicações foram gravadas, e as linhas do registro como ficaram, com o total gravado. Um item fora da
 regra recusa a lista inteira com PedidoInvalido, e nada entra.
 """
@@ -181,7 +181,7 @@ COPIADA_SEM_LEITOR = ("etapa = 'compra' AND situacao IS NULL AND modalidade_nome
 _CONTAR = ("SELECT COUNT(*) AS total FROM publicacao WHERE fonte = %s AND etapa = %s "
            "AND publicada_em >= %s AND publicada_em < %s")
 _GRAVAR_LEITURA = (
-    f"INSERT INTO leitura_fonte ({', '.join(COLUNAS_LEITURA)}) VALUES ({', '.join(['%s'] * len(COLUNAS_LEITURA))}) "
+    f"INSERT INTO progresso_da_leitura_por_data_e_fonte ({', '.join(COLUNAS_LEITURA)}) VALUES ({', '.join(['%s'] * len(COLUNAS_LEITURA))}) "
     "ON CONFLICT (fonte, lista, pedaco) DO UPDATE SET "
     + ", ".join(f"{campo} = EXCLUDED.{campo}" for campo in ("etapa", "modalidade", "dia", "total_fonte", "total_gravado", "lido_em"))
     + f" RETURNING {', '.join(COLUNAS_LEITURA)}"
@@ -224,7 +224,7 @@ def ler_leituras(con: db.Conexao, fonte: Any, lista: Any, desde: Any) -> list[di
     if not isinstance(fonte, str) or not isinstance(lista, str) or _data(desde) is None:
         raise PedidoInvalido("leituras.ler recebe fonte e lista em texto e desde como data AAAA-MM-DD")
     linhas = con.execute(
-        f"SELECT {', '.join(COLUNAS_LEITURA)} FROM leitura_fonte WHERE fonte = %s AND lista = %s AND dia >= %s ORDER BY dia",
+        f"SELECT {', '.join(COLUNAS_LEITURA)} FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND lista = %s AND dia >= %s ORDER BY dia",
         (fonte, lista, desde),
     ).fetchall()
     return [{coluna: linha[coluna] for coluna in COLUNAS_LEITURA} for linha in linhas]

@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 11/12/2026 (branch nomes-das-tabelas)
+
+- A migração `0012_nomes_das_tabelas.sql` troca o nome de duas tabelas pelos nomes que o Ramon escolheu em
+  09/12/2026: `publicacao_produto` vira `contrato_potencial`, e `leitura_fonte` vira
+  `progresso_da_leitura_por_data_e_fonte`. Nenhuma linha é copiada nem apagada. O código, os testes e a
+  documentação passam a usar o nome novo. O nome antigo continua respondendo como visão que lê e grava na tabela
+  de nome novo, para o pacote antigo da função do banco no intervalo da publicação e para os programas de fora do
+  repositório, e as duas visões saem numa migração seguinte.
+
 ## Sem tag, 11/12/2026 (branch banco-backup-7-dias)
 
 - A cópia de segurança automática do banco `contato-venda` passa a guardar 7 dias em vez de 1. O valor
