@@ -178,3 +178,13 @@ def fila(cnpjs: Iterable[str], tentativas: Mapping[str, str]) -> list[str]:
 
 
 PADRAO_SO_DIGITOS = re.compile(r"\D")
+
+
+def normalizar_numero(texto: str) -> str:
+    """Só os dígitos, sem o 55 do país, e com o nono dígito quando o número de 10 dígitos é de celular."""
+    digitos = re.sub(r"\D", "", str(texto))
+    if len(digitos) in (12, 13) and digitos.startswith("55"):
+        digitos = digitos[2:]
+    if len(digitos) == 10 and digitos[2] in "6789":
+        digitos = digitos[:2] + "9" + digitos[2:]
+    return digitos

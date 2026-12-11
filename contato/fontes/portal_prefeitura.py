@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import binascii
 import gzip
-import html
 import http.client
 import json
 import logging
@@ -62,7 +61,7 @@ from typing import Any
 
 from contato import db, limite, segredos
 from contato.fontes import comum
-from contato.fontes.receita import email_da_porta, telefone_da_porta
+from contato.fontes.receita import email_da_porta
 from contato.fontes.tse import BASE_LEGAL_VENDA
 
 LOG = logging.getLogger("contato.fontes.portal_prefeitura")

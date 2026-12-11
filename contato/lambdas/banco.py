@@ -88,6 +88,7 @@ _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", 
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
+_PADRAO_APAGA_VISAO = re.compile(r"^\s*DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
 _PADRAO_APAGA = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
 
 _conexao: db.Conexao | None = None
@@ -95,13 +96,16 @@ _conexao: db.Conexao | None = None
 
 def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
-    recria (a destino, na 0002) conta uma vez só, e a tabela que uma migração mais nova apaga (a compra, na 0011) sai."""
+    recria (a destino, na 0002) conta uma vez só, e a tabela ou a visão que uma migração mais nova apaga (a compra, na
+    0011, e as 10 tabelas vazias com a visão gargalo, na 0012) sai."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
         sql = arquivo.read_text(encoding="utf-8")
         apagadas = set(_PADRAO_APAGA.findall(sql))
         tabelas = [nome for nome in tabelas if nome not in apagadas]
+        visoes_apagadas = set(_PADRAO_APAGA_VISAO.findall(sql))
+        visoes = [nome for nome in visoes if nome not in visoes_apagadas]
         tabelas += _PADRAO_TABELA.findall(sql)
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))

@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 11/12/2026 (branch remove-tabelas-vazias)
+
+- A migração 0012 apaga as 10 tabelas vazias do envio de mensagens, da venda e do Instagram (`varredura`,
+  `post_instagram`, `oportunidade`, `conta_envio`, `mensagem`, `resposta`, `bloqueio`, `nao_contatar`,
+  `interacao_instagram` e `seguidores_dia`), a visão `gargalo`, o gatilho `porta_apaga_resposta_solta` e as duas
+  funções dos gatilhos. Ela só apaga tabela vazia. Saem os módulos `contato/envio.py`, `contato/nao_contatar.py`,
+  `contato/instagram.py` e `contato/oportunidade.py`, a função `proxima_porta` do levantamento e os testes deles.
+  As listas de cargos passam para `contato/papeis.py`, e `normalizar_numero` passa para `contato/fontes/comum.py`.
+
 ## Sem tag, 11/12/2026 (branch banco-backup-7-dias)
 
 - A cópia de segurança automática do banco `contato-venda` passa a guardar 7 dias em vez de 1. O valor

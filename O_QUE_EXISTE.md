@@ -98,8 +98,9 @@ A ligação da compra com o mapa funciona assim hoje:
 ### 1.4 O catálogo de produtos e a marca de produto
 
 O catálogo é o arquivo `instancias/produtos.toml`, lido por `contato/config.py`. Em 08/12/2026 ele tem 27 produtos, em
-dois grupos. Os 13 da venda por mensagem (12 ativos, e a Transitolândia desligada desde 07/12/2026) são usados na
-tabela das negociações (`contato/oportunidade.py`) e na trava de envio por produto (`contato/envio.py`). Os outros 14
+dois grupos. Os 13 da venda por mensagem (12 ativos, e a Transitolândia desligada desde 07/12/2026) eram usados na
+tabela das negociações e na trava de envio por produto, que saíram em 11/12/2026 com as 10 tabelas vazias
+(migração 0012). As listas de cargos da trava ficaram em `contato/papeis.py`. Os outros 14
 entraram em 08/12/2026 com `venda = false`: a captação conhece esses produtos, e a venda por mensagem não enxerga nem
 oferece nenhum deles. Os 14 têm a Câmara como compradora. No mesmo dia a ouvidoria ganhou a Câmara como compradora, a
 ata e a redação legislativa viraram duas entradas (`ata_legislativa` e `redacao_legislativa`), e o Processo Eletrônico
@@ -268,8 +269,13 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
     Por isso esses três produtos não marcam nada. As duas regras que esperavam foram decididas em 08/12/2026: os
     produtos que contam como nossos são os 27 do catálogo, e a base guarda todo contrato público lido, com marca no
     que é da área de tecnologia. A medição de termos de busca de 02/12/2026 continua sem valer como regra.
-14. **O resto do sistema nestas duas listas.** O envio, a porta única do modelo de IA, o Instagram, o preço de disputa
-    e a carga das fontes de pessoa ainda não estão listados aqui. Até entrarem, o mapa dessas partes está no
+14. **O resto do sistema nestas duas listas.** A porta única do modelo de IA, o preço de disputa
+    e a carga das fontes de pessoa ainda não estão listados aqui. O envio de mensagens, a tabela das negociações e
+    o Instagram não existem mais no código nem no banco: a migração 0012 (11/12/2026) apagou as 10 tabelas vazias
+    deles (`varredura`, `post_instagram`, `oportunidade`, `conta_envio`, `mensagem`, `resposta`, `bloqueio`,
+    `nao_contatar`, `interacao_instagram` e `seguidores_dia`), e saíram os módulos do envio, do pedido para não
+    contatar, do Instagram e da oportunidade, com os testes deles. Cada um nasce de novo quando o sistema dele
+    for desenhado. Até entrarem, o mapa dessas partes está no
     `README.md`, em `docs/arquitetura.md`, em `docs/banco_de_dados.md` e em `carga_mapa/README.md`.
 15. **A migração do banco antes da imagem nova.** A função da migração existe (lista 1.7) e roda depois do
     `terraform apply`, então o leitor fica alguns segundos na imagem nova com o banco na versão anterior. Por isso o

@@ -57,9 +57,6 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       segredos.py        o valor de cada segredo, do ambiente ou do Keychain, nunca do repositório
       db.py              Postgres pelo psycopg 3 (fase 1 do porte, 05/11/2026): trava consultiva por esquema no
                          db.escrever, migrações numeradas relidas sob a trava, URL no segredo banco_url
-      envio.py           chave de envio única (sha256), o registro na fila e a conferência antes de enviar
-      instagram.py       o registro do aquecimento do Instagram e os comentários a responder
-      oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
       heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
       limite.py          o portão do gestor de limite, antes de toda chamada de modelo (na Lambda, o interruptor
                          /contato/<instancia>/portao_modelo do Parameter Store: só `liberado` deixa passar)
@@ -77,7 +74,6 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
                          lucro por mês e o valor por dispensa, em planilha_camara.json), praticados.py (o que as
                          Câmaras já pagaram, tirado do PNCP) e lance.py (o valor final mínimo do lance automático)
       jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
-      nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
       jobs/carga_fontes.py  a carga das fontes públicas no banco (ibge, receita, tse, sapl), sem rede
       fontes/            um módulo por fonte pública da fase 0: baixar, ler e carregar (comum, ibge, receita, tse, sapl)
