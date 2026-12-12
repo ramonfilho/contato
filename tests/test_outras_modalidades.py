@@ -231,3 +231,103 @@ def test_o_terraform_cria_o_leitor_com_relogio_de_hora_em_hora_teto_alarme_e_cha
     assert laco_tf.count("CARGA_MODALIDADES ") == 2  # o laço e a reserva continuam com a variável deles, a da dispensa
     workflow = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
     assert FUNCAO in workflow  # a publicação mostra a função nova no que ficou no ar
+
+
+# ---------- a queda do Portal no meio do dia (12/12/2026): o lote parcial do leitor de hora em hora ----------
+
+
+class FontePorModalidadeQueCai(FontePorModalidade):
+    """O Portal que responde 503 numa página de uma modalidade (pares (modalidade, página)), até o teste tirar a marca."""
+
+    def __init__(self, itens: list[dict], cai: set[tuple[int, int]]) -> None:
+        super().__init__(itens)
+        self.cai = set(cai)
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        par = (int(consulta["codigoModalidadeContratacao"][0]), int(consulta["pagina"][0]))
+        if par in self.cai:
+            self.urls.append(url)
+            return 503, b""
+        return super().__call__(url)
+
+
+def paginas_pedidas(fonte: FonteFalsa, modalidade: int, dia: str, desde: int = 0) -> list[int]:
+    """As páginas pedidas ao Portal de uma modalidade num dia (AAAAMMDD), a partir do pedido de número `desde`."""
+    consultas = [urllib.parse.parse_qs(urllib.parse.urlsplit(url).query) for url in fonte.urls[desde:]]
+    return [int(c["pagina"][0]) for c in consultas
+            if int(c["codigoModalidadeContratacao"][0]) == modalidade and c["dataInicial"][0] == dia]
+
+
+def cursor_de(tmp_path, modalidade: int) -> dict:
+    return arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_estado("publicacao", modalidade))
+
+
+def test_o_portal_que_cai_no_meio_do_dia_deixa_as_paginas_lidas_gravadas_e_a_rodada_seguinte_continua_dali(tmp_path):
+    primeira = laco.ordem_da_rodada(laco.MODALIDADES_OUTRAS, AGORA)[0]
+    itens = [aviso(n, primeira) for n in range(240)]  # 5 páginas de 50 em hoje, e a página 3 responde 503
+    fonte, memoria = FontePorModalidadeQueCai(itens, cai={(primeira, 3)}), BancoQueAnota()
+    marcar_completos(memoria)
+    resultado, _, log = rodada(fonte, tmp_path, memoria)
+    (resumo,) = [r for r in resultado["modalidades"] if r["modalidade"] == primeira]
+    # as páginas 1 e 2 foram para o banco e para o cursor, em vez de se perderem com a queda na página 3
+    assert (resumo["paginas"], resumo["novos"], resumo["publicacoes"], resumo["fim"]) == (2, 100, 100, False)
+    assert "pagina 3" in resumo["erro"] and "releitura" not in resumo
+    assert cursor_de(tmp_path, primeira)["pagina"] == 2
+    assert len([linha for linha in memoria.linhas if linha["modalidade"] == primeira]) == 100
+    # a rodada que andou não termina como erro, e as outras modalidades foram lidas até o fim
+    assert resultado["erros"] == [] and resultado["publicacoes"] == 100
+    assert all(r["fim"] for r in resultado["modalidades"] if r["modalidade"] != primeira)
+    assert [linha["modalidade"] for linha in log if linha.get("erro")] == [primeira]
+
+    # o Portal volta: a rodada seguinte continua da página 2, sem voltar à primeira, e nada falta nem se repete
+    fonte.cai.clear()
+    pedidas_antes = len(fonte.urls)
+    resultado, _, _ = rodada(fonte, tmp_path, memoria)
+    assert resultado["erros"] == [] and all(r["fim"] for r in resultado["modalidades"])
+    pedidas = paginas_pedidas(fonte, primeira, HOJE.replace("-", ""), pedidas_antes)
+    assert pedidas == [2, 3, 4, 5]
+    assert cursor_de(tmp_path, primeira)["pagina"] == 5
+    assert len(memoria.linhas) == 240 and len({linha["chave_origem"] for linha in memoria.linhas}) == 240
+
+
+def test_o_portal_fora_desde_a_primeira_pagina_continua_erro_da_rodada_e_nao_grava_cursor(tmp_path):
+    primeira = laco.ordem_da_rodada(laco.MODALIDADES_OUTRAS, AGORA)[0]
+    itens = [aviso(n, primeira) for n in range(60)]
+    fonte, memoria = FontePorModalidadeQueCai(itens, cai={(primeira, 1)}), BancoQueAnota()
+    marcar_completos(memoria)
+    resultado, _, _ = rodada(fonte, tmp_path, memoria)
+    # sem nenhuma página lida não há o que gravar: o erro sobe como antes, e as outras modalidades continuam
+    assert len(resultado["erros"]) == 1 and resultado["erros"][0].startswith(f"modalidade {primeira}: PNCP publicacao")
+    assert cursor_de(tmp_path, primeira) is None and memoria.linhas == []
+    assert sorted(r["modalidade"] for r in resultado["modalidades"]) == sorted(set(laco.MODALIDADES_OUTRAS) - {primeira})
+
+
+def test_a_conferencia_dos_30_dias_guarda_o_lote_parcial_quando_o_portal_cai_e_continua_da_pagina_gravada(tmp_path):
+    fechado = "2026-12-01"
+    itens = [aviso(n, 6, fechado) for n in range(600)]  # 12 páginas de 50 num dia fechado, e a página 4 responde 503
+    fonte, memoria = FontePorModalidadeQueCai(itens, cai={(6, 4)}), BancoQueAnota()
+    marcar_completos(memoria, (6, fechado))
+    resultado, _, _ = rodada(fonte, tmp_path, memoria)
+    (do_pregao,) = [r for r in resultado["modalidades"] if r["modalidade"] == 6]
+    releitura = do_pregao["releitura"]
+    # as páginas 1 a 3 do lote de 10 foram gravadas e viraram cursor, e a página 4 ganhou as 2 tentativas a mais
+    assert (releitura["publicacoes"], releitura["novas_tentativas"], releitura["dias"]) == (150, 2, [fechado])
+    assert "pagina 4" in releitura["erro"] and resultado["erros"] == []
+    guardado = arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_releitura("publicacao", 6))
+    assert guardado["cursores"][fechado]["pagina"] == 3
+    (linha,) = [linha for linha in memoria.ler_leituras("pncp", "compra/6", fechado) if linha["dia"] == fechado]
+    assert (linha["total_fonte"], laco.completo(linha)) == (600, False)
+
+    # o Portal volta: a conferência seguinte continua da página 3, sem voltar à primeira, e o dia fecha inteiro
+    fonte.cai.clear()
+    pedidas_antes = len(fonte.urls)
+    resultado, _, _ = rodada(fonte, tmp_path, memoria)
+    (do_pregao,) = [r for r in resultado["modalidades"] if r["modalidade"] == 6]
+    assert do_pregao["releitura"]["erro"] is None and do_pregao["releitura"]["dias"] == [fechado]
+    assert paginas_pedidas(fonte, 6, fechado.replace("-", ""), pedidas_antes) == list(range(3, 13))
+    guardado = arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_releitura("publicacao", 6))
+    assert fechado not in guardado["cursores"] and fechado in guardado["relidos"]
+    (linha,) = [linha for linha in memoria.ler_leituras("pncp", "compra/6", fechado) if linha["dia"] == fechado]
+    assert laco.completo(linha)
+    assert len(memoria.linhas) == 600 and len({linha["chave_origem"] for linha in memoria.linhas}) == 600
