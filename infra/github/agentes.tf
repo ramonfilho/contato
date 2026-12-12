@@ -98,7 +98,25 @@ resource "aws_iam_user_policy" "agentes_leitura_da_carga" {
 # abaixo vieram da resposta da própria AWS à chamada negada (o Haiku 4.5) e da documentação pública (o Sonnet 4.5), e
 # o primeiro uso depois de aplicada é conferir os dois na lista.
 #
-# A política não cria, muda nem apaga recurso. O que ela gasta é o uso do modelo, cobrado por pedaço de texto.
+# A política não cria, muda nem apaga recurso da captação. O que ela gasta é o uso do modelo, cobrado por pedaço de
+# texto.
+#
+# A assinatura do modelo (12/12/2026): o primeiro uso de um modelo de terceiro no Bedrock aceita, em nome da conta, a
+# oferta dele no AWS Marketplace (a loja da AWS), e a AWS exige de quem faz essa primeira chamada as ações da loja. Em
+# 11/12/2026 às 21:38 a chamada mínima ao Claude Haiku 4.5 voltou negada por falta de aws-marketplace:ViewSubscriptions
+# e aws-marketplace:Subscribe. A declaração AssinaturaDoModeloSoPeloBedrock dá as três ações da loja só quando o
+# pedido chega à loja pelo Bedrock (aws:CalledViaLast), como na política gerenciada AmazonBedrockLimitedAccess, da
+# AWS. O perfil não assina nada direto na loja, e a assinatura só nasce de uma chamada a um dos modelos da variável
+# abaixo, porque a chamada continua presa a eles. A descrição da política fica como está: mudá-la faria o Terraform
+# apagar e recriar a política.
+#
+# A cota do Bedrock (12/12/2026): com a assinatura resolvida, a chamada mínima ao Claude Haiku 4.5 voltou três vezes,
+# das 08:42 às 08:49, com "ThrottlingException: Too many tokens per day", e a leitura da cota pelo perfil agentes foi
+# negada pelo teto. As declarações CotaDoBedrockLerEPedir e CotaDeQualquerServicoSoLer dão ao perfil ler o valor
+# aplicado de cada cota do Service Quotas (o serviço da AWS que guarda o limite de cada conta) e pedir aumento, com o
+# pedido preso ao Bedrock pela chave servicequotas:service. Só GetServiceQuota,
+# ListRequestedServiceQuotaChangeHistoryByQuota e RequestServiceQuotaIncrease aceitam essa chave (referência de ações
+# do Service Quotas, lida em 12/12/2026), e por isso as outras seis leituras vão sem condição.
 
 variable "modelos_do_agente" {
   description = "Os modelos de linguagem que o perfil agentes chama, pelo identificador do Bedrock sem o prefixo do perfil de inferência."
@@ -142,6 +160,29 @@ resource "aws_iam_policy" "agentes_modelo_de_linguagem" {
         Action    = ["bedrock:InvokeModel"],
         Resource  = local.modelos_base,
         Condition = { StringLike = { "bedrock:InferenceProfileArn" = local.perfis_de_inferencia } }
+      },
+      {
+        # As ações da loja da AWS que a primeira chamada a um modelo de terceiro exige, só quando o pedido chega à
+        # loja pelo Bedrock. Sem a condição, o perfil assinaria qualquer produto da loja.
+        Sid       = "AssinaturaDoModeloSoPeloBedrock", Effect = "Allow",
+        Action    = ["aws-marketplace:Subscribe", "aws-marketplace:ViewSubscriptions", "aws-marketplace:Unsubscribe"],
+        Resource  = "*",
+        Condition = { StringEquals = { "aws:CalledViaLast" = "bedrock.amazonaws.com" } }
+      },
+      {
+        # A cota do Bedrock: ler o valor aplicado, o histórico de pedidos dela e pedir aumento. Só estas três ações do
+        # Service Quotas aceitam a chave servicequotas:service, e a condição as prende ao Bedrock.
+        Sid       = "CotaDoBedrockLerEPedir", Effect = "Allow",
+        Action    = ["servicequotas:GetServiceQuota", "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota", "servicequotas:RequestServiceQuotaIncrease"],
+        Resource  = "*",
+        Condition = { StringEquals = { "servicequotas:service" = "bedrock" } }
+      },
+      {
+        # As leituras de cota que não aceitam a chave servicequotas:service (a lista de serviços, a lista de cotas de
+        # um serviço, os valores padrão, um pedido pelo identificador e o histórico geral de pedidos). Só leitura.
+        Sid      = "CotaDeQualquerServicoSoLer", Effect = "Allow",
+        Action   = ["servicequotas:ListServices", "servicequotas:ListServiceQuotas", "servicequotas:ListAWSDefaultServiceQuotas", "servicequotas:GetAWSDefaultServiceQuota", "servicequotas:GetRequestedServiceQuotaChange", "servicequotas:ListRequestedServiceQuotaChangeHistory"],
+        Resource = "*"
       },
     ]
   })

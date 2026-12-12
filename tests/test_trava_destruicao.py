@@ -158,9 +158,13 @@ def test_papel_do_github_so_aceita_o_repositorio_na_main_e_nao_apaga():
     variaveis = (RAIZ / "infra" / "github" / "variables.tf").read_text(encoding="utf-8")
     assert 'default     = "ramonfilho/contato"' in variaveis
     assert 'default     = "main"' in variaveis
-    # Das ações que apagam, o papel só tem a revisão antiga da definição de tarefa e a trava do estado.
-    apagam = [linha.strip() for linha in texto.splitlines() if "Delete" in linha or "Deregister" in linha]
-    assert len(apagam) == 2
+    # Das ações que apagam, o papel só tem a revisão antiga da definição de tarefa, a trava do estado da carga e,
+    # desde que a publicação aplica a pasta infra/github, a trava do estado dela e a versão antiga de uma política.
+    apagam = [linha.strip() for linha in texto.splitlines()
+              if ("Delete" in linha or "Deregister" in linha) and not linha.strip().startswith("#")]
+    assert len(apagam) == 4
+    assert sum("s3:DeleteObject" in linha for linha in apagam) == 2
+    assert sum("iam:DeletePolicyVersion" in linha for linha in apagam) == 1
     assert any("ecs:DeregisterTaskDefinition" in linha for linha in apagam)
     assert any("s3:DeleteObject" in linha and "TravaDoEstado" in linha for linha in apagam)
 

@@ -158,3 +158,9 @@ resource "aws_cloudwatch_log_resource_policy" "eventos_no_log" {
   policy_name     = "${var.prefixo}-eventos-no-log"
   policy_document = data.aws_iam_policy_document.eventos_no_log.json
 }
+
+# O teto de permissão dos papéis da carga (permissions boundary), criado pelo administrador no infra/github/teto.tf.
+# Todo papel carga-mapa-* leva este teto: a publicação é recusada pela AWS quando escreve política num papel sem ele.
+locals {
+  teto_dos_servicos = "arn:aws:iam::${local.conta}:policy/captacao-teto-dos-servicos"
+}
