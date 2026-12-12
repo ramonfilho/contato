@@ -206,6 +206,24 @@ O passo que chama o modelo para cada contrato achado ainda não existe.
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 
+### 1.8 O download do arquivo do Tribunal de Contas de Minas, pelo Mac
+
+O portal de dados abertos do Tribunal de Contas de Minas põe um teste de robô na entrada (o quadro "AUTENTICANDO"), e
+por isso o download sai do Safari do Ramon, no Mac, numa janela de trabalho minimizada, por um programa sem modelo de
+linguagem. Cada arquivo é um pacote do estado inteiro, com um arquivo por cidade (853).
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O programa de download | Abre uma aba do portal na janela de trabalho, espera o quadro sumir sozinho por até 60 segundos e baixa os contratos do ano corrente e do anterior, os contratos de 2022 a 2024 uma vez só, e a lista de órgãos dos dois anos. Confere o tamanho contra o que a página informou, o fim do arquivo e a contagem de 853 arquivos, e grava tudo em `~/sistemas/venda/tce_mg/dt=<dia>/`, com um `manifesto.json`. A pasta fica fora do git. | `contato/jobs/tce_download.py` |
+| As paradas | Quando o quadro não some em 60 segundos, ou volta no meio da rodada, o programa para com a aba parada, sem clicar, sem recarregar e sem tentar de novo no dia. Recusa do site (403, 429 ou "Request Rejected") trava as rodadas seguintes até alguém rodar o programa com `--libera`. Ele espera 5 segundos entre um pedido e outro e entra no portal uma vez por dia. | `contato/jobs/tce_download.py` |
+| O ritmo | A rodada só entra no portal a partir de 28 dias da última carga boa. O estado fica em `~/sistemas/venda/tce_mg/estado.json`, e a rodada interrompida continua do arquivo em que parou, sem entrar de novo. | `contato/jobs/tce_download.py` |
+| O aviso | A parada, ou o atraso de 31 dias (com a nota de e-mail aos 35), vira até 3 linhas em `~/.claude/avisos/ativos.json`. O lembrete de turno do Claude Code no Mac (fora deste repositório) lê esse arquivo e mostra as linhas só no chat do Escritório. | `contato/jobs/tce_download.py` |
+| A agenda, desligada | A tarefa do launchd que chamaria o programa todo dia às 10:00 está escrita e não está carregada. Ela só liga quando o envio à nuvem existir. | `launchd/desligados/com.bringdata.venda-tce-download.plist` |
+| Os testes | 15 testes rodam o programa contra um portal de mentira: o quadro que não some, o quadro que some sozinho, o quadro que volta no meio, a recusa, o arquivo cortado, o arquivo que a tela não tem e o aviso de até 3 linhas. | `tests/test_tce_download.py` |
+
+Em 11/12/2026 o programa rodou uma vez de verdade, com uma entrada só no portal: o quadro sumiu sozinho em 2,4 segundos,
+sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-11/`.
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
@@ -271,7 +289,8 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
    em 16/11/2026.
 10. **Um programa que aja no aviso `compra.aberta`.** O aviso sai a cada compra aberta e só vai para o log.
 11. **Leitor de contrato em outras fontes.** Diário oficial, portal de transparência e tribunal de contas não têm leitor
-    de contrato. A única fonte de compra é o Portal Nacional.
+    de contrato. A única fonte de compra é o Portal Nacional. O arquivo de contratos do Tribunal de Contas de Minas é
+    baixado no Mac desde 11/12/2026 (lista 1.8), e nenhum programa lê esse arquivo nem grava as linhas dele no banco.
 12. **A nota de prioridade e a onda de cada cidade.** As colunas `nota` e `onda` da tabela `municipio` existem e
     estavam vazias nas 5.571 cidades em 08/12/2026.
 13. **A conferência dos termos pelo Ramon.** Os 111 termos do catálogo entraram como sugestão de programa, com
@@ -315,6 +334,16 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 21. **A publicação num comando só rodando sem ninguém chamar.** O `scripts/publica.py` roda no Mac, quando alguém
     chama. Nenhum workflow chama o programa depois do merge, e ele não roda o recálculo das marcas nem confere a
     função reserva.
+22. **O envio do arquivo do Tribunal de Contas de Minas à nuvem.** O programa da lista 1.8 grava só na pasta do Mac. O
+    passo de envio existe como função separada e está desligado (`ENVIO_LIGADO = False`), e o lugar do arquivo na nuvem
+    ainda não foi criado.
+23. **A agenda do download do Tribunal ligada.** A tarefa do launchd está em `launchd/desligados/` e não foi
+    carregada. Ainda não foi conferido se o Safari aceita o comando do programa quando quem chama é o launchd, em vez
+    do Terminal. O aviso por e-mail aos 35 dias de atraso também não existe: o programa só escreve a linha do aviso.
+24. **O que o download do Tribunal não teve testado de verdade.** A criação de uma janela de trabalho nova, para o dia
+    em que a janela anotada não existir mais, nunca rodou no Safari. O teste que reprovaria um comando de trazer janela
+    para a frente no texto do programa não foi escrito, porque a guarda de foco do Mac barra o arquivo que lista esses
+    comandos. O teste que existe confere só que o comando termina minimizando a janela.
 
 ## 3. Como o teste segura este documento
 

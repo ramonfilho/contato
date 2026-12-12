@@ -1,0 +1,938 @@
+"""Download mensal dos pacotes do Tribunal de Contas de Minas pela aba do Safari, no Mac (sem modelo de linguagem).
+
+    python -m contato.jobs.tce_download --instancia venda            a rodada do launchd (scripts/rodada.sh)
+    python -m contato.jobs.tce_download --instancia venda --situacao só mostra o estado local
+
+O portal de dados abertos (https://dadosabertos.tce.mg.gov.br/) só entrega o arquivo depois do teste de robô da
+entrada, que no Safari passou sozinho nas entradas medidas em 10/12 e 11/12/2026. O programa abre a aba na janela de
+trabalho minimizada (o id vem do janelas.json do empregabilidade), espera o quadro "AUTENTICANDO" sumir, chega à tela
+do pacote "Todos Municípios" pelo caminho de uma pessoa, e baixa Contratos e Órgão do ano corrente e do anterior. Os
+Contratos de 2022 a 2024 entram uma vez só. O Safari minimizado não grava na pasta Downloads, então o clique de salvar
+é segurado, a própria página busca o arquivo com o token dela, e o programa lê o arquivo da memória da página em
+pedaços. O token nunca sai da página: o programa só guarda o endereço sem os parâmetros.
+
+Regra dura do teste de robô. O programa só espera, até 60 segundos, o quadro sumir sozinho. Ele nunca clica no quadro,
+nunca lê o que há dentro dele, nunca recarrega a página e nunca tenta de novo no mesmo dia. Se o quadro fica, ou volta
+no meio da rodada, a aba fica parada nesse ponto, a situação vira "parou_no_teste_de_robo" e o aviso é gravado. A
+rodada de outro dia só lê a aba: com o quadro na tela ela sai sem tocar em nada, e sem o quadro ela continua dali.
+Recusa do site (403, 429 ou a página "Request Rejected") para a rodada na hora, e nenhuma rodada tenta de novo até
+alguém liberar com --libera.
+
+Ritmo de gente: um pedido por vez, pausa de 5 a 7 segundos entre os passos, uma entrada no portal por dia.
+
+Foco: todo comando que toca a janela guarda se ela estava minimizada e a devolve assim no mesmo comando, e nenhum
+comando traz janela ou aba para a frente (a guarda de foco do Claude não enxerga tarefa do launchd, e a regra depende deste código).
+
+O que sai. Os arquivos ficam em ~/sistemas/<instancia>/tce_mg/dt=AAAA-MM-DD/ (fora de repositório), cada um conferido
+no tamanho e no fim do zip (em 11/12/2026 um download veio cortado, sem o índice do fim), com o manifesto.json ao lado.
+O estado fica em ~/sistemas/<instancia>/tce_mg/estado.json, e o aviso que o lembrete do chat lê fica em
+~/.claude/avisos/ativos.json. O envio à nuvem é um passo separado e está desligado, porque o destino ainda não existe.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime
+import hashlib
+import io
+import json
+import os
+import random
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+NOME = "tce_download"
+ENTRADA = "https://dadosabertos.tce.mg.gov.br/"
+HOST = "dadosabertos.tce.mg.gov.br"
+MARCA = "captacao:tcemg"
+TODOS = "Todos Municípios"
+JANELAS = Path(os.environ.get("TCE_JANELAS") or Path.home() / "Desktop/empregabilidade/estrategia/janelas.json")
+AVISOS = Path(os.environ.get("TCE_AVISOS") or Path.home() / ".claude/avisos/ativos.json")
+CHAVE_AVISO = "tce_mg_download"
+DIAS_TENTA = 28        # a tarefa tenta todo dia a partir de 28 dias do último arquivo bom
+DIAS_AVISA = 31        # o chat avisa aos 31 dias (ou na primeira parada)
+DIAS_EMAIL = 35        # o e-mail sai da nuvem aos 35 dias, e não é enviado por este programa
+ESPERA_QUADRO_S = 60   # espera do teste de robô sumir sozinho
+PAUSA_S = 5.0
+TENTATIVAS_ARQUIVO = 3
+ESPERA_ARQUIVO_S = 600
+PEDACO = 2 * 1024 * 1024
+MEMBROS_CONTRATO = 853  # um zip por município de Minas dentro do pacote de Contratos
+PISO_TAMANHO = 0.90
+ANOS_ANTIGOS = (2022, 2023, 2024)
+ENVIO_LIGADO = False   # o destino na nuvem ainda não existe (s3://carga-mapa-.../bruto/tce_mg/dt=AAAA-MM-DD/)
+LINHA_DA_CATEGORIA = {"contrato": "^contratos?$", "orgao": "^[oó]rg[aã]os?$"}
+MAX_LINHAS_AVISO = 3
+
+APPLESCRIPT = '''
+on run argv
+	set w to (item 1 of argv) as integer
+	set modo to item 2 of argv
+	set alvo to item 3 of argv
+	tell application "Safari"
+		if not (exists window id w) then return "min=sem|@@SEM_JANELA@@"
+		set eraMin to miniaturized of window id w
+		set r to "@@SEM_ABA@@"
+		try
+			set aba to 0
+			repeat with i from 1 to (count of tabs of window id w)
+				set u to URL of tab i of window id w
+				if u is not missing value then
+					if (u contains alvo) or (u contains "TCEMG-proxy-web") then
+						set aba to i
+						exit repeat
+					end if
+				end if
+			end repeat
+			if modo is "abre" then
+				if aba is 0 then
+					make new tab at end of tabs of window id w with properties {URL:(item 4 of argv)}
+					set r to "nova"
+				else
+					set URL of tab aba of window id w to (item 4 of argv)
+					set r to "navegada"
+				end if
+			else if modo is "js" then
+				if aba is not 0 then
+					set codigo to read POSIX file (item 4 of argv) as «class utf8»
+					set x to do JavaScript codigo in tab aba of window id w
+					if x is missing value then
+						set r to "@@SEM@@"
+					else
+						set r to x as text
+					end if
+				end if
+			else if modo is "acha" then
+				if aba is not 0 then set r to "tem"
+			else if modo is "minimiza" then
+				set r to "ok"
+			end if
+		on error e
+			set r to "@@ERRO@@" & e
+		end try
+		set m to "aberta"
+		if eraMin or (modo is "minimiza") then
+			if not (miniaturized of window id w) then set miniaturized of window id w to true
+			set m to (miniaturized of window id w) as text
+		end if
+		return "min=" & m & "|" & r
+	end tell
+end run
+'''
+
+# Janela de trabalho nova, só quando a do janelas.json não existe mais (regra de 24/09/2026): nasce minimizada no
+# mesmo comando, e o id vem da diferença com os ids que já existiam.
+APPLESCRIPT_JANELA = '''
+on run argv
+	tell application "Safari"
+		set antes to id of windows
+		make new document with properties {URL:(item 1 of argv)}
+		set novo to 0
+		repeat with j in windows
+			if antes does not contain (id of j) then set novo to id of j
+		end repeat
+		if novo is not 0 then set miniaturized of window id novo to true
+		return novo
+	end tell
+end run
+'''
+
+JS_TELA = r'''/*TELA*/
+var q=function(s){ return !!document.querySelector(s); };
+var corpo=document.body?document.body.innerText:'';
+var ap=document.querySelector('app-public'); var t=ap?ap.innerText:'';
+var l=document.querySelector('p-dropdown[formcontrolname=descExercicio] .p-dropdown-label');
+var c=window.__tce||null;
+JSON.stringify({host:location.host, hash:location.hash.slice(0,120), titulo:document.title.slice(0,60), carregando:(!document.body||location.host===''),
+ capt:Array.from(document.querySelectorAll('iframe')).filter(function(f){ return String(f.src).indexOf('captcha')>-1; }).length,
+ aut:(corpo.indexOf('AUTENTICANDO')>-1), rej:(corpo.indexOf('Request Rejected')>-1),
+ cartao:q('#cliqueJurisdicionado'), contratos:q('#cliqueContratos'), municipio:q('p-dropdown[formcontrolname=municipio]'),
+ pacote:(t.indexOf('TODOS OS MUNIC')>-1), ano:(l?l.textContent.trim():null),
+ linhas:Array.from(document.querySelectorAll('tr')).map(function(r){ return r.innerText.replace(/\s+/g,' ').trim().slice(0,70); }).filter(function(x){ return x; }).slice(0,30),
+ ganchos:!!c, xhr:(c?c.xhr.slice(-20):[]), agora:Date.now()})
+'''
+
+JS_GANCHOS = r'''/*GANCHOS*/
+(function(){
+  if(window.__tce){ return 'ja'; }
+  var c={full:null,xhr:[],pac:null,fst:null,ferr:null,fct:null,ch:null,ab:null}; window.__tce=c;
+  try{ window.name='MARCA'; sessionStorage.setItem('marca','MARCA'); }catch(e){}
+  var pega=function(u){ u=String(u||''); if(u.indexOf('baixarArquivoPct')>-1){ c.full=u; return true; } return false; };
+  window.open=function(u){ pega(u); return null; };
+  var k=HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click=function(){ var h=String(this.href||''); if(pega(h)){ return; }
+    if(h.indexOf('blob:')===0 || (h && h.indexOf('#')<0)){ return; } return k.apply(this,arguments); };
+  var od=HTMLAnchorElement.prototype.dispatchEvent;
+  HTMLAnchorElement.prototype.dispatchEvent=function(ev){ var h=String(this.href||'');
+    if(ev && ev.type==='click' && (pega(h) || (h.indexOf('blob:')===0 && this.download))){ return true; } return od.apply(this,arguments); };
+  var limpa=function(u){ return String(u).split('?')[0].replace(/^https?:\/\/[^\/]+/,'').slice(-90); };
+  var xo=XMLHttpRequest.prototype.open, xs=XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open=function(m,u){ try{ this.__u=String(u); }catch(e){} return xo.apply(this,arguments); };
+  XMLHttpRequest.prototype.send=function(){ var x=this; try{ x.addEventListener('loadend',function(){ try{ c.xhr.push({u:limpa(x.__u||''),st:x.status,t:Date.now()}); if(c.xhr.length>60){ c.xhr.shift(); } }catch(e){} }); }catch(e){} return xs.apply(this,arguments); };
+  return 'ok';
+})();
+'''.replace("MARCA", MARCA)
+
+JS_CARTAO = r'''/*CARTAO*/
+var e=document.querySelector(SELETOR);
+var r='SEM'; if(e){ e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window})); r='ok'; } r
+'''
+
+JS_ABRE_CAIXA = r'''/*CAIXA*/
+Array.from(document.querySelectorAll('.p-dropdown-panel')).forEach(function(e){ e.textContent=''; });
+var d=document.querySelector('p-dropdown[formcontrolname=CONTROLE] .p-dropdown');
+var r='SEM_CAIXA'; if(d){ d.click(); r='ok'; } r
+'''
+
+JS_ESCOLHE = r'''/*ESCOLHE*/
+var alvo=ALVO;
+var norm=function(s){ return String(s).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); };
+var its=Array.from(document.querySelectorAll('p-dropdown[formcontrolname=CONTROLE] .p-dropdown-item'));
+if(!its.length){ its=Array.from(document.querySelectorAll('.p-dropdown-panel .p-dropdown-item')); }
+var m=its.filter(function(e){ return e.textContent.trim()===alvo; });
+if(!m.length){ m=its.filter(function(e){ return norm(e.textContent)===norm(alvo); }); }
+var r='NAO_ACHOU '+its.length;
+if(m.length){ var e=m[m.length-1]; e.click(); r='ok '+e.textContent.trim(); }
+r
+'''
+
+JS_PROSSEGUIR = r'''/*PROSSEGUIR*/
+var b=Array.from(document.querySelectorAll('button')).filter(function(e){ return e.textContent.trim()==='PROSSEGUIR'; });
+var r='SEM'; if(b.length){ b[0].click(); r='ok'; } r
+'''
+
+JS_BAIXAR = r'''/*BAIXAR*/
+var c=window.__tce; c.full=null; var re=new RegExp(PADRAO,'i');
+var linhas=Array.from(document.querySelectorAll('tr')).filter(function(r){ var k=r.querySelector('td'); return k && re.test(k.textContent.trim()); });
+var r='SEM_LINHA';
+if(linhas.length){ var L=linhas[linhas.length-1];
+  var bs=Array.from(L.querySelectorAll('button, a, [role=button], span, div, i')).filter(function(e){ return /^baixar/i.test(e.textContent.trim()); });
+  var b=bs.filter(function(e){ return e.tagName==='BUTTON'||e.tagName==='A'; })[0]||bs[bs.length-1];
+  if(!b){ r='SEM_BOTAO'; } else { b.click(); r='ok '+L.innerText.replace(/\s+/g,' ').slice(0,70); } }
+r
+'''
+
+JS_ENDERECO = "/*ENDERECO*/ var c=window.__tce; var r=(c.full?String(c.full).split('?')[0]:''); r"
+
+JS_BUSCA = r'''/*BUSCA*/
+var c=window.__tce; c.fst=null; c.ferr=null; c.fct=null; c.pac=null; c.ch=null; var u=c.full; c.full=null;
+c.ab=new AbortController();
+fetch(u,{signal:c.ab.signal}).then(function(r){ c.fst=r.status; c.fct=String(r.headers.get('content-type'))+' | '+String(r.headers.get('content-length')); return r.blob(); }).then(function(b){ c.pac=b; }).catch(function(e){ c.ferr=String(e).slice(0,200); });
+'ok'
+'''
+
+JS_ANDAMENTO = ("/*ANDAMENTO*/ var c=window.__tce||null; JSON.stringify(c?{g:true,fst:c.fst,ferr:c.ferr,fct:c.fct,"
+                "tam:(c.pac?c.pac.size:null)}:{g:false})")
+JS_DESISTE = "/*DESISTE*/ var c=window.__tce; try{ if(c.ab){ c.ab.abort(); } }catch(e){} c.pac=null; c.ch=null; 'ok'"
+JS_PEDACO = ("/*PEDACO*/ var c=window.__tce; c.ch=null; var fr=new FileReader(); "
+             "fr.onload=function(){ c.ch=String(fr.result).split(',')[1]||''; }; fr.onerror=function(){ c.ch='@@ERRO@@'; }; "
+             "fr.readAsDataURL(c.pac.slice(%d,%d)); 'ok'")
+JS_LE_PEDACO = "/*LE_PEDACO*/ var c=window.__tce; var r=(c.ch===null?'@@ESPERA@@':c.ch); r"
+JS_SOLTA = "/*SOLTA*/ var c=window.__tce; c.pac=null; c.ch=null; 'ok'"
+
+
+class Parada(Exception):
+    """A rodada para aqui. situacao é a chave gravada no estado, e motivo é a frase do aviso."""
+
+    def __init__(self, situacao: str, motivo: str):
+        super().__init__(f"{situacao}: {motivo}")
+        self.situacao, self.motivo = situacao, motivo
+
+
+class AbaMorta(Parada):
+    def __init__(self, motivo: str):
+        super().__init__("aba_perdida", motivo)
+
+
+class Relogio:
+    """O tempo e a espera num lugar só, para o teste trocar por um relógio de mentira."""
+
+    def agora(self) -> float:
+        return time.time()
+
+    def dorme(self, segundos: float) -> None:
+        time.sleep(segundos)
+
+    def pausa(self, base: float = PAUSA_S) -> None:
+        self.dorme(base + random.uniform(0, 2))
+
+
+class Aba:
+    """A aba do portal na janela de trabalho do Safari, achada pelo endereço e nunca pela posição."""
+
+    def __init__(self, janela: int):
+        self.janela = int(janela)
+        fd, self.tmp = tempfile.mkstemp(suffix=".js")
+        os.close(fd)
+        self.ultimo_min = ""
+
+    def _roda(self, modo: str, extra: str = "", limite: int = 90) -> str:
+        p = subprocess.run(["osascript", "-", str(self.janela), modo, HOST, extra], input=APPLESCRIPT,
+                           capture_output=True, text=True, encoding="utf-8", timeout=limite)
+        if p.returncode != 0:
+            raise AbaMorta("osascript falhou: " + p.stderr.strip()[:300])
+        saida = p.stdout[:-1] if p.stdout.endswith("\n") else p.stdout
+        cabeca, _, resto = saida.partition("|")
+        self.ultimo_min = cabeca
+        if cabeca == "min=false" and modo != "minimiza":  # a janela saiu do Dock e não voltou: um minimize de reserva
+            time.sleep(1)
+            self._roda("minimiza")
+        if resto == "@@SEM_JANELA@@":
+            raise AbaMorta(f"a janela de trabalho {self.janela} não existe no Safari")
+        return resto
+
+    def tem(self) -> bool:
+        return self._roda("acha") == "tem"
+
+    def abre(self, url: str) -> str:
+        r = self._roda("abre", url)
+        if r not in ("nova", "navegada"):
+            raise AbaMorta("não deu para abrir o portal na janela de trabalho: " + r[:200])
+        return r
+
+    def js(self, codigo: str, limite: int = 90) -> str:
+        with open(self.tmp, "w", encoding="utf-8") as f:
+            f.write(codigo)
+        r = self._roda("js", self.tmp, limite)
+        if r.startswith("@@ERRO@@") or r in ("@@SEM@@", "@@SEM_ABA@@"):
+            raise AbaMorta("JavaScript sem resposta na aba do portal: " + r[:200])
+        return r
+
+
+def agora_txt() -> str:
+    return time.strftime("%d/%m/%Y %H:%M:%S")
+
+
+def diz(texto: str) -> None:
+    print(f"{agora_txt()} [{NOME}] {texto}", flush=True)
+
+
+# ---------------------------------------------------------------- estado, aviso e a conta dos dias
+
+def pasta_base(instancia: str) -> Path:
+    return Path(os.environ.get("TCE_PASTA") or Path.home() / "sistemas" / instancia / "tce_mg")
+
+
+def carrega_estado(base: Path) -> dict:
+    try:
+        return json.loads((base / "estado.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"situacao": "nunca_rodou", "ultimo_bom": None, "antigos_ok": False, "tamanhos_bons": {}}
+
+
+def grava_estado(base: Path, st: dict) -> None:
+    base.mkdir(parents=True, exist_ok=True)
+    tmp = base / "estado.json.tmp"
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, base / "estado.json")
+
+
+def dias_desde(ultimo_bom: str | None, hoje: datetime.date) -> int | None:
+    if not ultimo_bom:
+        return None
+    return (hoje - datetime.date.fromisoformat(ultimo_bom)).days
+
+
+def deve_rodar(st: dict, hoje: datetime.date) -> bool:
+    """A janela abre aos 28 dias do último arquivo bom. Sem arquivo bom nenhum, roda."""
+    dias = dias_desde(st.get("ultimo_bom"), hoje)
+    return dias is None or dias >= DIAS_TENTA
+
+
+def linhas_da_parada(situacao: str, motivo: str, janela: int | None, quando: str) -> list[str]:
+    """As linhas do aviso de parada, no formato do pedido de ação: o que foi tentado, onde travou, navegador, janela,
+    aba e link. Nunca passam de 3."""
+    abre = ("Aviso do Escritório (outra sessão ignora, e a do Escritório repete em uma linha no bloco de estado de "
+            "toda resposta, até o aviso sumir): o download mensal do Tribunal de Contas de Minas parou em " + quando)
+    if situacao == "parou_no_teste_de_robo":
+        return [
+            f"{abre} no teste de robô do portal ({motivo}), e nada foi clicado nem recarregado.",
+            f"O passo é do Ramon: no Safari, na janela de trabalho minimizada no Dock (id {janela}), aba \"DADOS "
+            f"ABERTOS\", resolver o quadro do teste que aparece debaixo de AUTENTICANDO, em {ENTRADA} .",
+            "Depois disso a tarefa continua sozinha na rodada do dia seguinte, sem recarregar a página.",
+        ]
+    if situacao == "recusa_do_site":
+        return [
+            f"{abre} por recusa do site ({motivo}).",
+            "Nenhuma rodada tenta de novo sozinha. Uma sessão lê o log em ~/sistemas/venda/logs/ e só libera com "
+            "python -m contato.jobs.tce_download --instancia venda --libera depois de entender a recusa.",
+        ]
+    return [
+        f"{abre} ({situacao}: {motivo}).",
+        "A tarefa tenta de novo na rodada do dia seguinte. Se parar de novo, uma sessão conserta o programa "
+        "contato/jobs/tce_download.py pelo log em ~/sistemas/venda/logs/.",
+    ]
+
+
+def linhas_do_atraso() -> list[str]:
+    """O texto do atraso leva {dias} e {data}, que o lembrete do chat preenche na hora de cada mensagem."""
+    return [
+        "Aviso do Escritório (outra sessão ignora, e a do Escritório repete em uma linha no bloco de estado de toda "
+        "resposta, até o aviso sumir): o último arquivo bom do Tribunal de Contas de Minas é de {data}, há {dias} "
+        f"dias. A tarefa do Mac tenta do dia {DIAS_TENTA} ao {DIAS_EMAIL - 1}, e o e-mail sai aos {DIAS_EMAIL}.",
+        "Conferir se a tarefa com.bringdata.venda-tce-download está carregada, se o Mac ficou ligado com o Safari "
+        "aberto, e o log em ~/sistemas/venda/logs/.",
+    ]
+
+
+def grava_aviso(st: dict, janela: int | None = None, caminho: Path | None = None) -> dict:
+    """Escreve a entrada do Tribunal no arquivo de avisos que o lembrete do chat lê. A parada sai na hora, e o atraso
+    é calculado pelo lembrete a cada mensagem, pela data do último arquivo bom."""
+    caminho = caminho or AVISOS
+    try:
+        tudo = json.loads(caminho.read_text(encoding="utf-8"))
+        if not isinstance(tudo.get("avisos"), dict):
+            raise ValueError
+    except (OSError, ValueError, AttributeError):
+        tudo = {"versao": 1, "avisos": {}}
+    parada = None
+    if st.get("situacao") not in ("carga_boa", "em_andamento", "nunca_rodou", "fora_da_janela"):
+        parada = {"quando": st.get("quando"),
+                  "linhas": linhas_da_parada(st.get("situacao", ""), st.get("motivo", ""), janela,
+                                             st.get("quando") or agora_txt())[:MAX_LINHAS_AVISO]}
+    entrada = {"data_base": st.get("ultimo_bom"), "avisa_aos_dias": DIAS_AVISA,
+               "linhas_atraso": linhas_do_atraso()[:MAX_LINHAS_AVISO], "parada": parada,
+               "gravado_em": agora_txt(), "origem": "contato/jobs/tce_download.py"}
+    tudo["avisos"][CHAVE_AVISO] = entrada
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    tmp = caminho.with_suffix(".tmp")
+    tmp.write_text(json.dumps(tudo, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, caminho)
+    return entrada
+
+
+# ---------------------------------------------------------------- conferência do arquivo
+
+def confere_zip(caminho: Path, cat: str, mensal: bool, tamanho_pagina: int, ultimo_bom: int | None) -> dict:
+    """Confere o arquivo em disco e devolve o inventário. Levanta ValueError com o motivo quando o arquivo não serve:
+    tamanho diferente do que a página recebeu, zip sem o índice do fim, membro corrompido, pacote de Contratos sem os
+    853 municípios (só no download mensal) ou tamanho abaixo de 90% do último arquivo bom do mesmo ano."""
+    tam = caminho.stat().st_size
+    if tam != tamanho_pagina:
+        raise ValueError(f"tamanho em disco {tam} diferente do que a página recebeu {tamanho_pagina}")
+    try:
+        z = zipfile.ZipFile(caminho)
+    except zipfile.BadZipFile as e:
+        raise ValueError(f"zip sem o índice do fim (arquivo cortado): {e}") from e
+    ruim = z.testzip()
+    if ruim:
+        raise ValueError(f"membro corrompido no zip: {ruim}")
+    nomes = z.namelist()
+    inv = {"bytes": tam, "membros": len(nomes), "zips_internos": 0, "linhas_contratos": 0, "linhas_csv": 0}
+    for n in nomes:
+        if n.lower().endswith(".zip"):
+            inv["zips_internos"] += 1
+            try:
+                zi = zipfile.ZipFile(io.BytesIO(z.read(n)))
+                internos = [(m, zi.read(m)) for m in zi.namelist() if m.lower().endswith(".csv")]
+            except zipfile.BadZipFile as e:
+                raise ValueError(f"zip interno ilegível: {n}: {e}") from e
+        elif n.lower().endswith(".csv"):
+            internos = [(n, z.read(n))]
+        else:
+            internos = []
+        for m, bruto in internos:
+            k = max(0, bruto.count(b"\n") - (0 if bruto.endswith(b"\n") or not bruto else -1) - 1)
+            inv["linhas_csv"] += k
+            if m.endswith(".contratos.csv"):
+                inv["linhas_contratos"] += k
+    if cat == "contrato" and mensal and len(nomes) != MEMBROS_CONTRATO:
+        raise ValueError(f"o pacote de Contratos traz {len(nomes)} arquivos, e o esperado são {MEMBROS_CONTRATO}")
+    if ultimo_bom and tam < PISO_TAMANHO * ultimo_bom:
+        raise ValueError(f"tamanho {tam} abaixo de 90% do último arquivo bom do mesmo ano ({ultimo_bom})")
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(bloco)
+    inv["sha256"] = h.hexdigest()
+    return inv
+
+
+# ---------------------------------------------------------------- a tela do portal
+
+def le_tela(aba) -> dict:
+    try:
+        return json.loads(aba.js(JS_TELA))
+    except ValueError as e:
+        raise Parada("tela_mudada", "a aba do portal devolveu uma leitura que não é a esperada") from e
+
+
+def quadro_na_tela(t: dict) -> bool:
+    return bool(t.get("capt") or t.get("aut") or t.get("host") != HOST)
+
+
+def checa(t: dict, desde_ms: int) -> None:
+    """Recusa do site: a rodada para na hora, sem tocar em nada."""
+    if t.get("rej"):
+        raise Parada("recusa_do_site", "a página Request Rejected apareceu")
+    for x in t.get("xhr") or []:
+        if x.get("t", 0) >= desde_ms and x.get("st") in (403, 429):
+            raise Parada("recusa_do_site", f"HTTP {x.get('st')} em {x.get('u', '')}")
+
+
+def tela_livre(aba, rel: Relogio, rodada: dict) -> dict:
+    """Lê a tela no meio da rodada. Com o quadro do teste de volta (o portal refez a entrada sozinho depois de um 401
+    em 10/12/2026), a rodada para na hora, com a aba parada, como manda o item 2 da seção 2.3 do desenho aprovado em
+    11/12/2026 ("se ele volta no meio [...] a tarefa para"). O programa não espera o quadro sumir de novo."""
+    t = None
+    for _ in range(10):
+        try:
+            t = le_tela(aba)
+            break
+        except AbaMorta:
+            rel.dorme(2)
+    if t is None:
+        raise AbaMorta("a aba do portal não respondeu em 10 leituras")
+    checa(t, rodada.get("desde_ms", 0))
+    if quadro_na_tela(t) and not t.get("carregando"):
+        rodada["quadro_voltou"] = rodada.get("quadro_voltou", 0) + 1
+        raise Parada("parou_no_teste_de_robo", "o quadro do teste voltou no meio da rodada")
+    return t
+
+
+def espera_quadro(aba, rel: Relogio, limite: float = ESPERA_QUADRO_S) -> dict:
+    """Só lê a tela, até o quadro do teste sumir sozinho e a entrada do portal aparecer. Nunca clica, nunca recarrega.
+    Devolve os segundos em que o quadro foi visto e em que sumiu."""
+    inicio, visto, t, livres, livre_em = rel.agora(), None, None, 0, 0.0
+    while True:
+        try:
+            t = le_tela(aba)
+        except AbaMorta:
+            t = None  # a página ainda está carregando
+        passou = rel.agora() - inicio
+        if t is not None and not t.get("carregando"):
+            if t.get("rej"):
+                raise Parada("recusa_do_site", "a página Request Rejected apareceu na entrada")
+            if quadro_na_tela(t):
+                livres = 0
+                if visto is None:
+                    visto = round(passou, 1)
+            elif t.get("cartao") or t.get("contratos") or t.get("municipio") or t.get("pacote"):
+                if livres == 0:
+                    livre_em = passou
+                livres += 1
+                if livres >= 2:  # duas leituras seguidas sem o quadro, para não contar o instante antes de ele surgir
+                    return {"visto_s": visto, "sumiu_s": round(livre_em, 1)}
+        if passou >= limite:
+            if t is not None and quadro_na_tela(t):
+                raise Parada("parou_no_teste_de_robo", f"o quadro não sumiu sozinho em {int(limite)} segundos")
+            raise Parada("tela_mudada", f"a entrada do portal não apareceu em {int(limite)} segundos")
+        rel.dorme(2)
+
+
+def seleciona(aba, rel: Relogio, controle: str, alvo: str) -> str:
+    if aba.js(JS_ABRE_CAIXA.replace("CONTROLE", controle)) != "ok":
+        return "SEM_CAIXA"
+    rel.dorme(0.9)
+    cod = JS_ESCOLHE.replace("CONTROLE", controle).replace("ALVO", json.dumps(alvo, ensure_ascii=False))
+    r = aba.js(cod)
+    if r.startswith("NAO_ACHOU 0"):
+        rel.dorme(2)
+        r = aba.js(cod)
+    return r
+
+
+def chega_ao_pacote(aba, rel: Relogio, ano: int, rodada: dict) -> dict:
+    """Leva a aba à tela do pacote "Todos Municípios" no ano pedido, pelo caminho de uma pessoa, decidindo cada passo
+    pelo que a tela mostra: JURISDICIONADO, CONTRATOS, município, ano e PROSSEGUIR."""
+    for _ in range(10):
+        t = tela_livre(aba, rel, rodada)
+        if not t.get("ganchos") and not t.get("carregando"):
+            aba.js(JS_GANCHOS)
+        if "jurisdicionado/download" in (t.get("hash") or "") and t.get("pacote"):
+            if t.get("ano") == str(ano):
+                return t
+            r = seleciona(aba, rel, "descExercicio", str(ano))
+            if not r.startswith("ok"):
+                raise Parada("tela_mudada", f"o ano {ano} não está na caixa da tela do pacote ({r[:60]})")
+            rel.pausa(6)
+        elif t.get("municipio"):
+            r = seleciona(aba, rel, "municipio", TODOS)
+            if not r.startswith("ok"):
+                raise Parada("tela_mudada", f"a opção {TODOS} não está na caixa de município ({r[:60]})")
+            rel.dorme(0.9)
+            r = seleciona(aba, rel, "dscExercicio", str(ano))
+            if not r.startswith("ok"):
+                raise Parada("tela_mudada", f"o ano {ano} não está na caixa de exercício ({r[:60]})")
+            rel.dorme(0.9)
+            if aba.js(JS_PROSSEGUIR) != "ok":
+                raise Parada("tela_mudada", "o botão PROSSEGUIR não está na tela")
+            rel.pausa(6)
+        elif t.get("contratos"):
+            aba.js(JS_CARTAO.replace("SELETOR", json.dumps("#cliqueContratos")))
+            rel.pausa()
+        elif t.get("cartao"):
+            aba.js(JS_CARTAO.replace("SELETOR", json.dumps("#cliqueJurisdicionado")))
+            rel.pausa(6)
+        else:
+            rel.pausa()
+    raise Parada("tela_mudada", "a aba não chegou à tela do pacote Todos Municípios em 10 passos")
+
+
+# ---------------------------------------------------------------- um arquivo
+
+def nome_do_arquivo(item: dict) -> str:
+    return f"SICOM.{item['ano']}.todos_municipios.{item['cat']}.zip"
+
+
+def pede_arquivo(aba, rel: Relogio, item: dict, rodada: dict) -> None:
+    """Clica em Baixar na linha da categoria, segura o salvamento e manda a própria página buscar o arquivo."""
+    t = chega_ao_pacote(aba, rel, item["ano"], rodada)
+    item["linhas_da_tela"] = t.get("linhas")
+    rel.pausa()
+    r = aba.js(JS_BAIXAR.replace("PADRAO", json.dumps(LINHA_DA_CATEGORIA[item["cat"]])))
+    item["clique"] = r[:120]
+    if not r.startswith("ok"):
+        raise Parada("tela_mudada", f"a linha de {item['cat']} de {item['ano']} não tem botão de baixar ({r[:40]})")
+    endereco = ""
+    for _ in range(15):
+        rel.dorme(1)
+        endereco = aba.js(JS_ENDERECO)
+        if endereco:
+            break
+    if not endereco:
+        raise Parada("tela_mudada", "o clique em Baixar não gerou o endereço do pacote")
+    item["endereco"] = endereco.replace("https://", "").split("/", 1)[-1][-80:]
+    aba.js(JS_BUSCA)
+    item.update({"fase": "buscando", "busca_em": rel.agora(), "busca_hora": agora_txt()})
+
+
+def espera_arquivo(aba, rel: Relogio, item: dict, rodada: dict, fim: float) -> str:
+    """Espera a página receber o arquivo. Devolve "chegou", "limite" (a rodada acabou antes) ou "falhou"."""
+    while True:
+        rel.dorme(3)
+        a = json.loads(aba.js(JS_ANDAMENTO))
+        if not a.get("g"):
+            item["falha"] = "a página perdeu o pedido (recarregada)"
+            return "falhou"
+        if a.get("fst") in (403, 429):
+            raise Parada("recusa_do_site", f"HTTP {a['fst']} no pedido do pacote {item['ano']} {item['cat']}")
+        if a.get("fst") == 401:
+            item["falha"] = "401"
+            return "falhou"
+        if a.get("ferr"):
+            item["falha"] = "a busca caiu: " + str(a["ferr"])[:120]
+            return "falhou"
+        if a.get("fst") is not None and a.get("fst") != 200:
+            item["falha"] = f"resposta {a['fst']}"
+            return "falhou"
+        if a.get("tam") is not None:
+            item.update({"fase": "na_pagina", "tamanho_pagina": a["tam"], "resposta": a.get("fct"),
+                         "chegou_s": round(rel.agora() - item["busca_em"], 1)})
+            return "chegou"
+        tela_livre(aba, rel, rodada)
+        if rel.agora() - item["busca_em"] > ESPERA_ARQUIVO_S:
+            aba.js(JS_DESISTE)
+            item["falha"] = f"o arquivo não chegou em {ESPERA_ARQUIVO_S} segundos"
+            return "falhou"
+        if rel.agora() > fim:
+            return "limite"
+
+
+def puxa_arquivo(aba, rel: Relogio, item: dict, destino: Path, fim: float) -> str:
+    """Traz o arquivo da memória da página para o disco, em pedaços, retomando do tamanho que já está em disco."""
+    parte = destino.with_suffix(destino.suffix + ".part")
+    tam = item["tamanho_pagina"]
+    if destino.exists() and destino.stat().st_size == tam and not parte.exists():
+        return "em_disco"  # a rodada anterior parou depois de fechar o arquivo e antes de conferir
+    while True:
+        off = parte.stat().st_size if parte.exists() else 0
+        if off >= tam:
+            break
+        if rel.agora() > fim:
+            return "limite"
+        aba.js(JS_PEDACO % (off, min(tam, off + PEDACO)))
+        ch = "@@ESPERA@@"
+        for _ in range(120):
+            ch = aba.js(JS_LE_PEDACO)
+            if ch != "@@ESPERA@@":
+                break
+            rel.dorme(0.25)
+        if ch.startswith("@@"):
+            item["falha"] = f"pedaço não lido na posição {off}"
+            return "falhou"
+        with open(parte, "ab") as f:
+            f.write(base64.b64decode(ch))
+    os.replace(parte, destino)
+    aba.js(JS_SOLTA)
+    return "em_disco"
+
+
+def baixa_item(aba, rel: Relogio, item: dict, pasta: Path, st: dict, fim: float, salva) -> str:
+    """Um arquivo, do clique ao disco, com até 3 tentativas quando ele vem cortado. Devolve "ok" ou "limite"."""
+    destino = pasta / nome_do_arquivo(item)
+    chave = f"{item['ano']}.{item['cat']}"
+    while True:
+        if item["fase"] == "nada":
+            if rel.agora() > fim - 30:
+                return "limite"
+            pede_arquivo(aba, rel, item, st["rodada"])
+            salva()
+        if item["fase"] == "buscando":
+            r = espera_arquivo(aba, rel, item, st["rodada"], fim)
+            salva()
+            if r == "limite":
+                return "limite"
+        if item["fase"] == "na_pagina":
+            r = puxa_arquivo(aba, rel, item, destino, fim)
+            if r == "limite":
+                salva()
+                return "limite"
+            if r == "em_disco":
+                try:
+                    inv = confere_zip(destino, item["cat"], item["grupo"] == "mensal", item["tamanho_pagina"],
+                                      (st.get("tamanhos_bons") or {}).get(chave))
+                except ValueError as e:
+                    item["falha"] = str(e)[:200]
+                else:
+                    item.update({"fase": "ok", "arquivo": str(destino), "fim_hora": agora_txt(), **inv})
+                    item.pop("falha", None)
+                    salva()
+                    return "ok"
+        # daqui para baixo, a tentativa falhou
+        item["tentativas"] = item.get("tentativas", 0) + 1
+        item.setdefault("falhas", []).append(item.get("falha", "?"))
+        for sobra in (destino, destino.with_suffix(destino.suffix + ".part")):
+            if sobra.exists():
+                sobra.unlink()
+        item["fase"] = "nada"
+        salva()
+        diz(f"{chave}: tentativa {item['tentativas']} falhou ({item.get('falha')})")
+        if item.get("falha") == "401":
+            st["rodada"]["n401"] = st["rodada"].get("n401", 0) + 1
+            if st["rodada"]["n401"] >= 2:
+                raise Parada("sem_autorizacao", "o portal respondeu 401 duas vezes seguidas")
+        else:
+            st["rodada"]["n401"] = 0
+        if item["tentativas"] >= TENTATIVAS_ARQUIVO:
+            raise Parada("arquivo_cortado", f"{chave} falhou {TENTATIVAS_ARQUIVO} vezes: {item.get('falha')}")
+        rel.pausa(8)
+
+
+# ---------------------------------------------------------------- a rodada
+
+def plano(hoje: datetime.date, antigos: bool) -> list[dict]:
+    """Contratos primeiro (os dois anos do mês e, uma vez só, 2022 a 2024), e o pacote de Órgão por último, porque
+    ele nunca tinha sido baixado quando o programa nasceu."""
+
+    def item(ano: int, cat: str, grupo: str) -> dict:
+        return {"ano": ano, "cat": cat, "grupo": grupo, "fase": "nada", "tentativas": 0}
+
+    anos = (hoje.year, hoje.year - 1)
+    itens = [item(a, "contrato", "mensal") for a in anos]
+    if antigos:
+        itens += [item(a, "contrato", "antigos") for a in ANOS_ANTIGOS]
+    return itens + [item(a, "orgao", "mensal") for a in anos]
+
+
+def maquina_pronta() -> bool:
+    """Acordada de verdade e com rede. A conferência de rede não toca o Tribunal."""
+    try:
+        s = subprocess.run(["/usr/bin/pmset", "-g", "systemstate"], capture_output=True, text=True, timeout=10).stdout
+        if "Graphics" not in s:
+            return False
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        socket.create_connection(("www.apple.com", 443), timeout=8).close()
+        return True
+    except OSError:
+        return False
+
+
+def janela_de_trabalho(cria: bool = True) -> tuple[int, bool]:
+    """O id da janela de trabalho do Safari. Quando o id do janelas.json não existe mais, cria uma janela já
+    minimizada e grava o id novo lá. Devolve (id, criada_agora)."""
+    dados = json.loads(JANELAS.read_text(encoding="utf-8"))
+    atual = int(dados["safari"]["id"])
+    aba = Aba(atual)
+    try:
+        aba._roda("acha")
+        return atual, False
+    except AbaMorta:
+        if not cria:
+            raise
+    p = subprocess.run(["osascript", "-", ENTRADA], input=APPLESCRIPT_JANELA, capture_output=True, text=True,
+                       encoding="utf-8", timeout=90)
+    novo = int(p.stdout.strip() or 0) if p.returncode == 0 else 0
+    if not novo:
+        raise AbaMorta("não deu para criar a janela de trabalho do Safari: " + p.stderr.strip()[:200])
+    k = 1
+    while f"id_anterior_{k}" in dados["safari"] or (k == 1 and "id_anterior" in dados["safari"]):
+        k += 1
+    dados["safari"][f"id_anterior_{k}"] = atual
+    dados["safari"]["id"] = novo
+    dados["safari"]["criada_" + time.strftime("%Y_%m_%d") + "_tce_download"] = (
+        f"{agora_txt()} pela tarefa agendada contato/jobs/tce_download.py (download mensal do Tribunal de Contas de "
+        f"Minas): a janela {atual} não existia mais. Janela nova com o portal, minimizada no mesmo comando, com a aba "
+        f"marcada {MARCA}")
+    JANELAS.write_text(json.dumps(dados, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return novo, True
+
+
+def envia_nuvem(pasta: Path) -> str:
+    """O envio à nuvem, separado do download e desligado. Quando o destino existir, este passo manda os arquivos e,
+    por último, o manifesto.json, que é a porta da carga."""
+    if not ENVIO_LIGADO:
+        return "desligado: o destino na nuvem ainda não existe, e os arquivos ficam em " + str(pasta)
+    raise NotImplementedError("o envio à nuvem ainda não foi construído")
+
+
+def fecha_rodada(base: Path, st: dict, hoje: datetime.date) -> None:
+    """Todos os arquivos conferidos: grava o manifesto, a data do último arquivo bom e os tamanhos de referência."""
+    rodada = st["rodada"]
+    feitos = [i for i in rodada["itens"] if i["fase"] == "ok"]
+    manifesto = {"gerado_em": agora_txt(), "fonte": ENTRADA, "arquivos": [
+        {"nome": Path(i["arquivo"]).name, "ano": i["ano"], "categoria": i["cat"], "grupo": i["grupo"],
+         "bytes": i["bytes"], "sha256": i["sha256"], "membros": i["membros"],
+         "linhas_contratos": i["linhas_contratos"], "linhas_csv": i["linhas_csv"]} for i in feitos]}
+    (Path(rodada["pasta"]) / "manifesto.json").write_text(json.dumps(manifesto, ensure_ascii=False, indent=1),
+                                                         encoding="utf-8")
+    for i in feitos:
+        st.setdefault("tamanhos_bons", {})[f"{i['ano']}.{i['cat']}"] = i["bytes"]
+    antigos = [i for i in rodada["itens"] if i["grupo"] == "antigos"]
+    if antigos and all(i["fase"] == "ok" for i in antigos):
+        st["antigos_ok"] = True
+    falta = {g: [f"{i['ano']} {i['cat']} ({i.get('falha')})" for i in rodada["itens"] if i["grupo"] == g and i["fase"] != "ok"]
+             for g in ("mensal", "antigos")}
+    if falta["mensal"]:
+        st.update({"situacao": "tela_mudada", "motivo": ("faltou " + ", ".join(falta["mensal"]))[:400],
+                   "quando": agora_txt()})
+    else:
+        st.update({"situacao": "carga_boa", "quando": agora_txt(), "ultimo_bom": hoje.isoformat(),
+                   "motivo": ("faltou nos antigos " + ", ".join(falta["antigos"]))[:400] if falta["antigos"] else ""})
+    st["envio"] = envia_nuvem(Path(rodada["pasta"]))
+
+
+def rodar(instancia: str, limite_s: float, forca: bool = False, rel: Relogio | None = None, aba=None) -> int:
+    rel = rel or Relogio()
+    fim = rel.agora() + limite_s
+    base = pasta_base(instancia)
+    st = carrega_estado(base)
+    hoje = datetime.date.today()
+    dia = hoje.isoformat()
+    rodada = st.get("rodada") or {}
+    continua = st.get("situacao") == "em_andamento" and rodada.get("dia") == dia
+    if st.get("situacao") == "recusa_do_site":
+        diz("o site recusou em " + str(st.get("quando")) + ", e nenhuma rodada tenta de novo sem --libera")
+        return 1
+    if st.get("situacao") == "parou_no_teste_de_robo" and rodada.get("dia") == dia:
+        diz("parou hoje no teste de robô, e não tenta de novo no mesmo dia")
+        return 1
+    if not continua and st.get("situacao") != "parou_no_teste_de_robo" and not forca and not deve_rodar(st, hoje):
+        diz(f"último arquivo bom em {st.get('ultimo_bom')}, a janela abre aos {DIAS_TENTA} dias: nada a fazer")
+        grava_aviso(st)
+        return 0
+    janela = rodada.get("janela")
+    try:
+        if not maquina_pronta():
+            diz("máquina dormindo ou sem rede: fica para a próxima rodada")
+            return 0
+        if aba is None:
+            janela, criada = janela_de_trabalho()
+            aba = Aba(janela)
+        else:
+            janela, criada = getattr(aba, "janela", 0), False
+        so_le = st.get("situacao") == "parou_no_teste_de_robo"
+        if so_le:
+            # rodada de outro dia depois da parada no teste: só lê a aba, sem navegar
+            t = le_tela(aba)
+            if quadro_na_tela(t):
+                diz("o quadro do teste de robô continua na tela: nada foi tocado")
+                return 1
+            diz("o quadro do teste de robô saiu da tela: a rodada continua dali, sem recarregar")
+            rodada["dia"] = dia
+        elif continua:
+            tela_livre(aba, rel, rodada)
+        else:
+            if rodada.get("entrada_dia") == dia:
+                raise Parada("aba_perdida", "já houve uma entrada no portal hoje, e a regra é uma por dia")
+            pasta = base / f"dt={dia}"
+            pasta.mkdir(parents=True, exist_ok=True)
+            rodada = {"dia": dia, "pasta": str(pasta), "janela": janela, "entrada_dia": dia, "entrada_em": agora_txt(),
+                      "desde_ms": int(rel.agora() * 1000), "n401": 0,
+                      "itens": plano(hoje, antigos=not st.get("antigos_ok"))}
+            st.update({"situacao": "em_andamento", "motivo": "", "quando": agora_txt(), "rodada": rodada})
+            grava_estado(base, st)  # a entrada fica gravada antes de navegar, para nunca haver duas no mesmo dia
+            como = "janela nova" if criada else aba.abre(ENTRADA)
+            diz(f"entrada no portal ({como}), janela {janela}, {aba.ultimo_min if hasattr(aba, 'ultimo_min') else ''}")
+            rel.dorme(3)
+            rodada["quadro"] = espera_quadro(aba, rel)
+            diz(f"quadro do teste: visto aos {rodada['quadro']['visto_s']} s, entrada livre aos "
+                f"{rodada['quadro']['sumiu_s']} s")
+        st.update({"situacao": "em_andamento", "motivo": "", "rodada": rodada})
+        rodada["janela"] = janela
+        grava_estado(base, st)
+
+        def salva() -> None:
+            grava_estado(base, st)
+
+        pasta = Path(rodada["pasta"])
+        for item in rodada["itens"]:
+            if item["fase"] in ("ok", "sem_linha"):
+                continue
+            if item["fase"] in ("buscando", "na_pagina") and not json.loads(aba.js(JS_ANDAMENTO)).get("g"):
+                item["fase"] = "nada"  # a página foi recarregada e o pedido se perdeu
+            try:
+                r = baixa_item(aba, rel, item, pasta, st, fim, salva)
+            except Parada as e:
+                if e.situacao != "tela_mudada":
+                    raise
+                # a tela não tem este arquivo: o item fica marcado, e os outros arquivos continuam
+                item.update({"fase": "sem_linha", "falha": e.motivo})
+                salva()
+                diz(f"{item['ano']} {item['cat']}: fora desta rodada ({e.motivo})")
+                rel.pausa()
+                continue
+            if r == "limite":
+                diz("limite de tempo desta chamada: a rodada continua na próxima, da mesma aba")
+                salva()
+                return 0
+            diz(f"{item['ano']} {item['cat']}: {item['bytes']} bytes, {item['membros']} arquivos, "
+                f"{item['linhas_contratos']} linhas de contrato, chegou em {item.get('chegou_s')} s")
+            rel.pausa()
+        fecha_rodada(base, st, hoje)
+        grava_estado(base, st)
+        grava_aviso(st, janela)
+        diz(f"rodada fechada ({st['situacao']} {st['motivo']}), arquivos em {rodada['pasta']}. Envio à nuvem: "
+            + st["envio"])
+        return 0 if st["situacao"] == "carga_boa" else 1
+    except Parada as e:
+        st.update({"situacao": e.situacao, "motivo": e.motivo, "quando": agora_txt()})
+        if rodada:
+            st["rodada"] = rodada
+        grava_estado(base, st)
+        grava_aviso(st, janela)
+        diz(f"PARADA ({e.situacao}): {e.motivo}. A aba ficou como estava.")
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog=f"python -m contato.jobs.{NOME}", description=__doc__.splitlines()[0])
+    p.add_argument("--instancia", required=True, choices=("venda", "partido"))
+    p.add_argument("--limite-s", type=float, default=2400, help="segundos desta chamada, e a rodada continua depois")
+    p.add_argument("--forca", action="store_true", help="roda mesmo antes dos 28 dias")
+    p.add_argument("--situacao", action="store_true", help="mostra o estado local e sai")
+    p.add_argument("--libera", action="store_true", help="tira a trava de recusa do site, depois de lido o log")
+    a = p.parse_args(argv)
+    base = pasta_base(a.instancia)
+    if a.situacao:
+        st = carrega_estado(base)
+        print(json.dumps({k: v for k, v in st.items() if k != "rodada"}, ensure_ascii=False, indent=1))
+        return 0
+    if a.libera:
+        st = carrega_estado(base)
+        st.update({"situacao": "liberado", "motivo": "liberado à mão", "quando": agora_txt()})
+        grava_estado(base, st)
+        grava_aviso({**st, "situacao": "nunca_rodou"})
+        return 0
+    return rodar(a.instancia, a.limite_s, a.forca)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
