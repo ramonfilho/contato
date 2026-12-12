@@ -177,14 +177,79 @@ def test_quem_compra_segue_as_decisoes_de_11_12_2026():
     assert len([par for par in situacao.pares_vendidos() if par[1] == "associacao_de_municipios"]) == 27
 
 
-def test_todo_termo_do_catalogo_e_valido_e_o_crm_e_o_repositorio_ficam_sem_termo():
+def test_todo_termo_do_catalogo_e_valido_e_todo_produto_tem_termo():
     lista = marca.termos()
     assert lista == marca.ler_termos(config.produtos_da_captacao())
     com_termo = {termo.produto for termo in lista}
-    assert com_termo <= set(config.produtos_da_captacao())
-    assert not {"crm", "repositorio"} & com_termo
+    assert com_termo == set(config.produtos_da_captacao())   # o crm e o repositorio ganharam termo em 12/12/2026
     assert {termo.veredito for termo in lista} == set(marca.VEREDITOS)
     assert {termo.evidencia for termo in lista} <= set(marca.EVIDENCIAS)
+
+
+# Os 15 termos que entraram em 12/12/2026 (decisão 967 do registro de decisões): os 11 de CRM e repositório como
+# produto, e os 4 de redação legislativa como serviço feito por pessoas. Cada caso é um objeto de contrato como o
+# Portal Nacional escreve, e o esperado é o produto e o tipo de evidência da linha gravada.
+TERMOS_DE_12_12 = [
+    ("crm", "gestão de relacionamento com o cidadão", "especifico",
+     "Contratação de licença de uso de plataforma de gestão de relacionamento com o cidadão com chatbot"),
+    ("crm", "gestão de relacionamento com o cidadão", "especifico",
+     "SISTEMA DE GESTAO DE RELACIONAMENTO COM CIDADAOS DO MUNICIPIO"),
+    ("crm", "relacionamento com o eleitor", "especifico", "Software de relacionamento com os eleitores do gabinete"),
+    ("crm", "CRM parlamentar", "especifico", "Licença anual de CRM parlamentar para 9 gabinetes"),
+    ("crm", "CRM legislativo", "especifico", "Contratação de crm legislativo em nuvem"),
+    ("crm", "relacionamento com o munícipe", "especifico", "Plataforma de relacionamento com munícipes da Câmara"),
+    ("crm", "gestão de demandas parlamentares", "especifico", "Sistema de gestão de demanda parlamentar"),
+    ("repositorio", "repositório de proposições", "especifico", "Implantação de repositório de proposições da Câmara"),
+    ("repositorio", "banco de proposições", "especifico", "Banco de proposições legislativas com busca"),
+    ("repositorio", "repositório legislativo", "especifico", "Licença do repositório legislativo municipal"),
+    ("repositorio", "banco de leis", "especifico",
+     "Atualização da biblioteca digital de normas (banco de leis) e manutenção do sistema"),
+    ("repositorio", "acervo legislativo digital", "especifico", "Digitalização e acervo legislativo digital"),
+    ("redacao_legislativa", "técnica legislativa", "servico_de_gente",
+     "CONSULTORIA EM TÉCNICA LEGISLATIVA, INCLUINDO DIAGNÓSTICO DA SITUAÇÃO FISCAL DO MUNICÍPIO"),
+    ("redacao_legislativa", "técnica legislativa", "servico_de_gente",
+     "Curso de técnica legislativa para servidores da Câmara"),
+    ("redacao_legislativa", "minutas de projetos de lei", "servico_de_gente",
+     "Assessoria jurídica para emissão de minutas de Projetos de Leis e decretos"),
+    ("redacao_legislativa", "minutas de projetos de lei", "servico_de_gente",
+     "ELABORAÇÃO DE MINUTA DE PROJETO DE LEI PARA ATUALIZAÇÃO DO CÓDIGO TRIBUTÁRIO MUNICIPAL"),
+    ("redacao_legislativa", "elaboração de projetos de lei", "servico_de_gente",
+     "Assessoria jurídica na elaboração de projetos de lei e pareceres"),
+    ("redacao_legislativa", "elaboração de projetos de lei", "servico_de_gente",
+     "Serviços técnicos de elaboração de projeto de lei da reforma administrativa"),
+    ("redacao_legislativa", "assessoria legislativa", "servico_de_gente",
+     "Prestação de serviços de assessoria legislativa ao gabinete da presidência"),
+]
+
+
+@pytest.mark.parametrize("produto, termo, evidencia, objeto", TERMOS_DE_12_12)
+def test_cada_termo_de_12_12_2026_casa_no_produto_dele_com_a_evidencia_do_catalogo(produto, termo, evidencia, objeto):
+    do_produto = [linha for linha in marca.casar(objeto) if linha["produto"] == produto]
+    assert do_produto == [{"produto": produto, "termo": termo, "evidencia": evidencia}]
+
+
+def test_os_15_termos_de_12_12_2026_estao_no_catalogo_e_os_de_redacao_sao_servico_de_gente():
+    por_produto = {produto: {termo.termo: termo for termo in marca.termos() if termo.produto == produto}
+                   for produto in ("crm", "repositorio", "redacao_legislativa")}
+    assert set(por_produto["crm"]) == {"gestão de relacionamento com o cidadão", "relacionamento com o eleitor",
+                                       "CRM parlamentar", "CRM legislativo", "relacionamento com o munícipe",
+                                       "gestão de demandas parlamentares"}
+    assert set(por_produto["repositorio"]) == {"repositório de proposições", "banco de proposições",
+                                               "repositório legislativo", "banco de leis", "acervo legislativo digital"}
+    de_gente = {"técnica legislativa", "minutas de projetos de lei", "elaboração de projetos de lei",
+                "assessoria legislativa"}
+    assert de_gente <= set(por_produto["redacao_legislativa"])
+    for lista, veredito, evidencia in ((por_produto["crm"], "entra", "especifico"),
+                                       (por_produto["repositorio"], "entra", "especifico")):
+        assert all(t.veredito == veredito and t.evidencia == evidencia for t in lista.values())
+    for nome in de_gente:
+        termo = por_produto["redacao_legislativa"][nome]
+        assert termo.veredito == "entra_com_condicao" and termo.evidencia == "servico_de_gente"
+    # o produto da redação continua sem termo que leia o objeto como o sistema: nenhum dos 9 medidos achou sistema
+    assert not [t for t in por_produto["redacao_legislativa"].values() if t.veredito == "entra"]
+    # a consultoria jurídica comum, sem o termo, não vira serviço de redação legislativa
+    assert not [linha for linha in marca.casar("Assessoria jurídica ao gabinete do prefeito")
+                if linha["produto"] == "redacao_legislativa"]
 
 
 def test_a_palavra_ia_dentro_de_um_termo_do_catalogo_tambem_e_palavra_inteira():
