@@ -1,15 +1,15 @@
 # O banco de dados dos sistemas de contato
 
-Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora nas migrações da pasta `contato/migrations/`, da `0001_init.sql` à `0013_conferencia_na_publicacao.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
+Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora nas migrações da pasta `contato/migrations/`, da `0001_init.sql` à `0015_contrato_do_tribunal_de_contas_de_minas.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
 
-Versão do esquema: **13**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 6 (08/12/2026) cria a `publicacao` e a `progresso_da_leitura_por_data_e_fonte`, a 8 cria a `contrato_potencial`, a 11 e a 12 apagam as tabelas que ficaram sem uso, e a 13 (11/12/2026) leva a conferência de prorrogação para 5 colunas da `publicacao`. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
+Versão do esquema: **15**. A 14 (11/12/2026) troca cinco nomes de tabela pelos nomes em linguagem humana, e a 15 (12/12/2026) cria a `contrato_do_tribunal_de_contas_de_minas`, os contratos lidos do arquivo do Tribunal de Contas de Minas. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 6 (08/12/2026) cria a `publicacao` e a `progresso_da_leitura_por_data_e_fonte`, a 8 cria a `contrato_potencial`, a 11 e a 12 apagam as tabelas que ficaram sem uso, e a 13 (11/12/2026) leva a conferência de prorrogação para 5 colunas da `publicacao`. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
 
 ## 1. O desenho inteiro
 
 ### 1.1 Em 6 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **10 tabelas** e **3 visões**. Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
+2- O desenho tem **11 tabelas** e **3 visões** (a décima primeira, `contrato_do_tribunal_de_contas_de_minas`, entrou na migração 0015, de 12/12/2026). Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `forma_de_contato` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
 5- `historico_de_execucao_dos_programas_com_custo_e_erro` guarda uma linha por rodada de job, com custo e erro. `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` e `schema_version` são do próprio banco. `publicacao` guarda cada compra, contrato e ata lidos das fontes, `progresso_da_leitura_por_data_e_fonte` guarda o registro de cada leitura, e `contrato_potencial` guarda a marca de produto de cada publicação.
@@ -486,6 +486,73 @@ VALUES ('pncp', '11111111000111-2-000045/2026', 'contrato', '11111111000111', 'M
 
 INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em)
 VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'especifico', '2026-12-08T15:40:00-03:00');
+```
+
+### `contrato_do_tribunal_de_contas_de_minas`
+
+**O que guarda:** cada contrato que as 853 cidades de Minas declararam ao Tribunal de Contas de Minas (TCE-MG) e que o Tribunal publica em dadosabertos.tce.mg.gov.br, um pacote por ano. É a segunda fonte de contratos da base, ao lado do Portal Nacional (`publicacao`, fonte `pncp`). Nasceu na migração 0015, em 12/12/2026, com o nome na regra do Ramon de 09/12/2026 ("O nome da tabela tem que dizer, em linguagem humana e natural, do que se trata."). Todo contrato do arquivo entra, de qualquer assunto (Ramon, 10/12/2026: "É captar tudo e filtrar pelo que temos interesse. Vamos precisar dos outros contratos mais para frente."), e a comparação com o Portal fica escrita na própria linha.
+
+- **Chave:** `numero_sequencial_no_tribunal` (PK), o `seq_contrato` do SICOM, único no estado. Carregar o mesmo arquivo de novo atualiza a linha e não cria outra. Não há chave estrangeira: o CNPJ do órgão vem da tabela `orgao` por valor (cidade e tipo), e o Tribunal não publica o CNPJ.
+- **De onde vem cada coluna:** o programa `contato/tce_mg.py` lê, do zip de cada cidade, o `contratos.csv` (o contrato), o `termoContrato.csv` (os aditivos: a contagem e o maior novo término), o `resContrato.csv` (a rescisão), o `contContrato.csv` (o fornecedor, só quando o documento é CNPJ) e, do pacote de órgãos do mesmo ano, o `orgao.csv` (o nome e o tipo do órgão). O signatário, o representante e o `orgaoResp.csv` nunca são lidos, porque são dado de pessoa.
+- **Escreve:** a operação `contratos_do_tribunal.gravar` da Lambda banco, chamada pela carga no Mac (`python -m contato.tce_mg carregar`), em lotes de 200, e a operação `contratos_do_tribunal.comparar_com_o_portal`, que preenche as quatro colunas da comparação. **Lê:** a própria comparação e, por enquanto, nenhum outro programa.
+- **A comparação:** procura na `publicacao` o contrato do mesmo CNPJ assinado com até 31 dias de diferença, e casa pelo valor (até 1% de diferença, régua `mesmo_valor`) ou pelo objeto (pelo menos 5 palavras em comum e metade das palavras do texto mais curto, régua `mesmo_objeto`). O órgão que não está no mapa (`orgao`) fica como `orgao_sem_cnpj`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `numero_sequencial_no_tribunal` | TEXT | O número do contrato no SICOM (`seq_contrato`), a chave | `3979694` | obrigatório, só dígitos, único |
+| `ano_do_exercicio` | INTEGER | O ano do pacote em que o contrato veio | `2026` | obrigatório, entre 2000 e 2100 |
+| `codigo_ibge_da_cidade` | TEXT | A cidade, pelo código IBGE de 7 dígitos (`cod_municipio`) | `3144409` | obrigatório, 7 dígitos |
+| `numero_sequencial_do_orgao` | TEXT | A chave do órgão no SICOM (`seq_orgao`) | `1332` | obrigatório, texto não vazio |
+| `codigo_do_orgao_na_cidade` | TEXT | O número do órgão dentro da cidade (`cod_orgao`) | `01` | texto ou nulo |
+| `nome_do_orgao` | TEXT | O nome do órgão no arquivo de órgãos do ano | `PREFEITURA MUNICIPAL DE NATÉRCIA` | texto ou nulo |
+| `tipo_do_orgao_no_tribunal` | TEXT | O tipo como o Tribunal escreve | `02 - PREFEITURA MUNICIPAL` | texto ou nulo |
+| `tipo_do_orgao` | TEXT | O tipo no vocabulário da tabela `orgao` | `prefeitura` | `prefeitura`, `camara` ou `outro` |
+| `cnpj_do_orgao` | TEXT | O CNPJ do órgão, achado na tabela `orgao` pela cidade e pelo tipo | `18188243000111` | 14 caracteres, ou nulo quando o órgão não está no mapa |
+| `numero_do_contrato` | TEXT | O número que o órgão deu ao contrato | `22` | texto ou nulo |
+| `ano_do_contrato` | INTEGER | O ano do número do contrato | `2026` | inteiro ou nulo |
+| `origem_do_contrato` | TEXT | Se veio de licitação, dispensa ou inexigibilidade (`dsc_decorrentelicitacao`) | `3 - DISPENSA OU INEXIGIBILIDADE` | texto ou nulo |
+| `tipo_do_processo` | TEXT | O tipo do processo de compra (`dsc_tipo_processo`) | `2 - INEXIGIBILIDADE` | texto ou nulo |
+| `natureza_do_objeto` | TEXT | Obra, compra e serviço (`dsc_naturezaobjeto`) | `2 - COMPRAS E SERVIÇOS` | texto ou nulo |
+| `objeto` | TEXT | O objeto do contrato, como o órgão escreveu | `CONTRATACAO DE EMPRESA PARA APRESENTACAO DA DUPLA...` | obrigatório |
+| `tipo_do_instrumento` | TEXT | O tipo do instrumento (`tipo_instrumento`) | `CONTRATO` | texto ou nulo (vazio na maioria das linhas) |
+| `assinado_em` | TEXT | A data da assinatura | `2026-02-06` | data ou nulo |
+| `vigencia_inicio` | TEXT | O começo da vigência | `2026-02-06` | data ou nulo |
+| `vigencia_fim` | TEXT | O fim da vigência no contrato | `2026-12-31` | data ou nulo |
+| `fim_da_vigencia_pelos_aditivos` | TEXT | O maior novo término entre os aditivos | `2027-06-30` | data ou nulo |
+| `quantidade_de_aditivos` | INTEGER | Quantas linhas de aditivo o contrato tem | `1` | obrigatório, 0 ou mais |
+| `rescindido_em` | TEXT | A data da rescisão, quando há | `2026-09-15` | data ou nulo |
+| `publicado_em` | TEXT | A data de publicação declarada | `2026-03-09` | data ou nulo |
+| `veiculo_de_publicacao` | TEXT | Onde o órgão publicou | `EXTRATO DE PUBLICACAO DE CONTRATO` | texto ou nulo |
+| `valor_do_contrato` | REAL | O valor do contrato, em reais | `100000` | número sem sinal ou nulo |
+| `valor_empenhado` | REAL | O valor empenhado declarado | `0` | número sem sinal ou nulo |
+| `valor_pago` | REAL | O valor pago declarado | `0` | número sem sinal ou nulo |
+| `cnpj_do_fornecedor` | TEXT | O CNPJ do contratado, só quando o documento é CNPJ | `44420116000155` | 14 caracteres ou nulo |
+| `nome_do_fornecedor` | TEXT | O nome do contratado, só quando ele tem CNPJ | `FUTURE PRODUCOES ARTISTICAS LTDA` | texto ou nulo |
+| `data_do_arquivo` | TEXT | O dia do download (a pasta `dt=`) | `2026-12-11` | obrigatório, data |
+| `publicacao_do_portal_que_corresponde` | TEXT | A `chave_origem` da `publicacao` (fonte `pncp`) que a comparação casou | `18188243000111-2-000022/2026` | texto ou nulo |
+| `resultado_da_comparacao_com_o_portal` | TEXT | O que a comparação achou | `portal_nao_tem` | `portal_tem`, `portal_nao_tem`, `orgao_sem_cnpj`, ou nulo no contrato ainda não comparado |
+| `regra_que_casou` | TEXT | A régua que casou, quando casou | `mesmo_valor` | `mesmo_valor`, `mesmo_objeto` ou nulo |
+| `comparado_em` | TEXT | Quando a comparação rodou | `2026-12-12T10:00:00-03:00` | data e hora ou nulo |
+| `lido_em` | TEXT | A primeira gravação da linha | `2026-12-12T09:50:00-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | A última gravação da linha | `2026-12-12T09:50:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO contrato_do_tribunal_de_contas_de_minas (numero_sequencial_no_tribunal, ano_do_exercicio, codigo_ibge_da_cidade,
+  numero_sequencial_do_orgao, codigo_do_orgao_na_cidade, nome_do_orgao, tipo_do_orgao_no_tribunal, tipo_do_orgao, cnpj_do_orgao,
+  numero_do_contrato, ano_do_contrato, origem_do_contrato, natureza_do_objeto, objeto, assinado_em, vigencia_inicio, vigencia_fim,
+  quantidade_de_aditivos, publicado_em, valor_do_contrato, cnpj_do_fornecedor, nome_do_fornecedor, data_do_arquivo,
+  resultado_da_comparacao_com_o_portal, comparado_em, lido_em, atualizado_em)
+VALUES ('3979694', 2026, '3144409', '1332', '01', 'PREFEITURA MUNICIPAL DE NATÉRCIA', '02 - PREFEITURA MUNICIPAL', 'prefeitura',
+  '18188243000111', '22', 2026, '3 - DISPENSA OU INEXIGIBILIDADE', '2 - COMPRAS E SERVIÇOS',
+  'CONTRATACAO DE EMPRESA PARA APRESENTACAO DA DUPLA DOUGLAS E VINICIUS', '2026-02-06', '2026-02-06', '2026-12-31', 0,
+  '2026-03-09', 100000, '44420116000155', 'FUTURE PRODUCOES ARTISTICAS LTDA', '2026-12-11', 'portal_nao_tem',
+  '2026-12-12T10:00:00-03:00', '2026-12-12T09:50:00-03:00', '2026-12-12T09:50:00-03:00');
+
+-- Quantos contratos do Tribunal o Portal tem e não tem, por cidade.
+SELECT codigo_ibge_da_cidade, resultado_da_comparacao_com_o_portal, COUNT(*) AS contratos
+FROM contrato_do_tribunal_de_contas_de_minas
+GROUP BY 1, 2
+ORDER BY 1, 2;
 ```
 
 ## 4. As visões

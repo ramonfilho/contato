@@ -1,0 +1,21 @@
+{
+ "gerado_em": "11/12/2026 21:45:13",
+ "fonte": "https://dadosabertos.tce.mg.gov.br/",
+ "arquivos": [
+  {
+   "nome": "SICOM.2026.todos_municipios.contrato.zip",
+   "ano": 2026,
+   "categoria": "contrato",
+   "grupo": "mensal",
+   "membros": 1,
+   "linhas_contratos": 6
+  },
+  {
+   "nome": "SICOM.2026.todos_municipios.orgao.zip",
+   "ano": 2026,
+   "categoria": "orgao",
+   "grupo": "mensal",
+   "membros": 1
+  }
+ ]
+}
