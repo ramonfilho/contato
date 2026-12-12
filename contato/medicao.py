@@ -44,7 +44,7 @@ _DIAS = "(substr(publicada_em, 1, 10)::date - substr(assinada_em, 1, 10)::date)"
 TIPOS_PELO_NOME = (
     ("consorcio", ("consorcio",)),
     ("associacao_de_municipios", ("associacao dos municipios", "associacao de municipios", "associacao das prefeituras",
-                                  "associacao de prefeituras")),
+                                  "associacao de prefeituras", "associacao mineira de municipios")),
     ("fundacao", ("fundacao",)),
     ("camara", ("camara municipal", "camara de vereadores", "poder legislativo")),
     ("rpps", ("previdencia", "aposentadoria", "pensoes")),
