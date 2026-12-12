@@ -68,3 +68,20 @@ def test_a_publicacao_monta_a_imagem_das_fontes_prova_que_ela_sobe_e_confere_a_t
     assert monta < prova < plano < aplica < confere  # a imagem que não sobe não chega à definição de tarefa
     assert 'imagem_fontes=${registro}/${PREFIXO}-fontes:${etiqueta_fontes}' in workflow  # a etiqueta sai do conteúdo
     assert "tonistiigi/binfmt --install arm64" in workflow  # a máquina do GitHub é x86 e a tarefa é arm64
+
+
+def test_os_tres_alarmes_do_banco_olham_o_rds_e_tem_os_limites_das_metricas_de_12_12():
+    achados = alarmes()
+    esperado = {
+        "banco_cpu_alta": ("CPUUtilization", 300, 25, 4, 3),
+        "banco_conexoes_altas": ("DatabaseConnections", 300, 12, 3, 2),
+        "banco_credito_de_cpu_baixo": ("CPUCreditBalance", 300, 100, 1, None),
+    }
+    for nome, (metrica, periodo, limite, janela, pontos) in esperado.items():
+        corpo = achados[nome]
+        assert f'metric_name         = "{metrica}"' in corpo and 'namespace           = "AWS/RDS"' in corpo
+        assert [numero(corpo, "period"), numero(corpo, "threshold"), numero(corpo, "evaluation_periods")] == [
+            periodo, limite, janela]
+        assert pontos is None or numero(corpo, "datapoints_to_alarm") == pontos
+        assert "DBInstanceIdentifier = var.banco_rds" in corpo
+        assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
