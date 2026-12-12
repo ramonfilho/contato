@@ -11,8 +11,18 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - A função (`carga_mapa/lote_modelo.py`) confere o formato, as linhas (de 100 a 100.000) e o custo máximo contra o teto
   de US$ 2 antes do pedido, aos preços do lote da lista de preços da AWS de 12/12/2026 (US$ 0,55 e US$ 2,75 por milhão
   de tokens de entrada e de saída).
-- O teto dos serviços ganha `bedrock:CreateModelInvocationJob` e `bedrock:StopModelInvocationJob`. A subida espera o
-  comando do administrador do `infra/github/README.md` antes da publicação.
+- O teto dos serviços ganha `bedrock:CreateModelInvocationJob` e `bedrock:StopModelInvocationJob`. A mesma mudança
+  está na PR 103, igual, e a subida espera o comando único do administrador daquela PR (seção "O comando do
+  administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
+
+## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
+
+- O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
+  (`carga_mapa/terraform/variables.tf`), e ela nasce em `false`. As publicações das PRs 98 e 100 pararam no
+  `terraform apply` porque o papel `github-publica-captacao` não pode criar fluxo: o serviço confere o
+  `airflow-serverless:CreateWorkflow` em `workflow/*`, e a política escrita só libera `workflow/carga-mapa-*`. O YAML do
+  fluxo no S3 continua, porque já está no estado, e o relógio da comparação (`tce_mg.tf`) não muda. Depois que a
+  permissão for aplicada, ligar a variável cria o fluxo do dia 20.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-carga-relogio-agenda)
 

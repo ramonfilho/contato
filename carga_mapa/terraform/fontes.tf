@@ -311,8 +311,10 @@ resource "aws_s3_object" "fluxo" {
 # O serviço guarda uma cópia do YAML quando o fluxo é criado ou atualizado, e mudar só o arquivo no S3 não muda o fluxo.
 # O resumo MD5 do YAML na descrição faz o Terraform atualizar o fluxo sempre que o YAML muda, e a atualização
 # (UpdateWorkflow) lê o arquivo do S3 de novo e cria uma versão nova do fluxo, com o mesmo ARN.
+# O fluxo tcemg só nasce com var.fluxo_tce_mg_ligado = true. O YAML dele no S3 (aws_s3_object.fluxo) continua
+# sendo gravado, porque já existe no estado e sair do for_each dele seria uma destruição.
 resource "awscc_mwaaserverless_workflow" "fluxo" {
-  for_each    = local.com_fontes ? local.fluxos : {}
+  for_each    = local.com_fontes ? { for nome, arquivo in local.fluxos : nome => arquivo if nome != "tcemg" || var.fluxo_tce_mg_ligado } : {}
   name        = "${var.prefixo}-${each.key}"
   description = "Carga do mapa publico, fluxo ${each.key}, definicao ${substr(md5(local.definicao_fluxo[each.key]), 0, 12)}"
   role_arn    = aws_iam_role.fluxo[0].arn

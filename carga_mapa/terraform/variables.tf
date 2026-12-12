@@ -287,3 +287,9 @@ variable "teto_tce_mg_horas" {
   type        = number
   default     = 3
 }
+
+variable "fluxo_tce_mg_ligado" {
+  description = "Cria o fluxo tcemg do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), a carga mensal dos contratos do Tribunal no dia var.dia_tce_mg. Fica desligado até o papel github-publica-captacao poder criar fluxo: em 12/12/2026 o serviço conferiu o airflow-serverless:CreateWorkflow em workflow/*, a política escrita de infra/github/main.tf só libera workflow/carga-mapa-*, e as publicações das PRs 98 e 100 pararam no terraform apply. O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
+  type        = bool
+  default     = false
+}
