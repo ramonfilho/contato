@@ -10,6 +10,7 @@ import pytest
 from contato import config, db
 
 TABELAS_DO_DESENHO = {
+    "cidades_que_compoem_cada_consorcio",
     "schema_version", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
     "municipio", "orgao", "pessoa", "forma_de_contato",
     "historico_de_execucao_dos_programas_com_custo_e_erro",  # as 10 tabelas vazias do envio saíram na migração 0012

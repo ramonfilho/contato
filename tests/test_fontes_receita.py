@@ -10,7 +10,8 @@ from contato.fontes import ibge, receita
 def test_filtro_do_zip_conta_cada_etapa_e_guarda_so_o_alvo(pasta_dados):
     resumo = json.loads((pasta_dados / "receita" / "filtrado" / "resumo_MG.json").read_text(encoding="utf-8"))
     # 9 linhas: 7 em MG (a de SP e a quebrada não contam), 6 ativas, 5 no CNAE 8411600, e 1 linha com número errado de colunas
-    assert resumo["estabelecimentos"]["0"] == {"linhas": 9, "uf": 7, "uf_ativas": 6, "alvo": 5, "linhas_com_erro": 1}
+    assert resumo["estabelecimentos"]["0"] == {"linhas": 9, "uf": 7, "uf_ativas": 6, "alvo": 5, "linhas_com_erro": 1,
+                                               "alvo_pelo_tipo_juridico": 0}
     assert resumo["cnpj_basicos"] == 5
 
 
@@ -135,3 +136,133 @@ def test_cabecalho_exige_a_variavel_e_nao_a_imprime(monkeypatch):
         receita.cabecalho_autorizacao()
     monkeypatch.setenv(receita.VARIAVEL_COMPARTILHAMENTO, "identificador-de-teste")
     assert receita.cabecalho_autorizacao()["Authorization"].startswith("Basic ")
+
+
+# A seleção pelo tipo jurídico e a anotação nome_e_registro_da_receita_discordam (12/12/2026). Os casos são os quatro
+# grupos dos 507 órgãos do desenho de 11/12/2026 (nome de água ou de previdência com outro registro municipal, registro
+# de consórcio sem a palavra no nome, e nome de consórcio com registro municipal comum) e os que concordam.
+
+
+@pytest.mark.parametrize(
+    ("razao", "natureza", "tipo", "discordam"),
+    [
+        ("SERVICO AUTONOMO DE AGUA E ESGOTO DE X", "1120", "saae", 0),            # água, autarquia municipal
+        ("DEPARTAMENTO MUNICIPAL DE AGUA E ESGOTO DE X", "1031", "saae", 1),      # água, órgão do Executivo
+        ("FUNDO MUNICIPAL DE AGUA E ESGOTO", "1333", None, None),                 # a regra de nome de água recusa "fundo"
+        ("INSTITUTO DE PREVIDENCIA DOS SERVIDORES DE X", "1120", "rpps", 0),      # previdência, autarquia municipal
+        ("FUNDO DE PREVIDENCIA DOS SERVIDORES DE X", "1333", "rpps", 0),          # o fundo conta como instituto (956)
+        ("FUNDO PREVIDENCIARIO MUNICIPAL", " 1309 ", "rpps", 0),                   # o código com espaço em volta
+        ("FUNDAÇÃO DE PREVIDÊNCIA DE X", "1155", "rpps", 1),                      # previdência, fundação municipal
+        ("INSTITUTO DE PREVIDENCIA DE X", "1031", "rpps", 1),                     # previdência, órgão do Executivo
+        ("INSTITUTO DE PREVIDENCIA DE X", "1180", "rpps", 1),                     # previdência, órgão autônomo
+        ("CONSORCIO INTERMUNICIPAL DE SAUDE", "1210", "consorcio", 0),            # registro e nome de consórcio
+        ("CONSÓRCIO PÚBLICO DE RESÍDUOS", "1228", "consorcio", 0),
+        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "1210", "consorcio", 1),            # registro de consórcio, outro nome
+        ("CONSELHO ESCOLAR DA ESCOLA X", "1228", "consorcio", 1),
+        ("CONSORCIO INTERMUNICIPAL DE SAUDE", "1120", "consorcio", 1),            # nome de consórcio, registro comum
+        ("CONSORCIO DE DESENVOLVIMENTO", "1333", "consorcio", 1),
+        ("COMPANHIA DE AGUA E ESGOTO DE X", "1120", None, None),                  # a companhia espera (956)
+        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "1120", None, None),                # associação com registro comum fica fora
+        ("INSTITUTO DE PREVIDENCIA DO ESTADO", "1112", None, None),               # registro estadual fica fora
+        ("SECRETARIA MUNICIPAL DE OBRAS", "1031", None, None),                    # registro municipal com outro nome
+        ("MUNICIPIO DE X", "1244", None, None),                                   # a prefeitura não entra por aqui
+    ],
+)
+def test_tipo_pelo_tipo_juridico_e_a_anotacao(razao, natureza, tipo, discordam):
+    assert receita.tipo_pelo_tipo_juridico(razao, natureza) == tipo
+    if tipo is not None:
+        assert receita.nome_e_registro_discordam(razao, natureza) == discordam
+
+
+def _estab(basico, *, cnae, situacao="02", municipio="0001", uf="MG"):
+    campos = [basico, "0001", "01", "1", "", situacao, "20200101", "00", "", "", "20000101", cnae, "", "RUA", "X", "1",
+              "", "CENTRO", "35000000", uf, municipio, "34", "36981000", "", "", "", "", f"contato@{basico}.mg.gov.br", "", ""]
+    return ";".join(f'"{c}"' for c in campos) + "\n"
+
+
+# (básico, razão, natureza, CNAE, situação): o que entra pelo tipo jurídico, o que fica fora e o que entra pelo CNAE alvo.
+CASOS_TIPO_JURIDICO = [
+    ("18100001", "SERVICO AUTONOMO DE AGUA E ESGOTO DE ABADIA", "1120", "3600601", "02"),   # saae, concordam
+    ("18100002", "DEPARTAMENTO MUNICIPAL DE AGUA E ESGOTO", "1031", "3600601", "02"),       # saae, discordam
+    ("18100003", "INSTITUTO DE PREVIDENCIA DOS SERVIDORES DE ABADIA", "1120", "8430200", "02"),  # rpps, concordam
+    ("18100004", "FUNDO DE PREVIDENCIA DOS SERVIDORES", "1333", "8430200", "02"),           # rpps, o fundo concorda
+    ("18100005", "FUNDAÇÃO DE PREVIDÊNCIA DE ABADIA", "1155", "8430200", "02"),              # rpps, discordam
+    ("18100006", "CONSORCIO INTERMUNICIPAL DE SAUDE", "1210", "8610101", "02"),              # consorcio, concordam
+    ("18100007", "ASSOCIACAO DOS MUNICIPIOS DO ALTO PARANAIBA", "1210", "9430800", "02"),    # consorcio, discordam
+    ("18100008", "CONSORCIO PUBLICO DE RESIDUOS", "1120", "3811400", "02"),                  # consorcio, discordam
+    ("18100009", "COMPANHIA DE AGUA E ESGOTO DE ABADIA", "1120", "3600601", "02"),           # fora: companhia
+    ("18100010", "INSTITUTO DE PREVIDENCIA DO ESTADO", "1112", "8430200", "02"),             # fora: estadual
+    ("18100011", "SAAE DE ABADIA", "1120", "3600601", "08"),                                # fora: inativo
+    ("18100012", "PREFEITURA MUNICIPAL DE ABADIA", "1244", "8411600", "02"),                 # pelo CNAE, como sempre
+    ("18100013", "INSTITUTO DE PREVIDENCIA DE ABADIA", "1120", "8411600", "02"),             # pelo CNAE: não comparado
+]
+
+
+@pytest.fixture(scope="module")
+def pasta_tipo_juridico(tmp_path_factory):
+    """Zips sintéticos só com os casos da seleção pelo tipo jurídico, com o filtro Python já rodado para MG."""
+    import zipfile
+
+    pasta = tmp_path_factory.mktemp("receita_tipo_juridico")
+    (pasta / "receita").mkdir()
+    estabs = "".join(_estab(b, cnae=cnae, situacao=sit) for b, _, _, cnae, sit in CASOS_TIPO_JURIDICO)
+    empresas = "".join(f'"{b}";"{r}";"{nat}";"05";"0,00";"05";""\n' for b, r, nat, _, _ in CASOS_TIPO_JURIDICO)
+    for n in receita.PARTES:
+        with zipfile.ZipFile(pasta / "receita" / f"Estabelecimentos{n}.zip", "w") as z:
+            z.writestr("K.ESTABELE", (estabs if n == 0 else "").encode("latin-1"))
+        with zipfile.ZipFile(pasta / "receita" / f"Empresas{n}.zip", "w") as z:
+            z.writestr("K.EMPRECSV", (empresas if n == 0 else "").encode("latin-1"))
+    with zipfile.ZipFile(pasta / "receita" / "Municipios.zip", "w") as z:
+        z.writestr("F.MUNICCSV", '"0001";"ABADIA DOS DOURADOS"\n'.encode("latin-1"))
+    receita.preparar(pasta, "MG")
+    return pasta
+
+
+def test_selecao_pelo_tipo_juridico_poe_no_alvo_quem_esta_fora_do_cnae(pasta_tipo_juridico):
+    selecao = receita.selecionar_por_tipo_juridico(pasta_tipo_juridico)
+    assert sorted(selecao) == [f"181000{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 11, 13)]  # a 11 é inativa, a 13 está no CNAE
+    assert selecao["18100005"] == ("FUNDAÇÃO DE PREVIDÊNCIA DE ABADIA", "1155", "rpps")
+    resumo = json.loads((pasta_tipo_juridico / "receita" / "filtrado" / "resumo_MG.json").read_text(encoding="utf-8"))
+    assert resumo["estabelecimentos"]["0"] == {"linhas": 13, "uf": 13, "uf_ativas": 12, "alvo": 10, "linhas_com_erro": 0,
+                                               "alvo_pelo_tipo_juridico": 8}
+    basicos = sorted(e["cnpj_basico"] for e in receita.ler_filtrados(pasta_tipo_juridico, "MG"))
+    assert basicos == [f"181000{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 12, 13)]
+    assert receita.ler_empresas_filtradas(pasta_tipo_juridico, "MG")["18100007"] == ("ASSOCIACAO DOS MUNICIPIOS DO ALTO PARANAIBA", "1210")
+
+
+@pytest.fixture(scope="module")
+def orgaos_tipo_juridico(pasta_tipo_juridico):
+    cidades = receita.ler_municipios_receita(pasta_tipo_juridico / "receita" / "Municipios.zip")
+    return receita.montar_orgaos(receita.ler_filtrados(pasta_tipo_juridico, "MG"), receita.ler_empresas_filtradas(pasta_tipo_juridico, "MG"),
+                                 cidades, {"ABADIA DOS DOURADOS": "3100104"}, {})
+
+
+def test_montar_orgaos_da_o_tipo_e_a_anotacao_a_quem_entrou_pelo_tipo_juridico(orgaos_tipo_juridico):
+    lista, descartes = orgaos_tipo_juridico
+    por_basico = {o["cnpj"][:8]: o for o in lista}
+    assert len(lista) == 10 and descartes["lido_pelo_tipo_juridico"] == 8
+    esperado = {"18100001": ("saae", 0), "18100002": ("saae", 1), "18100003": ("rpps", 0), "18100004": ("rpps", 0),
+                "18100005": ("rpps", 1), "18100006": ("consorcio", 0), "18100007": ("consorcio", 1), "18100008": ("consorcio", 1),
+                "18100012": ("prefeitura", None), "18100013": ("rpps", None)}
+    assert {b: (o["tipo"], o["nome_e_registro_da_receita_discordam"]) for b, o in por_basico.items()} == esperado
+    assert por_basico["18100005"]["razao"] == "FUNDAÇÃO DE PREVIDÊNCIA DE ABADIA"
+    assert por_basico["18100001"]["portas"] == [("telefone", "3436981000"), ("email", "contato@18100001.mg.gov.br")]
+
+
+def test_carregar_grava_a_anotacao_e_conta_quem_entrou_pelo_tipo_juridico(novo_banco_url, orgaos_tipo_juridico, pasta_dados):
+    lista, _ = orgaos_tipo_juridico
+    con = db.conectar("venda", novo_banco_url())
+    ibge.carregar(con, ibge.ler_municipios("MG", pasta_dados))
+    primeira = receita.carregar(con, lista, "2026-12")
+    assert primeira["orgao_pelo_tipo_juridico"] == 8
+    assert primeira["nome_e_registro_da_receita_discordam_1"] == 4 and primeira["nome_e_registro_da_receita_discordam_0"] == 4
+    assert primeira["orgao_saae"] == 2 and primeira["orgao_rpps"] == 4 and primeira["orgao_consorcio"] == 3
+    linhas = con.execute("SELECT cnpj, tipo, nome_e_registro_da_receita_discordam, fonte FROM orgao ORDER BY cnpj").fetchall()
+    assert [(linha["cnpj"][:8], linha["tipo"], linha["nome_e_registro_da_receita_discordam"]) for linha in linhas] == [
+        ("18100001", "saae", 0), ("18100002", "saae", 1), ("18100003", "rpps", 0), ("18100004", "rpps", 0), ("18100005", "rpps", 1),
+        ("18100006", "consorcio", 0), ("18100007", "consorcio", 1), ("18100008", "consorcio", 1), ("18100012", "prefeitura", None),
+        ("18100013", "rpps", None)]
+    assert {linha["fonte"] for linha in linhas} == {"receita_2026-12"}
+    # a anotação é regravada em cada carga, e rodar de novo dá o mesmo resultado
+    assert receita.carregar(con, lista, "2026-12") == primeira
+    con.close()

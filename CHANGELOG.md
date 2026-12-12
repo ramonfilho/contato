@@ -14,6 +14,31 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - `rodar_modalidade` ganhou o parâmetro `parcial` (desligado por padrão, então o laço de 15 minutos não muda), e a
   `Lista` da conferência ganhou o campo `parcial`, ligado na lista de contratos e nas listas do leitor de hora em hora.
 
+## Sem tag, 12/12/2026 (branch cidades-de-cada-consorcio)
+
+- A migração `0016_cidades_que_compoem_cada_consorcio.sql` cria a tabela `cidades_que_compoem_cada_consorcio`, o passo 4
+  do desenho de 11/12/2026: uma linha por consórcio e cidade que o compõe, com de onde a ligação veio
+  (`contrato_de_rateio_no_tce_mg` ou `outro_contrato_no_tce_mg`), a data do contrato mais recente e a hora da leitura,
+  com chave para `orgao` e para `municipio`. Ela nasce vazia, e o caminho de volta está em `contato/migrations/volta/`.
+- O leitor `contato/fontes/tce_mg_consorcios.py` tira dos arquivos anuais de contratos do TCE-MG já baixados no Mac o
+  par cidade e consórcio: o contrato cujo contratado é consórcio, pelo CNPJ das listas ou pelo nome, e o rateio vale
+  mais. A função do banco ganha `consorcios.gravar_cidades`, `consorcios.cidades_de_um_consorcio`,
+  `consorcios.de_uma_cidade` e `consorcios.contar_cidades_conhecidas` (`contato/cidades_do_consorcio.py`). Nada disso
+  rodou na nuvem.
+
+## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
+
+- O filtro da Receita ganha a seleção pelo tipo jurídico (passo 0 de `contato/fontes/receita.py` e de
+  `carga_mapa/receita_spark.py`): o CNPJ com registro de consórcio público (1210 e 1228), ou com registro municipal
+  (1031, 1120, 1155, 1180, 1279, 1309 e 1333) e nome de água e esgoto, de previdência ou de consórcio, entra no alvo
+  mesmo fora da atividade 8411-6/00. O job do Glue recebe as listas em `--naturezas-municipais` e
+  `--naturezas-consorcio`, e vazio desliga a seleção. Os arquivos filtrados continuam iguais byte a byte nos dois
+  filtros, e o resumo de cada parte ganha a contagem `alvo_pelo_tipo_juridico`.
+- A carga grava, para quem entra pela seleção, o tipo que o fez entrar (saae, rpps ou consorcio) e a anotação
+  `nome_e_registro_da_receita_discordam` (1 quando o nome e o registro da Receita discordam, 0 quando concordam). Quem
+  entra pela atividade fica com o tipo de sempre e a anotação vazia. Na lista da medição de 11/12/2026
+  (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`) são 3.172 órgãos a mais, 507 com a anotação.
+
 ## Sem tag, 11/12/2026 (branch nomes-das-tabelas)
 
 - A migração `0014_nomes_das_tabelas.sql` troca o nome de cinco tabelas pelos nomes que o Ramon escolheu em 09/12 e

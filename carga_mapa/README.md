@@ -27,7 +27,7 @@ A decisão de cada peça, as frases dele e o custo estão registrados no projeto
 | `evento.py` | A regra da compra aberta (tem data de encerramento e ela não passou) e o evento `compra.aberta` |
 | `armazem.py` | O arquivo bruto e o cursor: uma pasta no teste e o S3 na nuvem |
 | `fontes.py` | O laço das 27 UFs em volta dos comandos do contato, o envio do bruto ao S3 e a chamada do dbt |
-| `receita_spark.py` | O job do Glue (Spark 4.1.1): o filtro da Receita das 27 UFs numa passada, com os mesmos arquivos, byte a byte, que `contato.fontes.receita.preparar` grava |
+| `receita_spark.py` | O job do Glue (Spark 4.1.1): o filtro da Receita das 27 UFs numa passada, com os mesmos arquivos, byte a byte, que `contato.fontes.receita.preparar` grava. Desde 12/12/2026 o filtro tem o passo 0, a seleção pelo tipo jurídico (`--naturezas-municipais` e `--naturezas-consorcio`, com o padrão do filtro Python): o registro de consórcio público e o registro municipal com nome de água e esgoto, de previdência ou de consórcio entram no alvo mesmo fora da atividade 8411-6/00 |
 | `receita_nuvem.py` | O lado do contêiner: zip para pedaços UTF-8 de 2 milhões de linhas no S3, a chamada do job, a espera e a descida do filtrado |
 | `spark_local.py` | O Spark local do teste e da prova, com heap de 1 GB e o Java abaixo de 2 GB. Não vai para a nuvem |
 | `terraform/` | Bucket, dois repositórios de imagem, barramento, regra, as duas Lambdas, relógio, alarme, cluster e tarefa do Fargate, o job do Glue da Receita (`glue.tf`), papéis e os dois fluxos do Airflow |
