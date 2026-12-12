@@ -18,10 +18,10 @@ Saída: a tabela por tipo (Brasil e a UF pedida), a anotação por grupo e a com
 filtro do desenho, mais 186 e 20 que entram com a anotação, 507 com a anotação no total). Nada é gravado em lugar nenhum.
 
 Fora da conta (12/12/2026): a lista não traz o nome nem o registro 3999, então a associação de municípios (tipo
-associacao_de_municipios, pelo nome, com registro 3999 ou de consórcio) e a agência reguladora intermunicipal (que fica
-fora pelo nome mesmo com registro de consórcio) não dão para separar aqui. Os 646 com registro de consórcio da lista
-incluem as 3 associações e as 15 agências que a contagem do Portal achou (consorcios_e_associacoes_2026-12-12.md, no
-repositório empregabilidade).
+associacao_de_municipios, pelo nome, com registro 3999 ou de consórcio) não dá para separar aqui. Os 646 com registro de
+consórcio da lista incluem as 3 associações (que hoje seriam associacao_de_municipios) e as 15 agências reguladoras (que
+continuam consórcio) que a contagem do Portal achou (consorcios_e_associacoes_2026-12-12.md, no repositório
+empregabilidade).
 """
 from __future__ import annotations
 

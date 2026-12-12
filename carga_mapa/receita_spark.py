@@ -69,7 +69,6 @@ NATUREZAS_CONSORCIO = ("1210", "1228")
 NATUREZAS_ASSOCIACAO = ("3999",)
 AGUA_E_ESGOTO, PREVIDENCIA, CONSORCIO, ASSOCIACAO_DE_MUNICIPIOS = "saae", "rpps", "consorcio", "associacao_de_municipios"
 _ASSOCIACAO = re.compile(r"associacao( publica)?( [a-z]+)? d[aeo]s? (municipios|prefeituras)")
-_AGENCIA_REGULADORA = re.compile(r"agencia regulad")
 # A 3999 é o registro de toda associação privada do país. Só a linha de Empresas que fala em municípios ou prefeituras
 # antes do código volta ao driver (um superconjunto da regra _ASSOCIACAO, que decide depois), para não trazer milhões
 # de linhas. A razão social é a coluna 2 e a natureza a coluna 3, por isso a marca vem antes do código. O (?iu) é o
@@ -102,7 +101,7 @@ def tipo_pelo_nome(nome, esfera):
     if not n:
         return None
     if "consorcio" in n:
-        return None if _AGENCIA_REGULADORA.search(n) else CONSORCIO
+        return CONSORCIO
     if _ASSOCIACAO.search(n):
         return ASSOCIACAO_DE_MUNICIPIOS
     if esfera != "M":
@@ -120,9 +119,7 @@ def tipo_pelo_tipo_juridico(razao, natureza, municipais=NATUREZAS_MUNICIPAIS, co
     natureza = natureza.strip()
     pelo_nome = tipo_pelo_nome(razao, "M")
     if natureza in set(consorcios):
-        if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS:
-            return ASSOCIACAO_DE_MUNICIPIOS
-        return None if _AGENCIA_REGULADORA.search(nome_limpo(razao)) else CONSORCIO
+        return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else CONSORCIO
     if natureza in set(associacoes):
         return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else None
     if natureza in set(municipais):

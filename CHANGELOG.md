@@ -8,7 +8,7 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `carga_mapa/receita_spark.py`): o CNPJ com registro de consórcio público (1210 e 1228), com registro de associação
   privada (3999) e nome de associação de municípios, ou com registro municipal (1031, 1120, 1155, 1180, 1279, 1309 e
   1333) e nome de água e esgoto, de previdência, de consórcio ou de associação de municípios, entra no alvo mesmo fora
-  da atividade 8411-6/00. A agência reguladora intermunicipal fica fora pelo nome, mesmo com registro de consórcio. O job
+  da atividade 8411-6/00. A agência reguladora intermunicipal com registro de consórcio entra como consórcio. O job
   do Glue recebe as listas em `--naturezas-municipais`, `--naturezas-consorcio` e `--naturezas-associacao`, e vazio
   desliga a seleção. Os arquivos filtrados continuam iguais byte a byte nos dois
   filtros, e o resumo de cada parte ganha a contagem `alvo_pelo_tipo_juridico`.
@@ -30,8 +30,8 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   Receita discordam", vazia, a `0016_cidades_que_compoem_cada_consorcio.sql` cria vazia a tabela das cidades de cada
   consórcio (o leitor dela vem na branch cidades-de-cada-consorcio), e a `0017_associacao_de_municipios.sql` põe o
   valor `associacao_de_municipios` na lista fechada de `orgao.tipo` (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já
-  discutimos e já falamos que é alvo nosso"). A agência reguladora intermunicipal continua de fora, mesmo com a palavra
-  consórcio no nome. Os três caminhos de volta estão em `contato/migrations/volta/`.
+  discutimos e já falamos que é alvo nosso"). A agência reguladora intermunicipal com a palavra consórcio no nome passa a
+  entrar como consórcio. Os três caminhos de volta estão em `contato/migrations/volta/`.
 - No catálogo (`instancias/produtos.toml`), desde 11/12/2026 o fundo de saúde não é comprador separado, o serviço de água
   e esgoto e o instituto de previdência são alvo próprio, e o consórcio de cidades e a associação de municípios recebem
   os 27 produtos.

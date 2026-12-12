@@ -56,7 +56,7 @@ ESTAB = {
         estab("10000030", cnae="8430200", uf='"SP"'),       # fundo de previdência de SP
         estab("10000033", cnae="9430800"),                  # associação de municípios, registro de associação privada
         estab("10000034", cnae="9430800"),                  # associação comercial: fica fora
-        estab("10000035", cnae="3600601")],                 # agência reguladora com registro de consórcio: fica fora
+        estab("10000035", cnae="3600601")],                 # agência reguladora com registro de consórcio: consórcio
     2: [estab("10000031", situacao="02"), estab("10000032", fim="")],  # o último registro sem \n
 }
 EMPRESAS = {
@@ -142,7 +142,7 @@ def test_as_copias_do_script_do_glue_batem_com_o_filtro_python():
     assert receita_spark.NATUREZAS_ASSOCIACAO == receita.NATUREZAS_ASSOCIACAO
     assert (receita_spark.AGUA_E_ESGOTO, receita_spark.PREVIDENCIA, receita_spark.CONSORCIO,
             receita_spark.ASSOCIACAO_DE_MUNICIPIOS) == regra.TIPOS
-    for nome in ("_ASSOCIACAO", "_AGENCIA_REGULADORA", "_FORA_DA_PREVIDENCIA", "_PREVIDENCIA", "_FORA_DA_AGUA", "_AGUA"):
+    for nome in ("_ASSOCIACAO", "_FORA_DA_PREVIDENCIA", "_PREVIDENCIA", "_FORA_DA_AGUA", "_AGUA"):
         assert getattr(receita_spark, nome).pattern == getattr(regra, nome).pattern, nome
     for razao, natureza in [("SERVIÇO AUTÔNOMO DE ÁGUA E ESGOTO", "1120"), ("Instituto de Previdência", " 1031 "),
                             ("ASSOCIACAO DOS MUNICIPIOS", "1210"), ("ASSOCIACAO DOS MUNICIPIOS", "1120"),
@@ -181,17 +181,17 @@ def test_o_que_cada_lado_achou(as_duas_saidas):
     # (a do bairro é de SP), 6 estão ativas e 5 estão no CNAE.
     assert resumo_mg["estabelecimentos"]["0"] == {"linhas": 12, "uf": 7, "uf_ativas": 6, "alvo": 5, "linhas_com_erro": 1,
                                                   "alvo_pelo_tipo_juridico": 0}
-    # Arquivo 1: 13 linhas, 11 de MG (a 23 e a 30 são de SP), 10 ativas (a 28 não), e 5 no alvo: a 21 pelo CNAE e a 24, a 25,
-    # a 26 e a 33 pelo tipo jurídico. A 27 (companhia), a 29 (estadual), a 34 (associação comercial) e a 35 (agência
-    # reguladora) não foram selecionadas, e a 28 foi, mas está inativa.
-    assert resumo_mg["estabelecimentos"]["1"] == {"linhas": 13, "uf": 11, "uf_ativas": 10, "alvo": 5, "linhas_com_erro": 0,
-                                                  "alvo_pelo_tipo_juridico": 4}
+    # Arquivo 1: 13 linhas, 11 de MG (a 23 e a 30 são de SP), 10 ativas (a 28 não), e 6 no alvo: a 21 pelo CNAE e a 24, a 25,
+    # a 26, a 33 e a 35 (a agência reguladora com registro de consórcio, aprovada em 12/12/2026) pelo tipo jurídico. A 27
+    # (companhia), a 29 (estadual) e a 34 (associação comercial) não foram selecionadas, e a 28 foi, mas está inativa.
+    assert resumo_mg["estabelecimentos"]["1"] == {"linhas": 13, "uf": 11, "uf_ativas": 10, "alvo": 6, "linhas_com_erro": 0,
+                                                  "alvo_pelo_tipo_juridico": 5}
     assert resumo_mg["estabelecimentos"]["2"]["alvo"] == 2
     resumo_sp = json.loads((spark_saida / "resumo_SP.json").read_text(encoding="utf-8"))
     assert resumo_sp["estabelecimentos"]["1"] == {"linhas": 13, "uf": 2, "uf_ativas": 2, "alvo": 2, "linhas_com_erro": 0,
                                                   "alvo_pelo_tipo_juridico": 1}
     alvo1 = (spark_saida / "estab1_MG_alvo.csv").read_text(encoding="utf-8").splitlines()
-    assert [linha.split(";")[0] for linha in alvo1[1:]] == ["10000021", "10000024", "10000025", "10000026", "10000033"]
+    assert [linha.split(";")[0] for linha in alvo1[1:]] == ["10000021", "10000024", "10000025", "10000026", "10000033", "10000035"]
     empresas = (spark_saida / "empresas_MG.csv").read_text(encoding="utf-8").splitlines()
     assert empresas[0] == "10000001;MUNICIPIO DE SAO JOAO (NOVA);1244"
     assert "10000002;CAMARA MUNICIPAL;1066" in empresas
@@ -199,12 +199,13 @@ def test_o_que_cada_lado_achou(as_duas_saidas):
     assert "10000025;INSTITUTO DE PREVIDENCIA DOS SERVIDORES;1031" in empresas  # o código sem o espaço
     assert "10000026;ASSOCIACAO DOS MUNICIPIOS DO VALE;1210" in empresas
     assert "10000033;ASSOCIACAO DOS MUNICÍPIOS DO VALE DO RIO;3999" in empresas
-    assert not any(linha.startswith(("10000027", "10000028", "10000029", "10000034", "10000035", "10000099")) for linha in empresas)
+    assert "10000035;AGENCIA REGULADORA INTERMUNICIPAL DO CONSORCIO DO VALE;1210" in empresas
+    assert not any(linha.startswith(("10000027", "10000028", "10000029", "10000034", "10000099")) for linha in empresas)
     assert (spark_saida / "empresas_DF.csv").read_bytes() == b"10000012;FUNDO MUNICIPAL;1244\r\n"
     assert (spark_saida / "empresas_RJ.csv").read_bytes() == b""
-    # 11 de antes (8 de MG, 2 de SP e 1 do DF) mais 4 de MG e 1 de SP pelo tipo jurídico. O passo 0 selecionou 6 básicos:
-    # 24, 25, 26, 28, 30 e 33, mais a 99, que não tem estabelecimento.
-    assert resultado["diagnostico"] == {"empresas_linhas_partidas": 0, "cnpj_basicos": 16, "basicos_pelo_tipo_juridico": 7}
+    # 11 de antes (8 de MG, 2 de SP e 1 do DF) mais 5 de MG e 1 de SP pelo tipo jurídico. O passo 0 selecionou 7 básicos:
+    # 24, 25, 26, 28, 30, 33 e 35, mais a 99, que não tem estabelecimento.
+    assert resultado["diagnostico"] == {"empresas_linhas_partidas": 0, "cnpj_basicos": 17, "basicos_pelo_tipo_juridico": 8}
 
 
 def test_sem_tipo_juridico_o_filtro_e_o_de_antes(pasta, spark, tmp_path_factory):

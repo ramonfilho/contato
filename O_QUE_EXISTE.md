@@ -93,14 +93,15 @@ nenhuma agenda chama as duas primeiras (a quinta roda dentro da carga mensal da 
    (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
    consórcio e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da
    publicação mais recente. O fundo de previdência conta como instituto, o nome com a palavra consórcio é consórcio
-   (inclusive o "Consórcio Público da Associação dos Municípios"), a associação de municípios ou de prefeituras é o tipo
-   `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já
-   discutimos e já falamos que é alvo nosso"), e a companhia de água e a agência reguladora intermunicipal ficam de fora
-   (a agência espera a pesquisa e o sim do Ramon, 12/12/2026, perto das 10:15: "se ela precisar de algum tipo de produto
-   que a gente oferece ou pode oferecer, eu aprovo. Mas aí no caso a gente tem que fazer uma pesquisa na internet"). A
-   linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de
-   12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py` antes da associação entrar, entrariam
-   1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de
+   (inclusive a agência reguladora intermunicipal, aprovada pela condição do Ramon de 12/12/2026, perto das 10:15, "se
+   ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", cumprida pela pesquisa
+   `estrategia/escritorio_2026-10/dados/agencias_reguladoras_2026-12-12.md` do repositório empregabilidade, e o
+   "Consórcio Público da Associação dos Municípios"), a associação
+   de municípios ou de prefeituras é o tipo `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de
+   municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), e a companhia de água fica de
+   fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de
+   12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py` antes da associação e da agência
+   entrarem, entrariam 1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de
    Minas Gerais. A contagem de 12/12/2026 (`estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md`,
    no repositório empregabilidade) achou no Portal 13 associações de municípios e 15 agências reguladoras
    intermunicipais com a palavra consórcio no nome.
@@ -128,9 +129,9 @@ nenhuma agenda chama as duas primeiras (a quinta roda dentro da carga mensal da 
    cujo registro na Receita é de consórcio público (naturezas 1210 e 1228), ou é de associação privada (3999) com nome
    de associação de municípios, ou é municipal (1031, 1120, 1155, 1180, 1279, 1309 e 1333) com nome de água e esgoto, de
    previdência, de consórcio ou de associação de municípios, pela regra de nome de `contato/orgao_vindo_do_contrato.py`.
-   A agência reguladora intermunicipal fica fora pelo nome, mesmo com registro de consórcio, até o Ramon aprovar
-   (12/12/2026, perto das 10:15: "se ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu
-   aprovo. Mas aí no caso a gente tem que fazer uma pesquisa na internet"). O estabelecimento ativo entra no alvo quando
+   A agência reguladora intermunicipal com registro de consórcio entra como consórcio (a condição do Ramon de 12/12/2026,
+   perto das 10:15, "se ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", foi
+   cumprida pela pesquisa `agencias_reguladoras_2026-12-12.md` da pasta do Escritório). O estabelecimento ativo entra no alvo quando
    está na atividade 8411-6/00, como sempre, ou quando o CNPJ dele foi selecionado. Quem entra pela seleção leva o tipo
    que o fez entrar (saae, rpps, consorcio ou associacao_de_municipios) e a anotação
    `nome_e_registro_da_receita_discordam`: 1 quando o nome diz um tipo e o registro diz outro (a água fora da autarquia
