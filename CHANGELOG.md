@@ -2,6 +2,14 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch termos-crm-repositorio-redacao)
+
+- O catálogo `instancias/produtos.toml` ganha 15 termos de busca, decididos em 12/12/2026 a partir da oitava rodada da
+  medição de termos: 6 no `crm` e 5 no `repositorio`, como produto, e 4 na `redacao_legislativa` como serviço feito
+  por pessoas (evidência `servico_de_gente`, veredito `entra_com_condicao`). Todo produto do catálogo passa a ter
+  termo, e o teste de `tests/test_marca.py` confere cada um dos 15 num objeto de contrato. Nada muda no código da
+  busca, e o recálculo na nuvem ainda não rodou com os termos novos.
+
 ## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
 
 - O filtro da Receita ganha a seleção pelo tipo jurídico (passo 0 de `contato/fontes/receita.py` e de
