@@ -280,25 +280,54 @@ As ações vêm do esquema do recurso `AWS::MWAAServerless::Workflow` (o bloco `
 | `iam:CreateServiceLinkedRole` | Fica de fora. Ela só serve quando o serviço ainda não tem o papel dele na conta, e os fluxos `diario` e `mensal` já existem |
 | `kms:CreateGrant` e `kms:GenerateDataKey` | Ficam de fora. O fluxo não tem chave própria (a `encryption_configuration` dos fluxos de hoje está vazia) |
 
-O teto da publicação já libera `airflow-serverless:*` e não veda nada do Airflow, então nenhum teto muda.
+O teto da publicação já libera `airflow-serverless:*` e não veda nada do Airflow, então este bloco não muda teto.
 
-Pelo desenho de 11/12/2026 (item 2 da seção "Os tetos"), o merge desta PR basta: a publicação aplica esta pasta e
-muda a própria política `escrita`. Como é uma permissão que o papel dá a si mesmo, a PR fica aberta, em rascunho, e o
-administrador aplica antes do merge, só na política `escrita`, de dentro da sala desta PR:
+## O lote do modelo de linguagem: o teto dos serviços (12/12/2026)
+
+A passada mensal que classifica os contratos novos roda pelo lote do Bedrock (o trabalho em lote), porque a chamada sob
+demanda ao Claude Haiku 4.5 tem cota 0 de tokens por dia na conta. O `carga_mapa/terraform/lote_modelo.tf`, que chega
+com a PR 101, declara o papel que o Bedrock assume (`carga-mapa-lote-modelo-bedrock`), as pastas `modelo/entrada/` e
+`modelo/saida/` do bucket de dados e a função `carga-mapa-lote-modelo`, que pede o trabalho. Os dois papéis novos levam
+o teto dos serviços, como todo papel da carga.
+
+O pedido do trabalho (`bedrock:CreateModelInvocationJob`) e a parada dele (`bedrock:StopModelInvocationJob`) não
+estavam na lista do teto dos serviços, que só tinha `bedrock:InvokeModel*`, `bedrock:Get*` e `bedrock:List*`. Sem
+elas a AWS corta as duas ações da função, mesmo com a política dela. O teto dos serviços ganhou as duas, e nada mais:
+a leitura (`GetModelInvocationJob`) e a lista (`ListModelInvocationJobs`) já cabiam no `Get*` e no `List*`, e a entrega
+do papel ao Bedrock (`iam:PassRole`) já cabia no teto, presa aos papéis `carga-mapa-*` e `contato-*`. O teto dos
+agentes e o da publicação não mudaram, e o perfil `agentes` continua sem pedir trabalho em lote. A mudança veio da PR
+101, igual, para as duas permissões do dia saírem num comando só.
+
+## O comando do administrador para as duas permissões (12/12/2026)
+
+As duas mudanças desta PR mexem em permissão: a política `escrita` é do próprio papel da publicação, e o teto dos
+serviços só muda com o administrador. Por isso o administrador aplica as duas antes do merge, de dentro da sala desta
+PR, como no comando dos tetos de 11/12/2026. A sala é a branch principal de agora mais as duas mudanças. O merge não
+pode vir antes: ele dispara a publicação, que aplicaria a política `escrita` sozinha e pararia com acesso negado no
+teto, como o `.github/workflows/publica.yml` avisa no passo do vínculo, e toda publicação seguinte pararia no mesmo
+passo.
 
 ```
-export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-cria-fluxo-airflow/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target='aws_iam_policy.github["escrita"]'
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-cria-fluxo-airflow/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target='aws_iam_policy.github["escrita"]' -target='aws_iam_policy.teto["servicos"]'
 ```
 
-O plano esperado tem 1 recurso a mudar (`aws_iam_policy.github["escrita"]`, com uma versão nova que traz o bloco
-`CriaFluxoDoAirflow`), nenhum a criar e nenhum a destruir, mais o aviso do Terraform de que o `-target` está em uso. O
-Terraform pede o "yes", e o fim esperado é `Apply complete! Resources: 0 added, 1 changed, 0 destroyed.` Plano
-diferente disso: responder "no" e devolver a saída à sessão. O `-target` deixa de fora qualquer outra diferença da
-pasta, como o teto de outra PR ainda aberta.
+O plano esperado tem 2 recursos a mudar, nenhum a criar e nenhum a destruir (`Plan: 0 to add, 2 to change, 0 to
+destroy.`): a política `github-publica-captacao-escrita`, com uma versão nova que traz o bloco `CriaFluxoDoAirflow`, e
+o teto `captacao-teto-dos-servicos`, com uma versão nova que acrescenta as duas ações do lote. O Terraform avisa que o
+`-target` está em uso e pede o "yes", e o fim esperado é `Apply complete! Resources: 0 added, 2 changed, 0 destroyed.`
+Plano diferente disso: responder "no" e devolver a saída à sessão. O `-target` deixa de fora qualquer outra diferença
+da pasta.
 
-Depois do apply, esta PR entra na branch principal antes de qualquer outra publicação. A publicação aplica esta pasta
-a partir da branch principal, e sem o merge ela voltaria a política `escrita` para a versão antiga. Com a PR na branch
-principal, uma PR que troca o padrão de `fluxo_tce_mg_ligado` para `true` cria o fluxo `tcemg`, a carga do dia 20.
+Onde conferir cada uma no console, na aba de permissões de cada política:
+
+- A política `escrita`: https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/policies/details/arn%3Aaws%3Aiam%3A%3A205138673153%3Apolicy%2Fgithub-publica-captacao-escrita?section=permissions
+- O teto dos serviços: https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/policies/details/arn%3Aaws%3Aiam%3A%3A205138673153%3Apolicy%2Fcaptacao-teto-dos-servicos?section=permissions
+
+Depois do apply, esta PR entra na branch principal antes de qualquer outra publicação. A publicação aplica esta pasta a
+partir da branch principal: sem o merge, ela voltaria a política `escrita` para a versão antiga e pararia ao tentar
+voltar o teto. Com esta PR na branch principal, a PR 101 publica o lote do modelo, e uma PR que troca o padrão de
+`fluxo_tce_mg_ligado` para `true` cria o fluxo `tcemg`, a carga do dia 20.
 
 O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
-`terraform validate` passou, e `tests/test_teto_de_permissoes.py` confere a regra nova e que ela cabe no teto.
+`terraform validate` passou, e `tests/test_teto_de_permissoes.py` confere a regra nova, o teto dos serviços com as
+duas ações do lote e que cada teto cabe no limite de 6.144 caracteres.

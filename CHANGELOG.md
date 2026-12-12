@@ -8,8 +8,11 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   (`infra/github/main.tf`): `airflow-serverless:CreateWorkflow` e `airflow-serverless:TagResource` em `workflow/*`,
   porque o serviço confere a criação antes de o fluxo ter nome. A `FluxosDoAirflow` fica só com a atualização nos
   fluxos `carga-mapa-*`. As outras ações da criação, lidas no esquema do recurso, já estavam nas políticas
-  (`infra/github/README.md`, seção "O papel da publicação cria fluxo do Airflow"). O administrador aplica antes do
-  merge, e depois disso ligar `fluxo_tce_mg_ligado` cria o fluxo do dia 20.
+  (`infra/github/README.md`, seção "O papel da publicação cria fluxo do Airflow"). Depois do apply e do merge, ligar
+  `fluxo_tce_mg_ligado` cria o fluxo do dia 20.
+- O teto dos serviços (`infra/github/tetos/servicos.json.tftpl`) ganha `bedrock:CreateModelInvocationJob` e
+  `bedrock:StopModelInvocationJob`, igual à PR 101 do lote do modelo de linguagem, para as duas permissões do dia saírem
+  num comando só do administrador, antes do merge (seção "O comando do administrador para as duas permissões").
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 

@@ -182,3 +182,10 @@ def test_a_publicacao_cria_fluxo_do_airflow_em_workflow_estrela_e_so_muda_os_flu
     assert 'workflow/${var.prefixo}-*' in muda
     assert "DeleteWorkflow" not in texto  # o papel não apaga fluxo
     assert cabe("airflow-serverless:CreateWorkflow", liberadas(teto("publicacao")))  # cabe no teto de hoje
+
+
+def test_o_teto_dos_servicos_pede_e_para_o_lote_do_modelo_e_nada_mais_do_bedrock():
+    # 12/12/2026: o lote do modelo de linguagem (PR 101) pede e para o trabalho em lote, e o teto ganhou só essas duas.
+    bedrock = sorted(acao for acao in liberadas(teto("servicos")) if acao.startswith("bedrock:"))
+    assert bedrock == ["bedrock:CreateModelInvocationJob", "bedrock:Get*", "bedrock:InvokeModel*", "bedrock:List*",
+                       "bedrock:StopModelInvocationJob"]
