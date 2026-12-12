@@ -21,6 +21,10 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `contato/jobs/carga_cidades_dos_consorcios.py` roda a operação em fatias de 15 dias sobre os últimos 12 meses como o
   último comando da varredura mensal da Receita (`carga_mapa/fontes.py`). O rateio de uma fonte vence o outro contrato
   da outra, e o rateio nunca é trocado por outro rateio. Nada disso rodou na nuvem.
+- `cidades_que_compoem_cada_consorcio` entra na lista `ESCRITA` de `carga_mapa/permissoes.py`, que a operação `migrar`
+  aplica em toda publicação: sem ela o usuário restrito da função do banco e da carga mensal não tinha SELECT, INSERT nem
+  UPDATE na tabela (lido no banco da nuvem em 12/12/2026, só o dono e o papel da consulta livre), e as operações
+  `consorcios.gravar_cidades` e `consorcios.gravar_cidades_pelo_portal` falhariam na primeira gravação.
 
 ## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
 

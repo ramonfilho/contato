@@ -457,9 +457,10 @@ sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-
     atividade de cada órgão continuam fora da tabela `orgao` (acréscimo da seção 5 do desenho, sem o sim do Ramon).
 23. **As cidades de cada consórcio na nuvem.** A tabela `cidades_que_compoem_cada_consorcio`, as cinco operações
     `consorcios.*` e o job `carga_cidades_dos_consorcios` (item 6 da lista 1.3) existem no código e nada rodou na nuvem: a
-    mudança de banco número 18 (a lista fechada com as fontes do Portal) não foi aplicada, o usuário restrito da função do banco ainda não tem SELECT, INSERT e
-    UPDATE na tabela nova (a concessão é feita fora da migração, como nas tabelas anteriores), o usuário da carga mensal
-    também não, e nenhum par foi gravado. A fonte do TCE-MG é preenchida rodando o leitor no Mac e mandando os pares pela
+    mudança de banco número 18 (a lista fechada com as fontes do Portal) não foi aplicada, e nenhum par foi gravado. O
+    usuário restrito (o da função do banco e o da carga mensal) ganha SELECT, INSERT e UPDATE na tabela nova pela lista
+    `ESCRITA` de `carga_mapa/permissoes.py`, que a operação `migrar` da função da migração aplica em toda publicação,
+    como nas tabelas anteriores. Até a publicação que a traz, só o dono e o papel da consulta livre liam a tabela. A fonte do TCE-MG é preenchida rodando o leitor no Mac e mandando os pares pela
     operação `consorcios.gravar_cidades`, depois que a carga da Receita de dezembro puser os consórcios em `orgao`, e
     nenhuma agenda chama isso. A fonte do Portal roda sozinha no fim da carga mensal da Receita, a partir da primeira
     carga publicada com o job, e o contrato do Portal que o par de outro contrato prova (sem a palavra rateio) não foi

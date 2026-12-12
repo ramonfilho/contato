@@ -402,3 +402,11 @@ def test_os_pares_do_leitor_entram_na_tabela_pela_gravacao(con, tmp_path):
     assert (resultado["gravadas"], resultado["consorcio_fora_do_cadastro"], resultado["consorcios_fora_do_cadastro"]) == \
         (2, 2, [AGENCIA, DA_LISTA])
     assert cidades.contar(con)["consorcios"]["com_cidades_conhecidas"] == 2
+
+
+def test_o_usuario_restrito_ganha_a_escrita_da_tabela_em_toda_publicacao():
+    """A operação migrar da função da migração aplica carga_mapa.permissoes.aplicar em toda publicação. A tabela nasceu na
+    0016 sem concessão, e fora dessa lista o usuário restrito da função do banco e da carga mensal não grava nenhum par."""
+    from carga_mapa import permissoes
+
+    assert "cidades_que_compoem_cada_consorcio" in permissoes.ESCRITA
