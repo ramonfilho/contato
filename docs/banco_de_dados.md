@@ -131,6 +131,31 @@ INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em, nome_e_registr
 VALUES ('12121212000112', '3199901', 'saae', 'Serviço Autônomo de Água e Esgoto de Exemplópolis', 'pncp', '2026-12-12T08:00:00-03:00', NULL);
 ```
 
+### `cidades_que_compoem_cada_consorcio`
+
+**O que guarda:** as cidades que compõem cada consórcio público. O consórcio é um órgão com CNPJ próprio formado por duas cidades ou mais, e a tabela `orgao` guarda dele uma cidade só, a da sede. Aqui fica uma linha por par consórcio e cidade, com de onde a ligação veio e a data do contrato mais recente entre os dois. Nasceu na migração 0016, em 12/12/2026, vazia, como o passo 4 do desenho de 11/12/2026. A decisão do Ramon de 11/12/2026 que a pede: "9- Mas o consórcio de cidades, que eu saiba, não é um alvo para um produto específico, e sim um alvo para vender todos os produtos que possam ser vendidos para 'cidades'".
+
+- **Chave:** `cnpj_do_consorcio` e `ibge_da_cidade` (PK). FK: `cnpj_do_consorcio` aponta para `orgao.cnpj`, e `ibge_da_cidade` aponta para `municipio.ibge`. O banco recusa o consórcio que não está em `orgao` e a cidade que não está em `municipio`, e o índice `cidades_que_compoem_cada_consorcio_por_cidade` serve à pergunta pela cidade.
+- **De onde vem a ligação:** o leitor dos contratos do TCE-MG (`contato/fontes/tce_mg_consorcios.py`) lê, nos arquivos anuais já baixados no Mac, o contrato de cada cidade de Minas cujo contratado é um consórcio (pelo CNPJ da lista ou pelo nome). O contrato cujo objeto fala em rateio é o contrato de rateio da lei 11.107/2005, que só a cidade consorciada assina, e vale mais do que outro contrato. A cidade de fora de Minas não aparece nesses arquivos, e o consórcio de outro estado fica sem cidade conhecida até outra fonte entrar.
+- **Escreve:** a operação `consorcios.gravar_cidades` da Lambda banco (`contato/cidades_do_consorcio.py`, `gravar`), numa transação. O par novo entra, e o par que já existe só muda para o rateio e para a data mais recente. Nenhuma linha sai por essa operação, e o banco não confere o tipo do órgão: o código só grava o par cujo CNPJ está em `orgao` com tipo `consorcio`. **Lê:** as operações `consorcios.cidades_de_um_consorcio`, `consorcios.de_uma_cidade` e `consorcios.contar_cidades_conhecidas`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `cnpj_do_consorcio` | TEXT | O CNPJ do consórcio, só os dígitos (FK para `orgao`, que o tem com tipo `consorcio`) | `77777777000177` | 14 dígitos, obrigatório |
+| `ibge_da_cidade` | TEXT | A cidade que compõe o consórcio (FK para `municipio`) | `3199902` | 7 dígitos, obrigatório, único junto com `cnpj_do_consorcio` |
+| `de_onde_veio` | TEXT | De onde a ligação entre a cidade e o consórcio veio | `contrato_de_rateio_no_tce_mg` | `contrato_de_rateio_no_tce_mg` (a cidade paga rateio ao consórcio) ou `outro_contrato_no_tce_mg` (a cidade tem outro contrato com ele). O banco recusa outro valor |
+| `contrato_mais_recente_em` | TEXT | A data de assinatura do contrato mais recente entre a cidade e o consórcio, que diz se a ligação ainda vale | `2026-03-01` | data, ou nula quando o TCE-MG não trouxe a data |
+| `lido_em` | TEXT | Quando o par foi gravado ou confirmado pela última vez | `2026-12-12T09:00:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em)
+VALUES ('77777777000177', '3199901', 'consorcio', 'Consórcio Intermunicipal de Saúde de Exemplópolis', 'receita_2026-10',
+        '2026-10-23T08:00:00-03:00');
+INSERT INTO cidades_que_compoem_cada_consorcio (cnpj_do_consorcio, ibge_da_cidade, de_onde_veio, contrato_mais_recente_em, lido_em)
+VALUES ('77777777000177', '3199901', 'contrato_de_rateio_no_tce_mg', '2026-03-01', '2026-12-12T09:00:00-03:00'),
+       ('77777777000177', '3199902', 'outro_contrato_no_tce_mg', NULL, '2026-12-12T09:00:00-03:00');
+```
+
 ### `pessoa`
 
 **O que guarda:** uma linha por pessoa que o sistema pode contatar, com o cargo público e a fonte pública de onde o nome saiu.

@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch cidades-de-cada-consorcio)
+
+- A migração `0016_cidades_que_compoem_cada_consorcio.sql` cria a tabela `cidades_que_compoem_cada_consorcio`, o passo 4
+  do desenho de 11/12/2026: uma linha por consórcio e cidade que o compõe, com de onde a ligação veio
+  (`contrato_de_rateio_no_tce_mg` ou `outro_contrato_no_tce_mg`), a data do contrato mais recente e a hora da leitura,
+  com chave para `orgao` e para `municipio`. Ela nasce vazia, e o caminho de volta está em `contato/migrations/volta/`.
+- O leitor `contato/fontes/tce_mg_consorcios.py` tira dos arquivos anuais de contratos do TCE-MG já baixados no Mac o
+  par cidade e consórcio: o contrato cujo contratado é consórcio, pelo CNPJ das listas ou pelo nome, e o rateio vale
+  mais. A função do banco ganha `consorcios.gravar_cidades`, `consorcios.cidades_de_um_consorcio`,
+  `consorcios.de_uma_cidade` e `consorcios.contar_cidades_conhecidas` (`contato/cidades_do_consorcio.py`). Nada disso
+  rodou na nuvem.
+
 ## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
 
 - O filtro da Receita ganha a seleção pelo tipo jurídico (passo 0 de `contato/fontes/receita.py` e de
