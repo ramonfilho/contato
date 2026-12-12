@@ -54,7 +54,7 @@ LIMITE_DA_RODADA_MS = 600_000
 # A tabela antiga compra saiu daqui em 10/12/2026, com a migração 0011, que a apaga.
 TABELAS = ("publicacao", "contrato_potencial", "progresso_da_leitura_por_data_e_fonte")
 NAO_ENCOLHEM = ("publicacao",)
-# O nome que duas tabelas tinham até a migração 0012 (11/12/2026). Na publicação que aplica a 0012 o estado de antes
+# O nome que duas tabelas tinham até a migração 0014 (11/12/2026). Na publicação que aplica a 0014 o estado de antes
 # ainda traz o nome antigo, e a comparação usa a contagem dele em vez de dizer que a tabela não existia.
 NOME_ANTIGO = {"contrato_potencial": "publicacao_produto", "progresso_da_leitura_por_data_e_fonte": "leitura_fonte"}
 FILTRO = '?"START RequestId" ?"REPORT RequestId" ?"laco" ?"timed out"'

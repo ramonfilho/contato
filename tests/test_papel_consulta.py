@@ -52,8 +52,11 @@ def test_o_papel_le_as_10_tabelas_e_fica_sem_a_visao_destino(con, papeis):
     assert primeira["criado"] is True and primeira["papel"] == consulta and primeira["membro"] == membro
     assert primeira["fora"] == ["destino"]
     # As 10 tabelas da migração 0013, com pessoa e porta desde 11/12/2026, e as 2 visões fora a destino.
-    assert primeira["leitura"] == ["calendario_cidade", "heartbeat", "leitura_fonte", "meta", "municipio", "orgao",
-                                   "pessoa", "porta", "publicacao", "publicacao_produto", "runs", "schema_version"]
+    # Os nomes antigos das cinco tabelas da migração 0014 entram como visão, até a migração que os apaga.
+    assert primeira["leitura"] == sorted([
+        "calendario_cidade", "heartbeat", "progresso_da_leitura_por_data_e_fonte", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte", "municipio", "orgao",
+        "pessoa", "forma_de_contato", "publicacao", "contrato_potencial", "historico_de_execucao_dos_programas_com_custo_e_erro", "schema_version",
+        "publicacao_produto", "leitura_fonte", "porta", "runs", "meta"])
     assert set(primeira["leitura"]) | set(primeira["fora"]) == set(db.tabelas(con)) | set(db.visoes(con))
     for relacao in primeira["leitura"]:
         assert pode(con, consulta, relacao)
@@ -71,7 +74,7 @@ def test_a_tabela_que_passa_a_ser_bloqueada_perde_a_leitura_na_rodada_seguinte(c
     permissoes.aplicar_consulta(con, membro, papel=consulta, esquema=esquema_de(con))
     assert pode(con, consulta, "orgao")
     depois = permissoes.aplicar_consulta(con, membro, papel=consulta, esquema=esquema_de(con),
-                                         bloqueadas=("pessoa", "porta", "orgao"))
+                                         bloqueadas=("pessoa", "forma_de_contato", "orgao"))
     assert "orgao" in depois["fora"] and not pode(con, consulta, "orgao")
 
 
@@ -82,7 +85,7 @@ def test_a_consulta_roda_com_o_papel_e_o_proprio_banco_recusa_a_tabela_bloqueada
     monkeypatch.setattr(consulta_livre, "PAPEL_CONSULTA", consulta)
     resposta = banco.executar(con, "consulta.ler", {"sql": "SELECT count(*) AS n FROM publicacao"})
     assert resposta["papel"] == consulta and resposta["linhas"] == [[0]]
-    for tabela in ("pessoa", "porta"):
+    for tabela in ("pessoa", "forma_de_contato"):
         contagem = banco.executar(con, "consulta.ler", {"sql": f"SELECT count(*) AS n FROM {tabela}"})
         assert contagem["papel"] == consulta and contagem["linhas"] == [[0]]
     assert con.execute("SELECT current_user").fetchone()[0] == usuario

@@ -41,7 +41,9 @@ VEREDITO = {"fica": "entra", "fica com condição": "entra_com_condicao", "sai":
 # não muda depois que existe oportunidade com ele, e a redação legislativa ganha um bloco novo.
 IDENTIFICADOR = {"ata": "ata_legislativa", "redacao": "redacao_legislativa"}
 SEM_TERMO = ("crm", "repositorio")  # CRM para vereadores e Repositório de propostas
-COMPRADOR = {"Câmara": ["camara"]}  # só o produto novo passa por aqui, e os 14 novos são de Câmara
+# Só o produto novo passa por aqui, e os 14 novos são de Câmara. O consórcio de cidades recebe todo produto do catálogo
+# desde 11/12/2026, então o bloco novo já nasce com ele.
+COMPRADOR = {"Câmara": ["camara", "consorcio"]}
 
 # A leitura da condição de cada termo "fica com condição". acompanhantes: uma delas precisa estar no objeto.
 # excluem: nenhuma pode estar. evidencia: o tipo que a marca copia. mesma: o termo cujo motivo traz a condição.

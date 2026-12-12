@@ -10,12 +10,16 @@ import pytest
 from contato import config, db
 
 TABELAS_DO_DESENHO = {
-    "schema_version", "meta",
-    "municipio", "orgao", "pessoa", "porta", "runs",  # as 10 tabelas vazias do envio saíram na migração 0012
-    "publicacao", "leitura_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
-    "publicacao_produto",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
+    "schema_version", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
+    "municipio", "orgao", "pessoa", "forma_de_contato",
+    "historico_de_execucao_dos_programas_com_custo_e_erro",  # as 10 tabelas vazias do envio saíram na migração 0012
+    "publicacao", "progresso_da_leitura_por_data_e_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
+    "contrato_potencial",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
 }
-VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "destino"}
+# Os cinco últimos são os nomes antigos das tabelas que a migração 0014 (11/12/2026) renomeou. Eles ficam como visão
+# de uma tabela só até o programa instalado no Mac e os programas de fora do repositório serem trocados.
+VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "destino",
+                     "publicacao_produto", "leitura_fonte", "porta", "runs", "meta"}
 URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"
 
 
@@ -46,7 +50,7 @@ def _porta(con, pessoa_id=7, endereco="ana@exemplo.mg.gov.br"):
             (pessoa_id,),
         )
         linha = con.execute(
-            "INSERT INTO porta (pessoa_id, canal, endereco, origem) VALUES (%s, 'email', %s, 'dom_amm') RETURNING id",
+            "INSERT INTO forma_de_contato (pessoa_id, canal, endereco, origem) VALUES (%s, 'email', %s, 'dom_amm') RETURNING id",
             (pessoa_id, endereco),
         ).fetchone()
     return int(linha[0])

@@ -54,7 +54,7 @@ def test_data_hora_e_decimal_saem_como_o_json_aceita(con):
 
 
 @pytest.mark.parametrize("sql", [
-    "SELECT 1; DELETE FROM runs",
+    "SELECT 1; DELETE FROM historico_de_execucao_dos_programas_com_custo_e_erro",
     "SELECT 1; SELECT 2",
     "SELECT ';' AS texto",
 ])
@@ -66,7 +66,7 @@ def test_comando_duplo_e_recusado_antes_de_chegar_ao_banco(con, sql, monkeypatch
 
 @pytest.mark.parametrize("sql", [
     "DELETE FROM schema_version",
-    "INSERT INTO runs (job) VALUES ('x')",
+    "INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job) VALUES ('x')",
     "EXPLAIN ANALYZE DELETE FROM schema_version",
     "  selecta",
     "",
@@ -105,7 +105,7 @@ def test_gravacao_disfarcada_de_leitura_e_recusada_pelo_banco_e_nao_grava(con):
 
 @pytest.mark.parametrize("sql", [
     "SELECT * FROM pessoa",
-    "SELECT count(*) FROM porta",
+    "SELECT count(*) FROM forma_de_contato",
     "SELECT count(*) FROM public.\"pessoa\" AS p",
     "SELECT 1 FROM publicacao WHERE objeto ILIKE '%PORTA%'",
     "SELECT p.nome FROM municipio m JOIN Pessoa p ON true",
@@ -115,7 +115,7 @@ def test_pessoa_e_porta_passam_na_conferencia_do_texto(sql):
 
 
 def test_pessoa_e_porta_sao_lidas_desde_11_12_2026(con):
-    for tabela in ("pessoa", "porta"):
+    for tabela in ("pessoa", "forma_de_contato"):
         resposta = ler(con, f"SELECT count(*) AS n FROM {tabela}")
         assert resposta["linhas"] == [[0]] and resposta["tabelas_lidas"] == [tabela]
     assert not con.in_transaction

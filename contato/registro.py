@@ -1,4 +1,4 @@
-"""O registro do custo de modelo em runs: o único lugar que contato/modelo.py usa para ping, gasto do dia e gravação.
+"""O registro do custo de modelo em historico_de_execucao_dos_programas_com_custo_e_erro: o único lugar que contato/modelo.py usa para ping, gasto do dia e gravação.
 
 Tarefa 3 da captação, bloqueio 2 do plano de 06/11/2026. A Lambda porta roda fora da VPC e não alcança o RDS, então a
 gravação dela passa pela Lambda banco. Este módulo tem as duas versões, com a mesma cara:
@@ -49,7 +49,7 @@ TAMANHO_MAXIMO_TEXTO = 80
 
 
 class RegistroErro(RuntimeError):
-    """A gravação ou a leitura em runs não aconteceu. A mensagem nunca traz a URL com senha nem chave."""
+    """A gravação ou a leitura em historico_de_execucao_dos_programas_com_custo_e_erro não aconteceu. A mensagem nunca traz a URL com senha nem chave."""
 
 
 class PedidoInvalido(RegistroErro):
@@ -145,9 +145,9 @@ def ping(con: db.Conexao) -> None:
 
 
 def gasto_hoje(con: db.Conexao) -> float:
-    """O que runs já registrou no dia de hoje em Brasília, em dólares."""
+    """O que historico_de_execucao_dos_programas_com_custo_e_erro já registrou no dia de hoje em Brasília, em dólares."""
     linha = con.execute(
-        "SELECT COALESCE(SUM(custo_usd), 0) AS total FROM runs WHERE substr(inicio, 1, 10) = %s",
+        "SELECT COALESCE(SUM(custo_usd), 0) AS total FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE substr(inicio, 1, 10) = %s",
         (db.agora_iso()[:10],),
     ).fetchone()
     return float(linha["total"])
@@ -160,7 +160,7 @@ def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
     with db.escrever(con):
         if p["run_id"] is not None:
             cursor = con.execute(
-                "UPDATE runs SET modelo = %s, lote = %s, custo_usd = custo_usd + %s, "
+                "UPDATE historico_de_execucao_dos_programas_com_custo_e_erro SET modelo = %s, lote = %s, custo_usd = custo_usd + %s, "
                 "tokens_entrada = tokens_entrada + %s, tokens_saida = tokens_saida + %s, "
                 "tokens_cache_lidos = tokens_cache_lidos + %s, tokens_cache_escritos = tokens_cache_escritos + %s "
                 "WHERE run_id = %s",
@@ -176,11 +176,11 @@ def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
                 ),
             )
             if cursor.rowcount != 1:
-                raise RegistroErro(f"run {p['run_id'][:8]} nao existe em runs, e o custo nao foi somado")
+                raise RegistroErro(f"run {p['run_id'][:8]} nao existe em historico_de_execucao_dos_programas_com_custo_e_erro, e o custo nao foi somado")
             return p["run_id"]
         novo = p["novo_run_id"] or novo_run_id()
         con.execute(
-            "INSERT INTO runs (job, run_id, versao, inicio, fim, estado, itens, modelo, tokens_entrada, tokens_saida, "
+            "INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job, run_id, versao, inicio, fim, estado, itens, modelo, tokens_entrada, tokens_saida, "
             "tokens_cache_lidos, tokens_cache_escritos, lote, custo_usd, erro) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (run_id) DO NOTHING",
             (
@@ -205,9 +205,9 @@ def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
 
 
 def ler(con: db.Conexao, run_id: str) -> dict | None:
-    """A linha de runs como dicionário (só as colunas de COLUNAS_LIDAS), ou None quando não existe."""
+    """A linha de historico_de_execucao_dos_programas_com_custo_e_erro como dicionário (só as colunas de COLUNAS_LIDAS), ou None quando não existe."""
     _run_id("run_id", run_id)
-    linha = con.execute(f"SELECT {', '.join(COLUNAS_LIDAS)} FROM runs WHERE run_id = %s", (run_id,)).fetchone()
+    linha = con.execute(f"SELECT {', '.join(COLUNAS_LIDAS)} FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE run_id = %s", (run_id,)).fetchone()
     if linha is None:
         return None
     return {coluna: linha[coluna] for coluna in COLUNAS_LIDAS}

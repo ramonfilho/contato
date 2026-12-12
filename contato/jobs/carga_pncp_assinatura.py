@@ -9,10 +9,10 @@ Processamento: contato/fontes/pncp_assinatura.py. A consulta das compras dos úl
 --fatia-dias dias, com nova tentativa e espera crescente em cada pedido. Para cada prefeitura com compra na janela, o
 edital mais recente é baixado e lido pela regra. Quando a regra falha, a janela de 2 KB vai ao Haiku 5.5, salvo com
 --sem-modelo, sem a chave anthropic da instância ou com o gestor de limite fechado. A prefeitura que fica sem pessoa
-ganha o dia e o motivo em meta (pncp_assinatura.tentativa.<cnpj>) e, na rodada seguinte, é tentada depois de todas as
+ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.tentativa.<cnpj>) e, na rodada seguinte, é tentada depois de todas as
 outras, para não gastar o --max-orgaos na frente das que ainda não foram lidas.
 Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
-pncp_assinatura.ultima_data em meta, e uma linha em runs com os tokens e o custo do modelo, gravados mesmo quando a
+pncp_assinatura.ultima_data em identidade_do_banco_e_ponto_de_parada_de_cada_fonte, e uma linha em historico_de_execucao_dos_programas_com_custo_e_erro com os tokens e o custo do modelo, gravados mesmo quando a
 rodada cai no meio. O job está em levantamento.JOBS_DE_CAPTURA, então a porta nova sai da rodada já com ordem. O partido não roda este job:
 quem assina edital é agente público, e o partido não carrega agente público (contato/envio.py).
 """
@@ -34,13 +34,13 @@ def _modalidades(texto: str) -> tuple[int, ...]:
 
 
 def gravar_uso_modelo(con, uso: pncp_assinatura.UsoModelo) -> None:
-    """Os tokens e o custo do modelo vão na linha 'rodando' deste job em runs, que o molde fecha depois."""
+    """Os tokens e o custo do modelo vão na linha 'rodando' deste job em historico_de_execucao_dos_programas_com_custo_e_erro, que o molde fecha depois."""
     if not uso.chamadas:
         return
     with db.escrever(con):
         con.execute(
-            "UPDATE runs SET modelo = %s, tokens_entrada = %s, tokens_saida = %s, custo_usd = %s "
-            "WHERE id = (SELECT max(id) FROM runs WHERE job = %s AND estado = 'rodando')",
+            "UPDATE historico_de_execucao_dos_programas_com_custo_e_erro SET modelo = %s, tokens_entrada = %s, tokens_saida = %s, custo_usd = %s "
+            "WHERE id = (SELECT max(id) FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = %s AND estado = 'rodando')",
             (pncp_assinatura.MODELO, uso.tokens_entrada, uso.tokens_saida, uso.custo_usd, NOME),
         )
 
@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
                 rede=rede, uso=uso, **injetados,
             )
         finally:
-            gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em runs mesmo quando a rodada cai no meio
+            gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em historico_de_execucao_dos_programas_com_custo_e_erro mesmo quando a rodada cai no meio
         print(f"[{NOME}] {cfg.instancia} {inicio}..{fim}: {json.dumps(resultado, ensure_ascii=False, sort_keys=True)}")
         return int(resultado["pessoas"]) + int(resultado["portas_email"])
 

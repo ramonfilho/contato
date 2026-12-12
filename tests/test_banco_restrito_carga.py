@@ -33,7 +33,7 @@ def url_carga(novo_banco_url):
     admin.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(papel)))
     # O que o contato_lambda já tinha desde a tarefa 3: leitura de schema_version e escrita em runs.
     admin.execute(sql.SQL("GRANT SELECT ON {}.schema_version TO {}").format(sql.Identifier(esquema), sql.Identifier(papel)))
-    admin.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON {}.runs TO {}").format(sql.Identifier(esquema), sql.Identifier(papel)))
+    admin.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON {}.historico_de_execucao_dos_programas_com_custo_e_erro TO {}").format(sql.Identifier(esquema), sql.Identifier(papel)))
     derivado = f"{esquema}_derivado"
     feitos = permissoes.aplicar(admin, papel, esquema, derivado)
     assert permissoes.aplicar(admin, papel, esquema, derivado) == feitos  # rodar de novo não muda nada
@@ -57,7 +57,7 @@ def test_restrito_com_a_variavel_grava_runs(url_carga, monkeypatch, capsys):
     assert base.executar("teste", lambda cfg, con: 4, ["--instancia", "venda", "--banco", url_carga]) == 0
     assert "[teste] ok" in capsys.readouterr().out
     con = db.conectar_restrito("venda", url_carga)
-    estado, itens = con.execute("SELECT estado, itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    estado, itens = con.execute("SELECT estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     con.close()
     assert (estado, itens) == ("ok", 4)
 
@@ -82,7 +82,7 @@ def test_restrito_grava_municipio_e_meta_mas_nao_apaga_nem_cria_tabela(url_carga
     con = db.conectar_restrito("venda", url_carga)
     con.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('9999999', 'Teste', 'MG')")
     con.execute("UPDATE municipio SET nome = 'Teste 2' WHERE ibge = '9999999'")
-    con.execute("INSERT INTO meta (chave, valor) VALUES ('teste.marca', '1')")
+    con.execute("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES ('teste.marca', '1')")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         con.execute("DELETE FROM municipio WHERE ibge = '9999999'")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):

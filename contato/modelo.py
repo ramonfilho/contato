@@ -4,12 +4,12 @@ Entrada: a instância, a tarefa e o texto. O canal não importa aqui, porque a r
 do mesmo jeito.
 O que acontece: a tarefa escolhe o modelo (o Haiku classifica, casa, lê página e julga, o Sonnet escreve), o bloco fixo
 vai com cache, o teto e o gestor de limite conferem antes de a chamada sair, e a abordagem vai em lote.
-Saída: o texto, os tokens e o custo em dólares, com a linha gravada em runs.
+Saída: o texto, os tokens e o custo em dólares, com a linha gravada em historico_de_execucao_dos_programas_com_custo_e_erro.
 
-O registro em runs passa por contato/registro.py (tarefa 3, bloqueio 2 do plano de 06/11/2026). No Mac e nos testes é a
+O registro em historico_de_execucao_dos_programas_com_custo_e_erro passa por contato/registro.py (tarefa 3, bloqueio 2 do plano de 06/11/2026). No Mac e nos testes é a
 conexão direta, e na Lambda porta é a Lambda banco (registro=registro.RegistroLambda(...)). O ping vai antes de tudo,
 para banco fora do ar não custar uma chamada sem registro, e se a gravação cair depois da chamada os tokens saem numa
-linha REGISTRO_PENDENTE no stderr, para a linha de runs poder ser refeita.
+linha REGISTRO_PENDENTE no stderr, para a linha de historico_de_execucao_dos_programas_com_custo_e_erro poder ser refeita.
 
     from contato import modelo
     r = modelo.chamar("venda", "classificar", "manda a proposta por aqui", bloco_fixo=instrucao)
@@ -22,12 +22,12 @@ linha REGISTRO_PENDENTE no stderr, para a linha de runs poder ser refeita.
     v.aprovado, v.motivos                                               # só sai com aprovado True
 
 A chave vem de config.segredo(cfg, "anthropic"): a variável de ambiente, depois o item venda.anthropic do Keychain. O
-valor só entra no cliente da Anthropic, e nunca em retorno, log ou runs. Os preços vêm de precos_modelo.json, datado e
+valor só entra no cliente da Anthropic, e nunca em retorno, log ou historico_de_execucao_dos_programas_com_custo_e_erro. Os preços vêm de precos_modelo.json, datado e
 com a fonte. O teto é [modelo] teto_diario_usd do TOML da instância, e sem essa chave não há teto: a decisão dele de
-05/11 foi medir o gasto em runs antes de criar um (escopo da tarefa 3, item 3.4).
+05/11 foi medir o gasto em historico_de_execucao_dos_programas_com_custo_e_erro antes de criar um (escopo da tarefa 3, item 3.4).
 
 Linha de comando, para a prova do aceite. Cada forma faz chamada real e cobrada, sem nova tentativa automática, e lê a
-linha de runs de volta:
+linha de historico_de_execucao_dos_programas_com_custo_e_erro de volta:
     python -m contato.modelo provar venda
         o Haiku classifica, com o bloco fixo em cache (saída 0 abaixo de US$ 0,01)
     python -m contato.modelo provar venda --sonnet
@@ -39,7 +39,7 @@ linha de runs de volta:
         retoma a espera de um lote já submetido, sem submeter outro
     python -m contato.modelo provar venda --juiz
         o juiz confere duas mensagens para Alfenas: a boa sai aprovada, e a com o cargo trocado sai reprovada
-No --sonnet, no --lote e no --juiz, a linha de runs é conferida contra a resposta (estado, modelo, lote, tokens e custo) e
+No --sonnet, no --lote e no --juiz, a linha de historico_de_execucao_dos_programas_com_custo_e_erro é conferida contra a resposta (estado, modelo, lote, tokens e custo) e
 o custo é refeito pela tabela de precos_modelo.json sem passar por custo_usd. Saída 0 com a conferência boa e o custo até
 US$ 0,10 (US$ 0,01 por chamada no --juiz), 1 com diferença, veredito errado, custo acima ou erro, e 2 quando o lote não
 terminou dentro da espera (o lote_id sai na resposta, para o --lote-id).
@@ -134,7 +134,7 @@ class ModeloSemPreco(ModeloErro):
 
 
 class TetoEstourado(ModeloErro):
-    """O gasto de hoje em runs chegou ao teto da instância, e a chamada não saiu."""
+    """O gasto de hoje em historico_de_execucao_dos_programas_com_custo_e_erro chegou ao teto da instância, e a chamada não saiu."""
 
 
 class LimiteBarrou(ModeloErro):
@@ -142,15 +142,15 @@ class LimiteBarrou(ModeloErro):
 
 
 class RespostaIncompleta(ModeloErro):
-    """A resposta veio cortada ou recusada. O custo já está em runs, porque a Anthropic cobra a chamada."""
+    """A resposta veio cortada ou recusada. O custo já está em historico_de_execucao_dos_programas_com_custo_e_erro, porque a Anthropic cobra a chamada."""
 
 
 class RegistroFalhou(ModeloErro):
-    """A chamada saiu e foi cobrada, mas a linha de runs não foi gravada. Os tokens estão na linha REGISTRO_PENDENTE."""
+    """A chamada saiu e foi cobrada, mas a linha de historico_de_execucao_dos_programas_com_custo_e_erro não foi gravada. Os tokens estão na linha REGISTRO_PENDENTE."""
 
 
 class JuizSemVeredito(ModeloErro):
-    """A resposta do juiz não segue o esquema do veredito. O custo já está em runs, e a mensagem não sai."""
+    """A resposta do juiz não segue o esquema do veredito. O custo já está em historico_de_execucao_dos_programas_com_custo_e_erro, e a mensagem não sai."""
 
 
 @dataclass(frozen=True)
@@ -258,12 +258,12 @@ def uso_da_resposta(usage: Any) -> Uso:
 
 
 def gasto_hoje(con: db.Conexao) -> float:
-    """O que runs já registrou no dia de hoje em Brasília, em dólares (o SQL mora em contato/registro.py)."""
+    """O que historico_de_execucao_dos_programas_com_custo_e_erro já registrou no dia de hoje em Brasília, em dólares (o SQL mora em contato/registro.py)."""
     return registro_runs.gasto_hoje(con)
 
 
 def tokens(uso: Uso) -> dict[str, int]:
-    """Os quatro contadores que runs guarda, no formato de registro.validar_gravacao."""
+    """Os quatro contadores que historico_de_execucao_dos_programas_com_custo_e_erro guarda, no formato de registro.validar_gravacao."""
     return {"entrada": uso.entrada, "saida": uso.saida, "cache_lidos": uso.cache_lidos, "cache_escritos": uso.cache_escritos}
 
 
@@ -308,13 +308,13 @@ def _registro(
 
 
 def _gravar(reg: registro_runs.Registro, **campos: Any) -> str:
-    """Grava em runs. Se falhar, os tokens saem numa linha REGISTRO_PENDENTE no stderr e a falha vira RegistroFalhou."""
+    """Grava em historico_de_execucao_dos_programas_com_custo_e_erro. Se falhar, os tokens saem numa linha REGISTRO_PENDENTE no stderr e a falha vira RegistroFalhou."""
     try:
         return reg.gravar(**campos)
     except Exception as erro:  # qualquer falha do registro: a chamada já foi cobrada
         pendente = {**campos, "falha": f"{type(erro).__name__}: {erro}"[:300]}
         print("REGISTRO_PENDENTE " + json.dumps(pendente, ensure_ascii=False), file=sys.stderr, flush=True)
-        raise RegistroFalhou(f"{campos.get('tarefa')}: a chamada saiu e a linha de runs nao foi gravada") from erro
+        raise RegistroFalhou(f"{campos.get('tarefa')}: a chamada saiu e a linha de historico_de_execucao_dos_programas_com_custo_e_erro nao foi gravada") from erro
 
 
 def _conferir_portoes(cfg: config.Config, tarefa: str, reg: registro_runs.Registro) -> None:
@@ -479,7 +479,7 @@ def coletar_lote(
     registro: registro_runs.Registro | None = None,
 ) -> ResultadoLote | None:
     """None enquanto o lote roda. Quando ele termina, soma os tokens de cada resposta com o desconto do lote e grava
-    uma linha em runs. Chame uma vez por lote terminado, porque cada coleta grava o custo de novo."""
+    uma linha em historico_de_execucao_dos_programas_com_custo_e_erro. Chame uma vez por lote terminado, porque cada coleta grava o custo de novo."""
     cfg = _config(instancia)
     definicao = _tarefa(tarefa)
     with _registro(cfg, con, registro) as conexao:
@@ -661,7 +661,7 @@ def julgar(
     """O juiz confere a mensagem antes de ela sair. Entram a mensagem, os dados que o redator recebeu, o canal e o tom que
     o redator recebeu. O tamanho é contado aqui, e a mensagem que não cabe no canal é reprovada sem chamada. A que cabe
     vai ao Haiku (tarefa julgar, chamada normal, com o bloco fixo em cache), que confere nome, cargo, número, data, órgão
-    e tom, e a chamada grava modelo, tokens e custo em runs como toda chamada do gateway.
+    e tom, e a chamada grava modelo, tokens e custo em historico_de_execucao_dos_programas_com_custo_e_erro como toda chamada do gateway.
 
     A mensagem só pode sair com Veredito.aprovado True. O veredito é reprovado quando o modelo lista qualquer motivo,
     mesmo que tenha marcado aprovado, e quando o modelo reprova sem motivo. Toda exceção (teto, limite, erro da API,
@@ -743,7 +743,7 @@ COLUNAS_DA_PROVA = (
 
 
 def relatorio_da_prova(cfg: config.Config, reg: registro_runs.Registro, cliente: anthropic.Anthropic) -> dict:
-    """A chamada da prova e a linha de runs lida de volta pelo mesmo registro. O Mac usa a conexão direta, e a Lambda
+    """A chamada da prova e a linha de historico_de_execucao_dos_programas_com_custo_e_erro lida de volta pelo mesmo registro. O Mac usa a conexão direta, e a Lambda
     porta usa a Lambda banco."""
     r = chamar(cfg, "classificar", TEXTO_PROVA, bloco_fixo=BLOCO_PROVA, cliente=cliente, registro=reg)
     linha = reg.ler(r.run_id) or {}
@@ -810,10 +810,10 @@ def custo_pela_tabela(nome_modelo: str, uso: Uso, *, lote: bool, precos: dict | 
 
 
 def conferir_linha(linha: dict | None, *, nome_modelo: str, uso: Uso, custo: float, lote: bool) -> list[str]:
-    """As diferenças entre a linha de runs e o que a resposta devolveu, mais a do custo refeito pela tabela. Lista vazia
+    """As diferenças entre a linha de historico_de_execucao_dos_programas_com_custo_e_erro e o que a resposta devolveu, mais a do custo refeito pela tabela. Lista vazia
     é conferência boa."""
     if not linha:
-        return ["a linha nao existe em runs"]
+        return ["a linha nao existe em historico_de_execucao_dos_programas_com_custo_e_erro"]
     esperado = {
         "estado": "ok",
         "modelo": nome_modelo,
@@ -824,12 +824,12 @@ def conferir_linha(linha: dict | None, *, nome_modelo: str, uso: Uso, custo: flo
         "tokens_cache_escritos": uso.cache_escritos,
     }
     erros = [
-        f"{campo}: runs tem {linha.get(campo)!r}, esperado {valor!r}"
+        f"{campo}: historico_de_execucao_dos_programas_com_custo_e_erro tem {linha.get(campo)!r}, esperado {valor!r}"
         for campo, valor in esperado.items()
         if linha.get(campo) != valor
     ]
     if abs(float(linha.get("custo_usd") or 0) - custo) > 1e-9:
-        erros.append(f"custo_usd: runs tem {linha.get('custo_usd')!r}, o gateway devolveu {custo!r}")
+        erros.append(f"custo_usd: historico_de_execucao_dos_programas_com_custo_e_erro tem {linha.get('custo_usd')!r}, o gateway devolveu {custo!r}")
     refeito = custo_pela_tabela(nome_modelo, uso, lote=lote)
     if abs(refeito - custo) > 1e-9:
         erros.append(f"custo refeito pela tabela deu {refeito!r}, o gateway devolveu {custo!r}")
@@ -871,7 +871,7 @@ def _relatorio_conferido(
 
 
 def relatorio_da_prova_sonnet(cfg: config.Config, reg: registro_runs.Registro, cliente: anthropic.Anthropic) -> dict:
-    """Uma chamada normal ao Sonnet (escrever_resposta), com as regras da copy no bloco fixo, e a linha de runs lida
+    """Uma chamada normal ao Sonnet (escrever_resposta), com as regras da copy no bloco fixo, e a linha de historico_de_execucao_dos_programas_com_custo_e_erro lida
     de volta e conferida."""
     r = chamar(
         cfg, "escrever_resposta", TEXTO_PROVA_SONNET, bloco_fixo=bloco_copy_venda(), cliente=cliente, registro=reg
@@ -902,7 +902,7 @@ def esperar_lote(
     dormir: Callable[[float], None] = time.sleep,
 ) -> ResultadoLote | None:
     """Pergunta ao coletar_lote a cada intervalo_s até o lote terminar ou a espera acabar. None é lote ainda rodando,
-    e nada é cancelado. O coletar_lote só grava em runs quando acha o lote terminado, então o custo entra uma vez."""
+    e nada é cancelado. O coletar_lote só grava em historico_de_execucao_dos_programas_com_custo_e_erro quando acha o lote terminado, então o custo entra uma vez."""
     intervalo = INTERVALO_LOTE_S if intervalo_s is None else intervalo_s
     fim = relogio() + espera_s
     while True:
@@ -925,7 +925,7 @@ def relatorio_da_prova_lote(
 ) -> dict:
     """Submete um lote de um pedido (escrever_abordagem) e espera ele terminar. Com lote_id, não submete nada e só
     retoma a espera daquele lote. Use o lote_id só de um lote que não foi coletado, porque cada coleta de um lote
-    terminado grava o custo de novo em runs."""
+    terminado grava o custo de novo em historico_de_execucao_dos_programas_com_custo_e_erro."""
     comeco = time.monotonic()
     if lote_id is None:
         submetido = chamar(
@@ -996,7 +996,7 @@ MENSAGEM_PROVA_JUIZ_ALFENAS = MENSAGEM_PROVA_JUIZ_BOA.replace(
 
 
 def relatorio_da_prova_juiz(cfg: config.Config, reg: registro_runs.Registro, cliente: anthropic.Anthropic) -> dict:
-    """Duas chamadas normais ao juiz, a mensagem boa e a de Alfenas, cada uma com a linha de runs lida de volta e
+    """Duas chamadas normais ao juiz, a mensagem boa e a de Alfenas, cada uma com a linha de historico_de_execucao_dos_programas_com_custo_e_erro lida de volta e
     conferida. A boa precisa sair aprovada, a de Alfenas reprovada com um motivo de cargo, e cada chamada até
     TETO_PROVA_USD."""
     casos = []
@@ -1057,10 +1057,10 @@ def provar(
     espera_min: float = ESPERA_LOTE_MIN,
     juiz: bool = False,
 ) -> int:
-    """Chamada real, sem nova tentativa automática, e a linha de runs lida de volta. Sem opção é o Haiku, com saída 0
+    """Chamada real, sem nova tentativa automática, e a linha de historico_de_execucao_dos_programas_com_custo_e_erro lida de volta. Sem opção é o Haiku, com saída 0
     só abaixo de 1 centavo. Com --sonnet ou --lote, saída 0 com a conferência boa e o custo até TETO_PROVA_SONNET_USD,
     e 2 quando o lote não terminou dentro da espera. Com --juiz, saída 0 com os dois vereditos esperados, as duas
-    linhas de runs conferidas e cada chamada abaixo de 1 centavo."""
+    linhas de historico_de_execucao_dos_programas_com_custo_e_erro conferidas e cada chamada abaixo de 1 centavo."""
     cfg = config.carregar(instancia)
     con = db.conectar(cfg)
     try:

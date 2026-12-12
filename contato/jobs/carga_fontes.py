@@ -14,7 +14,7 @@ cargo, e o partido carrega todo candidato que foi a voto, eleito ou não, prefei
 O partido não carrega órgão da Receita. O envio continua recusando o que a linha legal proíbe em cada instância
 (contato/envio.py). A UF BR só vale com --fonte tse: ela traz o presidente e o vice-presidente de 2022, que a venda
 e o partido guardam.
-Saída: as contagens de cada fonte na tela, a marca <fonte>.ultima_data em meta e uma linha em runs. Rodar de novo atualiza
+Saída: as contagens de cada fonte na tela, a marca <fonte>.ultima_data em identidade_do_banco_e_ponto_de_parada_de_cada_fonte e uma linha em historico_de_execucao_dos_programas_com_custo_e_erro. Rodar de novo atualiza
 as linhas sem duplicar.
 """
 from __future__ import annotations
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--uf", default="MG", choices=sorted(comum.UF_CODIGO) + [tse.UE_NACIONAL],
                         help="a UF, ou BR (so com --fonte tse) para o presidente e o vice-presidente de 2022")
     parser.add_argument("--pasta-dados", default=None)
-    parser.add_argument("--mes", default="2026-10", help="o mes do cadastro de CNPJ, vai em orgao.fonte e na marca de meta")
+    parser.add_argument("--mes", default="2026-10", help="o mes do cadastro de CNPJ, vai em orgao.fonte e na marca de identidade_do_banco_e_ponto_de_parada_de_cada_fonte")
     parser.add_argument("--desde", default=None, type=dom_amm.data_iso,
                         help="AAAA-MM-DD, so no dom_amm: a primeira data de circulacao lida")
     proprios, resto = parser.parse_known_args(argv)

@@ -18,7 +18,7 @@
 # --sem-fetch instala o que já está no clone (teste local, sem rede).
 # O script recusa três coisas antes de mexer em qualquer coisa: clone com mudança não commitada (o
 # launchd roda o código do clone, e o deploy tem que ser a tag e só a tag), nome que não é tag, e tag
-# cujo contato/__init__.py diz outra versão (runs.versao grava v<__version__>, e tem que ser a tag).
+# cujo contato/__init__.py diz outra versão (historico_de_execucao_dos_programas_com_custo_e_erro.versao grava v<__version__>, e tem que ser a tag).
 set -euo pipefail
 
 TAG=""
@@ -70,7 +70,7 @@ if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
 fi
 VERSAO_DA_TAG="$(git show "$TAG:contato/__init__.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')"
 if [ "v$VERSAO_DA_TAG" != "$TAG" ]; then
-  echo "a tag $TAG traz contato.__version__ = \"$VERSAO_DA_TAG\", e runs.versao gravaria v$VERSAO_DA_TAG: marque a tag de novo" >&2
+  echo "a tag $TAG traz contato.__version__ = \"$VERSAO_DA_TAG\", e historico_de_execucao_dos_programas_com_custo_e_erro.versao gravaria v$VERSAO_DA_TAG: marque a tag de novo" >&2
   exit 1
 fi
 echo "2/5 git checkout $TAG"

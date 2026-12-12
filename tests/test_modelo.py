@@ -122,13 +122,13 @@ def com_teto(cfg, valor):
 def gasto_anterior(con, custo, inicio=None):
     with db.escrever(con):
         con.execute(
-            "INSERT INTO runs (job, run_id, inicio, estado, custo_usd) VALUES ('modelo.classificar', %s, %s, 'ok', %s)",
+            "INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job, run_id, inicio, estado, custo_usd) VALUES ('modelo.classificar', %s, %s, 'ok', %s)",
             ("a" * 32, inicio or db.agora_iso(), custo),
         )
 
 
 def linha_de(con, run_id):
-    return con.execute("SELECT * FROM runs WHERE run_id = %s", (run_id,)).fetchone()
+    return con.execute("SELECT * FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE run_id = %s", (run_id,)).fetchone()
 
 
 def test_classificar_vai_ao_haiku_com_o_bloco_fixo_em_cache(api, con, cfg):
@@ -170,7 +170,7 @@ def test_a_chamada_grava_modelo_tokens_e_custo_em_runs(api, con, cfg):
 def test_dentro_de_um_job_o_custo_soma_na_linha_dele(api, con, cfg):
     run_id = "b" * 32
     with db.escrever(con):
-        con.execute("INSERT INTO runs (job, run_id, inicio, estado) VALUES ('caixa', %s, %s, 'rodando')", (run_id, db.agora_iso()))
+        con.execute("INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job, run_id, inicio, estado) VALUES ('caixa', %s, %s, 'rodando')", (run_id, db.agora_iso()))
     for _ in range(2):
         api.responder("POST", CAMINHO_MENSAGENS, mensagem(entrada=100, saida=20))
         modelo.chamar(cfg, "classificar", "oi", con=con, run_id=run_id, cliente=api.cliente())
@@ -178,7 +178,7 @@ def test_dentro_de_um_job_o_custo_soma_na_linha_dele(api, con, cfg):
     assert (linha["job"], linha["estado"]) == ("caixa", "rodando")
     assert (linha["tokens_entrada"], linha["tokens_saida"]) == (200, 40)
     assert linha["custo_usd"] == pytest.approx(2 * (100 * 0.1 + 20 * 0.5) / 1e6)
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 1
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 1
 
 
 def test_o_teto_barra_a_chamada_antes_de_ela_sair(api, con, cfg):
@@ -186,7 +186,7 @@ def test_o_teto_barra_a_chamada_antes_de_ela_sair(api, con, cfg):
     with pytest.raises(modelo.TetoEstourado, match="teto"):
         modelo.chamar(com_teto(cfg, 0.001), "classificar", "oi", con=con, cliente=api.cliente())
     assert api.pedidos == []
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 1
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 1
 
 
 def test_o_teto_barra_tambem_o_lote(api, con, cfg):
@@ -257,7 +257,7 @@ def test_resposta_incompleta_levanta_mas_o_custo_fica_gravado(api, con, cfg, par
     api.responder("POST", CAMINHO_MENSAGENS, mensagem(texto, parada=parada, entrada=100, saida=1024))
     with pytest.raises(modelo.RespostaIncompleta, match=parada):
         modelo.chamar(cfg, "classificar", "oi", con=con, cliente=api.cliente())
-    linha = con.execute("SELECT custo_usd, tokens_saida FROM runs").fetchone()
+    linha = con.execute("SELECT custo_usd, tokens_saida FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()
     assert linha["tokens_saida"] == 1024
     assert linha["custo_usd"] == pytest.approx((100 * 0.1 + 1024 * 0.5) / 1e6)
 
@@ -267,7 +267,7 @@ def test_erro_da_api_vira_linha_falhou_sem_a_chave(api, con, cfg):
     api.responder("POST", CAMINHO_MENSAGENS, erro, codigo=401)
     with pytest.raises(anthropic.AuthenticationError):
         modelo.chamar(cfg, "classificar", "oi", con=con, cliente=api.cliente())
-    linha = con.execute("SELECT estado, custo_usd, erro FROM runs").fetchone()
+    linha = con.execute("SELECT estado, custo_usd, erro FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()
     assert (linha["estado"], linha["custo_usd"]) == ("falhou", 0)
     assert "AuthenticationError" in linha["erro"]
     assert CHAVE_FALSA not in linha["erro"]
@@ -277,7 +277,7 @@ def test_erro_da_api_dentro_de_um_job_fica_com_o_molde(api, con, cfg):
     api.responder("POST", CAMINHO_MENSAGENS, {"type": "error", "error": {"type": "api_error", "message": "x"}}, codigo=500)
     with pytest.raises(anthropic.InternalServerError):
         modelo.chamar(cfg, "classificar", "oi", con=con, run_id="c" * 32, cliente=api.cliente())
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 0
 
 
 def test_a_chave_sai_do_segredo_da_instancia_e_vai_so_no_cabecalho(api, novo_banco_url, cfg, monkeypatch):
@@ -325,13 +325,13 @@ def test_a_abordagem_vai_em_lote_ao_sonnet_com_o_cache_de_1_hora(api, con, cfg):
     assert pedidos[0]["params"]["model"] == SONNET
     assert pedidos[0]["params"]["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
     assert pedidos[1]["params"]["messages"][0]["content"] == "dados 2"
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 0
 
 
 def test_coletar_devolve_none_enquanto_o_lote_roda(api, con, cfg):
     api.responder("GET", f"{CAMINHO_LOTES}/msgbatch_1", lote_em("in_progress"))
     assert modelo.coletar_lote(cfg, "escrever_abordagem", "msgbatch_1", con=con, cliente=api.cliente()) is None
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 0
 
 
 def test_coletar_soma_o_custo_com_o_desconto_e_separa_as_falhas(api, con, cfg):
@@ -411,7 +411,7 @@ def preparar_ambiente(api, novo_banco_url, monkeypatch):
 def contar_runs(url):
     conexao = db.conectar("venda", url)
     try:
-        return conexao.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"]
+        return conexao.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"]
     finally:
         conexao.close()
 
@@ -554,7 +554,7 @@ def test_a_conferencia_acha_a_diferenca_entre_runs_e_a_resposta():
     assert any(erro.startswith("tokens_saida") for erro in erros)
     assert any(erro.startswith("custo_usd") for erro in erros)
     assert modelo.conferir_linha(None, nome_modelo=SONNET, uso=uso, custo=custo, lote=False) == [
-        "a linha nao existe em runs"
+        "a linha nao existe em historico_de_execucao_dos_programas_com_custo_e_erro"
     ]
     assert modelo.conferir_linha(linha, nome_modelo=SONNET, uso=uso, custo=custo * 3, lote=False)[-1].startswith(
         "custo refeito pela tabela"
@@ -655,12 +655,12 @@ def test_cada_chamada_do_juiz_grava_modelo_tokens_e_custo_em_runs(api, con, cfg)
 def test_dentro_de_um_job_o_custo_do_juiz_soma_na_linha_dele(api, con, cfg):
     run_id = "d" * 32
     with db.escrever(con):
-        con.execute("INSERT INTO runs (job, run_id, inicio, estado) VALUES ('mensagem', %s, %s, 'rodando')", (run_id, db.agora_iso()))
+        con.execute("INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job, run_id, inicio, estado) VALUES ('mensagem', %s, %s, 'rodando')", (run_id, db.agora_iso()))
     api.responder("POST", CAMINHO_MENSAGENS, mensagem(veredito(), entrada=300, saida=120))
     julgar(cfg, con, api, run_id=run_id)
     linha = linha_de(con, run_id)
     assert (linha["job"], linha["tokens_entrada"], linha["tokens_saida"]) == ("mensagem", 300, 120)
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 1
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 1
 
 
 @pytest.mark.parametrize(
@@ -675,7 +675,7 @@ def test_a_mensagem_que_nao_cabe_no_canal_e_reprovada_sem_chamar_o_modelo(api, c
     assert (v.tamanho.medido, v.tamanho.limite, v.tamanho.cabe) == (medido, limite, False)
     assert (v.resultado, v.custo_usd, v.run_id) == (None, 0.0, None)
     assert api.pedidos == []
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 0
 
 
 def test_o_tamanho_conta_palavras_no_email_e_caracteres_no_whatsapp():
@@ -723,7 +723,7 @@ def test_resposta_fora_do_esquema_levanta_e_o_custo_fica_em_runs(api, con, cfg, 
     api.responder("POST", CAMINHO_MENSAGENS, mensagem(texto, entrada=300, saida=50))
     with pytest.raises(modelo.JuizSemVeredito):
         julgar(cfg, con, api)
-    linha = con.execute("SELECT job, custo_usd FROM runs").fetchone()
+    linha = con.execute("SELECT job, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()
     assert linha["job"] == "modelo.julgar"
     assert linha["custo_usd"] == pytest.approx((300 * 0.1 + 50 * 0.5) / 1e6)
 

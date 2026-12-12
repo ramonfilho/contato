@@ -116,16 +116,16 @@ def test_carregar_grava_orgao_e_porta_e_nao_duplica(novo_banco_url, orgaos, past
     primeira = receita.carregar(con, lista, "2026-10")
     with db.escrever(con):
         con.execute("UPDATE orgao SET site = 'https://abadia.exemplo.gov.br' WHERE cnpj = '18000001000101'")
-        con.execute("UPDATE porta SET estado = 'tentada' WHERE canal = 'email' AND cnpj_orgao = '18000001000101'")
+        con.execute("UPDATE forma_de_contato SET estado = 'tentada' WHERE canal = 'email' AND cnpj_orgao = '18000001000101'")
     segunda = receita.carregar(con, lista, "2026-10")
     assert primeira == segunda
     assert con.execute("SELECT COUNT(*) FROM orgao").fetchone()[0] == len(lista) == 7
-    assert con.execute("SELECT COUNT(*) FROM porta").fetchone()[0] == 5
+    assert con.execute("SELECT COUNT(*) FROM forma_de_contato").fetchone()[0] == 5
     # o que outras tarefas escreveram fica como está
     assert con.execute("SELECT site FROM orgao WHERE cnpj = '18000001000101'").fetchone()[0] == "https://abadia.exemplo.gov.br"
-    assert con.execute("SELECT estado FROM porta WHERE canal = 'email' AND cnpj_orgao = '18000001000101'").fetchone()[0] == "tentada"
+    assert con.execute("SELECT estado FROM forma_de_contato WHERE canal = 'email' AND cnpj_orgao = '18000001000101'").fetchone()[0] == "tentada"
     assert con.execute("SELECT fonte FROM orgao WHERE cnpj = '18000001000101'").fetchone()[0] == "receita_2026-10"
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'receita.ultima_data'").fetchone()[0] == "2026-10"
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'receita.ultima_data'").fetchone()[0] == "2026-10"
     con.close()
 
 

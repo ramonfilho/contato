@@ -6,7 +6,7 @@
     sapl.py     os vereadores da legislatura 2025-2028 que a câmara publica pela API do SAPL
 
 O job que chama os quatro é contato/jobs/carga_fontes.py. Não existe um banco de fontes à parte: cada fonte grava
-direto no banco da instância (municipio, orgao, pessoa e porta), com a data de leitura em porta.lido_em e pessoa.lido_em
-e a marca de onde parou em meta (<fonte>.ultima_data). Nenhum módulo lê CPF, título de eleitor, doação ou telefone
+direto no banco da instância (municipio, orgao, pessoa e porta), com a data de leitura em forma_de_contato.lido_em e pessoa.lido_em
+e a marca de onde parou em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (<fonte>.ultima_data). Nenhum módulo lê CPF, título de eleitor, doação ou telefone
 pessoal: as colunas nem existem no banco.
 """

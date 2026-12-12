@@ -21,7 +21,7 @@ def _orgao(con, cnpj=CNPJ):
 
 
 def _equipe(con, porta_id, endereco, setor, canal="email", cnpj=CNPJ):
-    con.execute("INSERT INTO porta (id, cnpj_orgao, canal, endereco, setor, origem) VALUES (%s, %s, %s, %s, %s, 'receita')",
+    con.execute("INSERT INTO forma_de_contato (id, cnpj_orgao, canal, endereco, setor, origem) VALUES (%s, %s, %s, %s, %s, 'receita')",
                 (porta_id, cnpj, canal, endereco, setor))
 
 
@@ -31,7 +31,7 @@ def _pessoa(con, pessoa_id, papel, cargo_ate=None, cnpj=CNPJ):
 
 
 def _pessoal(con, porta_id, pessoa_id, endereco, canal="email"):
-    con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, %s, %s, 'dom_amm')",
+    con.execute("INSERT INTO forma_de_contato (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, %s, %s, 'dom_amm')",
                 (porta_id, pessoa_id, canal, endereco))
 
 
@@ -43,11 +43,11 @@ def _captura(cnpj=CNPJ):
         with db.escrever(con):
             _orgao(con, cnpj)
             con.execute(
-                "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
+                "INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
                 "VALUES (%s, 'email', 'prefeitura@exemplopolis.mg.gov.br', 'institucional', 'receita', %s, %s)",
                 (cnpj, "https://dados.gov.br/cnpj", db.agora_iso()),
             )
-            con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem) VALUES (%s, 'telefone', '3133330000', "
+            con.execute("INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem) VALUES (%s, 'telefone', '3133330000', "
                         "'institucional', 'receita')", (cnpj,))
             _pessoa(con, 7, "secretario", cnpj=cnpj)
             _pessoal(con, 99, 7, "secretaria.saude@exemplopolis.mg.gov.br")
@@ -57,7 +57,7 @@ def _captura(cnpj=CNPJ):
 
 def _sem_rodada_das_oito(con):
     """A ordem saiu da rodada do leitor: nenhuma linha de runs do job levantamento."""
-    return con.execute("SELECT COUNT(*) FROM runs WHERE job = 'levantamento'").fetchone()[0] == 0
+    return con.execute("SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'levantamento'").fetchone()[0] == 0
 
 
 # 2. A ordem do Permaneo

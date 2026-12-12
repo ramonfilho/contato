@@ -4,7 +4,7 @@ A guarda roda na primeira linha de todo job, antes de o banco abrir, e recusa tr
 1- a URL do banco que cita a outra instância (a venda abrindo postgresql://.../partido);
 2- uma variável CONTATO_* do ambiente que cite a outra instância, no nome ou no valor
    (CONTATO_BANCO=postgresql://.../venda com --instancia partido);
-3- um banco cuja tabela meta diz que a dona é a outra instância.
+3- um banco cuja tabela identidade_do_banco_e_ponto_de_parada_de_cada_fonte diz que a dona é a outra instância.
 
 O motivo é lei federal (Lei 9.504, art. 57-E, e Res. TSE 23.610, art. 31): o contato que a Bring Data
 juntou nunca chega ao partido, e a lista do partido nunca serve à venda.
@@ -102,11 +102,28 @@ def destino_de(con: psycopg.Connection) -> str:
     return f"postgresql://{usuario}{info.host}:{info.port}/{info.dbname}"
 
 
+TABELA_DA_IDENTIDADE = "identidade_do_banco_e_ponto_de_parada_de_cada_fonte"
+NOME_ANTIGO_DA_IDENTIDADE = "meta"  # o nome que a tabela teve até a migração 0014 (11/12/2026)
+
+
+def tabela_da_identidade(con: psycopg.Connection) -> str | None:
+    """O nome que a tabela da identidade tem neste banco, ou None no banco vazio.
+
+    A dona do banco é lida antes de qualquer migração, então a leitura tem de servir ao banco que ainda está na versão
+    13 (a tabela se chama meta) e ao banco já migrado (o nome novo). O nome novo é procurado primeiro, porque depois da
+    0014 o nome antigo continua existindo como visão."""
+    for nome in (TABELA_DA_IDENTIDADE, NOME_ANTIGO_DA_IDENTIDADE):
+        if con.execute("SELECT to_regclass(%s::text)", (nome,)).fetchone()[0] is not None:
+            return nome
+    return None
+
+
 def dona_do_banco(con: psycopg.Connection) -> str | None:
-    """A instância gravada em meta, ou None num banco que ninguém reivindicou ainda (ou sem a tabela meta)."""
-    if con.execute("SELECT to_regclass('meta')").fetchone()[0] is None:
+    """A instância gravada na tabela da identidade, ou None num banco que ninguém reivindicou ainda (ou sem a tabela)."""
+    tabela = tabela_da_identidade(con)
+    if tabela is None:
         return None
-    linha = con.execute("SELECT valor FROM meta WHERE chave = 'instancia'").fetchone()
+    linha = con.execute(f"SELECT valor FROM {tabela} WHERE chave = 'instancia'").fetchone()
     return None if linha is None else str(linha[0])
 
 

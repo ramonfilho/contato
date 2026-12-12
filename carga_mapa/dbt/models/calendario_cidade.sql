@@ -13,7 +13,7 @@ select
 from {{ source('contato', 'municipio') }} as m
 cross join (
     select date_trunc('week', valor::date)::date as segunda
-    from {{ source('contato', 'meta') }}
+    from {{ source('contato', 'identidade_do_banco_e_ponto_de_parada_de_cada_fonte') }}
     where chave = 'calendario.inicio_onda_1'
 ) as i
 where m.onda is not null

@@ -74,7 +74,7 @@ def na_banco(url_dona, monkeypatch):
 
 # Os privilégios do contato_lambda no RDS (item 6.5 da execução de 10/11/2026): CONNECT no banco, USAGE no esquema,
 # SELECT em meta e schema_version, e SELECT, INSERT e UPDATE em runs. Nada mais.
-SO_LEITURA_DO_CONTATO_LAMBDA = ("meta", "schema_version")
+SO_LEITURA_DO_CONTATO_LAMBDA = ("identidade_do_banco_e_ponto_de_parada_de_cada_fonte", "schema_version")
 
 
 def url_com_usuario(url, usuario):
@@ -99,7 +99,7 @@ def url_restrita(url_dona):
             )
         )
     admin.execute(
-        sql.SQL("GRANT SELECT, INSERT, UPDATE ON {}.runs TO {}").format(sql.Identifier(esquema), sql.Identifier(papel))
+        sql.SQL("GRANT SELECT, INSERT, UPDATE ON {}.historico_de_execucao_dos_programas_com_custo_e_erro TO {}").format(sql.Identifier(esquema), sql.Identifier(papel))
     )
     yield url_com_usuario(url_dona, papel)
     admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(papel)))
@@ -148,7 +148,7 @@ def test_a_mesma_linha_nova_gravada_duas_vezes_nao_duplica_o_custo(con):
     run_id = registro.novo_run_id()
     assert reg.gravar(**campos(novo_run_id=run_id)) == run_id
     assert reg.gravar(**campos(novo_run_id=run_id)) == run_id
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 1
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 1
 
 
 def test_somar_num_job_que_nao_existe_e_recusado(con):
@@ -159,7 +159,7 @@ def test_somar_num_job_que_nao_existe_e_recusado(con):
 @pytest.mark.parametrize(
     "mudanca",
     [
-        {"tarefa": "Classificar; DROP TABLE runs"},
+        {"tarefa": "Classificar; DROP TABLE historico_de_execucao_dos_programas_com_custo_e_erro"},
         {"custo": -1.0},
         {"custo": float("nan")},
         {"custo": True},
@@ -170,13 +170,13 @@ def test_somar_num_job_que_nao_existe_e_recusado(con):
         {"estado": "rodando"},
         {"run_id": "nao-e-hex"},
         {"run_id": "a" * 32, "novo_run_id": "b" * 32},
-        {"sql": "DELETE FROM runs"},
+        {"sql": "DELETE FROM historico_de_execucao_dos_programas_com_custo_e_erro"},
     ],
 )
 def test_campo_fora_da_regra_e_recusado_antes_do_sql(con, mudanca):
     with pytest.raises(registro.PedidoInvalido):
         registro.RegistroDireto(con).gravar(**campos(**mudanca))
-    assert con.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()["n"] == 0
 
 
 def test_o_erro_longo_e_cortado(con):
@@ -193,7 +193,7 @@ def test_o_catalogo_mostra_as_tabelas_e_visoes_das_migracoes_e_o_endereco(na_ban
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
     assert r["resultado"]["tabelas_das_migracoes"] == "8 de 8"  # eram 19 até a 0012, que apaga as 10 vazias, e 9 até a 0013, que junta a conferência
-    assert r["resultado"]["visoes_das_migracoes"] == "3 de 3"
+    assert r["resultado"]["visoes_das_migracoes"] == "8 de 8"  # eram 3 até a 0014, que deixa os cinco nomes antigos como visão
     assert r["resultado"]["faltam"] == []
     assert r["resultado"]["versao_esquema"] == len(db.listar_migracoes())
     # O esperado é o endereço que o servidor vê numa conexão do próprio teste: 127.0.0.1 no Postgres local do Mac e o
@@ -216,13 +216,13 @@ def test_o_usuario_restrito_ve_as_16_tabelas_no_catalogo_sem_ler_as_outras(na_ba
         ).fetchone()[0]
         assert escondidas == 3  # meta, runs e schema_version: o teste reproduz o usuário do RDS
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            restrita.execute("SELECT count(*) FROM porta").fetchone()
+            restrita.execute("SELECT count(*) FROM forma_de_contato").fetchone()
     finally:
         restrita.close()
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
     assert r["resultado"]["tabelas_das_migracoes"] == "8 de 8"  # eram 19 até a 0012, que apaga as 10 vazias, e 9 até a 0013, que junta a conferência
-    assert r["resultado"]["visoes_das_migracoes"] == "3 de 3"
+    assert r["resultado"]["visoes_das_migracoes"] == "8 de 8"  # eram 3 até a 0014, que deixa os cinco nomes antigos como visão
     assert r["resultado"]["faltam"] == []
 
 
@@ -233,7 +233,7 @@ def test_o_batimento_grava_uma_linha_do_job_vazio_que_a_visao_heartbeat_le(na_ba
     dona = db.abrir(url_dona)
     try:
         linha = dona.execute(
-            "SELECT job, estado, itens, modelo, custo_usd, inicio, fim FROM runs WHERE run_id = %s",
+            "SELECT job, estado, itens, modelo, custo_usd, inicio, fim FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE run_id = %s",
             (r["resultado"]["run_id"],),
         ).fetchone()
         batida = dona.execute("SELECT ultima_ok, falhas_seguidas FROM heartbeat WHERE job = 'vazio'").fetchone()
@@ -271,7 +271,7 @@ def test_as_operacoes_de_runs_pela_lambda_banco(na_banco):
         {"op": "sql", "sql": "SELECT 1"},
         {"op": "runs.apagar", "run_id": "a" * 32},
         {"sql": "SELECT 1"},
-        {"op": "ping", "sql": "DROP TABLE runs"},
+        {"op": "ping", "sql": "DROP TABLE historico_de_execucao_dos_programas_com_custo_e_erro"},
         {"op": "runs.ler", "run_id": "a" * 32, "where": "1=1"},
         {"op": "runs.gravar", **campos(), "sql": "x"},
         {"op": "batimento", "job": "outro"},
@@ -401,7 +401,7 @@ def na_porta(na_banco, api, monkeypatch):
 def runs_do_banco(url):
     con = db.abrir(url)
     try:
-        return con.execute("SELECT job, custo_usd FROM runs").fetchall()
+        return con.execute("SELECT job, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchall()
     finally:
         con.close()
 
