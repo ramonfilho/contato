@@ -324,6 +324,23 @@ linguagem. Cada arquivo é um pacote do estado inteiro, com um arquivo por cidad
 Em 11/12/2026 o programa rodou uma vez de verdade, com uma entrada só no portal: o quadro sumiu sozinho em 2,4 segundos,
 sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-11/`.
 
+### 1.9 Os contratos do Tribunal de Contas de Minas na nuvem
+
+Desde 12/12/2026 o arquivo baixado pela lista 1.8 tem para onde ir: a tabela `contrato_do_tribunal_de_contas_de_minas`
+e o programa que a enche. O Ramon decidiu em 10/12/2026 "Se for preciso, a gente constrói leitor na nuvem, independente
+de como.", e em 12/12/2026 "11.47- 29 em 100 é um ganho que justifica. Vamos seguir." (na amostra de 11/12/2026, 29 dos
+100 contratos do Tribunal não estavam no Portal).
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| A tabela dos contratos do Tribunal | Uma linha por contrato declarado ao Tribunal, de qualquer assunto, com a chave do SICOM, a cidade, o órgão (nome, tipo e o CNPJ achado na tabela `orgao`), o objeto, as datas, os valores, o fornecedor quando é empresa, os aditivos, a rescisão e as quatro colunas da comparação com o Portal. Nenhum dado de pessoa entra. A ficha, coluna por coluna, está em `docs/banco_de_dados.md`. | `contato/migrations/0019_contrato_do_tribunal_de_contas_de_minas.sql`, com o caminho de volta em `contato/migrations/volta/0019_contrato_do_tribunal_de_contas_de_minas.sql` |
+| O leitor dos arquivos | Lê o `manifesto.json` e os pacotes de um download, da pasta do Mac ou do S3 (o mesmo código: do S3 o pacote é copiado pelo `aws s3 cp`), abre o zip de cada cidade e monta a linha de cada contrato a partir dos CSVs `contratos`, `termoContrato`, `resContrato` e `contContrato`, e do `orgao.csv` do pacote de órgãos. O CSV é lido sem tratar aspas, porque a leitura com aspas emendava linhas (35 das 24.830 linhas de 2026 da amostra sumiam). O signatário, o representante e o `orgaoResp.csv` nunca são lidos. | `contato/tce_mg.py`, nas funções `ler_orgaos`, `ler_contratos` e `montar_contratos` |
+| A carga | Manda as linhas em lotes de 200 à operação `contratos_do_tribunal.gravar` da função do banco, cada lote numa transação dentro dos 15 segundos da função, e no fim de cada cidade manda a cidade fechada, que vira a linha dela em `progresso_da_leitura_por_data_e_fonte` (fonte `tce_mg`, lista `contrato/<ano>`, pedaço = IBGE, com o total do CSV e o total gravado). Carregar o mesmo arquivo de novo atualiza as linhas e não repete nenhuma. O CNPJ do órgão é preenchido no banco pela tabela `orgao` (cidade e tipo), para a prefeitura e a Câmara. Com `--banco <url>` ela grava direto num banco, pelo mesmo código da função, sem a nuvem. | `python -m contato.tce_mg carregar <pasta ou s3://...>`, com as operações em `contato/lambdas/banco.py` e a permissão de escrita em `carga_mapa/permissoes.py` |
+| A comparação com o Portal | A operação `contratos_do_tribunal.comparar_com_o_portal` percorre os contratos ainda não comparados, em fatias de até 500, e procura na `publicacao` (fonte `pncp`, etapa contrato) o contrato do mesmo CNPJ assinado com até 31 dias de diferença, pelo valor (até 1%, régua `mesmo_valor`) ou pelo objeto (5 palavras em comum e metade do texto mais curto, régua `mesmo_objeto`). O resultado fica na própria linha: `portal_tem` com a chave da publicação, `portal_nao_tem`, ou `orgao_sem_cnpj` quando o órgão não está no mapa. É o molde da comparação de 11/12/2026, agora sobre a base inteira. | `contato/tce_mg.py`, nas funções `comparar_com_o_portal` e `casar`, e `python -m contato.tce_mg comparar` |
+| Os testes | Rodam sobre um recorte real do download de 11/12/2026 (Natércia, 6 linhas, sem dado de pessoa): a leitura sem aspas, a linha repetida, o fornecedor pessoa física que fica de fora, a carga sem repetição com o progresso por cidade, as duas réguas da comparação e a linha de comando. | `tests/test_tce_mg.py` e `tests/fixtures/tce_mg/dt=2026-12-11/` |
+
+O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2.
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
@@ -444,6 +461,12 @@ sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-
     em que a janela anotada não existir mais, nunca rodou no Safari. O teste que reprovaria um comando de trazer janela
     para a frente no texto do programa não foi escrito, porque a guarda de foco do Mac barra o arquivo que lista esses
     comandos. O teste que existe confere só que o comando termina minimizando a janela.
+25. **A carga do Tribunal rodada de verdade, e agendada.** O programa da lista 1.9 existe e passa nos testes com o
+    recorte, e nunca rodou contra a nuvem: a migração 0019 ainda não foi aplicada no banco `contato-venda`, a tabela
+    está vazia, e a comparação com o Portal não rodou sobre a base inteira. Faltam a primeira carga dos 7 pacotes de
+    11/12/2026 pelo Mac (uns 3.000 lotes de 200), a comparação em seguida, o relógio na nuvem que compare o que entrar
+    (ou a chamada da comparação no fim da carga), a tarefa mensal do Mac que carregue o download novo
+    (`launchd/desligados/`, ao lado da do download) e a leitura do pacote direto do S3 quando o envio do item 22 existir.
 
 22. **A inclusão do órgão vindo do contrato rodando sozinha, e a primeira carga da Receita com a seleção pelo tipo
     jurídico.** As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a

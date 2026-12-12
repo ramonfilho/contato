@@ -1,0 +1,234 @@
+"""Os contratos do Tribunal de Contas de Minas na nuvem (contato/tce_mg.py, migração 0019, 12/12/2026).
+
+A fixture em tests/fixtures/tce_mg/dt=2026-12-11/ é um recorte do download real de 11/12/2026: a cidade de Natércia
+(3144409) com 6 linhas de contrato (5 contratos, um declarado duas vezes), 1 aditivo, 1 rescisão, 6 contratados (um
+deles pessoa física, com o documento mascarado como o Tribunal publica) e os 2 órgãos. O signatário e o
+representante foram apagados do recorte, e o orgaoResp.csv não entrou, porque dado de pessoa não entra no
+repositório. Um objeto ganhou aspas duplas de propósito, para provar a leitura sem tratar aspas.
+"""
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from contato import db, tce_mg
+from contato.lambdas import EventoInvalido, banco
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "tce_mg" / "dt=2026-12-11"
+PACOTE = FIXTURE / "SICOM.2026.todos_municipios.contrato.zip"
+ORGAOS = FIXTURE / "SICOM.2026.todos_municipios.orgao.zip"
+IBGE = "3144409"
+CNPJ_PREFEITURA = "18188243000111"
+CNPJ_CAMARA = "01642394000154"
+MASCARA_DE_CPF = re.compile(r"\d{3}\*\*\*\d{3}\*\*")
+
+
+def _linhas():
+    orgaos = tce_mg.ler_orgaos(ORGAOS)
+    cidades = list(tce_mg.ler_contratos(PACOTE, "2026-12-11", orgaos))
+    assert len(cidades) == 1
+    ibge, ano, linhas, no_csv = cidades[0]
+    return ibge, ano, {linha["numero_sequencial_no_tribunal"]: linha for linha in linhas}, no_csv
+
+
+def test_le_a_cidade_inteira_sem_aspas_sem_repetir_e_sem_dado_de_pessoa():
+    ibge, ano, por_chave, no_csv = _linhas()
+    assert (ibge, ano, no_csv) == (IBGE, 2026, 6)
+    assert sorted(por_chave) == ["3822422", "3979694", "3980434", "4026477", "4026483"]
+    # A aspa dupla dentro do objeto não emenda linhas nem some.
+    assert por_chave["3980434"]["objeto"] == 'AQUISICAO DE "KITS" ESCOLARES, CONFORME EDITAL'
+    # O contrato declarado duas vezes fica com a última linha.
+    assert por_chave["4026483"]["objeto"].endswith("(DECLARADO DE NOVO)")
+    # O órgão vem do arquivo de órgãos, e o tipo vira o vocabulário da tabela orgao.
+    assert por_chave["3979694"]["tipo_do_orgao"] == "prefeitura"
+    assert por_chave["3979694"]["nome_do_orgao"] == "PREFEITURA MUNICIPAL DE NATÉRCIA"
+    assert por_chave["3979694"]["tipo_do_orgao_no_tribunal"] == "02 - PREFEITURA MUNICIPAL"
+    assert por_chave["3822422"]["tipo_do_orgao"] == "camara"
+    # Datas em AAAA-MM-DD, valor em número, o aditivo contado e a rescisão lida dos arquivos ao lado.
+    assert por_chave["3979694"]["assinado_em"] == "2026-02-06"
+    assert por_chave["3979694"]["vigencia_fim"] == "2026-12-31"
+    assert por_chave["3979694"]["valor_do_contrato"] == 100000.0
+    assert por_chave["3979694"]["tipo_do_instrumento"] is None  # o Tribunal escreve " - "
+    assert sum(linha["quantidade_de_aditivos"] for linha in por_chave.values()) == 1
+    assert por_chave["3822422"]["rescindido_em"] == "2026-09-15"
+    # O fornecedor só entra quando o documento é CNPJ. A pessoa física do contContrato fica de fora.
+    assert por_chave["3822422"]["cnpj_do_fornecedor"] == "19952313000178"
+    assert por_chave["3822422"]["nome_do_fornecedor"] == "MINAS BRASIL TECNOLOGIA LTDA"
+    assert por_chave["4026483"]["cnpj_do_fornecedor"] == "24736387000107"
+    for linha in por_chave.values():
+        assert set(linha) == set(tce_mg.CAMPOS)
+        for valor in linha.values():
+            assert not (isinstance(valor, str) and MASCARA_DE_CPF.search(valor))
+            assert not (isinstance(valor, str) and "PESSOA FISICA DE TESTE" in valor)
+
+
+def test_tipo_do_orgao_e_as_datas_do_tribunal():
+    assert tce_mg.tipo_do_orgao("02 - PREFEITURA MUNICIPAL") == "prefeitura"
+    assert tce_mg.tipo_do_orgao("01 - CÂMARA MUNICIPAL") == "camara"
+    assert tce_mg.tipo_do_orgao("05 - FUNDO MUNICIPAL DE SAUDE") == "outro"
+    assert tce_mg.tipo_do_orgao(None) == "outro"
+    assert tce_mg._data("20260206") == "2026-02-06"
+    assert tce_mg._data(" - ") is None
+    assert tce_mg._data("20261332") is None
+    assert tce_mg._valor("246312.5") == 246312.5
+    assert tce_mg._valor("") is None
+
+
+def _mapa(con, com_camara=True):
+    with db.escrever(con):
+        con.execute("INSERT INTO municipio (ibge, nome, uf) VALUES (%s, 'Natércia', 'MG')", (IBGE,))
+        con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao) VALUES (%s, %s, 'prefeitura', 'MUNICIPIO DE NATERCIA')",
+                    (CNPJ_PREFEITURA, IBGE))
+        if com_camara:
+            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao) VALUES (%s, %s, 'camara', 'CAMARA MUNICIPAL DE NATERCIA')",
+                        (CNPJ_CAMARA, IBGE))
+
+
+def test_carrega_pela_operacao_da_lambda_sem_repetir_linha_e_com_o_progresso_por_cidade(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        destino = tce_mg.DestinoBanco(con)
+        total = tce_mg.carregar(str(FIXTURE), destino, lote=2, diz=lambda *_: None)
+        assert total["contratos"] == 5 and total["cidades"] == 1 and total["chamadas"] == 3
+        assert total["com_cnpj_do_orgao"] == 5
+        linhas = con.execute(
+            f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, tipo_do_orgao, lido_em, atualizado_em FROM {tce_mg.TABELA} "
+            "ORDER BY 1"
+        ).fetchall()
+        assert len(linhas) == 5
+        assert {linha["cnpj_do_orgao"] for linha in linhas if linha["tipo_do_orgao"] == "prefeitura"} == {CNPJ_PREFEITURA}
+        assert {linha["cnpj_do_orgao"] for linha in linhas if linha["tipo_do_orgao"] == "camara"} == {CNPJ_CAMARA}
+        progresso = con.execute(
+            "SELECT fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado FROM progresso_da_leitura_por_data_e_fonte"
+        ).fetchall()
+        assert [tuple(p) for p in progresso] == [("tce_mg", "contrato/2026", IBGE, "contrato", None, "2026-12-11", 6, 5)]
+        # A carga repetida não cria linha, mantém o lido_em e troca o atualizado_em.
+        lidos = {linha["numero_sequencial_no_tribunal"]: linha["lido_em"] for linha in linhas}
+        total2 = tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
+        assert total2["contratos"] == 5 and total2["chamadas"] == 1
+        depois = con.execute(
+            f"SELECT numero_sequencial_no_tribunal, lido_em, atualizado_em FROM {tce_mg.TABELA} ORDER BY 1"
+        ).fetchall()
+        assert len(depois) == 5
+        assert {linha["numero_sequencial_no_tribunal"]: linha["lido_em"] for linha in depois} == lidos
+        assert all(linha["atualizado_em"] >= linha["lido_em"] for linha in depois)
+        assert con.execute("SELECT COUNT(*) FROM progresso_da_leitura_por_data_e_fonte").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_recusa_a_linha_e_a_cidade_fora_da_regra(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        _, _, por_chave, _ = _linhas()
+        boa = por_chave["3979694"]
+        with pytest.raises(tce_mg.PedidoInvalido, match="tipo_do_orgao"):
+            tce_mg.gravar(con, [{**boa, "tipo_do_orgao": "fundo"}])
+        with pytest.raises(tce_mg.PedidoInvalido, match="campos desconhecidos"):
+            tce_mg.gravar(con, [{**boa, "dsc_nome_signatario": "alguem"}])
+        with pytest.raises(tce_mg.PedidoInvalido, match="assinado_em"):
+            tce_mg.gravar(con, [{**boa, "assinado_em": "06/02/2026"}])
+        with pytest.raises(tce_mg.PedidoInvalido, match="cidade 1"):
+            tce_mg.gravar(con, [], [{"codigo_ibge_da_cidade": IBGE}])
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "contratos_do_tribunal.gravar", {"linhas": []})
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"sql": "x"})
+        assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA}").fetchone()[0] == 0
+        # O fornecedor sem CNPJ válido perde o documento e o nome, como na publicacao.
+        resultado = tce_mg.gravar(con, [{**boa, "cnpj_do_fornecedor": "123", "nome_do_fornecedor": "FULANO"}])
+        assert resultado["gravadas"] == 1
+        linha = con.execute(f"SELECT cnpj_do_fornecedor, nome_do_fornecedor FROM {tce_mg.TABELA}").fetchone()
+        assert tuple(linha) == (None, None)
+    finally:
+        con.close()
+
+
+def _publicacao(con, chave, cnpj, assinada_em, valor, objeto):
+    con.execute(
+        "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, valor_final, assinada_em, cancelada, "
+        "lido_em, atualizado_em) VALUES ('pncp', %s, 'contrato', %s, 'ORGAO', %s, %s, %s, 0, %s, %s)",
+        (chave, cnpj, objeto, valor, assinada_em, db.agora_iso(), db.agora_iso()),
+    )
+
+
+def test_compara_com_o_portal_pelas_duas_reguas_e_grava_o_resultado_na_linha(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con, com_camara=False)  # a Câmara fica fora do mapa: o contrato dela sai como orgao_sem_cnpj
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        with db.escrever(con):
+            # Régua A: mesmo CNPJ, 3 dias de diferença, valor igual até 1%.
+            _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
+            # Régua B: mesmo CNPJ, 2 dias, valor diferente, 5 palavras em comum e metade do texto mais curto.
+            _publicacao(con, "B-objeto", CNPJ_PREFEITURA, "2026-04-30", 999.0,
+                        "Aquisição de kits escolares conforme edital para os alunos da rede municipal")
+            # Fora da janela de 31 dias, mesmo com o valor igual: não casa.
+            _publicacao(con, "longe", CNPJ_PREFEITURA, "2026-04-10", 100000.0, "SHOW")
+            # Outro CNPJ, mesmo valor e data: não casa.
+            _publicacao(con, "outro-orgao", "99999999000199", "2026-07-13", 246312.5, "MAO DE OBRA MECANICA")
+        resultado = banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"limite": 10})
+        assert resultado == {"comparadas": 5, "portal_tem": 2, "portal_nao_tem": 2, "orgao_sem_cnpj": 1,
+                             "mesmo_valor": 1, "mesmo_objeto": 1, "proxima": None}
+        linhas = {
+            linha["numero_sequencial_no_tribunal"]: tuple(linha)[1:]
+            for linha in con.execute(
+                f"SELECT numero_sequencial_no_tribunal, {', '.join(tce_mg.COLUNAS_DA_COMPARACAO[:3])} FROM {tce_mg.TABELA}"
+            ).fetchall()
+        }
+        assert linhas["4026477"] == ("A-valor", "portal_tem", "mesmo_valor")
+        assert linhas["3980434"] == ("B-objeto", "portal_tem", "mesmo_objeto")
+        assert linhas["3979694"] == (None, "portal_nao_tem", None)
+        assert linhas["4026483"] == (None, "portal_nao_tem", None)
+        assert linhas["3822422"] == (None, "orgao_sem_cnpj", None)
+        assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA} WHERE comparado_em IS NULL").fetchone()[0] == 0
+        # A segunda chamada não tem fila. Com refazer, tudo entra de novo.
+        assert tce_mg.comparar_com_o_portal(con)["comparadas"] == 0
+        assert tce_mg.comparar_com_o_portal(con, refazer=True)["comparadas"] == 5
+        # Em fatias de 2, a proxima encadeia as chamadas.
+        primeira = tce_mg.comparar_com_o_portal(con, limite=2, refazer=True)
+        assert primeira["comparadas"] == 2 and primeira["proxima"] == "3979694"
+        segunda = tce_mg.comparar_com_o_portal(con, depois_de=primeira["proxima"], limite=2, refazer=True)
+        assert segunda["comparadas"] == 2 and segunda["proxima"] == "4026477"
+        assert tce_mg.comparar(tce_mg.DestinoBanco(con), diz=lambda *_: None)["comparadas"] == 0
+    finally:
+        con.close()
+
+
+def test_as_reguas_de_casamento():
+    assert tce_mg.valores_parecidos(100.0, 100.9)
+    assert not tce_mg.valores_parecidos(100.0, 102.0)
+    assert not tce_mg.valores_parecidos(None, 1.0)
+    assert tce_mg.objetos_parecidos("aquisição de kits escolares conforme edital",
+                                    "AQUISICAO DE KITS ESCOLARES CONFORME EDITAL PARA ALUNOS")
+    assert not tce_mg.objetos_parecidos("aquisição de kits", "AQUISICAO DE KITS")  # só 2 palavras em comum
+    assert tce_mg.palavras("Prestação de serviço, URA 2026") == {"prestacao", "servico", "ura", "2026"}
+    contrato = {"assinado_em": "2026-07-17", "valor_do_contrato": 1000.0, "objeto": "x"}
+    perto = {"chave_origem": "perto", "assinada_em": "2026-07-18", "valor_final": 1000.0, "objeto": "y"}
+    longe = {"chave_origem": "longe", "assinada_em": "2026-08-10", "valor_final": 1000.0, "objeto": "y"}
+    assert tce_mg.casar(contrato, [longe, perto]) == ("perto", "mesmo_valor")
+    assert tce_mg.casar({**contrato, "assinado_em": None}, [perto]) is None
+    with pytest.raises(tce_mg.PedidoInvalido):
+        tce_mg.comparar_com_o_portal(None, limite=0)
+
+
+def test_a_linha_de_comando_grava_direto_num_banco(banco_url, capsys):
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+    finally:
+        con.close()
+    assert tce_mg.main(["carregar", str(FIXTURE), "--banco", banco_url, "--anos", "2026", "--cidades", IBGE]) == 0
+    saida = capsys.readouterr().out.strip().splitlines()
+    total = json.loads(saida[-1])
+    assert total["contratos"] == 5 and total["cidades"] == 1
+    assert tce_mg.main(["comparar", "--banco", banco_url]) == 0
+    resumo = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert resumo["comparadas"] == 5 and resumo["portal_nao_tem"] == 5
+    assert tce_mg.data_do_arquivo("s3://balde/bruto/tce_mg/dt=2026-12-11/") == "2026-12-11"
+    with pytest.raises(tce_mg.ArquivoInvalido):
+        tce_mg.data_do_arquivo("/tmp/sem_data")
+    with pytest.raises(tce_mg.ArquivoInvalido):
+        tce_mg.abrir_pacote(str(FIXTURE), "nao_existe.zip")
