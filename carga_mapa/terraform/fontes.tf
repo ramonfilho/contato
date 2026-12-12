@@ -87,8 +87,9 @@ data "aws_iam_policy_document" "ecs_assume" {
 
 # O papel de execução é o do agente do ECS: puxa a imagem, escreve o log e entrega a URL do banco ao contêiner.
 resource "aws_iam_role" "fontes_execucao" {
-  name               = "${local.nome_fontes}-execucao"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+  name                 = "${local.nome_fontes}-execucao"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 resource "aws_iam_role_policy_attachment" "fontes_execucao" {
@@ -112,8 +113,9 @@ resource "aws_iam_role_policy" "fontes_segredo" {
 # O papel da tarefa é o do código: escreve o bruto no bucket e, na Receita, sobe os CSVs extraídos, roda o job do Glue
 # e baixa o filtrado.
 resource "aws_iam_role" "fontes_tarefa" {
-  name               = "${local.nome_fontes}-tarefa"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+  name                 = "${local.nome_fontes}-tarefa"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 resource "aws_iam_role_policy" "fontes_tarefa" {
@@ -213,9 +215,10 @@ data "aws_iam_policy_document" "fluxo_assume" {
 }
 
 resource "aws_iam_role" "fluxo" {
-  count              = local.com_fontes ? 1 : 0
-  name               = "${var.prefixo}-fluxo"
-  assume_role_policy = data.aws_iam_policy_document.fluxo_assume.json
+  count                = local.com_fontes ? 1 : 0
+  name                 = "${var.prefixo}-fluxo"
+  assume_role_policy   = data.aws_iam_policy_document.fluxo_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 data "aws_iam_policy_document" "fluxo" {

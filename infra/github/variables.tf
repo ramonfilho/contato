@@ -40,6 +40,12 @@ variable "chave_estado" {
   default     = "carga_mapa/terraform.tfstate"
 }
 
+variable "chave_estado_vinculo" {
+  description = "O objeto do bucket em que fica o estado desta pasta, que a publicação lê e grava desde que passou a aplicá-la."
+  type        = string
+  default     = "infra_github/terraform.tfstate"
+}
+
 variable "dias_das_versoes_antigas" {
   description = "Por quantos dias o bucket guarda cada versão antiga do estado antes de apagar."
   type        = number

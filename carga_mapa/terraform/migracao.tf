@@ -55,8 +55,9 @@ data "aws_iam_policy_document" "migracao" {
 }
 
 resource "aws_iam_role" "migracao" {
-  name               = local.nome_migracao
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+  name                 = local.nome_migracao
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 resource "aws_iam_role_policy" "migracao" {

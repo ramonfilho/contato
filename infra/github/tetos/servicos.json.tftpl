@@ -1,0 +1,24 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OQueUmaPecaDaCargaFaz",
+      "Effect": "Allow",
+      "Action": [
+        "logs:*", "s3:*", "lambda:InvokeFunction", "ssm:GetParameter*", "ecr:Get*", "ecr:BatchGet*",
+        "ecr:BatchCheckLayerAvailability", "ecs:*", "glue:*", "airflow-serverless:*", "sns:Publish", "events:*",
+        "scheduler:*", "cloudwatch:*", "ec2:Describe*", "ec2:CreateNetworkInterface", "ec2:DeleteNetworkInterface",
+        "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses", "ec2:CreateTags", "ec2:DeleteTags",
+        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*", "iam:PassRole", "iam:Get*", "iam:List*",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PassaPapelSoDoProjeto",
+      "Effect": "Deny",
+      "Action": "iam:PassRole",
+      "NotResource": ["arn:aws:iam::${conta}:role/carga-mapa-*", "arn:aws:iam::${conta}:role/contato-*"]
+    }
+  ]
+}
