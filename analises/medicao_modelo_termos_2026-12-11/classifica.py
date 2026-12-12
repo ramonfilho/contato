@@ -158,14 +158,64 @@ def como_rotulo(produto, categoria, servico):
 
 
 def pelo_criterio(produto, categoria):
-    """A linha em que o contrato cai pelas frases do Ramon de 09/12 e de 11/12/2026."""
+    """A linha em que o contrato cai pelas frases do Ramon de 09/12, de 11/12 e de 12/12/2026 ("serviços feitos por
+    pessoa entram no nosso alvo, só que com prioridade mais baixa")."""
     if categoria == "licenca" or (categoria == "curso" and produto == PRODUTO_QUE_E_CURSO):
         return "produto nosso"
     if categoria == "modulo":
         return "não tem, prioridade baixa"
     if categoria == "servico_pessoas":
-        return "oportunidade de contrato"
+        return "alvo, prioridade baixa (serviço de pessoas)"
     return "fora"
+
+
+QUATRO = ["produto", "modulo", "servico", "fora"]
+
+
+def quatro_valores(produto, categoria):
+    """A categoria do modelo na régua de quatro valores de 12/12/2026: produto nosso, módulo de sistema maior,
+    serviço feito por pessoas (alvo, prioridade baixa) e fora."""
+    if categoria == "licenca" or (categoria == "curso" and produto == PRODUTO_QUE_E_CURSO):
+        return "produto"
+    if categoria == "modulo":
+        return "modulo"
+    if categoria == "servico_pessoas":
+        return "servico"
+    return "fora"
+
+
+def referencia_quatro(exemplo, ajuste):
+    """O rótulo à mão (três valores) na régua de quatro valores. O rótulo "0" vira "servico" quando o id está na
+    lista "servico" do arquivo de ajuste (leitura dos contratos "fora" que compram trabalho de pessoas no assunto do
+    produto), e qualquer rótulo vira "produto" quando o id está na lista "produto" (a regra da digitalização)."""
+    k = chave(exemplo)
+    if k in ajuste.get("produto", ()):
+        return "produto"
+    if k in ajuste.get("servico", ()):
+        return "servico"
+    return {"1": "produto", "p": "modulo", "0": "fora"}[exemplo["rotulo"]]
+
+
+def compara_quatro(pares, ajuste):
+    n = len(pares)
+    certos = [(e, r) for e, r in pares if quatro_valores(e["produto"], r["categoria"]) == referencia_quatro(e, ajuste)]
+    print(f"\nAcerto nos quatro valores (produto, módulo, serviço de pessoas como alvo de prioridade baixa, fora): {pct(len(certos), n)}\n")
+    print("| Referência | " + " | ".join(QUATRO) + " | total |")
+    print("|---|" + "---|" * (len(QUATRO) + 1))
+    for ref in QUATRO:
+        conta = Counter(quatro_valores(e["produto"], r["categoria"]) for e, r in pares if referencia_quatro(e, ajuste) == ref)
+        print(f"| {ref} | " + " | ".join(str(conta[c]) for c in QUATRO) + f" | {sum(conta.values())} |")
+    print("\n| Produto | Exemplos | Acerto nos quatro valores |")
+    print("|---|---|---|")
+    for produto in sorted({e["produto"] for e, _ in pares}):
+        grupo = [(e, r) for e, r in pares if e["produto"] == produto]
+        ok = sum(1 for e, r in grupo if quatro_valores(e["produto"], r["categoria"]) == referencia_quatro(e, ajuste))
+        print(f"| {produto} | {len(grupo)} | {pct(ok, len(grupo))} |")
+    print("\nDivergências nos quatro valores\n")
+    for e, r in pares:
+        dito, ref = quatro_valores(e["produto"], r["categoria"]), referencia_quatro(e, ajuste)
+        if dito != ref:
+            print(f"- {chave(e)}: referência {ref}, agente {dito} (\"{r['motivo']}\"). {e['orgao']}: \"{' '.join(e['objeto'].split())[:160]}\"")
 
 
 def pct(parte, todo):
@@ -236,6 +286,10 @@ def compara(args):
               f"(\"{r['motivo']}\"). Órgão: {e['orgao']}. Objeto: \"{objeto}\"")
     print(f"\nTotal de divergências nessa leitura: {len(diverge)} de {n}.")
 
+    if args.ajuste:
+        with open(args.ajuste, encoding="utf-8") as arquivo:
+            compara_quatro(pares, json.load(arquivo))
+
     entrada, saida, gasto = dolar([r for _, r in pares], args.preco_entrada, args.preco_saida)
     if n:
         por_contrato = gasto / n
@@ -263,6 +317,7 @@ def main():
     c.add_argument("respostas")
     c.add_argument("--base", type=int, default=25000)
     c.add_argument("--mes", type=int, default=2000)
+    c.add_argument("--ajuste", help="JSON com as listas 'servico' e 'produto' de ids, para o acerto nos quatro valores")
     for comando in (r, c):
         comando.add_argument("--preco-entrada", type=float, default=1.0, help="dólar por milhão de tokens de entrada")
         comando.add_argument("--preco-saida", type=float, default=5.0, help="dólar por milhão de tokens de saída")
