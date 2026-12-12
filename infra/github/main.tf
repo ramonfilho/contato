@@ -261,8 +261,16 @@ locals {
       { Sid = "JobDoGlue", Effect = "Allow", Action = ["glue:UpdateJob", "glue:TagResource"], Resource = local.jobs_glue },
       {
         Sid      = "FluxosDoAirflow", Effect = "Allow",
-        Action   = ["airflow-serverless:UpdateWorkflow", "airflow-serverless:CreateWorkflow", "airflow-serverless:TagResource"],
+        Action   = ["airflow-serverless:UpdateWorkflow", "airflow-serverless:TagResource"],
         Resource = "arn:aws:airflow-serverless:${local.rc}:workflow/${var.prefixo}-*"
+      },
+      # O fluxo novo ainda não tem nome nem ARN quando nasce (o serviço põe um sufixo sorteado), e o serviço confere a
+      # criação em workflow/*. Em 12/12/2026 a criação do fluxo tcemg voltou negada com a regra acima, que só tinha
+      # workflow/carga-mapa-*. As outras ações do recurso (AWS::MWAAServerless::Workflow) já estão nas políticas.
+      {
+        Sid      = "CriaFluxoDoAirflow", Effect = "Allow",
+        Action   = ["airflow-serverless:CreateWorkflow", "airflow-serverless:TagResource"],
+        Resource = "arn:aws:airflow-serverless:${local.rc}:workflow/*"
       },
       # O provedor awscc fala com o Airflow sem servidor pelo Cloud Control, que não aceita restrição por recurso.
       { Sid = "CloudControl", Effect = "Allow", Action = ["cloudformation:UpdateResource", "cloudformation:CreateResource"], Resource = "*" },

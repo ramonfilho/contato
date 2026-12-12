@@ -250,3 +250,55 @@ mesma lista e pede o aumento sozinho, sem comando do administrador.
 O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
 `terraform validate` passou nas duas pastas, e `tests/test_teto_de_permissoes.py` confere que cada teto cabe no
 limite de 6.144 caracteres da AWS e libera toda ação que as políticas de hoje usam.
+
+## O papel da publicação cria fluxo do Airflow (12/12/2026)
+
+Em 12/12/2026 as publicações das PRs 98 e 100 pararam no `terraform apply` do `carga_mapa/terraform`, ao criar o fluxo
+`tcemg` (`awscc_mwaaserverless_workflow.fluxo`, em `fontes.tf`). O erro foi `not authorized to perform:
+airflow-serverless:CreateWorkflow on resource: ...:workflow/*`. Um fluxo novo ainda não tem nome nem ARN quando nasce,
+porque o serviço põe um sufixo sorteado no nome (o fluxo diário é `workflow/carga-mapa-diario-c7xdo5S9sh`), e por isso
+a AWS confere a criação em `workflow/*`. A regra `FluxosDoAirflow` da política `escrita` só liberava
+`workflow/carga-mapa-*`. Os fluxos `diario` e `mensal` nasceram pelo Terraform do Mac, antes de a publicação aplicar
+a carga, e o papel só os atualiza.
+
+A PR 102 deixou a criação do fluxo `tcemg` atrás da variável `fluxo_tce_mg_ligado`, desligada, e as publicações
+voltaram a passar. Esta mudança abre a criação: a regra nova `CriaFluxoDoAirflow` libera
+`airflow-serverless:CreateWorkflow` e `airflow-serverless:TagResource` em `workflow/*`, e a `FluxosDoAirflow` fica só
+com a atualização e a etiqueta nos fluxos da carga. O papel continua sem apagar fluxo.
+
+As ações vêm do esquema do recurso `AWS::MWAAServerless::Workflow` (o bloco `handlers.create.permissions`), lido em
+12/12/2026 no arquivo `aws-mwaaserverless-workflow.json` do pacote público de esquemas do CloudFormation
+(https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip):
+
+| Ação da criação | Onde o papel já tem |
+|---|---|
+| `airflow-serverless:CreateWorkflow` e `airflow-serverless:TagResource` | Na regra nova `CriaFluxoDoAirflow`, em `workflow/*` |
+| `airflow-serverless:GetWorkflow` | Na política `leitura` (`airflow-serverless:Get*`) |
+| `s3:GetObject` e `s3:GetObjectVersion` | Na política `leitura` (`s3:GetObject*` em `fluxos/*` do bucket de dados) |
+| `logs:CreateLogGroup` e `logs:DescribeLogGroups` | Na `escrita` (grupo com `carga-mapa` no nome, como `/aws/mwaa-serverless/carga-mapa`) e na `leitura` |
+| `iam:GetRole` e `iam:PassRole` | Na `cercado` (`iam:Get*`) e na `escrita` (papel `carga-mapa-*` entregue a `airflow-serverless.amazonaws.com`) |
+| `iam:CreateServiceLinkedRole` | Fica de fora. Ela só serve quando o serviço ainda não tem o papel dele na conta, e os fluxos `diario` e `mensal` já existem |
+| `kms:CreateGrant` e `kms:GenerateDataKey` | Ficam de fora. O fluxo não tem chave própria (a `encryption_configuration` dos fluxos de hoje está vazia) |
+
+O teto da publicação já libera `airflow-serverless:*` e não veda nada do Airflow, então nenhum teto muda.
+
+Pelo desenho de 11/12/2026 (item 2 da seção "Os tetos"), o merge desta PR basta: a publicação aplica esta pasta e
+muda a própria política `escrita`. Como é uma permissão que o papel dá a si mesmo, a PR fica aberta, em rascunho, e o
+administrador aplica antes do merge, só na política `escrita`, de dentro da sala desta PR:
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-cria-fluxo-airflow/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target='aws_iam_policy.github["escrita"]'
+```
+
+O plano esperado tem 1 recurso a mudar (`aws_iam_policy.github["escrita"]`, com uma versão nova que traz o bloco
+`CriaFluxoDoAirflow`), nenhum a criar e nenhum a destruir, mais o aviso do Terraform de que o `-target` está em uso. O
+Terraform pede o "yes", e o fim esperado é `Apply complete! Resources: 0 added, 1 changed, 0 destroyed.` Plano
+diferente disso: responder "no" e devolver a saída à sessão. O `-target` deixa de fora qualquer outra diferença da
+pasta, como o teto de outra PR ainda aberta.
+
+Depois do apply, esta PR entra na branch principal antes de qualquer outra publicação. A publicação aplica esta pasta
+a partir da branch principal, e sem o merge ela voltaria a política `escrita` para a versão antiga. Com a PR na branch
+principal, uma PR que troca o padrão de `fluxo_tce_mg_ligado` para `true` cria o fluxo `tcemg`, a carga do dia 20.
+
+O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
+`terraform validate` passou, e `tests/test_teto_de_permissoes.py` confere a regra nova e que ela cabe no teto.

@@ -168,3 +168,17 @@ def test_a_publicacao_aplica_o_vinculo_com_plano_trava_e_apply_antes_da_carga():
     apply = trecho.index("terraform apply -input=false")
     assert plano < trava < apply and "plano.tfplan" in trecho[apply:apply + 120]
     assert trecho.count("working-directory: infra/github") == 3
+
+
+def test_a_publicacao_cria_fluxo_do_airflow_em_workflow_estrela_e_so_muda_os_fluxos_da_carga():
+    # 12/12/2026: o serviço confere a criação em workflow/*, porque o fluxo novo ainda não tem nome nem ARN, e a
+    # criação do fluxo tcemg voltou negada quando a regra só tinha workflow/carga-mapa-*.
+    texto = (VINCULO / "main.tf").read_text(encoding="utf-8")
+    cria = re.search(r'Sid\s*=\s*"CriaFluxoDoAirflow"(.*?)\n\s*\}', texto, re.DOTALL).group(1)
+    assert re.search(r'Action\s*=\s*\["airflow-serverless:CreateWorkflow", "airflow-serverless:TagResource"\]', cria)
+    assert 'Resource = "arn:aws:airflow-serverless:${local.rc}:workflow/*"' in cria
+    muda = re.search(r'Sid\s*=\s*"FluxosDoAirflow"(.*?)\n\s*\}', texto, re.DOTALL).group(1)
+    assert "UpdateWorkflow" in muda and "CreateWorkflow" not in muda
+    assert 'workflow/${var.prefixo}-*' in muda
+    assert "DeleteWorkflow" not in texto  # o papel não apaga fluxo
+    assert cabe("airflow-serverless:CreateWorkflow", liberadas(teto("publicacao")))  # cabe no teto de hoje

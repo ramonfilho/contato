@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch publicacao-cria-fluxo-airflow)
+
+- A política `escrita` do papel `github-publica-captacao` ganha a regra `CriaFluxoDoAirflow`
+  (`infra/github/main.tf`): `airflow-serverless:CreateWorkflow` e `airflow-serverless:TagResource` em `workflow/*`,
+  porque o serviço confere a criação antes de o fluxo ter nome. A `FluxosDoAirflow` fica só com a atualização nos
+  fluxos `carga-mapa-*`. As outras ações da criação, lidas no esquema do recurso, já estavam nas políticas
+  (`infra/github/README.md`, seção "O papel da publicação cria fluxo do Airflow"). O administrador aplica antes do
+  merge, e depois disso ligar `fluxo_tce_mg_ligado` cria o fluxo do dia 20.
+
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 
 - O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
