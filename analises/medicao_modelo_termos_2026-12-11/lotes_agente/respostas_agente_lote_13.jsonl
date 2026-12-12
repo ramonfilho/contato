@@ -1,0 +1,293 @@
+{"id": "automacao|automação de processos|51174001000193-2-000062/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "nuvem privada de TI para tribunal, sem IA de gabinete", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|57522468000163-2-000078/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "assinatura digital, não é IA de automação de gabinete", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|76276849000154-2-000117/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "consultoria e capacitação feitas por pessoas", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|76282656000106-2-000304/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "software de fiscalização de campo, sem IA de gabinete", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|79869772000114-2-000002/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "hospedagem de VPS, automação aparece só como parte", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|82511643000164-2-000201/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "patrocínio de capacitação em IA para AutoCAD e QGIS", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|88546890000182-2-000027/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "RPA em nuvem, automação de tarefas, não IA de gabinete", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "automacao|automação de processos|95988309000148-2-001257/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "consultoria tributária e de TI feita por pessoas", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|01409580000138-2-002300/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de IA para automação de tarefas e documentos", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|01612452000197-2-000010/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "suíte Microsoft 365 com automação como um recurso", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|04420980000132-2-000051/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA para servidores, por inexigibilidade", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|07954480000179-2-010013/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "solução audiovisual, automação de tarefas como parte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "automacao|automação de tarefas|07954480000179-2-013152/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "mesma solução audiovisual, outro contrato", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "automacao|automação de tarefas|25053190000136-2-000538/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "instrutor de disciplina sobre agentes de IA", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|75654574000182-2-000065/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licenças de IA jurídica para procuradoria municipal", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|75771477000170-2-000115/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação de servidores em Claude Code", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00360305000104-2-000688/2024", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "gravação de prompts de voz feita por empresa", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|00394460000141-2-001652/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "ALF/URA é nome de unidade, limpeza predial", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00394502000144-2-002338/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA é unidade de resfriamento de água", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00402552000126-2-000067/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "palavra quebrada TEMPERAT URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00488478000102-2-000248/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço contínuo de URA de pesquisa de satisfação", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00495116000149-2-000006/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia SIP com URA como um item", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00857688000120-2-000010/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia VoIP com URA como um recurso", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00860543000189-2-000002/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia móvel e fixa com URA incluída", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000007/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Noroeste é nome de unidade, projeto estrutural", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000013/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Noroeste é nome de unidade, telas de sombreamento", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000017/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, equipamento", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000018/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, equipamento", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000019/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, material elétrico", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000023/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, reparos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000024/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, reparos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000025/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, reparos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000026/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA JEQ é nome de unidade, reparos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|00957404000178-2-000028/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA é nome de unidade, locação de galpão", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|01614112000103-2-000156/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "ramais VoIP com URA como parte do serviço", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|01825413000178-2-000024/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia em nuvem com uma URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|03702217000131-2-000023/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia integrada com URA entre muitos recursos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|05483912000185-2-000118/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "licença de PABX com licença de URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|06307102000130-2-000940/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telecom com URA entre itens do serviço", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|08061295000118-2-000139/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "atendimento multicanal com URA e VoIP integrados", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|09495438000162-2-000062/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia em nuvem com URA multinível entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|09822982000171-2-000006/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "link, telefonia e PABX virtual com URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|09822982000171-2-000007/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "link, telefonia e PABX virtual com URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|10572022000180-2-000012/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "encomenda de sistema de comunicação com IA", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|10733319000180-2-000042/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "comunicação em nuvem com URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|10882594000165-2-002278/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX IP em nuvem com URA entre recursos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|11385576000130-2-000003/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "plataforma WhatsApp com chatbot e URA", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|13161344000124-2-000011/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX IP com URA entre recursos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|13715891000104-2-000008/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "0800 com URA web, telefonia como base", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|14006977000120-2-000045/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA é nome de banda artística", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|15081680000192-2-000002/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia DDR, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|15126437000305-2-000160/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX IP com URA entre serviços", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|17270702000198-2-000001/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "contact center SaaS com URA como componente", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|17387125000119-2-000005/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VoIP com PABX virtual e recursos de URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|17749896000290-2-000038/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "Rua Urânio, obra de unidade básica de saúde", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|18313817000185-2-000128/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VoIP em nuvem com URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|18715391000196-2-000071/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia em nuvem, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|18720938000141-2-000003/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "solução VoIP com URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|19698999000112-2-000005/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia virtual, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|20434122000101-2-000036/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia cloud com atendimento URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|22675359000100-2-000169/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VoIP com PABX virtual e URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|24089583000137-2-000009/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX em nuvem, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|25455858000171-2-000003/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA-ZM é unidade da FEAM, desratização", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000004/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA NM é unidade da FEAM, extintores", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000005/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA NM é unidade da FEAM, lavagem de veículos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000009/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Norte de Minas é unidade da FEAM", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000010/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Norte de Minas é unidade da FEAM", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000011/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Norte de Minas é unidade da FEAM", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000013/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA é unidade da FEAM, locação de imóvel", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000022/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA NM é unidade da FEAM, elevador", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000025/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA-NOR é unidade da FEAM, lavagem", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000051/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Noroeste é unidade da FEAM, exaustores", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|25455858000171-2-000052/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "URA Noroeste é unidade da FEAM, ar-condicionado", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|26753509000107-2-000029/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VoIP com central e SIP, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|26938926000116-2-000182/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "palavra quebrada INFRAESTRUT URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|26989715000102-2-000333/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "PRM-URA é código de procuradoria, ar-condicionado", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|29991262000147-2-000002/2023", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "gerenciamento de URA e chatbot como serviço", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|34040345000190-2-000074/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX em nuvem, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|37115342000167-2-000085/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "upgrade de telefonia com implantação de URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|37115458000104-2-000005/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX IP em nuvem com URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|43316907000177-2-000016/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "URA dentro de plataforma omnichannel com IA", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|43776491000170-2-000220/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "software de atendimento com URA como recurso", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|45685872000179-2-002917/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "cloud PBX com URA multinível entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|46177531000155-2-004261/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "MIST URA é palavra de alimento, pão", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|46177531000155-2-004262/2025", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "MIST URA é palavra de alimento, pão", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|46374500000194-2-017284/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "LARG URA, palavra quebrada de largura", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|46377222000129-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "pesquisa por URA ativa como serviço contratado", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|46377800000127-2-004951/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "central PABX analógica com placa URA de fábrica", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|46377800000127-2-007072/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "FIG URA, palavra quebrada de figura", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|46377800000127-2-009460/2026", "modelo": "agente-haiku", "categoria": "coincidencia", "motivo": "palavra quebrada, mesa de escritório", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|49811037000199-2-000008/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "telefonia em nuvem com URA de IA e chatbot", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|50444108000141-2-000021/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "rede e central PABX com URA entre serviços", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|50444108000141-2-000022/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "rede e central PABX com URA entre serviços", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|57055394000100-2-000006/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "locação e manutenção de PABX e URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|59949362000176-2-000093/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "suporte presencial de pessoas, URA entre integrações", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|60116522000185-2-000040/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX em nuvem com URA entre recursos", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|75078816000137-2-000018/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VoIP com PABX virtual, URA no trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "central_voz|URA|76071869000199-2-000014/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "PABX on premise com módulos de URA", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|76105634000170-2-000221/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telefonia IP em nuvem com URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|76105675000167-2-000060/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "telecom unificada em nuvem com URA entre itens", "entrada": 0, "saida": 0}
+{"id": "central_voz|URA|95590998000138-2-000012/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "central PABX IP com sistema de URA", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|00394460000141-2-000397/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "elevadores de prédios onde fica um CAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|00394460000141-2-000602/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "scanners de documento, hardware", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|00394460000141-2-001636/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "água e esgoto para sede e CAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|00394460000141-2-001697/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "scanners de documento, hardware", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|03533064000146-2-000199/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para CIAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|03533064000146-2-000209/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "condicionadores de ar para CIAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|03533064000146-2-000246/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para CIAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|05182233000176-2-000321/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para núcleo de atendimento", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|05599253000147-2-000100/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "vigilância patrimonial para CIAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|07810893000180-2-000003/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de sistema de agendamento ao contribuinte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|07811946000187-2-000137/2025", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "treinamento e consultoria feitos por pessoas", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|10166817000198-2-000009/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "cessão de sistema tributário com atendimento ao contribuinte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|10264406000135-2-000217/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "cessão de sistema tributário com atendimento ao contribuinte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|11097342000198-2-000101/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "cessão de sistema tributário com atendimento ao contribuinte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|11361862000166-2-000365/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "sistema tributário com atendimento ao contribuinte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|13094222000162-2-000025/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "licença de sistema de gestão tributária", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|13099882000136-2-000008/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "cessão de sistema tributário com atendimento ao contribuinte", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|13753306000160-2-000108/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "gestão tributária e NFS-e, atendimento como finalidade", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|13830336000123-2-000139/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para CAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|14205686000161-2-000042/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "pacote de softwares de gestão pública com atendimento", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|15024003000132-2-000011/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para CAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|17709197000135-2-000026/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "gestão tributária, NFS-e e atendimento via internet", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|17709197000135-2-000065/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "gestão tributária, NFS-e e atendimento via internet", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|27165737000110-2-000002/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "software agrícola ligado a serviços ao contribuinte ICMS", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "contribuinte|atendimento ao contribuinte|27744184000150-2-000007/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para NAC", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|36350346000167-2-000084/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "motocicleta para NAC, veículo", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|36350346000167-2-000085/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "motocicleta para NAC, veículo", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|46523023000181-2-000131/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "locação de imóvel para central de atendimento", "entrada": 0, "saida": 0}
+{"id": "contribuinte|atendimento ao contribuinte|47563739000175-2-000200/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "emissor de NFS-e e cadastro, trecho cortado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|00495116000149-2-000007/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de e-mail institucional em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01259530000111-2-000018/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço de correio com suíte de colaboração", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01259530000111-2-000019/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço de correio com suíte de colaboração", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01607619000121-2-000056/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem e suporte de e-mail institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01611858000155-2-000186/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal institucional com gestão de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01612395000146-2-000029/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "CMS de sítio com criação de sites e e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01636891000130-2-000027/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço de correio eletrônico em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01645346000100-2-000007/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal, processo legislativo e e-mail numa solução", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01739541000107-2-000033/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal legislativo com contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|01759101000103-2-000009/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "cinco licenças de e-mail corporativo", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|02328731000196-2-000015/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de e-mail institucional em ambiente externo", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|03217924000132-2-000014/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "manutenção de TI feita por pessoas, e-mail entre itens", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|03566870000110-2-000108/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "renovação de Google Workspace com e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|03903176000141-2-000070/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal, diário oficial e contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|04215994000114-2-000030/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de site e servidor de e-mail", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|04228760000101-2-000004/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "onze contas de e-mail em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|04228981000180-2-000001/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal, processo legislativo e e-mail numa solução", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|04545997000116-2-000009/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "sítio, hospedagem e e-mail como pacote", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|05309993000100-2-000006/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de domínio e caixas de correio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|05679293000107-2-000008/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "nove contas de e-mail corporativo em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|05774894000190-2-000005/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "boletim de publicações enviado por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|07161699000110-2-000028/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail em nuvem com quinhentas contas", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|07288905000158-2-000022/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de cem contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|07480746000199-2-000005/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "dez caixas de e-mail institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|08336841000186-2-000007/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem web e correio, texto curto", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|09528346000131-2-000003/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "CMS, APIs e e-mail entre entregas", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|10215176000114-2-000082/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "Google Workspace com vinte e cinco contas", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|10225642000142-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de doze contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|11474954000152-2-000019/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "administração de contas de correio institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|12472734000152-2-000087/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licenças de Zimbra com suporte", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|13168687000110-2-000016/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "e-mail marketing, não hospedagem de correio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|14926751000148-2-000005/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "suíte Microsoft em nuvem com e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|15023898000190-2-000112/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "correio corporativo em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|16781346000104-2-000038/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "correio corporativo SaaS com backup", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|18080887000130-2-000008/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "gestão tributária, NF, site e e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|18593103000178-2-002796/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "Google Workspace com domínio institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|20638607000109-2-000009/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "cinco contas de e-mail institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000003/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000021/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000022/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000046/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000047/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000063/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|24779565000187-2-000117/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|25944455000196-2-000731/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de correio com Google Workspace educação", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|25944455000196-2-000799/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de correio com Google Workspace educação", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|25944455000196-2-001093/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de correio com Google Workspace educação", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|27142686000101-2-000094/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "correio Zimbra com contas institucionais", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|32634420000116-2-000018/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "publicações de diários enviadas por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|34040345000190-2-000008/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "TI com e-mail entre vários serviços", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|38515961000101-2-000082/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "vinte e duas caixas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|39223581000166-2-000310/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "contas de correio corporativo em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|42498600000171-2-000898/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "sistema de correio, texto genérico", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|42498600000171-2-003700/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de e-mail básica e intermediária", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|42498600000171-2-005131/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de correio institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|42867507000197-2-000043/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de e-mail corporativo com DNS", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|44558856000152-2-000005/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "boletim de publicações enviado por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|44736234000177-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço de e-mail em nuvem com licenças", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|45228319000107-2-000010/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de e-mail corporativo", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|45959954000164-2-000035/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "recortes de diários enviados por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|46137451000176-2-000014/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal institucional com correio institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|46435921000188-2-000296/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "solução integrada com portal e correio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|46523239000147-2-000213/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail corporativo com licenças e hospedagem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|46523239000147-2-001324/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail corporativo com licenças e hospedagem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|46588950000180-2-000518/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "leitura de intimações enviadas por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|47842836000105-2-001416/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "seiscentas contas de e-mail em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|48410344000103-2-000003/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "recortes de diários enviados por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|48801179000102-2-000039/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "boletins de diários enviados por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|49910813000108-2-000020/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal, CMS e hospedagem de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|50015304000109-2-000086/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal e gestão de contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|50520121000132-2-000006/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de correio institucional com migração", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|52169886000103-2-000001/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "ecossistema digital com correio entre sistemas", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|57272783000180-2-000087/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "treze contas de correio em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|59307595000175-2-000035/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "recortes de diário enviados por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|66451014000130-2-000107/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "quarenta contas de e-mail em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|68008895000144-2-000018/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "boletins de diários enviados por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|75359760000199-2-000136/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "site com CMS e migração de contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|76105667000110-2-000090/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "portal institucional e contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|76208859000152-2-000068/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "pacote SaaS de TI, componentes cortados", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|76968627000100-2-000186/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de domínio com registros de e-mail", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|76970300000165-2-000045/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "e-mail junto com website institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|76995380000103-2-000068/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "site, portal da transparência e e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|77778660000122-2-000006/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "site com ouvidoria, e-SIC e contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|77799542000109-2-000057/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "correio institucional SerproMail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|78348059000162-2-000011/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistema de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|83539676000185-2-000047/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de trinta contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|86754348000190-2-000009/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "hospedagem de website, e-mail só em registros", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|87572079000103-2-000083/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de site e caixas de e-mail", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|87838330000139-2-002189/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail em nuvem via SerproMail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|88368386000130-2-000005/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail corporativo SaaS com backup", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|89814693000160-2-000085/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail SaaS com migração e treinamento", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|90791997000138-2-000013/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "sistemas web com e-mail entre itens", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "email|correio eletrônico|91693325000152-2-000143/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "acesso online a serviço de correio em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|94576840000140-2-000003/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de correio eletrônico", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|94702784000143-2-000544/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "correio corporativo em nuvem via SerproMail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|94707684000100-2-000072/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "e-mail hospedado em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|95640322000101-2-000052/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "website e dez contas de correio", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|07616162000106-2-000349/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "orientação e suporte de gestão de emendas por pessoas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|18715383000140-2-003375/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso de captação de recursos", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|18715383000140-2-003380/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso de emendas parlamentares", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|20638201000126-2-000009/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "assessoria e consultoria técnica em emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|20896031000180-2-000025/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "gestão de emendas, sem dizer se é sistema", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "emendas|gestão de emendas|22699045000139-2-000028/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "sistema legislativo que inclui gestão de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|46634473000141-2-000120/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "consultoria em gestão de emendas e captação", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|87613022000105-2-000113/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição de servidor em curso de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|93203966000107-2-000100/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de software de gestão de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|93203966000107-2-000101/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de software de gestão de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|93203966000107-2-000104/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de software de gestão de emendas", "entrada": 0, "saida": 0}
+{"id": "gabinete|gabinete digital|12526216000174-2-000013/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "painel de votação de plenário, não gabinete", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|00038166000105-2-000353/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas críticos em nuvem", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|04144168000121-2-000038/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas e VPS", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|04624888000194-2-000010/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas de informação", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|05461142000170-2-009841/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em mainframe", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|05487631000109-2-000505/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em mainframe", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|05487631000109-2-000516/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em mainframe", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|07135601000150-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "infraestrutura de hospedagem de sistemas em nuvem", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|07256298000144-2-000004/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em data center", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|07595572000100-2-000087/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "locação de servidor para hospedagem de sistemas", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|08715327000151-2-000020/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em ambiente dedicado", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|15023682000125-2-000001/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "website com portais e hospedagem entre entregas", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|17503475000101-2-000562/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em mainframe", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|18715516000188-2-000009/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em data center", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|28521748000159-2-000036/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "compra de servidor, hardware", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|34210092000156-2-000002/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença e hospedagem de sistemas informatizados", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|42498600000171-2-003946/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em nuvem", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|42498733000148-2-000419/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sistemas em nuvem", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|43316907000177-2-000005/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "computação em nuvem com hospedagem de sistemas", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|45780103000150-2-000123/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de servidor para sistemas", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|46377222000129-2-000288/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "infraestrutura para hospedagem de sistemas", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|46634432000155-2-000160/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "compra de computadores e servidores, hardware", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|46634432000155-2-000162/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "compra de computadores e servidores, hardware", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|46634432000155-2-000169/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "compra de computadores e servidores, hardware", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|46634432000155-2-000170/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "compra de computadores e servidores, hardware", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|80911936000103-2-001749/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença e hospedagem de sistemas informatizados", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|01787506000155-2-000066/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VPS, e-mail, CPF e WhatsApp em pacote", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "lembrete_consulta|whatsapp|01787506000155-2-000067/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "VPS, e-mail, CPF e WhatsApp em pacote", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "lembrete_consulta|whatsapp|02722566000152-2-000004/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "suporte técnico de licitações feito por pessoas", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|07438187000159-2-000027/2025", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "sistema de exames com resultados via WhatsApp", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "lembrete_consulta|whatsapp|08281643000162-2-001067/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "IA para agendar e lembrar consultas pelo WhatsApp", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|10491693000116-2-000001/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "IA para agendar e lembrar consultas pelo WhatsApp", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|10491693000116-2-000022/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "IA para agendar e lembrar consultas pelo WhatsApp", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|11171868000170-2-000224/2025", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "plantão médico feito por pessoas, WhatsApp só como canal", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|11800731000138-2-000012/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "insumos de laboratório, WhatsApp só como contato", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|18593103000178-2-000209/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "software de laudos de exames, não lembrete", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|27559665000196-2-000002/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "consultoria em contabilidade pública por pessoas", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|29979036000140-2-000022/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "telemarketing com atendimento humano", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|44568749000105-2-000051/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "advocacia junto a tribunal de contas", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|45371820000128-2-001856/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "software de lembretes via API oficial do WhatsApp", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|52364718000160-2-000001/2024", "modelo": "agente-haiku", "categoria": "outro", "motivo": "site institucional de câmara", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|63606479000124-2-002727/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "pesquisa de preços em contratações públicas", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|88254891000153-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "IA SUSI com lembretes e confirmação pelo WhatsApp", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|88379763000136-2-000083/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "sistema de saúde com integração ao WhatsApp", "entrada": 0, "saida": 0}
+{"id": "lembrete_consulta|whatsapp|94444247000140-2-000101/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "agente de IA no WhatsApp para reduzir faltas", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000275/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "anúncio de campanha, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000278/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "anúncio de campanha, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000279/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "anúncio de campanha, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000280/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "anúncio de campanha, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000815/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "campanha de mídia, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000872/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "campanha de anúncio, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000873/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "campanha de anúncio, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000885/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "campanha de anúncio, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000909/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "campanha de anúncio, não software de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "ouvidoria|ouvidoria digital|01219807000182-2-000910/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "campanha de anúncio, não software de ouvidoria", "entrada": 0, "saida": 0}

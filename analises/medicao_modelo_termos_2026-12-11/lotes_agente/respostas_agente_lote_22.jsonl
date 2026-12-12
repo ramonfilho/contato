@@ -1,0 +1,293 @@
+{"id": "site|portal institucional|92695790000195-2-000015/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "portal sustentação e manutenção", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|93012987000145-2-000014/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem do portal e de acesso à informação", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|95561080000160-2-000022/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de publicações com portal e hospedagem de e-mail", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|95583597000150-2-000012/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e evolução do portal", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|00662197000124-2-000071/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sítio e plataforma de e-mail", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|00708056000103-2-000003/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "rede, nuvem e disponibilidade de sítio, mistura de itens", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|01006232000110-2-000053/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de solução existente para sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|01432222000146-2-000017/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "legislação em plataforma integrada ao sítio", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|01488169000103-2-000039/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de sistema de publicações em sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|01612395000146-2-000029/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "cessão de software de conteúdo para sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|01623783000122-2-000014/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "gestão de mídias sociais com hospedagem de sítio", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|01933030000113-2-000001/2023", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "criação e hospedagem de sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|02295772000123-2-000054/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e atualização do sítio e transparência", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|03107539000132-2-000110/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "software de Diário Oficial, sítio só integrado", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|03269695000108-2-000273/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|04195466000140-2-000008/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "SaaS com sítio entre módulos de processo legislativo", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|04545997000116-2-000009/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "locação, hospedagem e manutenção do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|04965638000118-2-000007/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "suíte de TIC com sítio como item", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|05585681000110-2-000003/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sítios e sistemas", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|05896444000170-2-000008/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem do sítio institucional", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|06772859000103-2-000105/2026", "modelo": "agente-haiku", "categoria": "servico_pessoas", "motivo": "operação de conteúdo e suporte de portal", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|07383800000188-2-000053/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "gerenciamento, hospedagem e manutenção do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|07982028000110-2-000036/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "folha de pagamento, sítio só como divulgação", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|08565418000158-2-000005/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|08587396000127-2-000017/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|08667024000100-2-000001/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e manutenção de sítios WordPress", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|08783003000150-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e hospedagem de sítio com transparência", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|08924581000160-2-000053/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de software de transparência e e-SIC", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|09079344000102-2-000020/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem de sítio com e-mails", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|10871937000196-2-000003/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem do sítio, mais conteúdo gráfico", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|12248522000196-2-000007/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de transparência e manutenção do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|14911565000135-2-000005/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de sistema de publicações em sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|17909599000183-2-000170/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento, implantação e manutenção do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|17935206000106-2-000039/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e manutenção do sítio com e-mails", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|18186056000148-2-000010/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|18192906000110-2-000033/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "criação e disponibilização do portal oficial", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|18668376000134-2-000022/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "solução integrada de sítio com hospedagem", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|20270215000130-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem do sítio, mais redes sociais", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|20356747000194-2-000010/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "seleção de concurso, sítio só para publicação", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|21072657000134-2-000003/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "consultoria de TI com licença de sítio e outros serviços", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|25269069000146-2-000085/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço de sítio eletrônico e hospedagem", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|25269069000146-2-000086/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "serviço de sítio eletrônico e hospedagem", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|40984056000142-2-000007/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|40984056000142-2-000013/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|44065383000151-2-000004/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "pintura de meio fio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|45728326000178-2-000048/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de sistema de publicações em sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|45786159000111-2-000301/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção, hospedagem e desenvolvimento de sítios", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|51642635000123-2-000077/2026", "modelo": "agente-haiku", "categoria": "modulo", "motivo": "SaaS de processos com sítio como parte", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|71196885000194-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "SaaS de gerenciamento de conteúdo web", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|76205970000195-2-000065/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento, hospedagem e gerenciador de conteúdo", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|77814820000141-2-000008/2025", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|80909245000175-2-000030/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento, hospedagem e manutenção de sítio e portal", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|82559154000182-2-000012/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção de sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|83102574000106-2-000566/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "migração, hospedagem e domínio do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|86879319000154-2-000002/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "desenvolvimento, hospedagem e alimentação do sítio", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "site|sítio eletrônico|87613444000180-2-000069/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de sistema de publicações em sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|87866745000116-2-000046/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "licença de sistema de publicações em sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|88000914000101-2-001998/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|88000914000101-2-001999/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "manutenção e hospedagem do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|92871466000180-2-001123/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "cobertura fotográfica de feira", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|95951950000108-2-000004/2026", "modelo": "agente-haiku", "categoria": "licenca", "motivo": "hospedagem de sítio eletrônico", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038166000105-2-000025/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038166000105-2-000217/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em pós-graduação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000050/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000051/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000395/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000405/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000418/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000629/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000630/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000644/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000675/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00038174000143-2-000816/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "ação de capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00043711000143-2-000036/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso avançado de pesquisa de preços", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00043711000143-2-000101/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso prático de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00284689000123-2-000151/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA na prática", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000126/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso executivo de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000163/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA para negócios", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000176/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000180/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000185/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra sobre IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000191/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra sobre IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000195/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA para negócios", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000237/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA e data science", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000296/2023", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA aplicada", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000304/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de matemática para IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000340/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000378/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra sobre IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000435/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de fundamentos de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000461/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "formação executiva em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000467/2025", "modelo": "agente-haiku", "categoria": "outro", "motivo": "aluguel de robô para workshop", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000486/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000501/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de certificação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000502/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "metodologia de treinamento com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000581/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em treinamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000607/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000614/2023", "modelo": "agente-haiku", "categoria": "curso", "motivo": "encontro de capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000681/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento em inovação com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000691/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA aplicada", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000766/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de matemática para IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000815/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA 4.0", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00360305000104-2-000848/2024", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA generativa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000037/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000052/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "supervisão de disciplina de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000062/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "docência em capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000092/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "docência em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000103/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "serviço de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000116/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "supervisão de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000142/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "supervisão de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000153/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00368105000106-2-000176/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "monitoria de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00375114000116-2-000102/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00375114000116-2-000103/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00378257000181-2-000029/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00378257000181-2-000045/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394445000101-2-000117/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "participação em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394445000101-2-000140/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394445000101-2-000162/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394445000101-2-000268/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "masterclass", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394445000101-2-000429/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação de servidores", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394452000103-2-008670/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394452000103-2-010807/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "MBA em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000170/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000195/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em treinamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000199/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "participação em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000239/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000328/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000403/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000560/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "pós-graduação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394460000141-2-000714/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação in company", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394494011766-2-000001/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394536000139-2-000251/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-001417/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em ação de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-001748/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-002239/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-005565/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-007198/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-007267/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-008921/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-010017/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-010034/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "ação de desenvolvimento em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394544000185-2-013639/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "workshop de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394585000171-2-000005/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "kit lanche para curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00394643000167-2-000017/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "plataforma de IA generativa, não é treinamento", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "treino_ia|inteligência artificial|00394718000100-2-000044/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "MBA e pós em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00414607000118-2-000138/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "solução de mídia com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00414607000118-2-000159/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00414607000118-2-000174/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação com plataforma de IA, POC", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "treino_ia|inteligência artificial|00414607000118-2-000314/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00414607000118-2-000350/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00418993000116-2-000034/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00475855000179-2-000020/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00478902000138-2-000003/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "chatbot de ouvidoria", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00487140000136-2-000106/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação presencial", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00487140000136-2-000111/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em congresso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00488478000102-2-000191/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00489828000155-2-000513/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "especialização em ciência de dados", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00489828000155-2-000698/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497552001552-2-000004/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000020/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000054/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em masterclass", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000210/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000304/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000304/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000305/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000371/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00497560000101-2-000373/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-000499/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-000564/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-000617/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "contratação de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001001/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em workshop", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001170/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001244/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "turma de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001277/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de aperfeiçoamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001365/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001415/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de aperfeiçoamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001422/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "pós-graduação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-001487/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00508903000188-2-002579/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso EAD", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000389/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000396/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000442/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000490/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000513/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "nuvem com IA generativa e e-mail", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000556/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000710/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação EAD por plataforma", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000713/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000759/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-000888/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001055/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001057/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento in company", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001134/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001245/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001278/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001331/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001358/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vagas em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001386/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001490/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "ação de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001760/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001777/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-001780/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-002059/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de TIC com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-002088/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso in company", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-002547/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-002637/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-002772/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-003007/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação técnica", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-003689/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de temas digitais", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-003809/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de análise orçamentária com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004105/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "grupo de pesquisa em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004122/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004221/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "treinamento EAD em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004300/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004451/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004558/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004720/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "oficina em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-004797/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-005310/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509018000113-2-005367/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000077/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000241/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000283/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000295/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000398/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000504/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000534/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000778/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000791/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-000808/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001000/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "evento de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001014/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "oficina prática", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001071/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001153/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001155/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001256/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001257/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em conferência", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001305/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "turma de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001385/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001521/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001621/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001892/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001916/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001976/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso e oficina", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-001998/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002115/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002318/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "evento de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002322/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "coffee break", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002330/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "coffee break", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002373/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002387/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002553/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002589/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002650/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002652/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002659/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002769/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002798/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-002873/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003033/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "coffee break", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003035/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "workshop", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003060/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003194/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "coffee break", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003249/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003514/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "workshop", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003532/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003639/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003690/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003695/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003824/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "pós-graduação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003866/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em masterclass", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-003888/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "evento de capacitação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004202/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004213/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "palestra", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004373/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "vaga em workshop", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004387/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "contratação de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004393/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004455/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004461/2025", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em seminário", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004527/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004569/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrições em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004656/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "inscrição em curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004675/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "contratação de curso", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004814/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso in company", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00509968000148-2-004833/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso in company", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00518612000170-2-000001/2026", "modelo": "agente-haiku", "categoria": "outro", "motivo": "software de planejamento com IA, não é curso", "entrada": 0, "saida": 0, "duvida": true}
+{"id": "treino_ia|inteligência artificial|00530352000159-2-000098/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação externa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00530352000159-2-000129/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "participação em evento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00530352000159-2-000171/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação externa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00530352000159-2-000175/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "participação em ação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00530352000159-2-000207/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "capacitação externa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00530352000159-2-000253/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "ação educacional externa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00531954000120-2-000016/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|00531954000120-2-000042/2026", "modelo": "agente-haiku", "categoria": "curso", "motivo": "curso masterclass", "entrada": 0, "saida": 0}
