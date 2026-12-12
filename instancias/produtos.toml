@@ -754,6 +754,42 @@ veredito = "nao_entra"
 conferido = false
 motivo = "dos 10 lidos, só 1 é o produto, 8 são assessoria jurídica de pessoa, curso ou notebook e 1 não deixa decidir"
 
+# Os 4 termos abaixo entraram em 12/12/2026 como serviço feito por pessoas (evidencia servico_de_gente), pela aprovação
+# da recomendação da oitava rodada da medição de termos: nenhum deles achou sistema em 12 meses de contratos do Portal
+# Nacional (10/12/2025 a 09/12/2026), só assessoria jurídica de pessoas e curso, e o serviço feito por pessoas entra no
+# alvo com prioridade mais baixa (decisão de 12/12/2026).
+[[produtos.redacao_legislativa.termos]]
+termo = "técnica legislativa"
+variantes = ["técnicas legislativas"]
+veredito = "entra_com_condicao"
+evidencia = "servico_de_gente"
+conferido = false
+motivo = "48 contratos em 12 meses, e dos 12 lidos 6 são curso ou capacitação e 6 são consultoria técnica legislativa de pessoas, nenhum sistema"
+
+[[produtos.redacao_legislativa.termos]]
+termo = "minutas de projetos de lei"
+variantes = ["minutas de projetos de leis", "minuta de projeto de lei", "minutas de projeto de lei", "minuta de projetos de lei"]
+veredito = "entra_com_condicao"
+evidencia = "servico_de_gente"
+conferido = false
+motivo = "47 contratos em 12 meses, e os 12 lidos são consultoria ou assessoria jurídica de pessoas (código tributário, reforma administrativa, previdência, resíduos), nenhum sistema"
+
+[[produtos.redacao_legislativa.termos]]
+termo = "elaboração de projetos de lei"
+variantes = ["elaboração de projetos de leis", "elaboração de projeto de lei"]
+veredito = "entra_com_condicao"
+evidencia = "servico_de_gente"
+conferido = false
+motivo = "37 contratos em 12 meses, e dos 12 lidos 11 são assessoria jurídica de prefeitura ou Câmara e 1 é estudo técnico, nenhum sistema"
+
+[[produtos.redacao_legislativa.termos]]
+termo = "assessoria legislativa"
+variantes = ["assessorias legislativas"]
+veredito = "entra_com_condicao"
+evidencia = "servico_de_gente"
+conferido = false
+motivo = "20 contratos em 12 meses, e dos 12 lidos 8 são assessoria legislativa de pessoas, 3 são curso e 1 é manutenção de impressora no setor com esse nome"
+
 # Processo Legislativo (no lugar do SAPL) (processo_legislativo)
 [[produtos.processo_legislativo.termos]]
 termo = "processo legislativo eletrônico"
@@ -872,7 +908,54 @@ evidencia = "especifico"
 conferido = false
 motivo = "um lido é licença de software de gestão de emendas e o outro é consultoria"
 
-# CRM para vereadores (crm): sem termo. Nenhum dos 2 termos medidos passou.
+# CRM para vereadores (crm). Os 2 termos medidos em 08/12/2026 não passaram. Os 6 abaixo entraram em 12/12/2026, pela
+# aprovação da recomendação da oitava rodada da medição de termos ("quais dos 20 termos novos entram na busca: aprova a
+# recomendação."), medidos em 12 meses de contratos do Portal Nacional (10/12/2025 a 09/12/2026).
+[[produtos.crm.termos]]
+termo = "gestão de relacionamento com o cidadão"
+variantes = ["gestão de relacionamento com cidadãos"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "2 contratos em 12 meses: um é licença de CRM com chatbot (Jacutinga RS) e o outro é o pacote BB GOV 360 em SaaS (Franco da Rocha SP)"
+
+[[produtos.crm.termos]]
+termo = "relacionamento com o eleitor"
+variantes = ["relacionamento com eleitores", "relacionamento com os eleitores"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.crm.termos]]
+termo = "CRM parlamentar"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.crm.termos]]
+termo = "CRM legislativo"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.crm.termos]]
+termo = "relacionamento com o munícipe"
+variantes = ["relacionamento com munícipes", "relacionamento com os munícipes"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.crm.termos]]
+termo = "gestão de demandas parlamentares"
+variantes = ["gestão de demanda parlamentar"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
 
 # Leitura das redes sociais (redes)
 [[produtos.redes.termos]]
@@ -1018,7 +1101,44 @@ veredito = "nao_entra"
 conferido = false
 motivo = "os lidos são um sistema de prestação de contas do Maranhão com a mesma sigla"
 
-# Repositório de propostas (repositorio): sem termo. Nenhum dos 2 termos medidos passou.
+# Repositório de propostas (repositorio). Os 2 termos medidos em 08/12/2026 não passaram. Os 5 abaixo entraram em
+# 12/12/2026, pela aprovação da recomendação da oitava rodada da medição de termos, medidos em 12 meses de contratos do
+# Portal Nacional (10/12/2025 a 09/12/2026).
+[[produtos.repositorio.termos]]
+termo = "repositório de proposições"
+variantes = ["repositório de proposição"]
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.repositorio.termos]]
+termo = "banco de proposições"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.repositorio.termos]]
+termo = "repositório legislativo"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
+
+[[produtos.repositorio.termos]]
+termo = "banco de leis"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "1 contrato em 12 meses: a Câmara de Jardinópolis SP atualiza a biblioteca digital de normas e mantém o sistema (produto com serviço junto)"
+
+[[produtos.repositorio.termos]]
+termo = "acervo legislativo digital"
+veredito = "entra"
+evidencia = "especifico"
+conferido = false
+motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
 
 # IA para automação de tarefas do gabinete (automacao)
 [[produtos.automacao.termos]]
