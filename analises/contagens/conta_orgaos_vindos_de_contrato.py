@@ -112,9 +112,9 @@ def main() -> None:
     pelo_nome = {linha["cnpj"]: vindo.tipo_pelo_nome(linha["nome"], linha["esfera"]) for linha in candidatos}
     pelo_nome = {cnpj: tipo for cnpj, tipo in pelo_nome.items() if tipo}
     limpos = [vindo._limpo(linha["nome"]) for linha in candidatos]
-    # Desde 12/12/2026 a agência reguladora com "consórcio" no nome é consórcio e a associação de municípios é tipo
-    # próprio (associacao_de_municipios). As duas contagens abaixo dizem quantos nomes de cada caso estão na lista.
-    agencia_no_consorcio = sum(1 for n in limpos if "consorcio" in n and "agencia regulad" in n)
+    # Desde 12/12/2026 a associação de municípios é tipo próprio (associacao_de_municipios), e a agência reguladora com
+    # "consórcio" no nome continua de fora. As duas contagens abaixo dizem quantos nomes de cada caso estão na lista.
+    agencia_de_fora = sum(1 for n in limpos if "consorcio" in n and vindo._AGENCIA_REGULADORA.search(n))
     associacao_com_consorcio = sum(1 for n in limpos if "consorcio" in n and vindo._ASSOCIACAO.search(n))
 
     entram: Counter = Counter()
@@ -155,7 +155,7 @@ def main() -> None:
             "entrariam_no_cadastro": dict(entram), "entrariam_total": sum(entram.values()),
             "entrariam_de_minas": dict(de_minas), "entrariam_de_minas_total": sum(de_minas.values()),
             "ficam_de_fora": dict(fora),
-            "agencia_reguladora_com_consorcio_no_nome_contada_como_consorcio": agencia_no_consorcio,
+            "agencia_reguladora_com_consorcio_no_nome_fica_de_fora": agencia_de_fora,
             "associacao_de_municipios_com_consorcio_no_nome_contada_como_consorcio": associacao_com_consorcio,
         },
         "passo_2": {
