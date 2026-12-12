@@ -95,6 +95,15 @@ As vinte e quatro operações:
    inteira passa do teto, então quem chama fatia (a carga mensal chama em fatias de 15 dias nos últimos 12 meses). Com
    so_contar não grava nada. O resultado é {"fatia": {...}, "gravou": bool, "contratos_lidos": n, "pares": n,
    "consorcios": n, "por_fonte": {...}, "cidade_fora_do_mapa": n, "gravadas": n, "atualizadas": n, "ja_estavam_iguais": n}.
+30- contratos_do_tribunal.gravar: {"contratos": [...], "cidades_fechadas": [...]}, os contratos lidos do arquivo do
+   Tribunal de Contas de Minas (contato/tce_mg.py), até 500 por pedido, numa transação, na tabela
+   contrato_do_tribunal_de_contas_de_minas (migração 0019). O CNPJ do órgão é preenchido pela tabela orgao, e cada
+   cidade fechada vira uma linha de progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço
+   = IBGE). O resultado é {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}.
+31- contratos_do_tribunal.comparar_com_o_portal: {"depois_de": ..., "limite": n, "refazer": false}, os três opcionais.
+   Compara uma fatia dos contratos do Tribunal ainda não comparados com os contratos do Portal (publicacao, fonte
+   pncp) e grava o resultado em cada linha. O resultado traz as contagens (portal_tem, portal_nao_tem,
+   orgao_sem_cnpj, mesmo_valor, mesmo_objeto) e proxima, que entra como depois_de.
 """
 from __future__ import annotations
 
@@ -103,7 +112,8 @@ import sys
 import uuid
 
 from contato import (__version__, cidades_do_consorcio, compra_aberta, config, consulta_livre, contrato_potencial, db,
-                     medicao, orgao_sem_publicacao, orgao_vindo_do_contrato, prorrogacao, publicacao, registro, situacao)
+                     medicao, orgao_sem_publicacao, orgao_vindo_do_contrato, prorrogacao, publicacao, registro, situacao,
+                     tce_mg)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
@@ -113,7 +123,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
-             "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal")
+             "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
+             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -284,6 +295,15 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not set(argumentos) <= {"publicada_de", "publicada_ate", "so_contar"}:
             raise EventoInvalido("consorcios.gravar_cidades_pelo_portal recebe so publicada_de, publicada_ate e so_contar")
         return cidades_do_consorcio.gravar_pelo_portal(con, **argumentos)
+    if op == "contratos_do_tribunal.gravar":
+        if not {"contratos"} <= set(argumentos) <= {"contratos", "cidades_fechadas"}:
+            raise EventoInvalido("contratos_do_tribunal.gravar recebe o campo contratos, e cidades_fechadas opcional")
+        return tce_mg.gravar(con, argumentos["contratos"], argumentos.get("cidades_fechadas"))
+    if op == "contratos_do_tribunal.comparar_com_o_portal":
+        if not set(argumentos) <= {"depois_de", "limite", "refazer"}:
+            raise EventoInvalido("contratos_do_tribunal.comparar_com_o_portal recebe so depois_de, limite e refazer")
+        return tce_mg.comparar_com_o_portal(con, argumentos.get("depois_de"), argumentos.get("limite"),
+                                            argumentos.get("refazer", False))
     _sem_argumentos(op, argumentos)
     if op == "consorcios.contar_cidades_conhecidas":
         return cidades_do_consorcio.contar(con)

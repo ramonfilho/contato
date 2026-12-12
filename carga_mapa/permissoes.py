@@ -33,9 +33,11 @@ from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 # cidades_que_compoem_cada_consorcio: a tabela da migração 0016, que as operações consorcios.gravar_cidades e
 # consorcios.gravar_cidades_pelo_portal da Lambda banco gravam, e que o job carga_cidades_dos_consorcios da carga
 # mensal grava com o mesmo usuário (12/12/2026).
+# contrato_do_tribunal_de_contas_de_minas: os contratos do arquivo do Tribunal (migração 0019, 12/12/2026), que a
+# operação contratos_do_tribunal.gravar da Lambda banco grava e a comparação com o Portal atualiza.
 ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
            "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial",
-           "cidades_que_compoem_cada_consorcio")
+           "cidades_que_compoem_cada_consorcio", "contrato_do_tribunal_de_contas_de_minas")
 ESQUEMA_DERIVADO = "derivado"
 
 
