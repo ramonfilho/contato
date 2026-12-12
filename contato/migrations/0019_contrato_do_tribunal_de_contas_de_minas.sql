@@ -1,4 +1,4 @@
--- Migração 0018 (12/12/2026): a tabela dos contratos lidos do arquivo do Tribunal de Contas de Minas.
+-- Migração 0019 (12/12/2026): a tabela dos contratos lidos do arquivo do Tribunal de Contas de Minas.
 --
 -- O Tribunal de Contas de Minas (TCE-MG) publica em dadosabertos.tce.mg.gov.br um pacote por ano com os contratos que
 -- as 853 cidades de Minas declararam ao SICOM: um zip do estado, com um zip por cidade, e dentro dele os CSVs

@@ -52,7 +52,7 @@ def test_o_papel_le_as_10_tabelas_e_fica_sem_a_visao_destino(con, papeis):
     assert primeira["criado"] is True and primeira["papel"] == consulta and primeira["membro"] == membro
     assert primeira["fora"] == ["destino"]
     # As 10 tabelas da migração 0013, com pessoa e porta desde 11/12/2026, a tabela das cidades de cada consórcio
-    # (0016), a dos contratos do Tribunal (0018) e as 2 visões fora a destino.
+    # (0016), a dos contratos do Tribunal (0019) e as 2 visões fora a destino.
     # Os nomes antigos das cinco tabelas da migração 0014 entram como visão, até a migração que os apaga.
     assert primeira["leitura"] == sorted([
         "calendario_cidade", "heartbeat", "progresso_da_leitura_por_data_e_fonte", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte", "municipio", "orgao",

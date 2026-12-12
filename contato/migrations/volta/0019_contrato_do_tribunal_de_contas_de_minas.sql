@@ -1,4 +1,4 @@
--- O caminho de volta da migração 0018 (12/12/2026): a tabela dos contratos do Tribunal de Contas de Minas sai.
+-- O caminho de volta da migração 0019 (12/12/2026): a tabela dos contratos do Tribunal de Contas de Minas sai.
 --
 -- Este arquivo não é uma migração e o db.py não o aplica (ele fica numa pasta abaixo de contato/migrations, que o
 -- db.listar_migracoes não lê). Para voltar atrás na nuvem, o texto daqui entra como a migração seguinte, numa PR que

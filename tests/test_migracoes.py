@@ -402,8 +402,8 @@ NOMES_DA_0014 = {
     "meta": "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
 }
 VOLTA_DA_0014 = db.PASTA_MIGRACOES / "volta" / "0014_nomes_das_tabelas.sql"
-VOLTA_DA_0018 = db.PASTA_MIGRACOES / "volta" / "0018_contrato_do_tribunal_de_contas_de_minas.sql"
-TABELA_DA_0018 = "contrato_do_tribunal_de_contas_de_minas"
+VOLTA_DA_0019 = db.PASTA_MIGRACOES / "volta" / "0019_contrato_do_tribunal_de_contas_de_minas.sql"
+TABELA_DA_0019 = "contrato_do_tribunal_de_contas_de_minas"
 
 
 def _retrato(con, tabelas, papel):
@@ -506,8 +506,8 @@ def test_migracao_0014_vai_e_volta_sem_tocar_em_nenhuma_linha_e_o_nome_antigo_co
     assert db.instancia_do_banco(con) == "venda"
     com_as_gravacoes = _retrato(con, novas, papel)["linhas"]
 
-    # A volta. A 0018 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0014.
-    _roda_o_arquivo(con, VOLTA_DA_0018)
+    # A volta. A 0019 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0014.
+    _roda_o_arquivo(con, VOLTA_DA_0019)
     assert "contrato_do_tribunal_de_contas_de_minas" not in db.tabelas(con)
     _roda_o_arquivo(con, VOLTA_DA_0014)
     assert db.tabelas(con) == sorted(tabelas_antes + [TABELA_DA_0016]) and db.visoes(con) == visoes_antes  # a 0016 veio junto
@@ -578,13 +578,13 @@ def test_migracao_0015_vai_e_volta_e_a_anotacao_nasce_vazia_sem_tocar_em_nenhuma
     assert ANOTACAO_DA_0015 not in colunas and len(orgaos) == 2
 
     # A ida.
-    assert db.migrar(con) == [15, 16, 17, 18]  # a 0016, a 0017 e a 0018 vêm junto: migrar aplica todas as pendentes
+    assert db.migrar(con) == [15, 16, 17, 18]  # a 0016, a 0017 e a 0019 vêm junto: migrar aplica todas as pendentes
     assert _colunas_de_orgao(con) == colunas + [ANOTACAO_DA_0015]
     depois = [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")]
     assert [linha.pop(ANOTACAO_DA_0015) for linha in depois] == [None, None]  # nasce vazia
     assert depois == orgaos                                                   # o resto de cada linha não mudou
     assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
-    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0018]), visoes)  # a 0018 veio junto
+    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0019]), visoes)  # a 0019 veio junto
     for privilegio in ("SELECT", "INSERT", "UPDATE"):
         assert con.execute("SELECT has_column_privilege(%s, 'orgao', %s, %s)",
                            (papel, ANOTACAO_DA_0015, privilegio)).fetchone()[0] is True
@@ -601,7 +601,7 @@ def test_migracao_0015_vai_e_volta_e_a_anotacao_nasce_vazia_sem_tocar_em_nenhuma
     assert _colunas_de_orgao(con) == colunas
     assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
     assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
-    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0018]), visoes)  # a 0018 veio junto
+    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0019]), visoes)  # a 0019 veio junto
 
     # E a ida de novo, depois da volta.
     _roda_o_arquivo(con, db.PASTA_MIGRACOES / "0015_nome_e_registro_da_receita_discordam.sql")
@@ -631,8 +631,8 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     assert TABELA_DA_0016 not in tabelas and len(orgaos) == 2
 
     # A ida.
-    assert db.migrar(con) == [16, 17, 18]  # a 0017 e a 0018 vêm junto
-    assert (set(db.tabelas(con)), db.visoes(con)) == (set(tabelas) | {TABELA_DA_0016, TABELA_DA_0018}, visoes)  # a 0018 veio junto
+    assert db.migrar(con) == [16, 17, 18]  # a 0017 e a 0019 vêm junto
+    assert (set(db.tabelas(con)), db.visoes(con)) == (set(tabelas) | {TABELA_DA_0016, TABELA_DA_0019}, visoes)  # a 0019 veio junto
     assert db.colunas(con, TABELA_DA_0016) == ["cnpj_do_consorcio", "ibge_da_cidade", "de_onde_veio",
                                                "contrato_mais_recente_em", "lido_em"]
     assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0016}").fetchone()[0] == 0           # nasce vazia
@@ -660,8 +660,8 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
     assert [dict(linha) for linha in con.execute("SELECT * FROM municipio ORDER BY ibge")] == municipios
 
-    # A volta. A 0018 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0016.
-    _roda_o_arquivo(con, VOLTA_DA_0018)
+    # A volta. A 0019 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0016.
+    _roda_o_arquivo(con, VOLTA_DA_0019)
     _roda_o_arquivo(con, VOLTA_DA_0016)
     assert (set(db.tabelas(con)), db.visoes(con)) == (set(tabelas), visoes)
     assert con.execute("SELECT to_regclass(%s)", (TABELA_DA_0016,)).fetchone()[0] is None
