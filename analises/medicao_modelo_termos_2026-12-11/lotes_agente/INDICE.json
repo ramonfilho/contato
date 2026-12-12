@@ -1,0 +1,462 @@
+{
+ "contratos": 7609,
+ "lotes": 26,
+ "tamanho_alvo": 300,
+ "termos_mistos": 58,
+ "contratos_no_estudo": 8935,
+ "limpeza": {
+  "cpf": 3,
+  "email": 14,
+  "palavra_trocada": 19
+ },
+ "linhas_de_termo_fora_da_lista": {
+  "transitolandia|minicidade": 5
+ },
+ "por_lote": {
+  "lote_01.jsonl": {
+   "contratos": 293,
+   "caracteres": 142270,
+   "tokens_estimados": 35567
+  },
+  "lote_02.jsonl": {
+   "contratos": 293,
+   "caracteres": 147756,
+   "tokens_estimados": 36939
+  },
+  "lote_03.jsonl": {
+   "contratos": 293,
+   "caracteres": 145390,
+   "tokens_estimados": 36347
+  },
+  "lote_04.jsonl": {
+   "contratos": 293,
+   "caracteres": 148506,
+   "tokens_estimados": 37126
+  },
+  "lote_05.jsonl": {
+   "contratos": 293,
+   "caracteres": 157665,
+   "tokens_estimados": 39416
+  },
+  "lote_06.jsonl": {
+   "contratos": 293,
+   "caracteres": 156271,
+   "tokens_estimados": 39067
+  },
+  "lote_07.jsonl": {
+   "contratos": 293,
+   "caracteres": 153350,
+   "tokens_estimados": 38337
+  },
+  "lote_08.jsonl": {
+   "contratos": 293,
+   "caracteres": 144676,
+   "tokens_estimados": 36169
+  },
+  "lote_09.jsonl": {
+   "contratos": 293,
+   "caracteres": 151215,
+   "tokens_estimados": 37803
+  },
+  "lote_10.jsonl": {
+   "contratos": 293,
+   "caracteres": 150864,
+   "tokens_estimados": 37716
+  },
+  "lote_11.jsonl": {
+   "contratos": 293,
+   "caracteres": 143079,
+   "tokens_estimados": 35769
+  },
+  "lote_12.jsonl": {
+   "contratos": 293,
+   "caracteres": 137373,
+   "tokens_estimados": 34343
+  },
+  "lote_13.jsonl": {
+   "contratos": 293,
+   "caracteres": 139136,
+   "tokens_estimados": 34784
+  },
+  "lote_14.jsonl": {
+   "contratos": 293,
+   "caracteres": 144659,
+   "tokens_estimados": 36164
+  },
+  "lote_15.jsonl": {
+   "contratos": 293,
+   "caracteres": 150466,
+   "tokens_estimados": 37616
+  },
+  "lote_16.jsonl": {
+   "contratos": 293,
+   "caracteres": 153278,
+   "tokens_estimados": 38319
+  },
+  "lote_17.jsonl": {
+   "contratos": 293,
+   "caracteres": 163388,
+   "tokens_estimados": 40847
+  },
+  "lote_18.jsonl": {
+   "contratos": 293,
+   "caracteres": 166424,
+   "tokens_estimados": 41606
+  },
+  "lote_19.jsonl": {
+   "contratos": 293,
+   "caracteres": 166597,
+   "tokens_estimados": 41649
+  },
+  "lote_20.jsonl": {
+   "contratos": 293,
+   "caracteres": 152751,
+   "tokens_estimados": 38187
+  },
+  "lote_21.jsonl": {
+   "contratos": 293,
+   "caracteres": 151198,
+   "tokens_estimados": 37799
+  },
+  "lote_22.jsonl": {
+   "contratos": 293,
+   "caracteres": 132384,
+   "tokens_estimados": 33096
+  },
+  "lote_23.jsonl": {
+   "contratos": 293,
+   "caracteres": 147474,
+   "tokens_estimados": 36868
+  },
+  "lote_24.jsonl": {
+   "contratos": 293,
+   "caracteres": 149815,
+   "tokens_estimados": 37453
+  },
+  "lote_25.jsonl": {
+   "contratos": 293,
+   "caracteres": 147228,
+   "tokens_estimados": 36807
+  },
+  "lote_26.jsonl": {
+   "contratos": 284,
+   "caracteres": 141920,
+   "tokens_estimados": 35480
+  }
+ },
+ "por_termo": {
+  "assistente_servidor|inteligência artificial": {
+   "no_banco": 2320,
+   "no_estudo": [
+    2305,
+    746
+   ]
+  },
+  "treino_ia|inteligência artificial": {
+   "no_banco": 1395,
+   "no_estudo": [
+    1387
+   ]
+  },
+  "protocolo|protocolo digital": {
+   "no_banco": 1025,
+   "no_estudo": [
+    1025,
+    212
+   ]
+  },
+  "papel_zero|digitalização de documentos": {
+   "no_banco": 457,
+   "no_estudo": [
+    454,
+    272
+   ]
+  },
+  "atendimento|whatsapp": {
+   "no_banco": 398,
+   "no_estudo": [
+    398
+   ]
+  },
+  "papel_zero|gestão documental": {
+   "no_banco": 275,
+   "no_estudo": [
+    274
+   ]
+  },
+  "assistente_servidor|inteligência artificial generativa": {
+   "no_banco": 172,
+   "no_estudo": [
+    171
+   ]
+  },
+  "site|portal institucional": {
+   "no_banco": 157,
+   "no_estudo": [
+    157
+   ]
+  },
+  "rpps|gestão previdenciária": {
+   "no_banco": 132,
+   "no_estudo": [
+    132,
+    64
+   ]
+  },
+  "assistente_servidor|ChatGPT": {
+   "no_banco": 120,
+   "no_estudo": [
+    119
+   ]
+  },
+  "email|correio eletrônico": {
+   "no_banco": 97,
+   "no_estudo": [
+    97
+   ]
+  },
+  "atendimento|whatsapp business": {
+   "no_banco": 97,
+   "no_estudo": [
+    97
+   ]
+  },
+  "central_voz|URA": {
+   "no_banco": 85,
+   "no_estudo": [
+    84
+   ]
+  },
+  "protocolo|protocolo eletrônico": {
+   "no_banco": 67,
+   "no_estudo": [
+    67,
+    47
+   ]
+  },
+  "atendimento|multicanal": {
+   "no_banco": 64,
+   "no_estudo": [
+    64
+   ]
+  },
+  "site|sítio eletrônico": {
+   "no_banco": 57,
+   "no_estudo": [
+    57
+   ]
+  },
+  "automacao|automação de processos": {
+   "no_banco": 52,
+   "no_estudo": [
+    52
+   ]
+  },
+  "atendimento|omnichannel": {
+   "no_banco": 47,
+   "no_estudo": [
+    47
+   ]
+  },
+  "assistente_servidor|Copilot": {
+   "no_banco": 43,
+   "no_estudo": [
+    43
+   ]
+  },
+  "atendimento|atendimento automatizado": {
+   "no_banco": 37,
+   "no_estudo": [
+    37
+   ]
+  },
+  "plataforma_contribuinte|cobrança administrativa": {
+   "no_banco": 37,
+   "no_estudo": [
+    37
+   ]
+  },
+  "participacao|participação popular": {
+   "no_banco": 36,
+   "no_estudo": [
+    36
+   ]
+  },
+  "ouvidoria|pesquisa de satisfação": {
+   "no_banco": 35,
+   "no_estudo": [
+    35
+   ]
+  },
+  "ouvidoria|ouvidoria digital": {
+   "no_banco": 31,
+   "no_estudo": [
+    31
+   ]
+  },
+  "ouvidoria|serviço de informação ao cidadão": {
+   "no_banco": 30,
+   "no_estudo": [
+    30
+   ]
+  },
+  "contribuinte|atendimento ao contribuinte": {
+   "no_banco": 29,
+   "no_estudo": [
+    29,
+    13
+   ]
+  },
+  "assistente_servidor|agentes de ia": {
+   "no_banco": 28,
+   "no_estudo": [
+    26
+   ]
+  },
+  "hospedagem|hospedagem de sistemas": {
+   "no_banco": 25,
+   "no_estudo": [
+    25
+   ]
+  },
+  "atendimento|atendimento via whatsapp": {
+   "no_banco": 23,
+   "no_estudo": [
+    23
+   ]
+  },
+  "atendimento|atendimento digital": {
+   "no_banco": 23,
+   "no_estudo": [
+    23
+   ]
+  },
+  "protocolo|tramitação eletrônica": {
+   "no_banco": 22,
+   "no_estudo": [
+    22
+   ]
+  },
+  "ata_legislativa|transcrição": {
+   "no_banco": 20,
+   "no_estudo": [
+    20
+   ]
+  },
+  "lembrete_consulta|whatsapp": {
+   "no_banco": 19,
+   "no_estudo": [
+    19
+   ]
+  },
+  "assistente_servidor|modelo de linguagem": {
+   "no_banco": 17,
+   "no_estudo": [
+    17
+   ]
+  },
+  "ata_legislativa|degravação": {
+   "no_banco": 16,
+   "no_estudo": [
+    16
+   ]
+  },
+  "plataforma_contribuinte|cobrança da dívida ativa": {
+   "no_banco": 15,
+   "no_estudo": [
+    15
+   ]
+  },
+  "assistente_servidor|IA generativa": {
+   "no_banco": 11,
+   "no_estudo": [
+    11
+   ]
+  },
+  "emendas|gestão de emendas": {
+   "no_banco": 11,
+   "no_estudo": [
+    11,
+    5
+   ]
+  },
+  "atendimento|assistente virtual": {
+   "no_banco": 9,
+   "no_estudo": [
+    9
+   ]
+  },
+  "protocolo|processo administrativo eletrônico": {
+   "no_banco": 9,
+   "no_estudo": [
+    9
+   ]
+  },
+  "saae|agência virtual": {
+   "no_banco": 8,
+   "no_estudo": [
+    8
+   ]
+  },
+  "ata_legislativa|transcrição de áudio": {
+   "no_banco": 8,
+   "no_estudo": [
+    8
+   ]
+  },
+  "redes|monitoramento de redes sociais": {
+   "no_banco": 8,
+   "no_estudo": [
+    8
+   ]
+  },
+  "participacao|participação cidadã": {
+   "no_banco": 8,
+   "no_estudo": [
+    8
+   ]
+  },
+  "automacao|automação de tarefas": {
+   "no_banco": 8,
+   "no_estudo": [
+    8
+   ]
+  },
+  "assistente_servidor|assistente de inteligência artificial": {
+   "no_banco": 7,
+   "no_estudo": [
+    6
+   ]
+  },
+  "ata_legislativa|transcrição automática": {
+   "no_banco": 7,
+   "no_estudo": [
+    7
+   ]
+  },
+  "ata_legislativa|taquigrafia": {
+   "no_banco": 5,
+   "no_estudo": [
+    5
+   ]
+  },
+  "redes|monitoramento de mídias sociais": {
+   "no_banco": 4,
+   "no_estudo": [
+    4
+   ]
+  },
+  "redes|análise de sentimento": {
+   "no_banco": 2,
+   "no_estudo": [
+    2
+   ]
+  },
+  "gabinete|gabinete digital": {
+   "no_banco": 1,
+   "no_estudo": [
+    1
+   ]
+  }
+ }
+}
