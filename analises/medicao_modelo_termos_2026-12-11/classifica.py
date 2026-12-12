@@ -26,7 +26,14 @@ import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-CATEGORIAS = ["licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "outro"]
+# Teto em dólares deste script, pela regra de 12/12/2026 (seção 12 de sistema/regras/escritorio.md, "teto em dólares no
+# código"): a conta acumulada para o laço ao atingir este valor, sem esperar aviso da nuvem. O --teto-dolar nunca passa dele.
+TETO_EM_DOLARES = 2.0
+# Preço de tabela do modelo da medição (Claude Haiku 4.5 no Bedrock), em dólar por milhão de tokens.
+PRECO_ENTRADA_POR_MILHAO = 1.0
+PRECO_SAIDA_POR_MILHAO = 5.0
+
+CATEGORIAS =["licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "outro"]
 NOME = {"licenca": "licença ou assinatura do produto", "modulo": "produto como módulo de um sistema maior",
         "servico_pessoas": "serviço feito por pessoas", "curso": "curso ou treinamento",
         "coincidencia": "coincidência de número de processo ou sigla", "outro": "outro"}
@@ -70,10 +77,38 @@ def le_respostas(caminho):
     return respostas
 
 
+def custo_chamada(entrada, saida, preco_entrada=PRECO_ENTRADA_POR_MILHAO, preco_saida=PRECO_SAIDA_POR_MILHAO):
+    """O custo de uma chamada em dólar: tokens de entrada e de saída vezes o preço de tabela por milhão."""
+    return entrada / 1e6 * preco_entrada + saida / 1e6 * preco_saida
+
+
 def dolar(respostas, preco_entrada, preco_saida):
     entrada = sum(r["entrada"] for r in respostas)
     saida = sum(r["saida"] for r in respostas)
-    return entrada, saida, entrada / 1e6 * preco_entrada + saida / 1e6 * preco_saida
+    return entrada, saida, custo_chamada(entrada, saida, preco_entrada, preco_saida)
+
+
+class TetoAtingido(RuntimeError):
+    """O gasto acumulado chegou ao teto em dólares. O laço para e nenhuma chamada nova sai."""
+
+
+class Acumulado:
+    """A conta do gasto, chamada a chamada. soma() e confere() levantam TetoAtingido quando o acumulado chega ao teto.
+    Só o caminho que chama a API usa esta conta. O arquivo escrito pelo agente (sem chamada de API) não passa por ela."""
+
+    def __init__(self, inicial, teto, preco_entrada=PRECO_ENTRADA_POR_MILHAO, preco_saida=PRECO_SAIDA_POR_MILHAO):
+        self.gasto, self.teto = inicial, teto
+        self.preco_entrada, self.preco_saida = preco_entrada, preco_saida
+        self.trava = threading.Lock()
+
+    def confere(self):
+        if self.gasto >= self.teto:
+            raise TetoAtingido(f"gasto acumulado US$ {self.gasto:.4f} atingiu o teto de US$ {self.teto:.2f}")
+
+    def soma(self, entrada, saida):
+        with self.trava:
+            self.gasto += custo_chamada(entrada, saida, self.preco_entrada, self.preco_saida)
+            self.confere()
 
 
 def chama(modelo, perfil, regiao, texto):
@@ -109,14 +144,20 @@ def roda(args):
     trava, parar, erros = threading.Lock(), threading.Event(), []
     fim = time.time() + args.segundos
     novas = []
+    # O teto da linha de comando nunca passa da constante do código (regra de 12/12/2026).
+    teto = min(args.teto_dolar, TETO_EM_DOLARES)
+    acumulado = Acumulado(dolar(list(feitas.values()), args.preco_entrada, args.preco_saida)[2], teto,
+                          args.preco_entrada, args.preco_saida)
+    teto_batido = []
 
     def uma(exemplo):
         if parar.is_set() or time.time() > fim:
             return
-        with trava:
-            gasto = dolar(list(feitas.values()) + novas, args.preco_entrada, args.preco_saida)[2]
-        if gasto >= args.teto_dolar:
+        try:
+            acumulado.confere()
+        except TetoAtingido as aviso:
             parar.set()
+            teto_batido.append(str(aviso))
             return
         try:
             categoria, motivo, entrada, saida = chama(args.modelo, args.perfil, args.regiao, pedido(exemplo, nomes))
@@ -132,6 +173,11 @@ def roda(args):
             novas.append(linha)
             with open(args.respostas, "a", encoding="utf-8") as arquivo:
                 arquivo.write(json.dumps(linha, ensure_ascii=False) + "\n")
+        try:
+            acumulado.soma(entrada, saida)  # a resposta já paga fica gravada, e o laço para aqui
+        except TetoAtingido as aviso:
+            parar.set()
+            teto_batido.append(str(aviso))
 
     with ThreadPoolExecutor(max_workers=args.paralelo) as fila:
         list(fila.map(uma, faltam))
@@ -141,6 +187,11 @@ def roda(args):
     print(f"tokens de entrada {entrada}, de saída {saida}, gasto US$ {gasto:.4f}")
     for erro in sorted(set(erros))[:3]:
         print("ERRO:", erro)
+    if teto_batido:
+        faltaram = len(exemplos) - len(todas)
+        print(f"TETO: gasto acumulado US$ {acumulado.gasto:.4f} atingiu o teto de US$ {teto:.2f}. "
+              f"O laço parou e faltaram {faltaram} contratos de {len(exemplos)}.")
+        raise TetoAtingido(f"{teto_batido[0]}. Faltaram {faltaram} contratos.")
 
 
 def como_rotulo(produto, categoria, servico):
@@ -311,7 +362,8 @@ def main():
     r.add_argument("--regiao", default="us-east-1")
     r.add_argument("--segundos", type=float, default=120)
     r.add_argument("--paralelo", type=int, default=6)
-    r.add_argument("--teto-dolar", type=float, default=0.8)
+    r.add_argument("--teto-dolar", type=float, default=TETO_EM_DOLARES,
+                   help=f"teto em dólar da rodada, nunca acima de TETO_EM_DOLARES ({TETO_EM_DOLARES})")
     c = sub.add_parser("compara")
     c.add_argument("exemplos")
     c.add_argument("respostas")
@@ -319,8 +371,10 @@ def main():
     c.add_argument("--mes", type=int, default=2000)
     c.add_argument("--ajuste", help="JSON com as listas 'servico' e 'produto' de ids, para o acerto nos quatro valores")
     for comando in (r, c):
-        comando.add_argument("--preco-entrada", type=float, default=1.0, help="dólar por milhão de tokens de entrada")
-        comando.add_argument("--preco-saida", type=float, default=5.0, help="dólar por milhão de tokens de saída")
+        comando.add_argument("--preco-entrada", type=float, default=PRECO_ENTRADA_POR_MILHAO,
+                             help="dólar por milhão de tokens de entrada")
+        comando.add_argument("--preco-saida", type=float, default=PRECO_SAIDA_POR_MILHAO,
+                             help="dólar por milhão de tokens de saída")
     args = p.parse_args()
     {"roda": roda, "compara": compara}[args.comando](args)
 

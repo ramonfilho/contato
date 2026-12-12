@@ -201,6 +201,12 @@ ação de escrita na parte da lista. A política só vale depois que o administr
 está em `infra/github/README.md`. Em 11/12/2026 o perfil teve negadas a lista e a chamada, e por isso os dois
 identificadores ainda não foram conferidos na conta. O programa `analises/medicao_modelo_termos_2026-12-11/extrai_rotulados.py`
 guarda os rótulos dados à mão no estudo dos termos e monta o conjunto de exemplos que a medição do modelo vai usar.
+O `classifica.py` da mesma pasta manda cada exemplo ao modelo pelo Bedrock (comando `roda`) e cruza a resposta com o
+rótulo à mão (comando `compara`). Desde 12/12/2026 ele carrega o teto em dólares na constante `TETO_EM_DOLARES` (2
+dólares) e os preços de tabela em `PRECO_ENTRADA_POR_MILHAO` e `PRECO_SAIDA_POR_MILHAO`: a conta acumulada
+(`Acumulado`) para o laço e levanta `TetoAtingido` quando o gasto chega ao teto, imprimindo o acumulado e quantos
+contratos faltaram, e o `--teto-dolar` da linha de comando nunca passa da constante. O arquivo de respostas escrito pelo
+agente, sem chamada de API, não passa por essa conta. O teste é `tests/test_classifica_teto.py`.
 O passo que chama o modelo para cada contrato achado ainda não existe.
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
