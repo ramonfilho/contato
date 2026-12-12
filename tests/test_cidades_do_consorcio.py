@@ -379,22 +379,26 @@ def test_o_leitor_do_tce_mg_liga_a_cidade_ao_consorcio_pelo_contrato_e_o_rateio_
                                                                   "SICOM.2026.todos_municipios.contrato.zip"]
     lido = tce.ler(pasta, consorcios=[DA_LISTA])
     assert (lido["arquivos"], lido["cidades"], lido["contratos"], lido["contratos_com_consorcio"]) == \
-        (["SICOM.2025.todos_municipios.contrato.zip", "SICOM.2026.todos_municipios.contrato.zip"], 2, 8, 4)
+        (["SICOM.2025.todos_municipios.contrato.zip", "SICOM.2026.todos_municipios.contrato.zip"], 2, 8, 5)
     assert lido["pares"] == [
         {"cnpj_do_consorcio": CONSORCIO_DO_VALE, "ibge_da_cidade": BH, "de_onde_veio": RATEIO,
          "contrato_mais_recente_em": "2026-03-01", "contratos": 2, "nome_do_consorcio": "CONSORCIO INTERMUNICIPAL DO VALE"},
         {"cnpj_do_consorcio": CONSORCIO_DO_SUL, "ibge_da_cidade": ABAETE, "de_onde_veio": RATEIO,
          "contrato_mais_recente_em": "2026-01-15", "contratos": 1, "nome_do_consorcio": "CONSÓRCIO DO SUL"},
+        # A agência reguladora intermunicipal com a palavra consórcio no nome é consórcio desde 12/12/2026 (a condição do
+        # Ramon, perto das 10:15, cumprida pela pesquisa agencias_reguladoras_2026-12-12.md).
+        {"cnpj_do_consorcio": AGENCIA, "ibge_da_cidade": ABAETE, "de_onde_veio": OUTRO,
+         "contrato_mais_recente_em": "2026-01-20", "contratos": 1, "nome_do_consorcio": "AGENCIA REGULADORA DO CONSORCIO DO SUL"},
         {"cnpj_do_consorcio": DA_LISTA, "ibge_da_cidade": BH, "de_onde_veio": OUTRO,
          "contrato_mais_recente_em": "2025-06-01", "contratos": 1, "nome_do_consorcio": "ASSOCIACAO DE EMPRESAS DE SAUDE"}]
-    assert tce.linhas_para_gravar(lido["pares"])[2] == par(DA_LISTA, BH, OUTRO, "2025-06-01")
-    # Sem a lista, o contratado que só é consórcio pelo CNPJ fica de fora, e a agência reguladora continua fora.
-    assert [p["cnpj_do_consorcio"] for p in tce.ler(pasta)["pares"]] == [CONSORCIO_DO_VALE, CONSORCIO_DO_SUL]
+    assert tce.linhas_para_gravar(lido["pares"])[3] == par(DA_LISTA, BH, OUTRO, "2025-06-01")
+    # Sem a lista, o contratado que só é consórcio pelo CNPJ fica de fora, e quem é consórcio pelo nome continua.
+    assert [p["cnpj_do_consorcio"] for p in tce.ler(pasta)["pares"]] == [CONSORCIO_DO_VALE, CONSORCIO_DO_SUL, AGENCIA]
 
 
 def test_os_pares_do_leitor_entram_na_tabela_pela_gravacao(con, tmp_path):
     lido = tce.ler(_pasta_do_tce(tmp_path), consorcios=[DA_LISTA])
     resultado = cidades.gravar(con, tce.linhas_para_gravar(lido["pares"]))
     assert (resultado["gravadas"], resultado["consorcio_fora_do_cadastro"], resultado["consorcios_fora_do_cadastro"]) == \
-        (2, 1, [DA_LISTA])
+        (2, 2, [AGENCIA, DA_LISTA])
     assert cidades.contar(con)["consorcios"]["com_cidades_conhecidas"] == 2

@@ -53,7 +53,7 @@ mesma publicação que aplicou a mudança de banco número 7 (item 1 da lista 2)
 | A função do banco | É a única peça da nuvem que abre o banco. Ela aceita uma lista fechada de operações. As que o leitor chama se chamam `publicacoes.gravar`, `leituras.gravar` e `leituras.ler`. A operação `compras.gravar`, que gravava na tabela antiga `compra`, saiu em 10/12/2026. Desde 11/12/2026 a operação `consulta.ler` aceita uma consulta de leitura escrita na hora (um comando só, que comece por SELECT ou WITH, em transação só de leitura, com 10 segundos e 500 linhas de limite), e recusa a consulta que cita a visão `destino`. As tabelas `pessoa` e `forma_de_contato` entraram na leitura em 11/12/2026, por decisão do Ramon. O papel do banco `contato_consulta`, sem login, só com SELECT nas 10 tabelas e sem a visão `destino`, está escrito em `carga_mapa/permissoes.py` (função `aplicar_consulta`) e nasce pela operação `papel_de_consulta` da função da migração, que um administrador chama uma vez. Enquanto ele não existe no banco, a consulta roda com o usuário restrito da função, e a resposta diz em `papel` com qual dos dois rodou. As travas ficam em `contato/consulta_livre.py`, e o jeito de chamar está em `docs/runbook.md`, na seção "Fazer uma consulta de leitura na base". Quando ela estoura o limite de 15 segundos por chamada (outra carga segurando a trava de escrita do banco), o leitor repete a chamada até 2 vezes, com 10 segundos de pausa (função `pedir`, em `carga_mapa/compra.py`). | `contato/lambdas/banco.py`. Na nuvem ela é a função `contato-venda-banco`, e o banco é o PostgreSQL `contato-venda`, na Virgínia. |
 | A permissão do usuário restrito | Dá ao usuário do banco que a nuvem usa (ele lê e grava linha, e não cria tabela) a escrita nas tabelas que a carga grava. O programa roda à mão, com o usuário dono do banco. | `carga_mapa/permissoes.py` |
 | O robô de histórico dos contratos | Desde 09/12/2026 a lista de contratos tem um robô só dela. Ele acorda de 15 em 15 minutos, com 900 segundos por rodada, para de pedir página 90 segundos antes do fim e lê até 40 páginas de 500 contratos por rodada (o teto está na variável `paginas_historico_contratos`). Ele usa a mesma conferência dos dias fechados da linha 'A leitura dos contratos' e o mesmo arquivo de cursor, então continuou do dia e da página em que o leitor tinha parado. Enquanto ele está ligado, o leitor de 15 minutos não lê contrato (o Terraform põe `CARGA_GRAVA_CONTRATOS` em 0 na função dele) e fica só com as compras, e por isso os dois nunca leem a mesma página nem gravam o mesmo cursor. O contrato publicado num dia continua entrando quando o dia fecha, três dias depois, pelo próprio robô, que lê do dia fechado mais novo para o mais velho. O resumo de cada rodada diz as páginas lidas, os contratos gravados e quantos dias da janela de 365 dias ainda faltam. Sem dia para ler, a rodada sai em segundos. A carga dos 12 meses fechou em 10/12/2026 às 20:49:40, e desde 11/12/2026 a variável `historico_contratos_ligado` está em `false`: o relógio do robô fica parado, a função, o log e o cursor continuam existindo, e o leitor de 15 minutos voltou a ler os contratos de cada dia que fecha. Quando o Portal cai no meio de um lote, o robô grava as páginas já lidas como lote parcial e tenta de novo a página que falhou até 2 vezes, com 20 segundos de pausa. | `carga_mapa/laco.py`, pela entrada `handler_historico` e pela função `rodar_historico`. Na nuvem ele é a função `carga-mapa-historico-contratos`, com o relógio e as duas variáveis em `carga_mapa/terraform/historico.tf` e `carga_mapa/terraform/variables.tf`. O cursor fica no S3, em `estado/pncp_releitura_contratos_0.json`, e o registro de cada dia lido fica na tabela `progresso_da_leitura_por_data_e_fonte` (o progresso da leitura por data e fonte). |
-| O leitor de pregão, concorrência e inexigibilidade | Desde 09/12/2026 as modalidades que o leitor de 15 minutos não lê têm um leitor só delas, na função `carga-mapa-leitor-pregao-concorrencia-inexigibilidade`. Ele acorda uma vez por hora, com 900 segundos por rodada, e lê os avisos de pregão eletrônico (código 6 do Portal), pregão presencial (7), concorrência eletrônica (4), concorrência presencial (5) e inexigibilidade (9). Os códigos foram conferidos no Portal em 09/12/2026: a lista de 08/12/2026 tinha 1.092, 25, 203, 16 e 676 avisos, que somam 2.012 em 43 páginas de 50. Cada rodada lê primeiro os dias abertos (hoje, ontem e anteontem) de cada modalidade e depois confere os dias fechados dos últimos 30 dias, do mais novo para o mais velho, e é por essa conferência que a primeira carga traz os avisos ainda abertos. Cada modalidade tem o cursor dela no S3 e a linha dela na tabela `progresso_da_leitura_por_data_e_fonte` (listas `compra/6`, `compra/7`, `compra/4`, `compra/5` e `compra/9`). O aviso vai para o arquivo bruto e para a tabela `publicacao`, com a etapa compra e a mesma busca dos produtos do catálogo que a dispensa tem. Nada vai para a tabela `compra` nem vira o aviso `compra.aberta`. A rodada para no teto de 60 pedidos ao Portal (variável `pedidos_pregao_concorrencia_inexigibilidade`) ou aos 780 segundos, com 3 segundos entre um pedido e outro, e a rodada seguinte continua de onde esta parou. A modalidade que abre a rodada muda a cada hora. O relógio é desligado pela variável `leitor_pregao_concorrencia_inexigibilidade_ligado`, e o alarme próprio dispara quando 2 das últimas 3 rodadas terminam com erro. | `carga_mapa/laco.py` (`rodar_outras_modalidades`), `carga_mapa/terraform/outras_modalidades.tf` |
+| O leitor de pregão, concorrência e inexigibilidade | Desde 09/12/2026 as modalidades que o leitor de 15 minutos não lê têm um leitor só delas, na função `carga-mapa-leitor-pregao-concorrencia-inexigibilidade`. Ele acorda uma vez por hora, com 900 segundos por rodada, e lê os avisos de pregão eletrônico (código 6 do Portal), pregão presencial (7), concorrência eletrônica (4), concorrência presencial (5) e inexigibilidade (9). Os códigos foram conferidos no Portal em 09/12/2026: a lista de 08/12/2026 tinha 1.092, 25, 203, 16 e 676 avisos, que somam 2.012 em 43 páginas de 50. Cada rodada lê primeiro os dias abertos (hoje, ontem e anteontem) de cada modalidade e depois confere os dias fechados dos últimos 30 dias, do mais novo para o mais velho, e é por essa conferência que a primeira carga traz os avisos ainda abertos. Cada modalidade tem o cursor dela no S3 e a linha dela na tabela `progresso_da_leitura_por_data_e_fonte` (listas `compra/6`, `compra/7`, `compra/4`, `compra/5` e `compra/9`). O aviso vai para o arquivo bruto e para a tabela `publicacao`, com a etapa compra e a mesma busca dos produtos do catálogo que a dispensa tem. Nada vai para a tabela `compra` nem vira o aviso `compra.aberta`. A rodada para no teto de 60 pedidos ao Portal (variável `pedidos_pregao_concorrencia_inexigibilidade`) ou aos 780 segundos, com 3 segundos entre um pedido e outro, e a rodada seguinte continua de onde esta parou. A modalidade que abre a rodada muda a cada hora. O relógio é desligado pela variável `leitor_pregao_concorrencia_inexigibilidade_ligado`, e o alarme próprio dispara quando 2 das últimas 3 rodadas terminam com erro. Desde 12/12/2026, quando o Portal cai no meio de um dia (nos dias abertos ou na conferência dos 30 dias), o leitor guarda as páginas já lidas como lote parcial, o mesmo mecanismo da reserva e do robô de histórico: elas vão para o bruto, para a tabela `publicacao` e para o cursor, o motivo sai no resumo da modalidade, e a rodada seguinte continua da última página gravada, em vez de reler o dia inteiro. Na conferência dos 30 dias a página que falhou ganha as 2 tentativas a mais, com 20 segundos de pausa. Como na reserva, só vira erro da rodada a modalidade em que a leitura não andou nenhuma página. | `carga_mapa/laco.py` (`rodar_outras_modalidades`, `rodar_modalidade` com `parcial` e `Lista.parcial`), `carga_mapa/terraform/outras_modalidades.tf` |
 | A releitura diária | Relê pela lista de compras alteradas os dias já fechados e guarda só o arquivo bruto, sem gravar na tabela `compra`. A compra que ainda aceita proposta vira o aviso `compra.aberta` de novo. Desde 09/12/2026 ela lê em lotes de 10 páginas e guarda, a cada lote, até onde leu (o dia e a página), então a chamada seguinte continua dali em vez de voltar à primeira página, e o aviso do que já foi lido não sai de novo. O dia que não fechou é retomado sozinho nos 7 dias seguintes, antes do dia de ontem. A chamada que avançou sem fechar o dia termina sem erro, com o resumo do que falta, e só vira erro quando o Portal não deixou a leitura andar nada. A varredura diária chama às 06:00, e um relógio próprio chama aos 20 e aos 40 minutos de cada hora, das 6 às 11, na hora de Brasília. A chamada sem nada a fazer sai em segundos, e a função nunca chama a si mesma. Desde 09/12/2026, quando o Portal cai no meio de um lote, a reserva guarda as páginas já lidas como lote parcial, tenta de novo a página que falhou até 2 vezes, com 20 segundos de pausa, e só vira erro a rodada que não andou nenhuma página. | `carga_mapa/laco.py`, pela entrada `handler_reconciliacao` e pelas funções `reconciliar` e `falha_da_reserva`. Na nuvem ela é a função `carga-mapa-reserva-pncp`, chamada pela varredura diária de `carga_mapa/fluxos/carga_diaria.yaml.tftpl` e pelo relógio `aws_scheduler_schedule.reserva` de `carga_mapa/terraform/laco.tf` (os horários estão na variável `horarios_reserva`). O estado fica no S3, em `estado/pncp_reserva_atualizacao_<modalidade>.json`. |
 | Os testes dessas peças | Rodam sem rede e sem a nuvem. | `tests/test_carga_mapa.py`, `tests/test_publicacao.py`, `tests/test_contratos_pncp.py`, `tests/test_lambdas.py` e `tests/test_banco_restrito_carga.py` |
 | A documentação | A ficha de cada tabela do banco é conferida por teste contra o banco de verdade. O guia da pasta da nuvem tem a ordem de subida de cada versão. | `docs/banco_de_dados.md`, com o teste em `tests/test_documentacao_banco.py`, e `carga_mapa/README.md` |
@@ -80,24 +80,33 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 | Tabela | O que guarda | Onde fica |
 |---|---|---|
 | `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
-| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, autarquia ou outro. | `contato/migrations/0001_init.sql` |
+| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, associação de municípios, autarquia ou outro. | `contato/migrations/0001_init.sql` |
 | `cidades_que_compoem_cada_consorcio` | As cidades que compõem cada consórcio público, uma linha por consórcio e cidade, com de onde a ligação veio e a data do contrato mais recente. A tabela `orgao` guarda do consórcio só a sede. Nasceu em 12/12/2026, vazia. | `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` |
 | `pessoa` e `forma_de_contato` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
 
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
 `contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
 
-Desde 12/12/2026 o código tem mais quatro peças para a tabela `orgao` e uma quinta, a tabela das cidades de cada
-consórcio. Elas ainda não foram publicadas na nuvem, e nenhuma agenda chama a primeira nem a segunda (a quarta roda
-dentro da carga mensal da Receita, e a quinta tem uma fonte que roda no fim dessa mesma carga e outra que ninguém chama):
+Desde 12/12/2026 o código tem mais cinco peças para a tabela `orgao` e uma sexta, a tabela das cidades de cada
+consórcio. Elas ainda não foram publicadas na nuvem, e nenhuma agenda chama as duas primeiras (a quinta roda
+dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa mesma carga e outra que ninguém chama):
 
 1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
-   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal e o
-   consórcio que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da publicação mais recente. O
-   fundo de previdência conta como instituto, e a companhia de água, a associação de municípios e a agência
-   reguladora ficam de fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na
-   contagem em leitura de 12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py`, entrariam
-   1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de Minas Gerais.
+   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
+   consórcio e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da
+   publicação mais recente. O fundo de previdência conta como instituto, o nome com a palavra consórcio é consórcio
+   (inclusive a agência reguladora intermunicipal, aprovada pela condição do Ramon de 12/12/2026, perto das 10:15, "se
+   ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", cumprida pela pesquisa
+   `estrategia/escritorio_2026-10/dados/agencias_reguladoras_2026-12-12.md` do repositório empregabilidade, e o
+   "Consórcio Público da Associação dos Municípios"), a associação
+   de municípios ou de prefeituras é o tipo `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de
+   municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), e a companhia de água fica de
+   fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de
+   12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py` antes da associação e da agência
+   entrarem, entrariam 1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de
+   Minas Gerais. A contagem de 12/12/2026 (`estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md`,
+   no repositório empregabilidade) achou no Portal 13 associações de municípios e 15 agências reguladoras
+   intermunicipais com a palavra consórcio no nome.
 2. **O órgão do cadastro sem publicação.** A operação `orgaos.sem_publicacao_no_periodo_lido`
    (`contato/orgao_sem_publicacao.py`) lista os órgãos do cadastro sem nenhuma publicação nos últimos 365 dias. Cada
    linha traz a frase "nada nos 12 meses lidos" quando o período foi lido inteiro e "ainda não lido" quando não
@@ -107,22 +116,41 @@ dentro da carga mensal da Receita, e a quinta tem uma fonte que roda no fim dess
    `contato/migrations/0015_nome_e_registro_da_receita_discordam.sql` cria em `orgao` a coluna
    `nome_e_registro_da_receita_discordam`, vazia em todas as linhas. O caminho de volta está em
    `contato/migrations/volta/0015_nome_e_registro_da_receita_discordam.sql`.
-4. **A seleção pelo tipo jurídico na carga da Receita (passo 3 do desenho de 11/12/2026).** O filtro da Receita
+4. **O tipo `associacao_de_municipios`.** A migração `contato/migrations/0017_associacao_de_municipios.sql`
+   refaz a conferência `orgao_tipo_check` com o valor novo, sem tocar em linha nenhuma, e o caminho de volta
+   (`contato/migrations/volta/0017_associacao_de_municipios.sql`) regrava a associação como `outro` antes
+   de refazer a conferência antiga. A lista de tipos de `contato/situacao.py` (`TIPOS_DE_ORGAO`) e a medição pelo nome
+   de `contato/medicao.py` conhecem o tipo, e no catálogo (`instancias/produtos.toml`) a associação de municípios recebe
+   os 27 produtos, a mesma lista do consórcio. A migração `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql`
+   (a tabela vazia das cidades de cada consórcio, com o caminho de volta) viaja nesta mesma publicação só como arquivo,
+   porque a numeração das migrações não aceita salto (`db.listar_migracoes`) e a 0017 já tinha esse nome na PR seguinte.
+   O leitor que enche a tabela vem na PR das cidades de cada consórcio.
+5. **A seleção pelo tipo jurídico na carga da Receita (passo 3 do desenho de 11/12/2026).** O filtro da Receita
    (`contato/fontes/receita.py`, funções `selecionar_por_tipo_juridico`, `tipo_pelo_tipo_juridico` e
    `nome_e_registro_discordam`) ganhou o passo 0: antes de ler os estabelecimentos, ele lê as Empresas e seleciona o CNPJ
-   cujo registro na Receita é de consórcio público (naturezas 1210 e 1228), ou é municipal (1031, 1120, 1155, 1180, 1279,
-   1309 e 1333) com nome de água e esgoto, de previdência ou de consórcio, pela regra de nome de
-   `contato/orgao_vindo_do_contrato.py`. O estabelecimento ativo entra no alvo quando está na atividade 8411-6/00, como
-   sempre, ou quando o CNPJ dele foi selecionado. Quem entra pela seleção leva o tipo que o fez entrar (saae, rpps ou
-   consorcio) e a anotação `nome_e_registro_da_receita_discordam`: 1 quando o nome diz um tipo e o registro diz outro (a
-   água fora da autarquia municipal, a previdência fora da autarquia e do fundo municipal, o registro de consórcio sem a
-   palavra no nome e o nome de consórcio com registro municipal comum), 0 quando concordam. Quem entra pela atividade fica
-   com o tipo de `classificar_tipo` e a anotação vazia. O job do Glue (`carga_mapa/receita_spark.py`) tem o mesmo passo 0,
-   com os parâmetros `--naturezas-municipais` e `--naturezas-consorcio` (vazio desliga), e grava os mesmos bytes. Na lista
+   cujo registro na Receita é de consórcio público (naturezas 1210 e 1228), ou é de associação privada (3999) com nome
+   de associação de municípios, ou é municipal (1031, 1120, 1155, 1180, 1279, 1309 e 1333) com nome de água e esgoto, de
+   previdência, de consórcio ou de associação de municípios, pela regra de nome de `contato/orgao_vindo_do_contrato.py`.
+   A agência reguladora intermunicipal com registro de consórcio entra como consórcio (a condição do Ramon de 12/12/2026,
+   perto das 10:15, "se ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", foi
+   cumprida pela pesquisa `agencias_reguladoras_2026-12-12.md` da pasta do Escritório). O estabelecimento ativo entra no alvo quando
+   está na atividade 8411-6/00, como sempre, ou quando o CNPJ dele foi selecionado. Quem entra pela seleção leva o tipo
+   que o fez entrar (saae, rpps, consorcio ou associacao_de_municipios) e a anotação
+   `nome_e_registro_da_receita_discordam`: 1 quando o nome diz um tipo e o registro diz outro (a água fora da autarquia
+   municipal, a previdência fora da autarquia e do fundo municipal, o registro de consórcio sem a palavra no nome, o
+   nome de consórcio com registro municipal comum e o nome de associação de municípios fora do registro 3999), 0 quando
+   concordam. Quem entra pela atividade fica com o tipo de `classificar_tipo` (que desde 12/12/2026 também dá
+   `associacao_de_municipios` pelo nome) e a anotação vazia. O job do Glue (`carga_mapa/receita_spark.py`) tem o mesmo
+   passo 0, com os parâmetros `--naturezas-municipais`, `--naturezas-consorcio` e `--naturezas-associacao` (vazio
+   desliga), e grava os mesmos bytes. No registro 3999, só a linha de Empresas que fala em municípios ou prefeituras volta
+   ao driver do Spark, porque a 3999 é o registro de toda associação privada do país. Na lista
    da medição de 11/12/2026 (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`), a seleção acrescenta 3.172
    órgãos ao cadastro: 540 de água e esgoto, 1.966 de previdência e 666 consórcios (646 pelo registro e 20 pelo nome), 450
-   de Minas Gerais, e 507 deles levam a anotação 1. A carga de dezembro de 2026 é a primeira que roda com o passo 0.
-5. **As cidades que compõem cada consórcio (passo 4 do desenho de 11/12/2026).** A migração
+   de Minas Gerais, e 507 deles levam a anotação 1, sem contar a associação de municípios com registro 3999, que a lista
+   da medição não traz (o Portal tem 13 associações de municípios com contrato, 8 delas com registro 3999, contadas em
+   `estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md` do repositório empregabilidade). A carga
+   de dezembro de 2026 é a primeira que roda com o passo 0.
+6. **As cidades que compõem cada consórcio (passo 4 do desenho de 11/12/2026).** A migração
    `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` cria a tabela `cidades_que_compoem_cada_consorcio`,
    vazia: uma linha por consórcio e cidade, com de onde a ligação veio, a data do contrato mais recente e a hora da
    leitura, com chave para `orgao` e para `municipio` (a `orgao` guarda do consórcio só a sede). O caminho de volta está
@@ -238,6 +266,7 @@ OIDC), e o papel que ele assume só aceita este repositório na branch principal
 | A função da migração | Mora dentro da rede privada da nuvem, no mesmo lugar da rede que a função do banco, e é a única peça que abre o banco com o usuário dono. A operação `migrar` aplica as mudanças de banco que o pacote traz e que ainda faltam, e concede ao usuário restrito as permissões da carga. A operação `estado` só lê: devolve a versão do banco e quantas linhas cada tabela tem. O pacote que traz a mudança de banco de 02/12/2026 do ramo pausado é recusado antes de abrir o banco. A URL do dono fica na variável de ambiente da função, gravada do Mac por um administrador. O Terraform não escreve essa variável, mas lê a função a cada plano, então o valor fica também no estado dele, no bucket privado e criptografado, ao alcance do papel do GitHub. | `contato/lambdas/migracao.py`, `carga_mapa/terraform/migracao.tf` e `scripts/aws/segredo_migracao.sh`, com os testes em `tests/test_lambda_migracao.py`. Na nuvem ela se chama `carga-mapa-migracao`. O zip sai de `scripts/aws/montar_pacote_lambda.sh`, que leva junto o `carga_mapa/permissoes.py`. |
 | A trava da destruição | Lê o plano em JSON e reprova o que apaga ou substitui recurso. Com ela reprovada o apply não roda. A única substituição que passa é a revisão nova da definição de tarefa do contêiner. | `scripts/aws/trava_destruicao.py`, com os testes em `tests/test_trava_destruicao.py` |
 | O estado do Terraform | Fica num bucket do S3 só dele, privado, criptografado e com versionamento, e a trava do estado é um objeto ao lado dele. Até 08/12/2026 o estado ficava num arquivo do Mac. | O backend está em `carga_mapa/terraform/versions.tf`, e o bucket nasce em `infra/github/main.tf`. |
+| Os tetos de permissão | Três políticas `captacao-teto-*` que a AWS confere por cima de todas as outras: a do papel da publicação, a dos papéis da carga e a do usuário dos agentes. Com elas a publicação aplica a pasta `infra/github` (plano, trava e apply, antes da carga) e muda a própria política e a dos agentes por PR, sem alcançar usuário, chave, faturamento, banco, rede nem os próprios tetos. O administrador aplicou os tetos em 11/12/2026 às 21:36. Em 12/12/2026 o teto dos agentes e a política `agentes-modelo-de-linguagem` ganharam as três ações da loja da AWS (AWS Marketplace) que a primeira chamada a um modelo de terceiro exige, só quando o pedido chega à loja pelo Bedrock. Essa subida do teto está declarada e ainda não aplicada: o administrador a aplica com o segundo comando do `infra/github/README.md`, antes de a PR ser publicada. | `infra/github/teto.tf`, a pasta `infra/github/tetos`, a política `cercado` do `infra/github/main.tf` e `tests/test_teto_de_permissoes.py` |
 | O vínculo com o GitHub | O provedor OIDC, o papel que o workflow assume e as três políticas dele: o estado e as imagens, a leitura que o plano pede, e a escrita só em recurso com o nome da carga. O papel não apaga recurso e não muda rede, bucket nem o próprio papel. É um Terraform à parte, que só roda no Mac, com login de administrador. A mesma pasta declara a leitura que falta ao usuário `agentes-captacao` (o perfil `agentes` da linha de comando) para conferir a carga: uma política em linha só de leitura, em `infra/github/agentes.tf`, que o administrador aplica uma vez. O papel confere o sujeito imutável do token, que traz o número do dono e o do repositório ao lado dos nomes. | `infra/github/main.tf`, com o passo a passo em `infra/github/README.md` |
 | A proteção do que guarda dado | O bucket de dados e o bucket do estado recusam o plano que os apaga. O banco não está no Terraform: ele tem a proteção contra exclusão ligada na própria AWS, e o papel do GitHub não tem permissão nenhuma sobre ele. | `carga_mapa/terraform/main.tf` e `infra/github/main.tf` |
 | A publicação e a conferência num comando só | Recebe o número da PR. Confere a CI com o `scripts/espera_ci.py` e faz o squash merge (a PR que já entrou pula esse passo sozinha, e a opção `--sem-merge` recusa o merge). Espera a rodada do workflow de publicação do commit, imprime o link e lê no log quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha. Depois espera a primeira rodada do leitor que começou depois da publicação e confere o resumo dela: 0 falhas, nenhum erro, menos de 600 segundos e o campo `marca` sem erro. Por último mostra as linhas das tabelas `compra`, `publicacao`, `contrato_potencial` e `progresso_da_leitura_por_data_e_fonte` antes e depois, lidas pela operação `estado` da função da migração. Sai com 0 quando tudo passou, com 1 em qualquer falha (com o link da rodada e o caminho para desligar a chave) e com 2 quando nenhum perfil da AWS responde. Nesse último caso ele faz a parte do GitHub e avisa que a conferência na nuvem ficou sem fazer. Não imprime senha nem endereço de banco, e usa só a biblioteca padrão, o `gh` e o `aws`. | `scripts/publica.py`, com os testes em `tests/test_publica.py` |
@@ -274,6 +303,24 @@ O passo que chama o modelo para cada contrato achado ainda não existe.
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
+
+### 1.8 O download do arquivo do Tribunal de Contas de Minas, pelo Mac
+
+O portal de dados abertos do Tribunal de Contas de Minas põe um teste de robô na entrada (o quadro "AUTENTICANDO"), e
+por isso o download sai do Safari do Ramon, no Mac, numa janela de trabalho minimizada, por um programa sem modelo de
+linguagem. Cada arquivo é um pacote do estado inteiro, com um arquivo por cidade (853).
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O programa de download | Abre uma aba do portal na janela de trabalho, espera o quadro sumir sozinho por até 60 segundos e baixa os contratos do ano corrente e do anterior, os contratos de 2022 a 2024 uma vez só, e a lista de órgãos dos dois anos. Confere o tamanho contra o que a página informou, o fim do arquivo e a contagem de 853 arquivos, e grava tudo em `~/sistemas/venda/tce_mg/dt=<dia>/`, com um `manifesto.json`. A pasta fica fora do git. | `contato/jobs/tce_download.py` |
+| As paradas | Quando o quadro não some em 60 segundos, ou volta no meio da rodada, o programa para com a aba parada, sem clicar, sem recarregar e sem tentar de novo no dia. Recusa do site (403, 429 ou "Request Rejected") trava as rodadas seguintes até alguém rodar o programa com `--libera`. Ele espera 5 segundos entre um pedido e outro e entra no portal uma vez por dia. | `contato/jobs/tce_download.py` |
+| O ritmo | A rodada só entra no portal a partir de 28 dias da última carga boa. O estado fica em `~/sistemas/venda/tce_mg/estado.json`, e a rodada interrompida continua do arquivo em que parou, sem entrar de novo. | `contato/jobs/tce_download.py` |
+| O aviso | A parada, ou o atraso de 31 dias (com a nota de e-mail aos 35), vira até 3 linhas em `~/.claude/avisos/ativos.json`. O lembrete de turno do Claude Code no Mac (fora deste repositório) lê esse arquivo e mostra as linhas só no chat do Escritório. | `contato/jobs/tce_download.py` |
+| A agenda, desligada | A tarefa do launchd que chamaria o programa todo dia às 10:00 está escrita e não está carregada. Ela só liga quando o envio à nuvem existir. | `launchd/desligados/com.bringdata.venda-tce-download.plist` |
+| Os testes | 15 testes rodam o programa contra um portal de mentira: o quadro que não some, o quadro que some sozinho, o quadro que volta no meio, a recusa, o arquivo cortado, o arquivo que a tela não tem e o aviso de até 3 linhas. | `tests/test_tce_download.py` |
+
+Em 11/12/2026 o programa rodou uma vez de verdade, com uma entrada só no portal: o quadro sumiu sozinho em 2,4 segundos,
+sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-11/`.
 
 ## 2. O que ainda não existe
 
@@ -340,7 +387,8 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
    em 16/11/2026.
 10. **Um programa que aja no aviso `compra.aberta`.** O aviso sai a cada compra aberta e só vai para o log.
 11. **Leitor de contrato em outras fontes.** Diário oficial, portal de transparência e tribunal de contas não têm leitor
-    de contrato. A única fonte de compra é o Portal Nacional.
+    de contrato. A única fonte de compra é o Portal Nacional. O arquivo de contratos do Tribunal de Contas de Minas é
+    baixado no Mac desde 11/12/2026 (lista 1.8), e nenhum programa lê esse arquivo nem grava as linhas dele no banco.
 12. **A nota de prioridade e a onda de cada cidade.** As colunas `nota` e `onda` da tabela `municipio` existem e
     estavam vazias nas 5.571 cidades em 08/12/2026.
 13. **A conferência dos termos pelo Ramon.** Os 111 termos do catálogo entraram como sugestão de programa, com
@@ -384,19 +432,29 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 21. **A publicação num comando só rodando sem ninguém chamar.** O `scripts/publica.py` roda no Mac, quando alguém
     chama. Nenhum workflow chama o programa depois do merge, e ele não roda o recálculo das marcas nem confere a
     função reserva.
+22. **O envio do arquivo do Tribunal de Contas de Minas à nuvem.** O programa da lista 1.8 grava só na pasta do Mac. O
+    passo de envio existe como função separada e está desligado (`ENVIO_LIGADO = False`), e o lugar do arquivo na nuvem
+    ainda não foi criado.
+23. **A agenda do download do Tribunal ligada.** A tarefa do launchd está em `launchd/desligados/` e não foi
+    carregada. Ainda não foi conferido se o Safari aceita o comando do programa quando quem chama é o launchd, em vez
+    do Terminal. O aviso por e-mail aos 35 dias de atraso também não existe: o programa só escreve a linha do aviso.
+24. **O que o download do Tribunal não teve testado de verdade.** A criação de uma janela de trabalho nova, para o dia
+    em que a janela anotada não existir mais, nunca rodou no Safari. O teste que reprovaria um comando de trazer janela
+    para a frente no texto do programa não foi escrito, porque a guarda de foco do Mac barra o arquivo que lista esses
+    comandos. O teste que existe confere só que o comando termina minimizando a janela.
 
 22. **A inclusão do órgão vindo do contrato rodando sozinha, e a primeira carga da Receita com a seleção pelo tipo
     jurídico.** As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a
-    inclusão só acontece quando alguém pede a operação. A seleção pelo tipo jurídico (item 4 da lista 1.3) está no
+    inclusão só acontece quando alguém pede a operação. A seleção pelo tipo jurídico (item 5 da lista 1.3) está no
     código e nunca rodou na nuvem: a coluna `nome_e_registro_da_receita_discordam` continua vazia, os 507 órgãos em
     que o nome e o registro da Receita discordam e os outros 2.665 da seleção ainda não entraram no cadastro, e o
     telefone e o e-mail dos órgãos vindos do contrato ainda não chegaram. Isso acontece na carga mensal da Receita de
     16/12/2026, ou antes, pelo contêiner com `--entrada-de 2026-11`, que relê os pedaços de novembro que ainda estão
-    no S3. A conferência é a contagem por tipo contra os números do item 4. A carga da Receita regrava a cidade, o
+    no S3. A conferência é a contagem por tipo contra os números do item 5. A carga da Receita regrava a cidade, o
     tipo, o nome e a anotação do órgão que ela encontra, inclusive o que veio do contrato, e o tipo jurídico e a
     atividade de cada órgão continuam fora da tabela `orgao` (acréscimo da seção 5 do desenho, sem o sim do Ramon).
 23. **As cidades de cada consórcio na nuvem.** A tabela `cidades_que_compoem_cada_consorcio`, as cinco operações
-    `consorcios.*` e o job `carga_cidades_dos_consorcios` (item 5 da lista 1.3) existem no código e nada rodou na nuvem: a
+    `consorcios.*` e o job `carga_cidades_dos_consorcios` (item 6 da lista 1.3) existem no código e nada rodou na nuvem: a
     mudança de banco número 16 não foi aplicada, o usuário restrito da função do banco ainda não tem SELECT, INSERT e
     UPDATE na tabela nova (a concessão é feita fora da migração, como nas tabelas anteriores), o usuário da carga mensal
     também não, e nenhum par foi gravado. A fonte do TCE-MG é preenchida rodando o leitor no Mac e mandando os pares pela

@@ -30,8 +30,9 @@
 #     compradora, e o contrato que o fundo assina conta para a prefeitura da cidade.
 #   O serviço de água e esgoto (saae) e o instituto de previdência dos servidores (rpps) são alvo próprio, separados da
 #     prefeitura, cada um com o produto dele, e o serviço de água também com a central de voz.
-#   O consórcio de cidades (consorcio) recebe todos os produtos do catálogo, sem lista de exceção. O teste de
-#     tests/test_marca.py reprova o produto novo que entrar sem ele.
+#   O consórcio de cidades (consorcio) e a associação de municípios (associacao_de_municipios, desde 12/12/2026) recebem
+#     todos os produtos do catálogo, sem lista de exceção. O teste de tests/test_marca.py reprova o produto novo que
+#     entrar sem os dois.
 # A captação e a venda leem o mesmo catálogo (08/12/2026). O bloco com venda = false é produto que a captação já
 # conhece e a venda por mensagem ainda não usa: config.produtos() não o devolve, então nada muda em oportunidade, em
 # mensagem nem na trava abaixo, e config.produtos_da_captacao() devolve todos os blocos. Para o produto entrar na venda
@@ -64,49 +65,49 @@ produtos = [
 [produtos.atendimento]
 nome = "Atendimento ao cidadão no WhatsApp e no portal"
 secao_v2 = "3.1"
-quem_compra = ["prefeitura", "consorcio"]
+quem_compra = ["prefeitura", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.ouvidoria]
 nome = "Ouvidoria, e-SIC e pesquisa de satisfação"
 secao_v2 = "3.2"
-quem_compra = ["prefeitura", "camara", "consorcio"]  # 08/12/2026: a Câmara também compra
+quem_compra = ["prefeitura", "camara", "consorcio", "associacao_de_municipios"]  # 08/12/2026: a Câmara também compra
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.contribuinte]
 nome = "Módulo do contribuinte (Fazenda)"
 secao_v2 = "3.3"
-quem_compra = ["prefeitura", "consorcio"]
+quem_compra = ["prefeitura", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.lembrete_consulta]
 nome = "Lembrete e confirmação de consulta (Saúde)"
 secao_v2 = "3.4"
-quem_compra = ["prefeitura", "consorcio"]
+quem_compra = ["prefeitura", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.saae]
 nome = "Atendimento do SAAE (água e esgoto)"
 secao_v2 = "3.5"
-quem_compra = ["saae", "consorcio"]
+quem_compra = ["saae", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.camara]
 nome = "Atendimento da Câmara Municipal"
 secao_v2 = "3.6"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.rpps]
 nome = "Atendimento do instituto de previdência (RPPS)"
 secao_v2 = "3.7"
-quem_compra = ["rpps", "consorcio"]
+quem_compra = ["rpps", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.transitolandia]
 nome = "Transitolândia (produto da Engetran, representado pela Bring Data)"
 secao_v2 = "3.8"
-quem_compra = ["prefeitura", "consorcio"]
+quem_compra = ["prefeitura", "consorcio", "associacao_de_municipios"]
 ativo = false                        # 07/12/2026: fora do catálogo por enquanto. Para voltar, apague esta linha
 no_roadmap = false                   # A.12 do desenho de 21/10: fora do roadmap, fica no catálogo
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
@@ -114,7 +115,7 @@ implantacao = "Cada sistema já vem com o curso de treinamento de como usar, den
 [produtos.central_voz]
 nome = "Central de voz com IA (telefone)"
 secao_v2 = "3.9"
-quem_compra = ["prefeitura", "camara", "saae", "consorcio"]
+quem_compra = ["prefeitura", "camara", "saae", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 # 08/12/2026: a ata e a redação legislativa são duas entradas. Este bloco fica com a ata, com o identificador de
@@ -123,26 +124,26 @@ implantacao = "Cada sistema já vem com o curso de treinamento de como usar, den
 [produtos.ata_legislativa]
 nome = "Ata da sessão"
 secao_v2 = "3.10"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.protocolo]
 nome = "Plataforma de atendimento, protocolo e processo digital"
 tambem_chamado = ["Processo Eletrônico"]  # 08/12/2026: é o mesmo produto, com os dois nomes
 secao_v2 = "3.11"
-quem_compra = ["prefeitura", "camara", "consorcio"]
+quem_compra = ["prefeitura", "camara", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.plataforma_contribuinte]
 nome = "Plataforma do contribuinte e cobrança (IPTU, ISS e dívida ativa)"
 secao_v2 = "3.12"
-quem_compra = ["prefeitura", "consorcio"]
+quem_compra = ["prefeitura", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 [produtos.assistente_servidor]
 nome = "Assistente do servidor (IA interna)"
 secao_v2 = "3.13"
-quem_compra = ["prefeitura", "camara", "consorcio"]
+quem_compra = ["prefeitura", "camara", "consorcio", "associacao_de_municipios"]
 implantacao = "Cada sistema já vem com o curso de treinamento de como usar, dentro da implantação."
 
 # ==== INÍCIO DO TRECHO GERADO por scripts/carrega_termos.py: produtos da captação e termos de busca ====
@@ -150,85 +151,85 @@ implantacao = "Cada sistema já vem com o curso de treinamento de como usar, den
 
 [produtos.redacao_legislativa]
 nome = "Redação legislativa"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "catálogo de hoje"
 
 [produtos.processo_legislativo]
 nome = "Processo Legislativo (no lugar do SAPL)"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 2.1) e proposta de Pedro Leopoldo"
 
 [produtos.papel_zero]
 nome = "Papel Zero"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "site das Câmaras (cartão 06), portfólio das Câmaras (item 1.1) e propostas de Augusto de Lima e de Pedro Leopoldo"
 
 [produtos.treino_ia]
 nome = "Treinamento de IA para vereadores e servidores"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "site das Câmaras (cartão 07), portfólio das Câmaras (item 3.2) e proposta de Augusto de Lima"
 
 [produtos.emendas]
 nome = "Portal de transparência das emendas"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "site das Câmaras (cartão 08) e proposta de Campo Belo"
 
 [produtos.crm]
 nome = "CRM para vereadores"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "site das Câmaras (cartão 09) e portfólio das Câmaras (item 5.3)"
 
 [produtos.redes]
 nome = "Leitura das redes sociais"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 1.9)"
 
 [produtos.site]
 nome = "Site da Câmara (no lugar do Portal Modelo do Interlegis)"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 2.2)"
 
 [produtos.hospedagem]
 nome = "Hospedagem dos sistemas da Câmara, com backup e suporte"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 2.3)"
 
 [produtos.email]
 nome = "E-mail da Câmara (no lugar do E-mail Legislativo)"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 2.4)"
 
 [produtos.participacao]
 nome = "Participação do cidadão (no lugar do E-Democracia)"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 2.5)"
 
 [produtos.gabinete]
 nome = "Gestão de gabinete (no lugar do SAAP)"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 2.6)"
 
 [produtos.repositorio]
 nome = "Repositório de propostas"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 5.1)"
 
 [produtos.automacao]
 nome = "IA para automação de tarefas do gabinete"
-quem_compra = ["camara", "consorcio"]
+quem_compra = ["camara", "consorcio", "associacao_de_municipios"]
 venda = false
 origem = "portfólio das Câmaras (item 5.2)"
 

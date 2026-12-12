@@ -1,8 +1,9 @@
 # O vínculo entre o GitHub e a AWS
 
 Esta pasta é um Terraform à parte. Ela cria as três peças que deixam o GitHub publicar na AWS sem senha nem chave
-guardada, e só roda no Mac, com login de administrador. O workflow de publicação
-(`.github/workflows/publica.yml`) não aplica esta pasta e não alcança nada do que ela cria.
+guardada. Até a PR de 11/12/2026 ela só rodava no Mac, com login de administrador. Depois que o administrador
+aplicar essa PR uma vez (seção "Os tetos", no fim), o workflow de publicação
+(`.github/workflows/publica.yml`) passa a aplicar esta pasta a cada publicação, por baixo de um teto de permissão.
 
 ## O que ela cria
 
@@ -116,6 +117,9 @@ termos de busca acham.
 | `ListaDosModelos` | Ler a lista dos modelos e dos perfis de inferência do Bedrock na região da conta, e se a conta já tem cada modelo liberado. |
 | `ChamadaPeloPerfilDeInferencia` | Chamar os modelos da variável `modelos_do_agente` pelo perfil de inferência dos Estados Unidos (o endereço que começa com `us.`). |
 | `ChamadaNoModeloSoPeloPerfil` | A mesma chamada, no modelo para onde o perfil entrega o pedido, só quando o pedido veio por um desses perfis. |
+| `AssinaturaDoModeloSoPeloBedrock` | As três ações da loja da AWS (AWS Marketplace) que a primeira chamada a um modelo de terceiro exige, só quando o pedido chega à loja pelo Bedrock (12/12/2026, seção "A assinatura do modelo de linguagem na loja da AWS"). |
+| `CotaDoBedrockLerEPedir` | Ler o valor aplicado de uma cota, o histórico de pedidos dela e pedir aumento, só quando o serviço da cota é o Bedrock (12/12/2026, seção "A cota do Bedrock: ler e pedir aumento"). |
+| `CotaDeQualquerServicoSoLer` | As seis leituras do Service Quotas que não aceitam a condição do serviço: a lista de serviços, a lista de cotas de um serviço, os valores padrão, um pedido pelo identificador e o histórico geral de pedidos (12/12/2026, mesma seção). |
 
 A variável nasce com dois modelos: o Claude Haiku 4.5 e o Claude Sonnet 4.5. Nenhum outro modelo passa, e a política
 não tem a chamada com resposta em pedaços nem a criação de recurso.
@@ -135,3 +139,114 @@ export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd
 O plano deve mostrar 2 recursos a criar (a política e o anexo dela ao usuário) e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar.
 O primeiro passo do agente depois disso é a lista (`aws bedrock list-inference-profiles --profile agentes`), para
 trocar na variável o identificador que não existir.
+
+## Os tetos (11/12/2026)
+
+Um teto de permissão (permissions boundary) é uma política que a AWS confere por cima de todas as outras: a
+permissão só vale quando está na política E no teto. O arquivo `teto.tf` cria três tetos, com o texto na pasta
+`tetos/`, e o administrador os aplica uma vez. Depois disso a publicação aplica esta pasta sozinha, e toda mudança de
+permissão passa por PR, CI e publicação.
+
+| Teto | Em quem fica | O que deixa | O que veda |
+|---|---|---|---|
+| `captacao-teto-da-publicacao` | O papel `github-publica-captacao` | Os serviços que a captação usa (funções, relógio, regras de evento, tópico de aviso, bucket, registro, alarme, contêiner, imagem, Glue, Airflow, chamada ao modelo de linguagem e papéis e políticas do projeto), em recurso com nome `carga-mapa-*`, `contato-*` ou `captacao-*`. | Criar ou mudar usuário, chave de acesso, senha, grupo e provedor de login. Faturamento, banco (RDS) e rede, que nem entram na lista. Mudar a própria confiança, tirar um teto ou escrever nos tetos. Escrever política em papel ou em usuário que não tenha teto. |
+| `captacao-teto-dos-servicos` | Os 7 papéis `carga-mapa-*` (no `carga_mapa/terraform`) | O que uma peça da carga faz quando roda: registro, bucket, chamar função, ler parâmetro, rodar tarefa e job, publicar aviso, interface de rede da função e chamada ao modelo de linguagem. | Qualquer escrita no IAM. Entregar a um serviço um papel de fora do projeto. |
+| `captacao-teto-dos-agentes` | O usuário `agentes-captacao` | O que o perfil já fazia em 11/12/2026, mais a leitura das peças da carga, a chamada ao modelo de linguagem, o disparo da carga (tarefa, job e fluxo) e, desde 12/12/2026, a assinatura de modelo na loja da AWS, só quando o pedido chega pelo Bedrock, e a leitura e o pedido de aumento da cota do Bedrock no Service Quotas (o pedido preso ao Bedrock, e as leituras de qualquer serviço). | Usuário, chave, senha, faturamento e envio de e-mail, como a política antiga dele já vedava. Qualquer escrita no IAM. |
+
+O que muda na prática:
+
+1. Permissão nova para o perfil `agentes` é uma PR no `agentes.tf`. A publicação aplica, e a AWS corta o que passar
+   do teto dos agentes.
+2. Permissão nova para o próprio papel da publicação é uma PR no `main.tf` (a política `cercado` ou as outras três).
+   A publicação aplica, e a AWS corta o que passar do teto da publicação.
+3. Papel novo da carga nasce com `permissions_boundary = local.teto_dos_servicos`. Sem essa linha a AWS recusa a
+   criação e a política dele.
+4. Mudança num arquivo da pasta `tetos/` para a publicação com acesso negado, de propósito. Subir um teto é decisão
+   do administrador, com `terraform apply` no Mac.
+
+Quem funde uma PR na branch principal passa a decidir, sozinho, qualquer permissão do papel e do perfil `agentes`
+que caiba no teto. O teto é o que o administrador concede de uma vez.
+
+O comando único do administrador, de dentro da sala desta PR, antes do merge:
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-aplica-vinculo-com-teto/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply
+```
+
+O plano esperado tem 1 recurso a importar (o usuário `agentes-captacao`), 5 a criar (os três tetos, a política
+`cercado` e o anexo dela ao papel), 2 a mudar (o teto no papel e o teto no usuário) e nenhum a destruir. O Terraform
+pede o "yes" antes de aplicar. Plano diferente disso: responder "no" e devolver a saída à sessão.
+
+Esse comando foi rodado em 11/12/2026 às 21:36.
+
+## A assinatura do modelo de linguagem na loja da AWS (12/12/2026)
+
+O primeiro uso de um modelo de terceiro no Bedrock aceita, em nome da conta, a oferta dele no AWS Marketplace (a loja
+da AWS). A AWS exige de quem faz essa primeira chamada as ações `aws-marketplace:Subscribe` e
+`aws-marketplace:ViewSubscriptions`, e a documentação do Bedrock pede também a `aws-marketplace:Unsubscribe`. Em
+11/12/2026 às 21:38 a chamada mínima do perfil `agentes` ao Claude Haiku 4.5 voltou negada por falta delas, e os
+tetos aplicados naquele dia não as listavam.
+
+O teto dos agentes e a política `agentes-modelo-de-linguagem` ganharam as três ações, presas à condição
+`aws:CalledViaLast = bedrock.amazonaws.com`: a ação só vale quando o pedido chega à loja pelo Bedrock. É a mesma
+trava da política gerenciada `AmazonBedrockLimitedAccess`, da AWS, lida em 12/12/2026 em
+https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonBedrockLimitedAccess.html (a da AWS aceita
+também o endereço `bedrock-mantle.amazonaws.com`, que a captação não usa e ficou de fora). O perfil não assina nada
+direto na loja. A chamada continua presa aos modelos da variável `modelos_do_agente`, então modelo novo é uma PR
+nessa variável, sem comando do administrador.
+
+O teto da publicação e o teto dos serviços não mudaram. Subir o teto dos agentes é ato do administrador, e a
+publicação é barrada de escrever nos tetos. Por isso o comando abaixo roda antes de esta PR ser publicada: publicada
+antes dele, a publicação para com acesso negado na mudança do teto.
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-aplica-vinculo-com-teto/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply && aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-haiku-4-5-20251001-v1:0 --messages '[{"role":"user","content":[{"text":"Responda só: ok"}]}]' --inference-config maxTokens=5 --query 'output.message.content[0].text' --output text
+```
+
+O plano esperado tem 2 recursos a mudar (o teto `captacao-teto-dos-agentes` e a política
+`agentes-modelo-de-linguagem`, cada um com uma versão nova), nenhum a criar e nenhum a destruir. O Terraform pede o
+"yes". Plano diferente disso: responder "no" e devolver a saída à sessão. A última parte do comando é a primeira
+chamada ao Claude Haiku 4.5, feita pelo administrador, que assina o modelo para a conta. A resposta esperada é "ok".
+Se vier aviso de assinatura em andamento, a AWS pede até 15 minutos e só essa última parte roda de novo.
+
+Esse comando foi rodado em 12/12/2026, perto das 08:40. A assinatura passou, e a chamada parou na cota (seção abaixo).
+
+## A cota do Bedrock: ler e pedir aumento (12/12/2026)
+
+Com a assinatura do modelo resolvida, a chamada mínima do perfil `agentes` ao Claude Haiku 4.5 voltou três vezes, às
+08:42, às 08:46 e às 08:49 de 12/12/2026, com "ThrottlingException: Too many tokens per day". A causa provável é a
+cota de tokens por dia dos modelos da Anthropic, que a AWS aplica em 0 em conta nova. A leitura da cota com o perfil
+`agentes` (`aws service-quotas list-service-quotas`) voltou negada pelo teto dos agentes, que não listava o Service
+Quotas (o serviço da AWS que guarda o valor aplicado de cada cota da conta e recebe o pedido de aumento).
+
+O teto dos agentes e a política `agentes-modelo-de-linguagem` ganharam duas declarações, as duas só com ações do
+Service Quotas e sem nada que crie, mude ou apague recurso da captação:
+
+| Bloco | O que libera |
+|---|---|
+| `CotaDoBedrockLerEPedir` | Ler o valor aplicado de uma cota (`GetServiceQuota`), o histórico de pedidos dela (`ListRequestedServiceQuotaChangeHistoryByQuota`) e pedir aumento (`RequestServiceQuotaIncrease`), só quando o serviço da cota é o Bedrock (condição `servicequotas:service = bedrock`). |
+| `CotaDeQualquerServicoSoLer` | As seis leituras que não aceitam essa condição: `ListServices`, `ListServiceQuotas`, `ListAWSDefaultServiceQuotas`, `GetAWSDefaultServiceQuota`, `GetRequestedServiceQuotaChange` e `ListRequestedServiceQuotaChangeHistory`. Só leitura. |
+
+A divisão vem da referência de ações do Service Quotas, lida em 12/12/2026 em
+https://docs.aws.amazon.com/service-authorization/latest/reference/list_servicequotas.html: das nove ações, só
+`GetServiceQuota`, `ListRequestedServiceQuotaChangeHistoryByQuota` e `RequestServiceQuotaIncrease` aceitam a chave de
+condição `servicequotas:service`. Numa ação que não aceita a chave, a condição `StringEquals` nunca casa e a ação
+fica negada, por isso as seis leituras vão sem condição. O pedido de aumento, a única ação de escrita, fica sempre
+preso ao Bedrock. O perfil não abre chamado no suporte (`CreateSupportCase` ficou de fora) e não mexe no modelo de
+cotas da organização. O `cloudwatch:*` que o teto já tinha não mudou.
+
+Subir o teto dos agentes é ato do administrador, então o comando roda antes de esta PR ser publicada:
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-aplica-vinculo-com-teto/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply && aws service-quotas list-service-quotas --region us-east-1 --service-code bedrock --query "Quotas[?contains(QuotaName, 'Haiku 4.5')].[QuotaName,Value,Adjustable,QuotaCode]" --output table
+```
+
+O plano esperado tem 2 recursos a mudar (o teto `captacao-teto-dos-agentes` e a política
+`agentes-modelo-de-linguagem`, cada um com uma versão nova), nenhum a criar e nenhum a destruir. O Terraform pede o
+"yes". Plano diferente disso: responder "no" e devolver a saída à sessão. A última parte lista as cotas do Haiku 4.5
+na conta, com o nome, o valor aplicado, se a cota é ajustável e o código dela. Depois disso o perfil `agentes` lê a
+mesma lista e pede o aumento sozinho, sem comando do administrador.
+
+O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
+`terraform validate` passou nas duas pastas, e `tests/test_teto_de_permissoes.py` confere que cada teto cabe no
+limite de 6.144 caracteres da AWS e libera toda ação que as políticas de hoje usam.

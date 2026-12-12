@@ -9,7 +9,8 @@ contratado de cada contrato, com num_doc_credor e dsc_nome_credor). A cópia no 
 
 Processamento: o contrato cujo contratado é um consórcio liga a cidade ao consórcio. O contratado é consórcio quando o
 CNPJ dele está na lista recebida (os consórcios do cadastro ou da Receita) ou quando o nome dele diz consórcio pela regra
-de contato/orgao_vindo_do_contrato.py (a agência reguladora e a associação de municípios ficam de fora). O contrato cujo
+de contato/orgao_vindo_do_contrato.py (a agência reguladora intermunicipal com a palavra consórcio no nome entra, desde
+12/12/2026, e a associação de municípios fica de fora). O contrato cujo
 objeto fala em rateio é o contrato de rateio da lei 11.107/2005, que só a cidade consorciada assina, e vale mais do que
 outro contrato com o consórcio. O contratado identificado por CPF fica de fora.
 

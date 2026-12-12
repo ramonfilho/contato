@@ -134,14 +134,15 @@ def test_banco_do_zero_da_a_versao_9_e_pessoa_exige_um_lugar_so(banco_url):
     (09/12/2026) copia para a publicacao as compras que só existem na tabela compra, e a 0011 (10/12/2026) apaga a
     tabela compra. A 0012 (11/12/2026) apaga as 10 tabelas vazias do envio, da venda e do Instagram, a 0014
     (11/12/2026) troca o nome de cinco tabelas, a 0015 (12/12/2026) põe em orgao a coluna da anotação "nome e
-    registro da Receita discordam", e a 0016 (12/12/2026) cria a tabela das cidades que compõem cada consórcio."""
+    registro da Receita discordam", a 0016 (12/12/2026) cria a tabela das cidades que compõem cada consórcio, e a 0017
+    (12/12/2026) põe o valor associacao_de_municipios na lista de orgao.tipo."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 16
+    assert db.versao_atual(con) == 17
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
     assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal", "mensagem_produto", "publicacao",
                      "publicacao_contrato", "publicacao_produto", "situacao_do_orgao", "compra_para_publicacao", "apaga_compra",
                      "remove_tabelas_vazias", "conferencia_na_publicacao", "nomes_das_tabelas",
-                     "nome_e_registro_da_receita_discordam", "cidades_que_compoem_cada_consorcio"]
+                     "nome_e_registro_da_receita_discordam", "cidades_que_compoem_cada_consorcio", "associacao_de_municipios"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
@@ -277,8 +278,8 @@ def test_migracao_0011_apaga_a_tabela_compra_so_quando_toda_compra_dela_esta_na_
     with db.escrever(con):
         con.execute(na_publicacao, (numeros[1], hora, hora))
     antes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
-    assert db.migrar(con) == [11, 12, 13, 14, 15, 16]  # a 0012, a 0013 e a 0014 vêm junto: migrar aplica todas as pendentes
-    assert db.versao_atual(con) == 16
+    assert db.migrar(con) == [11, 12, 13, 14, 15, 16, 17]  # da 0012 à 0017 vêm junto: migrar aplica todas as pendentes
+    assert db.versao_atual(con) == 17
     assert con.execute("SELECT to_regclass('compra')").fetchone()[0] is None  # a tabela antiga saiu
     depois = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
     # a 0013 só acrescenta à publicacao as 5 colunas da conferência, vazias: o que já existia fica igual
@@ -354,8 +355,8 @@ def test_migracao_0012_apaga_as_dez_tabelas_so_quando_todas_estao_vazias(banco_u
     assert set(dez) <= set(db.tabelas(con))  # a recusa não apagou nada
     with db.escrever(con):
         con.execute("DELETE FROM oportunidade")
-    assert db.migrar(con) == [12, 13, 14, 15, 16]
-    assert db.versao_atual(con) == 16
+    assert db.migrar(con) == [12, 13, 14, 15, 16, 17]
+    assert db.versao_atual(con) == 17
     assert set(dez).isdisjoint(db.tabelas(con))
     assert "gargalo" not in db.visoes(con)
     assert con.execute("SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'forma_de_contato'::regclass").fetchone()[0] == 0
@@ -379,7 +380,7 @@ def test_migracao_0013_leva_a_conferencia_de_prorrogacao_para_a_publicacao_e_apa
         con.execute("INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato, "
                     "fim_da_vigencia_nos_aditivos, aditivos, rescindido) "
                     "VALUES ('pncp', %s, '2026-12-09T09:10:00-03:00', '2026-12-31', '2027-12-31', 1, 0)", (chaves[0],))
-    assert db.migrar(con) == [13, 14, 15, 16]
+    assert db.migrar(con) == [13, 14, 15, 16, 17]
     assert con.execute("SELECT to_regclass('conferencia_de_prorrogacao')").fetchone()[0] is None
     colunas = "conferida_em, fim_da_vigencia_no_contrato, fim_da_vigencia_nos_aditivos, aditivos, rescindido"
     linhas = {linha["chave_origem"]: tuple(linha)[1:]
@@ -459,7 +460,7 @@ def test_migracao_0014_vai_e_volta_sem_tocar_em_nenhuma_linha_e_o_nome_antigo_co
     tabelas_antes, visoes_antes = db.tabelas(con), db.visoes(con)
 
     # A ida.
-    assert db.migrar(con) == [14, 15, 16]  # a 0015 vem junto: migrar aplica todas as pendentes
+    assert db.migrar(con) == [14, 15, 16, 17]  # a 0015, a 0016 e a 0017 vêm junto: migrar aplica todas as pendentes
     assert set(novas) <= set(db.tabelas(con)) and set(antigas).isdisjoint(db.tabelas(con))
     assert set(antigas) <= set(db.visoes(con))
     depois = _retrato(con, novas, papel)
@@ -540,6 +541,7 @@ def test_o_banco_novo_nasce_com_a_tabela_da_identidade_no_nome_novo_e_abre_de_no
 
 
 VOLTA_DA_0015 = db.PASTA_MIGRACOES / "volta" / "0015_nome_e_registro_da_receita_discordam.sql"
+TABELA_DA_0016 = "cidades_que_compoem_cada_consorcio"  # a 0016 viaja nesta branch só como arquivo: o leitor dela vem na PR 94
 ANOTACAO_DA_0015 = "nome_e_registro_da_receita_discordam"
 
 
@@ -573,13 +575,13 @@ def test_migracao_0015_vai_e_volta_e_a_anotacao_nasce_vazia_sem_tocar_em_nenhuma
     assert ANOTACAO_DA_0015 not in colunas and len(orgaos) == 2
 
     # A ida.
-    assert db.migrar(con) == [15, 16]  # a 0016 vem junto: migrar aplica todas as pendentes
+    assert db.migrar(con) == [15, 16, 17]  # a 0016 e a 0017 vêm junto: uma cria a tabela das cidades, a outra não muda coluna nem linha
     assert _colunas_de_orgao(con) == colunas + [ANOTACAO_DA_0015]
     depois = [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")]
     assert [linha.pop(ANOTACAO_DA_0015) for linha in depois] == [None, None]  # nasce vazia
     assert depois == orgaos                                                   # o resto de cada linha não mudou
     assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
-    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016]), visoes)
+    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016]), visoes)  # a 0016 veio junto
     for privilegio in ("SELECT", "INSERT", "UPDATE"):
         assert con.execute("SELECT has_column_privilege(%s, 'orgao', %s, %s)",
                            (papel, ANOTACAO_DA_0015, privilegio)).fetchone()[0] is True
@@ -627,7 +629,7 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     assert TABELA_DA_0016 not in tabelas and len(orgaos) == 2
 
     # A ida.
-    assert db.migrar(con) == [16]
+    assert db.migrar(con) == [16, 17]  # a 0017 vem junto: migrar aplica todas as pendentes
     assert (set(db.tabelas(con)), db.visoes(con)) == (set(tabelas) | {TABELA_DA_0016}, visoes)
     assert db.colunas(con, TABELA_DA_0016) == ["cnpj_do_consorcio", "ibge_da_cidade", "de_onde_veio",
                                                "contrato_mais_recente_em", "lido_em"]
@@ -674,3 +676,54 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     assert set(db.tabelas(con)) == set(tabelas) | {TABELA_DA_0016}
     assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0016}").fetchone()[0] == 0
     con.close()
+VOLTA_DA_0017 = db.PASTA_MIGRACOES / "volta" / "0017_associacao_de_municipios.sql"
+TIPO_DA_0017 = "associacao_de_municipios"
+
+
+def _insere_orgao(con, cnpj: str, tipo: str) -> None:
+    with db.escrever(con):
+        con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (%s, '3106200', %s, 'ASSOCIACAO DOS "
+                    "MUNICIPIOS DO VALE', 'pncp')", (cnpj, tipo))
+
+
+def test_migracao_0017_vai_e_volta_e_orgao_tipo_passa_a_aceitar_a_associacao_de_municipios(banco_url, tmp_path):
+    """A 0017 refaz a conferência orgao_tipo_check com o valor associacao_de_municipios. Antes dela o valor é recusado,
+    depois dela entra, o valor inventado continua recusado, e nenhuma linha de orgao nem da publicacao muda. O arquivo
+    de volta regrava a associação como outro e refaz a conferência da versão 16, e a 0017 entra de novo depois dele."""
+    con = _banco_ate_a_versao(banco_url, tmp_path, 16)
+    _base(con)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _insere_orgao(con, "12121212000112", TIPO_DA_0017)
+    colunas = _colunas_de_orgao(con)
+    orgaos = [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")]
+    publicacoes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao")]
+    tabelas, visoes = db.tabelas(con), db.visoes(con)
+
+    # A ida.
+    assert db.migrar(con) == [17]
+    assert _colunas_de_orgao(con) == colunas
+    assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
+    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
+    assert (db.tabelas(con), db.visoes(con)) == (tabelas, visoes)
+    _insere_orgao(con, "12121212000112", TIPO_DA_0017)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _insere_orgao(con, "13131313000113", "associacao")
+    antigos = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio", "autarquia", "outro")
+    for i, tipo in enumerate(antigos):                                        # os nove valores de antes continuam entrando
+        _insere_orgao(con, f"2{i:013d}", tipo)
+    assert con.execute("SELECT count(*) FROM orgao").fetchone()[0] == 11
+    assert con.execute("SELECT count(*) FROM destino").fetchone()[0] >= 0     # a visão destino continua lendo orgao
+
+    # A volta.
+    _roda_o_arquivo(con, VOLTA_DA_0017)
+    assert con.execute("SELECT tipo FROM orgao WHERE cnpj = '12121212000112'").fetchone()[0] == "outro"
+    assert con.execute("SELECT count(*) FROM orgao").fetchone()[0] == 11       # nenhuma linha saiu
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _insere_orgao(con, "14141414000114", TIPO_DA_0017)
+    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
+    assert (db.tabelas(con), db.visoes(con)) == (tabelas, visoes)
+
+    # E a ida de novo, por cima da volta.
+    _roda_o_arquivo(con, db.PASTA_MIGRACOES / "0017_associacao_de_municipios.sql")
+    _insere_orgao(con, "14141414000114", TIPO_DA_0017)
+    assert con.execute("SELECT count(*) FROM orgao WHERE tipo = %s", (TIPO_DA_0017,)).fetchone()[0] == 1

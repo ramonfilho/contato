@@ -58,8 +58,9 @@ data "aws_iam_policy_document" "laco" {
 }
 
 resource "aws_iam_role" "laco" {
-  name               = local.nome_laco
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+  name                 = local.nome_laco
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 resource "aws_iam_role_policy" "laco" {
@@ -175,9 +176,10 @@ data "aws_iam_policy_document" "relogio_assume" {
 }
 
 resource "aws_iam_role" "relogio" {
-  count              = local.com_laco ? 1 : 0
-  name               = "${var.prefixo}-relogio"
-  assume_role_policy = data.aws_iam_policy_document.relogio_assume.json
+  count                = local.com_laco ? 1 : 0
+  name                 = "${var.prefixo}-relogio"
+  assume_role_policy   = data.aws_iam_policy_document.relogio_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 resource "aws_iam_role_policy" "relogio" {

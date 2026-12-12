@@ -1,0 +1,170 @@
+"""Os tetos de permissão da captação (infra/github/teto.tf e a pasta infra/github/tetos).
+
+Entram os três arquivos de teto, com a conta e a região trocadas por valores de teste, e os arquivos do Terraform que
+dão permissão ao papel do GitHub, ao usuário dos agentes e aos papéis da carga.
+Os testes conferem o que dá para conferir sem a conta da AWS: cada teto é um JSON válido e cabe no limite de 6.144
+caracteres da AWS, toda ação que as políticas de hoje usam cabe no teto de quem a usa (o teto não tira nada do que
+já funciona), o teto da publicação nega usuário, chave e a escrita nos próprios tetos, os 7 papéis da carga levam o
+teto dos serviços, e a publicação aplica a pasta infra/github com plano, trava e apply antes da carga.
+O que estes testes não conferem: o plano contra a conta real, que pede o administrador.
+"""
+import json
+import re
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+VINCULO = RAIZ / "infra" / "github"
+CARGA = RAIZ / "carga_mapa" / "terraform"
+LIMITE_DA_AWS = 6144
+# Nomes entre aspas com dois-pontos que são chave de condição ou ação de confiança, e não ação de política.
+NAO_SAO_ACAO = {"iam:PolicyARN", "iam:PassedToService", "iam:PermissionsBoundary", "bedrock:InferenceProfileArn",
+                "servicequotas:service", "s3:prefix", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"}
+
+
+def teto(nome: str) -> dict:
+    texto = (VINCULO / "tetos" / f"{nome}.json.tftpl").read_text(encoding="utf-8")
+    return json.loads(texto.replace("${conta}", "111122223333").replace("${rc}", "us-east-1:111122223333"))
+
+
+def lista(valor) -> list[str]:
+    return [valor] if isinstance(valor, str) else list(valor)
+
+
+def liberadas(documento: dict) -> list[str]:
+    return [acao for bloco in documento["Statement"] if bloco["Effect"] == "Allow" for acao in lista(bloco["Action"])]
+
+
+def negadas_em_tudo(documento: dict) -> list[str]:
+    return [acao for bloco in documento["Statement"]
+            if bloco["Effect"] == "Deny" and bloco.get("Resource") == "*" and "Condition" not in bloco
+            for acao in lista(bloco["Action"])]
+
+
+def acoes_do_terraform(*arquivos: Path) -> set[str]:
+    achadas: set[str] = set()
+    for arquivo in arquivos:
+        achadas |= set(re.findall(r'"([a-z0-9-]+:[A-Za-z*]+)"', arquivo.read_text(encoding="utf-8")))
+    return {acao for acao in achadas if not acao.startswith("aws:") and acao not in NAO_SAO_ACAO}
+
+
+def cabe(acao: str, padroes: list[str]) -> bool:
+    return any(fnmatchcase(acao, padrao) for padrao in padroes)
+
+
+@pytest.mark.parametrize("nome", ["publicacao", "servicos", "agentes"])
+def test_cada_teto_e_json_valido_e_cabe_no_limite_da_aws(nome):
+    documento = teto(nome)
+    assert documento["Version"] == "2012-10-17"
+    assert len(json.dumps(documento, separators=(",", ":"))) < LIMITE_DA_AWS - 200
+    nomes = [bloco["Sid"] for bloco in documento["Statement"]]
+    assert len(nomes) == len(set(nomes)) and all(re.fullmatch(r"[A-Za-z0-9]+", sid) for sid in nomes)
+
+
+def test_o_teto_da_publicacao_nao_tira_nada_do_que_o_papel_ja_faz():
+    padroes = liberadas(teto("publicacao"))
+    fora = sorted(acao for acao in acoes_do_terraform(VINCULO / "main.tf") if not cabe(acao, padroes))
+    assert fora == []
+
+
+def test_o_teto_dos_agentes_nao_tira_nada_do_que_o_perfil_ja_faz():
+    padroes = liberadas(teto("agentes"))
+    fora = sorted(acao for acao in acoes_do_terraform(VINCULO / "agentes.tf") if not cabe(acao, padroes))
+    assert fora == []
+
+
+def test_o_teto_dos_servicos_nao_tira_nada_do_que_os_papeis_da_carga_ja_fazem():
+    padroes = liberadas(teto("servicos"))
+    fora = sorted(acao for acao in acoes_do_terraform(*sorted(CARGA.glob("*.tf"))) if not cabe(acao, padroes))
+    assert fora == []
+
+
+def test_o_teto_da_publicacao_veda_usuario_chave_e_os_proprios_tetos():
+    documento = teto("publicacao")
+    negadas = negadas_em_tudo(documento)
+    for acao in ("iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:DeleteRolePermissionsBoundary",
+                 "iam:PutUserPermissionsBoundary", "iam:CreateOpenIDConnectProvider"):
+        assert cabe(acao, negadas), acao
+    tetos = [bloco for bloco in documento["Statement"]
+             if bloco["Effect"] == "Deny" and bloco.get("Resource") == "arn:aws:iam::111122223333:policy/captacao-teto-*"]
+    assert tetos and "iam:CreatePolicyVersion" in tetos[0]["Action"]
+    # Faturamento, banco (RDS) e rede não estão na lista do que o teto libera, e por isso ficam vedados.
+    for acao in ("billing:GetBillingData", "ce:GetCostAndUsage", "rds:ModifyDBInstance",
+                 "ec2:AuthorizeSecurityGroupIngress", "organizations:LeaveOrganization"):
+        assert not cabe(acao, liberadas(documento)), acao
+
+
+def test_politica_em_papel_e_em_usuario_so_passa_com_o_teto():
+    blocos = {bloco["Sid"]: bloco for bloco in teto("publicacao")["Statement"]}
+    papel = blocos["PapelComTeto"]
+    assert papel["Condition"]["ArnNotEquals"]["iam:PermissionsBoundary"].endswith("policy/captacao-teto-dos-servicos")
+    assert {"iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"} <= set(papel["Action"])
+    usuario = blocos["UsuarioComTeto"]
+    assert usuario["Condition"]["ArnNotEquals"]["iam:PermissionsBoundary"].endswith("policy/captacao-teto-dos-agentes")
+    assert blocos["SoOUsuarioDosAgentes"]["NotResource"].endswith("user/agentes-captacao")
+
+
+def test_o_teto_dos_servicos_e_o_dos_agentes_nao_escrevem_no_iam():
+    for nome in ("servicos", "agentes"):
+        escrita = [acao for acao in liberadas(teto(nome)) if acao.startswith("iam:")]
+        assert sorted(escrita) == ["iam:Get*", "iam:List*", "iam:PassRole"], nome
+
+
+def test_a_loja_da_aws_so_entra_no_teto_dos_agentes_e_so_pelo_bedrock():
+    """A assinatura de modelo na loja da AWS (AWS Marketplace) fica só no teto dos agentes, presa ao pedido do Bedrock."""
+    for nome in ("publicacao", "servicos"):
+        assert not [acao for acao in liberadas(teto(nome)) if acao.startswith("aws-marketplace:")], nome
+    blocos = [bloco for bloco in teto("agentes")["Statement"]
+              if bloco["Effect"] == "Allow" and any(acao.startswith("aws-marketplace:") for acao in lista(bloco["Action"]))]
+    assert len(blocos) == 1
+    assert sorted(blocos[0]["Action"]) == ["aws-marketplace:Subscribe", "aws-marketplace:Unsubscribe",
+                                           "aws-marketplace:ViewSubscriptions"]
+    assert blocos[0]["Condition"] == {"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}}
+
+
+def test_a_cota_so_entra_no_teto_dos_agentes_e_o_pedido_de_aumento_so_do_bedrock():
+    """O Service Quotas (a cota de cada serviço na conta) fica só no teto dos agentes: o pedido de aumento preso ao
+    serviço bedrock, e as leituras que não aceitam essa chave numa declaração só de leitura, sem condição."""
+    for nome in ("publicacao", "servicos"):
+        assert not [acao for acao in liberadas(teto(nome)) if acao.startswith("servicequotas:")], nome
+    blocos = [bloco for bloco in teto("agentes")["Statement"]
+              if bloco["Effect"] == "Allow" and any(acao.startswith("servicequotas:") for acao in lista(bloco["Action"]))]
+    assert sorted(bloco["Sid"] for bloco in blocos) == ["CotaDeQualquerServicoSoLer", "CotaDoBedrockLerEPedir"]
+    pede, le = (next(bloco for bloco in blocos if bloco["Sid"] == sid)
+                for sid in ("CotaDoBedrockLerEPedir", "CotaDeQualquerServicoSoLer"))
+    assert sorted(pede["Action"]) == ["servicequotas:GetServiceQuota",
+                                      "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota",
+                                      "servicequotas:RequestServiceQuotaIncrease"]
+    assert pede["Condition"] == {"StringEquals": {"servicequotas:service": "bedrock"}}
+    assert len(le["Action"]) == 6 and "Condition" not in le
+    assert all(re.fullmatch(r"servicequotas:(List|Get)[A-Za-z]+", acao) for acao in le["Action"])
+    assert not any("RequestServiceQuotaIncrease" in acao for acao in le["Action"])
+
+
+def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
+    papeis = 0
+    for arquivo in sorted(CARGA.glob("*.tf")):
+        texto = arquivo.read_text(encoding="utf-8")
+        for inicio in [m.start() for m in re.finditer(r'resource "aws_iam_role" "', texto)]:
+            bloco = texto[inicio:texto.index("\n}\n", inicio)]
+            assert "permissions_boundary = local.teto_dos_servicos" in bloco, f"{arquivo.name}: {bloco[:60]}"
+            papeis += 1
+    assert papeis == 7
+    principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
+    assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
+    assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")
+
+
+def test_a_publicacao_aplica_o_vinculo_com_plano_trava_e_apply_antes_da_carga():
+    workflow = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    inicio = workflow.index("- name: terraform init do vínculo e das permissões (infra/github)")
+    carga = workflow.index("- name: terraform init (estado no bucket do S3)")
+    assert inicio < carga
+    trecho = workflow[inicio:carga]
+    plano = trecho.index("terraform plan -input=false")
+    trava = trecho.index("python3 scripts/aws/trava_destruicao.py infra/github/plano.json")
+    apply = trecho.index("terraform apply -input=false")
+    assert plano < trava < apply and "plano.tfplan" in trecho[apply:apply + 120]
+    assert trecho.count("working-directory: infra/github") == 3
