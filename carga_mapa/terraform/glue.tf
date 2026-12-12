@@ -43,8 +43,9 @@ data "aws_iam_policy_document" "glue_assume" {
 }
 
 resource "aws_iam_role" "glue" {
-  name               = "${local.nome_glue}-glue"
-  assume_role_policy = data.aws_iam_policy_document.glue_assume.json
+  name                 = "${local.nome_glue}-glue"
+  assume_role_policy   = data.aws_iam_policy_document.glue_assume.json
+  permissions_boundary = local.teto_dos_servicos
 }
 
 # A política gerenciada do serviço dá o log em /aws-glue/* e o que o Glue usa para subir o job.

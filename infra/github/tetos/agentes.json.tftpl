@@ -1,0 +1,37 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OQueOPerfilJaTinhaEALeituraDoProjeto",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:*", "scheduler:*", "ses:*", "s3:*", "logs:*", "cloudwatch:*",
+        "ssm:DescribeParameters", "ssm:GetParameter*", "ssm:PutParameter", "ssm:DeleteParameter",
+        "ssm:AddTagsToResource", "ssm:ListTagsForResource",
+        "rds:Describe*", "rds:ListTagsForResource", "rds:ModifyDBInstance",
+        "ec2:Describe*", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:RevokeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress",
+        "ec2:CreateTags", "pricing:*", "cloudtrail:LookupEvents",
+        "sns:Get*", "sns:List*", "events:Describe*", "events:List*", "ecs:Describe*", "ecs:List*", "ecs:RunTask",
+        "ecr:Describe*", "ecr:List*", "glue:Get*", "glue:StartJobRun", "airflow-serverless:Get*",
+        "airflow-serverless:List*", "airflow-serverless:StartWorkflowRun",
+        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*",
+        "iam:Get*", "iam:List*", "iam:PassRole", "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NuncaUsuariosChavesCobrancaEnvio",
+      "Effect": "Deny",
+      "Action": [
+        "iam:*User*", "iam:*AccessKey*", "iam:*LoginProfile*", "iam:*Password*", "iam:*MFADevice*",
+        "iam:*SSHPublicKey*", "iam:*ServiceSpecificCredential*", "iam:*SigningCertificate*", "aws-portal:*",
+        "account:*", "billing:*", "payments:*", "tax:*", "invoicing:*", "purchase-orders:*",
+        "consolidatedbilling:*", "cur:*", "ce:*", "budgets:*", "freetier:*", "ses:SendEmail", "ses:SendRawEmail",
+        "ses:SendBulkEmail", "ses:SendTemplatedEmail", "ses:SendBulkTemplatedEmail",
+        "ses:SendCustomVerificationEmail"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

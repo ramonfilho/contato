@@ -1,8 +1,9 @@
 # O vínculo entre o GitHub e a AWS
 
 Esta pasta é um Terraform à parte. Ela cria as três peças que deixam o GitHub publicar na AWS sem senha nem chave
-guardada, e só roda no Mac, com login de administrador. O workflow de publicação
-(`.github/workflows/publica.yml`) não aplica esta pasta e não alcança nada do que ela cria.
+guardada. Até a PR de 11/12/2026 ela só rodava no Mac, com login de administrador. Depois que o administrador
+aplicar essa PR uma vez (seção "Os tetos", no fim), o workflow de publicação
+(`.github/workflows/publica.yml`) passa a aplicar esta pasta a cada publicação, por baixo de um teto de permissão.
 
 ## O que ela cria
 
@@ -135,3 +136,44 @@ export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && cd
 O plano deve mostrar 2 recursos a criar (a política e o anexo dela ao usuário) e nenhum a mudar ou destruir, e o Terraform pede o "yes" antes de aplicar.
 O primeiro passo do agente depois disso é a lista (`aws bedrock list-inference-profiles --profile agentes`), para
 trocar na variável o identificador que não existir.
+
+## Os tetos (11/12/2026)
+
+Um teto de permissão (permissions boundary) é uma política que a AWS confere por cima de todas as outras: a
+permissão só vale quando está na política E no teto. O arquivo `teto.tf` cria três tetos, com o texto na pasta
+`tetos/`, e o administrador os aplica uma vez. Depois disso a publicação aplica esta pasta sozinha, e toda mudança de
+permissão passa por PR, CI e publicação.
+
+| Teto | Em quem fica | O que deixa | O que veda |
+|---|---|---|---|
+| `captacao-teto-da-publicacao` | O papel `github-publica-captacao` | Os serviços que a captação usa (funções, relógio, regras de evento, tópico de aviso, bucket, registro, alarme, contêiner, imagem, Glue, Airflow, chamada ao modelo de linguagem e papéis e políticas do projeto), em recurso com nome `carga-mapa-*`, `contato-*` ou `captacao-*`. | Criar ou mudar usuário, chave de acesso, senha, grupo e provedor de login. Faturamento, banco (RDS) e rede, que nem entram na lista. Mudar a própria confiança, tirar um teto ou escrever nos tetos. Escrever política em papel ou em usuário que não tenha teto. |
+| `captacao-teto-dos-servicos` | Os 7 papéis `carga-mapa-*` (no `carga_mapa/terraform`) | O que uma peça da carga faz quando roda: registro, bucket, chamar função, ler parâmetro, rodar tarefa e job, publicar aviso, interface de rede da função e chamada ao modelo de linguagem. | Qualquer escrita no IAM. Entregar a um serviço um papel de fora do projeto. |
+| `captacao-teto-dos-agentes` | O usuário `agentes-captacao` | O que o perfil já fazia em 11/12/2026, mais a leitura das peças da carga, a chamada ao modelo de linguagem e o disparo da carga (tarefa, job e fluxo). | Usuário, chave, senha, faturamento e envio de e-mail, como a política antiga dele já vedava. Qualquer escrita no IAM. |
+
+O que muda na prática:
+
+1. Permissão nova para o perfil `agentes` é uma PR no `agentes.tf`. A publicação aplica, e a AWS corta o que passar
+   do teto dos agentes.
+2. Permissão nova para o próprio papel da publicação é uma PR no `main.tf` (a política `cercado` ou as outras três).
+   A publicação aplica, e a AWS corta o que passar do teto da publicação.
+3. Papel novo da carga nasce com `permissions_boundary = local.teto_dos_servicos`. Sem essa linha a AWS recusa a
+   criação e a política dele.
+4. Mudança num arquivo da pasta `tetos/` para a publicação com acesso negado, de propósito. Subir um teto é decisão
+   do administrador, com `terraform apply` no Mac.
+
+Quem funde uma PR na branch principal passa a decidir, sozinho, qualquer permissão do papel e do perfil `agentes`
+que caiba no teto. O teto é o que o administrador concede de uma vez.
+
+O comando único do administrador, de dentro da sala desta PR, antes do merge:
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-aplica-vinculo-com-teto/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply
+```
+
+O plano esperado tem 1 recurso a importar (o usuário `agentes-captacao`), 5 a criar (os três tetos, a política
+`cercado` e o anexo dela ao papel), 2 a mudar (o teto no papel e o teto no usuário) e nenhum a destruir. O Terraform
+pede o "yes" antes de aplicar. Plano diferente disso: responder "no" e devolver a saída à sessão.
+
+O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
+`terraform validate` passou nas duas pastas, e `tests/test_teto_de_permissoes.py` confere que cada teto cabe no
+limite de 6.144 caracteres da AWS e libera toda ação que as políticas de hoje usam.

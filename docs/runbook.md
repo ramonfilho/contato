@@ -236,6 +236,11 @@ publicação do dia a dia:
 4. Aplicar no `carga_mapa/terraform` uma mudança que o papel do GitHub não alcança: rede, configuração de bucket
    ou de repositório de imagem, e os 6 recursos do `glue.tf` com `-target`.
 
+Depois que o administrador aplicar os tetos de permissão uma vez (`infra/github/README.md`, seção "Os tetos"), os
+casos 1 e 2 e a criação de bucket, tópico, repositório de imagem e job do caso 4 passam a sair por PR e
+publicação. Continuam com o administrador: subir um teto, a rede, o banco por fora da função da migração, a senha
+do dono do banco (caso 3) e declaração ou formulário que a AWS ou um fornecedor pede em nome da conta.
+
 O que o perfil `agentes` lê desde 11/12/2026, quando a política `agentes-leitura-da-carga` (PR 80,
 `infra/github/agentes.tf`) foi aplicada no usuário `agentes-captacao`: os atributos e as inscrições do tópico
 `carga-mapa-alerta` (SNS), a definição de tarefa, os clusters e as tarefas do ECS, as imagens e os repositórios do
