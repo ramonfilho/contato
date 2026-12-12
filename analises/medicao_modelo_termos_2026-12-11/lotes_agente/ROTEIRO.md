@@ -131,6 +131,15 @@ As frases do Ramon que mandam na decisão:
   tem nosso sistema), mas com prioridade baixa." Por isso módulo é resposta própria, e nunca se soma a produto nosso.
 - Serviço feito por pessoas (12/12/2026): "serviços feitos por pessoa entram no nosso alvo, só que com prioridade mais
   baixa". Também é resposta própria, separada de fora.
+- Curso de IA (12/12/2026 às 16:41:43): "IA só conta quando for o tema principal." e "Se o curso de A para
+  microempreendedores estiver dentro de algum contrato público, então é dentro." O "curso de A" é o transcritor de voz
+  escrevendo "curso de IA". No produto `treino_ia`, o curso, o treinamento, a palestra ou o evento em que a IA é um
+  tema entre outros, ou em que outro assunto é o tema principal, vai como `outro`. O curso de IA para
+  microempreendedores que está dentro de um contrato público vai como `curso`, mesmo sem servidor na turma. Quando o
+  título junta a IA a outra tarefa ("pesquisa de preços com uso de IA", "ETP e TR com IA") e não diz qual das duas é o
+  tema principal, a linha fica em `curso` com `"duvida": true`, até a palavra dele. As duas frases valem só para curso
+  e treinamento até ele dizer se valem também para sistema que traz IA como recurso. Esses limites são leitura do
+  agente de 12/12, mudável com a palavra dele.
 
 ## 6. O formato da resposta, e como gravar
 
