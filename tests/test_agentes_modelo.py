@@ -3,7 +3,8 @@
 Entrada: o texto de infra/github/agentes.tf.
 O que acontece: o teste lê o bloco da política agentes-modelo-de-linguagem e a variável dos modelos.
 Saída: reprova a política que chame qualquer modelo (recurso "*" ou ação com curinga na chamada), a parte da lista que
-ganhe ação que não seja leitura, e o modelo escrito com curinga na variável.
+ganhe ação que não seja leitura, o modelo escrito com curinga na variável, e a assinatura do modelo na loja da AWS
+(AWS Marketplace) que não esteja presa ao pedido feito pelo Bedrock.
 """
 import re
 from pathlib import Path
@@ -30,8 +31,19 @@ def test_a_politica_e_gerenciada_e_nao_em_linha():
     assert "aws_iam_policy.agentes_modelo_de_linguagem.arn" in anexo
 
 
-def test_a_politica_tem_as_tres_declaracoes():
-    assert set(_declaracoes()) == {"ListaDosModelos", "ChamadaPeloPerfilDeInferencia", "ChamadaNoModeloSoPeloPerfil"}
+def test_a_politica_tem_as_quatro_declaracoes():
+    assert set(_declaracoes()) == {"ListaDosModelos", "ChamadaPeloPerfilDeInferencia", "ChamadaNoModeloSoPeloPerfil",
+                                   "AssinaturaDoModeloSoPeloBedrock"}
+
+
+def test_a_assinatura_do_modelo_so_passa_pelo_bedrock():
+    """As ações da loja da AWS só valem quando o pedido chega à loja pelo Bedrock (a primeira chamada a um modelo)."""
+    texto = _declaracoes()["AssinaturaDoModeloSoPeloBedrock"]
+    acoes = re.search(r"Action\s*=\s*\[([^\]]*)\]", texto).group(1)
+    assert set(re.findall(r'"([^"]+)"', acoes)) == {"aws-marketplace:Subscribe", "aws-marketplace:ViewSubscriptions",
+                                                    "aws-marketplace:Unsubscribe"}
+    assert re.search(r'Condition\s*=\s*\{\s*StringEquals\s*=\s*\{\s*"aws:CalledViaLast"\s*=\s*"bedrock\.amazonaws\.com"\s*\}\s*\}',
+                     texto)
 
 
 def test_a_chamada_so_alcanca_modelo_nomeado():

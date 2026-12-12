@@ -112,6 +112,18 @@ def test_o_teto_dos_servicos_e_o_dos_agentes_nao_escrevem_no_iam():
         assert sorted(escrita) == ["iam:Get*", "iam:List*", "iam:PassRole"], nome
 
 
+def test_a_loja_da_aws_so_entra_no_teto_dos_agentes_e_so_pelo_bedrock():
+    """A assinatura de modelo na loja da AWS (AWS Marketplace) fica só no teto dos agentes, presa ao pedido do Bedrock."""
+    for nome in ("publicacao", "servicos"):
+        assert not [acao for acao in liberadas(teto(nome)) if acao.startswith("aws-marketplace:")], nome
+    blocos = [bloco for bloco in teto("agentes")["Statement"]
+              if bloco["Effect"] == "Allow" and any(acao.startswith("aws-marketplace:") for acao in lista(bloco["Action"]))]
+    assert len(blocos) == 1
+    assert sorted(blocos[0]["Action"]) == ["aws-marketplace:Subscribe", "aws-marketplace:Unsubscribe",
+                                           "aws-marketplace:ViewSubscriptions"]
+    assert blocos[0]["Condition"] == {"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}}
+
+
 def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
     papeis = 0
     for arquivo in sorted(CARGA.glob("*.tf")):

@@ -21,6 +21,13 @@
       "Resource": "*"
     },
     {
+      "Sid": "AssinaModeloSoPeloBedrock",
+      "Effect": "Allow",
+      "Action": ["aws-marketplace:Subscribe", "aws-marketplace:ViewSubscriptions", "aws-marketplace:Unsubscribe"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}}
+    },
+    {
       "Sid": "NuncaUsuariosChavesCobrancaEnvio",
       "Effect": "Deny",
       "Action": [

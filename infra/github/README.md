@@ -117,6 +117,7 @@ termos de busca acham.
 | `ListaDosModelos` | Ler a lista dos modelos e dos perfis de inferência do Bedrock na região da conta, e se a conta já tem cada modelo liberado. |
 | `ChamadaPeloPerfilDeInferencia` | Chamar os modelos da variável `modelos_do_agente` pelo perfil de inferência dos Estados Unidos (o endereço que começa com `us.`). |
 | `ChamadaNoModeloSoPeloPerfil` | A mesma chamada, no modelo para onde o perfil entrega o pedido, só quando o pedido veio por um desses perfis. |
+| `AssinaturaDoModeloSoPeloBedrock` | As três ações da loja da AWS (AWS Marketplace) que a primeira chamada a um modelo de terceiro exige, só quando o pedido chega à loja pelo Bedrock (12/12/2026, seção "A assinatura do modelo de linguagem na loja da AWS"). |
 
 A variável nasce com dois modelos: o Claude Haiku 4.5 e o Claude Sonnet 4.5. Nenhum outro modelo passa, e a política
 não tem a chamada com resposta em pedaços nem a criação de recurso.
@@ -148,7 +149,7 @@ permissão passa por PR, CI e publicação.
 |---|---|---|---|
 | `captacao-teto-da-publicacao` | O papel `github-publica-captacao` | Os serviços que a captação usa (funções, relógio, regras de evento, tópico de aviso, bucket, registro, alarme, contêiner, imagem, Glue, Airflow, chamada ao modelo de linguagem e papéis e políticas do projeto), em recurso com nome `carga-mapa-*`, `contato-*` ou `captacao-*`. | Criar ou mudar usuário, chave de acesso, senha, grupo e provedor de login. Faturamento, banco (RDS) e rede, que nem entram na lista. Mudar a própria confiança, tirar um teto ou escrever nos tetos. Escrever política em papel ou em usuário que não tenha teto. |
 | `captacao-teto-dos-servicos` | Os 7 papéis `carga-mapa-*` (no `carga_mapa/terraform`) | O que uma peça da carga faz quando roda: registro, bucket, chamar função, ler parâmetro, rodar tarefa e job, publicar aviso, interface de rede da função e chamada ao modelo de linguagem. | Qualquer escrita no IAM. Entregar a um serviço um papel de fora do projeto. |
-| `captacao-teto-dos-agentes` | O usuário `agentes-captacao` | O que o perfil já fazia em 11/12/2026, mais a leitura das peças da carga, a chamada ao modelo de linguagem e o disparo da carga (tarefa, job e fluxo). | Usuário, chave, senha, faturamento e envio de e-mail, como a política antiga dele já vedava. Qualquer escrita no IAM. |
+| `captacao-teto-dos-agentes` | O usuário `agentes-captacao` | O que o perfil já fazia em 11/12/2026, mais a leitura das peças da carga, a chamada ao modelo de linguagem, o disparo da carga (tarefa, job e fluxo) e, desde 12/12/2026, a assinatura de modelo na loja da AWS, só quando o pedido chega pelo Bedrock. | Usuário, chave, senha, faturamento e envio de e-mail, como a política antiga dele já vedava. Qualquer escrita no IAM. |
 
 O que muda na prática:
 
@@ -173,6 +174,38 @@ export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 
 O plano esperado tem 1 recurso a importar (o usuário `agentes-captacao`), 5 a criar (os três tetos, a política
 `cercado` e o anexo dela ao papel), 2 a mudar (o teto no papel e o teto no usuário) e nenhum a destruir. O Terraform
 pede o "yes" antes de aplicar. Plano diferente disso: responder "no" e devolver a saída à sessão.
+
+Esse comando foi rodado em 11/12/2026 às 21:36.
+
+## A assinatura do modelo de linguagem na loja da AWS (12/12/2026)
+
+O primeiro uso de um modelo de terceiro no Bedrock aceita, em nome da conta, a oferta dele no AWS Marketplace (a loja
+da AWS). A AWS exige de quem faz essa primeira chamada as ações `aws-marketplace:Subscribe` e
+`aws-marketplace:ViewSubscriptions`, e a documentação do Bedrock pede também a `aws-marketplace:Unsubscribe`. Em
+11/12/2026 às 21:38 a chamada mínima do perfil `agentes` ao Claude Haiku 4.5 voltou negada por falta delas, e os
+tetos aplicados naquele dia não as listavam.
+
+O teto dos agentes e a política `agentes-modelo-de-linguagem` ganharam as três ações, presas à condição
+`aws:CalledViaLast = bedrock.amazonaws.com`: a ação só vale quando o pedido chega à loja pelo Bedrock. É a mesma
+trava da política gerenciada `AmazonBedrockLimitedAccess`, da AWS, lida em 12/12/2026 em
+https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonBedrockLimitedAccess.html (a da AWS aceita
+também o endereço `bedrock-mantle.amazonaws.com`, que a captação não usa e ficou de fora). O perfil não assina nada
+direto na loja. A chamada continua presa aos modelos da variável `modelos_do_agente`, então modelo novo é uma PR
+nessa variável, sem comando do administrador.
+
+O teto da publicação e o teto dos serviços não mudaram. Subir o teto dos agentes é ato do administrador, e a
+publicação é barrada de escrever nos tetos. Por isso o comando abaixo roda antes de esta PR ser publicada: publicada
+antes dele, a publicação para com acesso negado na mudança do teto.
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/publicacao-aplica-vinculo-com-teto/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply && aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-haiku-4-5-20251001-v1:0 --messages '[{"role":"user","content":[{"text":"Responda só: ok"}]}]' --inference-config maxTokens=5 --query 'output.message.content[0].text' --output text
+```
+
+O plano esperado tem 2 recursos a mudar (o teto `captacao-teto-dos-agentes` e a política
+`agentes-modelo-de-linguagem`, cada um com uma versão nova), nenhum a criar e nenhum a destruir. O Terraform pede o
+"yes". Plano diferente disso: responder "no" e devolver a saída à sessão. A última parte do comando é a primeira
+chamada ao Claude Haiku 4.5, feita pelo administrador, que assina o modelo para a conta. A resposta esperada é "ok".
+Se vier aviso de assinatura em andamento, a AWS pede até 15 minutos e só essa última parte roda de novo.
 
 O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
 `terraform validate` passou nas duas pastas, e `tests/test_teto_de_permissoes.py` confere que cada teto cabe no
