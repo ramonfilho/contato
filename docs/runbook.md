@@ -298,22 +298,22 @@ senha. O usuário restrito da função (`contato_lambda`) é membro dele, e a tr
 Enquanto o papel não existe no banco, a resposta traz `"papel": "contato_lambda"` e a consulta conta só com as travas
 da tabela acima.
 
-### Criar o papel só de leitura (uma vez, pelo administrador)
+### O papel só de leitura é refeito a cada publicação
 
 Quem cria o papel é o dono do banco, pela operação `papel_de_consulta` da função `carga-mapa-migracao`
-(`carga_mapa/permissoes.py`, função `aplicar_consulta`). A publicação não chama essa operação. O comando roda uma vez,
-com o perfil do administrador, depois de a PR do papel entrar na `main` e ser publicada:
+(`carga_mapa/permissoes.py`, função `aplicar_consulta`). Desde 11/12/2026 a publicação chama essa operação no último
+passo dela (`.github/workflows/publica.yml`, passo "papel só de leitura da consulta livre"), depois da migração e do
+pacote novo da função do banco. Nenhum comando de administrador entra nesse caminho, porque o papel
+`github-publica-captacao` já chama a função da migração desde 08/12/2026.
 
-```bash
-export AWS_PROFILE=ramon-admin && aws login --remote --profile ramon-admin && aws lambda invoke --profile ramon-admin --region us-east-1 --function-name arn:aws:lambda:us-east-1:205138673153:function:carga-mapa-migracao --cli-binary-format raw-in-base64-out --payload '{"op": "papel_de_consulta"}' /tmp/papel_de_consulta.json >/dev/null && cat /tmp/papel_de_consulta.json
-```
-
-A resposta certa traz `"ok": true`, `"criado": true`, `"membro": "contato_lambda"`, a lista `leitura` com as 10 tabelas
-(`leitura_fonte`, `meta`, `municipio`, `orgao`, `pessoa`, `porta`, `publicacao`, `publicacao_produto`, `runs` e
-`schema_version`) e as 2 visões (`calendario_cidade` e `heartbeat`) que o papel lê, e `"fora": ["destino"]`. O banco tem 10
-tabelas desde a migração 0013, de 11/12/2026. Rodar de novo refaz as concessões do zero: a tabela nova
-entra na leitura, e a que passar a ser bloqueada sai. Se a resposta trouxer `permission denied to create role`, o
-dono do banco (`contato_admin`) não pode criar papel, e o papel precisa nascer pelo usuário mestre do RDS antes.
+A resposta certa, que aparece no log e no resumo da rodada de publicação, traz `"ok": true`, `"membro":
+"contato_lambda"`, a lista `leitura` com as 10 tabelas (`leitura_fonte`, `meta`, `municipio`, `orgao`, `pessoa`,
+`porta`, `publicacao`, `publicacao_produto`, `runs` e `schema_version`) e as 2 visões (`calendario_cidade` e
+`heartbeat`) que o papel lê, e `"fora": ["destino"]`. O campo `criado` vem `true` só na publicação em que o papel
+nasce. Cada publicação refaz as concessões do zero: a tabela nova entra na leitura, e a que passar a ser bloqueada
+sai. A publicação fica vermelha quando a resposta vem com `"ok": false` ou quando a visão `destino` aparece na
+leitura. Se o erro for `permission denied to create role`, o dono do banco (`contato_admin`) não pode criar papel, e
+o papel precisa nascer pelo usuário mestre do RDS antes.
 
 Para conferir depois, com o perfil `agentes`: a consulta `SELECT current_user AS papel` pela `consulta.ler` devolve
 `contato_consulta` na linha e no campo `papel` da resposta.
