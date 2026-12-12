@@ -8,7 +8,7 @@ Uso:
     config.segredo(cfg, "banco_url")     # a URL do Postgres (db.url_da_config faz o mesmo)
 
 O banco não tem caminho no TOML desde a fase 2 do porte para Postgres (05/11/2026): a URL de conexão é o
-segredo banco_url, e a pausa da instância mora na tabela meta (db.pausado, db.pausar, db.retomar).
+segredo banco_url, e a pausa da instância mora na tabela identidade_do_banco_e_ponto_de_parada_de_cada_fonte (db.pausado, db.pausar, db.retomar).
 O TOML guarda caminhos (logs, backup, perfil do navegador), janela de horário, tetos, uf, palavras
 barradas e, na seção [segredos], só o NOME da variável que carrega cada segredo. O valor vem de /etc/contato/<instancia>.env no
 servidor (EnvironmentFile= do systemd) ou do Keychain do Mac, gravado uma vez com

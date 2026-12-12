@@ -350,7 +350,7 @@ def test_carregar_a_fixture_liga_cada_secretario_a_cidade(novo_banco_url, tmp_pa
     assert (abaete["ibge"], abaete["data_ato"], abaete["cargo_ate"]) == (ABAETE, None, None)
     assert sum(p["ibge"] == RIO_POMBA for p in pessoas.values()) == SECRETARIOS_RIO_POMBA
     assert all((p["ibge"] is None) != (p["cnpj_orgao"] is None) for p in pessoas.values())
-    meta = dict(con.execute("SELECT chave, valor FROM meta WHERE chave LIKE 'dom_amm.%'").fetchall())
+    meta = dict(con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE 'dom_amm.%'").fetchall())
     assert meta == {"dom_amm.ultima_data": "2026-10-16", "dom_amm.materias_lidas": "4",
                     "dom_amm.secretarios_no_banco": str(SECRETARIOS_NA_FIXTURE)}
     con.close()
@@ -423,7 +423,7 @@ def test_pasta_sem_coleta_pula_sem_marca(novo_banco_url, tmp_path):
     venda = _banco(novo_banco_url())
     assert dom_amm.ler_materias(tmp_path) is None
     assert "pulada" in dom_amm.carregar(venda, "venda", dom_amm.ler_materias(tmp_path))
-    assert venda.execute("SELECT COUNT(*) FROM meta WHERE chave LIKE 'dom_amm.%'").fetchone()[0] == 0
+    assert venda.execute("SELECT COUNT(*) FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE 'dom_amm.%'").fetchone()[0] == 0
     venda.close()
 
 
@@ -443,7 +443,7 @@ def test_carga_fontes_le_o_dom_amm_a_partir_de_desde(novo_banco_url, tmp_path, c
     assert resultado() == {}
     con = db.conectar("venda", banco)
     assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'dom_amm'").fetchone()[0] == SECRETARIOS_NA_FIXTURE
-    assert con.execute("SELECT COUNT(*) FROM runs WHERE job = 'carga_fontes' AND estado = 'ok'").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_fontes' AND estado = 'ok'").fetchone()[0] == 2
     con.close()
 
 
@@ -610,7 +610,7 @@ def test_tabela_municipio_vazia_pula_sem_marca(novo_banco_url, tmp_path):
     venda = db.conectar("venda", novo_banco_url())
     resultado = dom_amm.carregar(venda, "venda", dom_amm.ler_materias(PASTA))
     assert "pulada" in resultado and "--fonte ibge" in resultado["pulada"]
-    assert venda.execute("SELECT COUNT(*) FROM meta WHERE chave LIKE 'dom_amm.%'").fetchone()[0] == 0
+    assert venda.execute("SELECT COUNT(*) FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE 'dom_amm.%'").fetchone()[0] == 0
     assert venda.execute("SELECT COUNT(*) FROM pessoa").fetchone()[0] == 0
     venda.close()
 
@@ -622,7 +622,7 @@ def test_ler_materias_entrega_uma_por_vez(novo_banco_url, tmp_path):
     assert list(dom_amm.ler_materias(PASTA, "2026-10-17")) == []
     con = _banco(novo_banco_url())
     dom_amm.carregar(con, "venda", dom_amm.ler_materias(PASTA, ate="2026-10-16"))
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'dom_amm.ultima_data'").fetchone()[0] == "2026-10-16"
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'dom_amm.ultima_data'").fetchone()[0] == "2026-10-16"
     con.close()
 
 

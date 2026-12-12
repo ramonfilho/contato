@@ -49,7 +49,7 @@ class Eleicao:
 
     @property
     def fonte(self) -> str:
-        """O valor de pessoa.fonte, de porta.origem e da marca em meta: tse_2024, tse_2022."""
+        """O valor de pessoa.fonte, de forma_de_contato.origem e da marca em identidade_do_banco_e_ponto_de_parada_de_cada_fonte: tse_2024, tse_2022."""
         return f"tse_{self.ano}"
 
     @property
@@ -376,7 +376,7 @@ def carregar(con: db.Conexao, instancia: str, candidatos: dict[str, dict], links
             else:
                 vistas.add((pessoa_id, link["canal"], link["endereco"]))
                 con.execute(
-                    "INSERT INTO porta (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s) "
+                    "INSERT INTO forma_de_contato (pessoa_id, canal, endereco, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (pessoa_id, canal, endereco) WHERE pessoa_id IS NOT NULL DO UPDATE SET "
                     "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",
                     (pessoa_id, link["canal"], link["endereco"], eleicao.fonte, link["url"], agora),

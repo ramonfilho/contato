@@ -8,13 +8,13 @@ Processamento: contato/fontes/portal_prefeitura.py. Para cada prefeitura sem sit
 endereços em ordem (www.<cidade>.mg.gov.br, <cidade>.mg.gov.br, as variações sem conectivo, com hífen, prefeitura<cidade>,
 pm<cidade> e <cidade>.com.br), acha a página de secretarias e a de contato e extrai nome, pasta, telefone, e-mail,
 WhatsApp e formulário. Cada site tem pausa de 1 segundo entre pedidos e limite de tempo. O site que bloqueia (401, 403,
-429 ou página de desafio) fica registrado como bloqueado em meta e não é tentado de novo. A prefeitura em que nenhum
-endereço abriu ganha o dia e o motivo em meta (portal_prefeitura.tentativa.<cnpj>) e, na rodada seguinte, é tentada
+429 ou página de desafio) fica registrado como bloqueado em identidade_do_banco_e_ponto_de_parada_de_cada_fonte e não é tentado de novo. A prefeitura em que nenhum
+endereço abriu ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (portal_prefeitura.tentativa.<cnpj>) e, na rodada seguinte, é tentada
 depois de todas as outras, para não gastar o --max-orgaos na frente das que ainda não foram lidas. A página que a regra não leu
 vai ao Haiku 5.5 num trecho de 2 KB, salvo com --sem-modelo, sem a chave anthropic da instância ou com o gestor de
 limite fechado.
 Saída: orgao.site e orgao.horario_atendimento, uma pessoa por titular (fonte portal, com o órgão e sem ibge), as portas
-(origem site_prefeitura), já com ordem porque o job está em levantamento.JOBS_DE_CAPTURA, e uma linha em runs com os
+(origem site_prefeitura), já com ordem porque o job está em levantamento.JOBS_DE_CAPTURA, e uma linha em historico_de_execucao_dos_programas_com_custo_e_erro com os
 tokens e o custo do modelo. O partido não roda este job: o titular de
 secretaria é agente público, e o partido não carrega agente público (contato/envio.py).
 """
@@ -31,13 +31,13 @@ NOME = "carga_portal_prefeitura"
 
 
 def gravar_uso_modelo(con, uso: portal_prefeitura.UsoModelo) -> None:
-    """Os tokens e o custo do modelo vão na linha 'rodando' deste job em runs, que o molde fecha depois."""
+    """Os tokens e o custo do modelo vão na linha 'rodando' deste job em historico_de_execucao_dos_programas_com_custo_e_erro, que o molde fecha depois."""
     if not uso.chamadas:
         return
     with db.escrever(con):
         con.execute(
-            "UPDATE runs SET modelo = %s, tokens_entrada = %s, tokens_saida = %s, custo_usd = %s "
-            "WHERE id = (SELECT max(id) FROM runs WHERE job = %s AND estado = 'rodando')",
+            "UPDATE historico_de_execucao_dos_programas_com_custo_e_erro SET modelo = %s, tokens_entrada = %s, tokens_saida = %s, custo_usd = %s "
+            "WHERE id = (SELECT max(id) FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = %s AND estado = 'rodando')",
             (portal_prefeitura.MODELO, uso.tokens_entrada, uso.tokens_saida, uso.custo_usd, NOME),
         )
 
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None, *, rede: portal_prefeitura.Rede | None =
                 rede=rede, uso=uso, **injetados,
             )
         finally:
-            gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em runs mesmo quando a rodada cai no meio
+            gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em historico_de_execucao_dos_programas_com_custo_e_erro mesmo quando a rodada cai no meio
         print(f"[{NOME}] {cfg.instancia} {proprios.uf}: {json.dumps(resultado, ensure_ascii=False, sort_keys=True)}")
         return int(resultado["pessoas"]) + int(resultado["portas_email"]) + int(resultado["portas_telefone"])
 

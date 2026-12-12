@@ -138,7 +138,7 @@ def test_o_catalogo_da_captacao_tem_os_27_produtos_e_a_venda_continua_com_os_del
     todos = config.produtos_da_captacao()
     assert len(todos) == 27
     assert {ident for ident, bloco in todos.items() if bloco.get("venda") is False} == NOVOS
-    assert all(bloco["quem_compra"] == ["camara"] and bloco.get("origem") for ident, bloco in todos.items() if ident in NOVOS)
+    assert all(bloco["quem_compra"] == ["camara", "consorcio"] and bloco.get("origem") for ident, bloco in todos.items() if ident in NOVOS)
     # a venda por mensagem não enxerga os produtos novos em nenhum dos dois modos
     assert not NOVOS & set(config.produtos(com_inativos=True))
     assert set(todos) - NOVOS == set(config.produtos(com_inativos=True))
@@ -152,6 +152,25 @@ def test_as_entradas_que_o_registro_de_decisoes_pede_estao_no_catalogo():
     assert todos["protocolo"]["tambem_chamado"] == ["Processo Eletrônico"]  # o Processo Eletrônico é o protocolo
     assert "processo_eletronico" not in todos
     assert "camara" in todos["protocolo"]["quem_compra"]
+
+
+def test_quem_compra_segue_as_decisoes_de_11_12_2026():
+    todos = config.produtos_da_captacao()
+    assert len(todos) == 27
+    # O fundo de saúde deixou de ser comprador separado: os dois produtos dele passam para a prefeitura.
+    assert not [ident for ident, bloco in todos.items() if "fundo_saude" in bloco["quem_compra"]]
+    assert todos["lembrete_consulta"]["quem_compra"] == ["prefeitura", "consorcio"]
+    assert todos["central_voz"]["quem_compra"] == ["prefeitura", "camara", "saae", "consorcio"]
+    # O serviço de água e esgoto e o instituto de previdência são alvo próprio, cada um com o produto dele.
+    assert todos["saae"]["quem_compra"] == ["saae", "consorcio"]
+    assert todos["rpps"]["quem_compra"] == ["rpps", "consorcio"]
+    assert {ident for ident, bloco in todos.items() if "saae" in bloco["quem_compra"]} == {"saae", "central_voz"}
+    assert {ident for ident, bloco in todos.items() if "rpps" in bloco["quem_compra"]} == {"rpps"}
+    # O consórcio de cidades recebe os 27 produtos, sem lista de exceção, e cada par entra na consulta da situação.
+    assert all("consorcio" in bloco["quem_compra"] for bloco in todos.values())
+    from contato import situacao
+
+    assert len([par for par in situacao.pares_vendidos() if par[1] == "consorcio"]) == 27
 
 
 def test_todo_termo_do_catalogo_e_valido_e_o_crm_e_o_repositorio_ficam_sem_termo():
@@ -179,7 +198,7 @@ def test_sem_o_arquivo_do_catalogo_nao_ha_termo(tmp_path):
 
 
 def test_a_permissao_da_carga_cobre_a_tabela_da_marca():
-    assert "publicacao_produto" in permissoes.ESCRITA
+    assert "contrato_potencial" in permissoes.ESCRITA
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -203,7 +222,7 @@ def contrato(n: int, objeto: str | None) -> dict:
 
 
 def marcas(con) -> list[tuple]:
-    linhas = con.execute("SELECT chave_origem, produto, termo, evidencia, marcada_em FROM publicacao_produto "
+    linhas = con.execute("SELECT chave_origem, produto, termo, evidencia, marcada_em FROM contrato_potencial "
                          "ORDER BY chave_origem, produto").fetchall()
     return [tuple(linha[c] for c in ("chave_origem", "produto", "termo", "evidencia")) for linha in linhas]
 
@@ -226,7 +245,7 @@ def test_a_marca_entra_junto_com_a_publicacao_uma_linha_por_produto(con, com_a_l
         ("00000000000001-2-000001/2026", "ouvidoria", "software de ouvidoria", "especifico"),
         ("00000000000002-2-000001/2026", "ouvidoria", "e-SIC", "pacote"),
     ]
-    hora = con.execute("SELECT p.atualizado_em, m.marcada_em FROM publicacao p JOIN publicacao_produto m "
+    hora = con.execute("SELECT p.atualizado_em, m.marcada_em FROM publicacao p JOIN contrato_potencial m "
                        "USING (fonte, chave_origem) WHERE m.produto = 'atendimento'").fetchone()
     assert hora["marcada_em"] == hora["atualizado_em"]
 
@@ -257,10 +276,10 @@ def test_a_marca_que_falha_nao_impede_a_gravacao_da_publicacao(con, monkeypatch)
 
 def test_o_erro_do_banco_na_marca_desfaz_so_a_marca(con, com_a_lista):
     """O caso da nuvem: o pacote novo da função do banco roda com a tabela da marca ainda sem existir."""
-    con.execute("DROP TABLE publicacao_produto")
+    con.execute("DROP TABLE contrato_potencial CASCADE")
     resultado = publicacao.gravar_com_marca(con, [contrato(1, "Licença de chatbot")])
     assert (resultado["gravadas"], resultado["marcas"]) == (1, 0)
-    assert "publicacao_produto" in resultado["erro_marca"]
+    assert "contrato_potencial" in resultado["erro_marca"]
     assert con.execute("SELECT objeto FROM publicacao").fetchone()["objeto"] == "Licença de chatbot"
     assert publicacao.gravar(con, [contrato(2, "Merenda escolar")]) == 1  # a conexão continua boa para o lote seguinte
 
@@ -283,7 +302,7 @@ def test_marcar_false_grava_a_publicacao_sem_marca(con, com_a_lista):
 
 def test_a_tabela_da_marca_recusa_marca_sem_publicacao_e_some_junto_com_ela(con, com_a_lista):
     with pytest.raises(db.IntegrityError):
-        con.execute("INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
+        con.execute("INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
                     "VALUES ('pncp', 'nao-existe', 'atendimento', 'chatbot', 'especifico', '2026-12-08T15:00:00-03:00')")
     publicacao.gravar(con, [contrato(1, "Licença de chatbot")])
     con.execute("DELETE FROM publicacao")
@@ -396,7 +415,7 @@ def test_a_chave_desligada_manda_marcar_false_e_ligada_o_pedido_nao_muda(na_banc
                                        "publicacoes_sem_marca": 0, "erro": None}
     con = db.conectar("venda", na_banco)
     try:
-        chaves = [linha[0] for linha in con.execute("SELECT chave_origem FROM publicacao_produto")]
+        chaves = [linha[0] for linha in con.execute("SELECT chave_origem FROM contrato_potencial")]
     finally:
         con.close()
     assert chaves and set(chaves) == {contrato(1, "x")["chave_origem"]}
@@ -430,7 +449,7 @@ def test_o_recalculo_so_das_copiadas_marca_a_compra_copiada_e_deixa_as_outras(co
     publicacao.gravar(con, [contrato(1, "Licença de chatbot")])
     velha = "2026-12-01T00:00:00-03:00"
     with db.escrever(con):
-        con.execute("UPDATE publicacao_produto SET marcada_em = %s", (velha,))
+        con.execute("UPDATE contrato_potencial SET marcada_em = %s", (velha,))
     compra_copiada(con, "11111111000111-1-000001/2026", "Licença de chatbot")
     compra_copiada(con, "11111111000111-1-000002/2026", "Compra de papel")
     assert marca.recalcular(con, lote=1, so_copiadas=True) == {"publicacoes": 2, "marcas": 1, "fim": True,
@@ -438,7 +457,7 @@ def test_o_recalculo_so_das_copiadas_marca_a_compra_copiada_e_deixa_as_outras(co
     assert marcas(con) == [("00000000000001-2-000001/2026", "atendimento", "chatbot", "especifico"),
                            ("11111111000111-1-000001/2026", "atendimento", "chatbot", "especifico")]
     datas = {linha["chave_origem"]: linha["marcada_em"]
-             for linha in con.execute("SELECT chave_origem, marcada_em FROM publicacao_produto")}
+             for linha in con.execute("SELECT chave_origem, marcada_em FROM contrato_potencial")}
     assert datas["00000000000001-2-000001/2026"] == velha  # a marca do contrato não foi refeita
     assert datas["11111111000111-1-000001/2026"] != velha
     # rodar de novo não duplica nada

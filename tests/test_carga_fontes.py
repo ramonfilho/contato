@@ -32,9 +32,9 @@ def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE uf = 'MG'") == 4
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente')") == 0
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico = 'lideranca'") == 0
-    run = con.execute("SELECT job, estado, itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT job, estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run)[:2] == ("carga_fontes", "ok") and run["itens"] > 0
-    marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM meta WHERE chave LIKE '%.ultima_data'")}
+    marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE '%.ultima_data'")}
     assert set(marcas) == {"ibge.ultima_data", "receita.ultima_data", "tse_2024.ultima_data", "tse_2022.ultima_data",
                            "sapl.ultima_data"}
     con.close()
@@ -73,7 +73,7 @@ def test_a_uf_br_traz_o_presidente_so_com_a_fonte_tse(pasta_dados, novo_banco_ur
 @pytest.mark.parametrize("instancia", ["venda", "partido"])
 def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, novo_banco_url, instancia):
     banco = novo_banco_url()
-    tabelas = ("municipio", "orgao", "pessoa", "porta")
+    tabelas = ("municipio", "orgao", "pessoa", "forma_de_contato")
     assert _rodar(pasta_dados, banco, instancia) == 0
     con = db.conectar(instancia, banco)
     antes = [_conta(con, f"SELECT COUNT(*) FROM {t}") for t in tabelas]
@@ -81,7 +81,7 @@ def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, novo_banco_url, in
     assert _rodar(pasta_dados, banco, instancia) == 0
     con = db.conectar(instancia, banco)
     assert [_conta(con, f"SELECT COUNT(*) FROM {t}") for t in tabelas] == antes
-    assert _conta(con, "SELECT COUNT(*) FROM runs WHERE job = 'carga_fontes' AND estado = 'ok'") == 2
+    assert _conta(con, "SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_fontes' AND estado = 'ok'") == 2
     con.close()
 
 
@@ -96,6 +96,6 @@ def test_arquivo_ausente_falha_e_a_run_guarda_o_erro(novo_banco_url, tmp_path):
     banco = novo_banco_url()
     assert _rodar(tmp_path / "vazia", banco, "venda", "--fonte", "ibge") == 1
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT estado, erro FROM runs WHERE job = 'carga_fontes'").fetchone()
+    run = con.execute("SELECT estado, erro FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_fontes'").fetchone()
     assert run[0] == "falhou" and "siconfi_entes.json" in run[1]
     con.close()

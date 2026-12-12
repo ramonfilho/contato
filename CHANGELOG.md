@@ -2,6 +2,23 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 11/12/2026 (branch nomes-das-tabelas)
+
+- A migração `0014_nomes_das_tabelas.sql` troca o nome de cinco tabelas pelos nomes que o Ramon escolheu em 09/12 e
+  11/12/2026: `publicacao_produto` vira `contrato_potencial`, `leitura_fonte` vira
+  `progresso_da_leitura_por_data_e_fonte`, `porta` vira `forma_de_contato`, `runs` vira
+  `historico_de_execucao_dos_programas_com_custo_e_erro` e `meta` vira
+  `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`. Nenhuma linha é copiada nem apagada. O código, os testes e a
+  documentação passam a usar o nome novo. O nome antigo continua respondendo como visão que lê e grava na tabela de
+  nome novo, para o pacote antigo da função do banco no intervalo da publicação, para a versão instalada no Mac e para
+  os programas de fora do repositório, e as cinco visões saem numa migração seguinte. O caminho de volta está em
+  `contato/migrations/volta/0014_nomes_das_tabelas.sql`, e o teste roda a ida, a volta e a ida de novo.
+- O `db.py` acha a tabela da identidade do banco pelo nome novo ou pelo antigo, porque a dona do banco é lida antes das
+  migrações, e o banco novo nasce com a tabela no nome antigo, que a 0014 troca.
+- Catálogo (`instancias/produtos.toml`): o lembrete de consulta e a central de voz deixam de ter o fundo de saúde como
+  comprador separado e ficam com a prefeitura, e o consórcio de cidades entra em quem compra dos 27 produtos. O serviço
+  de água e esgoto e o instituto de previdência já eram alvo próprio e continuam.
+
 ## Sem tag, 11/12/2026 (branch conferencia-na-publicacao)
 
 - A migração 0013 leva a conferência de prorrogação para 5 colunas da tabela `publicacao` (`conferida_em`,

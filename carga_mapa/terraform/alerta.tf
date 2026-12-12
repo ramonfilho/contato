@@ -248,7 +248,7 @@ resource "aws_cloudwatch_event_target" "leitura_incompleta" {
       "Carga do mapa: <quantos> dia(s) da lista <lista> do PNCP continuam com menos de <minimo>% das compras no banco, dois dias depois de entrar na releitura."
       "Dias, com as compras gravadas e o total que o PNCP disse ter: <dias>"
       "Hora (UTC): <hora>"
-      "O laço relê cada um desses dias uma vez a cada 24 horas. A linha de cada dia fica na tabela leitura_fonte do banco da venda, e o resumo de cada rodada fica no log da função ${local.nome_laco}, no campo releitura."
+      "O laço relê cada um desses dias uma vez a cada 24 horas. A linha de cada dia fica na tabela progresso_da_leitura_por_data_e_fonte do banco da venda, e o resumo de cada rodada fica no log da função ${local.nome_laco}, no campo releitura."
     EOT
   }
 }

@@ -131,13 +131,14 @@ def test_banco_do_zero_da_a_versao_9_e_pessoa_exige_um_lugar_so(banco_url):
     colunas do contrato, e a 0008 (08/12/2026) cria a tabela publicacao_produto, a marca de produto. A 0009
     (09/12/2026) cria a conferência de prorrogação e os dois índices que a consulta da situação do órgão usa. A 0010
     (09/12/2026) copia para a publicacao as compras que só existem na tabela compra, e a 0011 (10/12/2026) apaga a
-    tabela compra. A 0012 (11/12/2026) apaga as 10 tabelas vazias do envio, da venda e do Instagram."""
+    tabela compra. A 0012 (11/12/2026) apaga as 10 tabelas vazias do envio, da venda e do Instagram, e a 0014
+    (11/12/2026) troca o nome de cinco tabelas."""
     con = db.conectar("venda", banco_url)
-    assert db.versao_atual(con) == 13
+    assert db.versao_atual(con) == 14
     nomes = [linha[0] for linha in con.execute("SELECT nome FROM schema_version ORDER BY versao")]
     assert nomes == ["init", "pessoa_uf", "compra", "bloqueio_pausa_canal", "mensagem_produto", "publicacao",
                      "publicacao_contrato", "publicacao_produto", "situacao_do_orgao", "compra_para_publicacao", "apaga_compra",
-                     "remove_tabelas_vazias", "conferencia_na_publicacao"]
+                     "remove_tabelas_vazias", "conferencia_na_publicacao", "nomes_das_tabelas"]
     _base(con)
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (cnpj_orgao, nome, papel_publico, fonte) VALUES ('11111111000111', 'Ana', 'secretario', 'dom_amm')")
@@ -273,8 +274,8 @@ def test_migracao_0011_apaga_a_tabela_compra_so_quando_toda_compra_dela_esta_na_
     with db.escrever(con):
         con.execute(na_publicacao, (numeros[1], hora, hora))
     antes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
-    assert db.migrar(con) == [11, 12, 13]  # a 0012 e a 0013 vêm junto: migrar aplica todas as pendentes
-    assert db.versao_atual(con) == 13
+    assert db.migrar(con) == [11, 12, 13, 14]  # a 0012, a 0013 e a 0014 vêm junto: migrar aplica todas as pendentes
+    assert db.versao_atual(con) == 14
     assert con.execute("SELECT to_regclass('compra')").fetchone()[0] is None  # a tabela antiga saiu
     depois = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
     # a 0013 só acrescenta à publicacao as 5 colunas da conferência, vazias: o que já existia fica igual
@@ -350,11 +351,11 @@ def test_migracao_0012_apaga_as_dez_tabelas_so_quando_todas_estao_vazias(banco_u
     assert set(dez) <= set(db.tabelas(con))  # a recusa não apagou nada
     with db.escrever(con):
         con.execute("DELETE FROM oportunidade")
-    assert db.migrar(con) == [12, 13]
-    assert db.versao_atual(con) == 13
+    assert db.migrar(con) == [12, 13, 14]
+    assert db.versao_atual(con) == 14
     assert set(dez).isdisjoint(db.tabelas(con))
     assert "gargalo" not in db.visoes(con)
-    assert con.execute("SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'porta'::regclass").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'forma_de_contato'::regclass").fetchone()[0] == 0
     with db.escrever(con):
         con.execute("DELETE FROM porta WHERE id = 1")  # sem o gatilho da resposta solta, o apagamento passa
     assert con.execute("SELECT COUNT(*) FROM porta").fetchone()[0] == 0
@@ -375,7 +376,7 @@ def test_migracao_0013_leva_a_conferencia_de_prorrogacao_para_a_publicacao_e_apa
         con.execute("INSERT INTO conferencia_de_prorrogacao (fonte, chave_origem, conferida_em, fim_da_vigencia_no_contrato, "
                     "fim_da_vigencia_nos_aditivos, aditivos, rescindido) "
                     "VALUES ('pncp', %s, '2026-12-09T09:10:00-03:00', '2026-12-31', '2027-12-31', 1, 0)", (chaves[0],))
-    assert db.migrar(con) == [13]
+    assert db.migrar(con) == [13, 14]
     assert con.execute("SELECT to_regclass('conferencia_de_prorrogacao')").fetchone()[0] is None
     colunas = "conferida_em, fim_da_vigencia_no_contrato, fim_da_vigencia_nos_aditivos, aditivos, rescindido"
     linhas = {linha["chave_origem"]: tuple(linha)[1:]
@@ -386,4 +387,150 @@ def test_migracao_0013_leva_a_conferencia_de_prorrogacao_para_a_publicacao_e_apa
             con.execute("UPDATE publicacao SET rescindido = 2 WHERE chave_origem = %s", (chaves[1],))
     if con.in_transaction:
         con.execute("ROLLBACK")
+    con.close()
+
+
+NOMES_DA_0014 = {
+    "publicacao_produto": "contrato_potencial",
+    "leitura_fonte": "progresso_da_leitura_por_data_e_fonte",
+    "porta": "forma_de_contato",
+    "runs": "historico_de_execucao_dos_programas_com_custo_e_erro",
+    "meta": "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
+}
+VOLTA_DA_0014 = db.PASTA_MIGRACOES / "volta" / "0014_nomes_das_tabelas.sql"
+
+
+def _retrato(con, tabelas, papel):
+    """O que tem nome ou permissão nas tabelas: as linhas, os índices, as restrições, as sequências e o que o papel pode."""
+    tabelas = list(tabelas)
+    indices = con.execute("SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                          "WHERE i.indrelid = ANY(%s::regclass[])", (tabelas,))
+    restricoes = con.execute("SELECT conname FROM pg_constraint WHERE conrelid = ANY(%s::regclass[])", (tabelas,))
+    sequencias = con.execute("SELECT c.relname FROM pg_class c JOIN pg_depend d ON d.objid = c.oid "
+                             "WHERE c.relkind = 'S' AND d.refobjid = ANY(%s::regclass[])", (tabelas,))
+    pode = {(tabela, privilegio): con.execute("SELECT has_table_privilege(%s, %s, %s)", (papel, tabela, privilegio)).fetchone()[0]
+            for tabela in tabelas for privilegio in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+    return {"indices": sorted(linha[0] for linha in indices), "restricoes": sorted(linha[0] for linha in restricoes),
+            "sequencias": sorted(linha[0] for linha in sequencias), "pode": pode,
+            "linhas": {tabela: [dict(linha) for linha in con.execute(f"SELECT * FROM {tabela} ORDER BY 1, 2")] for tabela in tabelas}}
+
+
+def _roda_o_arquivo(con, arquivo):
+    with db.escrever(con):
+        for declaracao in db.declaracoes(arquivo.read_text(encoding="utf-8")):
+            con.execute(declaracao)
+
+
+def test_migracao_0014_vai_e_volta_sem_tocar_em_nenhuma_linha_e_o_nome_antigo_continua_respondendo(banco_url, tmp_path):
+    """A 0014 dá o nome novo a cinco tabelas, sem tocar em nenhuma linha. O nome antigo fica como visão de uma tabela só,
+    que lê e grava na tabela de nome novo, com as mesmas permissões que a tabela já tinha. O arquivo de volta devolve os
+    nomes, os índices, as restrições, as sequências e as permissões da versão 13, e a 0014 entra de novo depois dele."""
+    con = _banco_ate_a_versao(banco_url, tmp_path, 13)
+    antigas, novas = tuple(NOMES_DA_0014), tuple(NOMES_DA_0014.values())
+    hora = "2026-12-07T10:00:00-03:00"
+    papel = "contato_teste_migracao_0014"
+    chave = "11111111000111-1-000001/2026"
+    colunas = "fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado, primeira_leitura_em, lido_em"
+    # As gravações do código antigo, que ainda roda entre a migração e a troca do pacote da função do banco.
+    grava_leitura = (f"INSERT INTO leitura_fonte ({colunas}) VALUES ('pncp', 'compra/8', %s, 'compra', 8, %s, 10, %s, %s, %s) "
+                     "ON CONFLICT (fonte, lista, pedaco) DO UPDATE SET total_gravado = EXCLUDED.total_gravado")
+    grava_rodada = "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES ('vazio', %s, 'v0', %s, 'rodando')"
+    grava_chave = "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor"
+    grava_porta = "INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES ('11111111000111', 'email', %s, 'receita')"
+    _base(con)
+    with db.escrever(con):
+        con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, objeto, lido_em, atualizado_em) "
+                    "VALUES ('pncp', %s, 'compra', 'Sistema de ouvidoria', %s, %s)", (chave, hora, hora))
+        con.execute("INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
+                    "VALUES ('pncp', %s, 'ouvidoria', 'ouvidoria', 'especifico', %s)", (chave, hora))
+        con.execute(grava_leitura, ("2026-12-06", "2026-12-06", 7, hora, hora))
+        con.execute(grava_rodada, ("a" * 32, hora))
+        con.execute(grava_chave, ("tse_2024.marca", "MG"))
+        con.execute(grava_porta, ("geral@prefeitura.mg.gov.br",))
+        if con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (papel,)).fetchone() is None:
+            con.execute(f"CREATE ROLE {papel}")
+        con.execute(f"GRANT SELECT, INSERT, UPDATE ON {', '.join(antigas)} TO {papel}")
+    antes = _retrato(con, antigas, papel)
+    assert all(len(linhas) >= 1 for linhas in antes["linhas"].values())
+    publicacoes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao")]
+    tabelas_antes, visoes_antes = db.tabelas(con), db.visoes(con)
+
+    # A ida.
+    assert db.migrar(con) == [14]
+    assert set(novas) <= set(db.tabelas(con)) and set(antigas).isdisjoint(db.tabelas(con))
+    assert set(antigas) <= set(db.visoes(con))
+    depois = _retrato(con, novas, papel)
+    for antiga, nova in NOMES_DA_0014.items():
+        assert depois["linhas"][nova] == antes["linhas"][antiga], nova  # as mesmas linhas, com o nome novo
+        for privilegio in ("SELECT", "INSERT", "UPDATE"):
+            assert depois["pode"][(nova, privilegio)] is True, (nova, privilegio)
+            assert con.execute("SELECT has_table_privilege(%s, %s, %s)", (papel, antiga, privilegio)).fetchone()[0] is True
+        assert depois["pode"][(nova, "DELETE")] is False
+        assert con.execute("SELECT has_table_privilege(%s, %s, 'DELETE')", (papel, antiga)).fetchone()[0] is False
+    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes  # a publicacao não foi tocada
+    assert {"contrato_potencial_pkey", "progresso_da_leitura_por_data_e_fonte_pkey", "forma_de_contato_pkey",
+            "historico_de_execucao_dos_programas_com_custo_e_erro_pkey",
+            "identidade_do_banco_e_ponto_de_parada_de_cada_fonte_pkey"} <= set(depois["restricoes"])
+    assert {"idx_contrato_potencial_produto", "idx_forma_de_contato_estado",
+            "idx_historico_de_execucao_dos_programas_com_custo_e_erro_job"} <= set(depois["indices"])
+    assert "forma_de_contato_id_seq" in depois["sequencias"]
+    assert all(len(nome) <= 63 for nome in depois["indices"] + depois["restricoes"] + depois["sequencias"])
+    # O nome que passaria de 63 caracteres ficou como estava, e nenhum outro guarda o nome antigo.
+    sobraram = [nome for nome in depois["indices"] + depois["restricoes"] + depois["sequencias"]
+                if nome.startswith(tuple(f"{antiga}_" for antiga in antigas) + tuple(f"idx_{antiga}_" for antiga in antigas))]
+    assert sorted(sobraram) == ["runs_estado_check", "runs_inicio_check", "runs_run_id_check"]
+
+    # O código antigo grava pelo nome antigo e a linha chega à tabela de nome novo.
+    with db.escrever(con):
+        con.execute(grava_leitura, ("2026-12-06", "2026-12-06", 9, hora, hora))  # o dia que já tinha linha
+        con.execute(grava_leitura, ("2026-12-07", "2026-12-07", 3, hora, hora))  # um dia novo
+        con.execute(grava_rodada, ("b" * 32, hora))
+        con.execute("UPDATE runs SET fim = %s, estado = 'ok' WHERE run_id = %s", (hora, "b" * 32))
+        con.execute(grava_chave, ("tse_2024.marca", "SP"))
+        con.execute(grava_porta, ("ouvidoria@prefeitura.mg.gov.br",))
+        con.execute("CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT NOT NULL)")  # o db.py antigo
+    assert "meta" not in db.tabelas(con)
+    lidas = con.execute(f"SELECT pedaco, total_gravado FROM {novas[1]} ORDER BY pedaco")
+    assert [tuple(linha) for linha in lidas] == [("2026-12-06", 9), ("2026-12-07", 3)]
+    rodadas = con.execute(f"SELECT run_id, estado FROM {NOMES_DA_0014['runs']} ORDER BY id")
+    assert [tuple(linha) for linha in rodadas] == [("a" * 32, "rodando"), ("b" * 32, "ok")]
+    assert con.execute(f"SELECT valor FROM {NOMES_DA_0014['meta']} WHERE chave = 'tse_2024.marca'").fetchone()[0] == "SP"
+    assert con.execute("SELECT count(*), count(DISTINCT id) FROM forma_de_contato").fetchone()[:] == (2, 2)
+    assert con.execute("SELECT ultima_ok FROM heartbeat WHERE job = 'vazio'").fetchone()[0] == hora  # a visão seguiu a tabela
+    assert db.instancia_do_banco(con) == "venda"
+    com_as_gravacoes = _retrato(con, novas, papel)["linhas"]
+
+    # A volta.
+    _roda_o_arquivo(con, VOLTA_DA_0014)
+    assert db.tabelas(con) == tabelas_antes and db.visoes(con) == visoes_antes
+    voltou = _retrato(con, antigas, papel)
+    for campo in ("indices", "restricoes", "sequencias", "pode"):
+        assert voltou[campo] == antes[campo], campo
+    for antiga, nova in NOMES_DA_0014.items():
+        assert voltou["linhas"][antiga] == com_as_gravacoes[nova], antiga  # nenhuma linha perdida na volta
+    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
+    assert db.instancia_do_banco(con) == "venda"
+
+    # E a ida de novo, depois da volta.
+    _roda_o_arquivo(con, db.PASTA_MIGRACOES / "0014_nomes_das_tabelas.sql")
+    de_novo = _retrato(con, novas, papel)
+    assert {campo: de_novo[campo] for campo in ("indices", "restricoes", "sequencias", "pode")} == \
+        {campo: depois[campo] for campo in ("indices", "restricoes", "sequencias", "pode")}
+    assert de_novo["linhas"] == com_as_gravacoes
+    assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
+    con.close()
+
+
+def test_o_banco_novo_nasce_com_a_tabela_da_identidade_no_nome_novo_e_abre_de_novo_sem_recriar_a_antiga(banco_url):
+    """O banco vazio é reivindicado antes das migrações, com a tabela ainda chamada meta, e a 0014 troca o nome dela. Na
+    segunda abertura o db.py acha a tabela pelo nome novo e não cria outra."""
+    con = db.conectar("venda", banco_url)
+    nova = NOMES_DA_0014["meta"]
+    assert nova in db.tabelas(con) and "meta" not in db.tabelas(con) and "meta" in db.visoes(con)
+    assert con.execute(f"SELECT valor FROM {nova} WHERE chave = 'instancia'").fetchone()[0] == "venda"
+    con.close()
+    con = db.conectar("venda", banco_url)
+    assert "meta" not in db.tabelas(con) and db.instancia_do_banco(con) == "venda"
+    with pytest.raises(db.BancoErrado):
+        db.conectar("partido", banco_url)
     con.close()

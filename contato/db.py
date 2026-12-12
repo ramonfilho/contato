@@ -27,7 +27,7 @@ Como o banco funciona (desenho de 29/10 em sistemas_gatilho_nuvem_2026-10-29.md,
 - O esquema vive em contato/migrations/NNNN_nome.sql, aplicado na ordem, sem salto, e o número fica em
   schema_version. Cada migração roda inteira numa transação, porque o DDL do Postgres é transacional: ou entra, ou
   não entra. Um banco com versão acima do número de migrações do código foi feito por outro esquema e é recusado.
-- A tabela meta guarda a instância dona do banco e a pausa (chave pausado). Abrir o banco de uma instância em nome
+- A tabela identidade_do_banco_e_ponto_de_parada_de_cada_fonte guarda a instância dona do banco e a pausa (chave pausado). Abrir o banco de uma instância em nome
   da outra é recusado, e uma URL ou uma variável CONTATO_* que cite a outra instância também (contato/guarda.py).
 - Conta de dias entre datas é feita em Python (dias_entre), e conectar_leitura abre o banco só para leitura (o
   comando de quem pediu para sair).
@@ -73,7 +73,11 @@ CREATE TABLE IF NOT EXISTS schema_version (
   aplicada_em TEXT NOT NULL,
   pacote TEXT
 );
-CREATE TABLE IF NOT EXISTS meta (
+"""
+# A tabela da identidade nasce com o nome antigo (meta), porque as migrações 0001 a 0013 a usam por esse nome, e a 0014
+# troca o nome dela. Ela só é criada no banco que não tem a tabela com nenhum dos dois nomes (_bootstrap).
+BOOTSTRAP_DA_IDENTIDADE = """
+CREATE TABLE meta (
   chave TEXT PRIMARY KEY,
   valor TEXT NOT NULL
 );
@@ -248,14 +252,14 @@ def abrir(destino: str) -> Conexao:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# A pausa da instância: a chave pausado em meta.
+# A pausa da instância: a chave pausado em identidade_do_banco_e_ponto_de_parada_de_cada_fonte.
 
 CHAVE_PAUSA = "pausado"
 
 
 def pausado(con: Conexao) -> str | None:
-    """O motivo gravado em meta (chave pausado), ou None quando a instância está ativa."""
-    linha = con.execute("SELECT valor FROM meta WHERE chave = %s", (CHAVE_PAUSA,)).fetchone()
+    """O motivo gravado em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave pausado), ou None quando a instância está ativa."""
+    linha = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s", (CHAVE_PAUSA,)).fetchone()
     if linha is None:
         return None
     return str(linha[0]).strip() or "sem motivo escrito"
@@ -265,7 +269,7 @@ def pausar(con: Conexao, motivo: str) -> None:
     """Grava a pausa. Todo job da instância sai sem fazer nada, código 0, até retomar (contato/jobs/base.py)."""
     with escrever(con):
         con.execute(
-            "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
             (CHAVE_PAUSA, motivo),
         )
 
@@ -273,13 +277,15 @@ def pausar(con: Conexao, motivo: str) -> None:
 def retomar(con: Conexao) -> None:
     """Tira a pausa."""
     with escrever(con):
-        con.execute("DELETE FROM meta WHERE chave = %s", (CHAVE_PAUSA,))
+        con.execute("DELETE FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s", (CHAVE_PAUSA,))
 
 
 def _bootstrap(con: Conexao) -> None:
-    """schema_version e meta, criadas sob a trava para dois processos num banco novo não colidirem."""
+    """schema_version e identidade_do_banco_e_ponto_de_parada_de_cada_fonte, criadas sob a trava para dois processos num banco novo não colidirem."""
     with escrever(con):
         con.execute(BOOTSTRAP)
+        if guarda.tabela_da_identidade(con) is None:
+            con.execute(BOOTSTRAP_DA_IDENTIDADE)
 
 
 def _reivindicar(con: Conexao, instancia: str) -> None:
@@ -287,9 +293,11 @@ def _reivindicar(con: Conexao, instancia: str) -> None:
     with escrever(con):
         dona = instancia_do_banco(con)
         if dona is None:
-            con.execute("INSERT INTO meta (chave, valor) VALUES ('instancia', %s)", (instancia,))
-            con.execute("INSERT INTO meta (chave, valor) VALUES ('criado_em', %s)", (agora_iso(),))
-            con.execute("INSERT INTO meta (chave, valor) VALUES ('criado_por', %s)", (f"contato {__version__}",))
+            # Antes da migração 0014 a tabela ainda se chama meta, e é nesse ponto que o banco novo é reivindicado.
+            grava = f"INSERT INTO {guarda.tabela_da_identidade(con)} (chave, valor) VALUES (%s, %s)"
+            con.execute(grava, ("instancia", instancia))
+            con.execute(grava, ("criado_em", agora_iso()))
+            con.execute(grava, ("criado_por", f"contato {__version__}"))
         elif dona != instancia:
             raise BancoErrado(f"o banco {destino_do_banco(con)} pertence a {dona}, e foi aberto em nome de {instancia}")
 
@@ -448,7 +456,7 @@ def migrar(con: Conexao, pasta: Path = PASTA_MIGRACOES) -> list[int]:
 
 # As listas de tabelas e de visões leem o pg_catalog, e não o information_schema (tarefa 3, 10/11/2026). O
 # information_schema só mostra a um usuário as tabelas em que ele tem algum privilégio, e o contato_lambda da Lambda
-# banco, que só tem privilégio em meta, runs e schema_version, via "1 de 15" tabelas no catálogo. O pg_class mostra o
+# banco, que só tem privilégio em identidade_do_banco_e_ponto_de_parada_de_cada_fonte, historico_de_execucao_dos_programas_com_custo_e_erro e schema_version, via "1 de 15" tabelas no catálogo. O pg_class mostra o
 # nome de toda tabela do esquema a qualquer usuário, sem dar leitura de nenhuma linha. relkind r é a tabela comum e
 # p a particionada (as duas são a BASE TABLE do information_schema), e v é a visão.
 _SQL_OBJETOS = (

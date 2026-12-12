@@ -2,16 +2,16 @@
 
 A ordem é fixa, a mesma do sistema/run.py do empregabilidade:
 1- guarda: config.carregar e db.conectar recusam a instância errada (contato/guarda.py), código 3;
-2- pausa: com a chave pausado em meta (python -m contato.db pausar) o job sai sem fazer nada, código 0;
-3- runs: uma linha com run_id, versão do pacote e estado rodando, antes do corpo;
+2- pausa: com a chave pausado em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (python -m contato.db pausar) o job sai sem fazer nada, código 0;
+3- historico_de_execucao_dos_programas_com_custo_e_erro: uma linha com run_id, versão do pacote e estado rodando, antes do corpo;
 4- corpo: a função do job, que recebe (cfg, con) e devolve o número de itens tratados;
-5- runs: ok ou falhou (código 1), com o traceback inteiro em runs.erro. O batimento é a visão
+5- historico_de_execucao_dos_programas_com_custo_e_erro: ok ou falhou (código 1), com o traceback inteiro em historico_de_execucao_dos_programas_com_custo_e_erro.erro. O batimento é a visão
    heartbeat, calculada dessas linhas (contato/heartbeat.py), e por isso não há segunda gravação.
 
 O job de captura (roadmap 3.6: a carga das fontes, os leitores, a busca_individual e a varredura) ganha um passo
 entre 4 e 5: o levantamento.ordenar_pendentes põe em ordem as portas que a rodada gravou, dentro da mesma linha de
-runs. Captura é o job com nome em levantamento.JOBS_DE_CAPTURA ou o que passa captura=True. Esse passo roda fora
-do try do corpo: quando ele cai (o banco travado, por exemplo), a captura já está gravada, a linha de runs fica ok
+historico_de_execucao_dos_programas_com_custo_e_erro. Captura é o job com nome em levantamento.JOBS_DE_CAPTURA ou o que passa captura=True. Esse passo roda fora
+do try do corpo: quando ele cai (o banco travado, por exemplo), a captura já está gravada, a linha de historico_de_execucao_dos_programas_com_custo_e_erro fica ok
 com os itens dela, o traceback vai para o log, e a rodada das 08:00 ordena a porta que ficou com ordem nula.
 
 O contêiner da carga do mapa na AWS (carga_mapa/, tarefa 4) entra no banco com o usuário restrito do Parameter Store,
@@ -41,7 +41,7 @@ VARIAVEL_RESTRITO = "CONTATO_BANCO_RESTRITO"
 
 
 def versao_instalada() -> str:
-    """O que vai em runs.versao e no log: a tag do pacote (v mais contato.__version__)."""
+    """O que vai em historico_de_execucao_dos_programas_com_custo_e_erro.versao e no log: a tag do pacote (v mais contato.__version__)."""
     return f"v{__version__}"
 
 
@@ -103,16 +103,16 @@ def executar(
     try:
         with db.escrever(con):
             con.execute(
-                "INSERT INTO runs (job, run_id, versao, inicio, estado) VALUES (%s, %s, %s, %s, 'rodando')",
+                "INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job, run_id, versao, inicio, estado) VALUES (%s, %s, %s, %s, 'rodando')",
                 (nome, run_id, versao, inicio),
             )
         try:
             itens = int(corpo(cfg, con) or 0)
-        except Exception:  # noqa: BLE001  (o traceback inteiro vai para runs.erro, engenharia 3.5)
+        except Exception:  # noqa: BLE001  (o traceback inteiro vai para historico_de_execucao_dos_programas_com_custo_e_erro.erro, engenharia 3.5)
             erro = traceback.format_exc()
             with db.escrever(con):
                 con.execute(
-                    "UPDATE runs SET fim = %s, estado = 'falhou', erro = %s WHERE run_id = %s",
+                    "UPDATE historico_de_execucao_dos_programas_com_custo_e_erro SET fim = %s, estado = 'falhou', erro = %s WHERE run_id = %s",
                     (db.agora_iso(), erro, run_id),
                 )
             print(f"[{nome}] ERRO em {time.monotonic() - t0:.1f}s, run {run_id[:8]}:\n{erro}", file=sys.stderr)
@@ -120,7 +120,7 @@ def executar(
         _ordenar_portas(nome, cfg.instancia, con, captura)
         with db.escrever(con):
             con.execute(
-                "UPDATE runs SET fim = %s, estado = 'ok', itens = %s WHERE run_id = %s",
+                "UPDATE historico_de_execucao_dos_programas_com_custo_e_erro SET fim = %s, estado = 'ok', itens = %s WHERE run_id = %s",
                 (db.agora_iso(), itens, run_id),
             )
         print(

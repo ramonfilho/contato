@@ -8,7 +8,7 @@ libera a chamada.
     from contato import limite
     pode, motivo = limite.pode_chamar_modelo("mensagem")
     if not pode:
-        ...  # o job pula a chamada e grava o motivo em runs.erro
+        ...  # o job pula a chamada e grava o motivo em historico_de_execucao_dos_programas_com_custo_e_erro.erro
 
 O gateway de modelo (contato/modelo.py, tarefa 4.6) chama esta função antes de toda requisição. Fora do Mac e fora da
 Lambda o gestor não existe, e o portão responde "não": fechar na dúvida é o padrão.

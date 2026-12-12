@@ -63,7 +63,7 @@ variable "grava_contratos" {
 }
 
 variable "grava_marca" {
-  description = "Liga, na gravação da publicação, a marca de produto (tabela publicacao_produto, migração 0008 do contato). Desligada, o laço manda marcar = false e a função do banco grava a publicação sem marca. A falha da marca nunca impede a gravação da publicação."
+  description = "Liga, na gravação da publicação, a marca de produto (tabela contrato_potencial, migração 0008 do contato). Desligada, o laço manda marcar = false e a função do banco grava a publicação sem marca. A falha da marca nunca impede a gravação da publicação."
   type        = bool
   default     = true
 }

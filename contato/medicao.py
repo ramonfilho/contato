@@ -173,7 +173,7 @@ def orgaos_municipais_por_tipo(con: db.Conexao, cnpj_de: Any = None, cnpj_ate: A
          GROUP BY p.cnpj_orgao""", parametros)
     marcas = _ler(con, f"""
         SELECT p.cnpj_orgao, m.produto, COUNT(*)
-          FROM publicacao_produto m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
+          FROM contrato_potencial m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
          WHERE {onde} AND p.etapa = 'contrato'
          GROUP BY p.cnpj_orgao, m.produto""", parametros)
     marcados: dict[str, dict[str, int]] = {}

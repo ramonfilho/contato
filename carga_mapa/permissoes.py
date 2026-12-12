@@ -5,14 +5,14 @@
 Entrada: a URL do dono (contato_admin), lida do Keychain pelo contato.segredos, e o nome do usuário restrito (o padrão é
 contato_lambda, o da URL do Parameter Store /contato/venda/banco_url, que o contêiner da varredura recebe).
 O que acontece: leitura, inserção e atualização nas tabelas que a carga das fontes grava (municipio, orgao, pessoa,
-porta e meta), na publicacao, na leitura_fonte e na publicacao_produto, que o laço do PNCP grava pela
+forma_de_contato e identidade_do_banco_e_ponto_de_parada_de_cada_fonte), na publicacao, na progresso_da_leitura_por_data_e_fonte e na contrato_potencial, que o laço do PNCP grava pela
 Lambda banco com o mesmo usuário, e o esquema derivado, onde
 o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
 public. Rodar de novo não muda nada.
 Saída: a lista do que foi concedido, sem a URL.
 
 O papel da consulta livre (aplicar_consulta, de 11/12/2026): o papel contato_consulta, sem login e sem senha, só com
-SELECT nas tabelas e nas visões do esquema, fora a visão destino (pessoa e porta entraram na leitura em 11/12/2026). O
+SELECT nas tabelas e nas visões do esquema, fora a visão destino (pessoa e forma_de_contato entraram na leitura em 11/12/2026). O
 usuário restrito vira membro dele, e a operação consulta.ler da função do banco troca para ele dentro da transação
 (contato/consulta_livre.py). Quem roda é o dono do banco, pela operação papel_de_consulta da função da migração.
 Rodar de novo refaz as concessões do zero, então a tabela nova entra e a que passou a ser bloqueada sai.
@@ -25,12 +25,12 @@ from psycopg import sql
 
 from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 
-# A tabela compra saiu da lista em 10/12/2026, com a migração 0011, que a apaga. publicacao e leitura_fonte: a tabela única e o registro de leitura da
+# A tabela compra saiu da lista em 10/12/2026, com a migração 0011, que a apaga. publicacao e progresso_da_leitura_por_data_e_fonte: a tabela única e o registro de leitura da
 # migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
-# publicacao_produto: a marca de produto da migração 0008, que a Lambda banco grava junto com a publicação.
+# contrato_potencial: a marca de produto da migração 0008, que a Lambda banco grava junto com a publicação.
 # A conferência de prorrogação mora em 5 colunas da publicacao desde a migração 0013, de 11/12/2026.
-ESCRITA = ("municipio", "orgao", "pessoa", "porta", "meta", "publicacao", "leitura_fonte",
-           "publicacao_produto")
+ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
+           "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial")
 ESQUEMA_DERIVADO = "derivado"
 
 

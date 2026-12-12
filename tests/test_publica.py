@@ -18,8 +18,8 @@ T0 = publica.ms_de(FIM_DA_PUBLICACAO)
 PEDIDO = "6a6b1913-560f-4221-a178-c98015c81d77"
 ESC = "^["  # o log baixado pelo gh traz o escape da cor escrito assim, com o acento circunflexo e o colchete
 
-ANTES = {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "leitura_fonte": 32, "orgao": 49429}}
-DEPOIS = {"versao": 8, "linhas": {"compra": 55739, "publicacao": 76081, "publicacao_produto": 41, "leitura_fonte": 33}}
+ANTES = {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "progresso_da_leitura_por_data_e_fonte": 32, "orgao": 49429}}
+DEPOIS = {"versao": 8, "linhas": {"compra": 55739, "publicacao": 76081, "contrato_potencial": 41, "progresso_da_leitura_por_data_e_fonte": 33}}
 MARCA_BOA = {"ligada": True, "gravadas": 12, "lotes_com_falha": 0, "publicacoes_sem_marca": 0, "erro": None}
 
 
@@ -139,7 +139,7 @@ def test_verde_faz_o_merge_espera_a_publicacao_e_confere_a_rodada():
     assert "O Terraform criou 0 recursos, mudou 3 e destruiu 0." in mundo.texto
     assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
     assert "tabela compra" not in mundo.texto  # a tabela antiga saiu da conferência com a migração 0011
-    assert "A tabela publicacao_produto tinha nenhuma linha (ainda não existia) antes e tem 41 depois." in mundo.texto
+    assert "A tabela contrato_potencial tinha nenhuma linha (ainda não existia) antes e tem 41 depois." in mundo.texto
     assert "terminou em 436 s" in mundo.texto
     assert "1351 compras, 4500 contratos e 12 marcas" in mundo.texto
 
@@ -345,8 +345,8 @@ def test_a_resposta_da_funcao_vem_antes_do_resumo_da_chamada():
 def test_o_estado_so_guarda_contagem_e_versao():
     mundo = Mundo()
     estado = publica.le_estado("perfil", "us-east-1", mundo)
-    assert estado == {"versao": 7, "linhas": {"publicacao": 70230, "publicacao_produto": None,
-                                              "leitura_fonte": 32}}
+    assert estado == {"versao": 7, "linhas": {"publicacao": 70230, "contrato_potencial": None,
+                                              "progresso_da_leitura_por_data_e_fonte": 32}}
 
 
 def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destruicao():

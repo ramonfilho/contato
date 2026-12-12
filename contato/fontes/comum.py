@@ -1,4 +1,4 @@
-"""O que as quatro fontes repartem: nome sem acento, download com retomada e conferência, e a marca de leitura em meta."""
+"""O que as quatro fontes repartem: nome sem acento, download com retomada e conferência, e a marca de leitura em identidade_do_banco_e_ponto_de_parada_de_cada_fonte."""
 from __future__ import annotations
 
 import gzip
@@ -122,17 +122,17 @@ def _baixar_uma_vez(url: str, destino: Path, cabecalhos: Mapping[str, str] | Non
 
 
 def gravar_marca(con: db.Conexao, fonte: str, ultima_data: str) -> None:
-    """meta.<fonte>.ultima_data: de onde a fonte parou (docs/banco_de_dados.md, ficha de meta)."""
+    """identidade_do_banco_e_ponto_de_parada_de_cada_fonte, chave <fonte>.ultima_data: de onde a fonte parou (docs/banco_de_dados.md, ficha de identidade_do_banco_e_ponto_de_parada_de_cada_fonte)."""
     con.execute(
-        "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+        "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
         (f"{fonte}.ultima_data", ultima_data),
     )
 
 
 def gravar_contagem(con: db.Conexao, chave: str, valor: int) -> None:
-    """meta.<chave>: uma contagem lida da fonte, para o aceite comparar com o banco."""
+    """identidade_do_banco_e_ponto_de_parada_de_cada_fonte, chave <chave>: uma contagem lida da fonte, para o aceite comparar com o banco."""
     con.execute(
-        "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+        "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
         (chave, str(valor)),
     )
 
@@ -142,7 +142,7 @@ def hoje() -> str:
 
 
 # A fila dos dois leitores de pessoa (pncp_assinatura e portal_prefeitura). A prefeitura em que a tentativa não deu
-# pessoa fica com o dia e o motivo em meta, na chave <fonte>.tentativa.<cnpj>, e a rodada seguinte só chega nela depois
+# pessoa fica com o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte, na chave <fonte>.tentativa.<cnpj>, e a rodada seguinte só chega nela depois
 # de todas as que nunca ficaram sem pessoa. Na primeira rodada da nuvem, em 17/11/2026, 20 das 200 prefeituras do PNCP
 # e 12 das 100 do portal ficaram sem pessoa. Na ordem do CNPJ elas voltavam todo dia para a frente da fila e gastavam o
 # teto de prefeituras da rodada (--max-orgaos) antes das que ainda não tinham sido lidas.
@@ -153,20 +153,20 @@ def tentativas_sem_pessoa(con: db.Conexao, fonte: str) -> dict[str, str]:
     """{cnpj: "AAAA-MM-DD motivo"} das prefeituras em que a última tentativa da fonte não deu pessoa."""
     prefixo = f"{fonte}.tentativa."
     saida: dict[str, str] = {}
-    for linha in con.execute("SELECT chave, valor FROM meta WHERE starts_with(chave, %s)", (prefixo,)):
+    for linha in con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE starts_with(chave, %s)", (prefixo,)):
         if not linha[1].endswith(f" {TENTATIVA_OK}"):
             saida[linha[0][len(prefixo):]] = linha[1]
     return saida
 
 
 def gravar_tentativa(con: db.Conexao, fonte: str, cnpj: str, motivo: str) -> None:
-    """meta.<fonte>.tentativa.<cnpj> = "AAAA-MM-DD motivo": o dia da última tentativa e por que ela não deu pessoa.
+    """identidade_do_banco_e_ponto_de_parada_de_cada_fonte, chave <fonte>.tentativa.<cnpj> = "AAAA-MM-DD motivo": o dia da última tentativa e por que ela não deu pessoa.
 
     O motivo TENTATIVA_OK tira a prefeitura do fim da fila, quando uma tentativa posterior dá pessoa. A linha é
     trocada e nunca apagada, porque o usuário restrito da nuvem não apaga linha (carga_mapa/permissoes.py)."""
     with db.escrever(con):
         con.execute(
-            "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
             (f"{fonte}.tentativa.{cnpj}", f"{hoje()} {motivo}"),
         )
 

@@ -122,7 +122,7 @@ def test_job_vazio_grava_runs_e_heartbeat(banco_url, capsys):
     assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     assert "[vazio] ok" in capsys.readouterr().out
     con = db.conectar("venda", banco_url)
-    run = con.execute("SELECT * FROM runs").fetchone()
+    run = con.execute("SELECT * FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()
     assert run["job"] == "vazio"
     assert "instancia" not in dict(run)  # a dona do banco mora em meta, uma vez só
     assert run["estado"] == "ok"
@@ -145,9 +145,9 @@ def test_job_vazio_duas_rodadas_uma_linha_de_heartbeat(banco_url):
     assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     con = db.conectar("venda", banco_url)
-    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()[0] == 2
     assert con.execute("SELECT COUNT(*) FROM heartbeat").fetchone()[0] == 1
-    assert con.execute("SELECT COUNT(DISTINCT run_id) FROM runs").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(DISTINCT run_id) FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()[0] == 2
     con.close()
 
 
@@ -176,10 +176,10 @@ def test_job_pausado_sai_sem_fazer_nada(banco_url, capsys):
     db.pausar(con, "viagem ate 30/10")
     assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
     assert "PAUSADO (viagem ate 30/10)" in capsys.readouterr().out
-    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()[0] == 0
     db.retomar(con)
     assert vazio.main(["--instancia", "venda", "--banco", banco_url]) == 0
-    assert con.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()[0] == 1
     assert db.main(["pausar", "venda"]) == 2 and db.main(["retomar", "venda", "x"]) == 2
     con.close()
 
@@ -193,9 +193,9 @@ def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(banco_url, capsys):
     assert "boom" in capsys.readouterr().err
     assert base.executar("teste", quebra, argv) == 1
     con = db.conectar("venda", banco_url)
-    estados = [linha[0] for linha in con.execute("SELECT estado FROM runs ORDER BY id").fetchall()]
+    estados = [linha[0] for linha in con.execute("SELECT estado FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id").fetchall()]
     assert estados == ["falhou", "falhou"]
-    assert "boom" in con.execute("SELECT erro FROM runs ORDER BY id LIMIT 1").fetchone()[0]
+    assert "boom" in con.execute("SELECT erro FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id LIMIT 1").fetchone()[0]
     batimento = heartbeat.ler(con, "teste", "venda")
     assert batimento["falhas_seguidas"] == 2
     assert batimento["ultima_falha"] is not None
@@ -206,7 +206,7 @@ def test_job_com_corpo_que_falha_grava_falhou_e_soma_falhas(banco_url, capsys):
     batimento = heartbeat.ler(con, "teste", "venda")
     assert batimento["falhas_seguidas"] == 0
     assert batimento["ultima_ok"] is not None
-    assert con.execute("SELECT itens FROM runs ORDER BY id DESC LIMIT 1").fetchone()[0] == 3
+    assert con.execute("SELECT itens FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()[0] == 3
     con.close()
 
 

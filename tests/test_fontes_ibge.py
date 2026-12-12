@@ -39,7 +39,7 @@ def test_carregar_grava_e_nao_apaga_o_que_outras_tarefas_escrevem(novo_banco_url
     linha = con.execute("SELECT populacao, sg_ue_tse, nota, onda FROM municipio WHERE ibge = '3100104'").fetchone()
     assert tuple(linha) == (7777, "10015", 7.5, 2)
     assert con.execute("SELECT COUNT(*) FROM municipio").fetchone()[0] == 4
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'ibge.municipios_lidos'").fetchone()[0] == "4"
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'ibge.municipios_lidos'").fetchone()[0] == "4"
     con.close()
 
 
