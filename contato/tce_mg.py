@@ -23,11 +23,14 @@ O que acontece:
    contrato), o contrato do mesmo órgão (CNPJ) assinado com até 31 dias de diferença, com o valor dentro de 1% (régua
    A, mesmo_valor) ou com o objeto parecido (régua B, mesmo_objeto: pelo menos 5 palavras em comum e metade das
    palavras do texto mais curto). O resultado fica na própria linha: portal_tem, portal_nao_tem ou orgao_sem_cnpj.
+   Cada comando da comparação tem um teto no banco (statement_timeout de 10 s, abaixo dos 15 s da função), e a
+   transação que grava encerra a sessão que ficar parada esperando o comando seguinte (os tetos estão abaixo).
 Saída: quantas linhas foram gravadas por lote e por cidade, e o resultado da comparação por contrato.
 
 Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função):
     python -m contato.tce_mg carregar <pasta ou s3://...> [--anos 2026 2025] [--cidades 3144409 ...] [--perfil agentes]
-    python -m contato.tce_mg comparar [--perfil agentes] [--maximo 50000]
+    python -m contato.tce_mg comparar [--perfil agentes] [--maximo 50000] [--limite 200] [--pausa 2]
+                                      [--teto-da-fatia 8]
     As duas aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
 """
 from __future__ import annotations
@@ -61,10 +64,25 @@ LOTE = 200               # linhas por chamada da Lambda: 200 linhas com objeto l
 MAXIMO_POR_PEDIDO = 500  # o teto que a Lambda aceita num pedido
 MAXIMO_DE_CIDADES = 100
 MAXIMO_DA_COMPARACAO = 500
-# O teto de cada consulta da comparação. A função banco tem 15 s, e sem teto a consulta de uma chamada cortada
-# continua rodando no banco: em 12/12/2026 as chamadas de 500 linhas em 8 ondas empilharam consultas, e o banco
-# fechou as conexões às 14:58. Com o teto, a consulta para sozinha aos 10 s, antes do fim da função.
+# Os tetos da comparação (12/12/2026). Das 14:47 às 15:01 de 12/12 as chamadas da comparação passaram dos 15 s da
+# função do banco, e cada chamada cortada deixava a leitura rodando no banco, somada às das chamadas seguintes.
+# O statement_timeout corta no próprio banco o comando que passa de TETO_DA_COMPARACAO_MS, e a chamada volta com
+# erro em vez de morrer no limite da função. Dentro da transação que grava, idle_in_transaction_session_timeout
+# encerra a sessão parada mais de TETO_PARADA_NA_TRANSACAO_MS esperando o comando seguinte, que é o que sobra quando
+# a função morre no meio da gravação: sem ele, a sessão órfã segura a trava de escrita e todo gravador espera.
 TETO_DA_COMPARACAO_MS = 10_000
+TETO_PARADA_NA_TRANSACAO_MS = 3_000
+# A coleta do Portal (a função carga-mapa-laco-pncp) roda a cada 15 minutos (rate, local.ritmo em
+# carga_mapa/terraform/main.tf), e em 12/12/2026 as rodadas começavam nos minutos 08, 23, 38 e 53. Com rate, o minuto
+# vem da hora em que a regra nasceu: quem recriar a regra confere o minuto e passa --minuto-da-coleta. A comparação
+# pela linha de comando, contra a nuvem, não chama a função do banco nos PAUSA_NA_COLETA_S segundos que começam em
+# cada rodada, anda uma fatia por vez com PAUSA_ENTRE_FATIAS_S entre elas, e para na fatia que levar mais que
+# TETO_DA_FATIA_S (o banco lento), sem nova tentativa.
+MINUTO_DA_COLETA = 8   # o minuto da rodada dentro de cada quarto de hora, de 0 a 14
+PAUSA_NA_COLETA_S = 180
+LIMITE_DA_LINHA_DE_COMANDO = 200
+PAUSA_ENTRE_FATIAS_S = 2.0
+TETO_DA_FATIA_S = 8.0
 DIAS_DE_TOLERANCIA = 31
 TOLERANCIA_DE_VALOR = 0.01
 PALAVRAS_EM_COMUM = 5
@@ -572,22 +590,25 @@ def comparar_com_o_portal(con: db.Conexao, depois_de: Any = None, limite: Any = 
 
     Sem depois_de e sem refazer é a chamada do relógio (carga_mapa/terraform/tce_mg.tf): a fila sai pelo índice da
     coluna do resultado (_FILA_DO_RELOGIO), proxima volta sempre null, e a chamada seguinte, também sem cursor, pega as
-    linhas que continuam sem resultado. Cada consulta tem o teto TETO_DA_COMPARACAO_MS."""
+    linhas que continuam sem resultado. Cada comando tem o teto TETO_DA_COMPARACAO_MS, e o teto da sessão volta ao
+    padrão no fim, mesmo quando um comando é cortado."""
     if depois_de is not None and not isinstance(depois_de, str):
         raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
     if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_DA_COMPARACAO):
         raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_DA_COMPARACAO}")
     if not isinstance(refazer, bool):
         raise PedidoInvalido("refazer tem de ser true ou false")
-    con.execute(f"SET statement_timeout = {TETO_DA_COMPARACAO_MS}")
+    con.execute(f"SET statement_timeout = {int(TETO_DA_COMPARACAO_MS)}")
     try:
-        return _comparar_fatia(con, depois_de, limite or MAXIMO_DA_COMPARACAO, refazer)
+        return _comparar_fatia(con, depois_de, limite, refazer)
     finally:
-        con.execute("RESET statement_timeout")
+        if not con.closed:
+            con.execute("RESET statement_timeout")
 
 
-def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int, refazer: bool) -> dict:
-    """O corpo da comparação, com o teto de cada consulta já ligado por comparar_com_o_portal."""
+def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int | None, refazer: bool) -> dict:
+    """O corpo de comparar_com_o_portal, já com o teto de cada comando posto na sessão."""
+    limite = limite or MAXIMO_DA_COMPARACAO
     pelo_relogio = depois_de is None and not refazer
     if pelo_relogio:
         fila = con.execute(_FILA_DO_RELOGIO, (limite,)).fetchall()
@@ -609,6 +630,7 @@ def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int, refazer
             candidatos.setdefault(c["cnpj_orgao"], []).append(dict(zip(c.keys(), c)))
     agora = db.agora_iso()
     with db.escrever(con):
+        con.execute(f"SET LOCAL idle_in_transaction_session_timeout = {int(TETO_PARADA_NA_TRANSACAO_MS)}")
         for linha in fila:
             contrato = dict(zip(linha.keys(), linha))
             if not contrato["cnpj_do_orgao"]:
@@ -708,21 +730,59 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
     return total
 
 
-def comparar(destino, maximo: int = 50000, diz=print) -> dict:
-    """Roda a comparação com o Portal em fatias até acabar a fila ou chegar a maximo linhas."""
-    total = {"comparadas": 0, **{r: 0 for r in RESULTADOS}, **{r: 0 for r in REGRAS}, "chamadas": 0}
+def espera_da_coleta(agora: dt.datetime, minuto_da_coleta: int = MINUTO_DA_COLETA) -> float:
+    """Os segundos que faltam para acabar a pausa da rodada da coleta em que agora cai, ou 0.0 fora dela. A pausa
+    começa no minuto_da_coleta de cada quarto de hora e dura PAUSA_NA_COLETA_S (a que passa do quarto continua no
+    seguinte)."""
+    no_quarto = (agora.minute % 15) * 60 + agora.second + agora.microsecond / 1_000_000
+    desde_a_rodada = (no_quarto - minuto_da_coleta * 60) % 900
+    return PAUSA_NA_COLETA_S - desde_a_rodada if desde_a_rodada < PAUSA_NA_COLETA_S else 0.0
+
+
+def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_COMPARACAO, pausa: float = 0.0,
+             teto_da_fatia: float | None = None, respeita_a_coleta: bool = False,
+             minuto_da_coleta: int = MINUTO_DA_COLETA, relogio=time.monotonic, agora=dt.datetime.now,
+             dorme=time.sleep) -> dict:
+    """Roda a comparação com o Portal em fatias de limite linhas, uma de cada vez, até acabar a fila ou chegar a maximo
+    linhas.
+
+    Entre uma fatia e a seguinte espera pausa segundos. Com respeita_a_coleta, não chama a função nos PAUSA_NA_COLETA_S
+    segundos de cada rodada da coleta do Portal. Para, sem nova tentativa, na primeira fatia que voltar com erro ou que
+    levar mais que teto_da_fatia segundos (o banco lento), com o motivo em parou_por. proxima é a chave da última fatia."""
+    if not _inteiro(limite) or not 1 <= limite <= MAXIMO_DA_COMPARACAO:
+        raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_DA_COMPARACAO}")
+    total = {"comparadas": 0, **{r: 0 for r in RESULTADOS}, **{r: 0 for r in REGRAS}, "chamadas": 0,
+             "proxima": None, "parou_por": None}
     depois_de = ""  # com cursor desde a primeira chamada: a fila anda na ordem da chave, e proxima encadeia as fatias
     while total["comparadas"] < maximo:
-        resultado = destino.pedir("contratos_do_tribunal.comparar_com_o_portal", {"depois_de": depois_de, "limite": MAXIMO_DA_COMPARACAO})
+        espera = espera_da_coleta(agora(), minuto_da_coleta) if respeita_a_coleta else 0.0
+        if espera:
+            diz(f"[tce_mg] rodada da coleta do Portal: pausa de {espera:.0f} s")
+            dorme(espera)
+        inicio = relogio()
+        try:
+            resultado = destino.pedir("contratos_do_tribunal.comparar_com_o_portal",
+                                      {"depois_de": depois_de, "limite": limite})
+        except (RuntimeError, subprocess.TimeoutExpired) as erro:
+            total["parou_por"] = f"erro na fatia depois de {depois_de}: {str(erro)[:300]}"
+            break
+        gasto = relogio() - inicio
         total["chamadas"] += 1
         for chave in ("comparadas", *RESULTADOS, *REGRAS):
             total[chave] += int(resultado.get(chave, 0))
         depois_de = resultado.get("proxima")
+        total["proxima"] = depois_de
+        diz(f"[tce_mg] fatia {total['chamadas']}: {resultado.get('comparadas', 0)} comparadas em {gasto:.1f} s, "
+            f"proxima {depois_de}")
         if not depois_de:
             break
+        if teto_da_fatia is not None and gasto > teto_da_fatia:
+            total["parou_por"] = f"fatia lenta: {gasto:.1f} s, acima de {teto_da_fatia:.1f} s"
+            break
+        if pausa:
+            dorme(pausa)
     diz(f"[tce_mg] comparacao: {json.dumps(total, ensure_ascii=False)}")
     return total
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m contato.tce_mg", description=__doc__.splitlines()[0])
@@ -733,6 +793,12 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
     p2 = sub.add_parser("comparar", help="compara os contratos ainda nao comparados com o Portal")
     p2.add_argument("--maximo", type=int, default=50000)
+    p2.add_argument("--limite", type=int, default=LIMITE_DA_LINHA_DE_COMANDO, help="linhas por chamada, de 1 a 500")
+    p2.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre uma fatia e a seguinte")
+    p2.add_argument("--teto-da-fatia", type=float, default=TETO_DA_FATIA_S,
+                    help="para na fatia que levar mais que estes segundos")
+    p2.add_argument("--minuto-da-coleta", type=int, default=MINUTO_DA_COLETA, choices=range(15),
+                    help="o minuto em que a rodada da coleta do Portal começa em cada quarto de hora")
     for p in (p1, p2):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
@@ -749,12 +815,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.comando == "carregar":
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao)
         else:
-            total = comparar(destino, args.maximo)
+            total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
+                             teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
+                             minuto_da_coleta=args.minuto_da_coleta)
     finally:
         if con is not None:
             con.close()
     print(json.dumps(total, ensure_ascii=False))
-    return 0
+    return 1 if total.get("parou_por") else 0
 
 
 if __name__ == "__main__":

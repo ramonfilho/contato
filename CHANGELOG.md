@@ -10,9 +10,22 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   Ramon antes da publicação.
 - A agenda mensal da carga do Tribunal: o fluxo `tcemg` do Airflow sobe no dia 20 o job `contato.jobs.carga_tce_mg`,
   que lê do S3, pelo boto3, o download mais novo com manifesto e pula a data que o progresso já tem inteira.
-- A comparação ganha teto de 10 segundos em cada consulta, e a chamada sem cursor e sem refazer lê a fila pelo índice
-  da coluna do resultado. O `comparar` da linha de comando passa a mandar cursor desde a primeira chamada.
+- A chamada da comparação sem cursor e sem refazer lê a fila pelo índice da coluna do resultado, e o `comparar` da
+  linha de comando passa a mandar cursor desde a primeira chamada. O teto de 10 segundos de cada consulta veio da
+  PR 99, já publicada.
 - Os quatro scripts de estudo da carga, da comparação e do recálculo de 12/12/2026 entram em `analises/`.
+
+## Sem tag, 12/12/2026 (branch tce-mg-comparacao-teto)
+
+- A comparação dos contratos do Tribunal de Contas de Minas com o Portal ganha teto no banco: statement_timeout
+  de 10 s em cada comando e idle_in_transaction_session_timeout de 3 s na transação que grava. Das 14:47 às 15:01
+  de 12/12 as chamadas cortadas pelos 15 s da função deixavam a leitura rodando no banco.
+- Migração 0020: o índice parcial `idx_publicacao_contrato_do_portal_por_orgao_e_assinatura` (CNPJ e assinatura,
+  só contrato do Portal), para a leitura dos candidatos aplicar a janela de datas dentro do índice em vez de ler
+  toda publicação de cada órgão da fatia (1.042 publicações lidas para 0 candidatas na medição de 12/12).
+- A linha de comando `python -m contato.tce_mg comparar` ganha `--limite`, `--pausa`, `--teto-da-fatia` e
+  `--minuto-da-coleta`: uma fatia por vez, pausa nos 3 minutos de cada rodada da coleta e parada na fatia lenta ou
+  no primeiro erro, sem nova tentativa. A saída é 1 quando parou antes da fila acabar.
 
 ## Sem tag, 12/12/2026 (branch termos-crm-repositorio-redacao)
 
