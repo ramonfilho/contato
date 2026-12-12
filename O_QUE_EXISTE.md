@@ -80,24 +80,33 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 | Tabela | O que guarda | Onde fica |
 |---|---|---|
 | `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
-| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, autarquia ou outro. | `contato/migrations/0001_init.sql` |
+| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, associação de municípios, autarquia ou outro. | `contato/migrations/0001_init.sql` |
 | `cidades_que_compoem_cada_consorcio` | As cidades que compõem cada consórcio público, uma linha por consórcio e cidade, com de onde a ligação veio e a data do contrato mais recente. A tabela `orgao` guarda do consórcio só a sede. Nasceu em 12/12/2026, vazia. | `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` |
 | `pessoa` e `forma_de_contato` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
 
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
 `contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
 
-Desde 12/12/2026 o código tem mais quatro peças para a tabela `orgao` e uma quinta, a tabela das cidades de cada
-consórcio. Elas ainda não foram publicadas na nuvem, e nenhuma agenda chama a primeira, a segunda nem a quinta (a quarta
-roda dentro da carga mensal da Receita):
+Desde 12/12/2026 o código tem mais cinco peças para a tabela `orgao` e uma sexta, a tabela das cidades de cada
+consórcio. Elas ainda não foram publicadas na nuvem, e nenhuma agenda chama as duas primeiras (a quinta roda
+dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa mesma carga e outra que ninguém chama):
 
 1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
-   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal e o
-   consórcio que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da publicação mais recente. O
-   fundo de previdência conta como instituto, e a companhia de água, a associação de municípios e a agência
-   reguladora ficam de fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na
-   contagem em leitura de 12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py`, entrariam
-   1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de Minas Gerais.
+   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
+   consórcio e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da
+   publicação mais recente. O fundo de previdência conta como instituto, o nome com a palavra consórcio é consórcio
+   (inclusive a agência reguladora intermunicipal, aprovada pela condição do Ramon de 12/12/2026, perto das 10:15, "se
+   ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", cumprida pela pesquisa
+   `estrategia/escritorio_2026-10/dados/agencias_reguladoras_2026-12-12.md` do repositório empregabilidade, e o
+   "Consórcio Público da Associação dos Municípios"), a associação
+   de municípios ou de prefeituras é o tipo `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de
+   municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), e a companhia de água fica de
+   fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de
+   12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py` antes da associação e da agência
+   entrarem, entrariam 1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de
+   Minas Gerais. A contagem de 12/12/2026 (`estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md`,
+   no repositório empregabilidade) achou no Portal 13 associações de municípios e 15 agências reguladoras
+   intermunicipais com a palavra consórcio no nome.
 2. **O órgão do cadastro sem publicação.** A operação `orgaos.sem_publicacao_no_periodo_lido`
    (`contato/orgao_sem_publicacao.py`) lista os órgãos do cadastro sem nenhuma publicação nos últimos 365 dias. Cada
    linha traz a frase "nada nos 12 meses lidos" quando o período foi lido inteiro e "ainda não lido" quando não
@@ -107,22 +116,41 @@ roda dentro da carga mensal da Receita):
    `contato/migrations/0015_nome_e_registro_da_receita_discordam.sql` cria em `orgao` a coluna
    `nome_e_registro_da_receita_discordam`, vazia em todas as linhas. O caminho de volta está em
    `contato/migrations/volta/0015_nome_e_registro_da_receita_discordam.sql`.
-4. **A seleção pelo tipo jurídico na carga da Receita (passo 3 do desenho de 11/12/2026).** O filtro da Receita
+4. **O tipo `associacao_de_municipios`.** A migração `contato/migrations/0017_associacao_de_municipios.sql`
+   refaz a conferência `orgao_tipo_check` com o valor novo, sem tocar em linha nenhuma, e o caminho de volta
+   (`contato/migrations/volta/0017_associacao_de_municipios.sql`) regrava a associação como `outro` antes
+   de refazer a conferência antiga. A lista de tipos de `contato/situacao.py` (`TIPOS_DE_ORGAO`) e a medição pelo nome
+   de `contato/medicao.py` conhecem o tipo, e no catálogo (`instancias/produtos.toml`) a associação de municípios recebe
+   os 27 produtos, a mesma lista do consórcio. A migração `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql`
+   (a tabela vazia das cidades de cada consórcio, com o caminho de volta) viaja nesta mesma publicação só como arquivo,
+   porque a numeração das migrações não aceita salto (`db.listar_migracoes`) e a 0017 já tinha esse nome na PR seguinte.
+   O leitor que enche a tabela vem na PR das cidades de cada consórcio.
+5. **A seleção pelo tipo jurídico na carga da Receita (passo 3 do desenho de 11/12/2026).** O filtro da Receita
    (`contato/fontes/receita.py`, funções `selecionar_por_tipo_juridico`, `tipo_pelo_tipo_juridico` e
    `nome_e_registro_discordam`) ganhou o passo 0: antes de ler os estabelecimentos, ele lê as Empresas e seleciona o CNPJ
-   cujo registro na Receita é de consórcio público (naturezas 1210 e 1228), ou é municipal (1031, 1120, 1155, 1180, 1279,
-   1309 e 1333) com nome de água e esgoto, de previdência ou de consórcio, pela regra de nome de
-   `contato/orgao_vindo_do_contrato.py`. O estabelecimento ativo entra no alvo quando está na atividade 8411-6/00, como
-   sempre, ou quando o CNPJ dele foi selecionado. Quem entra pela seleção leva o tipo que o fez entrar (saae, rpps ou
-   consorcio) e a anotação `nome_e_registro_da_receita_discordam`: 1 quando o nome diz um tipo e o registro diz outro (a
-   água fora da autarquia municipal, a previdência fora da autarquia e do fundo municipal, o registro de consórcio sem a
-   palavra no nome e o nome de consórcio com registro municipal comum), 0 quando concordam. Quem entra pela atividade fica
-   com o tipo de `classificar_tipo` e a anotação vazia. O job do Glue (`carga_mapa/receita_spark.py`) tem o mesmo passo 0,
-   com os parâmetros `--naturezas-municipais` e `--naturezas-consorcio` (vazio desliga), e grava os mesmos bytes. Na lista
+   cujo registro na Receita é de consórcio público (naturezas 1210 e 1228), ou é de associação privada (3999) com nome
+   de associação de municípios, ou é municipal (1031, 1120, 1155, 1180, 1279, 1309 e 1333) com nome de água e esgoto, de
+   previdência, de consórcio ou de associação de municípios, pela regra de nome de `contato/orgao_vindo_do_contrato.py`.
+   A agência reguladora intermunicipal com registro de consórcio entra como consórcio (a condição do Ramon de 12/12/2026,
+   perto das 10:15, "se ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", foi
+   cumprida pela pesquisa `agencias_reguladoras_2026-12-12.md` da pasta do Escritório). O estabelecimento ativo entra no alvo quando
+   está na atividade 8411-6/00, como sempre, ou quando o CNPJ dele foi selecionado. Quem entra pela seleção leva o tipo
+   que o fez entrar (saae, rpps, consorcio ou associacao_de_municipios) e a anotação
+   `nome_e_registro_da_receita_discordam`: 1 quando o nome diz um tipo e o registro diz outro (a água fora da autarquia
+   municipal, a previdência fora da autarquia e do fundo municipal, o registro de consórcio sem a palavra no nome, o
+   nome de consórcio com registro municipal comum e o nome de associação de municípios fora do registro 3999), 0 quando
+   concordam. Quem entra pela atividade fica com o tipo de `classificar_tipo` (que desde 12/12/2026 também dá
+   `associacao_de_municipios` pelo nome) e a anotação vazia. O job do Glue (`carga_mapa/receita_spark.py`) tem o mesmo
+   passo 0, com os parâmetros `--naturezas-municipais`, `--naturezas-consorcio` e `--naturezas-associacao` (vazio
+   desliga), e grava os mesmos bytes. No registro 3999, só a linha de Empresas que fala em municípios ou prefeituras volta
+   ao driver do Spark, porque a 3999 é o registro de toda associação privada do país. Na lista
    da medição de 11/12/2026 (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`), a seleção acrescenta 3.172
    órgãos ao cadastro: 540 de água e esgoto, 1.966 de previdência e 666 consórcios (646 pelo registro e 20 pelo nome), 450
-   de Minas Gerais, e 507 deles levam a anotação 1. A carga de dezembro de 2026 é a primeira que roda com o passo 0.
-5. **As cidades que compõem cada consórcio (passo 4 do desenho de 11/12/2026).** A migração
+   de Minas Gerais, e 507 deles levam a anotação 1, sem contar a associação de municípios com registro 3999, que a lista
+   da medição não traz (o Portal tem 13 associações de municípios com contrato, 8 delas com registro 3999, contadas em
+   `estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md` do repositório empregabilidade). A carga
+   de dezembro de 2026 é a primeira que roda com o passo 0.
+6. **As cidades que compõem cada consórcio (passo 4 do desenho de 11/12/2026).** A migração
    `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` cria a tabela `cidades_que_compoem_cada_consorcio`,
    vazia: uma linha por consórcio e cidade, com de onde a ligação veio, a data do contrato mais recente e a hora da
    leitura, com chave para `orgao` e para `municipio` (a `orgao` guarda do consórcio só a sede). O caminho de volta está
@@ -141,6 +169,21 @@ roda dentro da carga mensal da Receita):
    Receita de 11/12/2026, 87 ficam com cidade conhecida e 579 sem (dos 142 de Minas, 87 com e 55 sem). Os outros 180
    consórcios com cidade só foram achados pelo nome do contratado e não estão em nenhuma das duas listas, e esse número
    não foi conferido um a um (a palavra consórcio também aparece em consórcio de empresas).
+   A segunda fonte é o Portal Nacional, pela tabela `publicacao` que o laço do Portal já enche: a cidade que publicou
+   contrato ou empenho com o consórcio como fornecedor (`publicacao.fornecedor_cnpj`) compõe o consórcio, e o objeto
+   com a palavra rateio é o sinal mais forte. Os pares dessa fonte levam `contrato_de_rateio_no_portal` ou
+   `outro_contrato_no_portal` em `de_onde_veio` (os dois valores entram na lista fechada pela migração
+   `contato/migrations/0018_cidades_do_consorcio_pelo_portal.sql`, com a volta em `contato/migrations/volta/`, porque a
+   0016 já estava aplicada na nuvem), e o rateio de uma fonte vence o outro contrato da outra. A operação
+   `consorcios.gravar_cidades_pelo_portal` da função do banco (`contato/cidades_do_consorcio.py`,
+   `gravar_pelo_portal`) lê uma fatia de `publicada_em` (`publicada_de` inclusive e `publicada_ate` exclusive) dos
+   contratos do Portal na esfera municipal e grava os pares cujo consórcio está em `orgao`. O job
+   `contato/jobs/carga_cidades_dos_consorcios.py` roda isso em fatias de 15 dias sobre os últimos 12 meses, e é o último
+   comando da varredura mensal da Receita em `carga_mapa/fontes.py`, depois que a carga da Receita regravou `orgao` com
+   os consórcios. A cidade de qualquer estado entra por essa fonte. Na leitura de 12/12/2026 da tabela `publicacao` da
+   nuvem (3.356 contratos municipais com um consórcio do cadastro como fornecedor, de 973 CNPJs), eram 1.100 pares de
+   679 cidades e 248 consórcios, 233 por rateio (98 consórcios) e 867 por outro contrato. Esses números são da tabela como
+   estava no dia, e o job ainda não rodou em lugar nenhum.
 
 A ligação da compra com o mapa funciona assim hoje:
 
@@ -225,6 +268,7 @@ OIDC), e o papel que ele assume só aceita este repositório na branch principal
 | A função da migração | Mora dentro da rede privada da nuvem, no mesmo lugar da rede que a função do banco, e é a única peça que abre o banco com o usuário dono. A operação `migrar` aplica as mudanças de banco que o pacote traz e que ainda faltam, e concede ao usuário restrito as permissões da carga. A operação `estado` só lê: devolve a versão do banco e quantas linhas cada tabela tem. O pacote que traz a mudança de banco de 02/12/2026 do ramo pausado é recusado antes de abrir o banco. A URL do dono fica na variável de ambiente da função, gravada do Mac por um administrador. O Terraform não escreve essa variável, mas lê a função a cada plano, então o valor fica também no estado dele, no bucket privado e criptografado, ao alcance do papel do GitHub. | `contato/lambdas/migracao.py`, `carga_mapa/terraform/migracao.tf` e `scripts/aws/segredo_migracao.sh`, com os testes em `tests/test_lambda_migracao.py`. Na nuvem ela se chama `carga-mapa-migracao`. O zip sai de `scripts/aws/montar_pacote_lambda.sh`, que leva junto o `carga_mapa/permissoes.py`. |
 | A trava da destruição | Lê o plano em JSON e reprova o que apaga ou substitui recurso. Com ela reprovada o apply não roda. A única substituição que passa é a revisão nova da definição de tarefa do contêiner. | `scripts/aws/trava_destruicao.py`, com os testes em `tests/test_trava_destruicao.py` |
 | O estado do Terraform | Fica num bucket do S3 só dele, privado, criptografado e com versionamento, e a trava do estado é um objeto ao lado dele. Até 08/12/2026 o estado ficava num arquivo do Mac. | O backend está em `carga_mapa/terraform/versions.tf`, e o bucket nasce em `infra/github/main.tf`. |
+| Os tetos de permissão | Três políticas `captacao-teto-*` que a AWS confere por cima de todas as outras: a do papel da publicação, a dos papéis da carga e a do usuário dos agentes. Com elas a publicação aplica a pasta `infra/github` (plano, trava e apply, antes da carga) e muda a própria política e a dos agentes por PR, sem alcançar usuário, chave, faturamento, banco, rede nem os próprios tetos. O administrador aplicou os tetos em 11/12/2026 às 21:36. Em 12/12/2026 o teto dos agentes e a política `agentes-modelo-de-linguagem` ganharam as três ações da loja da AWS (AWS Marketplace) que a primeira chamada a um modelo de terceiro exige, só quando o pedido chega à loja pelo Bedrock. Essa subida do teto está declarada e ainda não aplicada: o administrador a aplica com o segundo comando do `infra/github/README.md`, antes de a PR ser publicada. | `infra/github/teto.tf`, a pasta `infra/github/tetos`, a política `cercado` do `infra/github/main.tf` e `tests/test_teto_de_permissoes.py` |
 | O vínculo com o GitHub | O provedor OIDC, o papel que o workflow assume e as três políticas dele: o estado e as imagens, a leitura que o plano pede, e a escrita só em recurso com o nome da carga. O papel não apaga recurso e não muda rede, bucket nem o próprio papel. É um Terraform à parte, que só roda no Mac, com login de administrador. A mesma pasta declara a leitura que falta ao usuário `agentes-captacao` (o perfil `agentes` da linha de comando) para conferir a carga: uma política em linha só de leitura, em `infra/github/agentes.tf`, que o administrador aplica uma vez. O papel confere o sujeito imutável do token, que traz o número do dono e o do repositório ao lado dos nomes. | `infra/github/main.tf`, com o passo a passo em `infra/github/README.md` |
 | A proteção do que guarda dado | O bucket de dados e o bucket do estado recusam o plano que os apaga. O banco não está no Terraform: ele tem a proteção contra exclusão ligada na própria AWS, e o papel do GitHub não tem permissão nenhuma sobre ele. | `carga_mapa/terraform/main.tf` e `infra/github/main.tf` |
 | A publicação e a conferência num comando só | Recebe o número da PR. Confere a CI com o `scripts/espera_ci.py` e faz o squash merge (a PR que já entrou pula esse passo sozinha, e a opção `--sem-merge` recusa o merge). Espera a rodada do workflow de publicação do commit, imprime o link e lê no log quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha. Depois espera a primeira rodada do leitor que começou depois da publicação e confere o resumo dela: 0 falhas, nenhum erro, menos de 600 segundos e o campo `marca` sem erro. Por último mostra as linhas das tabelas `compra`, `publicacao`, `contrato_potencial` e `progresso_da_leitura_por_data_e_fonte` antes e depois, lidas pela operação `estado` da função da migração. Sai com 0 quando tudo passou, com 1 em qualquer falha (com o link da rodada e o caminho para desligar a chave) e com 2 quando nenhum perfil da AWS responde. Nesse último caso ele faz a parte do GitHub e avisa que a conferência na nuvem ficou sem fazer. Não imprime senha nem endereço de banco, e usa só a biblioteca padrão, o `gh` e o `aws`. | `scripts/publica.py`, com os testes em `tests/test_publica.py` |
@@ -426,22 +470,24 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
 
 22. **A inclusão do órgão vindo do contrato rodando sozinha, e a primeira carga da Receita com a seleção pelo tipo
     jurídico.** As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a
-    inclusão só acontece quando alguém pede a operação. A seleção pelo tipo jurídico (item 4 da lista 1.3) está no
+    inclusão só acontece quando alguém pede a operação. A seleção pelo tipo jurídico (item 5 da lista 1.3) está no
     código e nunca rodou na nuvem: a coluna `nome_e_registro_da_receita_discordam` continua vazia, os 507 órgãos em
     que o nome e o registro da Receita discordam e os outros 2.665 da seleção ainda não entraram no cadastro, e o
     telefone e o e-mail dos órgãos vindos do contrato ainda não chegaram. Isso acontece na carga mensal da Receita de
     16/12/2026, ou antes, pelo contêiner com `--entrada-de 2026-11`, que relê os pedaços de novembro que ainda estão
-    no S3. A conferência é a contagem por tipo contra os números do item 4. A carga da Receita regrava a cidade, o
+    no S3. A conferência é a contagem por tipo contra os números do item 5. A carga da Receita regrava a cidade, o
     tipo, o nome e a anotação do órgão que ela encontra, inclusive o que veio do contrato, e o tipo jurídico e a
     atividade de cada órgão continuam fora da tabela `orgao` (acréscimo da seção 5 do desenho, sem o sim do Ramon).
-23. **As cidades de cada consórcio na nuvem, e a cidade do consórcio de fora de Minas.** A tabela
-    `cidades_que_compoem_cada_consorcio` e as quatro operações `consorcios.*` (item 5 da lista 1.3) existem no código e
-    nada rodou na nuvem: a mudança de banco número 16 não foi aplicada, o usuário restrito da função do banco ainda não
-    tem SELECT, INSERT e UPDATE na tabela nova (a concessão é feita fora da migração, como nas tabelas anteriores), e
-    nenhum par foi gravado. Preencher é rodar o leitor do TCE-MG no Mac e mandar os pares pela operação
-    `consorcios.gravar_cidades`, depois que a carga da Receita de dezembro puser os consórcios em `orgao`, porque a
-    operação só grava o par cujo consórcio está no cadastro. Nenhuma agenda chama isso. A fonte só traz cidade de Minas,
-    e a cidade do consórcio de outro estado não tem fonte medida.
+23. **As cidades de cada consórcio na nuvem.** A tabela `cidades_que_compoem_cada_consorcio`, as cinco operações
+    `consorcios.*` e o job `carga_cidades_dos_consorcios` (item 6 da lista 1.3) existem no código e nada rodou na nuvem: a
+    mudança de banco número 18 (a lista fechada com as fontes do Portal) não foi aplicada, e nenhum par foi gravado. O
+    usuário restrito (o da função do banco e o da carga mensal) ganha SELECT, INSERT e UPDATE na tabela nova pela lista
+    `ESCRITA` de `carga_mapa/permissoes.py`, que a operação `migrar` da função da migração aplica em toda publicação,
+    como nas tabelas anteriores. Até a publicação que a traz, só o dono e o papel da consulta livre liam a tabela. A fonte do TCE-MG é preenchida rodando o leitor no Mac e mandando os pares pela
+    operação `consorcios.gravar_cidades`, depois que a carga da Receita de dezembro puser os consórcios em `orgao`, e
+    nenhuma agenda chama isso. A fonte do Portal roda sozinha no fim da carga mensal da Receita, a partir da primeira
+    carga publicada com o job, e o contrato do Portal que o par de outro contrato prova (sem a palavra rateio) não foi
+    conferido um a um na leitura de 12/12/2026.
 
 ## 3. Como o teste segura este documento
 

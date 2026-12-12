@@ -6,7 +6,8 @@ Entrada: a URL do dono (contato_admin), lida do Keychain pelo contato.segredos, 
 contato_lambda, o da URL do Parameter Store /contato/venda/banco_url, que o contêiner da varredura recebe).
 O que acontece: leitura, inserção e atualização nas tabelas que a carga das fontes grava (municipio, orgao, pessoa,
 forma_de_contato e identidade_do_banco_e_ponto_de_parada_de_cada_fonte), na publicacao, na progresso_da_leitura_por_data_e_fonte e na contrato_potencial, que o laço do PNCP grava pela
-Lambda banco com o mesmo usuário, e o esquema derivado, onde
+Lambda banco com o mesmo usuário, na cidades_que_compoem_cada_consorcio, que as operações consorcios.* da mesma Lambda
+gravam, e o esquema derivado, onde
 o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
 public. Rodar de novo não muda nada.
 Saída: a lista do que foi concedido, sem a URL.
@@ -29,11 +30,14 @@ from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 # migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
 # contrato_potencial: a marca de produto da migração 0008, que a Lambda banco grava junto com a publicação.
 # A conferência de prorrogação mora em 5 colunas da publicacao desde a migração 0013, de 11/12/2026.
+# cidades_que_compoem_cada_consorcio: a tabela da migração 0016, que as operações consorcios.gravar_cidades e
+# consorcios.gravar_cidades_pelo_portal da Lambda banco gravam, e que o job carga_cidades_dos_consorcios da carga
+# mensal grava com o mesmo usuário (12/12/2026).
 # contrato_do_tribunal_de_contas_de_minas: os contratos do arquivo do Tribunal (migração 0019, 12/12/2026), que a
 # operação contratos_do_tribunal.gravar da Lambda banco grava e a comparação com o Portal atualiza.
 ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
            "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial",
-           "contrato_do_tribunal_de_contas_de_minas")
+           "cidades_que_compoem_cada_consorcio", "contrato_do_tribunal_de_contas_de_minas")
 ESQUEMA_DERIVADO = "derivado"
 
 

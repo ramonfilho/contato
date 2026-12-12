@@ -1,4 +1,4 @@
-"""O órgão de água e esgoto, de previdência municipal e o consórcio que entram no cadastro direto do contrato
+"""O órgão de água e esgoto, de previdência municipal, o consórcio e a associação de municípios que entram no cadastro direto do contrato
 (contato/orgao_vindo_do_contrato.py e a operação orgaos.incluir_os_vindos_de_contrato da função do banco)."""
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ HORA = "2026-12-07T10:00:00-03:00"
 BH, ABAETE = "3106200", "3100203"
 PREFEITURA, AGUA_NO_CADASTRO = "11111111000111", "22222222000122"
 AGUA, PREVIDENCIA, CONSORCIO = "33333333000133", "44444444000144", "55555555000155"
-COMPANHIA, SEM_CIDADE, FORA_DO_MAPA, AGENCIA, FEDERAL = (
-    "66666666000166", "77777777000177", "88888888000188", "99999999000199", "10101010000110")
+COMPANHIA, SEM_CIDADE, FORA_DO_MAPA, AGENCIA, FEDERAL, ASSOCIACAO = (
+    "66666666000166", "77777777000177", "88888888000188", "99999999000199", "10101010000110", "12121212000112")
 NOME_DA_AGUA = "SERVIÇO AUTÔNOMO DE ÁGUA E ESGOTO DE EXEMPLÓPOLIS"
 
 
@@ -43,8 +43,9 @@ def povoar(con) -> None:
         publica(con, 7, COMPANHIA, "COMPANHIA DE SANEAMENTO DE EXEMPLOPOLIS")
         publica(con, 8, SEM_CIDADE, "INSTITUTO DE PREVIDENCIA DE LUGAR NENHUM", ibge=None)
         publica(con, 9, FORA_DO_MAPA, "SAAE DE OUTRO MAPA", ibge="9999999")
-        publica(con, 10, AGENCIA, "AGENCIA REGULADORA DO CONSORCIO DO VALE", esfera="N")
+        publica(con, 10, AGENCIA, "AGENCIA REGULADORA DO CONSORCIO DO VALE", esfera="N")   # consórcio (12/12/2026)
         publica(con, 11, FEDERAL, "MINISTERIO DE EXEMPLO", esfera="F")
+        publica(con, 12, ASSOCIACAO, "ASSOCIACAO DOS MUNICIPIOS DO VALE", esfera="N")      # em qualquer esfera
 
 
 def orgaos(con) -> dict[str, tuple]:
@@ -91,45 +92,57 @@ def con(novo_banco_url):
     ("CONSORCIO INTERMUNICIPAL DE SAUDE DO VALE", "N", "consorcio"),      # o consórcio entra com qualquer esfera
     ("Consórcio Público de Saneamento Básico", "M", "consorcio"),
     ("CONSORCIO DE PREVIDENCIA DOS MUNICIPIOS", "M", "consorcio"),
-    ("AGENCIA REGULADORA INTERMUNICIPAL DE SANEAMENTO DO CONSORCIO DO VALE", "M", None),
-    ("ASSOCIACAO DOS MUNICIPIOS DO CONSORCIO DO VALE", "M", None),
-    ("ASSOCIACAO DOS MUNICIPIOS DA MICRORREGIAO DO VALE", "M", None),     # a associação de municípios fica de fora
+    ("AGENCIA REGULADORA INTERMUNICIPAL DE SANEAMENTO DO CONSORCIO DO VALE", "M", "consorcio"),  # desde 12/12/2026
+    ("ASSOCIACAO DOS MUNICIPIOS DO CONSORCIO DO VALE", "M", "consorcio"),
+    ("CONSORCIO PUBLICO DA ASSOCIACAO DOS MUNICIPIOS DO VALE", "N", "consorcio"),   # a palavra consórcio vale antes
+    ("ASSOCIACAO DOS MUNICIPIOS DA MICRORREGIAO DO VALE", "M", "associacao_de_municipios"),  # alvo (12/12/2026)
+    ("Associação dos Municípios da Microrregião do Vale", "N", "associacao_de_municipios"),  # em qualquer esfera
+    ("ASSOCIACAO MINEIRA DE MUNICIPIOS", "N", "associacao_de_municipios"),  # a AMM, com o gentílico no nome
+    ("ASSOCIACAO MATOGROSSENSE DOS MUNICIPIOS", "N", "associacao_de_municipios"),
+    ("ASSOCIACAO BRASILEIRA DE MUNICIPIOS", "N", "associacao_de_municipios"),
+    ("ASSOCIACAO COMERCIAL E INDUSTRIAL DE EXEMPLOPOLIS", "M", None),       # associação que não é de municípios
+    ("ASSOCIACAO DE MUNICIPIOS DO ALTO RIO PARDO", "M", "associacao_de_municipios"),
+    ("ASSOCIACAO PUBLICA DOS MUNICIPIOS DO VALE", "M", "associacao_de_municipios"),
+    ("ASSOCIACAO DAS PREFEITURAS DO VALE", "M", "associacao_de_municipios"),
+    ("ASSOCIACAO DOS SERVIDORES MUNICIPAIS", "M", None),                  # associação que não é de municípios
     ("MUNICIPIO DE EXEMPLOPOLIS", "M", None),
     ("", "M", None),
     (None, "M", None),
 ])
-def test_o_tipo_sai_do_nome_e_a_companhia_a_associacao_e_a_agencia_ficam_de_fora(nome, esfera, esperado):
+def test_o_tipo_sai_do_nome_e_a_companhia_fica_de_fora(nome, esfera, esperado):
     assert vindo.tipo_pelo_nome(nome, esfera) == esperado
 
 
 def test_so_contar_diz_quantos_entrariam_e_nao_grava_nada(con):
     antes, publicadas = orgaos(con), publicacoes(con)
     contagem = vindo.incluir(con, so_contar=True)
-    assert (contagem["gravou"], contagem["incluidos"]) == (False, 3)
-    assert contagem["por_tipo"] == {"saae": 1, "rpps": 1, "consorcio": 1}
-    assert contagem["fora_do_cadastro_com_publicacao"] == 8
+    assert (contagem["gravou"], contagem["incluidos"]) == (False, 5)
+    assert contagem["por_tipo"] == {"saae": 1, "rpps": 1, "consorcio": 2, "associacao_de_municipios": 1}
+    assert contagem["fora_do_cadastro_com_publicacao"] == 9
     assert contagem["fora"] == {"sem_cidade_na_publicacao": 1, "cidade_fora_do_mapa": 1, "cnpj_fora_do_formato": 0,
                                 "nome_mais_recente_de_outro_tipo": 0}
     assert orgaos(con) == antes and publicacoes(con) == publicadas
 
 
-def test_os_tres_tipos_entram_com_a_cidade_e_o_nome_da_publicacao_mais_recente_e_o_resto_fica_como_estava(con):
+def test_os_quatro_tipos_entram_com_a_cidade_e_o_nome_da_publicacao_mais_recente_e_o_resto_fica_como_estava(con):
     antes, publicadas = orgaos(con), publicacoes(con)
     resultado = vindo.incluir(con)
-    assert (resultado["gravou"], resultado["incluidos"]) == (True, 3)
-    assert resultado["por_tipo"] == {"saae": 1, "rpps": 1, "consorcio": 1}
+    assert (resultado["gravou"], resultado["incluidos"]) == (True, 5)
+    assert resultado["por_tipo"] == {"saae": 1, "rpps": 1, "consorcio": 2, "associacao_de_municipios": 1}
     depois = orgaos(con)
-    assert set(depois) - set(antes) == {AGUA, PREVIDENCIA, CONSORCIO}
+    assert set(depois) - set(antes) == {AGUA, PREVIDENCIA, CONSORCIO, AGENCIA, ASSOCIACAO}
     assert depois[AGUA] == (BH, "saae", NOME_DA_AGUA, "pncp", None)  # a cidade e o nome da publicação de junho
     assert depois[PREVIDENCIA] == (ABAETE, "rpps", "FUNDO DE PREVIDENCIA SOCIAL DO MUNICIPIO DE ABAETE", "pncp", None)
     assert depois[CONSORCIO] == (BH, "consorcio", "CONSORCIO INTERMUNICIPAL DE SAUDE DO VALE", "pncp", None)
+    assert depois[AGENCIA] == (BH, "consorcio", "AGENCIA REGULADORA DO CONSORCIO DO VALE", "pncp", None)
+    assert depois[ASSOCIACAO] == (BH, "associacao_de_municipios", "ASSOCIACAO DOS MUNICIPIOS DO VALE", "pncp", None)
     assert {cnpj: depois[cnpj] for cnpj in antes} == antes  # quem já estava no cadastro não foi regravado
     assert depois[AGUA_NO_CADASTRO][1:3] == ("autarquia", "SAAE ANTIGO")
     assert publicacoes(con) == publicadas                   # nenhuma linha da publicacao foi tocada
     assert con.execute("SELECT atualizado_em FROM orgao WHERE cnpj = %s", (AGUA,)).fetchone()[0] is not None
 
     de_novo = vindo.incluir(con)                            # rodar de novo não inclui nem regrava nada
-    assert (de_novo["incluidos"], de_novo["fora_do_cadastro_com_publicacao"]) == (0, 5)
+    assert (de_novo["incluidos"], de_novo["fora_do_cadastro_com_publicacao"]) == (0, 4)
     assert orgaos(con) == depois
 
 
@@ -150,7 +163,7 @@ def test_o_orgao_que_entra_no_cadastro_entre_a_leitura_e_a_gravacao_nao_e_regrav
                     "'receita_2026-10')", (AGUA, ABAETE))
     monkeypatch.setattr(vindo, "a_incluir", lambda con, cnpj_de=None, cnpj_ate=None: achado)
     resultado = vindo.incluir(con)
-    assert (resultado["incluidos"], resultado["por_tipo"]["saae"]) == (2, 0)
+    assert (resultado["incluidos"], resultado["por_tipo"]["saae"]) == (4, 0)
     assert orgaos(con)[AGUA] == (ABAETE, "autarquia", "VEIO DA RECEITA", "receita_2026-10", None)
 
 
@@ -159,11 +172,12 @@ def test_a_lambda_banco_conta_e_inclui_os_orgaos_vindos_de_contrato(na_banco):
     dono = db.conectar("venda", na_banco)
     povoar(dono)
     contagem = banco.handler({"op": "orgaos.incluir_os_vindos_de_contrato", "so_contar": True}, None)
-    assert contagem["ok"] is True and contagem["resultado"]["incluidos"] == 3
+    assert contagem["ok"] is True and contagem["resultado"]["incluidos"] == 5
     assert set(orgaos(dono)) == {PREFEITURA, AGUA_NO_CADASTRO}
     gravacao = banco.handler({"op": "orgaos.incluir_os_vindos_de_contrato"}, None)
-    assert gravacao["ok"] is True and gravacao["resultado"]["por_tipo"] == {"saae": 1, "rpps": 1, "consorcio": 1}
-    assert set(orgaos(dono)) == {PREFEITURA, AGUA_NO_CADASTRO, AGUA, PREVIDENCIA, CONSORCIO}
+    assert gravacao["ok"] is True and gravacao["resultado"]["por_tipo"] == {"saae": 1, "rpps": 1, "consorcio": 2,
+                                                                              "associacao_de_municipios": 1}
+    assert set(orgaos(dono)) == {PREFEITURA, AGUA_NO_CADASTRO, AGUA, PREVIDENCIA, CONSORCIO, AGENCIA, ASSOCIACAO}
     assert banco.handler({"op": "orgaos.incluir_os_vindos_de_contrato", "so_contar": "sim"}, None)["ok"] is False
     with pytest.raises(EventoInvalido):
         banco.executar(dono, "orgaos.incluir_os_vindos_de_contrato", {"tipo": "saae"})
@@ -176,7 +190,7 @@ def test_o_usuario_restrito_da_nuvem_inclui_o_orgao_e_nao_toca_na_publicacao(url
     try:
         povoar(restrito)
         publicadas = publicacoes(restrito)
-        assert vindo.incluir(restrito)["incluidos"] == 3
+        assert vindo.incluir(restrito)["incluidos"] == 5
         assert orgaos(restrito)[AGUA] == (BH, "saae", NOME_DA_AGUA, "pncp", None)
         assert publicacoes(restrito) == publicadas
     finally:

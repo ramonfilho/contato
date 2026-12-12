@@ -1,0 +1,143 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ServicosDoProjeto",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:*", "scheduler:*", "events:*", "sns:*", "s3:*", "logs:*", "cloudwatch:*", "ecs:*", "ecr:*", "glue:*",
+        "airflow-serverless:*", "cloudformation:*", "iam:*", "ec2:Describe*",
+        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*", "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NuncaUsuarioNemChave",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateUser", "iam:DeleteUser", "iam:UpdateUser", "iam:*AccessKey*", "iam:*LoginProfile*",
+        "iam:*Password*", "iam:*MFADevice*", "iam:*SSHPublicKey*", "iam:*ServiceSpecificCredential*",
+        "iam:*SigningCertificate*", "iam:CreateGroup", "iam:DeleteGroup", "iam:UpdateGroup", "iam:AddUserToGroup",
+        "iam:RemoveUserFromGroup", "iam:*GroupPolicy", "iam:*SAMLProvider",
+        "iam:CreateOpenIDConnectProvider", "iam:DeleteOpenIDConnectProvider",
+        "iam:*Thumbprint", "iam:*ClientID*",
+        "iam:*AccountAlias", "iam:PutUserPermissionsBoundary",
+        "iam:DeleteUserPermissionsBoundary", "iam:DeleteRolePermissionsBoundary"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SoOUsuarioDosAgentes",
+      "Effect": "Deny",
+      "Action": ["iam:AttachUserPolicy", "iam:DetachUserPolicy", "iam:PutUserPolicy", "iam:DeleteUserPolicy", "iam:TagUser", "iam:UntagUser"],
+      "NotResource": "arn:aws:iam::${conta}:user/agentes-captacao"
+    },
+    {
+      "Sid": "UsuarioComTeto",
+      "Effect": "Deny",
+      "Action": ["iam:AttachUserPolicy", "iam:DetachUserPolicy", "iam:PutUserPolicy", "iam:DeleteUserPolicy"],
+      "Resource": "*",
+      "Condition": {"ArnNotEquals": {"iam:PermissionsBoundary": "arn:aws:iam::${conta}:policy/captacao-teto-dos-agentes"}}
+    },
+    {
+      "Sid": "UsuarioSoPoliticaAgentes",
+      "Effect": "Deny",
+      "Action": "iam:AttachUserPolicy",
+      "Resource": "*",
+      "Condition": {"ArnNotLike": {"iam:PolicyARN": "arn:aws:iam::${conta}:policy/agentes-*"}}
+    },
+    {
+      "Sid": "NuncaMexeNosTetos",
+      "Effect": "Deny",
+      "Action": ["iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"],
+      "Resource": "arn:aws:iam::${conta}:policy/captacao-teto-*"
+    },
+    {
+      "Sid": "PoliticaDoProjeto",
+      "Effect": "Deny",
+      "Action": ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"],
+      "NotResource": [
+        "arn:aws:iam::${conta}:policy/github-publica-captacao-*", "arn:aws:iam::${conta}:policy/agentes-*",
+        "arn:aws:iam::${conta}:policy/carga-mapa-*", "arn:aws:iam::${conta}:policy/contato-*"
+      ]
+    },
+    {
+      "Sid": "PapelDoProjeto",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole*", "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+        "iam:PutRolePermissionsBoundary", "iam:TagRole", "iam:UntagRole", "iam:PassRole"
+      ],
+      "NotResource": [
+        "arn:aws:iam::${conta}:role/carga-mapa-*", "arn:aws:iam::${conta}:role/contato-*",
+        "arn:aws:iam::${conta}:role/github-publica-captacao"
+      ]
+    },
+    {
+      "Sid": "PapelComTeto",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+        "iam:PutRolePermissionsBoundary"
+      ],
+      "Resource": ["arn:aws:iam::${conta}:role/carga-mapa-*", "arn:aws:iam::${conta}:role/contato-*"],
+      "Condition": {"ArnNotEquals": {"iam:PermissionsBoundary": "arn:aws:iam::${conta}:policy/captacao-teto-dos-servicos"}}
+    },
+    {
+      "Sid": "OProprioPapel",
+      "Effect": "Deny",
+      "Action": [
+        "iam:DeleteRole", "iam:UpdateRole*", "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PassRole"
+      ],
+      "Resource": "arn:aws:iam::${conta}:role/github-publica-captacao"
+    },
+    {
+      "Sid": "OProprioPapelSoPoliticaDele",
+      "Effect": "Deny",
+      "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+      "Resource": "arn:aws:iam::${conta}:role/github-publica-captacao",
+      "Condition": {"ArnNotLike": {"iam:PolicyARN": "arn:aws:iam::${conta}:policy/github-publica-captacao-*"}}
+    },
+    {
+      "Sid": "FuncaoDoProjeto",
+      "Effect": "Deny",
+      "Action": [
+        "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:UpdateFunction*", "lambda:PutFunction*",
+        "lambda:InvokeFunction*", "lambda:AddPermission", "lambda:RemovePermission", "lambda:PublishVersion",
+        "lambda:*Alias"
+      ],
+      "NotResource": ["arn:aws:lambda:${rc}:function:carga-mapa-*", "arn:aws:lambda:${rc}:function:contato-*"]
+    },
+    {
+      "Sid": "BaldeDoProjeto",
+      "Effect": "Deny",
+      "Action": ["s3:Create*", "s3:Put*", "s3:Delete*", "s3:Abort*", "s3:Restore*", "s3:Replicate*", "s3:Bypass*"],
+      "NotResource": ["arn:aws:s3:::carga-mapa-*", "arn:aws:s3:::captacao-*", "arn:aws:s3:::contato-*"]
+    },
+    {
+      "Sid": "PecasDoProjeto",
+      "Effect": "Deny",
+      "Action": [
+        "scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule",
+        "events:PutRule", "events:DeleteRule", "events:PutTargets", "events:RemoveTargets",
+        "sns:CreateTopic", "sns:DeleteTopic", "sns:SetTopicAttributes", "sns:Subscribe", "sns:Publish",
+        "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy",
+        "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms",
+        "glue:CreateJob", "glue:UpdateJob", "glue:DeleteJob", "glue:StartJobRun",
+        "ecr:CreateRepository", "ecr:DeleteRepository*", "ecr:SetRepositoryPolicy", "ecr:PutLifecyclePolicy",
+        "ecr:PutImage*", "ecr:BatchDeleteImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload"
+      ],
+      "NotResource": [
+        "arn:aws:scheduler:${rc}:schedule/*/carga-mapa-*", "arn:aws:scheduler:${rc}:schedule/*/contato-*",
+        "arn:aws:events:${rc}:rule/carga-mapa*", "arn:aws:events:${rc}:rule/contato-*",
+        "arn:aws:sns:${rc}:carga-mapa-*", "arn:aws:sns:${rc}:contato-*",
+        "arn:aws:logs:${rc}:log-group:*carga-mapa*", "arn:aws:logs:${rc}:log-group:*contato*",
+        "arn:aws:cloudwatch:${rc}:alarm:carga-mapa-*", "arn:aws:cloudwatch:${rc}:alarm:contato-*",
+        "arn:aws:glue:${rc}:job/carga-mapa-*", "arn:aws:ecr:${rc}:repository/carga-mapa-*"
+      ]
+    }
+  ]
+}

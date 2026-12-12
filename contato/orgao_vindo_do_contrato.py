@@ -1,15 +1,22 @@
-"""O órgão de água e esgoto, de previdência municipal ou consórcio que aparece em contrato e falta no cadastro entra
-na tabela orgao direto do contrato (12/12/2026).
+"""O órgão de água e esgoto, de previdência municipal, consórcio ou associação de municípios que aparece em contrato e
+falta no cadastro entra na tabela orgao direto do contrato (12/12/2026).
 
 Entrada: os CNPJs de órgão da tabela publicacao que não estão na tabela orgao. O cadastro nasceu do arquivo da
 Receita, filtrado pela atividade "administração pública em geral", e por isso não tem o serviço de água (atividade de
-captação e distribuição de água), o instituto de previdência (seguridade social) nem boa parte dos consórcios.
+captação e distribuição de água), o instituto de previdência (seguridade social), boa parte dos consórcios nem a
+associação de municípios.
 
-O que acontece: o tipo sai do nome do órgão na publicação, pela função tipo_pelo_nome. O serviço de água e esgoto e a
-previdência só entram com a esfera municipal (a letra "M" que a fonte escreve). O fundo de previdência conta como
-instituto. A companhia e a empresa de água, a associação de municípios e a agência reguladora ficam de fora. A cidade
-é o código do IBGE da publicação mais recente do órgão que traz cidade, e o órgão só entra quando essa cidade existe
-na tabela municipio.
+O que acontece: o tipo sai do nome do órgão na publicação, pela função tipo_pelo_nome. O nome com a palavra consórcio
+é consórcio, inclusive o "Consórcio Público da Associação dos Municípios" e a agência reguladora intermunicipal (o Ramon
+pôs a condição em 12/12/2026, perto das 10:15: "se ela precisar de algum tipo de produto que a gente oferece ou pode
+oferecer, eu aprovo", e a pesquisa do mesmo dia, em agencias_reguladoras_2026-12-12.md da pasta do Escritório, achou 6
+produtos do catálogo que elas já contratam). A associação de municípios ou de prefeituras é o tipo
+associacao_de_municipios (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já discutimos e
+já falamos que é alvo nosso"), em qualquer esfera, porque o Portal
+escreve a esfera dela ora como municipal, ora como nacional. O serviço de água e esgoto e a previdência só entram com
+a esfera municipal (a letra "M" que a fonte escreve). O fundo de previdência conta como instituto. A companhia e a
+empresa de água ficam de fora. A cidade é o código do IBGE da publicação mais recente do órgão que traz cidade, e o
+órgão só entra quando essa cidade existe na tabela municipio.
 
 Saída: uma linha nova em orgao com CNPJ, cidade, tipo, nome e a fonte da publicação na coluna fonte (pncp). A linha
 que já existe nunca é regravada (ON CONFLICT DO NOTHING), e nenhuma linha da publicacao é tocada. O telefone e o
@@ -31,12 +38,17 @@ from contato.publicacao import PedidoInvalido
 AGUA_E_ESGOTO = "saae"
 PREVIDENCIA = "rpps"
 CONSORCIO = "consorcio"
-TIPOS = (AGUA_E_ESGOTO, PREVIDENCIA, CONSORCIO)
+ASSOCIACAO_DE_MUNICIPIOS = "associacao_de_municipios"
+TIPOS = (AGUA_E_ESGOTO, PREVIDENCIA, CONSORCIO, ASSOCIACAO_DE_MUNICIPIOS)
 ESFERA_MUNICIPAL = "M"
 TETO_DA_LEITURA_MS = 12_000   # o pedido para antes dos 15 s da função do banco
 LOTE_DE_CNPJS = 500
 
-_FORA_DO_CONSORCIO = re.compile(r"agencia regulad|associacao d[eo]s? municipios")
+# A associação de municípios (ou de prefeituras), com ou sem "pública" e com ou sem o gentílico no nome: "Associação
+# dos Municípios do Alto Rio Pardo", "Associação Pública dos Municípios", "Associação Mineira de Municípios" (a AMM,
+# que o Ramon mandou entrar com o tipo próprio em 12/12/2026), "Associação Matogrossense dos Municípios". O nome com a
+# palavra consórcio é lido antes, por isso o "Consórcio Público da Associação dos Municípios" fica consórcio.
+_ASSOCIACAO = re.compile(r"associacao( publica)?( [a-z]+)? d[aeo]s? (municipios|prefeituras)")
 _FORA_DA_PREVIDENCIA = re.compile(r"consorcio|complementar|ministerio|fundo municipal de (saude|educacao|assistencia)")
 _PREVIDENCIA = re.compile(r"previd|prev\b|aposentad|\bpens(ao|oes)\b|\brpps\b|seguridade social|regime proprio")
 _FORA_DA_AGUA = re.compile(
@@ -91,14 +103,17 @@ _limpo = nome_limpo
 
 
 def tipo_pelo_nome(nome: str | None, esfera: str | None) -> str | None:
-    """O tipo do órgão pelo nome que a fonte escreveu: consorcio, rpps (previdência municipal), saae (água e esgoto) ou
-    None quando o nome não é de nenhum dos três. Água e previdência pedem a esfera municipal. A carga da Receita
+    """O tipo do órgão pelo nome que a fonte escreveu: consorcio, associacao_de_municipios, rpps (previdência
+    municipal), saae (água e esgoto) ou None quando o nome não é de nenhum dos quatro. O consórcio e a associação
+    entram em qualquer esfera. Água e previdência pedem a esfera municipal. A carga da Receita
     (contato/fontes/receita.py) usa esta mesma regra na seleção pelo tipo jurídico, e o script do Glue tem uma cópia."""
     n = _limpo(nome)
     if not n:
         return None
     if "consorcio" in n:
-        return None if _FORA_DO_CONSORCIO.search(n) else CONSORCIO
+        return CONSORCIO
+    if _ASSOCIACAO.search(n):
+        return ASSOCIACAO_DE_MUNICIPIOS
     if esfera != ESFERA_MUNICIPAL:
         return None
     if _PREVIDENCIA.search(n) and not _FORA_DA_PREVIDENCIA.search(n):

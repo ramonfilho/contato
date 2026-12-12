@@ -90,8 +90,8 @@ EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
 # (as linhas que a migração 0010 copiou da tabela antiga) continua contando pela data, porque nada diz que ela parou.
 SITUACOES_DE_COMPRA_PARADA = ("suspensa", "revogada", "anulada")
 
-TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio", "autarquia",
-                  "outro")
+TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio",
+                  "associacao_de_municipios", "autarquia", "outro")
 
 # O período do órgão lido. Os três números são os do leitor: DIAS_CONFERIDOS_CONTRATOS, DIAS_ABERTOS e
 # MINIMO_GRAVADO_PCT de carga_mapa/laco.py. Eles ficam repetidos aqui porque a Lambda banco não leva o pacote do leitor.

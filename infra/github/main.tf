@@ -142,6 +142,8 @@ resource "aws_iam_role" "github" {
   description          = "Publicacao da captacao pelo GitHub Actions (OIDC), so da branch ${var.ramo} de ${var.repositorio}"
   assume_role_policy   = data.aws_iam_policy_document.confianca.json
   max_session_duration = 3600
+  # O teto (teto.tf): nem a política que o próprio papel escrever por PR passa dele.
+  permissions_boundary = aws_iam_policy.teto["publicacao"].arn
 }
 
 # ---------- as permissões do papel ----------
@@ -286,6 +288,70 @@ locals {
         Sid       = "EntregaOsPapeisAosServicos", Effect = "Allow", Action = "iam:PassRole", Resource = local.papeis,
         Condition = { StringEquals = { "iam:PassedToService" = local.servicos } }
       },
+    ]
+
+    # O que a publicação precisa para aplicar esta pasta (o estado dela, a leitura do IAM, a política do próprio
+    # papel e a do usuário dos agentes) e para criar peça nova da carga sem o administrador: gatilho de função,
+    # bucket, tópico de aviso, repositório de imagem e job. Tudo em recurso com o nome do projeto, e tudo por baixo
+    # do teto da publicação (teto.tf). Das ações que apagam, entram só a trava do estado desta pasta e a versão antiga
+    # de uma política (a AWS guarda no máximo 5 versões). Tirar política de papel ou de usuário é destruição no plano,
+    # e a trava para a publicação antes.
+    "cercado" = [
+      {
+        Sid      = "EstadoDoVinculo", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"],
+        Resource = "${aws_s3_bucket.estado.arn}/${var.chave_estado_vinculo}"
+      },
+      {
+        Sid      = "TravaDoEstadoDoVinculo", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+        Resource = "${aws_s3_bucket.estado.arn}/${var.chave_estado_vinculo}.tflock"
+      },
+      { Sid = "ConfiguracaoDoBaldeDoEstado", Effect = "Allow", Action = "s3:Get*", Resource = aws_s3_bucket.estado.arn },
+      { Sid = "LeituraDoIAM", Effect = "Allow", Action = ["iam:Get*", "iam:List*"], Resource = "*" },
+      {
+        Sid    = "PoliticasDoPapelEDosAgentes", Effect = "Allow",
+        Action = ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion", "iam:TagPolicy"],
+        Resource = [
+          "arn:aws:iam::${local.conta}:policy/${var.nome_papel}-*",
+          "arn:aws:iam::${local.conta}:policy/agentes-*",
+        ]
+      },
+      {
+        Sid       = "AnexaAoProprioPapel", Effect = "Allow", Action = "iam:AttachRolePolicy", Resource = aws_iam_role.github.arn,
+        Condition = { ArnLike = { "iam:PolicyARN" = "arn:aws:iam::${local.conta}:policy/${var.nome_papel}-*" } }
+      },
+      {
+        Sid      = "PoliticasDoUsuarioDosAgentes", Effect = "Allow",
+        Action   = ["iam:AttachUserPolicy", "iam:PutUserPolicy"],
+        Resource = "arn:aws:iam::${local.conta}:user/${var.usuario_agentes}"
+      },
+      {
+        Sid    = "TetoDosPapeisDaCarga", Effect = "Allow",
+        Action = "iam:PutRolePermissionsBoundary", Resource = local.papeis
+      },
+      { Sid = "GatilhoDeFuncao", Effect = "Allow", Action = ["lambda:AddPermission", "lambda:RemovePermission"], Resource = local.funcoes },
+      {
+        Sid = "BaldeNovo", Effect = "Allow",
+        Action = [
+          "s3:CreateBucket", "s3:PutBucket*", "s3:GetBucket*", "s3:ListBucket", "s3:PutEncryptionConfiguration",
+          "s3:GetEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:GetLifecycleConfiguration",
+          "s3:GetAccelerateConfiguration", "s3:GetReplicationConfiguration",
+        ],
+        Resource = "arn:aws:s3:::${var.prefixo}-*"
+      },
+      {
+        Sid      = "TopicoNovo", Effect = "Allow",
+        Action   = ["sns:CreateTopic", "sns:Subscribe", "sns:Unsubscribe", "sns:SetSubscriptionAttributes"],
+        Resource = local.topicos
+      },
+      {
+        Sid = "RepositorioDeImagem", Effect = "Allow",
+        Action = [
+          "ecr:CreateRepository", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:TagResource",
+          "ecr:PutImageTagMutability", "ecr:PutImageScanningConfiguration",
+        ],
+        Resource = "arn:aws:ecr:${local.rc}:repository/${var.prefixo}-*"
+      },
+      { Sid = "JobNovoDoGlue", Effect = "Allow", Action = "glue:CreateJob", Resource = local.jobs_glue },
     ]
   }
 }
