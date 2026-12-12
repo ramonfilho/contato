@@ -93,7 +93,10 @@ nenhuma agenda as chama:
    (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
    consórcio e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da
    publicação mais recente. O fundo de previdência conta como instituto, o nome com a palavra consórcio é consórcio
-   (inclusive a agência reguladora intermunicipal e o "Consórcio Público da Associação dos Municípios"), a associação
+   (inclusive a agência reguladora intermunicipal, aprovada pela condição do Ramon de 12/12/2026, perto das 10:15, "se
+   ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", cumprida pela pesquisa
+   `estrategia/escritorio_2026-10/dados/agencias_reguladoras_2026-12-12.md` do repositório empregabilidade, e o
+   "Consórcio Público da Associação dos Municípios"), a associação
    de municípios ou de prefeituras é o tipo `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de
    municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), e a companhia de água fica de
    fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de

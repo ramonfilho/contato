@@ -7,9 +7,12 @@ captação e distribuição de água), o instituto de previdência (seguridade s
 associação de municípios.
 
 O que acontece: o tipo sai do nome do órgão na publicação, pela função tipo_pelo_nome. O nome com a palavra consórcio
-é consórcio, inclusive a agência reguladora intermunicipal e o "Consórcio Público da Associação dos Municípios" (Ramon,
-12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso").
-A associação de municípios ou de prefeituras é o tipo associacao_de_municipios, em qualquer esfera, porque o Portal
+é consórcio, inclusive o "Consórcio Público da Associação dos Municípios" e a agência reguladora intermunicipal (o Ramon
+pôs a condição em 12/12/2026, perto das 10:15: "se ela precisar de algum tipo de produto que a gente oferece ou pode
+oferecer, eu aprovo", e a pesquisa do mesmo dia, em agencias_reguladoras_2026-12-12.md da pasta do Escritório, achou 6
+produtos do catálogo que elas já contratam). A associação de municípios ou de prefeituras é o tipo
+associacao_de_municipios (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já discutimos e
+já falamos que é alvo nosso"), em qualquer esfera, porque o Portal
 escreve a esfera dela ora como municipal, ora como nacional. O serviço de água e esgoto e a previdência só entram com
 a esfera municipal (a letra "M" que a fonte escreve). O fundo de previdência conta como instituto. A companhia e a
 empresa de água ficam de fora. A cidade é o código do IBGE da publicação mais recente do órgão que traz cidade, e o
