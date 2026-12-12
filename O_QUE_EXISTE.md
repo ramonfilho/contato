@@ -80,11 +80,49 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 | Tabela | O que guarda | Onde fica |
 |---|---|---|
 | `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
-| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, autarquia ou outro. | `contato/migrations/0001_init.sql` |
+| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, associação de municípios, autarquia ou outro. | `contato/migrations/0001_init.sql` |
 | `pessoa` e `forma_de_contato` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
 
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
 `contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
+
+Desde 12/12/2026 o código tem mais três peças para a tabela `orgao`. Elas ainda não foram publicadas na nuvem, e
+nenhuma agenda as chama:
+
+1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
+   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
+   consórcio e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da
+   publicação mais recente. O fundo de previdência conta como instituto, o nome com a palavra consórcio é consórcio
+   (inclusive a agência reguladora intermunicipal, aprovada pela condição do Ramon de 12/12/2026, perto das 10:15, "se
+   ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", cumprida pela pesquisa
+   `estrategia/escritorio_2026-10/dados/agencias_reguladoras_2026-12-12.md` do repositório empregabilidade, e o
+   "Consórcio Público da Associação dos Municípios"), a associação
+   de municípios ou de prefeituras é o tipo `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de
+   municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), e a companhia de água fica de
+   fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de
+   12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py` antes da associação e da agência
+   entrarem, entrariam 1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de
+   Minas Gerais. A contagem de 12/12/2026 (`estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md`,
+   no repositório empregabilidade) achou no Portal 13 associações de municípios e 15 agências reguladoras
+   intermunicipais com a palavra consórcio no nome.
+2. **O órgão do cadastro sem publicação.** A operação `orgaos.sem_publicacao_no_periodo_lido`
+   (`contato/orgao_sem_publicacao.py`) lista os órgãos do cadastro sem nenhuma publicação nos últimos 365 dias. Cada
+   linha traz a frase "nada nos 12 meses lidos" quando o período foi lido inteiro e "ainda não lido" quando não
+   foi. Em 12/12/2026 eram 79 serviços de água, 214 órgãos de previdência e 128 consórcios, e 38.639 órgãos na soma
+   de todos os tipos, com o período lido inteiro (363 dos 363 dias fechados).
+3. **A anotação "nome e registro da Receita discordam".** A migração
+   `contato/migrations/0015_nome_e_registro_da_receita_discordam.sql` cria em `orgao` a coluna
+   `nome_e_registro_da_receita_discordam`, vazia em todas as linhas. O caminho de volta está em
+   `contato/migrations/volta/0015_nome_e_registro_da_receita_discordam.sql`.
+4. **O tipo `associacao_de_municipios`.** A migração `contato/migrations/0017_associacao_de_municipios.sql`
+   refaz a conferência `orgao_tipo_check` com o valor novo, sem tocar em linha nenhuma, e o caminho de volta
+   (`contato/migrations/volta/0017_associacao_de_municipios.sql`) regrava a associação como `outro` antes
+   de refazer a conferência antiga. A lista de tipos de `contato/situacao.py` (`TIPOS_DE_ORGAO`) e a medição pelo nome
+   de `contato/medicao.py` conhecem o tipo, e no catálogo (`instancias/produtos.toml`) a associação de municípios recebe
+   os 27 produtos, a mesma lista do consórcio. A migração `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql`
+   (a tabela vazia das cidades de cada consórcio, com o caminho de volta) viaja nesta mesma publicação só como arquivo,
+   porque a numeração das migrações não aceita salto (`db.listar_migracoes`) e a 0017 já tinha esse nome na PR seguinte.
+   O leitor que enche a tabela vem na PR das cidades de cada consórcio.
 
 A ligação da compra com o mapa funciona assim hoje:
 
@@ -345,6 +383,15 @@ sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-
     em que a janela anotada não existir mais, nunca rodou no Safari. O teste que reprovaria um comando de trazer janela
     para a frente no texto do programa não foi escrito, porque a guarda de foco do Mac barra o arquivo que lista esses
     comandos. O teste que existe confere só que o comando termina minimizando a janela.
+
+22. **A inclusão do órgão vindo do contrato rodando sozinha, e a carga da Receita que lê o registro de cada órgão.**
+    As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a inclusão só
+    acontece quando alguém pede a operação. A carga da Receita (`contato/fontes/receita.py`) ainda escolhe o órgão
+    pela atividade "administração pública em geral" e não lê o tipo jurídico nem a atividade de cada um. Por isso a
+    coluna `nome_e_registro_da_receita_discordam` está vazia, os 507 órgãos em que o nome e o registro da Receita
+    discordam ainda não entraram no cadastro, e o telefone e o e-mail dos órgãos vindos do contrato ainda não
+    chegaram. A carga da Receita regrava a cidade, o tipo e o nome do órgão que ela encontra, inclusive o que veio
+    do contrato.
 
 ## 3. Como o teste segura este documento
 

@@ -9,7 +9,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As vinte e duas operações:
+As vinte e quatro operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -66,6 +66,14 @@ As vinte e duas operações:
    comentário, gravação, a consulta que cita ou que leria pessoa ou porta (dado pessoal) e as funções que rodam SQL
    montado, travam o banco ou mexem na sessão (contato/consulta_livre.py). O resultado é {"colunas": [...],
    "linhas": [[...]], "total": n, "cortada": true ou false, "tabelas_lidas": [...]}.
+23- orgaos.incluir_os_vindos_de_contrato: {"cnpj_de": ..., "cnpj_ate": ..., "so_contar": true ou false}, os três
+   opcionais. Grava só na tabela orgao: o serviço de água e esgoto, a previdência municipal e o consórcio que têm
+   publicação e faltam no cadastro entram com CNPJ, cidade, tipo e nome tirados da publicação
+   (contato/orgao_vindo_do_contrato.py). Nunca regrava o órgão que já existe e não toca na publicacao. Com so_contar
+   não grava nada. O resultado é {"incluidos": n, "por_tipo": {...}, "fora": {...}}.
+24- orgaos.sem_publicacao_no_periodo_lido: {"tipo_de_orgao", "uf", "depois_de", "limite"}, todos opcionais. Só lê: os
+   órgãos do cadastro sem nenhuma publicação nos 12 meses lidos, com a frase "nada nos 12 meses lidos" ou "ainda não
+   lido" em cada um, o total e a divisão por tipo (contato/orgao_sem_publicacao.py). proxima entra como depois_de.
 """
 from __future__ import annotations
 
@@ -73,8 +81,8 @@ import re
 import sys
 import uuid
 
-from contato import (__version__, compra_aberta, config, consulta_livre, contrato_potencial, db, medicao, prorrogacao,
-                     publicacao, registro, situacao)
+from contato import (__version__, compra_aberta, config, consulta_livre, contrato_potencial, db, medicao,
+                     orgao_sem_publicacao, orgao_vindo_do_contrato, prorrogacao, publicacao, registro, situacao)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
@@ -82,7 +90,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
-             "contratos.contar_por_termo", "consulta.ler")
+             "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
+             "orgaos.sem_publicacao_no_periodo_lido")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -226,6 +235,15 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"sql"}:
             raise EventoInvalido("consulta.ler recebe so o campo sql")
         return consulta_livre.ler(con, argumentos["sql"])
+    if op == "orgaos.incluir_os_vindos_de_contrato":
+        # Grava só em orgao, e só a linha que falta: o órgão que já existe fica como está.
+        if not set(argumentos) <= {"cnpj_de", "cnpj_ate", "so_contar"}:
+            raise EventoInvalido("orgaos.incluir_os_vindos_de_contrato recebe so cnpj_de, cnpj_ate e so_contar")
+        return orgao_vindo_do_contrato.incluir(con, **argumentos)
+    if op == "orgaos.sem_publicacao_no_periodo_lido":
+        if not set(argumentos) <= {"tipo_de_orgao", "uf", "depois_de", "limite"}:
+            raise EventoInvalido("orgaos.sem_publicacao_no_periodo_lido recebe so tipo_de_orgao, uf, depois_de e limite")
+        return orgao_sem_publicacao.listar(con, **argumentos)
     _sem_argumentos(op, argumentos)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)
