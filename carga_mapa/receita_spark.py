@@ -6,13 +6,18 @@ extraídos em UTF-8, porque o Spark não lê zip (quem extrai é `carga_mapa.rec
 
 Entrada: --entrada <pasta ou s3://...> com estabelecimentos/Estabelecimentos<n>_<pedaço>.csv.gz e
 empresas/Empresas<n>_<pedaço>.csv.gz, com n de 0 a 9; --saida <pasta ou s3://...>; --ufs (padrão: as 27); --cnaes
-(padrão: 8411600). Este arquivo é o script do job no Glue e não importa nada do repositório, só a biblioteca padrão, o
-pyspark e, para gravar no S3, o boto3 que o Glue já traz.
+(padrão: 8411600); --naturezas-municipais e --naturezas-consorcio (os tipos jurídicos da seleção de 12/12/2026, com o
+padrão do filtro Python, e vazio desliga a seleção). Este arquivo é o script do job no Glue e não importa nada do
+repositório, só a biblioteca padrão, o pyspark e, para gravar no S3, o boto3 que o Glue já traz.
 
 O que acontece:
+0- Seleção pelo tipo jurídico (12/12/2026): só as linhas de Empresas que trazem um dos códigos pedidos entre ; voltam ao
+   driver, onde o csv do Python separa os campos e a cópia da regra de nome do filtro Python diz quem entra: o registro de
+   consórcio público, e o registro municipal com nome de água e esgoto, de previdência ou de consórcio.
 1- Estabelecimentos: cada linha passa pela regra do filtro Python. Ela só é lida quando tem o texto ;"UF"; de uma UF
    pedida, quem separa os campos é o mesmo csv do Python (numa UDF, para aspas e ; dentro de campo darem o mesmo
-   resultado), e as cinco contagens do resumo saem por UF e por arquivo numa agregação só.
+   resultado), a linha ativa entra quando está no CNAE alvo ou no passo 0, e as seis contagens do resumo saem por UF e
+   por arquivo numa agregação só.
 2- Empresas: só as linhas que começam por um CNPJ básico que sobrou no passo 1 voltam ao driver, onde o csv do Python
    separa os campos e vale a última ocorrência (arquivo de número maior, e dentro dele a última linha), como o
    dict.update do filtro Python.
@@ -32,6 +37,7 @@ import json
 import re
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 UFS = ("AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR",
@@ -50,8 +56,75 @@ LIMITE_CAMPO = 10**7
 I_SITUACAO, I_CNAE, I_UF = 5, 11, 19
 # Estabelecimentos3_0007.csv.gz: arquivo 3 da Receita, pedaço 7 da extração.
 PADRAO_ARQUIVO = r"^(?:Estabelecimentos|Empresas)(\d)_(\d+)\.csv(?:\.gz)?$"
-ESQUEMA_ANALISE = "struct<marcadas:array<string>,valida:boolean,uf:string,ativa:boolean,campos:array<string>>"
+ESQUEMA_ANALISE = ("struct<marcadas:array<string>,valida:boolean,uf:string,ativa:boolean,campos:array<string>,"
+                   "pelo_tipo_juridico:boolean>")
 TODAS = "*"  # a marca que toda linha recebe, para contar as linhas de cada arquivo na mesma agregação
+I_BASICO, I_RAZAO, I_NATUREZA = 0, 1, 2  # as colunas de Empresas que a seleção lê
+
+# A seleção pelo tipo jurídico (12/12/2026): cópias de contato/fontes/receita.py e da regra de nome de
+# contato/orgao_vindo_do_contrato.py, conferidas por tests/test_receita_spark.py. O órgão que entra por aqui está fora do
+# CNAE alvo (o serviço de água na atividade de captação de água, o instituto de previdência na seguridade social).
+NATUREZAS_MUNICIPAIS = ("1031", "1120", "1155", "1180", "1279", "1309", "1333")
+NATUREZAS_CONSORCIO = ("1210", "1228")
+NATUREZAS_ASSOCIACAO = ("3999",)
+AGUA_E_ESGOTO, PREVIDENCIA, CONSORCIO, ASSOCIACAO_DE_MUNICIPIOS = "saae", "rpps", "consorcio", "associacao_de_municipios"
+_ASSOCIACAO = re.compile(r"associacao( publica)?( [a-z]+)? d[aeo]s? (municipios|prefeituras)")
+# A 3999 é o registro de toda associação privada do país. Só a linha de Empresas que fala em municípios ou prefeituras
+# antes do código volta ao driver (um superconjunto da regra _ASSOCIACAO, que decide depois), para não trazer milhões
+# de linhas. A razão social é a coluna 2 e a natureza a coluna 3, por isso a marca vem antes do código. O (?iu) é o
+# "ignora maiúsculas" do Java com Unicode, para o Í de MUNICÍPIOS casar.
+_MARCA_DA_ASSOCIACAO = "(?iu)(munic[ií]pios|prefeituras).*"
+_FORA_DA_PREVIDENCIA = re.compile(r"consorcio|complementar|ministerio|fundo municipal de (saude|educacao|assistencia)")
+_PREVIDENCIA = re.compile(r"previd|prev\b|aposentad|\bpens(ao|oes)\b|\brpps\b|seguridade social|regime proprio")
+_FORA_DA_AGUA = re.compile(
+    r"fundo|agencia|regulac|secretaria|camara|companhia|empresa|consorcio|previd|sociedade|associac|fundacao")
+_AGUA = re.compile(
+    r"\b(saae|samae|semae|dmae|demae|daae|dae|samasa|semasa|sanear)\b"
+    r"|servico autonomo (municipal )?(de )?(agua|aqua|saneamento)"
+    r"|aguas? e esgo|agua,? esgoto"
+    r"|servico (municipal |colatinense )?de (agua|saneamento)"
+    r"|departamento (municipal )?de (agua|saneamento)"
+    r"|superintendencia de agua"
+    r"|autarquia (municipal )?de (agua|saneamento)"
+    r"|^saneamento (basico|ambiental|de) |^aguas? de ")
+
+
+def nome_limpo(nome):
+    """Cópia de contato.orgao_vindo_do_contrato.nome_limpo: minúsculas, sem acento, um espaço entre as palavras."""
+    base = unicodedata.normalize("NFD", (nome or "").lower())
+    return " ".join("".join(letra for letra in base if unicodedata.category(letra) != "Mn").split())
+
+
+def tipo_pelo_nome(nome, esfera):
+    """Cópia de contato.orgao_vindo_do_contrato.tipo_pelo_nome, com a esfera municipal escrita como "M"."""
+    n = nome_limpo(nome)
+    if not n:
+        return None
+    if "consorcio" in n:
+        return CONSORCIO
+    if _ASSOCIACAO.search(n):
+        return ASSOCIACAO_DE_MUNICIPIOS
+    if esfera != "M":
+        return None
+    if _PREVIDENCIA.search(n) and not _FORA_DA_PREVIDENCIA.search(n):
+        return PREVIDENCIA
+    if _AGUA.search(n + " ") and not _FORA_DA_AGUA.search(n):
+        return AGUA_E_ESGOTO
+    return None
+
+
+def tipo_pelo_tipo_juridico(razao, natureza, municipais=NATUREZAS_MUNICIPAIS, consorcios=NATUREZAS_CONSORCIO,
+                            associacoes=NATUREZAS_ASSOCIACAO):
+    """Cópia de contato.fontes.receita.tipo_pelo_tipo_juridico."""
+    natureza = natureza.strip()
+    pelo_nome = tipo_pelo_nome(razao, "M")
+    if natureza in set(consorcios):
+        return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else CONSORCIO
+    if natureza in set(associacoes):
+        return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else None
+    if natureza in set(municipais):
+        return pelo_nome
+    return None
 
 
 def ler_campos(linha: str) -> list[str]:
@@ -59,9 +132,10 @@ def ler_campos(linha: str) -> list[str]:
     return next(csv.reader([linha + "\n"], delimiter=";", quotechar='"'), [])
 
 
-def analisador(ufs: tuple[str, ...], cnaes: frozenset[str]):
+def analisador(ufs: tuple[str, ...], cnaes: frozenset[str], basicos_pelo_tipo_juridico: frozenset[str] = frozenset()):
     """A função da UDF: para uma linha de Estabelecimentos, as UFs cuja marca ;"UF"; aparece nela, se ela tem as 30 colunas,
-    a UF escrita nela, se está ativa, e os campos quando ela é alvo (ativa e no CNAE). A UF do alvo é conferida depois."""
+    a UF escrita nela, se está ativa, os campos quando ela é alvo (ativa, e no CNAE ou no passo 0) e se o alvo veio do
+    passo 0. A UF do alvo é conferida depois."""
     marcas = tuple((uf, f';"{uf}";') for uf in ufs)
     n_colunas = len(COLUNAS)
 
@@ -69,15 +143,56 @@ def analisador(ufs: tuple[str, ...], cnaes: frozenset[str]):
         csv.field_size_limit(LIMITE_CAMPO)
         marcadas = [uf for uf, marca in marcas if marca in linha]
         if not marcadas:
-            return ([], None, None, None, None)
+            return ([], None, None, None, None, None)
         campos = ler_campos(linha)
         if len(campos) != n_colunas:
-            return (marcadas, False, None, False, None)
+            return (marcadas, False, None, False, None, None)
         ativa = campos[I_SITUACAO] in SITUACAO_ATIVA
-        alvo = ativa and campos[I_CNAE] in cnaes
-        return (marcadas, True, campos[I_UF], ativa, campos if alvo else None)
+        no_cnae = campos[I_CNAE] in cnaes
+        alvo = ativa and (no_cnae or campos[I_BASICO] in basicos_pelo_tipo_juridico)
+        return (marcadas, True, campos[I_UF], ativa, campos if alvo else None, alvo and not no_cnae)
 
     return analisar
+
+
+def _padrao_de_codigos(naturezas) -> str:
+    # Com ou sem aspas e com espaço em volta (a Receita já gravou " 1066 "), porque o filtro Python compara o código sem espaço.
+    return ';"?\\s*(' + "|".join(re.escape(n) for n in sorted(naturezas)) + ')\\s*"?;'
+
+
+def selecionar_basicos(spark, pasta: str, municipais: tuple[str, ...] = NATUREZAS_MUNICIPAIS,
+                       consorcios: tuple[str, ...] = NATUREZAS_CONSORCIO,
+                       associacoes: tuple[str, ...] = NATUREZAS_ASSOCIACAO) -> list[str]:
+    """O passo 0: os CNPJ básicos de Empresas que entram pelo tipo jurídico, em ordem. Só a linha que traz um dos códigos
+    entre ; (com ou sem aspas) volta ao driver (e, no registro de associação privada, só a que também fala em municípios ou
+    prefeituras), e lá o csv do Python separa os campos e a regra decide. Um básico selecionado em qualquer parte entra,
+    como o dict.update do filtro Python."""
+    from pyspark.sql import functions as F
+
+    naturezas = sorted(set(municipais) | set(consorcios) | set(associacoes))
+    if not naturezas:
+        return []
+    linhas = ler_linhas(spark, pasta, "Empresas")
+    publicas = set(municipais) | set(consorcios)
+    condicao = None
+    if publicas:
+        condicao = F.col("value").rlike(_padrao_de_codigos(publicas))
+    if associacoes:
+        da_associacao = F.col("value").rlike(_MARCA_DA_ASSOCIACAO + _padrao_de_codigos(associacoes))
+        condicao = da_associacao if condicao is None else (condicao | da_associacao)
+    candidatas = linhas.filter(condicao).select("value").collect()
+    conjunto = set(naturezas)
+    csv.field_size_limit(LIMITE_CAMPO)
+    achados: set[str] = set()
+    for linha in candidatas:
+        try:
+            campos = ler_campos(linha["value"])
+        except csv.Error:
+            continue
+        if len(campos) >= 3 and campos[I_NATUREZA].strip() in conjunto:
+            if tipo_pelo_tipo_juridico(campos[I_RAZAO].strip(), campos[I_NATUREZA].strip(), municipais, consorcios, associacoes):
+                achados.add(campos[I_BASICO])
+    return sorted(achados)
 
 
 def _arquivos(df, tipo: str) -> None:
@@ -109,8 +224,10 @@ def ler_linhas(spark, pasta: str, tipo: str):
     )
 
 
-def filtrar(spark, entrada: str, ufs: tuple[str, ...] = UFS, cnaes: tuple[str, ...] = (CNAE_ORGAO,)) -> dict:
-    """Os passos 1 e 2. Devolve, por UF, as contagens e as linhas alvo de cada arquivo, e as razões sociais achadas."""
+def filtrar(spark, entrada: str, ufs: tuple[str, ...] = UFS, cnaes: tuple[str, ...] = (CNAE_ORGAO,),
+            municipais: tuple[str, ...] = NATUREZAS_MUNICIPAIS, consorcios: tuple[str, ...] = NATUREZAS_CONSORCIO,
+            associacoes: tuple[str, ...] = NATUREZAS_ASSOCIACAO) -> dict:
+    """Os passos 0, 1 e 2. Devolve, por UF, as contagens e as linhas alvo de cada arquivo, e as razões sociais achadas."""
     from pyspark.sql import functions as F
 
     if __name__ != "__main__":
@@ -121,7 +238,8 @@ def filtrar(spark, entrada: str, ufs: tuple[str, ...] = UFS, cnaes: tuple[str, .
     spark.conf.set("spark.sql.execution.pythonUDF.arrow.enabled", "false")
     entrada = entrada.rstrip("/")
     ufs = tuple(ufs)
-    analisar = F.udf(analisador(ufs, frozenset(cnaes)), ESQUEMA_ANALISE).asNondeterministic()
+    pelo_tipo = selecionar_basicos(spark, f"{entrada}/empresas", tuple(municipais), tuple(consorcios), tuple(associacoes))
+    analisar = F.udf(analisador(ufs, frozenset(cnaes), frozenset(pelo_tipo)), ESQUEMA_ANALISE).asNondeterministic()
 
     linhas = ler_linhas(spark, f"{entrada}/estabelecimentos", "Estabelecimentos")
     analisadas = linhas.select("parte", "pedaco", "pos", analisar("value").alias("a"))
@@ -129,7 +247,7 @@ def filtrar(spark, entrada: str, ufs: tuple[str, ...] = UFS, cnaes: tuple[str, .
         "parte", "pedaco", "pos",
         F.explode(F.concat(F.array(F.lit(TODAS)), F.col("a.marcadas"))).alias("m"),
         F.col("a.valida").alias("valida"), F.col("a.uf").alias("uf"), F.col("a.ativa").alias("ativa"),
-        F.col("a.campos").alias("campos"),
+        F.col("a.campos").alias("campos"), F.col("a.pelo_tipo_juridico").alias("pelo_tipo_juridico"),
     )
     na_uf = F.col("valida") & (F.col("uf") == F.col("m"))
     alvo = na_uf & F.col("ativa") & F.col("campos").isNotNull()
@@ -143,18 +261,21 @@ def filtrar(spark, entrada: str, ufs: tuple[str, ...] = UFS, cnaes: tuple[str, .
         soma(na_uf & F.col("ativa")).alias("uf_ativas"),
         soma(alvo).alias("alvo"),
         soma(~F.col("valida")).alias("linhas_com_erro"),
+        soma(alvo & F.col("pelo_tipo_juridico")).alias("alvo_pelo_tipo_juridico"),
         F.collect_list(F.when(alvo, F.struct("pedaco", "pos", "campos"))).alias("linhas_alvo"),
     ).collect()
 
     total_por_parte = {n: 0 for n in PARTES}
-    contagens = {uf: {n: {"linhas": 0, "uf": 0, "uf_ativas": 0, "alvo": 0, "linhas_com_erro": 0} for n in PARTES} for uf in ufs}
+    contagens = {uf: {n: {"linhas": 0, "uf": 0, "uf_ativas": 0, "alvo": 0, "linhas_com_erro": 0, "alvo_pelo_tipo_juridico": 0}
+                      for n in PARTES} for uf in ufs}
     alvos = {uf: {n: [] for n in PARTES} for uf in ufs}
     for g in grupos:
         if g["m"] == TODAS:
             total_por_parte[g["parte"]] = g["linhas"]
             continue
         c = contagens[g["m"]][g["parte"]]
-        c.update(uf=g["uf"], uf_ativas=g["uf_ativas"], alvo=g["alvo"], linhas_com_erro=g["linhas_com_erro"])
+        c.update(uf=g["uf"], uf_ativas=g["uf_ativas"], alvo=g["alvo"], linhas_com_erro=g["linhas_com_erro"],
+                 alvo_pelo_tipo_juridico=g["alvo_pelo_tipo_juridico"])
         ordenadas = sorted(g["linhas_alvo"], key=lambda r: (r["pedaco"], r["pos"]))
         alvos[g["m"]][g["parte"]] = [list(r["campos"]) for r in ordenadas]
     for uf in ufs:
@@ -164,7 +285,8 @@ def filtrar(spark, entrada: str, ufs: tuple[str, ...] = UFS, cnaes: tuple[str, .
     basicos = sorted({campos[0] for por_parte in alvos.values() for lista in por_parte.values() for campos in lista})
     empresas, partidas = ler_empresas(spark, f"{entrada}/empresas", basicos)
     return {"ufs": ufs, "contagens": contagens, "alvos": alvos, "empresas": empresas,
-            "diagnostico": {"empresas_linhas_partidas": partidas, "cnpj_basicos": len(basicos)}}
+            "diagnostico": {"empresas_linhas_partidas": partidas, "cnpj_basicos": len(basicos),
+                            "basicos_pelo_tipo_juridico": len(pelo_tipo)}}
 
 
 def ler_empresas(spark, pasta: str, basicos: list[str]) -> tuple[dict[str, tuple[str, str]], int]:
@@ -250,13 +372,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--saida", required=True)
     parser.add_argument("--ufs", default=",".join(UFS))
     parser.add_argument("--cnaes", default=CNAE_ORGAO)
+    parser.add_argument("--naturezas-municipais", default=",".join(NATUREZAS_MUNICIPAIS),
+                        help="tipos jurídicos municipais da seleção pelo registro da Receita (vazio desliga)")
+    parser.add_argument("--naturezas-consorcio", default=",".join(NATUREZAS_CONSORCIO),
+                        help="tipos jurídicos de consórcio público da seleção (vazio desliga)")
+    parser.add_argument("--naturezas-associacao", default=",".join(NATUREZAS_ASSOCIACAO),
+                        help="tipos jurídicos de associação privada da seleção, só com nome de associação de municípios (vazio desliga)")
     args, _ = parser.parse_known_args(argv)  # o Glue manda também --JOB_NAME, --JOB_RUN_ID e outros
     from pyspark.sql import SparkSession
 
     spark = SparkSession.builder.appName("receita_filtro").getOrCreate()
     ufs = tuple(u.strip().upper() for u in args.ufs.split(",") if u.strip())
     cnaes = tuple(c.strip() for c in args.cnaes.split(",") if c.strip())
-    resultado = filtrar(spark, args.entrada, ufs, cnaes)
+    municipais = tuple(n.strip() for n in args.naturezas_municipais.split(",") if n.strip())
+    consorcios = tuple(n.strip() for n in args.naturezas_consorcio.split(",") if n.strip())
+    associacoes = tuple(n.strip() for n in args.naturezas_associacao.split(",") if n.strip())
+    resultado = filtrar(spark, args.entrada, ufs, cnaes, municipais, consorcios, associacoes)
     gravados = gravar_destino(resultado, args.saida)
     alvo = sum(len(lista) for por_parte in resultado["alvos"].values() for lista in por_parte.values())
     print(json.dumps({"receita_spark": {"ufs": len(ufs), "alvo": alvo, "empresas": len(resultado["empresas"]),

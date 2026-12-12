@@ -86,8 +86,8 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
 `contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
 
-Desde 12/12/2026 o código tem mais três peças para a tabela `orgao`. Elas ainda não foram publicadas na nuvem, e
-nenhuma agenda as chama:
+Desde 12/12/2026 o código tem mais cinco peças para a tabela `orgao`. Elas ainda não foram publicadas na nuvem, e
+nenhuma agenda chama as duas primeiras (a quinta roda dentro da carga mensal da Receita):
 
 1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
    (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
@@ -123,6 +123,31 @@ nenhuma agenda as chama:
    (a tabela vazia das cidades de cada consórcio, com o caminho de volta) viaja nesta mesma publicação só como arquivo,
    porque a numeração das migrações não aceita salto (`db.listar_migracoes`) e a 0017 já tinha esse nome na PR seguinte.
    O leitor que enche a tabela vem na PR das cidades de cada consórcio.
+5. **A seleção pelo tipo jurídico na carga da Receita (passo 3 do desenho de 11/12/2026).** O filtro da Receita
+   (`contato/fontes/receita.py`, funções `selecionar_por_tipo_juridico`, `tipo_pelo_tipo_juridico` e
+   `nome_e_registro_discordam`) ganhou o passo 0: antes de ler os estabelecimentos, ele lê as Empresas e seleciona o CNPJ
+   cujo registro na Receita é de consórcio público (naturezas 1210 e 1228), ou é de associação privada (3999) com nome
+   de associação de municípios, ou é municipal (1031, 1120, 1155, 1180, 1279, 1309 e 1333) com nome de água e esgoto, de
+   previdência, de consórcio ou de associação de municípios, pela regra de nome de `contato/orgao_vindo_do_contrato.py`.
+   A agência reguladora intermunicipal com registro de consórcio entra como consórcio (a condição do Ramon de 12/12/2026,
+   perto das 10:15, "se ela precisar de algum tipo de produto que a gente oferece ou pode oferecer, eu aprovo", foi
+   cumprida pela pesquisa `agencias_reguladoras_2026-12-12.md` da pasta do Escritório). O estabelecimento ativo entra no alvo quando
+   está na atividade 8411-6/00, como sempre, ou quando o CNPJ dele foi selecionado. Quem entra pela seleção leva o tipo
+   que o fez entrar (saae, rpps, consorcio ou associacao_de_municipios) e a anotação
+   `nome_e_registro_da_receita_discordam`: 1 quando o nome diz um tipo e o registro diz outro (a água fora da autarquia
+   municipal, a previdência fora da autarquia e do fundo municipal, o registro de consórcio sem a palavra no nome, o
+   nome de consórcio com registro municipal comum e o nome de associação de municípios fora do registro 3999), 0 quando
+   concordam. Quem entra pela atividade fica com o tipo de `classificar_tipo` (que desde 12/12/2026 também dá
+   `associacao_de_municipios` pelo nome) e a anotação vazia. O job do Glue (`carga_mapa/receita_spark.py`) tem o mesmo
+   passo 0, com os parâmetros `--naturezas-municipais`, `--naturezas-consorcio` e `--naturezas-associacao` (vazio
+   desliga), e grava os mesmos bytes. No registro 3999, só a linha de Empresas que fala em municípios ou prefeituras volta
+   ao driver do Spark, porque a 3999 é o registro de toda associação privada do país. Na lista
+   da medição de 11/12/2026 (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`), a seleção acrescenta 3.172
+   órgãos ao cadastro: 540 de água e esgoto, 1.966 de previdência e 666 consórcios (646 pelo registro e 20 pelo nome), 450
+   de Minas Gerais, e 507 deles levam a anotação 1, sem contar a associação de municípios com registro 3999, que a lista
+   da medição não traz (o Portal tem 13 associações de municípios com contrato, 8 delas com registro 3999, contadas em
+   `estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md` do repositório empregabilidade). A carga
+   de dezembro de 2026 é a primeira que roda com o passo 0.
 
 A ligação da compra com o mapa funciona assim hoje:
 
@@ -384,14 +409,16 @@ sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-
     para a frente no texto do programa não foi escrito, porque a guarda de foco do Mac barra o arquivo que lista esses
     comandos. O teste que existe confere só que o comando termina minimizando a janela.
 
-22. **A inclusão do órgão vindo do contrato rodando sozinha, e a carga da Receita que lê o registro de cada órgão.**
-    As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a inclusão só
-    acontece quando alguém pede a operação. A carga da Receita (`contato/fontes/receita.py`) ainda escolhe o órgão
-    pela atividade "administração pública em geral" e não lê o tipo jurídico nem a atividade de cada um. Por isso a
-    coluna `nome_e_registro_da_receita_discordam` está vazia, os 507 órgãos em que o nome e o registro da Receita
-    discordam ainda não entraram no cadastro, e o telefone e o e-mail dos órgãos vindos do contrato ainda não
-    chegaram. A carga da Receita regrava a cidade, o tipo e o nome do órgão que ela encontra, inclusive o que veio
-    do contrato.
+22. **A inclusão do órgão vindo do contrato rodando sozinha, e a primeira carga da Receita com a seleção pelo tipo
+    jurídico.** As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a
+    inclusão só acontece quando alguém pede a operação. A seleção pelo tipo jurídico (item 5 da lista 1.3) está no
+    código e nunca rodou na nuvem: a coluna `nome_e_registro_da_receita_discordam` continua vazia, os 507 órgãos em
+    que o nome e o registro da Receita discordam e os outros 2.665 da seleção ainda não entraram no cadastro, e o
+    telefone e o e-mail dos órgãos vindos do contrato ainda não chegaram. Isso acontece na carga mensal da Receita de
+    16/12/2026, ou antes, pelo contêiner com `--entrada-de 2026-11`, que relê os pedaços de novembro que ainda estão
+    no S3. A conferência é a contagem por tipo contra os números do item 5. A carga da Receita regrava a cidade, o
+    tipo, o nome e a anotação do órgão que ela encontra, inclusive o que veio do contrato, e o tipo jurídico e a
+    atividade de cada órgão continuam fora da tabela `orgao` (acréscimo da seção 5 do desenho, sem o sim do Ramon).
 
 ## 3. Como o teste segura este documento
 

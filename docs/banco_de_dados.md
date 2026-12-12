@@ -118,7 +118,7 @@ VALUES ('3199902', 'Vila Modelo', 'MG', 18110, 6.2, 2, '2026-10-23T08:00:00-03:0
 | `horario_atendimento` | TEXT | O horário de atendimento ao público, como o site publica (5.1) | `seg a sex, 8h às 17h` | texto livre ou nulo |
 | `fonte` | TEXT | De onde veio a linha | `receita_2026-10` | `receita_2026-10`, `siconfi`, `pncp`, `portal` |
 | `atualizado_em` | TEXT | Quando a linha foi gravada pela última vez | `2026-10-23T08:00:00-03:00` | data e hora |
-| `nome_e_registro_da_receita_discordam` | INTEGER | A anotação "nome e registro da Receita discordam": o nome do órgão diz um tipo (serviço de água e esgoto, previdência municipal ou consórcio) e o registro dele na Receita diz outro. Serve para separar esses órgãos depois. Entrou na migração 0015, de 12/12/2026, vazia em todas as linhas, e nenhum programa a preenche ainda | `1` | `1` (discordam), `0` (concordam), nulo (ainda não comparado) |
+| `nome_e_registro_da_receita_discordam` | INTEGER | A anotação "nome e registro da Receita discordam": o nome do órgão diz um tipo (serviço de água e esgoto, previdência municipal ou consórcio) e o registro dele na Receita diz outro. Serve para separar esses órgãos depois. Entrou na migração 0015, de 12/12/2026, vazia em todas as linhas. A carga da Receita (`contato/fontes/receita.py`, função `nome_e_registro_discordam`) a preenche, desde o mesmo dia, para o órgão que entra pelo tipo jurídico, e deixa vazia a do órgão que entra pela atividade 8411-6/00 e a do que veio do contrato | `1` | `1` (discordam), `0` (concordam), nulo (ainda não comparado) |
 
 ```sql
 INSERT INTO orgao (cnpj, ibge, tipo, razao, codigo_unidade_pncp, site, portal_url, portal_fornecedor, horario_atendimento, fonte, atualizado_em)

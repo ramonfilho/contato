@@ -45,10 +45,33 @@ ESTAB = {
         "\n",
         estab("10000012", uf='"DF"'),
     ],
-    1: [estab("10000021"), estab("10000022", cnae="8412400"), estab("10000023", uf='"SP"')],
+    1: [estab("10000021"), estab("10000022", cnae="8412400"), estab("10000023", uf='"SP"'),
+        # A seleção pelo tipo jurídico (12/12/2026): fora do CNAE alvo, quem entra é quem o passo 0 selecionou nas Empresas.
+        estab("10000024", cnae="3600601"),                  # água, autarquia municipal (razão com acento)
+        estab("10000025", cnae="8430200"),                  # previdência, órgão do Executivo (código com espaço em volta)
+        estab("10000026", cnae="9430800"),                  # registro de consórcio, nome de associação
+        estab("10000027", cnae="3600601"),                  # companhia de água: fica fora
+        estab("10000028", cnae="3600601", situacao="08"),   # selecionada, mas inativa
+        estab("10000029", cnae="8430200"),                  # previdência estadual: fica fora
+        estab("10000030", cnae="8430200", uf='"SP"'),       # fundo de previdência de SP
+        estab("10000033", cnae="9430800"),                  # associação de municípios, registro de associação privada
+        estab("10000034", cnae="9430800"),                  # associação comercial: fica fora
+        estab("10000035", cnae="3600601")],                 # agência reguladora com registro de consórcio: consórcio
     2: [estab("10000031", situacao="02"), estab("10000032", fim="")],  # o último registro sem \n
 }
 EMPRESAS = {
+    5: ['"10000024";"SERVIÇO AUTÔNOMO DE ÁGUA E ESGOTO DE X";"1120";"05";"0,00";"05";""\n',
+        '"10000025";"INSTITUTO DE PREVIDENCIA DOS SERVIDORES";" 1031 ";"05";"0,00";"05";""\n',
+        '"10000026";"ASSOCIACAO DOS MUNICIPIOS DO VALE";"1210";"05";"0,00";"05";""\n',
+        '"10000027";"COMPANHIA DE AGUA DE X";"1120";"05";"0,00";"05";""\n',
+        '"10000028";"SAAE DE Y";"1120";"05";"0,00";"05";""\n',
+        '"10000029";"INSTITUTO DE PREVIDENCIA DO ESTADO";"1112";"05";"0,00";"05";""\n',
+        '"10000030";"FUNDO DE PREVIDENCIA DE Z";"1333";"05";"0,00";"05";""\n',
+        '"10000033";"ASSOCIACAO DOS MUNICÍPIOS DO VALE DO RIO";"3999";"05";"0,00";"05";""\n',
+        '"10000034";"ASSOCIACAO COMERCIAL DE X";"3999";"05";"0,00";"05";""\n',
+        '"10000035";"AGENCIA REGULADORA INTERMUNICIPAL DO CONSORCIO DO VALE";"1210";"05";"0,00";"05";""\n',
+        '"10000099";"CONSORCIO; SEM ESTABELECIMENTO";"1210";"05";"0,00";"05";""\n'],  # selecionada, sem linha ativa
+
     0: ['"10000001";"MUNICIPIO DE SÃO JOÃO";"1244";"05";"0,00";"05";""\n',
         '"10000002";"  CAMARA MUNICIPAL  ";" 1066 ";"05";"0,00";"05";""\n',
         '10000012;"FUNDO MUNICIPAL";"1244";"05";"0,00";"05";""\n',  # básico sem aspas
@@ -111,6 +134,25 @@ def test_as_copias_do_script_do_glue_batem_com_o_filtro_python():
     import csv
 
     assert receita_spark.LIMITE_CAMPO == csv.field_size_limit()  # o receita.py fixa o limite quando é importado
+    # A seleção pelo tipo jurídico (12/12/2026): as listas, a regra de nome e a regra do registro são cópias.
+    from contato import orgao_vindo_do_contrato as regra
+
+    assert receita_spark.NATUREZAS_MUNICIPAIS == receita.NATUREZAS_MUNICIPAIS
+    assert receita_spark.NATUREZAS_CONSORCIO == receita.NATUREZAS_CONSORCIO
+    assert receita_spark.NATUREZAS_ASSOCIACAO == receita.NATUREZAS_ASSOCIACAO
+    assert (receita_spark.AGUA_E_ESGOTO, receita_spark.PREVIDENCIA, receita_spark.CONSORCIO,
+            receita_spark.ASSOCIACAO_DE_MUNICIPIOS) == regra.TIPOS
+    for nome in ("_ASSOCIACAO", "_FORA_DA_PREVIDENCIA", "_PREVIDENCIA", "_FORA_DA_AGUA", "_AGUA"):
+        assert getattr(receita_spark, nome).pattern == getattr(regra, nome).pattern, nome
+    for razao, natureza in [("SERVIÇO AUTÔNOMO DE ÁGUA E ESGOTO", "1120"), ("Instituto de Previdência", " 1031 "),
+                            ("ASSOCIACAO DOS MUNICIPIOS", "1210"), ("ASSOCIACAO DOS MUNICIPIOS", "1120"),
+                            ("ASSOCIACAO DOS MUNICIPIOS", "3999"), ("Associação Mineira de Municípios", "3999"),
+                            ("ASSOCIACAO COMERCIAL", "3999"), ("AGENCIA REGULADORA DO CONSORCIO", "1210"),
+                            ("CONSORCIO PUBLICO DA ASSOCIACAO DOS MUNICIPIOS", "1210"),
+                            ("COMPANHIA DE AGUA", "1120"), ("CONSORCIO DE SAUDE", "1333"), ("INSTITUTO DE PREVIDENCIA", "1112"),
+                            ("FUNDO DE PREVIDENCIA", "1309"), ("", "1210"), ("SAAE DE X", "2062")]:
+        assert receita_spark.tipo_pelo_tipo_juridico(razao, natureza) == receita.tipo_pelo_tipo_juridico(razao, natureza), (razao, natureza)
+        assert receita_spark.nome_limpo(razao) == regra.nome_limpo(razao)
 
 
 def test_extracao_vira_utf8_em_pedacos_sem_perder_linha(pasta, tmp_path):
@@ -137,14 +179,43 @@ def test_o_que_cada_lado_achou(as_duas_saidas):
     resumo_mg = json.loads((spark_saida / "resumo_MG.json").read_text(encoding="utf-8"))
     # Arquivo 0: 12 linhas. Em MG, 9 têm a marca ;"MG"; (a da UF sem aspas não tem), a quebrada é o erro, 7 são de MG
     # (a do bairro é de SP), 6 estão ativas e 5 estão no CNAE.
-    assert resumo_mg["estabelecimentos"]["0"] == {"linhas": 12, "uf": 7, "uf_ativas": 6, "alvo": 5, "linhas_com_erro": 1}
+    assert resumo_mg["estabelecimentos"]["0"] == {"linhas": 12, "uf": 7, "uf_ativas": 6, "alvo": 5, "linhas_com_erro": 1,
+                                                  "alvo_pelo_tipo_juridico": 0}
+    # Arquivo 1: 13 linhas, 11 de MG (a 23 e a 30 são de SP), 10 ativas (a 28 não), e 6 no alvo: a 21 pelo CNAE e a 24, a 25,
+    # a 26, a 33 e a 35 (a agência reguladora com registro de consórcio, aprovada em 12/12/2026) pelo tipo jurídico. A 27
+    # (companhia), a 29 (estadual) e a 34 (associação comercial) não foram selecionadas, e a 28 foi, mas está inativa.
+    assert resumo_mg["estabelecimentos"]["1"] == {"linhas": 13, "uf": 11, "uf_ativas": 10, "alvo": 6, "linhas_com_erro": 0,
+                                                  "alvo_pelo_tipo_juridico": 5}
     assert resumo_mg["estabelecimentos"]["2"]["alvo"] == 2
+    resumo_sp = json.loads((spark_saida / "resumo_SP.json").read_text(encoding="utf-8"))
+    assert resumo_sp["estabelecimentos"]["1"] == {"linhas": 13, "uf": 2, "uf_ativas": 2, "alvo": 2, "linhas_com_erro": 0,
+                                                  "alvo_pelo_tipo_juridico": 1}
+    alvo1 = (spark_saida / "estab1_MG_alvo.csv").read_text(encoding="utf-8").splitlines()
+    assert [linha.split(";")[0] for linha in alvo1[1:]] == ["10000021", "10000024", "10000025", "10000026", "10000033", "10000035"]
     empresas = (spark_saida / "empresas_MG.csv").read_text(encoding="utf-8").splitlines()
     assert empresas[0] == "10000001;MUNICIPIO DE SAO JOAO (NOVA);1244"
     assert "10000002;CAMARA MUNICIPAL;1066" in empresas
+    assert "10000024;SERVIÇO AUTÔNOMO DE ÁGUA E ESGOTO DE X;1120" in empresas
+    assert "10000025;INSTITUTO DE PREVIDENCIA DOS SERVIDORES;1031" in empresas  # o código sem o espaço
+    assert "10000026;ASSOCIACAO DOS MUNICIPIOS DO VALE;1210" in empresas
+    assert "10000033;ASSOCIACAO DOS MUNICÍPIOS DO VALE DO RIO;3999" in empresas
+    assert "10000035;AGENCIA REGULADORA INTERMUNICIPAL DO CONSORCIO DO VALE;1210" in empresas
+    assert not any(linha.startswith(("10000027", "10000028", "10000029", "10000034", "10000099")) for linha in empresas)
     assert (spark_saida / "empresas_DF.csv").read_bytes() == b"10000012;FUNDO MUNICIPAL;1244\r\n"
     assert (spark_saida / "empresas_RJ.csv").read_bytes() == b""
-    assert resultado["diagnostico"] == {"empresas_linhas_partidas": 0, "cnpj_basicos": 11}  # 8 de MG, 2 de SP e 1 do DF
+    # 11 de antes (8 de MG, 2 de SP e 1 do DF) mais 5 de MG e 1 de SP pelo tipo jurídico. O passo 0 selecionou 7 básicos:
+    # 24, 25, 26, 28, 30, 33 e 35, mais a 99, que não tem estabelecimento.
+    assert resultado["diagnostico"] == {"empresas_linhas_partidas": 0, "cnpj_basicos": 17, "basicos_pelo_tipo_juridico": 8}
+
+
+def test_sem_tipo_juridico_o_filtro_e_o_de_antes(pasta, spark, tmp_path_factory):
+    """Com as duas listas vazias (os parâmetros --naturezas-* vazios), só o CNAE alvo entra, como até 11/12/2026."""
+    entrada = tmp_path_factory.mktemp("entrada_sem_tipo")
+    receita_nuvem.extrair(pasta / "receita", entrada, linhas_por_pedaco=2)
+    resultado = receita_spark.filtrar(spark, str(entrada), ("MG",), municipais=(), consorcios=(), associacoes=())
+    assert resultado["contagens"]["MG"][1] == {"linhas": 13, "uf": 11, "uf_ativas": 10, "alvo": 1, "linhas_com_erro": 0,
+                                               "alvo_pelo_tipo_juridico": 0}
+    assert resultado["diagnostico"]["basicos_pelo_tipo_juridico"] == 0
 
 
 class S3Falso:

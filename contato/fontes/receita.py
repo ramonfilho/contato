@@ -5,12 +5,19 @@ O servidor aceita uma conexão por vez, então o download é sequencial e retoma
 conjunto de dados traz o identificador de compartilhamento, que fica fora do repositório: a variável de ambiente
 CONTATO_RECEITA_COMPARTILHAMENTO (https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj).
 
-Processamento, em três passos:
-1- filtrar: lê cada Estabelecimentos<n>.zip em fluxo, sem extrair, e guarda só os estabelecimentos ativos da UF no CNAE alvo
-   (é o filtra_estab.py de dados/sistemas/cnpj, virado função com teste).
+Processamento, em quatro passos:
+0- seleção pelo tipo jurídico (12/12/2026): lê os Empresas<n>.zip em fluxo e guarda o CNPJ básico cujo registro na Receita
+   (a natureza jurídica, 4 dígitos) é de consórcio público (1210 e 1228), ou é municipal (autarquia, órgão do Executivo,
+   fundação, órgão autônomo e fundo) com nome de serviço de água e esgoto, de previdência ou de consórcio. É o que faz
+   entrar no cadastro o órgão que está fora da atividade "administração pública em geral": o serviço de água fica na
+   atividade de captação e distribuição de água, e o instituto de previdência fica na seguridade social.
+1- filtrar: lê cada Estabelecimentos<n>.zip em fluxo, sem extrair, e guarda só os estabelecimentos ativos da UF que estão no
+   CNAE alvo ou cujo CNPJ básico saiu do passo 0 (é o filtra_estab.py de dados/sistemas/cnpj, virado função com teste).
 2- razão social: lê os Empresas<n>.zip em fluxo e guarda a razão e a natureza jurídica dos CNPJ básicos que sobraram.
 3- carregar: cada estabelecimento vira uma linha de orgao (com o tipo deduzido da razão), e o telefone 1, o telefone 2 e o
-   e-mail viram portas de equipe (setor institucional, origem receita).
+   e-mail viram portas de equipe (setor institucional, origem receita). O órgão que entrou pelo passo 0 leva o tipo que
+   o fez entrar e a anotação nome_e_registro_da_receita_discordam (1 quando o nome diz um tipo e o registro diz outro, 0
+   quando concordam). O órgão que entrou pelo CNAE alvo fica com o tipo de sempre e a anotação vazia (não comparado).
 
     python -m contato.fontes.receita baixar --mes 2026-10 --pasta-dados <pasta>
     python -m contato.fontes.receita filtrar --uf MG --pasta-dados <pasta>
@@ -31,6 +38,8 @@ from pathlib import Path
 
 from contato import db
 from contato.fontes import comum
+from contato.orgao_vindo_do_contrato import (ASSOCIACAO_DE_MUNICIPIOS, AGUA_E_ESGOTO, CONSORCIO, ESFERA_MUNICIPAL, PREVIDENCIA,
+                                             nome_limpo, tipo_pelo_nome)
 
 URL_BASE = "https://arquivos.receitafederal.gov.br/public.php/webdav/Dados/Cadastros/CNPJ/{mes}/{nome}.zip"
 VARIAVEL_COMPARTILHAMENTO = "CONTATO_RECEITA_COMPARTILHAMENTO"
@@ -47,6 +56,20 @@ PADRAO_EMAIL = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
 NATUREZA_AUTARQUIA = ("1112", "1120")
 NATUREZA_MUNICIPIO = "1244"
 NATUREZA_CAMARA = "1066"
+# A seleção pelo tipo jurídico (12/12/2026). Os códigos são a natureza jurídica da Receita, conferidos pela descrição que
+# ela publica: 1031 órgão público do Poder Executivo municipal, 1120 autarquia municipal, 1155 fundação pública de direito
+# público municipal, 1180 órgão público autônomo municipal, 1279 fundação pública de direito privado municipal, 1309 fundo
+# público da administração indireta municipal, 1333 fundo público da administração direta municipal, 1210 consórcio público
+# de direito público e 1228 consórcio público de direito privado. O registro estadual e federal fica de fora. A associação
+# de municípios (3999, associação privada) entra só com o nome de associação de municípios, porque a 3999 é o registro de
+# toda associação privada do país (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já
+# discutimos e já falamos que é alvo nosso"). O script do Glue (carga_mapa/receita_spark.py) tem cópias destas listas,
+# conferidas por teste.
+NATUREZAS_MUNICIPAIS = ("1031", "1120", "1155", "1180", "1279", "1309", "1333")
+NATUREZAS_CONSORCIO = ("1210", "1228")
+NATUREZAS_ASSOCIACAO = ("3999",)
+NATUREZA_AUTARQUIA_MUNICIPAL = "1120"
+NATUREZAS_FUNDO_MUNICIPAL = ("1309", "1333")
 # Municípios que a tabela de municípios da Receita escreve diferente do IBGE (achados na carga de 28/10/2026, 10 estabelecimentos).
 ALIAS_MUNICIPIO = {"AMPARO DA SERRA": "AMPARO DO SERRA", "BRASOPOLIS": "BRAZOPOLIS"}
 csv.field_size_limit(10**7)
@@ -81,13 +104,17 @@ def _primeiro_csv(z: zipfile.ZipFile) -> str:
     return nomes[0]
 
 
-def filtrar_estabelecimentos(zip_path: Path, uf: str, saida_csv: Path, cnaes: Iterable[str] = (CNAE_ORGAO,)) -> dict:
-    """Lê um Estabelecimentos<n>.zip em fluxo e grava os ativos da UF nos CNAE alvo (30 colunas, ';', utf-8).
+def filtrar_estabelecimentos(zip_path: Path, uf: str, saida_csv: Path, cnaes: Iterable[str] = (CNAE_ORGAO,),
+                             basicos_pelo_tipo_juridico: Iterable[str] = ()) -> dict:
+    """Lê um Estabelecimentos<n>.zip em fluxo e grava os ativos da UF nos CNAE alvo ou nos CNPJ básicos selecionados pelo
+    tipo jurídico (30 colunas, ';', utf-8).
 
-    Só as linhas que têm o texto ;"UF"; passam pelo leitor de CSV, o que corta quase todo o tempo. Devolve as contagens."""
+    Só as linhas que têm o texto ;"UF"; passam pelo leitor de CSV, o que corta quase todo o tempo. Devolve as contagens, e
+    alvo_pelo_tipo_juridico é a parte do alvo que entrou fora do CNAE."""
     alvo = set(cnaes)
+    pelo_tipo = set(basicos_pelo_tipo_juridico)
     marca = f';"{uf}";'.encode("latin-1")
-    total = na_uf = ativas = alvo_n = erros = 0
+    total = na_uf = ativas = alvo_n = erros = pelo_tipo_n = 0
     saida_csv.parent.mkdir(parents=True, exist_ok=True)
     # Grava num arquivo .parcial e só dá o nome final no fim: se o filtro cair no meio (zip truncado, Ctrl-C),
     # o CSV final não existe e o preparar refaz esta parte, em vez de pular uma parte pela metade.
@@ -109,11 +136,14 @@ def filtrar_estabelecimentos(zip_path: Path, uf: str, saida_csv: Path, cnaes: It
             if campos[5] not in SITUACAO_ATIVA:
                 continue
             ativas += 1
-            if campos[11] in alvo:
+            if campos[11] in alvo or campos[0] in pelo_tipo:
                 alvo_n += 1
+                if campos[11] not in alvo:
+                    pelo_tipo_n += 1
                 escritor.writerow(campos)
     parcial.replace(saida_csv)
-    return {"linhas": total, "uf": na_uf, "uf_ativas": ativas, "alvo": alvo_n, "linhas_com_erro": erros}
+    return {"linhas": total, "uf": na_uf, "uf_ativas": ativas, "alvo": alvo_n, "linhas_com_erro": erros,
+            "alvo_pelo_tipo_juridico": pelo_tipo_n}
 
 
 def _csv_do_zip(zip_path: Path) -> Iterator[list[str]]:
@@ -135,6 +165,61 @@ def filtrar_empresas(zip_path: Path, basicos: set[str]) -> dict[str, tuple[str, 
     return achados
 
 
+def tipo_pelo_tipo_juridico(razao: str, natureza: str, municipais: Iterable[str] = NATUREZAS_MUNICIPAIS,
+                            consorcios: Iterable[str] = NATUREZAS_CONSORCIO,
+                            associacoes: Iterable[str] = NATUREZAS_ASSOCIACAO) -> str | None:
+    """O tipo que faz um CNPJ entrar no cadastro pelo registro da Receita, fora do CNAE alvo (12/12/2026): com o registro
+    de consórcio público, consorcio qualquer que seja o nome (a agência reguladora intermunicipal entra aqui, aprovada pelo
+    Ramon em 12/12/2026), salvo o nome de associação de municípios, que é associacao_de_municipios. Com o registro de
+    associação privada, associacao_de_municipios só pelo nome de associação de municípios. Com o registro municipal, saae,
+    rpps, consorcio ou associacao_de_municipios pelo nome (a regra larga de tipo_pelo_nome, com a esfera municipal). None
+    fica fora. A companhia de água fica fora pela própria regra de nome."""
+    natureza = natureza.strip()
+    pelo_nome = tipo_pelo_nome(razao, ESFERA_MUNICIPAL)
+    if natureza in set(consorcios):
+        return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else CONSORCIO
+    if natureza in set(associacoes):
+        return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else None
+    if natureza in set(municipais):
+        return pelo_nome
+    return None
+
+
+def nome_e_registro_discordam(razao: str, natureza: str) -> int:
+    """A anotação nome_e_registro_da_receita_discordam de quem entra pelo tipo jurídico: 0 quando o nome e o registro da
+    Receita dizem o mesmo tipo, 1 quando discordam (decisão de 12/12/2026, entrada 959). Concordam o registro de consórcio
+    com a palavra consórcio no nome, o nome de água com a autarquia municipal, e o nome de previdência com a autarquia
+    municipal ou com o fundo municipal (o fundo de previdência conta como instituto, entrada 956), e o nome de associação
+    de municípios com o registro de associação privada (3999)."""
+    natureza = natureza.strip()
+    pelo_nome = tipo_pelo_nome(razao, ESFERA_MUNICIPAL)
+    if natureza in NATUREZAS_CONSORCIO:
+        return 0 if pelo_nome == CONSORCIO else 1
+    if natureza in NATUREZAS_ASSOCIACAO:
+        return 0 if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else 1
+    if pelo_nome == AGUA_E_ESGOTO and natureza == NATUREZA_AUTARQUIA_MUNICIPAL:
+        return 0
+    if pelo_nome == PREVIDENCIA and natureza in (NATUREZA_AUTARQUIA_MUNICIPAL, *NATUREZAS_FUNDO_MUNICIPAL):
+        return 0
+    return 1
+
+
+def selecionar_empresas_por_tipo_juridico(zip_path: Path, municipais: Iterable[str] = NATUREZAS_MUNICIPAIS,
+                                          consorcios: Iterable[str] = NATUREZAS_CONSORCIO,
+                                          associacoes: Iterable[str] = NATUREZAS_ASSOCIACAO) -> dict[str, tuple[str, str, str]]:
+    """O passo 0: {cnpj_basico: (razao_social, natureza_juridica, tipo)} das empresas de um Empresas<n>.zip que entram pelo
+    tipo jurídico. Só as linhas com uma natureza das listas passam pela regra de nome."""
+    naturezas = set(municipais) | set(consorcios) | set(associacoes)
+    achados = {}
+    for linha in _csv_do_zip(zip_path):
+        if len(linha) >= 3 and linha[2].strip() in naturezas:
+            razao, natureza = linha[1].strip(), linha[2].strip()
+            tipo = tipo_pelo_tipo_juridico(razao, natureza, municipais, consorcios, associacoes)
+            if tipo:
+                achados[linha[0]] = (razao, natureza, tipo)
+    return achados
+
+
 def classificar_tipo(razao: str, natureza: str = "", cnpj: str = "", prefeituras: Iterable[str] = ()) -> str:
     """O tipo do órgão (lista fechada de orgao.tipo) pela razão social e pela natureza jurídica da Receita."""
     r = comum.sem_acento(razao)
@@ -147,6 +232,8 @@ def classificar_tipo(razao: str, natureza: str = "", cnpj: str = "", prefeituras
         return "prefeitura"
     if "CONSORCIO" in r:
         return "consorcio"
+    if tipo_pelo_nome(razao, None) == ASSOCIACAO_DE_MUNICIPIOS:  # a associação de municípios na atividade alvo (12/12/2026)
+        return ASSOCIACAO_DE_MUNICIPIOS
     if natureza == NATUREZA_CAMARA or r.startswith(("CAMARA MUNICIPAL", "CAMARA DE VEREADORES")):
         return "camara"
     if "FUNDO" in r and "SAUDE" in r:
@@ -186,11 +273,17 @@ def montar_orgaos(
     cidades_receita: dict[str, str],
     ibge_por_nome: dict[str, str],
     prefeituras: dict[str, str],
+    cnaes: Iterable[str] = (CNAE_ORGAO,),
 ) -> tuple[list[dict], Counter]:
     """Junta estabelecimento, razão social e município. `prefeituras` é {ibge: cnpj} do Siconfi, e toda prefeitura dele entra,
     mesmo a que a Receita não trouxe no CNAE alvo (com a razão 'Municipio de X' e sem porta). O segundo valor são as contagens
-    do que foi lido e do que foi recusado (telefone_invalido, email_invalido), para o aceite comparar com a fonte."""
+    do que foi lido e do que foi recusado (telefone_invalido, email_invalido), para o aceite comparar com a fonte.
+
+    O estabelecimento fora dos `cnaes` entrou pelo tipo jurídico (12/12/2026): o tipo dele é o de tipo_pelo_tipo_juridico e a
+    anotação nome_e_registro_da_receita_discordam é 0 ou 1. O que está no CNAE alvo fica com o tipo de classificar_tipo, como
+    sempre, e a anotação vazia, porque a decisão de 12/12/2026 compara só quem entra pelo tipo jurídico."""
     cnpjs_prefeitura = frozenset(prefeituras.values())
+    alvo = set(cnaes)
     orgaos: dict[str, dict] = {}
     descartes: Counter = Counter()
     for e in estabelecimentos:
@@ -222,30 +315,43 @@ def montar_orgaos(
                 portas.append(("email", email))
             else:
                 descartes["email_invalido"] += 1
+        pelo_tipo_juridico = None if e["cnae_principal"] in alvo else tipo_pelo_tipo_juridico(razao, natureza)
+        if pelo_tipo_juridico:
+            tipo, discordam = pelo_tipo_juridico, nome_e_registro_discordam(razao, natureza)
+            descartes["lido_pelo_tipo_juridico"] += 1
+        else:
+            tipo, discordam = classificar_tipo(razao, natureza, cnpj, cnpjs_prefeitura), None
         orgaos[cnpj] = {"cnpj": cnpj, "ibge": ibge, "razao": razao, "natureza": natureza, "portas": list(dict.fromkeys(portas)),
-                        "tipo": classificar_tipo(razao, natureza, cnpj, cnpjs_prefeitura), "fonte": "receita"}
+                        "tipo": tipo, "fonte": "receita", "nome_e_registro_da_receita_discordam": discordam}
     for ibge, cnpj in prefeituras.items():
         if cnpj not in orgaos:
             descartes["prefeitura_so_no_siconfi"] += 1
             orgaos[cnpj] = {"cnpj": cnpj, "ibge": ibge, "razao": "MUNICIPIO (sem linha no CNAE alvo da Receita)", "natureza": NATUREZA_MUNICIPIO,
-                            "portas": [], "tipo": "prefeitura", "fonte": "siconfi"}
+                            "portas": [], "tipo": "prefeitura", "fonte": "siconfi", "nome_e_registro_da_receita_discordam": None}
     return sorted(orgaos.values(), key=lambda o: o["cnpj"]), descartes
 
 
 def carregar(con: db.Conexao, orgaos: list[dict], mes: str) -> dict[str, int]:
-    """Grava orgao e as portas de equipe. Rodar de novo atualiza razão e tipo, e deixa site, portal, ordem e estado da porta como estão."""
+    """Grava orgao e as portas de equipe. Rodar de novo atualiza razão, tipo e a anotação nome_e_registro_da_receita_discordam,
+    e deixa site, portal, ordem e estado da porta como estão."""
     agora = db.agora_iso()
     contagem: Counter = Counter()
     with db.escrever(con):
         for o in orgaos:
             fonte = f"receita_{mes}" if o["fonte"] == "receita" else o["fonte"]
+            discordam = o.get("nome_e_registro_da_receita_discordam")
             con.execute(
-                "INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s) "
+                "INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em, nome_e_registro_da_receita_discordam) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (cnpj) DO UPDATE SET ibge = excluded.ibge, tipo = excluded.tipo, razao = excluded.razao, "
-                "fonte = excluded.fonte, atualizado_em = excluded.atualizado_em",
-                (o["cnpj"], o["ibge"], o["tipo"], o["razao"], fonte, agora),
+                "fonte = excluded.fonte, atualizado_em = excluded.atualizado_em, "
+                "nome_e_registro_da_receita_discordam = excluded.nome_e_registro_da_receita_discordam",
+                (o["cnpj"], o["ibge"], o["tipo"], o["razao"], fonte, agora, discordam),
             )
             contagem[f"orgao_{o['tipo']}"] += 1
+            if discordam is not None:
+                contagem["orgao_pelo_tipo_juridico"] += 1
+                contagem[f"nome_e_registro_da_receita_discordam_{discordam}"] += 1
             for canal, endereco in o["portas"]:
                 con.execute(
                     "INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
@@ -267,17 +373,32 @@ def ler_filtrados(pasta: Path, uf: str) -> Iterator[dict]:
             yield from csv.DictReader(f, delimiter=";")
 
 
+def selecionar_por_tipo_juridico(pasta: Path, municipais: Iterable[str] = NATUREZAS_MUNICIPAIS,
+                                 consorcios: Iterable[str] = NATUREZAS_CONSORCIO,
+                                 associacoes: Iterable[str] = NATUREZAS_ASSOCIACAO) -> dict[str, tuple[str, str, str]]:
+    """O passo 0 nas dez Empresas da pasta. A seleção não depende da UF, e um CNPJ básico selecionado em qualquer parte entra."""
+    selecao: dict[str, tuple[str, str, str]] = {}
+    for n in PARTES:
+        selecao.update(selecionar_empresas_por_tipo_juridico(pasta / "receita" / f"Empresas{n}.zip", municipais, consorcios,
+                                                             associacoes))
+    return selecao
+
+
 def preparar(pasta: Path, uf: str) -> dict:
-    """Passos 1 e 2: filtra os dez Estabelecimentos e as dez Empresas da pasta. Devolve as contagens e grava um resumo em JSON."""
+    """Passos 0, 1 e 2: seleciona pelo tipo jurídico, filtra os dez Estabelecimentos e as dez Empresas da pasta. Devolve as
+    contagens e grava um resumo em JSON."""
     saida = pasta / "receita" / "filtrado"
     arquivo_resumo = saida / f"resumo_{uf}.json"
     # A parte já filtrada numa rodada anterior é pulada, e a contagem dela continua no resumo daquela rodada.
     resumo: dict = json.loads(arquivo_resumo.read_text(encoding="utf-8")) if arquivo_resumo.exists() else {}
     resumo.setdefault("estabelecimentos", {})
-    for n in PARTES:
+    faltam = [n for n in PARTES if not (saida / f"estab{n}_{uf}_alvo.csv").exists()]
+    # A seleção lê as dez Empresas uma vez, e só quando há parte por filtrar.
+    pelo_tipo = set(selecionar_por_tipo_juridico(pasta)) if faltam else set()
+    for n in faltam:
         csv_n = saida / f"estab{n}_{uf}_alvo.csv"
-        if not csv_n.exists():
-            resumo["estabelecimentos"][n] = filtrar_estabelecimentos(pasta / "receita" / f"Estabelecimentos{n}.zip", uf, csv_n)
+        resumo["estabelecimentos"][n] = filtrar_estabelecimentos(pasta / "receita" / f"Estabelecimentos{n}.zip", uf, csv_n,
+                                                                 basicos_pelo_tipo_juridico=pelo_tipo)
     basicos = {e["cnpj_basico"] for e in ler_filtrados(pasta, uf)}
     empresas: dict[str, tuple[str, str]] = {}
     destino = saida / f"empresas_{uf}.csv"
