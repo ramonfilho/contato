@@ -86,6 +86,26 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
 `contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
 
+Desde 12/12/2026 o código tem mais três peças para a tabela `orgao`. Elas ainda não foram publicadas na nuvem, e
+nenhuma agenda as chama:
+
+1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
+   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal e o
+   consórcio que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da publicação mais recente. O
+   fundo de previdência conta como instituto, e a companhia de água, a associação de municípios e a agência
+   reguladora ficam de fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na
+   contagem em leitura de 12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py`, entrariam
+   1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de Minas Gerais.
+2. **O órgão do cadastro sem publicação.** A operação `orgaos.sem_publicacao_no_periodo_lido`
+   (`contato/orgao_sem_publicacao.py`) lista os órgãos do cadastro sem nenhuma publicação nos últimos 365 dias. Cada
+   linha traz a frase "nada nos 12 meses lidos" quando o período foi lido inteiro e "ainda não lido" quando não
+   foi. Em 12/12/2026 eram 79 serviços de água, 214 órgãos de previdência e 128 consórcios, e 38.639 órgãos na soma
+   de todos os tipos, com o período lido inteiro (363 dos 363 dias fechados).
+3. **A anotação "nome e registro da Receita discordam".** A migração
+   `contato/migrations/0015_nome_e_registro_da_receita_discordam.sql` cria em `orgao` a coluna
+   `nome_e_registro_da_receita_discordam`, vazia em todas as linhas. O caminho de volta está em
+   `contato/migrations/volta/0015_nome_e_registro_da_receita_discordam.sql`.
+
 A ligação da compra com o mapa funciona assim hoje:
 
 1. **À cidade.** O código da cidade vem em toda compra e casa com a tabela `municipio`.
@@ -315,6 +335,15 @@ a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 21. **A publicação num comando só rodando sem ninguém chamar.** O `scripts/publica.py` roda no Mac, quando alguém
     chama. Nenhum workflow chama o programa depois do merge, e ele não roda o recálculo das marcas nem confere a
     função reserva.
+
+22. **A inclusão do órgão vindo do contrato rodando sozinha, e a carga da Receita que lê o registro de cada órgão.**
+    As duas operações de órgão de 12/12/2026 (lista 1.3) existem no código, e nenhuma agenda as chama: a inclusão só
+    acontece quando alguém pede a operação. A carga da Receita (`contato/fontes/receita.py`) ainda escolhe o órgão
+    pela atividade "administração pública em geral" e não lê o tipo jurídico nem a atividade de cada um. Por isso a
+    coluna `nome_e_registro_da_receita_discordam` está vazia, os 507 órgãos em que o nome e o registro da Receita
+    discordam ainda não entraram no cadastro, e o telefone e o e-mail dos órgãos vindos do contrato ainda não
+    chegaram. A carga da Receita regrava a cidade, o tipo e o nome do órgão que ela encontra, inclusive o que veio
+    do contrato.
 
 ## 3. Como o teste segura este documento
 

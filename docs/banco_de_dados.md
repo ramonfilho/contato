@@ -9,7 +9,7 @@ Versão do esquema: **13**. A 1 é a revisão de 23/10/2026, consertada na tarde
 ### 1.1 Em 6 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **10 tabelas** e **3 visões**. Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
+2- O desenho tem **10 tabelas** e **3 visões**. Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). A migração 0015, de 12/12/2026, pôs na tabela `orgao` a coluna `nome_e_registro_da_receita_discordam`. Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `forma_de_contato` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
 5- `historico_de_execucao_dos_programas_com_custo_e_erro` guarda uma linha por rodada de job, com custo e erro. `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` e `schema_version` são do próprio banco. `publicacao` guarda cada compra, contrato e ata lidos das fontes, `progresso_da_leitura_por_data_e_fonte` guarda o registro de cada leitura, e `contrato_potencial` guarda a marca de produto de cada publicação.
@@ -100,7 +100,7 @@ VALUES ('3199902', 'Vila Modelo', 'MG', 18110, 6.2, 2, '2026-10-23T08:00:00-03:0
 **O que guarda:** uma linha por órgão público com CNPJ (prefeitura, câmara, fundo, SAAE, consórcio), que é quem compra na venda.
 
 - **Chave:** `cnpj` (PK). FK: `ibge` aponta para `municipio.ibge`.
-- **Escreve:** a carga das fontes (2.4, Receita e Siconfi) e a `busca_individual` (5.6).
+- **Escreve:** a carga das fontes (2.4, Receita e Siconfi) e a `busca_individual` (5.6). Desde 12/12/2026 a operação `orgaos.incluir_os_vindos_de_contrato` da Lambda banco (`contato/orgao_vindo_do_contrato.py`) inclui o serviço de água e esgoto, a previdência municipal e o consórcio que têm publicação e faltam no cadastro, com o CNPJ, o nome e a cidade da publicação. Ela inclui só a linha que falta e nunca regrava a que existe.
 - **Lê:** os leitores 3.2 a 3.4 (para casar o nome do órgão), o `levantamento` (3.6) e a visão `destino`.
 - **O telefone e o e-mail do órgão não ficam aqui.** Eles são linhas de `forma_de_contato` com o órgão como dono.
 - **O site, o portal e o horário ficam aqui** porque são do órgão e não são um jeito de mandar mensagem: o leitor do portal (3.4) grava `site` quando um dos sete padrões de endereço abre, o leitor de transparência (3.5) grava `portal_url` e `portal_fornecedor`, e o `visita_lista` (6.7) põe `horario_atendimento` no dossiê da visita (5.1).
@@ -118,6 +118,7 @@ VALUES ('3199902', 'Vila Modelo', 'MG', 18110, 6.2, 2, '2026-10-23T08:00:00-03:0
 | `horario_atendimento` | TEXT | O horário de atendimento ao público, como o site publica (5.1) | `seg a sex, 8h às 17h` | texto livre ou nulo |
 | `fonte` | TEXT | De onde veio a linha | `receita_2026-10` | `receita_2026-10`, `siconfi`, `pncp`, `portal` |
 | `atualizado_em` | TEXT | Quando a linha foi gravada pela última vez | `2026-10-23T08:00:00-03:00` | data e hora |
+| `nome_e_registro_da_receita_discordam` | INTEGER | A anotação "nome e registro da Receita discordam": o nome do órgão diz um tipo (serviço de água e esgoto, previdência municipal ou consórcio) e o registro dele na Receita diz outro. Serve para separar esses órgãos depois. Entrou na migração 0015, de 12/12/2026, vazia em todas as linhas, e nenhum programa a preenche ainda | `1` | `1` (discordam), `0` (concordam), nulo (ainda não comparado) |
 
 ```sql
 INSERT INTO orgao (cnpj, ibge, tipo, razao, codigo_unidade_pncp, site, portal_url, portal_fornecedor, horario_atendimento, fonte, atualizado_em)
@@ -126,6 +127,8 @@ VALUES ('11111111000111', '3199901', 'prefeitura', 'Prefeitura Municipal de Exem
         '2026-10-23T08:00:00-03:00');
 INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em)
 VALUES ('22222222000122', '3199901', 'camara', 'Câmara Municipal de Exemplópolis', 'receita_2026-10', '2026-10-23T08:00:00-03:00');
+INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em, nome_e_registro_da_receita_discordam)
+VALUES ('12121212000112', '3199901', 'saae', 'Serviço Autônomo de Água e Esgoto de Exemplópolis', 'pncp', '2026-12-12T08:00:00-03:00', NULL);
 ```
 
 ### `pessoa`
