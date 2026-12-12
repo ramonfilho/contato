@@ -39,7 +39,7 @@ SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra
    AND p.etapa = 'compra'
    AND p.cancelada = 0
    AND p.encerra_em > %(agora)s
-   AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM publicacao_produto m WHERE m.fonte = %(fonte)s)
+   AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s)
  ORDER BY p.atualizado_em, p.encerra_em, p.chave_origem
  LIMIT %(limite)s
 """

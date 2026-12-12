@@ -41,10 +41,10 @@ def test_job_grava_com_as_paginas_gravadas_de_reduto(pasta_dados, novo_banco_url
     saida = capsys.readouterr().out
     assert "venda MG" in saida and '"abriram": 1' in saida and '"com_titular": 1' in saida
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT job, estado, itens, modelo, custo_usd FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT job, estado, itens, modelo, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert run[0] == "carga_portal_prefeitura" and run[1] == "ok" and run[2] > 14 and run[3] is None
     assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'portal' AND ibge IS NULL AND cnpj_orgao IS NOT NULL").fetchone()[0] == 14
-    assert con.execute("SELECT COUNT(*) FROM porta WHERE origem = 'site_prefeitura' AND canal = 'telefone'").fetchone()[0] >= 8
+    assert con.execute("SELECT COUNT(*) FROM forma_de_contato WHERE origem = 'site_prefeitura' AND canal = 'telefone'").fetchone()[0] >= 8
     site, horario = con.execute("SELECT site, horario_atendimento FROM orgao WHERE site IS NOT NULL").fetchone()
     assert site.startswith("https://") and horario.startswith("Segunda a sexta")
     nome = con.execute("SELECT nome, pasta FROM pessoa WHERE nome = 'Luziane Pereira Batista Mol'").fetchone()
@@ -72,7 +72,7 @@ def test_job_com_modelo_guarda_tokens_e_custo_em_runs(pasta_dados, novo_banco_ur
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--trabalhadores", "1"]
     assert carga_portal_prefeitura.main(argv, leitor=lambda rede, cidade: _leitura_com_janela(cidade), modelo=_modelo) == 0
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT estado, modelo, tokens_entrada, tokens_saida, custo_usd FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT estado, modelo, tokens_entrada, tokens_saida, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run) == ("ok", "claude-haiku-5-5", 800, 50, 0.000105)
     assert con.execute("SELECT nome FROM pessoa WHERE fonte = 'portal'").fetchone()[0] == "Bia Souza Lima"
     con.close()
@@ -87,7 +87,7 @@ def test_job_sem_modelo_nao_chama_o_modelo_e_nao_grava_custo(pasta_dados, novo_b
 
     assert carga_portal_prefeitura.main(argv, leitor=lambda rede, cidade: _leitura_com_janela(cidade), modelo=proibido) == 0
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT estado, modelo, custo_usd FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT estado, modelo, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run) == ("ok", None, 0)
     con.close()
 
@@ -102,7 +102,7 @@ def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, 
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--trabalhadores", "1"]
     assert carga_portal_prefeitura.main(argv, leitor=lambda rede, cidade: _leitura_com_janela(cidade), modelo=modelo_e_depois_cai) != 0
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT estado, modelo, tokens_entrada, tokens_saida FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT estado, modelo, tokens_entrada, tokens_saida FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run) == ("falhou", "claude-haiku-5-5", 800, 50)
     con.close()
 
@@ -114,7 +114,7 @@ def test_site_que_bloqueia_fica_marcado_e_a_rodada_seguinte_nao_tenta(pasta_dado
     assert carga_portal_prefeitura.main(argv, leitor=bloqueado) == 0
     assert '"bloqueados": {"403": 1}' in capsys.readouterr().out
     con = db.conectar("venda", banco)
-    marcas = con.execute("SELECT chave, valor FROM meta WHERE chave LIKE 'portal_prefeitura.bloqueado.%'").fetchall()
+    marcas = con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE 'portal_prefeitura.bloqueado.%'").fetchall()
     assert len(marcas) == 1 and marcas[0][1].endswith(" 403")
     con.close()
     assert carga_portal_prefeitura.main(argv, leitor=bloqueado) == 0
@@ -127,5 +127,5 @@ def test_partido_pula_o_job(novo_banco_url, tmp_path, capsys):
     assert carga_portal_prefeitura.main(["--instancia", "partido", "--banco", str(banco)]) == 0
     assert "partido: pulada" in capsys.readouterr().out
     con = db.conectar("partido", banco)
-    assert tuple(con.execute("SELECT job, estado, itens FROM runs").fetchone()) == ("carga_portal_prefeitura", "ok", 0)
+    assert tuple(con.execute("SELECT job, estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()) == ("carga_portal_prefeitura", "ok", 0)
     con.close()

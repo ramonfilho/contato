@@ -23,7 +23,7 @@ Saída: pessoa (fonte pncp, com cnpj_orgao e sem ibge) e a porta de e-mail do ó
 atualiza as linhas sem duplicar, e o órgão cujo edital mais recente já foi lido não é baixado de novo. A porta que o
 órgão já tinha por outra origem (a Receita, com setor institucional) fica como estava.
 A fila: a prefeitura em que a tentativa não deu pessoa (sem edital, sem assinatura ou com a rede caída) fica com o
-dia e o motivo em meta (pncp_assinatura.tentativa.<cnpj>) e vai para o fim da fila da rodada seguinte, atrás das que
+dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.tentativa.<cnpj>) e vai para o fim da fila da rodada seguinte, atrás das que
 nunca ficaram sem pessoa (comum.fila).
 """
 from __future__ import annotations
@@ -86,7 +86,7 @@ PRECO_ENTRADA_USD_MTOK = 0.10
 PRECO_SAIDA_USD_MTOK = 0.50
 JANELA_BYTES = 2048
 SEGREDO = "anthropic"
-CHAVE_META = "pncp_assinatura"  # o prefixo das chaves deste leitor em meta
+CHAVE_META = "pncp_assinatura"  # o prefixo das chaves deste leitor em identidade_do_banco_e_ponto_de_parada_de_cada_fonte
 INSTRUCAO_MODELO = (
     "Você lê um trecho de edital de licitação de uma prefeitura brasileira. Devolva quem assina o edital: o nome de "
     "cada pessoa exatamente como está escrito no trecho e o cargo escrito junto do nome. Ignore carimbo de assinatura "
@@ -1120,23 +1120,23 @@ def gravar(con: db.Conexao, cnpj: str, assinaturas: list[Assinatura], email: str
             contagem["pessoas"] += 1
         if email:
             existente = con.execute(
-                "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = %s AND canal = 'email' AND endereco = %s",
+                "SELECT id, origem, setor FROM forma_de_contato WHERE cnpj_orgao = %s AND canal = 'email' AND endereco = %s",
                 (cnpj, email),
             ).fetchone()
             if existente is None:
                 con.execute(
-                    "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
+                    "INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
                     "VALUES (%s, 'email', %s, 'licitacao', %s, %s, %s)",
                     (cnpj, email, FONTE, url, agora),
                 )
                 contagem["portas_email"] += 1
             elif existente[1] == FONTE:
-                con.execute("UPDATE porta SET setor = 'licitacao', fonte_url = %s, lido_em = %s WHERE id = %s",
+                con.execute("UPDATE forma_de_contato SET setor = 'licitacao', fonte_url = %s, lido_em = %s WHERE id = %s",
                             (url, agora, existente[0]))
                 contagem["portas_email"] += 1
             else:
                 if existente[2] is None:
-                    con.execute("UPDATE porta SET setor = 'licitacao' WHERE id = %s", (existente[0],))
+                    con.execute("UPDATE forma_de_contato SET setor = 'licitacao' WHERE id = %s", (existente[0],))
                 contagem["portas_de_outra_origem"] += 1
     return contagem
 
@@ -1151,7 +1151,7 @@ class Edital:
     cnpj: str
     ano: int
     seq: int
-    url: str  # a página pública do edital, que vai em pessoa.url_fonte e porta.fonte_url
+    url: str  # a página pública do edital, que vai em pessoa.url_fonte e forma_de_contato.fonte_url
     texto: str
     bytes: int = 0
     segundos: float = 0.0
@@ -1200,7 +1200,7 @@ def levantar(
     """Consulta as compras da UF, baixa o edital mais recente de cada prefeitura do banco, lê as assinaturas e grava.
     `max_orgaos` conta só as prefeituras baixadas nesta rodada: a já lida numa rodada anterior não gasta a cota. A
     prefeitura que ficou sem pessoa numa rodada anterior é tentada por último (comum.fila), e a que fica sem pessoa
-    nesta rodada ganha o dia e o motivo em meta."""
+    nesta rodada ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte."""
     rede = rede or Rede(pausa_s=0.3)
     uso = uso if uso is not None else UsoModelo()
     alvo = prefeituras(con, uf)

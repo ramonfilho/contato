@@ -105,7 +105,7 @@ def test_vereador_que_casa_pelo_nome_com_o_tse_recebe_as_portas_na_mesma_pessoa(
     assert contagem["vereadores_lidos"] == 2 and contagem["slug_sem_cidade"] == 1
     assert contagem["casados_com_tse"] == 1 and contagem["pessoa_nova"] == 1
     carlos = con.execute("SELECT id FROM pessoa WHERE fonte = 'tse_2024' AND id_fonte = '3'").fetchone()[0]
-    portas = con.execute("SELECT canal, endereco, origem FROM porta WHERE pessoa_id = %s AND origem = 'sapl' ORDER BY canal", (carlos,)).fetchall()
+    portas = con.execute("SELECT canal, endereco, origem FROM forma_de_contato WHERE pessoa_id = %s AND origem = 'sapl' ORDER BY canal", (carlos,)).fetchall()
     # o celular de 8 dígitos ganha o DDD 34 da prefeitura da cidade
     assert [tuple(p) for p in portas] == [("email", "carlos@camara.mg.leg.br", "sapl"), ("telefone", "3436981234", "sapl")]
 
@@ -116,7 +116,7 @@ def test_vereador_sem_par_no_tse_vira_pessoa_do_sapl_e_email_quebrado_e_contado(
     zeca = con.execute("SELECT id, papel_publico, cnpj_orgao, base_legal, id_fonte FROM pessoa WHERE fonte = 'sapl'").fetchone()
     assert tuple(zeca)[1:] == ("vereador", "18000011000111", "legitimo_interesse_LIA_v1", "abadiadosdourados:11")
     assert contagem["email_invalido"] == 1
-    portas = con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id = %s", (zeca[0],)).fetchall()
+    portas = con.execute("SELECT canal, endereco FROM forma_de_contato WHERE pessoa_id = %s", (zeca[0],)).fetchall()
     assert [tuple(p) for p in portas] == [("telefone", "34999990002")]
 
 
@@ -141,10 +141,10 @@ def test_carregar_de_novo_nao_duplica(pasta_dados, venda_com_tse):
     con = venda_com_tse
     vereadores = sapl.ler_csv(pasta_dados / "sapl" / "vereadores_MG.csv")
     primeira = sapl.carregar(con, "venda", vereadores)
-    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")]
+    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "forma_de_contato")]
     assert sapl.carregar(con, "venda", vereadores) == primeira
-    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")] == antes
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'sapl.vereadores_casados_com_tse'").fetchone()[0] == "1"
+    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "forma_de_contato")] == antes
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'sapl.vereadores_casados_com_tse'").fetchone()[0] == "1"
 
 
 def test_a_carga_grava_em_transacoes_curtas_e_da_o_mesmo_resultado(pasta_dados, venda_com_tse, monkeypatch):
@@ -153,7 +153,7 @@ def test_a_carga_grava_em_transacoes_curtas_e_da_o_mesmo_resultado(pasta_dados, 
     con = venda_com_tse
     vereadores = sapl.ler_csv(pasta_dados / "sapl" / "vereadores_MG.csv")
     de_uma_vez = sapl.carregar(con, "venda", vereadores)
-    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")]
+    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "forma_de_contato")]
     abertas: list[int] = []
     original = sapl.db.escrever
 
@@ -168,5 +168,5 @@ def test_a_carga_grava_em_transacoes_curtas_e_da_o_mesmo_resultado(pasta_dados, 
     assert sapl.carregar(con, "venda", vereadores) == de_uma_vez
     # uma transação por lote e mais a da marca: a trava de escrita é solta entre um lote e o outro
     assert len(vereadores) >= 2 and len(abertas) > len(vereadores)
-    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")] == antes
+    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "forma_de_contato")] == antes
     assert sapl.LOTE_DA_TRANSACAO == 1

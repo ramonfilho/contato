@@ -2,17 +2,17 @@
 
 Este documento explica o banco inteiro para quem nunca viu o código. Ele vale para os dois bancos, o da venda e o do partido, porque os dois têm o mesmo desenho. O esquema mora nas migrações da pasta `contato/migrations/`, da `0001_init.sql` à `0013_conferencia_na_publicacao.sql`, e o teste `tests/test_documentacao_banco.py` falha quando uma tabela ou uma coluna de lá não aparece aqui. O mesmo teste roda todo bloco SQL deste arquivo num banco novo, então os exemplos e as consultas abaixo funcionam de verdade.
 
-Versão do esquema: **13**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 6 (08/12/2026) cria a `publicacao` e a `leitura_fonte`, a 8 cria a `publicacao_produto`, a 11 e a 12 apagam as tabelas que ficaram sem uso, e a 13 (11/12/2026) leva a conferência de prorrogação para 5 colunas da `publicacao`. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
+Versão do esquema: **13**. A 1 é a revisão de 23/10/2026, consertada na tarde do mesmo dia e ajustada no fim da tarde depois das duas conferências. A 2 (16/11/2026) dá à pessoa a coluna `uf`, para o candidato da eleição geral de 2022 ficar ligado ao estado, e os oito papéis dessa eleição. A 6 (08/12/2026) cria a `publicacao` e a `progresso_da_leitura_por_data_e_fonte`, a 8 cria a `contrato_potencial`, a 11 e a 12 apagam as tabelas que ficaram sem uso, e a 13 (11/12/2026) leva a conferência de prorrogação para 5 colunas da `publicacao`. O que mudou em relação às 37 tabelas de antes, o conserto da tarde e o ajuste final estão em `docs/revisao_banco/03_o_que_mudou.md`, e a lista dos 41 achados das conferências, um por um, em `docs/revisao_banco/04_conferencia.md`, seção 7.
 
 ## 1. O desenho inteiro
 
 ### 1.1 Em 6 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **10 tabelas** e **3 visões**. Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
+2- O desenho tem **10 tabelas** e **3 visões**. Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
-4- `porta` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
-5- `runs` guarda uma linha por rodada de job, com custo e erro. `meta` e `schema_version` são do próprio banco. `publicacao` guarda cada compra, contrato e ata lidos das fontes, `leitura_fonte` guarda o registro de cada leitura, e `publicacao_produto` guarda a marca de produto de cada publicação.
+4- `forma_de_contato` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
+5- `historico_de_execucao_dos_programas_com_custo_e_erro` guarda uma linha por rodada de job, com custo e erro. `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` e `schema_version` são do próprio banco. `publicacao` guarda cada compra, contrato e ata lidos das fontes, `progresso_da_leitura_por_data_e_fonte` guarda o registro de cada leitura, e `contrato_potencial` guarda a marca de produto de cada publicação.
 6- As visões `destino`, `heartbeat` e `calendario_cidade` são consultas prontas com nome de tabela, que não guardam dado nenhum.
 
 ### 1.2 O diagrama das ligações
@@ -28,12 +28,12 @@ erDiagram
     pessoa ||--o{ porta : "porta pessoal"
 ```
 
-Ficam fora do diagrama as tabelas sem ligação: `meta` e `schema_version`.
+Ficam fora do diagrama as tabelas sem ligação: `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` e `schema_version`.
 
 ### 1.3 O caminho do dado, em entrada, processamento e saída
 
-1- **Entra** a carga das fontes públicas (IBGE, Receita, TSE, diário oficial, PNCP). Ela grava `municipio`, `orgao`, `pessoa`, `porta` e `publicacao`.
-2- **Processa:** o `levantamento` põe as portas de cada órgão em ordem (`porta.ordem`), e a marca de produto grava em `publicacao_produto` a publicação que cita um produto do catálogo.
+1- **Entra** a carga das fontes públicas (IBGE, Receita, TSE, diário oficial, PNCP). Ela grava `municipio`, `orgao`, `pessoa`, `forma_de_contato` e `publicacao`.
+2- **Processa:** o `levantamento` põe as portas de cada órgão em ordem (`forma_de_contato.ordem`), e a marca de produto grava em `contrato_potencial` a publicação que cita um produto do catálogo.
 3- **Sai** a situação de cada órgão com cada produto, calculada na hora pela operação `situacao_do_orgao.consultar`. O envio de mensagens, a caixa de respostas, a negociação e o Instagram não têm tabela no banco: as 10 tabelas deles saíram vazias na migração 0012 (11/12/2026), e cada uma nasce de novo quando o sistema dela for desenhado.
 
 ## 2. Como ler as tabelas
@@ -48,7 +48,7 @@ Ficam fora do diagrama as tabelas sem ligação: `meta` e `schema_version`.
 4- **Chave estrangeira (FK):** a coluna que aponta para a linha de outra tabela. O banco recusa um valor que não existe lá, e o Postgres confere isso em toda gravação, de qualquer ferramenta.
 5- **Valores possíveis:** quando a coluna tem lista fechada, o banco tem um `CHECK` com a lista. Um erro de grafia (`secretaria` em vez de `secretario`) é recusado na gravação, em vez de sumir da consulta depois.
 6- **Nos dois bancos:** toda tabela existe nos dois. Quando uma coluna só faz sentido num deles, a ficha diz "só no partido" ou "só na venda", e no outro banco ela fica nula.
-7- **Quem escreve e quem lê:** o número entre parênteses é a tarefa do roadmap de 22/10 (`roadmap_execucao_2026-10-22.md`). Os módulos que gravam ou leem o banco hoje são o molde de job (`contato/jobs/base.py`, que grava `runs`), a carga das fontes e os leitores (`contato/fontes/` e `contato/jobs/`), a gravação da publicação e da marca de produto (`contato/publicacao.py` e `contato/marca.py`), a conferência de prorrogação (`contato/prorrogacao.py`), a consulta da situação (`contato/situacao.py`) e o batimento (`contato/heartbeat.py`, que lê a visão `heartbeat`). Os módulos do envio de mensagem, de quem pediu para sair, do Instagram e da oportunidade saíram em 11/12/2026, com as tabelas deles, e o job citado numa ficha com o número do roadmap e sem arquivo ainda não foi escrito.
+7- **Quem escreve e quem lê:** o número entre parênteses é a tarefa do roadmap de 22/10 (`roadmap_execucao_2026-10-22.md`). Os módulos que gravam ou leem o banco hoje são o molde de job (`contato/jobs/base.py`, que grava `historico_de_execucao_dos_programas_com_custo_e_erro`), a carga das fontes e os leitores (`contato/fontes/` e `contato/jobs/`), a gravação da publicação e da marca de produto (`contato/publicacao.py` e `contato/marca.py`), a conferência de prorrogação (`contato/prorrogacao.py`), a consulta da situação (`contato/situacao.py`) e o batimento (`contato/heartbeat.py`, que lê a visão `heartbeat`). Os módulos do envio de mensagem, de quem pediu para sair, do Instagram e da oportunidade saíram em 11/12/2026, com as tabelas deles, e o job citado numa ficha com o número do roadmap e sem arquivo ainda não foi escrito.
 8- **O que o banco impede e o que o código garante:** quando a ficha diz "o banco recusa", é um `CHECK`, um índice único ou um gatilho, e vale até para quem grava à mão pelo `psql`. Quando diz "o código garante", a regra precisa de uma conta que o banco não faz (o sha256, o catálogo de produtos, a lei eleitoral, o aquecimento), e só vale para quem grava pelos módulos do item 7.
 
 ## 3. As tabelas
@@ -102,7 +102,7 @@ VALUES ('3199902', 'Vila Modelo', 'MG', 18110, 6.2, 2, '2026-10-23T08:00:00-03:0
 - **Chave:** `cnpj` (PK). FK: `ibge` aponta para `municipio.ibge`.
 - **Escreve:** a carga das fontes (2.4, Receita e Siconfi) e a `busca_individual` (5.6).
 - **Lê:** os leitores 3.2 a 3.4 (para casar o nome do órgão), o `levantamento` (3.6) e a visão `destino`.
-- **O telefone e o e-mail do órgão não ficam aqui.** Eles são linhas de `porta` com o órgão como dono.
+- **O telefone e o e-mail do órgão não ficam aqui.** Eles são linhas de `forma_de_contato` com o órgão como dono.
 - **O site, o portal e o horário ficam aqui** porque são do órgão e não são um jeito de mandar mensagem: o leitor do portal (3.4) grava `site` quando um dos sete padrões de endereço abre, o leitor de transparência (3.5) grava `portal_url` e `portal_fornecedor`, e o `visita_lista` (6.7) põe `horario_atendimento` no dossiê da visita (5.1).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -209,7 +209,9 @@ VALUES (2, NULL, '3199902', 'Bruno Modelo', 'nao_eleito', 'tse_2024', '130001234
         '2027-01-04', '2027-04-04', '2026-10-23T08:20:00-03:00');
 ```
 
-### `porta`
+### `forma_de_contato`
+
+**O nome:** até 11/12/2026 a tabela se chamava `porta`. O nome novo é escolha do Ramon, de 11/12/2026, e entrou na migração 0014. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** cada jeito de chegar em alguém (um e-mail, um telefone, um perfil, um formulário), com a ordem em que as portas de um órgão são tentadas e o estado de cada uma.
 
@@ -243,23 +245,25 @@ VALUES (2, NULL, '3199902', 'Bruno Modelo', 'nao_eleito', 'tse_2024', '130001234
 | `cidade_lida` | TEXT | Só em perfil: a cidade que o perfil declara (na bio ou no campo de cidade) | `Vila Modelo` | texto ou nulo |
 
 ```sql
-INSERT INTO porta (id, cnpj_orgao, pessoa_id, canal, endereco, setor, origem, fonte_url, lido_em, ordem, estado, tentada_em, falhou_motivo)
+INSERT INTO forma_de_contato (id, cnpj_orgao, pessoa_id, canal, endereco, setor, origem, fonte_url, lido_em, ordem, estado, tentada_em, falhou_motivo)
 VALUES (1, '11111111000111', NULL, 'email', 'atendimento@exemplopolis.mg.gov.br', 'atendimento', 'receita',
         'https://exemplopolis.mg.gov.br/contato', '2026-10-23T08:00:00-03:00', 1, 'respondeu', '2026-11-30T09:12:00-03:00', NULL);
-INSERT INTO porta (id, cnpj_orgao, pessoa_id, canal, endereco, setor, origem, lido_em, ordem, estado)
+INSERT INTO forma_de_contato (id, cnpj_orgao, pessoa_id, canal, endereco, setor, origem, lido_em, ordem, estado)
 VALUES (2, NULL, 1, 'email', 'ana.exemplo@exemplopolis.mg.gov.br', NULL, 'dom_amm', '2026-10-23T08:10:00-03:00', 2, 'por_tentar');
-INSERT INTO porta (id, cnpj_orgao, pessoa_id, canal, endereco, origem, lido_em, ordem, estado, bio, link_externo, cidade_lida)
+INSERT INTO forma_de_contato (id, cnpj_orgao, pessoa_id, canal, endereco, origem, lido_em, ordem, estado, bio, link_externo, cidade_lida)
 VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:00-03:00', 1, 'por_tentar',
         'Vereador de Vila Modelo. Saúde e esporte.', 'https://linktr.ee/bruno.modelo', 'Vila Modelo');
 ```
 
-### `runs`
+### `historico_de_execucao_dos_programas_com_custo_e_erro`
+
+**O nome:** até 11/12/2026 a tabela se chamava `runs`. O nome novo é escolha do Ramon, de 11/12/2026, e entrou na migração 0014. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** uma linha por rodada de job, com o estado, a versão, os tokens, o custo e o erro inteiro quando falha.
 
 - **Chave:** `id` (PK) e `run_id` (único). Nenhuma FK de saída.
 - **O batimento sai daqui:** a visão `heartbeat` calcula a última rodada boa, a última falha e as falhas seguidas destas linhas. Não existe tabela de batimento separada.
-- **A instância não se repete aqui:** ela mora uma vez em `meta`.
+- **A instância não se repete aqui:** ela mora uma vez em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`.
 - **Escreve:** `contato/jobs/base.py`, em toda rodada (hoje: grava `rodando` antes do corpo e `ok` ou `falhou` depois). O gateway de modelo (4.6) grava tokens e custo.
 - **Lê:** a visão `heartbeat` e a cobrança mensal por cliente (F.4).
 
@@ -283,15 +287,17 @@ VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:0
 | `erro` | TEXT | O traceback inteiro quando falhou | `Traceback (most recent call last): ...` | texto ou nulo |
 
 ```sql
-INSERT INTO runs (id, job, run_id, versao, inicio, fim, estado, itens, modelo, tokens_entrada, tokens_saida,
+INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (id, job, run_id, versao, inicio, fim, estado, itens, modelo, tokens_entrada, tokens_saida,
                   tokens_cache_lidos, tokens_cache_escritos, lote, custo_usd, erro)
 VALUES (1, 'varredura', 'a5270fbbf44f4f99a0e5c675a28dbbd7', 'v0.2.0', '2026-12-04T10:30:00-03:00', '2026-12-04T10:33:10-03:00',
         'ok', 1, 'claude-haiku-5-5', 1200, 150, 800, 0, 0, 0.004, NULL);
-INSERT INTO runs (id, job, run_id, versao, inicio, fim, estado)
+INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (id, job, run_id, versao, inicio, fim, estado)
 VALUES (2, 'vazio', '74af17772fc5474e933d34fead7e07ec', 'v0.2.0', '2026-12-05T06:50:00-03:00', '2026-12-05T06:50:01-03:00', 'ok');
 ```
 
-### `meta`
+### `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`
+
+**O nome:** até 11/12/2026 a tabela se chamava `meta`. O nome novo é escolha do Ramon, de 11/12/2026, e entrou na migração 0014. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** os valores soltos do banco, em pares chave e valor: a instância dona, a data de início do calendário e as marcas de leitura dos coletores.
 
@@ -308,8 +314,8 @@ VALUES (2, 'vazio', '74af17772fc5474e933d34fead7e07ec', 'v0.2.0', '2026-12-05T06
 | `valor` | TEXT | O valor, sempre como texto | `2026-11-30` | obrigatório |
 
 ```sql
-INSERT INTO meta (chave, valor) VALUES ('calendario.inicio_onda_1', '2026-11-30') ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor;
-INSERT INTO meta (chave, valor) VALUES ('pncp.ultima_data', '2026-11-29');
+INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES ('calendario.inicio_onda_1', '2026-11-30') ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor;
+INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES ('pncp.ultima_data', '2026-11-29');
 ```
 
 ### `schema_version`
@@ -419,7 +425,9 @@ SET conferida_em = '2026-12-09T09:10:00-03:00', fim_da_vigencia_no_contrato = '2
 WHERE fonte = 'pncp' AND chave_origem = '11111111000111-2-000046/2025';
 ```
 
-### `leitura_fonte`
+### `progresso_da_leitura_por_data_e_fonte`
+
+**O nome:** até 11/12/2026 a tabela se chamava `leitura_fonte`. O nome novo é escolha do Ramon, de 09/12/2026, e entrou na migração 0014. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** o registro de leitura. Cada linha é uma fonte, uma lista e um pedaço lido, com quantas publicações a fonte disse ter naquele pedaço, quantas o banco tinha na tabela `publicacao` na hora da leitura e quando a leitura aconteceu. No PNCP o pedaço é um dia da lista de compras de uma modalidade. Nasceu na migração 0006, em 08/12/2026.
 
@@ -442,13 +450,15 @@ WHERE fonte = 'pncp' AND chave_origem = '11111111000111-2-000046/2025';
 | `lido_em` | TEXT | A leitura mais recente do pedaço | `2026-12-11T10:15:04-03:00` | data e hora, obrigatório |
 
 ```sql
-INSERT INTO leitura_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
+INSERT INTO progresso_da_leitura_por_data_e_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
                            primeira_leitura_em, lido_em)
 VALUES ('pncp', 'compra/8', '2026-12-08', 'compra', 8, '2026-12-08', 2787, 2787,
         '2026-12-08T00:15:04-03:00', '2026-12-11T10:15:04-03:00');
 ```
 
-### `publicacao_produto`
+### `contrato_potencial`
+
+**O nome:** até 11/12/2026 a tabela se chamava `publicacao_produto`. O nome novo é escolha do Ramon, de 09/12/2026, e entrou na migração 0014. O nome antigo continua respondendo como visão (seção 4).
 
 **O que guarda:** a marca de produto. Cada linha diz que o objeto de uma publicação cita um produto do catálogo (`instancias/produtos.toml`), com o termo de busca que casou e o tipo de evidência desse termo. A publicação que cita dois produtos tem duas linhas, e a que não cita nenhum não tem linha. Nasceu na migração 0008, em 08/12/2026.
 
@@ -474,30 +484,30 @@ VALUES ('pncp', '11111111000111-2-000045/2026', 'contrato', '11111111000111', 'M
         'Licença de uso de software de ouvidoria', '22222222000122', 'EMPRESA EXEMPLO LTDA', '2026-12-15',
         '2026-12-15', '2027-12-14', 0, '2026-12-08T15:40:00-03:00', '2026-12-08T15:40:00-03:00');
 
-INSERT INTO publicacao_produto (fonte, chave_origem, produto, termo, evidencia, marcada_em)
+INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em)
 VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'especifico', '2026-12-08T15:40:00-03:00');
 ```
 
 ## 4. As visões
 
-Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão.
+Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das cinco visões de nome antigo, no fim desta seção, que repassam a gravação para a tabela de nome novo.
 
 ### `destino`
 
 **O que mostra:** cada porta numa linha, com o dono resolvido, o órgão, a cidade e a UF. É a visão que poupa os JOINs de toda pergunta de "quem" e "onde".
 
-- **Lê de:** `porta`, `pessoa`, `orgao` e `municipio`.
+- **Lê de:** `forma_de_contato`, `pessoa`, `orgao` e `municipio`.
 - **Quem usa:** as consultas da seção 6.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
-| `porta_id` | INTEGER | `porta.id` | `2` | |
-| `canal` | TEXT | `porta.canal` | `email` | os de `porta` |
-| `endereco` | TEXT | `porta.endereco` | `ana.exemplo@exemplopolis.mg.gov.br` | |
-| `setor` | TEXT | `porta.setor` | `atendimento` | os de `porta` |
-| `origem` | TEXT | `porta.origem` | `dom_amm` | |
-| `ordem` | INTEGER | `porta.ordem` | `2` | |
-| `porta_estado` | TEXT | `porta.estado` | `por_tentar` | os de `porta` |
+| `porta_id` | INTEGER | `forma_de_contato.id` | `2` | |
+| `canal` | TEXT | `forma_de_contato.canal` | `email` | os de `forma_de_contato` |
+| `endereco` | TEXT | `forma_de_contato.endereco` | `ana.exemplo@exemplopolis.mg.gov.br` | |
+| `setor` | TEXT | `forma_de_contato.setor` | `atendimento` | os de `forma_de_contato` |
+| `origem` | TEXT | `forma_de_contato.origem` | `dom_amm` | |
+| `ordem` | INTEGER | `forma_de_contato.ordem` | `2` | |
+| `porta_estado` | TEXT | `forma_de_contato.estado` | `por_tentar` | os de `forma_de_contato` |
 | `pessoa_id` | INTEGER | A pessoa dona, nula na porta de equipe | `1` | |
 | `pessoa_nome` | TEXT | `pessoa.nome` | `Ana Exemplo` | |
 | `cargo` | TEXT | `pessoa.cargo` | `Secretária Municipal de Administração` | |
@@ -518,14 +528,14 @@ SELECT porta_id, canal, endereco, pessoa_nome, orgao_razao, cidade, uf FROM dest
 
 **O que mostra:** o batimento de cada job: a última rodada boa, a última falha e quantas falhas seguidas desde a última boa (engenharia 3.7).
 
-- **Lê de:** `runs` e `meta`.
+- **Lê de:** `historico_de_execucao_dos_programas_com_custo_e_erro` e `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`.
 - **Quem usa:** `contato/heartbeat.py`.
-- **Uma rodada que morreu no meio** fica `rodando` em `runs` e não conta como falha aqui. O guarda a acha por `estado = 'rodando'` com `inicio` antigo.
+- **Uma rodada que morreu no meio** fica `rodando` em `historico_de_execucao_dos_programas_com_custo_e_erro` e não conta como falha aqui. O guarda a acha por `estado = 'rodando'` com `inicio` antigo.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
 | `job` | TEXT | O nome do job | `vazio` | |
-| `instancia` | TEXT | A dona do banco, lida de `meta` | `venda` | `venda`, `partido` |
+| `instancia` | TEXT | A dona do banco, lida de `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` | `venda` | `venda`, `partido` |
 | `ultima_ok` | TEXT | O `fim` da última rodada `ok` | `2026-12-05T06:50:01-03:00` | nulo se nunca deu certo |
 | `ultima_falha` | TEXT | O `fim` da última rodada `falhou` | `2026-12-04T06:50:02-03:00` | nulo se nunca falhou |
 | `falhas_seguidas` | INTEGER | Rodadas `falhou` depois da última `ok` | `0` | 0 ou mais |
@@ -538,8 +548,8 @@ SELECT job, instancia, ultima_ok, ultima_falha, falhas_seguidas FROM heartbeat;
 
 **O que mostra:** para cada cidade com onda, a segunda-feira da semana de venda, o fim da janela de venda e a data em que o partido pode chegar aos vereadores dela (desenho A.6.1).
 
-- **Lê de:** `municipio` (`nota` e `onda`) e `meta` (`calendario.inicio_onda_1`).
-- **A segunda-feira:** a data de `calendario.inicio_onda_1` vira a segunda-feira daquela semana (`2026-12-01`, uma terça, dá `2026-11-30`). Sem a chave em `meta` a visão sai vazia, e por isso a migração grava `2026-11-30`, a data do roadmap.
+- **Lê de:** `municipio` (`nota` e `onda`) e `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` (`calendario.inicio_onda_1`).
+- **A segunda-feira:** a data de `calendario.inicio_onda_1` vira a segunda-feira daquela semana (`2026-12-01`, uma terça, dá `2026-11-30`). Sem a chave em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` a visão sai vazia, e por isso a migração grava `2026-11-30`, a data do roadmap.
 - **A conta:** a semana de venda é a segunda da onda 1 mais 7 dias por onda. A janela vai até a sexta da oitava semana seguinte (60 dias depois da segunda). O partido libera 90 dias depois do fim da janela. Para a onda 1 de 30/11/2026: janela até 29/01/2027 e partido em 29/04/2027, as mesmas datas da tarefa 10.2.
 - **Os dois bancos dão a mesma ordem** porque a `nota` e a `onda` saem da mesma função sobre os mesmos arquivos públicos, e nada passa da venda ao partido.
 - **Quem usa:** nenhum programa hoje.
@@ -558,6 +568,115 @@ SELECT job, instancia, ultima_ok, ultima_falha, falhas_seguidas FROM heartbeat;
 ```sql
 SELECT ibge, nome, onda, semana_venda, fim_janela, liberado_partido_em FROM calendario_cidade ORDER BY onda, nota DESC;
 ```
+
+### Os cinco nomes antigos, como visão
+
+As cinco fichas abaixo são dos nomes que as tabelas tinham até 11/12/2026. Cada uma mostra as mesmas linhas e as mesmas colunas da tabela de nome novo. As cinco visões nasceram na migração 0014, junto com a troca dos nomes, e saem numa migração seguinte. Antes de apagá-las, a versão instalada no Mac precisa ser a desta mudança ou mais nova, porque o `db.py` antigo cria a tabela `meta` quando não acha nada com esse nome.
+
+### `publicacao_produto`
+
+**O que mostra:** as mesmas linhas da tabela `contrato_potencial`, pelo nome que ela tinha até 11/12/2026.
+
+- **Lê de:** `contrato_potencial`, coluna por coluna, sem filtro.
+- **Grava em:** `contrato_potencial`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão, e a visão recebeu na migração as mesmas permissões que a tabela já tinha.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, a versão instalada no Mac até a etiqueta seguinte, e o programa de fora do repositório que ainda usa o nome antigo. Código novo usa `contrato_potencial`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | `contrato_potencial.fonte` | `pncp` | os de `contrato_potencial` |
+| `chave_origem` | TEXT | `contrato_potencial.chave_origem` | `11111111000111-2-000045/2026` | os de `contrato_potencial` |
+| `produto` | TEXT | `contrato_potencial.produto` | `ouvidoria` | os de `contrato_potencial` |
+| `termo` | TEXT | `contrato_potencial.termo` | `ouvidoria` | os de `contrato_potencial` |
+| `evidencia` | TEXT | `contrato_potencial.evidencia` | `especifico` | os de `contrato_potencial` |
+| `marcada_em` | TEXT | `contrato_potencial.marcada_em` | `2026-12-08T15:40:00-03:00` | os de `contrato_potencial` |
+
+### `leitura_fonte`
+
+**O que mostra:** as mesmas linhas da tabela `progresso_da_leitura_por_data_e_fonte`, pelo nome que ela tinha até 11/12/2026.
+
+- **Lê de:** `progresso_da_leitura_por_data_e_fonte`, coluna por coluna, sem filtro.
+- **Grava em:** `progresso_da_leitura_por_data_e_fonte`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão, e a visão recebeu na migração as mesmas permissões que a tabela já tinha.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, a versão instalada no Mac até a etiqueta seguinte, e o programa de fora do repositório que ainda usa o nome antigo. Código novo usa `progresso_da_leitura_por_data_e_fonte`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | `progresso_da_leitura_por_data_e_fonte.fonte` | `pncp` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `lista` | TEXT | `progresso_da_leitura_por_data_e_fonte.lista` | `compra/8` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `pedaco` | TEXT | `progresso_da_leitura_por_data_e_fonte.pedaco` | `2026-12-08` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `etapa` | TEXT | `progresso_da_leitura_por_data_e_fonte.etapa` | `compra` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `modalidade` | INTEGER | `progresso_da_leitura_por_data_e_fonte.modalidade` | `8` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `dia` | TEXT | `progresso_da_leitura_por_data_e_fonte.dia` | `2026-12-08` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `total_fonte` | INTEGER | `progresso_da_leitura_por_data_e_fonte.total_fonte` | `2787` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `total_gravado` | INTEGER | `progresso_da_leitura_por_data_e_fonte.total_gravado` | `2787` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `primeira_leitura_em` | TEXT | `progresso_da_leitura_por_data_e_fonte.primeira_leitura_em` | `2026-12-08T00:15:04-03:00` | os de `progresso_da_leitura_por_data_e_fonte` |
+| `lido_em` | TEXT | `progresso_da_leitura_por_data_e_fonte.lido_em` | `2026-12-11T10:15:04-03:00` | os de `progresso_da_leitura_por_data_e_fonte` |
+
+### `porta`
+
+**O que mostra:** as mesmas linhas da tabela `forma_de_contato`, pelo nome que ela tinha até 11/12/2026.
+
+- **Lê de:** `forma_de_contato`, coluna por coluna, sem filtro.
+- **Grava em:** `forma_de_contato`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão, e a visão recebeu na migração as mesmas permissões que a tabela já tinha.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, a versão instalada no Mac até a etiqueta seguinte, e o programa de fora do repositório que ainda usa o nome antigo. Código novo usa `forma_de_contato`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `id` | INTEGER | `forma_de_contato.id` | `1` | os de `forma_de_contato` |
+| `cnpj_orgao` | TEXT | `forma_de_contato.cnpj_orgao` | `11111111000111` | os de `forma_de_contato` |
+| `pessoa_id` | INTEGER | `forma_de_contato.pessoa_id` | `1` | os de `forma_de_contato` |
+| `canal` | TEXT | `forma_de_contato.canal` | `email` | os de `forma_de_contato` |
+| `endereco` | TEXT | `forma_de_contato.endereco` | `atendimento@exemplopolis.mg.gov.br` | os de `forma_de_contato` |
+| `setor` | TEXT | `forma_de_contato.setor` | `atendimento` | os de `forma_de_contato` |
+| `origem` | TEXT | `forma_de_contato.origem` | `receita` | os de `forma_de_contato` |
+| `fonte_url` | TEXT | `forma_de_contato.fonte_url` | `https://exemplopolis.mg.gov.br/contato` | os de `forma_de_contato` |
+| `lido_em` | TEXT | `forma_de_contato.lido_em` | `2026-10-23T08:00:00-03:00` | os de `forma_de_contato` |
+| `ordem` | INTEGER | `forma_de_contato.ordem` | `1` | os de `forma_de_contato` |
+| `estado` | TEXT | `forma_de_contato.estado` | `por_tentar` | os de `forma_de_contato` |
+| `tentada_em` | TEXT | `forma_de_contato.tentada_em` | `2026-11-30T09:12:00-03:00` | os de `forma_de_contato` |
+| `falhou_motivo` | TEXT | `forma_de_contato.falhou_motivo` | `550 caixa inexistente` | os de `forma_de_contato` |
+| `bio` | TEXT | `forma_de_contato.bio` | `Vereador de Vila Modelo. Saúde e esporte.` | os de `forma_de_contato` |
+| `link_externo` | TEXT | `forma_de_contato.link_externo` | `https://linktr.ee/bruno.modelo` | os de `forma_de_contato` |
+| `cidade_lida` | TEXT | `forma_de_contato.cidade_lida` | `Vila Modelo` | os de `forma_de_contato` |
+
+### `runs`
+
+**O que mostra:** as mesmas linhas da tabela `historico_de_execucao_dos_programas_com_custo_e_erro`, pelo nome que ela tinha até 11/12/2026.
+
+- **Lê de:** `historico_de_execucao_dos_programas_com_custo_e_erro`, coluna por coluna, sem filtro.
+- **Grava em:** `historico_de_execucao_dos_programas_com_custo_e_erro`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão, e a visão recebeu na migração as mesmas permissões que a tabela já tinha.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, a versão instalada no Mac até a etiqueta seguinte, e o programa de fora do repositório que ainda usa o nome antigo. Código novo usa `historico_de_execucao_dos_programas_com_custo_e_erro`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `id` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.id` | `1` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `job` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.job` | `varredura` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `run_id` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.run_id` | `a5270fbbf44f4f99a0e5c675a28dbbd7` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `versao` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.versao` | `v0.2.0` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `inicio` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.inicio` | `2026-12-04T10:30:00-03:00` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `fim` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.fim` | `2026-12-04T10:33:10-03:00` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `estado` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.estado` | `ok` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `itens` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.itens` | `3` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `modelo` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.modelo` | `claude-haiku-5-5` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `tokens_entrada` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.tokens_entrada` | `1200` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `tokens_saida` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.tokens_saida` | `150` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `tokens_cache_lidos` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.tokens_cache_lidos` | `800` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `tokens_cache_escritos` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.tokens_cache_escritos` | `0` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `lote` | INTEGER | `historico_de_execucao_dos_programas_com_custo_e_erro.lote` | `0` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `custo_usd` | REAL | `historico_de_execucao_dos_programas_com_custo_e_erro.custo_usd` | `0.004` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+| `erro` | TEXT | `historico_de_execucao_dos_programas_com_custo_e_erro.erro` | `Traceback (most recent call last): ...` | os de `historico_de_execucao_dos_programas_com_custo_e_erro` |
+
+### `meta`
+
+**O que mostra:** as mesmas linhas da tabela `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`, pelo nome que ela tinha até 11/12/2026.
+
+- **Lê de:** `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`, coluna por coluna, sem filtro.
+- **Grava em:** `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`. O Postgres repassa para a tabela o INSERT, o UPDATE e o DELETE feitos na visão, e a visão recebeu na migração as mesmas permissões que a tabela já tinha.
+- **Quem usa:** o pacote antigo da função do banco, no intervalo da publicação entre a migração e a troca do pacote, a versão instalada no Mac até a etiqueta seguinte, e o programa de fora do repositório que ainda usa o nome antigo. Código novo usa `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `chave` | TEXT | `identidade_do_banco_e_ponto_de_parada_de_cada_fonte.chave` | `calendario.inicio_onda_1` | os de `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` |
+| `valor` | TEXT | `identidade_do_banco_e_ponto_de_parada_de_cada_fonte.valor` | `2026-11-30` | os de `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` |
 
 ## 5. Glossário
 
@@ -582,7 +701,7 @@ SELECT ibge, nome, onda, semana_venda, fim_janela, liberado_partido_em FROM cale
 | SGIP | O sistema do TSE de filiação partidária, de onde vem a lista de filiados da DC (desenho de 21/10, seção do partido) |
 | LIA | Avaliação de legítimo interesse, o documento da LGPD que justifica guardar o nome de um agente público. `legitimo_interesse_LIA_v1` quer dizer a versão 1 desse documento |
 | Playwright | O programa que abre um navegador e o controla por script. `perfil_navegador` é a pasta onde ele guarda o login de uma conta |
-| Cache e lote (`runs`) | Cache é a parte fixa do pedido ao modelo, que ele relê por um preço menor. Lote é o pedido enviado em grupo, que sai mais barato e demora mais. As colunas `tokens_cache_*` e `lote` medem os dois |
+| Cache e lote (`historico_de_execucao_dos_programas_com_custo_e_erro`) | Cache é a parte fixa do pedido ao modelo, que ele relê por um preço menor. Lote é o pedido enviado em grupo, que sai mais barato e demora mais. As colunas `tokens_cache_*` e `lote` medem os dois |
 | Nota (versão 1) | O número de 0 a 10 que ordena as cidades: `3 × porte + 3 × atividade + 4 × sem_chatbot`. A conta inteira, com o exemplo de Patrocínio, está na ficha de `municipio` |
 | Produto | Um dos 13 produtos do catálogo `instancias/produtos.toml`. Na venda, a oportunidade é de um órgão e um produto |
 | Fuso -03:00 | O fuso de Brasília, três horas atrás de Greenwich. Toda hora é gravada em `-03:00` (o banco recusa outro), e o hoje do SQL é `contato_hoje()` (seção 2, item 1) |

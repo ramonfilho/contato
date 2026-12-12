@@ -248,7 +248,7 @@ def carregar(con: db.Conexao, orgaos: list[dict], mes: str) -> dict[str, int]:
             contagem[f"orgao_{o['tipo']}"] += 1
             for canal, endereco in o["portas"]:
                 con.execute(
-                    "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
+                    "INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
                     "VALUES (%s, %s, %s, 'institucional', 'receita', %s, %s) "
                     "ON CONFLICT (cnpj_orgao, canal, endereco) WHERE cnpj_orgao IS NOT NULL DO UPDATE SET "
                     "fonte_url = excluded.fonte_url, lido_em = excluded.lido_em",

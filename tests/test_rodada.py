@@ -40,7 +40,7 @@ def _runs(ambiente):
     """Quantas rodadas ficaram em runs no banco que a rodada usou (zero quando o job nem abriu o banco)."""
     con = db.conectar("venda", ambiente["CONTATO_VENDA_BANCO_URL"])
     try:
-        return con.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+        return con.execute("SELECT COUNT(*) FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()[0]
     finally:
         con.close()
 
@@ -64,7 +64,7 @@ def test_rodada_roda_o_job_e_grava_log_e_batimento(novo_banco_url, tmp_path):
     assert not (logs / ".rodada_vazio.lock").exists()
     con = db.conectar("venda", ambiente["CONTATO_VENDA_BANCO_URL"])
     assert heartbeat.ler(con, "vazio", "venda")["falhas_seguidas"] == 0
-    assert con.execute("SELECT estado FROM runs").fetchone()[0] == "ok"
+    assert con.execute("SELECT estado FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()[0] == "ok"
     con.close()
 
 
@@ -80,7 +80,7 @@ def test_rodada_pelo_lancador_le_job_e_instancia_das_variaveis(novo_banco_url, t
     assert "[vazio] ok" in next((pasta / "logs").glob("rodada_vazio_*.log")).read_text(encoding="utf-8")
     con = db.conectar("venda", ambiente["CONTATO_VENDA_BANCO_URL"])
     assert heartbeat.ler(con, "vazio", "venda")["ultima_ok"] is not None
-    linha = con.execute("SELECT modelo, tokens_entrada, tokens_saida, custo_usd, versao FROM runs").fetchone()
+    linha = con.execute("SELECT modelo, tokens_entrada, tokens_saida, custo_usd, versao FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()
     assert (linha["modelo"], linha["tokens_entrada"], linha["tokens_saida"], linha["custo_usd"]) == (None, 0, 0, 0)
     assert linha["versao"].startswith("v")
     con.close()

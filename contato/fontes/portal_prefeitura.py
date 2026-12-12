@@ -32,7 +32,7 @@ Saída: uma pessoa por titular (fonte portal, com cnpj_orgao e sem ibge, sem uf)
 setor atendimento, ouvidoria, licitacao, gabinete ou institucional, dona a pessoa quando o contato é da secretaria
 dela e o órgão quando é do site todo), orgao.site e orgao.horario_atendimento. Rodar de novo atualiza as linhas sem
 duplicar, e a porta que o órgão já tinha por outra origem (a Receita) fica como estava.
-A fila: a prefeitura em que nenhum dos sete endereços abriu fica sem site e sem pessoa, com o dia e o motivo em meta
+A fila: a prefeitura em que nenhum dos sete endereços abriu fica sem site e sem pessoa, com o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte
 (portal_prefeitura.tentativa.<cnpj>), e vai para o fim da fila da rodada seguinte, atrás das que nunca foram tentadas
 (comum.fila). O site que bloqueia continua com a marca dele (portal_prefeitura.bloqueado.<cnpj>) e fora da fila.
 """
@@ -67,7 +67,7 @@ from contato.fontes.tse import BASE_LEGAL_VENDA
 LOG = logging.getLogger("contato.fontes.portal_prefeitura")
 
 FONTE = "portal"  # pessoa.fonte
-ORIGEM = "site_prefeitura"  # porta.origem
+ORIGEM = "site_prefeitura"  # forma_de_contato.origem
 
 # A rede: 3 tentativas com espera de 2 e 4 s (teto de 20 s), mais até 25% de sorteio. O portal pequeno cai com
 # facilidade, mas insistir nele é pior do que seguir para o próximo, e por isso são 3 e não 6.
@@ -99,7 +99,7 @@ PRECO_ENTRADA_USD_MTOK = 0.10
 PRECO_SAIDA_USD_MTOK = 0.50
 JANELA_BYTES = 2048
 SEGREDO = "anthropic"
-CHAVE_META = "portal_prefeitura"  # o prefixo das chaves deste leitor em meta
+CHAVE_META = "portal_prefeitura"  # o prefixo das chaves deste leitor em identidade_do_banco_e_ponto_de_parada_de_cada_fonte
 INSTRUCAO_MODELO = (
     "Você lê um trecho da página de secretarias de uma prefeitura de Minas Gerais. Devolva o titular de cada "
     "secretaria ou setor: o nome da pessoa exatamente como está escrito no trecho, o cargo escrito junto do nome e o "
@@ -2083,49 +2083,49 @@ def prefeituras(con: db.Conexao, uf: str) -> dict[str, tuple[str, str, str | Non
 
 def bloqueado_antes(con: db.Conexao, cnpj: str) -> str | None:
     """"AAAA-MM-DD código" quando um site já bloqueou o leitor numa rodada anterior. O job não tenta de novo."""
-    linha = con.execute("SELECT valor FROM meta WHERE chave = %s", (f"portal_prefeitura.bloqueado.{cnpj}",)).fetchone()
+    linha = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s", (f"portal_prefeitura.bloqueado.{cnpj}",)).fetchone()
     return linha[0] if linha else None
 
 
 def gravar_bloqueio(con: db.Conexao, cnpj: str, codigo: str) -> None:
     with db.escrever(con):
         con.execute(
-            "INSERT INTO meta (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
             (f"portal_prefeitura.bloqueado.{cnpj}", f"{comum.hoje()} {codigo}"),
         )
 
 
 def _porta_do_orgao(con: db.Conexao, cnpj: str, p: PortaLida, agora: str, contagem: Counter) -> None:
     existente = con.execute(
-        "SELECT id, origem, setor FROM porta WHERE cnpj_orgao = %s AND canal = %s AND endereco = %s",
+        "SELECT id, origem, setor FROM forma_de_contato WHERE cnpj_orgao = %s AND canal = %s AND endereco = %s",
         (cnpj, p.canal, p.endereco),
     ).fetchone()
     if existente is None:
         con.execute(
-            "INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            "INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (cnpj, p.canal, p.endereco, p.setor, ORIGEM, p.url, agora),
         )
         contagem[f"portas_{p.canal}"] += 1
     elif existente[1] == ORIGEM:
-        con.execute("UPDATE porta SET setor = %s, fonte_url = %s, lido_em = %s WHERE id = %s", (p.setor, p.url, agora, existente[0]))
+        con.execute("UPDATE forma_de_contato SET setor = %s, fonte_url = %s, lido_em = %s WHERE id = %s", (p.setor, p.url, agora, existente[0]))
         contagem[f"portas_{p.canal}"] += 1
     else:
         if existente[2] is None and p.setor:
-            con.execute("UPDATE porta SET setor = %s WHERE id = %s", (p.setor, existente[0]))
+            con.execute("UPDATE forma_de_contato SET setor = %s WHERE id = %s", (p.setor, existente[0]))
         contagem["portas_de_outra_origem"] += 1
 
 
 def _porta_da_pessoa(con: db.Conexao, pessoa_id: int, p: PortaLida, agora: str, contagem: Counter) -> None:
     existente = con.execute(
-        "SELECT id FROM porta WHERE pessoa_id = %s AND canal = %s AND endereco = %s", (pessoa_id, p.canal, p.endereco)
+        "SELECT id FROM forma_de_contato WHERE pessoa_id = %s AND canal = %s AND endereco = %s", (pessoa_id, p.canal, p.endereco)
     ).fetchone()
     if existente is None:
         con.execute(
-            "INSERT INTO porta (pessoa_id, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            "INSERT INTO forma_de_contato (pessoa_id, canal, endereco, setor, origem, fonte_url, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (pessoa_id, p.canal, p.endereco, p.setor, ORIGEM, p.url, agora),
         )
     else:
-        con.execute("UPDATE porta SET setor = %s, fonte_url = %s, lido_em = %s WHERE id = %s", (p.setor, p.url, agora, existente[0]))
+        con.execute("UPDATE forma_de_contato SET setor = %s, fonte_url = %s, lido_em = %s WHERE id = %s", (p.setor, p.url, agora, existente[0]))
     contagem[f"portas_{p.canal}"] += 1
 
 
@@ -2187,7 +2187,7 @@ def levantar(
     cidade por thread, e o banco e o modelo ficam na thread principal. `max_orgaos` conta só os sites tentados nesta
     rodada. A prefeitura com site já gravado (e sem `refazer`) e a que bloqueou antes são puladas. A prefeitura em que
     nenhum endereço abriu numa rodada anterior é tentada por último (comum.fila), e a que não abre nesta rodada ganha
-    o dia e o motivo em meta."""
+    o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte."""
     rede = rede or Rede()
     uso = uso if uso is not None else UsoModelo()
     alvo = prefeituras(con, uf)
