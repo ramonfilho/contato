@@ -201,6 +201,9 @@ ação de escrita na parte da lista. A política só vale depois que o administr
 está em `infra/github/README.md`. Em 11/12/2026 o perfil teve negadas a lista e a chamada, e por isso os dois
 identificadores ainda não foram conferidos na conta. O programa `analises/medicao_modelo_termos_2026-12-11/extrai_rotulados.py`
 guarda os rótulos dados à mão no estudo dos termos e monta o conjunto de exemplos que a medição do modelo vai usar.
+O `analises/medicao_modelo_termos_2026-12-11/classifica.py` manda cada exemplo ao modelo, guarda a categoria que ele
+devolve e cruza essa categoria com o rótulo à mão, sem modelo na conta. Em 11/12/2026 ele ainda não tinha rodado com o
+modelo, porque a conta não tinha a assinatura do modelo no Marketplace da AWS.
 O passo que chama o modelo para cada contrato achado ainda não existe.
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
