@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch tce-mg-comparacao-teto)
+
+- A comparação dos contratos do Tribunal de Contas de Minas com o Portal ganha teto no banco: statement_timeout
+  de 10 s em cada comando e idle_in_transaction_session_timeout de 3 s na transação que grava. Das 14:47 às 15:01
+  de 12/12 as chamadas cortadas pelos 15 s da função deixavam a leitura rodando no banco.
+- Migração 0020: o índice parcial `idx_publicacao_contrato_do_portal_por_orgao_e_assinatura` (CNPJ e assinatura,
+  só contrato do Portal), para a leitura dos candidatos aplicar a janela de datas dentro do índice em vez de ler
+  toda publicação de cada órgão da fatia (1.042 publicações lidas para 0 candidatas na medição de 12/12).
+- A linha de comando `python -m contato.tce_mg comparar` ganha `--limite`, `--pausa`, `--teto-da-fatia` e
+  `--minuto-da-coleta`: uma fatia por vez, pausa nos 3 minutos de cada rodada da coleta e parada na fatia lenta ou
+  no primeiro erro, sem nova tentativa. A saída é 1 quando parou antes da fila acabar.
+
 ## Sem tag, 12/12/2026 (branch termos-crm-repositorio-redacao)
 
 - O catálogo `instancias/produtos.toml` ganha 15 termos de busca, decididos em 12/12/2026 a partir da oitava rodada da
