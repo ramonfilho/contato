@@ -74,6 +74,27 @@ As vinte e quatro operações:
 24- orgaos.sem_publicacao_no_periodo_lido: {"tipo_de_orgao", "uf", "depois_de", "limite"}, todos opcionais. Só lê: os
    órgãos do cadastro sem nenhuma publicação nos 12 meses lidos, com a frase "nada nos 12 meses lidos" ou "ainda não
    lido" em cada um, o total e a divisão por tipo (contato/orgao_sem_publicacao.py). proxima entra como depois_de.
+25- consorcios.gravar_cidades: {"linhas": [...]}, até 5.000 pares consórcio e cidade por pedido, numa transação, na
+   tabela cidades_que_compoem_cada_consorcio (contato/cidades_do_consorcio.py). Cada par tem cnpj_do_consorcio,
+   ibge_da_cidade, de_onde_veio (contrato_de_rateio_no_tce_mg ou outro_contrato_no_tce_mg) e contrato_mais_recente_em
+   (opcional). O par cujo consórcio não está em orgao, cujo CNPJ está em orgao com outro tipo ou cuja cidade não está em
+   municipio fica de fora e é contado. O par que já existe só muda para o rateio e para a data mais recente. O resultado
+   é {"gravadas": n, "atualizadas": n, "ja_estavam_iguais": n, "consorcio_fora_do_cadastro": n,
+   "nao_e_consorcio_no_cadastro": n, "cidade_fora_do_mapa": n, "consorcios_fora_do_cadastro": [...]}.
+26- consorcios.cidades_de_um_consorcio: {"cnpj": ...}. Só lê: as cidades que compõem o consórcio, com de onde cada
+   ligação veio e se a sede (orgao.ibge) está entre elas.
+27- consorcios.de_uma_cidade: {"ibge": ...}. Só lê: os consórcios que a cidade compõe, com a sede de cada um.
+28- consorcios.contar_cidades_conhecidas: sem campos. Só lê: quantos consórcios do cadastro têm cidade conhecida, quantos
+   não têm, quantos são de Minas, quantos têm duas cidades ou mais e a sede entre elas, e os pares por fonte.
+29- consorcios.gravar_cidades_pelo_portal: {"publicada_de": ..., "publicada_ate": ..., "so_contar": true ou false}, os
+   três opcionais. Grava só em cidades_que_compoem_cada_consorcio, numa transação, os pares que a própria tabela
+   publicacao prova numa fatia de publicada_em (de inclusive, ate exclusive, datas AAAA-MM-DD): a cidade (esfera M) que
+   publicou no Portal Nacional contrato ou empenho com um consórcio do cadastro como fornecedor compõe o consórcio, com
+   "rateio" no objeto dando contrato_de_rateio_no_portal e o resto outro_contrato_no_portal
+   (contato/cidades_do_consorcio.py, gravar_pelo_portal). Mesma regra de força e de data de gravar_cidades. A tabela
+   inteira passa do teto, então quem chama fatia (a carga mensal chama em fatias de 15 dias nos últimos 12 meses). Com
+   so_contar não grava nada. O resultado é {"fatia": {...}, "gravou": bool, "contratos_lidos": n, "pares": n,
+   "consorcios": n, "por_fonte": {...}, "cidade_fora_do_mapa": n, "gravadas": n, "atualizadas": n, "ja_estavam_iguais": n}.
 """
 from __future__ import annotations
 
@@ -81,8 +102,8 @@ import re
 import sys
 import uuid
 
-from contato import (__version__, compra_aberta, config, consulta_livre, contrato_potencial, db, medicao,
-                     orgao_sem_publicacao, orgao_vindo_do_contrato, prorrogacao, publicacao, registro, situacao)
+from contato import (__version__, cidades_do_consorcio, compra_aberta, config, consulta_livre, contrato_potencial, db,
+                     medicao, orgao_sem_publicacao, orgao_vindo_do_contrato, prorrogacao, publicacao, registro, situacao)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
@@ -91,7 +112,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
-             "orgaos.sem_publicacao_no_periodo_lido")
+             "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
+             "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -244,7 +266,27 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not set(argumentos) <= {"tipo_de_orgao", "uf", "depois_de", "limite"}:
             raise EventoInvalido("orgaos.sem_publicacao_no_periodo_lido recebe so tipo_de_orgao, uf, depois_de e limite")
         return orgao_sem_publicacao.listar(con, **argumentos)
+    if op == "consorcios.gravar_cidades":
+        # Grava só em cidades_que_compoem_cada_consorcio: orgao, municipio e publicacao não são tocadas.
+        if set(argumentos) != {"linhas"}:
+            raise EventoInvalido("consorcios.gravar_cidades recebe so o campo linhas")
+        return cidades_do_consorcio.gravar(con, argumentos["linhas"])
+    if op == "consorcios.cidades_de_um_consorcio":
+        if set(argumentos) != {"cnpj"}:
+            raise EventoInvalido("consorcios.cidades_de_um_consorcio recebe so o campo cnpj")
+        return cidades_do_consorcio.cidades_de_um_consorcio(con, argumentos["cnpj"])
+    if op == "consorcios.de_uma_cidade":
+        if set(argumentos) != {"ibge"}:
+            raise EventoInvalido("consorcios.de_uma_cidade recebe so o campo ibge")
+        return cidades_do_consorcio.consorcios_de_uma_cidade(con, argumentos["ibge"])
+    if op == "consorcios.gravar_cidades_pelo_portal":
+        # Lê a publicacao numa fatia de publicada_em e grava só em cidades_que_compoem_cada_consorcio.
+        if not set(argumentos) <= {"publicada_de", "publicada_ate", "so_contar"}:
+            raise EventoInvalido("consorcios.gravar_cidades_pelo_portal recebe so publicada_de, publicada_ate e so_contar")
+        return cidades_do_consorcio.gravar_pelo_portal(con, **argumentos)
     _sem_argumentos(op, argumentos)
+    if op == "consorcios.contar_cidades_conhecidas":
+        return cidades_do_consorcio.contar(con)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)
     if op == "situacao_do_orgao.contar":
