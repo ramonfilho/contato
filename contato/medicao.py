@@ -43,6 +43,8 @@ _DIAS = "(substr(publicada_em, 1, 10)::date - substr(assinada_em, 1, 10)::date)"
 # município, porque o nome deles costuma citar os dois ("consorcio intermunicipal de saude").
 TIPOS_PELO_NOME = (
     ("consorcio", ("consorcio",)),
+    ("associacao_de_municipios", ("associacao dos municipios", "associacao de municipios", "associacao das prefeituras",
+                                  "associacao de prefeituras")),
     ("fundacao", ("fundacao",)),
     ("camara", ("camara municipal", "camara de vereadores", "poder legislativo")),
     ("rpps", ("previdencia", "aposentadoria", "pensoes")),

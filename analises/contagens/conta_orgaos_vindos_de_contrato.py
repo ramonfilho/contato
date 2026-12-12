@@ -112,7 +112,10 @@ def main() -> None:
     pelo_nome = {linha["cnpj"]: vindo.tipo_pelo_nome(linha["nome"], linha["esfera"]) for linha in candidatos}
     pelo_nome = {cnpj: tipo for cnpj, tipo in pelo_nome.items() if tipo}
     limpos = [vindo._limpo(linha["nome"]) for linha in candidatos]
-    consorcio_de_fora = sum(1 for n in limpos if "consorcio" in n and vindo._FORA_DO_CONSORCIO.search(n))
+    # Desde 12/12/2026 a agência reguladora com "consórcio" no nome é consórcio e a associação de municípios é tipo
+    # próprio (associacao_de_municipios). As duas contagens abaixo dizem quantos nomes de cada caso estão na lista.
+    agencia_no_consorcio = sum(1 for n in limpos if "consorcio" in n and "agencia regulad" in n)
+    associacao_com_consorcio = sum(1 for n in limpos if "consorcio" in n and vindo._ASSOCIACAO.search(n))
 
     entram: Counter = Counter()
     de_minas: Counter = Counter()
@@ -148,11 +151,12 @@ def main() -> None:
         "contado_em": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "passo_1": {
             "cnpjs_com_publicacao_fora_do_cadastro": len(candidatos),
-            "dos_tres_tipos_pelo_nome": dict(Counter(pelo_nome.values())),
+            "dos_quatro_tipos_pelo_nome": dict(Counter(pelo_nome.values())),
             "entrariam_no_cadastro": dict(entram), "entrariam_total": sum(entram.values()),
             "entrariam_de_minas": dict(de_minas), "entrariam_de_minas_total": sum(de_minas.values()),
             "ficam_de_fora": dict(fora),
-            "consorcio_no_nome_com_agencia_reguladora_ou_associacao_de_municipios": consorcio_de_fora,
+            "agencia_reguladora_com_consorcio_no_nome_contada_como_consorcio": agencia_no_consorcio,
+            "associacao_de_municipios_com_consorcio_no_nome_contada_como_consorcio": associacao_com_consorcio,
         },
         "passo_2": {
             "primeiro_dia_do_periodo": primeiro,

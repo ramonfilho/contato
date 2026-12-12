@@ -15,6 +15,34 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   entra pela atividade fica com o tipo de sempre e a anotação vazia. Na lista da medição de 11/12/2026
   (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`) são 3.172 órgãos a mais, 507 com a anotação.
 
+## Sem tag, 12/12/2026 (branch orgaos-vindos-de-contrato)
+
+- A função do banco ganha duas operações de órgão: `orgaos.incluir_os_vindos_de_contrato`
+  (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o consórcio
+  e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da publicação mais
+  recente, e `orgaos.sem_publicacao_no_periodo_lido` (`contato/orgao_sem_publicacao.py`) lista os órgãos do cadastro
+  sem publicação nos últimos 365 dias. Nenhuma agenda chama as duas.
+- A migração `0015_nome_e_registro_da_receita_discordam.sql` põe em `orgao` a coluna da anotação "nome e registro da
+  Receita discordam", vazia, e a `0016_associacao_de_municipios_em_orgao_tipo.sql` põe o valor `associacao_de_municipios`
+  na lista fechada de `orgao.tipo` (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já
+  discutimos e já falamos que é alvo nosso"). A agência reguladora intermunicipal com a palavra consórcio no nome passa a
+  entrar como consórcio. Os dois caminhos de volta estão em `contato/migrations/volta/`.
+- No catálogo (`instancias/produtos.toml`), desde 11/12/2026 o fundo de saúde não é comprador separado, o serviço de água
+  e esgoto e o instituto de previdência são alvo próprio, e o consórcio de cidades e a associação de municípios recebem
+  os 27 produtos.
+
+## Sem tag, 12/12/2026 (branch leitor-pregao-lote-parcial)
+
+- O leitor de pregão, concorrência e inexigibilidade (`rodar_outras_modalidades`, a função de hora em hora) passa a
+  guardar o lote parcial quando o Portal cai no meio de um dia, nos dias abertos e na conferência dos 30 dias, pelo
+  mesmo `ler_novos(parcial=True)` da reserva e do robô de histórico. As páginas já lidas vão para o bruto, para a
+  tabela `publicacao` e para o cursor, o motivo sai em `erro` no resumo da modalidade, e a rodada seguinte continua
+  da última página gravada, em vez de reler o dia inteiro. Avançar sem fechar o dia não é erro da rodada, como na
+  reserva. Em 11/12/2026 às 05:49 a queda na página 2 do pregão eletrônico fez a rodada das 06:47 reler o dia desde a
+  página 1.
+- `rodar_modalidade` ganhou o parâmetro `parcial` (desligado por padrão, então o laço de 15 minutos não muda), e a
+  `Lista` da conferência ganhou o campo `parcial`, ligado na lista de contratos e nas listas do leitor de hora em hora.
+
 ## Sem tag, 11/12/2026 (branch nomes-das-tabelas)
 
 - A migração `0014_nomes_das_tabelas.sql` troca o nome de cinco tabelas pelos nomes que o Ramon escolheu em 09/12 e

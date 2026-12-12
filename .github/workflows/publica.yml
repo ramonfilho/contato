@@ -12,6 +12,8 @@
 #   3. A imagem do leitor do PNCP (alvo laco do carga_mapa/Dockerfile) é montada aqui, para arm64, e vai para o ECR.
 #      A imagem das fontes (alvo fontes) só é montada quando muda um arquivo de que ela depende: a etiqueta dela é
 #      o resumo desses arquivos (scripts/aws/etiqueta_fontes.py), e a etiqueta que já está no ECR não é montada.
+#   3b. A pasta infra/github (o papel desta publicação, a política dos agentes e os tetos) passa por plano, trava e
+#      apply, antes da carga. O papel só muda a própria política e a dos agentes, por baixo do teto.
 #   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
 #   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso.
 #   6. terraform apply do mesmo plano que a trava leu. O apply também põe o zip novo na função da migração.
@@ -159,6 +161,28 @@ jobs:
         with:
           terraform_version: "1.16.3"
           terraform_wrapper: false
+
+      # A pasta infra/github (o papel desta publicação, a política dos agentes e os tetos de permissão) é aplicada
+      # aqui, antes da carga, para a permissão nova valer na mesma publicação que a usa. O papel muda a própria
+      # política e a do usuário dos agentes, sempre por baixo do teto (infra/github/teto.tf). Mudança num teto é
+      # recusada pela AWS neste passo, de propósito: teto só muda com o administrador.
+      - name: terraform init do vínculo e das permissões (infra/github)
+        working-directory: infra/github
+        run: terraform init -input=false -backend-config="bucket=${{ steps.conta.outputs.balde_estado }}"
+
+      - name: plano do vínculo e das permissões
+        working-directory: infra/github
+        shell: bash
+        run: |
+          terraform plan -input=false -lock-timeout=120s -out=plano.tfplan
+          terraform show -json plano.tfplan > plano.json
+
+      - name: trava do vínculo (o plano que destrói recurso não aplica)
+        run: python3 scripts/aws/trava_destruicao.py infra/github/plano.json
+
+      - name: apply do vínculo e das permissões (o mesmo plano que a trava leu)
+        working-directory: infra/github
+        run: terraform apply -input=false -lock-timeout=120s plano.tfplan
 
       - name: terraform init (estado no bucket do S3)
         working-directory: carga_mapa/terraform

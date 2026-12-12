@@ -138,7 +138,8 @@ def test_o_catalogo_da_captacao_tem_os_27_produtos_e_a_venda_continua_com_os_del
     todos = config.produtos_da_captacao()
     assert len(todos) == 27
     assert {ident for ident, bloco in todos.items() if bloco.get("venda") is False} == NOVOS
-    assert all(bloco["quem_compra"] == ["camara", "consorcio"] and bloco.get("origem") for ident, bloco in todos.items() if ident in NOVOS)
+    assert all(bloco["quem_compra"] == ["camara", "consorcio", "associacao_de_municipios"] and bloco.get("origem")
+               for ident, bloco in todos.items() if ident in NOVOS)
     # a venda por mensagem não enxerga os produtos novos em nenhum dos dois modos
     assert not NOVOS & set(config.produtos(com_inativos=True))
     assert set(todos) - NOVOS == set(config.produtos(com_inativos=True))
@@ -159,18 +160,21 @@ def test_quem_compra_segue_as_decisoes_de_11_12_2026():
     assert len(todos) == 27
     # O fundo de saúde deixou de ser comprador separado: os dois produtos dele passam para a prefeitura.
     assert not [ident for ident, bloco in todos.items() if "fundo_saude" in bloco["quem_compra"]]
-    assert todos["lembrete_consulta"]["quem_compra"] == ["prefeitura", "consorcio"]
-    assert todos["central_voz"]["quem_compra"] == ["prefeitura", "camara", "saae", "consorcio"]
+    assert todos["lembrete_consulta"]["quem_compra"] == ["prefeitura", "consorcio", "associacao_de_municipios"]
+    assert todos["central_voz"]["quem_compra"] == ["prefeitura", "camara", "saae", "consorcio", "associacao_de_municipios"]
     # O serviço de água e esgoto e o instituto de previdência são alvo próprio, cada um com o produto dele.
-    assert todos["saae"]["quem_compra"] == ["saae", "consorcio"]
-    assert todos["rpps"]["quem_compra"] == ["rpps", "consorcio"]
+    assert todos["saae"]["quem_compra"] == ["saae", "consorcio", "associacao_de_municipios"]
+    assert todos["rpps"]["quem_compra"] == ["rpps", "consorcio", "associacao_de_municipios"]
     assert {ident for ident, bloco in todos.items() if "saae" in bloco["quem_compra"]} == {"saae", "central_voz"}
     assert {ident for ident, bloco in todos.items() if "rpps" in bloco["quem_compra"]} == {"rpps"}
-    # O consórcio de cidades recebe os 27 produtos, sem lista de exceção, e cada par entra na consulta da situação.
+    # O consórcio de cidades e a associação de municípios (12/12/2026) recebem os 27 produtos, sem lista de exceção, e
+    # cada par entra na consulta da situação.
     assert all("consorcio" in bloco["quem_compra"] for bloco in todos.values())
+    assert all("associacao_de_municipios" in bloco["quem_compra"] for bloco in todos.values())
     from contato import situacao
 
     assert len([par for par in situacao.pares_vendidos() if par[1] == "consorcio"]) == 27
+    assert len([par for par in situacao.pares_vendidos() if par[1] == "associacao_de_municipios"]) == 27
 
 
 def test_todo_termo_do_catalogo_e_valido_e_o_crm_e_o_repositorio_ficam_sem_termo():
