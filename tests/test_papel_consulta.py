@@ -112,3 +112,21 @@ def test_a_funcao_da_migracao_tem_a_operacao_e_recusa_campo_estranho(monkeypatch
     assert "papel_de_consulta" in migracao.OPERACOES
     resposta = migracao.handler({"op": "papel_de_consulta", "papel": "outro"}, None)
     assert resposta["ok"] is False and "nao aceita" in resposta["erro"]
+
+
+def test_a_publicacao_refaz_o_papel_por_ultimo_e_confere_a_resposta():
+    # Até 11/12/2026 a operação papel_de_consulta pedia um comando de administrador no Mac. O papel do GitHub já chama
+    # a função da migração, então a publicação refaz o papel sozinha, depois da migração e do pacote novo.
+    from pathlib import Path
+
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    migra = workflow.index("""--payload '{"op": "migrar"}'""")
+    pacote = workflow.index('aws lambda update-function-code --function-name "${FUNCAO_BANCO}"')
+    papel = workflow.index("""--payload '{"op": "papel_de_consulta"}'""")
+    resumo = workflow.index("- name: o que ficou no ar")
+    assert migra < pacote < papel < resumo
+    passo = workflow[papel:resumo]
+    assert 'resposta.get("ok") is True' in passo and "sys.exit(1)" in passo
+    assert '"destino" in resultado["leitura"]' in passo
+    # A publicação chama a função com a credencial do papel do GitHub, e nunca com perfil do Mac.
+    assert "--profile" not in workflow
