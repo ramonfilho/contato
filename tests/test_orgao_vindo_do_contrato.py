@@ -97,7 +97,10 @@ def con(novo_banco_url):
     ("CONSORCIO PUBLICO DA ASSOCIACAO DOS MUNICIPIOS DO VALE", "N", "consorcio"),   # a palavra consórcio vale antes
     ("ASSOCIACAO DOS MUNICIPIOS DA MICRORREGIAO DO VALE", "M", "associacao_de_municipios"),  # alvo (12/12/2026)
     ("Associação dos Municípios da Microrregião do Vale", "N", "associacao_de_municipios"),  # em qualquer esfera
-    ("ASSOCIACAO MINEIRA DE MUNICIPIOS", "N", None),                      # sem "dos municípios" no nome, fica de fora
+    ("ASSOCIACAO MINEIRA DE MUNICIPIOS", "N", "associacao_de_municipios"),  # a AMM, com o gentílico no nome
+    ("ASSOCIACAO MATOGROSSENSE DOS MUNICIPIOS", "N", "associacao_de_municipios"),
+    ("ASSOCIACAO BRASILEIRA DE MUNICIPIOS", "N", "associacao_de_municipios"),
+    ("ASSOCIACAO COMERCIAL E INDUSTRIAL DE EXEMPLOPOLIS", "M", None),       # associação que não é de municípios
     ("ASSOCIACAO DE MUNICIPIOS DO ALTO RIO PARDO", "M", "associacao_de_municipios"),
     ("ASSOCIACAO PUBLICA DOS MUNICIPIOS DO VALE", "M", "associacao_de_municipios"),
     ("ASSOCIACAO DAS PREFEITURAS DO VALE", "M", "associacao_de_municipios"),

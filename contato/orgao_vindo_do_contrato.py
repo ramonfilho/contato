@@ -41,10 +41,11 @@ ESFERA_MUNICIPAL = "M"
 TETO_DA_LEITURA_MS = 12_000   # o pedido para antes dos 15 s da função do banco
 LOTE_DE_CNPJS = 500
 
-# A associação de municípios (ou de prefeituras), com ou sem "pública" no nome: AMM, AMESP, Associação dos Municípios
-# do Alto Rio Pardo. O nome com a palavra consórcio é lido antes, por isso o "Consórcio Público da Associação dos
-# Municípios" fica consórcio.
-_ASSOCIACAO = re.compile(r"associacao( publica)? d[aeo]s? (municipios|prefeituras)")
+# A associação de municípios (ou de prefeituras), com ou sem "pública" e com ou sem o gentílico no nome: "Associação
+# dos Municípios do Alto Rio Pardo", "Associação Pública dos Municípios", "Associação Mineira de Municípios" (a AMM,
+# que o Ramon mandou entrar com o tipo próprio em 12/12/2026), "Associação Matogrossense dos Municípios". O nome com a
+# palavra consórcio é lido antes, por isso o "Consórcio Público da Associação dos Municípios" fica consórcio.
+_ASSOCIACAO = re.compile(r"associacao( publica)?( [a-z]+)? d[aeo]s? (municipios|prefeituras)")
 _FORA_DA_PREVIDENCIA = re.compile(r"consorcio|complementar|ministerio|fundo municipal de (saude|educacao|assistencia)")
 _PREVIDENCIA = re.compile(r"previd|prev\b|aposentad|\bpens(ao|oes)\b|\brpps\b|seguridade social|regime proprio")
 _FORA_DA_AGUA = re.compile(
