@@ -191,11 +191,11 @@ resource "aws_iam_role_policy" "relogio" {
     Statement = [{
       Effect = "Allow"
       Action = "lambda:InvokeFunction"
-      Resource = [
+      Resource = concat([
         aws_lambda_function.laco[0].arn, aws_lambda_function.reserva[0].arn, aws_lambda_function.historico[0].arn,
         aws_lambda_function.prorrogacao[0].arn,
         aws_lambda_function.outras_modalidades[0].arn,
-      ]
+      ], var.funcao_banco == "" ? [] : [local.arn_da_funcao_banco])
     }]
   })
 }

@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch tce-mg-carga-relogio-agenda)
+
+- O relógio da comparação dos contratos do Tribunal com o Portal entra no Terraform (`carga_mapa/terraform/tce_mg.tf`):
+  o EventBridge Scheduler chama a função do banco a cada 2 minutos, com 200 linhas e sem cursor, pelo papel
+  `carga-mapa-relogio`, que ganha a permissão de chamar a função do banco (`laco.tf`). A permissão espera o sim do
+  Ramon antes da publicação.
+- A agenda mensal da carga do Tribunal: o fluxo `tcemg` do Airflow sobe no dia 20 o job `contato.jobs.carga_tce_mg`,
+  que lê do S3, pelo boto3, o download mais novo com manifesto e pula a data que o progresso já tem inteira.
+- A chamada da comparação sem cursor e sem refazer lê a fila pelo índice da coluna do resultado, e o `comparar` da
+  linha de comando passa a mandar cursor desde a primeira chamada. O teto de 10 segundos de cada consulta veio da
+  PR 99, já publicada.
+- Os quatro scripts de estudo da carga, da comparação e do recálculo de 12/12/2026 entram em `analises/`.
+
 ## Sem tag, 12/12/2026 (branch tce-mg-comparacao-teto)
 
 - A comparação dos contratos do Tribunal de Contas de Minas com o Portal ganha teto no banco: statement_timeout

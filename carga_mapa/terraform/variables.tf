@@ -246,3 +246,44 @@ variable "horario_pregao_concorrencia_inexigibilidade" {
   type        = string
   default     = "rate(1 hour)"
 }
+
+variable "comparacao_tce_mg_ligada" {
+  description = "Liga o relógio da comparação dos contratos do Tribunal de Contas de Minas com o Portal (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco. Desligada, o relógio para, e a tabela e a função continuam como estão."
+  type        = bool
+  default     = true
+}
+
+variable "ritmo_comparacao_tce_mg" {
+  description = "O ritmo do relógio da comparação dos contratos do Tribunal. A cada 2 minutos, com 200 linhas por chamada, são 6.000 linhas por hora: as 486.008 linhas que estavam sem resultado em 12/12/2026 às 15:01 levam umas 81 horas, e depois a fila só recebe o que a carga mensal grava. A função do banco tem 15 s, então duas chamadas nunca rodam juntas."
+  type        = string
+  default     = "rate(2 minutes)"
+}
+
+variable "limite_comparacao_tce_mg" {
+  description = "Quantas linhas cada chamada do relógio compara, de 1 a 500 (o MAXIMO_DA_COMPARACAO de contato/tce_mg.py). Em 12/12/2026, chamadas de 500 linhas em 8 ondas ao mesmo tempo passaram dos 15 s da função e empilharam consultas no banco. O relógio faz uma chamada de 200 por vez."
+  type        = number
+  default     = 200
+
+  validation {
+    condition     = var.limite_comparacao_tce_mg >= 1 && var.limite_comparacao_tce_mg <= 500
+    error_message = "O limite da comparação vai de 1 a 500."
+  }
+}
+
+variable "dia_tce_mg" {
+  description = "O dia do mês da carga mensal dos contratos do Tribunal de Contas de Minas (o fluxo tcemg). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de cada órgão."
+  type        = number
+  default     = 20
+}
+
+variable "hora_tce_mg_utc" {
+  description = "A hora UTC da carga mensal dos contratos do Tribunal. 15 é meio-dia em Brasília, depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40."
+  type        = number
+  default     = 15
+}
+
+variable "teto_tce_mg_horas" {
+  description = "O tempo máximo, em horas, do comando da carga mensal dos contratos do Tribunal. Passou disso, o timeout para o comando com o código 124, e o contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro. As 3 horas são um teto, e não uma medida: a carga no contêiner ainda não rodou, e a primeira rodada vai dizer o tempo real no log."
+  type        = number
+  default     = 3
+}

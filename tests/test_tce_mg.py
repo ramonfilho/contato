@@ -313,7 +313,7 @@ def test_a_linha_de_comando_anda_uma_fatia_por_vez_e_para_na_rodada_da_coleta():
     destino = _DestinoFalso(r, [(1.5, 200, "100"), (1.5, 200, "200"), (1.5, 50, None)])
     total = tce_mg.comparar(destino, maximo=10_000, diz=lambda *_: None, limite=200, pausa=2.0, teto_da_fatia=8.0,
                             respeita_a_coleta=True, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
-    assert [p["depois_de"] for p in destino.pedidos] == [None, "100", "200"]
+    assert [p["depois_de"] for p in destino.pedidos] == ["", "100", "200"]
     assert {p["limite"] for p in destino.pedidos} == {200}
     assert r.sonos == [2.0, 2.0, 177.0]   # a terceira fatia cairia às 15:08:03 e espera a rodada acabar
     assert total["comparadas"] == 450 and total["chamadas"] == 3

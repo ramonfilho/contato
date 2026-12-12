@@ -631,7 +631,7 @@ def _fluxo(nome: str) -> dict:
     return yaml.safe_load(texto)
 
 
-@pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl"])
+@pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl", "carga_tce_mg.yaml.tftpl"])
 def test_fluxo_e_yaml_valido_com_operador_da_aws_e_dependencia_que_existe(nome):
     fluxo = _fluxo(nome)
     assert len(fluxo) == 1
@@ -723,7 +723,7 @@ def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
     assert passos[3:] == ["tse=$?", "exit $((receita > tse ? receita : tse))"]
 
 
-@pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl"])
+@pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl", "carga_tce_mg.yaml.tftpl"])
 def test_toda_tarefa_dos_fluxos_tem_uma_nova_tentativa(nome):
     (dag,) = _fluxo(nome).values()
     for tarefa in dag["tasks"].values():
@@ -851,7 +851,7 @@ def test_todo_nome_entre_chaves_do_fluxo_e_preenchido_pelo_terraform():
     terraform = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
     bloco = terraform[terraform.index("templatefile("):]
     entregues = set(re.findall(r"^\s+([a-z_]+)\s+=", bloco[:bloco.index("})")], re.MULTILINE))
-    for nome in ("carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl"):
+    for nome in ("carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl", "carga_tce_mg.yaml.tftpl"):
         pedidos = set(re.findall(r"\$\{([a-z_]+)\}", (PASTA / "fluxos" / nome).read_text(encoding="utf-8")))
         assert pedidos and pedidos <= entregues, (nome, pedidos - entregues)
 

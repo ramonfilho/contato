@@ -127,9 +127,18 @@ def _e_s3(origem: str) -> bool:
     return str(origem).startswith("s3://")
 
 
-def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REGIAO, pasta_temporaria: Path | None = None) -> Path:
+def _balde_e_chave(uri: str) -> tuple[str, str]:
+    """s3://balde/a/b vira ("balde", "a/b")."""
+    balde, _, chave = str(uri)[len("s3://"):].partition("/")
+    return balde, chave
+
+
+def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REGIAO,
+                 pasta_temporaria: Path | None = None, cliente_s3: Any = None) -> Path:
     """O caminho local do pacote `nome` da origem. Da pasta do Mac é o próprio arquivo. Do S3 o arquivo é copiado para
-    uma pasta temporária pelo `aws s3 cp` (o boto3 não está no Mac), e o caminho da cópia é devolvido."""
+    uma pasta temporária, e o caminho da cópia é devolvido. A cópia sai pelo cliente do boto3 quando cliente_s3 vem (o
+    contêiner da carga mensal, contato/jobs/carga_tce_mg.py), e pelo `aws s3 cp` com o perfil quando não vem (o Mac,
+    onde o boto3 não está)."""
     if not _e_s3(origem):
         caminho = Path(origem) / nome
         if not caminho.exists():
@@ -137,6 +146,12 @@ def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REG
         return caminho
     destino = Path(pasta_temporaria or tempfile.mkdtemp(prefix="tce_mg_")) / nome
     chave = f"{str(origem).rstrip('/')}/{nome}"
+    if cliente_s3 is not None:
+        try:
+            cliente_s3.download_file(*_balde_e_chave(chave), str(destino))
+        except Exception as erro:  # o boto3 levanta ClientError, e o botocore não está no Mac nem na CI
+            raise ArquivoInvalido(f"nao deu para copiar {chave}: {str(erro)[:200]}") from erro
+        return destino
     r = subprocess.run(["aws", "s3", "cp", "--profile", perfil, "--region", regiao, "--only-show-errors", chave,
                         str(destino)], capture_output=True, text=True, timeout=1800, check=False)
     if r.returncode != 0:
@@ -144,9 +159,9 @@ def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REG
     return destino
 
 
-def ler_manifesto(origem: str, perfil: str = PERFIL, regiao: str = REGIAO) -> dict:
+def ler_manifesto(origem: str, perfil: str = PERFIL, regiao: str = REGIAO, cliente_s3: Any = None) -> dict:
     """O manifesto.json do download: a porta da carga. Diz os pacotes, o ano e a categoria de cada um."""
-    caminho = abrir_pacote(origem, "manifesto.json", perfil, regiao)
+    caminho = abrir_pacote(origem, "manifesto.json", perfil, regiao, cliente_s3=cliente_s3)
     return json.loads(caminho.read_text(encoding="utf-8"))
 
 
@@ -156,6 +171,39 @@ def data_do_arquivo(origem: str) -> str:
     if not casou:
         raise ArquivoInvalido(f"a origem precisa ter a pasta dt=AAAA-MM-DD: {origem}")
     return casou.group(1)
+
+
+# O download mais novo no S3 e a conferência do que já entrou: a porta da carga mensal (contato/jobs/carga_tce_mg.py).
+PREFIXO_NO_BALDE = "bruto/tce_mg/"
+_PASTA_DO_DOWNLOAD = re.compile(r"dt=\d{4}-\d{2}-\d{2}/$")
+_CIDADES_DA_DATA = "SELECT COUNT(*) AS total FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND dia = %s"
+
+
+def ultimo_download_no_s3(cliente_s3: Any, balde: str, prefixo: str = PREFIXO_NO_BALDE) -> str | None:
+    """A pasta s3://balde/bruto/tce_mg/dt=AAAA-MM-DD do download mais novo que já tem o manifesto.json, ou None quando
+    não há nenhuma. O manifesto sobe por último, então a pasta sem ele é um envio pela metade e fica de fora."""
+    pastas: list[str] = []
+    pedido: dict[str, Any] = {"Bucket": balde, "Prefix": prefixo, "Delimiter": "/"}
+    while True:
+        resposta = cliente_s3.list_objects_v2(**pedido)
+        pastas += [p["Prefix"] for p in resposta.get("CommonPrefixes", []) if _PASTA_DO_DOWNLOAD.search(p["Prefix"])]
+        if not resposta.get("IsTruncated"):
+            break
+        pedido["ContinuationToken"] = resposta["NextContinuationToken"]
+    for pasta in sorted(pastas, reverse=True):
+        if cliente_s3.list_objects_v2(Bucket=balde, Prefix=f"{pasta}manifesto.json", MaxKeys=1).get("KeyCount", 0):
+            return f"s3://{balde}/{pasta.rstrip('/')}"
+    return None
+
+
+def ja_carregado(con: db.Conexao, dia: str, manifesto: Mapping) -> bool:
+    """True quando o progresso já tem uma linha com a data `dia` para cada cidade de cada pacote de contratos do
+    manifesto. O campo membros de cada pacote é o número de zips de cidade dele (um por cidade e ano), e cada cidade
+    carregada grava a linha dela com a data do arquivo (gravar, cidades_fechadas)."""
+    esperadas = sum(int(a.get("membros", 0)) for a in manifesto.get("arquivos", []) if a.get("categoria") == "contrato")
+    if esperadas <= 0:
+        return False
+    return int(con.execute(_CIDADES_DA_DATA, (FONTE, dia)).fetchone()["total"]) >= esperadas
 
 
 def _linhas_do_csv(dados: bytes) -> list[dict[str, str]]:
@@ -515,6 +563,14 @@ _FILA = (
     f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, assinado_em, valor_do_contrato, objeto FROM {TABELA} "
     "WHERE numero_sequencial_no_tribunal > %s {filtro} ORDER BY numero_sequencial_no_tribunal LIMIT %s"
 )
+# Sem cursor e sem refazer (a chamada do relógio, carga_mapa/terraform/tce_mg.tf), a fila sai pelo índice da coluna do
+# resultado (idx_contrato_do_tribunal_comparacao, migração 0019), na ordem dele: a consulta lê só linhas sem resultado
+# e para no limite, em qualquer ponto da fila. Na ordem da chave e sem cursor, cada chamada passaria antes por todas as
+# linhas já comparadas, que crescem a cada chamada.
+_FILA_DO_RELOGIO = (
+    f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, assinado_em, valor_do_contrato, objeto FROM {TABELA} "
+    "WHERE resultado_da_comparacao_com_o_portal IS NULL ORDER BY resultado_da_comparacao_com_o_portal LIMIT %s"
+)
 _CANDIDATOS = (
     "SELECT chave_origem, cnpj_orgao, assinada_em, valor_final, objeto FROM publicacao "
     "WHERE fonte = 'pncp' AND etapa = 'contrato' AND cnpj_orgao = ANY(%s) AND assinada_em >= %s AND assinada_em <= %s"
@@ -530,8 +586,12 @@ def comparar_com_o_portal(con: db.Conexao, depois_de: Any = None, limite: Any = 
 
     depois_de é a chave (numero_sequencial_no_tribunal) da última linha da fatia anterior, e limite é quantas linhas
     (até MAXIMO_DA_COMPARACAO). Sem refazer, só o contrato ainda não comparado entra. Devolve as contagens da fatia e
-    proxima, que entra como depois_de na chamada seguinte, ou null quando acabou. Cada comando tem o teto
-    TETO_DA_COMPARACAO_MS, e o teto da sessão volta ao padrão no fim, mesmo quando um comando é cortado."""
+    proxima, que entra como depois_de na chamada seguinte, ou null quando acabou.
+
+    Sem depois_de e sem refazer é a chamada do relógio (carga_mapa/terraform/tce_mg.tf): a fila sai pelo índice da
+    coluna do resultado (_FILA_DO_RELOGIO), proxima volta sempre null, e a chamada seguinte, também sem cursor, pega as
+    linhas que continuam sem resultado. Cada comando tem o teto TETO_DA_COMPARACAO_MS, e o teto da sessão volta ao
+    padrão no fim, mesmo quando um comando é cortado."""
     if depois_de is not None and not isinstance(depois_de, str):
         raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
     if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_DA_COMPARACAO):
@@ -548,8 +608,13 @@ def comparar_com_o_portal(con: db.Conexao, depois_de: Any = None, limite: Any = 
 
 def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int | None, refazer: bool) -> dict:
     """O corpo de comparar_com_o_portal, já com o teto de cada comando posto na sessão."""
-    filtro = "" if refazer else "AND resultado_da_comparacao_com_o_portal IS NULL"
-    fila = con.execute(_FILA.format(filtro=filtro), (depois_de or "", limite or MAXIMO_DA_COMPARACAO)).fetchall()
+    limite = limite or MAXIMO_DA_COMPARACAO
+    pelo_relogio = depois_de is None and not refazer
+    if pelo_relogio:
+        fila = con.execute(_FILA_DO_RELOGIO, (limite,)).fetchall()
+    else:
+        filtro = "" if refazer else "AND resultado_da_comparacao_com_o_portal IS NULL"
+        fila = con.execute(_FILA.format(filtro=filtro), (depois_de or "", limite)).fetchall()
     contagem = {resultado: 0 for resultado in RESULTADOS}
     regras = {regra: 0 for regra in REGRAS}
     if not fila:
@@ -580,7 +645,7 @@ def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int | None, 
                     resultado, chave, regra = "portal_nao_tem", None, None
             contagem[resultado] += 1
             con.execute(_RESULTADO, (chave, resultado, regra, agora, contrato["numero_sequencial_no_tribunal"]))
-    proxima = fila[-1]["numero_sequencial_no_tribunal"] if len(fila) == (limite or MAXIMO_DA_COMPARACAO) else None
+    proxima = fila[-1]["numero_sequencial_no_tribunal"] if not pelo_relogio and len(fila) == limite else None
     return {"comparadas": len(fila), **contagem, **regras, "proxima": proxima}
 
 
@@ -624,9 +689,11 @@ class DestinoBanco:
 
 
 def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: Sequence[str] | None = None,
-             perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print) -> dict:
-    """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens."""
-    manifesto = ler_manifesto(origem, perfil, regiao)
+             perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None) -> dict:
+    """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens. Com
+    cliente_s3 (o boto3 do contêiner da carga mensal), a cópia do S3 sai pelo cliente, e cada pacote de contratos
+    copiado sai da pasta temporária depois de lido."""
+    manifesto = ler_manifesto(origem, perfil, regiao, cliente_s3=cliente_s3)
     dia = data_do_arquivo(origem)
     pacotes = [a for a in manifesto.get("arquivos", []) if a.get("categoria") in ("contrato", "orgao")]
     if anos:
@@ -634,13 +701,13 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
     orgaos_por_ano: dict[int, dict] = {}
     for a in pacotes:
         if a["categoria"] == "orgao":
-            orgaos_por_ano[int(a["ano"])] = ler_orgaos(abrir_pacote(origem, a["nome"], perfil, regiao))
+            orgaos_por_ano[int(a["ano"])] = ler_orgaos(abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3))
     total = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0}
     for a in sorted((a for a in pacotes if a["categoria"] == "contrato"), key=lambda a: -int(a["ano"])):
         ano = int(a["ano"])
         # O arquivo de órgãos do ano é o certo. Sem ele (2022 a 2024 só têm contratos), vale o mais novo que existir.
         orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
-        caminho = abrir_pacote(origem, a["nome"], perfil, regiao)
+        caminho = abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3)
         for ibge, ano_do_membro, linhas, no_csv in ler_contratos(caminho, dia, orgaos, cidades):
             fechada = {"codigo_ibge_da_cidade": ibge, "ano_do_exercicio": ano_do_membro, "data_do_arquivo": dia,
                        "total_fonte": no_csv}
@@ -658,6 +725,8 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
                 total["com_cnpj_do_orgao"] += int(resultado.get("com_cnpj_do_orgao", 0))
             total["cidades"] += 1
             diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(linhas)} contratos em {len(fatias)} chamadas")
+        if cliente_s3 is not None:
+            caminho.unlink(missing_ok=True)
     return total
 
 
@@ -684,7 +753,7 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
         raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_DA_COMPARACAO}")
     total = {"comparadas": 0, **{r: 0 for r in RESULTADOS}, **{r: 0 for r in REGRAS}, "chamadas": 0,
              "proxima": None, "parou_por": None}
-    depois_de = None
+    depois_de = ""  # com cursor desde a primeira chamada: a fila anda na ordem da chave, e proxima encadeia as fatias
     while total["comparadas"] < maximo:
         espera = espera_da_coleta(agora(), minuto_da_coleta) if respeita_a_coleta else 0.0
         if espera:
