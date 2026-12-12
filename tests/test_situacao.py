@@ -64,7 +64,7 @@ def ler_o_periodo(con, lista: str = "contrato", dias: int = 365, gravado: int = 
     """Registra como lido cada dia fechado do período, com gravado de cada 100 publicações da fonte no banco."""
     with db.escrever(con):
         con.execute(
-            """INSERT INTO leitura_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
+            """INSERT INTO progresso_da_leitura_por_data_e_fonte (fonte, lista, pedaco, etapa, modalidade, dia, total_fonte, total_gravado,
                                           primeira_leitura_em, lido_em)
                SELECT 'pncp', %(lista)s::text, dia::date::text, 'contrato', NULL, dia::date::text, 100,
                       %(gravado)s::integer, %(agora)s::text, %(agora)s::text
@@ -244,7 +244,7 @@ def test_o_periodo_so_conta_como_lido_com_todo_dia_fechado_em_98_por_cento(con):
     ler_o_periodo(con)
     assert consultar(con)["fontes"][0]["dias_lidos_inteiros"] == 363 and consultar(con)["periodo_lido_inteiro"] is True
     with db.escrever(con):  # um dia só com 97 de 100 derruba o período inteiro
-        con.execute("UPDATE leitura_fonte SET total_gravado = 97 WHERE lista = 'contrato' AND dia = '2026-06-01'")
+        con.execute("UPDATE progresso_da_leitura_por_data_e_fonte SET total_gravado = 97 WHERE lista = 'contrato' AND dia = '2026-06-01'")
     resposta = consultar(con)
     assert resposta["fontes"][0]["dias_lidos_inteiros"] == 362 and resposta["periodo_lido_inteiro"] is False
     assert set(situacoes(resposta).values()) == {"nao_lido_ainda"}

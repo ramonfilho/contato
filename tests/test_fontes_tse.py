@@ -102,11 +102,11 @@ def test_as_portas_da_venda_fecham_a_conta_dos_links(pasta_dados, abrir_banco):
     links = tse.ler_links(pasta_dados)
     contagem = tse.carregar(con, "venda", tse.ler_candidatos(pasta_dados), links)
     gravadas = sum(v for k, v in contagem.items() if k.startswith("porta_"))
-    assert gravadas == con.execute("SELECT COUNT(*) FROM porta WHERE origem = 'tse_2024'").fetchone()[0] == 3
+    assert gravadas == con.execute("SELECT COUNT(*) FROM forma_de_contato WHERE origem = 'tse_2024'").fetchone()[0] == 3
     # cada link está em exatamente um destino
     assert gravadas + contagem["link_repetido_da_mesma_pessoa"] + contagem["link_sem_canal_de_porta"] + contagem["link_de_pessoa_fora"] == len(links)
     assert contagem["link_repetido_da_mesma_pessoa"] == 1  # o instagram que a Ana declarou duas vezes
-    assert con.execute("SELECT endereco FROM porta WHERE canal = 'instagram' ORDER BY id").fetchall()[0][0] == "ana.prefeita"
+    assert con.execute("SELECT endereco FROM forma_de_contato WHERE canal = 'instagram' ORDER BY id").fetchall()[0][0] == "ana.prefeita"
 
 
 def test_carga_do_partido(pasta_dados, abrir_banco):
@@ -120,10 +120,10 @@ def test_carga_do_partido(pasta_dados, abrir_banco):
     # sem órgão cadastrado, a pessoa fica ligada à cidade
     assert tuple(con.execute("SELECT cnpj_orgao, ibge FROM pessoa WHERE id_fonte = '3'").fetchone()) == (None, "3100104")
     assert tuple(con.execute("SELECT cnpj_orgao, ibge FROM pessoa WHERE id_fonte = '1'").fetchone()) == (None, "3100104")
-    assert con.execute("SELECT COUNT(*) FROM porta WHERE origem = 'tse_2024'").fetchone()[0] == 5
+    assert con.execute("SELECT COUNT(*) FROM forma_de_contato WHERE origem = 'tse_2024'").fetchone()[0] == 5
     # nenhuma pessoa do partido nasce liberada: quem libera é o quem_quando (7.3)
     assert con.execute("SELECT COUNT(*) FROM pessoa WHERE liberado_em IS NOT NULL OR eliminar_em IS NOT NULL").fetchone()[0] == 0
-    assert con.execute("SELECT endereco FROM porta WHERE canal = 'whatsapp'").fetchone()[0] == "34999990001"
+    assert con.execute("SELECT endereco FROM forma_de_contato WHERE canal = 'whatsapp'").fetchone()[0] == "34999990001"
 
 
 def test_leitura_da_eleicao_geral(pasta_dados):
@@ -142,7 +142,7 @@ def test_leitura_da_eleicao_geral(pasta_dados):
 def test_carregar_de_novo_nao_duplica(pasta_dados, abrir_banco, instancia):
     con = abrir_banco(instancia)
     primeira = tse.carregar_uf(con, instancia, pasta_dados, "MG")
-    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")]
+    antes = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "forma_de_contato")]
     segunda = tse.carregar_uf(con, instancia, pasta_dados, "MG")
     assert primeira == segunda
-    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "porta")] == antes
+    assert [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("pessoa", "forma_de_contato")] == antes

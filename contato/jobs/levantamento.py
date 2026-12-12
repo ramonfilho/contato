@@ -7,9 +7,9 @@ na primeira tentativa."
 Entrada: as portas que as fontes já gravaram em porta (a carga da fase 0, os leitores 3.2 a 3.5, a busca_individual
 da 5.6 e a varredura da 6.3), as do órgão (porta de equipe) e as das pessoas dele (porta pessoal).
 Processamento: para_orgao ordena pela regra do Permaneo (método, seção 2.8: canal de equipe antes do pessoal,
-porque alguém responde no mesmo dia e transfere) e grava porta.ordem de 1 em diante. O estado não muda: a porta
+porque alguém responde no mesmo dia e transfere) e grava forma_de_contato.ordem de 1 em diante. O estado não muda: a porta
 nasce por_tentar pelo DEFAULT do banco, e a que já foi tentada continua como está.
-Saída: a tabela porta em ordem. A escolha de qual porta abre agora (proxima_porta) saiu em 11/12/2026 com as
+Saída: a tabela forma_de_contato em ordem. A escolha de qual porta abre agora (proxima_porta) saiu em 11/12/2026 com as
 tabelas mensagem e resposta (migração 0012), e volta quando o envio for desenhado.
 
 Quem chama:
@@ -107,7 +107,7 @@ def _gravar_ordem(con: db.Conexao, portas: Iterable) -> list[int]:
     with db.escrever(con):
         for posicao, porta in enumerate(fila, start=1):
             if porta["ordem"] != posicao:
-                con.execute("UPDATE porta SET ordem = %s WHERE id = %s", (posicao, porta["id"]))
+                con.execute("UPDATE forma_de_contato SET ordem = %s WHERE id = %s", (posicao, porta["id"]))
     return [int(porta["id"]) for porta in fila]
 
 
@@ -116,16 +116,16 @@ def _portas_do_orgao(con: db.Conexao, cnpj: str) -> list[db.Linha]:
     A primeira acha as portas de equipe pelo idx_porta_orgao_unica (cnpj_orgao na frente). A segunda não tem
     índice próprio, porque pessoa.cnpj_orgao não tem (criar um pede migração nova)."""
     equipe = con.execute(
-        f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.cnpj_orgao = %s", (cnpj,)
+        f"SELECT {COLUNAS} FROM forma_de_contato t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.cnpj_orgao = %s", (cnpj,)
     ).fetchall()
     pessoais = con.execute(
-        f"SELECT {COLUNAS} FROM pessoa p JOIN porta t ON t.pessoa_id = p.id WHERE p.cnpj_orgao = %s", (cnpj,)
+        f"SELECT {COLUNAS} FROM pessoa p JOIN forma_de_contato t ON t.pessoa_id = p.id WHERE p.cnpj_orgao = %s", (cnpj,)
     ).fetchall()
     return equipe + pessoais
 
 
 def para_orgao(con: db.Conexao, cnpj: str) -> list[int]:
-    """Junta as portas do órgão e das pessoas dele, ordena pelo Permaneo e grava porta.ordem. Devolve os ids na
+    """Junta as portas do órgão e das pessoas dele, ordena pelo Permaneo e grava forma_de_contato.ordem. Devolve os ids na
     ordem (lista vazia quando o órgão ainda não tem porta). Rodar de novo não muda nada."""
     with db.escrever(con):  # a leitura fica dentro da trava, como em ordenar_pendentes
         return _gravar_ordem(con, _portas_do_orgao(con, cnpj))
@@ -134,7 +134,7 @@ def para_orgao(con: db.Conexao, cnpj: str) -> list[int]:
 def para_pessoa(con: db.Conexao, pessoa_id: int) -> list[int]:
     """A fila da pessoa sem órgão (a do TSE no partido, que só tem a cidade). Pessoa com órgão entra na fila dele."""
     linhas = con.execute(
-        f"SELECT {COLUNAS} FROM porta t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.pessoa_id = %s", (pessoa_id,)
+        f"SELECT {COLUNAS} FROM forma_de_contato t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.pessoa_id = %s", (pessoa_id,)
     ).fetchall()
     if linhas and linhas[0]["orgao_da_pessoa"] is not None:
         return para_orgao(con, str(linhas[0]["orgao_da_pessoa"]))
@@ -145,20 +145,20 @@ def ordenar_pendentes(con: db.Conexao) -> int:
     """Ordena a fila de todo dono que tem porta com ordem nula, numa transação só. Devolve quantas portas estavam
     sem ordem. É o que o job de captura chama ao fim da rodada e o que a rodada das 08:00 roda.
 
-    Uma leitura só da tabela porta, agrupada em Python, em vez de uma consulta por órgão: pessoa.cnpj_orgao não tem
+    Uma leitura só da tabela forma_de_contato, agrupada em Python, em vez de uma consulta por órgão: pessoa.cnpj_orgao não tem
     índice, e a primeira carga grava milhares de órgãos de uma vez."""
     sem_ordem = 0
     with db.escrever(con):  # a leitura fica dentro da trava: uma captura de outro processo não entra no meio
         pendentes = con.execute(
             "SELECT DISTINCT COALESCE(t.cnpj_orgao, p.cnpj_orgao) AS orgao, t.pessoa_id "
-            "FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.ordem IS NULL"
+            "FROM forma_de_contato t LEFT JOIN pessoa p ON p.id = t.pessoa_id WHERE t.ordem IS NULL"
         ).fetchall()
         orgaos = {str(linha["orgao"]) for linha in pendentes if linha["orgao"] is not None}
         pessoas = {int(linha["pessoa_id"]) for linha in pendentes if linha["orgao"] is None}
         if not orgaos and not pessoas:
             return 0
         grupos: dict[tuple[str, str | int], list[db.Linha]] = {}
-        for porta in con.execute(f"SELECT {COLUNAS} FROM porta t LEFT JOIN pessoa p ON p.id = t.pessoa_id"):
+        for porta in con.execute(f"SELECT {COLUNAS} FROM forma_de_contato t LEFT JOIN pessoa p ON p.id = t.pessoa_id"):
             orgao = porta["cnpj_orgao"] if porta["cnpj_orgao"] is not None else porta["orgao_da_pessoa"]
             dono = ("orgao", str(orgao)) if orgao is not None else ("pessoa", int(porta["pessoa_id"]))
             if dono[1] in (orgaos if dono[0] == "orgao" else pessoas):

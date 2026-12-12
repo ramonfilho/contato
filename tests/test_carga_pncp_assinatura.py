@@ -30,11 +30,11 @@ def test_job_grava_pessoas_porta_e_o_custo_do_modelo_em_runs(pasta_dados, novo_b
     saida = capsys.readouterr().out
     assert "venda 2026-10-18..2026-10-20" in saida and '"pessoas": 2' in saida
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT job, estado, itens, modelo, tokens_entrada, tokens_saida, custo_usd FROM runs "
+    run = con.execute("SELECT job, estado, itens, modelo, tokens_entrada, tokens_saida, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro "
                       "ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run) == ("carga_pncp_assinatura", "ok", 3, "claude-haiku-5-5", 800, 50, 0.000105)
     assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'pncp' AND ibge IS NULL").fetchone()[0] == 2
-    assert con.execute("SELECT COUNT(*) FROM porta WHERE origem = 'pncp' AND setor = 'licitacao'").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM forma_de_contato WHERE origem = 'pncp' AND setor = 'licitacao'").fetchone()[0] == 1
     con.close()
 
 
@@ -44,7 +44,7 @@ def test_job_sem_modelo_nao_grava_custo(pasta_dados, novo_banco_url):
     assert carga_pncp_assinatura.main(argv, rede=_rede(_api_de_editais())[0], ler_texto=TEXTOS.get,
                                       modelo=lambda *a, **k: (_ for _ in ()).throw(AssertionError("chamou"))) == 0
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT estado, itens, modelo, custo_usd FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT estado, itens, modelo, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run) == ("ok", 2, None, 0)
     con.close()
 
@@ -60,7 +60,7 @@ def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, 
     assert carga_pncp_assinatura.main(argv, rede=_rede(_api_de_editais())[0], ler_texto=TEXTOS.get,
                                       modelo=modelo_e_depois_cai) != 0
     con = db.conectar("venda", banco)
-    run = con.execute("SELECT estado, modelo, tokens_entrada, tokens_saida FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT estado, modelo, tokens_entrada, tokens_saida FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run) == ("falhou", "claude-haiku-5-5", 800, 50)
     con.close()
 
@@ -70,5 +70,5 @@ def test_partido_pula_o_job(novo_banco_url, tmp_path, capsys):
     assert carga_pncp_assinatura.main(["--instancia", "partido", "--banco", str(banco)], rede=_rede(lambda *a: 1 / 0)[0]) == 0
     assert "partido: pulada" in capsys.readouterr().out
     con = db.conectar("partido", banco)
-    assert tuple(con.execute("SELECT job, estado, itens FROM runs").fetchone()) == ("carga_pncp_assinatura", "ok", 0)
+    assert tuple(con.execute("SELECT job, estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()) == ("carga_pncp_assinatura", "ok", 0)
     con.close()

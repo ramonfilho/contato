@@ -759,7 +759,7 @@ def test_grava_pessoa_com_orgao_e_porta_de_licitacao_sem_duplicar(abrir_banco):
     con = abrir_banco("venda")
     assinaturas = [p.Assinatura("Ana Maria de Souza", "Secretária Municipal de Educação", "secretario")]
     url = p.URL_PAGINA.format(cnpj=ABADIA, ano=2026, seq=7)
-    da_receita = tuple(con.execute("SELECT setor, origem, fonte_url, lido_em FROM porta WHERE cnpj_orgao = %s AND "
+    da_receita = tuple(con.execute("SELECT setor, origem, fonte_url, lido_em FROM forma_de_contato WHERE cnpj_orgao = %s AND "
                                    "endereco = 'prefeitura@abadia.mg.gov.br'", (ABADIA,)).fetchone())
     assert da_receita[:2] == ("institucional", "receita")
     for _ in range(2):
@@ -770,19 +770,19 @@ def test_grava_pessoa_com_orgao_e_porta_de_licitacao_sem_duplicar(abrir_banco):
     assert [tuple(x) for x in pessoas] == [(ABADIA, None, "Ana Maria de Souza", "secretario", "pncp",
                                             f"{ABADIA}:ANA MARIA DE SOUZA", url, "legitimo_interesse_LIA_v1")]
     # a porta da Receita fica como estava: o setor institucional, a origem, o fonte_url e a data dela
-    portas = con.execute("SELECT setor, origem, fonte_url, lido_em FROM porta WHERE cnpj_orgao = %s AND "
+    portas = con.execute("SELECT setor, origem, fonte_url, lido_em FROM forma_de_contato WHERE cnpj_orgao = %s AND "
                          "endereco = 'prefeitura@abadia.mg.gov.br'", (ABADIA,)).fetchall()
     assert [tuple(x) for x in portas] == [da_receita]
     # a porta de outra origem sem setor ganha o setor licitacao, e o resto dela fica
     with p.db.escrever(con):
-        con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, origem) VALUES (%s, 'email', 'compras@abadia.mg.gov.br', "
+        con.execute("INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, origem) VALUES (%s, 'email', 'compras@abadia.mg.gov.br', "
                     "'site_prefeitura')", (ABADIA,))
     assert p.gravar(con, ABADIA, [], "compras@abadia.mg.gov.br", url)["portas_de_outra_origem"] == 1
-    assert tuple(con.execute("SELECT setor, origem, fonte_url FROM porta WHERE endereco = 'compras@abadia.mg.gov.br'")
+    assert tuple(con.execute("SELECT setor, origem, fonte_url FROM forma_de_contato WHERE endereco = 'compras@abadia.mg.gov.br'")
                  .fetchone()) == ("licitacao", "site_prefeitura", None)
     for _ in range(2):
         assert p.gravar(con, ABADIA, [], "licitacao@abadia.mg.gov.br", url)["portas_email"] == 1
-    assert tuple(con.execute("SELECT setor, origem, fonte_url FROM porta WHERE endereco = 'licitacao@abadia.mg.gov.br'")
+    assert tuple(con.execute("SELECT setor, origem, fonte_url FROM forma_de_contato WHERE endereco = 'licitacao@abadia.mg.gov.br'")
                  .fetchone()) == ("licitacao", "pncp", url)
     assert p.ja_lido(con, ABADIA, url) and not p.ja_lido(con, ABAETE, url)
     assert set(p.prefeituras(con, "MG")) >= {ABADIA, ABAETE}
@@ -827,7 +827,7 @@ def test_levantar_de_ponta_a_ponta_com_modelo_simulado(abrir_banco):
     assert [tuple(x) for x in linhas] == [
         (ABAETE, "Bia Souza Lima", p.URL_PAGINA.format(cnpj=ABAETE, ano=2026, seq=4)),
         (ABADIA, "Valdenice Gomes de Souza Matias", p.URL_PAGINA.format(cnpj=ABADIA, ano=2026, seq=9))]
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'pncp_assinatura.ultima_data'").fetchone()[0] == "2026-10-20"
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'pncp_assinatura.ultima_data'").fetchone()[0] == "2026-10-20"
     de_novo = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,),
                          rede=_rede(_api_de_editais())[0], ler_texto=TEXTOS.get, modelo=modelo)
     assert de_novo["ja_lidos"] == 2 and de_novo["orgaos_lidos"] == 0 and len(janelas) == 1
@@ -855,7 +855,7 @@ def test_levantar_com_a_api_do_modelo_caindo_termina_e_grava_a_marca(abrir_banco
                            rede=_rede(_api_de_editais())[0], ler_texto=TEXTOS.get, modelo=modelo)
     assert resultado["modelo_desligado"] == "HTTP 401" and resultado["modelo_puladas"] == {"erro_http_401": 1}
     assert resultado["por_regra"] == 1 and resultado["sem_assinatura"] == 1
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'pncp_assinatura.ultima_data'").fetchone()[0] == "2026-10-20"
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'pncp_assinatura.ultima_data'").fetchone()[0] == "2026-10-20"
 
 
 def test_levantar_sem_edital_e_com_rede_caida(abrir_banco):
@@ -918,7 +918,7 @@ def test_no_fim_da_fila_a_tentativa_mais_antiga_vem_primeiro(abrir_banco):
     con = abrir_banco("venda")
     with p.db.escrever(con):
         for cnpj, valor in ((ABADIA, "2026-10-19 sem_assinatura"), (ABAETE, "2026-10-18 sem_edital")):
-            con.execute("INSERT INTO meta (chave, valor) VALUES (%s, %s)", (f"pncp_assinatura.tentativa.{cnpj}", valor))
+            con.execute("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s)", (f"pncp_assinatura.tentativa.{cnpj}", valor))
     textos = {b"%PDF-" + cnpj.encode(): _texto("caratinga_2026_210") for cnpj in (ABADIA, ABAETE)}
     resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,),
                            max_orgaos=1, usar_modelo=False, rede=_rede(_api_de_editais())[0], ler_texto=textos.get)

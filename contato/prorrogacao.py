@@ -45,7 +45,7 @@ _A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p
     AND GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)
         BETWEEN %(vencido_desde)s AND %(vence_ate)s
     AND (p.conferida_em IS NULL OR p.conferida_em < %(conferidas_antes_de)s)
-    AND EXISTS (SELECT 1 FROM publicacao_produto m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
+    AND EXISTS (SELECT 1 FROM contrato_potencial m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
   ORDER BY p.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
   LIMIT %(limite)s"""
 # A conferência grava só as 5 colunas dela. O contrato que a base não tem não casa com nenhuma linha (rowcount 0).

@@ -31,7 +31,7 @@ def test_marca_e_contagem_vao_para_meta_e_atualizam(novo_banco_url, tmp_path):
         comum.gravar_marca(con, "tse", "2026-10-28")
         comum.gravar_contagem(con, "tse.links_lidos", 10)
         comum.gravar_contagem(con, "tse.links_lidos", 12)
-    meta = dict(con.execute("SELECT chave, valor FROM meta WHERE chave LIKE 'tse%'").fetchall())
+    meta = dict(con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE 'tse%'").fetchall())
     assert meta == {"tse.ultima_data": "2026-10-28", "tse.links_lidos": "12"}
     con.close()
 
@@ -55,7 +55,7 @@ def test_tentativa_sem_pessoa_guarda_o_dia_e_o_motivo_e_o_ok_tira_do_fim_da_fila
     comum.gravar_tentativa(con, "pncp_assinatura", "18000001000101", comum.TENTATIVA_OK)
     assert set(comum.tentativas_sem_pessoa(con, "pncp_assinatura")) == {"18000002000102"}
     # a linha do ok fica no banco, trocada e não apagada (o usuário restrito da nuvem não apaga linha)
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'pncp_assinatura.tentativa.18000001000101'"
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'pncp_assinatura.tentativa.18000001000101'"
                        ).fetchone()[0] == f"{hoje} ok"
     con.close()
 

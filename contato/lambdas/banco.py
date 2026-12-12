@@ -14,18 +14,18 @@ As vinte e duas operações:
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
 2- ping: SELECT 1.
-3- runs.gasto_hoje: o gasto do dia em runs, em dólares.
+3- runs.gasto_hoje: o gasto do dia em historico_de_execucao_dos_programas_com_custo_e_erro, em dólares.
 4- runs.gravar: os campos de registro.validar_gravacao, e o resultado é o run_id.
 5- runs.ler: {"run_id": ...}, e o resultado é a linha ou null.
 6- batimento: a rodada vazia da nuvem, chamada pelo agendamento contato-venda-batimento às 06:50 de Brasília (item 12 do
-   plano). Ela faz o que o molde (contato/jobs/base.py) faz com o job vazio do launchd: com a chave pausado em meta não
-   grava nada, e sem ela grava em runs uma linha do job vazio, estado ok e 0 itens, que a visão heartbeat lê como
+   plano). Ela faz o que o molde (contato/jobs/base.py) faz com o job vazio do launchd: com a chave pausado em identidade_do_banco_e_ponto_de_parada_de_cada_fonte não
+   grava nada, e sem ela grava em historico_de_execucao_dos_programas_com_custo_e_erro uma linha do job vazio, estado ok e 0 itens, que a visão heartbeat lê como
    batimento. Não chama modelo, não lê rede e não recebe campo. O resultado é o run_id e a hora, ou o motivo da pausa.
 7- (retirada em 10/12/2026) compras.gravar gravava na tabela antiga compra as compras que o laço do PNCP leu. O laço
    deixou de chamá-la, porque a tabela publicacao (operação 8) guarda as mesmas compras.
 8- publicacoes.gravar: {"publicacoes": [...]}, as compras que o laço do PNCP leu, na tabela única publicacao (migração 0006), com os
    campos de contato.publicacao.CAMPOS, até 500 por pedido, numa transação. O resultado é {"gravadas": n}.
-9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela leitura_fonte), com os campos de
+9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela progresso_da_leitura_por_data_e_fonte), com os campos de
    contato.publicacao.CAMPOS_LEITURA. O banco conta as publicações gravadas de cada dia na hora de escrever, e o
    resultado é {"leituras": [...]}, com as linhas como ficaram.
 10- leituras.ler: {"fonte": ..., "lista": ..., "desde": "AAAA-MM-DD"}, e o resultado é {"leituras": [...]}, as linhas
@@ -90,6 +90,7 @@ _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_APAGA_VISAO = re.compile(r"^\s*DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
 _PADRAO_APAGA = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
+_PADRAO_RENOMEIA = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+RENAME\s+TO\s+(\w+)", re.IGNORECASE | re.MULTILINE)
 
 _conexao: db.Conexao | None = None
 
@@ -97,7 +98,8 @@ _conexao: db.Conexao | None = None
 def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
     recria (a destino, na 0002) conta uma vez só, e a tabela ou a visão que uma migração mais nova apaga (a compra, na
-    0011, e as 10 tabelas vazias com a visão gargalo, na 0012) sai."""
+    0011, e as 10 tabelas vazias com a visão gargalo, na 0012) sai. A tabela que uma migração mais nova renomeia (as
+    cinco da 0014) conta pelo nome novo."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
@@ -106,6 +108,8 @@ def esperado() -> tuple[list[str], list[str]]:
         tabelas = [nome for nome in tabelas if nome not in apagadas]
         visoes_apagadas = set(_PADRAO_APAGA_VISAO.findall(sql))
         visoes = [nome for nome in visoes if nome not in visoes_apagadas]
+        renomeadas = dict(_PADRAO_RENOMEIA.findall(sql))
+        tabelas = [renomeadas.get(nome, nome) for nome in tabelas]
         tabelas += _PADRAO_TABELA.findall(sql)
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))
@@ -130,7 +134,7 @@ def catalogo(con: db.Conexao) -> dict:
 
 
 def batimento(con: db.Conexao) -> dict:
-    """Uma linha do job vazio em runs, já com estado ok, ou nada quando a instância está pausada."""
+    """Uma linha do job vazio em historico_de_execucao_dos_programas_com_custo_e_erro, já com estado ok, ou nada quando a instância está pausada."""
     motivo = db.pausado(con)
     if motivo is not None:
         return {"gravado": False, "pausado": motivo, "run_id": None}
@@ -138,7 +142,7 @@ def batimento(con: db.Conexao) -> dict:
     agora = db.agora_iso()
     with db.escrever(con):
         con.execute(
-            "INSERT INTO runs (job, run_id, versao, inicio, fim, estado, itens) VALUES (%s, %s, %s, %s, %s, 'ok', 0)",
+            "INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (job, run_id, versao, inicio, fim, estado, itens) VALUES (%s, %s, %s, %s, %s, 'ok', 0)",
             (JOB_BATIMENTO, run_id, f"v{__version__}", agora, agora),
         )
     return {"gravado": True, "pausado": None, "run_id": run_id, "job": JOB_BATIMENTO, "hora": agora}

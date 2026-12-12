@@ -5,7 +5,7 @@ Entrada: {"op": "provar"}, a única operação deste ponto, sem endereço públi
 O que acontece: a porta roda fora da VPC e não abre o banco. Ela lê a chave da Anthropic no parâmetro cifrado
 /contato/<instancia>/anthropic, monta o registro pela Lambda banco (nome em CONTATO_FUNCAO_BANCO) e chama
 modelo.relatorio_da_prova, que faz o ping, confere o teto e o portão (o interruptor portao_modelo, em
-contato/limite.py), chama o Haiku uma vez sem nova tentativa e lê a linha de runs de volta pela Lambda banco.
+contato/limite.py), chama o Haiku uma vez sem nova tentativa e lê a linha de historico_de_execucao_dos_programas_com_custo_e_erro de volta pela Lambda banco.
 Saída: {"ok": true, "op": "provar", "resultado": <o relatório da prova>}, ou {"ok": false, ...} com o tipo do erro
 (LimiteBarrou quando o portão está fechado). A chave nunca entra na resposta nem no log.
 """
@@ -37,7 +37,7 @@ def provar(instancia: str, argumentos: dict) -> dict:
         raise EventoInvalido(f"provar nao recebe campos, e vieram {sorted(argumentos)}")
     funcao_banco = os.environ.get(VARIAVEL_FUNCAO_BANCO, "")
     if not funcao_banco:
-        raise EventoInvalido(f"{VARIAVEL_FUNCAO_BANCO} ausente: a porta nao grava em runs sem a Lambda banco")
+        raise EventoInvalido(f"{VARIAVEL_FUNCAO_BANCO} ausente: a porta nao grava em historico_de_execucao_dos_programas_com_custo_e_erro sem a Lambda banco")
     cfg = config.carregar(instancia)
     cliente = modelo._cliente(cfg, chave=ler_chave(instancia), max_retries=0)
     return modelo.relatorio_da_prova(cfg, novo_registro(funcao_banco), cliente)

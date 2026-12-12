@@ -3,7 +3,7 @@
 Entrada: o nome de um parâmetro do Parameter Store ou de uma Lambda, e um evento em JSON.
 O que acontece: o boto3 só é importado aqui dentro, na hora da chamada, e por isso o Mac e a CI rodam os testes sem
 ele instalado. O cliente tem tempo curto e nenhuma nova tentativa automática, porque repetir a invocação de uma
-gravação poderia somar o mesmo custo duas vezes em runs.
+gravação poderia somar o mesmo custo duas vezes em historico_de_execucao_dos_programas_com_custo_e_erro.
 Saída: o valor do parâmetro, ou o JSON que a Lambda devolveu.
 
 Os nomes dos parâmetros seguem /contato/<instancia>/<nome> (/contato/venda/portao_modelo, /contato/venda/anthropic).

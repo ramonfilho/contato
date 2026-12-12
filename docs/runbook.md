@@ -6,7 +6,7 @@ fonte é [estimativa].
 
 ## Pausar uma instância
 
-Ele quer parar o partido e deixar a venda rodando, ou vai viajar. Grave a pausa em `meta` com
+Ele quer parar o partido e deixar a venda rodando, ou vai viajar. Grave a pausa em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` com
 `python -m contato.db pausar venda "viagem ate 30/10"`. Todo job confere essa chave logo depois de abrir
 o banco (`db.pausado`, no molde `contato/jobs/base.py`) e sai com código 0 sem gravar nada. Para voltar,
 `python -m contato.db retomar venda`. Leva 10 segundos. Até 05/11/2026 a pausa era o arquivo `PAUSADO`
@@ -30,7 +30,7 @@ para voltar (sem o nome da instância, o script migra as duas). A `v0.0.1` não 
 tem o `scripts/rodada.sh` nem o plist, o plist instalado ficaria chamando um script que não existe, e
 o batimento pararia de gravar. O script recusa três coisas antes de mexer
 em qualquer arquivo: clone com mudança não commitada, nome que não é tag, e tag cujo
-`contato/__init__.py` diz outra versão (`runs.versao` grava `v<__version__>`, e tem que ser a tag).
+`contato/__init__.py` diz outra versão (`historico_de_execucao_dos_programas_com_custo_e_erro.versao` grava `v<__version__>`, e tem que ser a tag).
 Depois faz fetch, checkout da tag, pip install, as migrações de cada instância e recarrega os plists
 de `launchd/` da instância em `~/Library/LaunchAgents/` (bootout e bootstrap). Nenhuma rodada dispara
 na hora, a não ser com `--kickstart`. Tempo medido às 16h43 de 22/10/2026, com as dependências já
@@ -57,7 +57,7 @@ gravar. Nunca imprime o valor. Sai 1 quando falta algum. Leva 2 segundos.
 
 ## O batimento não gravou
 
-A visão `heartbeat` não mostra uma `ultima_ok` de hoje para o job `vazio` (ela é calculada das linhas de `runs`, então confira também `SELECT * FROM runs ORDER BY id DESC LIMIT 5`). Desde 11/11/2026 quem bate é a nuvem: o
+A visão `heartbeat` não mostra uma `ultima_ok` de hoje para o job `vazio` (ela é calculada das linhas de `historico_de_execucao_dos_programas_com_custo_e_erro`, então confira também `SELECT * FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 5`). Desde 11/11/2026 quem bate é a nuvem: o
 agendamento `contato-venda-batimento` da AWS (EventBridge Scheduler, us-east-1, `cron(50 6 * * ? *)` no fuso
 America/Sao_Paulo) chama a Lambda `contato-venda-banco` com `{"op":"batimento"}`. Confira o agendamento com
 `aws scheduler get-schedule --name contato-venda-batimento --region us-east-1` (a linha `State`) e o log com
@@ -118,7 +118,7 @@ atualiza sem duplicar.
    vêm com `--fonte tse --uf BR`, nas duas instâncias: a venda guarda os dois eleitos (v0.5.4), e o partido também o
    não eleito.
 
-Para conferir, as contagens saem na tela de cada fonte e ficam em `meta` (`ibge.municipios_lidos`,
+Para conferir, as contagens saem na tela de cada fonte e ficam em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` (`ibge.municipios_lidos`,
 `receita.orgaos_lidos`, `tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `tse_2022.candidatos_lidos`,
 `tse_2022.links_lidos`, `sapl.vereadores_lidos`). O que o TSE
 publica e não cabe numa porta (TikTok, YouTube, X, site próprio, link de compartilhamento do Facebook, `wa.me/qr`) é
@@ -185,16 +185,16 @@ A escrever junto com o laço de tentativa. O sinal é `mensagem` no estado `fila
 ## Ler o log de uma rodada
 
 A escrever junto com o log estruturado (engenharia 3.5). O caminho será
-`logs/<instancia>/<job>/<aaaa-mm-dd>.jsonl`, uma linha JSON por evento, e a tabela `runs` tem o
+`logs/<instancia>/<job>/<aaaa-mm-dd>.jsonl`, uma linha JSON por evento, e a tabela `historico_de_execucao_dos_programas_com_custo_e_erro` tem o
 resumo de cada rodada.
 
 ## Rodar uma rodada à mão
 
 Em primeiro plano, com o venv ativo: `python -m contato.jobs.<nome> --instancia venda` (hoje só
 `vazio`). Pelo mesmo caminho do launchd, com trava, limite de tempo e log:
-`bash scripts/rodada.sh vazio venda`. Com a pausa gravada em `meta` (`python -m contato.db pausar`), o job imprime o
+`bash scripts/rodada.sh vazio venda`. Com a pausa gravada em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` (`python -m contato.db pausar`), o job imprime o
 motivo e sai com código 0 sem gravar nada. Código 3 é a guarda recusando a instância (o motivo sai em
-stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `runs.erro`.
+stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `historico_de_execucao_dos_programas_com_custo_e_erro.erro`.
 
 ## Mudar o teto do dia
 
@@ -270,11 +270,11 @@ O que a operação aceita e o que ela recusa (`contato/consulta_livre.py`):
 | Só leitura | A transação é aberta como só de leitura e termina sempre em `ROLLBACK`. O Postgres recusa `INSERT`, `UPDATE` e `DELETE` escondidos num `WITH`, e o `SELECT ... INTO` |
 | Limite de 10 segundos | O banco cancela a consulta, e a resposta vem com `"ok": false` e o texto `statement timeout`. A função inteira tem 15 segundos |
 | Limite de 500 linhas | A resposta traz as 500 primeiras e `"cortada": true`. Para ver o resto, agregue (`count`, `GROUP BY`) ou pagine com `WHERE` numa coluna ordenada |
-| Visão `destino` fora da consulta | Recusada quando a palavra `destino` aparece no texto, mesmo dentro de aspas. As tabelas `pessoa` e `porta` (dado pessoal) entram na leitura desde 11/12/2026, por decisão do Ramon. O que vem delas (nome, telefone, e-mail) não vai para arquivo nem para relatório, só a contagem |
+| Visão `destino` fora da consulta | Recusada quando a palavra `destino` aparece no texto, mesmo dentro de aspas. As tabelas `pessoa` e `forma_de_contato` (dado pessoal) entram na leitura desde 11/12/2026, por decisão do Ramon. O que vem delas (nome, telefone, e-mail) não vai para arquivo nem para relatório, só a contagem |
 | Funções que rodam SQL montado, travam o banco ou mexem na sessão | Recusadas pelo nome: toda `pg_*` fora das de medida (`pg_total_relation_size`, `pg_size_pretty` e parecidas), `set_config`, `nextval`, as `*_to_xml`, `ts_stat` e `dblink` |
 
-Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo) e `SELECT * FROM destino`
-(visão fora da consulta). A `destino` mostra uma linha por canal de contato da tabela `porta`, com a pessoa dona, o
+Exemplos de consulta recusada: `SELECT 1; DELETE FROM historico_de_execucao_dos_programas_com_custo_e_erro` (comando duplo) e `SELECT * FROM destino`
+(visão fora da consulta). A `destino` mostra uma linha por canal de contato da tabela `forma_de_contato`, com a pessoa dona, o
 órgão e a cidade ao lado, e continua fora até decisão do Ramon.
 
 Consulta na `publicacao` inteira precisa de filtro numa coluna com índice. A tabela tem mais de 2,2 milhões de
@@ -282,12 +282,12 @@ linhas, e a consulta que varre todas elas passa dos 10 segundos: em 11/12/2026 u
 foi cancelado pelo limite, e a contagem por etapa do exemplo acima levou uns 7 segundos. As colunas com índice são
 o par `fonte` e `chave_origem` (a chave da tabela), `fonte` com `chave_compra`, `fonte` com `etapa` e
 `publicada_em`, `cnpj_orgao`, `ibge`, `vigencia_fim`, e `etapa` com `tipo`. A consulta que parte de uma tabela pequena
-e chega à `publicacao` pela chave também cabe no limite. Esta, que parte das 4.197 linhas da `publicacao_produto`,
+e chega à `publicacao` pela chave também cabe no limite. Esta, que parte das 4.197 linhas da `contrato_potencial`,
 respondeu em menos de 2 segundos em 11/12/2026:
 
 ```sql
 SELECT count(*) AS marcas, count(p.conferida_em) AS de_contrato_conferido
-FROM publicacao_produto pp
+FROM contrato_potencial pp
 JOIN publicacao p ON p.fonte = pp.fonte AND p.chave_origem = pp.chave_origem
 ```
 
@@ -307,8 +307,8 @@ pacote novo da função do banco. Nenhum comando de administrador entra nesse ca
 `github-publica-captacao` já chama a função da migração desde 08/12/2026.
 
 A resposta certa, que aparece no log e no resumo da rodada de publicação, traz `"ok": true`, `"membro":
-"contato_lambda"`, a lista `leitura` com as 10 tabelas (`leitura_fonte`, `meta`, `municipio`, `orgao`, `pessoa`,
-`porta`, `publicacao`, `publicacao_produto`, `runs` e `schema_version`) e as 2 visões (`calendario_cidade` e
+"contato_lambda"`, a lista `leitura` com as 10 tabelas (`progresso_da_leitura_por_data_e_fonte`, `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`, `municipio`, `orgao`, `pessoa`,
+`forma_de_contato`, `publicacao`, `contrato_potencial`, `historico_de_execucao_dos_programas_com_custo_e_erro` e `schema_version`) e as 2 visões (`calendario_cidade` e
 `heartbeat`) que o papel lê, e `"fora": ["destino"]`. O campo `criado` vem `true` só na publicação em que o papel
 nasce. Cada publicação refaz as concessões do zero: a tabela nova entra na leitura, e a que passar a ser bloqueada
 sai. A publicação fica vermelha quando a resposta vem com `"ok": false` ou quando a visão `destino` aparece na

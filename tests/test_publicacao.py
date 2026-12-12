@@ -126,7 +126,7 @@ def test_leituras_gravar_conta_o_dia_no_banco_e_guarda_a_primeira_leitura(na_ban
     assert [linha["dia"] for linha in r["resultado"]["leituras"]] == ["2026-11-14"]
     r = banco.handler({"op": "leituras.ler", "fonte": "pncp", "lista": "compra/8", "desde": "2026-11-01"}, None)
     assert [linha["dia"] for linha in r["resultado"]["leituras"]] == ["2026-11-13", "2026-11-14"]
-    assert quantas(na_banco, "leitura_fonte") == 2
+    assert quantas(na_banco, "progresso_da_leitura_por_data_e_fonte") == 2
 
 
 @pytest.mark.parametrize("pedido", [
@@ -141,7 +141,7 @@ def test_leituras_gravar_conta_o_dia_no_banco_e_guarda_a_primeira_leitura(na_ban
 def test_pedido_fora_do_formato_e_recusado_sem_gravar(na_banco, pedido):
     r = banco.handler(pedido, None)
     assert r["ok"] is False, r
-    assert quantas(na_banco, "publicacao") == 0 and quantas(na_banco, "leitura_fonte") == 0
+    assert quantas(na_banco, "publicacao") == 0 and quantas(na_banco, "progresso_da_leitura_por_data_e_fonte") == 0
 
 
 def test_o_leitor_manda_os_campos_que_o_banco_confere_e_a_permissao_cobre_as_tabelas_novas():
@@ -149,7 +149,7 @@ def test_o_leitor_manda_os_campos_que_o_banco_confere_e_a_permissao_cobre_as_tab
     assert set(LINHA) == set(publicacao.CAMPOS) - {"chave_compra", "link_fonte", "tipo"}
     assert set(LEITURA) == set(publicacao.CAMPOS_LEITURA)
     assert {"publicacoes.gravar", "leituras.gravar", "leituras.ler"} <= set(banco.OPERACOES)
-    assert {"publicacao", "leitura_fonte"} <= set(permissoes.ESCRITA)
+    assert {"publicacao", "progresso_da_leitura_por_data_e_fonte"} <= set(permissoes.ESCRITA)
 
 
 # ---------- o laço: a gravação, o registro e a releitura ----------

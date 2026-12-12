@@ -770,11 +770,11 @@ def test_gravar_escreve_orgao_pessoa_e_portas_e_roda_de_novo_sem_duplicar(abrir_
     assert len(pessoas) == 1 and pessoas[0][0] == cnpj and pessoas[0][1] is None and pessoas[0][5] == "portal"
     assert (pessoas[0][2], pessoas[0][3], pessoas[0][4]) == ("Pedro Alves Lima", "Saúde", "secretario")
     assert pessoas[0][6] == comum.tse.BASE_LEGAL_VENDA if hasattr(comum, "tse") else pessoas[0][6]
-    do_orgao = con.execute("SELECT canal, endereco, setor FROM porta WHERE cnpj_orgao = %s AND origem = 'site_prefeitura' "
+    do_orgao = con.execute("SELECT canal, endereco, setor FROM forma_de_contato WHERE cnpj_orgao = %s AND origem = 'site_prefeitura' "
                            "ORDER BY canal, endereco", (cnpj,)).fetchall()
     assert [tuple(x) for x in do_orgao] == [("email", "contato@abaete.mg.gov.br", "atendimento"),
                                             ("telefone", "3734511000", "atendimento")]
-    da_pessoa = con.execute("SELECT canal, endereco FROM porta WHERE pessoa_id IN (SELECT id FROM pessoa WHERE fonte = 'portal') "
+    da_pessoa = con.execute("SELECT canal, endereco FROM forma_de_contato WHERE pessoa_id IN (SELECT id FROM pessoa WHERE fonte = 'portal') "
                             "ORDER BY canal").fetchall()
     assert [tuple(x) for x in da_pessoa] == [("email", "saude@abaete.mg.gov.br"), ("telefone", "3734511111")]
 
@@ -783,11 +783,11 @@ def test_gravar_deixa_a_porta_de_outra_origem_como_estava(abrir_banco):
     con = abrir_banco("venda")
     cnpj = _cnpj_de(con, "Abaeté")
     with db.escrever(con):
-        con.execute("INSERT INTO porta (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
+        con.execute("INSERT INTO forma_de_contato (cnpj_orgao, canal, endereco, setor, origem, fonte_url, lido_em) "
                     "VALUES (%s, 'email', 'contato@abaete.mg.gov.br', 'institucional', 'receita', 'u', '2026-10-01T00:00:00')", (cnpj,))
     contagem = pp.gravar(con, cnpj, _leitura_pronta())
     assert contagem["portas_de_outra_origem"] == 1
-    linha = con.execute("SELECT origem, setor FROM porta WHERE cnpj_orgao = %s AND endereco = 'contato@abaete.mg.gov.br'", (cnpj,)).fetchone()
+    linha = con.execute("SELECT origem, setor FROM forma_de_contato WHERE cnpj_orgao = %s AND endereco = 'contato@abaete.mg.gov.br'", (cnpj,)).fetchone()
     assert tuple(linha) == ("receita", "institucional")
 
 
@@ -823,7 +823,7 @@ def test_levantar_conta_grava_e_marca(abrir_banco):
     assert resultado["nao_abriram"].get("dns") == 1 and resultado["nao_abriram"].get("erro_do_leitor") == 1
     assert resultado["pessoas"] == 1 and resultado["portas_telefone"] == 2 and resultado["com_horario"] == 1
     assert pp.bloqueado_antes(con, _cnpj_de(con, "Abadia dos Dourados")).endswith(" 403")
-    assert con.execute("SELECT valor FROM meta WHERE chave = 'portal_prefeitura.ultima_data'").fetchone() or True
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'portal_prefeitura.ultima_data'").fetchone() or True
     # segunda rodada: a que gravou o site e a que bloqueou ficam de fora
     de_novo = pp.levantar(con, "venda", "x", rede=rede, leitor=leitor, usar_modelo=False)
     assert de_novo["ja_lidos"] == 1 and de_novo["bloqueados_antes"] == 1 and de_novo["abriram"] == 0
@@ -892,7 +892,7 @@ def test_no_fim_da_fila_do_portal_a_tentativa_mais_antiga_vem_primeiro_e_o_bloqu
     cnpj_1, cnpj_2, cnpj_3, cnpj_4 = sorted(alvo)
     with pp.db.escrever(con):
         for cnpj, valor in ((cnpj_1, "2026-11-17 dns"), (cnpj_2, "2026-11-16 dns"), (cnpj_4, "2026-11-15 erro_do_leitor")):
-            con.execute("INSERT INTO meta (chave, valor) VALUES (%s, %s)", (f"portal_prefeitura.tentativa.{cnpj}", valor))
+            con.execute("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s)", (f"portal_prefeitura.tentativa.{cnpj}", valor))
     pp.gravar_bloqueio(con, cnpj_3, "403")  # a que bloqueou continua fora da fila, com a marca dela
     chamadas: list[str] = []
     leitor = _leitor_que_anota({alvo[cnpj][0]: _nao_abre(alvo[cnpj][0]) for cnpj in alvo}, chamadas)

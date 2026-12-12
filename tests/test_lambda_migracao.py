@@ -81,11 +81,11 @@ def test_migrar_aplica_o_que_falta_e_concede_as_permissoes_da_carga(na_migracao,
     resultado = resposta["resultado"]
     assert (resultado["versao_antes"], resultado["versao"]) == (5, ultima)
     assert resultado["aplicadas"] == list(range(6, ultima + 1))
-    assert {"publicacao", "leitura_fonte"} <= set(resultado["tabelas"])
+    assert {"publicacao", "progresso_da_leitura_por_data_e_fonte"} <= set(resultado["tabelas"])
     assert f"SELECT, INSERT, UPDATE em {esquema}.publicacao" in resultado["permissoes"]
     admin = psycopg.connect(na_migracao, autocommit=True)
     pode = admin.execute(
-        "SELECT has_table_privilege(%s, %s, 'INSERT')", (papel, f"{esquema}.leitura_fonte")
+        "SELECT has_table_privilege(%s, %s, 'INSERT')", (papel, f"{esquema}.progresso_da_leitura_por_data_e_fonte")
     ).fetchone()[0]
     admin.close()
     assert pode is True

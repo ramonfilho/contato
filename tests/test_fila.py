@@ -127,7 +127,7 @@ def _eleito(con, papel: str = "governador", pessoa_id: int = 9, porta_id: int = 
     with db.escrever(con):
         con.execute("INSERT INTO pessoa (id, uf, nome, papel_publico, fonte) VALUES (%s, 'MG', 'Exemplo', %s, 'tse_2022')",
                     (pessoa_id, papel))
-        con.execute("INSERT INTO porta (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, 'email', %s, 'tse_2022')",
+        con.execute("INSERT INTO forma_de_contato (id, pessoa_id, canal, endereco, origem) VALUES (%s, %s, 'email', %s, 'tse_2022')",
                     (porta_id, pessoa_id, f"exemplo{porta_id}@exemplo.com.br"))
 
 
