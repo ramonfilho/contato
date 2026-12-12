@@ -51,7 +51,7 @@ def test_o_papel_le_as_10_tabelas_e_fica_sem_a_visao_destino(con, papeis):
     primeira = permissoes.aplicar_consulta(con, membro, papel=consulta, esquema=esquema_de(con))
     assert primeira["criado"] is True and primeira["papel"] == consulta and primeira["membro"] == membro
     assert primeira["fora"] == ["destino"]
-    # As 11 tabelas (10 da migração 0013, com pessoa e porta desde 11/12/2026, e a do Tribunal desde a 0015), e as 2
+    # As 11 tabelas (10 da migração 0013, com pessoa e porta desde 11/12/2026, e a do Tribunal desde a 0018), e as 2
     # visões fora a destino. Os nomes antigos das cinco tabelas da migração 0014 entram como visão, até a migração que
     # os apaga.
     assert primeira["leitura"] == sorted([

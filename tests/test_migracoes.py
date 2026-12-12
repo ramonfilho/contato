@@ -399,7 +399,7 @@ NOMES_DA_0014 = {
     "meta": "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
 }
 VOLTA_DA_0014 = db.PASTA_MIGRACOES / "volta" / "0014_nomes_das_tabelas.sql"
-VOLTA_DA_0015 = db.PASTA_MIGRACOES / "volta" / "0015_contrato_do_tribunal_de_contas_de_minas.sql"
+VOLTA_DA_0018 = db.PASTA_MIGRACOES / "volta" / "0018_contrato_do_tribunal_de_contas_de_minas.sql"
 
 
 def _retrato(con, tabelas, papel):
@@ -502,8 +502,8 @@ def test_migracao_0014_vai_e_volta_sem_tocar_em_nenhuma_linha_e_o_nome_antigo_co
     assert db.instancia_do_banco(con) == "venda"
     com_as_gravacoes = _retrato(con, novas, papel)["linhas"]
 
-    # A volta. A 0015 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0014.
-    _roda_o_arquivo(con, VOLTA_DA_0015)
+    # A volta. A 0018 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0014.
+    _roda_o_arquivo(con, VOLTA_DA_0018)
     assert "contrato_do_tribunal_de_contas_de_minas" not in db.tabelas(con)
     _roda_o_arquivo(con, VOLTA_DA_0014)
     assert db.tabelas(con) == tabelas_antes and db.visoes(con) == visoes_antes

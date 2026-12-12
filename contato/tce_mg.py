@@ -1,4 +1,4 @@
-"""Os contratos do arquivo do Tribunal de Contas de Minas, na nuvem (migração 0015, 12/12/2026).
+"""Os contratos do arquivo do Tribunal de Contas de Minas, na nuvem (migração 0018, 12/12/2026).
 
 Entrada: a pasta de um download do Tribunal (contato/jobs/tce_download.py), no Mac (~/sistemas/venda/tce_mg/dt=AAAA-MM-DD/)
 ou no S3 (s3://carga-mapa-<conta>/bruto/tce_mg/dt=AAAA-MM-DD/), com o manifesto.json e os pacotes

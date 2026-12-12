@@ -15,7 +15,7 @@ TABELAS_DO_DESENHO = {
     "historico_de_execucao_dos_programas_com_custo_e_erro",  # as 10 tabelas vazias do envio saíram na migração 0012
     "publicacao", "progresso_da_leitura_por_data_e_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
     "contrato_potencial",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
-    "contrato_do_tribunal_de_contas_de_minas",  # migração 0015 (12/12/2026): os contratos do arquivo do Tribunal de Contas de Minas
+    "contrato_do_tribunal_de_contas_de_minas",  # migração 0018 (12/12/2026): os contratos do arquivo do Tribunal de Contas de Minas
 }
 # Os cinco últimos são os nomes antigos das tabelas que a migração 0014 (11/12/2026) renomeou. Eles ficam como visão
 # de uma tabela só até o programa instalado no Mac e os programas de fora do repositório serem trocados.

@@ -29,7 +29,7 @@ from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 # migração 0006, de 08/12/2026, que o mesmo laço grava. A 0006 precisa estar aplicada antes de este programa rodar.
 # contrato_potencial: a marca de produto da migração 0008, que a Lambda banco grava junto com a publicação.
 # A conferência de prorrogação mora em 5 colunas da publicacao desde a migração 0013, de 11/12/2026.
-# contrato_do_tribunal_de_contas_de_minas: os contratos do arquivo do Tribunal (migração 0015, 12/12/2026), que a
+# contrato_do_tribunal_de_contas_de_minas: os contratos do arquivo do Tribunal (migração 0018, 12/12/2026), que a
 # operação contratos_do_tribunal.gravar da Lambda banco grava e a comparação com o Portal atualiza.
 ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
            "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial",

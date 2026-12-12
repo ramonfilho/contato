@@ -68,7 +68,7 @@ As vinte e duas operações:
    "linhas": [[...]], "total": n, "cortada": true ou false, "tabelas_lidas": [...]}.
 23- contratos_do_tribunal.gravar: {"contratos": [...], "cidades_fechadas": [...]}, os contratos lidos do arquivo do
    Tribunal de Contas de Minas (contato/tce_mg.py), até 500 por pedido, numa transação, na tabela
-   contrato_do_tribunal_de_contas_de_minas (migração 0015). O CNPJ do órgão é preenchido pela tabela orgao, e cada
+   contrato_do_tribunal_de_contas_de_minas (migração 0018). O CNPJ do órgão é preenchido pela tabela orgao, e cada
    cidade fechada vira uma linha de progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço
    = IBGE). O resultado é {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}.
 24- contratos_do_tribunal.comparar_com_o_portal: {"depois_de": ..., "limite": n, "refazer": false}, os três opcionais.

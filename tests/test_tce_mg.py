@@ -1,4 +1,4 @@
-"""Os contratos do Tribunal de Contas de Minas na nuvem (contato/tce_mg.py, migração 0015, 12/12/2026).
+"""Os contratos do Tribunal de Contas de Minas na nuvem (contato/tce_mg.py, migração 0018, 12/12/2026).
 
 A fixture em tests/fixtures/tce_mg/dt=2026-12-11/ é um recorte do download real de 11/12/2026: a cidade de Natércia
 (3144409) com 6 linhas de contrato (5 contratos, um declarado duas vezes), 1 aditivo, 1 rescisão, 6 contratados (um
