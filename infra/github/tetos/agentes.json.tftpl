@@ -28,6 +28,23 @@
       "Condition": {"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}}
     },
     {
+      "Sid": "CotaDoBedrockLerEPedir",
+      "Effect": "Allow",
+      "Action": ["servicequotas:GetServiceQuota", "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota", "servicequotas:RequestServiceQuotaIncrease"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"servicequotas:service": "bedrock"}}
+    },
+    {
+      "Sid": "CotaDeQualquerServicoSoLer",
+      "Effect": "Allow",
+      "Action": [
+        "servicequotas:ListServices", "servicequotas:ListServiceQuotas", "servicequotas:ListAWSDefaultServiceQuotas",
+        "servicequotas:GetAWSDefaultServiceQuota", "servicequotas:GetRequestedServiceQuotaChange",
+        "servicequotas:ListRequestedServiceQuotaChangeHistory"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "NuncaUsuariosChavesCobrancaEnvio",
       "Effect": "Deny",
       "Action": [

@@ -21,7 +21,7 @@ CARGA = RAIZ / "carga_mapa" / "terraform"
 LIMITE_DA_AWS = 6144
 # Nomes entre aspas com dois-pontos que são chave de condição ou ação de confiança, e não ação de política.
 NAO_SAO_ACAO = {"iam:PolicyARN", "iam:PassedToService", "iam:PermissionsBoundary", "bedrock:InferenceProfileArn",
-                "s3:prefix", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"}
+                "servicequotas:service", "s3:prefix", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"}
 
 
 def teto(nome: str) -> dict:
@@ -122,6 +122,25 @@ def test_a_loja_da_aws_so_entra_no_teto_dos_agentes_e_so_pelo_bedrock():
     assert sorted(blocos[0]["Action"]) == ["aws-marketplace:Subscribe", "aws-marketplace:Unsubscribe",
                                            "aws-marketplace:ViewSubscriptions"]
     assert blocos[0]["Condition"] == {"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}}
+
+
+def test_a_cota_so_entra_no_teto_dos_agentes_e_o_pedido_de_aumento_so_do_bedrock():
+    """O Service Quotas (a cota de cada serviço na conta) fica só no teto dos agentes: o pedido de aumento preso ao
+    serviço bedrock, e as leituras que não aceitam essa chave numa declaração só de leitura, sem condição."""
+    for nome in ("publicacao", "servicos"):
+        assert not [acao for acao in liberadas(teto(nome)) if acao.startswith("servicequotas:")], nome
+    blocos = [bloco for bloco in teto("agentes")["Statement"]
+              if bloco["Effect"] == "Allow" and any(acao.startswith("servicequotas:") for acao in lista(bloco["Action"]))]
+    assert sorted(bloco["Sid"] for bloco in blocos) == ["CotaDeQualquerServicoSoLer", "CotaDoBedrockLerEPedir"]
+    pede, le = (next(bloco for bloco in blocos if bloco["Sid"] == sid)
+                for sid in ("CotaDoBedrockLerEPedir", "CotaDeQualquerServicoSoLer"))
+    assert sorted(pede["Action"]) == ["servicequotas:GetServiceQuota",
+                                      "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota",
+                                      "servicequotas:RequestServiceQuotaIncrease"]
+    assert pede["Condition"] == {"StringEquals": {"servicequotas:service": "bedrock"}}
+    assert len(le["Action"]) == 6 and "Condition" not in le
+    assert all(re.fullmatch(r"servicequotas:(List|Get)[A-Za-z]+", acao) for acao in le["Action"])
+    assert not any("RequestServiceQuotaIncrease" in acao for acao in le["Action"])
 
 
 def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
