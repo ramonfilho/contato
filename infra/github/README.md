@@ -150,7 +150,7 @@ permissão passa por PR, CI e publicação.
 | Teto | Em quem fica | O que deixa | O que veda |
 |---|---|---|---|
 | `captacao-teto-da-publicacao` | O papel `github-publica-captacao` | Os serviços que a captação usa (funções, relógio, regras de evento, tópico de aviso, bucket, registro, alarme, contêiner, imagem, Glue, Airflow, chamada ao modelo de linguagem e papéis e políticas do projeto), em recurso com nome `carga-mapa-*`, `contato-*` ou `captacao-*`. | Criar ou mudar usuário, chave de acesso, senha, grupo e provedor de login. Faturamento, banco (RDS) e rede, que nem entram na lista. Mudar a própria confiança, tirar um teto ou escrever nos tetos. Escrever política em papel ou em usuário que não tenha teto. |
-| `captacao-teto-dos-servicos` | Os 7 papéis `carga-mapa-*` (no `carga_mapa/terraform`) | O que uma peça da carga faz quando roda: registro, bucket, chamar função, ler parâmetro, rodar tarefa e job, publicar aviso, interface de rede da função e chamada ao modelo de linguagem. | Qualquer escrita no IAM. Entregar a um serviço um papel de fora do projeto. |
+| `captacao-teto-dos-servicos` | Os 9 papéis `carga-mapa-*` (no `carga_mapa/terraform`) | O que uma peça da carga faz quando roda: registro, bucket, chamar função, ler parâmetro, rodar tarefa e job, publicar aviso, interface de rede da função, chamada ao modelo de linguagem e, desde 12/12/2026, o pedido e a parada do trabalho em lote do modelo (seção "O lote do modelo de linguagem"). | Qualquer escrita no IAM. Entregar a um serviço um papel de fora do projeto. |
 | `captacao-teto-dos-agentes` | O usuário `agentes-captacao` | O que o perfil já fazia em 11/12/2026, mais a leitura das peças da carga, a chamada ao modelo de linguagem, o disparo da carga (tarefa, job e fluxo) e, desde 12/12/2026, a assinatura de modelo na loja da AWS, só quando o pedido chega pelo Bedrock, e a leitura e o pedido de aumento da cota do Bedrock no Service Quotas (o pedido preso ao Bedrock, e as leituras de qualquer serviço). | Usuário, chave, senha, faturamento e envio de e-mail, como a política antiga dele já vedava. Qualquer escrita no IAM. |
 
 O que muda na prática:
@@ -178,6 +178,38 @@ O plano esperado tem 1 recurso a importar (o usuário `agentes-captacao`), 5 a c
 pede o "yes" antes de aplicar. Plano diferente disso: responder "no" e devolver a saída à sessão.
 
 Esse comando foi rodado em 11/12/2026 às 21:36.
+
+## O lote do modelo de linguagem: o teto dos serviços (12/12/2026)
+
+A passada mensal que classifica os contratos novos roda pelo lote do Bedrock (o trabalho em lote), porque a chamada sob
+demanda ao Claude Haiku 4.5 tem cota 0 de tokens por dia na conta. O `carga_mapa/terraform/lote_modelo.tf` declara o
+papel que o Bedrock assume (`carga-mapa-lote-modelo-bedrock`), as pastas `modelo/entrada/` e `modelo/saida/` do bucket de
+dados e a função `carga-mapa-lote-modelo`, que pede o trabalho. Os dois papéis novos levam o teto dos serviços, como
+todo papel da carga.
+
+O pedido do trabalho (`bedrock:CreateModelInvocationJob`) e a parada dele (`bedrock:StopModelInvocationJob`) não
+estavam na lista do teto dos serviços, que só tinha `bedrock:InvokeModel*`, `bedrock:Get*` e `bedrock:List*`. Sem
+elas a AWS corta as duas ações da função, mesmo com a política dela. O teto dos serviços ganhou as duas, e nada mais:
+a leitura (`GetModelInvocationJob`) e a lista (`ListModelInvocationJobs`) já cabiam no `Get*` e no `List*`, e a entrega
+do papel ao Bedrock (`iam:PassRole`) já cabia no teto, presa aos papéis `carga-mapa-*` e `contato-*`. O teto dos
+agentes e o da publicação não mudaram, e o perfil `agentes` continua sem pedir trabalho em lote.
+
+Subir o teto é ato do administrador, então o comando abaixo roda antes de esta PR ser publicada: publicada antes dele,
+a publicação para com acesso negado na mudança do teto. O comando aplica só o teto dos serviços (`-target`), para não
+desfazer nada que outra PR tenha publicado nesta pasta depois que a sala desta PR nasceu.
+
+```
+export AWS_PROFILE=ramon-admin && (aws sts get-caller-identity > /dev/null 2>&1 || aws login --remote --profile ramon-admin) && cd ~/contato.worktrees/bedrock-lote-modelo/infra/github && terraform init -input=false -backend-config="bucket=captacao-terraform-estado-205138673153" && terraform apply -target='aws_iam_policy.teto["servicos"]'
+```
+
+O plano esperado tem 1 recurso a mudar (o teto `captacao-teto-dos-servicos`, com uma versão nova que acrescenta as duas
+ações), nenhum a criar e nenhum a destruir, e o aviso de que o `-target` está valendo. O Terraform pede o "yes". Plano
+diferente disso: responder "no" e devolver a saída à sessão. Depois do comando, a publicação desta PR cria os dois
+papéis, a política de cada um, o grupo de log e a função, e nada disso pede o administrador.
+
+O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
+`terraform validate` passou no `carga_mapa/terraform`, e o `tests/test_teto_de_permissoes.py` confere que o teto
+dos serviços cabe no limite de 6.144 caracteres e libera toda ação que os papéis da carga usam.
 
 ## A assinatura do modelo de linguagem na loja da AWS (12/12/2026)
 

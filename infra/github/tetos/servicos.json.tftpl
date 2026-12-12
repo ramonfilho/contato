@@ -9,8 +9,8 @@
         "ecr:BatchCheckLayerAvailability", "ecs:*", "glue:*", "airflow-serverless:*", "sns:Publish", "events:*",
         "scheduler:*", "cloudwatch:*", "ec2:Describe*", "ec2:CreateNetworkInterface", "ec2:DeleteNetworkInterface",
         "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses", "ec2:CreateTags", "ec2:DeleteTags",
-        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*", "iam:PassRole", "iam:Get*", "iam:List*",
-        "sts:GetCallerIdentity"
+        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*", "bedrock:CreateModelInvocationJob",
+        "bedrock:StopModelInvocationJob", "iam:PassRole", "iam:Get*", "iam:List*", "sts:GetCallerIdentity"
       ],
       "Resource": "*"
     },
