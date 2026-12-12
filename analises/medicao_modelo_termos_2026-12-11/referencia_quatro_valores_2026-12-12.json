@@ -1,0 +1,29 @@
+{
+ "nota": "Ajuste do rótulo à mão (três valores) para a régua de quatro valores de 12/12/2026. 'servico': os contratos rotulados 'fora' que compram trabalho de pessoas no assunto do produto (leitura do agente em 12/12/2026, nos 95 rotulados 'fora', sem ver a categoria dada antes). 'produto': a regra do Ramon de 12/12/2026, 'Digitalização feita por empresa é justamente o papel zero.', aplicada ao contrato rotulado 'fora' de Assis.",
+ "servico": [
+  "redacao_legislativa|elaboração de proposições|1",
+  "redacao_legislativa|elaboração de proposições|2",
+  "redacao_legislativa|elaboração de proposições|3",
+  "redacao_legislativa|elaboração de proposições|4",
+  "papel_zero|digitalização de documentos|2",
+  "papel_zero|gestão documental|2",
+  "emendas|gestão de emendas|3",
+  "emendas|gestão de emendas|6",
+  "redes|monitoramento de redes sociais|3",
+  "redes|monitoramento de redes sociais|4",
+  "redes|monitoramento de redes sociais|5",
+  "redes|monitoramento de mídias sociais|1",
+  "redes|monitoramento de mídias sociais|2",
+  "redes|monitoramento de mídias sociais|3",
+  "redes|análise de sentimento|1",
+  "site|site institucional|2",
+  "site|portal institucional|3",
+  "site|portal institucional|9",
+  "gabinete|atividade parlamentar|1",
+  "gabinete|atividade parlamentar|4",
+  "gabinete|atividade parlamentar|6"
+ ],
+ "produto": [
+  "papel_zero|gestão documental|7"
+ ]
+}
