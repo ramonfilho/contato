@@ -5,15 +5,19 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 ## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
 
 - O filtro da Receita ganha a seleção pelo tipo jurídico (passo 0 de `contato/fontes/receita.py` e de
-  `carga_mapa/receita_spark.py`): o CNPJ com registro de consórcio público (1210 e 1228), ou com registro municipal
-  (1031, 1120, 1155, 1180, 1279, 1309 e 1333) e nome de água e esgoto, de previdência ou de consórcio, entra no alvo
-  mesmo fora da atividade 8411-6/00. O job do Glue recebe as listas em `--naturezas-municipais` e
-  `--naturezas-consorcio`, e vazio desliga a seleção. Os arquivos filtrados continuam iguais byte a byte nos dois
+  `carga_mapa/receita_spark.py`): o CNPJ com registro de consórcio público (1210 e 1228), com registro de associação
+  privada (3999) e nome de associação de municípios, ou com registro municipal (1031, 1120, 1155, 1180, 1279, 1309 e
+  1333) e nome de água e esgoto, de previdência, de consórcio ou de associação de municípios, entra no alvo mesmo fora
+  da atividade 8411-6/00. A agência reguladora intermunicipal fica fora pelo nome, mesmo com registro de consórcio. O job
+  do Glue recebe as listas em `--naturezas-municipais`, `--naturezas-consorcio` e `--naturezas-associacao`, e vazio
+  desliga a seleção. Os arquivos filtrados continuam iguais byte a byte nos dois
   filtros, e o resumo de cada parte ganha a contagem `alvo_pelo_tipo_juridico`.
-- A carga grava, para quem entra pela seleção, o tipo que o fez entrar (saae, rpps ou consorcio) e a anotação
+- A carga grava, para quem entra pela seleção, o tipo que o fez entrar (saae, rpps, consorcio ou
+  associacao_de_municipios) e a anotação
   `nome_e_registro_da_receita_discordam` (1 quando o nome e o registro da Receita discordam, 0 quando concordam). Quem
   entra pela atividade fica com o tipo de sempre e a anotação vazia. Na lista da medição de 11/12/2026
-  (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`) são 3.172 órgãos a mais, 507 com a anotação.
+  (`analises/contagens/conta_filtro_receita_por_tipo_juridico.py`) são 3.172 órgãos a mais, 507 com a anotação, sem
+  contar a associação de municípios com registro 3999, que a lista não traz.
 
 ## Sem tag, 12/12/2026 (branch orgaos-vindos-de-contrato)
 

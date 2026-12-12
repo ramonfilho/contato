@@ -31,6 +31,7 @@ def test_filtro_de_empresas_traz_so_os_basicos_pedidos(pasta_dados):
         ("SERVICO AUTONOMO DE AGUA E ESGOTO DE X", "1120", "saae"),
         ("SAAE DE X", "1120", "saae"),
         ("CONSORCIO INTERMUNICIPAL DE SAUDE", "1244", "consorcio"),
+        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "3999", "associacao_de_municipios"),  # alvo desde 12/12/2026
         ("AUTARQUIA MUNICIPAL DE TRANSITO", "1120", "autarquia"),
         ("SECRETARIA MUNICIPAL DE OBRAS", "1244", "outro"),
     ],
@@ -157,12 +158,17 @@ def test_cabecalho_exige_a_variavel_e_nao_a_imprime(monkeypatch):
         ("INSTITUTO DE PREVIDENCIA DE X", "1180", "rpps", 1),                     # previdência, órgão autônomo
         ("CONSORCIO INTERMUNICIPAL DE SAUDE", "1210", "consorcio", 0),            # registro e nome de consórcio
         ("CONSÓRCIO PÚBLICO DE RESÍDUOS", "1228", "consorcio", 0),
-        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "1210", "consorcio", 1),            # registro de consórcio, outro nome
+        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "1210", "associacao_de_municipios", 1),  # registro de consórcio, nome de associação
+        ("CONSORCIO PUBLICO DA ASSOCIACAO DOS MUNICIPIOS", "1210", "consorcio", 0),  # a palavra consórcio vale antes
+        ("AGENCIA REGULADORA INTERMUNICIPAL DO CONSORCIO X", "1210", None, None),  # a agência espera o Ramon (12/12/2026)
+        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "3999", "associacao_de_municipios", 0),  # registro e nome de associação
+        ("Associação Mineira de Municípios", "3999", "associacao_de_municipios", 0),
+        ("ASSOCIACAO COMERCIAL DE X", "3999", None, None),                        # associação que não é de municípios
         ("CONSELHO ESCOLAR DA ESCOLA X", "1228", "consorcio", 1),
         ("CONSORCIO INTERMUNICIPAL DE SAUDE", "1120", "consorcio", 1),            # nome de consórcio, registro comum
         ("CONSORCIO DE DESENVOLVIMENTO", "1333", "consorcio", 1),
         ("COMPANHIA DE AGUA E ESGOTO DE X", "1120", None, None),                  # a companhia espera (956)
-        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "1120", None, None),                # associação com registro comum fica fora
+        ("ASSOCIACAO DOS MUNICIPIOS DO VALE", "1120", "associacao_de_municipios", 1),  # associação com registro comum
         ("INSTITUTO DE PREVIDENCIA DO ESTADO", "1112", None, None),               # registro estadual fica fora
         ("SECRETARIA MUNICIPAL DE OBRAS", "1031", None, None),                    # registro municipal com outro nome
         ("MUNICIPIO DE X", "1244", None, None),                                   # a prefeitura não entra por aqui
@@ -188,13 +194,16 @@ CASOS_TIPO_JURIDICO = [
     ("18100004", "FUNDO DE PREVIDENCIA DOS SERVIDORES", "1333", "8430200", "02"),           # rpps, o fundo concorda
     ("18100005", "FUNDAÇÃO DE PREVIDÊNCIA DE ABADIA", "1155", "8430200", "02"),              # rpps, discordam
     ("18100006", "CONSORCIO INTERMUNICIPAL DE SAUDE", "1210", "8610101", "02"),              # consorcio, concordam
-    ("18100007", "ASSOCIACAO DOS MUNICIPIOS DO ALTO PARANAIBA", "1210", "9430800", "02"),    # consorcio, discordam
+    ("18100007", "ASSOCIACAO DOS MUNICIPIOS DO ALTO PARANAIBA", "1210", "9430800", "02"),    # associacao, discordam
     ("18100008", "CONSORCIO PUBLICO DE RESIDUOS", "1120", "3811400", "02"),                  # consorcio, discordam
     ("18100009", "COMPANHIA DE AGUA E ESGOTO DE ABADIA", "1120", "3600601", "02"),           # fora: companhia
     ("18100010", "INSTITUTO DE PREVIDENCIA DO ESTADO", "1112", "8430200", "02"),             # fora: estadual
     ("18100011", "SAAE DE ABADIA", "1120", "3600601", "08"),                                # fora: inativo
     ("18100012", "PREFEITURA MUNICIPAL DE ABADIA", "1244", "8411600", "02"),                 # pelo CNAE, como sempre
     ("18100013", "INSTITUTO DE PREVIDENCIA DE ABADIA", "1120", "8411600", "02"),             # pelo CNAE: não comparado
+    ("18100014", "ASSOCIACAO DOS MUNICIPIOS DO VALE DO RIO", "3999", "9430800", "02"),       # associacao, concordam
+    ("18100015", "ASSOCIACAO COMERCIAL DE ABADIA", "3999", "9430800", "02"),                 # fora: outra associação
+    ("18100016", "AGENCIA REGULADORA INTERMUNICIPAL DO CONSORCIO DO VALE", "1210", "3600601", "02"),  # fora: agência
 ]
 
 
@@ -220,13 +229,14 @@ def pasta_tipo_juridico(tmp_path_factory):
 
 def test_selecao_pelo_tipo_juridico_poe_no_alvo_quem_esta_fora_do_cnae(pasta_tipo_juridico):
     selecao = receita.selecionar_por_tipo_juridico(pasta_tipo_juridico)
-    assert sorted(selecao) == [f"181000{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 11, 13)]  # a 11 é inativa, a 13 está no CNAE
+    assert sorted(selecao) == [f"181000{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 14)]  # a 11 é inativa, a 13 está no CNAE
     assert selecao["18100005"] == ("FUNDAÇÃO DE PREVIDÊNCIA DE ABADIA", "1155", "rpps")
+    assert selecao["18100014"] == ("ASSOCIACAO DOS MUNICIPIOS DO VALE DO RIO", "3999", "associacao_de_municipios")
     resumo = json.loads((pasta_tipo_juridico / "receita" / "filtrado" / "resumo_MG.json").read_text(encoding="utf-8"))
-    assert resumo["estabelecimentos"]["0"] == {"linhas": 13, "uf": 13, "uf_ativas": 12, "alvo": 10, "linhas_com_erro": 0,
-                                               "alvo_pelo_tipo_juridico": 8}
+    assert resumo["estabelecimentos"]["0"] == {"linhas": 16, "uf": 16, "uf_ativas": 15, "alvo": 11, "linhas_com_erro": 0,
+                                               "alvo_pelo_tipo_juridico": 9}
     basicos = sorted(e["cnpj_basico"] for e in receita.ler_filtrados(pasta_tipo_juridico, "MG"))
-    assert basicos == [f"181000{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 12, 13)]
+    assert basicos == [f"181000{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14)]
     assert receita.ler_empresas_filtradas(pasta_tipo_juridico, "MG")["18100007"] == ("ASSOCIACAO DOS MUNICIPIOS DO ALTO PARANAIBA", "1210")
 
 
@@ -240,10 +250,11 @@ def orgaos_tipo_juridico(pasta_tipo_juridico):
 def test_montar_orgaos_da_o_tipo_e_a_anotacao_a_quem_entrou_pelo_tipo_juridico(orgaos_tipo_juridico):
     lista, descartes = orgaos_tipo_juridico
     por_basico = {o["cnpj"][:8]: o for o in lista}
-    assert len(lista) == 10 and descartes["lido_pelo_tipo_juridico"] == 8
+    assert len(lista) == 11 and descartes["lido_pelo_tipo_juridico"] == 9
     esperado = {"18100001": ("saae", 0), "18100002": ("saae", 1), "18100003": ("rpps", 0), "18100004": ("rpps", 0),
-                "18100005": ("rpps", 1), "18100006": ("consorcio", 0), "18100007": ("consorcio", 1), "18100008": ("consorcio", 1),
-                "18100012": ("prefeitura", None), "18100013": ("rpps", None)}
+                "18100005": ("rpps", 1), "18100006": ("consorcio", 0), "18100007": ("associacao_de_municipios", 1),
+                "18100008": ("consorcio", 1), "18100012": ("prefeitura", None), "18100013": ("rpps", None),
+                "18100014": ("associacao_de_municipios", 0)}
     assert {b: (o["tipo"], o["nome_e_registro_da_receita_discordam"]) for b, o in por_basico.items()} == esperado
     assert por_basico["18100005"]["razao"] == "FUNDAÇÃO DE PREVIDÊNCIA DE ABADIA"
     assert por_basico["18100001"]["portas"] == [("telefone", "3436981000"), ("email", "contato@18100001.mg.gov.br")]
@@ -254,14 +265,15 @@ def test_carregar_grava_a_anotacao_e_conta_quem_entrou_pelo_tipo_juridico(novo_b
     con = db.conectar("venda", novo_banco_url())
     ibge.carregar(con, ibge.ler_municipios("MG", pasta_dados))
     primeira = receita.carregar(con, lista, "2026-12")
-    assert primeira["orgao_pelo_tipo_juridico"] == 8
-    assert primeira["nome_e_registro_da_receita_discordam_1"] == 4 and primeira["nome_e_registro_da_receita_discordam_0"] == 4
-    assert primeira["orgao_saae"] == 2 and primeira["orgao_rpps"] == 4 and primeira["orgao_consorcio"] == 3
+    assert primeira["orgao_pelo_tipo_juridico"] == 9
+    assert primeira["nome_e_registro_da_receita_discordam_1"] == 4 and primeira["nome_e_registro_da_receita_discordam_0"] == 5
+    assert primeira["orgao_saae"] == 2 and primeira["orgao_rpps"] == 4 and primeira["orgao_consorcio"] == 2
+    assert primeira["orgao_associacao_de_municipios"] == 2
     linhas = con.execute("SELECT cnpj, tipo, nome_e_registro_da_receita_discordam, fonte FROM orgao ORDER BY cnpj").fetchall()
     assert [(linha["cnpj"][:8], linha["tipo"], linha["nome_e_registro_da_receita_discordam"]) for linha in linhas] == [
         ("18100001", "saae", 0), ("18100002", "saae", 1), ("18100003", "rpps", 0), ("18100004", "rpps", 0), ("18100005", "rpps", 1),
-        ("18100006", "consorcio", 0), ("18100007", "consorcio", 1), ("18100008", "consorcio", 1), ("18100012", "prefeitura", None),
-        ("18100013", "rpps", None)]
+        ("18100006", "consorcio", 0), ("18100007", "associacao_de_municipios", 1), ("18100008", "consorcio", 1),
+        ("18100012", "prefeitura", None), ("18100013", "rpps", None), ("18100014", "associacao_de_municipios", 0)]
     assert {linha["fonte"] for linha in linhas} == {"receita_2026-12"}
     # a anotação é regravada em cada carga, e rodar de novo dá o mesmo resultado
     assert receita.carregar(con, lista, "2026-12") == primeira

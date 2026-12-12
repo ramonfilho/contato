@@ -38,7 +38,9 @@ from pathlib import Path
 
 from contato import db
 from contato.fontes import comum
-from contato.orgao_vindo_do_contrato import AGUA_E_ESGOTO, CONSORCIO, ESFERA_MUNICIPAL, PREVIDENCIA, nome_limpo, tipo_pelo_nome
+from contato.orgao_vindo_do_contrato import (ASSOCIACAO_DE_MUNICIPIOS, AGUA_E_ESGOTO, CONSORCIO, ESFERA_MUNICIPAL, PREVIDENCIA,
+                                             nome_limpo, tipo_pelo_nome)
+from contato.orgao_vindo_do_contrato import _AGENCIA_REGULADORA  # a mesma exclusão da agência reguladora do contrato
 
 URL_BASE = "https://arquivos.receitafederal.gov.br/public.php/webdav/Dados/Cadastros/CNPJ/{mes}/{nome}.zip"
 VARIAVEL_COMPARTILHAMENTO = "CONTATO_RECEITA_COMPARTILHAMENTO"
@@ -59,10 +61,14 @@ NATUREZA_CAMARA = "1066"
 # ela publica: 1031 órgão público do Poder Executivo municipal, 1120 autarquia municipal, 1155 fundação pública de direito
 # público municipal, 1180 órgão público autônomo municipal, 1279 fundação pública de direito privado municipal, 1309 fundo
 # público da administração indireta municipal, 1333 fundo público da administração direta municipal, 1210 consórcio público
-# de direito público e 1228 consórcio público de direito privado. O registro estadual e federal fica de fora. O script do
-# Glue (carga_mapa/receita_spark.py) tem cópias destas listas, conferidas por teste.
+# de direito público e 1228 consórcio público de direito privado. O registro estadual e federal fica de fora. A associação
+# de municípios (3999, associação privada) entra só com o nome de associação de municípios, porque a 3999 é o registro de
+# toda associação privada do país (Ramon, 12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já
+# discutimos e já falamos que é alvo nosso"). O script do Glue (carga_mapa/receita_spark.py) tem cópias destas listas,
+# conferidas por teste.
 NATUREZAS_MUNICIPAIS = ("1031", "1120", "1155", "1180", "1279", "1309", "1333")
 NATUREZAS_CONSORCIO = ("1210", "1228")
+NATUREZAS_ASSOCIACAO = ("3999",)
 NATUREZA_AUTARQUIA_MUNICIPAL = "1120"
 NATUREZAS_FUNDO_MUNICIPAL = ("1309", "1333")
 # Municípios que a tabela de municípios da Receita escreve diferente do IBGE (achados na carga de 28/10/2026, 10 estabelecimentos).
@@ -161,16 +167,24 @@ def filtrar_empresas(zip_path: Path, basicos: set[str]) -> dict[str, tuple[str, 
 
 
 def tipo_pelo_tipo_juridico(razao: str, natureza: str, municipais: Iterable[str] = NATUREZAS_MUNICIPAIS,
-                            consorcios: Iterable[str] = NATUREZAS_CONSORCIO) -> str | None:
-    """O tipo que faz um CNPJ entrar no cadastro pelo registro da Receita, fora do CNAE alvo (12/12/2026): consorcio quando
-    o registro é de consórcio público, qualquer que seja o nome, e saae, rpps ou consorcio pelo nome (a regra larga de
-    tipo_pelo_nome, com a esfera municipal) quando o registro é municipal. None fica fora. A companhia de água, a
-    associação de municípios e a agência reguladora com registro municipal ficam fora pela própria regra de nome."""
+                            consorcios: Iterable[str] = NATUREZAS_CONSORCIO,
+                            associacoes: Iterable[str] = NATUREZAS_ASSOCIACAO) -> str | None:
+    """O tipo que faz um CNPJ entrar no cadastro pelo registro da Receita, fora do CNAE alvo (12/12/2026): com o registro
+    de consórcio público, consorcio qualquer que seja o nome, salvo o nome de associação de municípios (que é
+    associacao_de_municipios) e o de agência reguladora (que fica fora até o Ramon aprovar). Com o registro de associação
+    privada, associacao_de_municipios só pelo nome de associação de municípios. Com o registro municipal, saae, rpps,
+    consorcio ou associacao_de_municipios pelo nome (a regra larga de tipo_pelo_nome, com a esfera municipal). None fica
+    fora. A companhia de água e a agência reguladora ficam fora pela própria regra de nome."""
     natureza = natureza.strip()
+    pelo_nome = tipo_pelo_nome(razao, ESFERA_MUNICIPAL)
     if natureza in set(consorcios):
-        return CONSORCIO
+        if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS:
+            return ASSOCIACAO_DE_MUNICIPIOS
+        return None if _AGENCIA_REGULADORA.search(nome_limpo(razao)) else CONSORCIO
+    if natureza in set(associacoes):
+        return ASSOCIACAO_DE_MUNICIPIOS if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else None
     if natureza in set(municipais):
-        return tipo_pelo_nome(razao, ESFERA_MUNICIPAL)
+        return pelo_nome
     return None
 
 
@@ -178,11 +192,14 @@ def nome_e_registro_discordam(razao: str, natureza: str) -> int:
     """A anotação nome_e_registro_da_receita_discordam de quem entra pelo tipo jurídico: 0 quando o nome e o registro da
     Receita dizem o mesmo tipo, 1 quando discordam (decisão de 12/12/2026, entrada 959). Concordam o registro de consórcio
     com a palavra consórcio no nome, o nome de água com a autarquia municipal, e o nome de previdência com a autarquia
-    municipal ou com o fundo municipal (o fundo de previdência conta como instituto, entrada 956)."""
+    municipal ou com o fundo municipal (o fundo de previdência conta como instituto, entrada 956), e o nome de associação
+    de municípios com o registro de associação privada (3999)."""
     natureza = natureza.strip()
-    if natureza in NATUREZAS_CONSORCIO:
-        return 0 if "consorcio" in nome_limpo(razao) else 1
     pelo_nome = tipo_pelo_nome(razao, ESFERA_MUNICIPAL)
+    if natureza in NATUREZAS_CONSORCIO:
+        return 0 if pelo_nome == CONSORCIO else 1
+    if natureza in NATUREZAS_ASSOCIACAO:
+        return 0 if pelo_nome == ASSOCIACAO_DE_MUNICIPIOS else 1
     if pelo_nome == AGUA_E_ESGOTO and natureza == NATUREZA_AUTARQUIA_MUNICIPAL:
         return 0
     if pelo_nome == PREVIDENCIA and natureza in (NATUREZA_AUTARQUIA_MUNICIPAL, *NATUREZAS_FUNDO_MUNICIPAL):
@@ -191,15 +208,16 @@ def nome_e_registro_discordam(razao: str, natureza: str) -> int:
 
 
 def selecionar_empresas_por_tipo_juridico(zip_path: Path, municipais: Iterable[str] = NATUREZAS_MUNICIPAIS,
-                                          consorcios: Iterable[str] = NATUREZAS_CONSORCIO) -> dict[str, tuple[str, str, str]]:
+                                          consorcios: Iterable[str] = NATUREZAS_CONSORCIO,
+                                          associacoes: Iterable[str] = NATUREZAS_ASSOCIACAO) -> dict[str, tuple[str, str, str]]:
     """O passo 0: {cnpj_basico: (razao_social, natureza_juridica, tipo)} das empresas de um Empresas<n>.zip que entram pelo
-    tipo jurídico. Só as linhas com uma natureza da lista passam pela regra de nome."""
-    naturezas = set(municipais) | set(consorcios)
+    tipo jurídico. Só as linhas com uma natureza das listas passam pela regra de nome."""
+    naturezas = set(municipais) | set(consorcios) | set(associacoes)
     achados = {}
     for linha in _csv_do_zip(zip_path):
         if len(linha) >= 3 and linha[2].strip() in naturezas:
             razao, natureza = linha[1].strip(), linha[2].strip()
-            tipo = tipo_pelo_tipo_juridico(razao, natureza, municipais, consorcios)
+            tipo = tipo_pelo_tipo_juridico(razao, natureza, municipais, consorcios, associacoes)
             if tipo:
                 achados[linha[0]] = (razao, natureza, tipo)
     return achados
@@ -217,6 +235,8 @@ def classificar_tipo(razao: str, natureza: str = "", cnpj: str = "", prefeituras
         return "prefeitura"
     if "CONSORCIO" in r:
         return "consorcio"
+    if tipo_pelo_nome(razao, None) == ASSOCIACAO_DE_MUNICIPIOS:  # a associação de municípios na atividade alvo (12/12/2026)
+        return ASSOCIACAO_DE_MUNICIPIOS
     if natureza == NATUREZA_CAMARA or r.startswith(("CAMARA MUNICIPAL", "CAMARA DE VEREADORES")):
         return "camara"
     if "FUNDO" in r and "SAUDE" in r:
@@ -357,11 +377,13 @@ def ler_filtrados(pasta: Path, uf: str) -> Iterator[dict]:
 
 
 def selecionar_por_tipo_juridico(pasta: Path, municipais: Iterable[str] = NATUREZAS_MUNICIPAIS,
-                                 consorcios: Iterable[str] = NATUREZAS_CONSORCIO) -> dict[str, tuple[str, str, str]]:
+                                 consorcios: Iterable[str] = NATUREZAS_CONSORCIO,
+                                 associacoes: Iterable[str] = NATUREZAS_ASSOCIACAO) -> dict[str, tuple[str, str, str]]:
     """O passo 0 nas dez Empresas da pasta. A seleção não depende da UF, e um CNPJ básico selecionado em qualquer parte entra."""
     selecao: dict[str, tuple[str, str, str]] = {}
     for n in PARTES:
-        selecao.update(selecionar_empresas_por_tipo_juridico(pasta / "receita" / f"Empresas{n}.zip", municipais, consorcios))
+        selecao.update(selecionar_empresas_por_tipo_juridico(pasta / "receita" / f"Empresas{n}.zip", municipais, consorcios,
+                                                             associacoes))
     return selecao
 
 
