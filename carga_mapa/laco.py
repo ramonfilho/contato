@@ -268,6 +268,7 @@ class Lista:
     dias: int  # quantos dias para trás a conferência olha
     paginas: int  # o teto de páginas por rodada
     contratos: bool = False  # a lista de contratos grava só o bruto e a tabela publicacao, sem evento e sem compra
+    parcial: bool = False  # guarda o lote parcial quando o Portal cai no meio (ler_novos com parcial)
 
 
 def lista_de_compras(cfg: Config, modalidade: int) -> Lista:
@@ -277,12 +278,14 @@ def lista_de_compras(cfg: Config, modalidade: int) -> Lista:
 
 def lista_de_contratos(cfg: Config) -> Lista:
     return Lista(rota=pncp.ROTA_CONTRATOS, modalidade=0, nome=publicacao.LISTA_CONTRATOS,
-                 dias=DIAS_CONFERIDOS_CONTRATOS, paginas=cfg.paginas_contratos, contratos=True)
+                 dias=DIAS_CONFERIDOS_CONTRATOS, paginas=cfg.paginas_contratos, contratos=True, parcial=True)
 
 
 # A queda do Portal no meio da leitura (09/12/2026). A reserva diária e o robô de histórico guardam o lote parcial
 # (ler_novos com parcial) e tentam de novo a página que falhou, até TENTATIVAS_A_MAIS vezes, com uma pausa curta antes
 # de cada tentativa. O laço de 15 minutos não insiste, porque a rodada dele tem 600 s e a seguinte vem em 15 minutos.
+# Desde 12/12/2026 o leitor de hora em hora (rodar_outras_modalidades) guarda o lote parcial nos dias abertos e na
+# conferência dos 30 dias: a rodada seguinte continua da última página gravada, em vez de reler o dia inteiro.
 TENTATIVAS_A_MAIS = 2
 PAUSA_TENTATIVA_S = 20.0
 
@@ -353,13 +356,16 @@ def _despachar(cfg: Config, modalidade: int, dia: str, lido: dict, armazem, publ
 
 
 def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
-                     tem_tempo: Callable[[], bool] = lambda: True, banco=None) -> dict:
+                     tem_tempo: Callable[[], bool] = lambda: True, banco=None, parcial: bool = False) -> dict:
     """Uma modalidade: lê, guarda o bruto, publica os eventos, grava as publicações no banco e grava o cursor, nessa ordem.
 
     A rodada lê hoje, ontem e anteontem, cada dia a partir do seu cursor, e o teto de páginas vale para os três juntos.
     Sem o banco (a rodada local e a configuração sem CARGA_FUNCAO_BANCO ou sem CARGA_GRAVA_PUBLICACAO), nada vai para
     o banco. Com o banco, cada item vai para a tabela publicacao e cada dia lido vai para o registro de leitura, no
-    fim da rodada."""
+    fim da rodada.
+    Com parcial ligado (o leitor de hora em hora), o Portal que cai no meio de um dia não joga fora as páginas já
+    lidas: elas vão para o bruto, para o banco e para o cursor, o motivo sai em 'erro' e a rodada seguinte continua da
+    última página gravada. Sem avanço nenhum, e sempre que parcial está desligado, o erro sobe como pncp.FonteFora."""
     chave_e = arm.chave_estado(cfg.rota, modalidade)
     hoje = agora.strftime("%Y%m%d")
     dias = dias_da_rodada(agora)
@@ -373,7 +379,9 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
             break  # o teto chegou antes deste dia: a rodada seguinte continua daqui
         cursor = cursores.get(dia)
         lido = ler_novos(cliente, cfg.rota, dia, modalidade, cursor, uf=cfg.uf,
-                         paginas_max=cfg.paginas_max - resumo["paginas"], tem_tempo=tem_tempo)
+                         paginas_max=cfg.paginas_max - resumo["paginas"], tem_tempo=tem_tempo, parcial=parcial)
+        if lido["erro"]:
+            resumo["erro"] = f"dia {dia}: {lido['erro']}"  # o lote parcial é gravado abaixo, e o dia fica sem fim
         resumo["dias"].append(dia)
         resumo["paginas"] += lido["paginas"]
         resumo["novos"] += len(lido["novos"])
@@ -456,10 +464,11 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
             # com menos de 2 páginas a leitura só repetiria a página do cursor, sem andar
             while falta() >= 2 and tem_tempo():
                 try:
-                    # a lista de contratos guarda o lote parcial quando o Portal cai no meio (ler_novos com parcial)
+                    # a lista de contratos e as listas do leitor de hora em hora guardam o lote parcial quando o Portal
+                    # cai no meio (ler_novos com parcial)
                     lido = ler_novos(cliente, lista.rota, dia, lista.modalidade, estado["cursores"].get(iso), uf=cfg.uf,
                                      paginas_max=min(LOTE_RELEITURA, falta()), tem_tempo=tem_tempo,
-                                     parcial=lista.contratos)
+                                     parcial=lista.parcial)
                 except pncp.FonteFora:
                     falhou += 1  # a página falhou sem a leitura andar
                     if falhou > insistir or not tem_tempo():
@@ -750,9 +759,14 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
     do tempo da função, e a rodada seguinte continua dos cursores. A modalidade que ficou sem vez entra em 'sem_vez' e
     não é erro. Cada aviso vai para o arquivo bruto e para a tabela publicacao, com a marca de produto, e nada vai
     para a tabela compra nem vira o evento compra.aberta.
+    O Portal que cai no meio de um dia, nas duas voltas, não joga fora as páginas já lidas (o lote parcial de
+    ler_novos): elas são gravadas, o cursor fica na última página lida, o motivo sai em 'erro' no resumo da modalidade
+    e a rodada seguinte continua dali, em vez de reler o dia inteiro. Como na reserva, avançar sem fechar o dia não é
+    erro da rodada: só vira erro a modalidade em que a leitura não andou nenhuma página.
     Sai {'modalidades': [...], 'ordem': [...], 'sem_vez': [...], 'pedidos': n, 'publicacoes': n, 'erros': [...]}, com
     uma linha de JSON no log por modalidade em cada volta e uma linha da rodada no fim. O PNCP fora nos dias abertos de
-    uma modalidade e a Lambda banco que recusa a gravação viram erro da rodada, e as outras modalidades continuam."""
+    uma modalidade, sem nenhuma página lida, e a Lambda banco que recusa a gravação viram erro da rodada, e as outras
+    modalidades continuam."""
     if MODALIDADE_DO_LACO in cfg.modalidades:
         raise RuntimeError(f"a modalidade {MODALIDADE_DO_LACO} (dispensa) é do laço de 15 minutos e não entra neste leitor")
     cfg = replace(cfg, avisa_compra_aberta=False)
@@ -772,7 +786,7 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
             continue
         try:
             resumo = rodar_modalidade(replace(cfg, paginas_max=teto), modalidade, cliente, armazem, publicador, agora,
-                                      tem_tempo, banco)
+                                      tem_tempo, banco, parcial=True)
         except (pncp.FonteFora, compra.CompraNaoGravada) as erro:
             erros.append(f"modalidade {modalidade}: {erro}")
             registrar(json.dumps({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "erro": str(erro)},
@@ -788,7 +802,7 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
             continue
         try:
             releitura = reler_incompletos(cfg, modalidade, cliente, armazem, publicador, agora, tem_tempo, banco,
-                                          replace(lista_de_compras(cfg, modalidade), paginas=teto),
+                                          replace(lista_de_compras(cfg, modalidade), paginas=teto, parcial=True),
                                           insistir=TENTATIVAS_A_MAIS)
         except compra.CompraNaoGravada as erro:
             releitura = {"erro": str(erro)}

@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch leitor-pregao-lote-parcial)
+
+- O leitor de pregão, concorrência e inexigibilidade (`rodar_outras_modalidades`, a função de hora em hora) passa a
+  guardar o lote parcial quando o Portal cai no meio de um dia, nos dias abertos e na conferência dos 30 dias, pelo
+  mesmo `ler_novos(parcial=True)` da reserva e do robô de histórico. As páginas já lidas vão para o bruto, para a
+  tabela `publicacao` e para o cursor, o motivo sai em `erro` no resumo da modalidade, e a rodada seguinte continua
+  da última página gravada, em vez de reler o dia inteiro. Avançar sem fechar o dia não é erro da rodada, como na
+  reserva. Em 11/12/2026 às 05:49 a queda na página 2 do pregão eletrônico fez a rodada das 06:47 reler o dia desde a
+  página 1.
+- `rodar_modalidade` ganhou o parâmetro `parcial` (desligado por padrão, então o laço de 15 minutos não muda), e a
+  `Lista` da conferência ganhou o campo `parcial`, ligado na lista de contratos e nas listas do leitor de hora em hora.
+
 ## Sem tag, 11/12/2026 (branch nomes-das-tabelas)
 
 - A migração `0014_nomes_das_tabelas.sql` troca o nome de cinco tabelas pelos nomes que o Ramon escolheu em 09/12 e
