@@ -13,6 +13,13 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   mais. A função do banco ganha `consorcios.gravar_cidades`, `consorcios.cidades_de_um_consorcio`,
   `consorcios.de_uma_cidade` e `consorcios.contar_cidades_conhecidas` (`contato/cidades_do_consorcio.py`). Nada disso
   rodou na nuvem.
+- A segunda fonte das cidades de cada consórcio é o Portal Nacional, pela tabela `publicacao`: a cidade que publicou
+  contrato ou empenho com o consórcio como fornecedor compõe o consórcio, e rateio no objeto é o sinal mais forte. A
+  lista fechada de `de_onde_veio` na 0016 ganha `contrato_de_rateio_no_portal` e `outro_contrato_no_portal`, a função do
+  banco ganha `consorcios.gravar_cidades_pelo_portal` (uma fatia de `publicada_em` por pedido), e o job novo
+  `contato/jobs/carga_cidades_dos_consorcios.py` roda a operação em fatias de 15 dias sobre os últimos 12 meses como o
+  último comando da varredura mensal da Receita (`carga_mapa/fontes.py`). O rateio de uma fonte vence o outro contrato
+  da outra, e o rateio nunca é trocado por outro rateio. Nada disso rodou na nuvem.
 
 ## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
 

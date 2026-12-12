@@ -620,6 +620,7 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     with db.escrever(con):
         con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao) VALUES ('44444444000144', '3106200', 'consorcio', "
                     "'Consórcio Intermunicipal de Exemplo')")
+        con.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('3100203', 'Abaeté', 'MG')")
     orgaos = [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")]
     municipios = [dict(linha) for linha in con.execute("SELECT * FROM municipio ORDER BY ibge")]
     tabelas, visoes = db.tabelas(con), db.visoes(con)
@@ -638,6 +639,11 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
                     "'2026-03-01', %s)", (HORA_DA_0016,))
         con.execute(f"INSERT INTO {TABELA_DA_0016} VALUES ('11111111000111', '3106200', 'outro_contrato_no_tce_mg', "
                     "NULL, %s)", (HORA_DA_0016,))                       # o banco não confere o tipo: o código confere
+        # As duas fontes do Portal Nacional, os outros dois valores da lista fechada.
+        con.execute(f"INSERT INTO {TABELA_DA_0016} VALUES ('44444444000144', '3100203', 'contrato_de_rateio_no_portal', "
+                    "'2026-02-01', %s)", (HORA_DA_0016,))
+        con.execute(f"INSERT INTO {TABELA_DA_0016} VALUES ('11111111000111', '3100203', 'outro_contrato_no_portal', "
+                    "NULL, %s)", (HORA_DA_0016,))
     recusados = (
         ("99999999000199", "3106200", "contrato_de_rateio_no_tce_mg", "2026-03-01", HORA_DA_0016),  # consórcio fora de orgao
         ("44444444000144", "9999999", "contrato_de_rateio_no_tce_mg", "2026-03-01", HORA_DA_0016),  # cidade fora do mapa
@@ -651,7 +657,8 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
         with pytest.raises(psycopg.errors.IntegrityError):
             with db.escrever(con):
                 con.execute(f"INSERT INTO {TABELA_DA_0016} VALUES (%s, %s, %s, %s, %s)", valores)
-    assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0016}").fetchone()[0] == 2
+    assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0016}").fetchone()[0] == 4
+    assert con.execute(f"SELECT COUNT(DISTINCT de_onde_veio) FROM {TABELA_DA_0016}").fetchone()[0] == 4
     assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
     assert [dict(linha) for linha in con.execute("SELECT * FROM municipio ORDER BY ibge")] == municipios
 

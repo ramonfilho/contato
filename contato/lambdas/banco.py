@@ -86,6 +86,15 @@ As vinte e quatro operações:
 27- consorcios.de_uma_cidade: {"ibge": ...}. Só lê: os consórcios que a cidade compõe, com a sede de cada um.
 28- consorcios.contar_cidades_conhecidas: sem campos. Só lê: quantos consórcios do cadastro têm cidade conhecida, quantos
    não têm, quantos são de Minas, quantos têm duas cidades ou mais e a sede entre elas, e os pares por fonte.
+29- consorcios.gravar_cidades_pelo_portal: {"publicada_de": ..., "publicada_ate": ..., "so_contar": true ou false}, os
+   três opcionais. Grava só em cidades_que_compoem_cada_consorcio, numa transação, os pares que a própria tabela
+   publicacao prova numa fatia de publicada_em (de inclusive, ate exclusive, datas AAAA-MM-DD): a cidade (esfera M) que
+   publicou no Portal Nacional contrato ou empenho com um consórcio do cadastro como fornecedor compõe o consórcio, com
+   "rateio" no objeto dando contrato_de_rateio_no_portal e o resto outro_contrato_no_portal
+   (contato/cidades_do_consorcio.py, gravar_pelo_portal). Mesma regra de força e de data de gravar_cidades. A tabela
+   inteira passa do teto, então quem chama fatia (a carga mensal chama em fatias de 15 dias nos últimos 12 meses). Com
+   so_contar não grava nada. O resultado é {"fatia": {...}, "gravou": bool, "contratos_lidos": n, "pares": n,
+   "consorcios": n, "por_fonte": {...}, "cidade_fora_do_mapa": n, "gravadas": n, "atualizadas": n, "ja_estavam_iguais": n}.
 """
 from __future__ import annotations
 
@@ -104,7 +113,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
-             "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas")
+             "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -270,6 +279,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"ibge"}:
             raise EventoInvalido("consorcios.de_uma_cidade recebe so o campo ibge")
         return cidades_do_consorcio.consorcios_de_uma_cidade(con, argumentos["ibge"])
+    if op == "consorcios.gravar_cidades_pelo_portal":
+        # Lê a publicacao numa fatia de publicada_em e grava só em cidades_que_compoem_cada_consorcio.
+        if not set(argumentos) <= {"publicada_de", "publicada_ate", "so_contar"}:
+            raise EventoInvalido("consorcios.gravar_cidades_pelo_portal recebe so publicada_de, publicada_ate e so_contar")
+        return cidades_do_consorcio.gravar_pelo_portal(con, **argumentos)
     _sem_argumentos(op, argumentos)
     if op == "consorcios.contar_cidades_conhecidas":
         return cidades_do_consorcio.contar(con)

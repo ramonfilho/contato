@@ -10,7 +10,10 @@ O que acontece:
    ou `coletar`), uma UF por vez. Uma UF que falha não para as outras, e a falha sai no resumo.
 2- a pasta baixada sobe para o S3 em bruto/<fonte>/dt=AAAA-MM-DD/, que é o arquivo bruto com a data. Arquivo maior que
    200 MB (os 21 zips da Receita) não sobe, para o bucket não crescer 7 GB por mês, e o filtrado dele sobe.
-3- a carga grava no banco pelo `python -m contato.jobs.carga_fontes`, também uma UF por vez.
+3- a carga grava no banco pelo `python -m contato.jobs.carga_fontes`, também uma UF por vez. Na Receita, depois da
+   carga das 27 UFs, o `python -m contato.jobs.carga_cidades_dos_consorcios` grava as cidades de cada consórcio pelos
+   contratos do Portal Nacional já na tabela publicacao, porque o par só entra quando o consórcio está em orgao, e é a
+   carga da Receita que o põe lá.
 4- a opção dbt não baixa nada: ela abre a URL do banco em variáveis e chama o `dbt build` das tabelas derivadas.
 Saída: uma linha de JSON com os comandos que rodaram, os que falharam e os arquivos enviados, e código 1 quando algo
 falhou.
@@ -92,6 +95,8 @@ def comandos(fonte: str, pasta: str, hoje: date, ufs: tuple[str, ...] | None = N
         lista += [modulo + [verbo, "--uf", uf, "--pasta-dados", pasta] for uf in ufs]
     extra = ["--mes", mes] if fonte == "receita" else []
     lista += [carga + ["--uf", uf] + extra for uf in ufs]
+    if fonte == "receita":  # as cidades de cada consórcio pelo Portal, depois que a Receita pôs os consórcios em orgao
+        lista.append([PY, "-m", "contato.jobs.carga_cidades_dos_consorcios", "--instancia", instancia])
     return lista
 
 
@@ -134,7 +139,7 @@ def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] | No
           executar: Callable[[list[str]], int] = subprocess.call) -> dict:
     """Download, envio do bruto e carga. O envio acontece depois do último download e antes da primeira carga."""
     lista = comandos(fonte, pasta, hoje, ufs, mes)
-    cargas = [c for c in lista if c[2] == "contato.jobs.carga_fontes"]
+    cargas = [c for c in lista if c[2].startswith("contato.jobs.")]  # a carga, e na Receita o job que vem depois dela
     downloads = [c for c in lista if c not in cargas]  # o download, e na Receita também o filtro no Glue
     falhas: list[str] = []
 
