@@ -7,9 +7,11 @@ captação e distribuição de água), o instituto de previdência (seguridade s
 associação de municípios.
 
 O que acontece: o tipo sai do nome do órgão na publicação, pela função tipo_pelo_nome. O nome com a palavra consórcio
-é consórcio, inclusive a agência reguladora intermunicipal e o "Consórcio Público da Associação dos Municípios" (Ramon,
-12/12/2026, 09:19: "Associação de municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso").
-A associação de municípios ou de prefeituras é o tipo associacao_de_municipios, em qualquer esfera, porque o Portal
+é consórcio, inclusive o "Consórcio Público da Associação dos Municípios", e a agência reguladora intermunicipal fica
+de fora mesmo com a palavra no nome (Ramon, 12/12/2026, perto das 10:15: "se ela precisar de algum tipo de produto que
+a gente oferece ou pode oferecer, eu aprovo. Mas aí no caso a gente tem que fazer uma pesquisa na internet"). A
+associação de municípios ou de prefeituras é o tipo associacao_de_municipios (Ramon, 12/12/2026, 09:19: "Associação de
+municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), em qualquer esfera, porque o Portal
 escreve a esfera dela ora como municipal, ora como nacional. O serviço de água e esgoto e a previdência só entram com
 a esfera municipal (a letra "M" que a fonte escreve). O fundo de previdência conta como instituto. A companhia e a
 empresa de água ficam de fora. A cidade é o código do IBGE da publicação mais recente do órgão que traz cidade, e o
@@ -46,6 +48,8 @@ LOTE_DE_CNPJS = 500
 # que o Ramon mandou entrar com o tipo próprio em 12/12/2026), "Associação Matogrossense dos Municípios". O nome com a
 # palavra consórcio é lido antes, por isso o "Consórcio Público da Associação dos Municípios" fica consórcio.
 _ASSOCIACAO = re.compile(r"associacao( publica)?( [a-z]+)? d[aeo]s? (municipios|prefeituras)")
+# A agência reguladora intermunicipal (ARES-PCJ, ARISB-MG) fica de fora até o Ramon aprovar, mesmo com "consórcio" no nome.
+_AGENCIA_REGULADORA = re.compile(r"agencia regulad")
 _FORA_DA_PREVIDENCIA = re.compile(r"consorcio|complementar|ministerio|fundo municipal de (saude|educacao|assistencia)")
 _PREVIDENCIA = re.compile(r"previd|prev\b|aposentad|\bpens(ao|oes)\b|\brpps\b|seguridade social|regime proprio")
 _FORA_DA_AGUA = re.compile(
@@ -99,12 +103,12 @@ def _limpo(nome: str | None) -> str:
 def tipo_pelo_nome(nome: str | None, esfera: str | None) -> str | None:
     """O tipo do órgão pelo nome que a fonte escreveu: consorcio, associacao_de_municipios, rpps (previdência
     municipal), saae (água e esgoto) ou None quando o nome não é de nenhum dos quatro. O consórcio e a associação
-    entram em qualquer esfera. Água e previdência pedem a esfera municipal."""
+    entram em qualquer esfera, e a agência reguladora fica de fora. Água e previdência pedem a esfera municipal."""
     n = _limpo(nome)
     if not n:
         return None
     if "consorcio" in n:
-        return CONSORCIO
+        return None if _AGENCIA_REGULADORA.search(n) else CONSORCIO
     if _ASSOCIACAO.search(n):
         return ASSOCIACAO_DE_MUNICIPIOS
     if esfera != ESFERA_MUNICIPAL:
