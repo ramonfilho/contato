@@ -1,0 +1,272 @@
+"""Mede se um modelo de linguagem separa, nos exemplos rotulados à mão, o contrato que é do produto do que não é.
+
+Entrada: os exemplos de extrai_rotulados.py (produto, termo, rótulo à mão, objeto e órgão) e o catálogo de produtos
+(instancias/produtos.toml), de onde sai o nome de cada produto.
+O que acontece: o comando "roda" manda ao modelo, pelo Bedrock, o nome do tipo de produto, o termo de busca, o órgão e
+o objeto de cada exemplo, e guarda a categoria que o modelo devolve, uma linha por exemplo. Ele para sozinho no prazo
+em segundos e no teto em dólar, e continua de onde parou na rodada seguinte. Nenhum dado de fornecedor ou de pessoa
+vai no pedido. O comando "compara" não chama modelo: ele cruza a categoria com o rótulo à mão e escreve as tabelas.
+Saída: um arquivo .jsonl com a resposta de cada exemplo e, no "compara", o relato em markdown na tela.
+
+As seis categorias são descritivas: licenca (licença ou assinatura do produto), modulo (produto como módulo de um
+sistema maior), servico_pessoas (serviço feito por pessoas), curso (curso ou treinamento), coincidencia (número de
+processo ou sigla) e outro. O rótulo à mão tem três valores: "1" (o produto), "p" (módulo) e "0" (fora).
+
+Uso:
+  python3 classifica.py roda <exemplos.json> <produtos.toml> <respostas.jsonl> --modelo <perfil de inferência>
+  python3 classifica.py compara <exemplos.json> <respostas.jsonl>
+"""
+import argparse
+import json
+import re
+import subprocess
+import threading
+import time
+import tomllib
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+CATEGORIAS = ["licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "outro"]
+NOME = {"licenca": "licença ou assinatura do produto", "modulo": "produto como módulo de um sistema maior",
+        "servico_pessoas": "serviço feito por pessoas", "curso": "curso ou treinamento",
+        "coincidencia": "coincidência de número de processo ou sigla", "outro": "outro"}
+# O único produto do conjunto que é, ele mesmo, um curso. Nele a categoria "curso" é o produto.
+PRODUTO_QUE_E_CURSO = "treino_ia"
+
+SISTEMA = """Você confere contratos públicos brasileiros. Você recebe o nome de um tipo de produto de software, o termo de busca que achou o contrato, o órgão comprador e o objeto do contrato (só os primeiros 400 caracteres, que podem vir cortados). Diga em qual categoria o contrato cai em relação a esse tipo de produto. O tipo de produto vale para qualquer fornecedor, inclusive o produto de outra empresa.
+
+Categorias:
+- licenca: o contrato compra o próprio sistema ou serviço digital desse tipo, como licença, assinatura, locação, criação, implantação, manutenção, suporte ou hospedagem dele.
+- modulo: esse tipo de produto aparece só como um módulo ou uma parte de um sistema maior, ou de um pacote com vários sistemas.
+- servico_pessoas: o contrato compra trabalho feito por pessoas (mão de obra, assessoria, consultoria, execução manual), e não um sistema.
+- curso: curso, treinamento, capacitação, palestra, congresso ou inscrição em evento.
+- coincidencia: as palavras do termo aparecem só como número de processo ou de protocolo, como sigla com outro sentido ou como texto quebrado, sem relação com o que se compra.
+- outro: nenhuma das anteriores.
+
+Responda só com um JSON de uma linha: {"categoria": "<uma das seis>", "motivo": "<até 15 palavras>"}"""
+
+
+def chave(exemplo):
+    return f"{exemplo['produto']}|{exemplo['termo']}|{exemplo['posicao']}"
+
+
+def pedido(exemplo, nomes):
+    return (f"Tipo de produto: {nomes[exemplo['produto']]}\nTermo de busca que achou o contrato: {exemplo['termo']}\n"
+            f"Órgão: {exemplo['orgao']}\nObjeto: {exemplo['objeto']}")
+
+
+def le_respostas(caminho):
+    respostas = {}
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            for linha in arquivo:
+                if linha.strip():
+                    r = json.loads(linha)
+                    respostas[r["id"]] = r
+    except FileNotFoundError:
+        pass
+    return respostas
+
+
+def dolar(respostas, preco_entrada, preco_saida):
+    entrada = sum(r["entrada"] for r in respostas)
+    saida = sum(r["saida"] for r in respostas)
+    return entrada, saida, entrada / 1e6 * preco_entrada + saida / 1e6 * preco_saida
+
+
+def chama(modelo, perfil, regiao, texto):
+    """Uma chamada ao modelo pela linha de comando da AWS. Devolve (categoria, motivo, entrada, saída) ou levanta erro."""
+    comando = ["aws", "bedrock-runtime", "converse", "--profile", perfil, "--region", regiao, "--model-id", modelo,
+               "--system", json.dumps([{"text": SISTEMA}], ensure_ascii=False),
+               "--messages", json.dumps([{"role": "user", "content": [{"text": texto}]}], ensure_ascii=False),
+               "--inference-config", json.dumps({"maxTokens": 120, "temperature": 0}), "--output", "json"]
+    r = subprocess.run(comando, capture_output=True, text=True, timeout=90)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:600])
+    corpo = json.loads(r.stdout)
+    bruto = corpo["output"]["message"]["content"][0]["text"]
+    achado = re.search(r"\{.*\}", bruto, re.S)
+    categoria, motivo = "invalida", bruto[:200]
+    if achado:
+        try:
+            dito = json.loads(achado.group(0))
+            if dito.get("categoria") in CATEGORIAS:
+                categoria, motivo = dito["categoria"], str(dito.get("motivo", ""))[:200]
+        except json.JSONDecodeError:
+            pass
+    return categoria, motivo, corpo["usage"]["inputTokens"], corpo["usage"]["outputTokens"]
+
+
+def roda(args):
+    with open(args.exemplos, encoding="utf-8") as arquivo:
+        exemplos = json.load(arquivo)
+    with open(args.produtos, "rb") as arquivo:
+        nomes = {slug: bloco["nome"] for slug, bloco in tomllib.load(arquivo)["produtos"].items()}
+    feitas = le_respostas(args.respostas)
+    faltam = [e for e in exemplos if chave(e) not in feitas]
+    trava, parar, erros = threading.Lock(), threading.Event(), []
+    fim = time.time() + args.segundos
+    novas = []
+
+    def uma(exemplo):
+        if parar.is_set() or time.time() > fim:
+            return
+        with trava:
+            gasto = dolar(list(feitas.values()) + novas, args.preco_entrada, args.preco_saida)[2]
+        if gasto >= args.teto_dolar:
+            parar.set()
+            return
+        try:
+            categoria, motivo, entrada, saida = chama(args.modelo, args.perfil, args.regiao, pedido(exemplo, nomes))
+        except Exception as erro:  # o erro fica na lista e o exemplo volta na rodada seguinte
+            with trava:
+                erros.append(str(erro))
+            if "AccessDenied" in str(erro) or "use case" in str(erro):
+                parar.set()
+            return
+        linha = {"id": chave(exemplo), "modelo": args.modelo, "categoria": categoria, "motivo": motivo,
+                 "entrada": entrada, "saida": saida}
+        with trava:
+            novas.append(linha)
+            with open(args.respostas, "a", encoding="utf-8") as arquivo:
+                arquivo.write(json.dumps(linha, ensure_ascii=False) + "\n")
+
+    with ThreadPoolExecutor(max_workers=args.paralelo) as fila:
+        list(fila.map(uma, faltam))
+    todas = list(feitas.values()) + novas
+    entrada, saida, gasto = dolar(todas, args.preco_entrada, args.preco_saida)
+    print(f"feitas nesta rodada: {len(novas)}. total: {len(todas)} de {len(exemplos)}. erros: {len(erros)}")
+    print(f"tokens de entrada {entrada}, de saída {saida}, gasto US$ {gasto:.4f}")
+    for erro in sorted(set(erros))[:3]:
+        print("ERRO:", erro)
+
+
+def como_rotulo(produto, categoria, servico):
+    """A categoria do modelo na régua de três valores do rótulo à mão. O serviço feito por pessoas entra como o
+    parâmetro servico mandar, porque a leitura à mão ora contou o serviço como o produto, ora como fora."""
+    if categoria == "licenca":
+        return "1"
+    if categoria == "modulo":
+        return "p"
+    if categoria == "curso":
+        return "1" if produto == PRODUTO_QUE_E_CURSO else "0"
+    if categoria == "servico_pessoas":
+        return servico
+    return "0"
+
+
+def pelo_criterio(produto, categoria):
+    """A linha em que o contrato cai pelas frases do Ramon de 09/12 e de 11/12/2026."""
+    if categoria == "licenca" or (categoria == "curso" and produto == PRODUTO_QUE_E_CURSO):
+        return "produto nosso"
+    if categoria == "modulo":
+        return "não tem, prioridade baixa"
+    if categoria == "servico_pessoas":
+        return "oportunidade de contrato"
+    return "fora"
+
+
+def pct(parte, todo):
+    return f"{parte} de {todo} ({round(100 * parte / todo) if todo else 0}%)"
+
+
+def compara(args):
+    with open(args.exemplos, encoding="utf-8") as arquivo:
+        exemplos = json.load(arquivo)
+    respostas = le_respostas(args.respostas)
+    pares = [(e, respostas[chave(e)]) for e in exemplos if chave(e) in respostas]
+    n = len(pares)
+    modelos = sorted({r["modelo"] for _, r in pares})
+    print(f"Modelo: {', '.join(modelos)}. Classificados: {n} de {len(exemplos)}. "
+          f"Resposta fora do formato: {sum(1 for _, r in pares if r['categoria'] == 'invalida')}.\n")
+
+    print("Tabela cruzada (linha: rótulo à mão, coluna: categoria do modelo)\n")
+    colunas = CATEGORIAS + ["invalida"]
+    print("| Rótulo à mão | " + " | ".join(colunas) + " | total |")
+    print("|---|" + "---|" * (len(colunas) + 1))
+    for rotulo, nome in (("1", "o produto"), ("p", "módulo"), ("0", "fora")):
+        conta = Counter(r["categoria"] for e, r in pares if e["rotulo"] == rotulo)
+        print(f"| {nome} | " + " | ".join(str(conta[c]) for c in colunas) + f" | {sum(conta.values())} |")
+
+    def acerto(grupo, servico):
+        return sum(1 for e, r in grupo if como_rotulo(e["produto"], r["categoria"], servico) == e["rotulo"])
+
+    print(f"\nAcerto nos três valores, com o serviço feito por pessoas lido como o produto: {pct(acerto(pares, '1'), n)}")
+    print(f"Acerto nos três valores, com o serviço feito por pessoas lido como fora: {pct(acerto(pares, '0'), n)}\n")
+
+    print("Acerto por valor do rótulo à mão\n")
+    print("| Rótulo à mão | Exemplos | Acerto (serviço como o produto) | Acerto (serviço como fora) |")
+    print("|---|---|---|---|")
+    for rotulo, nome in (("1", "o produto"), ("p", "módulo"), ("0", "fora")):
+        grupo = [(e, r) for e, r in pares if e["rotulo"] == rotulo]
+        print(f"| {nome} | {len(grupo)} | {pct(acerto(grupo, '1'), len(grupo))} | {pct(acerto(grupo, '0'), len(grupo))} |")
+
+    print("\nPor produto\n")
+    print("| Produto | Exemplos | Acerto (serviço como o produto) | Acerto (serviço como fora) | " + " | ".join(CATEGORIAS) + " |")
+    print("|---|---|---|---|" + "---|" * len(CATEGORIAS))
+    for produto in sorted({e["produto"] for e, _ in pares}):
+        grupo = [(e, r) for e, r in pares if e["produto"] == produto]
+        conta = Counter(r["categoria"] for _, r in grupo)
+        print(f"| {produto} | {len(grupo)} | {pct(acerto(grupo, '1'), len(grupo))} | {pct(acerto(grupo, '0'), len(grupo))} | "
+              + " | ".join(str(conta[c]) for c in CATEGORIAS) + " |")
+
+    print("\nPor termo\n")
+    print("| Produto | Termo | Exemplos | Acerto (serviço como o produto) | Acerto (serviço como fora) |")
+    print("|---|---|---|---|---|")
+    for produto, termo in sorted({(e["produto"], e["termo"]) for e, _ in pares}):
+        grupo = [(e, r) for e, r in pares if (e["produto"], e["termo"]) == (produto, termo)]
+        print(f"| {produto} | {termo} | {len(grupo)} | {acerto(grupo, '1')} | {acerto(grupo, '0')} |")
+
+    print("\nA conta pelas frases de 09/12 e 11/12/2026 (categoria do modelo, sem o rótulo à mão)\n")
+    linhas = ["produto nosso", "não tem, prioridade baixa", "oportunidade de contrato", "fora"]
+    print("| Produto | " + " | ".join(linhas) + " |")
+    print("|---|" + "---|" * len(linhas))
+    for produto in sorted({e["produto"] for e, _ in pares}) + ["TODOS"]:
+        conta = Counter(pelo_criterio(e["produto"], r["categoria"]) for e, r in pares if produto in (e["produto"], "TODOS"))
+        print(f"| {produto} | " + " | ".join(str(conta[linha]) for linha in linhas) + " |")
+
+    print("\nDivergências (até 10, com o serviço lido como o produto)\n")
+    rotulo_nome = {"1": "o produto", "p": "módulo", "0": "fora"}
+    diverge = [(e, r) for e, r in pares if como_rotulo(e["produto"], r["categoria"], "1") != e["rotulo"]]
+    for i, (e, r) in enumerate(diverge[::max(1, len(diverge) // 10)][:10], 1):
+        objeto = " ".join(e["objeto"].split())[:260]
+        print(f"{i}. {e['produto']}, termo \"{e['termo']}\". À mão: {rotulo_nome[e['rotulo']]}. Modelo: {NOME.get(r['categoria'], r['categoria'])} "
+              f"(\"{r['motivo']}\"). Órgão: {e['orgao']}. Objeto: \"{objeto}\"")
+    print(f"\nTotal de divergências nessa leitura: {len(diverge)} de {n}.")
+
+    entrada, saida, gasto = dolar([r for _, r in pares], args.preco_entrada, args.preco_saida)
+    if n:
+        por_contrato = gasto / n
+        print(f"\nGasto: {entrada} tokens de entrada e {saida} de saída, US$ {gasto:.4f} "
+              f"(a US$ {args.preco_entrada} e US$ {args.preco_saida} por milhão). Média de {entrada / n:.0f} tokens de entrada "
+              f"e {saida / n:.0f} de saída por contrato, US$ {por_contrato:.5f} por contrato.")
+        print(f"Projeção: {args.base} contratos custam US$ {por_contrato * args.base:.2f}, e {args.mes} por mês custam US$ {por_contrato * args.mes:.2f}.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="comando", required=True)
+    r = sub.add_parser("roda")
+    r.add_argument("exemplos")
+    r.add_argument("produtos")
+    r.add_argument("respostas")
+    r.add_argument("--modelo", required=True)
+    r.add_argument("--perfil", default="agentes")
+    r.add_argument("--regiao", default="us-east-1")
+    r.add_argument("--segundos", type=float, default=120)
+    r.add_argument("--paralelo", type=int, default=6)
+    r.add_argument("--teto-dolar", type=float, default=0.8)
+    c = sub.add_parser("compara")
+    c.add_argument("exemplos")
+    c.add_argument("respostas")
+    c.add_argument("--base", type=int, default=25000)
+    c.add_argument("--mes", type=int, default=2000)
+    for comando in (r, c):
+        comando.add_argument("--preco-entrada", type=float, default=1.0, help="dólar por milhão de tokens de entrada")
+        comando.add_argument("--preco-saida", type=float, default=5.0, help="dólar por milhão de tokens de saída")
+    args = p.parse_args()
+    {"roda": roda, "compara": compara}[args.comando](args)
+
+
+if __name__ == "__main__":
+    main()
