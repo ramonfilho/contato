@@ -232,3 +232,108 @@ def test_a_linha_de_comando_grava_direto_num_banco(banco_url, capsys):
         tce_mg.data_do_arquivo("/tmp/sem_data")
     with pytest.raises(tce_mg.ArquivoInvalido):
         tce_mg.abrir_pacote(str(FIXTURE), "nao_existe.zip")
+
+
+def test_a_comparacao_poe_os_tetos_no_banco_e_volta_ao_padrao_mesmo_com_erro(banco_url, monkeypatch):
+    """O incidente de 12/12/2026: sem statement_timeout, a leitura cortada pelos 15 s da função continuava no banco.
+    Durante a comparação cada comando tem o teto de 10 s, a transação que grava tem o teto de 3 s parada, e depois os
+    dois voltam ao padrão da sessão, também quando a fatia termina em erro (e aí nada é gravado)."""
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con, com_camara=False)
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        padrao = tuple(con.execute(f"SHOW {nome}").fetchone()[0]
+                       for nome in ("statement_timeout", "idle_in_transaction_session_timeout"))
+        vistos = []
+        casar = tce_mg.casar
+
+        def casar_que_olha(contrato, candidatos):
+            vistos.append(tuple(con.execute(f"SHOW {nome}").fetchone()[0]
+                                for nome in ("statement_timeout", "idle_in_transaction_session_timeout")))
+            return casar(contrato, candidatos)
+
+        monkeypatch.setattr(tce_mg, "casar", casar_que_olha)
+        assert tce_mg.comparar_com_o_portal(con, limite=10)["comparadas"] == 5
+        assert set(vistos) == {("10s", "3s")}
+        assert tuple(con.execute(f"SHOW {nome}").fetchone()[0]
+                     for nome in ("statement_timeout", "idle_in_transaction_session_timeout")) == padrao
+
+        def casar_que_quebra(contrato, candidatos):
+            raise RuntimeError("quebrou no meio da fatia")
+
+        monkeypatch.setattr(tce_mg, "casar", casar_que_quebra)
+        antes = con.execute(f"SELECT max(comparado_em) FROM {tce_mg.TABELA}").fetchone()[0]
+        with pytest.raises(RuntimeError):
+            tce_mg.comparar_com_o_portal(con, limite=10, refazer=True)
+        assert con.execute(f"SELECT max(comparado_em) FROM {tce_mg.TABELA}").fetchone()[0] == antes
+        assert con.execute("SHOW statement_timeout").fetchone()[0] == padrao[0]
+    finally:
+        con.close()
+
+
+class _Relogio:
+    """O relógio, o sono e a hora de parede dos testes da linha de comando, sem esperar de verdade."""
+
+    def __init__(self, hora: str):
+        import datetime as dt
+
+        self.inicio, self.t, self.sonos = dt.datetime.fromisoformat(hora), 0.0, []
+
+    def relogio(self) -> float:
+        return self.t
+
+    def agora(self):
+        import datetime as dt
+
+        return self.inicio + dt.timedelta(seconds=self.t)
+
+    def dorme(self, segundos: float) -> None:
+        self.sonos.append(round(segundos, 1))
+        self.t += segundos
+
+
+class _DestinoFalso:
+    def __init__(self, relogio: _Relogio, respostas: list):
+        self.relogio, self.respostas, self.pedidos = relogio, list(respostas), []
+
+    def pedir(self, op: str, argumentos: dict) -> dict:
+        self.pedidos.append(dict(argumentos))
+        resposta = self.respostas.pop(0)
+        if isinstance(resposta, Exception):
+            raise resposta
+        segundos, comparadas, proxima = resposta
+        self.relogio.t += segundos
+        return {"comparadas": comparadas, "portal_nao_tem": comparadas, "proxima": proxima}
+
+
+def test_a_linha_de_comando_anda_uma_fatia_por_vez_e_para_na_rodada_da_coleta():
+    """Fatias de 200, uma por vez, com a pausa entre elas. A fatia que cairia às 15:08:03 (a rodada da coleta das
+    15:08) espera até as 15:11:00, e a fila que acaba encerra sem motivo de parada."""
+    r = _Relogio("2026-12-12T15:07:56")
+    destino = _DestinoFalso(r, [(1.5, 200, "100"), (1.5, 200, "200"), (1.5, 50, None)])
+    total = tce_mg.comparar(destino, maximo=10_000, diz=lambda *_: None, limite=200, pausa=2.0, teto_da_fatia=8.0,
+                            respeita_a_coleta=True, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+    assert [p["depois_de"] for p in destino.pedidos] == [None, "100", "200"]
+    assert {p["limite"] for p in destino.pedidos} == {200}
+    assert r.sonos == [2.0, 2.0, 177.0]   # a terceira fatia cairia às 15:08:03 e espera a rodada acabar
+    assert total["comparadas"] == 450 and total["chamadas"] == 3
+    assert total["proxima"] is None and total["parou_por"] is None
+    assert tce_mg.espera_da_coleta(r.inicio.replace(minute=23, second=0)) == 180.0
+    assert tce_mg.espera_da_coleta(r.inicio.replace(minute=26, second=0)) == 0.0
+    assert tce_mg.espera_da_coleta(r.inicio.replace(minute=22, second=59)) == 0.0
+    assert tce_mg.espera_da_coleta(r.inicio.replace(minute=14, second=0), minuto_da_coleta=13) == 120.0
+
+
+def test_a_linha_de_comando_para_na_fatia_lenta_e_no_primeiro_erro_sem_tentar_de_novo():
+    r = _Relogio("2026-12-12T15:30:00")
+    lenta = _DestinoFalso(r, [(1.5, 200, "100"), (9.0, 200, "200"), (1.0, 200, "300")])
+    total = tce_mg.comparar(lenta, diz=lambda *_: None, limite=200, pausa=2.0, teto_da_fatia=8.0,
+                            relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+    assert len(lenta.pedidos) == 2 and total["proxima"] == "200"
+    assert total["parou_por"].startswith("fatia lenta: 9.0 s")
+    quebrada = _DestinoFalso(r, [(1.5, 200, "100"), RuntimeError("contratos_do_tribunal: QueryCanceled"), (1.0, 1, None)])
+    total = tce_mg.comparar(quebrada, diz=lambda *_: None, limite=200, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+    assert len(quebrada.pedidos) == 2 and total["comparadas"] == 200
+    assert "QueryCanceled" in total["parou_por"] and total["proxima"] == "100"
+    with pytest.raises(tce_mg.PedidoInvalido):
+        tce_mg.comparar(quebrada, limite=501)
