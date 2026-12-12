@@ -184,6 +184,16 @@ dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa
    nuvem (3.356 contratos municipais com um consórcio do cadastro como fornecedor, de 973 CNPJs), eram 1.100 pares de
    679 cidades e 248 consórcios, 233 por rateio (98 consórcios) e 867 por outro contrato. Esses números são da tabela como
    estava no dia, e o job ainda não rodou em lugar nenhum.
+7. **A classificação de cada contrato pela leitura do objeto (12/12/2026).** A migração
+   `contato/migrations/0021_classificacao_do_contrato_potencial.sql` cria a tabela `classificacao_do_contrato_potencial`,
+   vazia: uma linha por contrato, produto e termo, com a classificação (`produto_nosso`, `modulo`, `servico_de_pessoas` ou
+   `fora`), a marca de dúvida, o motivo e quem classificou. O caminho de volta está em
+   `contato/migrations/volta/0021_classificacao_do_contrato_potencial.sql`. A operação `classificacoes.gravar` da função
+   do banco (`contato/classificacao_do_contrato.py`) confere a lista inteira antes de gravar, regrava o item que já existe
+   e deixa de fora o que não está em `publicacao`. A escrita do usuário restrito está em `carga_mapa/permissoes.py`, a
+   ficha da tabela em `docs/banco_de_dados.md` e o programa que lê o arquivo da classificação (7.609 linhas, 5.445
+   contratos e 932 em dúvida) em `scripts/carrega_classificacao_dos_contratos.py`. A tabela nasce vazia e a carga espera o
+   alarme de crédito do banco em OK. A lista alvo ainda não lê a tabela (item 26 da lista 2).
 
 A ligação da compra com o mapa funciona assim hoje:
 
@@ -496,6 +506,10 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     nenhuma agenda chama isso. A fonte do Portal roda sozinha no fim da carga mensal da Receita, a partir da primeira
     carga publicada com o job, e o contrato do Portal que o par de outro contrato prova (sem a palavra rateio) não foi
     conferido um a um na leitura de 12/12/2026.
+26. **A lista alvo que lê a classificação dos contratos.** A tabela `classificacao_do_contrato_potencial` existe desde a
+    migração 0021 e nenhuma consulta da lista alvo a lê ainda. A regra de como módulo, serviço feito por pessoas e curso
+    mexem na lista alvo não está escrita em decisão do Ramon, então o código não muda a lista. Palavras dele, 12/12/2026
+    às 16:08:21: "E o modelo em dúvida continua na lista alvo até ser classificado."
 
 ## 3. Como o teste segura este documento
 

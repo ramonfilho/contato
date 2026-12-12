@@ -285,7 +285,7 @@ def test_migracao_0011_apaga_a_tabela_compra_so_quando_toda_compra_dela_esta_na_
         con.execute(na_publicacao, (numeros[1], hora, hora))
     antes = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
     assert db.migrar(con) == [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]  # da 0012 à 0019 vêm junto: migrar aplica todas as pendentes
-    assert db.versao_atual(con) == 20
+    assert db.versao_atual(con) == 21
     assert con.execute("SELECT to_regclass('compra')").fetchone()[0] is None  # a tabela antiga saiu
     depois = [dict(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
     # a 0013 só acrescenta à publicacao as 5 colunas da conferência, vazias: o que já existia fica igual
@@ -362,7 +362,7 @@ def test_migracao_0012_apaga_as_dez_tabelas_so_quando_todas_estao_vazias(banco_u
     with db.escrever(con):
         con.execute("DELETE FROM oportunidade")
     assert db.migrar(con) == [12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
-    assert db.versao_atual(con) == 20
+    assert db.versao_atual(con) == 21
     assert set(dez).isdisjoint(db.tabelas(con))
     assert "gargalo" not in db.visoes(con)
     assert con.execute("SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'forma_de_contato'::regclass").fetchone()[0] == 0
@@ -592,7 +592,7 @@ def test_migracao_0015_vai_e_volta_e_a_anotacao_nasce_vazia_sem_tocar_em_nenhuma
     assert [linha.pop(ANOTACAO_DA_0015) for linha in depois] == [None, None]  # nasce vazia
     assert depois == orgaos                                                   # o resto de cada linha não mudou
     assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
-    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0019]), visoes)  # a 0016 e a 0019 vieram junto
+    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0019, TABELA_DA_0021]), visoes)  # a 0016, a 0019 e a 0021 vieram junto
     for privilegio in ("SELECT", "INSERT", "UPDATE"):
         assert con.execute("SELECT has_column_privilege(%s, 'orgao', %s, %s)",
                            (papel, ANOTACAO_DA_0015, privilegio)).fetchone()[0] is True
@@ -608,7 +608,7 @@ def test_migracao_0015_vai_e_volta_e_a_anotacao_nasce_vazia_sem_tocar_em_nenhuma
     assert _colunas_de_orgao(con) == colunas
     assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
     assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
-    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0019]), visoes)  # a 0019 veio junto
+    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0016, TABELA_DA_0019, TABELA_DA_0021]), visoes)  # a 0019 e a 0021 vieram junto
 
     # E a ida de novo, depois da volta.
     _roda_o_arquivo(con, db.PASTA_MIGRACOES / "0015_nome_e_registro_da_receita_discordam.sql")
@@ -640,7 +640,7 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
 
     # A ida.
     assert db.migrar(con) == [16, 17, 18, 19, 20, 21]  # da 0017 à 0019 vêm junto: migrar aplica todas as pendentes
-    assert (set(db.tabelas(con)), db.visoes(con)) == (set(tabelas) | {TABELA_DA_0016, TABELA_DA_0019}, visoes)  # a 0019 veio junto
+    assert (set(db.tabelas(con)), db.visoes(con)) == (set(tabelas) | {TABELA_DA_0016, TABELA_DA_0019, TABELA_DA_0021}, visoes)  # a 0019 e a 0021 vieram junto
     assert db.colunas(con, TABELA_DA_0016) == ["cnpj_do_consorcio", "ibge_da_cidade", "de_onde_veio",
                                                "contrato_mais_recente_em", "lido_em"]
     assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0016}").fetchone()[0] == 0           # nasce vazia
@@ -715,7 +715,7 @@ def test_migracao_0017_vai_e_volta_e_orgao_tipo_passa_a_aceitar_a_associacao_de_
     assert _colunas_de_orgao(con) == colunas
     assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
     assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao")] == publicacoes
-    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0019]), visoes)  # a 0019 veio junto
+    assert (db.tabelas(con), db.visoes(con)) == (sorted(tabelas + [TABELA_DA_0019, TABELA_DA_0021]), visoes)  # a 0019 e a 0021 vieram junto
     _insere_orgao(con, "12121212000112", TIPO_DA_0017)
     with pytest.raises(psycopg.errors.CheckViolation):
         _insere_orgao(con, "13131313000113", "associacao")
@@ -775,7 +775,7 @@ def test_migracao_0018_vai_e_volta_e_de_onde_veio_passa_a_aceitar_as_duas_fontes
 
     # A ida.
     assert db.migrar(con) == [18, 19, 20, 21]  # a 0019 vem junto: migrar aplica todas as pendentes
-    assert (db.tabelas(con), db.visoes(con), db.colunas(con, TABELA_DA_0016)) == (sorted(tabelas + [TABELA_DA_0019]), visoes,
+    assert (db.tabelas(con), db.visoes(con), db.colunas(con, TABELA_DA_0016)) == (sorted(tabelas + [TABELA_DA_0019, TABELA_DA_0021]), visoes,
                                                                                   colunas)
     assert [dict(linha) for linha in con.execute(f"SELECT * FROM {TABELA_DA_0016} ORDER BY 1, 2")] == pares
     assert [dict(linha) for linha in con.execute("SELECT * FROM orgao ORDER BY cnpj")] == orgaos
