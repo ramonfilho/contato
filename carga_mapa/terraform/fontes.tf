@@ -31,6 +31,7 @@ locals {
   fluxos = {
     diario = "carga_diaria.yaml.tftpl"
     mensal = "carga_mensal.yaml.tftpl"
+    tcemg  = "carga_tce_mg.yaml.tftpl"
   }
 }
 
@@ -292,6 +293,9 @@ locals {
       dia_mensal    = var.dia_mensal
       teto_receita  = "${var.teto_receita_horas}h"
       teto_tse      = "${var.teto_tse_horas}h"
+      dia_tce_mg    = var.dia_tce_mg
+      hora_tce_mg   = var.hora_tce_mg_utc
+      teto_tce_mg   = "${var.teto_tce_mg_horas}h"
     })
   }
 }
