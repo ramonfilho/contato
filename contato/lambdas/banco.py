@@ -1,12 +1,15 @@
 """A Lambda contato-venda-banco: a única peça da nuvem que abre o RDS (tarefa 3, item 10 do plano de 06/11/2026).
 
 Entrada: um evento {"op": ..., ...} invocado pela Lambda porta, ou pelo `aws lambda invoke` da prova.
-O que acontece: a operação precisa estar na lista fechada abaixo, e não existe operação de SQL livre. A conexão abre
+O que acontece: a operação precisa estar na lista fechada abaixo. Nenhuma operação aceita SQL que grave. Desde
+11/12/2026 a operação 22 (consulta.ler) aceita uma consulta de leitura escrita na hora, com as travas de
+contato/consulta_livre.py: um comando só, transação só de leitura, 10 segundos, 500 linhas, e a visão destino
+fora (pessoa e porta entraram na leitura em 11/12/2026). A conexão abre
 pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com a URL do segredo banco_url, que na Lambda
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As vinte e uma operações:
+As vinte e duas operações:
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -22,7 +25,7 @@ As vinte e uma operações:
    deixou de chamá-la, porque a tabela publicacao (operação 8) guarda as mesmas compras.
 8- publicacoes.gravar: {"publicacoes": [...]}, as compras que o laço do PNCP leu, na tabela única publicacao (migração 0006), com os
    campos de contato.publicacao.CAMPOS, até 500 por pedido, numa transação. O resultado é {"gravadas": n}.
-9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela progresso_da_leitura_por_data_e_fonte), com os campos de
+9- leituras.gravar: {"leituras": [...]}, as linhas do registro de leitura (a tabela leitura_fonte), com os campos de
    contato.publicacao.CAMPOS_LEITURA. O banco conta as publicações gravadas de cada dia na hora de escrever, e o
    resultado é {"leituras": [...]}, com as linhas como ficaram.
 10- leituras.ler: {"fonte": ..., "lista": ..., "desde": "AAAA-MM-DD"}, e o resultado é {"leituras": [...]}, as linhas
@@ -45,7 +48,7 @@ As vinte e uma operações:
    os contratos marcados com produto, perto do fim da vigência ou vencidos há no máximo 12 meses, que pedem releitura
    (contato/prorrogacao.py). Quem relê é carga_mapa/prorrogacao.py.
 17- prorrogacoes.gravar: {"conferencias": [...]}, o que a releitura achou, até 500 por pedido, numa transação, na
-   tabela conferencia_de_prorrogacao (migração 0009). O resultado é {"gravadas": n, "sem_publicacao": n}.
+   tabela publicacao, nas 5 colunas da conferência (migração 0013). O resultado é {"gravadas": n, "sem_publicacao": n}.
 18- compras_abertas.a_conferir: {"fonte": ..., "limite": n}, o limite opcional. Só lê: as compras com marca de produto
    que ainda aceitam proposta e não estão canceladas, para a conferência diária reler a situação delas no Portal
    (contato/compra_aberta.py). A fila sai da compra gravada há mais tempo, que é o rodízio da conferência. O
@@ -58,6 +61,11 @@ As vinte e uma operações:
    publicada_em (contato/medicao.py). Quem soma as fatias é scripts/mede_base.py.
 21- orgaos_municipais.por_tipo: {"cnpj_de": ..., "cnpj_ate": ...}, os dois opcionais. Só lê, sem trava de escrita: os
    órgãos da esfera municipal de uma fatia de CNPJ, por poder e tipo, com contratos e contratos marcados por produto.
+22- consulta.ler: {"sql": "..."}. Só lê: roda uma consulta escrita na hora, que comece por SELECT ou WITH, numa
+   transação só de leitura que termina em ROLLBACK, com 10 segundos e 500 linhas de limite. Recusa comando duplo,
+   comentário, gravação, a consulta que cita ou que leria pessoa ou porta (dado pessoal) e as funções que rodam SQL
+   montado, travam o banco ou mexem na sessão (contato/consulta_livre.py). O resultado é {"colunas": [...],
+   "linhas": [[...]], "total": n, "cortada": true ou false, "tabelas_lidas": [...]}.
 """
 from __future__ import annotations
 
@@ -65,8 +73,8 @@ import re
 import sys
 import uuid
 
-from contato import (__version__, compra_aberta, config, contrato_potencial, db, medicao, prorrogacao, publicacao,
-                     registro, situacao)
+from contato import (__version__, compra_aberta, config, consulta_livre, contrato_potencial, db, medicao, prorrogacao,
+                     publicacao, registro, situacao)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
@@ -74,30 +82,30 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
-             "contratos.contar_por_termo")
+             "contratos.contar_por_termo", "consulta.ler")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
 _PADRAO_TABELA = re.compile(r"^\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
 _PADRAO_VISAO = re.compile(r"^\s*CREATE (?:OR REPLACE )?VIEW ([a-z_][a-z0-9_]*)", re.MULTILINE | re.IGNORECASE)
+_PADRAO_APAGA_VISAO = re.compile(r"^\s*DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
 _PADRAO_APAGA = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
-_PADRAO_RENOMEIA = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+RENAME\s+TO\s+(\w+)", re.IGNORECASE | re.MULTILINE)
 
 _conexao: db.Conexao | None = None
 
 
 def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
-    recria (a destino, na 0002) conta uma vez só, e a tabela que uma migração mais nova apaga (a compra, na 0011) sai. A
-    tabela que uma migração mais nova renomeia (as duas da 0012) conta pelo nome novo."""
+    recria (a destino, na 0002) conta uma vez só, e a tabela ou a visão que uma migração mais nova apaga (a compra, na
+    0011, e as 10 tabelas vazias com a visão gargalo, na 0012) sai."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
         sql = arquivo.read_text(encoding="utf-8")
         apagadas = set(_PADRAO_APAGA.findall(sql))
         tabelas = [nome for nome in tabelas if nome not in apagadas]
-        renomeadas = dict(_PADRAO_RENOMEIA.findall(sql))
-        tabelas = [renomeadas.get(nome, nome) for nome in tabelas]
+        visoes_apagadas = set(_PADRAO_APAGA_VISAO.findall(sql))
+        visoes = [nome for nome in visoes if nome not in visoes_apagadas]
         tabelas += _PADRAO_TABELA.findall(sql)
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))
@@ -209,6 +217,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("contratos.contar_por_termo recebe so fonte, chave_de, chave_ate, depois_de, semente, "
                                  "catalogo e maximo")
         return medicao.termos_nos_contratos(con, **argumentos)
+    if op == "consulta.ler":
+        # Só lê: a consulta escrita na hora, com as travas de contato/consulta_livre.py.
+        if set(argumentos) != {"sql"}:
+            raise EventoInvalido("consulta.ler recebe so o campo sql")
+        return consulta_livre.ler(con, argumentos["sql"])
     _sem_argumentos(op, argumentos)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)

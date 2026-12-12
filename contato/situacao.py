@@ -1,7 +1,7 @@
 """A situação de cada órgão com cada produto do catálogo, calculada na hora da consulta (09/12/2026).
 
-Entrada: a marca de produto (contrato_potencial), a publicação (publicacao), o mapa de órgãos (orgao e municipio), a
-conferência de prorrogação (conferencia_de_prorrogacao) e o registro de leitura (progresso_da_leitura_por_data_e_fonte). Saída: uma linha por
+Entrada: a marca de produto (publicacao_produto), a publicação (publicacao), o mapa de órgãos (orgao e municipio), a
+conferência de prorrogação (5 colunas da própria publicacao) e o registro de leitura (leitura_fonte). Saída: uma linha por
 órgão e por produto, com uma de seis situações e as publicações que a explicam. Nada disso fica guardado: toda
 consulta recalcula, e por isso a situação muda sozinha no dia em que o contrato vence.
 
@@ -123,13 +123,13 @@ _PADRAO_CNPJ = re.compile(r"^[0-9A-Z]{14}$")
 _PADRAO_IBGE = re.compile(r"^[0-9]{7}$")
 _PADRAO_UF = re.compile(r"^[A-Z]{2}$")
 
-_FIM = "GREATEST(p.vigencia_fim, c.fim_da_vigencia_no_contrato, c.fim_da_vigencia_nos_aditivos)"
+_FIM = "GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)"
 _COMPRA_PARADA = ("(p.cancelada = 1 OR LOWER(BTRIM(COALESCE(p.situacao, ''))) IN ("
                   + ", ".join(f"'{nome}'" for nome in SITUACOES_DE_COMPRA_PARADA) + "))")
 # ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade
 # baixa. _ENTRA tira da evidência o contrato de prioridade baixa que já venceu (a ordem 4).
 _ORDEM_DO_DOCUMENTO = f"""CASE
-      WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(c.rescindido, 0) = 1) THEN 4
+      WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(p.rescindido, 0) = 1) THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} <= %(vence_ate)s THEN 2
       WHEN p.etapa = 'contrato' THEN 1
@@ -141,14 +141,13 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     p.chave_origem, p.etapa, p.tipo AS tipo_do_documento, p.cnpj_orgao AS cnpj_de_quem_assinou, p.orgao AS quem_assinou,
     p.unidade AS unidade_que_assinou, a.tipo AS tipo_de_quem_assinou, p.objeto, p.valor_estimado, p.valor_final,
     p.assinada_em, p.vigencia_inicio, p.vigencia_fim, {_FIM} AS fim_da_vigencia_conferido,
-    c.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(c.rescindido, 0) AS rescindido, p.encerra_em,
+    p.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(p.rescindido, 0) AS rescindido, p.encerra_em,
     p.link_fonte, p.situacao AS situacao_na_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
     CASE WHEN {_BAIXA} THEN NULL ELSE {_ORDEM_DO_DOCUMENTO} END AS ordem"""
 _ENTRA = f"p.etapa IN ('contrato', 'compra') AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)"
-_MARCADA = """FROM contrato_potencial m
+_MARCADA = """FROM publicacao_produto m
     JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
-    JOIN orgao a ON a.cnpj = p.cnpj_orgao
-    LEFT JOIN conferencia_de_prorrogacao c ON c.fonte = p.fonte AND c.chave_origem = p.chave_origem"""
+    JOIN orgao a ON a.cnpj = p.cnpj_orgao"""
 # Quem assina pela prefeitura: os dois tipos de fundo do mapa, e a secretaria e o fundo que o mapa guarda como "outro".
 _CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
                             r"OR (a.tipo = 'outro' AND a.razao ~* '\m(SECRETARIA|FUNDO)\M'))")
@@ -192,7 +191,7 @@ _CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
 # Quantos órgãos do mapa contam para a prefeitura da cidade, por tipo: os dois fundos e o "outro" reconhecido pelo nome.
 _QUEM_ASSINA_PELA_PREFEITURA = (f"SELECT a.tipo, COUNT(*) AS orgaos FROM orgao a WHERE {_CONTA_PARA_A_PREFEITURA} "
                                 "GROUP BY a.tipo ORDER BY a.tipo")
-_DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM progresso_da_leitura_por_data_e_fonte
+_DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM leitura_fonte
   WHERE fonte = %(fonte)s AND lista = %(lista)s AND dia BETWEEN %(primeiro)s AND %(ultimo)s
     AND (total_fonte IS NULL OR total_gravado * 100 >= total_fonte * %(minimo)s)"""
 _CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "termo", "tipo_de_evidencia",

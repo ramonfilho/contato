@@ -7,20 +7,15 @@ import shutil
 
 import pytest
 
-from contato import config, db, envio
+from contato import config, db
 
 TABELAS_DO_DESENHO = {
     "schema_version", "meta",
-    "municipio", "orgao", "pessoa", "porta", "oportunidade",
-    "conta_envio", "mensagem", "resposta", "bloqueio", "nao_contatar",
-    "varredura", "post_instagram", "interacao_instagram", "seguidores_dia", "runs",
-    "publicacao", "progresso_da_leitura_por_data_e_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
-    "contrato_potencial",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
-    "conferencia_de_prorrogacao",  # migração 0009 (09/12/2026): o que a releitura do contrato perto do fim achou
+    "municipio", "orgao", "pessoa", "porta", "runs",  # as 10 tabelas vazias do envio saíram na migração 0012
+    "publicacao", "leitura_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
+    "publicacao_produto",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
 }
-# publicacao_produto e leitura_fonte: os nomes antigos de contrato_potencial e de progresso_da_leitura_por_data_e_fonte,
-# que a migração 0012 (11/12/2026) deixou como visão até os programas de fora do repositório serem trocados.
-VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "gargalo", "destino", "publicacao_produto", "leitura_fonte"}
+VISOES_DO_DESENHO = {"heartbeat", "calendario_cidade", "destino"}
 URL_QUE_CITA_O_PARTIDO = "postgresql://127.0.0.1:5499/partido"
 
 
@@ -201,51 +196,6 @@ def test_escrever_aninhado_desfaz_so_o_bloco_de_dentro(banco):
         banco.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('3100104', 'Abadia dos Dourados', 'MG')")
     assert banco.execute("SELECT COUNT(*) FROM municipio").fetchone()[0] == 2
     assert not banco.in_transaction
-
-
-def test_chave_de_envio_e_deterministica_e_sensivel_a_cada_parte():
-    chave = envio.chave_envio("venda", 7, "email", "primeira")
-    assert chave == envio.chave_envio("venda", 7, "email", "primeira")
-    assert len(chave) == 64
-    assert chave != envio.chave_envio("venda", 7, "email", "cobranca_1")
-    assert chave != envio.chave_envio("venda", 8, "email", "primeira")
-    assert chave != envio.chave_envio("venda", 7, "instagram", "primeira")
-    assert chave != envio.chave_envio("partido", 7, "email", "primeira")
-    with pytest.raises(ValueError):
-        envio.chave_envio("venda", 7, "", "primeira")
-
-
-def test_a_mesma_chave_nao_entra_duas_vezes(banco):
-    porta = _porta(banco)
-    primeiro = envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia")
-    assert primeiro > 0
-    with pytest.raises(envio.EnvioDuplicado):
-        envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia de novo")
-    assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 1
-    linha = banco.execute("SELECT estado, tentativas, agendada_para FROM mensagem WHERE id = %s", (primeiro,)).fetchone()
-    assert (linha["estado"], linha["tentativas"]) == ("fila", 0)
-    assert linha["agendada_para"] is not None
-    assert not banco.in_transaction
-
-
-def test_dois_emails_da_mesma_pessoa_nao_recebem_a_primeira_duas_vezes(banco):
-    envio.registrar(banco, porta_id=_porta(banco), passo="primeira", texto="Bom dia")
-    outra = _porta(banco, endereco="ana.exemplo@exemplo.mg.gov.br")
-    with pytest.raises(envio.EnvioDuplicado):
-        envio.registrar(banco, porta_id=outra, passo="primeira", texto="Bom dia")
-
-
-def test_passo_diferente_gera_mensagem_nova(banco):
-    porta = _porta(banco)
-    envio.registrar(banco, porta_id=porta, passo="primeira", texto="Bom dia")
-    envio.registrar(banco, porta_id=porta, passo="cobranca_1", texto="Passando de novo")
-    assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 2
-
-
-def test_porta_que_nao_existe_nao_vira_mensagem(banco):
-    with pytest.raises(LookupError):
-        envio.registrar(banco, porta_id=999, passo="primeira", texto="Bom dia")
-    assert banco.execute("SELECT COUNT(*) FROM mensagem").fetchone()[0] == 0
 
 
 def test_linha_de_comando_recusa_uso_errado(capsys):

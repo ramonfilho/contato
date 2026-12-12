@@ -19,9 +19,13 @@
 #      o usuário dono, e concede as permissões da carga ao usuário restrito. Resposta com ok falso para a publicação.
 #   8. O mesmo zip entra na função do banco (contato-venda-banco), depois da migração, porque o código novo conta com
 #      o esquema novo.
+#   9. A mesma função da migração refaz o papel só de leitura da consulta livre (contato_consulta), com o usuário dono
+#      (operação papel_de_consulta). O papel nasce na primeira vez, e a tabela nova entra na leitura dele sem comando
+#      de administrador. Resposta com ok falso, ou com a visão destino dentro da leitura, deixa a publicação vermelha.
 #
 # Saída: as funções carga-mapa-laco-pncp e carga-mapa-reserva-pncp na imagem nova, o banco na versão do pacote, a
-# função do banco com o código da main e os recursos da pasta carga_mapa/terraform iguais à main.
+# função do banco com o código da main, o papel só de leitura com as tabelas de agora e os recursos da pasta
+# carga_mapa/terraform iguais à main.
 #
 # A ordem dos passos 6 e 7 deixa o leitor alguns segundos na imagem nova com o banco ainda na versão anterior. Por
 # isso o que depende de migração nova nasce atrás de chave desligada, e a chave liga numa PR seguinte.
@@ -221,6 +225,32 @@ jobs:
             --query '{funcao: FunctionName, codigo: CodeSha256, estado: LastUpdateStatus}' --output json
           aws lambda wait function-updated --function-name "${FUNCAO_BANCO}"
 
+      # O papel só de leitura da consulta livre (contato_consulta: sem login, só com SELECT e sem a visão destino) é
+      # criado e concedido pelo dono do banco. Até 11/12/2026 um administrador chamava esta operação à mão, do Mac.
+      # Ela roda por último, depois da migração e do pacote novo, para a falha dela não deixar a função do banco no
+      # código antigo. Rodar de novo refaz as concessões do zero: a tabela nova entra, e a que passou a ser bloqueada
+      # sai. A resposta traz nomes de papel e de tabela, sem senha e sem o endereço do banco.
+      - name: papel só de leitura da consulta livre (refeito a cada publicação, com o usuário dono)
+        shell: bash
+        run: |
+          aws lambda invoke --function-name "${PREFIXO}-migracao" --cli-binary-format raw-in-base64-out \
+            --cli-read-timeout 330 --payload '{"op": "papel_de_consulta"}' resposta_papel.json \
+            --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json
+          python3 - <<'PY'
+          import json
+          import sys
+
+          resposta = json.load(open("resposta_papel.json", encoding="utf-8"))
+          print(json.dumps(resposta, ensure_ascii=False, indent=1))
+          if not (isinstance(resposta, dict) and resposta.get("ok") is True):
+              print("::error::o papel só de leitura não terminou com ok, e a publicação fica vermelha")
+              sys.exit(1)
+          resultado = resposta["resultado"]
+          if "destino" in resultado["leitura"] or "destino" not in resultado["fora"]:
+              print("::error::a visão destino entrou na leitura do papel só de leitura")
+              sys.exit(1)
+          PY
+
       - name: o que ficou no ar
         shell: bash
         run: |
@@ -238,6 +268,12 @@ jobs:
             echo
             echo '```json'
             python3 -c 'import json; r = json.load(open("resposta_migracao.json", encoding="utf-8"))["resultado"]; print(json.dumps({c: r[c] for c in ("versao_antes", "versao", "aplicadas", "papel")}, ensure_ascii=False))'
+            echo '```'
+            echo
+            echo "Papel só de leitura da consulta livre:"
+            echo
+            echo '```json'
+            python3 -c 'import json; r = json.load(open("resposta_papel.json", encoding="utf-8"))["resultado"]; print(json.dumps({"papel": r["papel"], "criado": r["criado"], "membro": r["membro"], "relacoes_lidas": len(r["leitura"]), "fora": r["fora"]}, ensure_ascii=False))'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

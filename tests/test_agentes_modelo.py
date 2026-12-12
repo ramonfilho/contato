@@ -1,0 +1,64 @@
+"""A política que deixa o perfil agentes chamar o modelo de linguagem continua estreita.
+
+Entrada: o texto de infra/github/agentes.tf.
+O que acontece: o teste lê o bloco da política agentes-modelo-de-linguagem e a variável dos modelos.
+Saída: reprova a política que chame qualquer modelo (recurso "*" ou ação com curinga na chamada), a parte da lista que
+ganhe ação que não seja leitura, e o modelo escrito com curinga na variável.
+"""
+import re
+from pathlib import Path
+
+TEXTO = (Path(__file__).resolve().parents[1] / "infra" / "github" / "agentes.tf").read_text(encoding="utf-8")
+
+
+def _depois_de(marca: str) -> str:
+    assert marca in TEXTO, f"o agentes.tf não tem mais {marca}"
+    return TEXTO.split(marca, 1)[1]
+
+
+def _declaracoes() -> dict[str, str]:
+    """Cada declaração da política, pelo nome dela (o Sid)."""
+    bloco = _depois_de('resource "aws_iam_policy" "agentes_modelo_de_linguagem"')
+    pedacos = re.split(r'Sid\s*=\s*"', bloco)[1:]
+    return {pedaco.split('"', 1)[0]: pedaco for pedaco in pedacos}
+
+
+def test_a_politica_e_gerenciada_e_nao_em_linha():
+    """A soma das políticas em linha de um usuário tem teto de 2.048 caracteres, e a da leitura da carga ocupa 1.595."""
+    assert 'resource "aws_iam_user_policy" "agentes_modelo_de_linguagem"' not in TEXTO
+    anexo = _depois_de('resource "aws_iam_user_policy_attachment" "agentes_modelo_de_linguagem"')
+    assert "aws_iam_policy.agentes_modelo_de_linguagem.arn" in anexo
+
+
+def test_a_politica_tem_as_tres_declaracoes():
+    assert set(_declaracoes()) == {"ListaDosModelos", "ChamadaPeloPerfilDeInferencia", "ChamadaNoModeloSoPeloPerfil"}
+
+
+def test_a_chamada_so_alcanca_modelo_nomeado():
+    declaracoes = _declaracoes()
+    for nome in ("ChamadaPeloPerfilDeInferencia", "ChamadaNoModeloSoPeloPerfil"):
+        texto = declaracoes[nome]
+        acoes = re.search(r"Action\s*=\s*\[([^\]]*)\]", texto).group(1)
+        assert re.findall(r'"([^"]+)"', acoes) == ["bedrock:InvokeModel"]
+        assert re.search(r"Resource\s*=\s*local\.(perfis_de_inferencia|modelos_base)\b", texto)
+    assert "bedrock:InferenceProfileArn" in declaracoes["ChamadaNoModeloSoPeloPerfil"]
+
+
+def test_a_parte_da_lista_so_le():
+    acoes = re.search(r"Action\s*=\s*\[([^\]]*)\]", _declaracoes()["ListaDosModelos"]).group(1)
+    nomes = re.findall(r'"([^"]+)"', acoes)
+    assert nomes
+    assert all(re.fullmatch(r"bedrock:(List|Get)[A-Za-z]+", nome) for nome in nomes)
+
+
+def test_nenhuma_acao_do_bloco_tem_curinga():
+    for texto in _declaracoes().values():
+        acoes = re.search(r"Action\s*=\s*\[([^\]]*)\]", texto).group(1)
+        assert "*" not in acoes
+
+
+def test_os_modelos_da_variavel_vem_escritos_por_inteiro():
+    variavel = _depois_de('variable "modelos_do_agente"').split("\n}\n", 1)[0]
+    modelos = re.findall(r'"(anthropic\.[^"]+)"', variavel)
+    assert modelos
+    assert all("*" not in modelo for modelo in modelos)

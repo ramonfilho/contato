@@ -57,23 +57,23 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
       segredos.py        o valor de cada segredo, do ambiente ou do Keychain, nunca do repositório
       db.py              Postgres pelo psycopg 3 (fase 1 do porte, 05/11/2026): trava consultiva por esquema no
                          db.escrever, migrações numeradas relidas sob a trava, URL no segredo banco_url
-      envio.py           chave de envio única (sha256), o registro na fila e a conferência antes de enviar
-      instagram.py       o registro do aquecimento do Instagram e os comentários a responder
-      oportunidade.py    cria a oportunidade (órgão e produto) conferindo a instância e o catálogo
       heartbeat.py       lê a visão heartbeat (ultima_ok, ultima_falha, falhas_seguidas)
       limite.py          o portão do gestor de limite, antes de toda chamada de modelo (na Lambda, o interruptor
                          /contato/<instancia>/portao_modelo do Parameter Store: só `liberado` deixa passar)
       modelo.py          o gateway de modelo: a porta única até a Anthropic, com cache, lote, teto e custo em runs
       registro.py        o custo em runs: conexão direta no Mac e nos testes, ou a Lambda banco na nuvem
       nuvem.py           o pouco de AWS do pacote (Parameter Store e invocação de Lambda), com o boto3 importado na hora
-      lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de 6 operações, dentro da VPC, com o
-                         batimento das 06:50 da nuvem) e porta.py (só a operação provar, fora da VPC)
+      lambdas/           as duas Lambdas da tarefa 3: banco.py (lista fechada de operações, dentro da VPC, com o
+                         batimento das 06:50 da nuvem) e porta.py (só a operação provar, fora da VPC). Nenhuma
+                         operação aceita SQL que grave, e a consulta.ler aceita uma consulta de leitura escrita
+                         na hora
+      consulta_livre.py  as travas da consulta.ler: um comando só, SELECT ou WITH, transação só de leitura, 10
+                         segundos, 500 linhas, e as tabelas pessoa e porta bloqueadas (docs/runbook.md)
       precos_modelo.json a tabela oficial de preços, com a data da conferência e a fonte
       precos/            o preço de disputa: planilha.py (a planilha de preço das Câmaras, o piso de R$ 2 mil de
                          lucro por mês e o valor por dispensa, em planilha_camara.json), praticados.py (o que as
                          Câmaras já pagaram, tirado do PNCP) e lance.py (o valor final mínimo do lance automático)
       jobs/base.py       o molde: guarda, pausa (meta), runs, corpo
-      nao_contatar.py    as chaves de quem pediu para sair, conferidas antes de todo envio
       jobs/vazio.py      a rodada vazia do batimento
       jobs/carga_fontes.py  a carga das fontes públicas no banco (ibge, receita, tse, sapl), sem rede
       fontes/            um módulo por fonte pública da fase 0: baixar, ler e carregar (comum, ibge, receita, tse, sapl)

@@ -47,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
-from contato import db, envio
+from contato import db, papeis
 from contato.fontes import comum, tse
 
 FONTE = "dom_amm"
@@ -841,7 +841,7 @@ def carregar(con: db.Conexao, instancia: str, materias: Iterable[dict] | None, u
     A pessoa fica presa à prefeitura (cnpj_orgao) quando a cidade tem uma prefeitura só em orgao, e ao ibge quando não
     tem, nunca aos dois. O gênero do cargo soma as leituras de todos os atos da pessoa nesta carga (titulo_do_cargo).
     Sem cidade da UF na tabela municipio, a carga pula sem gravar a marca, porque nenhum ato teria cidade."""
-    if instancia == "partido" and "secretario" in envio.PAPEIS_NUNCA_NO_PARTIDO:
+    if instancia == "partido" and "secretario" in papeis.PAPEIS_NUNCA_NO_PARTIDO:
         return {"pulada": "o partido nao carrega secretario"}
     if materias is None:
         return {"pulada": "nenhuma materia coletada em dom_amm/ (python -m contato.fontes.dom_amm coletar)"}

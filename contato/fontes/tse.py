@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from contato import db, nao_contatar
+from contato import db
 from contato.fontes import comum
 
 URL_BASE = "https://cdn.tse.jus.br/estatistica/sead/odsele/consulta_cand/"
@@ -238,7 +238,7 @@ def endereco_da_porta(canal: str, url: str) -> str | None:
             numero = alvo[0] if alvo else None
         if not numero:
             return None
-        normal = nao_contatar.normalizar_numero(numero)
+        normal = comum.normalizar_numero(numero)
         return normal if len(normal) in (10, 11) and not (len(normal) == 10 and normal[2] in "6789") else None
     if canal == "linkedin":
         if len(caminho) >= 2 and caminho[0].lower() in ("in", "company"):

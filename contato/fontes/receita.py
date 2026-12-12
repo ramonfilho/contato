@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from contato import db, nao_contatar
+from contato import db
 from contato.fontes import comum
 
 URL_BASE = "https://arquivos.receitafederal.gov.br/public.php/webdav/Dados/Cadastros/CNPJ/{mes}/{nome}.zip"
@@ -169,7 +169,7 @@ def telefone_da_porta(ddd: str, numero: str) -> str | None:
         ddd = ddd.lstrip("0")
     if len(ddd) != 2 or not numero or int(ddd) < 11:
         return None
-    normal = nao_contatar.normalizar_numero(ddd + numero)
+    normal = comum.normalizar_numero(ddd + numero)
     if len(normal) not in (10, 11) or (len(normal) == 10 and normal[2] in "6789"):
         return None
     return normal

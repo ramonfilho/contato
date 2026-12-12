@@ -2,14 +2,23 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
-## Sem tag, 11/12/2026 (branch nomes-das-tabelas)
+## Sem tag, 11/12/2026 (branch conferencia-na-publicacao)
 
-- A migração `0012_nomes_das_tabelas.sql` troca o nome de duas tabelas pelos nomes que o Ramon escolheu em
-  09/12/2026: `publicacao_produto` vira `contrato_potencial`, e `leitura_fonte` vira
-  `progresso_da_leitura_por_data_e_fonte`. Nenhuma linha é copiada nem apagada. O código, os testes e a
-  documentação passam a usar o nome novo. O nome antigo continua respondendo como visão que lê e grava na tabela
-  de nome novo, para o pacote antigo da função do banco no intervalo da publicação e para os programas de fora do
-  repositório, e as duas visões saem numa migração seguinte.
+- A migração 0013 leva a conferência de prorrogação para 5 colunas da tabela `publicacao` (`conferida_em`,
+  `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`), copia as linhas da
+  tabela `conferencia_de_prorrogacao` e apaga a tabela. As colunas nascem sem valor padrão e a regra de formato
+  entra como `NOT VALID`, então a `publicacao` não é regravada nem varrida. A operação `prorrogacoes.gravar` passa
+  a atualizar a linha do contrato, e a fila do que reler e a consulta da situação leem as colunas da própria
+  `publicacao`, sem a junção.
+
+## Sem tag, 11/12/2026 (branch remove-tabelas-vazias)
+
+- A migração 0012 apaga as 10 tabelas vazias do envio de mensagens, da venda e do Instagram (`varredura`,
+  `post_instagram`, `oportunidade`, `conta_envio`, `mensagem`, `resposta`, `bloqueio`, `nao_contatar`,
+  `interacao_instagram` e `seguidores_dia`), a visão `gargalo`, o gatilho `porta_apaga_resposta_solta` e as duas
+  funções dos gatilhos. Ela só apaga tabela vazia. Saem os módulos `contato/envio.py`, `contato/nao_contatar.py`,
+  `contato/instagram.py` e `contato/oportunidade.py`, a função `proxima_porta` do levantamento e os testes deles.
+  As listas de cargos passam para `contato/papeis.py`, e `normalizar_numero` passa para `contato/fontes/comum.py`.
 
 ## Sem tag, 11/12/2026 (branch banco-backup-7-dias)
 

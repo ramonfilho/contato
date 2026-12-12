@@ -236,10 +236,84 @@ publicação do dia a dia:
 4. Aplicar no `carga_mapa/terraform` uma mudança que o papel do GitHub não alcança: rede, configuração de bucket
    ou de repositório de imagem, e os 6 recursos do `glue.tf` com `-target`.
 
-O que o perfil `agentes` ainda não lê, testado em 11/12/2026 com um comando de leitura para cada item: os atributos
-e as inscrições do tópico `carga-mapa-alerta` (SNS), a definição de tarefa, os clusters e as tarefas do ECS, as
-imagens e os repositórios do ECR, as regras do EventBridge, o job e as execuções do Glue, os fluxos do Airflow, as
-métricas do CloudWatch (o estado dos alarmes ele lê) e a própria política no IAM. A conferência da publicação não
-usa nenhuma dessas leituras. Hoje a revisão da definição de tarefa e a imagem das fontes são lidas no registro do
-workflow de publicação (`gh run view <rodada> --log`).
+O que o perfil `agentes` lê desde 11/12/2026, quando a política `agentes-leitura-da-carga` (PR 80,
+`infra/github/agentes.tf`) foi aplicada no usuário `agentes-captacao`: os atributos e as inscrições do tópico
+`carga-mapa-alerta` (SNS), a definição de tarefa, os clusters e as tarefas do ECS, as imagens e os repositórios do
+ECR, as regras do EventBridge, o job `carga-mapa-receita` e as execuções dele no Glue, os fluxos do Airflow e as
+métricas do CloudWatch. O teste de 11/12/2026 leu, às 18:39, a definição de tarefa `carga-mapa-fontes`, as imagens
+do repositório, a inscrição do tópico e as regras de evento, e, às 19:27, o job do Glue, os fluxos do Airflow e as
+métricas. O que ele continua sem ler é a lista das políticas do próprio usuário no IAM (`iam:ListUserPolicies`),
+que a política antiga dele nega. A conferência da publicação não usa nenhuma dessas leituras.
 
+## Fazer uma consulta de leitura na base
+
+A função `contato-venda-banco` tem, desde 11/12/2026, a operação `consulta.ler`, que roda uma consulta de leitura
+escrita na hora. Ela serve para a pergunta que nenhuma operação pronta responde (quantas publicações de um dia, quais
+órgãos de um tipo), sem PR e sem abrir o banco pelo Mac. O agente chama com o perfil `agentes`, que não pede login:
+
+```bash
+aws lambda invoke --profile agentes --region us-east-1 --function-name contato-venda-banco \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"op": "consulta.ler", "sql": "SELECT etapa, count(*) AS linhas FROM publicacao GROUP BY etapa ORDER BY etapa"}' \
+  /tmp/consulta.json >/dev/null && cat /tmp/consulta.json
+```
+
+A resposta é `{"ok": true, "op": "consulta.ler", "resultado": {...}}`. O `resultado` traz `colunas` (os nomes),
+`linhas` (uma lista por linha, na ordem das colunas), `total`, `cortada` e `tabelas_lidas`. Data, hora e número
+decimal chegam como texto.
+
+O que a operação aceita e o que ela recusa (`contato/consulta_livre.py`):
+
+| Regra | O que acontece quando a consulta foge dela |
+|---|---|
+| Um comando só, que comece por `SELECT` ou `WITH` | Recusada antes de chegar ao banco. Ponto e vírgula no meio do texto é recusado, mesmo dentro de aspas, e comentário (`--` ou `/*`) também |
+| Só leitura | A transação é aberta como só de leitura e termina sempre em `ROLLBACK`. O Postgres recusa `INSERT`, `UPDATE` e `DELETE` escondidos num `WITH`, e o `SELECT ... INTO` |
+| Limite de 10 segundos | O banco cancela a consulta, e a resposta vem com `"ok": false` e o texto `statement timeout`. A função inteira tem 15 segundos |
+| Limite de 500 linhas | A resposta traz as 500 primeiras e `"cortada": true`. Para ver o resto, agregue (`count`, `GROUP BY`) ou pagine com `WHERE` numa coluna ordenada |
+| Visão `destino` fora da consulta | Recusada quando a palavra `destino` aparece no texto, mesmo dentro de aspas. As tabelas `pessoa` e `porta` (dado pessoal) entram na leitura desde 11/12/2026, por decisão do Ramon. O que vem delas (nome, telefone, e-mail) não vai para arquivo nem para relatório, só a contagem |
+| Funções que rodam SQL montado, travam o banco ou mexem na sessão | Recusadas pelo nome: toda `pg_*` fora das de medida (`pg_total_relation_size`, `pg_size_pretty` e parecidas), `set_config`, `nextval`, as `*_to_xml`, `ts_stat` e `dblink` |
+
+Exemplos de consulta recusada: `SELECT 1; DELETE FROM runs` (comando duplo) e `SELECT * FROM destino`
+(visão fora da consulta). A `destino` mostra uma linha por canal de contato da tabela `porta`, com a pessoa dona, o
+órgão e a cidade ao lado, e continua fora até decisão do Ramon.
+
+Consulta na `publicacao` inteira precisa de filtro numa coluna com índice. A tabela tem mais de 2,2 milhões de
+linhas, e a consulta que varre todas elas passa dos 10 segundos: em 11/12/2026 um `SELECT count(*) FROM publicacao`
+foi cancelado pelo limite, e a contagem por etapa do exemplo acima levou uns 7 segundos. As colunas com índice são
+o par `fonte` e `chave_origem` (a chave da tabela), `fonte` com `chave_compra`, `fonte` com `etapa` e
+`publicada_em`, `cnpj_orgao`, `ibge`, `vigencia_fim`, e `etapa` com `tipo`. A consulta que parte de uma tabela pequena
+e chega à `publicacao` pela chave também cabe no limite. Esta, que parte das 4.197 linhas da `publicacao_produto`,
+respondeu em menos de 2 segundos em 11/12/2026:
+
+```sql
+SELECT count(*) AS marcas, count(p.conferida_em) AS de_contrato_conferido
+FROM publicacao_produto pp
+JOIN publicacao p ON p.fonte = pp.fonte AND p.chave_origem = pp.chave_origem
+```
+
+A conferência do texto é uma lista de proibições, e por isso a barreira do próprio banco é o papel
+`contato_consulta`: ele só tem `SELECT`, lê as 10 tabelas, não alcança a visão `destino`, e não tem login nem
+senha. O usuário restrito da função (`contato_lambda`) é membro dele, e a transação da consulta troca para ele com
+`SET LOCAL ROLE` antes de rodar qualquer coisa. O campo `papel` da resposta diz com qual dos dois a consulta rodou.
+Enquanto o papel não existe no banco, a resposta traz `"papel": "contato_lambda"` e a consulta conta só com as travas
+da tabela acima.
+
+### O papel só de leitura é refeito a cada publicação
+
+Quem cria o papel é o dono do banco, pela operação `papel_de_consulta` da função `carga-mapa-migracao`
+(`carga_mapa/permissoes.py`, função `aplicar_consulta`). Desde 11/12/2026 a publicação chama essa operação no último
+passo dela (`.github/workflows/publica.yml`, passo "papel só de leitura da consulta livre"), depois da migração e do
+pacote novo da função do banco. Nenhum comando de administrador entra nesse caminho, porque o papel
+`github-publica-captacao` já chama a função da migração desde 08/12/2026.
+
+A resposta certa, que aparece no log e no resumo da rodada de publicação, traz `"ok": true`, `"membro":
+"contato_lambda"`, a lista `leitura` com as 10 tabelas (`leitura_fonte`, `meta`, `municipio`, `orgao`, `pessoa`,
+`porta`, `publicacao`, `publicacao_produto`, `runs` e `schema_version`) e as 2 visões (`calendario_cidade` e
+`heartbeat`) que o papel lê, e `"fora": ["destino"]`. O campo `criado` vem `true` só na publicação em que o papel
+nasce. Cada publicação refaz as concessões do zero: a tabela nova entra na leitura, e a que passar a ser bloqueada
+sai. A publicação fica vermelha quando a resposta vem com `"ok": false` ou quando a visão `destino` aparece na
+leitura. Se o erro for `permission denied to create role`, o dono do banco (`contato_admin`) não pode criar papel, e
+o papel precisa nascer pelo usuário mestre do RDS antes.
+
+Para conferir depois, com o perfil `agentes`: a consulta `SELECT current_user AS papel` pela `consulta.ler` devolve
+`contato_consulta` na linha e no campo `papel` da resposta.

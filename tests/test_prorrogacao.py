@@ -97,14 +97,14 @@ def test_a_segunda_conferencia_troca_a_primeira_e_o_contrato_fora_da_base_nao_en
     depois = "2026-12-16T10:00:00-03:00"
     assert prorrogacao.gravar(con, [conferida(1, fim_da_vigencia_nos_aditivos="2028-02-01", aditivos=2),
                                     conferida(99)], agora=depois) == {"gravadas": 1, "sem_publicacao": 1}
-    linhas = con.execute("SELECT * FROM conferencia_de_prorrogacao").fetchall()
+    linhas = con.execute("SELECT * FROM publicacao WHERE conferida_em IS NOT NULL").fetchall()
     assert len(linhas) == 1
     assert (linhas[0]["conferida_em"], linhas[0]["fim_da_vigencia_no_contrato"],
             linhas[0]["fim_da_vigencia_nos_aditivos"], linhas[0]["aditivos"], linhas[0]["rescindido"]) == (
         depois, None, "2028-02-01", 2, 0)
     with db.escrever(con):  # a conferência sai junto com a publicação apagada
         con.execute("DELETE FROM publicacao WHERE chave_origem = %s", (chave(1),))
-    assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM publicacao WHERE conferida_em IS NOT NULL").fetchone()["n"] == 0
 
 
 def test_o_contrato_vencido_ha_mais_de_doze_meses_sai_da_fila(con):
@@ -127,7 +127,7 @@ def test_o_contrato_vencido_ha_mais_de_doze_meses_sai_da_fila(con):
 def test_gravar_recusa_a_lista_fora_da_regra_sem_gravar_nada(con, conferencias):
     with pytest.raises(ValueError):
         prorrogacao.gravar(con, conferencias, agora=AGORA)
-    assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM publicacao WHERE conferida_em IS NOT NULL").fetchone()["n"] == 0
 
 
 @pytest.mark.parametrize("argumentos", [
@@ -232,7 +232,7 @@ def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con, m
         "na_fila": 1, "conferidos": 1, "gravados": 1, "sem_resposta": 0, "prorrogados": 1, "rescindidos": 0,
         "com_termo": 1, "com_fim_nos_termos": 1, "parou_no_teto": False, "contratos_com_termo": [chave(2)],
         "pedidos_ao_portal": 2}
-    linha = con.execute("SELECT * FROM conferencia_de_prorrogacao").fetchone()
+    linha = con.execute("SELECT * FROM publicacao WHERE conferida_em IS NOT NULL").fetchone()
     assert (linha["chave_origem"], linha["fim_da_vigencia_nos_aditivos"], linha["aditivos"]) == (chave(2), "2099-10-01", 1)
     assert leitor.conferir(pedir, fonte.portal(), agora)["na_fila"] == 0  # prorrogado, não volta à fila
 
@@ -247,7 +247,7 @@ def test_a_rodada_conta_o_contrato_sem_resposta_e_nao_grava_nada_dele(con, monke
 
     resumo = leitor.conferir(pedir, PortalDeTeste({}).portal(), datetime(2026, 12, 9, 10))
     assert (resumo["na_fila"], resumo["conferidos"], resumo["gravados"], resumo["sem_resposta"]) == (1, 0, 0, 1)
-    assert con.execute("SELECT COUNT(*) AS n FROM conferencia_de_prorrogacao").fetchone()["n"] == 0
+    assert con.execute("SELECT COUNT(*) AS n FROM publicacao WHERE conferida_em IS NOT NULL").fetchone()["n"] == 0
 
 
 def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lista, monkeypatch):

@@ -9,9 +9,8 @@ da 5.6 e a varredura da 6.3), as do órgão (porta de equipe) e as das pessoas d
 Processamento: para_orgao ordena pela regra do Permaneo (método, seção 2.8: canal de equipe antes do pessoal,
 porque alguém responde no mesmo dia e transfere) e grava porta.ordem de 1 em diante. O estado não muda: a porta
 nasce por_tentar pelo DEFAULT do banco, e a que já foi tentada continua como está.
-Saída: a tabela porta em ordem antes de qualquer mensagem e antes de qualquer falha, e proxima_porta, que diz
-qual porta abre agora (a seguinte abre depois de falha ou de 4 dias úteis sem resposta). A falha é a do envio
-(envio.FALHOU_DE_VEZ), e a porta só abre quando o envio aceita a primeira mensagem por ela (envio.recusa).
+Saída: a tabela porta em ordem. A escolha de qual porta abre agora (proxima_porta) saiu em 11/12/2026 com as
+tabelas mensagem e resposta (migração 0012), e volta quando o envio for desenhado.
 
 Quem chama:
 1- Todo job de captura, ao fim da própria rodada: o molde (contato/jobs/base.py) chama ordenar_pendentes depois
@@ -20,17 +19,14 @@ Quem chama:
 2- A rodada das 08:00 (python -m contato.jobs.levantamento --instancia venda), que só varre o que ficou para
    trás: a porta com ordem nula, de uma captura que caiu antes do fim ou de um job que não é de captura.
 
-SQL sem função de data (desenho de 29/10 em sistemas_gatilho_nuvem_2026-10-29.md, IMPACTOS): a conta de dia útil e a
-ordem são feitas em Python, e a hora vem de db.agora_iso.
+SQL sem função de data (desenho de 29/10 em sistemas_gatilho_nuvem_2026-10-29.md, IMPACTOS): a ordem é feita em Python, e a hora vem de db.agora_iso.
 """
 from __future__ import annotations
 
 import datetime as dt
-import functools
 from collections.abc import Iterable
-from typing import NamedTuple
 
-from contato import db, envio
+from contato import db
 from contato.jobs import base
 
 NOME = "levantamento"
@@ -58,10 +54,6 @@ DEGRAUS = (
 )
 # Dentro do mesmo degrau, o canal escrito vem antes da ligação e do perfil, e o id menor (a porta lida antes) desempata.
 CANAIS = ("email", "whatsapp", "telefone", "instagram", "facebook", "linkedin", "formulario")
-PRAZO_DIAS_UTEIS = 4  # desenho, seção 8, item 4
-# O que fecha uma porta mora no envio, para que os dois decidam igual: envio.PORTA_MORTA (o estado da porta),
-# envio.FALHOU_DE_VEZ (a mensagem que falhou de vez) e envio.RESPOSTA_DE_FALHA (o aviso que nenhuma pessoa
-# escreveu, que também não conta como conversa).
 
 COLUNAS = (
     "t.id, t.cnpj_orgao, t.pessoa_id, t.canal, t.setor, t.ordem, t.estado, t.tentada_em, "
@@ -69,59 +61,8 @@ COLUNAS = (
 )
 
 
-class Proxima(NamedTuple):
-    """O que proxima_porta decidiu. motivo: abre, esperando, respondeu, acabou ou sem_porta."""
-
-    motivo: str
-    porta_id: int | None
-
-
-# 1. Os dias úteis
-
-def _pascoa(ano: int) -> dt.date:
-    """O domingo de Páscoa pelo algoritmo de Meeus, Jones e Butcher (calendário gregoriano)."""
-    a, b, c = ano % 19, ano // 100, ano % 100
-    d, e = b // 4, b % 4
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    m = (32 + 2 * e + 2 * i - h - k) % 7
-    n = (a + 11 * h + 22 * m) // 451
-    mes = (h + m - 7 * n + 114) // 31
-    dia = (h + m - 7 * n + 114) % 31 + 1
-    return dt.date(ano, mes, dia)
-
-
-@functools.lru_cache(maxsize=None)
-def feriados(ano: int) -> frozenset[dt.date]:
-    """Os feriados nacionais (Leis 662/1949, 6.802/1980 e 14.759/2023) e a Sexta-feira Santa, mais o Carnaval e o
-    Corpus Christi. Os dois últimos são ponto facultativo, e entram porque a prefeitura costuma fechar. Tratar o dia
-    como não útil atrasa a porta seguinte em um dia, e tratá-lo como útil a abriria com o órgão fechado."""
-    fixos = ((1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25))
-    pascoa = _pascoa(ano)
-    moveis = (pascoa - dt.timedelta(days=48), pascoa - dt.timedelta(days=47),  # Carnaval, segunda e terça
-              pascoa - dt.timedelta(days=2), pascoa + dt.timedelta(days=60))    # Sexta-feira Santa e Corpus Christi
-    return frozenset([dt.date(ano, mes, dia) for mes, dia in fixos] + list(moveis))
-
-
-def dia_util(dia: dt.date) -> bool:
-    return dia.weekday() < 5 and dia not in feriados(dia.year)
-
-
 def _data(valor: str | dt.date) -> dt.date:
     return valor if isinstance(valor, dt.date) else dt.date.fromisoformat(str(valor)[:10])
-
-
-def dias_uteis_entre(inicio: str | dt.date, fim: str | dt.date) -> int:
-    """Quantos dias úteis vão do dia seguinte a inicio até fim, inclusive. A mensagem de segunda-feira faz
-    4 dias úteis na sexta. inicio aceita a data e hora inteira (só o dia conta)."""
-    comeco, final = _data(inicio), _data(fim)
-    dia, conta = comeco + dt.timedelta(days=1), 0
-    while dia <= final:
-        conta += dia_util(dia)
-        dia += dt.timedelta(days=1)
-    return conta
 
 
 def _hoje(hoje: str | dt.date | None) -> dt.date:
@@ -131,7 +72,7 @@ def _hoje(hoje: str | dt.date | None) -> dt.date:
 # 2. A ordem do Permaneo
 
 def _saiu_do_cargo(porta, dia: dt.date) -> bool:
-    """A pessoa com cargo_ate até hoje, a mesma conta de envio.conferir_linha_legal. O mandato com o fim marcado
+    """A pessoa com cargo_ate até hoje, a conta do dia de hoje em Brasília. O mandato com o fim marcado
     no futuro ainda está no cargo."""
     return porta["pessoa_id"] is not None and porta["cargo_ate"] is not None and str(porta["cargo_ate"]) <= dia.isoformat()
 
@@ -226,139 +167,6 @@ def ordenar_pendentes(con: db.Conexao) -> int:
         for portas in grupos.values():
             _gravar_ordem(con, portas)
     return sem_ordem
-
-
-# 3. A porta que abre agora
-
-def _por_porta(linhas) -> dict[int, list[db.Linha]]:
-    saida: dict[int, list[db.Linha]] = {}
-    for linha in linhas:
-        saida.setdefault(int(linha["porta_id"]), []).append(linha)
-    return saida
-
-
-def _whatsapp_barrado(porta, mensagens) -> bool:
-    """A porta de WhatsApp cuja primeira mensagem está na fila só porque o caminho foi barrado: a nossa conta travada
-    (erro começando por envio.PREFIXO_CONTA) ou o 131049 da Meta (envio.PREFIXO_ESPERA_24H). Pela decisão 6a de
-    16/11/2026, a porta de e-mail do órgão abre na hora, e a mensagem de WhatsApp continua na fila dela."""
-    if porta["canal"] != "whatsapp":
-        return False
-    vivas = [m for m in mensagens if m["estado"] in ("fila", "enviando", "falhou")]
-    return bool(vivas) and all(
-        m["passo"] == "primeira" and m["estado"] == "fila" and envio.caminho_barrado(m["erro"]) for m in vivas
-    )
-
-
-def _numero_sem_whatsapp(porta, mensagens) -> bool:
-    """A primeira mensagem de WhatsApp desta porta falhou de vez: o número não tem WhatsApp (o 131026 da Meta ou a
-    resposta sem_whatsapp), ou a porta falhou ou ficou desatualizada."""
-    return porta["canal"] == "whatsapp" and any(m["passo"] == "primeira" and m["morta"] for m in mensagens)
-
-
-def _whatsapp_nao_entregou(porta, mensagens) -> bool:
-    """A primeira mensagem de WhatsApp desta porta não chegou: falhou de vez (o 131026, o sem_whatsapp) ou está
-    parada num caminho barrado. Depois dela, o canal seguinte é o e-mail, salvo o segundo número de WhatsApp da mesma
-    pessoa quando o primeiro não tem WhatsApp (proxima_porta, item 5)."""
-    return _whatsapp_barrado(porta, mensagens) or _numero_sem_whatsapp(porta, mensagens)
-
-
-def proxima_porta(
-    con: db.Conexao,
-    cnpj: str,
-    hoje: str | dt.date | None = None,
-    prazo: int = PRAZO_DIAS_UTEIS,
-    cobrancas: int = 0,
-) -> Proxima:
-    """Qual porta do órgão abre agora, uma por vez (desenho A.1). A leitura é só de consulta: não grava nada.
-
-    1- Alguém respondeu por qualquer porta do órgão (porta respondeu, ou resposta fora de envio.RESPOSTA_DE_FALHA):
-       respondeu. A conversa segue pelo caixa_venda (5.4), e nenhuma porta nova abre.
-    2- A porta fecha quando falhou de vez, pelo mesmo critério do envio (envio.PORTA_MORTA e envio.FALHOU_DE_VEZ):
-       porta falhou ou desatualizada, mensagem que falhou com classe permanente, ou resposta devolvido ou
-       sem_whatsapp à mensagem dela. Fecha também quando a pessoa deixou o cargo até hoje.
-    3- A porta espera quando tem mensagem na fila, enviando ou com falha passageira. A falha passageira que gastou as
-       tentativas também espera: a engenharia 3.4 manda o aviso de mensagem travada e não fecha a porta, e
-       assim uma queda de rede ou de servidor não faz o órgão pular de porta sozinho. A exceção é a decisão 6a de
-       16/11/2026: a porta de WhatsApp cuja primeira mensagem está parada pela nossa conta travada ou pelo 131049 da
-       Meta não segura o órgão, e a porta seguinte abre na hora (o número sem WhatsApp já fecha a porta pelo item 2).
-    4- A porta espera quando a última mensagem enviada por ela tem menos de `prazo` dias úteis, ou quando ela ainda
-       não enviou `cobrancas` cobranças. Cumpridas as duas e sem resposta, ela fica para trás e a seguinte abre.
-       A cobrança pela mesma porta conta como a última mensagem e recomeça o prazo. O padrão cobrancas=0 é o
-       aceite da 3.6 (o prazo conta da primeira mensagem). O desenho A.1 conta o prazo da cobrança, e quem segue
-       o desenho (a cobranca_venda da 5.5) passa cobrancas=1: assim o job mensagem das 08:45 não abre a porta
-       seguinte quando a cobrança das 08:20 ainda não entrou na fila.
-    5- Abre a primeira porta por_tentar, sem mensagem, que o envio aceita no passo primeira (envio.recusa). A porta
-       recusada fica de fora: nao_contatar, a linha legal, ou a mesma pessoa no mesmo canal (ou o mesmo endereço)
-       que já recebeu a primeira por outra porta sem falha de vez (regras 4 e 5 da chave). Sem essa conferência o
-       órgão travaria numa porta que o envio recusa todo dia. Depois de uma primeira mensagem de WhatsApp que não
-       chegou (item 2 ou a exceção do item 3), a porta que abre é a primeira de e-mail que passa nessas conferências,
-       porque o canal seguinte ao WhatsApp barrado é sempre o e-mail. Sem porta de e-mail livre, vale a ordem. A
-       exceção é o número sem WhatsApp de uma pessoa (item 2: o 131026 ou a resposta sem_whatsapp): o segundo número de
-       WhatsApp dela que passa nas conferências abre antes do e-mail (decisão de 17/11/2026, "Conversa via WhatsApp é
-       sempre preferível à de e-mail", 05/11/2026). O caminho barrado (a nossa conta ou o 131049) não diz nada do
-       número, e o segundo número continua recusado pela regra 4 da chave enquanto a primeira mensagem está na fila.
-    6- Sem porta para abrir, acabou: é a vez da varredura (A.2)."""
-    dia = _hoje(hoje)
-    portas = sorted(_portas_do_orgao(con, cnpj), key=lambda p: (p["ordem"] is None, p["ordem"] or 0, p["id"]))
-    if not portas:
-        return Proxima("sem_porta", None)
-    ids = [int(p["id"]) for p in portas]
-    marcas = ", ".join("%s" for _ in ids)
-    mensagens = _por_porta(con.execute(
-        f"SELECT m.porta_id, m.passo, m.estado, m.enviada_em, m.erro, ({envio.FALHOU_DE_VEZ}) AS morta "
-        f"FROM mensagem m JOIN porta t ON t.id = m.porta_id WHERE m.porta_id IN ({marcas})",
-        ids,
-    ))
-    respostas = _por_porta(con.execute(
-        "SELECT COALESCE(r.porta_id, m.porta_id) AS porta_id, r.classe FROM resposta r "
-        f"LEFT JOIN mensagem m ON m.id = r.mensagem_id WHERE r.porta_id IN ({marcas}) OR m.porta_id IN ({marcas})",
-        ids + ids,
-    ))
-    for porta in portas:
-        conversa = [r for r in respostas.get(int(porta["id"]), []) if r["classe"] not in envio.RESPOSTA_DE_FALHA]
-        if porta["estado"] == "respondeu" or conversa:
-            return Proxima("respondeu", int(porta["id"]))
-    livre = livre_email = None
-    whatsapp_nao_entregou = False
-    sem_whatsapp = {  # as pessoas cujo número de WhatsApp não tem WhatsApp
-        int(p["pessoa_id"]) for p in portas
-        if p["pessoa_id"] is not None and _numero_sem_whatsapp(p, mensagens.get(int(p["id"]), []))
-    }
-    segundo_numero: dict[int, int] = {}  # pessoa de sem_whatsapp -> a primeira porta de WhatsApp dela que o envio aceita
-    for porta in portas:
-        porta_id = int(porta["id"])
-        enviadas = mensagens.get(porta_id, [])
-        whatsapp_nao_entregou = whatsapp_nao_entregou or _whatsapp_nao_entregou(porta, enviadas)
-        pessoa = int(porta["pessoa_id"]) if porta["pessoa_id"] is not None else None
-        if porta["estado"] in envio.PORTA_MORTA or _saiu_do_cargo(porta, dia) or any(m["morta"] for m in enviadas):
-            continue
-        if any(m["estado"] in ("fila", "enviando", "falhou") for m in enviadas):
-            if _whatsapp_barrado(porta, enviadas):
-                continue  # decisão 6a: a primeira de WhatsApp barrada (conta ou 131049) não segura o órgão
-            return Proxima("esperando", porta_id)  # na fila, saindo, ou falha passageira (nova tentativa ou BLOQUEIO)
-        datas = [str(m["enviada_em"]) for m in enviadas if m["enviada_em"] is not None]
-        datas += [str(porta["tentada_em"])] if porta["tentada_em"] is not None else []
-        if datas:
-            cobradas = sum(1 for m in enviadas if m["enviada_em"] is not None and str(m["passo"]).startswith("cobranca"))
-            if dias_uteis_entre(max(datas), dia) < prazo or cobradas < cobrancas:
-                return Proxima("esperando", porta_id)
-            continue
-        if porta["estado"] == "tentada":
-            return Proxima("esperando", porta_id)  # tentada sem data: não abre outra no escuro
-        quer_segundo = porta["canal"] == "whatsapp" and pessoa in sem_whatsapp and pessoa not in segundo_numero
-        quer = livre is None or (livre_email is None and porta["canal"] == "email") or quer_segundo
-        if quer and envio.recusa(con, porta_id) is None:
-            livre = porta_id if livre is None else livre
-            if porta["canal"] == "email" and livre_email is None:
-                livre_email = porta_id
-            if quer_segundo:
-                segundo_numero[pessoa] = porta_id
-    segundo = next(iter(segundo_numero.values()), None)
-    if segundo is not None:
-        return Proxima("abre", segundo)  # o número sem WhatsApp: o segundo número da pessoa vem antes do e-mail
-    if whatsapp_nao_entregou and livre_email is not None:
-        return Proxima("abre", livre_email)  # o canal seguinte ao WhatsApp barrado é sempre o e-mail
-    return Proxima("abre", livre) if livre is not None else Proxima("acabou", None)
 
 
 # 4. O job das 08:00
