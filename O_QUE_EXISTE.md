@@ -172,7 +172,9 @@ dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa
    A segunda fonte é o Portal Nacional, pela tabela `publicacao` que o laço do Portal já enche: a cidade que publicou
    contrato ou empenho com o consórcio como fornecedor (`publicacao.fornecedor_cnpj`) compõe o consórcio, e o objeto
    com a palavra rateio é o sinal mais forte. Os pares dessa fonte levam `contrato_de_rateio_no_portal` ou
-   `outro_contrato_no_portal` em `de_onde_veio`, e o rateio de uma fonte vence o outro contrato da outra. A operação
+   `outro_contrato_no_portal` em `de_onde_veio` (os dois valores entram na lista fechada pela migração
+   `contato/migrations/0018_cidades_do_consorcio_pelo_portal.sql`, com a volta em `contato/migrations/volta/`, porque a
+   0016 já estava aplicada na nuvem), e o rateio de uma fonte vence o outro contrato da outra. A operação
    `consorcios.gravar_cidades_pelo_portal` da função do banco (`contato/cidades_do_consorcio.py`,
    `gravar_pelo_portal`) lê uma fatia de `publicada_em` (`publicada_de` inclusive e `publicada_ate` exclusive) dos
    contratos do Portal na esfera municipal e grava os pares cujo consórcio está em `orgao`. O job
@@ -455,7 +457,7 @@ sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-
     atividade de cada órgão continuam fora da tabela `orgao` (acréscimo da seção 5 do desenho, sem o sim do Ramon).
 23. **As cidades de cada consórcio na nuvem.** A tabela `cidades_que_compoem_cada_consorcio`, as cinco operações
     `consorcios.*` e o job `carga_cidades_dos_consorcios` (item 6 da lista 1.3) existem no código e nada rodou na nuvem: a
-    mudança de banco número 16 não foi aplicada, o usuário restrito da função do banco ainda não tem SELECT, INSERT e
+    mudança de banco número 18 (a lista fechada com as fontes do Portal) não foi aplicada, o usuário restrito da função do banco ainda não tem SELECT, INSERT e
     UPDATE na tabela nova (a concessão é feita fora da migração, como nas tabelas anteriores), o usuário da carga mensal
     também não, e nenhum par foi gravado. A fonte do TCE-MG é preenchida rodando o leitor no Mac e mandando os pares pela
     operação `consorcios.gravar_cidades`, depois que a carga da Receita de dezembro puser os consórcios em `orgao`, e

@@ -15,8 +15,9 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   rodou na nuvem.
 - A segunda fonte das cidades de cada consórcio é o Portal Nacional, pela tabela `publicacao`: a cidade que publicou
   contrato ou empenho com o consórcio como fornecedor compõe o consórcio, e rateio no objeto é o sinal mais forte. A
-  lista fechada de `de_onde_veio` na 0016 ganha `contrato_de_rateio_no_portal` e `outro_contrato_no_portal`, a função do
-  banco ganha `consorcios.gravar_cidades_pelo_portal` (uma fatia de `publicada_em` por pedido), e o job novo
+  migração `0018_cidades_do_consorcio_pelo_portal.sql` põe `contrato_de_rateio_no_portal` e `outro_contrato_no_portal` na
+  lista fechada de `de_onde_veio` (a 0016 já estava aplicada na nuvem, por isso a lista muda numa migração nova, com o
+  caminho de volta em `contato/migrations/volta/`), a função do banco ganha `consorcios.gravar_cidades_pelo_portal` (uma fatia de `publicada_em` por pedido), e o job novo
   `contato/jobs/carga_cidades_dos_consorcios.py` roda a operação em fatias de 15 dias sobre os últimos 12 meses como o
   último comando da varredura mensal da Receita (`carga_mapa/fontes.py`). O rateio de uma fonte vence o outro contrato
   da outra, e o rateio nunca é trocado por outro rateio. Nada disso rodou na nuvem.

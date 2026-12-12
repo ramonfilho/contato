@@ -32,7 +32,8 @@ RATEIO = "contrato_de_rateio_no_tce_mg"
 OUTRO_CONTRATO = "outro_contrato_no_tce_mg"
 RATEIO_NO_PORTAL = "contrato_de_rateio_no_portal"
 OUTRO_CONTRATO_NO_PORTAL = "outro_contrato_no_portal"
-# Da mais forte para a mais fraca, os mesmos valores do CHECK da migração 0016. O rateio das duas fontes tem a mesma
+# Da mais forte para a mais fraca, os mesmos valores do CHECK da tabela (os dois do TCE-MG na migração 0016, os dois do
+# Portal na 0018). O rateio das duas fontes tem a mesma
 # força, e o outro contrato das duas também: a fonte só muda quando a nova é rateio e a gravada não é.
 FONTES = (RATEIO, RATEIO_NO_PORTAL, OUTRO_CONTRATO, OUTRO_CONTRATO_NO_PORTAL)
 RATEIOS = (RATEIO, RATEIO_NO_PORTAL)
