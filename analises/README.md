@@ -57,6 +57,14 @@ Estes não vieram da pasta de trabalho. Eles nasceram numa sala do repositório,
   A fase `regua` confere, só com contagens, a leitura de pasta por palavra (agricultura não entra em cultura, e
   serviços urbanos não entram em urbanismo).
 
+- `prova_lote_bedrock_2026-12-12/prova_lote.py` (12/12/2026): monta o menor lote que o Bedrock aceita (100
+  contratos) com contratos que os agentes já classificaram na medição de 11/12/2026, com o objeto inteiro lido do
+  banco pela `consulta.ler`, e depois compara a categoria que o Claude Haiku 4.5 deu no lote com a dos agentes. O
+  arquivo de entrada fica fora do repositório, porque leva o texto dos contratos, e sobe para
+  `s3://carga-mapa-205138673153/modelo/entrada/`. A primeira montagem, em 12/12/2026, deu 100 linhas e 243.942
+  caracteres de pedido, com custo máximo de US$ 0,10 pela conta da função `carga-mapa-lote-modelo`. A chamada do
+  modelo espera o teto dos serviços e a publicação da PR #101.
+
 ## Saíram daqui para o pacote
 
 - `modelo_sonnet_lote_prova.py` (16/11/2026) virou as opções `--sonnet` e `--lote` de
