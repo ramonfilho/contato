@@ -81,13 +81,15 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 |---|---|---|
 | `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
 | `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, associação de municípios, autarquia ou outro. | `contato/migrations/0001_init.sql` |
+| `cidades_que_compoem_cada_consorcio` | As cidades que compõem cada consórcio público, uma linha por consórcio e cidade, com de onde a ligação veio e a data do contrato mais recente. A tabela `orgao` guarda do consórcio só a sede. Nasceu em 12/12/2026, vazia. | `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` |
 | `pessoa` e `forma_de_contato` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
 
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
 `contato/fontes/`), que na nuvem roda pelo programa `carga_mapa/fontes.py`.
 
-Desde 12/12/2026 o código tem mais cinco peças para a tabela `orgao`. Elas ainda não foram publicadas na nuvem, e
-nenhuma agenda chama as duas primeiras (a quinta roda dentro da carga mensal da Receita):
+Desde 12/12/2026 o código tem mais cinco peças para a tabela `orgao` e uma sexta, a tabela das cidades de cada
+consórcio. Elas ainda não foram publicadas na nuvem, e nenhuma agenda chama as duas primeiras (a quinta roda
+dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa mesma carga e outra que ninguém chama):
 
 1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
    (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
@@ -148,6 +150,40 @@ nenhuma agenda chama as duas primeiras (a quinta roda dentro da carga mensal da 
    da medição não traz (o Portal tem 13 associações de municípios com contrato, 8 delas com registro 3999, contadas em
    `estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md` do repositório empregabilidade). A carga
    de dezembro de 2026 é a primeira que roda com o passo 0.
+6. **As cidades que compõem cada consórcio (passo 4 do desenho de 11/12/2026).** A migração
+   `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` cria a tabela `cidades_que_compoem_cada_consorcio`,
+   vazia: uma linha por consórcio e cidade, com de onde a ligação veio, a data do contrato mais recente e a hora da
+   leitura, com chave para `orgao` e para `municipio` (a `orgao` guarda do consórcio só a sede). O caminho de volta está
+   em `contato/migrations/volta/0016_cidades_que_compoem_cada_consorcio.sql`. Quem acha os pares é o leitor
+   `contato/fontes/tce_mg_consorcios.py`, nos arquivos anuais de contratos do TCE-MG já baixados no Mac (853 cidades de
+   Minas, 2022 a 2026): a cidade que tem contrato com um consórcio compõe o consórcio, o contratado é consórcio pelo CNPJ
+   das listas ou pelo nome, e o contrato de rateio (lei 11.107/2005) vale mais do que outro contrato. A função do banco
+   ganha quatro operações em `contato/cidades_do_consorcio.py`: `consorcios.gravar_cidades` (grava os pares, até 5.000
+   por pedido, só para o consórcio que está em `orgao`), `consorcios.cidades_de_um_consorcio`,
+   `consorcios.de_uma_cidade` e `consorcios.contar_cidades_conhecidas`. A fonte só cobre cidade de Minas: o consórcio de
+   outro estado fica sem cidade conhecida até outra fonte entrar. Na contagem em leitura de 12/12/2026
+   (`analises/contagens/conta_cidades_de_cada_consorcio.py`), o leitor passou por 611.002 contratos de 852 cidades (2022
+   a 2026), 9.231 deles com um consórcio como contratado, e achou 2.133 pares consórcio e cidade (417 por rateio e 1.716
+   por outro contrato) de 323 consórcios. Dos 307 consórcios do cadastro de hoje, 56 ficam com cidade conhecida e 251
+   sem (dos 74 de Minas, 53 com e 21 sem), e a sede está entre as cidades em 32 dos 56. Dos 666 consórcios da lista da
+   Receita de 11/12/2026, 87 ficam com cidade conhecida e 579 sem (dos 142 de Minas, 87 com e 55 sem). Os outros 180
+   consórcios com cidade só foram achados pelo nome do contratado e não estão em nenhuma das duas listas, e esse número
+   não foi conferido um a um (a palavra consórcio também aparece em consórcio de empresas).
+   A segunda fonte é o Portal Nacional, pela tabela `publicacao` que o laço do Portal já enche: a cidade que publicou
+   contrato ou empenho com o consórcio como fornecedor (`publicacao.fornecedor_cnpj`) compõe o consórcio, e o objeto
+   com a palavra rateio é o sinal mais forte. Os pares dessa fonte levam `contrato_de_rateio_no_portal` ou
+   `outro_contrato_no_portal` em `de_onde_veio` (os dois valores entram na lista fechada pela migração
+   `contato/migrations/0018_cidades_do_consorcio_pelo_portal.sql`, com a volta em `contato/migrations/volta/`, porque a
+   0016 já estava aplicada na nuvem), e o rateio de uma fonte vence o outro contrato da outra. A operação
+   `consorcios.gravar_cidades_pelo_portal` da função do banco (`contato/cidades_do_consorcio.py`,
+   `gravar_pelo_portal`) lê uma fatia de `publicada_em` (`publicada_de` inclusive e `publicada_ate` exclusive) dos
+   contratos do Portal na esfera municipal e grava os pares cujo consórcio está em `orgao`. O job
+   `contato/jobs/carga_cidades_dos_consorcios.py` roda isso em fatias de 15 dias sobre os últimos 12 meses, e é o último
+   comando da varredura mensal da Receita em `carga_mapa/fontes.py`, depois que a carga da Receita regravou `orgao` com
+   os consórcios. A cidade de qualquer estado entra por essa fonte. Na leitura de 12/12/2026 da tabela `publicacao` da
+   nuvem (3.356 contratos municipais com um consórcio do cadastro como fornecedor, de 973 CNPJs), eram 1.100 pares de
+   679 cidades e 248 consórcios, 233 por rateio (98 consórcios) e 867 por outro contrato. Esses números são da tabela como
+   estava no dia, e o job ainda não rodou em lugar nenhum.
 
 A ligação da compra com o mapa funciona assim hoje:
 
@@ -419,6 +455,16 @@ sem clique nenhum, e os arquivos ficaram em `~/sistemas/venda/tce_mg/dt=2026-12-
     no S3. A conferência é a contagem por tipo contra os números do item 5. A carga da Receita regrava a cidade, o
     tipo, o nome e a anotação do órgão que ela encontra, inclusive o que veio do contrato, e o tipo jurídico e a
     atividade de cada órgão continuam fora da tabela `orgao` (acréscimo da seção 5 do desenho, sem o sim do Ramon).
+23. **As cidades de cada consórcio na nuvem.** A tabela `cidades_que_compoem_cada_consorcio`, as cinco operações
+    `consorcios.*` e o job `carga_cidades_dos_consorcios` (item 6 da lista 1.3) existem no código e nada rodou na nuvem: a
+    mudança de banco número 18 (a lista fechada com as fontes do Portal) não foi aplicada, e nenhum par foi gravado. O
+    usuário restrito (o da função do banco e o da carga mensal) ganha SELECT, INSERT e UPDATE na tabela nova pela lista
+    `ESCRITA` de `carga_mapa/permissoes.py`, que a operação `migrar` da função da migração aplica em toda publicação,
+    como nas tabelas anteriores. Até a publicação que a traz, só o dono e o papel da consulta livre liam a tabela. A fonte do TCE-MG é preenchida rodando o leitor no Mac e mandando os pares pela
+    operação `consorcios.gravar_cidades`, depois que a carga da Receita de dezembro puser os consórcios em `orgao`, e
+    nenhuma agenda chama isso. A fonte do Portal roda sozinha no fim da carga mensal da Receita, a partir da primeira
+    carga publicada com o job, e o contrato do Portal que o par de outro contrato prova (sem a palavra rateio) não foi
+    conferido um a um na leitura de 12/12/2026.
 
 ## 3. Como o teste segura este documento
 

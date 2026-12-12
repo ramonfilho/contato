@@ -2,6 +2,30 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch cidades-de-cada-consorcio)
+
+- A migração `0016_cidades_que_compoem_cada_consorcio.sql` cria a tabela `cidades_que_compoem_cada_consorcio`, o passo 4
+  do desenho de 11/12/2026: uma linha por consórcio e cidade que o compõe, com de onde a ligação veio
+  (`contrato_de_rateio_no_tce_mg` ou `outro_contrato_no_tce_mg`), a data do contrato mais recente e a hora da leitura,
+  com chave para `orgao` e para `municipio`. Ela nasce vazia, e o caminho de volta está em `contato/migrations/volta/`.
+- O leitor `contato/fontes/tce_mg_consorcios.py` tira dos arquivos anuais de contratos do TCE-MG já baixados no Mac o
+  par cidade e consórcio: o contrato cujo contratado é consórcio, pelo CNPJ das listas ou pelo nome, e o rateio vale
+  mais. A função do banco ganha `consorcios.gravar_cidades`, `consorcios.cidades_de_um_consorcio`,
+  `consorcios.de_uma_cidade` e `consorcios.contar_cidades_conhecidas` (`contato/cidades_do_consorcio.py`). Nada disso
+  rodou na nuvem.
+- A segunda fonte das cidades de cada consórcio é o Portal Nacional, pela tabela `publicacao`: a cidade que publicou
+  contrato ou empenho com o consórcio como fornecedor compõe o consórcio, e rateio no objeto é o sinal mais forte. A
+  migração `0018_cidades_do_consorcio_pelo_portal.sql` põe `contrato_de_rateio_no_portal` e `outro_contrato_no_portal` na
+  lista fechada de `de_onde_veio` (a 0016 já estava aplicada na nuvem, por isso a lista muda numa migração nova, com o
+  caminho de volta em `contato/migrations/volta/`), a função do banco ganha `consorcios.gravar_cidades_pelo_portal` (uma fatia de `publicada_em` por pedido), e o job novo
+  `contato/jobs/carga_cidades_dos_consorcios.py` roda a operação em fatias de 15 dias sobre os últimos 12 meses como o
+  último comando da varredura mensal da Receita (`carga_mapa/fontes.py`). O rateio de uma fonte vence o outro contrato
+  da outra, e o rateio nunca é trocado por outro rateio. Nada disso rodou na nuvem.
+- `cidades_que_compoem_cada_consorcio` entra na lista `ESCRITA` de `carga_mapa/permissoes.py`, que a operação `migrar`
+  aplica em toda publicação: sem ela o usuário restrito da função do banco e da carga mensal não tinha SELECT, INSERT nem
+  UPDATE na tabela (lido no banco da nuvem em 12/12/2026, só o dono e o papel da consulta livre), e as operações
+  `consorcios.gravar_cidades` e `consorcios.gravar_cidades_pelo_portal` falhariam na primeira gravação.
+
 ## Sem tag, 12/12/2026 (branch filtro-receita-tipo-juridico)
 
 - O filtro da Receita ganha a seleção pelo tipo jurídico (passo 0 de `contato/fontes/receita.py` e de

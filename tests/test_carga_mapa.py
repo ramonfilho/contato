@@ -527,11 +527,15 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     sapl = fontes.comandos("sapl", "/d", date(2026, 11, 13))
     assert len(sapl) == 27 * 3 and sapl[0][2:4] == ["contato.fontes.ibge", "baixar"] and sapl[27][3] == "coletar"
     receita = fontes.comandos("receita", "/d", date(2026, 11, 13))
-    assert len(receita) == 1 + 27 + 1 + 27 and receita[0][3] == "baixar" and receita[-1][-2:] == ["--mes", "2026-11"]
+    assert len(receita) == 1 + 27 + 1 + 27 + 1 and receita[0][3] == "baixar" and receita[-2][-2:] == ["--mes", "2026-11"]
     # a carga da Receita lê os municípios do IBGE no disco, e o filtro das 27 UFs roda no Glue numa passada só
     assert receita[1][2] == "contato.fontes.ibge"
     assert receita[28] == ["python", "-m", "carga_mapa.receita_nuvem", "--mes", "2026-11", "--pasta", "/d",
                            "--ufs", ",".join(fontes.UFS)]
+    # as cidades de cada consórcio pelo Portal vêm por último, depois que a carga da Receita pôs os consórcios em orgao
+    assert receita[-1] == ["python", "-m", "contato.jobs.carga_cidades_dos_consorcios", "--instancia", "venda"]
+    assert all(c[2] != "contato.jobs.carga_cidades_dos_consorcios" for fonte in ("ibge", "sapl", "tse", "dom_amm")
+               for c in fontes.comandos(fonte, "/d", date(2026, 11, 13)))
     # o DF tem a eleição geral de 2022, e o BR traz o presidente e o vice-presidente
     assert len(fontes.comandos("tse", "/d", date(2026, 11, 13))) == 1 + 27 + 1
     dom = fontes.comandos("dom_amm", "/d", date(2026, 11, 13))
