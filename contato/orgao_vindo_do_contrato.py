@@ -81,15 +81,19 @@ _INCLUI = """INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte, atualizado_em)
 VALUES (%(cnpj)s, %(ibge)s, %(tipo)s, %(nome)s, %(fonte)s, %(agora)s) ON CONFLICT (cnpj) DO NOTHING"""
 
 
-def _limpo(nome: str | None) -> str:
+def nome_limpo(nome: str | None) -> str:
     """O nome em minúsculas, sem acento e com um espaço só entre as palavras."""
     base = unicodedata.normalize("NFD", (nome or "").lower())
     return " ".join("".join(letra for letra in base if unicodedata.category(letra) != "Mn").split())
 
 
+_limpo = nome_limpo
+
+
 def tipo_pelo_nome(nome: str | None, esfera: str | None) -> str | None:
     """O tipo do órgão pelo nome que a fonte escreveu: consorcio, rpps (previdência municipal), saae (água e esgoto) ou
-    None quando o nome não é de nenhum dos três. Água e previdência pedem a esfera municipal."""
+    None quando o nome não é de nenhum dos três. Água e previdência pedem a esfera municipal. A carga da Receita
+    (contato/fontes/receita.py) usa esta mesma regra na seleção pelo tipo jurídico, e o script do Glue tem uma cópia."""
     n = _limpo(nome)
     if not n:
         return None
