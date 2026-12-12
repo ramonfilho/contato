@@ -196,6 +196,23 @@ def test_a_agenda_mensal_sobe_o_job_do_tribunal_no_conteiner_sem_esperar():
     assert 'resources = ["${aws_s3_bucket.dados.arn}/bruto/*"]' in fontes or "/bruto/*" in fontes
 
 
+def test_o_fluxo_do_tribunal_so_nasce_com_a_variavel_ligada_e_o_yaml_e_o_relogio_continuam():
+    # Em 12/12/2026 a publicação parou ao criar o fluxo tcemg: o papel da publicação não tinha CreateWorkflow em workflow/*.
+    fontes = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    fluxo = _bloco(fontes, 'resource "awscc_mwaaserverless_workflow" "fluxo"')
+    assert re.search(r'for_each\s*=\s*local\.com_fontes \? \{ for nome, arquivo in local\.fluxos : nome => arquivo '
+                     r'if nome != "tcemg" \|\| var\.fluxo_tce_mg_ligado \} : \{\}', fluxo)
+    # O YAML no S3 já está no estado: sair do for_each dele seria uma destruição, que a trava da publicação barra.
+    yaml_no_s3 = _bloco(fontes, 'resource "aws_s3_object" "fluxo"')
+    assert re.search(r"for_each\s*=\s*local\.com_fontes \? local\.fluxos : \{\}", yaml_no_s3)
+    variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    bloco = _bloco(variaveis, 'variable "fluxo_tce_mg_ligado"')
+    assert re.search(r"type\s*=\s*bool", bloco)
+    assert re.search(r"default\s*=\s*false[ \t]*(\n|$)", bloco)
+    # O relógio da comparação, que já roda, não depende da variável do fluxo.
+    assert "fluxo_tce_mg_ligado" not in (PASTA / "terraform" / "tce_mg.tf").read_text(encoding="utf-8")
+
+
 def test_nem_a_carga_nem_o_relogio_chamam_modelo_de_linguagem():
     for caminho in (RAIZ / "contato" / "tce_mg.py", RAIZ / "contato" / "jobs" / "carga_tce_mg.py",
                     PASTA / "terraform" / "tce_mg.tf", PASTA / "fluxos" / "carga_tce_mg.yaml.tftpl"):
