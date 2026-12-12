@@ -1,0 +1,294 @@
+{"id": "redacao_legislativa|elaboração de proposições|1", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria jurídica feita por escritório, sem sistema", "entrada": 0, "saida": 0}
+{"id": "redacao_legislativa|elaboração de proposições|2", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "consultoria jurídica de pessoas, orientação na redação", "entrada": 0, "saida": 0}
+{"id": "redacao_legislativa|elaboração de proposições|3", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria técnico-legislativa prestada por empresa de consultoria", "entrada": 0, "saida": 0}
+{"id": "redacao_legislativa|elaboração de proposições|4", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria jurídica à Mesa, trabalho de pessoas", "entrada": 0, "saida": 0}
+{"id": "redacao_legislativa|elaboração de proposições|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "compra de notebooks, equipamento e não sistema", "entrada": 0, "saida": 0}
+{"id": "redacao_legislativa|elaboração de proposições|6", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição de vereadores em evento presencial", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|0", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "pacote com site, protocolo, diário e e-mails", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "locação de sistema de processo legislativo eletrônico web", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|3", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "solução integrada com portal, transparência, ouvidoria, votação", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de uso do sistema de processo legislativo", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "sistema integrado de processo legislativo eletrônico com aplicativo", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de sistema de gestão de processo legislativo", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|processo legislativo eletrônico|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviço informatizado de processo legislativo eletrônico", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "sistema legislativo integrado em SaaS, com implantação", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|1", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "pacote de portal, site e sistema legislativo", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|2", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "pacote com site, e-SIC, ouvidoria, gabinete, votação", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "locação de sistema de processo legislativo eletrônico web", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de software de sistema legislativo eletrônico", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|6", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "pacote com sítio, e-mails, sistema legislativo e votação", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de uso de software de sistema legislativo", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema legislativo|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "sistema legislativo com módulos de transmissão e atas", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte e monitoramento do sistema SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|1", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "reestruturação de portais, sistema legislativo só como parte", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "implantação e manutenção do SAPL e do Portal", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte técnico e operacional do SAPL, com treinamento", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença anual de aplicativo integrado ao SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "implantação do Portal Modelo e do SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|7", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "pacote de sistemas: SAPL, Portal e ferramentas auxiliares", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|8", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "manutenção do SAPL dentro de pacote de informática", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|SAPL|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviços técnicos do Portal Modelo e do SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte e monitoramento do sistema SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte técnico e operacional do SAPL em plenário", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte, treinamento e personalização do SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "atualização, migração e adequação do SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "implantação, configuração e treinamento do SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenciamento de aplicativo integrado ao SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "implantação e manutenção do SAPL e do Portal", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte e atualização do SAPL para transparência", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|sistema de apoio ao processo legislativo|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviços técnicos do Portal Modelo e do SAPL", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "solução SaaS de gestão legislativa com IA", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "implantação e manutenção de sistemas de gestão legislativa", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "locação de software integrado de gestão legislativa", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "cessão de uso de sistema de gestão legislativa com módulos", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "SaaS de gestão legislativa com tramitação e sessões", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção e suporte dos sistemas de gestão legislativa", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "locação SaaS de processo legislativo eletrônico", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "solução SaaS de gestão legislativa com IA", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenciamento de softwares de gestão legislativa e votação", "entrada": 0, "saida": 0}
+{"id": "processo_legislativo|gestão legislativa|9", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "pacote com site, e-mails e sistema legislativo", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "digitalização e gestão por sistema GED na Saúde", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviço de sistema de gestão eletrônica de documentos", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenças de soluções, notadamente um sistema GED", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|4", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "GED é funcionalidade de sistema de contencioso judicial", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "sistema de GED com tramitação e memorando eletrônico", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|6", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "GED dentro de pacote de soluções e fiscalização", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão eletrônica de documentos|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "sistema de GED, tramitação e certificação eletrônica", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|0", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "outsourcing de impressão e cópia com equipamentos", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|1", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "execução de digitalização por empresa, com equipamentos", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|2", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria administrativa de convênios, digitalização acessória", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "locação de impressoras e serviços de impressão", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|4", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "serviços de digitalização de documentos por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "outsourcing de impressão com locação de equipamentos", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|6", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "outsourcing de impressão em comodato", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|7", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "digitalização de documentos oficiais feita por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de documentos|9", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "serviços técnicos de digitalização por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|0", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "consultoria arquivística e diagnóstico documental", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "digitalização com implantação e licença de sistema GED", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|2", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "guarda, gestão e digitalização do acervo por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|3", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "digitalização do acervo, indexação e PDF em nuvem", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "digitalização com scanners e sistema GED fornecido", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|5", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "digitalização do acervo executada por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|6", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "digitalização de acervo por empresa especializada", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "digitalização do acervo com locação de sistema", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|8", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "digitalização de acervo de 5 anos por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|digitalização de acervo|9", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "inventário e digitalização do acervo por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "solução de TIC para gestão documental e conversão", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|1", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de gestão documental, Archivematica e AtoM", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|2", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "elaboração da política de gestão documental, consultoria", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "sistema integrado de gestão documental e processo eletrônico", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "conversão digital com locação de software GED", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenciamento de GED em nuvem com digitalização", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "plataforma SaaS de gestão documental e protocolo", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|7", "modelo": "agente-fable-5.1-regra-digitalizacao", "categoria": "licenca", "motivo": "guarda externa e digitalização com software, por empresa", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|8", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "ECM dentro de solução de saúde com chatbot", "entrada": 0, "saida": 0}
+{"id": "papel_zero|gestão documental|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "digitalização com software de gestão documental fornecido", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|0", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de capacitação em IA para contratações", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|1", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "programa de capacitação em IA de 80 horas", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|2", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "evento externo de capacitação em IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|3", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição de servidores em curso de IA generativa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|4", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de IA generativa e assistentes personalizados", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|5", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de capacitação em IA de 16 horas", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|6", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de atualização em IA, virtual síncrono", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|7", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "capacitação em IA para servidores do município", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|8", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de capacitação em IA, conceitos e práticas", "entrada": 0, "saida": 0}
+{"id": "treino_ia|capacitação em inteligência artificial|9", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "capacitação em IA generativa aplicada", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|0", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso EAD de IA aplicada a RPA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|1", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso in company de IA para planejamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|2", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "participação de servidor em curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|3", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "vagas em curso presencial de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|4", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "capacitação de servidoras em curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|5", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "vaga em curso presencial de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|6", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "capacitação profissional, curso de IA na educação", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|7", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "curso de IA para servidores da secretaria", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|8", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição de servidoras em curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|curso de inteligência artificial|9", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição de servidor em curso de IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|treinamento em inteligência artificial|0", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "treinamento in company em IA generativa", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|0", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "requisição interna, IA só no nome do centro", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|1", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "plataforma de IA generativa ChatGov, não é treinamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "licença de plataforma de IA SaaS, não treinamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|4", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "vagas em curso de IA para planejamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "suporte técnico de TI com plataforma com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|6", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "ação educacional de execução orçamentária com IA", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|7", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "plataforma de atendimento digital com IA, não treinamento", "entrada": 0, "saida": 0}
+{"id": "treino_ia|inteligência artificial|8", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "plataforma de estimulação TEA com assistente virtual", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|0", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "compra de equipamentos, emenda só como fonte do recurso", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|1", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "registro de preços de materiais, emenda é fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|2", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "equipamentos hospitalares, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "aluguel de tenda, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "obra de pavimentação, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|6", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "equipamentos hospitalares, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|7", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "materiais odontológicos, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|8", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "reforma de banheiros, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas impositivas|9", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "mobiliário e informática, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|0", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "lousas digitais, emenda só como fonte do recurso", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|1", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "locação de tendas, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|2", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "insumos de laboratório, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "repasse de recurso a associação de saúde", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|4", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição em curso sobre emendas parlamentares", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "show musical, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|6", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "pavimentação asfáltica, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|7", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "reforma do CAPS, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|8", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "reagentes de laboratório, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|emendas parlamentares|9", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "exames diagnósticos, emenda só como fonte", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|1", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição em curso de captação de recursos", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de software de gestão de emendas impositivas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|3", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria e consultoria em gestão de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|4", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrições em curso sobre emendas parlamentares", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|6", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "orientação e suporte humano ao ciclo de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|7", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "inscrição em curso de gestão de emendas", "entrada": 0, "saida": 0}
+{"id": "emendas|gestão de emendas|8", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "emendas é parte de sistema de processo legislativo", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenciamento de plataforma de monitoramento de redes", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "software SaaS de monitoramento de redes sociais", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "plataforma SaaS de monitoramento de redes", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|3", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "consultoria de comunicação, clipping e media training", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|4", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "consultoria e assessoria em comunicação institucional", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|5", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "serviços de análise e estratégia de comunicação", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "plataforma web de monitoramento com 2 usuários", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de redes sociais|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "solução em nuvem de monitoramento de redes", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de mídias sociais|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "software de monitoramento de mídias sociais", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de mídias sociais|1", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "produção de conteúdo e cobertura jornalística", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de mídias sociais|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviço via internet de monitoramento de mídias", "entrada": 0, "saida": 0}
+{"id": "redes|monitoramento de mídias sociais|3", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "agência de comunicação e marketing digital", "entrada": 0, "saida": 0}
+{"id": "redes|análise de sentimento|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "monitoramento de mídia com IA e alertas", "entrada": 0, "saida": 0}
+{"id": "redes|análise de sentimento|1", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "clipagem, valoração e compilação feitas por pessoas", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suporte técnico do site institucional da Câmara", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|1", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "alimentação de dados no site por pessoas", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|2", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria de comunicação com atualização do site", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviços técnicos do site e portal de transparência", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|4", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "site dentro de pacote com contabilidade e folha", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "site integrado em pacote de vários softwares", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção e hospedagem de site institucional", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|7", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "site junto com portal e software de folha", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção e hospedagem do site e e-mail", "entrada": 0, "saida": 0}
+{"id": "site|site institucional|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção e suporte do site institucional", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem do portal institucional do município", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|1", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "portal é módulo de solução legislativa integrada", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença, hospedagem e manutenção do portal", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|3", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "produção de conteúdo e redação para o portal", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "portal institucional SaaS com hospedagem e manutenção", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "site, hospedagem e manutenção do portal da Câmara", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|7", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "portal em pacote com publicações, e-mail e diário", "entrada": 0, "saida": 0}
+{"id": "site|portal institucional|9", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "gerenciamento de redes e portais por pessoas", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção, hospedagem e atualização do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "desenvolvimento, hospedagem e gerenciador de conteúdo", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção e suporte do portal e sítio oficial", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção, hospedagem e disponibilização do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de sítio gerenciável com publicações e atendimento", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "sítio dentro de plataforma legislativa integrada", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|6", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "cobertura fotográfica de feira, não é site", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "gerenciamento, hospedagem e manutenção do sítio", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "serviços de sítio eletrônico e hospedagem", "entrada": 0, "saida": 0}
+{"id": "site|sítio eletrônico|9", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "data center para sistemas próprios, não é site", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|0", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem em pacote de site, portal e ouvidoria", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "criação e hospedagem de site institucional", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem do site e e-mail em nuvem", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|3", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem em pacote de transparência, e-SIC, ouvidoria", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem do site da Câmara", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem em pacote de site, portal e transparência", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|6", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem em pacote de portal, ouvidoria, transparência", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem do site de competições da secretaria", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem de sites e e-mails corporativos", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de site|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem do site do instituto", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|0", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "compra de computadores e servidores físicos", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem de sistemas em nuvem com sustentação", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "infraestrutura de hospedagem em nuvem com suporte", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|3", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem em pacote de website, portais e ouvidoria", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|4", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem como parte do licenciamento dos sistemas CIGA", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem de sistemas|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "nuvem com data center, hospedagem, backup e suporte", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|0", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de software de gestão jurídica", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|1", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de sistema de gestão em saúde", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|2", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de plataforma de gestão educacional", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|3", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de solução de software de saúde", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|4", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de assessoria com software e-SUS", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de plataforma web da educação", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|7", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de software SaaS de contratações", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|8", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de pacote de digitalização e GED", "entrada": 0, "saida": 0}
+{"id": "hospedagem|hospedagem em nuvem|9", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "hospedagem é parte de solução de software de saúde", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem e manutenção dos e-mails com software do site", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "provimento e suporte de e-mail institucional", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|3", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "e-mail em pacote com site, legislativo e diário", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "e-mail institucional em nuvem junto com o site", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "e-mail em pacote com home page, diário, e-SIC", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "correio eletrônico em nuvem Zimbra, 500 contas", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|7", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "e-mail em pacote de TIC com fibra e BI", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem de e-mails institucionais com webmail", "entrada": 0, "saida": 0}
+{"id": "email|e-mail institucional|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "site da Câmara com 10 e-mails institucionais", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "correio eletrônico corporativo em nuvem, 40 contas", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "provedor de e-mail com domínio próprio", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem e suporte de e-mail corporativo em nuvem", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem de correio eletrônico institucional", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|4", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "correio em ecossistema com site, diário, e-SIC", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "leitura de intimações, e-mail só como canal", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|6", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "recortes de diários oficiais enviados por e-mail", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "correio eletrônico em nuvem Zimbra, 500 contas", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem e gerenciamento de correio eletrônico", "entrada": 0, "saida": 0}
+{"id": "email|correio eletrônico|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem de correio eletrônico da Câmara", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|0", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "e-mails em pacote de site e quatro portais", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de contas de e-mail Google Workspace", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "e-mail corporativo Google Workspace, 90 contas", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem de site com contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "manutenção do website e contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "e-mail em pacote com site e sistema legislativo", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "criação e manutenção de 36 contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "hospedagem do site e das contas de e-mail", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suíte online com contas de e-mail ilimitadas", "entrada": 0, "saida": 0}
+{"id": "email|contas de e-mail|9", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "e-mail em pacote de datacenter IaaS e SaaS", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|0", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenças Google Workspace de comunicação e colaboração", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|1", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "suíte Google Workspace com correio eletrônico", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de contas de e-mail Google Workspace", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "e-mail corporativo pela plataforma Google Workspace", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "plataforma Google Workspace for Education", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "10 licenças Google Workspace Business Standard", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|6", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "Google Workspace de mensageria com implantação", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|7", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "Google Workspace Enterprise Starter com correio", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|8", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenças Google Workspace Enterprise Starter", "entrada": 0, "saida": 0}
+{"id": "email|Google Workspace|9", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "nuvem com Google Workspace for Education como SaaS", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|0", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "contratação artística de grupo musical", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|1", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "compra de computadores, termo no nome da secretaria", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|2", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "apoio logístico a projeto de educação popular", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "apresentação musical de carnaval", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|4", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "contratação de cantor para evento", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "páginas de participação dentro de portal institucional", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|7", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "carro de som para divulgar audiências", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|8", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "festividades de aniversário do município", "entrada": 0, "saida": 0}
+{"id": "participacao|participação popular|9", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "carro de som para divulgar programação", "entrada": 0, "saida": 0}
+{"id": "participacao|participação cidadã|0", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria em transparência pública por pessoas", "entrada": 0, "saida": 0}
+{"id": "participacao|participação cidadã|2", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "participação como premissa de ecossistema multicanal", "entrada": 0, "saida": 0}
+{"id": "participacao|participação cidadã|4", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "engenharia de radiodifusão para canal FM", "entrada": 0, "saida": 0}
+{"id": "gabinete|gestão de gabinete|0", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "gabinete em pacote com portal, legislativo e leis", "entrada": 0, "saida": 0}
+{"id": "gabinete|gestão de gabinete|1", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "gabinete em SaaS integrado de protocolo e legislativo", "entrada": 0, "saida": 0}
+{"id": "gabinete|gestão de gabinete|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de software de gestão de gabinete e acesso", "entrada": 0, "saida": 0}
+{"id": "gabinete|gestão de gabinete|3", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "gabinete em pacote com portal, legislativo e leis", "entrada": 0, "saida": 0}
+{"id": "gabinete|gestão de gabinete|5", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "gabinete junto com catraca facial e agendamento", "entrada": 0, "saida": 0}
+{"id": "gabinete|gestão de gabinete|6", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "gabinete em SaaS integrado de protocolo e legislativo", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|0", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "compra de combustível para a Câmara", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|1", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "assessoria e consultoria legislativa ao gabinete", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|2", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "registro de preços de combustível", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "locação de veículos para a Assembleia", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|4", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "apoio técnico à comunicação e transmissões", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "justificativa de deslocamentos de vereadores", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|6", "modelo": "agente-fable-5.1", "categoria": "servico_pessoas", "motivo": "consultoria em comunicação da atividade parlamentar", "entrada": 0, "saida": 0}
+{"id": "gabinete|atividade parlamentar|7", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "compra de combustível para veículos", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|1", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "software de fiscalização em campo, sem IA", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "acessos a plataformas de IA para automação", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|3", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "IA para automação com créditos de nuvem", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|4", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "desenvolvimento de soluções de IA e automação", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|5", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "assinatura digital, automação só como funcionalidade", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de processos|6", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "automação dentro de sistema de atendimento ambiental", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|0", "modelo": "agente-fable-5.1", "categoria": "modulo", "motivo": "automação é parte da suíte Microsoft 365", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|1", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "instrutor de disciplina sobre agentes de IA", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|2", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licenças de IA jurídica para minutas e análise", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|3", "modelo": "agente-fable-5.1", "categoria": "outro", "motivo": "solução audiovisual de reuniões com transcrição", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|4", "modelo": "agente-fable-5.1", "categoria": "curso", "motivo": "capacitação de servidores no Claude Code", "entrada": 0, "saida": 0}
+{"id": "automacao|automação de tarefas|5", "modelo": "agente-fable-5.1", "categoria": "licenca", "motivo": "licença de software de IA para automação de tarefas", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|0", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|1", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|2", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|3", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|4", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|5", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|6", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é região administrativa do Recife", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|7", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é aeronave remotamente pilotada, drone", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|8", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é drone, manutenção de aeronave", "entrada": 0, "saida": 0}
+{"id": "automacao|RPA|9", "modelo": "agente-fable-5.1", "categoria": "coincidencia", "motivo": "RPA é aeronave remotamente pilotada, drone", "entrada": 0, "saida": 0}

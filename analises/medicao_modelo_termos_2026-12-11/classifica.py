@@ -43,6 +43,8 @@ Categorias:
 - coincidencia: as palavras do termo aparecem só como número de processo ou de protocolo, como sigla com outro sentido ou como texto quebrado, sem relação com o que se compra.
 - outro: nenhuma das anteriores.
 
+Regra do Papel Zero (Ramon, 12/12/2026: "Digitalização feita por empresa é justamente o papel zero."): quando o tipo de produto é o Papel Zero e o contrato compra o serviço de digitalização de documentos ou de acervo executado por uma empresa, com ou sem sistema junto, a categoria é licenca, e não servico_pessoas. Locação de impressora ou outsourcing de impressão que só cita digitalização continua em outro, e consultoria arquivística sem digitalizar continua em servico_pessoas.
+
 Responda só com um JSON de uma linha: {"categoria": "<uma das seis>", "motivo": "<até 15 palavras>"}"""
 
 
