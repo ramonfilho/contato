@@ -80,7 +80,7 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 | Tabela | O que guarda | Onde fica |
 |---|---|---|
 | `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
-| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, autarquia ou outro. | `contato/migrations/0001_init.sql` |
+| `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, associação de municípios, autarquia ou outro. | `contato/migrations/0001_init.sql` |
 | `pessoa` e `forma_de_contato` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
 
 Quem enche essas tabelas é a carga das fontes públicas (`contato/jobs/carga_fontes.py`, com um leitor por fonte em
@@ -90,12 +90,18 @@ Desde 12/12/2026 o código tem mais três peças para a tabela `orgao`. Elas ain
 nenhuma agenda as chama:
 
 1. **O órgão que vem do contrato.** A operação `orgaos.incluir_os_vindos_de_contrato` da função do banco
-   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal e o
-   consórcio que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da publicação mais recente. O
-   fundo de previdência conta como instituto, e a companhia de água, a associação de municípios e a agência
-   reguladora ficam de fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na
-   contagem em leitura de 12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py`, entrariam
-   1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de Minas Gerais.
+   (`contato/orgao_vindo_do_contrato.py`) põe no cadastro o serviço de água e esgoto, a previdência municipal, o
+   consórcio e a associação de municípios que têm publicação e faltam em `orgao`, com o CNPJ, o nome e a cidade da
+   publicação mais recente. O fundo de previdência conta como instituto, o nome com a palavra consórcio é consórcio
+   (inclusive a agência reguladora intermunicipal e o "Consórcio Público da Associação dos Municípios"), a associação
+   de municípios ou de prefeituras é o tipo `associacao_de_municipios` (Ramon, 12/12/2026, 09:19: "Associação de
+   municípios é justamente um alvo que já discutimos e já falamos que é alvo nosso"), e a companhia de água fica de
+   fora. A linha que já existe nunca é regravada, e com o campo `so_contar` nada é gravado. Na contagem em leitura de
+   12/12/2026, feita por `analises/contagens/conta_orgaos_vindos_de_contrato.py` antes da associação e da agência
+   entrarem, entrariam 1.092 órgãos: 270 de água e esgoto, 564 de previdência e 258 consórcios. Desses, 212 são de
+   Minas Gerais. A contagem de 12/12/2026 (`estrategia/escritorio_2026-10/dados/consorcios_e_associacoes_2026-12-12.md`,
+   no repositório empregabilidade) achou no Portal 13 associações de municípios e 15 agências reguladoras
+   intermunicipais com a palavra consórcio no nome.
 2. **O órgão do cadastro sem publicação.** A operação `orgaos.sem_publicacao_no_periodo_lido`
    (`contato/orgao_sem_publicacao.py`) lista os órgãos do cadastro sem nenhuma publicação nos últimos 365 dias. Cada
    linha traz a frase "nada nos 12 meses lidos" quando o período foi lido inteiro e "ainda não lido" quando não
@@ -105,6 +111,12 @@ nenhuma agenda as chama:
    `contato/migrations/0015_nome_e_registro_da_receita_discordam.sql` cria em `orgao` a coluna
    `nome_e_registro_da_receita_discordam`, vazia em todas as linhas. O caminho de volta está em
    `contato/migrations/volta/0015_nome_e_registro_da_receita_discordam.sql`.
+4. **O tipo `associacao_de_municipios`.** A migração `contato/migrations/0016_associacao_de_municipios_em_orgao_tipo.sql`
+   refaz a conferência `orgao_tipo_check` com o valor novo, sem tocar em linha nenhuma, e o caminho de volta
+   (`contato/migrations/volta/0016_associacao_de_municipios_em_orgao_tipo.sql`) regrava a associação como `outro` antes
+   de refazer a conferência antiga. A lista de tipos de `contato/situacao.py` (`TIPOS_DE_ORGAO`) e a medição pelo nome
+   de `contato/medicao.py` conhecem o tipo, e no catálogo (`instancias/produtos.toml`) a associação de municípios recebe
+   os 27 produtos, a mesma lista do consórcio.
 
 A ligação da compra com o mapa funciona assim hoje:
 
