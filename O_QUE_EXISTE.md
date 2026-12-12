@@ -111,12 +111,15 @@ nenhuma agenda chama as duas primeiras (a quinta roda dentro da carga mensal da 
    `contato/migrations/0015_nome_e_registro_da_receita_discordam.sql` cria em `orgao` a coluna
    `nome_e_registro_da_receita_discordam`, vazia em todas as linhas. O caminho de volta está em
    `contato/migrations/volta/0015_nome_e_registro_da_receita_discordam.sql`.
-4. **O tipo `associacao_de_municipios`.** A migração `contato/migrations/0016_associacao_de_municipios_em_orgao_tipo.sql`
+4. **O tipo `associacao_de_municipios`.** A migração `contato/migrations/0017_associacao_de_municipios.sql`
    refaz a conferência `orgao_tipo_check` com o valor novo, sem tocar em linha nenhuma, e o caminho de volta
-   (`contato/migrations/volta/0016_associacao_de_municipios_em_orgao_tipo.sql`) regrava a associação como `outro` antes
+   (`contato/migrations/volta/0017_associacao_de_municipios.sql`) regrava a associação como `outro` antes
    de refazer a conferência antiga. A lista de tipos de `contato/situacao.py` (`TIPOS_DE_ORGAO`) e a medição pelo nome
    de `contato/medicao.py` conhecem o tipo, e no catálogo (`instancias/produtos.toml`) a associação de municípios recebe
-   os 27 produtos, a mesma lista do consórcio.
+   os 27 produtos, a mesma lista do consórcio. A migração `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql`
+   (a tabela vazia das cidades de cada consórcio, com o caminho de volta) viaja nesta mesma publicação só como arquivo,
+   porque a numeração das migrações não aceita salto (`db.listar_migracoes`) e a 0017 já tinha esse nome na PR seguinte.
+   O leitor que enche a tabela vem na PR das cidades de cada consórcio.
 5. **A seleção pelo tipo jurídico na carga da Receita (passo 3 do desenho de 11/12/2026).** O filtro da Receita
    (`contato/fontes/receita.py`, funções `selecionar_por_tipo_juridico`, `tipo_pelo_tipo_juridico` e
    `nome_e_registro_discordam`) ganhou o passo 0: antes de ler os estabelecimentos, ele lê as Empresas e seleciona o CNPJ
