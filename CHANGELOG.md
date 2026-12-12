@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
+
+- O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
+  (`carga_mapa/terraform/variables.tf`), e ela nasce em `false`. As publicações das PRs 98 e 100 pararam no
+  `terraform apply` porque o papel `github-publica-captacao` não pode criar fluxo: o serviço confere o
+  `airflow-serverless:CreateWorkflow` em `workflow/*`, e a política escrita só libera `workflow/carga-mapa-*`. O YAML do
+  fluxo no S3 continua, porque já está no estado, e o relógio da comparação (`tce_mg.tf`) não muda. Depois que a
+  permissão for aplicada, ligar a variável cria o fluxo do dia 20.
+
 ## Sem tag, 12/12/2026 (branch tce-mg-carga-relogio-agenda)
 
 - O relógio da comparação dos contratos do Tribunal com o Portal entra no Terraform (`carga_mapa/terraform/tce_mg.tf`):
