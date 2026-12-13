@@ -7,9 +7,9 @@
 #   docker buildx build --platform linux/arm64 --target fontes --build-context contato=. \
 #       -t <repositorio fontes>:0.1.0 carga_mapa
 
-# ---------- alvo laco: a função Lambda do laço e da reserva do PNCP (só biblioteca padrão e o boto3 da base) ----------
+# ---------- alvo laco: as funções Lambda do laço, da reserva do PNCP, do lote do modelo e da leitura diária pelo modelo (só biblioteca padrão e o boto3 da base) ----------
 FROM public.ecr.aws/lambda/python:3.13 AS laco
-COPY __init__.py armazem.py compra.py evento.py fontes.py laco.py pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}/carga_mapa/
+COPY __init__.py armazem.py compra.py duvidas.py evento.py fontes.py laco.py leitura_do_modelo.py lote_modelo.py pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}/carga_mapa/
 CMD ["carga_mapa.laco.handler"]
 
 # ---------- alvo fontes: o contêiner do Fargate, com o pacote contato, esta pasta e o dbt ----------

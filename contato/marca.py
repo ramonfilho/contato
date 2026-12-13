@@ -23,6 +23,8 @@ Saída: as linhas de contrato_potencial, uma por publicação e produto casado.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -242,3 +244,285 @@ def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int 
             lidas += len(pagina)
             ultima = (pagina[-1]["fonte"], pagina[-1]["chave_origem"])
     return {"publicacoes": lidas, "marcas": marcas, "fim": fim, "proxima": None if fim else list(ultima)}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A busca refeita sozinha quando o catálogo muda (desenho de 13/12/2026: "Tudo rodando na nuvem, de forma automática")
+
+# As três chaves moram em identidade_do_banco_e_ponto_de_parada_de_cada_fonte. A primeira guarda a impressão do
+# catálogo cuja busca já passou pela base. A segunda guarda o retrato desse catálogo (os termos com tudo o que decide
+# a busca), que é o que deixa descobrir quais termos mudaram. A terceira guarda a busca que parou no meio: a impressão
+# do catálogo dela, o caminho (curto ou inteiro) e o ponto em que parou.
+CHAVE_DO_CATALOGO_BUSCADO = "catalogo_de_termos.buscado"
+CHAVE_DO_RETRATO_BUSCADO = "catalogo_de_termos.retrato_buscado"
+CHAVE_DA_BUSCA_EM_CURSO = "catalogo_de_termos.busca_em_curso"
+CAMINHO_CURTO, CAMINHO_INTEIRO = "curto", "inteiro"
+# A fatia do caminho curto, em páginas da tabela publicacao. Em 13/12/2026, 3.000 páginas (umas 34 mil publicações)
+# levaram 2 segundos no banco da nuvem, e a tabela tinha 196.951 páginas (66 fatias, 134 segundos de banco).
+PAGINAS_DA_FATIA = 3000
+# O ponto de partida: o retrato do catálogo que o banco da nuvem já tinha buscado antes de esta busca refeita existir
+# (o da linha principal em 13/12/2026). Ele vai no pacote, com versão, e vale só no banco que o arquivo descreve, pela
+# instância e pela data de criação guardadas na tabela de identidade. Em 13/12/2026 a base inteira foi conferida com
+# ele, só com leitura (a conta está no próprio arquivo).
+RETRATO_INICIAL = Path(__file__).resolve().parent / "dados" / "retrato_inicial_do_catalogo.json"
+_IDENTIDADE_DO_BANCO = ("instancia", "criado_em")
+_LER_VALOR = "SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s"
+_GUARDAR_VALOR = ("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) "
+                  "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor")
+_APAGAR_VALOR = "DELETE FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s"
+
+# A função normalizar escrita em SQL, para o banco achar o objeto que traz uma forma sem mandar o texto para o Python.
+# O texto é decomposto (NFD), perde as marcas de acento, vai para minúsculas, e tudo o que não é letra de a a z nem
+# dígito vira um espaço. As marcas tiradas são as dos cinco blocos de marcas combinantes do Unicode, que cobrem todo
+# acento de texto em alfabeto latino. O teste compara esta expressão com normalizar, texto por texto.
+NORMAL_NO_BANCO = (
+    "(' ' || btrim(regexp_replace(lower(regexp_replace(normalize({coluna}, NFD), "
+    "'[\\u0300-\\u036F\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u20D0-\\u20FF\\uFE20-\\uFE2F]', '', 'g')), "
+    "'[^a-z0-9]+', ' ', 'g')) || ' ')"
+)
+_TRAZ_UMA_FORMA = NORMAL_NO_BANCO.format(coluna="objeto") + " LIKE ANY(%s::text[])"
+_PAGINAS_DA_TABELA = ("SELECT (pg_relation_size('publicacao'::regclass) / current_setting('block_size')::bigint)::bigint "
+                      "AS paginas")
+# O instante em que a busca curta começou: a transação mais antiga ainda aberta. Toda linha escrita depois dele tem
+# o xmin igual ou maior, e é isso que o fecho procura.
+_INSTANTE = "SELECT pg_snapshot_xmin(pg_current_snapshot())::xid::text AS desde"
+_ACHAR_NA_FATIA = ("SELECT fonte, chave_origem FROM publicacao WHERE ctid >= %s::tid AND ctid < %s::tid AND "
+                   + _TRAZ_UMA_FORMA)
+# O CASE faz o banco olhar primeiro a idade da linha, que é barata, e só normalizar o objeto da linha escrita depois
+# do começo da busca.
+_ACHAR_AS_TARDIAS = ("SELECT fonte, chave_origem FROM publicacao WHERE CASE WHEN age(xmin) <= age(%s::xid) THEN "
+                     + _TRAZ_UMA_FORMA + " ELSE FALSE END")
+_LER_PELAS_CHAVES = (
+    "SELECT p.fonte, p.chave_origem, p.objeto FROM publicacao p JOIN unnest(%s::text[], %s::text[]) "
+    "AS c (fonte, chave_origem) ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem"
+)
+
+
+def retrato_do_catalogo(lista: Iterable[Termo] | None = None) -> list[list]:
+    """De cada termo, na ordem do catálogo, o que decide a busca: o produto, o termo, as formas, o veredito, a
+    evidência, as palavras acompanhantes e as que excluem. O motivo e o conferido ficam de fora, porque mudar um deles
+    não muda o que a busca acha. O retrato vai para o banco como JSON, e por isso só tem listas e textos."""
+    return [[termo.produto, termo.termo, list(termo.formas), termo.veredito, termo.evidencia,
+             list(termo.acompanhantes), list(termo.excluem)] for termo in (termos() if lista is None else lista)]
+
+
+def _impressao(retrato: list) -> str:
+    return hashlib.sha256(json.dumps(retrato, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def impressao_do_catalogo(lista: Iterable[Termo] | None = None) -> str:
+    """O resumo (sha256) do retrato do catálogo (retrato_do_catalogo)."""
+    return _impressao(retrato_do_catalogo(lista))
+
+
+def formas_que_mudaram(antes: list, agora: list) -> tuple[str, ...]:
+    """As formas, já normalizadas, dos termos que entraram, saíram ou mudaram entre dois retratos do catálogo.
+
+    Só a publicação cujo objeto traz uma dessas formas pode ter achado diferente nos dois catálogos, porque o termo só
+    casa quando uma forma dele está no objeto. Do termo que mudou entram as formas de antes e as de agora, e o lado em
+    que ele está como nao_entra fica de fora, porque ali ele não acha nada. Quando a ordem dos termos que não mudaram
+    é outra dentro de um produto, todos os termos desse produto contam como mudados, porque a ordem decide qual termo
+    fica com o contrato. O mesmo vale para o produto que traz o mesmo termo escrito duas vezes."""
+    formas: set[str] = set()
+    for produto in {item[0] for item in antes} | {item[0] for item in agora}:
+        de_antes = [item for item in antes if item[0] == produto]
+        de_agora = [item for item in agora if item[0] == produto]
+        velhos, novos = {item[1]: item for item in de_antes}, {item[1]: item for item in de_agora}
+        mudou = {termo for termo in velhos.keys() | novos.keys() if velhos.get(termo) != novos.get(termo)}
+        repetido = len(velhos) != len(de_antes) or len(novos) != len(de_agora)
+        if repetido or ([termo for termo in velhos if termo in novos and termo not in mudou]
+                        != [termo for termo in novos if termo in velhos and termo not in mudou]):
+            mudados = [*de_antes, *de_agora]
+        else:
+            mudados = [item for termo in mudou for item in (velhos.get(termo), novos.get(termo)) if item is not None]
+        formas.update(forma for item in mudados if item[3] != "nao_entra" for forma in item[2])
+    return tuple(sorted(formas))
+
+
+def _guardado(con: db.Conexao, chave: str) -> str | None:
+    linha = con.execute(_LER_VALOR, (chave,)).fetchone()
+    return None if linha is None else linha[0]
+
+
+def _json(texto: str | None) -> Any:
+    try:
+        return None if texto is None else json.loads(texto)
+    except ValueError:
+        return None
+
+
+def _retrato_valido(retrato: Any) -> bool:
+    """O retrato tem a forma que retrato_do_catalogo grava: uma lista de termos, cada um com sete campos."""
+    def textos(valor: Any) -> bool:
+        return isinstance(valor, list) and all(isinstance(item, str) for item in valor)
+
+    return isinstance(retrato, list) and all(
+        isinstance(item, list) and len(item) == 7 and all(isinstance(item[n], str) for n in (0, 1, 3, 4))
+        and all(textos(item[n]) for n in (2, 5, 6)) for item in retrato)
+
+
+def retrato_inicial(con: db.Conexao, caminho: Path | None = None) -> dict | None:
+    """O ponto de partida do banco que ainda não guarda catálogo buscado, ou None quando ele não é confiável.
+
+    Entrada: a conexão e o arquivo RETRATO_INICIAL do pacote. O arquivo só vale quando as três conferências passam:
+    1- ele existe, é JSON e traz a versão.
+    2- o retrato dele, e o de cada catálogo anterior, tem a forma certa e bate com a impressão escrita ao lado, o que
+       pega o arquivo cortado ou editado à mão.
+    3- o banco é o que foi conferido: a instância e a data de criação da tabela de identidade são as do arquivo. Banco
+       novo, de teste ou de outra instância não passa, e fica com a base inteira.
+    Saída: o conteúdo do arquivo, com versao, retrato e anteriores. Os anteriores são catálogos mais velhos em que uma
+    parte pequena da base ainda pode estar, e as grafias que mudaram desde eles entram na primeira busca."""
+    try:
+        inicial = json.loads(Path(caminho or RETRATO_INICIAL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(inicial, dict) or not isinstance(inicial.get("versao"), str) or not inicial["versao"]:
+        return None
+    anteriores = inicial.get("anteriores", [])
+    if not isinstance(anteriores, list):
+        return None
+    for item in (inicial, *anteriores):
+        if not isinstance(item, dict) or not _retrato_valido(item.get("retrato")):
+            return None
+        if _impressao(item["retrato"]) != item.get("impressao"):
+            return None
+    banco = inicial.get("banco")
+    if not isinstance(banco, dict) or set(banco) != set(_IDENTIDADE_DO_BANCO):
+        return None
+    if not all(isinstance(valor, str) and valor for valor in banco.values()):
+        return None
+    if any(_guardado(con, chave) != valor for chave, valor in banco.items()):
+        return None
+    return {**inicial, "anteriores": anteriores}
+
+
+def _regravar(con: db.Conexao, achadas: Sequence[Mapping], lista: tuple[Termo, ...]) -> int:
+    """Refaz a busca nas publicações achadas, pelas chaves: lê o objeto de agora, apaga os achados delas e grava os do
+    catálogo novo, tudo na mesma transação, como o recálculo faz com o lote dele."""
+    marcas = 0
+    for inicio in range(0, len(achadas), LOTE_DO_RECALCULO):
+        parte = achadas[inicio:inicio + LOTE_DO_RECALCULO]
+        fontes, chaves = [linha["fonte"] for linha in parte], [linha["chave_origem"] for linha in parte]
+        agora = db.agora_iso()
+        with db.escrever(con), con.cursor() as cursor:
+            frescas = con.execute(_LER_PELAS_CHAVES, (fontes, chaves)).fetchall()
+            cursor.execute(_APAGAR_DO_LOTE, (fontes, chaves))
+            marcas += gravar(cursor, frescas, agora, lista)
+    return marcas
+
+
+def refazer_onde_mudou(con: db.Conexao, lista: Iterable[Termo], formas: Sequence[str], estado: dict,
+                       paginas: int = PAGINAS_DA_FATIA, tem_tempo: Callable[[], bool] = lambda: True,
+                       tem_tempo_do_fecho: Callable[[], bool] | None = None) -> dict:
+    """O caminho curto: refaz a busca só nas publicações cujo objeto traz uma das formas recebidas.
+
+    Entrada: a conexão do dono, o catálogo novo, as formas dos termos que mudaram e o estado da busca (pagina e desde),
+    que esta função atualiza. O que acontece, em duas partes:
+    1- a varredura anda pela tabela em fatias de páginas (ctid), uma consulta por fatia. O banco normaliza o objeto
+       (NORMAL_NO_BANCO) e devolve só as chaves das publicações que trazem uma forma. Cada publicação achada é refeita
+       com o catálogo inteiro (_regravar), que é o mesmo que o recálculo da base inteira faria com ela.
+    2- o fecho roda uma vez, quando a varredura passou da última página: uma consulta só procura, entre as linhas
+       escritas depois do começo da busca, as que trazem uma forma. Ele existe porque a linha regravada no meio da
+       varredura muda de página, e pode sair de uma página ainda não lida para uma já lida.
+    A publicação que não traz nenhuma forma fica como está, e o achado dela é o mesmo nos dois catálogos.
+    Saída: publicacoes (quantas foram refeitas), marcas, tardias (as do fecho), fim e andou. O estado recebido sai com
+    a página seguinte, para a chamada seguinte continuar dali."""
+    lista, padroes = tuple(lista), [f"%{forma}%" for forma in formas]
+    refeitas = marcas = tardias = fatias = 0
+    fim, varreu = not padroes, False
+    if not fim and not estado.get("desde"):
+        estado["desde"] = con.execute(_INSTANTE).fetchone()[0]
+    while not fim and not varreu and tem_tempo():
+        if int(estado["pagina"]) >= int(con.execute(_PAGINAS_DA_TABELA).fetchone()[0]):
+            varreu = True
+            break
+        achadas = con.execute(_ACHAR_NA_FATIA, (f"({int(estado['pagina'])},0)",
+                                                 f"({int(estado['pagina']) + paginas},0)", padroes)).fetchall()
+        marcas += _regravar(con, achadas, lista)
+        refeitas, fatias = refeitas + len(achadas), fatias + 1
+        estado["pagina"] = int(estado["pagina"]) + paginas
+    if varreu and (tem_tempo_do_fecho or tem_tempo)():
+        achadas = con.execute(_ACHAR_AS_TARDIAS, (estado["desde"], padroes)).fetchall()
+        marcas += _regravar(con, achadas, lista)
+        refeitas, tardias, fim = refeitas + len(achadas), len(achadas), True
+    return {"publicacoes": refeitas, "marcas": marcas, "tardias": tardias, "fim": fim, "andou": fim or fatias > 0}
+
+
+def refazer_se_o_catalogo_mudou(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int = LOTE_DO_RECALCULO,
+                                tem_tempo: Callable[[], bool] = lambda: True, paginas: int = PAGINAS_DA_FATIA,
+                                tem_tempo_do_fecho: Callable[[], bool] | None = None) -> dict:
+    """Refaz a busca dos termos nas publicações já gravadas só quando o catálogo deste pacote é outro.
+
+    Entrada: a conexão do usuário dono do banco. O que acontece: a impressão do catálogo do pacote
+    (impressao_do_catalogo) é comparada com a que o banco guarda como já buscada. Quando são iguais e nenhuma busca
+    ficou pela metade, nenhuma publicação é lida e nada é gravado. Nos outros casos há dois caminhos:
+    - o curto (refazer_onde_mudou), quando o banco guarda o retrato do catálogo já buscado. A função compara os dois
+      retratos, descobre as formas dos termos que entraram, saíram ou mudaram (formas_que_mudaram) e refaz a busca só
+      nas publicações que trazem uma delas. Quando uma busca curta de outro catálogo parou no meio, as formas que
+      mudaram desde aquele catálogo entram junto, porque parte da base já está nele.
+      Quando o banco não guarda catálogo buscado nenhum, que é o caso da primeira vez, o retrato vem do ponto de
+      partida do pacote (retrato_inicial), e a saída diz a versão dele em partida.
+    - o inteiro (recalcular), quando não há retrato confiável: o guardado é ilegível ou de outro catálogo, ou o banco
+      não guarda nenhum e o ponto de partida não vale para ele. Ele passa a base toda, um lote por vez.
+    Nos dois, a busca roda nesta mesma conexão, continua do ponto em que a busca deste mesmo catálogo parou e guarda o
+    ponto quando o tempo acaba antes do fim. Quando termina, a impressão e o retrato ficam guardados como buscados.
+    Saída: mudou, catalogo (a impressão), caminho, partida, retomada_de, publicacoes, marcas, fim, proxima e andou.
+    No caminho curto, retomada_de e proxima são números de página. Quem chama repete a chamada, sem argumento, até fim
+    vir true."""
+    if lista is None:
+        if not Path(config.CATALOGO_PRODUTOS).exists():
+            raise config.ConfigError("busca dos termos sem o catalogo instancias/produtos.toml: nada foi apagado")
+        lista = termos()
+    lista = tuple(lista)
+    retrato = retrato_do_catalogo(lista)
+    impressao = _impressao(retrato)
+    with db.escrever(con):
+        buscado = _guardado(con, CHAVE_DO_CATALOGO_BUSCADO)
+        retrato_guardado = _guardado(con, CHAVE_DO_RETRATO_BUSCADO)
+        parada = _json(_guardado(con, CHAVE_DA_BUSCA_EM_CURSO))
+    base, anteriores, partida = _json(retrato_guardado), [], None
+    if buscado is None and retrato_guardado is None:
+        # O banco não guarda catálogo buscado nenhum: a busca parte do retrato inicial do pacote, quando ele vale.
+        inicial = retrato_inicial(con)
+        if inicial is not None:
+            base, partida = inicial["retrato"], inicial["versao"]
+            anteriores = [item["retrato"] for item in inicial["anteriores"]]
+    parada = parada if isinstance(parada, dict) else {}
+    # Com uma busca de outro catálogo parada no meio, parte da base está naquele catálogo, e a busca roda mesmo quando
+    # o catálogo do pacote voltou a ser o já buscado.
+    if buscado == impressao and not parada:
+        return {"mudou": False, "catalogo": impressao, "caminho": None, "retomada_de": None, "publicacoes": 0,
+                "marcas": 0, "fim": True, "proxima": None, "andou": False}
+    # O retrato só vale como base quando é o do catálogo que o banco diz ter buscado.
+    base_vale = isinstance(base, list) and (partida is not None or (buscado is not None and _impressao(base) == buscado))
+    em_curso_curta = parada.get("caminho") == CAMINHO_CURTO and isinstance(parada.get("retratos"), list)
+    if parada.get("catalogo") == impressao and (parada.get("caminho") == CAMINHO_INTEIRO or (em_curso_curta and base_vale)):
+        estado = parada
+    elif base_vale and (not parada or em_curso_curta):
+        # Uma busca curta de outro catálogo que parou no meio deixou parte da base naquele catálogo. O retrato dele
+        # continua na lista, e as formas que mudaram desde ele entram na busca deste.
+        estado = {"catalogo": impressao, "caminho": CAMINHO_CURTO, "pagina": 0, "desde": None,
+                  "retratos": [*parada.get("retratos", []), retrato]}
+    else:
+        estado = {"catalogo": impressao, "caminho": CAMINHO_INTEIRO, "proxima": None}
+    if estado["caminho"] == CAMINHO_CURTO:
+        formas: set[str] = set()
+        for anterior in (base, *anteriores, *estado["retratos"][:-1]):
+            formas.update(formas_que_mudaram(anterior, retrato))
+        retomada_de = estado["pagina"]
+        resultado = refazer_onde_mudou(con, lista, sorted(formas), estado, paginas, tem_tempo, tem_tempo_do_fecho)
+        resultado = {**resultado, "formas": len(formas), "proxima": None if resultado["fim"] else estado["pagina"]}
+    else:
+        retomada_de = estado.get("proxima")
+        resultado = recalcular(con, lista, lote=lote, depois_de=retomada_de, tem_tempo=tem_tempo)
+        resultado = {**resultado, "andou": resultado["fim"] or resultado["publicacoes"] > 0}
+        estado["proxima"] = resultado["proxima"]
+    with db.escrever(con):
+        if resultado["fim"]:
+            con.execute(_GUARDAR_VALOR, (CHAVE_DO_CATALOGO_BUSCADO, impressao))
+            con.execute(_GUARDAR_VALOR, (CHAVE_DO_RETRATO_BUSCADO, json.dumps(retrato, ensure_ascii=False)))
+            con.execute(_APAGAR_VALOR, (CHAVE_DA_BUSCA_EM_CURSO,))
+        else:
+            con.execute(_GUARDAR_VALOR, (CHAVE_DA_BUSCA_EM_CURSO, json.dumps(estado, ensure_ascii=False)))
+    return {"mudou": True, "catalogo": impressao, "caminho": estado["caminho"], "partida": partida,
+            "retomada_de": retomada_de, **resultado}

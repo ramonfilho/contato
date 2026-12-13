@@ -211,6 +211,12 @@ variable "conferencia_prorrogacao_ligada" {
   default     = true
 }
 
+variable "duvidas_da_classificacao_ligadas" {
+  description = "Liga a rodada das dúvidas da classificação dentro da função da conferência de prorrogação (uma vez por dia, às 05:15). Ela grava em estado/duvidas_da_classificacao/abertas/ do bucket os contratos que o modelo deixou em dúvida, no formato de lote que a pessoa já usou, e lê de estado/duvidas_da_classificacao/respostas/ as respostas da pessoa, que entram na tabela classificacao_do_contrato_potencial pela Lambda banco. Desligada, a função faz só as duas conferências."
+  type        = bool
+  default     = true
+}
+
 variable "pedidos_conferencia_prorrogacao" {
   description = "O teto de pedidos ao Portal por rodada da conferência de prorrogação (CARGA_PEDIDOS_PRORROGACAO na função dela). Cada contrato custa dois pedidos, a página do contrato e a lista de termos: 120 pedidos são 60 contratos por dia, e o resto da fila fica para o dia seguinte."
   type        = number
@@ -218,9 +224,9 @@ variable "pedidos_conferencia_prorrogacao" {
 }
 
 variable "horario_conferencia_prorrogacao" {
-  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 05:15, fora dos horários da reserva (das 6 às 11). Até 11/12/2026 era 04:30, e o Portal respondeu HTTP 503 das 04:00 às 04:53 nos 7 dias de 05/12 a 11/12/2026. A rodada leva uns 9 minutos e a função para aos 900 s, então ela termina antes da carga das Câmaras das 06:00."
+  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 08:45. Até 13/12/2026 era 05:15: a rodada de 12/12/2026 deixou 18 contratos sem resposta e a de 13/12/2026 conferiu 0 de 60, com o leitor de 15 minutos sem conexão com o Portal das 04:39 às 07:54. Até 11/12/2026 era 04:30, e o Portal respondeu HTTP 503 das 04:00 às 04:53 nos 7 dias de 05/12 a 11/12/2026. Às 08:45 a rodada cai dentro dos horários da reserva (chamadas às 08:20 e às 08:40, cada uma com até 900 s) e, como em qualquer horário, cruza com o leitor de 15 minutos. O leitor de pregão, concorrência e inexigibilidade, chamado uma vez por hora, começa perto do minuto 46 (relógio lido na nuvem em 13/12/2026) e cruza também. Ela não usa cursor, então não disputa estado com nenhum deles, e nesses minutos o Portal recebe os pedidos de mais de um robô, cada um com o próprio intervalo de 3 s. A rodada leva uns 9 minutos e a função para aos 900 s."
   type        = string
-  default     = "cron(15 5 * * ? *)"
+  default     = "cron(45 8 * * ? *)"
 }
 
 variable "leitor_pregao_concorrencia_inexigibilidade_ligado" {
@@ -292,4 +298,22 @@ variable "fluxo_tce_mg_ligado" {
   description = "Cria o fluxo tcemg do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), a carga mensal dos contratos do Tribunal no dia var.dia_tce_mg. Fica desligado até o papel github-publica-captacao poder criar fluxo: em 12/12/2026 o serviço conferiu o airflow-serverless:CreateWorkflow em workflow/*, a política escrita de infra/github/main.tf só libera workflow/carga-mapa-*, e as publicações das PRs 98 e 100 pararam no terraform apply. O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
   type        = bool
   default     = false
+}
+
+variable "leitura_do_modelo_ligada" {
+  description = "Liga a leitura diária dos contratos suspeitos pelo modelo da nuvem (leitura_do_modelo.tf): o relógio dela e a rodada do relógio na função. Nasce desligada. Desligada, o relógio fica parado, a função recusa a rodada do relógio, e só o teste de 100 contratos chamado à mão roda. Ligar vem depois do aviso ao Ramon."
+  type        = bool
+  default     = false
+}
+
+variable "horario_leitura_do_modelo" {
+  description = "O relógio da leitura diária pelo modelo da nuvem. De hora em hora a função confere o trabalho em curso no Bedrock e grava as respostas quando ele acaba. O pedido de um trabalho novo sai no máximo uma vez por dia, e a hora cheia em que ele sai é a primeira do dia sem trabalho em curso."
+  type        = string
+  default     = "rate(1 hour)"
+}
+
+variable "leitura_do_modelo_pares_por_rodada" {
+  description = "O corte de pares por rodada da leitura diária (CARGA_LEITURA_PARES_POR_RODADA). Com 0 a rodada é o volume inteiro dos pares sem resposta, e é o custo máximo dele que para no teto em dólares do código. Um número maior que 0 divide o volume em rodadas diárias desse tamanho. O valor só muda por decisão do Ramon."
+  type        = number
+  default     = 0
 }

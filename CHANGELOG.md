@@ -2,6 +2,76 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch leitura-diaria-modelo-da-nuvem)
+
+- A leitura diária dos contratos suspeitos pelo modelo da nuvem: a função `carga-mapa-leitura-do-modelo`
+  (`carga_mapa/leitura_do_modelo.py`, `carga_mapa/terraform/leitura_do_modelo.tf`) lê na função do banco os pares sem
+  resposta com a versão vigente do critério, monta o lote do Bedrock, grava o custo máximo do volume no log, para no
+  teto de US$ 2,00 que já existe em `carga_mapa/lote_modelo.py`, e grava as respostas com a origem `modelo_da_nuvem`.
+  Ela nasce desligada (`leitura_do_modelo_ligada = false`), com um teste de 100 contratos chamado à mão.
+- A função do banco ganha as operações `classificacoes.sem_resposta` e `classificacoes.gravar_do_modelo`. A resposta que
+  o modelo não decide entra como dúvida, e o par que já tem resposta com a mesma versão do critério nunca é regravado.
+  O par com resposta de pessoa com modelo forte nunca é lido de novo nem regravado, nem com versão nova do critério.
+- O modelo lê também a compra em andamento (`LE_A_COMPRA_EM_ANDAMENTO`, em `contato/criterio_da_classificacao.py`), e
+  a compra lida recebe na consulta da situação o tratamento do contrato com a mesma resposta: com dúvida, continua
+  valendo como "comprando agora" e sai sinalizada como dúvida com a origem `leitura_em_duvida`, como módulo ou
+  serviço de pessoas vira critério de prioridade baixa, e como fora sai da linha.
+- A chamada à mão da leitura diária aceita um teto próprio só para aquela rodada
+  (`{"op": "roda", "teto_desta_rodada_em_dolares": 4.5}`), até o limite duro novo de US$ 5,00
+  (`LIMITE_DURO_EM_DOLARES`, em `carga_mapa/lote_modelo.py`). O teto do código continua em US$ 2,00 e é o único que a
+  rotina agendada usa. O log grava o teto que valeu e de onde ele veio, e duas chamadas à mão dentro de 300 segundos
+  não pedem dois lotes.
+
+## Sem tag, 13/12/2026 (branch duvidas-para-pessoa-com-modelo-forte)
+
+- O contrato que o modelo deixou em dúvida sai todo dia em lotes no bucket da carga
+  (`estado/duvidas_da_classificacao/abertas/`), no formato que a pessoa já usou, com a versão e o texto do critério
+  (operação `classificacoes.duvidas_abertas` da função do banco e `carga_mapa/duvidas.py`).
+- A resposta da pessoa, posta em `estado/duvidas_da_classificacao/respostas/`, entra na tabela
+  `classificacao_do_contrato_potencial` com a origem `pessoa_com_modelo_forte` e a versão do critério (operação
+  `classificacoes.resolver_duvidas`). A linha anterior fica no recibo do arquivo, e o arquivo com recibo não é lido
+  de novo.
+- A rodada anda de carona na função da conferência de prorrogação, às 05:15, com a chave
+  `duvidas_da_classificacao_ligadas`, e a função passou a receber o nome do bucket.
+
+## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
+
+- O texto do critério da classificação do contrato passa a morar no código publicado
+  (`contato/criterio_da_classificacao.py`), com a versão `2026-12-13`, e cada resposta gravada guarda a versão e a
+  origem (migração 0022, colunas `versao_do_criterio` e `origem` de `classificacao_do_contrato_potencial`).
+- A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, 72 em dúvida) vai no pacote e entra na tabela
+  pela operação `carregar_classificacao` da função da migração, chamada pelo workflow da publicação. A linha que já
+  existe fica como está. O programa `scripts/carrega_classificacao_dos_contratos.py`, que enviava a carga do Mac, saiu.
+- O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
+  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` voltaram a valer no mesmo dia, num commit só deles
+  (decisão do Ramon de 13/12/2026: "Nada a ver. Pode manter."): eles acham o contrato e a resposta do modelo decide.
+- A publicação refaz sozinha a busca dos termos nas publicações já gravadas quando o catálogo muda: o trabalho
+  `busca_dos_termos` do workflow chama a operação `refazer_busca_dos_termos` da função da migração depois da carga
+  das respostas, uma chamada por vez, e o ponto de parada fica no banco (`contato/marca.py`,
+  `scripts/aws/refaz_busca_dos_termos.py`).
+- A busca refeita ganhou o caminho curto: a função guarda o retrato do catálogo buscado, descobre quais termos
+  entraram, saíram ou mudaram, e refaz a busca só nas publicações cujo objeto traz uma grafia desses termos. Para os
+  termos desta mudança a varredura mediu 134 segundos de banco e achou 8.311 publicações, contra cerca de duas horas
+  da base inteira, que fica como reserva para o banco sem retrato confiável.
+- A primeira busca não passa mais a base inteira: o pacote leva o retrato inicial do catálogo
+  (`contato/dados/retrato_inicial_do_catalogo.json`, versão `2026-12-13`), que é o catálogo da linha principal, e a
+  função parte dele quando o banco é o que foi conferido. A conferência, só com leitura, refez em memória a busca da
+  base inteira da nuvem: 5 publicações entre 2.232.128 diferiam, todas sem um achado de termo da PR 97, e o catálogo
+  de antes da PR 97 entra no arquivo como catálogo anterior para a primeira busca consertar as 5.
+
+## Sem tag, 12/12/2026 (branch bedrock-lote-modelo)
+
+- O lote do modelo de linguagem entra no Terraform (`carga_mapa/terraform/lote_modelo.tf`): o papel
+  `carga-mapa-lote-modelo-bedrock`, que o Bedrock assume para ler `modelo/entrada/`, gravar `modelo/saida/` e chamar o
+  Claude Haiku 4.5 pelo perfil us., e a função `carga-mapa-lote-modelo`, fora da VPC e na imagem do laço, que pede o
+  trabalho em lote. A passada mensal vai pelo lote porque a cota sob demanda da conta é 0.
+- A função (`carga_mapa/lote_modelo.py`) confere o formato, as linhas (de 100 a 100.000) e o custo máximo contra o teto
+  de US$ 2 antes do pedido, aos preços do lote da lista de preços da AWS de 12/12/2026 (US$ 0,55 e US$ 2,75 por milhão
+  de tokens de entrada e de saída).
+- O teto dos serviços ganha `bedrock:CreateModelInvocationJob` e `bedrock:StopModelInvocationJob`. A mesma mudança
+  está na PR 103, igual, e a subida espera o comando único do administrador daquela PR (seção "O comando do
+  administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
+
 ## Sem tag, 13/12/2026 (branch publicacao-mais-rapida)
 
 - O trabalho da publicação (`.github/workflows/publica.yml`) roda numa máquina arm64 do GitHub, e a imagem das fontes é
@@ -38,6 +108,20 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - O teto dos serviços (`infra/github/tetos/servicos.json.tftpl`) ganha `bedrock:CreateModelInvocationJob` e
   `bedrock:StopModelInvocationJob`, igual à PR 101 do lote do modelo de linguagem, para as duas permissões do dia saírem
   num comando só do administrador, antes do merge (seção "O comando do administrador para as duas permissões").
+
+## Sem tag, 13/12/2026 (branch prorrogacao-segunda-tentativa)
+
+- A conferência de prorrogação e a das compras abertas (`carga_mapa/prorrogacao.py`) dão uma segunda tentativa, e só
+  uma, 6 s depois, ao pedido que cai por rede ou por erro do Portal (5xx). A recusa (403, 429 ou resposta 200 que não é
+  JSON) não ganha segunda tentativa e para a rodada. A linha de log da rodada traz em `falhas` a chave de cada contrato
+  sem resposta, o pedido que falhou, o código da última resposta e as tentativas, mais `segundas_tentativas` e
+  `recusa_do_portal`. A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de 13/12/2026 conferiu 0 de 60, com o
+  Portal fora de madrugada, e o log só trazia a contagem. A margem de tempo da função passou de 90 s para 165 s, porque
+  o contrato com duas tentativas em cada pedido leva até 135 s.
+- O relógio da conferência de prorrogação saiu das 05:15 para as 08:45 de Brasília (`horario_conferencia_prorrogacao`,
+  em `carga_mapa/terraform/variables.tf`), porque em 13/12/2026 o leitor de 15 minutos ficou sem conexão com o Portal
+  das 04:39 às 07:54. O horário novo só vale depois da publicação. Às 08:45 a rodada cruza com a chamada das 08:40 da
+  reserva nos dias em que a reserva ainda tem página a ler, sem disputar cursor com ela.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 

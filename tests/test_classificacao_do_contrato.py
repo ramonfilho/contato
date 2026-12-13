@@ -16,7 +16,7 @@ CHAVE = "11111111000111-2-000321/2026"
 def item(**troca) -> dict:
     base = {"fonte": "pncp", "chave_origem": CHAVE, "produto": "rpps", "termo": "gestão previdenciária",
             "classificacao": "modulo", "em_duvida": True, "motivo": "sistema de gestão inteiro",
-            "classificada_por": "agente-haiku"}
+            "classificada_por": "agente-haiku", "versao_do_criterio": "2026-12-13", "origem": "leitura_diaria"}
     base.update(troca)
     return base
 
@@ -44,6 +44,7 @@ def test_a_operacao_esta_na_lista_fechada_da_funcao_do_banco():
 @pytest.mark.parametrize("errado", [
     {"classificacao": "talvez"}, {"em_duvida": 1}, {"produto": "R"}, {"fonte": "PNCP"}, {"termo": " "},
     {"classificada_por": "Agente Haiku"}, {"motivo": "x" * 501}, {"sobra": 1},
+    {"versao_do_criterio": "2020-01-01"}, {"versao_do_criterio": ""}, {"origem": "Leitura Diaria"},
 ])
 def test_um_item_fora_da_regra_recusa_o_pedido_sem_gravar_nada(con, errado):
     with pytest.raises(PedidoInvalido):

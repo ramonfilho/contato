@@ -1,0 +1,386 @@
+"""A leitura diária dos contratos suspeitos pelo modelo da nuvem (13/12/2026): a função carga-mapa-leitura-do-modelo.
+
+É o passo 3 do desenho da classificação (decisões 986 e 987 do registro do Escritório). Palavras do Ramon, 13/12/2026:
+"o modelo lê o contrato. Se ele for possível contrato nosso, o contrato vai para a lista de contratos potenciais.",
+"Revisar tudo.", "Tudo rodando na nuvem, de forma automática, na frequência que for necessária. Se os contratos são
+diários, a análise é diária." e "Passo 5: o que o modelo não decidir fica como dúvida, o órgão continua na lista
+(sinalizado como dúvoda), e uma pessoa resolve com o modelo forte dela."
+
+Entrada: o evento do relógio, {"op": "roda"}, o teste chamado à mão, {"op": "roda", "teste": true}, ou a rodada
+chamada à mão com teto próprio, {"op": "roda", "teto_desta_rodada_em_dolares": 4.5}.
+O que acontece, numa chamada:
+0- O teto próprio (CAMPO_DO_TETO) vale só para a rodada daquela chamada e é conferido antes de qualquer leitura: tem
+   de ser um número maior que zero e até lote_modelo.LIMITE_DURO_EM_DOLARES. Fora disso a chamada volta com
+   "teto_recusado", sem ler o estado, o banco nem o lote. O evento do relógio é fixo no Terraform e não traz o campo,
+   então a rotina agendada usa sempre lote_modelo.TETO_EM_DOLARES. Palavras do Ramon, 13/12/2026, sobre a primeira
+   leitura dos 2.417 pares: "6.9 sobe o teto. Quero pronto agora. Depois diminui o teto."
+1- Desligada (CARGA_LEITURA_DO_MODELO_LIGADA diferente de "true"), a rodada do relógio sai sem tocar em nada. O teste
+   e a rodada com teto próprio rodam mesmo com ela desligada, porque são chamados à mão. O teste para em
+   CONTRATOS_DO_TESTE contratos. A chamada à mão não gasta o pedido do dia e, quando recolhe um trabalho acabado, não
+   pede outro: a mesma chamada, repetida depois que o trabalho acaba, grava as respostas. Antes de montar o lote, a
+   chamada à mão grava no estado a hora em que começou (pedindo_desde), e outra chamada à mão dentro de
+   TRAVA_EM_SEGUNDOS sai com "outra_chamada_em_curso" sem pedir nada. A linha de comando da AWS repete a chamada
+   sozinha quando a resposta demora mais de 60 s, e sem a trava a repetição pediria um segundo lote.
+2- A função lê o estado no S3 (CHAVE_DO_ESTADO). Com um trabalho em curso, ela pergunta à função do lote
+   (carga_mapa/lote_modelo.py) como ele está. Em andamento, a chamada termina ali: é um lote por vez. Acabado, ela lê
+   as respostas na pasta de saída e manda cada uma à função do banco (classificacoes.gravar_do_modelo), em pedidos de
+   LOTE_DE_GRAVACAO, um depois do outro. A resposta fora do formato e a linha com erro entram como dúvida. A linha que
+   o lote não devolveu fica sem resposta e volta na rodada seguinte.
+3- Sem trabalho em curso, e só uma vez por dia, ela pede à função do banco os pares sem resposta
+   (classificacoes.sem_resposta), uma página por vez, monta o arquivo do lote com o texto do critério que veio junto
+   (contato/criterio_da_classificacao.py, com a versão) e calcula o custo máximo do volume inteiro pela conta da função
+   do lote (lote_modelo.custo_maximo). O custo vai para o log antes de qualquer pedido, com o teto que valeu e de
+   onde ele veio (origem_do_teto: "codigo" ou "chamada_a_mao"). Acima do teto que valeu a rodada para sem pedir nada.
+   A rodada é sempre um lote só: no limite duro de US$ 5,00 cabem uns 3.000 pares, longe das 100.000 linhas do lote. Com menos de 100 linhas (o mínimo que a AWS aceita num
+   lote) ela também não pede, e os pares esperam juntar. Passando nas duas, ela grava a entrada no S3, pede o trabalho
+   à função do lote (que confere o teto de novo) e guarda o trabalho no estado.
+Saída: o resumo da chamada no log e na resposta. Nenhum modelo é chamado aqui: quem chama é o Bedrock, no lote.
+
+O banco é pequeno (db.t4g.micro, caiu em 12/12/2026 com cargas ao mesmo tempo). Esta função fala com ele só pela função
+do banco, um pedido por vez. O relógio chama de hora em hora e a função tem 300 s, então duas rodadas do relógio
+nunca rodam juntas.
+
+CARGA_LEITURA_PARES_POR_RODADA (0 por padrão) é o corte de pares por rodada. Com 0 a rodada é o volume inteiro, e é ele
+que para no teto. O valor só muda por decisão do Ramon: ver a pergunta em O_QUE_EXISTE.md.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+
+from carga_mapa import compra, lote_modelo
+
+CONTRATOS_DO_TESTE = 100
+MAX_TOKENS = 120  # o mesmo teto de resposta da medição de 12/12/2026: a resposta é um JSON de uma linha
+PAGINA = 500  # o teto da operação classificacoes.sem_resposta
+LOTE_DE_GRAVACAO = 200  # a função do banco tem 15 s, e 200 linhas numa transação cabem com folga
+MOTIVO_MAXIMO = 300
+PASTA = "leitura-diaria"
+CHAVE_DO_ESTADO = f"{lote_modelo.PASTA_ENTRADA}{PASTA}/estado.json"
+TRAVA_EM_SEGUNDOS = 300  # o tempo máximo da função no Terraform (timeout): depois dele a outra chamada já morreu
+CAMPO_DO_TETO = "teto_desta_rodada_em_dolares"
+ORIGEM_DO_TETO_NO_CODIGO = "codigo"  # lote_modelo.TETO_EM_DOLARES, o da rotina agendada
+ORIGEM_DO_TETO_NA_CHAMADA = "chamada_a_mao"  # o campo CAMPO_DO_TETO do evento
+CATEGORIAS = ("licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "outro")
+ACABOU = ("Completed", "PartiallyCompleted")
+MORREU = ("Failed", "Stopped", "Expired")
+_JSON = re.compile(r"\{.*\}", re.S)
+
+
+class LeituraParada(RuntimeError):
+    """A função do banco ou a do lote recusou um pedido, e a rodada parou onde estava."""
+
+
+@dataclass(frozen=True)
+class Config:
+    balde: str  # o bucket de dados da carga, onde ficam a entrada, a saída e o estado
+    funcao_banco: str  # o nome da função do banco (contato-venda-banco)
+    funcao_lote: str  # o nome da função do lote (carga-mapa-lote-modelo)
+    ligada: bool  # a variável leitura_do_modelo_ligada do Terraform
+    pares_por_rodada: int = 0  # 0 é o volume inteiro
+
+
+def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
+    try:
+        pares = max(0, int(ambiente.get("CARGA_LEITURA_PARES_POR_RODADA", "0") or 0))
+    except ValueError:
+        pares = 0
+    return Config(
+        balde=ambiente.get("CARGA_BALDE", ""),
+        funcao_banco=ambiente.get("CARGA_FUNCAO_BANCO", ""),
+        funcao_lote=ambiente.get("CARGA_FUNCAO_LOTE", ""),
+        ligada=ambiente.get("CARGA_LEITURA_DO_MODELO_LIGADA", "").strip().lower() == "true",
+        pares_por_rodada=pares,
+    )
+
+
+# ---------- o estado no S3 ----------
+
+def _le_texto(s3, balde: str, chave: str) -> str | None:
+    """O texto de um arquivo do S3, ou None quando o arquivo não existe."""
+    try:
+        return s3.get_object(Bucket=balde, Key=chave)["Body"].read().decode("utf-8")
+    except Exception as erro:  # noqa: BLE001 - o boto3 só existe na nuvem, e o erro dele é lido pelo código
+        codigo = (getattr(erro, "response", None) or {}).get("Error", {}).get("Code", "")
+        if codigo in ("NoSuchKey", "404") or type(erro).__name__ == "NoSuchKey":
+            return None
+        raise
+
+
+def le_estado(s3, cfg: Config) -> dict:
+    texto = _le_texto(s3, cfg.balde, CHAVE_DO_ESTADO)
+    return json.loads(texto) if texto else {}
+
+
+def grava_estado(s3, cfg: Config, estado: dict) -> None:
+    s3.put_object(Bucket=cfg.balde, Key=CHAVE_DO_ESTADO,
+                  Body=json.dumps(estado, ensure_ascii=False).encode("utf-8"), ContentType="application/json")
+
+
+# ---------- a entrada do lote ----------
+
+def pares_sem_resposta(banco: Callable[[dict], dict], contratos: int | None = None) -> dict:
+    """Os pares sem resposta, lidos da função do banco uma página por vez. Com contratos, para quando passa deles."""
+    pares: list[dict] = []
+    vistos: set[tuple[str, str]] = set()
+    cursor, primeira = None, None
+    while True:
+        pedido: dict = {"op": "classificacoes.sem_resposta", "limite": PAGINA}
+        if cursor is not None:
+            pedido["depois_de"] = cursor
+        pagina = banco(pedido)
+        primeira = primeira or pagina
+        for par in pagina["pares"]:
+            contrato = (par["fonte"], par["chave_origem"])
+            if contratos is not None and contrato not in vistos and len(vistos) >= contratos:
+                cursor = None
+                break
+            vistos.add(contrato)
+            pares.append(par)
+        else:
+            cursor = pagina.get("proxima")
+        if cursor is None:
+            break
+    return {"pares": pares, "contratos": len(vistos), "criterio": primeira["criterio"],
+            "versao_do_criterio": primeira["versao_do_criterio"],
+            "sem_resposta": primeira.get("sem_resposta") or {"pares": len(pares), "publicacoes": len(vistos)},
+            "le_a_compra_em_andamento": primeira.get("le_a_compra_em_andamento")}
+
+
+def registro(numero: int, par: Mapping, criterio: str) -> dict:
+    """Uma linha do arquivo do lote: o critério como texto de sistema e o par como pedido, no formato da medição."""
+    pedido = (f"Tipo de produto: {par['nome_do_produto']}\nTermo de busca que achou o contrato: {par['termo']}\n"
+              f"Órgão: {par['orgao']}\nObjeto: {par['objeto']}")
+    return {"recordId": f"PAR{numero:08d}", "modelInput": {
+        "anthropic_version": "bedrock-2023-05-31", "max_tokens": MAX_TOKENS, "temperature": 0, "system": criterio,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": pedido}]}]}}
+
+
+def monta(pares: list[dict], criterio: str) -> tuple[str, dict[str, dict]]:
+    """O texto do arquivo de entrada e o mapa de cada recordId para o par que ele lê."""
+    linhas, mapa = [], {}
+    for numero, par in enumerate(pares, start=1):
+        linha = registro(numero, par, criterio)
+        linhas.append(json.dumps(linha, ensure_ascii=False))
+        mapa[linha["recordId"]] = {campo: par[campo] for campo in ("fonte", "chave_origem", "produto", "termo")}
+    return "\n".join(linhas) + ("\n" if linhas else ""), mapa
+
+
+def custo_do_arquivo(texto: str) -> tuple[int, float]:
+    """As linhas e o custo máximo em dólares de um arquivo de entrada, pela conta da função do lote."""
+    linhas, caracteres, saida_maxima = lote_modelo.confere_linhas(texto)
+    return linhas, lote_modelo.custo_maximo(caracteres, saida_maxima)
+
+
+def _log(linha: dict) -> None:
+    print(json.dumps(linha, ensure_ascii=False), flush=True)
+
+
+def pede(cfg: Config, s3, banco: Callable[[dict], dict], lote: Callable[[dict], dict], agora: datetime, teste: bool,
+         estado: dict, teto: float | None = None) -> dict:
+    """Monta o lote dos pares sem resposta, confere o custo do volume inteiro e pede o trabalho. Devolve o resumo.
+
+    teto é o teto próprio da chamada à mão, já conferido. Sem ele vale o teto do código."""
+    origem_do_teto = ORIGEM_DO_TETO_NO_CODIGO if teto is None else ORIGEM_DO_TETO_NA_CHAMADA
+    a_mao = teste or teto is not None
+    teto = lote_modelo.TETO_EM_DOLARES if teto is None else teto
+    lido = pares_sem_resposta(banco, CONTRATOS_DO_TESTE if teste else None)
+    pares, criterio = lido["pares"], lido["criterio"]
+    texto_do_volume, mapa = monta(pares, criterio)
+    linhas_do_volume, custo_do_volume = custo_do_arquivo(texto_do_volume)
+    rodada, texto, linhas, custo = pares, texto_do_volume, linhas_do_volume, custo_do_volume
+    if not teste and cfg.pares_por_rodada and len(pares) > cfg.pares_por_rodada:
+        rodada = pares[:cfg.pares_por_rodada]
+        texto, mapa = monta(rodada, criterio)
+        linhas, custo = custo_do_arquivo(texto)
+    conta = {"leitura": "custo", "teste": teste, "versao_do_criterio": lido["versao_do_criterio"],
+             "le_a_compra_em_andamento": lido["le_a_compra_em_andamento"],
+             "pares_sem_resposta_no_banco": lido["sem_resposta"]["pares"],
+             "pares_do_volume": linhas_do_volume, "custo_maximo_do_volume_em_dolares": custo_do_volume,
+             "pares_da_rodada": linhas, "contratos_da_rodada": len({(p["fonte"], p["chave_origem"]) for p in rodada}),
+             "custo_maximo_da_rodada_em_dolares": custo, "teto_em_dolares": teto, "origem_do_teto": origem_do_teto,
+             "teto_do_codigo_em_dolares": lote_modelo.TETO_EM_DOLARES,
+             "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES}
+    _log(conta)  # o custo vai para o log antes de qualquer pedido
+    if custo > teto:
+        return {**conta, "leitura": "parou_no_teto"}
+    if linhas < lote_modelo.MINIMO_DE_LINHAS:
+        return {**conta, "leitura": "espera_juntar", "minimo_de_linhas": lote_modelo.MINIMO_DE_LINHAS}
+    com_teto_proprio = origem_do_teto == ORIGEM_DO_TETO_NA_CHAMADA
+    nome = f"{agora:%Y%m%d-%H%M%S}" + ("-teste" if teste else "") + ("-teto-proprio" if com_teto_proprio else "")
+    pasta = f"{lote_modelo.PASTA_ENTRADA}{PASTA}/{nome}/"
+    entrada = f"s3://{cfg.balde}/{pasta}pares.jsonl"
+    saida = f"s3://{cfg.balde}/{lote_modelo.PASTA_SAIDA}{PASTA}/{nome}/"
+    s3.put_object(Bucket=cfg.balde, Key=f"{pasta}pares.jsonl", Body=texto.encode("utf-8"))
+    s3.put_object(Bucket=cfg.balde, Key=f"{pasta}mapa.json", ContentType="application/json", Body=json.dumps(
+        {"versao_do_criterio": lido["versao_do_criterio"], "pares": mapa}, ensure_ascii=False).encode("utf-8"))
+    if not a_mao:
+        # O dia entra no estado antes do pedido: se a função cair no meio, a rodada não pede de novo no mesmo dia.
+        estado["pedido_no_dia"] = f"{agora:%Y-%m-%d}"
+        grava_estado(s3, cfg, estado)
+    ao_lote = {"op": "pede", "entrada": entrada, "saida": saida, "nome": f"{PASTA}-{nome}"}
+    if com_teto_proprio:  # a função do lote confere o teto de novo, com o mesmo limite duro
+        ao_lote[lote_modelo.CAMPO_DO_TETO_PROPRIO] = teto
+    pedido = lote(ao_lote)
+    if not pedido.get("ok"):
+        raise LeituraParada(f"a função do lote recusou o pedido: {pedido.get('erro')}")
+    estado.update({"trabalho": pedido["trabalho"], "teste": teste, "saida": saida, "mapa": f"{pasta}mapa.json",
+                   "pares": linhas, "custo_maximo_em_dolares": custo, "teto_em_dolares": teto,
+                   "origem_do_teto": origem_do_teto, "pedido_em": agora.isoformat(timespec="seconds")})
+    grava_estado(s3, cfg, estado)
+    return {**conta, "leitura": "pediu", "trabalho": pedido["trabalho"], "entrada": entrada, "saida": saida}
+
+
+# ---------- as respostas do lote ----------
+
+def resposta_da_linha(saida: Mapping) -> dict:
+    """A categoria, a dúvida e o motivo de uma linha da saída do lote. Sem categoria válida, o modelo não decidiu."""
+    if saida.get("error"):
+        return {"categoria": None, "duvida": True, "motivo": f"erro do lote: {saida['error']}"[:MOTIVO_MAXIMO]}
+    partes = (saida.get("modelOutput") or {}).get("content") or []
+    texto = "".join(parte.get("text", "") for parte in partes if isinstance(parte, Mapping))
+    achado = _JSON.search(texto)
+    try:
+        dito = json.loads(achado.group(0)) if achado else {}
+    except json.JSONDecodeError:
+        dito = {}
+    if not isinstance(dito, dict) or dito.get("categoria") not in CATEGORIAS:
+        return {"categoria": None, "duvida": True, "motivo": f"resposta fora do formato: {texto}"[:MOTIVO_MAXIMO]}
+    # Só o "duvida": false escrito pelo modelo tira a dúvida. Campo ausente ou com outro valor fica como dúvida.
+    return {"categoria": dito["categoria"], "duvida": dito.get("duvida") is not False,
+            "motivo": str(dito.get("motivo") or "")[:MOTIVO_MAXIMO] or None}
+
+
+def recolhe(cfg: Config, s3, banco: Callable[[dict], dict], estado: Mapping) -> dict:
+    """Lê as respostas do trabalho acabado e grava cada uma pela função do banco, um pedido por vez."""
+    mapa = json.loads(_le_texto(s3, cfg.balde, estado["mapa"]) or "{}")
+    pares, versao = mapa.get("pares") or {}, mapa.get("versao_do_criterio")
+    _, prefixo = lote_modelo.separa_uri(estado["saida"])
+    respostas: dict[str, dict] = {}
+    tokens_de_entrada = tokens_de_saida = 0
+    listados = s3.list_objects_v2(Bucket=cfg.balde, Prefix=prefixo).get("Contents") or []
+    for chave in sorted(objeto["Key"] for objeto in listados if objeto["Key"].endswith(".jsonl.out")):
+        for bruta in (_le_texto(s3, cfg.balde, chave) or "").splitlines():
+            if not bruta.strip():
+                continue
+            saida = json.loads(bruta)
+            uso = (saida.get("modelOutput") or {}).get("usage") or {}
+            tokens_de_entrada += int(uso.get("input_tokens") or 0)
+            tokens_de_saida += int(uso.get("output_tokens") or 0)
+            if saida.get("recordId") in pares:
+                respostas[saida["recordId"]] = resposta_da_linha(saida)
+    itens = [{**pares[chave], **resposta} for chave, resposta in sorted(respostas.items())]
+    soma = {"gravadas": 0, "em_duvida": 0, "ja_tinham_resposta": 0, "sem_publicacao": 0}
+    for inicio in range(0, len(itens), LOTE_DE_GRAVACAO):
+        gravado = banco({"op": "classificacoes.gravar_do_modelo", "versao_do_criterio": versao,
+                         "respostas": itens[inicio:inicio + LOTE_DE_GRAVACAO]})
+        for campo in soma:
+            soma[campo] += int(gravado.get(campo) or 0)
+    custo = round(tokens_de_entrada / 1e6 * lote_modelo.PRECO_ENTRADA_POR_MILHAO
+                  + tokens_de_saida / 1e6 * lote_modelo.PRECO_SAIDA_POR_MILHAO, 4)
+    return {"pares_pedidos": len(pares), "respostas_lidas": len(respostas),
+            "sem_linha_na_saida": len(pares) - len(respostas),
+            "o_modelo_nao_decidiu": sum(1 for resposta in respostas.values() if resposta["categoria"] is None),
+            **soma, "versao_do_criterio": versao, "tokens_de_entrada": tokens_de_entrada,
+            "tokens_de_saida": tokens_de_saida, "custo_medido_em_dolares": custo}
+
+
+# ---------- a rodada ----------
+
+def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Callable[[dict], dict],
+         agora: datetime) -> dict:
+    teste = ev.get("teste") is True
+    resumo: dict = {"ok": True, "teste": teste}
+    teto = None
+    if CAMPO_DO_TETO in ev:  # conferido antes de qualquer leitura do estado, do banco ou do lote
+        try:
+            teto = lote_modelo.teto_proprio(ev[CAMPO_DO_TETO])
+        except lote_modelo.LoteRecusado as erro:
+            return {"ok": False, "teste": teste, "leitura": "teto_recusado", "erro": str(erro),
+                    "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES}
+    a_mao = teste or teto is not None
+    if not a_mao and not cfg.ligada:
+        return {**resumo, "leitura": "desligada"}
+    if not (cfg.balde and cfg.funcao_banco and cfg.funcao_lote):
+        raise LeituraParada("faltam CARGA_BALDE, CARGA_FUNCAO_BANCO ou CARGA_FUNCAO_LOTE no ambiente da função")
+    estado = le_estado(s3, cfg)
+    trabalho = estado.get("trabalho")
+    if trabalho:
+        visto = lote({"op": "estado", "trabalho": trabalho})
+        if not visto.get("ok"):
+            raise LeituraParada(f"a função do lote não leu o trabalho {trabalho}: {visto.get('erro')}")
+        situacao = visto.get("situacao")
+        if situacao in ACABOU:
+            resumo["recolhida"] = {"trabalho": trabalho, "situacao": situacao, **recolhe(cfg, s3, banco, estado)}
+        elif situacao in MORREU:
+            # Os pares continuam sem resposta e voltam na rodada do dia seguinte. Nada é pedido de novo agora.
+            resumo["trabalho_que_nao_acabou"] = {"trabalho": trabalho, "situacao": situacao,
+                                                 "mensagem": visto.get("mensagem")}
+        else:
+            return {**resumo, "leitura": "esperando_o_trabalho", "trabalho": trabalho, "situacao": situacao}
+        estado = {"pedido_no_dia": estado.get("pedido_no_dia"), "ultimo_trabalho": trabalho,
+                  "ultima_situacao": situacao}
+        grava_estado(s3, cfg, estado)
+        if a_mao or situacao in MORREU:
+            return {**resumo, "leitura": "recolheu" if situacao in ACABOU else "trabalho_nao_acabou"}
+    if not a_mao:
+        if estado.get("pedido_no_dia") == f"{agora:%Y-%m-%d}":
+            return {**resumo, "leitura": "ja_pediu_hoje"}
+        return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado, teto)}
+    # A chamada à mão não tem o pedido do dia para segurar a repetição, então ela leva a trava de pedindo_desde.
+    desde = estado.get("pedindo_desde")
+    if desde and (agora - datetime.fromisoformat(desde)).total_seconds() < TRAVA_EM_SEGUNDOS:
+        return {**resumo, "leitura": "outra_chamada_em_curso", "pedindo_desde": desde}
+    estado["pedindo_desde"] = agora.isoformat(timespec="seconds")
+    grava_estado(s3, cfg, estado)
+    try:
+        return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado, teto)}
+    finally:
+        estado.pop("pedindo_desde", None)
+        grava_estado(s3, cfg, estado)
+
+
+def _banco(cliente_lambda, funcao: str) -> Callable[[dict], dict]:
+    def pedir(pedido: dict) -> dict:
+        gravou, resultado = compra.pedir(cliente_lambda, funcao, pedido)
+        if not gravou:
+            raise LeituraParada(f"a função do banco recusou {pedido['op']}: {resultado}")
+        return resultado
+    return pedir
+
+
+def _lote(cliente_lambda, funcao: str) -> Callable[[dict], dict]:
+    def pedir(pedido: dict) -> dict:
+        resposta = cliente_lambda.invoke(FunctionName=funcao, InvocationType="RequestResponse",
+                                         Payload=json.dumps(pedido, ensure_ascii=False).encode("utf-8"))
+        try:
+            dado = json.loads(resposta["Payload"].read())
+        except ValueError:
+            dado = None
+        if resposta.get("FunctionError") or not isinstance(dado, dict):
+            return {"ok": False, "erro": str((dado or {}).get("errorMessage") if isinstance(dado, dict) else dado)[:300]}
+        return dado
+    return pedir
+
+
+def handler(evento_aws: object = None, contexto: object = None) -> dict:
+    """A entrada da função. O erro sobe depois da linha de log, para contar no alarme da função."""
+    import boto3  # só existe na nuvem e na imagem
+
+    from carga_mapa import evento
+
+    ev = evento_aws if isinstance(evento_aws, Mapping) else {}
+    cfg = config_do_ambiente()
+    cliente = boto3.client("lambda")
+    try:
+        resposta = roda(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
+                        _lote(cliente, cfg.funcao_lote), evento.agora_brasilia())
+    except Exception as erro:
+        _log({"ok": False, "leitura": "parou_com_erro", "erro": f"{type(erro).__name__}: {erro}"[:800]})
+        raise
+    _log(resposta)
+    return resposta

@@ -18,7 +18,7 @@ As seis situações, nas palavras da decisão de 09/12/2026:
 5- sem_evidencia: o período foi lido inteiro e nada do órgão cita o produto.
 6- nao_lido_ainda: o período do órgão ainda não foi lido inteiro.
 
-Como a linha escolhe entre as seis. Cada publicação marcada ganha a situação dela, e o órgão fica com a primeira desta
+Como a linha escolhe entre as seis. Cada publicação achada por termo ganha a situação dela, e o órgão fica com a primeira desta
 ordem: tem, vence, comprando_agora, contrato_vencido. Dois contratos do mesmo produto, um acabando e outro novo, dão
 "tem". Sem nenhuma das quatro, a linha sai sem_evidencia quando o período foi lido inteiro e nao_lido_ainda quando
 não foi.
@@ -53,7 +53,54 @@ Enquanto esse contrato vale, ele volta ao lado, em criterio_de_prioridade_baixa,
 a situação em que o próprio contrato está (tem ou vence). É um critério para a conta de prioridade, que outra peça
 faz: esta consulta entrega o fato e não calcula prioridade nenhuma. O contrato desses rótulos que já venceu, foi
 cancelado ou rescindido deixa de gerar o critério e não aparece na linha. O critério sai também quando a linha tem
-outra situação por um contrato específico. A compra aberta vale como "comprando_agora" com qualquer rótulo.
+outra situação por um contrato específico. A compra aberta vale como "comprando_agora" com qualquer rótulo do termo.
+
+A classificação do contrato (12/12/2026, com a regra do contrato ainda não lido de 13/12/2026). O termo de busca é
+só a rede: o contrato que ele acha é suspeito, e quem diz se o objeto é compra de produto como o nosso é a leitura do
+objeto (decisões 986 e 987 do registro do Escritório, de 13/12/2026: "Revisar tudo."). O que a leitura achou fica na
+tabela classificacao_do_contrato_potencial (migração 0021), uma linha por publicação, produto e termo. A consulta lê a
+linha do mesmo termo que achou o contrato. Desde 13/12/2026 o modelo da nuvem lê também a compra em andamento
+(LE_A_COMPRA_EM_ANDAMENTO), e a compra lida recebe o tratamento do contrato com a mesma resposta, sem regra própria:
+a) lida com dúvida, ela continua valendo como "comprando_agora" e sai sinalizada como dúvida, em contrato_em_duvida,
+   com a mesma origem do contrato ("leitura_em_duvida") e dentro da conta contratos_em_duvida (Ramon, 13/12/2026 às
+   11:02:37: "o que o modelo não decidir fica como dúvida, o órgão continua na lista (sinalizado como dúvoda), e uma
+   pessoa resolve com o modelo forte dela.").
+b) lida sem dúvida como modulo ou servico_de_pessoas, ela não define a situação e, enquanto está em andamento, vira
+   critério de prioridade baixa com o rótulo da leitura, como o contrato do item 2. A que já fechou ou parou na fonte
+   sai da conta, como o contrato de prioridade baixa que venceu.
+c) lida sem dúvida como fora, ela sai da linha, como o contrato do item 3.
+d) lida sem dúvida como produto_nosso, ela vale como "comprando_agora", como já valia.
+A compra ainda não lida segue valendo como "comprando_agora", sem anotação de dúvida: a regra do objeto ainda não
+lido (item 1) é só do contrato. Os nomes contrato_em_duvida e contratos_em_duvida ficaram como eram, e desde então
+levam também a compra lida com dúvida. O que cada caso faz com o contrato:
+1- em dúvida. São dois casos, e o campo origem_da_duvida diz qual: "leitura_em_duvida" quando quem leu o objeto não
+   teve certeza (em_duvida = 1, com qualquer palpite), e "objeto_ainda_nao_lido" quando o par de contrato e produto
+   ainda não tem linha na tabela (ORIGEM_DA_DUVIDA_NA_LEITURA e ORIGEM_DA_DUVIDA_SEM_LEITURA). Nenhum termo decide
+   sozinho que o órgão tem o produto, e por isso o contrato ainda não lido vale como dúvida, com qualquer rótulo do
+   termo. Nos dois casos o contrato passa pelos mesmos filtros de data de qualquer contrato e leva a anotação de
+   dúvida junto. Palavras do Ramon, 13/12/2026: "Contrato em dúvida que já venceu é
+   contrato. Temos filtros de condições para isso: vencendo (120d), vencido, ordem de compra, etc., vamos usar eles.
+   Mas se é dúvida dúvida mesmo, então entra na tabela como dúvida, uai." O que venceu, foi cancelado ou rescindido
+   conta para "contrato_vencido", e o que acaba em até 120 dias conta para "vence"
+   (SITUACOES_QUE_O_CONTRATO_EM_DUVIDA_DEFINE). O que vale por mais de 120 dias é a dúvida de fato: ele não conta
+   para "tem", porque isso tiraria o órgão da lista alvo antes da classificação final (decisão 973 do registro do
+   Escritório: "E o modelo em dúvida continua na lista alvo até ser classificado."). Todo contrato em dúvida volta ao
+   lado, em contrato_em_duvida, com a origem da dúvida, o palpite (vazio no contrato ainda não lido) e a situação do
+   próprio contrato, e entra na conta contratos_em_duvida. A conta contratos_ainda_nao_lidos diz quantos deles estão
+   sem leitura. A linha com situação "vence" ou "contrato_vencido" e sem evidência tem a explicação nessa lista. A dúvida vale
+   igual com qualquer palpite e com qualquer rótulo do termo, não é critério de prioridade baixa, e o empenho em
+   dúvida passa pelos mesmos filtros, como todo empenho.
+2- modulo e servico_de_pessoas, sem dúvida: o contrato não define a situação e, enquanto vale, vira critério de
+   prioridade baixa com o rótulo da leitura, qualquer que seja o rótulo do termo (decisões 898 e 965). Vencido,
+   cancelado ou rescindido, sai da conta, como o contrato de rótulo de termo.
+3- fora, sem dúvida: o objeto não é o produto, e o contrato deixa de aparecer na linha (decisões 931 e 976). A regra
+   mora numa constante só, CLASSIFICACOES_QUE_NAO_CONTAM.
+4- produto_nosso, sem dúvida: o contrato conta, e vale o rótulo do termo. Com o termo específico ele define a
+   situação (tem, vence ou contrato_vencido), e com o termo de pacote, sem IA ou serviço de gente ele vira critério de
+   prioridade baixa.
+Cada evidência e cada critério trazem classificacao_do_contrato e classificacao_em_duvida, e o critério traz
+origem_do_rotulo ("termo" ou "classificacao"). O peso de cada rótulo é da conta de prioridade, que outra peça faz:
+esta consulta só deixa o rótulo à mão.
 
 O nome de cada situação mora num lugar só: as seis constantes logo abaixo (TEM, VENCE, COMPRANDO_AGORA,
 CONTRATO_VENCIDO, SEM_EVIDENCIA e NAO_LIDO_AINDA). Trocar um nome é trocar o texto de uma delas, e o SQL usa só o
@@ -68,6 +115,7 @@ from typing import Any
 
 from contato import config, db
 from contato.contrato_potencial import conferir_limite, conferir_produto
+from contato.criterio_da_classificacao import LE_A_COMPRA_EM_ANDAMENTO
 from contato.publicacao import PedidoInvalido
 
 # O nome de cada situação, num lugar só. O resto do código usa a constante, e o SQL usa o número da ordem.
@@ -83,6 +131,32 @@ DIAS_PARA_VENCER = 120
 # Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação. Enquanto
 # ele vale, vira critério de prioridade baixa. Vencido, cancelado ou rescindido, sai da conta.
 EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
+# As respostas da leitura do objeto (contato/classificacao_do_contrato.py) que mudam o que o contrato faz na linha,
+# quando a linha da classificação está sem dúvida. As duas primeiras deixam o órgão no alvo com o critério de
+# prioridade baixa (decisões 898 e 965). "fora" quer dizer que o objeto não é o produto, e o contrato sai da linha
+# (decisões 931 e 976). "produto_nosso" não está em nenhuma das duas: nele o contrato conta e vale o rótulo do termo.
+CLASSIFICACOES_DE_PRIORIDADE_BAIXA = ("modulo", "servico_de_pessoas")
+CLASSIFICACOES_QUE_NAO_CONTAM = ("fora",)
+# O grupo de cada publicação dentro da linha: a que define a situação, a que vira critério de prioridade baixa e o
+# contrato em dúvida, que nunca conta como tem (TEM) e mantém o órgão na lista alvo até a classificação final (decisão 973).
+GRUPO_DA_SITUACAO = "situacao"
+GRUPO_DE_PRIORIDADE_BAIXA = "prioridade_baixa"
+GRUPO_EM_DUVIDA = "em_duvida"
+# As situações que o contrato em dúvida define na linha, pelos mesmos filtros de data de qualquer contrato (Ramon,
+# 13/12/2026: "Contrato em dúvida que já venceu é contrato."). TEM fica de fora: o contrato em dúvida que vale por
+# mais de 120 dias entra só como dúvida, e o órgão continua na lista alvo.
+SITUACOES_QUE_O_CONTRATO_EM_DUVIDA_DEFINE = (VENCE, CONTRATO_VENCIDO)
+# A compra em andamento que o modelo leu com dúvida continua valendo como comprando agora e leva a anotação de dúvida
+# (13/12/2026). Contrato nunca cai em COMPRANDO_AGORA, e compra nunca cai nas situações da linha de cima.
+SITUACOES_QUE_A_COMPRA_EM_DUVIDA_DEFINE = (COMPRANDO_AGORA,)
+# De onde vem a dúvida do contrato. Na primeira, quem leu o objeto não teve certeza e deixou um palpite. Na segunda, o
+# par de contrato e produto ainda não tem linha na tabela da classificação: o termo de busca achou o contrato e ninguém
+# leu o objeto (decisões 986 e 987, de 13/12/2026). O nome fala do objeto do contrato, para não se confundir com a
+# situação NAO_LIDO_AINDA, que fala do período do órgão.
+ORIGEM_DA_DUVIDA_NA_LEITURA = "leitura_em_duvida"
+ORIGEM_DA_DUVIDA_SEM_LEITURA = "objeto_ainda_nao_lido"
+ORIGEM_NO_TERMO = "termo"
+ORIGEM_NA_CLASSIFICACAO = "classificacao"
 # A compra que a fonte suspendeu, revogou ou anulou não está comprando agora (regra de 09/12/2026). No Portal o campo é
 # o situacaoCompraId, com o nome em situacaoCompraNome: 1 "Divulgada no PNCP", 2 "Revogada", 3 "Anulada" e 4
 # "Suspensa". O leitor (carga_mapa/publicacao.py) guarda o nome na coluna situacao e liga a coluna cancelada nos
@@ -127,7 +201,8 @@ _FIM = "GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigenci
 _COMPRA_PARADA = ("(p.cancelada = 1 OR LOWER(BTRIM(COALESCE(p.situacao, ''))) IN ("
                   + ", ".join(f"'{nome}'" for nome in SITUACOES_DE_COMPRA_PARADA) + "))")
 # ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade
-# baixa. _ENTRA tira da evidência o contrato de prioridade baixa que já venceu (a ordem 4).
+# baixa e no contrato em dúvida que vale por mais de 120 dias. _ENTRA tira da evidência o contrato de prioridade
+# baixa que já venceu (a ordem 4).
 _ORDEM_DO_DOCUMENTO = f"""CASE
       WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(p.rescindido, 0) = 1) THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
@@ -135,19 +210,68 @@ _ORDEM_DO_DOCUMENTO = f"""CASE
       WHEN p.etapa = 'contrato' THEN 1
       WHEN p.etapa = 'compra' AND NOT {_COMPRA_PARADA} AND p.encerra_em > %(agora)s THEN 3
     END"""
-_BAIXA = ("(p.etapa = 'contrato' AND m.evidencia IN ("
-          + ", ".join(f"'{rotulo}'" for rotulo in EVIDENCIAS_DE_PRIORIDADE_BAIXA) + "))")
+def _entre_aspas(valores: tuple[str, ...]) -> str:
+    return ", ".join(f"'{valor}'" for valor in valores)
+
+
+# A leitura do objeto (a linha c, de classificacao_do_contrato_potencial) vale no contrato e, com
+# LE_A_COMPRA_EM_ANDAMENTO, na compra. Todo contrato cai em um de três casos: lido sem dúvida (em_duvida = 0), lido com
+# dúvida (em_duvida = 1) e ainda não lido (sem linha na tabela, e aí c.em_duvida vem vazio). A compra lida cai nos dois
+# primeiros, com as mesmas expressões do contrato, e a compra ainda não lida não é dúvida. IS NOT DISTINCT FROM e
+# IS NULL devolvem verdadeiro ou falso, nunca vazio, e por isso nenhuma expressão abaixo some com uma publicação por
+# engano.
+_ETAPA_COM_LEITURA = "p.etapa IN ('contrato', 'compra')" if LE_A_COMPRA_EM_ANDAMENTO else "p.etapa = 'contrato'"
+_DUVIDA_DA_LEITURA = f"({_ETAPA_COM_LEITURA} AND c.em_duvida IS NOT DISTINCT FROM 1)"
+_AINDA_NAO_LIDO = "(p.etapa = 'contrato' AND c.em_duvida IS NULL)"
+_EM_DUVIDA = f"({_DUVIDA_DA_LEITURA} OR {_AINDA_NAO_LIDO})"
+_ORIGEM_DA_DUVIDA = (f"CASE WHEN {_DUVIDA_DA_LEITURA} THEN '{ORIGEM_DA_DUVIDA_NA_LEITURA}' "
+                     f"WHEN {_AINDA_NAO_LIDO} THEN '{ORIGEM_DA_DUVIDA_SEM_LEITURA}' END")
+_LIDO = f"({_ETAPA_COM_LEITURA} AND c.em_duvida IS NOT DISTINCT FROM 0)"
+_BAIXA_PELA_LEITURA = f"({_LIDO} AND c.classificacao IN ({_entre_aspas(CLASSIFICACOES_DE_PRIORIDADE_BAIXA)}))"
+_FORA_PELA_LEITURA = f"({_LIDO} AND c.classificacao IN ({_entre_aspas(CLASSIFICACOES_QUE_NAO_CONTAM)}))"
+_BAIXA_PELO_TERMO = f"(p.etapa = 'contrato' AND m.evidencia IN ({_entre_aspas(EVIDENCIAS_DE_PRIORIDADE_BAIXA)}))"
+_BAIXA = f"(NOT {_EM_DUVIDA} AND ({_BAIXA_PELA_LEITURA} OR {_BAIXA_PELO_TERMO}))"
+_GRUPO = (f"CASE WHEN {_EM_DUVIDA} THEN '{GRUPO_EM_DUVIDA}' WHEN {_BAIXA} THEN '{GRUPO_DE_PRIORIDADE_BAIXA}' "
+          f"ELSE '{GRUPO_DA_SITUACAO}' END")
+# O rótulo do critério de prioridade baixa e de onde ele veio. A leitura do objeto passa na frente do rótulo do termo.
+_ROTULO = (f"CASE WHEN {_EM_DUVIDA} THEN NULL WHEN {_BAIXA_PELA_LEITURA} THEN c.classificacao "
+           f"WHEN {_BAIXA_PELO_TERMO} THEN m.evidencia END")
+_ORIGEM_DO_ROTULO = (f"CASE WHEN {_EM_DUVIDA} THEN NULL WHEN {_BAIXA_PELA_LEITURA} THEN '{ORIGEM_NA_CLASSIFICACAO}' "
+                     f"WHEN {_BAIXA_PELO_TERMO} THEN '{ORIGEM_NO_TERMO}' END")
+# A ordem que a linha usa. O contrato em dúvida entra nela quando o filtro de data o põe em VENCE ou em
+# CONTRATO_VENCIDO, e a compra lida com dúvida entra quando está em andamento (COMPRANDO_AGORA). O grupo continua
+# sendo o da dúvida, que é a anotação que a publicação leva junto.
+_ORDENS_DA_DUVIDA = ", ".join(str(ordem) for ordem, nome in _COM_EVIDENCIA.items()
+                              if nome in (*SITUACOES_QUE_O_CONTRATO_EM_DUVIDA_DEFINE,
+                                          *SITUACOES_QUE_A_COMPRA_EM_DUVIDA_DEFINE))
+_ORDEM_NA_LINHA = (f"CASE WHEN {_GRUPO} = '{GRUPO_DA_SITUACAO}' "
+                   f"OR ({_EM_DUVIDA} AND {_ORDEM_DO_DOCUMENTO} IN ({_ORDENS_DA_DUVIDA})) THEN {_ORDEM_DO_DOCUMENTO} END")
 _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia AS tipo_de_evidencia, p.fonte,
     p.chave_origem, p.etapa, p.tipo AS tipo_do_documento, p.cnpj_orgao AS cnpj_de_quem_assinou, p.orgao AS quem_assinou,
     p.unidade AS unidade_que_assinou, a.tipo AS tipo_de_quem_assinou, p.objeto, p.valor_estimado, p.valor_final,
     p.assinada_em, p.vigencia_inicio, p.vigencia_fim, {_FIM} AS fim_da_vigencia_conferido,
     p.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(p.rescindido, 0) AS rescindido, p.encerra_em,
-    p.link_fonte, p.situacao AS situacao_na_fonte, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_BAIXA} AS prioridade_baixa,
-    CASE WHEN {_BAIXA} THEN NULL ELSE {_ORDEM_DO_DOCUMENTO} END AS ordem"""
-_ENTRA = f"p.etapa IN ('contrato', 'compra') AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)"
+    p.link_fonte, p.situacao AS situacao_na_fonte, c.classificacao AS classificacao_do_contrato,
+    (c.em_duvida = 1) AS classificacao_em_duvida, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_GRUPO} AS grupo,
+    {_ROTULO} AS rotulo, {_ORIGEM_DO_ROTULO} AS origem_do_rotulo, {_ORIGEM_DA_DUVIDA} AS origem_da_duvida,
+    {_ORDEM_NA_LINHA} AS ordem"""
+# Sai da evidência o contrato lido como fora do produto e o contrato de prioridade baixa que já venceu (a ordem 4). O
+# contrato em dúvida fica, vencido ou não: o vencido conta como contrato vencido, com a anotação de dúvida.
+# A compra lida segue as mesmas duas saídas (13/12/2026, com LE_A_COMPRA_EM_ANDAMENTO de
+# contato/criterio_da_classificacao.py): a lida como fora sai por _FORA_PELA_LEITURA, e a de prioridade baixa sai
+# quando deixa de estar em andamento, que na compra é a ordem vazia (fechou ou parou na fonte). É o par do contrato de
+# prioridade baixa que venceu. A compra em dúvida fica, como o contrato em dúvida.
+_NAO_VALE_MAIS = f"({_ORDEM_DO_DOCUMENTO} = 4 OR (p.etapa = 'compra' AND {_ORDEM_DO_DOCUMENTO} IS NULL))"
+_ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
+          f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS})")
+# A classificação entra pelo mesmo termo que achou o contrato. A lida por outro termo fica guardada e não entra,
+# porque a regra que junta duas leituras do mesmo contrato ainda não existe (migração 0021). Sem a linha do mesmo
+# termo, o contrato vale como ainda não lido.
 _MARCADA = """FROM contrato_potencial m
     JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
-    JOIN orgao a ON a.cnpj = p.cnpj_orgao"""
+    JOIN orgao a ON a.cnpj = p.cnpj_orgao
+    LEFT JOIN classificacao_do_contrato_potencial c ON c.fonte = m.fonte AND c.chave_origem = m.chave_origem
+      AND c.produto = m.produto AND c.termo = m.termo"""
 # Quem assina pela prefeitura: os dois tipos de fundo do mapa, e a secretaria e o fundo que o mapa guarda como "outro".
 _CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
                             r"OR (a.tipo = 'outro' AND a.razao ~* '\m(SECRETARIA|FUNDO)\M'))")
@@ -162,12 +286,15 @@ _EVIDENCIA = f"""SELECT {_COLUNAS.format(dono="a")} {_MARCADA}
     WHERE {_ENTRA} AND {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
 _PAR = "par (produto, tipo_de_orgao) AS (SELECT * FROM unnest(%(produtos)s::text[], %(tipos)s::text[]))"
 _MELHOR = ("melhor AS (SELECT cnpj_do_orgao, produto, MIN(ordem) AS ordem, "
-           "COUNT(*) FILTER (WHERE NOT prioridade_baixa) AS evidencias, "
-           "COUNT(*) FILTER (WHERE prioridade_baixa) AS de_prioridade_baixa "
+           f"COUNT(*) FILTER (WHERE grupo = '{GRUPO_DA_SITUACAO}') AS evidencias, "
+           f"COUNT(*) FILTER (WHERE grupo = '{GRUPO_DE_PRIORIDADE_BAIXA}') AS de_prioridade_baixa, "
+           f"COUNT(*) FILTER (WHERE grupo = '{GRUPO_EM_DUVIDA}') AS em_duvida, "
+           f"COUNT(*) FILTER (WHERE origem_da_duvida = '{ORIGEM_DA_DUVIDA_SEM_LEITURA}') AS ainda_nao_lidos "
            "FROM evidencia GROUP BY cnpj_do_orgao, produto)")
 _LINHAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   SELECT o.cnpj, o.razao, o.tipo, o.ibge, mu.nome AS municipio, mu.uf, par.produto, melhor.ordem,
-         COALESCE(melhor.evidencias, 0) AS evidencias, COALESCE(melhor.de_prioridade_baixa, 0) AS de_prioridade_baixa
+         COALESCE(melhor.evidencias, 0) AS evidencias, COALESCE(melhor.de_prioridade_baixa, 0) AS de_prioridade_baixa,
+         COALESCE(melhor.em_duvida, 0) AS em_duvida, COALESCE(melhor.ainda_nao_lidos, 0) AS ainda_nao_lidos
   FROM orgao o
   JOIN municipio mu ON mu.ibge = o.ibge
   JOIN par ON par.tipo_de_orgao = o.tipo
@@ -176,18 +303,20 @@ _LINHAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   ORDER BY o.cnpj, par.produto LIMIT %(limite)s"""
 _EVIDENCIAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA})
   SELECT * FROM (
-    SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.cnpj_do_orgao, e.produto, e.prioridade_baixa
+    SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.cnpj_do_orgao, e.produto, e.grupo
                                    ORDER BY e.ordem_do_documento, e.fim_da_vigencia_conferido DESC NULLS LAST, e.fonte,
                                             e.chave_origem) AS posicao
     FROM evidencia e) numerada
-  WHERE posicao <= %(por_linha)s ORDER BY cnpj_do_orgao, produto, prioridade_baixa, posicao"""
+  WHERE posicao <= %(por_linha)s ORDER BY cnpj_do_orgao, produto, grupo, posicao"""
 _CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   SELECT par.produto, o.tipo AS tipo_de_orgao, melhor.ordem,
-         COALESCE(melhor.de_prioridade_baixa, 0) > 0 AS com_criterio, COUNT(*) AS orgaos
+         COALESCE(melhor.de_prioridade_baixa, 0) > 0 AS com_criterio,
+         COALESCE(melhor.em_duvida, 0) > 0 AS com_duvida,
+         COALESCE(melhor.ainda_nao_lidos, 0) > 0 AS com_nao_lido, COUNT(*) AS orgaos
   FROM orgao o
   JOIN par ON par.tipo_de_orgao = o.tipo
   LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
-  GROUP BY 1, 2, 3, 4"""
+  GROUP BY 1, 2, 3, 4, 5, 6"""
 # Quantos órgãos do mapa contam para a prefeitura da cidade, por tipo: os dois fundos e o "outro" reconhecido pelo nome.
 _QUEM_ASSINA_PELA_PREFEITURA = (f"SELECT a.tipo, COUNT(*) AS orgaos FROM orgao a WHERE {_CONTA_PARA_A_PREFEITURA} "
                                 "GROUP BY a.tipo ORDER BY a.tipo")
@@ -198,7 +327,7 @@ _CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "
                         "cnpj_de_quem_assinou", "quem_assinou", "unidade_que_assinou", "tipo_de_quem_assinou", "objeto",
                         "valor_estimado", "valor_final", "assinada_em", "vigencia_inicio", "vigencia_fim",
                         "fim_da_vigencia_conferido", "prorrogacao_conferida_em", "cancelada", "rescindido", "encerra_em",
-                        "situacao_na_fonte", "link_fonte")
+                        "situacao_na_fonte", "link_fonte", "classificacao_do_contrato", "classificacao_em_duvida")
 
 
 def pares_vendidos(caminho: Path | None = None) -> list[tuple[str, str]]:
@@ -278,7 +407,10 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     Os sete filtros são opcionais e somam: produto, situacao, tipo_de_orgao, cnpj, ibge (a cidade), uf e
     prioridade_baixa (true traz só a linha com o critério, false só a sem ele). depois_de é o campo proxima da página
     anterior, e limite é o tamanho da página (100 quando não vem, 500 no máximo). Cada linha traz até 5 evidências, da
-    que define a situação para as demais, e até 5 contratos do critério de prioridade baixa, com a contagem de cada grupo ao lado.
+    que define a situação para as demais, até 5 contratos do critério de prioridade baixa e até 5 contratos em
+    dúvida, com a contagem de cada grupo ao lado. O contrato em dúvida que vence em até 120 dias ou já venceu define a
+    situação da linha e fica na lista contrato_em_duvida, com situacao_do_contrato dizendo qual das duas e
+    origem_da_duvida dizendo se a leitura ficou em dúvida ou se o objeto ainda não foi lido.
     agora e pares são trocados no teste: a hora de Brasília e os pares do catálogo quando não vêm."""
     produto = conferir_produto(produto)
     if situacao is not None and situacao not in SITUACOES:
@@ -323,7 +455,9 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     pagina = lidas[:limite]
     evidencias: dict[tuple[str, str], list[dict]] = {}
     criterios: dict[tuple[str, str], list[dict]] = {}
-    cnpjs = sorted({linha["cnpj"] for linha in pagina if linha["evidencias"] or linha["de_prioridade_baixa"]})
+    duvidas: dict[tuple[str, str], list[dict]] = {}
+    cnpjs = sorted({linha["cnpj"] for linha in pagina
+                    if linha["evidencias"] or linha["de_prioridade_baixa"] or linha["em_duvida"]})
     if cnpjs:
         corte = " AND {dono}.cnpj = ANY(%(cnpjs)s)"
         achadas = con.execute(
@@ -333,10 +467,14 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
         for achada in achadas:
             item = {campo: achada[campo] for campo in _CAMPOS_DA_EVIDENCIA}
             chave = (achada["cnpj_do_orgao"], achada["produto"])
-            if achada["prioridade_baixa"]:  # o contrato que não define a situação e volta como critério de prioridade
+            do_contrato = _COM_EVIDENCIA.get(achada["ordem_do_documento"])
+            if achada["grupo"] == GRUPO_DE_PRIORIDADE_BAIXA:  # não define a situação e volta como critério de prioridade
                 criterios.setdefault(chave, []).append({
-                    "rotulo": achada["tipo_de_evidencia"],
-                    "situacao_do_contrato": _COM_EVIDENCIA.get(achada["ordem_do_documento"]), **item})
+                    "rotulo": achada["rotulo"], "origem_do_rotulo": achada["origem_do_rotulo"],
+                    "situacao_do_contrato": do_contrato, **item})
+            elif achada["grupo"] == GRUPO_EM_DUVIDA:  # nunca conta como TEM, e o órgão continua na lista alvo
+                duvidas.setdefault(chave, []).append({"origem_da_duvida": achada["origem_da_duvida"],
+                                                      "situacao_do_contrato": do_contrato, **item})
             else:
                 item["situacao"] = _COM_EVIDENCIA.get(achada["ordem"])  # None na compra que já fechou ou parou na fonte
                 evidencias.setdefault(chave, []).append(item)
@@ -347,7 +485,10 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
                "evidencias": int(linha["evidencias"]),
                "evidencia": evidencias.get((linha["cnpj"], linha["produto"]), []),
                "contratos_de_prioridade_baixa": int(linha["de_prioridade_baixa"]),
-               "criterio_de_prioridade_baixa": criterios.get((linha["cnpj"], linha["produto"]), [])} for linha in pagina]
+               "criterio_de_prioridade_baixa": criterios.get((linha["cnpj"], linha["produto"]), []),
+               "contratos_em_duvida": int(linha["em_duvida"]),
+               "contratos_ainda_nao_lidos": int(linha["ainda_nao_lidos"]),
+               "contrato_em_duvida": duvidas.get((linha["cnpj"], linha["produto"]), [])} for linha in pagina]
     proxima = [pagina[-1]["cnpj"], pagina[-1]["produto"]] if len(lidas) > limite else None
     return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes, "linhas": linhas,
             "proxima": proxima}
@@ -355,14 +496,15 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
 
 def contar(con: db.Conexao, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:
     """Quantos órgãos do mapa estão em cada situação, por produto e por tipo de órgão, na ordem do catálogo, e quantos
-    deles têm o critério de prioridade baixa. Traz também quantos órgãos do mapa assinam pela prefeitura, por tipo."""
+    deles têm o critério de prioridade baixa, contrato em dúvida e contrato ainda não lido. Traz também quantos órgãos do mapa assinam pela prefeitura, por tipo."""
     agora, hoje = _momento(agora)
     fontes = fontes_lidas(con, hoje)
     lido = periodo_lido(fontes)
     pares = pares_vendidos() if pares is None else pares
     por_par = {par: {"produto": par[0], "tipo_de_orgao": par[1], "orgaos": 0,
                      "por_situacao": {situacao: 0 for situacao in SITUACOES},
-                     "com_criterio_de_prioridade_baixa": 0} for par in pares}
+                     "com_criterio_de_prioridade_baixa": 0, "com_contrato_em_duvida": 0,
+                     "com_contrato_ainda_nao_lido": 0} for par in pares}
     consulta = _CONTAGEM.format(filtro_do_orgao="", filtro_da_prefeitura="")
     for linha in con.execute(consulta, _valores(agora, hoje, pares)).fetchall():
         item = por_par[(linha["produto"], linha["tipo_de_orgao"])]
@@ -370,6 +512,10 @@ def contar(con: db.Conexao, *, agora: str | None = None, pares: list[tuple[str, 
         item["por_situacao"][_situacao(linha["ordem"], lido)] += int(linha["orgaos"])
         if linha["com_criterio"]:
             item["com_criterio_de_prioridade_baixa"] += int(linha["orgaos"])
+        if linha["com_duvida"]:
+            item["com_contrato_em_duvida"] += int(linha["orgaos"])
+        if linha["com_nao_lido"]:
+            item["com_contrato_ainda_nao_lido"] += int(linha["orgaos"])
     assinam = {linha["tipo"]: int(linha["orgaos"]) for linha in con.execute(_QUEM_ASSINA_PELA_PREFEITURA).fetchall()}
     return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes,
             "por_produto_e_tipo_de_orgao": list(por_par.values()), "orgaos_que_assinam_pela_prefeitura": assinam}
