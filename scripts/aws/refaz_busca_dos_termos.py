@@ -18,6 +18,9 @@ porque a rodada seguinte continua do ponto guardado. 1 quando a função não re
 leu nada e não chegou ao fim, ou quando o teto acabou com --exige-fim. Nesse último caso o ponto fica guardado, e a
 publicação seguinte continua dali.
 
+O tamanho: em 12/12/2026 a busca feita à mão andou a umas 300 publicações por segundo. Cada chamada tem 240 segundos
+úteis, e a base de 2,22 milhões de publicações pede cerca de 31 chamadas. O workflow dá 45, em cinco rodadas de 9.
+
 Uso: python3 scripts/aws/refaz_busca_dos_termos.py --funcao carga-mapa-migracao --chamadas 9 --exige-fim
 """
 import argparse

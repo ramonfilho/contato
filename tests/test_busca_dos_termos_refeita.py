@@ -217,13 +217,14 @@ def test_a_publicacao_refaz_a_busca_depois_da_carga_das_respostas_em_trabalho_pr
     trecho = WORKFLOW[trabalho:WORKFLOW.index("\n  pacote:\n")]
     # o trabalho só começa quando a publicação terminou, e por isso a carga das respostas já rodou
     assert "    needs: publica\n" in trecho and "    if: github.ref == 'refs/heads/main'\n" in trecho
-    # duas rodadas, cada uma com credencial nova, porque a credencial dura uma hora
-    assert trecho.count("uses: aws-actions/configure-aws-credentials@") == 2
+    # cinco rodadas de 9 chamadas, cada uma com credencial nova, porque a credencial dura uma hora. As 45 chamadas
+    # cobrem a base inteira com folga: em 12/12/2026 a busca feita à mão pediu cerca de 31 chamadas.
+    assert trecho.count("uses: aws-actions/configure-aws-credentials@") == 5
     chamadas = [linha.strip() for linha in trecho.splitlines() if "scripts/aws/refaz_busca_dos_termos.py" in linha]
-    assert chamadas == [
-        'run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9',
-        'run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9 --exige-fim',
-    ]
+    rodada = 'run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9'
+    assert chamadas == [rodada, rodada, rodada, rodada, rodada + " --exige-fim"]
+    # cada rodada cabe na hora da credencial (9 chamadas de até 300 segundos), e o trabalho inteiro cabe no limite dele
+    assert 9 * 300 < 3600 and "    timeout-minutes: 250\n" in trecho and 5 * 9 * 330 < 250 * 60
     # a publicação chama a função com a credencial do papel do GitHub, e nunca com perfil do Mac
     assert "--profile" not in trecho
     # a operação com argumentos, que apaga e regrava sem conferir o catálogo, fica fora da publicação

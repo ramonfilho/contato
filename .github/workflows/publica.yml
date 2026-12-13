@@ -329,23 +329,24 @@ jobs:
 
   # A busca dos termos refeita nas publicações já gravadas, quando o catálogo instancias/produtos.toml mudou. Fica em
   # trabalho próprio porque a base tem mais de 2 milhões de publicações, e a busca inteira não cabe nos 30 minutos do
-  # trabalho da publicação. Ele só começa depois de a publicação terminar, e por isso a carga das respostas já rodou.
-  # A função confere sozinha se o catálogo mudou. Sem mudança, a primeira chamada responde que nada foi refeito. Com
-  # mudança, cada chamada passa os lotes que cabem nos 300 segundos da função, uma chamada por vez e numa conexão só,
-  # e o ponto de parada fica no banco. São duas rodadas de até 9 chamadas, cada uma com credencial nova, porque a
-  # credencial dura uma hora. A segunda termina na hora quando a primeira já chegou ao fim.
+  # trabalho da publicação: em 12/12/2026 a busca feita à mão andou a umas 300 publicações por segundo, o que dá
+  # cerca de duas horas e 31 chamadas para a base inteira. Ele só começa depois de a publicação terminar, e por isso
+  # a carga das respostas já rodou. A função confere sozinha se o catálogo mudou. Sem mudança, a primeira chamada
+  # responde que nada foi refeito. Com mudança, cada chamada passa os lotes que cabem nos 300 segundos da função, uma
+  # chamada por vez e numa conexão só, e o ponto de parada fica no banco. São cinco rodadas de até 9 chamadas, cada
+  # uma com credencial nova, porque a credencial dura uma hora. A rodada que acha a busca terminada sai na hora.
   busca_dos_termos:
     name: busca dos termos refeita nos contratos já gravados (só quando o catálogo mudou)
     needs: publica
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 250
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - name: credencial temporária da AWS (OIDC, sem chave guardada)
+      - name: credencial temporária da AWS para a primeira rodada (OIDC, sem chave guardada)
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
@@ -353,13 +354,37 @@ jobs:
           role-session-name: busca-dos-termos-${{ github.run_id }}
       - name: primeira rodada da busca (até 9 chamadas, uma por vez)
         run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9
-      - name: credencial nova para a segunda rodada
+      - name: credencial temporária da AWS para a segunda rodada (OIDC, sem chave guardada)
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: busca-dos-termos-${{ github.run_id }}
-      - name: segunda rodada da busca (a publicação fica vermelha quando a busca não chega ao fim)
+      - name: segunda rodada da busca (até 9 chamadas, uma por vez)
+        run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9
+      - name: credencial temporária da AWS para a terceira rodada (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: busca-dos-termos-${{ github.run_id }}
+      - name: terceira rodada da busca (até 9 chamadas, uma por vez)
+        run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9
+      - name: credencial temporária da AWS para a quarta rodada (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: busca-dos-termos-${{ github.run_id }}
+      - name: quarta rodada da busca (até 9 chamadas, uma por vez)
+        run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9
+      - name: credencial temporária da AWS para a quinta rodada (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: busca-dos-termos-${{ github.run_id }}
+      - name: quinta rodada da busca (a publicação fica vermelha quando a busca não chega ao fim)
         run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9 --exige-fim
 
   pacote:
