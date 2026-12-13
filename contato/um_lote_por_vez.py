@@ -17,7 +17,7 @@ O motivo: em 12/12/2026, entre 13:25 e 14:55, oito cadeias de 500 linhas ao mesm
 Cada chamada simultânea acorda uma cópia da função, cada cópia abre uma conexão, e a cópia parada segura a conexão
 por alguns minutos (em 11/12/2026 às 19:00 o banco tinha 9 conexões abertas com só 2 chamadas em andamento).
 
-A segunda defesa mora no próprio banco: o usuário da função tem teto de 8 conexões (TETO_DE_CONEXOES, em
+A segunda defesa mora no próprio banco: o usuário da função tem teto de 10 conexões (TETO_DE_CONEXOES, em
 carga_mapa/permissoes.py). Esta trava só vale para o que roda no Mac de um usuário. O arquivo da trava fica em
 ~/.cache/contato/carga_a_mao.trava (ou no caminho da variável CONTATO_TRAVA_DA_CARGA_A_MAO), e na pasta temporária
 quando a pasta do usuário não aceita escrita.

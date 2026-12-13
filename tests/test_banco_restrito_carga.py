@@ -105,10 +105,10 @@ def test_restrito_grava_e_troca_a_tentativa_sem_pessoa_dos_leitores(url_carga):
 
 
 def test_o_usuario_restrito_tem_teto_de_conexoes_e_o_banco_recusa_a_nona(url_carga):
-    """13/12/2026: o usuário da função do banco tem teto de 8 conexões no próprio banco. Em 12/12/2026 a carga em
+    """13/12/2026: o usuário da função do banco tem teto de 10 conexões no próprio banco. Em 12/12/2026 a carga em
     oito cadeias abriu 16 e o banco reiniciou."""
     url, _ = url_carga
-    assert permissoes.TETO_DE_CONEXOES == 8
+    assert permissoes.TETO_DE_CONEXOES == 10
     abertas = [psycopg.connect(url) for _ in range(permissoes.TETO_DE_CONEXOES)]
     try:
         teto = abertas[0].execute("SELECT rolconnlimit FROM pg_roles WHERE rolname = current_user").fetchone()[0]

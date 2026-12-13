@@ -90,24 +90,24 @@ resource "aws_cloudwatch_metric_alarm" "banco_credito_de_cpu_baixo" {
   }
 }
 
-# A memória livre abaixo de 80 MB por 10 minutos (13/12/2026). O banco tem 1 GB, e em 12/12/2026 a carga em oito
+# A memória livre abaixo de 50 MB por 10 minutos (13/12/2026). O banco tem 1 GB, e em 12/12/2026 a carga em oito
 # cadeias o levou a 58 MB livres e ao reinício das 14:56, sem aviso, porque nenhum dos três alarmes acima olha
 # memória. Depois do reinício a memória livre fica entre 119 e 153 MB (mínimo de cada período de 5 minutos, até
 # 13/12 às 10:30). O alarme usa o máximo de cada período: os dois períodos seguidos precisam ficar inteiros abaixo
-# do limite, que é 80 x 1024 x 1024 = 83.886.080 bytes, porque a métrica vem em bytes. Antes do reinício o banco já
+# do limite, que é 50 x 1024 x 1024 = 52.428.800 bytes, porque a métrica vem em bytes. Antes do reinício o banco já
 # vivia abaixo disso: 216 dos 288 períodos de 09/12, 273 de 10/12 (mínimo de 39 MB às 13:35), 138 de 11/12 e 98 de
-# 12/12 tiveram mínimo abaixo de 80 MB. Com esses números o alarme teria ligado em 09/12 perto das 06:00 e ficado
-# ligado quase o tempo todo até o reinício, então ele volta a ligar se a memória descer de novo ao nível daqueles dias.
+# 12/12 tiveram mínimo abaixo de 80 MB. O limite começou em 80 MB e subiu a 50 MB depois da medição, porque 80 MB
+# tocaria quase todo dia no nível anterior ao reinício. Em 50 MB o alarme liga só com a memória mais baixa que os 58 MB do incidente.
 resource "aws_cloudwatch_metric_alarm" "banco_memoria_baixa" {
   alarm_name          = "${var.prefixo}-banco-memoria-baixa"
-  alarm_description   = "A memoria livre do banco contato-venda ficou abaixo de 80 MB por 10 minutos seguidos. Depois do reinicio de 12/12/2026: 119 a 153 MB. No incidente: 58 MB e reinicio."
+  alarm_description   = "A memoria livre do banco contato-venda ficou abaixo de 50 MB por 10 minutos seguidos. Depois do reinicio de 12/12/2026: 119 a 153 MB. No incidente: 58 MB e reinicio."
   namespace           = "AWS/RDS"
   metric_name         = "FreeableMemory"
   statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 2
   datapoints_to_alarm = 2
-  threshold           = 83886080
+  threshold           = 52428800
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]

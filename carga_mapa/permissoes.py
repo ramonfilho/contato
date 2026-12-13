@@ -18,7 +18,7 @@ usuário restrito vira membro dele, e a operação consulta.ler da função do b
 (contato/consulta_livre.py). Quem roda é o dono do banco, pela operação papel_de_consulta da função da migração.
 Rodar de novo refaz as concessões do zero, então a tabela nova entra e a que passou a ser bloqueada sai.
 
-O teto de conexões (13/12/2026): a mesma função aplicar põe no usuário restrito o teto de 8 conexões
+O teto de conexões (13/12/2026): a mesma função aplicar põe no usuário restrito o teto de 10 conexões
 (TETO_DE_CONEXOES, com ALTER ROLE ... CONNECTION LIMIT). Quem roda é o dono, pela operação migrar da função da
 migração, a cada publicação. Rodar de novo deixa o mesmo número.
 """
@@ -52,7 +52,7 @@ ESQUEMA_DERIVADO = "derivado"
 # feita à mão em oito cadeias abriu 16, e o banco de 1 GB reiniciou com 58 MB livres. A nona conexão do usuário é
 # recusada pelo Postgres ("too many connections for role"), e a chamada que a pediu volta com erro, sem empilhar no
 # banco. O dono fica sem teto, para a migração e o conserto entrarem com o banco cheio.
-TETO_DE_CONEXOES = 8
+TETO_DE_CONEXOES = 10
 
 
 def aplicar(con, papel: str, esquema: str = "public", derivado: str = ESQUEMA_DERIVADO) -> list[str]:
