@@ -1,4 +1,4 @@
-# A conferência de prorrogação (09/12/2026). Entrada: o relógio próprio, uma vez por dia, às 05:15 de Brasília. O que
+# A conferência de prorrogação (09/12/2026). Entrada: o relógio próprio, uma vez por dia, às 08:45 de Brasília. O que
 # acontece: a mesma imagem do laço, pela entrada carga_mapa.prorrogacao.handler, pede à Lambda banco a fila dos
 # contratos marcados com produto que estão perto do fim da vigência ou venceram há até 12 meses, e relê cada um no
 # Portal com dois pedidos (a página do contrato e a lista de termos dele). Saída: o fim de vigência achado na tabela
@@ -6,7 +6,7 @@
 # prorrogados e os pedidos feitos ao Portal. A rodada não usa cursor no S3 nem o registro de leitura: o que ela já
 # conferiu fica na tabela dela, e o contrato conferido só volta à fila 7 dias depois. Por isso ela não disputa cursor
 # com o laço de 15 minutos, com a reserva nem com o robô de histórico, e o tempo dela é o da função dela (900 s,
-# parando de pedir 90 s antes do fim). Uma rodada por dia basta, porque a releitura de cada contrato é semanal.
+# parando de pedir 165 s antes do fim, desde 13/12/2026). Uma rodada por dia basta, porque a releitura de cada contrato é semanal.
 
 locals {
   nome_prorrogacao = "${var.prefixo}-conferencia-prorrogacao"
