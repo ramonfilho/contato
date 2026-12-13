@@ -1,0 +1,65 @@
+# Medição temporária (13/12/2026): o que a publicação faz sem credencial, numa máquina arm64 do GitHub, para saber
+# quanto tempo cada passo leva sem emulação e se a máquina tem as ferramentas. Este arquivo sai do ramo antes de a PR
+# ficar pronta: ele só existe para a rodada de medição ficar no histórico do GitHub.
+name: Medição arm64 (temporária)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/mede_arm.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mede:
+    name: passos da publicação em arm64, sem credencial
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: ferramentas da máquina
+        shell: bash
+        run: |
+          uname -m
+          nproc
+          aws --version
+          docker version --format '{{.Server.Version}} {{.Server.Arch}}'
+          docker buildx version
+          python3 --version
+      - uses: docker/setup-buildx-action@v4
+      - name: imagem do leitor (sem enviar)
+        shell: bash
+        run: docker buildx build --platform linux/arm64 --target laco --provenance=false --load --tag laco:medicao carga_mapa
+      - name: imagem das fontes sem emulação (sem enviar)
+        shell: bash
+        run: |
+          docker buildx build --platform linux/arm64 --target fontes --build-context contato=. --provenance=false --load \
+            --tag fontes:medicao carga_mapa
+      - name: a imagem das fontes importa a carga
+        shell: bash
+        run: |
+          docker run --rm --platform linux/arm64 fontes:medicao python -c \
+            "import carga_mapa.fontes, contato.jobs.carga_fontes; from contato.fontes import sapl; print('a imagem das fontes importa a carga, com', sapl.LOTE_DA_TRANSACAO, 'vereadores por transacao do SAPL')"
+          docker image ls fontes:medicao
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: zip arm64 das funções do contato
+        run: bash scripts/aws/montar_pacote_lambda.sh venda
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.16.3"
+          terraform_wrapper: false
+      - name: terraform init sem estado (infra/github)
+        working-directory: infra/github
+        run: terraform init -input=false -backend=false
+      - name: terraform init sem estado (carga_mapa/terraform)
+        working-directory: carga_mapa/terraform
+        run: terraform init -input=false -backend=false
+      - name: terraform validate das duas pastas
+        shell: bash
+        run: |
+          terraform -chdir=infra/github validate
+          terraform -chdir=carga_mapa/terraform validate
