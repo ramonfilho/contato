@@ -307,9 +307,9 @@ variable "fluxo_tce_mg_ligado" {
 }
 
 variable "leitura_do_modelo_ligada" {
-  description = "Liga a leitura diária dos contratos suspeitos pelo modelo da nuvem (leitura_do_modelo.tf): o relógio dela e a rodada do relógio na função. Nasce desligada. Desligada, o relógio fica parado, a função recusa a rodada do relógio, e só o teste de 100 contratos chamado à mão roda. Ligar vem depois do aviso ao Ramon."
+  description = "Liga a leitura diária dos contratos suspeitos pelo modelo da nuvem (leitura_do_modelo.tf): o relógio dela e a rodada do relógio na função. Ligada por padrão desde 13/12/2026 (decisão do Ramon: hoje e depois todo dia, pelo Fable direto), no modo direto pela rota anthropic. Desligada, o relógio fica parado, a função recusa a rodada do relógio, e só o teste de 100 contratos chamado à mão roda. Ligar vem depois do aviso ao Ramon."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "horario_leitura_do_modelo" {
@@ -325,9 +325,9 @@ variable "leitura_do_modelo_pares_por_rodada" {
 }
 
 variable "leitura_do_modelo_modo" {
-  description = "O modo da leitura diária pelo modelo (CARGA_LEITURA_MODO): lote (o padrão, um trabalho em lote do Bedrock por dia, com no mínimo 100 pares) ou direto (um par por chamada ao modelo, sem esperar juntar 100). O modo direto só funciona depois que o papel da função ganhar a permissão da rota escolhida."
+  description = "O modo da leitura diária pelo modelo (CARGA_LEITURA_MODO): lote (um trabalho em lote do Bedrock por dia, com no mínimo 100 pares) ou direto (o padrão desde 13/12/2026, um par por chamada ao modelo, sem esperar juntar 100). O modo direto só funciona depois que o papel da função ganhar a permissão da rota escolhida."
   type        = string
-  default     = "lote"
+  default     = "direto"
 
   validation {
     condition     = contains(["lote", "direto"], var.leitura_do_modelo_modo)
@@ -336,9 +336,9 @@ variable "leitura_do_modelo_modo" {
 }
 
 variable "leitura_do_modelo_rota" {
-  description = "A rota do modo direto (CARGA_LEITURA_ROTA): amazon (o padrão, InvokeModel do Bedrock com o Claude Haiku 4.5) ou anthropic (Messages API da Anthropic, com a chave lida do parâmetro cifrado de leitura_do_modelo_parametro_da_chave). O teto em dólares do código vale para as duas, com o preço de cada uma."
+  description = "A rota do modo direto (CARGA_LEITURA_ROTA): amazon (InvokeModel do Bedrock com o Claude Haiku 4.5) ou anthropic (o padrão desde 13/12/2026, Messages API da Anthropic, com a chave lida do parâmetro cifrado de leitura_do_modelo_parametro_da_chave). O teto em dólares do código vale para as duas, com o preço de cada uma."
   type        = string
-  default     = "amazon"
+  default     = "anthropic"
 
   validation {
     condition     = contains(["amazon", "anthropic"], var.leitura_do_modelo_rota)
