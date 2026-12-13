@@ -11,10 +11,6 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `recusa_do_portal`. A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de 13/12/2026 conferiu 0 de 60, com o
   Portal fora de madrugada, e o log só trazia a contagem. A margem de tempo da função passou de 90 s para 165 s, porque
   o contrato com duas tentativas em cada pedido leva até 135 s.
-- O relógio da conferência de prorrogação saiu das 05:15 para as 08:45 de Brasília (`horario_conferencia_prorrogacao`,
-  em `carga_mapa/terraform/variables.tf`), porque em 13/12/2026 o leitor de 15 minutos ficou sem conexão com o Portal
-  das 04:39 às 07:54. O horário novo só vale depois da publicação. Às 08:45 a rodada cruza com a chamada das 08:40 da
-  reserva nos dias em que a reserva ainda tem página a ler, sem disputar cursor com ela.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 
