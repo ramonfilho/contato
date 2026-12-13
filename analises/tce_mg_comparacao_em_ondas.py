@@ -24,6 +24,11 @@ Saída: uma linha JSON com as contagens da onda (a contagem final sai do banco, 
 
 Uso: python analises/tce_mg_comparacao_em_ondas.py estado.json [--faixas 2454265:2799693 ...] [--para-em 140]
      [--simultaneas 5] [--limite 300]
+
+Um lote por vez (13/12/2026): a opção --simultaneas só aceita 1, e cada chamada espera a vez na trava de
+contato/um_lote_por_vez.py, que vale também entre dois programas abertos no mesmo Mac. Em 12/12/2026 oito cadeias
+ao mesmo tempo levaram o banco a 16 conexões e ao reinício das 14:56. O texto acima que fala de vários
+trabalhadores, faixas paralelas ou pistas descreve a carga daquele dia, e hoje o programa anda uma chamada por vez.
 """
 from __future__ import annotations
 
@@ -39,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tce_mg_carga_em_ondas import Funcao  # noqa: E402
 
-from contato import tce_mg  # noqa: E402
+from contato import tce_mg, um_lote_por_vez  # noqa: E402
 
 MENOR_LIMITE = 100
 
@@ -49,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("estado")
     p.add_argument("--faixas", nargs="*", default=None)
     p.add_argument("--limite", type=int, default=None)
-    p.add_argument("--simultaneas", type=int, default=5)
+    p.add_argument("--simultaneas", type=um_lote_por_vez.um_so, default=1)
     p.add_argument("--para-em", type=float, default=140)
     p.add_argument("--perfil", default=tce_mg.PERFIL)
     p.add_argument("--regiao", default=tce_mg.REGIAO)
