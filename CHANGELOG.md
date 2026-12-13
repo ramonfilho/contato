@@ -13,6 +13,10 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
   palavra que exclui. Os 10 termos da leitura grande com `nao_entra` voltaram a valer no mesmo dia, num commit só deles
   (decisão do Ramon de 13/12/2026: "Nada a ver. Pode manter."): eles acham o contrato e a resposta do modelo decide.
+- A publicação refaz sozinha a busca dos termos nas publicações já gravadas quando o catálogo muda: o trabalho
+  `busca_dos_termos` do workflow chama a operação `refazer_busca_dos_termos` da função da migração depois da carga
+  das respostas, uma chamada por vez, e o ponto de parada fica no banco (`contato/marca.py`,
+  `scripts/aws/refaz_busca_dos_termos.py`).
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 

@@ -24,6 +24,11 @@
 #   9. A mesma função da migração refaz o papel só de leitura da consulta livre (contato_consulta), com o usuário dono
 #      (operação papel_de_consulta). O papel nasce na primeira vez, e a tabela nova entra na leitura dele sem comando
 #      de administrador. Resposta com ok falso, ou com a visão destino dentro da leitura, deixa a publicação vermelha.
+#  10. A mesma função grava na tabela da classificação as respostas da leitura grande que vão no pacote (operação
+#      carregar_classificacao), sem regravar linha.
+#  11. O trabalho busca_dos_termos, que só começa depois deste, refaz a busca dos termos nas publicações já gravadas
+#      quando o catálogo instancias/produtos.toml mudou (operação refazer_busca_dos_termos, chamada pelo programa
+#      scripts/aws/refaz_busca_dos_termos.py). Com o catálogo igual, a primeira chamada responde que nada mudou.
 #
 # Saída: as funções carga-mapa-laco-pncp e carga-mapa-reserva-pncp na imagem nova, o banco na versão do pacote, a
 # função do banco com o código da main, o papel só de leitura com as tabelas de agora e os recursos da pasta
@@ -276,7 +281,7 @@ jobs:
           PY
 
       # A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, que vão no pacote) na tabela
-      # classificacao_do_contrato_potencial. Ela roda por último, depois da migração 0022 e do pacote novo, um lote de
+      # classificacao_do_contrato_potencial. Ela roda no fim deste trabalho, antes da busca dos termos (trabalho busca_dos_termos), um lote de
       # 500 por vez. A linha que já está na tabela fica como está, então rodar a cada publicação não muda nada, e a
       # resposta sem publicação no banco entra na publicação seguinte. A resposta traz só contagens.
       - name: carga da leitura grande na tabela da classificação (sem regravar linha, com o usuário dono)
@@ -321,6 +326,41 @@ jobs:
             python3 -c 'import json; r = json.load(open("resposta_papel.json", encoding="utf-8"))["resultado"]; print(json.dumps({"papel": r["papel"], "criado": r["criado"], "membro": r["membro"], "relacoes_lidas": len(r["leitura"]), "fora": r["fora"]}, ensure_ascii=False))'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # A busca dos termos refeita nas publicações já gravadas, quando o catálogo instancias/produtos.toml mudou. Fica em
+  # trabalho próprio porque a base tem mais de 2 milhões de publicações, e a busca inteira não cabe nos 30 minutos do
+  # trabalho da publicação. Ele só começa depois de a publicação terminar, e por isso a carga das respostas já rodou.
+  # A função confere sozinha se o catálogo mudou. Sem mudança, a primeira chamada responde que nada foi refeito. Com
+  # mudança, cada chamada passa os lotes que cabem nos 300 segundos da função, uma chamada por vez e numa conexão só,
+  # e o ponto de parada fica no banco. São duas rodadas de até 9 chamadas, cada uma com credencial nova, porque a
+  # credencial dura uma hora. A segunda termina na hora quando a primeira já chegou ao fim.
+  busca_dos_termos:
+    name: busca dos termos refeita nos contratos já gravados (só quando o catálogo mudou)
+    needs: publica
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: credencial temporária da AWS (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: busca-dos-termos-${{ github.run_id }}
+      - name: primeira rodada da busca (até 9 chamadas, uma por vez)
+        run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9
+      - name: credencial nova para a segunda rodada
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: busca-dos-termos-${{ github.run_id }}
+      - name: segunda rodada da busca (a publicação fica vermelha quando a busca não chega ao fim)
+        run: python3 scripts/aws/refaz_busca_dos_termos.py --funcao "${PREFIXO}-migracao" --chamadas 9 --exige-fim
 
   pacote:
     name: pacote das funções do contato (artefato)

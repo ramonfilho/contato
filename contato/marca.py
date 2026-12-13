@@ -23,6 +23,8 @@ Saída: as linhas de contrato_potencial, uma por publicação e produto casado.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -242,3 +244,62 @@ def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int 
             lidas += len(pagina)
             ultima = (pagina[-1]["fonte"], pagina[-1]["chave_origem"])
     return {"publicacoes": lidas, "marcas": marcas, "fim": fim, "proxima": None if fim else list(ultima)}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A busca refeita sozinha quando o catálogo muda (desenho de 13/12/2026: "Tudo rodando na nuvem, de forma automática")
+
+# As duas chaves moram em identidade_do_banco_e_ponto_de_parada_de_cada_fonte. A primeira guarda a impressão do
+# catálogo cuja busca já passou pela base inteira. A segunda guarda a busca que parou no meio: a impressão do catálogo
+# dela e a chave da última publicação lida, para a chamada seguinte continuar dali.
+CHAVE_DO_CATALOGO_BUSCADO = "catalogo_de_termos.buscado"
+CHAVE_DA_BUSCA_EM_CURSO = "catalogo_de_termos.busca_em_curso"
+_LER_VALOR = "SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s"
+_GUARDAR_VALOR = ("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) "
+                  "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor")
+_APAGAR_VALOR = "DELETE FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s"
+
+
+def impressao_do_catalogo(lista: Iterable[Termo] | None = None) -> str:
+    """O resumo (sha256) do que decide a busca: de cada termo, na ordem do catálogo, o produto, o termo, as formas, o
+    veredito, a evidência, as palavras acompanhantes e as que excluem. O motivo e o conferido ficam de fora, porque
+    mudar um deles não muda o que a busca acha."""
+    itens = [[termo.produto, termo.termo, list(termo.formas), termo.veredito, termo.evidencia,
+              list(termo.acompanhantes), list(termo.excluem)] for termo in (termos() if lista is None else lista)]
+    return hashlib.sha256(json.dumps(itens, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def refazer_se_o_catalogo_mudou(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int = LOTE_DO_RECALCULO,
+                                tem_tempo: Callable[[], bool] = lambda: True) -> dict:
+    """Refaz a busca dos termos nas publicações já gravadas só quando o catálogo deste pacote é outro.
+
+    Entrada: a conexão do usuário dono do banco. O que acontece: a impressão do catálogo do pacote
+    (impressao_do_catalogo) é comparada com a que o banco guarda como já buscada. Quando são iguais, nenhuma publicação
+    é lida e nada é gravado. Quando são diferentes, o recálculo (recalcular) roda um lote por vez, nesta mesma conexão,
+    a partir do ponto em que a busca deste mesmo catálogo parou, ou do começo quando o catálogo é outro. Quando o tempo
+    acaba antes do fim, a chave da última publicação lida fica guardada. Quando a base inteira passou, a impressão fica
+    guardada como buscada. Saída: mudou, catalogo (a impressão), retomada_de, publicacoes, marcas, fim e proxima. Quem
+    chama repete a chamada, sem argumento, até fim vir true."""
+    if lista is None:
+        if not Path(config.CATALOGO_PRODUTOS).exists():
+            raise config.ConfigError("busca dos termos sem o catalogo instancias/produtos.toml: nada foi apagado")
+        lista = termos()
+    lista = tuple(lista)
+    impressao = impressao_do_catalogo(lista)
+    with db.escrever(con):
+        buscado = con.execute(_LER_VALOR, (CHAVE_DO_CATALOGO_BUSCADO,)).fetchone()
+        em_curso = con.execute(_LER_VALOR, (CHAVE_DA_BUSCA_EM_CURSO,)).fetchone()
+    if buscado is not None and buscado[0] == impressao:
+        return {"mudou": False, "catalogo": impressao, "retomada_de": None, "publicacoes": 0, "marcas": 0,
+                "fim": True, "proxima": None}
+    parada = json.loads(em_curso[0]) if em_curso is not None else {}
+    depois_de = parada.get("proxima") if parada.get("catalogo") == impressao else None
+    resultado = recalcular(con, lista, lote=lote, depois_de=depois_de, tem_tempo=tem_tempo)
+    with db.escrever(con):
+        if resultado["fim"]:
+            con.execute(_GUARDAR_VALOR, (CHAVE_DO_CATALOGO_BUSCADO, impressao))
+            con.execute(_APAGAR_VALOR, (CHAVE_DA_BUSCA_EM_CURSO,))
+        else:
+            con.execute(_GUARDAR_VALOR, (CHAVE_DA_BUSCA_EM_CURSO,
+                                         json.dumps({"catalogo": impressao, "proxima": resultado["proxima"]})))
+    return {"mudou": True, "catalogo": impressao, "retomada_de": depois_de, **resultado}
