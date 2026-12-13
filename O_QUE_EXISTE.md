@@ -394,6 +394,35 @@ mão dentro de 300 segundos não pedem dois lotes. O modelo lê o contrato e a c
 contrato com a mesma resposta (ponto 26, item c). Os testes ficam em `tests/test_leitura_do_modelo.py` (sem nuvem e sem modelo) e em
 `tests/test_classificacao_pelo_modelo.py` (Postgres de teste).
 
+**O modo direto da leitura diária (13/12/2026, desligado).** A função `carga-mapa-leitura-do-modelo` tem dois modos,
+pela variável `leitura_do_modelo_modo` de `carga_mapa/terraform/variables.tf` (`CARGA_LEITURA_MODO` na função): `lote`,
+que é o padrão e o descrito acima, e `direto`. Entrada do modo direto: a primeira página da fila dos pares sem
+resposta (até 500 pares). O que acontece: a função chama o modelo um par por chamada, sem esperar juntar 100, com o
+mesmo texto do critério e o mesmo texto por par do lote, e grava as respostas pela mesma operação
+`classificacoes.gravar_do_modelo`, de 25 em 25. A resposta fora do formato entra como dúvida, e o par cuja chamada
+falhou fica sem resposta e volta na rodada seguinte. Saída: as mesmas linhas de `classificacao_do_contrato_potencial`
+com a origem `modelo_da_nuvem`. A rota é a variável `leitura_do_modelo_rota` (`carga_mapa/rota_do_modelo.py`):
+`amazon`, o padrão, chama o InvokeModel do Bedrock com o Claude Haiku 4.5 (US$ 1,10 por milhão de tokens de entrada e
+US$ 5,50 de saída), e `anthropic` chama a Messages API da Anthropic com o Claude Haiku 5.5 (US$ 0,10 e US$ 0,50), com
+a chave lida do parâmetro cifrado `/contato/venda/anthropic_leitura_do_modelo` do Parameter Store (variável
+`leitura_do_modelo_parametro_da_chave`). O valor da chave nunca entra em arquivo, log, erro ou retorno. O teto em
+dólares é o do código (`TETO_EM_DOLARES`, US$ 2,00, ou o teto próprio da chamada à mão): cada chamada soma o custo
+máximo dela com o preço da rota, e na rodada do relógio a soma vale para o dia inteiro (campo `direto_no_dia` do
+estado no S3). O ritmo vem de `leitura_do_modelo_pausa_em_segundos` (0,5) e de
+`leitura_do_modelo_chamadas_por_minuto` (30), e a rodada para de chamar quando faltam menos de 45 segundos para a
+função acabar. Três falhas seguidas do modelo, ou um erro que repetir não resolve, param a rodada com erro e ligam o
+alarme. O teste e a chamada com teto próprio podem trocar o modo e a rota só para aquela chamada
+(`{"op": "roda", "teste": true, "modo": "direto", "rota": "anthropic"}`). Os testes ficam em
+`tests/test_leitura_direta.py`, com o cliente do modelo simulado.
+
+O papel da função ainda não tem a permissão de nenhuma das duas rotas, e o modo direto falha com erro de permissão
+até ela entrar. As duas regras entram em `data.aws_iam_policy_document.leitura_do_modelo`
+(`carga_mapa/terraform/leitura_do_modelo.tf`) por decisão do Ramon, e as duas cabem no teto dos serviços
+(`infra/github/tetos/servicos.json.tftpl`), que já lista as ações. Para a rota `amazon`: a ação InvokeModel do
+Bedrock em `local.arn_perfil_do_lote` e em `local.arn_modelo_do_lote`. Para a rota `anthropic`: a ação GetParameter
+do SSM no parâmetro da chave. A rota `amazon` ainda depende de a AWS subir as cotas de chamada direta do Haiku 4.5,
+que estão em 0 na conta, e a rota `anthropic` depende de a chave existir no parâmetro.
+
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 

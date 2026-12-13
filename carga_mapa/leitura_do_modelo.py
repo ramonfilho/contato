@@ -42,17 +42,39 @@ nunca rodam juntas.
 
 CARGA_LEITURA_PARES_POR_RODADA (0 por padrão) é o corte de pares por rodada. Com 0 a rodada é o volume inteiro, e é ele
 que para no teto. O valor só muda por decisão do Ramon: ver a pergunta em O_QUE_EXISTE.md.
+
+O modo direto (13/12/2026, desligado por padrão). CARGA_LEITURA_MODO escolhe entre "lote" (o padrão, descrito acima) e
+"direto". No modo direto a função chama o modelo um par por chamada, sem esperar juntar 100: ela lê o que houver na
+primeira página da fila (PAGINA pares), com o mesmo texto do critério e o mesmo texto por par do lote, lê a resposta
+pela mesma resposta_da_linha e grava pela mesma classificacoes.gravar_do_modelo, de GRAVA_A_CADA em GRAVA_A_CADA
+respostas. CARGA_LEITURA_ROTA escolhe a rota (carga_mapa/rota_do_modelo.py): "amazon" (o padrão, InvokeModel do
+Bedrock com o Haiku 4.5) ou "anthropic" (Messages API com a chave de um parâmetro cifrado e o Haiku 5.5).
+- O teto em dólares é o mesmo (lote_modelo.TETO_EM_DOLARES, ou o teto próprio da chamada à mão, até o limite duro), e
+  a conta usa o preço da rota. Cada chamada soma o custo máximo dela antes de sair, e a chamada que passaria do teto
+  não sai ("parou_no_teto"). Na rodada do relógio o teto vale para o dia inteiro: o gasto fica no estado
+  (direto_no_dia) e as rodadas de hora em hora do mesmo dia somam nele. Assim o modo direto nunca gasta por dia mais
+  que o lote, que pede um trabalho por dia.
+- O ritmo: CARGA_LEITURA_PAUSA_EM_SEGUNDOS é a espera entre o fim de uma chamada e o começo da seguinte, e
+  CARGA_LEITURA_CHAMADAS_POR_MINUTO é o limite de chamadas por minuto. Vale a espera maior das duas.
+- O tempo: a rodada para de chamar quando faltam menos de RESERVA_EM_SEGUNDOS para a função acabar
+  ("parou_no_tempo"), e o que ficou volta na rodada seguinte.
+- O erro do modelo: o par cuja chamada falhou fica sem resposta e volta depois. Com ERROS_SEGUIDOS falhas seguidas, ou
+  com um erro que repetir não resolve (chave recusada, sem permissão, sem crédito), a rodada grava o que já leu e
+  sobe LeituraParada, que liga o alarme.
+- O teste e a chamada com teto próprio podem trocar o modo e a rota só para aquela chamada, com "modo" e "rota" no
+  evento: {"op": "roda", "teste": true, "modo": "direto", "rota": "anthropic"}. Eles não somam no gasto do dia.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from carga_mapa import compra, lote_modelo
+from carga_mapa import compra, lote_modelo, rota_do_modelo
 
 CONTRATOS_DO_TESTE = 100
 MAX_TOKENS = 120  # o mesmo teto de resposta da medição de 12/12/2026: a resposta é um JSON de uma linha
@@ -69,6 +91,15 @@ CATEGORIAS = ("licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "
 ACABOU = ("Completed", "PartiallyCompleted")
 MORREU = ("Failed", "Stopped", "Expired")
 _JSON = re.compile(r"\{.*\}", re.S)
+LOTE = "lote"  # o modo de hoje: um trabalho em lote por dia, com no mínimo 100 pares
+DIRETO = "direto"  # um par por chamada, sem esperar juntar 100
+MODOS = (LOTE, DIRETO)
+PAUSA_EM_SEGUNDOS = 0.5
+CHAMADAS_POR_MINUTO = 30  # 2 s entre o começo de uma chamada e o da seguinte
+GRAVA_A_CADA = 25  # a resposta paga vai ao banco logo, para a função que cair no meio perder pouco
+ERROS_SEGUIDOS = 3
+RESERVA_EM_SEGUNDOS = 45  # uma chamada de até 20 s e uma gravação de até 15 s cabem antes do fim da função
+CAMPOS_DA_CHAVE = ("fonte", "chave_origem", "produto", "termo")
 
 
 class LeituraParada(RuntimeError):
@@ -82,6 +113,20 @@ class Config:
     funcao_lote: str  # o nome da função do lote (carga-mapa-lote-modelo)
     ligada: bool  # a variável leitura_do_modelo_ligada do Terraform
     pares_por_rodada: int = 0  # 0 é o volume inteiro
+    modo: str = LOTE  # LOTE ou DIRETO
+    rota: str = rota_do_modelo.ROTA_PADRAO  # a rota do modo direto: "amazon" ou "anthropic"
+    pausa_em_segundos: float = PAUSA_EM_SEGUNDOS
+    chamadas_por_minuto: int = CHAMADAS_POR_MINUTO
+    perfil_amazon: str = ""  # vazio cai em rota_do_modelo.PERFIL_AMAZON
+    modelo_anthropic: str = ""  # vazio cai em rota_do_modelo.MODELO_ANTHROPIC
+    parametro_da_chave: str = rota_do_modelo.PARAMETRO_DA_CHAVE  # o nome do parâmetro cifrado, nunca o valor
+
+
+def _numero(ambiente: Mapping[str, str], nome: str, padrao: float, minimo: float) -> float:
+    try:
+        return max(minimo, float(ambiente.get(nome, "") or padrao))
+    except ValueError:
+        return padrao
 
 
 def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
@@ -90,6 +135,14 @@ def config_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> Config:
     except ValueError:
         pares = 0
     return Config(
+        modo=(ambiente.get("CARGA_LEITURA_MODO", "") or LOTE).strip().lower(),
+        rota=(ambiente.get("CARGA_LEITURA_ROTA", "") or rota_do_modelo.ROTA_PADRAO).strip().lower(),
+        pausa_em_segundos=_numero(ambiente, "CARGA_LEITURA_PAUSA_EM_SEGUNDOS", PAUSA_EM_SEGUNDOS, 0),
+        chamadas_por_minuto=int(_numero(ambiente, "CARGA_LEITURA_CHAMADAS_POR_MINUTO", CHAMADAS_POR_MINUTO, 1)),
+        perfil_amazon=ambiente.get("CARGA_PERFIL_DIRETO", ""),
+        modelo_anthropic=ambiente.get("CARGA_MODELO_ANTHROPIC", ""),
+        parametro_da_chave=(ambiente.get("CARGA_PARAMETRO_DA_CHAVE_ANTHROPIC", "")
+                            or rota_do_modelo.PARAMETRO_DA_CHAVE),
         balde=ambiente.get("CARGA_BALDE", ""),
         funcao_banco=ambiente.get("CARGA_FUNCAO_BANCO", ""),
         funcao_lote=ambiente.get("CARGA_FUNCAO_LOTE", ""),
@@ -123,12 +176,17 @@ def grava_estado(s3, cfg: Config, estado: dict) -> None:
 
 # ---------- a entrada do lote ----------
 
-def pares_sem_resposta(banco: Callable[[dict], dict], contratos: int | None = None) -> dict:
-    """Os pares sem resposta, lidos da função do banco uma página por vez. Com contratos, para quando passa deles."""
+def pares_sem_resposta(banco: Callable[[dict], dict], contratos: int | None = None,
+                       paginas: int | None = None) -> dict:
+    """Os pares sem resposta, lidos da função do banco uma página por vez. Com contratos, para quando passa deles.
+    Com paginas, para depois desse número de páginas (o modo direto lê só a primeira)."""
     pares: list[dict] = []
     vistos: set[tuple[str, str]] = set()
-    cursor, primeira = None, None
+    cursor, primeira, lidas = None, None, 0
     while True:
+        if paginas is not None and lidas >= paginas:
+            break
+        lidas += 1
         pedido: dict = {"op": "classificacoes.sem_resposta", "limite": PAGINA}
         if cursor is not None:
             pedido["depois_de"] = cursor
@@ -158,6 +216,11 @@ def registro(numero: int, par: Mapping, criterio: str) -> dict:
     return {"recordId": f"PAR{numero:08d}", "modelInput": {
         "anthropic_version": "bedrock-2023-05-31", "max_tokens": MAX_TOKENS, "temperature": 0, "system": criterio,
         "messages": [{"role": "user", "content": [{"type": "text", "text": pedido}]}]}}
+
+
+def corpo_direto(da_rota: rota_do_modelo.Rota, par: Mapping, criterio: str) -> dict:
+    """O pedido de um par na chamada direta: o mesmo modelInput do lote, no formato da rota."""
+    return rota_do_modelo.corpo(da_rota, registro(1, par, criterio)["modelInput"])
 
 
 def monta(pares: list[dict], criterio: str) -> tuple[str, dict[str, dict]]:
@@ -289,10 +352,128 @@ def recolhe(cfg: Config, s3, banco: Callable[[dict], dict], estado: Mapping) -> 
             "tokens_de_saida": tokens_de_saida, "custo_medido_em_dolares": custo}
 
 
+# ---------- a leitura direta ----------
+
+@dataclass(frozen=True)
+class Ritmo:
+    """O tempo da rodada direta: quanto falta para a função acabar, o relógio e a espera. Os testes trocam os três."""
+    resta: Callable[[], float] = lambda: float("inf")
+    relogio: Callable[[], float] = time.monotonic
+    dorme: Callable[[float], None] = time.sleep
+
+
+def _grava_direto(banco: Callable[[dict], dict], versao: str, pendentes: list[dict], soma: dict) -> None:
+    if not pendentes:
+        return
+    gravado = banco({"op": "classificacoes.gravar_do_modelo", "versao_do_criterio": versao,
+                     "respostas": list(pendentes)})
+    for campo in soma:
+        soma[campo] += int(gravado.get(campo) or 0)
+    pendentes.clear()
+
+
+def le_direto(cfg: Config, s3, banco: Callable[[dict], dict], chama: Callable[[rota_do_modelo.Rota, dict], dict],
+              agora: datetime, teste: bool, estado: dict, teto: float | None, da_rota: rota_do_modelo.Rota,
+              ritmo: Ritmo) -> dict:
+    """Lê os pares sem resposta um por chamada, até acabar a fila da rodada, o teto, o tempo ou a paciência com o
+    erro do modelo. Devolve o resumo. teto é o teto próprio da chamada à mão, já conferido."""
+    origem_do_teto = ORIGEM_DO_TETO_NO_CODIGO if teto is None else ORIGEM_DO_TETO_NA_CHAMADA
+    a_mao = teste or teto is not None
+    teto = lote_modelo.TETO_EM_DOLARES if teto is None else teto
+    dia = f"{agora:%Y-%m-%d}"
+    do_dia = estado.get("direto_no_dia") or {}
+    do_mesmo_dia = not a_mao and do_dia.get("dia") == dia
+    gasto_antes = float(do_dia.get("custo_maximo_em_dolares") or 0) if do_mesmo_dia else 0.0
+    chamadas_antes = int(do_dia.get("chamadas") or 0) if do_mesmo_dia else 0
+    lido = pares_sem_resposta(banco, CONTRATOS_DO_TESTE if teste else None, paginas=1)
+    pares, criterio, versao = lido["pares"], lido["criterio"], lido["versao_do_criterio"]
+    if not teste and cfg.pares_por_rodada:
+        pares = pares[:cfg.pares_por_rodada]
+    pedidos = [corpo_direto(da_rota, par, criterio) for par in pares]
+    custos = [rota_do_modelo.custo_maximo(da_rota, pedido) for pedido in pedidos]
+    conta = {"leitura": "custo", "modo": DIRETO, "rota": da_rota.nome, "modelo": da_rota.modelo, "teste": teste,
+             "versao_do_criterio": versao, "le_a_compra_em_andamento": lido["le_a_compra_em_andamento"],
+             "pares_sem_resposta_no_banco": lido["sem_resposta"]["pares"], "pares_da_rodada": len(pares),
+             "contratos_da_rodada": len({(p["fonte"], p["chave_origem"]) for p in pares}),
+             "custo_maximo_da_rodada_em_dolares": round(sum(custos), 4),
+             "custo_maximo_por_par_em_dolares": round(max(custos), 6) if custos else 0.0,
+             "preco_entrada_por_milhao": da_rota.preco_entrada_por_milhao,
+             "preco_saida_por_milhao": da_rota.preco_saida_por_milhao, "teto_em_dolares": teto,
+             "origem_do_teto": origem_do_teto, "ja_gasto_no_dia_em_dolares": round(gasto_antes, 4),
+             "teto_do_codigo_em_dolares": lote_modelo.TETO_EM_DOLARES,
+             "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES,
+             "pausa_em_segundos": cfg.pausa_em_segundos, "chamadas_por_minuto": cfg.chamadas_por_minuto}
+    _log(conta)  # o custo vai para o log antes de qualquer chamada
+    intervalo = 60 / max(1, cfg.chamadas_por_minuto)
+    gasto, chamadas, lidos, erros, seguidos, nao_decidiu = gasto_antes, 0, 0, 0, 0, 0
+    tokens_de_entrada = tokens_de_saida = 0
+    soma = {"gravadas": 0, "em_duvida": 0, "ja_tinham_resposta": 0, "sem_publicacao": 0}
+    pendentes: list[dict] = []
+    parou, ultimo_erro, erro_que_para = "leu", None, None
+    inicio = fim = None
+
+    def guarda_o_dia() -> None:
+        if not a_mao:  # a chamada à mão não soma no gasto do dia, como não gasta o pedido do dia no lote
+            estado["direto_no_dia"] = {"dia": dia, "custo_maximo_em_dolares": round(gasto, 6),
+                                       "chamadas": chamadas_antes + chamadas, "rota": da_rota.nome}
+            grava_estado(s3, cfg, estado)
+
+    try:
+        for par, pedido, custo in zip(pares, pedidos, custos):
+            if gasto + custo > teto:
+                parou = "parou_no_teto"
+                break
+            if ritmo.resta() < RESERVA_EM_SEGUNDOS:
+                parou = "parou_no_tempo"
+                break
+            if inicio is not None:
+                espera = max(fim + cfg.pausa_em_segundos, inicio + intervalo) - ritmo.relogio()
+                if espera > 0:
+                    ritmo.dorme(espera)
+            inicio = ritmo.relogio()
+            gasto += custo  # a chamada que falha também soma, para o teto nunca ficar abaixo do que foi cobrado
+            chamadas += 1
+            try:
+                resposta = chama(da_rota, pedido)
+            except rota_do_modelo.ErroDaRota as erro:
+                fim = ritmo.relogio()
+                erros, seguidos, ultimo_erro = erros + 1, seguidos + 1, str(erro)[:MOTIVO_MAXIMO]
+                if erro.definitivo or seguidos >= ERROS_SEGUIDOS:
+                    parou, erro_que_para = "parou_no_erro_do_modelo", ultimo_erro
+                    break
+                continue  # o par fica sem resposta e volta na rodada seguinte
+            fim = ritmo.relogio()
+            seguidos = 0
+            uso = resposta.get("usage") or {}
+            tokens_de_entrada += int(uso.get("input_tokens") or 0)
+            tokens_de_saida += int(uso.get("output_tokens") or 0)
+            decidido = resposta_da_linha({"modelOutput": resposta})
+            nao_decidiu += decidido["categoria"] is None
+            pendentes.append({**{campo: par[campo] for campo in CAMPOS_DA_CHAVE}, **decidido})
+            lidos += 1
+            if len(pendentes) >= GRAVA_A_CADA:
+                _grava_direto(banco, versao, pendentes, soma)
+                guarda_o_dia()
+        _grava_direto(banco, versao, pendentes, soma)
+    finally:
+        guarda_o_dia()
+    resumo = {**conta, "leitura": parou, "chamadas": chamadas, "pares_lidos": lidos,
+              "pares_que_ficaram_na_rodada": len(pares) - lidos, "erros_do_modelo": erros,
+              "ultimo_erro_do_modelo": ultimo_erro, "o_modelo_nao_decidiu": nao_decidiu, **soma,
+              "tokens_de_entrada": tokens_de_entrada, "tokens_de_saida": tokens_de_saida,
+              "custo_medido_em_dolares": rota_do_modelo.custo_medido(da_rota, tokens_de_entrada, tokens_de_saida),
+              "custo_maximo_das_chamadas_em_dolares": round(gasto - gasto_antes, 4)}
+    if erro_que_para is not None:
+        _log(resumo)  # o que foi lido e gravado antes do erro fica no log, e o erro sobe para o alarme
+        raise LeituraParada(f"o modelo recusou a chamada pela rota {da_rota.nome}: {erro_que_para}")
+    return resumo
+
+
 # ---------- a rodada ----------
 
 def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Callable[[dict], dict],
-         agora: datetime) -> dict:
+         agora: datetime, chama: Callable[[rota_do_modelo.Rota, dict], dict] | None = None,
+         ritmo: Ritmo | None = None) -> dict:
     teste = ev.get("teste") is True
     resumo: dict = {"ok": True, "teste": teste}
     teto = None
@@ -303,8 +484,26 @@ def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Call
             return {"ok": False, "teste": teste, "leitura": "teto_recusado", "erro": str(erro),
                     "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES}
     a_mao = teste or teto is not None
+    modo, nome_da_rota = cfg.modo, cfg.rota
+    if "modo" in ev or "rota" in ev:  # a troca vale só para a chamada à mão, e é conferida antes de qualquer leitura
+        if not a_mao:
+            return {"ok": False, "teste": teste, "leitura": "modo_recusado",
+                    "erro": "o modo e a rota só trocam no teste ou na chamada com teto próprio"}
+        modo, nome_da_rota = ev.get("modo", modo), ev.get("rota", nome_da_rota)
+    if modo not in MODOS or nome_da_rota not in rota_do_modelo.ROTAS:
+        return {"ok": False, "teste": teste, "leitura": "modo_recusado",
+                "erro": f"o modo {modo!r} ou a rota {nome_da_rota!r} não existe: os modos são {', '.join(MODOS)} e "
+                        f"as rotas são {', '.join(rota_do_modelo.ROTAS)}"}
     if not a_mao and not cfg.ligada:
         return {**resumo, "leitura": "desligada"}
+
+    def le(estado_da_rodada: dict) -> dict:
+        if modo != DIRETO:
+            return pede(cfg, s3, banco, lote, agora, teste, estado_da_rodada, teto)
+        if chama is None:
+            raise LeituraParada("o modo direto precisa do cliente do modelo, e a rodada veio sem ele")
+        da_rota = rota_do_modelo.rota(nome_da_rota, MAX_TOKENS, cfg.perfil_amazon, cfg.modelo_anthropic)
+        return le_direto(cfg, s3, banco, chama, agora, teste, estado_da_rodada, teto, da_rota, ritmo or Ritmo())
     if not (cfg.balde and cfg.funcao_banco and cfg.funcao_lote):
         raise LeituraParada("faltam CARGA_BALDE, CARGA_FUNCAO_BANCO ou CARGA_FUNCAO_LOTE no ambiente da função")
     estado = le_estado(s3, cfg)
@@ -328,9 +527,11 @@ def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Call
         if a_mao or situacao in MORREU:
             return {**resumo, "leitura": "recolheu" if situacao in ACABOU else "trabalho_nao_acabou"}
     if not a_mao:
+        if modo == DIRETO:  # o relógio chama de hora em hora, e quem segura o dia é o teto somado em direto_no_dia
+            return {**resumo, **le(estado)}
         if estado.get("pedido_no_dia") == f"{agora:%Y-%m-%d}":
             return {**resumo, "leitura": "ja_pediu_hoje"}
-        return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado, teto)}
+        return {**resumo, **le(estado)}
     # A chamada à mão não tem o pedido do dia para segurar a repetição, então ela leva a trava de pedindo_desde.
     desde = estado.get("pedindo_desde")
     if desde and (agora - datetime.fromisoformat(desde)).total_seconds() < TRAVA_EM_SEGUNDOS:
@@ -338,7 +539,7 @@ def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Call
     estado["pedindo_desde"] = agora.isoformat(timespec="seconds")
     grava_estado(s3, cfg, estado)
     try:
-        return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado, teto)}
+        return {**resumo, **le(estado)}
     finally:
         estado.pop("pedindo_desde", None)
         grava_estado(s3, cfg, estado)
@@ -367,18 +568,49 @@ def _lote(cliente_lambda, funcao: str) -> Callable[[dict], dict]:
     return pedir
 
 
+def _chama(clientes: Callable[[str], object], cfg: Config) -> Callable[[rota_do_modelo.Rota, dict], dict]:
+    """O cliente do modelo das duas rotas, criado só na primeira chamada. A chave da Anthropic é lida do parâmetro
+    cifrado uma vez por execução, fica só na memória e nunca entra em log, erro ou retorno."""
+    guardado: dict = {}
+
+    def chamar(da_rota: rota_do_modelo.Rota, pedido: dict) -> dict:
+        if da_rota.nome == rota_do_modelo.AMAZON:
+            if "bedrock" not in guardado:
+                guardado["bedrock"] = clientes("bedrock-runtime")
+            return rota_do_modelo.chama_amazon(guardado["bedrock"], da_rota, pedido)
+        if "chave" not in guardado:
+            try:
+                parametro = clientes("ssm").get_parameter(Name=cfg.parametro_da_chave, WithDecryption=True)
+                guardado["chave"] = str(parametro["Parameter"]["Value"]).strip()
+            except Exception as erro:  # noqa: BLE001 - o erro sai só com o nome do parâmetro e o tipo, sem valor
+                raise rota_do_modelo.ErroDaRota(
+                    f"o parâmetro {cfg.parametro_da_chave} não foi lido: {type(erro).__name__}",
+                    definitivo=True) from None
+        return rota_do_modelo.chama_anthropic(guardado["chave"], pedido)
+    return chamar
+
+
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da função. O erro sobe depois da linha de log, para contar no alarme da função."""
     import boto3  # só existe na nuvem e na imagem
+    from botocore.config import Config as ConfigDoCliente
 
     from carga_mapa import evento
 
     ev = evento_aws if isinstance(evento_aws, Mapping) else {}
     cfg = config_do_ambiente()
     cliente = boto3.client("lambda")
+    # Sem nova tentativa automática: quem conta a falha e decide parar é a rodada direta.
+    sem_repetir = ConfigDoCliente(read_timeout=rota_do_modelo.TEMPO_DA_CHAMADA_EM_SEGUNDOS,
+                                  retries={"max_attempts": 1, "mode": "standard"})
+    comeco = time.monotonic()
+    falta = getattr(contexto, "get_remaining_time_in_millis", None)
+    ritmo = Ritmo(resta=(lambda: falta() / 1000) if callable(falta)
+                  else (lambda: TRAVA_EM_SEGUNDOS - (time.monotonic() - comeco)))
     try:
         resposta = roda(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
-                        _lote(cliente, cfg.funcao_lote), evento.agora_brasilia())
+                        _lote(cliente, cfg.funcao_lote), evento.agora_brasilia(),
+                        _chama(lambda servico: boto3.client(servico, config=sem_repetir), cfg), ritmo)
     except Exception as erro:
         _log({"ok": False, "leitura": "parou_com_erro", "erro": f"{type(erro).__name__}: {erro}"[:800]})
         raise
