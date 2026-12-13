@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch leva-grande-2026-12-13)
+
+- A carga das respostas dos agentes passa a ler um segundo arquivo do pacote, opcional:
+  `contato/dados/classificacao_da_leva_grande_2026-12-13.jsonl`, com os pares que a fila da leitura ainda devolvia sem
+  resposta, lidos por agentes na assinatura com o mesmo roteiro, o critério `2026-12-13` e a origem `passada_grande`.
+  A operação `carregar_classificacao` roda `carregar_respostas_dos_agentes`
+  (`contato/classificacao_do_contrato.py`): confere todos os arquivos presentes antes da primeira gravação, pula o
+  opcional que não está no pacote e nunca regrava linha, então a resposta da pessoa (`pessoa_com_modelo_forte`) fica
+  como está. A resposta da operação ganha `arquivos` e `arquivos_ausentes`.
+- O `analises/classificacao_passada_grande_2026-12-13/monta_carga.py` ganha a opção `--leva <pasta saida>`, com
+  `--entrada <pasta entrada>` para conferir os ids e `--parcial` para aceitar par sem resposta. O arquivo da leva não
+  entra neste pacote.
+
 ## Sem tag, 13/12/2026 (branch leitura-diaria-modelo-da-nuvem)
 
 - A leitura diária dos contratos suspeitos pelo modelo da nuvem: a função `carga-mapa-leitura-do-modelo`
