@@ -1,13 +1,15 @@
 """A situação do órgão lendo a classificação do contrato (tabela classificacao_do_contrato_potencial, 12/12/2026).
 
-Cada teste grava um contrato marcado pelo termo, grava a classificação dele pela mesma função que a nuvem usa
-(contato/classificacao_do_contrato.py) e confere o que a consulta da situação faz com o contrato. As regras:
+Cada teste grava um contrato achado pelo termo, grava ou deixa de gravar a classificação dele pela mesma função que
+a nuvem usa (contato/classificacao_do_contrato.py) e confere o que a consulta da situação faz com o contrato. As regras:
 1- em dúvida, o contrato passa pelos filtros de data de qualquer contrato e leva a dúvida junto: o que venceu conta
    como contrato vencido, o que acaba em até 120 dias conta como vence, e o que vale por mais tempo entra só como
    dúvida, sem contar como "tem", e o órgão continua na lista alvo (decisão 973 e a frase do Ramon de 13/12/2026).
+   A dúvida tem duas origens: a leitura que ficou em dúvida e o contrato que ainda não foi lido, que é o par sem linha
+   na tabela (decisões 986 e 987, de 13/12/2026: o termo é só a rede, e nenhum termo decide sozinho).
 2- modulo e servico_de_pessoas, sem dúvida, deixam o órgão no alvo com o critério de prioridade baixa (898 e 965).
 3- fora, sem dúvida, tira o contrato da linha (931 e 976).
-4- produto_nosso, sem dúvida, e o contrato sem classificação seguem o rótulo do termo, como antes da tabela.
+4- produto_nosso, sem dúvida, conta e segue o rótulo do termo.
 O banco, os órgãos e o dia do teste (09/12/2026) são os de tests/test_situacao.py.
 """
 from __future__ import annotations
@@ -25,7 +27,7 @@ COMPRA_ABERTA = {"etapa": "compra", "encerra_em": "2026-12-20T18:00:00-03:00"}
 
 
 def classifica(con, contrato: dict, resposta: str, em_duvida: bool = False, termo: str | None = None) -> None:
-    """Grava a classificação do contrato na ouvidoria, pelo termo que marca o contrato quando o termo não vem."""
+    """Grava a classificação do contrato na ouvidoria, pelo termo que achou o contrato quando o termo não vem."""
     if termo is None:
         termo = con.execute(
             "SELECT termo FROM contrato_potencial WHERE fonte = %s AND chave_origem = %s AND produto = 'ouvidoria'",
@@ -47,13 +49,122 @@ def contas(da_linha: dict) -> tuple[int, int, int]:
     return (da_linha["evidencias"], da_linha["contratos_de_prioridade_baixa"], da_linha["contratos_em_duvida"])
 
 
-def test_o_contrato_sem_classificacao_vale_como_antes(con):
-    publicacao.gravar(con, [pub(2, 1, **VALE)])
+def nao_lido(da_linha: dict, posicao: int = 0) -> tuple:
+    """O que a linha diz do contrato em dúvida da posição: a origem, a situação do contrato e a classificação."""
+    item = da_linha["contrato_em_duvida"][posicao]
+    return (item["origem_da_duvida"], item["situacao_do_contrato"], item["classificacao_do_contrato"],
+            item["classificacao_em_duvida"])
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O contrato ainda não lido: o par sem linha na tabela da classificação vale como dúvida (13/12/2026)
+
+
+def test_o_contrato_ainda_nao_lido_que_vale_por_mais_de_120_dias_entra_so_como_duvida(con):
+    contrato = pub(2, 1, **VALE)
+    publicacao.gravar(con, [contrato])
+    ler_o_periodo(con)
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.SEM_EVIDENCIA and contas(da_camara) == (0, 0, 1)
+    assert da_camara["contratos_ainda_nao_lidos"] == 1 and da_camara["evidencia"] == []
+    assert da_camara["criterio_de_prioridade_baixa"] == [] and da_camara["so_compra_que_ja_fechou"] is False
+    assert da_camara["contrato_em_duvida"][0]["chave_origem"] == contrato["chave_origem"]
+    assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.TEM, None, None)
+    assert consultar(con, cnpj=cnpj(2), situacao=situacao.TEM)["linhas"] == []   # o termo sozinho não dá "tem"
+    assert linha(con, 2, situacao=situacao.SEM_EVIDENCIA)["contratos_em_duvida"] == 1
+
+
+def test_o_contrato_ainda_nao_lido_que_ja_venceu_conta_como_contrato_vencido(con):
+    publicacao.gravar(con, [pub(2, 1, **VENCEU)])
+    ler_o_periodo(con)
+    da_camara = linha(con, 2, situacao=situacao.CONTRATO_VENCIDO)
+    assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
+    assert da_camara["contratos_ainda_nao_lidos"] == 1 and da_camara["so_compra_que_ja_fechou"] is False
+    assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.CONTRATO_VENCIDO, None, None)
+    assert consultar(con, cnpj=cnpj(2), situacao=situacao.SEM_EVIDENCIA)["linhas"] == []
+
+
+def test_o_contrato_ainda_nao_lido_que_acaba_em_ate_120_dias_conta_como_vence(con):
+    publicacao.gravar(con, [pub(2, 1, **VENCE_LOGO)])
+    ler_o_periodo(con)
+    da_camara = linha(con, 2, situacao=situacao.VENCE)
+    assert da_camara["situacao"] == situacao.VENCE and contas(da_camara) == (0, 0, 1)
+    assert da_camara["contratos_ainda_nao_lidos"] == 1
+    assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.VENCE, None, None)
+
+
+def test_o_contrato_ainda_nao_lido_cancelado_conta_como_contrato_vencido(con):
+    publicacao.gravar(con, [pub(2, 1, cancelada=1, **VALE)])
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
+    assert nao_lido(da_camara)[:2] == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.CONTRATO_VENCIDO)
+
+
+def test_o_orgao_com_um_contrato_lido_como_licenca_e_outro_ainda_nao_lido_tem_o_produto(con):
+    licenca, sem_leitura = pub(2, 1, **VALE), pub(2, 2, **VALE)
+    publicacao.gravar(con, [licenca, sem_leitura])
+    classifica(con, licenca, "produto_nosso")
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.TEM and contas(da_camara) == (1, 0, 1)
+    assert da_camara["contratos_ainda_nao_lidos"] == 1
+    assert da_camara["evidencia"][0]["chave_origem"] == licenca["chave_origem"]
+    assert da_camara["contrato_em_duvida"][0]["chave_origem"] == sem_leitura["chave_origem"]
+    assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.TEM, None, None)
+
+
+def test_a_compra_em_andamento_conta_sem_leitura_e_fica_na_frente_do_contrato_ainda_nao_lido(con):
+    so_a_compra, compra, contrato = pub(22, 1, **COMPRA_ABERTA), pub(12, 1, **COMPRA_ABERTA), pub(12, 2, **VALE)
+    publicacao.gravar(con, [so_a_compra, compra, contrato])
+    da_camara = linha(con, 22)
+    assert da_camara["situacao"] == situacao.COMPRANDO_AGORA and contas(da_camara) == (1, 0, 0)
+    assert da_camara["contratos_ainda_nao_lidos"] == 0 and da_camara["contrato_em_duvida"] == []
+    evidencia = da_camara["evidencia"][0]
+    assert (evidencia["situacao"], evidencia["classificacao_do_contrato"]) == (situacao.COMPRANDO_AGORA, None)
+    com_contrato = linha(con, 12)                   # o contrato que vale e ninguém leu não tira a compra aberta da linha
+    assert com_contrato["situacao"] == situacao.COMPRANDO_AGORA and contas(com_contrato) == (1, 0, 1)
+    assert com_contrato["contratos_ainda_nao_lidos"] == 1
+
+
+@pytest.mark.parametrize("rotulo", situacao.EVIDENCIAS_DE_PRIORIDADE_BAIXA)
+def test_o_contrato_ainda_nao_lido_e_duvida_com_qualquer_rotulo_do_termo(con, rotulo):
+    objeto = OBJETO_DO_ROTULO[rotulo]
+    valendo, vencido = pub(2, 1, objeto=objeto, **VALE), pub(12, 1, objeto=objeto, **VENCEU)
+    publicacao.gravar(con, [valendo, vencido])
+    ler_o_periodo(con)
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.SEM_EVIDENCIA and contas(da_camara) == (0, 0, 1)
+    assert da_camara["criterio_de_prioridade_baixa"] == []
+    assert consultar(con, cnpj=cnpj(2), prioridade_baixa=True)["linhas"] == []
+    da_outra = linha(con, 12)
+    assert da_outra["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_outra) == (0, 0, 1)
+
+
+def test_a_origem_separa_a_leitura_em_duvida_do_contrato_ainda_nao_lido(con):
+    lido_com_duvida, sem_leitura = pub(2, 1, **VALE), pub(2, 2, **VENCE_LOGO)
+    publicacao.gravar(con, [lido_com_duvida, sem_leitura])
+    classifica(con, lido_com_duvida, "modulo", em_duvida=True)
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.VENCE and contas(da_camara) == (0, 0, 2)
+    assert da_camara["contratos_ainda_nao_lidos"] == 1
+    por_chave = {item["chave_origem"]: (item["origem_da_duvida"], item["classificacao_do_contrato"])
+                 for item in da_camara["contrato_em_duvida"]}
+    assert por_chave == {lido_com_duvida["chave_origem"]: (situacao.ORIGEM_DA_DUVIDA_NA_LEITURA, "modulo"),
+                         sem_leitura["chave_origem"]: (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, None)}
+    assert situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA != situacao.NAO_LIDO_AINDA   # um fala do objeto, o outro do período
+
+
+def test_a_leitura_tira_o_contrato_da_conta_dos_ainda_nao_lidos(con):
+    contrato = pub(2, 1, **VALE)
+    publicacao.gravar(con, [contrato])
+    assert linha(con, 2)["contratos_ainda_nao_lidos"] == 1
+    classifica(con, contrato, "produto_nosso")
     da_camara = linha(con, 2)
     assert da_camara["situacao"] == situacao.TEM and contas(da_camara) == (1, 0, 0)
-    assert da_camara["contrato_em_duvida"] == []
-    evidencia = da_camara["evidencia"][0]
-    assert evidencia["classificacao_do_contrato"] is None and evidencia["classificacao_em_duvida"] is None
+    assert da_camara["contratos_ainda_nao_lidos"] == 0
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A leitura que ficou em dúvida e as respostas sem dúvida
 
 
 @pytest.mark.parametrize("palpite", classificacao_do_contrato.CLASSIFICACOES)
@@ -68,6 +179,8 @@ def test_o_contrato_em_duvida_nao_define_a_situacao_e_o_orgao_continua_na_lista(
     em_duvida = da_camara["contrato_em_duvida"][0]
     assert (em_duvida["chave_origem"], em_duvida["classificacao_do_contrato"], em_duvida["classificacao_em_duvida"],
             em_duvida["situacao_do_contrato"]) == (contrato["chave_origem"], palpite, True, situacao.TEM)
+    assert em_duvida["origem_da_duvida"] == situacao.ORIGEM_DA_DUVIDA_NA_LEITURA
+    assert da_camara["contratos_ainda_nao_lidos"] == 0
 
 
 @pytest.mark.parametrize("palpite", classificacao_do_contrato.CLASSIFICACOES)
@@ -123,8 +236,9 @@ def test_a_duvida_vale_igual_no_contrato_de_rotulo_de_termo_que_ja_venceu(con):
     contrato = pub(2, 1, objeto=OBJETO_DO_ROTULO["pacote"], **VENCEU)
     publicacao.gravar(con, [contrato])
     ler_o_periodo(con)
-    sem_leitura = linha(con, 2)                     # sem a dúvida, o contrato de pacote que venceu sai da conta
-    assert sem_leitura["situacao"] == situacao.SEM_EVIDENCIA and contas(sem_leitura) == (0, 0, 0)
+    classifica(con, contrato, "produto_nosso")
+    sem_duvida = linha(con, 2)                      # lido sem dúvida, o contrato de pacote que venceu sai da conta
+    assert sem_duvida["situacao"] == situacao.SEM_EVIDENCIA and contas(sem_duvida) == (0, 0, 0)
     classifica(con, contrato, "modulo", em_duvida=True)
     da_camara = linha(con, 2)
     assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
@@ -137,6 +251,7 @@ def test_a_linha_escolhe_entre_o_contrato_em_duvida_e_os_outros_pela_mesma_ordem
     vencidos = [pub(orgao, 1, **VENCEU) for orgao in (2, 12, 22)]
     especifico, vence_logo, compra = pub(2, 2, **VALE), pub(12, 2, **VENCE_LOGO), pub(22, 2, **COMPRA_ABERTA)
     publicacao.gravar(con, [*vencidos, especifico, vence_logo, compra])
+    classifica(con, especifico, "produto_nosso")
     for em_duvida in (*vencidos, vence_logo):
         classifica(con, em_duvida, "produto_nosso", em_duvida=True)
     com_especifico, com_duvida_que_vence, com_compra = linha(con, 2), linha(con, 12), linha(con, 22)
@@ -150,7 +265,8 @@ def test_a_linha_escolhe_entre_o_contrato_em_duvida_e_os_outros_pela_mesma_ordem
 def test_a_duvida_no_contrato_de_rotulo_de_termo_nao_vira_criterio_de_prioridade_baixa(con):
     contrato = pub(2, 1, objeto=OBJETO_DO_ROTULO["pacote"], **VALE)
     publicacao.gravar(con, [contrato])
-    assert contas(linha(con, 2)) == (0, 1, 0)       # antes da leitura, o rótulo do termo gera o critério
+    classifica(con, contrato, "produto_nosso")
+    assert contas(linha(con, 2)) == (0, 1, 0)       # lido sem dúvida, o rótulo do termo gera o critério
     classifica(con, contrato, "modulo", em_duvida=True)
     assert contas(linha(con, 2)) == (0, 0, 1)
     assert consultar(con, cnpj=cnpj(2), prioridade_baixa=True)["linhas"] == []
@@ -172,6 +288,7 @@ def test_o_contrato_especifico_define_a_situacao_ao_lado_do_contrato_em_duvida(c
     em_duvida, especifico = pub(2, 1, **VALE), pub(2, 2, **VALE)
     publicacao.gravar(con, [em_duvida, especifico])
     classifica(con, em_duvida, "modulo", em_duvida=True)
+    classifica(con, especifico, "produto_nosso")
     da_camara = linha(con, 2)
     assert da_camara["situacao"] == situacao.TEM and contas(da_camara) == (1, 0, 1)
     assert da_camara["evidencia"][0]["chave_origem"] == especifico["chave_origem"]
@@ -180,7 +297,7 @@ def test_o_contrato_especifico_define_a_situacao_ao_lado_do_contrato_em_duvida(c
 
 @pytest.mark.parametrize("resposta", situacao.CLASSIFICACOES_DE_PRIORIDADE_BAIXA)
 def test_modulo_e_servico_de_pessoas_lidos_deixam_o_orgao_no_alvo_com_o_criterio(con, resposta):
-    contrato = pub(2, 1, **VALE)                    # o termo é específico: sem a leitura, a linha seria "tem"
+    contrato = pub(2, 1, **VALE)                    # o termo é específico: lido como produto nosso, daria "tem"
     publicacao.gravar(con, [contrato])
     ler_o_periodo(con)
     classifica(con, contrato, resposta)
@@ -207,8 +324,9 @@ def test_modulo_e_servico_de_pessoas_vencidos_saem_da_conta(con, resposta):
 def test_a_leitura_passa_na_frente_do_rotulo_do_termo(con):
     contrato = pub(2, 1, objeto=OBJETO_DO_ROTULO["pacote"], **VALE)
     publicacao.gravar(con, [contrato])
-    sem_leitura = linha(con, 2)["criterio_de_prioridade_baixa"][0]
-    assert (sem_leitura["rotulo"], sem_leitura["origem_do_rotulo"]) == ("pacote", situacao.ORIGEM_NO_TERMO)
+    classifica(con, contrato, "produto_nosso")
+    pelo_termo = linha(con, 2)["criterio_de_prioridade_baixa"][0]
+    assert (pelo_termo["rotulo"], pelo_termo["origem_do_rotulo"]) == ("pacote", situacao.ORIGEM_NO_TERMO)
     classifica(con, contrato, "servico_de_pessoas")
     com_leitura = linha(con, 2)["criterio_de_prioridade_baixa"][0]
     assert (com_leitura["rotulo"], com_leitura["origem_do_rotulo"]) == (
@@ -234,6 +352,7 @@ def test_fora_sem_duvida_tira_o_contrato_da_linha(con):
     ler_o_periodo(con)
     classifica(con, fora, "fora")
     classifica(con, outro_fora, "fora")
+    classifica(con, especifico, "produto_nosso")
     so_o_fora = linha(con, 2)
     assert so_o_fora["situacao"] == situacao.SEM_EVIDENCIA and contas(so_o_fora) == (0, 0, 0)
     assert so_o_fora["evidencia"] == [] and so_o_fora["so_compra_que_ja_fechou"] is False
@@ -242,13 +361,13 @@ def test_fora_sem_duvida_tira_o_contrato_da_linha(con):
     assert com_outro_contrato["evidencia"][0]["chave_origem"] == especifico["chave_origem"]
 
 
-def test_a_classificacao_lida_por_outro_termo_nao_entra(con):
+def test_a_classificacao_lida_por_outro_termo_nao_entra_e_o_contrato_vale_como_ainda_nao_lido(con):
     contrato = pub(2, 1, **VALE)
     publicacao.gravar(con, [contrato])
-    classifica(con, contrato, "fora", termo="termo que nao marca o contrato")
+    classifica(con, contrato, "fora", termo="termo que nao achou o contrato")
     da_camara = linha(con, 2)
-    assert da_camara["situacao"] == situacao.TEM and contas(da_camara) == (1, 0, 0)
-    assert da_camara["evidencia"][0]["classificacao_do_contrato"] is None
+    assert da_camara["situacao"] == situacao.NAO_LIDO_AINDA and contas(da_camara) == (0, 0, 1)
+    assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.TEM, None, None)
 
 
 @pytest.mark.parametrize("resposta, em_duvida", [("fora", False), ("modulo", False), ("produto_nosso", True)])
@@ -274,6 +393,21 @@ def test_a_contagem_soma_os_orgaos_com_contrato_em_duvida(con):
                        if (item["produto"], item["tipo_de_orgao"]) == ("ouvidoria", "camara"))
     assert das_camaras["orgaos"] == 3 and das_camaras["por_situacao"][situacao.SEM_EVIDENCIA] == 3
     assert das_camaras["com_criterio_de_prioridade_baixa"] == 1 and das_camaras["com_contrato_em_duvida"] == 1
+    assert das_camaras["com_contrato_ainda_nao_lido"] == 0
+
+
+def test_a_contagem_soma_os_orgaos_com_contrato_ainda_nao_lido(con):
+    valendo, vencido, licenca = pub(2, 1, **VALE), pub(12, 1, **VENCEU), pub(22, 1, **VALE)
+    publicacao.gravar(con, [valendo, vencido, licenca])
+    ler_o_periodo(con)
+    classifica(con, licenca, "produto_nosso")
+    contagem = situacao.contar(con, agora=AGORA, pares=PARES)
+    das_camaras = next(item for item in contagem["por_produto_e_tipo_de_orgao"]
+                       if (item["produto"], item["tipo_de_orgao"]) == ("ouvidoria", "camara"))
+    assert das_camaras["orgaos"] == 3
+    assert (das_camaras["por_situacao"][situacao.TEM], das_camaras["por_situacao"][situacao.SEM_EVIDENCIA],
+            das_camaras["por_situacao"][situacao.CONTRATO_VENCIDO]) == (1, 1, 1)
+    assert das_camaras["com_contrato_em_duvida"] == 2 and das_camaras["com_contrato_ainda_nao_lido"] == 2
 
 
 def test_a_contagem_poe_o_contrato_em_duvida_vencido_em_contrato_vencido(con):
