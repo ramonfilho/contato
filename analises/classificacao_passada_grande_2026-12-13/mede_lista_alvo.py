@@ -123,25 +123,82 @@ def baixa(agora: dt.datetime, chaves: list[str]) -> tuple[list[dict], list[dict]
     return achados, do_arquivo, int(pares["linhas"][0]["pares"])
 
 
-def acrescentados(do_arquivo: list[dict], lidas: dict) -> list[dict]:
-    """Os contratos do arquivo que ainda não têm o produto achado no banco, como o recálculo dos termos os acharia: um
-    termo por contrato e produto, para o órgão que assinou e para a prefeitura quando quem assina é fundo ou secretaria."""
+# Os dez termos que deixaram de ser nao_entra no catálogo em 13/12/2026. A medida sai duas vezes: sem a resposta deles
+# (a lista alvo antes da troca) e com a resposta deles (depois da troca).
+DEZ_TERMOS = {("assistente_servidor", "inteligência artificial"), ("treino_ia", "inteligência artificial"),
+              ("protocolo", "protocolo digital"), ("rpps", "gestão previdenciária"),
+              ("participacao", "participação popular"), ("ouvidoria", "pesquisa de satisfação"),
+              ("contribuinte", "atendimento ao contribuinte"), ("ata_legislativa", "taquigrafia"),
+              ("automacao", "automação de tarefas"), ("redes", "monitoramento de mídias sociais")}
+
+
+def _escolhe(produto: str, candidatos: set[str], catalogo: dict) -> str | None:
+    """O termo que a busca guardaria para o contrato e o produto, pela regra de contato.marca.casar: o primeiro na
+    ordem do catálogo, e um termo de evidência específica troca o que não é."""
+    escolhido = None
+    for (do_termo, termo), dados in catalogo.items():
+        if do_termo != produto or termo not in candidatos or dados.veredito == "nao_entra":
+            continue
+        if escolhido is None or (catalogo[(produto, escolhido)].evidencia != marca.ESPECIFICO
+                                 and dados.evidencia == marca.ESPECIFICO):
+            escolhido = termo
+    return escolhido
+
+
+def _baixa(produto: str, termo: str, catalogo: dict) -> bool:
+    return catalogo[(produto, termo)].evidencia in situacao.EVIDENCIAS_DE_PRIORIDADE_BAIXA
+
+
+def _termos_lidos(lidas: dict) -> dict[tuple[str, str], set[str]]:
+    por_par: dict[tuple[str, str], set[str]] = {}
+    for (chave, produto, termo) in lidas:
+        por_par.setdefault((chave, produto), set()).add(termo)
+    return por_par
+
+
+def com_o_termo_de_agora(achados: list[dict], lidas: dict, catalogo: dict) -> list[dict]:
+    """Os achados do banco com o termo que a busca refeita guardaria: o termo de hoje ou um termo lido do arquivo que
+    passa na frente dele pela regra do catálogo."""
+    do_contrato, saida = _termos_lidos(lidas), []
+    for achado in achados:
+        outros = do_contrato.get((achado["k"], achado["pr"]), set()) if achado["f"] == "pncp" else set()
+        escolhido = _escolhe(achado["pr"], {achado["t"]} | outros, catalogo) if outros else None
+        if escolhido is None or escolhido == achado["t"]:
+            saida.append(achado)
+        else:
+            saida.append({**achado, "t": escolhido, "bx": _baixa(achado["pr"], escolhido, catalogo)})
+    return saida
+
+
+def pares_com_resposta(do_arquivo: list[dict], lidas: dict, catalogo: dict) -> int:
+    """Quantos pares de contrato e produto achados hoje no banco têm resposta pelo termo que a busca refeita guardaria."""
+    do_contrato, total = _termos_lidos(lidas), 0
+    for linha in do_arquivo:
+        for par in (linha["ja"] or "").split("|"):
+            if par:
+                produto, termo = par.split("=", 1)
+                outros = do_contrato.get((linha["k"], produto), set())
+                escolhido = (_escolhe(produto, {termo} | outros, catalogo) if outros else None) or termo
+                total += (linha["k"], produto, escolhido) in lidas
+    return total
+
+
+def acrescentados(do_arquivo: list[dict], lidas: dict, catalogo: dict) -> list[dict]:
+    """Os contratos do arquivo que ainda não têm o produto achado no banco, como a busca refeita os acharia: um termo
+    por contrato e produto, para o órgão que assinou e para a prefeitura quando quem assina é fundo ou secretaria."""
     vendidos, novos, vistos = set(situacao.pares_vendidos()), [], set()
-    por_chave: dict[str, list[tuple[str, str]]] = {}
-    for (chave, produto, termo) in sorted(lidas):
-        por_chave.setdefault(chave, []).append((produto, termo))
+    do_contrato = _termos_lidos(lidas)
     for linha in do_arquivo:
         ja = {par.split("=", 1)[0] for par in (linha["ja"] or "").split("|") if par}
-        escolhido: dict[str, str] = {}
-        for produto, termo in por_chave.get(linha["k"], []):
-            if produto not in ja:
-                escolhido.setdefault(produto, termo)
-        for produto, termo in escolhido.items():
+        for (chave, produto), candidatos in ((par, do_contrato[par]) for par in do_contrato if par[0] == linha["k"]):
+            termo = None if produto in ja else _escolhe(produto, candidatos, catalogo)
+            if termo is None:
+                continue
             for dono, tipo in ((linha["o"], linha["tp"]), (linha["po"], "prefeitura")):
-                if dono and (produto, tipo) in vendidos and (dono, produto, linha["k"]) not in vistos:
-                    vistos.add((dono, produto, linha["k"]))
-                    novos.append({"o": dono, "pr": produto, "t": termo, "f": "pncp", "k": linha["k"], "e": linha["e"],
-                                  "doc": linha["doc"], "bx": False})
+                if dono and (produto, tipo) in vendidos and (dono, produto, chave) not in vistos:
+                    vistos.add((dono, produto, chave))
+                    novos.append({"o": dono, "pr": produto, "t": termo, "f": "pncp", "k": chave, "e": linha["e"],
+                                  "doc": linha["doc"], "bx": _baixa(produto, termo, catalogo)})
     return novos
 
 
@@ -184,32 +241,49 @@ def calcula(achados: list[dict], lidas: dict) -> dict:
 
 def main() -> None:
     agora = dt.datetime.now(ZoneInfo("America/Sao_Paulo"))
-    nao_entra = {(termo.produto, termo.termo) for termo in marca.termos() if termo.veredito == "nao_entra"}
+    catalogo = {(termo.produto, termo.termo): termo for termo in marca.termos()}
+    nao_entra = {par for par, termo in catalogo.items() if termo.veredito == "nao_entra"}
     todas = tabela.linhas_da_passada_grande()
-    lidas = {(linha["chave_origem"], linha["produto"], linha["termo"]): linha for linha in todas
-             if (linha["produto"], linha["termo"]) not in nao_entra}
+
+    def lidas_sem(fora: set) -> dict:
+        return {(linha["chave_origem"], linha["produto"], linha["termo"]): linha for linha in todas
+                if (linha["produto"], linha["termo"]) not in fora}
+
+    lidas, lidas_sem_os_dez = lidas_sem(nao_entra), lidas_sem(nao_entra | DEZ_TERMOS)
     achados, do_arquivo, pares_hoje = baixa(agora, sorted({chave for chave, _, _ in lidas}))
-    novos = acrescentados(do_arquivo, lidas)
-    com_resposta_hoje = sum(1 for linha in do_arquivo for par in (linha["ja"] or "").split("|") if par
-                            and (linha["k"], *par.split("=", 1)) in lidas)
-    contratos_no_banco = {linha["k"] for linha in do_arquivo}
-    pares_novos = {(novo["k"], novo["pr"]) for novo in novos}
+
+    def cenario(respostas: dict) -> dict:
+        novos = acrescentados(do_arquivo, respostas, catalogo)
+        com_resposta = pares_com_resposta(do_arquivo, respostas, catalogo)
+        return {"respostas_de_termo_que_acha_contrato": len(respostas),
+                "em_duvida_entre_elas": sum(linha["em_duvida"] for linha in respostas.values()),
+                "lista_alvo": calcula(com_o_termo_de_agora(achados, respostas, catalogo) + novos, respostas),
+                "pares_de_contrato_e_produto": {
+                    "achados_hoje_no_banco": pares_hoje, "com_resposta_pelo_termo_que_a_busca_guarda": com_resposta,
+                    "que_os_termos_acrescentam_com_resposta": len({(novo["k"], novo["pr"]) for novo in novos}),
+                    "sem_resposta_para_a_leitura_diaria": pares_hoje - com_resposta}}
+
+    dez: dict[str, dict] = {}
+    for linha in todas:
+        if (linha["produto"], linha["termo"]) in DEZ_TERMOS:
+            conta = dez.setdefault(f"{linha['produto']} | {linha['termo']}", {
+                "respostas": 0, "produto_nosso": 0, "modulo": 0, "servico_de_pessoas": 0, "fora": 0, "em_duvida": 0})
+            conta["respostas"] += 1
+            conta[linha["classificacao"]] += 1
+            conta["em_duvida"] += linha["em_duvida"]
     compras = le("SELECT COUNT(*) AS compras_abertas_com_termo_largo_novo, COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "
                  "contrato_potencial m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)) AS ja_achadas_hoje "
                  f"FROM publicacao p WHERE p.etapa = 'compra' AND p.encerra_em > '{agora.isoformat(timespec='seconds')}' "
                  f"AND p.objeto ~* '{TERMOS_NOVOS_NA_COMPRA}'")
     print(json.dumps({
         "agora": agora.isoformat(timespec="seconds"), "respostas_do_arquivo": len(todas),
-        "respostas_de_termo_que_acha_contrato": len(lidas), "respostas_de_termo_nao_entra": len(todas) - len(lidas),
-        "em_duvida_entre_as_de_termo_que_acha_contrato": sum(linha["em_duvida"] for linha in lidas.values()),
-        "contratos_do_arquivo_com_orgao_no_banco": len(contratos_no_banco),
+        "termos_nao_entra_no_catalogo_de_agora": len(nao_entra),
+        "contratos_do_arquivo_com_orgao_no_banco": len({linha["k"] for linha in do_arquivo}),
         "achados_baixados": len(achados),
         "so_a_regra_do_nao_lido": calcula(achados, {}),
-        "com_termos_largos_e_carga": calcula(achados + novos, lidas),
-        "pares_de_contrato_e_produto": {
-            "achados_hoje_no_banco": pares_hoje, "com_resposta_pelo_mesmo_termo": com_resposta_hoje,
-            "que_os_termos_largos_acrescentam_com_resposta": len(pares_novos),
-            "sem_resposta_para_a_leitura_diaria": pares_hoje - com_resposta_hoje},
+        "sem_os_dez_termos": cenario(lidas_sem_os_dez),
+        "com_o_catalogo_de_agora": cenario(lidas),
+        "os_dez_termos": dict(sorted(dez.items())),
         "compras_abertas": compras["linhas"] if compras["ok"] else compras}, ensure_ascii=False, indent=1))
 
 

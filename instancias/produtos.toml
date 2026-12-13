@@ -421,16 +421,16 @@ motivo = "os lidos são software de ouvidoria"
 
 [[produtos.ouvidoria.termos]]
 termo = "pesquisa de satisfação"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "os lidos são pesquisa feita por empresa, sem sistema"
+motivo = "os lidos são pesquisa feita por empresa, sem sistema. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 # Módulo do contribuinte (Fazenda) (contribuinte)
 [[produtos.contribuinte.termos]]
 termo = "atendimento ao contribuinte"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "os lidos são aluguel de imóvel e um sistema tributário maior"
+motivo = "os lidos são aluguel de imóvel e um sistema tributário maior. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.contribuinte.termos]]
 termo = "portal do contribuinte"
@@ -545,9 +545,9 @@ motivo = "os lidos são talões impressos"
 # Atendimento do instituto de previdência (RPPS) (rpps)
 [[produtos.rpps.termos]]
 termo = "gestão previdenciária"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "os lidos são consultoria de certificação e censo"
+motivo = "os lidos são consultoria de certificação e censo. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.rpps.termos]]
 termo = "~RPPS atendimento"
@@ -609,9 +609,9 @@ motivo = "um lido é a plataforma e o outro é o sistema de acesso à informaç�
 
 [[produtos.protocolo.termos]]
 termo = "protocolo digital"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "dos 10 lidos, 8 são só o número de um protocolo de empenho ou de processo escrito no texto e 2 são pacote maior, nenhum é a plataforma"
+motivo = "dos 10 lidos, 8 são só o número de um protocolo de empenho ou de processo escrito no texto e 2 são pacote maior, nenhum é a plataforma. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.protocolo.termos]]
 termo = "processo digital"
@@ -636,9 +636,9 @@ motivo = "os lidos são licença de ferramenta de IA"
 
 [[produtos.assistente_servidor.termos]]
 termo = "inteligência artificial"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "sozinho ele trouxe plataforma de compras e pacote de serviços, e é o termo largo que você descartou em 02/12"
+motivo = "sozinho ele trouxe plataforma de compras e pacote de serviços, e é o termo largo que você descartou em 02/12. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.assistente_servidor.termos]]
 termo = "assistente jurídico"
@@ -710,9 +710,9 @@ motivo = "os lidos são transmissão e transcrição das sessões"
 
 [[produtos.ata_legislativa.termos]]
 termo = "taquigrafia"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "os lidos são mouse e fone para o setor de taquigrafia"
+motivo = "os lidos são mouse e fone para o setor de taquigrafia. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.ata_legislativa.termos]]
 termo = "atas das sessões"
@@ -877,9 +877,9 @@ motivo = "a busca devolveu 0 contratos de Câmara"
 
 [[produtos.treino_ia.termos]]
 termo = "inteligência artificial"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "os lidos novos são câmera de segurança e módulo de ata"
+motivo = "os lidos novos são câmera de segurança e módulo de ata. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 # Portal de transparência das emendas (emendas)
 [[produtos.emendas.termos]]
@@ -962,9 +962,9 @@ motivo = "os lidos são monitoramento de redes sociais"
 
 [[produtos.redes.termos]]
 termo = "monitoramento de mídias sociais"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "nenhum dos lidos traz o termo escrito"
+motivo = "nenhum dos lidos traz o termo escrito. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.redes.termos]]
 termo = "análise de sentimento"
@@ -1054,9 +1054,9 @@ motivo = "os lidos são licença do Google Workspace"
 # Participação do cidadão (no lugar do E-Democracia) (participacao)
 [[produtos.participacao.termos]]
 termo = "participação popular"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "os lidos são curso e material didático"
+motivo = "os lidos são curso e material didático. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.participacao.termos]]
 termo = "participação cidadã"
@@ -1142,9 +1142,9 @@ motivo = "um dos lidos é software de licitação, então ele fica sem a palavra
 
 [[produtos.automacao.termos]]
 termo = "automação de tarefas"
-veredito = "nao_entra"
+veredito = "entra"
 conferido = false
-motivo = "nenhum dos lidos traz o termo escrito"
+motivo = "nenhum dos lidos traz o termo escrito. Em 13/12/2026 o termo voltou a valer por decisão do Ramon ('Nada a ver. Pode manter.'): ele acha o contrato e não decide sozinho, porque a leitura do objeto pelo modelo decide cada contrato e o contrato sem leitura vale como dúvida"
 
 [[produtos.automacao.termos]]
 termo = "RPA"

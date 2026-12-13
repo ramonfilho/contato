@@ -46,6 +46,24 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
+  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` voltaram a valer no mesmo dia, num commit só deles
+  (decisão do Ramon de 13/12/2026: "Nada a ver. Pode manter."): eles acham o contrato e a resposta do modelo decide.
+- A publicação refaz sozinha a busca dos termos nas publicações já gravadas quando o catálogo muda: o trabalho
+  `busca_dos_termos` do workflow chama a operação `refazer_busca_dos_termos` da função da migração depois da carga
+  das respostas, uma chamada por vez, e o ponto de parada fica no banco (`contato/marca.py`,
+  `scripts/aws/refaz_busca_dos_termos.py`).
+- A busca refeita ganhou o caminho curto: a função guarda o retrato do catálogo buscado, descobre quais termos
+  entraram, saíram ou mudaram, e refaz a busca só nas publicações cujo objeto traz uma grafia desses termos. Para os
+  termos desta mudança a varredura mediu 134 segundos de banco e achou 8.311 publicações, contra cerca de duas horas
+  da base inteira, que fica como reserva para o banco sem retrato confiável.
+- A primeira busca não passa mais a base inteira: o pacote leva o retrato inicial do catálogo
+  (`contato/dados/retrato_inicial_do_catalogo.json`, versão `2026-12-13`), que é o catálogo da linha principal, e a
+  função parte dele quando o banco é o que foi conferido. A conferência, só com leitura, refez em memória a busca da
+  base inteira da nuvem: 5 publicações entre 2.232.128 diferiam, todas sem um achado de termo da PR 97, e o catálogo
+  de antes da PR 97 entra no arquivo como catálogo anterior para a primeira busca consertar as 5.
+
+## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
+
 ## Sem tag, 13/12/2026 (branch banco-teto-conexoes-e-alarme-memoria)
 
 - A carga feita à mão roda um lote por vez: os quatro programas de ondas de `analises/` só aceitam 1 na opção de
