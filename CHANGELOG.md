@@ -72,7 +72,6 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   está na PR 103, igual, e a subida espera o comando único do administrador daquela PR (seção "O comando do
   administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
 
-## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 ## Sem tag, 13/12/2026 (branch publicacao-mais-rapida)
 
 - O trabalho da publicação (`.github/workflows/publica.yml`) roda numa máquina arm64 do GitHub, e a imagem das fontes é
