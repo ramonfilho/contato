@@ -22,6 +22,18 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   rotina agendada usa. O log grava o teto que valeu e de onde ele veio, e duas chamadas à mão dentro de 300 segundos
   não pedem dois lotes.
 
+## Sem tag, 13/12/2026 (branch duvidas-para-pessoa-com-modelo-forte)
+
+- O contrato que o modelo deixou em dúvida sai todo dia em lotes no bucket da carga
+  (`estado/duvidas_da_classificacao/abertas/`), no formato que a pessoa já usou, com a versão e o texto do critério
+  (operação `classificacoes.duvidas_abertas` da função do banco e `carga_mapa/duvidas.py`).
+- A resposta da pessoa, posta em `estado/duvidas_da_classificacao/respostas/`, entra na tabela
+  `classificacao_do_contrato_potencial` com a origem `pessoa_com_modelo_forte` e a versão do critério (operação
+  `classificacoes.resolver_duvidas`). A linha anterior fica no recibo do arquivo, e o arquivo com recibo não é lido
+  de novo.
+- A rodada anda de carona na função da conferência de prorrogação, às 05:15, com a chave
+  `duvidas_da_classificacao_ligadas`, e a função passou a receber o nome do bucket.
+
 ## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
 
 - O texto do critério da classificação do contrato passa a morar no código publicado
@@ -31,21 +43,6 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   pela operação `carregar_classificacao` da função da migração, chamada pelo workflow da publicação. A linha que já
   existe fica como está. O programa `scripts/carrega_classificacao_dos_contratos.py`, que enviava a carga do Mac, saiu.
 - O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
-  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` ficaram como estão.
-## Sem tag, 12/12/2026 (branch bedrock-lote-modelo)
-
-- O lote do modelo de linguagem entra no Terraform (`carga_mapa/terraform/lote_modelo.tf`): o papel
-  `carga-mapa-lote-modelo-bedrock`, que o Bedrock assume para ler `modelo/entrada/`, gravar `modelo/saida/` e chamar o
-  Claude Haiku 4.5 pelo perfil us., e a função `carga-mapa-lote-modelo`, fora da VPC e na imagem do laço, que pede o
-  trabalho em lote. A passada mensal vai pelo lote porque a cota sob demanda da conta é 0.
-- A função (`carga_mapa/lote_modelo.py`) confere o formato, as linhas (de 100 a 100.000) e o custo máximo contra o teto
-  de US$ 2 antes do pedido, aos preços do lote da lista de preços da AWS de 12/12/2026 (US$ 0,55 e US$ 2,75 por milhão
-  de tokens de entrada e de saída).
-- O teto dos serviços ganha `bedrock:CreateModelInvocationJob` e `bedrock:StopModelInvocationJob`. A mesma mudança
-  está na PR 103, igual, e a subida espera o comando único do administrador daquela PR (seção "O comando do
-  administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
-
-## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
   palavra que exclui. Os 10 termos da leitura grande com `nao_entra` voltaram a valer no mesmo dia, num commit só deles
   (decisão do Ramon de 13/12/2026: "Nada a ver. Pode manter."): eles acham o contrato e a resposta do modelo decide.
 - A publicação refaz sozinha a busca dos termos nas publicações já gravadas quando o catálogo muda: o trabalho
@@ -61,6 +58,19 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   função parte dele quando o banco é o que foi conferido. A conferência, só com leitura, refez em memória a busca da
   base inteira da nuvem: 5 publicações entre 2.232.128 diferiam, todas sem um achado de termo da PR 97, e o catálogo
   de antes da PR 97 entra no arquivo como catálogo anterior para a primeira busca consertar as 5.
+
+## Sem tag, 12/12/2026 (branch bedrock-lote-modelo)
+
+- O lote do modelo de linguagem entra no Terraform (`carga_mapa/terraform/lote_modelo.tf`): o papel
+  `carga-mapa-lote-modelo-bedrock`, que o Bedrock assume para ler `modelo/entrada/`, gravar `modelo/saida/` e chamar o
+  Claude Haiku 4.5 pelo perfil us., e a função `carga-mapa-lote-modelo`, fora da VPC e na imagem do laço, que pede o
+  trabalho em lote. A passada mensal vai pelo lote porque a cota sob demanda da conta é 0.
+- A função (`carga_mapa/lote_modelo.py`) confere o formato, as linhas (de 100 a 100.000) e o custo máximo contra o teto
+  de US$ 2 antes do pedido, aos preços do lote da lista de preços da AWS de 12/12/2026 (US$ 0,55 e US$ 2,75 por milhão
+  de tokens de entrada e de saída).
+- O teto dos serviços ganha `bedrock:CreateModelInvocationJob` e `bedrock:StopModelInvocationJob`. A mesma mudança
+  está na PR 103, igual, e a subida espera o comando único do administrador daquela PR (seção "O comando do
+  administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 

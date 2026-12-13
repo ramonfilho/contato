@@ -211,6 +211,12 @@ variable "conferencia_prorrogacao_ligada" {
   default     = true
 }
 
+variable "duvidas_da_classificacao_ligadas" {
+  description = "Liga a rodada das dúvidas da classificação dentro da função da conferência de prorrogação (uma vez por dia, às 05:15). Ela grava em estado/duvidas_da_classificacao/abertas/ do bucket os contratos que o modelo deixou em dúvida, no formato de lote que a pessoa já usou, e lê de estado/duvidas_da_classificacao/respostas/ as respostas da pessoa, que entram na tabela classificacao_do_contrato_potencial pela Lambda banco. Desligada, a função faz só as duas conferências."
+  type        = bool
+  default     = true
+}
+
 variable "pedidos_conferencia_prorrogacao" {
   description = "O teto de pedidos ao Portal por rodada da conferência de prorrogação (CARGA_PEDIDOS_PRORROGACAO na função dela). Cada contrato custa dois pedidos, a página do contrato e a lista de termos: 120 pedidos são 60 contratos por dia, e o resto da fila fica para o dia seguinte."
   type        = number

@@ -8,6 +8,7 @@ com a data no caminho, e o cursor fica em estado/pncp_<rota>_<modalidade>.json.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +49,14 @@ class ArmazemPasta:
         destino = self.pasta / chave
         return destino.read_bytes() if destino.exists() else None
 
+    def listar(self, prefixo: str) -> list[tuple[str, str]]:
+        """(chave, etag) de cada arquivo debaixo do prefixo. O etag daqui é o MD5 do conteúdo, como no S3."""
+        raiz = self.pasta / prefixo
+        if not raiz.is_dir():
+            return []
+        return sorted((arquivo.relative_to(self.pasta).as_posix(), hashlib.md5(arquivo.read_bytes()).hexdigest())
+                      for arquivo in raiz.rglob("*") if arquivo.is_file())
+
 
 class ArmazemS3:
     """O armazém da nuvem: um bucket do S3. O cliente pode vir pronto (teste) ou nasce do boto3 na primeira chamada."""
@@ -72,6 +81,16 @@ class ArmazemS3:
             return s3.get_object(Bucket=self.balde, Key=chave)["Body"].read()
         except s3.exceptions.NoSuchKey:
             return None
+
+    def listar(self, prefixo: str) -> list[tuple[str, str]]:
+        """(chave, etag) de cada objeto debaixo do prefixo, página por página. O etag muda quando o conteúdo muda."""
+        s3, achados, pedido = self._s3(), [], {"Bucket": self.balde, "Prefix": prefixo}
+        while True:
+            resposta = s3.list_objects_v2(**pedido)
+            achados.extend((objeto["Key"], str(objeto.get("ETag", "")).strip('"')) for objeto in resposta.get("Contents", []))
+            if not resposta.get("IsTruncated"):
+                return achados
+            pedido["ContinuationToken"] = resposta["NextContinuationToken"]
 
 
 def ler_json(armazem, chave: str) -> dict | None:
