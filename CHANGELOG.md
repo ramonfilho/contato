@@ -11,7 +11,8 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   pela operação `carregar_classificacao` da função da migração, chamada pelo workflow da publicação. A linha que já
   existe fica como está. O programa `scripts/carrega_classificacao_dos_contratos.py`, que enviava a carga do Mac, saiu.
 - O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
-  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` ficaram como estão.
+  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` voltaram a valer no mesmo dia, num commit só deles
+  (decisão do Ramon de 13/12/2026: "Nada a ver. Pode manter."): eles acham o contrato e a resposta do modelo decide.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 

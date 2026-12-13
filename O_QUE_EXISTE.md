@@ -208,8 +208,9 @@ dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa
    que enviava a carga do Mac saiu do repositório). No mesmo dia o catálogo `instancias/produtos.toml` ganhou os 8 termos
    largos da leitura grande que faltavam, e 9 termos que só casavam com palavra acompanhante passaram a casar largos,
    para a busca diária achar os mesmos contratos suspeitos da leitura grande. Os 10 termos da leitura grande que o
-   catálogo guarda como `nao_entra` ficaram como estão, e a resposta deles fica na tabela sem ser lida pela situação do
-   órgão. Para os termos novos acharem o contrato que já está gravado, a operação `recalcular_marcas` precisa rodar
+   catálogo guardava como `nao_entra` voltaram a valer em 13/12/2026, por decisão do Ramon ("Nada a ver. Pode manter."):
+   eles acham o contrato, a situação do órgão lê a resposta deles, e o contrato achado sem resposta vale como dúvida
+   ainda não lida. Para os termos novos acharem o contrato que já está gravado, a operação `recalcular_marcas` precisa rodar
    depois da publicação. Os testes estão em `tests/test_carga_da_classificacao.py`. Desde 12/12/2026 a consulta da situação de cada órgão lê a tabela (a linha "A
    situação de cada órgão com cada produto" da seção 1.4), e o que ela ainda não faz está no item 26 da lista 2.
 

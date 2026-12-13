@@ -14,9 +14,12 @@ from contato.lambdas import migracao
 from contato.publicacao import PedidoInvalido
 
 HORA = "2026-12-13T11:30:00-03:00"
-# Os termos da leitura grande que o catálogo guarda como nao_entra e que ficam como estão: a resposta deles entra na
-# tabela e a situação do órgão não a lê, porque o termo não acha contrato na busca diária.
-FICAM_COMO_NAO_ENTRA = {
+# Os dez termos da leitura grande que o catálogo guardava como nao_entra. Em 13/12/2026 a anotação saiu deles por
+# decisão do Ramon ("Nada a ver. Pode manter."): eles acham o contrato na busca diária e a situação do órgão lê a
+# resposta deles. A palavra não decide sozinha, porque o contrato achado sem resposta vale como dúvida ainda não lida.
+# Para desfazer: o veredito desses dez blocos volta a nao_entra em instancias/produtos.toml e este conjunto volta a
+# ser o que o teste espera como nao_entra.
+VOLTARAM_A_VALER = {
     ("assistente_servidor", "inteligência artificial"), ("treino_ia", "inteligência artificial"),
     ("protocolo", "protocolo digital"), ("rpps", "gestão previdenciária"), ("participacao", "participação popular"),
     ("ouvidoria", "pesquisa de satisfação"), ("contribuinte", "atendimento ao contribuinte"),
@@ -72,15 +75,18 @@ def test_a_duvida_do_curso_sobre_tarefa_feita_com_ia_saiu_pela_decisao_982(linha
         ("treino_ia", "produto_nosso", 0)}
 
 
-def test_todo_termo_do_arquivo_esta_no_catalogo_largo_ou_e_um_dos_que_ficam_como_nao_entra(linhas):
+def test_todo_termo_do_arquivo_esta_no_catalogo_largo_e_nenhum_e_nao_entra(linhas):
     """A busca diária acha os mesmos suspeitos da leitura grande: o termo está no catálogo escrito igual, sem palavra
-    acompanhante nem palavra que exclui, ou é um dos termos nao_entra que ficam como estão."""
+    acompanhante nem palavra que exclui, e nenhum deles está anotado como nao_entra."""
     catalogo = {(termo.produto, termo.termo): termo for termo in marca.termos()}
     do_arquivo = {(linha["produto"], linha["termo"]) for linha in linhas}
     assert len(do_arquivo) == 51
     assert do_arquivo <= set(catalogo)
     nao_entra = {par for par in do_arquivo if catalogo[par].veredito == "nao_entra"}
-    assert nao_entra == FICAM_COMO_NAO_ENTRA
+    assert nao_entra == set()
+    assert VOLTARAM_A_VALER <= do_arquivo
+    for par in VOLTARAM_A_VALER:
+        assert catalogo[par].veredito == "entra" and marca._casa(catalogo[par], marca.normalizar(par[1])), par
     for par in do_arquivo - nao_entra:
         assert not catalogo[par].acompanhantes and not catalogo[par].excluem, par
 
