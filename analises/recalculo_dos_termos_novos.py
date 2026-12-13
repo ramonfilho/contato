@@ -24,6 +24,11 @@ e os recálculos de seis publicações de Câmara voltaram com LockNotAvailable,
 Saída: uma linha JSON com as faixas lidas, as publicações achadas e as recalculadas.
 
 Uso: python analises/recalculo_dos_termos_novos.py estado.json [--pistas 3] [--para-em 120]
+
+Um lote por vez (13/12/2026): a opção --pistas só aceita 1, e cada chamada espera a vez na trava de
+contato/um_lote_por_vez.py, que vale também entre dois programas abertos no mesmo Mac. Em 12/12/2026 oito cadeias
+ao mesmo tempo levaram o banco a 16 conexões e ao reinício das 14:56. O texto acima que fala de vários
+trabalhadores, faixas paralelas ou pistas descreve a carga daquele dia, e hoje o programa anda uma chamada por vez.
 """
 from __future__ import annotations
 
@@ -37,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from recalculo_marcas_em_ondas import BANCO, MIGRACAO, invocar  # noqa: E402
+from recalculo_marcas_em_ondas import BANCO, MIGRACAO, invocar, um_lote_por_vez  # noqa: E402
 
 FILTRO = (r"(relacionamento\s+com\s+o|\mcrm\s+(parlamentar|legislativo)|demandas\s+parlamentares|"
           r"reposit[oó]rio\s+(de\s+proposi|legislativo)|banco\s+de\s+(proposi|leis)|acervo\s+legislativo|"
@@ -70,7 +75,7 @@ def dividir(de: int, ate: int | None) -> list[list]:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("estado")
-    p.add_argument("--pistas", type=int, default=3)
+    p.add_argument("--pistas", type=um_lote_por_vez.um_so, default=1)
     p.add_argument("--para-em", type=float, default=120)
     p.add_argument("--perfil", default="agentes")
     args = p.parse_args(argv)
