@@ -12,8 +12,14 @@ O que acontece, nesta ordem:
      no Keychain do Mac e não vence. Quando o perfil pedido em --perfil está com a sessão vencida, a conferência
      segue sozinha com o perfil agentes.
   2. Confere a CI da PR com o scripts/espera_ci.py e faz o squash merge, como o scripts/feature-finish.sh. A PR que já
-     entrou na linha principal pula este passo sozinha, e o --sem-merge recusa fazer o merge.
-  3. Espera a rodada do workflow Publicação do commit que entrou, consultando o gh a cada intervalo, e imprime o link.
+     entrou na linha principal pula este passo sozinha, e o --sem-merge recusa fazer o merge. Entre a CI verde e o
+     merge passa o porteiro (scripts/porteiro_leitores.py), desde 13/12/2026: ele espera quando outra publicação está
+     rodando, quando um leitor do Portal está no meio de uma rodada ou quando a próxima rodada cairia no trecho em que
+     a publicação troca o código. Antes disso quem publicava esperava, com o relógio, o minuto seguinte a uma rodada
+     (08, 23, 38 ou 53), até 15 minutos. Sem perfil da AWS o porteiro não lê nada e o merge não sai. O --sem-porteiro
+     volta ao que era: o merge sai na hora, e a janela fica por conta de quem rodou o comando.
+  3. Espera a rodada do workflow Publicação do commit que entrou, consultando o gh a cada 5 s, e imprime o link.
+     Quando ela termina verde, o programa escreve quantos segundos se passaram do comando até o código novo no ar.
   4. Lê no log da publicação quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha.
   5. Espera a primeira rodada do leitor carga-mapa-laco-pncp que começou depois da publicação e confere o resumo dela:
      0 falhas, nenhum erro, tempo abaixo de 600 s e o campo marca sem erro.
@@ -31,6 +37,7 @@ contagens, e o texto de erro passa por sem_segredo antes de sair.
 
 Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
           [--teto-ci 1800] [--teto-publicacao 900] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
+          [--sem-porteiro] [--teto-porteiro 900]
 """
 import argparse
 import json
@@ -40,6 +47,9 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import porteiro_leitores as porteiro  # noqa: E402
 
 CERTO, FALHOU, SEM_NUVEM = 0, 1, 2
 REPO = "ramonfilho/contato"
@@ -51,6 +61,9 @@ FUNCAO_LEITOR = "carga-mapa-laco-pncp"
 FUNCAO_MIGRACAO = "carga-mapa-migracao"
 GRUPO_DO_LEITOR = f"/aws/lambda/{FUNCAO_LEITOR}"
 LIMITE_DA_RODADA_MS = 600_000
+# A espera pela rodada de publicação consulta o gh de 5 em 5 s. Com os 20 s do --intervalo, o programa demorava até
+# 20 s para ver que a publicação tinha terminado. O --intervalo continua valendo para a espera da rodada do leitor.
+INTERVALO_DA_PUBLICACAO_S = 5
 # A tabela antiga compra saiu daqui em 10/12/2026, com a migração 0011, que a apaga.
 TABELAS = ("publicacao", "contrato_potencial", "progresso_da_leitura_por_data_e_fonte")
 NAO_ENCOLHEM = ("publicacao",)
@@ -120,7 +133,7 @@ def ms_de(instante):
 
 
 def le_pr(pr, repo, roda):
-    r = roda(["gh", "pr", "view", pr, "--repo", repo, "--json", "state,isDraft,mergeCommit,url,title"])
+    r = roda(["gh", "pr", "view", pr, "--repo", repo, "--json", "state,isDraft,mergeCommit,url,title,files"])
     try:
         dados = json.loads(r.stdout or "")
     except json.JSONDecodeError as e:
@@ -128,13 +141,16 @@ def le_pr(pr, repo, roda):
     return dados
 
 
-def faz_o_merge(pr, repo, teto_ci, intervalo, roda, dorme, escreve):
-    """CI verde pelo scripts/espera_ci.py e squash merge, os dois últimos passos do scripts/feature-finish.sh."""
+def faz_o_merge(pr, repo, teto_ci, intervalo, roda, dorme, escreve, antes_do_merge=None):
+    """CI verde pelo scripts/espera_ci.py e squash merge, os dois últimos passos do scripts/feature-finish.sh. O
+    antes_do_merge roda entre a CI verde e o merge: é onde o porteiro espera, e a falha dele segura o merge."""
     r = roda([sys.executable, ESPERA_CI, pr, "--repo", repo, "--workflow", "CI", "--teto", teto_ci])
     for linha in (r.stdout or "").splitlines():
         escreve(linha)
     if r.returncode != 0:
         raise Falha(f"A CI da PR {pr} não está verde (o espera_ci.py saiu com {r.returncode}), e o merge não saiu.")
+    if antes_do_merge:
+        antes_do_merge()
     r = roda(["gh", "pr", "merge", pr, "--repo", repo, "--squash"])
     if r.returncode != 0:
         raise Falha(f"O squash merge da PR {pr} falhou: {sem_segredo(r.stderr)[:300]}")
@@ -345,8 +361,9 @@ def compara_tabelas(antes, depois):
 # ---------------------------------------------------------------- o comando
 
 
-def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sleep, escreve=None):
-    """O programa inteiro. Devolve o código de saída."""
+def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sleep, escreve=None, relogio=time.time):
+    """O programa inteiro. Devolve o código de saída. O agora mede intervalos, e o relogio são os segundos desde
+    1970, que o porteiro compara com a hora das linhas do registro dos leitores."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("pr")
     p.add_argument("--repo", default=REPO)
@@ -358,9 +375,13 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("--teto-rodada", type=float, default=1800)
     p.add_argument("--intervalo", type=float, default=20)
     p.add_argument("--destruicoes-esperadas", type=int, default=0)
+    p.add_argument("--sem-porteiro", action="store_true",
+                   help="faz o merge sem conferir os leitores do Portal: a janela fica por conta de quem roda")
+    p.add_argument("--teto-porteiro", type=float, default=900)
     a = p.parse_args(argv)
     escreve = escreve or (lambda s: print(s, flush=True))
     link = None
+    comeco, tempos, fez_o_merge = agora(), {"ci": 0.0, "porteiro": 0.0}, False
     try:
         perfil = perfil_que_responde(a.perfil, a.regiao, roda, escreve)
         nuvem = perfil is not None
@@ -381,16 +402,45 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         elif pr.get("isDraft"):
             raise Falha(f"A PR {a.pr} está em rascunho. Tire do rascunho com gh pr ready {a.pr} e rode de novo.")
         else:
-            pr = faz_o_merge(a.pr, a.repo, a.teto_ci, a.intervalo, roda, dorme, escreve)
+            if not nuvem and not a.sem_porteiro:
+                raise Falha("O porteiro precisa ler os relógios e o registro dos leitores do Portal, e nenhum perfil "
+                            "da AWS respondeu. O merge não saiu. Confira o perfil com aws sts get-caller-identity "
+                            f"--profile {PERFIL_PADRAO} e rode de novo.")
+            com_imagem = porteiro.muda_a_imagem_das_fontes(
+                [f.get("path") for f in pr.get("files") or [] if isinstance(f, dict)])
+            antes_da_ci = agora()
+
+            def antes_do_merge():
+                tempos["ci"] = agora() - antes_da_ci
+                if a.sem_porteiro:
+                    escreve("O porteiro foi dispensado pelo --sem-porteiro: a janela entre as leituras do Portal fica "
+                            "por conta de quem rodou o comando.")
+                    return
+                fim = porteiro.FIM_CRITICO_COM_IMAGEM_S if com_imagem else porteiro.FIM_CRITICO_S
+                if com_imagem:
+                    escreve("A PR mexe em arquivo que entra na imagem das fontes. A publicação monta a imagem, e o "
+                            f"porteiro conta o trecho da troca do código até {fim} s depois do merge.")
+                try:
+                    tempos["porteiro"] = porteiro.espera_caminho_livre(perfil, a.regiao, a.repo, fim, a.teto_porteiro,
+                                                                       roda, relogio, dorme, escreve)
+                except porteiro.Travado as e:
+                    raise Falha(str(e)) from e
+
+            pr = faz_o_merge(a.pr, a.repo, a.teto_ci, a.intervalo, roda, dorme, escreve, antes_do_merge)
+            fez_o_merge = True
             escreve(f"A PR {a.pr} entrou na linha principal por squash merge.")
         commit = (pr.get("mergeCommit") or {}).get("oid")
         if not commit:
             raise Falha(f"O GitHub não informou o commit da PR {a.pr} na linha principal.")
 
-        rodada = espera_publicacao(commit, a.repo, a.teto_publicacao, a.intervalo, roda, agora, dorme, escreve)
+        rodada = espera_publicacao(commit, a.repo, a.teto_publicacao, min(a.intervalo, INTERVALO_DA_PUBLICACAO_S),
+                                   roda, agora, dorme, escreve)
         link = rodada.get("url")
         if rodada.get("conclusion") != "success":
             raise Falha(f"A publicação do commit {commit[:7]} terminou em {rodada.get('conclusion')}.")
+        if fez_o_merge:
+            escreve(f"O código novo está no ar: do comando ao fim da publicação foram {agora() - comeco:.0f} s, dos "
+                    f"quais {tempos['ci']:.0f} s de espera da CI e {tempos['porteiro']:.0f} s de espera do porteiro.")
         plano = le_plano(rodada.get("databaseId"), a.repo, roda)
         if plano["sem_mudanca"]:
             escreve("O Terraform não achou nada para mudar.")

@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch publicacao-mais-rapida)
+
+- O trabalho da publicação (`.github/workflows/publica.yml`) roda numa máquina arm64 do GitHub, e a imagem das fontes é
+  montada sem emulação. Na rodada de medição 49138132605 a montagem levou 50 s. Com emulação ela levou de 270 a 452 s
+  nas 8 publicações verdes de 12/12/2026 que montaram a imagem.
+- O `scripts/publica.py` ganha o porteiro (`scripts/porteiro_leitores.py`) entre a CI verde e o merge. Ele lê os
+  relógios ligados da carga e o registro de cada leitor, e só espera quando há rodada em andamento, rodada prevista
+  para o trecho da troca do código ou outra publicação rodando. A regra seguida à mão (publicar no minuto seguinte a
+  uma rodada do leitor) fazia esperar até 15 minutos. Sem perfil da AWS o merge não sai, e o `--sem-porteiro` volta ao
+  comportamento anterior.
+- O `scripts/publica.py` consulta a rodada de publicação de 5 em 5 s (eram 20) e escreve quantos segundos se passaram
+  do comando até o código novo no ar, com a parte da CI e a do porteiro.
+
 ## Sem tag, 13/12/2026 (branch banco-teto-conexoes-e-alarme-memoria)
 
 - A carga feita à mão roda um lote por vez: os quatro programas de ondas de `analises/` só aceitam 1 na opção de
