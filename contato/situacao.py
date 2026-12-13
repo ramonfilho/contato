@@ -59,10 +59,18 @@ A classificação do contrato (12/12/2026). Parte dos contratos teve o objeto li
 tabela classificacao_do_contrato_potencial (migração 0021), uma linha por publicação, produto e termo. A consulta lê a
 linha do mesmo termo que marca o contrato hoje, e só no contrato: a compra aberta segue valendo como
 "comprando_agora" com qualquer classificação. O que cada resposta da leitura faz com o contrato:
-1- em dúvida (em_duvida = 1, com qualquer palpite): o contrato não define a situação, e por isso o órgão continua na
-   lista alvo até a classificação final regravar a linha (decisão 973 do registro do Escritório). Ele volta ao lado,
-   em contrato_em_duvida, com o palpite e a situação do próprio contrato, vencido ou não. A dúvida não é critério de
-   prioridade baixa.
+1- em dúvida (em_duvida = 1, com qualquer palpite): o contrato passa pelos mesmos filtros de data de qualquer
+   contrato e leva a anotação de dúvida junto. Palavras do Ramon, 13/12/2026: "Contrato em dúvida que já venceu é
+   contrato. Temos filtros de condições para isso: vencendo (120d), vencido, ordem de compra, etc., vamos usar eles.
+   Mas se é dúvida dúvida mesmo, então entra na tabela como dúvida, uai." O que venceu, foi cancelado ou rescindido
+   conta para "contrato_vencido", e o que acaba em até 120 dias conta para "vence"
+   (SITUACOES_QUE_O_CONTRATO_EM_DUVIDA_DEFINE). O que vale por mais de 120 dias é a dúvida de fato: ele não conta
+   para "tem", porque isso tiraria o órgão da lista alvo antes da classificação final (decisão 973 do registro do
+   Escritório: "E o modelo em dúvida continua na lista alvo até ser classificado."). Todo contrato em dúvida volta ao
+   lado, em contrato_em_duvida, com o palpite e a situação do próprio contrato, e entra na conta contratos_em_duvida.
+   A linha com situação "vence" ou "contrato_vencido" e sem evidência tem a explicação nessa lista. A dúvida vale
+   igual com qualquer palpite e com qualquer rótulo do termo, não é critério de prioridade baixa, e o empenho em
+   dúvida passa pelos mesmos filtros, como todo empenho.
 2- modulo e servico_de_pessoas, sem dúvida: o contrato não define a situação e, enquanto vale, vira critério de
    prioridade baixa com o rótulo da leitura, qualquer que seja o rótulo do termo (decisões 898 e 965). Vencido,
    cancelado ou rescindido, sai da conta, como o contrato de rótulo de termo.
@@ -108,10 +116,14 @@ EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
 CLASSIFICACOES_DE_PRIORIDADE_BAIXA = ("modulo", "servico_de_pessoas")
 CLASSIFICACOES_QUE_NAO_CONTAM = ("fora",)
 # O grupo de cada publicação dentro da linha: a que define a situação, a que vira critério de prioridade baixa e o
-# contrato em dúvida, que não define nada e mantém o órgão na lista alvo até a classificação final (decisão 973).
+# contrato em dúvida, que nunca conta como tem (TEM) e mantém o órgão na lista alvo até a classificação final (decisão 973).
 GRUPO_DA_SITUACAO = "situacao"
 GRUPO_DE_PRIORIDADE_BAIXA = "prioridade_baixa"
 GRUPO_EM_DUVIDA = "em_duvida"
+# As situações que o contrato em dúvida define na linha, pelos mesmos filtros de data de qualquer contrato (Ramon,
+# 13/12/2026: "Contrato em dúvida que já venceu é contrato."). TEM fica de fora: o contrato em dúvida que vale por
+# mais de 120 dias entra só como dúvida, e o órgão continua na lista alvo.
+SITUACOES_QUE_O_CONTRATO_EM_DUVIDA_DEFINE = (VENCE, CONTRATO_VENCIDO)
 ORIGEM_NO_TERMO = "termo"
 ORIGEM_NA_CLASSIFICACAO = "classificacao"
 # A compra que a fonte suspendeu, revogou ou anulou não está comprando agora (regra de 09/12/2026). No Portal o campo é
@@ -158,7 +170,8 @@ _FIM = "GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigenci
 _COMPRA_PARADA = ("(p.cancelada = 1 OR LOWER(BTRIM(COALESCE(p.situacao, ''))) IN ("
                   + ", ".join(f"'{nome}'" for nome in SITUACOES_DE_COMPRA_PARADA) + "))")
 # ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade
-# baixa. _ENTRA tira da evidência o contrato de prioridade baixa que já venceu (a ordem 4).
+# baixa e no contrato em dúvida que vale por mais de 120 dias. _ENTRA tira da evidência o contrato de prioridade
+# baixa que já venceu (a ordem 4).
 _ORDEM_DO_DOCUMENTO = f"""CASE
       WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(p.rescindido, 0) = 1) THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
@@ -186,6 +199,12 @@ _ROTULO = (f"CASE WHEN {_EM_DUVIDA} THEN NULL WHEN {_BAIXA_PELA_LEITURA} THEN c.
            f"WHEN {_BAIXA_PELO_TERMO} THEN m.evidencia END")
 _ORIGEM_DO_ROTULO = (f"CASE WHEN {_EM_DUVIDA} THEN NULL WHEN {_BAIXA_PELA_LEITURA} THEN '{ORIGEM_NA_CLASSIFICACAO}' "
                      f"WHEN {_BAIXA_PELO_TERMO} THEN '{ORIGEM_NO_TERMO}' END")
+# A ordem que a linha usa. O contrato em dúvida entra nela quando o filtro de data o põe em VENCE ou em
+# CONTRATO_VENCIDO, e o grupo dele continua sendo o da dúvida, que é a anotação que ele leva junto.
+_ORDENS_DA_DUVIDA = ", ".join(str(ordem) for ordem, nome in _COM_EVIDENCIA.items()
+                              if nome in SITUACOES_QUE_O_CONTRATO_EM_DUVIDA_DEFINE)
+_ORDEM_NA_LINHA = (f"CASE WHEN {_GRUPO} = '{GRUPO_DA_SITUACAO}' "
+                   f"OR ({_EM_DUVIDA} AND {_ORDEM_DO_DOCUMENTO} IN ({_ORDENS_DA_DUVIDA})) THEN {_ORDEM_DO_DOCUMENTO} END")
 _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia AS tipo_de_evidencia, p.fonte,
     p.chave_origem, p.etapa, p.tipo AS tipo_do_documento, p.cnpj_orgao AS cnpj_de_quem_assinou, p.orgao AS quem_assinou,
     p.unidade AS unidade_que_assinou, a.tipo AS tipo_de_quem_assinou, p.objeto, p.valor_estimado, p.valor_final,
@@ -194,9 +213,9 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     p.link_fonte, p.situacao AS situacao_na_fonte, c.classificacao AS classificacao_do_contrato,
     (c.em_duvida = 1) AS classificacao_em_duvida, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_GRUPO} AS grupo,
     {_ROTULO} AS rotulo, {_ORIGEM_DO_ROTULO} AS origem_do_rotulo,
-    CASE WHEN {_GRUPO} = '{GRUPO_DA_SITUACAO}' THEN {_ORDEM_DO_DOCUMENTO} END AS ordem"""
+    {_ORDEM_NA_LINHA} AS ordem"""
 # Sai da evidência o contrato lido como fora do produto e o contrato de prioridade baixa que já venceu (a ordem 4). O
-# contrato em dúvida fica, vencido ou não, porque a dúvida ainda não disse o que ele é.
+# contrato em dúvida fica, vencido ou não: o vencido conta como contrato vencido, com a anotação de dúvida.
 _ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
           f"AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)")
 # A classificação entra pelo mesmo termo que marca o contrato hoje. A lida por outro termo fica guardada e não entra,
@@ -339,7 +358,9 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     Os sete filtros são opcionais e somam: produto, situacao, tipo_de_orgao, cnpj, ibge (a cidade), uf e
     prioridade_baixa (true traz só a linha com o critério, false só a sem ele). depois_de é o campo proxima da página
     anterior, e limite é o tamanho da página (100 quando não vem, 500 no máximo). Cada linha traz até 5 evidências, da
-    que define a situação para as demais, e até 5 contratos do critério de prioridade baixa, com a contagem de cada grupo ao lado.
+    que define a situação para as demais, até 5 contratos do critério de prioridade baixa e até 5 contratos em
+    dúvida, com a contagem de cada grupo ao lado. O contrato em dúvida que vence em até 120 dias ou já venceu define a
+    situação da linha e fica na lista contrato_em_duvida, com situacao_do_contrato dizendo qual das duas.
     agora e pares são trocados no teste: a hora de Brasília e os pares do catálogo quando não vêm."""
     produto = conferir_produto(produto)
     if situacao is not None and situacao not in SITUACOES:
@@ -401,7 +422,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
                 criterios.setdefault(chave, []).append({
                     "rotulo": achada["rotulo"], "origem_do_rotulo": achada["origem_do_rotulo"],
                     "situacao_do_contrato": do_contrato, **item})
-            elif achada["grupo"] == GRUPO_EM_DUVIDA:  # não define a situação, e o órgão continua na lista alvo
+            elif achada["grupo"] == GRUPO_EM_DUVIDA:  # nunca conta como TEM, e o órgão continua na lista alvo
                 duvidas.setdefault(chave, []).append({"situacao_do_contrato": do_contrato, **item})
             else:
                 item["situacao"] = _COM_EVIDENCIA.get(achada["ordem"])  # None na compra que já fechou ou parou na fonte

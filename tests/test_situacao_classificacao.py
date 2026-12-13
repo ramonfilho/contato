@@ -2,7 +2,9 @@
 
 Cada teste grava um contrato marcado pelo termo, grava a classificação dele pela mesma função que a nuvem usa
 (contato/classificacao_do_contrato.py) e confere o que a consulta da situação faz com o contrato. As regras:
-1- em dúvida, o contrato não define a situação e o órgão continua na lista alvo (decisão 973).
+1- em dúvida, o contrato passa pelos filtros de data de qualquer contrato e leva a dúvida junto: o que venceu conta
+   como contrato vencido, o que acaba em até 120 dias conta como vence, e o que vale por mais tempo entra só como
+   dúvida, sem contar como "tem", e o órgão continua na lista alvo (decisão 973 e a frase do Ramon de 13/12/2026).
 2- modulo e servico_de_pessoas, sem dúvida, deixam o órgão no alvo com o critério de prioridade baixa (898 e 965).
 3- fora, sem dúvida, tira o contrato da linha (931 e 976).
 4- produto_nosso, sem dúvida, e o contrato sem classificação seguem o rótulo do termo, como antes da tabela.
@@ -18,6 +20,7 @@ from tests.test_situacao import (AGORA, OBJETO_DO_ROTULO, PARES, cnpj, com_a_lis
 
 VALE = {"vigencia_fim": "2027-12-31"}       # o contrato vale por mais de 120 dias: sozinho, daria "tem"
 VENCEU = {"vigencia_fim": "2026-10-01"}     # o contrato acabou antes do dia do teste
+VENCE_LOGO = {"vigencia_fim": "2027-02-01"}  # o contrato acaba 54 dias depois do dia do teste: sozinho, daria "vence"
 COMPRA_ABERTA = {"etapa": "compra", "encerra_em": "2026-12-20T18:00:00-03:00"}
 
 
@@ -67,14 +70,81 @@ def test_o_contrato_em_duvida_nao_define_a_situacao_e_o_orgao_continua_na_lista(
             em_duvida["situacao_do_contrato"]) == (contrato["chave_origem"], palpite, True, situacao.TEM)
 
 
-def test_o_contrato_em_duvida_que_ja_venceu_continua_listado_e_nao_vira_contrato_vencido(con):
+@pytest.mark.parametrize("palpite", classificacao_do_contrato.CLASSIFICACOES)
+def test_o_contrato_em_duvida_que_ja_venceu_conta_como_contrato_vencido_e_leva_a_duvida(con, palpite):
     contrato = pub(2, 1, **VENCEU)
     publicacao.gravar(con, [contrato])
     ler_o_periodo(con)
+    classifica(con, contrato, palpite, em_duvida=True)
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
+    assert da_camara["evidencia"] == [] and da_camara["so_compra_que_ja_fechou"] is False
+    em_duvida = da_camara["contrato_em_duvida"][0]
+    assert (em_duvida["chave_origem"], em_duvida["classificacao_do_contrato"], em_duvida["classificacao_em_duvida"],
+            em_duvida["situacao_do_contrato"]) == (contrato["chave_origem"], palpite, True, situacao.CONTRATO_VENCIDO)
+    assert linha(con, 2, situacao=situacao.CONTRATO_VENCIDO)["contratos_em_duvida"] == 1   # o filtro que já existia
+    assert consultar(con, cnpj=cnpj(2), situacao=situacao.SEM_EVIDENCIA)["linhas"] == []
+
+
+def test_o_contrato_em_duvida_que_acaba_em_ate_120_dias_conta_como_vence(con):
+    contrato = pub(2, 1, **VENCE_LOGO)
+    publicacao.gravar(con, [contrato])
+    ler_o_periodo(con)
+    classifica(con, contrato, "produto_nosso", em_duvida=True)
+    da_camara = linha(con, 2, situacao=situacao.VENCE)
+    assert da_camara["situacao"] == situacao.VENCE and contas(da_camara) == (0, 0, 1)
+    em_duvida = da_camara["contrato_em_duvida"][0]
+    assert (em_duvida["classificacao_em_duvida"], em_duvida["situacao_do_contrato"]) == (True, situacao.VENCE)
+
+
+def test_o_contrato_em_duvida_cancelado_conta_como_contrato_vencido(con):
+    contrato = pub(2, 1, cancelada=1, **VALE)
+    publicacao.gravar(con, [contrato])
     classifica(con, contrato, "produto_nosso", em_duvida=True)
     da_camara = linha(con, 2)
-    assert da_camara["situacao"] == situacao.SEM_EVIDENCIA and contas(da_camara) == (0, 0, 1)
+    assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
     assert da_camara["contrato_em_duvida"][0]["situacao_do_contrato"] == situacao.CONTRATO_VENCIDO
+
+
+def test_o_empenho_em_duvida_passa_pelos_mesmos_filtros(con):
+    vencido, valendo = pub(2, 1, tipo="Empenho", **VENCEU), pub(12, 1, tipo="Empenho", **VALE)
+    publicacao.gravar(con, [vencido, valendo])
+    ler_o_periodo(con)
+    classifica(con, vencido, "produto_nosso", em_duvida=True)
+    classifica(con, valendo, "produto_nosso", em_duvida=True)
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
+    assert da_camara["contrato_em_duvida"][0]["tipo_do_documento"] == "Empenho"
+    da_outra = linha(con, 12)                       # o que vale por mais de 120 dias entra só como dúvida
+    assert da_outra["situacao"] == situacao.SEM_EVIDENCIA and contas(da_outra) == (0, 0, 1)
+
+
+def test_a_duvida_vale_igual_no_contrato_de_rotulo_de_termo_que_ja_venceu(con):
+    contrato = pub(2, 1, objeto=OBJETO_DO_ROTULO["pacote"], **VENCEU)
+    publicacao.gravar(con, [contrato])
+    ler_o_periodo(con)
+    sem_leitura = linha(con, 2)                     # sem a dúvida, o contrato de pacote que venceu sai da conta
+    assert sem_leitura["situacao"] == situacao.SEM_EVIDENCIA and contas(sem_leitura) == (0, 0, 0)
+    classifica(con, contrato, "modulo", em_duvida=True)
+    da_camara = linha(con, 2)
+    assert da_camara["situacao"] == situacao.CONTRATO_VENCIDO and contas(da_camara) == (0, 0, 1)
+    assert da_camara["criterio_de_prioridade_baixa"] == []
+
+
+def test_a_linha_escolhe_entre_o_contrato_em_duvida_e_os_outros_pela_mesma_ordem(con):
+    """Ao lado da dúvida vencida: o contrato específico dá tem, a dúvida que vence dá vence, e a compra aberta dá
+    comprando agora."""
+    vencidos = [pub(orgao, 1, **VENCEU) for orgao in (2, 12, 22)]
+    especifico, vence_logo, compra = pub(2, 2, **VALE), pub(12, 2, **VENCE_LOGO), pub(22, 2, **COMPRA_ABERTA)
+    publicacao.gravar(con, [*vencidos, especifico, vence_logo, compra])
+    for em_duvida in (*vencidos, vence_logo):
+        classifica(con, em_duvida, "produto_nosso", em_duvida=True)
+    com_especifico, com_duvida_que_vence, com_compra = linha(con, 2), linha(con, 12), linha(con, 22)
+    assert com_especifico["situacao"] == situacao.TEM and contas(com_especifico) == (1, 0, 1)
+    assert com_duvida_que_vence["situacao"] == situacao.VENCE and contas(com_duvida_que_vence) == (0, 0, 2)
+    assert [item["situacao_do_contrato"] for item in com_duvida_que_vence["contrato_em_duvida"]] == [
+        situacao.VENCE, situacao.CONTRATO_VENCIDO]
+    assert com_compra["situacao"] == situacao.COMPRANDO_AGORA and contas(com_compra) == (1, 0, 1)
 
 
 def test_a_duvida_no_contrato_de_rotulo_de_termo_nao_vira_criterio_de_prioridade_baixa(con):
@@ -204,3 +274,16 @@ def test_a_contagem_soma_os_orgaos_com_contrato_em_duvida(con):
                        if (item["produto"], item["tipo_de_orgao"]) == ("ouvidoria", "camara"))
     assert das_camaras["orgaos"] == 3 and das_camaras["por_situacao"][situacao.SEM_EVIDENCIA] == 3
     assert das_camaras["com_criterio_de_prioridade_baixa"] == 1 and das_camaras["com_contrato_em_duvida"] == 1
+
+
+def test_a_contagem_poe_o_contrato_em_duvida_vencido_em_contrato_vencido(con):
+    vencido, valendo = pub(2, 1, **VENCEU), pub(12, 1, **VALE)
+    publicacao.gravar(con, [vencido, valendo])
+    ler_o_periodo(con)
+    classifica(con, vencido, "produto_nosso", em_duvida=True)
+    classifica(con, valendo, "produto_nosso", em_duvida=True)
+    contagem = situacao.contar(con, agora=AGORA, pares=PARES)
+    das_camaras = next(item for item in contagem["por_produto_e_tipo_de_orgao"]
+                       if (item["produto"], item["tipo_de_orgao"]) == ("ouvidoria", "camara"))
+    assert das_camaras["por_situacao"][situacao.CONTRATO_VENCIDO] == 1
+    assert das_camaras["por_situacao"][situacao.SEM_EVIDENCIA] == 2 and das_camaras["com_contrato_em_duvida"] == 2
