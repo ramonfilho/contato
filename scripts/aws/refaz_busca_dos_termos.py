@@ -10,16 +10,19 @@ trabalho, --exige-fim.
 O que acontece: cada chamada manda {"op": "refazer_busca_dos_termos"} para a função, sem argumento, e espera a
 resposta antes de mandar a seguinte. Nunca há duas chamadas ao mesmo tempo, e a linha de comando da AWS não repete a
 chamada sozinha (AWS_MAX_ATTEMPTS=1), porque o banco é pequeno e a busca usa uma conexão só. Com o catálogo igual ao
-da última busca completa, a função responde na primeira chamada que nada mudou. Com o catálogo novo, cada chamada
-passa os lotes que cabem no limite da função e guarda no banco o ponto em que parou, e a chamada seguinte continua
-dali.
+da última busca completa, a função responde na primeira chamada que nada mudou. Com o catálogo novo, a função refaz
+a busca só nas publicações cujo objeto traz um termo que mudou (o caminho curto), ou na base inteira quando o banco
+ainda não guarda o retrato do catálogo buscado. Cada chamada passa as fatias que cabem no limite da função e guarda
+no banco o ponto em que parou, e a chamada seguinte continua dali.
 Saída: 0 quando a busca chegou ao fim ou quando nada mudou. 0 também quando o teto de chamadas acabou sem --exige-fim,
 porque a rodada seguinte continua do ponto guardado. 1 quando a função não respondeu com ok, quando uma chamada não
-leu nada e não chegou ao fim, ou quando o teto acabou com --exige-fim. Nesse último caso o ponto fica guardado, e a
+andou nenhuma fatia e não chegou ao fim, ou quando o teto acabou com --exige-fim. Nesse último caso o ponto fica guardado, e a
 publicação seguinte continua dali.
 
-O tamanho: em 12/12/2026 a busca feita à mão andou a umas 300 publicações por segundo. Cada chamada tem 240 segundos
-úteis, e a base de 2,22 milhões de publicações pede cerca de 31 chamadas. O workflow dá 45, em cinco rodadas de 9.
+O tamanho: para os termos que mudaram em 13/12/2026 a varredura do caminho curto mediu 134 segundos de banco e
+achou 8.311 publicações para refazer, o que cabe em uma ou duas chamadas. A base inteira é a reserva: em 12/12/2026 a busca feita à mão andou a umas 300 publicações
+por segundo, cada chamada tem 240 segundos úteis, e as 2,22 milhões de publicações pedem cerca de 31 chamadas. O
+workflow dá 45, em cinco rodadas de 9.
 
 Uso: python3 scripts/aws/refaz_busca_dos_termos.py --funcao carga-mapa-migracao --chamadas 9 --exige-fim
 """
@@ -67,19 +70,20 @@ def roda(chama, chamadas: int, exige_fim: bool, escreve=print) -> int:
             return TERMINOU
         lidas, gravados, fim = int(resultado.get("publicacoes") or 0), int(resultado.get("marcas") or 0), resultado.get("fim")
         publicacoes, achados = publicacoes + lidas, achados + gravados
-        escreve(f"chamada {numero}: {lidas} publicações lidas, {gravados} achados gravados, fim {fim}")
+        escreve(f"chamada {numero}, caminho {resultado.get('caminho')}: {lidas} publicações refeitas, "
+                f"{gravados} achados gravados, fim {fim}")
         if fim is True:
-            escreve(f"a busca dos termos chegou ao fim: {publicacoes} publicações lidas e {achados} achados gravados "
+            escreve(f"a busca dos termos chegou ao fim: {publicacoes} publicações refeitas e {achados} achados gravados "
                     f"nesta rodada, em {numero} chamadas")
             return TERMINOU
-        if lidas == 0:
-            escreve("::error::a chamada não leu publicação nenhuma e a busca não chegou ao fim")
+        if not resultado.get("andou", lidas > 0):
+            escreve("::error::a chamada não andou nenhuma fatia e a busca não chegou ao fim")
             return FALHOU
     if exige_fim:
         escreve(f"::error::a busca dos termos não chegou ao fim em {chamadas} chamadas desta rodada. O ponto em que "
                 "ela parou está guardado no banco, e a publicação seguinte continua dali")
         return FALHOU
-    escreve(f"::notice::a busca dos termos leu {publicacoes} publicações em {chamadas} chamadas e continua na rodada "
+    escreve(f"::notice::a busca dos termos refez {publicacoes} publicações em {chamadas} chamadas e continua na rodada "
             "seguinte, do ponto guardado no banco")
     return TERMINOU
 

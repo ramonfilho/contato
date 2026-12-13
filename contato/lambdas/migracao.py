@@ -21,10 +21,13 @@ O que acontece:
           Com so_copiadas true, a rodada passa só pelas compras copiadas da tabela antiga que nenhum leitor
           regravou (migração 0010), e a marca das outras publicações fica como está.
   refazer_busca_dos_termos  refaz a mesma busca só quando o catálogo de termos do pacote é outro
-          (contato.marca.refazer_se_o_catalogo_mudou). A impressão do catálogo já buscado e o ponto em que a
-          busca parou ficam no banco, e por isso a operação não recebe argumento: com o catálogo igual ela não lê
-          nem grava nada, e com o catálogo novo ela continua de onde parou, um lote de 2.000 por vez, numa
-          conexão só, até um minuto antes do limite da função. O workflow da publicação a chama depois da
+          (contato.marca.refazer_se_o_catalogo_mudou). A impressão e o retrato do catálogo já buscado e o ponto
+          em que a busca parou ficam no banco, e por isso a operação não recebe argumento. Com o catálogo igual
+          ela não lê nem grava nada. Com o catálogo novo ela descobre os termos que mudaram e refaz a busca só
+          nas publicações cujo objeto traz um deles (o caminho curto, em fatias de 3.000 páginas da tabela). Sem
+          o retrato guardado, que é o caso da primeira vez, ela passa a base inteira, um lote de 2.000 por vez.
+          Nos dois caminhos ela usa uma conexão só, continua de onde parou e para de abrir fatia um minuto
+          antes do limite da função. O workflow da publicação a chama depois da
           carregar_classificacao e repete até fim vir true (scripts/aws/refaz_busca_dos_termos.py).
   carregar_classificacao  grava na tabela classificacao_do_contrato_potencial as respostas da leitura grande dos
           agentes de 12/12/2026, que vão no pacote (contato.classificacao_do_contrato.carregar_passada_grande), um
@@ -54,6 +57,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 OPERACOES = ("estado", "migrar", "recalcular_marcas", "papel_de_consulta", "carregar_classificacao",
              "refazer_busca_dos_termos")
 MARGEM_DO_RECALCULO_MS = 60_000  # o recálculo para de abrir lote quando falta um minuto para o limite da função
+MARGEM_DO_FECHO_MS = 120_000  # o fecho da busca curta é uma consulta só na tabela inteira, e pede dois minutos
 PASTA = db.PASTA_MIGRACOES
 PAPEL_RESTRITO = "contato_lambda"
 SCRIPT_DO_SEGREDO = "scripts/aws/segredo_migracao.sh"
@@ -145,11 +149,11 @@ def recalcular_marcas(instancia: str, depois_de: list[str] | None, maximo: int |
         con.close()
 
 
-def refazer_busca_dos_termos(instancia: str, tem_tempo) -> dict:
+def refazer_busca_dos_termos(instancia: str, tem_tempo, tem_tempo_do_fecho=None) -> dict:
     """Refaz a busca dos termos nas publicações já gravadas quando o catálogo do pacote mudou, com o usuário dono."""
     con = db.conectar(instancia, _url_do_dono(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
     try:
-        resultado = marca.refazer_se_o_catalogo_mudou(con, tem_tempo=tem_tempo)
+        resultado = marca.refazer_se_o_catalogo_mudou(con, tem_tempo=tem_tempo, tem_tempo_do_fecho=tem_tempo_do_fecho)
         return {**resultado, "versao": db.versao_atual(con), "usuario": _usuario(con)}
     finally:
         con.close()
@@ -241,10 +245,11 @@ def handler(evento: object, contexto: object = None) -> dict:
             _so_estes(op, argumentos, ())
             restante = getattr(contexto, "get_remaining_time_in_millis", None)
             resultado = refazer_busca_dos_termos(
-                instancia, lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS)
-            print(f"[contato-migracao] busca dos termos: catalogo mudou {resultado['mudou']}, "
-                  f"{resultado['publicacoes']} publicacoes, {resultado['marcas']} achados, fim {resultado['fim']}",
-                  flush=True)
+                instancia, lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS,
+                lambda: restante is None or restante() > MARGEM_DO_FECHO_MS)
+            print(f"[contato-migracao] busca dos termos: catalogo mudou {resultado['mudou']}, caminho "
+                  f"{resultado['caminho']}, {resultado['publicacoes']} publicacoes, {resultado['marcas']} achados, "
+                  f"fim {resultado['fim']}", flush=True)
             return ok(op, resultado)
         if op == "recalcular_marcas":
             _so_estes(op, argumentos, ("depois_de", "maximo", "so_copiadas"))
