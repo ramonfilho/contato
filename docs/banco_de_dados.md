@@ -547,7 +547,7 @@ VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'espec
 | `classificada_por` | TEXT | Quem classificou | `agente-haiku` | obrigatório, em letras minúsculas, números, hífen e sublinhado |
 | `classificada_em` | TEXT | Quando a linha foi gravada pela última vez | `2026-12-12T16:30:00-03:00` | data e hora, obrigatório |
 | `versao_do_criterio` | TEXT | A versão do texto do critério que valia na leitura (a constante `VERSAO` de `contato/criterio_da_classificacao.py`, migração 0022) | `2026-12-13` | obrigatório, uma data com ponto e número opcionais, e a gravação só aceita versão que está no arquivo do critério |
-| `origem` | TEXT | De onde a resposta veio (migração 0022) | `passada_grande` | obrigatório, em letras minúsculas, números e sublinhado. A carga da leitura grande usa `passada_grande`, `passada_grande_com_a_decisao_982` e `releitura_das_duvidas` |
+| `origem` | TEXT | De onde a resposta veio (migração 0022) | `passada_grande` | obrigatório, em letras minúsculas, números e sublinhado. A carga da leitura grande usa `passada_grande`, `passada_grande_com_a_decisao_982` e `releitura_das_duvidas`, e a leva grande de 13/12/2026 entra com as mesmas origens |
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, lido_em, atualizado_em)

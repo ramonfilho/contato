@@ -205,7 +205,16 @@ dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa
    `carregar_passada_grande`, em `contato/classificacao_do_contrato.py`, em lotes de 500, um por vez, sem regravar a
    linha que já existe. Na nuvem ela roda pela operação `carregar_classificacao` da função da migração
    (`contato/lambdas/migracao.py`), que o workflow da publicação chama por último, e ninguém a roda do Mac (o programa
-   que enviava a carga do Mac saiu do repositório). No mesmo dia o catálogo `instancias/produtos.toml` ganhou os 8 termos
+   que enviava a carga do Mac saiu do repositório). Desde a leva grande de 13/12/2026 a operação roda
+   `carregar_respostas_dos_agentes`, do mesmo arquivo de código, que lê a leitura grande e também o arquivo opcional
+   `classificacao_da_leva_grande_2026-12-13.jsonl`, da mesma pasta do pacote: os pares que a fila da leitura ainda
+   devolvia sem resposta (6.984 na exportação de 13/12/2026), lidos por agentes na assinatura com o mesmo roteiro, o
+   critério `2026-12-13` e a origem `passada_grande`. Todos os arquivos presentes são conferidos antes da primeira
+   gravação, o opcional que não está no pacote é pulado e sai em `arquivos_ausentes`, e a gravação continua sem regravar
+   linha, então a resposta da pessoa (`pessoa_com_modelo_forte`) fica como está e o par que aparece nos dois arquivos
+   fica com a resposta da leitura grande. Quem monta o arquivo da leva é o mesmo `monta_carga.py`, com
+   `--leva <pasta saida> --entrada <pasta entrada>`, a partir da pasta de lotes que fica fora do repositório, e os
+   testes são `tests/test_carga_da_classificacao.py` e `tests/test_monta_carga_da_leva.py`. No mesmo dia o catálogo `instancias/produtos.toml` ganhou os 8 termos
    largos da leitura grande que faltavam, e 9 termos que só casavam com palavra acompanhante passaram a casar largos,
    para a busca diária achar os mesmos contratos suspeitos da leitura grande. Os 10 termos da leitura grande que o
    catálogo guardava como `nao_entra` voltaram a valer em 13/12/2026, por decisão do Ramon ("Nada a ver. Pode manter."):
@@ -658,6 +667,11 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     isso. Ler o objeto inteiro pede versão nova do texto.
     A lista dos contratos em dúvida para a pessoa resolver com o modelo forte dela é outra peça, e nada soma o gasto
     dos trabalhos de um mesmo mês.
+28. **O arquivo da leva grande de 13/12/2026 no pacote.** A carga das respostas dos agentes já lê o segundo arquivo
+   (lista 1.3, item 7), mas o arquivo `classificacao_da_leva_grande_2026-12-13.jsonl` ainda não está em `contato/dados/`: os
+   agentes estavam lendo os 24 lotes em 13/12/2026. Enquanto ele não entra, a carga grava só a leitura grande e
+   responde o nome dele em `arquivos_ausentes`, e o teste do conteúdo dele fica pulado. Ele entra por um commit de
+   quem montar, com `monta_carga.py --leva`, e passa a valer na publicação seguinte.
 
 ## 3. Como o teste segura este documento
 

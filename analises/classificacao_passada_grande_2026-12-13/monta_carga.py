@@ -18,11 +18,31 @@ Saída: contato/dados/classificacao_da_passada_grande_2026-12-12.jsonl, uma linh
 e termo, e a contagem na tela. O programa não lê nem escreve banco nenhum.
 
     python3 analises/classificacao_passada_grande_2026-12-13/monta_carga.py <pasta lotes_agente> <pasta duvidas>
+
+A leva grande de 13/12/2026 (--leva): os pares que a fila da leitura ainda devolvia sem resposta, lidos por agentes na
+assinatura com o mesmo roteiro e o critério 2026-12-13.
+Entrada: a pasta saida/ da leva, fora do repositório, com um lote_NN.jsonl por lote (uma linha por par, com id,
+modelo, categoria, motivo e, quando em dúvida, "duvida": true). Com --entrada, também a pasta entrada/ dos mesmos
+lotes, só para a conferência. As duas pastas são só lidas.
+O que acontece:
+1- cada resposta passa pelas regras 2 e 3 acima, sem releitura: a dúvida do curso sobre tarefa feita com IA sai pela
+   decisão 982 e o resto fica como o agente respondeu, com a origem passada_grande, a mesma das 7.609.
+2- com --entrada, o id que está na resposta e não está na entrada derruba o montador. O par da entrada que ficou sem
+   resposta também derruba, a não ser com --parcial, que monta o arquivo só com o que foi respondido e conta a falta.
+3- o par que já está no arquivo da leitura grande sai da leva e é contado, porque a carga nunca regrava linha.
+4- o arquivo é gravado ao lado do destino, conferido pela mesma regra da carga
+   (contato.classificacao_do_contrato.linhas_da_passada_grande) e só então troca de nome.
+Saída: contato/dados/classificacao_da_leva_grande_2026-12-13.jsonl, no mesmo formato do arquivo da leitura grande, e a
+contagem na tela. Ele não entra no repositório por este programa: quem monta faz o commit.
+
+    python3 analises/classificacao_passada_grande_2026-12-13/monta_carga.py --leva <pasta saida> --entrada <pasta entrada>
 """
 from __future__ import annotations
 
+import argparse
 import collections
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -71,24 +91,81 @@ def monta(respostas: dict[str, dict], releitura: dict[str, dict]) -> list[dict]:
     return sorted(linhas, key=lambda linha: (linha["chave_origem"], linha["produto"], linha["termo"]))
 
 
-def main() -> None:
-    if len(sys.argv) != 3:
-        raise SystemExit(__doc__)
-    respostas = le(Path(sys.argv[1]), "respostas_agente_lote_*.jsonl")
-    releitura = le(Path(sys.argv[2]), "respostas_duvida_*.jsonl")
-    linhas = monta(respostas, releitura)
-    destino = tabela.ARQUIVO_DA_PASSADA_GRANDE
-    destino.write_text("".join(json.dumps(linha, ensure_ascii=False, separators=(",", ":")) + "\n" for linha in linhas),
-                       encoding="utf-8")
+def _texto(linhas: list[dict]) -> str:
+    return "".join(json.dumps(linha, ensure_ascii=False, separators=(",", ":")) + "\n" for linha in linhas)
+
+
+def _contagem(linhas: list[dict]) -> dict:
     conta = collections.Counter
-    print(json.dumps({
+    return {
         "linhas": len(linhas), "contratos": len({linha["chave_origem"] for linha in linhas}),
         "em_duvida": sum(linha["em_duvida"] for linha in linhas),
         "por_classificacao": dict(sorted(conta(linha["classificacao"] for linha in linhas).items())),
         "por_origem": dict(sorted(conta(linha["origem"] for linha in linhas).items())),
         "em_duvida_por_classificacao": dict(sorted(conta(linha["classificacao"] for linha in linhas
-                                                         if linha["em_duvida"]).items())),
-        "arquivo": str(destino.relative_to(RAIZ))}, ensure_ascii=False, indent=1))
+                                                         if linha["em_duvida"]).items()))}
+
+
+def monta_leva(respostas: dict[str, dict], entrada: dict[str, dict] | None, ja_respondidas: set[tuple[str, str, str]],
+               *, parcial: bool = False) -> tuple[list[dict], dict]:
+    """As linhas da leva, sem o par que a leitura grande já respondeu, e a conta do que ficou de fora."""
+    sem_resposta = 0
+    if entrada is not None:
+        sobra = sorted(set(respostas) - set(entrada))
+        if sobra:
+            raise SystemExit(f"{len(sobra)} respostas têm id que não está na entrada, a primeira é {sobra[0]}")
+        sem_resposta = len(set(entrada) - set(respostas))
+        if sem_resposta and not parcial:
+            raise SystemExit(f"{sem_resposta} pares da entrada ficaram sem resposta. Com --parcial o arquivo sai só "
+                             "com o que foi respondido")
+    for identificador, resposta in respostas.items():
+        if identificador.count("|") < 2 or resposta.get("categoria") not in criterio.CATEGORIAS:
+            raise SystemExit(f"resposta fora do formato (id com produto|termo|chave e categoria entre "
+                             f"{list(criterio.CATEGORIAS)}): {identificador}")
+    linhas = monta(respostas, {})
+    novas = [linha for linha in linhas
+             if (linha["chave_origem"], linha["produto"], linha["termo"]) not in ja_respondidas]
+    return novas, {"sem_resposta_na_entrada": sem_resposta, "ja_na_leitura_grande": len(linhas) - len(novas)}
+
+
+def grava_leva(linhas: list[dict], destino: Path) -> None:
+    """Grava ao lado do destino, confere pela regra da carga e só então troca de nome. Fora da regra, nada fica."""
+    provisorio = destino.with_name(destino.name + ".montando")
+    provisorio.write_text(_texto(linhas), encoding="utf-8")
+    try:
+        tabela.linhas_da_passada_grande(provisorio)
+    except Exception as erro:
+        provisorio.unlink()
+        raise SystemExit(f"a carga recusaria o arquivo da leva: {erro}") from erro
+    os.replace(provisorio, destino)
+
+
+def main(argumentos: list[str] | None = None, *, destino_da_leva: Path = tabela.ARQUIVO_DA_LEVA_GRANDE) -> None:
+    leitor = argparse.ArgumentParser(description="Monta o arquivo da carga das respostas dos agentes.")
+    leitor.add_argument("pastas", nargs="*", help="leitura grande: <pasta lotes_agente> <pasta duvidas>")
+    leitor.add_argument("--leva", type=Path, help="a pasta saida/ da leva grande de 13/12/2026")
+    leitor.add_argument("--entrada", type=Path, help="a pasta entrada/ da leva, para conferir os ids")
+    leitor.add_argument("--parcial", action="store_true", help="aceita par da entrada sem resposta")
+    pedido = leitor.parse_args(argumentos)
+    if pedido.leva is not None:
+        if pedido.pastas:
+            raise SystemExit("com --leva não vão as pastas da leitura grande")
+        respostas = le(pedido.leva, "lote_*.jsonl")
+        entrada = le(pedido.entrada, "lote_*.jsonl") if pedido.entrada is not None else None
+        ja_respondidas = {(linha["chave_origem"], linha["produto"], linha["termo"])
+                          for linha in tabela.linhas_da_passada_grande()}
+        linhas, fora = monta_leva(respostas, entrada, ja_respondidas, parcial=pedido.parcial)
+        grava_leva(linhas, destino_da_leva)
+        print(json.dumps({**_contagem(linhas), **fora, "arquivo": destino_da_leva.name}, ensure_ascii=False, indent=1))
+        return
+    if len(pedido.pastas) != 2 or pedido.entrada is not None or pedido.parcial:
+        raise SystemExit(__doc__)
+    respostas = le(Path(pedido.pastas[0]), "respostas_agente_lote_*.jsonl")
+    releitura = le(Path(pedido.pastas[1]), "respostas_duvida_*.jsonl")
+    linhas = monta(respostas, releitura)
+    destino = tabela.ARQUIVO_DA_PASSADA_GRANDE
+    destino.write_text(_texto(linhas), encoding="utf-8")
+    print(json.dumps({**_contagem(linhas), "arquivo": str(destino.relative_to(RAIZ))}, ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":

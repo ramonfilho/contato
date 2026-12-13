@@ -30,6 +30,19 @@ workflow da publicação chama depois da operação migrar. Ninguém a roda do M
 Saída: {"linhas_do_arquivo": n, "gravadas": n, "ja_estavam": n, "sem_publicacao": n, "em_duvida_no_arquivo": n,
 "lotes": n, "versao_do_criterio": texto}.
 
+A carga das respostas dos agentes (carregar_respostas_dos_agentes, 13/12/2026) é o que a operação carregar_classificacao
+roda desde a leva grande de 13/12/2026. Entrada: o arquivo da leitura grande, que é obrigatório, e o arquivo
+contato/dados/classificacao_da_leva_grande_2026-12-13.jsonl, que é opcional e traz os pares que a fila da leitura ainda
+devolvia sem resposta, lidos por agentes na assinatura com o mesmo roteiro, o critério 2026-12-13 e as mesmas origens.
+O que acontece:
+1- todos os arquivos presentes são conferidos pela regra acima antes da primeira gravação. O arquivo opcional que
+   ainda não está no pacote é pulado e sai em arquivos_ausentes, e a carga da leitura grande roda igual.
+2- os arquivos são gravados na ordem, pela mesma gravação em lotes de 500 que nunca regrava. Por isso a resposta que
+   uma pessoa gravou com o modelo forte (origem pessoa_com_modelo_forte) fica como está, e o par que aparece em dois
+   arquivos fica com a resposta do primeiro.
+Saída: as mesmas contagens da carga da leitura grande, somadas, mais "arquivos" (as contagens de cada arquivo lido,
+pelo nome) e "arquivos_ausentes" (os nomes dos opcionais que não estão no pacote).
+
 A leitura diária pelo modelo da nuvem (sem_resposta e gravar_do_modelo, 13/12/2026, decisões 986 e 987). Quem chama é a
 função carga-mapa-leitura-do-modelo (carga_mapa/leitura_do_modelo.py), pela função do banco.
 1- sem_resposta. Entrada: o cursor da página anterior e o limite (até 500). O que acontece: a consulta lê em
@@ -75,6 +88,11 @@ ORIGEM_DA_DECISAO_982 = "passada_grande_com_a_decisao_982"       # a dúvida do 
 ORIGEM_DA_RELEITURA = "releitura_das_duvidas"                    # a dúvida relida com o texto inteiro do contrato
 ORIGENS_DA_PASSADA_GRANDE = (ORIGEM_DA_PASSADA_GRANDE, ORIGEM_DA_DECISAO_982, ORIGEM_DA_RELEITURA)
 LOTE_DA_CARGA = 500
+# A leva grande de 13/12/2026: os pares que a fila da leitura ainda devolvia sem resposta, lidos por agentes na
+# assinatura com o mesmo roteiro da leitura grande. O arquivo é opcional: enquanto ele não está no pacote, a carga
+# grava só a leitura grande. Ele usa a fonte, a versão e as origens da leitura grande.
+ARQUIVO_DA_LEVA_GRANDE = Path(__file__).resolve().parent / "dados" / "classificacao_da_leva_grande_2026-12-13.jsonl"
+ARQUIVOS_OPCIONAIS_DA_CARGA = (ARQUIVO_DA_LEVA_GRANDE,)
 
 _GRAVAR = (
     "INSERT INTO classificacao_do_contrato_potencial (fonte, chave_origem, produto, termo, classificacao, em_duvida, "
@@ -202,8 +220,11 @@ def linhas_da_passada_grande(caminho: Path = ARQUIVO_DA_PASSADA_GRANDE) -> list[
 def carregar_passada_grande(con: db.Conexao, *, caminho: Path = ARQUIVO_DA_PASSADA_GRANDE,
                             agora: str | None = None) -> dict:
     """Grava as respostas da leitura grande que ainda não estão na tabela, um lote por vez, sem regravar linha."""
-    linhas = linhas_da_passada_grande(caminho)
-    agora = agora or db.agora_iso()
+    return _carregar(con, linhas_da_passada_grande(caminho), agora or db.agora_iso())
+
+
+def _carregar(con: db.Conexao, linhas: list[dict], agora: str) -> dict:
+    """Grava as linhas já conferidas, em lotes de 500 e uma transação por lote, e devolve as contagens."""
     gravadas = ja_estavam = sem_publicacao = lotes = 0
     for inicio in range(0, len(linhas), LOTE_DA_CARGA):
         lote = linhas[inicio:inicio + LOTE_DA_CARGA]
@@ -222,6 +243,32 @@ def carregar_passada_grande(con: db.Conexao, *, caminho: Path = ARQUIVO_DA_PASSA
     return {"linhas_do_arquivo": len(linhas), "gravadas": gravadas, "ja_estavam": ja_estavam,
             "sem_publicacao": sem_publicacao, "em_duvida_no_arquivo": sum(linha["em_duvida"] for linha in linhas),
             "lotes": lotes, "versao_do_criterio": VERSAO_DA_PASSADA_GRANDE}
+
+
+def carregar_respostas_dos_agentes(con: db.Conexao, *, caminho: Path = ARQUIVO_DA_PASSADA_GRANDE,
+                                   opcionais: tuple[Path, ...] = ARQUIVOS_OPCIONAIS_DA_CARGA,
+                                   agora: str | None = None) -> dict:
+    """Grava a leitura grande e, quando o arquivo está no pacote, a leva grande, sem regravar linha.
+
+    Todos os arquivos presentes são conferidos antes da primeira gravação, e o opcional ausente é pulado."""
+    presentes = [caminho, *(opcional for opcional in opcionais if opcional.exists())]
+    conferidos = []
+    for arquivo in presentes:
+        try:
+            conferidos.append((arquivo, linhas_da_passada_grande(arquivo)))
+        except PedidoInvalido as erro:
+            raise PedidoInvalido(f"{arquivo.name}: {erro}") from erro
+    agora = agora or db.agora_iso()
+    somadas = ("linhas_do_arquivo", "gravadas", "ja_estavam", "sem_publicacao", "em_duvida_no_arquivo", "lotes")
+    saida: dict = {campo: 0 for campo in somadas}
+    saida.update({"versao_do_criterio": VERSAO_DA_PASSADA_GRANDE, "arquivos": [],
+                  "arquivos_ausentes": [opcional.name for opcional in opcionais if opcional not in presentes]})
+    for arquivo, linhas in conferidos:
+        resultado = _carregar(con, linhas, agora)
+        for campo in somadas:
+            saida[campo] += resultado[campo]
+        saida["arquivos"].append({"arquivo": arquivo.name, **{campo: resultado[campo] for campo in somadas}})
+    return saida
 
 
 # ---------- a leitura diária pelo modelo da nuvem (13/12/2026) ----------

@@ -31,10 +31,11 @@ O que acontece:
           Nos dois caminhos ela usa uma conexão só, continua de onde parou e para de abrir fatia um minuto
           antes do limite da função. O workflow da publicação a chama depois da
           carregar_classificacao e repete até fim vir true (scripts/aws/refaz_busca_dos_termos.py).
-  carregar_classificacao  grava na tabela classificacao_do_contrato_potencial as respostas da leitura grande dos
-          agentes de 12/12/2026, que vão no pacote (contato.classificacao_do_contrato.carregar_passada_grande), um
-          lote de 500 por vez. A linha que já existe fica como está, e por isso rodar de novo não muda nada. O
-          workflow chama esta operação depois da migração, e ninguém a chama do Mac. Não recebe argumento.
+  carregar_classificacao  grava na tabela classificacao_do_contrato_potencial as respostas dos agentes que vão no
+          pacote (contato.classificacao_do_contrato.carregar_respostas_dos_agentes): a leitura grande de 12/12/2026
+          e, quando o arquivo dela está no pacote, a leva grande de 13/12/2026, um lote de 500 por vez. A linha que
+          já existe fica como está, e por isso rodar de novo não muda nada. O workflow chama esta operação depois
+          da migração, e ninguém a chama do Mac. Não recebe argumento.
   papel_de_consulta  cria (se faltar) o papel contato_consulta, sem login, só com SELECT e sem a visão destino,
           e põe o usuário restrito dentro dele (carga_mapa.permissoes.aplicar_consulta). É o papel com que
           a consulta.ler da função do banco passa a rodar. O workflow de publicação chama esta operação no
@@ -162,10 +163,10 @@ def refazer_busca_dos_termos(instancia: str, tem_tempo, tem_tempo_do_fecho=None)
 
 
 def carregar_classificacao(instancia: str) -> dict:
-    """Grava as respostas da leitura grande que ainda não estão na tabela da classificação, sem regravar linha."""
+    """Grava as respostas dos agentes que ainda não estão na tabela da classificação, sem regravar linha."""
     con = db.conectar(instancia, _url_do_dono(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
     try:
-        resultado = classificacao_do_contrato.carregar_passada_grande(con)
+        resultado = classificacao_do_contrato.carregar_respostas_dos_agentes(con)
         return {**resultado, "versao": db.versao_atual(con), "usuario": _usuario(con)}
     finally:
         con.close()
@@ -241,7 +242,9 @@ def handler(evento: object, contexto: object = None) -> dict:
             _so_estes(op, argumentos, ())
             resultado = carregar_classificacao(instancia)
             print(f"[contato-migracao] classificacao carregada: {resultado['gravadas']} gravadas, "
-                  f"{resultado['ja_estavam']} ja estavam, {resultado['sem_publicacao']} sem publicacao", flush=True)
+                  f"{resultado['ja_estavam']} ja estavam, {resultado['sem_publicacao']} sem publicacao, "
+                  f"arquivos lidos {[lido['arquivo'] for lido in resultado['arquivos']]}, "
+                  f"ausentes {resultado['arquivos_ausentes']}", flush=True)
             return ok(op, resultado)
         if op == "refazer_busca_dos_termos":
             _so_estes(op, argumentos, ())

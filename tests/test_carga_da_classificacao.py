@@ -150,5 +150,127 @@ def test_a_funcao_da_migracao_tem_a_operacao_e_carrega_com_a_url_do_dono(novo_ba
     conexao.close()
     monkeypatch.setattr(migracao, "_url_do_dono", lambda instancia: url)
     resultado = migracao.carregar_classificacao("venda")
-    esperadas = sum(1 for linha in linhas if linha["chave_origem"] == linhas[-1]["chave_origem"])
-    assert (resultado["gravadas"], resultado["versao"]) == (esperadas, 22)
+    # A operação lê também a leva grande quando o arquivo dela está no pacote, e o mesmo contrato pode ter par nos dois.
+    leva = classificacao.ARQUIVO_DA_LEVA_GRANDE
+    da_leva = classificacao.linhas_da_passada_grande(leva) if leva.exists() else []
+    pares = {(linha["chave_origem"], linha["produto"], linha["termo"]) for linha in [*linhas, *da_leva]
+             if linha["chave_origem"] == linhas[-1]["chave_origem"]}
+    assert (resultado["gravadas"], resultado["versao"]) == (len(pares), 22)
+    assert resultado["arquivos"][0]["arquivo"] == classificacao.ARQUIVO_DA_PASSADA_GRANDE.name
+    assert resultado["arquivos_ausentes"] == ([] if leva.exists() else [leva.name])
+
+
+# ---------- a leva grande de 13/12/2026: o segundo arquivo, opcional, com a origem da leitura grande ----------
+
+CHAVE = "11111111000111-2-000321/2026"
+
+
+def _linha(**troca) -> dict:
+    return {"chave_origem": CHAVE, "produto": "automacao", "termo": "automação de processos", "categoria": "licenca",
+            "classificacao": "produto_nosso", "em_duvida": 0, "motivo": "licença do sistema",
+            "classificada_por": "agente-haiku", "origem": classificacao.ORIGEM_DA_PASSADA_GRANDE, **troca}
+
+
+def _arquivo(pasta, nome: str, *linhas: dict):
+    arquivo = pasta / nome
+    arquivo.write_text("".join(json.dumps(linha, ensure_ascii=False) + "\n" for linha in linhas), encoding="utf-8")
+    return arquivo
+
+
+def test_a_carga_le_a_leva_grande_como_arquivo_opcional_do_pacote():
+    assert classificacao.ARQUIVO_DA_LEVA_GRANDE.name == "classificacao_da_leva_grande_2026-12-13.jsonl"
+    assert classificacao.ARQUIVO_DA_LEVA_GRANDE.parent == classificacao.ARQUIVO_DA_PASSADA_GRANDE.parent
+    assert classificacao.ARQUIVOS_OPCIONAIS_DA_CARGA == (classificacao.ARQUIVO_DA_LEVA_GRANDE,)
+
+
+def test_sem_o_arquivo_da_leva_a_carga_grava_a_leitura_grande_e_diz_o_que_faltou(con, tmp_path):
+    grande = _arquivo(tmp_path, "grande.jsonl", _linha())
+    _publicacao(con, CHAVE)
+    resultado = classificacao.carregar_respostas_dos_agentes(
+        con, caminho=grande, opcionais=(tmp_path / "leva_que_nao_existe.jsonl",), agora=HORA)
+    contagem = {"linhas_do_arquivo": 1, "gravadas": 1, "ja_estavam": 0, "sem_publicacao": 0,
+                "em_duvida_no_arquivo": 0, "lotes": 1}
+    assert resultado == {**contagem, "versao_do_criterio": "2026-12-13",
+                         "arquivos": [{"arquivo": "grande.jsonl", **contagem}],
+                         "arquivos_ausentes": ["leva_que_nao_existe.jsonl"]}
+
+
+def test_a_leva_entra_com_a_origem_e_a_versao_da_leitura_grande_e_rodar_de_novo_nao_muda_nada(con, tmp_path):
+    grande = _arquivo(tmp_path, "grande.jsonl", _linha())
+    leva = _arquivo(tmp_path, "leva.jsonl", _linha(termo="automação de tarefas", em_duvida=1),
+                    _linha(chave_origem="22222222000122-2-000007/2026", produto="treino_ia",
+                           termo="inteligência artificial", categoria="curso"),
+                    _linha(chave_origem="33333333000133-1-000009/2026"))
+    _publicacao(con, CHAVE)
+    _publicacao(con, "22222222000122-2-000007/2026")
+    primeira = classificacao.carregar_respostas_dos_agentes(con, caminho=grande, opcionais=(leva,), agora=HORA)
+    assert primeira["arquivos_ausentes"] == []
+    assert primeira["arquivos"] == [
+        {"arquivo": "grande.jsonl", "linhas_do_arquivo": 1, "gravadas": 1, "ja_estavam": 0, "sem_publicacao": 0,
+         "em_duvida_no_arquivo": 0, "lotes": 1},
+        {"arquivo": "leva.jsonl", "linhas_do_arquivo": 3, "gravadas": 2, "ja_estavam": 0, "sem_publicacao": 1,
+         "em_duvida_no_arquivo": 1, "lotes": 1}]
+    assert (primeira["linhas_do_arquivo"], primeira["gravadas"], primeira["sem_publicacao"], primeira["lotes"]) == (
+        4, 3, 1, 2)
+    antes = _gravadas(con)
+    assert {(g["origem"], g["versao_do_criterio"], g["classificada_por"]) for g in antes} == {
+        ("passada_grande", "2026-12-13", "agente-haiku")}
+    assert [(g["termo"], g["em_duvida"]) for g in antes] == [
+        ("automação de processos", 0), ("automação de tarefas", 1), ("inteligência artificial", 0)]
+    segunda = classificacao.carregar_respostas_dos_agentes(con, caminho=grande, opcionais=(leva,))
+    assert (segunda["gravadas"], segunda["ja_estavam"], segunda["sem_publicacao"]) == (0, 3, 1)
+    assert _gravadas(con) == antes
+
+
+def test_a_leva_nao_regrava_a_resposta_da_pessoa_com_modelo_forte(con, tmp_path):
+    grande = _arquivo(tmp_path, "grande.jsonl", _linha(termo="automação de tarefas"))
+    leva = _arquivo(tmp_path, "leva.jsonl", _linha())
+    _publicacao(con, CHAVE)
+    da_pessoa = {"fonte": "pncp", "chave_origem": CHAVE, "produto": "automacao", "termo": "automação de processos",
+                 "classificacao": "fora", "em_duvida": False, "motivo": "locação de impressora",
+                 "classificada_por": "pessoa", "versao_do_criterio": criterio.VERSAO,
+                 "origem": classificacao.ORIGEM_DA_PESSOA_COM_MODELO_FORTE}
+    classificacao.gravar(con, [da_pessoa], agora=HORA)
+    resultado = classificacao.carregar_respostas_dos_agentes(con, caminho=grande, opcionais=(leva,))
+    assert resultado["arquivos"][1] == {"arquivo": "leva.jsonl", "linhas_do_arquivo": 1, "gravadas": 0,
+                                        "ja_estavam": 1, "sem_publicacao": 0, "em_duvida_no_arquivo": 0, "lotes": 1}
+    assert [(g["termo"], g["classificacao"], g["classificada_por"], g["origem"]) for g in _gravadas(con)] == [
+        ("automação de processos", "fora", "pessoa", "pessoa_com_modelo_forte"),
+        ("automação de tarefas", "produto_nosso", "agente-haiku", "passada_grande")]
+
+
+def test_o_par_que_esta_nos_dois_arquivos_fica_com_a_resposta_da_leitura_grande(con, tmp_path):
+    grande = _arquivo(tmp_path, "grande.jsonl", _linha(classificada_por="agente-opus", origem="releitura_das_duvidas"))
+    leva = _arquivo(tmp_path, "leva.jsonl", _linha(categoria="outro", classificacao="fora"))
+    _publicacao(con, CHAVE)
+    resultado = classificacao.carregar_respostas_dos_agentes(con, caminho=grande, opcionais=(leva,))
+    assert (resultado["gravadas"], resultado["ja_estavam"]) == (1, 1)
+    assert [(g["classificacao"], g["origem"]) for g in _gravadas(con)] == [("produto_nosso", "releitura_das_duvidas")]
+
+
+@pytest.mark.parametrize("troca", [{"origem": "pessoa_com_modelo_forte"}, {"origem": "modelo_da_nuvem"},
+                                   {"classificacao": "fora"}, {"classificada_por": "Agente Haiku"}])
+def test_a_leva_fora_da_regra_recusa_a_carga_inteira_antes_de_gravar(con, tmp_path, troca):
+    grande = _arquivo(tmp_path, "grande.jsonl", _linha(termo="automação de tarefas"))
+    leva = _arquivo(tmp_path, "leva.jsonl", _linha(**troca))
+    _publicacao(con, CHAVE)
+    with pytest.raises(PedidoInvalido, match="leva.jsonl: linha 1"):
+        classificacao.carregar_respostas_dos_agentes(con, caminho=grande, opcionais=(leva,))
+    assert _gravadas(con) == []
+
+
+def test_o_arquivo_da_leva_que_esta_no_pacote_passa_na_regra_da_carga_e_nao_repete_a_leitura_grande(linhas):
+    """Vale a partir do commit que traz o arquivo da leva. Antes dele a carga roda sem a leva (teste acima)."""
+    leva = classificacao.ARQUIVO_DA_LEVA_GRANDE
+    if not leva.exists():
+        pytest.skip("o arquivo da leva grande de 13/12/2026 ainda não está no pacote")
+    da_leva = classificacao.linhas_da_passada_grande(leva)
+
+    def pares(lidas):
+        return {(linha["chave_origem"], linha["produto"], linha["termo"]) for linha in lidas}
+
+    assert pares(da_leva).isdisjoint(pares(linhas))
+    assert {linha["origem"] for linha in da_leva} <= {classificacao.ORIGEM_DA_PASSADA_GRANDE,
+                                                      classificacao.ORIGEM_DA_DECISAO_982}
+    catalogo = {(termo.produto, termo.termo) for termo in marca.termos()}
+    assert {(linha["produto"], linha["termo"]) for linha in da_leva} <= catalogo

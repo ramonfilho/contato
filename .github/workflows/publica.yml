@@ -287,7 +287,8 @@ jobs:
       # A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, que vão no pacote) na tabela
       # classificacao_do_contrato_potencial. Ela roda no fim deste trabalho, antes da busca dos termos (trabalho busca_dos_termos), um lote de
       # 500 por vez. A linha que já está na tabela fica como está, então rodar a cada publicação não muda nada, e a
-      # resposta sem publicação no banco entra na publicação seguinte. A resposta traz só contagens.
+      # resposta sem publicação no banco entra na publicação seguinte. A resposta traz só contagens. Desde a leva
+      # grande de 13/12/2026 a mesma operação lê também o arquivo da leva, quando ele está no pacote.
       - name: carga da leitura grande na tabela da classificação (sem regravar linha, com o usuário dono)
         shell: bash
         run: |
