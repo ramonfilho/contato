@@ -17,6 +17,10 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `busca_dos_termos` do workflow chama a operação `refazer_busca_dos_termos` da função da migração depois da carga
   das respostas, uma chamada por vez, e o ponto de parada fica no banco (`contato/marca.py`,
   `scripts/aws/refaz_busca_dos_termos.py`).
+- A busca refeita ganhou o caminho curto: a função guarda o retrato do catálogo buscado, descobre quais termos
+  entraram, saíram ou mudaram, e refaz a busca só nas publicações cujo objeto traz uma grafia desses termos. Para os
+  termos desta mudança a varredura mediu 134 segundos de banco e achou 8.311 publicações, contra cerca de duas horas
+  da base inteira, que fica como reserva para a primeira vez e para o banco sem retrato guardado.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 
