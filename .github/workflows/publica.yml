@@ -332,7 +332,8 @@ jobs:
   # catálogo mudou. Sem mudança, a primeira chamada responde que nada foi refeito. Com mudança, a função descobre
   # quais termos entraram, saíram ou mudaram e refaz a busca só nas publicações cujo objeto traz um deles (o caminho
   # curto): para os termos de 13/12/2026 isso mediu cerca de 3 minutos, uma ou duas chamadas. A base inteira é a
-  # reserva, para a primeira vez e para o banco sem o retrato do catálogo guardado. Ela tem mais de 2 milhões de
+  # reserva, para o banco sem retrato confiável do catálogo buscado (na primeira vez a função parte do retrato inicial
+  # do pacote, contato/dados/retrato_inicial_do_catalogo.json, e leva cerca de 4 minutos). Ela tem mais de 2 milhões de
   # publicações e não cabe nos 30 minutos do trabalho da publicação, e por isso este trabalho é separado: em
   # 12/12/2026 a busca feita à mão andou a umas 300 publicações por segundo, o que dá cerca de duas horas e 31
   # chamadas. Nos dois caminhos é uma chamada por vez, numa conexão só, e o ponto de parada fica no banco. São cinco

@@ -20,7 +20,12 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - A busca refeita ganhou o caminho curto: a função guarda o retrato do catálogo buscado, descobre quais termos
   entraram, saíram ou mudaram, e refaz a busca só nas publicações cujo objeto traz uma grafia desses termos. Para os
   termos desta mudança a varredura mediu 134 segundos de banco e achou 8.311 publicações, contra cerca de duas horas
-  da base inteira, que fica como reserva para a primeira vez e para o banco sem retrato guardado.
+  da base inteira, que fica como reserva para o banco sem retrato confiável.
+- A primeira busca não passa mais a base inteira: o pacote leva o retrato inicial do catálogo
+  (`contato/dados/retrato_inicial_do_catalogo.json`, versão `2026-12-13`), que é o catálogo da linha principal, e a
+  função parte dele quando o banco é o que foi conferido. A conferência, só com leitura, refez em memória a busca da
+  base inteira da nuvem: 5 publicações entre 2.232.128 diferiam, todas sem um achado de termo da PR 97, e o catálogo
+  de antes da PR 97 entra no arquivo como catálogo anterior para a primeira busca consertar as 5.
 
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 

@@ -367,6 +367,136 @@ def test_a_base_inteira_parada_no_meio_recomeca_quando_o_catalogo_volta_ao_ja_bu
 
 
 # ---------------------------------------------------------------------------------------------------------
+# O ponto de partida: o banco que ainda não guarda catálogo buscado parte do retrato inicial do pacote
+
+def ponto_de_partida(con, monkeypatch, tmp_path, catalogo, anteriores=(), **troca) -> dict:
+    """Grava um retrato inicial para o banco do teste, com a identidade dele, e põe o arquivo no lugar do do pacote."""
+    def item(lista) -> dict:
+        return {"impressao": marca.impressao_do_catalogo(lista), "retrato": marca.retrato_do_catalogo(lista)}
+
+    banco = {chave: guardado(con, chave) for chave in ("instancia", "criado_em")}
+    assert all(banco.values()), banco
+    conteudo = {"versao": "teste-1", "banco": banco, **item(catalogo), "anteriores": [item(a) for a in anteriores], **troca}
+    arquivo = tmp_path / "retrato_inicial.json"
+    arquivo.write_text(json.dumps(conteudo, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(marca, "RETRATO_INICIAL", arquivo)
+    return conteudo
+
+
+def gravados_com(con, monkeypatch, catalogo, objetos) -> None:
+    """Grava os contratos com a busca do catálogo recebido, como os leitores fazem, sem guardar catálogo buscado."""
+    monkeypatch.setattr(marca, "termos", lambda caminho=None: catalogo)
+    contratos = [contrato(n, objeto) for n, objeto in enumerate(objetos, start=1)]
+    for inicio in range(0, len(contratos), 200):
+        publicacao.gravar(con, contratos[inicio:inicio + 200])
+    assert guardado(con, marca.CHAVE_DO_CATALOGO_BUSCADO) is None
+
+
+def test_o_retrato_inicial_do_pacote_esta_inteiro_e_so_vale_no_banco_conferido(con):
+    inicial = json.loads(marca.RETRATO_INICIAL.read_text(encoding="utf-8"))
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", inicial["versao"]) and set(inicial["banco"]) == {"instancia", "criado_em"}
+    for item in (inicial, *inicial["anteriores"]):
+        assert marca._retrato_valido(item["retrato"]) and marca._impressao(item["retrato"]) == item["impressao"]
+        assert item["origem"]
+    assert len(inicial["anteriores"]) == 1 and len(inicial["anteriores"][0]["retrato"]) < len(inicial["retrato"])
+    # o catálogo deste pacote sai do retrato inicial com poucas grafias mudadas, e não com o catálogo inteiro
+    todas = {forma for termo in marca.termos() for forma in termo.formas}
+    assert len(marca.formas_que_mudaram(inicial["retrato"], marca.retrato_do_catalogo())) < len(todas) / 2
+    # o banco do teste não é o banco conferido, e o retrato não vale nele
+    assert marca.retrato_inicial(con) is None
+    for chave, valor in inicial["banco"].items():
+        con.execute(marca._GUARDAR_VALOR, (chave, valor))
+    assert marca.retrato_inicial(con)["versao"] == inicial["versao"]
+
+
+def test_o_retrato_inicial_cortado_editado_ou_de_outro_banco_nao_vale(con, monkeypatch, tmp_path):
+    bom = ponto_de_partida(con, monkeypatch, tmp_path, LISTA, anteriores=[NOVA])
+    assert marca.retrato_inicial(con)["versao"] == "teste-1"
+    arquivo = marca.RETRATO_INICIAL
+    editado = [[*bom["retrato"][0][:3], "nao_entra", *bom["retrato"][0][4:]], *bom["retrato"][1:]]
+    estragos = [
+        {"versao": ""}, {"versao": 7}, {"retrato": editado}, {"impressao": "0" * 64}, {"retrato": "texto"},
+        {"retrato": [["produto", "termo"]]}, {"anteriores": "texto"}, {"anteriores": [{"retrato": bom["retrato"]}]},
+        {"anteriores": [{"retrato": editado, "impressao": bom["impressao"]}]}, {"banco": None},
+        {"banco": {**bom["banco"], "criado_em": "2020-01-01T00:00:00-03:00"}}, {"banco": {**bom["banco"], "instancia": "outra"}},
+        {"banco": {"instancia": bom["banco"]["instancia"]}}, {"banco": {**bom["banco"], "a_mais": "x"}},
+        {"banco": {"instancia": None, "criado_em": None}},
+    ]
+    for estrago in estragos:
+        arquivo.write_text(json.dumps({**bom, **estrago}, ensure_ascii=False), encoding="utf-8")
+        assert marca.retrato_inicial(con) is None, estrago
+    for texto in ("isto não é json", "[1, 2]", json.dumps(bom)[:200]):
+        arquivo.write_text(texto, encoding="utf-8")
+        assert marca.retrato_inicial(con) is None, texto[:20]
+    arquivo.unlink()
+    assert marca.retrato_inicial(con) is None
+    # sem retrato inicial confiável, a primeira busca passa a base inteira
+    publicacao.gravar(con, [contrato(n, DOIS_PRODUTOS) for n in range(1, 4)])
+    primeira = marca.refazer_se_o_catalogo_mudou(con, LISTA)
+    assert (primeira["caminho"], primeira["partida"], primeira["publicacoes"]) == (marca.CAMINHO_INTEIRO, None, 3)
+
+
+def test_a_primeira_busca_parte_do_retrato_inicial_e_da_o_mesmo_resultado_da_base_inteira(con, monkeypatch, tmp_path):
+    real = marca.termos()
+    antes = catalogo_de_antes(real)
+    objetos = objetos_sorteados(real, 600, semente=51)
+    gravados_com(con, monkeypatch, antes, objetos)
+    de_antes = marcas(con)
+    ponto_de_partida(con, monkeypatch, tmp_path, antes)
+    # o banco não guarda nada: a busca parte do retrato inicial, pelo caminho curto, e o tempo só dá para uma fatia
+    parou = marca.refazer_se_o_catalogo_mudou(con, real, paginas=1, tem_tempo=relogio(1))
+    assert (parou["caminho"], parou["partida"], parou["retomada_de"], parou["fim"]) == (
+        marca.CAMINHO_CURTO, "teste-1", 0, False)
+    assert guardado(con, marca.CHAVE_DO_CATALOGO_BUSCADO) is None
+    # a chamada seguinte ainda não acha catálogo buscado, parte do mesmo retrato e continua da página guardada
+    continua = marca.refazer_se_o_catalogo_mudou(con, real, paginas=1)
+    assert (continua["caminho"], continua["partida"], continua["retomada_de"], continua["fim"]) == (
+        marca.CAMINHO_CURTO, "teste-1", 1, True)
+    assert 0 < parou["publicacoes"] + continua["publicacoes"] < len(objetos)
+    do_curto = marcas(con)
+    assert do_curto != de_antes
+    assert marca.recalcular(con, real)["publicacoes"] == len(objetos)
+    assert marcas(con) == do_curto
+    # com o catálogo buscado guardado, o retrato inicial não é mais lido
+    assert guardado(con, marca.CHAVE_DO_CATALOGO_BUSCADO) == marca.impressao_do_catalogo(real)
+    assert marca.refazer_se_o_catalogo_mudou(con, real)["mudou"] is False
+    marca.RETRATO_INICIAL.write_text("estragado", encoding="utf-8")
+    volta = marca.refazer_se_o_catalogo_mudou(con, antes)
+    assert (volta["caminho"], volta["partida"], volta["fim"]) == (marca.CAMINHO_CURTO, None, True)
+
+
+def test_o_catalogo_anterior_do_retrato_inicial_conserta_a_parte_da_base_que_ficou_nele(con, monkeypatch, tmp_path):
+    real = marca.termos()
+    antes = catalogo_de_antes(real)
+    # o catálogo mais velho não tinha um em cada seis termos que valem, e só metade da base passou pelo de antes
+    valem = [termo for termo in antes if termo.veredito != "nao_entra"]
+    mais_velho = tuple(termo for termo in antes if termo not in valem[::6])
+    objetos = objetos_sorteados(real, 600, semente=61)
+    gravados_com(con, monkeypatch, mais_velho, objetos)
+    assert marca.recalcular(con, antes, lote=100, maximo=300)["fim"] is False
+    assert len(marcas(con)) < sum(len(marca.casar(objeto, antes)) for objeto in objetos)
+    ponto_de_partida(con, monkeypatch, tmp_path, antes, anteriores=[mais_velho])
+    curto = marca.refazer_se_o_catalogo_mudou(con, real, paginas=2)
+    assert (curto["caminho"], curto["partida"], curto["fim"]) == (marca.CAMINHO_CURTO, "teste-1", True)
+    so_da_mudanca = marca.formas_que_mudaram(marca.retrato_do_catalogo(antes), marca.retrato_do_catalogo(real))
+    assert curto["formas"] > len(so_da_mudanca) and curto["publicacoes"] < len(objetos)
+    do_curto = marcas(con)
+    marca.recalcular(con, real)
+    assert marcas(con) == do_curto
+
+
+def test_o_catalogo_igual_ao_retrato_inicial_termina_sem_refazer_nada(con, monkeypatch, tmp_path):
+    gravados_com(con, monkeypatch, LISTA, [DOIS_PRODUTOS] * 3)
+    de_antes = marcas(con)
+    ponto_de_partida(con, monkeypatch, tmp_path, LISTA)
+    igual = marca.refazer_se_o_catalogo_mudou(con, LISTA)
+    assert {c: igual[c] for c in ("mudou", "caminho", "partida", "publicacoes", "formas", "fim")} == {
+        "mudou": True, "caminho": marca.CAMINHO_CURTO, "partida": "teste-1", "publicacoes": 0, "formas": 0, "fim": True}
+    assert marcas(con) == de_antes and guardado(con, marca.CHAVE_DO_CATALOGO_BUSCADO) == marca.impressao_do_catalogo(LISTA)
+    assert marca.refazer_se_o_catalogo_mudou(con, LISTA)["mudou"] is False
+
+
+# ---------------------------------------------------------------------------------------------------------
 # A base inteira continua como reserva
 
 def test_sem_retrato_guardado_a_busca_passa_a_base_inteira_e_continua_de_onde_parou(con, com_a_lista):
@@ -375,6 +505,7 @@ def test_sem_retrato_guardado_a_busca_passa_a_base_inteira_e_continua_de_onde_pa
     # banco sem nada guardado, o caso da primeira vez: a busca passa a base inteira, e o tempo só dá para um lote
     parou = marca.refazer_se_o_catalogo_mudou(con, LISTA, lote=2, tem_tempo=relogio(1))
     assert (parou["caminho"], parou["publicacoes"], parou["fim"], parou["andou"]) == (marca.CAMINHO_INTEIRO, 2, False, True)
+    assert parou["partida"] is None  # o retrato inicial do pacote é de outro banco, e não vale neste
     assert json.loads(guardado(con, marca.CHAVE_DA_BUSCA_EM_CURSO)) == {
         "catalogo": marca.impressao_do_catalogo(LISTA), "caminho": marca.CAMINHO_INTEIRO, "proxima": parou["proxima"]}
     assert guardado(con, marca.CHAVE_DO_CATALOGO_BUSCADO) is None

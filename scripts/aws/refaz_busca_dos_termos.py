@@ -11,8 +11,9 @@ O que acontece: cada chamada manda {"op": "refazer_busca_dos_termos"} para a fun
 resposta antes de mandar a seguinte. Nunca há duas chamadas ao mesmo tempo, e a linha de comando da AWS não repete a
 chamada sozinha (AWS_MAX_ATTEMPTS=1), porque o banco é pequeno e a busca usa uma conexão só. Com o catálogo igual ao
 da última busca completa, a função responde na primeira chamada que nada mudou. Com o catálogo novo, a função refaz
-a busca só nas publicações cujo objeto traz um termo que mudou (o caminho curto), ou na base inteira quando o banco
-ainda não guarda o retrato do catálogo buscado. Cada chamada passa as fatias que cabem no limite da função e guarda
+a busca só nas publicações cujo objeto traz um termo que mudou (o caminho curto). Na primeira vez ela parte do
+retrato inicial do pacote (contato/dados/retrato_inicial_do_catalogo.json), e só passa a base inteira quando não há
+retrato confiável do catálogo buscado. Cada chamada passa as fatias que cabem no limite da função e guarda
 no banco o ponto em que parou, e a chamada seguinte continua dali.
 Saída: 0 quando a busca chegou ao fim ou quando nada mudou. 0 também quando o teto de chamadas acabou sem --exige-fim,
 porque a rodada seguinte continua do ponto guardado. 1 quando a função não respondeu com ok, quando uma chamada não

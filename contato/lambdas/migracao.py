@@ -24,8 +24,10 @@ O que acontece:
           (contato.marca.refazer_se_o_catalogo_mudou). A impressão e o retrato do catálogo já buscado e o ponto
           em que a busca parou ficam no banco, e por isso a operação não recebe argumento. Com o catálogo igual
           ela não lê nem grava nada. Com o catálogo novo ela descobre os termos que mudaram e refaz a busca só
-          nas publicações cujo objeto traz um deles (o caminho curto, em fatias de 3.000 páginas da tabela). Sem
-          o retrato guardado, que é o caso da primeira vez, ela passa a base inteira, um lote de 2.000 por vez.
+          nas publicações cujo objeto traz um deles (o caminho curto, em fatias de 3.000 páginas da tabela). Na
+          primeira vez, quando o banco não guarda catálogo buscado nenhum, ela parte do retrato inicial do pacote
+          (contato/dados/retrato_inicial_do_catalogo.json), que vale só no banco conferido em 13/12/2026. Sem
+          retrato confiável ela passa a base inteira, um lote de 2.000 por vez.
           Nos dois caminhos ela usa uma conexão só, continua de onde parou e para de abrir fatia um minuto
           antes do limite da função. O workflow da publicação a chama depois da
           carregar_classificacao e repete até fim vir true (scripts/aws/refaz_busca_dos_termos.py).
@@ -248,7 +250,7 @@ def handler(evento: object, contexto: object = None) -> dict:
                 instancia, lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS,
                 lambda: restante is None or restante() > MARGEM_DO_FECHO_MS)
             print(f"[contato-migracao] busca dos termos: catalogo mudou {resultado['mudou']}, caminho "
-                  f"{resultado['caminho']}, {resultado['publicacoes']} publicacoes, {resultado['marcas']} achados, "
+                  f"{resultado['caminho']}, partida {resultado.get('partida')}, {resultado['publicacoes']} publicacoes, {resultado['marcas']} achados, "
                   f"fim {resultado['fim']}", flush=True)
             return ok(op, resultado)
         if op == "recalcular_marcas":
