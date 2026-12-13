@@ -2,6 +2,8 @@
 # mensal da carga é o fluxo tcemg do Airflow sem servidor, em fontes.tf (local.fluxos) e no YAML
 # carga_mapa/fluxos/carga_tce_mg.yaml.tftpl.
 #
+# Desde 13/12/2026 o relógio está desligado (comparacao_tce_mg_ligada = false em variables.tf): a comparação cumpriu o objetivo.
+#
 # Entrada: o relógio, no ritmo var.ritmo_comparacao_tce_mg (a cada 2 minutos). O que acontece: o EventBridge Scheduler
 # chama a Lambda banco (var.funcao_banco) pelo papel do relógio (laco.tf, que ganha a permissão de chamar essa função),
 # com a operação contratos_do_tribunal.comparar_com_o_portal, o limite var.limite_comparacao_tce_mg e nenhum cursor.
