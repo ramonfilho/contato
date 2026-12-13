@@ -245,11 +245,10 @@ motivo = "os objetos lidos são sistema de atendimento por chatbot"
 [[produtos.atendimento.termos]]
 termo = "assistente virtual"
 variantes = ["assistentes virtuais"]
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["atendimento", "WhatsApp"]
 conferido = false
-motivo = "um dos lidos é licença do Copilot, então ele fica só quando o objeto também fala de atendimento ou de WhatsApp"
+motivo = "um dos lidos é licença do Copilot, então ele fica só quando o objeto também fala de atendimento ou de WhatsApp Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['atendimento', 'WhatsApp']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 [[produtos.atendimento.termos]]
 termo = "atendimento virtual"
@@ -266,11 +265,10 @@ motivo = "os lidos são programa de atendimento pelo WhatsApp"
 
 [[produtos.atendimento.termos]]
 termo = "atendimento digital"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["chatbot", "WhatsApp"]
 conferido = false
-motivo = "um dos lidos é plataforma de processo digital, então ele fica só quando o objeto também diz chatbot ou WhatsApp"
+motivo = "um dos lidos é plataforma de processo digital, então ele fica só quando o objeto também diz chatbot ou WhatsApp Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['chatbot', 'WhatsApp']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 [[produtos.atendimento.termos]]
 termo = "atendente virtual"
@@ -597,11 +595,10 @@ motivo = "os lidos são compra de minicidade de trânsito"
 # Plataforma de atendimento, protocolo e processo digital (inclui o Processo Eletrônico) (protocolo)
 [[produtos.protocolo.termos]]
 termo = "processo administrativo eletrônico"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["sistema", "aplicativo", "licença"]
 conferido = false
-motivo = "um dos lidos é só o número de um processo, então ele fica junto de sistema, aplicativo ou licença"
+motivo = "um dos lidos é só o número de um processo, então ele fica junto de sistema, aplicativo ou licença Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['sistema', 'aplicativo', 'licença']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 [[produtos.protocolo.termos]]
 termo = "protocolo eletrônico"
@@ -624,11 +621,10 @@ motivo = "os lidos são número de processo"
 
 [[produtos.protocolo.termos]]
 termo = "tramitação eletrônica"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["sistema", "plataforma", "licença"]
 conferido = false
-motivo = "dos 11 lidos, 5 são plataforma de tramitação e 5 são curso, organização de documentos ou capacitação, então ele fica só junto de sistema, plataforma ou licença"
+motivo = "dos 11 lidos, 5 são plataforma de tramitação e 5 são curso, organização de documentos ou capacitação, então ele fica só junto de sistema, plataforma ou licença Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['sistema', 'plataforma', 'licença']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 # Assistente do servidor (IA interna) (assistente_servidor)
 [[produtos.assistente_servidor.termos]]
@@ -662,11 +658,10 @@ motivo = "um dos lidos é sistema de guarda de documentos, então ele fica junto
 
 [[produtos.assistente_servidor.termos]]
 termo = "IA generativa"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["licença", "assistente"]
 conferido = false
-motivo = "os lidos são um pacote maior e um módulo de outro sistema, então ele fica junto de licença ou assistente"
+motivo = "os lidos são um pacote maior e um módulo de outro sistema, então ele fica junto de licença ou assistente Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['licença', 'assistente']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 [[produtos.assistente_servidor.termos]]
 termo = "ChatGPT"
@@ -997,11 +992,10 @@ motivo = "os lidos são portal institucional da Câmara"
 [[produtos.site.termos]]
 termo = "sítio eletrônico"
 variantes = ["sítios eletrônicos"]
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["hospedagem", "manutenção", "desenvolvimento"]
 conferido = false
-motivo = "um dos lidos é serviço de compilação de leis ligado ao site, então ele fica junto de hospedagem, manutenção ou desenvolvimento"
+motivo = "um dos lidos é serviço de compilação de leis ligado ao site, então ele fica junto de hospedagem, manutenção ou desenvolvimento Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['hospedagem', 'manutenção', 'desenvolvimento']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 # Hospedagem dos sistemas da Câmara, com backup e suporte (hospedagem)
 [[produtos.hospedagem.termos]]
@@ -1037,11 +1031,10 @@ motivo = "os lidos são hospedagem de e-mail institucional"
 
 [[produtos.email.termos]]
 termo = "correio eletrônico"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["hospedagem", "contas", "serviço de"]
 conferido = false
-motivo = "um dos lidos é boletim enviado por e-mail, então ele fica junto de hospedagem, contas ou serviço de"
+motivo = "um dos lidos é boletim enviado por e-mail, então ele fica junto de hospedagem, contas ou serviço de Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['hospedagem', 'contas', 'serviço de']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 [[produtos.email.termos]]
 termo = "contas de e-mail"
@@ -1067,11 +1060,10 @@ motivo = "os lidos são curso e material didático"
 
 [[produtos.participacao.termos]]
 termo = "participação cidadã"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-acompanhantes = ["plataforma", "portal", "sistema"]
 conferido = false
-motivo = "dos 10 lidos, 4 são plataforma de participação, 5 são curso ou serviço de comunicação pública e 1 é pacote maior, então ele fica só junto de plataforma, portal ou sistema"
+motivo = "dos 10 lidos, 4 são plataforma de participação, 5 são curso ou serviço de comunicação pública e 1 é pacote maior, então ele fica só junto de plataforma, portal ou sistema Desde 13/12/2026 o termo entra largo, sem a condição de antes (acompanhantes = ['plataforma', 'portal', 'sistema']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 # Gestão de gabinete (no lugar do SAAP) (gabinete)
 [[produtos.gabinete.termos]]
@@ -1143,11 +1135,10 @@ motivo = "nenhum contrato em 12 meses, e o termo só descreve o produto"
 # IA para automação de tarefas do gabinete (automacao)
 [[produtos.automacao.termos]]
 termo = "automação de processos"
-veredito = "entra_com_condicao"
+veredito = "entra"
 evidencia = "especifico"
-excluem = ["licitatório"]
 conferido = false
-motivo = "um dos lidos é software de licitação, então ele fica sem a palavra licitatório no objeto"
+motivo = "um dos lidos é software de licitação, então ele fica sem a palavra licitatório no objeto Desde 13/12/2026 o termo entra largo, sem a condição de antes (excluem = ['licitatório']): ele é só a rede, igual à da leitura grande de 12/12/2026, e quem decide é a leitura do objeto (decisões 986 e 987 do registro do Escritório)."
 
 [[produtos.automacao.termos]]
 termo = "automação de tarefas"
@@ -1162,3 +1153,57 @@ conferido = false
 motivo = "os lidos são drone e placa de carro"
 
 # ==== FIM DO TRECHO GERADO por scripts/carrega_termos.py ====
+
+# Os termos largos da leitura grande de 12/12/2026 que faltavam no catálogo (13/12/2026). Eles são só a rede: o
+# contrato que acham é suspeito, e quem diz se é compra de produto como o nosso é a leitura do objeto (decisões 986 e
+# 987 do registro do Escritório). Ficam no fim, depois dos termos de cada produto, e escritos igual às respostas
+# guardadas em contato/dados/classificacao_da_passada_grande_2026-12-12.jsonl, porque a situação do órgão lê a resposta
+# pelo mesmo termo. O teste de tests/test_carga_da_classificacao.py compara as duas listas.
+
+[[produtos.assistente_servidor.termos]]
+termo = "agentes de ia"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.ata_legislativa.termos]]
+termo = "transcrição"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.ata_legislativa.termos]]
+termo = "transcrição automática"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.atendimento.termos]]
+termo = "multicanal"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.atendimento.termos]]
+termo = "whatsapp"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.atendimento.termos]]
+termo = "whatsapp business"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.lembrete_consulta.termos]]
+termo = "whatsapp"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"
+
+[[produtos.ouvidoria.termos]]
+termo = "ouvidoria digital"
+veredito = "entra"
+conferido = false
+motivo = "termo largo da leitura grande de 12/12/2026: acha contrato do produto e contrato fora dele, e por isso é só a rede, com a leitura do objeto decidindo cada contrato"

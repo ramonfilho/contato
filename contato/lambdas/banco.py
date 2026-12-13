@@ -107,9 +107,16 @@ As vinte e quatro operações:
 32- classificacoes.gravar: {"classificacoes": [...]}, o que a leitura do objeto achou em cada contrato potencial, até
    500 por pedido, numa transação, com teto de 10 segundos por comando, na tabela classificacao_do_contrato_potencial
    (migração 0021, contato/classificacao_do_contrato.py). Cada item traz fonte, chave_origem, produto, termo,
-   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por e motivo. O item
+   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por, versao_do_criterio
+   (uma versão de contato/criterio_da_classificacao.py), origem (de onde a resposta veio, migração 0022) e motivo. O item
    que já existe é regravado, e é assim que a classificação final troca a dúvida. O resultado é
    {"gravadas": n, "sem_publicacao": n}.
+33- classificacoes.duvidas_abertas: {"limite": n, "depois_de": [...]}, os dois opcionais. Uma página dos contratos que
+   o modelo leu e deixou em dúvida, no formato do lote que a pessoa relê com o modelo dela, com a versão e o texto do
+   critério (contato/duvidas_da_classificacao.py, abertas). Só leitura.
+34- classificacoes.resolver_duvidas: {"respostas": [...]}, até 500 respostas da pessoa no formato que ela já usou. A
+   resposta entra pela mesma gravação da operação 32, com a origem pessoa_com_modelo_forte, só no par que já está na
+   tabela, e a operação devolve a linha como estava antes (contato/duvidas_da_classificacao.py, resolver).
 """
 from __future__ import annotations
 
@@ -126,6 +133,7 @@ from contato import (
     consulta_livre,
     contrato_potencial,
     db,
+    duvidas_da_classificacao,
     medicao,
     orgao_sem_publicacao,
     orgao_vindo_do_contrato,
@@ -145,7 +153,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
              "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
-             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar")
+             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar",
+             "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -324,6 +333,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"classificacoes"}:
             raise EventoInvalido("classificacoes.gravar recebe so o campo classificacoes")
         return classificacao_do_contrato.gravar(con, argumentos["classificacoes"])
+    if op == "classificacoes.duvidas_abertas":
+        if not set(argumentos) <= {"limite", "depois_de"}:
+            raise EventoInvalido("classificacoes.duvidas_abertas recebe so limite e depois_de, os dois opcionais")
+        return duvidas_da_classificacao.abertas(con, argumentos.get("limite"), argumentos.get("depois_de"))
+    if op == "classificacoes.resolver_duvidas":
+        if set(argumentos) != {"respostas"}:
+            raise EventoInvalido("classificacoes.resolver_duvidas recebe so o campo respostas")
+        return duvidas_da_classificacao.resolver(con, argumentos["respostas"])
     if op == "contratos_do_tribunal.comparar_com_o_portal":
         if not set(argumentos) <= {"depois_de", "limite", "refazer"}:
             raise EventoInvalido("contratos_do_tribunal.comparar_com_o_portal recebe so depois_de, limite e refazer")

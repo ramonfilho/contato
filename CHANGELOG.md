@@ -2,6 +2,29 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch duvidas-para-pessoa-com-modelo-forte)
+
+- O contrato que o modelo deixou em dúvida sai todo dia em lotes no bucket da carga
+  (`estado/duvidas_da_classificacao/abertas/`), no formato que a pessoa já usou, com a versão e o texto do critério
+  (operação `classificacoes.duvidas_abertas` da função do banco e `carga_mapa/duvidas.py`).
+- A resposta da pessoa, posta em `estado/duvidas_da_classificacao/respostas/`, entra na tabela
+  `classificacao_do_contrato_potencial` com a origem `pessoa_com_modelo_forte` e a versão do critério (operação
+  `classificacoes.resolver_duvidas`). A linha anterior fica no recibo do arquivo, e o arquivo com recibo não é lido
+  de novo.
+- A rodada anda de carona na função da conferência de prorrogação, às 05:15, com a chave
+  `duvidas_da_classificacao_ligadas`, e a função passou a receber o nome do bucket.
+
+## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
+
+- O texto do critério da classificação do contrato passa a morar no código publicado
+  (`contato/criterio_da_classificacao.py`), com a versão `2026-12-13`, e cada resposta gravada guarda a versão e a
+  origem (migração 0022, colunas `versao_do_criterio` e `origem` de `classificacao_do_contrato_potencial`).
+- A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, 72 em dúvida) vai no pacote e entra na tabela
+  pela operação `carregar_classificacao` da função da migração, chamada pelo workflow da publicação. A linha que já
+  existe fica como está. O programa `scripts/carrega_classificacao_dos_contratos.py`, que enviava a carga do Mac, saiu.
+- O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
+  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` ficaram como estão.
+
 ## Sem tag, 13/12/2026 (branch banco-teto-conexoes-e-alarme-memoria)
 
 - A carga feita à mão roda um lote por vez: os quatro programas de ondas de `analises/` só aceitam 1 na opção de
@@ -13,6 +36,8 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   A rotina agendada usou até 4 conexões de 29/11 a 13/12/2026. O teto só vale depois da publicação.
 - O banco ganha o quarto alarme, `carga-mapa-banco-memoria-baixa`: memória livre abaixo de 50 MB por 10 minutos
   (`carga_mapa/terraform/banco_alarmes.tf`). Os três que existiam olham CPU, conexões e crédito de CPU.
+
+## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 
 - O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
   (`carga_mapa/terraform/variables.tf`), e ela nasce em `false`. As publicações das PRs 98 e 100 pararam no
