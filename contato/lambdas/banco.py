@@ -107,9 +107,20 @@ As vinte e quatro operações:
 32- classificacoes.gravar: {"classificacoes": [...]}, o que a leitura do objeto achou em cada contrato potencial, até
    500 por pedido, numa transação, com teto de 10 segundos por comando, na tabela classificacao_do_contrato_potencial
    (migração 0021, contato/classificacao_do_contrato.py). Cada item traz fonte, chave_origem, produto, termo,
-   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por e motivo. O item
+   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por, versao_do_criterio
+   (uma versão de contato/criterio_da_classificacao.py), origem (de onde a resposta veio, migração 0022) e motivo. O item
    que já existe é regravado, e é assim que a classificação final troca a dúvida. O resultado é
    {"gravadas": n, "sem_publicacao": n}.
+33- classificacoes.sem_resposta: {"depois_de": [...], "limite": n}, os dois opcionais. Só lê: uma página (até 500) dos
+   pares de publicação e produto que o termo de busca achou e que ainda não têm resposta com a versão vigente do
+   critério, com o texto e a versão do critério (contato/classificacao_do_contrato.py, sem_resposta). É a entrada da
+   leitura diária pelo modelo da nuvem (carga_mapa/leitura_do_modelo.py). O resultado traz pares, proxima (que entra
+   como depois_de) e, na primeira página, a conta de todos os pares sem resposta.
+34- classificacoes.gravar_do_modelo: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo da
+   nuvem, cada uma com fonte, chave_origem, produto, termo, categoria (uma das seis do critério, ou nula quando o
+   modelo não decidiu), duvida e motivo. Grava com a origem modelo_da_nuvem, a resposta sem categoria entra como
+   dúvida, e o par que já tem resposta com a mesma versão fica como está. O resultado é
+   {"gravadas": n, "em_duvida": n, "ja_tinham_resposta": n, "sem_publicacao": n, "versao_do_criterio": v}.
 """
 from __future__ import annotations
 
@@ -145,7 +156,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
              "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
-             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar")
+             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar",
+             "classificacoes.sem_resposta", "classificacoes.gravar_do_modelo")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -324,6 +336,17 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"classificacoes"}:
             raise EventoInvalido("classificacoes.gravar recebe so o campo classificacoes")
         return classificacao_do_contrato.gravar(con, argumentos["classificacoes"])
+    if op == "classificacoes.sem_resposta":
+        # Só lê: a fila da leitura diária pelo modelo da nuvem, uma página por pedido.
+        if not set(argumentos) <= {"depois_de", "limite"}:
+            raise EventoInvalido("classificacoes.sem_resposta recebe so depois_de e limite")
+        return classificacao_do_contrato.sem_resposta(con, depois_de=argumentos.get("depois_de"),
+                                                      limite=argumentos.get("limite"))
+    if op == "classificacoes.gravar_do_modelo":
+        if set(argumentos) != {"versao_do_criterio", "respostas"}:
+            raise EventoInvalido("classificacoes.gravar_do_modelo recebe so versao_do_criterio e respostas")
+        return classificacao_do_contrato.gravar_do_modelo(con, argumentos["versao_do_criterio"],
+                                                          argumentos["respostas"])
     if op == "contratos_do_tribunal.comparar_com_o_portal":
         if not set(argumentos) <= {"depois_de", "limite", "refazer"}:
             raise EventoInvalido("contratos_do_tribunal.comparar_com_o_portal recebe so depois_de, limite e refazer")

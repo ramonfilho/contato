@@ -4,7 +4,7 @@ Entram os três arquivos de teto, com a conta e a região trocadas por valores d
 dão permissão ao papel do GitHub, ao usuário dos agentes e aos papéis da carga.
 Os testes conferem o que dá para conferir sem a conta da AWS: cada teto é um JSON válido e cabe no limite de 6.144
 caracteres da AWS, toda ação que as políticas de hoje usam cabe no teto de quem a usa (o teto não tira nada do que
-já funciona), o teto da publicação nega usuário, chave e a escrita nos próprios tetos, os 7 papéis da carga levam o
+já funciona), o teto da publicação nega usuário, chave e a escrita nos próprios tetos, os 9 papéis da carga levam o
 teto dos serviços, e a publicação aplica a pasta infra/github com plano, trava e apply antes da carga.
 O que estes testes não conferem: o plano contra a conta real, que pede o administrador.
 """
@@ -151,7 +151,9 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
             bloco = texto[inicio:texto.index("\n}\n", inicio)]
             assert "permissions_boundary = local.teto_dos_servicos" in bloco, f"{arquivo.name}: {bloco[:60]}"
             papeis += 1
-    assert papeis == 7
+    # 7 até 12/12/2026, mais os dois do lote do modelo de linguagem (carga_mapa/terraform/lote_modelo.tf)
+    # e o da leitura diária pelo modelo da nuvem (carga_mapa/terraform/leitura_do_modelo.tf, 13/12/2026)
+    assert papeis == 10
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")

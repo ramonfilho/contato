@@ -19,6 +19,10 @@ O que acontece:
           não duplica nada. O workflow não chama esta operação: um administrador a chama com aws lambda invoke.
           Com so_copiadas true, a rodada passa só pelas compras copiadas da tabela antiga que nenhum leitor
           regravou (migração 0010), e a marca das outras publicações fica como está.
+  carregar_classificacao  grava na tabela classificacao_do_contrato_potencial as respostas da leitura grande dos
+          agentes de 12/12/2026, que vão no pacote (contato.classificacao_do_contrato.carregar_passada_grande), um
+          lote de 500 por vez. A linha que já existe fica como está, e por isso rodar de novo não muda nada. O
+          workflow chama esta operação depois da migração, e ninguém a chama do Mac. Não recebe argumento.
   papel_de_consulta  cria (se faltar) o papel contato_consulta, sem login, só com SELECT e sem a visão destino,
           e põe o usuário restrito dentro dele (carga_mapa.permissoes.aplicar_consulta). É o papel com que
           a consulta.ler da função do banco passa a rodar. O workflow de publicação chama esta operação no
@@ -37,10 +41,10 @@ import sys
 
 from psycopg import sql
 
-from contato import config, db, marca
+from contato import classificacao_do_contrato, config, db, marca
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
-OPERACOES = ("estado", "migrar", "recalcular_marcas", "papel_de_consulta")
+OPERACOES = ("estado", "migrar", "recalcular_marcas", "papel_de_consulta", "carregar_classificacao")
 MARGEM_DO_RECALCULO_MS = 60_000  # o recálculo para de abrir lote quando falta um minuto para o limite da função
 PASTA = db.PASTA_MIGRACOES
 PAPEL_RESTRITO = "contato_lambda"
@@ -133,6 +137,16 @@ def recalcular_marcas(instancia: str, depois_de: list[str] | None, maximo: int |
         con.close()
 
 
+def carregar_classificacao(instancia: str) -> dict:
+    """Grava as respostas da leitura grande que ainda não estão na tabela da classificação, sem regravar linha."""
+    con = db.conectar(instancia, _url_do_dono(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
+    try:
+        resultado = classificacao_do_contrato.carregar_passada_grande(con)
+        return {**resultado, "versao": db.versao_atual(con), "usuario": _usuario(con)}
+    finally:
+        con.close()
+
+
 def _chave(argumentos: dict) -> list[str] | None:
     valor = argumentos.get("depois_de")
     if valor is None:
@@ -198,6 +212,12 @@ def handler(evento: object, contexto: object = None) -> dict:
             resultado = papel_de_consulta(instancia, str(_nome(argumentos, "membro", PAPEL_RESTRITO)))
             print(f"[contato-migracao] papel {resultado['papel']}: le {len(resultado['leitura'])} relacoes, "
                   f"fora {resultado['fora']}, membro {resultado['membro']}", flush=True)
+            return ok(op, resultado)
+        if op == "carregar_classificacao":
+            _so_estes(op, argumentos, ())
+            resultado = carregar_classificacao(instancia)
+            print(f"[contato-migracao] classificacao carregada: {resultado['gravadas']} gravadas, "
+                  f"{resultado['ja_estavam']} ja estavam, {resultado['sem_publicacao']} sem publicacao", flush=True)
             return ok(op, resultado)
         if op == "recalcular_marcas":
             _so_estes(op, argumentos, ("depois_de", "maximo", "so_copiadas"))

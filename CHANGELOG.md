@@ -2,6 +2,50 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch leitura-diaria-modelo-da-nuvem)
+
+- A leitura diária dos contratos suspeitos pelo modelo da nuvem: a função `carga-mapa-leitura-do-modelo`
+  (`carga_mapa/leitura_do_modelo.py`, `carga_mapa/terraform/leitura_do_modelo.tf`) lê na função do banco os pares sem
+  resposta com a versão vigente do critério, monta o lote do Bedrock, grava o custo máximo do volume no log, para no
+  teto de US$ 2,00 que já existe em `carga_mapa/lote_modelo.py`, e grava as respostas com a origem `modelo_da_nuvem`.
+  Ela nasce desligada (`leitura_do_modelo_ligada = false`), com um teste de 100 contratos chamado à mão.
+- A função do banco ganha as operações `classificacoes.sem_resposta` e `classificacoes.gravar_do_modelo`. A resposta que
+  o modelo não decide entra como dúvida, e o par que já tem resposta com a mesma versão do critério nunca é regravado.
+  O par com resposta de pessoa com modelo forte nunca é lido de novo nem regravado, nem com versão nova do critério.
+- O modelo lê também a compra em andamento (`LE_A_COMPRA_EM_ANDAMENTO`, em `contato/criterio_da_classificacao.py`), e
+  a compra lida recebe na consulta da situação o tratamento do contrato com a mesma resposta: com dúvida, continua
+  valendo como "comprando agora" e sai sinalizada como dúvida com a origem `leitura_em_duvida`, como módulo ou
+  serviço de pessoas vira critério de prioridade baixa, e como fora sai da linha.
+- A chamada à mão da leitura diária aceita um teto próprio só para aquela rodada
+  (`{"op": "roda", "teto_desta_rodada_em_dolares": 4.5}`), até o limite duro novo de US$ 5,00
+  (`LIMITE_DURO_EM_DOLARES`, em `carga_mapa/lote_modelo.py`). O teto do código continua em US$ 2,00 e é o único que a
+  rotina agendada usa. O log grava o teto que valeu e de onde ele veio, e duas chamadas à mão dentro de 300 segundos
+  não pedem dois lotes.
+
+## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
+
+- O texto do critério da classificação do contrato passa a morar no código publicado
+  (`contato/criterio_da_classificacao.py`), com a versão `2026-12-13`, e cada resposta gravada guarda a versão e a
+  origem (migração 0022, colunas `versao_do_criterio` e `origem` de `classificacao_do_contrato_potencial`).
+- A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, 72 em dúvida) vai no pacote e entra na tabela
+  pela operação `carregar_classificacao` da função da migração, chamada pelo workflow da publicação. A linha que já
+  existe fica como está. O programa `scripts/carrega_classificacao_dos_contratos.py`, que enviava a carga do Mac, saiu.
+- O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
+  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` ficaram como estão.
+## Sem tag, 12/12/2026 (branch bedrock-lote-modelo)
+
+- O lote do modelo de linguagem entra no Terraform (`carga_mapa/terraform/lote_modelo.tf`): o papel
+  `carga-mapa-lote-modelo-bedrock`, que o Bedrock assume para ler `modelo/entrada/`, gravar `modelo/saida/` e chamar o
+  Claude Haiku 4.5 pelo perfil us., e a função `carga-mapa-lote-modelo`, fora da VPC e na imagem do laço, que pede o
+  trabalho em lote. A passada mensal vai pelo lote porque a cota sob demanda da conta é 0.
+- A função (`carga_mapa/lote_modelo.py`) confere o formato, as linhas (de 100 a 100.000) e o custo máximo contra o teto
+  de US$ 2 antes do pedido, aos preços do lote da lista de preços da AWS de 12/12/2026 (US$ 0,55 e US$ 2,75 por milhão
+  de tokens de entrada e de saída).
+- O teto dos serviços ganha `bedrock:CreateModelInvocationJob` e `bedrock:StopModelInvocationJob`. A mesma mudança
+  está na PR 103, igual, e a subida espera o comando único do administrador daquela PR (seção "O comando do
+  administrador para as duas permissões" do `infra/github/README.md`), antes da publicação das duas.
+
+## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 ## Sem tag, 13/12/2026 (branch banco-teto-conexoes-e-alarme-memoria)
 
 - A carga feita à mão roda um lote por vez: os quatro programas de ondas de `analises/` só aceitam 1 na opção de
