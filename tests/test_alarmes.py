@@ -67,7 +67,8 @@ def test_a_publicacao_monta_a_imagem_das_fontes_prova_que_ela_sobe_e_confere_a_t
     confere = workflow.index("não aponta para a imagem das fontes desta etiqueta")
     assert monta < prova < plano < aplica < confere  # a imagem que não sobe não chega à definição de tarefa
     assert 'imagem_fontes=${registro}/${PREFIXO}-fontes:${etiqueta_fontes}' in workflow  # a etiqueta sai do conteúdo
-    assert "tonistiigi/binfmt --install arm64" in workflow  # a máquina do GitHub é x86 e a tarefa é arm64
+    # a máquina do trabalho é arm64, como a tarefa, e nada é emulado (13/12/2026)
+    assert "runs-on: ubuntu-24.04-arm" in workflow and "tonistiigi/binfmt" not in workflow
 
 
 def test_os_tres_alarmes_do_banco_olham_o_rds_e_tem_os_limites_das_metricas_de_12_12():

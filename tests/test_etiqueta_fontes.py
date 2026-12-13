@@ -100,9 +100,12 @@ def test_o_workflow_usa_a_etiqueta_do_conteudo_e_nao_monta_a_imagem_que_ja_esta_
     passo = workflow[workflow.index("- name: imagem das fontes no ECR"):workflow.index("- uses: actions/setup-python")]
     confere = passo.index('--repository-name "${PREFIXO}-fontes" --image-ids imageTag="${{ steps.conta.outputs.etiqueta_fontes }}"')
     sai = passo.index("exit 0")
-    emulacao = passo.index("tonistiigi/binfmt --install arm64")
     monta = passo.index("--target fontes --build-context contato=.")
     prova = passo.index("import carga_mapa.fontes, contato.jobs.carga_fontes")
-    assert confere < sai < emulacao < monta < prova  # com a etiqueta no ECR o passo acaba antes de montar
+    assert confere < sai < monta < prova  # com a etiqueta no ECR o passo acaba antes de montar
+    # Desde 13/12/2026 o trabalho roda em máquina arm64 e a imagem é montada sem emulação. O trabalho que voltar para a
+    # máquina x86 sem a emulação quebra na montagem, antes de qualquer apply.
+    trabalho = workflow[workflow.index("  publica:"):workflow.index("  pacote:")]
+    assert "runs-on: ubuntu-24.04-arm" in trabalho and "binfmt" not in workflow
     # depois do apply a definição de tarefa tem de apontar para a imagem desta etiqueta, montada agora ou antes
     assert workflow.index("terraform apply -input=false") < workflow.index("não aponta para a imagem das fontes")
