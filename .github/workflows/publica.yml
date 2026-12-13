@@ -67,7 +67,7 @@ jobs:
     # O papel da AWS só aceita a main. A execução à mão em outra branch para aqui, antes de pedir a credencial.
     if: github.ref == 'refs/heads/main'
     # Desde 13/12/2026 este trabalho roda numa máquina arm64 do GitHub, a mesma arquitetura da Lambda e do Fargate.
-    # Na máquina x86 a imagem das fontes era montada com emulação e levou de 270 a 452 s nas 7 publicações verdes de
+    # Na máquina x86 a imagem das fontes era montada com emulação e levou de 270 a 452 s nas 8 publicações verdes de
     # 12/12/2026 que a montaram. Na rodada de medição 49138132605, numa máquina arm64 e sem emulação, a montagem levou
     # 50 s, e a máquina trouxe o aws, o docker com buildx, o zip das funções e o terraform init das duas pastas.
     runs-on: ubuntu-24.04-arm

@@ -5,8 +5,9 @@ Por que existe (13/12/2026): a publicação só saía logo depois de uma rodada 
 ou 53), nunca no minuto 47 (o leitor de pregão) e nunca com outra publicação rodando. A regra era seguida à mão, com o
 relógio, e quem publicava esperava até 15 minutos pelo minuto certo. O que a regra protege é um trecho curto da
 publicação: do terraform apply da carga (que troca a imagem dos leitores) até o papel só de leitura, passando pela
-migração do banco e pelo pacote novo da função do banco. Nas 10 publicações verdes de 12 e 13/12/2026 esse trecho
-começou entre 91 e 102 s depois do merge e terminou entre 122 e 138 s, quando a imagem das fontes não foi montada.
+migração do banco e pelo pacote novo da função do banco. Nas 2 publicações verdes de 12 e 13/12/2026 que não montaram
+a imagem das fontes (rodadas 49017546606 e 49116986638) esse trecho começou 91 e 102 s depois do merge e terminou aos
+122 e aos 138 s.
 
 Entrada: o perfil da AWS que lê (o agentes), a região, o repositório e o fim do trecho da troca, em segundos depois
 do merge.
@@ -50,9 +51,9 @@ PREFIXO_DOS_RELOGIOS = "carga-mapa"
 WORKFLOW = "publica.yml"
 FILTRO = '?"START RequestId" ?"REPORT RequestId"'
 # O trecho da troca do código, em segundos depois do merge. Sem imagem das fontes para montar, o medido foi de 91 a
-# 138 s (10 publicações verdes de 12 e 13/12/2026), e a folga cobre a fila do GitHub. Com a imagem das fontes, a
-# montagem sem emulação levou 50 s na rodada de medição 49138132605, e o envio e a prova da imagem ainda não foram
-# medidos: o fim de 350 s deixa 150 s para os três.
+# 138 s (as 2 publicações verdes de 12 e 13/12/2026 que não a montaram), e a folga cobre a fila do GitHub. Com a
+# imagem das fontes, a montagem sem emulação levou 50 s na rodada de medição 49138132605, e o envio e a prova da
+# imagem ainda não foram medidos: o fim de 350 s deixa 150 s para os três.
 INICIO_CRITICO_S = 60
 FIM_CRITICO_S = 200
 FIM_CRITICO_COM_IMAGEM_S = 350

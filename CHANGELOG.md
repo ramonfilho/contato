@@ -6,7 +6,7 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
 - O trabalho da publicação (`.github/workflows/publica.yml`) roda numa máquina arm64 do GitHub, e a imagem das fontes é
   montada sem emulação. Na rodada de medição 49138132605 a montagem levou 50 s. Com emulação ela levou de 270 a 452 s
-  nas 7 publicações verdes de 12/12/2026 que montaram a imagem.
+  nas 8 publicações verdes de 12/12/2026 que montaram a imagem.
 - O `scripts/publica.py` ganha o porteiro (`scripts/porteiro_leitores.py`) entre a CI verde e o merge. Ele lê os
   relógios ligados da carga e o registro de cada leitor, e só espera quando há rodada em andamento, rodada prevista
   para o trecho da troca do código ou outra publicação rodando. A regra seguida à mão (publicar no minuto seguinte a
