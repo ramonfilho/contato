@@ -250,7 +250,7 @@ variable "horario_pregao_concorrencia_inexigibilidade" {
 variable "comparacao_tce_mg_ligada" {
   description = "Liga o relógio da comparação dos contratos do Tribunal de Contas de Minas com o Portal (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco. Desligada, o relógio para, e a tabela e a função continuam como estão."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "ritmo_comparacao_tce_mg" {
