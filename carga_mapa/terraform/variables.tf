@@ -218,9 +218,9 @@ variable "pedidos_conferencia_prorrogacao" {
 }
 
 variable "horario_conferencia_prorrogacao" {
-  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 05:15, fora dos horários da reserva (das 6 às 11). Até 11/12/2026 era 04:30, e o Portal respondeu HTTP 503 das 04:00 às 04:53 nos 7 dias de 05/12 a 11/12/2026. A rodada leva uns 9 minutos e a função para aos 900 s, então ela termina antes da carga das Câmaras das 06:00."
+  description = "O horário da conferência de prorrogação, na hora de Brasília: uma vez por dia, às 08:45. Até 13/12/2026 era 05:15: a rodada de 12/12/2026 deixou 18 contratos sem resposta e a de 13/12/2026 conferiu 0 de 60, com o leitor de 15 minutos sem conexão com o Portal das 04:39 às 07:54. Até 11/12/2026 era 04:30, e o Portal respondeu HTTP 503 das 04:00 às 04:53 nos 7 dias de 05/12 a 11/12/2026. Às 08:45 a rodada cai dentro dos horários da reserva (chamadas às 08:20 e às 08:40, cada uma com até 900 s) e, como em qualquer horário, cruza com o leitor de 15 minutos. O leitor de pregão, concorrência e inexigibilidade, chamado uma vez por hora, começa perto do minuto 46 (relógio lido na nuvem em 13/12/2026) e cruza também. Ela não usa cursor, então não disputa estado com nenhum deles, e nesses minutos o Portal recebe os pedidos de mais de um robô, cada um com o próprio intervalo de 3 s. A rodada leva uns 9 minutos e a função para aos 900 s."
   type        = string
-  default     = "cron(15 5 * * ? *)"
+  default     = "cron(45 8 * * ? *)"
 }
 
 variable "leitor_pregao_concorrencia_inexigibilidade_ligado" {

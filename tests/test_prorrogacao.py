@@ -484,8 +484,8 @@ def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e
     variaveis = (pasta / "terraform" / "variables.tf").read_text(encoding="utf-8")
     assert re.search(r'variable "conferencia_prorrogacao_ligada" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
     assert re.search(r'variable "pedidos_conferencia_prorrogacao" \{[^}]*default\s*=\s*120\b', variaveis, re.DOTALL)
-    assert re.search(r'variable "horario_conferencia_prorrogacao" \{[^}]*default\s*=\s*"cron\(15 5 \* \* \? \*\)"',
-                     variaveis, re.DOTALL)  # uma vez por dia, às 05:15, depois da queda do Portal
+    assert re.search(r'variable "horario_conferencia_prorrogacao" \{[^}]*default\s*=\s*"cron\(45 8 \* \* \? \*\)"',
+                     variaveis, re.DOTALL)  # uma vez por dia, às 08:45, depois de o Portal voltar da madrugada
     laco_tf = (pasta / "terraform" / "laco.tf").read_text(encoding="utf-8")
     assert "aws_cloudwatch_log_group.prorrogacao.arn" in laco_tf  # o papel escreve no log da função nova
     assert laco_tf.count("aws_lambda_function.prorrogacao[0]") == 2  # a rodada sem repetição e o relógio que a chama
