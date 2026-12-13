@@ -86,6 +86,18 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - O banco ganha o quarto alarme, `carga-mapa-banco-memoria-baixa`: memória livre abaixo de 50 MB por 10 minutos
   (`carga_mapa/terraform/banco_alarmes.tf`). Os três que existiam olham CPU, conexões e crédito de CPU.
 
+## Sem tag, 12/12/2026 (branch publicacao-cria-fluxo-airflow)
+
+- A política `escrita` do papel `github-publica-captacao` ganha a regra `CriaFluxoDoAirflow`
+  (`infra/github/main.tf`): `airflow-serverless:CreateWorkflow` e `airflow-serverless:TagResource` em `workflow/*`,
+  porque o serviço confere a criação antes de o fluxo ter nome. A `FluxosDoAirflow` fica só com a atualização nos
+  fluxos `carga-mapa-*`. As outras ações da criação, lidas no esquema do recurso, já estavam nas políticas
+  (`infra/github/README.md`, seção "O papel da publicação cria fluxo do Airflow"). Depois do apply e do merge, ligar
+  `fluxo_tce_mg_ligado` cria o fluxo do dia 20.
+- O teto dos serviços (`infra/github/tetos/servicos.json.tftpl`) ganha `bedrock:CreateModelInvocationJob` e
+  `bedrock:StopModelInvocationJob`, igual à PR 101 do lote do modelo de linguagem, para as duas permissões do dia saírem
+  num comando só do administrador, antes do merge (seção "O comando do administrador para as duas permissões").
+
 ## Sem tag, 13/12/2026 (branch prorrogacao-segunda-tentativa)
 
 - A conferência de prorrogação e a das compras abertas (`carga_mapa/prorrogacao.py`) dão uma segunda tentativa, e só
