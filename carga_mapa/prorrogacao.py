@@ -20,9 +20,17 @@ existir (404) e a chave fora do formato do Portal ganham a conferência vazia, p
 dia. Na nuvem a entrada handler é a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia pelo
 relógio dela (carga_mapa/terraform/prorrogacao.tf). A rodada para no teto de pedidos ao Portal da variável
 CARGA_PEDIDOS_PRORROGACAO, e o resto da fila fica para o dia seguinte.
+
+A segunda tentativa e o registro da falha (13/12/2026). A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de
+13/12/2026 conferiu 0 de 60, com o Portal fora de madrugada, e o log não dizia o código da resposta nem o contrato.
+Desde então o pedido que cai por rede ou por erro do Portal (5xx) ganha uma segunda tentativa, e só uma, 6 s depois. A
+recusa (403 ou 429) e a resposta 200 que não é JSON (a página de bloqueio ou de captcha) não ganham segunda tentativa,
+e a rodada para de pedir nesse ponto. A linha de log da rodada traz, em falhas, a chave de cada contrato sem resposta,
+o pedido que falhou (contrato ou termos), o código da última resposta (0 é rede fora) e as tentativas feitas.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -48,25 +56,42 @@ ROTA_COMPRA = "https://pncp.gov.br/api/consulta/v1/orgaos/{cnpj}/compras/{ano}/{
 PADRAO_CHAVE_COMPRA = re.compile(r"^([0-9A-Z]{14})-1-(\d+)/(\d{4})$")
 COMPRAS_POR_RODADA = 60
 MARGEM_COMPRAS_MS = 510_000  # dos 900 s da função, as compras param de pedir quando faltam 510 s, que ficam para a prorrogação
-MARGEM_MS = 90_000  # um contrato são dois pedidos de até 30 s com 3 s de intervalo, e sobra tempo para gravar
+# Um contrato são dois pedidos de até 30 s, cada um com até duas tentativas e 6 s entre elas, mais os 3 s de intervalo:
+# 135 s no pior caso, e sobram 30 s para gravar. Até 13/12/2026 eram 90 s, com uma tentativa por pedido.
+MARGEM_MS = 165_000
+RECUSAS = (403, 429)  # o Portal recusou o robô ou mandou diminuir o ritmo: sem segunda tentativa, e a rodada para
+ESPERA_DA_SEGUNDA_TENTATIVA_S = 6.0  # a pausa antes da segunda tentativa, o dobro do intervalo entre dois pedidos
 VAZIA = {"fim_da_vigencia_no_contrato": None, "fim_da_vigencia_nos_aditivos": None, "aditivos": 0, "rescindido": False}
 
 
 class Portal:
     """Faz os pedidos ao Portal com o intervalo do leitor entre um e outro. buscar, dormir e relogio são trocados no
-    teste. pedir devolve o código HTTP e o JSON lido, e o código 0 quando a rede falhou."""
+    teste. pedir devolve o código HTTP e o JSON lido, e o código 0 quando a rede falhou.
+
+    A regra do robô (13/12/2026): todo pedido sai com a identificação do leitor (pncp.USER_AGENT) e com o intervalo de
+    3 s do pedido anterior. O pedido que cai por rede ou por erro do Portal (5xx) ganha uma segunda tentativa, e só
+    uma, depois de 6 s. A recusa (403 ou 429) e a resposta 200 que não é JSON (a página de bloqueio ou de captcha)
+    não ganham segunda tentativa: o motivo fica em recusa, e quem chama para de pedir.
+
+    pedidos conta toda tentativa feita, segundas_tentativas conta só as segundas, e tentativas diz quantas o último
+    pedir fez."""
 
     def __init__(self, buscar: Callable[[str], tuple[int, bytes]] = pncp.buscar_http,
                  dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
-                 espera_s: float = pncp.ESPERA_ENTRE_PEDIDOS_S) -> None:
+                 espera_s: float = pncp.ESPERA_ENTRE_PEDIDOS_S,
+                 espera_da_segunda_s: float = ESPERA_DA_SEGUNDA_TENTATIVA_S) -> None:
         self._buscar = buscar
         self._dormir = dormir
         self._relogio = relogio
         self._espera_s = espera_s
+        self._espera_da_segunda_s = espera_da_segunda_s
         self._ultimo: float | None = None
         self.pedidos = 0
+        self.segundas_tentativas = 0
+        self.tentativas = 0
+        self.recusa: str | None = None
 
-    def pedir(self, url: str) -> tuple[int, object]:
+    def _uma_tentativa(self, url: str) -> tuple[int, object]:
         if self._ultimo is not None:
             falta = self._espera_s - (self._relogio() - self._ultimo)
             if falta > 0:
@@ -75,13 +100,27 @@ class Portal:
         self.pedidos += 1
         try:
             codigo, corpo = self._buscar(url)
-        except OSError:  # sem rede, tempo esgotado ou conexão recusada
+        except (OSError, http.client.HTTPException):  # sem rede, tempo esgotado, conexão recusada ou cortada no meio
             return 0, None
+        if codigo in RECUSAS:
+            self.recusa = f"HTTP {codigo}"
+            return codigo, None
         try:
             return codigo, json.loads(corpo) if corpo else None
         except ValueError:
+            if codigo == 200:
+                self.recusa = "HTTP 200 sem JSON"
             return codigo, None
 
+    def pedir(self, url: str) -> tuple[int, object]:
+        codigo, dado = self._uma_tentativa(url)
+        self.tentativas = 1
+        if self.recusa is None and (codigo == 0 or codigo >= 500):
+            self._dormir(self._espera_da_segunda_s)
+            self.segundas_tentativas += 1
+            self.tentativas = 2
+            codigo, dado = self._uma_tentativa(url)
+        return codigo, dado
 
 def endereco(chave: str) -> str | None:
     """O endereço da página do contrato no Portal, tirado da chave. None quando a chave não é de contrato do Portal."""
@@ -111,25 +150,30 @@ def _rescisao(termo: dict) -> bool:
     return termo.get("tipoTermoContratoId") == TERMO_DE_RESCISAO or "rescis" in nome
 
 
-def ler_contrato(portal: Portal, chave: str) -> dict | None:
-    """O que o Portal diz hoje do contrato. None quando ele não respondeu, e o contrato fica para a rodada seguinte."""
+def ler_com_falha(portal: Portal, chave: str) -> tuple[dict | None, dict | None]:
+    """O que o Portal diz hoje do contrato e, quando ele não respondeu, a falha. A falha diz o pedido que ficou sem
+    resposta (contrato ou termos), o código da última resposta (0 é rede fora) e quantas tentativas foram feitas."""
     url = endereco(chave)
     if url is None:
-        return dict(VAZIA)
+        return dict(VAZIA), None
     codigo, contrato = portal.pedir(url)
     if codigo == 404:
-        return dict(VAZIA)
+        return dict(VAZIA), None
     if codigo != 200 or not isinstance(contrato, dict):
-        return None
+        return None, {"pedido": "contrato", "codigo": codigo, "tentativas": portal.tentativas}
     codigo, dado = portal.pedir(url + "/termos")
-    if codigo not in (200, 204):
-        return None
+    if codigo not in (200, 204) or portal.recusa is not None:
+        return None, {"pedido": "termos", "codigo": codigo, "tentativas": portal.tentativas}
     termos = _termos(dado)
     fins = [fim for fim in (_data(termo.get("dataVigenciaFim")) for termo in termos) if fim]
     return {"fim_da_vigencia_no_contrato": _data(contrato.get("dataVigenciaFim")),
             "fim_da_vigencia_nos_aditivos": max(fins) if fins else None, "aditivos": len(termos),
-            "rescindido": any(_rescisao(termo) for termo in termos)}
+            "rescindido": any(_rescisao(termo) for termo in termos)}, None
 
+
+def ler_contrato(portal: Portal, chave: str) -> dict | None:
+    """O que o Portal diz hoje do contrato. None quando ele não respondeu, e o contrato fica para a rodada seguinte."""
+    return ler_com_falha(portal, chave)[0]
 
 def _prorrogado(contrato: dict, achado: dict) -> bool:
     fins = [fim for fim in (achado["fim_da_vigencia_no_contrato"], achado["fim_da_vigencia_nos_aditivos"]) if fim]
@@ -145,6 +189,10 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
     seguinte, e o resumo sai com parou_no_teto verdadeiro. O resumo conta também os contratos que tinham termo
     (aditivo, apostilamento ou rescisão), quantos desses traziam fim de vigência no termo e as primeiras chaves.
 
+    O contrato sem resposta entra em falhas, com a chave dele, o pedido que falhou, o código da última resposta e as
+    tentativas. A segunda tentativa conta em pedidos_ao_portal, e o contrato que precisou dela pode levar a rodada
+    até 2 pedidos acima do teto. Quando o Portal recusa (recusa_do_portal diz o motivo), a rodada para de pedir.
+
     pedir recebe o pedido de uma operação da Lambda banco e devolve o resultado dela. agora é a hora de Brasília sem
     fuso, como o resto do leitor usa."""
     antes_de = (agora - timedelta(days=dias)).replace(tzinfo=None).isoformat(timespec="seconds") + "-03:00"
@@ -152,7 +200,7 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
                   "limite": limite})["contratos"]
     resumo: dict = {"na_fila": len(fila), "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0,
                     "rescindidos": 0, "com_termo": 0, "com_fim_nos_termos": 0, "parou_no_teto": False,
-                    "contratos_com_termo": []}
+                    "contratos_com_termo": [], "falhas": []}
     lote: list[dict] = []
 
     def gravar_o_lote() -> None:
@@ -161,14 +209,15 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
             lote.clear()
 
     for contrato in fila:
-        if not tem_tempo():
+        if portal.recusa is not None or not tem_tempo():
             break
         if teto_de_pedidos is not None and portal.pedidos + PEDIDOS_POR_CONTRATO > teto_de_pedidos:
             resumo["parou_no_teto"] = True
             break
-        achado = ler_contrato(portal, contrato["chave_origem"])
+        achado, falha = ler_com_falha(portal, contrato["chave_origem"])
         if achado is None:
             resumo["sem_resposta"] += 1
+            resumo["falhas"].append({"chave_origem": contrato["chave_origem"], **(falha or {})})
             continue
         resumo["conferidos"] += 1
         resumo["prorrogados"] += int(_prorrogado(contrato, achado))
@@ -182,7 +231,8 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
         if len(lote) >= LOTE:
             gravar_o_lote()
     gravar_o_lote()
-    return {**resumo, "pedidos_ao_portal": portal.pedidos}
+    return {**resumo, "pedidos_ao_portal": portal.pedidos, "segundas_tentativas": portal.segundas_tentativas,
+            "recusa_do_portal": portal.recusa}
 
 
 def teto_do_ambiente() -> int:
@@ -212,13 +262,16 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
     contando como aberta. Aqui cada compra da fila (operação compras_abertas.a_conferir) custa um pedido ao Portal.
     Toda compra relida vai para compras_abertas.gravar_situacao, mudada ou não: a gravação renova a hora da linha, a
     fila sai da gravada há mais tempo, e assim a rodada seguinte continua de onde esta parou (o rodízio). Compra que o
-    Portal não devolve (404) ou pedido sem resposta não mudam nada no banco, e nenhuma linha é apagada."""
+    Portal não devolve (404) ou pedido sem resposta não mudam nada no banco, e nenhuma linha é apagada. O pedido sem
+    resposta entra em falhas, com a chave da compra, o código da última resposta e as tentativas, e a recusa do Portal
+    (403, 429 ou resposta 200 que não é JSON) para a rodada."""
     fila = pedir({"op": "compras_abertas.a_conferir", "fonte": publicacao.FONTE, "limite": limite})
     resumo: dict = {"na_fila": len(fila["compras"]), "abertas_com_produto": fila["total"], "conferidas": 0,
-                    "sem_resposta": 0, "fora_do_portal": 0, "chave_fora_do_padrao": 0, "gravadas": 0, "mudaram": []}
+                    "sem_resposta": 0, "fora_do_portal": 0, "chave_fora_do_padrao": 0, "gravadas": 0, "mudaram": [],
+                    "falhas": []}
     relidas: list[dict] = []
     for compra in fila["compras"]:
-        if not tem_tempo():
+        if portal.recusa is not None or not tem_tempo():
             break
         url = endereco_da_compra(compra["chave_origem"])
         if url is None:
@@ -230,6 +283,8 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
             continue
         if codigo != 200 or not isinstance(corpo, dict) or corpo.get("situacaoCompraId") is None:
             resumo["sem_resposta"] += 1
+            resumo["falhas"].append({"chave_origem": compra["chave_origem"], "codigo": codigo,
+                                     "tentativas": portal.tentativas})
             continue
         resumo["conferidas"] += 1
         nome = str(corpo.get("situacaoCompraNome") or "").strip() or None
@@ -241,6 +296,8 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
     if relidas:
         resumo["gravadas"] = pedir({"op": "compras_abertas.gravar_situacao", "situacoes": relidas})["atualizadas"]
     resumo["pedidos_ao_portal"] = portal.pedidos
+    resumo["segundas_tentativas"] = portal.segundas_tentativas
+    resumo["recusa_do_portal"] = portal.recusa
     return resumo
 
 
@@ -263,14 +320,17 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     # para a conferência de prorrogação ficar com o resto, e a falha delas não impede a prorrogação: o erro sobe no fim,
     # depois do resumo no log, e conta no alarme da função.
     falha_das_compras: Exception | None = None
+    portal_das_compras = Portal()
     try:
         compras = conferir_compras_abertas(
-            banco._pedir, Portal(),  # noqa: SLF001
+            banco._pedir, portal_das_compras,  # noqa: SLF001
             lambda: True if restante is None else restante() > MARGEM_COMPRAS_MS)
     except Exception as erro:  # noqa: BLE001 - a prorrogação roda mesmo assim, e o erro sobe no fim
         falha_das_compras = erro
         compras = {"erro": f"{type(erro).__name__}: {erro}"[:300]}
-    resultado = conferir(banco._pedir, Portal(), evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
+    portal = Portal()
+    portal.recusa = portal_das_compras.recusa  # o Portal que recusou as compras não recebe os pedidos da prorrogação
+    resultado = conferir(banco._pedir, portal, evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
                          limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto)
     print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras},
                      ensure_ascii=False), flush=True)

@@ -6,7 +6,7 @@
 # prorrogados e os pedidos feitos ao Portal. A rodada não usa cursor no S3 nem o registro de leitura: o que ela já
 # conferiu fica na tabela dela, e o contrato conferido só volta à fila 7 dias depois. Por isso ela não disputa cursor
 # com o laço de 15 minutos, com a reserva nem com o robô de histórico, e o tempo dela é o da função dela (900 s,
-# parando de pedir 90 s antes do fim). Uma rodada por dia basta, porque a releitura de cada contrato é semanal.
+# parando de pedir 165 s antes do fim, desde 13/12/2026). Uma rodada por dia basta, porque a releitura de cada contrato é semanal.
 
 locals {
   nome_prorrogacao = "${var.prefixo}-conferencia-prorrogacao"

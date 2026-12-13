@@ -2,6 +2,16 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch prorrogacao-segunda-tentativa)
+
+- A conferência de prorrogação e a das compras abertas (`carga_mapa/prorrogacao.py`) dão uma segunda tentativa, e só
+  uma, 6 s depois, ao pedido que cai por rede ou por erro do Portal (5xx). A recusa (403, 429 ou resposta 200 que não é
+  JSON) não ganha segunda tentativa e para a rodada. A linha de log da rodada traz em `falhas` a chave de cada contrato
+  sem resposta, o pedido que falhou, o código da última resposta e as tentativas, mais `segundas_tentativas` e
+  `recusa_do_portal`. A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de 13/12/2026 conferiu 0 de 60, com o
+  Portal fora de madrugada, e o log só trazia a contagem. A margem de tempo da função passou de 90 s para 165 s, porque
+  o contrato com duas tentativas em cada pedido leva até 135 s.
+
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 
 - O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
