@@ -21,7 +21,12 @@ O que acontece:
 Saída: uma linha JSON com o que a onda fez e quantas cidades-ano ainda faltam.
 
 Uso: python analises/tce_mg_carga_em_ondas.py ~/sistemas/venda/tce_mg/dt=2026-12-11 --anos 2023 2022
-         [--trabalhadores 6] [--novas-ate 115] [--para-em 140] [--perfil agentes] [--so-contar]
+         [--trabalhadores 1] [--novas-ate 115] [--para-em 140] [--perfil agentes] [--so-contar]
+
+Um lote por vez (13/12/2026): a opção --trabalhadores só aceita 1, e cada chamada espera a vez na trava de
+contato/um_lote_por_vez.py, que vale também entre dois programas abertos no mesmo Mac. Em 12/12/2026 oito cadeias
+ao mesmo tempo levaram o banco a 16 conexões e ao reinício das 14:56. O texto acima que fala de vários
+trabalhadores, faixas paralelas ou pistas descreve a carga daquele dia, e hoje o programa anda uma chamada por vez.
 """
 from __future__ import annotations
 
@@ -37,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from contato import tce_mg  # noqa: E402
+from contato import tce_mg, um_lote_por_vez  # noqa: E402
 
 MENOR_FATIA = 25
 
@@ -56,10 +61,11 @@ class Funcao:
         carga = self.pasta / f"pedido_{self.local.n}.json"
         resposta = self.pasta / f"resposta_{self.local.n}.json"
         carga.write_text(json.dumps({"op": op, **argumentos}, ensure_ascii=False), encoding="utf-8")
-        r = subprocess.run(["aws", "lambda", "invoke", "--profile", self.perfil, "--region", self.regiao,
-                            "--function-name", self.funcao, "--cli-binary-format", "raw-in-base64-out",
-                            "--cli-read-timeout", "40", "--payload", f"file://{carga}", str(resposta)],
-                           capture_output=True, text=True, timeout=60, check=False)
+        with um_lote_por_vez.a_vez():  # um lote por vez no banco, neste programa e nos outros do mesmo Mac
+            r = subprocess.run(["aws", "lambda", "invoke", "--profile", self.perfil, "--region", self.regiao,
+                                "--function-name", self.funcao, "--cli-binary-format", "raw-in-base64-out",
+                                "--cli-read-timeout", "40", "--payload", f"file://{carga}", str(resposta)],
+                               capture_output=True, text=True, timeout=60, check=False)
         if r.returncode != 0:
             raise RuntimeError(f"invoke: {r.stderr.strip()[:200]}")
         dados = json.loads(resposta.read_text(encoding="utf-8"))
@@ -85,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("origem")
     p.add_argument("--anos", type=int, nargs="+", required=True)
-    p.add_argument("--trabalhadores", type=int, default=6)
+    p.add_argument("--trabalhadores", type=um_lote_por_vez.um_so, default=1)
     p.add_argument("--novas-ate", type=float, default=115)
     p.add_argument("--para-em", type=float, default=140)
     p.add_argument("--perfil", default=tce_mg.PERFIL)
