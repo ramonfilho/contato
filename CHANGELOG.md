@@ -14,6 +14,22 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - O banco ganha o quarto alarme, `carga-mapa-banco-memoria-baixa`: memória livre abaixo de 50 MB por 10 minutos
   (`carga_mapa/terraform/banco_alarmes.tf`). Os três que existiam olham CPU, conexões e crédito de CPU.
 
+## Sem tag, 13/12/2026 (branch prorrogacao-segunda-tentativa)
+
+- A conferência de prorrogação e a das compras abertas (`carga_mapa/prorrogacao.py`) dão uma segunda tentativa, e só
+  uma, 6 s depois, ao pedido que cai por rede ou por erro do Portal (5xx). A recusa (403, 429 ou resposta 200 que não é
+  JSON) não ganha segunda tentativa e para a rodada. A linha de log da rodada traz em `falhas` a chave de cada contrato
+  sem resposta, o pedido que falhou, o código da última resposta e as tentativas, mais `segundas_tentativas` e
+  `recusa_do_portal`. A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de 13/12/2026 conferiu 0 de 60, com o
+  Portal fora de madrugada, e o log só trazia a contagem. A margem de tempo da função passou de 90 s para 165 s, porque
+  o contrato com duas tentativas em cada pedido leva até 135 s.
+- O relógio da conferência de prorrogação saiu das 05:15 para as 08:45 de Brasília (`horario_conferencia_prorrogacao`,
+  em `carga_mapa/terraform/variables.tf`), porque em 13/12/2026 o leitor de 15 minutos ficou sem conexão com o Portal
+  das 04:39 às 07:54. O horário novo só vale depois da publicação. Às 08:45 a rodada cruza com a chamada das 08:40 da
+  reserva nos dias em que a reserva ainda tem página a ler, sem disputar cursor com ela.
+
+## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
+
 - O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
   (`carga_mapa/terraform/variables.tf`), e ela nasce em `false`. As publicações das PRs 98 e 100 pararam no
   `terraform apply` porque o papel `github-publica-captacao` não pode criar fluxo: o serviço confere o
