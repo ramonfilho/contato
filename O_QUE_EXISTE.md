@@ -347,6 +347,27 @@ função entrega ao Bedrock só o papel do lote. O pedido e a parada do trabalho
 subir o teto dos serviços (linha dos tetos acima), e a pasta só é publicada depois disso. O código é o
 `carga_mapa/lote_modelo.py`, com os testes em `tests/test_lote_modelo.py`.
 
+**A leitura diária pelo modelo da nuvem (13/12/2026, desligada).** É o passo 3 do desenho da classificação (decisões
+986 e 987: "Revisar tudo." e "Se os contratos são diários, a análise é diária."). Entrada: o relógio de hora em hora
+do `carga_mapa/terraform/leitura_do_modelo.tf`, que chama a função `carga-mapa-leitura-do-modelo`
+(`carga_mapa/leitura_do_modelo.py`), fora da VPC e na imagem do laço. O que acontece: com um trabalho em curso no
+Bedrock a função só pergunta como ele está, e quando ele acaba ela lê as respostas no S3 e grava cada uma pela função
+do banco, em pedidos de 200, um depois do outro (operação `classificacoes.gravar_do_modelo`). Sem trabalho em curso,
+e uma vez por dia, ela pede à função do banco os pares sem resposta com a versão vigente do critério (operação
+`classificacoes.sem_resposta`, uma página de 500 por vez), monta o arquivo do lote com o texto de
+`contato/criterio_da_classificacao.py`, calcula o custo máximo do volume inteiro pela conta de
+`carga_mapa/lote_modelo.py`, grava o custo no log e para quando ele passa do teto de US$ 2,00 desse arquivo. Abaixo
+do teto e com 100 linhas ou mais, ela pede o trabalho à função do lote. Saída: as linhas da tabela
+`classificacao_do_contrato_potencial` com a origem `modelo_da_nuvem` e a versão do critério. A resposta fora do
+formato e a linha com erro entram como dúvida, e o par que já tem resposta com a mesma versão nunca é lido de novo
+nem regravado. A leitura nasce desligada pela variável `leitura_do_modelo_ligada` de
+`carga_mapa/terraform/variables.tf`: o relógio fica parado e a função recusa a rodada do relógio. O teste de 100
+contratos é a chamada à mão com `{"op": "roda", "teste": true}`, que roda com a leitura desligada e grava as respostas
+de verdade. O modelo lê o contrato e a compra em andamento: o parâmetro é a constante `LE_A_COMPRA_EM_ANDAMENTO` de
+`contato/criterio_da_classificacao.py`, e com ela a compra lida sem dúvida como fora deixa de valer como "comprando
+agora" em `contato/situacao.py`. Os testes ficam em `tests/test_leitura_do_modelo.py` (sem nuvem e sem modelo) e em
+`tests/test_classificacao_pelo_modelo.py` (Postgres de teste).
+
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
 
@@ -549,7 +570,9 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     (b) a classificação lida por um termo diferente do que achou o contrato fica guardada e não entra, porque a
     regra que junta duas leituras do mesmo contrato não existe. Sem a linha do mesmo termo, o contrato vale como ainda
     não lido e entra como dúvida.
-    (c) a compra aberta vale como comprando agora com qualquer classificação.
+    (c) a compra aberta lida sem dúvida como fora deixa de valer como comprando agora (13/12/2026, com o modelo lendo
+    a compra em andamento). A compra ainda não lida, a lida com dúvida e a lida como módulo ou serviço de pessoas
+    seguem valendo como comprando agora, sem anotação, porque nenhuma frase do Ramon diz o que a lista faz com elas.
     (d) o peso de cada rótulo, e o da dúvida, é da equação de prioridade, que é outro cartão. Palavras dele, 08/12/2026
     às 15:50:46: "a equação fica para o cartão da ordem de prioridade mesmo."
     (e) a dúvida vale igual com qualquer palpite e com qualquer rótulo do termo. O contrato em dúvida que já venceu
@@ -561,15 +584,24 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     O contrato lido como fora deixa de contar pela frase dele de 13/12/2026: "Para mim é óbvio que curso sem IA, outro
     assunto e coincidência de palavra fica fora." A regra mora numa constante só de `contato/situacao.py`
     (`CLASSIFICACOES_QUE_NAO_CONTAM`).
-27. **A passada mensal do modelo de linguagem rodando sozinha pelo relógio.** A função do lote (lista 1.7) só pede,
-    acompanha e para um trabalho cujo arquivo de entrada já está no S3. Faltam cinco peças: a operação que lê na
-    tabela `publicacao` os contratos novos do mês que precisam do modelo (os dos termos ambíguos, pela decisão de
-    12/12/2026) com o texto inteiro do objeto e monta o arquivo de entrada com o roteiro da classificação, o relógio
-    mensal que chama essa operação e o `pede`, o relógio que confere o trabalho até ele acabar, a leitura do arquivo
-    de respostas com a gravação da classificação no banco (a mudança de banco e a operação da função do banco), e a
-    lista dos contratos em dúvida que vai ao Ramon. A função ainda não chama a função do banco, e a permissão para isso
-    entra junto com essas peças. O teto de US$ 2 vale por trabalho, e nada soma o gasto dos trabalhos de um mesmo mês.
-    A prova da rota, com 100 contratos já classificados pelos agentes, espera o teto dos serviços e a publicação.
+27. **A leitura diária pelo modelo da nuvem ligada.** O código existe desde 13/12/2026 (lista 1.7) e nasce
+    desligado. Falta, nesta ordem: publicar, rodar o teste de 100 contratos à mão e ligar a variável
+    `leitura_do_modelo_ligada`, cada passo com aviso ao Ramon antes. Cinco pontos esperam a palavra dele, e em cada um
+    o código faz o mais simples:
+    (a) o volume de 13/12/2026 não passa no teto. Os 2.417 pares sem resposta dão custo máximo de US$ 4,00 pela conta
+    do lote (2 caracteres por token e 120 tokens de resposta por par), contra o teto de US$ 2,00, e o custo esperado é
+    perto de US$ 2,24. Ligada hoje, a rodada para no teto e não pede nada. O corte por rodada existe e está em 0
+    (variável `leitura_do_modelo_pares_por_rodada`): com 1.000, o volume sai em três dias de até US$ 1,66 cada.
+    (b) o lote do Bedrock aceita no mínimo 100 linhas. O dia com menos de 100 pares novos não pede nada, e os pares
+    esperam juntar 100, valendo como contrato ainda não lido.
+    (c) quando o texto do critério ganhar versão nova, todo par volta a ficar sem resposta, inclusive o que uma pessoa
+    resolveu, e a resposta nova do modelo regrava a antiga. Hoje só existe a versão 2026-12-13.
+    (d) a compra em andamento lida com dúvida, ou como módulo ou serviço de pessoas, segue valendo como comprando
+    agora sem anotação (ponto 26, item c).
+    (e) o texto do critério 2026-12-13 manda ler só os primeiros 400 caracteres do objeto, e a leitura diária segue
+    isso. Ler o objeto inteiro pede versão nova do texto.
+    A lista dos contratos em dúvida para a pessoa resolver com o modelo forte dela é outra peça, e nada soma o gasto
+    dos trabalhos de um mesmo mês.
 
 ## 3. Como o teste segura este documento
 

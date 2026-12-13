@@ -293,3 +293,21 @@ variable "fluxo_tce_mg_ligado" {
   type        = bool
   default     = false
 }
+
+variable "leitura_do_modelo_ligada" {
+  description = "Liga a leitura diária dos contratos suspeitos pelo modelo da nuvem (leitura_do_modelo.tf): o relógio dela e a rodada do relógio na função. Nasce desligada. Desligada, o relógio fica parado, a função recusa a rodada do relógio, e só o teste de 100 contratos chamado à mão roda. Ligar vem depois do aviso ao Ramon."
+  type        = bool
+  default     = false
+}
+
+variable "horario_leitura_do_modelo" {
+  description = "O relógio da leitura diária pelo modelo da nuvem. De hora em hora a função confere o trabalho em curso no Bedrock e grava as respostas quando ele acaba. O pedido de um trabalho novo sai no máximo uma vez por dia, e a hora cheia em que ele sai é a primeira do dia sem trabalho em curso."
+  type        = string
+  default     = "rate(1 hour)"
+}
+
+variable "leitura_do_modelo_pares_por_rodada" {
+  description = "O corte de pares por rodada da leitura diária (CARGA_LEITURA_PARES_POR_RODADA). Com 0 a rodada é o volume inteiro dos pares sem resposta, e é o custo máximo dele que para no teto em dólares do código. Um número maior que 0 divide o volume em rodadas diárias desse tamanho. O valor só muda por decisão do Ramon."
+  type        = number
+  default     = 0
+}

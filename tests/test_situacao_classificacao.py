@@ -371,8 +371,9 @@ def test_a_classificacao_lida_por_outro_termo_nao_entra_e_o_contrato_vale_como_a
     assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.TEM, None, None)
 
 
-@pytest.mark.parametrize("resposta, em_duvida", [("fora", False), ("modulo", False), ("produto_nosso", True)])
-def test_a_compra_aberta_vale_como_comprando_agora_com_qualquer_classificacao(con, resposta, em_duvida):
+# Desde 13/12/2026 a compra lida sem dúvida como fora sai (teste no fim do arquivo). As outras leituras não mudam nada.
+@pytest.mark.parametrize("resposta, em_duvida", [("fora", True), ("modulo", False), ("produto_nosso", True)])
+def test_a_compra_aberta_vale_como_comprando_agora_com_a_leitura_que_nao_e_fora_sem_duvida(con, resposta, em_duvida):
     compra = pub(22, 1, **COMPRA_ABERTA)
     publicacao.gravar(con, [compra])
     classifica(con, compra, resposta, em_duvida=em_duvida)
@@ -422,3 +423,17 @@ def test_a_contagem_poe_o_contrato_em_duvida_vencido_em_contrato_vencido(con):
                        if (item["produto"], item["tipo_de_orgao"]) == ("ouvidoria", "camara"))
     assert das_camaras["por_situacao"][situacao.CONTRATO_VENCIDO] == 1
     assert das_camaras["por_situacao"][situacao.SEM_EVIDENCIA] == 2 and das_camaras["com_contrato_em_duvida"] == 2
+
+
+def test_a_compra_em_andamento_lida_como_fora_deixa_de_valer_como_comprando_agora(con):
+    """13/12/2026: o modelo da nuvem lê também a compra em andamento (LE_A_COMPRA_EM_ANDAMENTO). A compra lida sem
+    dúvida como fora sai da linha. A lida com dúvida e a lida como módulo seguem valendo como comprando agora."""
+    fora, em_duvida, modulo = pub(22, 1, **COMPRA_ABERTA), pub(12, 1, **COMPRA_ABERTA), pub(2, 1, **COMPRA_ABERTA)
+    publicacao.gravar(con, [fora, em_duvida, modulo])
+    classifica(con, fora, "fora")
+    classifica(con, em_duvida, "fora", em_duvida=True)
+    classifica(con, modulo, "modulo")
+    lida_como_fora = linha(con, 22)
+    assert lida_como_fora["situacao"] != situacao.COMPRANDO_AGORA and lida_como_fora["evidencia"] == []
+    assert linha(con, 12)["situacao"] == situacao.COMPRANDO_AGORA
+    assert linha(con, 2)["situacao"] == situacao.COMPRANDO_AGORA

@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch leitura-diaria-modelo-da-nuvem)
+
+- A leitura diária dos contratos suspeitos pelo modelo da nuvem: a função `carga-mapa-leitura-do-modelo`
+  (`carga_mapa/leitura_do_modelo.py`, `carga_mapa/terraform/leitura_do_modelo.tf`) lê na função do banco os pares sem
+  resposta com a versão vigente do critério, monta o lote do Bedrock, grava o custo máximo do volume no log, para no
+  teto de US$ 2,00 que já existe em `carga_mapa/lote_modelo.py`, e grava as respostas com a origem `modelo_da_nuvem`.
+  Ela nasce desligada (`leitura_do_modelo_ligada = false`), com um teste de 100 contratos chamado à mão.
+- A função do banco ganha as operações `classificacoes.sem_resposta` e `classificacoes.gravar_do_modelo`. A resposta que
+  o modelo não decide entra como dúvida, e o par que já tem resposta com a mesma versão do critério nunca é regravado.
+- O modelo lê também a compra em andamento (`LE_A_COMPRA_EM_ANDAMENTO`, em `contato/criterio_da_classificacao.py`), e
+  a compra lida sem dúvida como fora deixa de valer como "comprando agora" na consulta da situação.
+
 ## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
 
 - O texto do critério da classificação do contrato passa a morar no código publicado

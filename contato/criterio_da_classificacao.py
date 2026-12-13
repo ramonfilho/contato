@@ -29,6 +29,12 @@ PADRAO_DA_VERSAO = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$")
 CATEGORIAS = ("licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "outro")
 # O único produto do catálogo que é, ele mesmo, um curso. Nele a categoria "curso" é o produto.
 PRODUTO_QUE_E_CURSO = "treino_ia"
+# O modelo da nuvem lê também a compra em andamento que o termo de busca acha, e não só o contrato. Pergunta da sessão
+# ao Ramon em 13/12/2026: "Espera a sua decisão sobre o modelo ler também a compra ainda em andamento que a palavra
+# larga acha. Recomendo que leia", e a resposta dele: "9- OK". É aqui que se troca: com False, a leitura diária volta a
+# ler só o contrato (contato/classificacao_do_contrato.py, sem_resposta) e a compra aberta volta a valer como
+# "comprando agora" com qualquer resposta (contato/situacao.py, _COMPRA_LIDA_COMO_FORA).
+LE_A_COMPRA_EM_ANDAMENTO = True
 
 TEXTO = """Você confere contratos públicos brasileiros. Você recebe o nome de um tipo de produto de software, o termo de busca que achou o contrato, o órgão comprador e o objeto do contrato (só os primeiros 400 caracteres, que podem vir cortados). Diga em qual categoria o contrato cai em relação a esse tipo de produto. O tipo de produto vale para qualquer fornecedor, inclusive o produto de outra empresa. O termo de busca é só a rede que achou o contrato: nenhum termo decide sozinho, e a decisão sai do objeto e do órgão.
 

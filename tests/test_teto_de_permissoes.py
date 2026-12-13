@@ -152,7 +152,8 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
             assert "permissions_boundary = local.teto_dos_servicos" in bloco, f"{arquivo.name}: {bloco[:60]}"
             papeis += 1
     # 7 até 12/12/2026, mais os dois do lote do modelo de linguagem (carga_mapa/terraform/lote_modelo.tf)
-    assert papeis == 9
+    # e o da leitura diária pelo modelo da nuvem (carga_mapa/terraform/leitura_do_modelo.tf, 13/12/2026)
+    assert papeis == 10
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")

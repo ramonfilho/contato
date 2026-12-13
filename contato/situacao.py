@@ -59,8 +59,9 @@ A classificação do contrato (12/12/2026, com a regra do contrato ainda não li
 só a rede: o contrato que ele acha é suspeito, e quem diz se o objeto é compra de produto como o nosso é a leitura do
 objeto (decisões 986 e 987 do registro do Escritório, de 13/12/2026: "Revisar tudo."). O que a leitura achou fica na
 tabela classificacao_do_contrato_potencial (migração 0021), uma linha por publicação, produto e termo. A consulta lê a
-linha do mesmo termo que achou o contrato, e só no contrato: a compra aberta segue valendo como "comprando_agora" com
-qualquer classificação e também sem classificação nenhuma. O que cada caso faz com o contrato:
+linha do mesmo termo que achou o contrato. Na compra aberta a leitura faz uma coisa só (13/12/2026, com
+LE_A_COMPRA_EM_ANDAMENTO): a compra lida sem dúvida como fora do produto deixa de valer como "comprando_agora". A compra
+ainda não lida, a lida com dúvida e a lida como módulo ou serviço de pessoas seguem valendo como "comprando_agora". O que cada caso faz com o contrato:
 1- em dúvida. São dois casos, e o campo origem_da_duvida diz qual: "leitura_em_duvida" quando quem leu o objeto não
    teve certeza (em_duvida = 1, com qualquer palpite), e "objeto_ainda_nao_lido" quando o par de contrato e produto
    ainda não tem linha na tabela (ORIGEM_DA_DUVIDA_NA_LEITURA e ORIGEM_DA_DUVIDA_SEM_LEITURA). Nenhum termo decide
@@ -103,6 +104,7 @@ from typing import Any
 
 from contato import config, db
 from contato.contrato_potencial import conferir_limite, conferir_produto
+from contato.criterio_da_classificacao import LE_A_COMPRA_EM_ANDAMENTO
 from contato.publicacao import PedidoInvalido
 
 # O nome de cada situação, num lugar só. O resto do código usa a constante, e o SQL usa o número da ordem.
@@ -236,7 +238,14 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     {_ORDEM_NA_LINHA} AS ordem"""
 # Sai da evidência o contrato lido como fora do produto e o contrato de prioridade baixa que já venceu (a ordem 4). O
 # contrato em dúvida fica, vencido ou não: o vencido conta como contrato vencido, com a anotação de dúvida.
-_ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
+# A compra em andamento que o modelo leu sem dúvida como fora do produto não vale como "comprando agora" (13/12/2026,
+# com LE_A_COMPRA_EM_ANDAMENTO de contato/criterio_da_classificacao.py). É a mesma regra do contrato lido como fora
+# (decisão 980). A compra ainda não lida, a lida com dúvida e a lida como módulo ou serviço de pessoas seguem valendo
+# como "comprando agora", sem anotação: nenhuma frase do Ramon diz o que a lista faz nesses casos.
+_COMPRA_LIDA_COMO_FORA = ("(p.etapa = 'compra' AND c.em_duvida IS NOT DISTINCT FROM 0 AND c.classificacao IS NOT NULL "
+                          f"AND c.classificacao IN ({_entre_aspas(CLASSIFICACOES_QUE_NAO_CONTAM)}))"
+                          if LE_A_COMPRA_EM_ANDAMENTO else "FALSE")
+_ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} AND NOT {_COMPRA_LIDA_COMO_FORA} "
           f"AND NOT ({_BAIXA} AND {_ORDEM_DO_DOCUMENTO} = 4)")
 # A classificação entra pelo mesmo termo que achou o contrato. A lida por outro termo fica guardada e não entra,
 # porque a regra que junta duas leituras do mesmo contrato ainda não existe (migração 0021). Sem a linha do mesmo

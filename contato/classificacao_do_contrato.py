@@ -29,6 +29,20 @@ Na nuvem a carga roda pela operação carregar_classificacao da função da migr
 workflow da publicação chama depois da operação migrar. Ninguém a roda do Mac.
 Saída: {"linhas_do_arquivo": n, "gravadas": n, "ja_estavam": n, "sem_publicacao": n, "em_duvida_no_arquivo": n,
 "lotes": n, "versao_do_criterio": texto}.
+
+A leitura diária pelo modelo da nuvem (sem_resposta e gravar_do_modelo, 13/12/2026, decisões 986 e 987). Quem chama é a
+função carga-mapa-leitura-do-modelo (carga_mapa/leitura_do_modelo.py), pela função do banco.
+1- sem_resposta. Entrada: o cursor da página anterior e o limite (até 500). O que acontece: a consulta lê em
+   contrato_potencial os pares de publicação e produto que o termo de busca achou e que ainda não têm linha na tabela
+   da classificação com a versão vigente do critério. Entra o contrato e, com LE_A_COMPRA_EM_ANDAMENTO, a compra que
+   não foi cancelada e ainda não encerrou. Saída: a página dos pares, cada um com o nome do produto, o termo, o órgão e
+   os primeiros 400 caracteres do objeto (o corte que o texto do critério 2026-12-13 diz), o texto e a versão do
+   critério, o cursor da página seguinte e, na primeira página, a conta de todos os pares sem resposta.
+2- gravar_do_modelo. Entrada: a versão do critério que valia no pedido e até 500 respostas, cada uma com a categoria
+   que o modelo disse (uma das seis, ou nula quando ele não decidiu), a dúvida e o motivo. O que acontece: a régua do
+   critério traduz a categoria para a classificação da tabela, a resposta sem categoria entra como dúvida, e cada linha
+   é gravada com a origem modelo_da_nuvem. O par que já tem resposta com a mesma versão fica como está, seja de quem
+   for. Saída: {"gravadas": n, "em_duvida": n, "ja_tinham_resposta": n, "sem_publicacao": n, "versao_do_criterio": v}.
 """
 from __future__ import annotations
 
@@ -208,3 +222,121 @@ def carregar_passada_grande(con: db.Conexao, *, caminho: Path = ARQUIVO_DA_PASSA
     return {"linhas_do_arquivo": len(linhas), "gravadas": gravadas, "ja_estavam": ja_estavam,
             "sem_publicacao": sem_publicacao, "em_duvida_no_arquivo": sum(linha["em_duvida"] for linha in linhas),
             "lotes": lotes, "versao_do_criterio": VERSAO_DA_PASSADA_GRANDE}
+
+
+# ---------- a leitura diária pelo modelo da nuvem (13/12/2026) ----------
+
+ORIGEM_DO_MODELO_DA_NUVEM = "modelo_da_nuvem"
+QUEM_E_O_MODELO_DA_NUVEM = "modelo-da-nuvem-haiku-4-5"
+# O texto do critério 2026-12-13 diz ao modelo que o objeto vem com "só os primeiros 400 caracteres".
+OBJETO_PARA_O_MODELO = 400
+PAGINA_MAXIMA = 500
+# A resposta que o modelo não decidiu (linha com erro ou fora do formato) entra como dúvida. A coluna classificacao é
+# obrigatória e não tem valor para "sem palpite", então a linha leva "fora" e o motivo diz que o modelo não decidiu.
+# Com em_duvida = 1 a lista alvo não lê o palpite.
+CLASSIFICACAO_SEM_DECISAO = "fora"
+MOTIVO_SEM_DECISAO = "o modelo da nuvem não decidiu"
+CAMPOS_DA_RESPOSTA = frozenset({"fonte", "chave_origem", "produto", "termo", "categoria", "duvida", "motivo"})
+
+# O que a leitura diária lê: o contrato e, com o parâmetro ligado, a compra em andamento (não cancelada e ainda aberta).
+_ETAPA_A_LER = ("(p.etapa = 'contrato' OR (%(com_compra)s::boolean AND p.etapa = 'compra' AND p.cancelada = 0 "
+                "AND p.encerra_em > %(agora)s::text))")
+# O par sem resposta: nenhuma linha do mesmo termo com a versão vigente do critério. A regra mora só aqui.
+_SEM_RESPOSTA_NA_VERSAO = (
+    "NOT EXISTS (SELECT 1 FROM classificacao_do_contrato_potencial c WHERE c.fonte = m.fonte "
+    "AND c.chave_origem = m.chave_origem AND c.produto = m.produto AND c.termo = m.termo "
+    "AND c.versao_do_criterio = %(versao)s::text)")
+_DE_ONDE = ("FROM contrato_potencial m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem "
+            f"WHERE {_ETAPA_A_LER} AND {_SEM_RESPOSTA_NA_VERSAO}")
+_PARES_SEM_RESPOSTA = (
+    "SELECT m.fonte, m.chave_origem, m.produto, m.termo, p.etapa, p.orgao, "
+    f"LEFT(p.objeto, %(corte)s::integer) AS objeto {_DE_ONDE} "
+    "AND (m.fonte, m.chave_origem, m.produto) > (%(fonte)s::text, %(chave)s::text, %(produto)s::text) "
+    "ORDER BY m.fonte, m.chave_origem, m.produto LIMIT %(limite)s::integer")
+_CONTA_SEM_RESPOSTA = (f"SELECT COUNT(*) AS pares, COUNT(DISTINCT (m.fonte, m.chave_origem)) AS publicacoes {_DE_ONDE}")
+# A gravação do modelo nunca regrava a linha que já tem a mesma versão do critério.
+_GRAVAR_DO_MODELO = (_GRAVAR + " WHERE classificacao_do_contrato_potencial.versao_do_criterio "
+                     "<> EXCLUDED.versao_do_criterio")
+_PUBLICACAO_EXISTE = "SELECT 1 FROM publicacao WHERE fonte = %(fonte)s::text AND chave_origem = %(chave_origem)s::text"
+
+
+def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, agora: str | None = None,
+                 com_compra: bool | None = None) -> dict:
+    """Uma página dos pares que o termo achou e que ainda não têm resposta com a versão vigente do critério."""
+    limite = PAGINA_MAXIMA if limite is None else limite
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= PAGINA_MAXIMA:
+        raise PedidoInvalido(f"limite tem de ser um numero de 1 a {PAGINA_MAXIMA}")
+    if depois_de is None:
+        cursor = ("", "", "")
+    elif isinstance(depois_de, list) and len(depois_de) == 3 and all(isinstance(parte, str) for parte in depois_de):
+        cursor = tuple(depois_de)
+    else:
+        raise PedidoInvalido("depois_de tem de ser a lista proxima da pagina anterior: fonte, chave_origem e produto")
+    com_compra = criterio_da_classificacao.LE_A_COMPRA_EM_ANDAMENTO if com_compra is None else com_compra
+    valores = {"com_compra": bool(com_compra), "agora": agora or db.agora_iso(),
+               "versao": criterio_da_classificacao.VERSAO, "corte": OBJETO_PARA_O_MODELO, "fonte": cursor[0],
+               "chave": cursor[1], "produto": cursor[2], "limite": limite}
+    nomes = {ident: bloco["nome"] for ident, bloco in config.produtos(com_inativos=True).items()}
+    with db.escrever(con):
+        con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
+        linhas = con.execute(_PARES_SEM_RESPOSTA, valores).fetchall()
+        conta = con.execute(_CONTA_SEM_RESPOSTA, valores).fetchone() if depois_de is None else None
+    pares = [{"fonte": linha["fonte"], "chave_origem": linha["chave_origem"], "produto": linha["produto"],
+              "nome_do_produto": nomes.get(linha["produto"], linha["produto"]), "termo": linha["termo"],
+              "etapa": linha["etapa"], "orgao": linha["orgao"] or "", "objeto": linha["objeto"] or ""}
+             for linha in linhas]
+    saida: dict = {"versao_do_criterio": criterio_da_classificacao.VERSAO, "criterio": criterio_da_classificacao.TEXTO,
+                   "le_a_compra_em_andamento": bool(com_compra), "pares": pares,
+                   "proxima": ([pares[-1]["fonte"], pares[-1]["chave_origem"], pares[-1]["produto"]]
+                               if len(pares) == limite else None)}
+    if conta is not None:
+        saida["sem_resposta"] = {"pares": int(conta["pares"]), "publicacoes": int(conta["publicacoes"])}
+    return saida
+
+
+def _resposta_conferida(resposta: Any, versao: str) -> dict:
+    """A resposta do modelo no formato da tabela, com a régua do critério, ou PedidoInvalido com o motivo."""
+    if not isinstance(resposta, dict) or set(resposta) != CAMPOS_DA_RESPOSTA:
+        raise PedidoInvalido(f"cada resposta tem de ter so os campos {sorted(CAMPOS_DA_RESPOSTA)}")
+    motivo = resposta["motivo"]
+    if motivo is not None and not isinstance(motivo, str):
+        raise PedidoInvalido("motivo tem de ser um texto, ou nulo")
+    if not isinstance(resposta["duvida"], bool):
+        raise PedidoInvalido("duvida tem de ser true ou false")
+    categoria, duvida = resposta["categoria"], resposta["duvida"]
+    if categoria is None:
+        classificacao, duvida = CLASSIFICACAO_SEM_DECISAO, True
+        motivo = f"{MOTIVO_SEM_DECISAO}: {motivo}" if motivo else MOTIVO_SEM_DECISAO
+    else:
+        try:
+            classificacao = criterio_da_classificacao.classificacao_da_categoria(resposta["produto"], categoria)
+        except (ValueError, TypeError) as erro:
+            raise PedidoInvalido(str(erro)) from erro
+    return _conferida({"fonte": resposta["fonte"], "chave_origem": resposta["chave_origem"],
+                       "produto": resposta["produto"], "termo": resposta["termo"], "classificacao": classificacao,
+                       "em_duvida": duvida, "motivo": (motivo or "")[:MOTIVO_MAXIMO] or None,
+                       "classificada_por": QUEM_E_O_MODELO_DA_NUVEM, "versao_do_criterio": versao,
+                       "origem": ORIGEM_DO_MODELO_DA_NUVEM})
+
+
+def gravar_do_modelo(con: db.Conexao, versao: Any, respostas: Any, *, agora: str | None = None) -> dict:
+    """Grava as respostas do modelo da nuvem numa transação, sem regravar o par que já tem a mesma versão."""
+    if not isinstance(versao, str) or versao not in criterio_da_classificacao.TEXTOS:
+        raise PedidoInvalido(f"versao_do_criterio tem de ser uma de {sorted(criterio_da_classificacao.TEXTOS)}")
+    if not isinstance(respostas, list) or not 1 <= len(respostas) <= LIMITE_MAXIMO:
+        raise PedidoInvalido(f"respostas tem de ser uma lista de 1 a {LIMITE_MAXIMO} itens")
+    conferidas = [_resposta_conferida(resposta, versao) for resposta in respostas]
+    agora = agora or db.agora_iso()
+    gravadas = em_duvida = ja_tinham = sem_publicacao = 0
+    with db.escrever(con):
+        con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
+        for item in conferidas:
+            if con.execute(_GRAVAR_DO_MODELO, {**item, "agora": agora}).rowcount:
+                gravadas += 1
+                em_duvida += item["em_duvida"]
+            elif con.execute(_PUBLICACAO_EXISTE, item).fetchone():
+                ja_tinham += 1
+            else:
+                sem_publicacao += 1
+    return {"gravadas": gravadas, "em_duvida": em_duvida, "ja_tinham_resposta": ja_tinham,
+            "sem_publicacao": sem_publicacao, "versao_do_criterio": versao}
