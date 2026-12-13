@@ -104,6 +104,38 @@ def test_custo_acima_do_teto_para_antes_do_pedido():
     assert resposta["ok"] is False and "teto" in resposta["erro"] and bedrock.pedidos == []
 
 
+def test_o_teto_proprio_vale_so_para_o_pedido_que_o_traz_e_o_teto_do_codigo_continua_em_2_dolares():
+    # O mesmo arquivo de US$ 2,20: sem teto próprio é recusado, e com teto próprio de US$ 4,50 vira pedido.
+    caro = arquivo(100, texto="x" * 80_000)
+    pedido = {"op": "pede", "entrada": ENTRADA, "saida": SAIDA}
+    com_teto, _, bedrock = chama({**pedido, "teto_deste_pedido_em_dolares": 4.5}, caro)
+    assert com_teto["ok"] is True and com_teto["teto_em_dolares"] == 4.5 and com_teto["teto_proprio"] is True
+    assert 2.0 < com_teto["custo_maximo_em_dolares"] <= 4.5 and len(bedrock.pedidos) == 1
+    sem_teto, _, bedrock = chama(pedido, caro)
+    assert sem_teto["ok"] is False and "US$ 2.00" in sem_teto["erro"] and bedrock.pedidos == []
+    barato, _, _ = chama(pedido, arquivo(100))
+    assert barato["teto_em_dolares"] == lote_modelo.TETO_EM_DOLARES == 2.0 and barato["teto_proprio"] is False
+    # O teto próprio também barra: o arquivo de US$ 2,20 não passa com teto de US$ 2,10.
+    apertado, _, bedrock = chama({**pedido, "teto_deste_pedido_em_dolares": 2.1}, caro)
+    assert apertado["ok"] is False and "US$ 2.10" in apertado["erro"] and bedrock.pedidos == []
+
+
+@pytest.mark.parametrize("valor", [5.01, 100, 0, -1, -0.5, "4.5", None, True, [4.5], float("nan"), float("inf")])
+def test_o_teto_proprio_fora_do_limite_duro_ou_que_nao_e_numero_e_recusado_antes_de_ler_a_entrada(valor):
+    resposta, s3, bedrock = chama({"op": "pede", "entrada": ENTRADA, "saida": SAIDA,
+                                   "teto_deste_pedido_em_dolares": valor}, arquivo(100))
+    assert resposta["ok"] is False and "teto próprio" in resposta["erro"]
+    assert s3.pedidos == [] and bedrock.pedidos == []
+
+
+def test_o_limite_duro_e_de_5_dolares_e_o_teto_proprio_pode_chegar_nele():
+    assert lote_modelo.LIMITE_DURO_EM_DOLARES == 5.0 and lote_modelo.TETO_EM_DOLARES == 2.0
+    assert lote_modelo.teto_proprio(5) == 5.0 and lote_modelo.teto_proprio(0.01) == 0.01
+    resposta, _, _ = chama({"op": "pede", "entrada": ENTRADA, "saida": SAIDA, "teto_deste_pedido_em_dolares": 5.0},
+                           arquivo(100))
+    assert resposta["ok"] is True and resposta["teto_em_dolares"] == 5.0
+
+
 @pytest.mark.parametrize("entrada, saida", [
     ("s3://outro-balde/modelo/entrada/prova/lote.jsonl", SAIDA),
     (f"s3://{BALDE}/bruto/pncp/lote.jsonl", SAIDA),

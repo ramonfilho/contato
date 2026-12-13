@@ -2,14 +2,17 @@
 
 Entrada: o evento da função, com a operação.
   {"op": "pede", "entrada": "s3://<balde>/modelo/entrada/<lote>/<arquivo>.jsonl",
-   "saida": "s3://<balde>/modelo/saida/<lote>/", "nome": "<nome do trabalho, opcional>"}
+   "saida": "s3://<balde>/modelo/saida/<lote>/", "nome": "<nome do trabalho, opcional>",
+   "teto_deste_pedido_em_dolares": <teto próprio, opcional, até LIMITE_DURO_EM_DOLARES>}
   {"op": "estado", "trabalho": "<ARN do trabalho>"}
   {"op": "para", "trabalho": "<ARN do trabalho>"}
 O que acontece: no "pede", a função lê o arquivo de entrada no S3 e confere cada linha, que precisa de um recordId
 único e de um modelInput com as mensagens e o max_tokens da resposta. Ela conta as linhas (de 100 a 100.000, as cotas
 da AWS para o Claude Haiku 4.5) e calcula o custo máximo do trabalho: os caracteres do modelInput divididos por
 CARACTERES_POR_TOKEN dão o teto dos tokens de entrada, e o max_tokens de cada linha dá o teto dos tokens de saída, aos
-preços do lote. Com o custo máximo acima de TETO_EM_DOLARES a função para antes do pedido. Abaixo dele, ela pede o
+preços do lote. Com o custo máximo acima de TETO_EM_DOLARES a função para antes do pedido. O pedido chamado à mão
+pode trazer um teto próprio, que vale só para ele e nunca passa de LIMITE_DURO_EM_DOLARES: o valor acima do limite,
+zero, negativo ou que não é número é recusado antes de a função ler a entrada. Abaixo do teto que valeu, ela pede o
 trabalho ao Bedrock (CreateModelInvocationJob) com o perfil de inferência dos Estados Unidos e o papel do lote, que o
 Bedrock assume para ler a entrada e gravar a saída. O "estado" lê o trabalho (GetModelInvocationJob), e o "para" o
 interrompe (StopModelInvocationJob).
@@ -24,6 +27,7 @@ do perfil global., é US$ 0,50 e US$ 2,50), e é a metade do preço sob demanda 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -32,6 +36,11 @@ from datetime import datetime, timezone
 
 # O teto de cada trabalho, pela decisão de 12/12/2026: a passada mensal custa de US$ 0,60 a US$ 0,80, com teto de US$ 2.
 TETO_EM_DOLARES = 2.0
+# O limite duro de qualquer pedido, com ou sem teto próprio (13/12/2026). Palavras do Ramon sobre a primeira leitura
+# dos 2.417 pares, que custa no máximo US$ 4,00 e não cabe no teto acima: "6.9 sobe o teto. Quero pronto agora. Depois
+# diminui o teto." O teto do código fica em US$ 2,00, e só a chamada à mão traz um teto próprio, até este limite.
+LIMITE_DURO_EM_DOLARES = 5.0
+CAMPO_DO_TETO_PROPRIO = "teto_deste_pedido_em_dolares"
 PRECO_ENTRADA_POR_MILHAO = 0.55
 PRECO_SAIDA_POR_MILHAO = 2.75
 # O Claude lê o português com mais de 3 caracteres por token. Dois caracteres por token dão folga, para o custo máximo
@@ -107,7 +116,20 @@ def custo_maximo(caracteres: int, saida_maxima: int) -> float:
     return round(entrada / 1e6 * PRECO_ENTRADA_POR_MILHAO + saida_maxima / 1e6 * PRECO_SAIDA_POR_MILHAO, 4)
 
 
+def teto_proprio(valor: object) -> float:
+    """O teto próprio de uma chamada à mão, conferido: um número maior que zero e até LIMITE_DURO_EM_DOLARES."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor):
+        raise LoteRecusado(f"o teto próprio precisa ser um número em dólares, e veio {valor!r}")
+    if not 0 < valor <= LIMITE_DURO_EM_DOLARES:
+        raise LoteRecusado(f"o teto próprio de US$ {valor:.2f} está fora da faixa aceita: maior que zero e até o "
+                           f"limite duro de US$ {LIMITE_DURO_EM_DOLARES:.2f}")
+    return float(valor)
+
+
 def pede(evento: Mapping, cfg: Config, s3, bedrock, agora: datetime) -> dict:
+    # O teto próprio é conferido antes de qualquer leitura. Sem o campo, vale o teto do código.
+    com_teto_proprio = CAMPO_DO_TETO_PROPRIO in evento
+    teto = teto_proprio(evento[CAMPO_DO_TETO_PROPRIO]) if com_teto_proprio else TETO_EM_DOLARES
     entrada, saida = str(evento.get("entrada", "")), str(evento.get("saida", ""))
     balde_entrada, chave_entrada = separa_uri(entrada)
     balde_saida, chave_saida = separa_uri(saida)
@@ -123,8 +145,8 @@ def pede(evento: Mapping, cfg: Config, s3, bedrock, agora: datetime) -> dict:
     if not MINIMO_DE_LINHAS <= linhas <= MAXIMO_DE_LINHAS:
         raise LoteRecusado(f"a entrada tem {linhas} linhas, e o lote aceita de {MINIMO_DE_LINHAS} a {MAXIMO_DE_LINHAS}")
     custo = custo_maximo(caracteres, saida_maxima)
-    if custo > TETO_EM_DOLARES:
-        raise LoteRecusado(f"o custo máximo de US$ {custo:.4f} passa do teto de US$ {TETO_EM_DOLARES:.2f}")
+    if custo > teto:
+        raise LoteRecusado(f"o custo máximo de US$ {custo:.4f} passa do teto de US$ {teto:.2f}")
     resposta = bedrock.create_model_invocation_job(
         jobName=nome,
         roleArn=cfg.papel,
@@ -135,7 +157,7 @@ def pede(evento: Mapping, cfg: Config, s3, bedrock, agora: datetime) -> dict:
     return {
         "ok": True, "op": "pede", "trabalho": resposta["jobArn"], "nome": nome, "linhas": linhas,
         "tokens_de_entrada_no_maximo": caracteres // CARACTERES_POR_TOKEN, "tokens_de_saida_no_maximo": saida_maxima,
-        "custo_maximo_em_dolares": custo, "teto_em_dolares": TETO_EM_DOLARES,
+        "custo_maximo_em_dolares": custo, "teto_em_dolares": teto, "teto_proprio": com_teto_proprio,
     }
 
 

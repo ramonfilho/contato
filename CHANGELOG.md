@@ -16,6 +16,11 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   a compra lida recebe na consulta da situação o tratamento do contrato com a mesma resposta: com dúvida, continua
   valendo como "comprando agora" e sai sinalizada como dúvida com a origem `leitura_em_duvida`, como módulo ou
   serviço de pessoas vira critério de prioridade baixa, e como fora sai da linha.
+- A chamada à mão da leitura diária aceita um teto próprio só para aquela rodada
+  (`{"op": "roda", "teto_desta_rodada_em_dolares": 4.5}`), até o limite duro novo de US$ 5,00
+  (`LIMITE_DURO_EM_DOLARES`, em `carga_mapa/lote_modelo.py`). O teto do código continua em US$ 2,00 e é o único que a
+  rotina agendada usa. O log grava o teto que valeu e de onde ele veio, e duas chamadas à mão dentro de 300 segundos
+  não pedem dois lotes.
 
 ## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
 

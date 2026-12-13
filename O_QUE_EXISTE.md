@@ -341,7 +341,9 @@ do bucket de dados, `modelo/entrada/` para o arquivo de entrada e `modelo/saida/
 Haiku 4.5 pelo perfil de inferência dos Estados Unidos, e só o Bedrock desta conta o assume, para trabalho em lote.
 A função `carga-mapa-lote-modelo`, fora da VPC e na imagem do laço, é o papel que dispara a passada: a operação
 `pede` lê a entrada, confere o formato, as linhas (de 100 a 100.000, as cotas da AWS) e o custo máximo contra o
-teto de US$ 2 do código, e pede o trabalho. As operações `estado` e `para` leem e interrompem o trabalho. O custo
+teto de US$ 2 do código, e pede o trabalho. Desde 13/12/2026 o pedido chamado à mão pode trazer um teto próprio
+(`teto_deste_pedido_em_dolares`), que vale só para ele e nunca passa do limite duro de US$ 5,00 do código
+(`LIMITE_DURO_EM_DOLARES`). As operações `estado` e `para` leem e interrompem o trabalho. O custo
 máximo usa os preços do lote lidos na lista de preços oficial da AWS em 12/12/2026 (US$ 0,55 por milhão de tokens
 de entrada e US$ 2,75 por milhão de saída) e conta 2 caracteres por token, para ficar acima do custo real. A
 função entrega ao Bedrock só o papel do lote. O pedido e a parada do trabalho só valem depois que o administrador
@@ -365,7 +367,11 @@ nem regravado. O par que uma pessoa respondeu com o modelo forte (origem `pessoa
 lido de novo nem regravado, nem quando a versão do critério muda. A leitura nasce desligada pela variável `leitura_do_modelo_ligada` de
 `carga_mapa/terraform/variables.tf`: o relógio fica parado e a função recusa a rodada do relógio. O teste de 100
 contratos é a chamada à mão com `{"op": "roda", "teste": true}`, que roda com a leitura desligada e grava as respostas
-de verdade. O modelo lê o contrato e a compra em andamento: o parâmetro é a constante `LE_A_COMPRA_EM_ANDAMENTO` de
+de verdade. A chamada à mão também aceita um teto próprio só para aquela rodada, com
+`{"op": "roda", "teto_desta_rodada_em_dolares": 4.5}`: o valor acima do limite duro de US$ 5,00, zero, negativo ou que
+não é número é recusado antes de qualquer leitura, o log grava o custo do volume com o teto que valeu e de onde ele
+veio, e a rotina agendada usa sempre o teto de US$ 2,00, porque o evento do relógio não traz o campo. Duas chamadas à
+mão dentro de 300 segundos não pedem dois lotes. O modelo lê o contrato e a compra em andamento: o parâmetro é a constante `LE_A_COMPRA_EM_ANDAMENTO` de
 `contato/criterio_da_classificacao.py`, e com ela a compra lida recebe em `contato/situacao.py` o tratamento do
 contrato com a mesma resposta (ponto 26, item c). Os testes ficam em `tests/test_leitura_do_modelo.py` (sem nuvem e sem modelo) e em
 `tests/test_classificacao_pelo_modelo.py` (Postgres de teste).
@@ -599,6 +605,10 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     do lote (2 caracteres por token e 120 tokens de resposta por par), contra o teto de US$ 2,00, e o custo esperado é
     perto de US$ 2,24. Ligada hoje, a rodada para no teto e não pede nada. O corte por rodada existe e está em 0
     (variável `leitura_do_modelo_pares_por_rodada`): com 1.000, o volume sai em três dias de até US$ 1,66 cada.
+    A primeira leitura sai pela chamada à mão com teto próprio de US$ 4,50 (Ramon, 13/12/2026: "6.9 sobe o teto.
+    Quero pronto agora. Depois diminui o teto."), num lote só. Pela conta do código cabem 2.718 pares em US$ 4,50 e
+    3.020 no limite duro de US$ 5,00. O volume de 2.417 foi medido antes de a compra em andamento entrar na fila, e
+    o número de hoje só aparece no log da própria chamada, antes de qualquer gasto.
     (b) o lote do Bedrock aceita no mínimo 100 linhas. O dia com menos de 100 pares novos não pede nada, e os pares
     esperam juntar 100, valendo como contrato ainda não lido.
     (c) quando o texto do critério ganhar versão nova, o par que o modelo respondeu volta a ficar sem resposta e a

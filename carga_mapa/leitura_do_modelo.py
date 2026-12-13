@@ -6,10 +6,21 @@
 diários, a análise é diária." e "Passo 5: o que o modelo não decidir fica como dúvida, o órgão continua na lista
 (sinalizado como dúvoda), e uma pessoa resolve com o modelo forte dela."
 
-Entrada: o evento do relógio, {"op": "roda"}, ou o teste chamado à mão, {"op": "roda", "teste": true}.
+Entrada: o evento do relógio, {"op": "roda"}, o teste chamado à mão, {"op": "roda", "teste": true}, ou a rodada
+chamada à mão com teto próprio, {"op": "roda", "teto_desta_rodada_em_dolares": 4.5}.
 O que acontece, numa chamada:
+0- O teto próprio (CAMPO_DO_TETO) vale só para a rodada daquela chamada e é conferido antes de qualquer leitura: tem
+   de ser um número maior que zero e até lote_modelo.LIMITE_DURO_EM_DOLARES. Fora disso a chamada volta com
+   "teto_recusado", sem ler o estado, o banco nem o lote. O evento do relógio é fixo no Terraform e não traz o campo,
+   então a rotina agendada usa sempre lote_modelo.TETO_EM_DOLARES. Palavras do Ramon, 13/12/2026, sobre a primeira
+   leitura dos 2.417 pares: "6.9 sobe o teto. Quero pronto agora. Depois diminui o teto."
 1- Desligada (CARGA_LEITURA_DO_MODELO_LIGADA diferente de "true"), a rodada do relógio sai sem tocar em nada. O teste
-   roda mesmo com ela desligada, porque é chamado à mão e para em CONTRATOS_DO_TESTE contratos.
+   e a rodada com teto próprio rodam mesmo com ela desligada, porque são chamados à mão. O teste para em
+   CONTRATOS_DO_TESTE contratos. A chamada à mão não gasta o pedido do dia e, quando recolhe um trabalho acabado, não
+   pede outro: a mesma chamada, repetida depois que o trabalho acaba, grava as respostas. Antes de montar o lote, a
+   chamada à mão grava no estado a hora em que começou (pedindo_desde), e outra chamada à mão dentro de
+   TRAVA_EM_SEGUNDOS sai com "outra_chamada_em_curso" sem pedir nada. A linha de comando da AWS repete a chamada
+   sozinha quando a resposta demora mais de 60 s, e sem a trava a repetição pediria um segundo lote.
 2- A função lê o estado no S3 (CHAVE_DO_ESTADO). Com um trabalho em curso, ela pergunta à função do lote
    (carga_mapa/lote_modelo.py) como ele está. Em andamento, a chamada termina ali: é um lote por vez. Acabado, ela lê
    as respostas na pasta de saída e manda cada uma à função do banco (classificacoes.gravar_do_modelo), em pedidos de
@@ -18,8 +29,9 @@ O que acontece, numa chamada:
 3- Sem trabalho em curso, e só uma vez por dia, ela pede à função do banco os pares sem resposta
    (classificacoes.sem_resposta), uma página por vez, monta o arquivo do lote com o texto do critério que veio junto
    (contato/criterio_da_classificacao.py, com a versão) e calcula o custo máximo do volume inteiro pela conta da função
-   do lote (lote_modelo.custo_maximo). O custo vai para o log antes de qualquer pedido. Acima de
-   lote_modelo.TETO_EM_DOLARES a rodada para sem pedir nada. Com menos de 100 linhas (o mínimo que a AWS aceita num
+   do lote (lote_modelo.custo_maximo). O custo vai para o log antes de qualquer pedido, com o teto que valeu e de
+   onde ele veio (origem_do_teto: "codigo" ou "chamada_a_mao"). Acima do teto que valeu a rodada para sem pedir nada.
+   A rodada é sempre um lote só: no limite duro de US$ 5,00 cabem uns 3.000 pares, longe das 100.000 linhas do lote. Com menos de 100 linhas (o mínimo que a AWS aceita num
    lote) ela também não pede, e os pares esperam juntar. Passando nas duas, ela grava a entrada no S3, pede o trabalho
    à função do lote (que confere o teto de novo) e guarda o trabalho no estado.
 Saída: o resumo da chamada no log e na resposta. Nenhum modelo é chamado aqui: quem chama é o Bedrock, no lote.
@@ -49,6 +61,10 @@ LOTE_DE_GRAVACAO = 200  # a função do banco tem 15 s, e 200 linhas numa transa
 MOTIVO_MAXIMO = 300
 PASTA = "leitura-diaria"
 CHAVE_DO_ESTADO = f"{lote_modelo.PASTA_ENTRADA}{PASTA}/estado.json"
+TRAVA_EM_SEGUNDOS = 300  # o tempo máximo da função no Terraform (timeout): depois dele a outra chamada já morreu
+CAMPO_DO_TETO = "teto_desta_rodada_em_dolares"
+ORIGEM_DO_TETO_NO_CODIGO = "codigo"  # lote_modelo.TETO_EM_DOLARES, o da rotina agendada
+ORIGEM_DO_TETO_NA_CHAMADA = "chamada_a_mao"  # o campo CAMPO_DO_TETO do evento
 CATEGORIAS = ("licenca", "modulo", "servico_pessoas", "curso", "coincidencia", "outro")
 ACABOU = ("Completed", "PartiallyCompleted")
 MORREU = ("Failed", "Stopped", "Expired")
@@ -165,8 +181,13 @@ def _log(linha: dict) -> None:
 
 
 def pede(cfg: Config, s3, banco: Callable[[dict], dict], lote: Callable[[dict], dict], agora: datetime, teste: bool,
-         estado: dict) -> dict:
-    """Monta o lote dos pares sem resposta, confere o custo do volume inteiro e pede o trabalho. Devolve o resumo."""
+         estado: dict, teto: float | None = None) -> dict:
+    """Monta o lote dos pares sem resposta, confere o custo do volume inteiro e pede o trabalho. Devolve o resumo.
+
+    teto é o teto próprio da chamada à mão, já conferido. Sem ele vale o teto do código."""
+    origem_do_teto = ORIGEM_DO_TETO_NO_CODIGO if teto is None else ORIGEM_DO_TETO_NA_CHAMADA
+    a_mao = teste or teto is not None
+    teto = lote_modelo.TETO_EM_DOLARES if teto is None else teto
     lido = pares_sem_resposta(banco, CONTRATOS_DO_TESTE if teste else None)
     pares, criterio = lido["pares"], lido["criterio"]
     texto_do_volume, mapa = monta(pares, criterio)
@@ -181,28 +202,35 @@ def pede(cfg: Config, s3, banco: Callable[[dict], dict], lote: Callable[[dict], 
              "pares_sem_resposta_no_banco": lido["sem_resposta"]["pares"],
              "pares_do_volume": linhas_do_volume, "custo_maximo_do_volume_em_dolares": custo_do_volume,
              "pares_da_rodada": linhas, "contratos_da_rodada": len({(p["fonte"], p["chave_origem"]) for p in rodada}),
-             "custo_maximo_da_rodada_em_dolares": custo, "teto_em_dolares": lote_modelo.TETO_EM_DOLARES}
+             "custo_maximo_da_rodada_em_dolares": custo, "teto_em_dolares": teto, "origem_do_teto": origem_do_teto,
+             "teto_do_codigo_em_dolares": lote_modelo.TETO_EM_DOLARES,
+             "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES}
     _log(conta)  # o custo vai para o log antes de qualquer pedido
-    if custo > lote_modelo.TETO_EM_DOLARES:
+    if custo > teto:
         return {**conta, "leitura": "parou_no_teto"}
     if linhas < lote_modelo.MINIMO_DE_LINHAS:
         return {**conta, "leitura": "espera_juntar", "minimo_de_linhas": lote_modelo.MINIMO_DE_LINHAS}
-    nome = f"{agora:%Y%m%d-%H%M%S}" + ("-teste" if teste else "")
+    com_teto_proprio = origem_do_teto == ORIGEM_DO_TETO_NA_CHAMADA
+    nome = f"{agora:%Y%m%d-%H%M%S}" + ("-teste" if teste else "") + ("-teto-proprio" if com_teto_proprio else "")
     pasta = f"{lote_modelo.PASTA_ENTRADA}{PASTA}/{nome}/"
     entrada = f"s3://{cfg.balde}/{pasta}pares.jsonl"
     saida = f"s3://{cfg.balde}/{lote_modelo.PASTA_SAIDA}{PASTA}/{nome}/"
     s3.put_object(Bucket=cfg.balde, Key=f"{pasta}pares.jsonl", Body=texto.encode("utf-8"))
     s3.put_object(Bucket=cfg.balde, Key=f"{pasta}mapa.json", ContentType="application/json", Body=json.dumps(
         {"versao_do_criterio": lido["versao_do_criterio"], "pares": mapa}, ensure_ascii=False).encode("utf-8"))
-    if not teste:
+    if not a_mao:
         # O dia entra no estado antes do pedido: se a função cair no meio, a rodada não pede de novo no mesmo dia.
         estado["pedido_no_dia"] = f"{agora:%Y-%m-%d}"
         grava_estado(s3, cfg, estado)
-    pedido = lote({"op": "pede", "entrada": entrada, "saida": saida, "nome": f"{PASTA}-{nome}"})
+    ao_lote = {"op": "pede", "entrada": entrada, "saida": saida, "nome": f"{PASTA}-{nome}"}
+    if com_teto_proprio:  # a função do lote confere o teto de novo, com o mesmo limite duro
+        ao_lote[lote_modelo.CAMPO_DO_TETO_PROPRIO] = teto
+    pedido = lote(ao_lote)
     if not pedido.get("ok"):
         raise LeituraParada(f"a função do lote recusou o pedido: {pedido.get('erro')}")
     estado.update({"trabalho": pedido["trabalho"], "teste": teste, "saida": saida, "mapa": f"{pasta}mapa.json",
-                   "pares": linhas, "custo_maximo_em_dolares": custo, "pedido_em": agora.isoformat(timespec="seconds")})
+                   "pares": linhas, "custo_maximo_em_dolares": custo, "teto_em_dolares": teto,
+                   "origem_do_teto": origem_do_teto, "pedido_em": agora.isoformat(timespec="seconds")})
     grava_estado(s3, cfg, estado)
     return {**conta, "leitura": "pediu", "trabalho": pedido["trabalho"], "entrada": entrada, "saida": saida}
 
@@ -267,7 +295,15 @@ def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Call
          agora: datetime) -> dict:
     teste = ev.get("teste") is True
     resumo: dict = {"ok": True, "teste": teste}
-    if not teste and not cfg.ligada:
+    teto = None
+    if CAMPO_DO_TETO in ev:  # conferido antes de qualquer leitura do estado, do banco ou do lote
+        try:
+            teto = lote_modelo.teto_proprio(ev[CAMPO_DO_TETO])
+        except lote_modelo.LoteRecusado as erro:
+            return {"ok": False, "teste": teste, "leitura": "teto_recusado", "erro": str(erro),
+                    "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES}
+    a_mao = teste or teto is not None
+    if not a_mao and not cfg.ligada:
         return {**resumo, "leitura": "desligada"}
     if not (cfg.balde and cfg.funcao_banco and cfg.funcao_lote):
         raise LeituraParada("faltam CARGA_BALDE, CARGA_FUNCAO_BANCO ou CARGA_FUNCAO_LOTE no ambiente da função")
@@ -289,11 +325,23 @@ def roda(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Call
         estado = {"pedido_no_dia": estado.get("pedido_no_dia"), "ultimo_trabalho": trabalho,
                   "ultima_situacao": situacao}
         grava_estado(s3, cfg, estado)
-        if teste or situacao in MORREU:
+        if a_mao or situacao in MORREU:
             return {**resumo, "leitura": "recolheu" if situacao in ACABOU else "trabalho_nao_acabou"}
-    if not teste and estado.get("pedido_no_dia") == f"{agora:%Y-%m-%d}":
-        return {**resumo, "leitura": "ja_pediu_hoje"}
-    return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado)}
+    if not a_mao:
+        if estado.get("pedido_no_dia") == f"{agora:%Y-%m-%d}":
+            return {**resumo, "leitura": "ja_pediu_hoje"}
+        return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado, teto)}
+    # A chamada à mão não tem o pedido do dia para segurar a repetição, então ela leva a trava de pedindo_desde.
+    desde = estado.get("pedindo_desde")
+    if desde and (agora - datetime.fromisoformat(desde)).total_seconds() < TRAVA_EM_SEGUNDOS:
+        return {**resumo, "leitura": "outra_chamada_em_curso", "pedindo_desde": desde}
+    estado["pedindo_desde"] = agora.isoformat(timespec="seconds")
+    grava_estado(s3, cfg, estado)
+    try:
+        return {**resumo, **pede(cfg, s3, banco, lote, agora, teste, estado, teto)}
+    finally:
+        estado.pop("pedindo_desde", None)
+        grava_estado(s3, cfg, estado)
 
 
 def _banco(cliente_lambda, funcao: str) -> Callable[[dict], dict]:
