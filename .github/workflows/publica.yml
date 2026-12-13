@@ -66,7 +66,11 @@ jobs:
     name: imagem do leitor, plano, trava e apply
     # O papel da AWS só aceita a main. A execução à mão em outra branch para aqui, antes de pedir a credencial.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # Desde 13/12/2026 este trabalho roda numa máquina arm64 do GitHub, a mesma arquitetura da Lambda e do Fargate.
+    # Na máquina x86 a imagem das fontes era montada com emulação e levou de 270 a 452 s nas 7 publicações verdes de
+    # 12/12/2026 que a montaram. Na rodada de medição 49138132605, numa máquina arm64 e sem emulação, a montagem levou
+    # 50 s, e a máquina trouxe o aws, o docker com buildx, o zip das funções e o terraform init das duas pastas.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
       contents: read
@@ -131,11 +135,12 @@ jobs:
             --tag "${{ steps.conta.outputs.imagem_laco }}" carga_mapa
 
       # A imagem só é montada quando a etiqueta do conteúdo ainda não está no ECR, ou seja, quando mudou um arquivo
-      # que entra nela. Com a etiqueta no ECR o passo acaba aqui, sem emulação e sem montar nada, e a definição de
-      # tarefa fica na imagem que já existe. O alvo fontes roda apt-get e pip dentro da imagem arm64, e a máquina do
-      # GitHub é x86: o binfmt liga a emulação. Antes de o Terraform apontar a tarefa para a imagem nova, ela é
+      # que entra nela. Com a etiqueta no ECR o passo acaba aqui, sem montar nada, e a definição de
+      # tarefa fica na imagem que já existe. O alvo fontes roda apt-get e pip dentro da imagem arm64, e a máquina deste
+      # trabalho também é arm64 (runs-on, acima), então nada é emulado. Antes de o Terraform apontar a tarefa para a
+      # imagem nova, ela é
       # baixada e o Python dela importa a carga, para a imagem que não sobe não chegar à definição de tarefa.
-      - name: imagem das fontes no ECR, só quando mudou um arquivo de que ela depende (arm64, com emulação)
+      - name: imagem das fontes no ECR, só quando mudou um arquivo de que ela depende (arm64, sem emulação)
         shell: bash
         run: |
           if aws ecr describe-images --repository-name "${PREFIXO}-fontes" --image-ids imageTag="${{ steps.conta.outputs.etiqueta_fontes }}" > /dev/null 2> /dev/null; then
@@ -143,7 +148,6 @@ jobs:
             exit 0
           fi
           aws ecr get-login-password | docker login --username AWS --password-stdin "${{ steps.conta.outputs.registro }}"
-          docker run --privileged --rm tonistiigi/binfmt --install arm64
           docker buildx build --platform linux/arm64 --target fontes --build-context contato=. --provenance=false --push \
             --tag "${{ steps.conta.outputs.imagem_fontes }}" carga_mapa
           docker run --rm --platform linux/arm64 "${{ steps.conta.outputs.imagem_fontes }}" python -c \

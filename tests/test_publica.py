@@ -17,6 +17,21 @@ FIM_DA_PUBLICACAO = "2026-12-09T09:05:10Z"
 T0 = publica.ms_de(FIM_DA_PUBLICACAO)
 PEDIDO = "6a6b1913-560f-4221-a178-c98015c81d77"
 ESC = "^["  # o log baixado pelo gh traz o escape da cor escrito assim, com o acento circunflexo e o colchete
+# O porteiro (scripts/porteiro_leitores.py) compara a hora do relógio com a das linhas do registro dos leitores.
+HORA0 = 1_797_180_000.0  # o instante em que o programa começa, em segundos desde 1970
+RELOGIO_DO_LEITOR = {"carga-mapa-laco-pncp": {
+    "expressao": "rate(15 minutes)", "fuso": None,
+    "alvo": "arn:aws:lambda:us-east-1:123456789012:function:carga-mapa-laco-pncp"}}
+
+
+def rodada_do_leitor(comecou_ha_s, duracao_s=10.0, pedido="rodada-do-porteiro"):
+    """As linhas START e REPORT de uma rodada, como o porteiro lê. duracao_s None é a rodada que ainda não acabou."""
+    inicio_ms = int((HORA0 - comecou_ha_s) * 1000)
+    linhas = [[inicio_ms, f"START RequestId: {pedido} Version: $LATEST\n"]]
+    if duracao_s is not None:
+        linhas.append([inicio_ms + int(duracao_s * 1000),
+                       f"REPORT RequestId: {pedido}\tDuration: {duracao_s * 1000:.2f} ms\tBilled Duration: 100 ms"])
+    return linhas
 
 ANTES = {"versao": 7, "linhas": {"compra": 54387, "publicacao": 70230, "progresso_da_leitura_por_data_e_fonte": 32, "orgao": 49429}}
 DEPOIS = {"versao": 8, "linhas": {"compra": 55739, "publicacao": 76081, "contrato_potencial": 41, "progresso_da_leitura_por_data_e_fonte": 33}}
@@ -71,10 +86,18 @@ class Mundo:
     resposta se repete."""
 
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
-                 registro=None, estados=None, sessoes=None):
+                 registro=None, estados=None, sessoes=None, arquivos=None, publicando=None, relogios=None,
+                 leitores=None):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
-                   "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste"}
+                   "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
+                   "files": [{"path": c, "additions": 1, "deletions": 0}
+                             for c in (arquivos or ["carga_mapa/terraform/variables.tf"])]}
+        # O que o porteiro lê: as publicações em andamento, os relógios ligados e o registro de cada leitor. O padrão
+        # é o caminho livre: nada publicando, e a última rodada do leitor de 15 minutos terminada há 5 minutos.
+        self.publicando = list(publicando if publicando is not None else [[]])
+        self.relogios = RELOGIO_DO_LEITOR if relogios is None else relogios
+        self.leitores = list(leitores if leitores is not None else [rodada_do_leitor(300)])
         self.sessao, self.ci = sessao, ci
         self.sessoes = dict(sessoes or {})  # perfil -> a sessão dele vale. O perfil fora daqui segue o campo sessao.
         self.rodadas = list(rodadas if rodadas is not None else [rodadas_gh("in_progress"), rodadas_gh()])
@@ -97,9 +120,17 @@ class Mundo:
         if args[:3] == ["gh", "pr", "merge"]:
             self.pr = {**self.pr, "state": "MERGED", "mergeCommit": {"oid": COMMIT}}
             return Resposta()
+        if args[:3] == ["gh", "run", "list"] and "--commit" not in args:
+            return Resposta(json.dumps(self._proxima(self.publicando)))
         if args[:3] == ["gh", "run", "list"]:
             assert COMMIT in args
             return Resposta(json.dumps(self._proxima(self.rodadas)))
+        if args[:3] == ["aws", "scheduler", "list-schedules"]:
+            return Resposta(json.dumps(sorted(self.relogios)))
+        if args[:3] == ["aws", "scheduler", "get-schedule"]:
+            return Resposta(json.dumps(self.relogios[args[args.index("--name") + 1]]))
+        if args[:2] == ["aws", "logs"] and publica.porteiro.FILTRO in args:
+            return Resposta(json.dumps(self._proxima(self.leitores)))
         if args[:3] == ["gh", "run", "view"]:
             return Resposta(self.texto_do_log)
         if args[:2] == ["aws", "sts"]:
@@ -117,7 +148,7 @@ class Mundo:
             self.relogio += segundos
 
         return publica.publica(["60", *opcoes], roda=self, agora=lambda: self.relogio, dorme=dorme,
-                               escreve=self.saida.append)
+                               escreve=self.saida.append, relogio=lambda: HORA0 + self.relogio)
 
     def chamou(self, *comeco):
         return [c for c in self.chamadas if c[:len(comeco)] == list(comeco)]
@@ -147,8 +178,8 @@ def test_verde_faz_o_merge_espera_a_publicacao_e_confere_a_rodada():
 def test_a_espera_usa_o_intervalo_pedido():
     mundo = Mundo()
     assert mundo.roda_o_programa("--intervalo", "20") == publica.CERTO
-    # Uma espera pela publicação e duas pela rodada do leitor, de 20 s cada uma.
-    assert mundo.relogio == 60
+    # Uma espera de 5 s pela publicação (o teto de INTERVALO_DA_PUBLICACAO_S) e duas de 20 s pela rodada do leitor.
+    assert mundo.relogio == 45
 
 
 def test_pr_que_ja_entrou_pula_o_merge():
@@ -188,7 +219,7 @@ def test_publicacao_que_falha_sai_com_1_o_link_e_o_caminho_da_chave():
     assert "terminou em failure" in mundo.texto
     assert LINK in mundo.texto
     assert "carga_mapa/terraform/variables.tf" in mundo.texto
-    assert mundo.chamou("aws", "logs") == []
+    assert [c for c in mundo.chamou("aws", "logs") if publica.FILTRO in c] == []  # só o porteiro leu o registro
 
 
 def test_recurso_destruido_falha():
@@ -196,7 +227,8 @@ def test_recurso_destruido_falha():
     assert mundo.roda_o_programa() == publica.FALHOU
     assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
     assert LINK in mundo.texto
-    assert mundo.chamou("aws", "logs") == []
+    # A conferência da rodada do leitor não chega a ler o registro. O porteiro leu antes do merge, com outro filtro.
+    assert [c for c in mundo.chamou("aws", "logs") if publica.FILTRO in c] == []
 
 
 def test_destruicao_esperada_passa():
@@ -279,7 +311,7 @@ def test_tabela_que_perde_linhas_falha():
 
 def test_sessao_vencida_faz_o_github_e_sai_com_codigo_proprio():
     mundo = Mundo(sessao=False)
-    assert mundo.roda_o_programa() == publica.SEM_NUVEM
+    assert mundo.roda_o_programa("--sem-porteiro") == publica.SEM_NUVEM
     assert publica.SEM_NUVEM not in (publica.CERTO, publica.FALHOU)
     assert len(mundo.chamou("gh", "pr", "merge")) == 1
     assert len(mundo.chamou("gh", "run", "view")) == 1
@@ -318,14 +350,15 @@ def test_perfil_pedido_que_responde_e_usado():
 
 def test_sem_perfil_nenhum_a_saida_nao_manda_fazer_login():
     mundo = Mundo(sessao=False)
-    assert mundo.roda_o_programa("--perfil", "ramon-admin") == publica.SEM_NUVEM
+    assert mundo.roda_o_programa("--perfil", "ramon-admin", "--sem-porteiro") == publica.SEM_NUVEM
     assert "aws login" not in mundo.texto
     assert "aws sts get-caller-identity --profile agentes" in mundo.texto
 
 
 def test_sessao_vencida_com_recurso_destruido_continua_falhando():
     mundo = Mundo(sessao=False, texto_do_log=log(destroi=2))
-    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.roda_o_programa("--sem-porteiro") == publica.FALHOU
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
 
 
 def test_erro_da_marca_nunca_mostra_endereco_de_banco():
@@ -358,3 +391,92 @@ def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destrui
     outro_recurso = Mundo(texto_do_log=troca_da_tarefa + "\n" + log(cria=1, muda=2, destroi=2))
     assert outro_recurso.roda_o_programa() == publica.FALHOU  # a revisão sai da conta, e a outra destruição continua barrando
     assert "destruiu 1 recursos, e o esperado era 0" in outro_recurso.texto
+
+
+# ---------------------------------------------------------------- o porteiro antes do merge (13/12/2026)
+
+
+def ordem(mundo, *comeco):
+    return next(i for i, c in enumerate(mundo.chamadas) if c[:len(comeco)] == list(comeco))
+
+
+def test_o_porteiro_passa_depois_da_ci_e_antes_do_merge_e_o_caminho_livre_nao_espera():
+    mundo = Mundo()
+    assert mundo.roda_o_programa() == publica.CERTO
+    ci = next(i for i, c in enumerate(mundo.chamadas) if "espera_ci.py" in c[1])
+    assert ci < ordem(mundo, "aws", "scheduler", "list-schedules") < ordem(mundo, "gh", "pr", "merge")
+    assert "O porteiro liberou a publicação depois de 0 s" in mundo.texto
+    assert "O código novo está no ar: do comando ao fim da publicação foram 5 s" in mundo.texto
+    assert "0 s de espera do porteiro" in mundo.texto
+
+
+def test_rodada_do_leitor_em_andamento_segura_o_merge_ate_ela_terminar():
+    andando = rodada_do_leitor(3, duracao_s=None, pedido="agora")
+    terminou = rodada_do_leitor(3, duracao_s=10.0, pedido="agora")
+    mundo = Mundo(leitores=[andando, andando, terminou])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "O relógio carga-mapa-laco-pncp tem uma rodada em andamento" in mundo.texto
+    assert "O porteiro liberou a publicação depois de 10 s" in mundo.texto
+    assert "10 s de espera do porteiro" in mundo.texto
+
+
+def test_rodada_prevista_para_o_trecho_da_troca_segura_o_merge():
+    # A última rodada começou há 780 s, então a próxima começa em 120 s, dentro do trecho de 60 a 200 s.
+    mundo = Mundo(leitores=[rodada_do_leitor(780)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "A próxima rodada do relógio carga-mapa-laco-pncp começa em 120 s" in mundo.texto
+    # A rodada prevista dura 30 s (o piso), e o porteiro espera até ela caber antes dos 60 s: 120 + 30 - 60 + 1.
+    assert "O porteiro liberou a publicação depois de 91 s" in mundo.texto
+
+
+def test_pr_que_mexe_na_imagem_das_fontes_conta_o_trecho_mais_longo():
+    # A próxima rodada começa em 300 s: fora do trecho de 200 s, dentro do trecho de 350 s da imagem das fontes.
+    livre = Mundo(leitores=[rodada_do_leitor(600)])
+    assert livre.roda_o_programa() == publica.CERTO
+    assert "O porteiro liberou a publicação depois de 0 s" in livre.texto
+    preso = Mundo(leitores=[rodada_do_leitor(600)], arquivos=["contato/fontes/sapl.py"])
+    assert preso.roda_o_programa() == publica.CERTO
+    assert "A PR mexe em arquivo que entra na imagem das fontes" in preso.texto
+    assert "A próxima rodada do relógio carga-mapa-laco-pncp começa em 300 s" in preso.texto
+
+
+def test_outra_publicacao_rodando_segura_o_merge():
+    outra = [{"databaseId": 1, "status": "in_progress", "url": "https://github.com/ramonfilho/contato/actions/runs/1"}]
+    mundo = Mundo(publicando=[outra, outra, []])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "Outra publicação está em andamento (https://github.com/ramonfilho/contato/actions/runs/1)" in mundo.texto
+    assert "O porteiro liberou a publicação depois de 10 s" in mundo.texto
+
+
+def test_porteiro_que_nao_libera_no_teto_nao_faz_o_merge():
+    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)])
+    assert mundo.roda_o_programa("--teto-porteiro", "20") == publica.FALHOU
+    assert mundo.chamou("gh", "pr", "merge") == []
+    assert "o caminho não ficou livre no teto de 20 s" in mundo.texto
+
+
+def test_sem_perfil_da_aws_o_porteiro_nao_le_e_o_merge_nao_sai():
+    mundo = Mundo(sessao=False)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.chamou("gh", "pr", "merge") == []
+    assert "O porteiro precisa ler os relógios e o registro dos leitores do Portal" in mundo.texto
+
+
+def test_sem_porteiro_faz_o_merge_sem_ler_os_relogios():
+    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)])
+    assert mundo.roda_o_programa("--sem-porteiro") == publica.CERTO
+    assert mundo.chamou("aws", "scheduler") == []
+    assert "O porteiro foi dispensado pelo --sem-porteiro" in mundo.texto
+
+
+def test_pr_que_ja_entrou_nao_passa_pelo_porteiro():
+    mundo = Mundo(pr_estado="MERGED")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert mundo.chamou("aws", "scheduler") == []
+    assert "O código novo está no ar" not in mundo.texto
+
+
+def test_o_porteiro_nunca_escreve_o_endereco_da_funcao_na_aws():
+    mundo = Mundo(leitores=[rodada_do_leitor(780)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "arn:aws" not in mundo.texto and "123456789012" not in mundo.texto
