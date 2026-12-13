@@ -50,6 +50,12 @@ variable "funcao_banco" {
   default     = "contato-venda-banco"
 }
 
+variable "funcao_porta" {
+  description = "A Lambda da porta do contato (contato-venda-porta), que nasce fora desta pasta. O nome serve só para o alarme de erro dela (alerta.tf)."
+  type        = string
+  default     = "contato-venda-porta"
+}
+
 variable "grava_publicacao" {
   description = "Liga, no laço, a gravação na tabela publicacao, o registro de leitura e a releitura dos dias incompletos. Só vira true depois da migração 0006 no banco da venda, das permissões e do pacote novo da Lambda banco, porque a Lambda banco antiga recusa as operações novas e a rodada termina com erro. Ligada em 08/12/2026, depois de a publicação aplicar a migração 0006, conceder as permissões e trocar o pacote da Lambda banco. Desligar é uma PR que volta o padrão para false."
   type        = bool
@@ -212,7 +218,7 @@ variable "conferencia_prorrogacao_ligada" {
 }
 
 variable "duvidas_da_classificacao_ligadas" {
-  description = "Liga a rodada das dúvidas da classificação dentro da função da conferência de prorrogação (uma vez por dia, às 05:15). Ela grava em estado/duvidas_da_classificacao/abertas/ do bucket os contratos que o modelo deixou em dúvida, no formato de lote que a pessoa já usou, e lê de estado/duvidas_da_classificacao/respostas/ as respostas da pessoa, que entram na tabela classificacao_do_contrato_potencial pela Lambda banco. Desligada, a função faz só as duas conferências."
+  description = "Liga a rodada das dúvidas da classificação dentro da função da conferência de prorrogação (uma vez por dia, às 08:45 de Brasília). Ela grava em estado/duvidas_da_classificacao/abertas/ do bucket os contratos que o modelo deixou em dúvida, no formato de lote que a pessoa já usou, e lê de estado/duvidas_da_classificacao/respostas/ as respostas da pessoa, que entram na tabela classificacao_do_contrato_potencial pela Lambda banco. Desligada, a função faz só as duas conferências."
   type        = bool
   default     = true
 }

@@ -79,6 +79,15 @@ data "aws_iam_policy_document" "leitura_do_modelo" {
     actions   = ["lambda:InvokeFunction"]
     resources = [local.arn_da_funcao_banco, local.arn_da_funcao_do_lote]
   }
+
+  # A chave da Anthropic (13/12/2026). A segunda leitura (o Claude Fable 5.2 lê as dúvidas, decisão do Ramon de
+  # 13/12/2026: "Pode ir de fable direto") e o ensaio pela rota da Anthropic leem só este parâmetro cifrado, e só leem.
+  # A regra do Bedrock para o modo direto pela rota da Amazon continua fora, por decisão dele.
+  statement {
+    sid       = "LeAChaveDaAnthropic"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
+  }
 }
 
 resource "aws_iam_role_policy" "leitura_do_modelo" {
@@ -144,8 +153,11 @@ resource "aws_scheduler_schedule" "leitura_do_modelo" {
   depends_on = [aws_iam_role_policy.relogio]
 }
 
-# O alarme: uma chamada terminou com erro (a função do banco ou a do lote recusou um pedido). O molde é o da
-# conferência de prorrogação: o relógio não repete a chamada que falha, então 1 erro em 24 horas já liga o alarme.
+# O alarme: uma chamada terminou com erro (a função do banco ou a do lote recusou um pedido, o volume custa mais que
+# o limite da rodada, o trabalho do lote morreu ou os pares esperam juntar há dias). O relógio não repete a chamada que falha, então 1
+# erro já liga o alarme. A janela é de 1 hora desde 13/12/2026: com a janela de 24 horas o alarme ligou às 15:12 de
+# 13/12/2026 e ficaria ligado até as 15:12 do dia seguinte, e alarme que já está ligado não manda e-mail de um erro
+# novo. Com 1 hora ele volta ao normal na hora seguinte sem erro e avisa de novo no erro seguinte.
 resource "aws_cloudwatch_metric_alarm" "leitura_do_modelo_com_erro" {
   count               = local.com_leitura_do_modelo ? 1 : 0
   alarm_name          = "${local.nome_leitura_do_modelo}-com-erro"
@@ -153,7 +165,7 @@ resource "aws_cloudwatch_metric_alarm" "leitura_do_modelo_com_erro" {
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   statistic           = "Sum"
-  period              = 86400
+  period              = 3600
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"

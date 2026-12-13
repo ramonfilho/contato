@@ -199,13 +199,18 @@ jobs:
 
       # A chave que liga a gravação nova do leitor fica só no padrão do variables.tf. O workflow nunca passa o valor
       # dela, então ligar a chave é uma PR que muda o padrão.
+      # O endereço de quem recebe o e-mail das dúvidas vem do segredo do repositório e nunca fica em arquivo. Sem o
+      # segredo o valor chega vazio, e vazio quer dizer o mesmo endereço dos alarmes (carga_mapa/terraform/duvidas.tf).
       - name: terraform plan
         working-directory: carga_mapa/terraform
         shell: bash
+        env:
+          EMAIL_DAS_DUVIDAS: ${{ secrets.EMAIL_DAS_DUVIDAS }}
         run: |
           terraform plan -input=false -lock-timeout=120s -out=plano.tfplan \
             -var "imagem_laco_uri=${{ steps.conta.outputs.imagem_laco }}" \
-            -var "imagem_fontes_uri=${{ steps.conta.outputs.imagem_fontes }}"
+            -var "imagem_fontes_uri=${{ steps.conta.outputs.imagem_fontes }}" \
+            -var "email_das_duvidas=${EMAIL_DAS_DUVIDAS}"
           terraform show -json plano.tfplan > plano.json
 
       - name: trava (o plano que destrói recurso não aplica)

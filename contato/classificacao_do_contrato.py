@@ -56,6 +56,12 @@ função carga-mapa-leitura-do-modelo (carga_mapa/leitura_do_modelo.py), pela fu
    critério traduz a categoria para a classificação da tabela, a resposta sem categoria entra como dúvida, e cada linha
    é gravada com a origem modelo_da_nuvem. O par que já tem resposta com a mesma versão fica como está, seja de quem
    for. Saída: {"gravadas": n, "em_duvida": n, "ja_tinham_resposta": n, "sem_publicacao": n, "versao_do_criterio": v}.
+3- com_resposta (13/12/2026), a amostra do ensaio da leitura. Entrada: o limite (até AMOSTRA_MAXIMA). O que acontece: a
+   consulta lê os pares que já têm resposta com a versão vigente do critério, na ordem do MD5 da chave, que espalha a
+   amostra pelos produtos e é sempre a mesma para o mesmo banco. Só lê. Saída: o texto e a versão do critério, a conta
+   de todos os pares com resposta, os pares no formato da fila (com o mesmo corte do objeto), cada um com a resposta
+   que está no banco (no_banco), e a régua de cada produto da amostra (regua_por_produto: a classificação da tabela
+   para cada uma das seis categorias), para quem chama comparar sem copiar a régua.
 """
 from __future__ import annotations
 
@@ -351,6 +357,48 @@ def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, 
     return saida
 
 
+AMOSTRA_MAXIMA = 100
+_PARES_COM_RESPOSTA = (
+    "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.em_duvida, c.origem, c.classificada_por, "
+    "p.etapa, p.orgao, LEFT(p.objeto, %(corte)s::integer) AS objeto FROM classificacao_do_contrato_potencial c "
+    "JOIN publicacao p ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem "
+    "WHERE c.versao_do_criterio = %(versao)s::text "
+    "ORDER BY md5(c.fonte || '|' || c.chave_origem || '|' || c.produto || '|' || c.termo), c.fonte, c.chave_origem, "
+    "c.produto, c.termo LIMIT %(limite)s::integer")
+_CONTA_COM_RESPOSTA = ("SELECT COUNT(*) FROM classificacao_do_contrato_potencial "
+                       "WHERE versao_do_criterio = %(versao)s::text")
+
+
+def com_resposta(con: db.Conexao, *, limite: Any = None) -> dict:
+    """A amostra do ensaio: até AMOSTRA_MAXIMA pares que já têm resposta com a versão vigente, com a resposta do banco."""
+    limite = AMOSTRA_MAXIMA if limite is None else limite
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= AMOSTRA_MAXIMA:
+        raise PedidoInvalido(f"limite tem de ser um numero de 1 a {AMOSTRA_MAXIMA}")
+    valores = {"versao": criterio_da_classificacao.VERSAO, "corte": OBJETO_PARA_O_MODELO, "limite": limite}
+    with db.escrever(con):  # só lê: a transação existe para o teto de tempo valer só aqui
+        con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
+        linhas = con.execute(_PARES_COM_RESPOSTA, valores).fetchall()
+        total = int(con.execute(_CONTA_COM_RESPOSTA, valores).fetchone()[0])
+    pares, regua = _pares_com_a_resposta_do_banco(linhas)
+    return {"versao_do_criterio": criterio_da_classificacao.VERSAO, "criterio": criterio_da_classificacao.TEXTO,
+            "com_resposta": total, "pares": pares, "regua_por_produto": regua}
+
+
+def _pares_com_a_resposta_do_banco(linhas: list) -> tuple[list[dict], dict]:
+    """Os pares no formato da fila da leitura, cada um com a resposta que está no banco, e a régua de cada produto."""
+    nomes = {ident: bloco["nome"] for ident, bloco in config.produtos(com_inativos=True).items()}
+    pares = [{"fonte": linha["fonte"], "chave_origem": linha["chave_origem"], "produto": linha["produto"],
+              "nome_do_produto": nomes.get(linha["produto"], linha["produto"]), "termo": linha["termo"],
+              "etapa": linha["etapa"], "orgao": linha["orgao"] or "", "objeto": linha["objeto"] or "",
+              "no_banco": {"classificacao": linha["classificacao"], "em_duvida": bool(linha["em_duvida"]),
+                           "origem": linha["origem"], "classificada_por": linha["classificada_por"]}}
+             for linha in linhas]
+    regua = {produto: {categoria: criterio_da_classificacao.classificacao_da_categoria(produto, categoria)
+                       for categoria in criterio_da_classificacao.CATEGORIAS}
+             for produto in sorted({par["produto"] for par in pares})}
+    return pares, regua
+
+
 def _resposta_conferida(resposta: Any, versao: str) -> dict:
     """A resposta do modelo no formato da tabela, com a régua do critério, ou PedidoInvalido com o motivo."""
     if not isinstance(resposta, dict) or set(resposta) != CAMPOS_DA_RESPOSTA:
@@ -399,3 +447,71 @@ def gravar_do_modelo(con: db.Conexao, versao: Any, respostas: Any, *, agora: str
                 sem_publicacao += 1
     return {"gravadas": gravadas, "em_duvida": em_duvida, "ja_tinham_resposta": ja_tinham,
             "sem_publicacao": sem_publicacao, "versao_do_criterio": versao}
+
+
+# ---------- a segunda leitura: o modelo forte lê as dúvidas antes de elas chegarem à pessoa (13/12/2026) ----------
+# Palavras do Ramon, 13/12/2026: "Hoje, e depois todo dia. Pode ir de fable direto." Entrada: o par que está em dúvida
+# na versão vigente do critério e que ainda não passou pelo modelo forte nem por uma pessoa. O que acontece: a função
+# da leitura (carga_mapa/leitura_do_modelo.py, segunda_leitura) lê cada par uma vez com o Claude Fable 5.2 e grava a
+# resposta aqui, com o modelo no campo classificada_por e a origem ORIGEM_DO_MODELO_FORTE. Saída: o par que o modelo
+# forte decide deixa de ser dúvida. O que ele também devolve como dúvida continua com em_duvida = 1, o órgão continua
+# sinalizado na lista alvo, e só esse par vai para a pessoa (contato/duvidas_da_classificacao.py). A origem é o que
+# impede a segunda passada: o par com ORIGEM_DO_MODELO_FORTE não volta para a fila enquanto a versão não mudar.
+QUEM_E_O_MODELO_FORTE = "claude-fable-5-2"
+ORIGEM_DO_MODELO_FORTE = "modelo_forte"
+_ESPERA_O_MODELO_FORTE = (
+    "c.versao_do_criterio = %(versao)s::text AND c.em_duvida = 1 "
+    f"AND c.origem IS DISTINCT FROM '{ORIGEM_DA_PESSOA_COM_MODELO_FORTE}' "
+    f"AND c.origem IS DISTINCT FROM '{ORIGEM_DO_MODELO_FORTE}'")
+_DE_ONDE_O_MODELO_FORTE_LE = ("FROM classificacao_do_contrato_potencial c JOIN publicacao p ON p.fonte = c.fonte "
+                              f"AND p.chave_origem = c.chave_origem WHERE {_ESPERA_O_MODELO_FORTE}")
+_DUVIDAS_PARA_O_MODELO_FORTE = (
+    "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.em_duvida, c.origem, c.classificada_por, "
+    f"p.etapa, p.orgao, LEFT(p.objeto, %(corte)s::integer) AS objeto {_DE_ONDE_O_MODELO_FORTE_LE} "
+    "ORDER BY c.fonte, c.chave_origem, c.produto, c.termo LIMIT %(limite)s::integer")
+_CONTA_PARA_O_MODELO_FORTE = f"SELECT COUNT(*) {_DE_ONDE_O_MODELO_FORTE_LE}"
+# A gravação só troca a linha que ainda está na fila: mesma versão, em dúvida, sem resposta de pessoa nem do modelo forte.
+_GRAVAR_DO_MODELO_FORTE = (
+    "UPDATE classificacao_do_contrato_potencial AS c SET classificacao = %(classificacao)s::text, "
+    "em_duvida = %(em_duvida)s::integer, motivo = %(motivo)s::text, classificada_por = %(classificada_por)s::text, "
+    "classificada_em = %(agora)s::text, origem = %(origem)s::text "
+    "WHERE c.fonte = %(fonte)s::text AND c.chave_origem = %(chave_origem)s::text AND c.produto = %(produto)s::text "
+    f"AND c.termo = %(termo)s::text AND {_ESPERA_O_MODELO_FORTE}")
+
+
+def duvidas_para_o_modelo_forte(con: db.Conexao, *, limite: Any = None) -> dict:
+    """A fila da segunda leitura: até PAGINA_MAXIMA pares em dúvida que o modelo forte ainda não leu. Só lê."""
+    limite = PAGINA_MAXIMA if limite is None else limite
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= PAGINA_MAXIMA:
+        raise PedidoInvalido(f"limite tem de ser um numero de 1 a {PAGINA_MAXIMA}")
+    valores = {"versao": criterio_da_classificacao.VERSAO, "corte": OBJETO_PARA_O_MODELO, "limite": limite}
+    with db.escrever(con):  # só lê: a transação existe para o teto de tempo valer só aqui
+        con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
+        linhas = con.execute(_DUVIDAS_PARA_O_MODELO_FORTE, valores).fetchall()
+        total = int(con.execute(_CONTA_PARA_O_MODELO_FORTE, valores).fetchone()[0])
+    pares, regua = _pares_com_a_resposta_do_banco(linhas)
+    return {"versao_do_criterio": criterio_da_classificacao.VERSAO, "criterio": criterio_da_classificacao.TEXTO,
+            "duvidas_sem_segunda_leitura": total, "pares": pares, "regua_por_produto": regua}
+
+
+def gravar_do_modelo_forte(con: db.Conexao, versao: Any, respostas: Any, *, agora: str | None = None) -> dict:
+    """Grava as respostas do modelo forte, só nos pares que ainda estão na fila dele. O par que saiu da fila (uma
+    pessoa respondeu, o modelo forte já leu, a versão mudou) fica como está e entra em ja_tinham_resposta."""
+    if not isinstance(versao, str) or versao != criterio_da_classificacao.VERSAO:
+        raise PedidoInvalido(f"versao_do_criterio tem de ser a vigente, {criterio_da_classificacao.VERSAO}")
+    if not isinstance(respostas, list) or not 1 <= len(respostas) <= LIMITE_MAXIMO:
+        raise PedidoInvalido(f"respostas tem de ser uma lista de 1 a {LIMITE_MAXIMO} itens")
+    conferidas = [{**_resposta_conferida(resposta, versao), "classificada_por": QUEM_E_O_MODELO_FORTE,
+                   "origem": ORIGEM_DO_MODELO_FORTE} for resposta in respostas]
+    agora = agora or db.agora_iso()
+    gravadas = em_duvida = ja_tinham = 0
+    with db.escrever(con):
+        con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
+        for item in conferidas:
+            if con.execute(_GRAVAR_DO_MODELO_FORTE, {**item, "agora": agora, "versao": versao}).rowcount:
+                gravadas += 1
+                em_duvida += int(item["em_duvida"])
+            else:
+                ja_tinham += 1
+    return {"gravadas": gravadas, "em_duvida": em_duvida, "resolvidas": gravadas - em_duvida,
+            "ja_tinham_resposta": ja_tinham, "sem_publicacao": 0, "versao_do_criterio": versao}

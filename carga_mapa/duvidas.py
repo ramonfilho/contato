@@ -12,16 +12,37 @@ classificacoes.resolver_duvidas em pedidos de até 500, e no fim a rodada grava 
 PASTA/recibos/<nome>.<etag>.json, com a conta e com a linha da tabela como estava antes de cada troca (a resposta do
 modelo, que a tabela não guarda depois da troca). O arquivo que já tem recibo é pulado, e por isso rodar de novo não
 muda nada. O arquivo regravado com o mesmo nome e outro conteúdo tem outro etag e é lido de novo. O arquivo que a
-Lambda banco recusa fica sem recibo, a rodada segue para os outros, e o erro sobe no fim.
+Lambda banco recusa fica sem recibo fechado, a rodada segue para os outros, e o erro sobe no fim.
+O arquivo com mais de 500 linhas vai em mais de um pedido (13/12/2026). Antes do primeiro pedido a rodada confere que
+nenhum id se repete no arquivo inteiro. Depois de cada pedido gravado ela regrava o recibo com "parcial": true, com
+quantas linhas já entraram e com as linhas anteriores delas. Se um pedido seguinte falha, a rodada do dia seguinte
+continua da linha onde parou, sem mandar de novo o que já entrou, e o recibo só perde o "parcial" quando o arquivo
+inteiro entrou. Assim a resposta anterior do modelo nunca se perde e nenhum arquivo fica pela metade sem aviso.
 
 A saída. A rodada pede as dúvidas abertas em páginas de 500 e grava lotes de 300 linhas em
 PASTA/abertas/dt=AAAA-MM-DD/lote_NN.jsonl, no formato do lote que a pessoa já usou na leitura grande de 12/12/2026,
 mais o INDICE.json da pasta do dia e o PASTA/abertas/INDICE.json, que aponta para o dia mais novo. O índice leva a
-versão e o texto do critério e diz como responder. A pasta do dia anterior fica onde está.
+versão e o texto do critério e diz como responder. A pasta do dia anterior fica onde está. No fim a rodada lista a
+pasta do dia e conta os lotes que estão lá de verdade. Com dúvida aberta no banco e nenhum lote na pasta, a rodada
+termina com erro (DuvidasSemArquivo), e o alarme da função avisa por e-mail.
+
+O e-mail (13/12/2026, palavras do Ramon às 18:42:21: "faz as dúvidas chegarem para a pessoa por e-mail"). Entrada: as
+dúvidas que a saída acabou de gravar e o tópico do SNS de CARGA_TOPICO_DAS_DUVIDAS (carga_mapa/terraform/duvidas.tf).
+O que acontece: com dúvida aberta e lote gravado na pasta do dia, a rodada publica uma mensagem no tópico, com a
+contagem, o lugar dos arquivos, o texto de COMO_RESPONDER e a lista das dúvidas (órgão, id, produto, termo, os
+primeiros OBJETO_NO_AVISO caracteres do objeto e o que o modelo achou). Sem dúvida aberta não sai e-mail. Quando a
+lista não cabe em LIMITE_DO_AVISO bytes, o e-mail leva as primeiras que cabem e diz, com a contagem, que as outras
+estão nos arquivos. Saída: o e-mail para quem assina o tópico, e o campo aviso no resumo da saída. A resposta continua
+voltando por arquivo: responder ao e-mail não grava nada. O envio que falha entra no resumo e sobe como
+AvisoNaoEnviado no fim da rodada, para o alarme da função avisar.
+
+Quem chega aqui (13/12/2026): só a dúvida que o modelo forte já leu e também devolveu como dúvida (a segunda leitura,
+em carga_mapa/leitura_do_modelo.py). A que ainda espera o modelo forte não sai no lote nem no e-mail, e a contagem
+dela vai no índice (duvidas_que_ainda_esperam_o_modelo_forte) e no fim do e-mail.
 
 Três escolhas isoladas aqui, fáceis de trocar, porque as frases do Ramon não as cobrem:
 1- o lugar do arquivo é a pasta PASTA do bucket da carga, debaixo de estado/, onde o papel do leitor já grava e lê.
-2- a rodada anda uma vez por dia, de carona na função da conferência de prorrogação das 05:15
+2- a rodada anda uma vez por dia, de carona na função da conferência de prorrogação das 08:45
    (carga_mapa/prorrogacao.py, handler), com a chave CARGA_DUVIDAS_LIGADAS. A entrada handler deste arquivo existe
    para a rodada virar função própria, com relógio próprio, sem mudar o resto.
 3- a pessoa entrega a resposta pondo o arquivo em PASTA/respostas/.
@@ -48,8 +69,63 @@ COMO_RESPONDER = (
     "do modelo usado), categoria (licenca, modulo, servico_pessoas, curso, coincidencia ou outro) e motivo (até 15 "
     "palavras). Ponha \"duvida\": true só quando o texto inteiro também não decide. Quando a fonte não for pncp, "
     "copie também o campo fonte. O arquivo pronto vai para a pasta pasta_das_respostas deste bucket, e a rodada do "
-    "dia seguinte grava as respostas."
+    "dia seguinte grava as respostas. Depois disso: a dúvida respondida sai dos lotes. A dúvida que você devolver "
+    "com \"duvida\": true também sai dos lotes e não volta para você todo dia. O órgão dela continua na lista alvo, "
+    "sinalizado como dúvida, até alguém gravar outra resposta com o mesmo id num arquivo de respostas."
 )
+
+
+LIMITE_DO_AVISO = 200_000  # bytes da mensagem. O SNS aceita 262.144, e a folga cobre o assunto e o envelope
+OBJETO_NO_AVISO = 300      # o objeto inteiro (até 4.000 caracteres) fica no arquivo do lote
+ONDE_ESTA_O_PASSO_A_PASSO = ('docs/runbook.md do repositório contato, seção "Pegar as dúvidas da classificação e '
+                             'devolver as respostas"')
+
+
+def texto_do_aviso(duvidas: list[dict], total: int, dia: str, lotes: list[dict], balde: str) -> tuple[str, str, int]:
+    """O assunto, o corpo do e-mail das dúvidas do dia e quantas dúvidas couberam nele."""
+    itens = []
+    for numero, duvida in enumerate(duvidas, start=1):
+        objeto, achado = duvida.get("objeto") or "", duvida.get("resposta_do_modelo") or {}
+        corte = objeto[:OBJETO_NO_AVISO] + (" [...]" if len(objeto) > OBJETO_NO_AVISO else "")
+        itens.append(f"{numero}. {duvida.get('orgao') or '(órgão sem nome)'}\n   id: {duvida['id']}\n"
+                     f"   produto: {duvida['produto']} | termo: {duvida['termo']}\n   objeto: {corte}\n"
+                     f"   o modelo achou: {achado.get('classificacao')} ({achado.get('motivo') or 'sem motivo'})\n")
+    raiz = f"s3://{balde}/{PASTA}" if balde else PASTA
+    cabeca = (f"{total} dúvida(s) da classificação dos contratos esperam uma pessoa (rodada de {dia}).\n\n"
+              f"Onde estão os arquivos:\n  {raiz}/abertas/dt={dia}/ ({len(lotes)} lote(s), de lote_01.jsonl em diante)\n"
+              f"  índice do dia mais novo: {raiz}/abertas/INDICE.json\n\n"
+              "Como devolver a resposta. A resposta volta por arquivo, e responder a este e-mail não grava nada.\n"
+              f"{COMO_RESPONDER}\nO passo a passo com os comandos está em {ONDE_ESTA_O_PASSO_A_PASSO}.\n\n")
+    couberam, tamanho = 0, len(cabeca.encode("utf-8")) + 600  # 600 bytes guardados para a frase do corte
+    for item in itens:
+        tamanho += len(item.encode("utf-8")) + 1
+        if tamanho > LIMITE_DO_AVISO:
+            break
+        couberam += 1
+    corte = ""
+    if couberam < total:
+        corte = (f"ATENÇÃO: este e-mail traz só as primeiras {couberam} das {total} dúvidas, porque a lista inteira não "
+                 "cabe numa mensagem. As outras estão nos arquivos acima, e nenhuma ficou de fora deles"
+                 + ("" if len(duvidas) >= total else f", salvo as {total - len(duvidas)} que a rodada de hoje não "
+                    "chegou a gravar e que saem na rodada seguinte") + ".\n\n")
+    corpo = cabeca + corte + "As dúvidas:\n\n" + "\n".join(itens[:couberam])
+    return f"Duvidas da classificacao: {total} abertas em {dia}", corpo, couberam  # o assunto do SNS só aceita ASCII
+
+
+def avisador(ambiente: dict | None = None, cliente: object | None = None) -> Callable[[str, str], None] | None:
+    """Quem manda o e-mail: a publicação no tópico de CARGA_TOPICO_DAS_DUVIDAS. Sem o tópico no ambiente, None."""
+    topico = (os.environ if ambiente is None else ambiente).get("CARGA_TOPICO_DAS_DUVIDAS", "")
+    if not topico:
+        return None
+    guardado = {"sns": cliente}
+
+    def avisar(assunto: str, corpo: str) -> None:
+        if guardado["sns"] is None:
+            import boto3  # só existe na nuvem e na imagem
+
+            guardado["sns"] = boto3.client("sns")
+        guardado["sns"].publish(TopicArn=topico, Subject=assunto, Message=corpo)
+    return avisar
 
 
 def chave_do_lote(dia: str, numero: int) -> str:
@@ -65,10 +141,11 @@ def _jsonl(linhas: list[dict]) -> bytes:
 
 
 def publicar_abertas(pedir: Callable[[dict], dict], armazem, dia: str,
-                     tem_tempo: Callable[[], bool] = lambda: True) -> dict:
-    """Grava no armazém os lotes das dúvidas abertas de hoje e os dois índices. Devolve a conta."""
+                     tem_tempo: Callable[[], bool] = lambda: True,
+                     avisar: Callable[[str, str], None] | None = None) -> dict:
+    """Grava no armazém os lotes das dúvidas abertas de hoje e os dois índices, e manda o e-mail. Devolve a conta."""
     duvidas: list[dict] = []
-    total, versao, texto, depois_de, incompleta = 0, None, None, None, False
+    total, versao, texto, depois_de, incompleta, devolvidas, esperam = 0, None, None, None, False, 0, 0
     for _ in range(TETO_DE_PAGINAS):
         if not tem_tempo():
             incompleta = True
@@ -79,6 +156,8 @@ def publicar_abertas(pedir: Callable[[dict], dict], armazem, dia: str,
         pagina = pedir(pedido)
         duvidas.extend(pagina["duvidas"])
         total, versao, texto = pagina["total"], pagina["versao_do_criterio"], pagina["texto_do_criterio"]
+        devolvidas = pagina.get("devolvidas_como_duvida", 0)
+        esperam = pagina.get("esperam_o_modelo_forte", 0)
         depois_de = pagina.get("proxima")
         if depois_de is None:
             break
@@ -91,12 +170,33 @@ def publicar_abertas(pedir: Callable[[dict], dict], armazem, dia: str,
         armazem.gravar(chave, _jsonl(fatia))
         lotes.append({"arquivo": chave, "duvidas": len(fatia)})
     indice = {"dia": dia, "duvidas_abertas_no_banco": total, "duvidas_nos_lotes": len(duvidas), "incompleta": incompleta,
+              "devolvidas_como_duvida_que_nao_saem_mais": devolvidas,
+              "duvidas_que_ainda_esperam_o_modelo_forte": esperam,
               "lotes": lotes, "versao_do_criterio": versao, "texto_do_criterio": texto,
               "pasta_das_respostas": f"{PASTA}/respostas/", "como_responder": COMO_RESPONDER}
     arm.gravar_json(armazem, f"{PASTA}/abertas/dt={dia}/INDICE.json", indice)
     arm.gravar_json(armazem, f"{PASTA}/abertas/INDICE.json", indice)
+    # A conferência lê a pasta de novo, em vez de confiar na conta de cima: é o que a pessoa vai achar quando abrir.
+    na_pasta = sum(1 for chave, _ in armazem.listar(f"{PASTA}/abertas/dt={dia}/")
+                   if chave.rsplit("/", 1)[-1].startswith("lote_") and chave.endswith(".jsonl"))
+    # O e-mail só sai com dúvida aberta e com o lote na pasta, porque ele aponta para o arquivo.
+    aviso: dict = {"enviado": False, "motivo": "sem dúvida aberta" if not duvidas else "sem lote na pasta do dia"}
+    if duvidas and na_pasta:
+        if avisar is None:
+            aviso = {"enviado": False, "motivo": "sem o tópico em CARGA_TOPICO_DAS_DUVIDAS"}
+        else:
+            assunto, corpo, couberam = texto_do_aviso(duvidas, total, dia, lotes, getattr(armazem, "balde", ""))
+            if esperam:
+                corpo += (f"\nFora desta lista: {esperam} dúvida(s) ainda esperam a leitura do modelo forte e só "
+                          "chegam aqui se ele também não decidir.\n")
+            try:
+                avisar(assunto, corpo)
+                aviso = {"enviado": True, "assunto": assunto, "duvidas_no_email": couberam, "lista_inteira": couberam >= total}
+            except Exception as erro:  # noqa: BLE001 - o erro entra no resumo e sobe no fim da rodada, pelo conferir_recusas
+                aviso = {"enviado": False, "erro": f"{type(erro).__name__}: {erro}"[:300]}
     return {"duvidas_abertas_no_banco": total, "duvidas_nos_lotes": len(duvidas), "lotes": len(lotes),
-            "incompleta": incompleta, "versao_do_criterio": versao}
+            "lotes_na_pasta_do_dia": na_pasta, "devolvidas_como_duvida": devolvidas, "incompleta": incompleta,
+            "esperam_o_modelo_forte": esperam, "versao_do_criterio": versao, "aviso": aviso}
 
 
 def _linhas_da_resposta(conteudo: bytes) -> list[dict]:
@@ -110,6 +210,13 @@ def _linhas_da_resposta(conteudo: bytes) -> list[dict]:
             raise ValueError(f"linha {numero} nao e JSON ({erro})") from None
     if not linhas:
         raise ValueError("o arquivo de respostas esta vazio")
+    vistos: set[tuple[str, str]] = set()
+    for linha in linhas:  # a função do banco só vê um pedido por vez, então a repetição entre pedidos é conferida aqui
+        if isinstance(linha, dict):
+            chave = (str(linha.get("fonte") or ""), str(linha.get("id") or ""))
+            if chave in vistos:
+                raise ValueError(f"o id {chave[1]} aparece duas vezes no arquivo")
+            vistos.add(chave)
     return linhas
 
 
@@ -123,26 +230,34 @@ def ler_respostas(pedir: Callable[[dict], dict], armazem, agora: str,
             continue
         resumo["arquivos"] += 1
         recibo = chave_do_recibo(chave, etag)
-        if armazem.ler(recibo) is not None:
+        guardado = arm.ler_json(armazem, recibo)
+        if guardado is not None and not guardado.get("parcial"):
             resumo["ja_lidos"] += 1
             continue
         if not tem_tempo():
             resumo["ficaram_para_depois"] += 1
             continue
-        conta = {"arquivo": chave, "etag": etag, "lido_em": agora, "respostas": 0, "gravadas": 0, "fora_da_tabela": 0,
-                 "sem_publicacao": 0, "anteriores": []}
+        # O recibo parcial é do arquivo grande que parou no meio: a rodada continua da linha seguinte à última gravada.
+        conta = guardado or {"arquivo": chave, "etag": etag, "respostas": 0, "gravadas": 0, "fora_da_tabela": 0,
+                             "sem_publicacao": 0, "anteriores": [], "linhas_gravadas": 0}
+        conta["lido_em"] = agora
         try:
             linhas = _linhas_da_resposta(armazem.ler(chave) or b"")
-            for inicio in range(0, len(linhas), LOTE_DA_VOLTA):
-                gravado = pedir({"op": "classificacoes.resolver_duvidas",
-                                 "respostas": linhas[inicio:inicio + LOTE_DA_VOLTA]})
+            for inicio in range(conta["linhas_gravadas"], len(linhas), LOTE_DA_VOLTA):
+                fatia = linhas[inicio:inicio + LOTE_DA_VOLTA]
+                gravado = pedir({"op": "classificacoes.resolver_duvidas", "respostas": fatia})
                 conta["respostas"] += gravado["recebidas"]
                 for campo in ("gravadas", "fora_da_tabela", "sem_publicacao"):
                     conta[campo] += gravado[campo]
                 conta["anteriores"].extend(gravado["anteriores"])
+                conta["linhas_gravadas"] = inicio + len(fatia)
+                if conta["linhas_gravadas"] < len(linhas):
+                    arm.gravar_json(armazem, recibo, {**conta, "parcial": True})
         except Exception as erro:  # noqa: BLE001 - o arquivo recusado não impede os outros, e o erro sobe no fim da rodada
-            resumo["recusados"].append({"arquivo": chave, "erro": f"{type(erro).__name__}: {erro}"[:300]})
+            resumo["recusados"].append({"arquivo": chave, "erro": f"{type(erro).__name__}: {erro}"[:300],
+                                        "linhas_ja_gravadas": conta["linhas_gravadas"]})
             continue
+        conta.pop("parcial", None)
         arm.gravar_json(armazem, recibo, conta)
         resumo["lidos"] += 1
         for campo in ("respostas", "gravadas", "fora_da_tabela", "sem_publicacao"):
@@ -151,23 +266,42 @@ def ler_respostas(pedir: Callable[[dict], dict], armazem, agora: str,
 
 
 class RespostaRecusada(RuntimeError):
-    """Um arquivo de respostas ficou sem recibo nesta rodada."""
+    """Um arquivo de respostas ficou sem recibo fechado nesta rodada."""
+
+
+class DuvidasSemArquivo(RuntimeError):
+    """A rodada andou, o banco tem dúvida aberta e a pasta do dia ficou sem nenhum lote para a pessoa baixar."""
+
+
+class AvisoNaoEnviado(RuntimeError):
+    """Havia dúvida aberta e o e-mail para a pessoa não saiu."""
 
 
 def rodar(pedir: Callable[[dict], dict], armazem, agora: str,
-          tem_tempo: Callable[[], bool] = lambda: True) -> dict:
+          tem_tempo: Callable[[], bool] = lambda: True, avisar: Callable[[str, str], None] | None = None) -> dict:
     """A rodada do dia: primeiro a volta, para a dúvida resolvida já não sair, e depois a saída. agora é a hora de
     Brasília em texto ISO, e o dia da pasta são os 10 primeiros caracteres dela."""
     volta = ler_respostas(pedir, armazem, agora, tem_tempo)
-    saida = publicar_abertas(pedir, armazem, agora[:10], tem_tempo)
+    saida = publicar_abertas(pedir, armazem, agora[:10], tem_tempo, avisar)
     return {"volta": volta, "saida": saida}
 
 
 def conferir_recusas(resumo: dict) -> None:
-    """Levanta RespostaRecusada quando a rodada deixou arquivo sem recibo, depois de o resumo já ter ido para o log."""
+    """Levanta o erro da rodada depois de o resumo já ter ido para o log: RespostaRecusada quando um arquivo ficou sem
+    recibo fechado, DuvidasSemArquivo quando há dúvida aberta no banco e a pasta do dia ficou sem lote, e
+    AvisoNaoEnviado quando o e-mail das dúvidas falhou."""
     recusados = resumo["volta"]["recusados"]
     if recusados:
         raise RespostaRecusada(f"{len(recusados)} arquivo(s) de respostas recusado(s): {recusados[0]['arquivo']}")
+    saida = resumo["saida"]
+    # A rodada incompleta que não chegou a ler a primeira página não sabe quantas dúvidas há, e também não deixa arquivo.
+    if (saida["duvidas_abertas_no_banco"] > 0 or saida["incompleta"]) and not saida.get("lotes_na_pasta_do_dia"):
+        raise DuvidasSemArquivo(f"{saida['duvidas_abertas_no_banco']} dúvida(s) aberta(s) no banco e nenhum lote "
+                                f"gravado em {PASTA}/abertas/ na rodada de hoje")
+    erro_do_aviso = (saida.get("aviso") or {}).get("erro")
+    if erro_do_aviso:
+        raise AvisoNaoEnviado(f"o e-mail das {saida['duvidas_abertas_no_banco']} dúvida(s) abertas não saiu: "
+                              f"{erro_do_aviso}")
 
 
 def ligada(ambiente: dict | None = None) -> bool:
@@ -191,7 +325,8 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     if not funcao or not balde:
         raise RuntimeError("faltam as variaveis CARGA_FUNCAO_BANCO e CARGA_BALDE")
     banco = publicacao.BancoLambda(boto3.client("lambda"), funcao)
-    resumo = rodar(banco._pedir, arm.ArmazemS3(balde), agora_em_texto(evento.agora_brasilia()))  # noqa: SLF001
+    resumo = rodar(banco._pedir, arm.ArmazemS3(balde), agora_em_texto(evento.agora_brasilia()),  # noqa: SLF001
+                   avisar=avisador())
     print(json.dumps({"rodada": "duvidas_da_classificacao", **resumo}, ensure_ascii=False), flush=True)
     conferir_recusas(resumo)
     return resumo

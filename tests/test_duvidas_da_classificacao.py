@@ -29,7 +29,9 @@ RAIZ = Path(__file__).resolve().parent.parent
 def linha_do_modelo(chave: str, **troca) -> dict:
     base = {"fonte": "pncp", "chave_origem": chave, "produto": "ouvidoria", "termo": "ouvidoria", "classificacao": "fora",
             "em_duvida": True, "motivo": "objeto curto", "classificada_por": "modelo-da-nuvem",
-            "versao_do_criterio": VERSAO, "origem": "leitura_diaria"}
+            "versao_do_criterio": VERSAO,
+            # A dúvida só chega à pessoa depois de o modelo forte também não decidir (a segunda leitura, 13/12/2026).
+            "origem": classificacao_do_contrato.ORIGEM_DO_MODELO_FORTE}
     base.update(troca)
     return base
 
@@ -94,7 +96,7 @@ def test_a_saida_traz_so_o_par_em_duvida_no_formato_do_lote_com_a_versao_do_crit
     assert pagina["texto_do_criterio"] == criterio_da_classificacao.TEXTO
     assert primeira["resposta_do_modelo"] == {
         "classificacao": "fora", "motivo": "objeto curto", "classificada_por": "modelo-da-nuvem",
-        "classificada_em": HORA, "versao_do_criterio": VERSAO, "origem": "leitura_diaria"}
+        "classificada_em": HORA, "versao_do_criterio": VERSAO, "origem": "modelo_forte"}
     assert (pagina["total"], pagina["proxima"]) == (2, None)
 
 
@@ -130,9 +132,9 @@ def test_a_resposta_da_pessoa_troca_a_do_modelo_com_a_origem_e_a_versao_e_devolv
     assert resultado["anteriores"] == [{
         "fonte": "pncp", "chave_origem": CHAVES[0], "produto": "ouvidoria", "termo": "ouvidoria", "classificacao": "fora",
         "em_duvida": 1, "motivo": "objeto curto", "classificada_por": "modelo-da-nuvem", "classificada_em": HORA,
-        "versao_do_criterio": VERSAO, "origem": "leitura_diaria"}]
+        "versao_do_criterio": VERSAO, "origem": "modelo_forte"}]
     assert [duvida["id"] for duvida in duvidas.abertas(con)["duvidas"]] == [f"ouvidoria|ouvidoria|{CHAVES[1]}"]
-    assert _linha(con, CHAVES[1])["origem"] == "leitura_diaria"  # a dúvida sem resposta fica como estava
+    assert _linha(con, CHAVES[1])["origem"] == "modelo_forte"  # a dúvida sem resposta fica como estava
 
 
 def test_a_volta_rodada_duas_vezes_deixa_a_tabela_igual(con):
@@ -147,7 +149,9 @@ def test_a_pessoa_que_tambem_nao_decide_deixa_o_par_em_duvida_com_a_resposta_del
     duvidas.resolver(con, [resposta(CHAVES[0], categoria="modulo", duvida=True)], agora=DEPOIS)
     linha = _linha(con, CHAVES[0])
     assert (linha["classificacao"], linha["em_duvida"], linha["origem"]) == ("modulo", 1, "pessoa_com_modelo_forte")
-    assert len(duvidas.abertas(con)["duvidas"]) == 2
+    # Desde 13/12/2026 a dúvida que a pessoa devolveu como dúvida não sai de novo: a linha continua com em_duvida = 1.
+    pagina = duvidas.abertas(con)
+    assert len(pagina["duvidas"]) == 1 and (pagina["total"], pagina["devolvidas_como_duvida"]) == (1, 1)
 
 
 def test_a_resposta_de_um_par_que_nao_esta_na_tabela_fica_de_fora(con):
@@ -166,7 +170,7 @@ def test_a_resposta_de_um_par_que_nao_esta_na_tabela_fica_de_fora(con):
 def test_uma_resposta_fora_da_regra_recusa_o_pedido_sem_gravar_nada(con, errada):
     with pytest.raises(PedidoInvalido):
         duvidas.resolver(con, [resposta(CHAVES[1]), resposta(CHAVES[0], **errada)], agora=DEPOIS)
-    assert _linha(con, CHAVES[1])["origem"] == "leitura_diaria"
+    assert _linha(con, CHAVES[1])["origem"] == "modelo_forte"
 
 
 def test_a_volta_recusa_a_lista_vazia_a_grande_demais_a_repetida_e_a_sem_versao(con):
@@ -201,7 +205,9 @@ def test_a_rodada_grava_os_lotes_do_dia_e_o_indice_com_o_criterio(con, tmp_path,
     monkeypatch.setattr(rodada, "PAGINA", 1)  # duas páginas, para a rodada andar pelo ponto onde a anterior parou
     resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA)
     assert resumo["saida"] == {"duvidas_abertas_no_banco": 2, "duvidas_nos_lotes": 2, "lotes": 2, "incompleta": False,
-                               "versao_do_criterio": VERSAO}
+                               "lotes_na_pasta_do_dia": 2, "devolvidas_como_duvida": 0, "versao_do_criterio": VERSAO,
+                               "esperam_o_modelo_forte": 0,
+                               "aviso": {"enviado": False, "motivo": "sem o tópico em CARGA_TOPICO_DAS_DUVIDAS"}}
     assert resumo["volta"]["arquivos"] == 0
     indice = _indice(tmp_path)
     assert indice == json.loads((tmp_path / rodada.PASTA / "abertas" / "dt=2026-12-13" / "INDICE.json").read_text("utf-8"))
@@ -254,18 +260,18 @@ def test_o_arquivo_recusado_fica_sem_recibo_nao_impede_o_outro_e_o_erro_sobe_no_
     assert (resumo["volta"]["arquivos"], resumo["volta"]["lidos"]) == (3, 1)
     assert [recusado["arquivo"].rsplit("/", 1)[-1] for recusado in resumo["volta"]["recusados"]] == [
         "a_quebrado.jsonl", "b_fora_da_regra.jsonl"]
-    assert _linha(con, CHAVES[0])["origem"] == "leitura_diaria"
+    assert _linha(con, CHAVES[0])["origem"] == "modelo_forte"
     assert _linha(con, CHAVES[1])["origem"] == "pessoa_com_modelo_forte"
     with pytest.raises(rodada.RespostaRecusada):
         rodada.conferir_recusas(resumo)
-    rodada.conferir_recusas({"volta": {"recusados": []}})
+    rodada.conferir_recusas({"volta": {"recusados": []}, "saida": {"duvidas_abertas_no_banco": 0, "incompleta": False}})
 
 
 def test_sem_tempo_a_rodada_deixa_a_resposta_para_depois_e_o_indice_sai_incompleto(con, tmp_path):
     _por_resposta(tmp_path, "c_certo.jsonl", [resposta(CHAVES[1])])
     resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), DEPOIS, lambda: False)
     assert resumo["volta"]["ficaram_para_depois"] == 1 and resumo["saida"]["incompleta"] is True
-    assert _linha(con, CHAVES[1])["origem"] == "leitura_diaria" and _indice(tmp_path)["incompleta"] is True
+    assert _linha(con, CHAVES[1])["origem"] == "modelo_forte" and _indice(tmp_path)["incompleta"] is True
 
 
 def test_a_listagem_do_s3_anda_pelas_paginas_e_tira_as_aspas_do_etag():
@@ -375,3 +381,270 @@ def test_a_origem_da_pessoa_com_modelo_forte_tem_uma_definicao_so():
     # a pessoa resolveu. A constante mora em classificacao_do_contrato, e a das dúvidas aponta para ela.
     assert duvidas.ORIGEM_DA_PESSOA == classificacao_do_contrato.ORIGEM_DA_PESSOA_COM_MODELO_FORTE
     assert classificacao_do_contrato.ORIGEM_DA_PESSOA_COM_MODELO_FORTE == "pessoa_com_modelo_forte"
+
+
+# ---------- o arquivo grande, a pasta vazia e a dúvida devolvida como dúvida (13/12/2026) ----------
+
+def test_o_arquivo_que_vai_em_mais_de_um_pedido_continua_de_onde_parou_e_guarda_a_resposta_anterior_do_modelo(
+        con, tmp_path, monkeypatch):
+    """O arquivo com mais de 500 linhas vai em mais de um pedido. Aqui o pedido tem 1 linha, para o caso caber no teste."""
+    monkeypatch.setattr(rodada, "LOTE_DA_VOLTA", 1)
+    armazem, do_banco, pedidos = arm.ArmazemPasta(tmp_path), pedir_ao_banco(con), []
+    cai = {"vezes": 1}
+
+    def pedir(pedido: dict) -> dict:
+        if pedido["op"] == "classificacoes.resolver_duvidas":
+            pedidos.append(pedido["respostas"][0]["id"])
+            if len(pedidos) == 2 and cai["vezes"]:  # o segundo pedido cai uma vez, como o banco ocupado
+                cai["vezes"] -= 1
+                raise RuntimeError("a Lambda banco passou do tempo")
+        return do_banco(pedido)
+
+    _por_resposta(tmp_path, "grande.jsonl", [resposta(CHAVES[0]), resposta(CHAVES[1])])
+    primeira = rodada.rodar(pedir, armazem, DEPOIS)
+    assert primeira["volta"]["recusados"][0]["linhas_ja_gravadas"] == 1 and primeira["volta"]["lidos"] == 0
+    with pytest.raises(rodada.RespostaRecusada):
+        rodada.conferir_recusas(primeira)
+    (recibo,) = (tmp_path / rodada.PASTA / "recibos").iterdir()
+    parcial = json.loads(recibo.read_text(encoding="utf-8"))
+    assert parcial["parcial"] is True and parcial["linhas_gravadas"] == 1
+    assert [linha["classificada_por"] for linha in parcial["anteriores"]] == ["modelo-da-nuvem"]
+    assert _linha(con, CHAVES[0])["origem"] == "pessoa_com_modelo_forte" and _linha(con, CHAVES[1])["origem"] == "modelo_forte"
+
+    # No dia seguinte a rodada manda só a linha que faltava, e o recibo fecha com as duas respostas anteriores do modelo.
+    segunda = rodada.rodar(pedir, armazem, "2026-12-15T08:45:00-03:00")
+    assert pedidos == [f"ouvidoria|ouvidoria|{CHAVES[0]}", f"ouvidoria|ouvidoria|{CHAVES[1]}",
+                       f"ouvidoria|ouvidoria|{CHAVES[1]}"]
+    assert (segunda["volta"]["lidos"], segunda["volta"]["recusados"], segunda["volta"]["gravadas"]) == (1, [], 2)
+    fechado = json.loads(recibo.read_text(encoding="utf-8"))
+    assert "parcial" not in fechado and (fechado["respostas"], fechado["gravadas"], fechado["linhas_gravadas"]) == (2, 2, 2)
+    assert [linha["classificada_por"] for linha in fechado["anteriores"]] == ["modelo-da-nuvem", "modelo-da-nuvem"]
+    assert _linha(con, CHAVES[1])["origem"] == "pessoa_com_modelo_forte"
+    terceira = rodada.rodar(pedir, armazem, "2026-12-16T08:45:00-03:00")
+    assert (terceira["volta"]["ja_lidos"], terceira["volta"]["lidos"]) == (1, 0) and len(pedidos) == 3
+
+
+def test_o_id_repetido_no_arquivo_inteiro_recusa_o_arquivo_antes_do_primeiro_pedido(con, tmp_path, monkeypatch):
+    monkeypatch.setattr(rodada, "LOTE_DA_VOLTA", 1)  # cada linha num pedido: a função do banco não veria a repetição
+    _por_resposta(tmp_path, "repetido.jsonl", [resposta(CHAVES[0]), resposta(CHAVES[1]), resposta(CHAVES[0], categoria="outro")])
+    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), DEPOIS)
+    assert "aparece duas vezes" in resumo["volta"]["recusados"][0]["erro"]
+    assert resumo["volta"]["recusados"][0]["linhas_ja_gravadas"] == 0
+    assert _linha(con, CHAVES[0])["origem"] == "modelo_forte" and not (tmp_path / rodada.PASTA / "recibos").exists()
+
+
+def test_com_duvida_aberta_e_nenhum_lote_na_pasta_do_dia_a_rodada_termina_com_erro(con, tmp_path):
+    class NaoGravaLote(arm.ArmazemPasta):
+        def gravar(self, chave: str, conteudo: bytes) -> None:
+            if "/lote_" not in chave:  # o lote some no caminho, e os índices chegam
+                super().gravar(chave, conteudo)
+
+    resumo = rodada.rodar(pedir_ao_banco(con), NaoGravaLote(tmp_path), HORA)
+    assert resumo["saida"]["duvidas_abertas_no_banco"] == 2 and resumo["saida"]["lotes_na_pasta_do_dia"] == 0
+    with pytest.raises(rodada.DuvidasSemArquivo, match="2 dúvida"):
+        rodada.conferir_recusas(resumo)
+    # A rodada que ficou sem tempo antes da primeira página também não deixa arquivo, e também é erro.
+    sem_tempo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path / "outro"), HORA, lambda: False)
+    assert sem_tempo["saida"]["incompleta"] and sem_tempo["saida"]["lotes_na_pasta_do_dia"] == 0
+    with pytest.raises(rodada.DuvidasSemArquivo):
+        rodada.conferir_recusas(sem_tempo)
+    # A rodada normal conta o lote que está na pasta, e sem dúvida aberta a pasta sem lote não é erro.
+    certo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path / "certo"), HORA)
+    assert certo["saida"]["lotes_na_pasta_do_dia"] == 1
+    rodada.conferir_recusas(certo)
+    rodada.conferir_recusas({"volta": {"recusados": []}, "saida": {"duvidas_abertas_no_banco": 0, "incompleta": False,
+                                                                   "lotes_na_pasta_do_dia": 0}})
+
+
+def test_a_duvida_que_a_pessoa_devolve_como_duvida_nao_volta_no_arquivo_e_o_orgao_continua_em_duvida(con, tmp_path):
+    armazem, pedir = arm.ArmazemPasta(tmp_path), pedir_ao_banco(con)
+    _por_resposta(tmp_path, "dia_1.jsonl", [resposta(CHAVES[0], categoria="outro", duvida=True, motivo="texto não decide")])
+    resumo = rodada.rodar(pedir, armazem, DEPOIS)
+    # A linha continua em dúvida na tabela, que é o que a lista alvo lê, e sai do arquivo da pessoa.
+    linha = _linha(con, CHAVES[0])
+    assert (linha["em_duvida"], linha["origem"]) == (1, "pessoa_com_modelo_forte")
+    assert resumo["saida"]["duvidas_abertas_no_banco"] == 1 and resumo["saida"]["devolvidas_como_duvida"] == 1
+    lote = (tmp_path / rodada.chave_do_lote("2026-12-14", 1)).read_text(encoding="utf-8")
+    assert CHAVES[0] not in lote and CHAVES[1] in lote
+    indice = _indice(tmp_path)
+    assert indice["devolvidas_como_duvida_que_nao_saem_mais"] == 1
+    assert "não volta para você todo dia" in indice["como_responder"] and "continua na lista alvo" in indice["como_responder"]
+    pagina = duvidas.abertas(con)
+    assert (pagina["total"], pagina["devolvidas_como_duvida"]) == (1, 1)
+    # Outra resposta com o mesmo id fecha a dúvida.
+    _por_resposta(tmp_path, "dia_2.jsonl", [resposta(CHAVES[0], categoria="licenca")])
+    rodada.rodar(pedir, armazem, "2026-12-15T08:45:00-03:00")
+    assert _linha(con, CHAVES[0])["em_duvida"] == 0 and duvidas.abertas(con)["devolvidas_como_duvida"] == 0
+
+
+# ---------- ponta a ponta com o S3 de mentira: a dúvida sai, a pessoa responde e a resposta volta ----------
+
+class _S3DeMentira:
+    """O cliente do S3 na memória, com o que o ArmazemS3 usa: gravar, ler, listar em páginas e o erro de chave ausente."""
+
+    class exceptions:  # noqa: N801 - o nome é o do boto3
+        class NoSuchKey(Exception):
+            pass
+
+    def __init__(self) -> None:
+        self.objetos: dict[str, bytes] = {}
+
+    def put_object(self, Bucket, Key, Body, **outros):
+        self.objetos[Key] = Body
+
+    def get_object(self, Bucket, Key):
+        if Key not in self.objetos:
+            raise self.exceptions.NoSuchKey(Key)
+        return {"Body": types.SimpleNamespace(read=lambda: self.objetos[Key])}
+
+    def list_objects_v2(self, Bucket, Prefix, ContinuationToken=None):
+        import hashlib
+        chaves = sorted(chave for chave in self.objetos if chave.startswith(Prefix))
+        inicio = int(ContinuationToken or 0)
+        pagina = chaves[inicio:inicio + 2]  # páginas de 2, para a listagem andar pelo ContinuationToken
+        resposta = {"Contents": [{"Key": chave, "ETag": f'"{hashlib.md5(self.objetos[chave]).hexdigest()}"'}
+                                 for chave in pagina], "IsTruncated": inicio + 2 < len(chaves)}
+        if resposta["IsTruncated"]:
+            resposta["NextContinuationToken"] = str(inicio + 2)
+        return resposta
+
+
+def test_ponta_a_ponta_a_duvida_sai_para_o_bucket_a_pessoa_responde_pelo_indice_e_a_resposta_volta_para_a_tabela(con):
+    """O caminho inteiro da pessoa, com o Postgres de teste e o S3 de mentira, sem tocar a nuvem: a rodada grava as
+    dúvidas, a pessoa abre o índice, lê o lote, grava as respostas na pasta que o índice diz, e a rodada seguinte grava
+    a tabela, fecha o recibo e tira a dúvida respondida do lote."""
+    s3, pedir = _S3DeMentira(), pedir_ao_banco(con)
+    armazem = arm.ArmazemS3("balde-de-mentira", s3)
+    ida = rodada.rodar(pedir, armazem, HORA)
+    rodada.conferir_recusas(ida)
+    assert ida["saida"]["lotes_na_pasta_do_dia"] == 1 and ida["saida"]["duvidas_nos_lotes"] == 2
+
+    # A pessoa: abre o INDICE.json da pasta abertas, acha o lote do dia e a pasta das respostas, e segue o como_responder.
+    indice = json.loads(s3.objetos[f"{rodada.PASTA}/abertas/INDICE.json"])
+    assert indice["dia"] == "2026-12-13" and indice["pasta_das_respostas"] == f"{rodada.PASTA}/respostas/"
+    (lote,) = indice["lotes"]
+    linhas = [json.loads(linha) for linha in s3.objetos[lote["arquivo"]].decode("utf-8").splitlines()]
+    assert [linha["id"] for linha in linhas] == [f"ouvidoria|ouvidoria|{chave}" for chave in CHAVES[:2]]
+    assert CPF not in s3.objetos[lote["arquivo"]].decode("utf-8")
+    respostas = [{"id": linhas[0]["id"], "versao_do_criterio": linhas[0]["versao_do_criterio"], "modelo": "Claude Opus",
+                  "categoria": "licenca", "motivo": "licença de sistema de ouvidoria"},
+                 {"id": linhas[1]["id"], "versao_do_criterio": linhas[1]["versao_do_criterio"], "modelo": "Claude Opus",
+                  "categoria": "outro", "motivo": "o texto inteiro não decide", "duvida": True}]
+    s3.put_object(Bucket="balde-de-mentira", Key=indice["pasta_das_respostas"] + "respostas_2026-12-13.jsonl",
+                  Body="".join(json.dumps(r, ensure_ascii=False) + "\n" for r in respostas).encode("utf-8"))
+
+    # A rodada do dia seguinte: a volta grava as duas respostas, e a saída não traz mais nenhuma das duas.
+    volta = rodada.rodar(pedir, armazem, DEPOIS)
+    rodada.conferir_recusas(volta)
+    assert {campo: volta["volta"][campo] for campo in ("arquivos", "lidos", "respostas", "gravadas", "recusados")} == {
+        "arquivos": 1, "lidos": 1, "respostas": 2, "gravadas": 2, "recusados": []}
+    primeira, segunda = _linha(con, CHAVES[0]), _linha(con, CHAVES[1])
+    assert (primeira["classificacao"], primeira["em_duvida"], primeira["classificada_por"]) == ("produto_nosso", 0, "claude-opus")
+    assert (segunda["em_duvida"], segunda["origem"]) == (1, "pessoa_com_modelo_forte")  # o órgão continua em dúvida
+    recibos = [chave for chave in s3.objetos if chave.startswith(f"{rodada.PASTA}/recibos/")]
+    assert len(recibos) == 1 and recibos[0].split("/")[-1].startswith("respostas_2026-12-13.jsonl.")
+    recibo = json.loads(s3.objetos[recibos[0]])
+    assert "parcial" not in recibo and len(recibo["anteriores"]) == 2
+    assert volta["saida"] == {"duvidas_abertas_no_banco": 0, "duvidas_nos_lotes": 0, "lotes": 0, "lotes_na_pasta_do_dia": 0,
+                              "devolvidas_como_duvida": 1, "incompleta": False, "versao_do_criterio": VERSAO,
+                              "esperam_o_modelo_forte": 0,
+                              "aviso": {"enviado": False, "motivo": "sem dúvida aberta"}}
+    # No terceiro dia o arquivo já tem recibo e nada muda.
+    terceira = rodada.rodar(pedir, armazem, "2026-12-15T08:45:00-03:00")
+    assert (terceira["volta"]["ja_lidos"], terceira["volta"]["lidos"]) == (1, 0)
+    assert _linha(con, CHAVES[0]) == primeira and _linha(con, CHAVES[1]) == segunda
+
+
+# ---------------------------------------------------------------- o e-mail das dúvidas (13/12/2026)
+# Palavras do Ramon, 13/12/2026 às 18:42:21: "faz as dúvidas chegarem para a pessoa por e-mail". Nenhum teste manda
+# e-mail: quem recebe a mensagem é uma lista local, e o SNS é um dublê.
+
+
+def test_com_duvida_aberta_a_rodada_manda_um_email_com_a_lista_o_lugar_do_arquivo_e_como_responder(con, tmp_path):
+    enviados = []
+    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA,
+                          avisar=lambda assunto, corpo: enviados.append((assunto, corpo)))
+    assert resumo["saida"]["aviso"] == {"enviado": True, "assunto": "Duvidas da classificacao: 2 abertas em 2026-12-13",
+                                        "duvidas_no_email": 2, "lista_inteira": True}
+    (assunto, corpo), = enviados
+    assert assunto.isascii() and len(assunto) <= 100  # o assunto do SNS só aceita ASCII, até 100 caracteres
+    assert corpo.startswith("2 dúvida(s) da classificação dos contratos esperam uma pessoa (rodada de 2026-12-13).")
+    assert rodada.COMO_RESPONDER in corpo and "responder a este e-mail não grava nada" in corpo
+    assert f"{rodada.PASTA}/abertas/dt=2026-12-13/" in corpo and "docs/runbook.md" in corpo
+    for chave in CHAVES[:2]:
+        assert f"id: ouvidoria|ouvidoria|{chave}" in corpo
+    assert "PREFEITURA 1" in corpo and "o modelo achou:" in corpo and "ATENÇÃO" not in corpo
+    rodada.conferir_recusas(resumo)
+
+
+def test_sem_duvida_aberta_nao_sai_email(tmp_path):
+    enviados = []
+    vazio = lambda pedido: {"duvidas": [], "total": 0, "versao_do_criterio": VERSAO,  # noqa: E731
+                            "texto_do_criterio": "c", "proxima": None}
+    saida = rodada.publicar_abertas(vazio, arm.ArmazemPasta(tmp_path), "2026-12-13", avisar=enviados.append)
+    assert enviados == [] and saida["aviso"] == {"enviado": False, "motivo": "sem dúvida aberta"}
+    rodada.conferir_recusas({"volta": {"recusados": []}, "saida": saida})
+
+
+def test_a_lista_que_nao_cabe_no_email_sai_cortada_e_o_email_diz_isso_com_a_contagem(con, tmp_path, monkeypatch):
+    # O limite do teste é o tamanho exato em que só a primeira dúvida cabe, medido no e-mail inteiro.
+    cheio = []
+    rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path / "cheio"), HORA,
+                 avisar=lambda assunto, corpo: cheio.append(corpo))
+    cabeca, lista = cheio[0].split("As dúvidas:\n\n")
+    primeira = lista.split("\n2. ")[0]
+    monkeypatch.setattr(rodada, "LIMITE_DO_AVISO", len(cabeca.encode("utf-8")) + 600 + len(primeira.encode("utf-8")) + 1)
+    enviados = []
+    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA,
+                          avisar=lambda assunto, corpo: enviados.append(corpo))
+    aviso = resumo["saida"]["aviso"]
+    assert aviso["enviado"] and aviso["duvidas_no_email"] == 1 and aviso["lista_inteira"] is False
+    assert "ATENÇÃO: este e-mail traz só as primeiras 1 das 2 dúvidas" in enviados[0]
+    assert "As outras estão nos arquivos acima" in enviados[0]
+    assert f"id: ouvidoria|ouvidoria|{CHAVES[0]}" in enviados[0] and f"|{CHAVES[1]}" not in enviados[0]
+    assert len(enviados[0].encode("utf-8")) <= rodada.LIMITE_DO_AVISO
+    # O arquivo continua com as duas: o corte é só do e-mail.
+    lote = (tmp_path / rodada.chave_do_lote("2026-12-13", 1)).read_text(encoding="utf-8").splitlines()
+    assert len(lote) == 2
+
+
+def test_o_email_que_nao_sai_entra_no_resumo_e_vira_erro_no_fim_da_rodada(con, tmp_path):
+    def cai(assunto, corpo):
+        raise RuntimeError("AuthorizationError: sem permissão de publicar")
+
+    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA, avisar=cai)
+    assert resumo["saida"]["aviso"] == {"enviado": False,
+                                        "erro": "RuntimeError: AuthorizationError: sem permissão de publicar"}
+    assert resumo["saida"]["lotes_na_pasta_do_dia"] == 1  # o arquivo ficou gravado mesmo sem o e-mail
+    with pytest.raises(rodada.AvisoNaoEnviado, match="2 dúvida"):
+        rodada.conferir_recusas(resumo)
+
+
+def test_o_avisador_publica_no_topico_do_ambiente_e_sem_topico_nao_existe():
+    class Sns:
+        def __init__(self):
+            self.pedidos = []
+
+        def publish(self, **pedido):
+            self.pedidos.append(pedido)
+
+    sns = Sns()
+    assert rodada.avisador({}) is None and rodada.avisador({"CARGA_TOPICO_DAS_DUVIDAS": ""}) is None
+    rodada.avisador({"CARGA_TOPICO_DAS_DUVIDAS": "arn:topico-de-teste"}, sns)("assunto", "corpo")
+    assert sns.pedidos == [{"TopicArn": "arn:topico-de-teste", "Subject": "assunto", "Message": "corpo"}]
+
+
+def test_o_topico_das_duvidas_esta_no_terraform_sem_endereco_escrito_e_a_funcao_pode_publicar_so_nele():
+    pasta = Path(__file__).resolve().parents[1] / "carga_mapa" / "terraform"
+    topico = (pasta / "duvidas.tf").read_text(encoding="utf-8")
+    assert 'name = "${var.prefixo}-duvidas-da-classificacao"' in topico and 'protocol  = "email"' in topico
+    assert 'endpoint  = var.email_das_duvidas != "" ? var.email_das_duvidas : var.email_alerta' in topico
+    variavel = topico.split('variable "email_das_duvidas"')[1].split("\n}")[0]
+    assert 'default     = ""' in variavel and "sensitive   = true" in variavel
+    assert "@" not in "\n".join(linha for linha in topico.splitlines() if not linha.lstrip().startswith("#"))
+    assert "CARGA_TOPICO_DAS_DUVIDAS = aws_sns_topic.duvidas.arn" in (pasta / "prorrogacao.tf").read_text(encoding="utf-8")
+    regra = (pasta / "laco.tf").read_text(encoding="utf-8").split('sid       = "EmailDasDuvidas"')[1].split("}")[0]
+    assert 'actions   = ["sns:Publish"]' in regra and "resources = [aws_sns_topic.duvidas.arn]" in regra
+    publica = (pasta.parents[1] / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    assert "EMAIL_DAS_DUVIDAS: ${{ secrets.EMAIL_DAS_DUVIDAS }}" in publica
+    assert '-var "email_das_duvidas=${EMAIL_DAS_DUVIDAS}"' in publica

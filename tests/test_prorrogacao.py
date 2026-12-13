@@ -498,16 +498,17 @@ def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e
     assert leitor.MARGEM_MS == 165_000 and leitor.PEDIDOS_POR_RODADA == 120
 
 
-def test_o_alarme_da_conferencia_de_prorrogacao_liga_com_um_erro_em_24_horas():
-    """A conferência roda uma vez por dia, então um erro no dia já liga o alarme. O molde é o alarme do leitor, que
-    roda de 15 em 15 minutos e por isso espera 3 erros em 1 hora."""
+def test_o_alarme_da_conferencia_de_prorrogacao_liga_com_um_erro_e_volta_ao_normal_em_1_hora():
+    """A conferência roda uma vez por dia, então um erro já liga o alarme. A janela é de 1 hora desde 13/12/2026, para
+    o erro do dia seguinte avisar de novo. O molde é o alarme do leitor, que roda de 15 em 15 minutos e por isso espera
+    3 erros em 1 hora."""
     pasta = Path(__file__).resolve().parent.parent / "carga_mapa"
     tf = (pasta / "terraform" / "prorrogacao.tf").read_text(encoding="utf-8")
     alarme = re.search(r'resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" \{(.+?)\n\}', tf,
                        re.DOTALL).group(1)
     assert re.search(r'alarm_name\s*= "\$\{local\.nome_prorrogacao\}-com-erro"', alarme)
     assert re.search(r'namespace\s*= "AWS/Lambda"', alarme) and re.search(r'metric_name\s*= "Errors"', alarme)
-    assert re.search(r"period\s*= 86400\b", alarme) and re.search(r"evaluation_periods\s*= 1\b", alarme)
+    assert re.search(r"period\s*= 3600\b", alarme) and re.search(r"evaluation_periods\s*= 1\b", alarme)
     assert re.search(r"threshold\s*= 1\b", alarme) and re.search(r'treat_missing_data\s*= "notBreaching"', alarme)
     assert "FunctionName = aws_lambda_function.prorrogacao[0].function_name" in alarme
     molde = (pasta / "terraform" / "laco.tf").read_text(encoding="utf-8")

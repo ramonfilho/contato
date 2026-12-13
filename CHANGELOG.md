@@ -2,6 +2,38 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch conserto-cartao-1-2026-12-13)
+
+- O alarme da leitura pelo modelo e o da conferência de prorrogação passaram a olhar 1 hora em vez de 24. Com a janela
+  de 24 horas o alarme ficava ligado o dia inteiro depois de um erro, e o erro seguinte não mandava e-mail.
+- Quatro funções que não tinham alarme ganharam um, sobre os erros da função: `carga-mapa-lote-modelo`,
+  `carga-mapa-migracao`, `contato-venda-banco` e `contato-venda-porta` (`carga_mapa/terraform/alerta.tf`). A pasta
+  passa a ter 14 alarmes, 4 acima dos 10 da faixa gratuita do CloudWatch, a US$ 0,10 cada por mês.
+- A leitura pelo modelo deixou de terminar sem erro quando não leu nada: a rodada do relógio que para no teto do lote,
+  os pares que esperam mais de 3 dias para juntar o mínimo do lote, o trabalho que passa de 36 horas e o trabalho que
+  morre viram erro da função, e o alarme avisa.
+- O pedido ao modelo diz que o texto do contrato é dado e não ordem, e fecha esse texto entre `<contrato>` e
+  `</contrato>`. O texto do critério e a versão dele não mudaram, então nenhum par é lido de novo.
+- A leitura ganhou o ensaio (`{"op": "ensaio", "rota": "anthropic", "modo": "direto", "pares": 100}`): relê até 100
+  pares que já têm resposta, não grava nada na tabela e devolve a comparação com o banco, os tokens e o custo. A
+  função do banco ganhou a operação de leitura `classificacoes.com_resposta`.
+- As dúvidas da classificação passam pelo Claude Fable 5.2 antes de chegar à pessoa (a segunda leitura,
+  `{"op": "segunda_leitura"}`): um par por chamada pela rota da Anthropic, uma vez por versão do critério, com teto de
+  US$ 2,00 por dia e teto próprio de até US$ 45,00 na chamada à mão. O que ele decide entra no banco com o nome dele,
+  e só o que ele também devolve como dúvida vai para a pessoa. A função do banco ganhou as operações
+  `classificacoes.duvidas_para_o_modelo_forte` e `classificacoes.gravar_do_modelo_forte`, e o papel da função da
+  leitura ganhou a permissão de ler o parâmetro da chave da Anthropic.
+- As dúvidas chegam à pessoa por e-mail: com dúvida aberta, a rodada das 08:45 publica a lista e o passo a passo num
+  tópico próprio do SNS (`carga_mapa/terraform/duvidas.tf`). O endereço vem do segredo `EMAIL_DAS_DUVIDAS` do
+  repositório, e sem ele vale o endereço dos alarmes. O e-mail que não sai vira erro da função.
+- O arquivo de respostas com mais de 500 linhas é gravado inteiro: o recibo guarda até onde a gravação chegou, e a
+  rodada seguinte continua dali. O id repetido no arquivo é recusado antes do primeiro pedido.
+- A dúvida que a pessoa devolve como dúvida sai do arquivo diário e não volta todo dia. O órgão continua sinalizado.
+- A rodada das dúvidas termina com erro quando há dúvida aberta e a pasta do dia fica sem arquivo.
+- O passo a passo da pessoa (pegar as dúvidas e devolver as respostas) entrou em `docs/runbook.md`, com um teste de
+  ponta a ponta sobre um S3 simulado.
+- Os textos que ainda diziam 05:15 para a conferência de prorrogação dizem 08:45, o horário que vale desde 13/12/2026.
+
 ## Sem tag, 13/12/2026 (branch leitura-direta-2026-12-13)
 
 - A leitura diária pelo modelo ganhou o modo direto, desligado por padrão (`CARGA_LEITURA_MODO`, variável

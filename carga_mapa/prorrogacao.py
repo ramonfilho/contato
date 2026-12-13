@@ -326,7 +326,7 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
             duvidas_do_dia = duvidas.rodar(
                 banco._pedir, armazem.ArmazemS3(os.environ["CARGA_BALDE"]),  # noqa: SLF001
                 duvidas.agora_em_texto(evento.agora_brasilia()),
-                lambda: True if restante is None else restante() > duvidas.MARGEM_MS)
+                lambda: True if restante is None else restante() > duvidas.MARGEM_MS, duvidas.avisador())
             duvidas.conferir_recusas(duvidas_do_dia)
         except Exception as erro:  # noqa: BLE001 - as conferências rodam mesmo assim, e o erro sobe no fim
             falha_das_duvidas = erro
