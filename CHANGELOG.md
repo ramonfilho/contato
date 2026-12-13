@@ -2,6 +2,17 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
+
+- O texto do critério da classificação do contrato passa a morar no código publicado
+  (`contato/criterio_da_classificacao.py`), com a versão `2026-12-13`, e cada resposta gravada guarda a versão e a
+  origem (migração 0022, colunas `versao_do_criterio` e `origem` de `classificacao_do_contrato_potencial`).
+- A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, 72 em dúvida) vai no pacote e entra na tabela
+  pela operação `carregar_classificacao` da função da migração, chamada pelo workflow da publicação. A linha que já
+  existe fica como está. O programa `scripts/carrega_classificacao_dos_contratos.py`, que enviava a carga do Mac, saiu.
+- O catálogo ganhou os 8 termos largos da leitura grande que faltavam, e 9 termos perderam a palavra acompanhante ou a
+  palavra que exclui. Os 10 termos da leitura grande com `nao_entra` ficaram como estão.
+
 ## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
 
 - O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`

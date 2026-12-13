@@ -62,7 +62,7 @@ def gravar_lido(con, publicacoes: list[dict]) -> dict:
     if pares:
         classificacao_do_contrato.gravar(con, [{
             "fonte": par["fonte"], "chave_origem": par["chave_origem"], "produto": par["produto"], "termo": par["termo"],
-            "classificacao": "produto_nosso", "em_duvida": False, "classificada_por": "agente-teste"} for par in pares],
+            "classificacao": "produto_nosso", "em_duvida": False, "classificada_por": "agente-teste", "versao_do_criterio": "2026-12-13", "origem": "teste"} for par in pares],
             agora=AGORA)
     return gravado
 

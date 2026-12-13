@@ -275,6 +275,27 @@ jobs:
               sys.exit(1)
           PY
 
+      # A carga da leitura grande dos agentes de 12/12/2026 (7.609 respostas, que vão no pacote) na tabela
+      # classificacao_do_contrato_potencial. Ela roda por último, depois da migração 0022 e do pacote novo, um lote de
+      # 500 por vez. A linha que já está na tabela fica como está, então rodar a cada publicação não muda nada, e a
+      # resposta sem publicação no banco entra na publicação seguinte. A resposta traz só contagens.
+      - name: carga da leitura grande na tabela da classificação (sem regravar linha, com o usuário dono)
+        shell: bash
+        run: |
+          aws lambda invoke --function-name "${PREFIXO}-migracao" --cli-binary-format raw-in-base64-out \
+            --cli-read-timeout 330 --payload '{"op": "carregar_classificacao"}' resposta_classificacao.json \
+            --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json
+          python3 - <<'PY'
+          import json
+          import sys
+
+          resposta = json.load(open("resposta_classificacao.json", encoding="utf-8"))
+          print(json.dumps(resposta, ensure_ascii=False, indent=1))
+          if not (isinstance(resposta, dict) and resposta.get("ok") is True):
+              print("::error::a carga da leitura grande não terminou com ok, e a publicação fica vermelha")
+              sys.exit(1)
+          PY
+
       - name: o que ficou no ar
         shell: bash
         run: |

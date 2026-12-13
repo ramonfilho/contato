@@ -191,9 +191,26 @@ dentro da carga mensal da Receita, e a sexta tem uma fonte que roda no fim dessa
    `contato/migrations/volta/0021_classificacao_do_contrato_potencial.sql`. A operação `classificacoes.gravar` da função
    do banco (`contato/classificacao_do_contrato.py`) confere a lista inteira antes de gravar, regrava o item que já existe
    e deixa de fora o que não está em `publicacao`. A escrita do usuário restrito está em `carga_mapa/permissoes.py`, a
-   ficha da tabela em `docs/banco_de_dados.md` e o programa que lê o arquivo da classificação (7.609 linhas, 5.445
-   contratos e 932 em dúvida) em `scripts/carrega_classificacao_dos_contratos.py`. A tabela nasce vazia e a carga espera o
-   alarme de crédito do banco em OK. Desde 12/12/2026 a consulta da situação de cada órgão lê a tabela (a linha "A
+   ficha da tabela em `docs/banco_de_dados.md`. Desde 13/12/2026 o texto do critério da leitura mora no código publicado,
+   em `contato/criterio_da_classificacao.py`, com o identificador de versão `2026-12-13`, as frases do Ramon citadas com
+   a data e a régua que traduz a categoria da resposta para a classificação da tabela. A migração
+   `contato/migrations/0022_versao_do_criterio_e_origem_da_classificacao.sql` põe na tabela as colunas
+   `versao_do_criterio` e `origem`, obrigatórias, e a gravação recusa a versão que não está no arquivo do critério. O
+   teste `tests/test_criterio_da_classificacao.py` reprova o texto mudado com a versão igual. A carga da leitura grande
+   dos agentes de 12/12/2026 (7.609 linhas, 5.445 contratos, 72 em dúvida) vai no pacote, em
+   `contato/dados/classificacao_da_passada_grande_2026-12-12.jsonl`, montada por
+   `analises/classificacao_passada_grande_2026-12-13/monta_carga.py`: as 932 dúvidas relidas com o texto inteiro, as 430
+   dúvidas do curso sobre uma tarefa feita com IA resolvidas pela frase do Ramon de 13/12/2026 ("Conta. Dependendo do
+   teor, curso de IA completo, dependendo, sistema.") e o resto como o agente respondeu. Quem grava é
+   `carregar_passada_grande`, em `contato/classificacao_do_contrato.py`, em lotes de 500, um por vez, sem regravar a
+   linha que já existe. Na nuvem ela roda pela operação `carregar_classificacao` da função da migração
+   (`contato/lambdas/migracao.py`), que o workflow da publicação chama por último, e ninguém a roda do Mac (o programa
+   que enviava a carga do Mac saiu do repositório). No mesmo dia o catálogo `instancias/produtos.toml` ganhou os 8 termos
+   largos da leitura grande que faltavam, e 9 termos que só casavam com palavra acompanhante passaram a casar largos,
+   para a busca diária achar os mesmos contratos suspeitos da leitura grande. Os 10 termos da leitura grande que o
+   catálogo guarda como `nao_entra` ficaram como estão, e a resposta deles fica na tabela sem ser lida pela situação do
+   órgão. Para os termos novos acharem o contrato que já está gravado, a operação `recalcular_marcas` precisa rodar
+   depois da publicação. Os testes estão em `tests/test_carga_da_classificacao.py`. Desde 12/12/2026 a consulta da situação de cada órgão lê a tabela (a linha "A
    situação de cada órgão com cada produto" da seção 1.4), e o que ela ainda não faz está no item 26 da lista 2.
 
 A ligação da compra com o mapa funciona assim hoje:

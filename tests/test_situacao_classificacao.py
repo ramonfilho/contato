@@ -34,7 +34,8 @@ def classifica(con, contrato: dict, resposta: str, em_duvida: bool = False, term
             (contrato["fonte"], contrato["chave_origem"])).fetchone()["termo"]
     gravado = classificacao_do_contrato.gravar(con, [{
         "fonte": contrato["fonte"], "chave_origem": contrato["chave_origem"], "produto": "ouvidoria", "termo": termo,
-        "classificacao": resposta, "em_duvida": em_duvida, "classificada_por": "agente-teste"}], agora=AGORA)
+        "classificacao": resposta, "em_duvida": em_duvida, "classificada_por": "agente-teste",
+        "versao_do_criterio": "2026-12-13", "origem": "teste"}], agora=AGORA)
     assert gravado == {"gravadas": 1, "sem_publicacao": 0}
 
 
