@@ -361,12 +361,13 @@ e uma vez por dia, ela pede à função do banco os pares sem resposta com a ver
 do teto e com 100 linhas ou mais, ela pede o trabalho à função do lote. Saída: as linhas da tabela
 `classificacao_do_contrato_potencial` com a origem `modelo_da_nuvem` e a versão do critério. A resposta fora do
 formato e a linha com erro entram como dúvida, e o par que já tem resposta com a mesma versão nunca é lido de novo
-nem regravado. A leitura nasce desligada pela variável `leitura_do_modelo_ligada` de
+nem regravado. O par que uma pessoa respondeu com o modelo forte (origem `pessoa_com_modelo_forte`) também nunca é
+lido de novo nem regravado, nem quando a versão do critério muda. A leitura nasce desligada pela variável `leitura_do_modelo_ligada` de
 `carga_mapa/terraform/variables.tf`: o relógio fica parado e a função recusa a rodada do relógio. O teste de 100
 contratos é a chamada à mão com `{"op": "roda", "teste": true}`, que roda com a leitura desligada e grava as respostas
 de verdade. O modelo lê o contrato e a compra em andamento: o parâmetro é a constante `LE_A_COMPRA_EM_ANDAMENTO` de
-`contato/criterio_da_classificacao.py`, e com ela a compra lida sem dúvida como fora deixa de valer como "comprando
-agora" em `contato/situacao.py`. Os testes ficam em `tests/test_leitura_do_modelo.py` (sem nuvem e sem modelo) e em
+`contato/criterio_da_classificacao.py`, e com ela a compra lida recebe em `contato/situacao.py` o tratamento do
+contrato com a mesma resposta (ponto 26, item c). Os testes ficam em `tests/test_leitura_do_modelo.py` (sem nuvem e sem modelo) e em
 `tests/test_classificacao_pelo_modelo.py` (Postgres de teste).
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
@@ -571,9 +572,14 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     (b) a classificação lida por um termo diferente do que achou o contrato fica guardada e não entra, porque a
     regra que junta duas leituras do mesmo contrato não existe. Sem a linha do mesmo termo, o contrato vale como ainda
     não lido e entra como dúvida.
-    (c) a compra aberta lida sem dúvida como fora deixa de valer como comprando agora (13/12/2026, com o modelo lendo
-    a compra em andamento). A compra ainda não lida, a lida com dúvida e a lida como módulo ou serviço de pessoas
-    seguem valendo como comprando agora, sem anotação, porque nenhuma frase do Ramon diz o que a lista faz com elas.
+    (c) a compra lida pelo modelo recebe o tratamento do contrato com a mesma resposta (13/12/2026, com o modelo
+    lendo a compra em andamento). Lida com dúvida, ela continua valendo como comprando agora e sai em
+    `contrato_em_duvida` com a origem `leitura_em_duvida`, a mesma do contrato. Lida sem dúvida como módulo ou
+    serviço de pessoas, ela não define a situação e vira critério de prioridade baixa enquanto está em andamento.
+    Lida sem dúvida como fora, ela sai da linha. A compra ainda não lida segue valendo como comprando agora, sem
+    anotação, porque a regra do objeto ainda não lido é só do contrato. Dois casos seguem o par mais próximo do
+    contrato e esperam a palavra do Ramon: a compra de prioridade baixa que já fechou sai da conta, como o contrato
+    de prioridade baixa que venceu, e a compra que fechou em dúvida continua em `contrato_em_duvida`.
     (d) o peso de cada rótulo, e o da dúvida, é da equação de prioridade, que é outro cartão. Palavras dele, 08/12/2026
     às 15:50:46: "a equação fica para o cartão da ordem de prioridade mesmo."
     (e) a dúvida vale igual com qualquer palpite e com qualquer rótulo do termo. O contrato em dúvida que já venceu
@@ -595,10 +601,11 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
     (variável `leitura_do_modelo_pares_por_rodada`): com 1.000, o volume sai em três dias de até US$ 1,66 cada.
     (b) o lote do Bedrock aceita no mínimo 100 linhas. O dia com menos de 100 pares novos não pede nada, e os pares
     esperam juntar 100, valendo como contrato ainda não lido.
-    (c) quando o texto do critério ganhar versão nova, todo par volta a ficar sem resposta, inclusive o que uma pessoa
-    resolveu, e a resposta nova do modelo regrava a antiga. Hoje só existe a versão 2026-12-13.
-    (d) a compra em andamento lida com dúvida, ou como módulo ou serviço de pessoas, segue valendo como comprando
-    agora sem anotação (ponto 26, item c).
+    (c) quando o texto do critério ganhar versão nova, o par que o modelo respondeu volta a ficar sem resposta e a
+    resposta nova regrava a antiga. O par que uma pessoa respondeu com o modelo forte fica como está. Hoje só existe
+    a versão 2026-12-13.
+    (d) a compra em andamento ainda não lida vale como comprando agora sem anotação de dúvida, e os dois casos da
+    compra que já fechou seguem o par do contrato (ponto 26, item c).
     (e) o texto do critério 2026-12-13 manda ler só os primeiros 400 caracteres do objeto, e a leitura diária segue
     isso. Ler o objeto inteiro pede versão nova do texto.
     A lista dos contratos em dúvida para a pessoa resolver com o modelo forte dela é outra peça, e nada soma o gasto

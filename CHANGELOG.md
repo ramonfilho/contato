@@ -11,8 +11,11 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   Ela nasce desligada (`leitura_do_modelo_ligada = false`), com um teste de 100 contratos chamado à mão.
 - A função do banco ganha as operações `classificacoes.sem_resposta` e `classificacoes.gravar_do_modelo`. A resposta que
   o modelo não decide entra como dúvida, e o par que já tem resposta com a mesma versão do critério nunca é regravado.
+  O par com resposta de pessoa com modelo forte nunca é lido de novo nem regravado, nem com versão nova do critério.
 - O modelo lê também a compra em andamento (`LE_A_COMPRA_EM_ANDAMENTO`, em `contato/criterio_da_classificacao.py`), e
-  a compra lida sem dúvida como fora deixa de valer como "comprando agora" na consulta da situação.
+  a compra lida recebe na consulta da situação o tratamento do contrato com a mesma resposta: com dúvida, continua
+  valendo como "comprando agora" e sai sinalizada como dúvida com a origem `leitura_em_duvida`, como módulo ou
+  serviço de pessoas vira critério de prioridade baixa, e como fora sai da linha.
 
 ## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
 

@@ -371,16 +371,16 @@ def test_a_classificacao_lida_por_outro_termo_nao_entra_e_o_contrato_vale_como_a
     assert nao_lido(da_camara) == (situacao.ORIGEM_DA_DUVIDA_SEM_LEITURA, situacao.TEM, None, None)
 
 
-# Desde 13/12/2026 a compra lida sem dúvida como fora sai (teste no fim do arquivo). As outras leituras não mudam nada.
-@pytest.mark.parametrize("resposta, em_duvida", [("fora", True), ("modulo", False), ("produto_nosso", True)])
-def test_a_compra_aberta_vale_como_comprando_agora_com_a_leitura_que_nao_e_fora_sem_duvida(con, resposta, em_duvida):
+# Desde 13/12/2026 a leitura vale também na compra em andamento (os testes ficam no fim do arquivo). A compra lida sem
+# dúvida como produto nosso segue valendo como comprando agora.
+def test_a_compra_aberta_lida_sem_duvida_como_produto_nosso_vale_como_comprando_agora(con):
     compra = pub(22, 1, **COMPRA_ABERTA)
     publicacao.gravar(con, [compra])
-    classifica(con, compra, resposta, em_duvida=em_duvida)
+    classifica(con, compra, "produto_nosso")
     da_camara = linha(con, 22)
     assert da_camara["situacao"] == situacao.COMPRANDO_AGORA and contas(da_camara) == (1, 0, 0)
     evidencia = da_camara["evidencia"][0]
-    assert (evidencia["classificacao_do_contrato"], evidencia["classificacao_em_duvida"]) == (resposta, em_duvida)
+    assert (evidencia["classificacao_do_contrato"], evidencia["classificacao_em_duvida"]) == ("produto_nosso", False)
 
 
 def test_a_contagem_soma_os_orgaos_com_contrato_em_duvida(con):
@@ -425,15 +425,76 @@ def test_a_contagem_poe_o_contrato_em_duvida_vencido_em_contrato_vencido(con):
     assert das_camaras["por_situacao"][situacao.SEM_EVIDENCIA] == 2 and das_camaras["com_contrato_em_duvida"] == 2
 
 
+COMPRA_FECHADA = {"etapa": "compra", "encerra_em": "2026-12-01T18:00:00-03:00"}
+
+
 def test_a_compra_em_andamento_lida_como_fora_deixa_de_valer_como_comprando_agora(con):
     """13/12/2026: o modelo da nuvem lê também a compra em andamento (LE_A_COMPRA_EM_ANDAMENTO). A compra lida sem
-    dúvida como fora sai da linha. A lida com dúvida e a lida como módulo seguem valendo como comprando agora."""
-    fora, em_duvida, modulo = pub(22, 1, **COMPRA_ABERTA), pub(12, 1, **COMPRA_ABERTA), pub(2, 1, **COMPRA_ABERTA)
-    publicacao.gravar(con, [fora, em_duvida, modulo])
-    classifica(con, fora, "fora")
-    classifica(con, em_duvida, "fora", em_duvida=True)
+    dúvida como fora sai da linha, como o contrato lido como fora."""
+    compra, contrato = pub(22, 1, **COMPRA_ABERTA), pub(12, 1, **VALE)
+    publicacao.gravar(con, [compra, contrato])
+    classifica(con, compra, "fora")
+    classifica(con, contrato, "fora")
+    da_compra, do_contrato = linha(con, 22), linha(con, 12)
+    assert da_compra["situacao"] != situacao.COMPRANDO_AGORA and da_compra["situacao"] == do_contrato["situacao"]
+    assert contas(da_compra) == contas(do_contrato) == (0, 0, 0)
+    assert da_compra["evidencia"] == [] and da_compra["contrato_em_duvida"] == []
+
+
+@pytest.mark.parametrize("palpite", ["fora", "modulo", "servico_de_pessoas", "produto_nosso"])
+def test_a_compra_em_andamento_lida_com_duvida_continua_valendo_e_sai_sinalizada_como_duvida(con, palpite):
+    """Ramon, 13/12/2026 às 11:02:37: "o que o modelo não decidir fica como dúvida, o órgão continua na lista
+    (sinalizado como dúvoda), e uma pessoa resolve com o modelo forte dela." A compra leva a mesma anotação de origem
+    do contrato em dúvida, com qualquer palpite."""
+    compra, contrato = pub(22, 1, **COMPRA_ABERTA), pub(12, 1, **VALE)
+    publicacao.gravar(con, [compra, contrato])
+    classifica(con, compra, palpite, em_duvida=True)
+    classifica(con, contrato, palpite, em_duvida=True)
+    da_compra, do_contrato = linha(con, 22), linha(con, 12)
+    assert da_compra["situacao"] == situacao.COMPRANDO_AGORA and contas(da_compra) == (0, 0, 1)
+    assert da_compra["evidencia"] == [] and da_compra["criterio_de_prioridade_baixa"] == []
+    assert da_compra["contratos_ainda_nao_lidos"] == 0 and da_compra["so_compra_que_ja_fechou"] is False
+    assert nao_lido(da_compra) == (situacao.ORIGEM_DA_DUVIDA_NA_LEITURA, situacao.COMPRANDO_AGORA, palpite, True)
+    assert da_compra["contrato_em_duvida"][0]["chave_origem"] == compra["chave_origem"]
+    # A mesma anotação de origem do contrato em dúvida, e a mesma conta.
+    assert nao_lido(do_contrato)[0] == nao_lido(da_compra)[0] and contas(do_contrato) == contas(da_compra)
+    assert consultar(con, cnpj=cnpj(22), situacao=situacao.COMPRANDO_AGORA)["linhas"][0]["contratos_em_duvida"] == 1
+
+
+@pytest.mark.parametrize("rotulo", situacao.CLASSIFICACOES_DE_PRIORIDADE_BAIXA)
+def test_a_compra_em_andamento_lida_como_modulo_ou_servico_de_pessoas_segue_o_contrato_do_mesmo_rotulo(con, rotulo):
+    """O contrato lido sem dúvida como módulo ou serviço de pessoas não define a situação e vira critério de
+    prioridade baixa (decisões 898 e 965). A compra em andamento com a mesma resposta recebe o mesmo tratamento."""
+    compra, contrato = pub(22, 1, **COMPRA_ABERTA), pub(12, 1, **VALE)
+    publicacao.gravar(con, [compra, contrato])
+    classifica(con, compra, rotulo)
+    classifica(con, contrato, rotulo)
+    da_compra, do_contrato = linha(con, 22), linha(con, 12)
+    assert da_compra["situacao"] != situacao.COMPRANDO_AGORA and da_compra["situacao"] == do_contrato["situacao"]
+    assert contas(da_compra) == contas(do_contrato) == (0, 1, 0)
+    assert da_compra["evidencia"] == [] and da_compra["contrato_em_duvida"] == []
+    (da_lista,), (do_lado,) = da_compra["criterio_de_prioridade_baixa"], do_contrato["criterio_de_prioridade_baixa"]
+    assert (da_lista["rotulo"], da_lista["origem_do_rotulo"]) == (do_lado["rotulo"], do_lado["origem_do_rotulo"]) == (
+        rotulo, situacao.ORIGEM_NA_CLASSIFICACAO)
+    assert (da_lista["chave_origem"], da_lista["situacao_do_contrato"]) == (
+        compra["chave_origem"], situacao.COMPRANDO_AGORA)
+
+
+def test_a_compra_que_ja_fechou_segue_o_contrato_que_venceu_com_a_mesma_resposta(con):
+    """A compra de prioridade baixa que já fechou sai da conta, como o contrato de prioridade baixa que venceu. A que
+    fechou em dúvida leva a anotação de dúvida, como o contrato em dúvida que venceu, e a que fechou sem leitura fica
+    como era antes da leitura da compra."""
+    modulo, em_duvida, sem_leitura = (pub(22, 1, **COMPRA_FECHADA), pub(12, 1, **COMPRA_FECHADA),
+                                      pub(2, 1, **COMPRA_FECHADA))
+    contrato_vencido = pub(22, 2, **VENCEU)
+    publicacao.gravar(con, [modulo, em_duvida, sem_leitura, contrato_vencido])
     classifica(con, modulo, "modulo")
-    lida_como_fora = linha(con, 22)
-    assert lida_como_fora["situacao"] != situacao.COMPRANDO_AGORA and lida_como_fora["evidencia"] == []
-    assert linha(con, 12)["situacao"] == situacao.COMPRANDO_AGORA
-    assert linha(con, 2)["situacao"] == situacao.COMPRANDO_AGORA
+    classifica(con, contrato_vencido, "modulo")
+    classifica(con, em_duvida, "modulo", em_duvida=True)
+    lida_como_modulo = linha(con, 22)
+    assert contas(lida_como_modulo) == (0, 0, 0) and lida_como_modulo["criterio_de_prioridade_baixa"] == []
+    com_duvida = linha(con, 12)
+    assert com_duvida["situacao"] != situacao.COMPRANDO_AGORA and contas(com_duvida) == (0, 0, 1)
+    assert nao_lido(com_duvida) == (situacao.ORIGEM_DA_DUVIDA_NA_LEITURA, None, "modulo", True)
+    sem = linha(con, 2)
+    assert contas(sem) == (1, 0, 0) and sem["so_compra_que_ja_fechou"] is True

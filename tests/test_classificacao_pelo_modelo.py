@@ -125,6 +125,41 @@ def test_o_modelo_nunca_regrava_o_par_que_ja_tem_resposta_com_a_mesma_versao(con
     assert _linha(con, 1)["classificacao"] == "modulo" and _linha(con, 1)["origem"] == "pessoa_com_modelo_forte"
 
 
+def test_a_resposta_de_pessoa_nunca_e_relida_nem_regravada_quando_a_versao_do_criterio_muda(con, monkeypatch):
+    """O par 1 tem resposta de pessoa com modelo forte e o par 2 tem resposta do modelo da nuvem, os dois na versão
+    de hoje. Com a versão nova do critério, só o par 2 volta para a fila e só ele é regravado."""
+    publicacao.gravar(con, [pub(1), pub(2)])
+    pares = {p["chave_origem"]: p for p in classificacao.sem_resposta(con, agora=AGORA)["pares"]}
+    antiga = criterio.VERSAO
+    da_pessoa = {
+        "fonte": "pncp", "chave_origem": chave(1), "produto": pares[chave(1)]["produto"],
+        "termo": pares[chave(1)]["termo"], "classificacao": "modulo", "em_duvida": False,
+        "motivo": "resolvido por uma pessoa", "classificada_por": "pessoa-modelo-forte",
+        "versao_do_criterio": antiga, "origem": classificacao.ORIGEM_DA_PESSOA_COM_MODELO_FORTE}
+    classificacao.gravar(con, [da_pessoa], agora=AGORA)
+    classificacao.gravar_do_modelo(con, antiga, [resposta(2, pares[chave(2)], categoria="modulo")], agora=AGORA)
+    assert classificacao.sem_resposta(con, agora=AGORA)["pares"] == []
+    antes = _linha(con, 1)
+
+    nova = "2027-01-15"
+    assert nova != antiga
+    monkeypatch.setitem(criterio.TEXTOS, nova, criterio.TEXTO)
+    monkeypatch.setattr(criterio, "VERSAO", nova)
+    fila = classificacao.sem_resposta(con, agora=AGORA)
+    assert fila["versao_do_criterio"] == nova
+    assert [p["chave_origem"] for p in fila["pares"]] == [chave(2)]           # a resposta de pessoa não volta para a fila
+    assert fila["sem_resposta"] == {"pares": 1, "publicacoes": 1}
+    # Mesmo se a resposta do modelo para o par da pessoa chegar por engano, a gravação não toca na linha dela.
+    gravado = classificacao.gravar_do_modelo(con, nova, [
+        resposta(1, pares[chave(1)]), resposta(2, pares[chave(2)])], agora="2027-01-15T12:00:00-03:00")
+    assert gravado["gravadas"] == 1 and gravado["ja_tinham_resposta"] == 1
+    assert _linha(con, 1) == antes and antes["origem"] == "pessoa_com_modelo_forte"
+    assert antes["versao_do_criterio"] == antiga and antes["classificacao"] == "modulo"
+    do_modelo = _linha(con, 2)
+    assert (do_modelo["versao_do_criterio"], do_modelo["classificacao"], do_modelo["origem"]) == (
+        nova, "produto_nosso", "modelo_da_nuvem")
+
+
 @pytest.mark.parametrize("errado", [
     {"categoria": "talvez"}, {"duvida": 1}, {"motivo": 7}, {"produto": "R"}, {"termo": " "}, {"a_mais": 1}])
 def test_a_resposta_fora_da_regra_recusa_o_pedido_sem_gravar_nada(con, errado):

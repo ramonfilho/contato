@@ -227,6 +227,11 @@ def carregar_passada_grande(con: db.Conexao, *, caminho: Path = ARQUIVO_DA_PASSA
 # ---------- a leitura diária pelo modelo da nuvem (13/12/2026) ----------
 
 ORIGEM_DO_MODELO_DA_NUVEM = "modelo_da_nuvem"
+# A origem da resposta que uma pessoa gravou com o modelo forte dela, ao resolver uma dúvida (o passo 5 do desenho de
+# 13/12/2026). É o mesmo valor de ORIGEM_DA_PESSOA em contato/duvidas_da_classificacao.py, que nasce no ramo
+# duvidas-para-pessoa-com-modelo-forte. A leitura do modelo da nuvem nunca relê nem regrava o par com essa origem, nem
+# quando a versão do critério muda: a resposta da pessoa é a final.
+ORIGEM_DA_PESSOA_COM_MODELO_FORTE = "pessoa_com_modelo_forte"
 QUEM_E_O_MODELO_DA_NUVEM = "modelo-da-nuvem-haiku-4-5"
 # O texto do critério 2026-12-13 diz ao modelo que o objeto vem com "só os primeiros 400 caracteres".
 OBJETO_PARA_O_MODELO = 400
@@ -241,11 +246,12 @@ CAMPOS_DA_RESPOSTA = frozenset({"fonte", "chave_origem", "produto", "termo", "ca
 # O que a leitura diária lê: o contrato e, com o parâmetro ligado, a compra em andamento (não cancelada e ainda aberta).
 _ETAPA_A_LER = ("(p.etapa = 'contrato' OR (%(com_compra)s::boolean AND p.etapa = 'compra' AND p.cancelada = 0 "
                 "AND p.encerra_em > %(agora)s::text))")
-# O par sem resposta: nenhuma linha do mesmo termo com a versão vigente do critério. A regra mora só aqui.
+# O par sem resposta: nenhuma linha do mesmo termo com a versão vigente do critério, nem com resposta de pessoa em
+# qualquer versão. A regra mora só aqui.
 _SEM_RESPOSTA_NA_VERSAO = (
     "NOT EXISTS (SELECT 1 FROM classificacao_do_contrato_potencial c WHERE c.fonte = m.fonte "
     "AND c.chave_origem = m.chave_origem AND c.produto = m.produto AND c.termo = m.termo "
-    "AND c.versao_do_criterio = %(versao)s::text)")
+    f"AND (c.versao_do_criterio = %(versao)s::text OR c.origem = '{ORIGEM_DA_PESSOA_COM_MODELO_FORTE}'))")
 _DE_ONDE = ("FROM contrato_potencial m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem "
             f"WHERE {_ETAPA_A_LER} AND {_SEM_RESPOSTA_NA_VERSAO}")
 _PARES_SEM_RESPOSTA = (
@@ -254,15 +260,19 @@ _PARES_SEM_RESPOSTA = (
     "AND (m.fonte, m.chave_origem, m.produto) > (%(fonte)s::text, %(chave)s::text, %(produto)s::text) "
     "ORDER BY m.fonte, m.chave_origem, m.produto LIMIT %(limite)s::integer")
 _CONTA_SEM_RESPOSTA = (f"SELECT COUNT(*) AS pares, COUNT(DISTINCT (m.fonte, m.chave_origem)) AS publicacoes {_DE_ONDE}")
-# A gravação do modelo nunca regrava a linha que já tem a mesma versão do critério.
+# A gravação do modelo nunca regrava a linha que já tem a mesma versão do critério, nem a linha com resposta de
+# pessoa, em qualquer versão. A segunda trava vale mesmo se a fila mandar o par por engano.
 _GRAVAR_DO_MODELO = (_GRAVAR + " WHERE classificacao_do_contrato_potencial.versao_do_criterio "
-                     "<> EXCLUDED.versao_do_criterio")
+                     "<> EXCLUDED.versao_do_criterio AND classificacao_do_contrato_potencial.origem "
+                     f"IS DISTINCT FROM '{ORIGEM_DA_PESSOA_COM_MODELO_FORTE}'")
 _PUBLICACAO_EXISTE = "SELECT 1 FROM publicacao WHERE fonte = %(fonte)s::text AND chave_origem = %(chave_origem)s::text"
 
 
 def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, agora: str | None = None,
                  com_compra: bool | None = None) -> dict:
-    """Uma página dos pares que o termo achou e que ainda não têm resposta com a versão vigente do critério."""
+    """Uma página dos pares que o termo achou e que ainda não têm resposta com a versão vigente do critério.
+
+    O par que uma pessoa já respondeu com o modelo forte nunca entra, com qualquer versão do critério."""
     limite = PAGINA_MAXIMA if limite is None else limite
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= PAGINA_MAXIMA:
         raise PedidoInvalido(f"limite tem de ser um numero de 1 a {PAGINA_MAXIMA}")
@@ -320,7 +330,9 @@ def _resposta_conferida(resposta: Any, versao: str) -> dict:
 
 
 def gravar_do_modelo(con: db.Conexao, versao: Any, respostas: Any, *, agora: str | None = None) -> dict:
-    """Grava as respostas do modelo da nuvem numa transação, sem regravar o par que já tem a mesma versão."""
+    """Grava as respostas do modelo da nuvem numa transação, sem regravar o par que já tem a mesma versão.
+
+    O par com resposta de pessoa também fica como está, em qualquer versão, e entra em ja_tinham_resposta."""
     if not isinstance(versao, str) or versao not in criterio_da_classificacao.TEXTOS:
         raise PedidoInvalido(f"versao_do_criterio tem de ser uma de {sorted(criterio_da_classificacao.TEXTOS)}")
     if not isinstance(respostas, list) or not 1 <= len(respostas) <= LIMITE_MAXIMO:
