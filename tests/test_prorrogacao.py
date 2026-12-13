@@ -335,7 +335,11 @@ def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e
     assert re.search(r"image_uri\s*=\s*var\.imagem_laco_uri", funcao)  # a mesma imagem do leitor
     assert re.search(r"CARGA_PEDIDOS_PRORROGACAO\s*=\s*tostring\(var\.pedidos_conferencia_prorrogacao\)", funcao)
     assert re.search(r"CARGA_FUNCAO_BANCO\s*=\s*var\.funcao_banco", funcao)
-    assert "CARGA_BALDE" not in funcao  # a conferência não lê nem grava cursor no S3
+    # A conferência não lê nem grava cursor no S3. Desde 13/12/2026 o nome do bucket entra na função só para a rodada
+    # das dúvidas da classificação, que anda de carona nela e grava em outra pasta (carga_mapa/duvidas.py).
+    assert re.search(r"CARGA_BALDE\s*=\s*aws_s3_bucket\.dados\.bucket", funcao)
+    programa = (pasta / "prorrogacao.py").read_text(encoding="utf-8")
+    assert "chave_estado" not in programa and "chave_reserva" not in programa and "chave_releitura" not in programa
     relogio = re.search(r'resource "aws_scheduler_schedule" "prorrogacao" \{(.+?)\n\}', tf, re.DOTALL).group(1)
     assert re.search(r"schedule_expression\s*=\s*var\.horario_conferencia_prorrogacao", relogio)
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in relogio and "maximum_retry_attempts = 0" in relogio

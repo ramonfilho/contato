@@ -31,7 +31,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from carga_mapa import evento, pncp, publicacao
+from carga_mapa import armazem, duvidas, evento, pncp, publicacao
 
 ROTA_CONTRATO = "https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
 PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequencial/ano, a chave do contrato no Portal
@@ -259,6 +259,21 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
 
     banco = publicacao.BancoLambda(boto3.client("lambda"), funcao)
     teto = teto_do_ambiente()
+    # As dúvidas da classificação (13/12/2026) andam de carona nesta função, antes das compras, só com a chave
+    # CARGA_DUVIDAS_LIGADAS em 1, e usam no máximo os primeiros 120 s. A falha delas não impede as outras duas
+    # conferências: o erro sobe no fim, depois do resumo no log, e conta no alarme da função.
+    falha_das_duvidas: Exception | None = None
+    duvidas_do_dia: dict | None = None
+    if duvidas.ligada():
+        try:
+            duvidas_do_dia = duvidas.rodar(
+                banco._pedir, armazem.ArmazemS3(os.environ["CARGA_BALDE"]),  # noqa: SLF001
+                duvidas.agora_em_texto(evento.agora_brasilia()),
+                lambda: True if restante is None else restante() > duvidas.MARGEM_MS)
+            duvidas.conferir_recusas(duvidas_do_dia)
+        except Exception as erro:  # noqa: BLE001 - as conferências rodam mesmo assim, e o erro sobe no fim
+            falha_das_duvidas = erro
+            duvidas_do_dia = {**(duvidas_do_dia or {}), "erro": f"{type(erro).__name__}: {erro}"[:300]}
     # As compras abertas vêm primeiro e são poucas (18 em 10/12/2026). Elas só usam o tempo acima de MARGEM_COMPRAS_MS,
     # para a conferência de prorrogação ficar com o resto, e a falha delas não impede a prorrogação: o erro sobe no fim,
     # depois do resumo no log, e conta no alarme da função.
@@ -272,8 +287,10 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         compras = {"erro": f"{type(erro).__name__}: {erro}"[:300]}
     resultado = conferir(banco._pedir, Portal(), evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
                          limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto)
-    print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras},
-                     ensure_ascii=False), flush=True)
+    print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras,
+                      "duvidas_da_classificacao": duvidas_do_dia}, ensure_ascii=False), flush=True)
     if falha_das_compras is not None:
         raise falha_das_compras
-    return {**resultado, "compras_abertas": compras}
+    if falha_das_duvidas is not None:
+        raise falha_das_duvidas
+    return {**resultado, "compras_abertas": compras, "duvidas_da_classificacao": duvidas_do_dia}

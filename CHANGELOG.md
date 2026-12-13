@@ -2,6 +2,18 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch duvidas-para-pessoa-com-modelo-forte)
+
+- O contrato que o modelo deixou em dúvida sai todo dia em lotes no bucket da carga
+  (`estado/duvidas_da_classificacao/abertas/`), no formato que a pessoa já usou, com a versão e o texto do critério
+  (operação `classificacoes.duvidas_abertas` da função do banco e `carga_mapa/duvidas.py`).
+- A resposta da pessoa, posta em `estado/duvidas_da_classificacao/respostas/`, entra na tabela
+  `classificacao_do_contrato_potencial` com a origem `pessoa_com_modelo_forte` e a versão do critério (operação
+  `classificacoes.resolver_duvidas`). A linha anterior fica no recibo do arquivo, e o arquivo com recibo não é lido
+  de novo.
+- A rodada anda de carona na função da conferência de prorrogação, às 05:15, com a chave
+  `duvidas_da_classificacao_ligadas`, e a função passou a receber o nome do bucket.
+
 ## Sem tag, 13/12/2026 (branch classificacao-termos-criterio-carga)
 
 - O texto do critério da classificação do contrato passa a morar no código publicado
