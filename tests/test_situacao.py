@@ -12,7 +12,7 @@ import pytest
 
 from carga_mapa import laco
 from carga_mapa import publicacao as leitor
-from contato import config, db, marca, prorrogacao, publicacao, situacao
+from contato import classificacao_do_contrato, config, db, marca, prorrogacao, publicacao, situacao
 from contato.lambdas import banco
 from tests.test_banco_restrito_carga import url_carga  # noqa: F401 - fixture do pytest
 from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest
@@ -49,6 +49,22 @@ def cnpj(n: int) -> str:
 def pub(orgao: int, numero: int, objeto: str = OUVIDORIA, etapa: str = "contrato", **campos) -> dict:
     return {"fonte": "pncp", "chave_origem": f"{cnpj(orgao)}-2-{numero:06d}/2026", "etapa": etapa, "objeto": objeto,
             "cnpj_orgao": cnpj(orgao), "orgao": f"ORGAO {orgao}", **campos}
+
+
+def gravar_lido(con, publicacoes: list[dict]) -> dict:
+    """Grava as publicações e a leitura "produto_nosso", sem dúvida, de cada par de publicação e produto achado por termo.
+
+    Sem a leitura, o contrato vale como dúvida (regra de 13/12/2026, conferida em tests/test_situacao_classificacao.py).
+    Os testes deste arquivo conferem o que a consulta faz com o contrato que a leitura confirmou."""
+    gravado = publicacao.gravar(con, publicacoes)
+    pares = con.execute("SELECT fonte, chave_origem, produto, termo FROM contrato_potencial WHERE chave_origem = ANY(%s)",
+                        ([item["chave_origem"] for item in publicacoes],)).fetchall()
+    if pares:
+        classificacao_do_contrato.gravar(con, [{
+            "fonte": par["fonte"], "chave_origem": par["chave_origem"], "produto": par["produto"], "termo": par["termo"],
+            "classificacao": "produto_nosso", "em_duvida": False, "classificada_por": "agente-teste", "versao_do_criterio": "2026-12-13", "origem": "teste"} for par in pares],
+            agora=AGORA)
+    return gravado
 
 
 def povoar(con) -> None:
@@ -104,7 +120,7 @@ AS_SEIS = [
 
 
 def test_as_seis_situacoes_e_o_empenho_conta_como_tem(con):
-    publicacao.gravar(con, AS_SEIS)
+    gravar_lido(con, AS_SEIS)
     resposta = consultar(con, produto="ouvidoria")
     assert situacoes(resposta) == {
         (2, "ouvidoria"): "tem", (12, "ouvidoria"): "vence", (22, "ouvidoria"): situacao.COMPRANDO_AGORA,
@@ -134,12 +150,12 @@ def test_as_seis_situacoes_e_o_empenho_conta_como_tem(con):
     ({"vigencia_inicio": "2027-01-01", "vigencia_fim": "2027-12-31"}, "tem"),  # assinado, com início no mês que vem
 ])
 def test_o_corte_de_cada_situacao_do_contrato(con, campos, esperada):
-    publicacao.gravar(con, [pub(2, 1, **campos)])
+    gravar_lido(con, [pub(2, 1, **campos)])
     assert situacoes(consultar(con, cnpj=cnpj(2))) == {(2, "ouvidoria"): esperada}
 
 
 def test_a_linha_fica_com_a_melhor_situacao_e_mostra_ate_cinco_evidencias(con):
-    publicacao.gravar(con, [
+    gravar_lido(con, [
         pub(1, 1, vigencia_fim="2026-01-31"), pub(1, 2, vigencia_fim="2026-02-28"), pub(1, 3, vigencia_fim="2026-03-31"),
         pub(1, 4, vigencia_fim="2026-04-30"), pub(1, 5, etapa="compra", encerra_em="2026-12-20T18:00:00-03:00"),
         pub(1, 6, vigencia_fim="2027-02-01"), pub(1, 7, vigencia_fim="2027-12-31"),
@@ -157,11 +173,11 @@ def test_a_linha_fica_com_a_melhor_situacao_e_mostra_ate_cinco_evidencias(con):
 
 
 def test_secretaria_e_fundo_contam_para_a_prefeitura_e_a_linha_mostra_quem_assinou(con):
-    publicacao.gravar(con, [pub(5, 1, vigencia_fim="2027-12-31"), pub(6, 1, vigencia_fim="2027-12-31")])
+    gravar_lido(con, [pub(5, 1, vigencia_fim="2027-12-31"), pub(6, 1, vigencia_fim="2027-12-31")])
     antes = consultar(con, cnpj=cnpj(1))
     assert situacoes(antes) == {(1, "ouvidoria"): "nao_lido_ainda", (1, "atendimento"): "nao_lido_ainda"}
     assert all(linha["evidencias"] == 0 for linha in antes["linhas"])  # autarquia e associação não contam
-    publicacao.gravar(con, [pub(3, 1, CHATBOT, vigencia_fim="2027-12-31"),
+    gravar_lido(con, [pub(3, 1, CHATBOT, vigencia_fim="2027-12-31"),
                             pub(4, 1, vigencia_fim="2027-12-31", unidade="SECRETARIA MUNICIPAL DE EDUCACAO")])
     linhas = {linha["produto"]: linha for linha in consultar(con, cnpj=cnpj(1))["linhas"]}
     assert linhas["atendimento"]["situacao"] == "tem" and linhas["ouvidoria"]["situacao"] == "tem"
@@ -176,7 +192,7 @@ def test_secretaria_e_fundo_contam_para_a_prefeitura_e_a_linha_mostra_quem_assin
 
 
 def test_a_consulta_so_responde_pelos_pares_que_a_empresa_vende(con):
-    publicacao.gravar(con, [pub(2, 1, CHATBOT, vigencia_fim="2027-12-31")])  # a Câmara não compra o atendimento
+    gravar_lido(con, [pub(2, 1, CHATBOT, vigencia_fim="2027-12-31")])  # a Câmara não compra o atendimento
     resposta = consultar(con)
     assert sorted(situacoes(resposta)) == sorted(
         [(1, "atendimento"), (1, "ouvidoria"), (11, "atendimento"), (11, "ouvidoria"), (21, "atendimento"),
@@ -187,7 +203,7 @@ def test_a_consulta_so_responde_pelos_pares_que_a_empresa_vende(con):
 
 def test_a_prorrogacao_conferida_devolve_o_contrato_a_tem_e_a_rescisao_vence(con):
     contrato = pub(2, 1, vigencia_fim="2026-11-30")
-    publicacao.gravar(con, [contrato])
+    gravar_lido(con, [contrato])
     assert situacoes(consultar(con, cnpj=cnpj(2))) == {(2, "ouvidoria"): "contrato_vencido"}
     chave = {"fonte": "pncp", "chave_origem": contrato["chave_origem"]}
     prorrogacao.gravar(con, [{**chave, "fim_da_vigencia_no_contrato": "2026-11-30",
@@ -203,7 +219,7 @@ def test_a_prorrogacao_conferida_devolve_o_contrato_a_tem_e_a_rescisao_vence(con
 
 
 def test_os_filtros_somam_e_a_pagina_seguinte_nao_repete_linha(con):
-    publicacao.gravar(con, AS_SEIS)
+    gravar_lido(con, AS_SEIS)
     assert sorted(situacoes(consultar(con, uf="SP"))) == [(21, "atendimento"), (21, "ouvidoria"), (22, "ouvidoria")]
     assert sorted(situacoes(consultar(con, ibge="3100002", tipo_de_orgao="camara"))) == [(12, "ouvidoria")]
     assert situacoes(consultar(con, situacao="contrato_vencido")) == {
@@ -268,7 +284,7 @@ def test_os_numeros_do_periodo_sao_os_do_leitor():
 
 
 def test_contar_soma_os_orgaos_por_produto_tipo_de_orgao_e_situacao(con):
-    publicacao.gravar(con, AS_SEIS)
+    gravar_lido(con, AS_SEIS)
     resposta = situacao.contar(con, agora=AGORA, pares=PARES)
     por_par = {(item["produto"], item["tipo_de_orgao"]): item for item in resposta["por_produto_e_tipo_de_orgao"]}
     assert list(por_par) == [tuple(par) for par in PARES]
@@ -300,7 +316,7 @@ def test_a_lambda_banco_consulta_e_conta_a_situacao(na_banco, com_a_lista, monke
     assert {"situacao_do_orgao.consultar", "situacao_do_orgao.contar"} <= set(banco.OPERACOES)
     dono = db.conectar("venda", na_banco)
     povoar(dono)
-    publicacao.gravar(dono, [pub(2, 1, vigencia_fim="2099-12-31")])
+    gravar_lido(dono, [pub(2, 1, vigencia_fim="2099-12-31")])
     dono.close()
     resposta = banco.handler({"op": "situacao_do_orgao.consultar", "produto": "ouvidoria", "situacao": "tem"}, None)
     assert resposta["ok"] is True and situacoes(resposta["resultado"]) == {(2, "ouvidoria"): "tem"}
@@ -318,7 +334,7 @@ def test_o_usuario_restrito_da_nuvem_consulta_a_situacao_e_grava_a_conferencia(u
     try:
         povoar(restrito)
         contrato = pub(2, 1, vigencia_fim="2026-11-30")
-        publicacao.gravar(restrito, [contrato])
+        gravar_lido(restrito, [contrato])
         assert prorrogacao.gravar(restrito, [{"fonte": "pncp", "chave_origem": contrato["chave_origem"],
                                               "fim_da_vigencia_nos_aditivos": "2027-11-30", "aditivos": 1}],
                                   agora=AGORA) == {"gravadas": 1, "sem_publicacao": 0}
@@ -335,7 +351,7 @@ def test_o_usuario_restrito_da_nuvem_consulta_a_situacao_e_grava_a_conferencia(u
 @pytest.mark.parametrize("rotulo", situacao.EVIDENCIAS_DE_PRIORIDADE_BAIXA)
 def test_o_contrato_de_prioridade_baixa_nao_define_a_situacao_e_volta_como_criterio(con, rotulo):
     contrato = pub(2, 1, OBJETO_DO_ROTULO[rotulo], tipo="Contrato (termo inicial)", vigencia_fim="2027-12-31")
-    publicacao.gravar(con, [contrato])
+    gravar_lido(con, [contrato])
     linha = consultar(con, cnpj=cnpj(2))["linhas"][0]
     assert (linha["situacao"], linha["evidencias"], linha["evidencia"], linha["so_compra_que_ja_fechou"]) == (
         "nao_lido_ainda", 0, [], False)
@@ -350,7 +366,7 @@ def test_o_contrato_de_prioridade_baixa_nao_define_a_situacao_e_volta_como_crite
 
 
 def test_o_criterio_sai_ao_lado_da_situacao_que_o_contrato_especifico_define(con):
-    publicacao.gravar(con, [
+    gravar_lido(con, [
         pub(2, 1, OBJETO_DO_ROTULO["pacote"], vigencia_fim="2027-12-31"),    # o pacote ainda vale
         pub(2, 2, vigencia_fim="2026-10-01"),                                # o específico venceu
         pub(12, 1, OBJETO_DO_ROTULO["sem_ia"], vigencia_fim="2026-10-01"),   # o sem IA já venceu
@@ -385,7 +401,7 @@ def test_os_rotulos_de_prioridade_baixa_sao_rotulos_da_marca_e_o_especifico_fica
     ({"vigencia_fim": "2027-12-31", "cancelada": 1}, None),    # cancelado
 ])
 def test_o_contrato_de_pacote_so_gera_o_criterio_enquanto_vale(con, campos, esperada):
-    publicacao.gravar(con, [pub(2, 1, OBJETO_DO_ROTULO["pacote"], **campos)])
+    gravar_lido(con, [pub(2, 1, OBJETO_DO_ROTULO["pacote"], **campos)])
     linha = consultar(con, cnpj=cnpj(2))["linhas"][0]
     assert (linha["situacao"], linha["evidencias"], linha["evidencia"]) == ("nao_lido_ainda", 0, [])
     assert [item["situacao_do_contrato"] for item in linha["criterio_de_prioridade_baixa"]] == (
@@ -396,7 +412,7 @@ def test_o_contrato_de_pacote_so_gera_o_criterio_enquanto_vale(con, campos, espe
 
 def test_o_pacote_vencido_que_foi_prorrogado_volta_a_gerar_o_criterio_e_o_rescindido_sai(con):
     contrato = pub(2, 1, OBJETO_DO_ROTULO["pacote"], vigencia_fim="2026-11-30")
-    publicacao.gravar(con, [contrato])
+    gravar_lido(con, [contrato])
     assert consultar(con, cnpj=cnpj(2))["linhas"][0]["criterio_de_prioridade_baixa"] == []
     chave = {"fonte": "pncp", "chave_origem": contrato["chave_origem"]}
     prorrogacao.gravar(con, [{**chave, "fim_da_vigencia_nos_aditivos": "2027-11-30", "aditivos": 1}], agora=AGORA)
@@ -445,7 +461,7 @@ def test_o_aviso_de_cada_modalidade_do_leitor_de_hora_em_hora_conta_e_o_suspenso
     orgaos = dict(zip(laco.MODALIDADES_OUTRAS, (1, 2, 11, 12, 21)))  # as modalidades 6, 7, 4, 5 e 9
     avisos = [aviso_do_portal(orgao, modalidade, modalidade) for modalidade, orgao in orgaos.items()]
     avisos.append(aviso_do_portal(22, 5, 5, codigo=4, nome="Suspensa"))  # concorrência presencial suspensa, como a de Itajaí
-    publicacao.gravar(con, [leitor.linha(aviso, "dataPublicacaoPncp") for aviso in avisos])
+    gravar_lido(con, [leitor.linha(aviso, "dataPublicacaoPncp") for aviso in avisos])
     resposta = consultar(con, produto="ouvidoria")
     assert situacoes(resposta) == {**{(orgao, "ouvidoria"): situacao.COMPRANDO_AGORA for orgao in orgaos.values()},
                                    (22, "ouvidoria"): "nao_lido_ainda"}
@@ -468,10 +484,10 @@ def test_o_aviso_de_cada_modalidade_do_leitor_de_hora_em_hora_conta_e_o_suspenso
 ])
 def test_a_compra_que_a_fonte_parou_deixa_de_contar_quando_o_leitor_grava_por_cima(con, modalidade, codigo, nome):
     aberta = aviso_do_portal(22, 1, modalidade)
-    publicacao.gravar(con, [leitor.linha(aberta, "dataPublicacaoPncp")])
+    gravar_lido(con, [leitor.linha(aberta, "dataPublicacaoPncp")])
     assert situacoes(consultar(con, produto="ouvidoria"))[(22, "ouvidoria")] == situacao.COMPRANDO_AGORA
     parada = {**aberta, "situacaoCompraId": codigo, "situacaoCompraNome": nome}
-    publicacao.gravar(con, [leitor.linha(parada, "dataPublicacaoPncp")])
+    gravar_lido(con, [leitor.linha(parada, "dataPublicacaoPncp")])
     da_camara = linha_do_orgao(consultar(con, produto="ouvidoria"), 22)
     assert (da_camara["situacao"], da_camara["so_compra_que_ja_fechou"]) == ("nao_lido_ainda", True)
     assert (da_camara["evidencia"][0]["situacao"], da_camara["evidencia"][0]["situacao_na_fonte"]) == (None, nome)
@@ -485,6 +501,6 @@ def test_a_compra_que_a_fonte_parou_deixa_de_contar_quando_o_leitor_grava_por_ci
     ({"situacao": "Divulgada no PNCP", "cancelada": 1}, "nao_lido_ainda"),   # a marca de cancelada continua valendo
 ])
 def test_o_nome_da_situacao_na_fonte_decide_se_a_compra_aberta_conta(con, campos, esperada):
-    publicacao.gravar(con, [pub(22, 1, etapa="compra", encerra_em="2026-12-20T18:00:00-03:00", **campos)])
+    gravar_lido(con, [pub(22, 1, etapa="compra", encerra_em="2026-12-20T18:00:00-03:00", **campos)])
     assert situacoes(consultar(con, produto="ouvidoria"))[(22, "ouvidoria")] == esperada
     assert set(situacao.SITUACOES_DE_COMPRA_PARADA) == {"suspensa", "revogada", "anulada"}

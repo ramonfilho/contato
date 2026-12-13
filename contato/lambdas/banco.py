@@ -107,7 +107,8 @@ As vinte e quatro operações:
 32- classificacoes.gravar: {"classificacoes": [...]}, o que a leitura do objeto achou em cada contrato potencial, até
    500 por pedido, numa transação, com teto de 10 segundos por comando, na tabela classificacao_do_contrato_potencial
    (migração 0021, contato/classificacao_do_contrato.py). Cada item traz fonte, chave_origem, produto, termo,
-   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por e motivo. O item
+   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por, versao_do_criterio
+   (uma versão de contato/criterio_da_classificacao.py), origem (de onde a resposta veio, migração 0022) e motivo. O item
    que já existe é regravado, e é assim que a classificação final troca a dúvida. O resultado é
    {"gravadas": n, "sem_publicacao": n}.
 """
