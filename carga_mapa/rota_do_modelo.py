@@ -15,6 +15,11 @@ um par por chamada.
   omitir temperature, e o pensamento dele vem ligado e conta como saída, então o pedido leva output_config.effort
   "low" e max_tokens de 1.024, como o gateway (contato/modelo.py). O tokenizador novo conta uns 30% a mais de tokens
   para o mesmo texto, e por isso a conta do custo máximo usa 1,5 caractere por token nesta rota, em vez de 2.
+- A segunda leitura (rota_forte): a mesma Messages API e a mesma chave, com o Claude Fable 5.2 (claude-fable-5-2).
+  Id e preço conferidos em 13/12/2026 nas duas páginas acima: US$ 8 por milhão de tokens de entrada e US$ 40 por
+  milhão de saída, sem faixa de preço por tamanho do pedido. O pensamento dele vem sempre ligado e conta como saída,
+  e o pedido é o mesmo do Haiku 5.5 (effort "low", max_tokens de 1.024, sem temperature). Com 1,5 caractere por
+  token, o pedido de 4.824 caracteres custa no máximo 3.216 x 8 / 1.000.000 + 1.024 x 40 / 1.000.000 = US$ 0,066688.
 Saída: o corpo da resposta do modelo (content, usage, stop_reason), igual nas duas rotas, ou ErroDaRota.
 
 A imagem do laço só tem a biblioteca padrão e o boto3 da base, então a rota da Anthropic usa urllib, sem o SDK. O
@@ -36,6 +41,7 @@ ROTA_PADRAO = AMAZON  # a rota de hoje: o modelo da nuvem pelo Bedrock
 
 PERFIL_AMAZON = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 MODELO_ANTHROPIC = "claude-haiku-5-5"
+MODELO_FORTE = "claude-fable-5-2"  # o modelo da segunda leitura, que lê só os pares que ficaram em dúvida
 PARAMETRO_DA_CHAVE = "/contato/venda/anthropic_leitura_do_modelo"
 URL_ANTHROPIC = "https://api.anthropic.com/v1/messages"
 VERSAO_DA_API = "2023-06-01"
@@ -74,6 +80,12 @@ def rota(nome: str, max_tokens_do_lote: int, perfil_amazon: str = "", modelo_ant
     if nome == ANTHROPIC:
         return Rota(ANTHROPIC, modelo_anthropic or MODELO_ANTHROPIC, 0.10, 0.50, 1.5, MAX_TOKENS_ANTHROPIC)
     raise ValueError(f"a rota {nome!r} não existe, e as rotas são {', '.join(ROTAS)}")
+
+
+def rota_forte() -> Rota:
+    """A rota da segunda leitura: a da Anthropic, com o modelo forte e o preço dele. O modelo é fixo no código, porque
+    o preço da conta do teto é o dele."""
+    return Rota(ANTHROPIC, MODELO_FORTE, 8.0, 40.0, 1.5, MAX_TOKENS_ANTHROPIC)
 
 
 def corpo(da_rota: Rota, entrada: Mapping) -> dict:

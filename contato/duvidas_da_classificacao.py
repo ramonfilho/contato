@@ -10,9 +10,12 @@ e junta o órgão e o objeto da publicação. O objeto sai sem CPF e sem e-mail,
 Nenhum dado de fornecedor sai. A linha tem o formato do lote que a pessoa já usou na leitura grande de 12/12/2026
 (id produto|termo|chave, produto, termo, orgao e objeto), mais a fonte, a versão do critério que vale hoje e a resposta
 que o modelo deu. Só entra aqui o par que o modelo já leu e deixou em dúvida. O par que ainda não tem linha na tabela
-espera a leitura do modelo, e não a pessoa.
-Saída: {"duvidas": [...], "total": n, "proxima": [fonte, chave_origem, produto, termo] ou None,
-"versao_do_criterio": texto, "texto_do_criterio": texto}.
+espera a leitura do modelo, e não a pessoa. A dúvida que a pessoa já devolveu como dúvida (em_duvida = 1 com a origem
+pessoa_com_modelo_forte) fica de fora desde 13/12/2026: antes ela voltava no arquivo todo dia. A linha continua com
+em_duvida = 1, então o órgão continua na lista alvo sinalizado como dúvida, e ela é contada em
+devolvidas_como_duvida. Para fechá-la, a pessoa grava outra resposta com o mesmo id.
+Saída: {"duvidas": [...], "total": n, "devolvidas_como_duvida": n, "proxima": [fonte, chave_origem, produto, termo] ou
+None, "versao_do_criterio": texto, "texto_do_criterio": texto}.
 
 A volta (resolver). Entrada: até 500 respostas no formato que a pessoa já usou (id, modelo, categoria e motivo, com
 entrada e saida aceitos e ignorados), mais versao_do_criterio, copiada da linha do lote, e duvida, quando a pessoa
@@ -50,16 +53,24 @@ _CPF = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FORA_DO_NOME = re.compile(r"[^a-z0-9_-]+")
 
+# A dúvida só chega à pessoa depois da segunda leitura (13/12/2026): aberta é a que o modelo forte leu e também devolveu
+# como dúvida. A que ainda espera o modelo forte é contada à parte, para a fila parada aparecer no índice do dia.
+ORIGEM_DO_MODELO_FORTE = classificacao_do_contrato.ORIGEM_DO_MODELO_FORTE
 _ABERTAS = (
     "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.motivo, c.classificada_por, "
     "c.classificada_em, c.versao_do_criterio, c.origem, p.orgao, p.objeto "
     "FROM classificacao_do_contrato_potencial c "
     "JOIN publicacao p ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem "
-    "WHERE c.em_duvida = 1 AND (%(do_inicio)s::boolean OR (c.fonte, c.chave_origem, c.produto, c.termo) > "
+    f"WHERE c.em_duvida = 1 AND c.origem = '{ORIGEM_DO_MODELO_FORTE}' AND (%(do_inicio)s::boolean OR (c.fonte, c.chave_origem, c.produto, c.termo) > "
     "(%(fonte)s::text, %(chave_origem)s::text, %(produto)s::text, %(termo)s::text)) "
     "ORDER BY c.fonte, c.chave_origem, c.produto, c.termo LIMIT %(limite)s::integer"
 )
-_TOTAL = "SELECT COUNT(*) FROM classificacao_do_contrato_potencial WHERE em_duvida = 1"
+# A conta das dúvidas abertas para a pessoa e, ao lado, a das que ela já devolveu como dúvida e não saem mais.
+_TOTAL = (f"SELECT COUNT(*) FILTER (WHERE origem = '{ORIGEM_DO_MODELO_FORTE}') AS abertas, "
+          "COUNT(*) FILTER (WHERE origem = %(pessoa)s::text) AS devolvidas, "
+          f"COUNT(*) FILTER (WHERE origem IS DISTINCT FROM '{ORIGEM_DO_MODELO_FORTE}' "
+          "AND origem IS DISTINCT FROM %(pessoa)s::text) AS esperam "
+          "FROM classificacao_do_contrato_potencial WHERE em_duvida = 1")
 _ANTERIORES = (
     "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.em_duvida, c.motivo, c.classificada_por, "
     "c.classificada_em, c.versao_do_criterio, c.origem "
@@ -125,7 +136,9 @@ def abertas(con: db.Conexao, limite: Any = None, depois_de: Any = None) -> dict:
             "classificacao", "motivo", "classificada_por", "classificada_em", "versao_do_criterio", "origem")},
     } for linha in linhas]
     ultima = linhas[-1] if len(linhas) == limite else None
-    return {"duvidas": duvidas, "total": int(con.execute(_TOTAL).fetchone()[0]),
+    conta = con.execute(_TOTAL, {"pessoa": ORIGEM_DA_PESSOA}).fetchone()
+    return {"duvidas": duvidas, "total": int(conta["abertas"]), "devolvidas_como_duvida": int(conta["devolvidas"]),
+            "esperam_o_modelo_forte": int(conta["esperam"]),
             "proxima": [ultima[campo] for campo in ("fonte", "chave_origem", "produto", "termo")] if ultima else None,
             "versao_do_criterio": criterio_da_classificacao.VERSAO,
             "texto_do_criterio": criterio_da_classificacao.TEXTO}

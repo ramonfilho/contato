@@ -439,8 +439,12 @@ def test_o_terraform_nasce_no_modo_lote_e_na_rota_amazon_sem_permissao_nova_e_a_
                      "CARGA_PARAMETRO_DA_CHAVE_ANTHROPIC"):
         assert variavel in TERRAFORM
     assert "}, local.ambiente_do_modo_direto)" in TERRAFORM
-    # O papel da função não ganhou regra nova: a permissão de cada rota é passo à parte, descrito no O_QUE_EXISTE.md.
-    assert "bedrock:" not in TERRAFORM and "ssm:" not in TERRAFORM and "kms:" not in TERRAFORM
+    # O papel da função ganhou uma regra só, em 13/12/2026, com a decisão do Ramon de ler as dúvidas com o modelo forte
+    # pela rota da Anthropic: ler o parâmetro da chave, e só ele. A regra do Bedrock continua fora (O_QUE_EXISTE.md).
+    assert "bedrock:" not in TERRAFORM and "kms:" not in TERRAFORM
+    assert TERRAFORM.count('"ssm:') == 1 and 'actions   = ["ssm:GetParameter"]' in TERRAFORM
+    assert ('resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]'
+            in TERRAFORM)
     docker = (RAIZ / "carga_mapa" / "Dockerfile").read_text(encoding="utf-8")
     assert "lote_modelo.py rota_do_modelo.py pncp.py" in docker.split("AS fontes")[0]
     # A imagem do laço só tem a biblioteca padrão e o boto3 da base: a rota não pode pedir o SDK da Anthropic.

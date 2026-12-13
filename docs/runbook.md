@@ -322,3 +322,78 @@ o papel precisa nascer pelo usuário mestre do RDS antes.
 
 Para conferir depois, com o perfil `agentes`: a consulta `SELECT current_user AS papel` pela `consulta.ler` devolve
 `contato_consulta` na linha e no campo `papel` da resposta.
+
+## Pegar as dúvidas da classificação e devolver as respostas
+
+A dúvida é o contrato que o modelo barato e o modelo forte leram e nenhum dos dois decidiu. Todo dia, às 08:45 de
+Brasília, a rodada das dúvidas grava essas dúvidas num arquivo e manda um e-mail para a pessoa.
+
+1. Abra o e-mail "Duvidas da classificacao: N abertas em AAAA-MM-DD". Ele traz a lista das dúvidas, o endereço da pasta
+   no S3 (`s3://<bucket>/estado/duvidas_da_classificacao/abertas/dt=AAAA-MM-DD/`) e como responder. Quando a lista não
+   cabe, o e-mail diz quantas dúvidas ficaram só no arquivo.
+2. Baixe o índice do dia e os lotes. O índice diz quantos lotes há, o texto do critério e a pasta das respostas.
+
+   ```bash
+   aws s3 cp s3://<bucket>/estado/duvidas_da_classificacao/abertas/INDICE.json .
+   aws s3 cp --recursive s3://<bucket>/estado/duvidas_da_classificacao/abertas/dt=AAAA-MM-DD/ duvidas/
+   ```
+
+3. Responda cada linha do lote com o modelo forte, seguindo o campo `como_responder` do índice. A resposta é um
+   arquivo `.jsonl` com uma linha por dúvida, com o `id` e a `versao_do_criterio` copiados do lote.
+4. Suba o arquivo de respostas para a pasta das respostas. O nome é livre, e o mesmo arquivo nunca é lido duas vezes.
+
+   ```bash
+   aws s3 cp respostas_AAAA-MM-DD.jsonl s3://<bucket>/estado/duvidas_da_classificacao/respostas/
+   ```
+
+5. Na rodada seguinte (08:45) as respostas entram no banco e a dúvida respondida sai do arquivo. O recibo de cada
+   arquivo fica em `estado/duvidas_da_classificacao/recibos/`. O arquivo recusado fica sem recibo e a função termina
+   com erro, que chega pelo e-mail dos alarmes. A dúvida devolvida com `"duvida": true` também sai do arquivo, e o
+   órgão continua sinalizado como dúvida na lista alvo.
+
+Responder ao e-mail não grava nada: a resposta volta só pelo arquivo. A pessoa precisa de uma credencial da AWS que
+leia `estado/duvidas_da_classificacao/abertas/` e grave em `estado/duvidas_da_classificacao/respostas/` no bucket de
+dados. Esse acesso ainda não foi conferido na nuvem com a credencial de uma pessoa.
+
+### O e-mail das dúvidas não chegou
+
+O endereço só recebe depois do clique no link do e-mail "AWS Notification - Subscription Confirmation", que a AWS manda
+uma vez, quando o tópico é criado ou o endereço muda. Antes do clique a publicação dá certo e ninguém recebe. Para
+conferir, liste as inscrições do tópico. A inscrição confirmada mostra o ARN inteiro, e a pendente mostra
+`PendingConfirmation`.
+
+```bash
+aws sns list-topics --query "Topics[?contains(TopicArn, 'duvidas-da-classificacao')].TopicArn" --output text
+aws sns list-subscriptions-by-topic --topic-arn <ARN do tópico> --query "Subscriptions[].SubscriptionArn"
+```
+
+Sem dúvida aberta não sai e-mail. Com dúvida aberta e erro no envio, a função da conferência de prorrogação termina
+com erro e o alarme dela avisa.
+
+### Trocar a pessoa que recebe as dúvidas
+
+O endereço é um valor só, o segredo `EMAIL_DAS_DUVIDAS` do repositório. Sem o segredo, vale o endereço dos alarmes.
+
+```bash
+gh secret set EMAIL_DAS_DUVIDAS --repo ramonfilho/contato
+```
+
+O valor é digitado no Terminal e não aparece em arquivo nem em log. A publicação seguinte troca a inscrição do tópico,
+e a pessoa nova recebe o e-mail de confirmação da AWS.
+
+### Ensaiar a leitura pelo modelo e rodar a segunda leitura à mão
+
+Os três eventos são da função `carga-mapa-leitura-do-modelo`. O ensaio não grava nada na tabela da classificação.
+
+| O que faz | Evento |
+|---|---|
+| Relê até 100 pares que já têm resposta e compara com o banco | `{"op": "ensaio", "rota": "anthropic", "modo": "direto", "pares": 100}` |
+| Relê dúvidas com o modelo forte, sem gravar, e conta quantas ele resolveria | `{"op": "ensaio", "leitura": "segunda", "pares": 70, "teto_desta_rodada_em_dolares": 5}` |
+| Lê as dúvidas com o modelo forte e grava, com o teto do dia de US$ 2,00 | `{"op": "segunda_leitura"}` |
+| A primeira passada no estoque das dúvidas, com o teto do dia aprovado de até US$ 45,00 | `{"op": "segunda_leitura", "teto_desta_rodada_em_dolares": 45}` |
+
+A função tem 5 minutos por chamada, e a segunda leitura para sozinha quando o tempo acaba (`parou_no_tempo`). Repita
+o mesmo evento até a resposta trazer `"leitura": "leu"` e `pares_que_ficaram_na_rodada` igual a 0. O gasto do dia é
+somado no arquivo de estado dela, então a repetição continua de onde parou e nunca passa do teto do evento. Use
+`--cli-read-timeout 330` na chamada, para a linha de comando não repetir o pedido sozinha.
+

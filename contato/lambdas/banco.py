@@ -127,6 +127,15 @@ As vinte e quatro operações:
 36- classificacoes.resolver_duvidas: {"respostas": [...]}, até 500 respostas da pessoa no formato que ela já usou. A
    resposta entra pela mesma gravação da operação 32, com a origem pessoa_com_modelo_forte, só no par que já está na
    tabela, e a operação devolve a linha como estava antes (contato/duvidas_da_classificacao.py, resolver).
+37- classificacoes.com_resposta: {"limite": n}, opcional, até 100. Só lê: a amostra do ensaio da leitura pelo modelo
+   (carga_mapa/leitura_do_modelo.py, ensaio), com os pares que já têm resposta na versão vigente do critério, a
+   resposta que está no banco e a régua de cada produto (contato/classificacao_do_contrato.py, com_resposta).
+38- classificacoes.duvidas_para_o_modelo_forte: {"limite": n}, opcional, até 500. Só lê: a fila da segunda leitura, com
+   os pares em dúvida na versão vigente que o modelo forte ainda não leu e que nenhuma pessoa respondeu
+   (contato/classificacao_do_contrato.py, duvidas_para_o_modelo_forte).
+39- classificacoes.gravar_do_modelo_forte: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo
+   forte, no formato da operação 34. Só troca a linha que ainda está na fila da operação 38, e grava o modelo em
+   classificada_por e a origem modelo_forte (contato/classificacao_do_contrato.py, gravar_do_modelo_forte).
 """
 from __future__ import annotations
 
@@ -165,7 +174,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
              "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar",
              "classificacoes.sem_resposta", "classificacoes.gravar_do_modelo",
-             "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas")
+             "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas", "classificacoes.com_resposta",
+             "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -355,6 +365,20 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("classificacoes.gravar_do_modelo recebe so versao_do_criterio e respostas")
         return classificacao_do_contrato.gravar_do_modelo(con, argumentos["versao_do_criterio"],
                                                           argumentos["respostas"])
+    if op == "classificacoes.com_resposta":
+        # Só lê: a amostra do ensaio da leitura pelo modelo, com a resposta que está no banco.
+        if not set(argumentos) <= {"limite"}:
+            raise EventoInvalido("classificacoes.com_resposta recebe so limite, opcional")
+        return classificacao_do_contrato.com_resposta(con, limite=argumentos.get("limite"))
+    if op == "classificacoes.duvidas_para_o_modelo_forte":
+        if not set(argumentos) <= {"limite"}:
+            raise EventoInvalido("classificacoes.duvidas_para_o_modelo_forte recebe so limite, opcional")
+        return classificacao_do_contrato.duvidas_para_o_modelo_forte(con, limite=argumentos.get("limite"))
+    if op == "classificacoes.gravar_do_modelo_forte":
+        if set(argumentos) != {"versao_do_criterio", "respostas"}:
+            raise EventoInvalido("classificacoes.gravar_do_modelo_forte recebe so versao_do_criterio e respostas")
+        return classificacao_do_contrato.gravar_do_modelo_forte(con, argumentos["versao_do_criterio"],
+                                                                argumentos["respostas"])
     if op == "classificacoes.duvidas_abertas":
         if not set(argumentos) <= {"limite", "depois_de"}:
             raise EventoInvalido("classificacoes.duvidas_abertas recebe so limite e depois_de, os dois opcionais")

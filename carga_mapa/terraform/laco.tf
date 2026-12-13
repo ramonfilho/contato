@@ -46,6 +46,13 @@ data "aws_iam_policy_document" "laco" {
     resources = [aws_cloudwatch_event_bus.captacao.arn]
   }
 
+  # O e-mail das dúvidas da classificação (duvidas.tf): a função da conferência usa este papel e publica só nesse tópico.
+  statement {
+    sid       = "EmailDasDuvidas"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.duvidas.arn]
+  }
+
   # A gravação da compra: só a chamada à Lambda banco do contato, que tem a lista fechada de operações no RDS.
   dynamic "statement" {
     for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]

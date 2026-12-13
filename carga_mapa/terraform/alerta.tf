@@ -23,6 +23,10 @@
 #    fica ao lado da função dele (laco.tf, outras_modalidades.tf, prorrogacao.tf e historico.tf). Dez alarmes sem
 #    custo cabem na faixa gratuita do CloudWatch.
 #
+# 6- os alarmes das quatro funções que não tinham nenhum (13/12/2026, no fim deste arquivo): a função do lote do
+#    modelo, a da migração, a do banco da venda e a da porta. Cada um liga com 1 erro da função em 1 hora. Com eles
+#    a pasta passa a ter 14 alarmes, 4 acima da faixa gratuita de 10, a US$ 0,10 por alarme por mês.
+#
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
 # clique no link que a AWS manda para o endereço ("AWS Notification - Subscription Confirmation").
@@ -250,5 +254,43 @@ resource "aws_cloudwatch_event_target" "leitura_incompleta" {
       "Hora (UTC): <hora>"
       "O laço relê cada um desses dias uma vez a cada 24 horas. A linha de cada dia fica na tabela progresso_da_leitura_por_data_e_fonte do banco da venda, e o resumo de cada rodada fica no log da função ${local.nome_laco}, no campo releitura."
     EOT
+  }
+}
+
+# ---------- 6. as funções que não tinham alarme ----------
+# Entrada: a métrica Errors que a Lambda já publica de graça para cada função (a chamada que termina com exceção ou
+# passa do tempo). O que acontece: um alarme por função liga com 1 erro em 1 hora e volta ao normal na hora seguinte
+# sem erro, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
+# porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
+#
+# As quatro funções: a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
+# da venda (var.funcao_banco, chamada todo dia às 06:50 pelo batimento e por todos os leitores) e a da porta
+# (var.funcao_porta) nascem fora dela, e por isso entram pelo nome.
+
+locals {
+  funcoes_com_alarme_de_erro = {
+    lote_modelo = { funcao = local.nome_lote_modelo, alarme = "${local.nome_lote_modelo}-com-erro" }
+    migracao    = { funcao = local.nome_migracao, alarme = "${local.nome_migracao}-com-erro" }
+    banco       = { funcao = var.funcao_banco, alarme = "${var.prefixo}-${var.funcao_banco}-com-erro" }
+    porta       = { funcao = var.funcao_porta, alarme = "${var.prefixo}-${var.funcao_porta}-com-erro" }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
+  for_each            = local.funcoes_com_alarme_de_erro
+  alarm_name          = each.value.alarme
+  alarm_description   = "A funcao ${each.value.funcao} terminou uma chamada com erro"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    FunctionName = each.value.funcao
   }
 }
