@@ -228,8 +228,8 @@ def carregar_passada_grande(con: db.Conexao, *, caminho: Path = ARQUIVO_DA_PASSA
 
 ORIGEM_DO_MODELO_DA_NUVEM = "modelo_da_nuvem"
 # A origem da resposta que uma pessoa gravou com o modelo forte dela, ao resolver uma dúvida (o passo 5 do desenho de
-# 13/12/2026). É o mesmo valor de ORIGEM_DA_PESSOA em contato/duvidas_da_classificacao.py, que nasce no ramo
-# duvidas-para-pessoa-com-modelo-forte. A leitura do modelo da nuvem nunca relê nem regrava o par com essa origem, nem
+# 13/12/2026). É a única definição: ORIGEM_DA_PESSOA, em contato/duvidas_da_classificacao.py, aponta para esta
+# constante. A leitura do modelo da nuvem nunca relê nem regrava o par com essa origem, nem
 # quando a versão do critério muda: a resposta da pessoa é a final.
 ORIGEM_DA_PESSOA_COM_MODELO_FORTE = "pessoa_com_modelo_forte"
 QUEM_E_O_MODELO_DA_NUVEM = "modelo-da-nuvem-haiku-4-5"

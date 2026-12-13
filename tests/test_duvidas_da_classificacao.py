@@ -368,3 +368,10 @@ def test_a_rodada_vai_na_imagem_do_laco_e_a_chave_esta_no_terraform():
     # a pasta das dúvidas fica debaixo de estado/, onde o papel do leitor já grava e lê, sem permissão nova
     assert rodada.PASTA.startswith("estado/") and '"${aws_s3_bucket.dados.arn}/estado/*"' in (
         pasta / "terraform" / "laco.tf").read_text(encoding="utf-8")
+
+
+def test_a_origem_da_pessoa_com_modelo_forte_tem_uma_definicao_so():
+    # A leitura do modelo da nuvem e as dúvidas da pessoa precisam falar do mesmo valor, senão o modelo releria o par que
+    # a pessoa resolveu. A constante mora em classificacao_do_contrato, e a das dúvidas aponta para ela.
+    assert duvidas.ORIGEM_DA_PESSOA == classificacao_do_contrato.ORIGEM_DA_PESSOA_COM_MODELO_FORTE
+    assert classificacao_do_contrato.ORIGEM_DA_PESSOA_COM_MODELO_FORTE == "pessoa_com_modelo_forte"

@@ -41,7 +41,9 @@ from contato.publicacao import PedidoInvalido
 LIMITE_MAXIMO = 500
 OBJETO_MAXIMO = 4000   # o objeto do contrato sai inteiro até aqui, porque a pessoa relê a dúvida com o texto todo
 FONTE_PADRAO = "pncp"  # os lotes da leitura grande não traziam a fonte, e todos eram do Portal Nacional
-ORIGEM_DA_PESSOA = "pessoa_com_modelo_forte"
+# A origem mora num lugar só, em contato/classificacao_do_contrato.py, e a leitura do modelo da nuvem usa o mesmo valor
+# para nunca reler nem regravar o par que a pessoa resolveu (tests/test_duvidas_da_classificacao.py amarra os dois).
+ORIGEM_DA_PESSOA = classificacao_do_contrato.ORIGEM_DA_PESSOA_COM_MODELO_FORTE
 OBRIGATORIOS = frozenset({"id", "modelo", "categoria", "versao_do_criterio"})
 CAMPOS = OBRIGATORIOS | {"motivo", "duvida", "fonte", "entrada", "saida"}
 _CPF = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")
