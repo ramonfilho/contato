@@ -168,7 +168,7 @@ def test_o_relogio_chama_a_lambda_banco_e_o_papel_do_relogio_pode_chamar_a_funca
     assert 'Action = "lambda:InvokeFunction"' in politica
     assert 'var.funcao_banco == "" ? [] : [local.arn_da_funcao_banco]' in politica
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
-    for nome, padrao in (("comparacao_tce_mg_ligada", "true"), ("ritmo_comparacao_tce_mg", '"rate(2 minutes)"'),
+    for nome, padrao in (("comparacao_tce_mg_ligada", "false"), ("ritmo_comparacao_tce_mg", '"rate(2 minutes)"'),
                          ("limite_comparacao_tce_mg", "200"), ("dia_tce_mg", "20"), ("hora_tce_mg_utc", "15"),
                          ("teto_tce_mg_horas", "3")):
         bloco = _bloco(variaveis, f'variable "{nome}"')
