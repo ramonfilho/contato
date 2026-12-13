@@ -317,3 +317,49 @@ variable "leitura_do_modelo_pares_por_rodada" {
   type        = number
   default     = 0
 }
+
+variable "leitura_do_modelo_modo" {
+  description = "O modo da leitura diária pelo modelo (CARGA_LEITURA_MODO): lote (o padrão, um trabalho em lote do Bedrock por dia, com no mínimo 100 pares) ou direto (um par por chamada ao modelo, sem esperar juntar 100). O modo direto só funciona depois que o papel da função ganhar a permissão da rota escolhida."
+  type        = string
+  default     = "lote"
+
+  validation {
+    condition     = contains(["lote", "direto"], var.leitura_do_modelo_modo)
+    error_message = "O modo da leitura é lote ou direto."
+  }
+}
+
+variable "leitura_do_modelo_rota" {
+  description = "A rota do modo direto (CARGA_LEITURA_ROTA): amazon (o padrão, InvokeModel do Bedrock com o Claude Haiku 4.5) ou anthropic (Messages API da Anthropic, com a chave lida do parâmetro cifrado de leitura_do_modelo_parametro_da_chave). O teto em dólares do código vale para as duas, com o preço de cada uma."
+  type        = string
+  default     = "amazon"
+
+  validation {
+    condition     = contains(["amazon", "anthropic"], var.leitura_do_modelo_rota)
+    error_message = "A rota da leitura é amazon ou anthropic."
+  }
+}
+
+variable "leitura_do_modelo_pausa_em_segundos" {
+  description = "A espera, em segundos, entre o fim de uma chamada direta ao modelo e o começo da seguinte (CARGA_LEITURA_PAUSA_EM_SEGUNDOS)."
+  type        = number
+  default     = 0.5
+}
+
+variable "leitura_do_modelo_chamadas_por_minuto" {
+  description = "O limite de chamadas diretas ao modelo por minuto (CARGA_LEITURA_CHAMADAS_POR_MINUTO). Com 30, o começo de uma chamada fica a 2 segundos do começo da anterior."
+  type        = number
+  default     = 30
+}
+
+variable "leitura_do_modelo_modelo_anthropic" {
+  description = "O id do modelo na rota anthropic (CARGA_MODELO_ANTHROPIC). O preço da rota no código (carga_mapa/rota_do_modelo.py) é o deste modelo, então trocar o modelo pede trocar o preço junto."
+  type        = string
+  default     = "claude-haiku-5-5"
+}
+
+variable "leitura_do_modelo_parametro_da_chave" {
+  description = "O nome do parâmetro do SSM (SecureString) com a chave da Anthropic da leitura diária, no padrão /contato/<instancia>/<nome>. O Terraform só passa o nome à função e nunca lê o valor."
+  type        = string
+  default     = "/contato/venda/anthropic_leitura_do_modelo"
+}

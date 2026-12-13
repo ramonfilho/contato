@@ -23,6 +23,20 @@ locals {
   arn_da_leitura_do_modelo = "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_leitura_do_modelo}"
   arn_da_funcao_do_lote    = "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_lote_modelo}"
   com_leitura_do_modelo    = local.com_laco && var.funcao_banco != ""
+
+  # O modo direto da leitura (13/12/2026): um par por chamada ao modelo, sem esperar juntar 100, por uma de duas rotas
+  # (carga_mapa/rota_do_modelo.py). Nasce desligado: o modo padrão é "lote" e a rota padrão é "amazon", os de hoje.
+  # O papel desta função ainda não tem a permissão de chamar o modelo nem a de ler o parâmetro da chave. As duas
+  # regras estão descritas no O_QUE_EXISTE.md e entram por decisão do Ramon, antes de ligar o modo direto.
+  ambiente_do_modo_direto = {
+    CARGA_LEITURA_MODO                 = var.leitura_do_modelo_modo
+    CARGA_LEITURA_ROTA                 = var.leitura_do_modelo_rota
+    CARGA_LEITURA_PAUSA_EM_SEGUNDOS    = tostring(var.leitura_do_modelo_pausa_em_segundos)
+    CARGA_LEITURA_CHAMADAS_POR_MINUTO  = tostring(var.leitura_do_modelo_chamadas_por_minuto)
+    CARGA_PERFIL_DIRETO                = local.perfil_do_lote
+    CARGA_MODELO_ANTHROPIC             = var.leitura_do_modelo_modelo_anthropic
+    CARGA_PARAMETRO_DA_CHAVE_ANTHROPIC = var.leitura_do_modelo_parametro_da_chave
+  }
 }
 
 resource "aws_iam_role" "leitura_do_modelo" {
@@ -93,13 +107,13 @@ resource "aws_lambda_function" "leitura_do_modelo" {
   }
 
   environment {
-    variables = {
+    variables = merge({
       CARGA_BALDE                    = aws_s3_bucket.dados.bucket
       CARGA_FUNCAO_BANCO             = var.funcao_banco
       CARGA_FUNCAO_LOTE              = local.nome_lote_modelo
       CARGA_LEITURA_DO_MODELO_LIGADA = tostring(var.leitura_do_modelo_ligada)
       CARGA_LEITURA_PARES_POR_RODADA = tostring(var.leitura_do_modelo_pares_por_rodada)
-    }
+    }, local.ambiente_do_modo_direto)
   }
 
   depends_on = [aws_cloudwatch_log_group.leitura_do_modelo, aws_iam_role_policy.leitura_do_modelo]

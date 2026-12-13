@@ -2,6 +2,20 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 13/12/2026 (branch leitura-direta-2026-12-13)
+
+- A leitura diária pelo modelo ganhou o modo direto, desligado por padrão (`CARGA_LEITURA_MODO`, variável
+  `leitura_do_modelo_modo`, que nasce em `lote`): um par por chamada ao modelo, sem esperar juntar 100, com o mesmo
+  texto do critério, o mesmo texto por par e a mesma gravação (`classificacoes.gravar_do_modelo`) do lote. A pausa
+  entre chamadas e o limite de chamadas por minuto são variáveis, e a rodada para antes de a função acabar.
+- O modo direto tem duas rotas (`carga_mapa/rota_do_modelo.py`, variável `leitura_do_modelo_rota`, que nasce em
+  `amazon`): o InvokeModel do Bedrock com o Claude Haiku 4.5 (US$ 1,10 e US$ 5,50 por milhão de tokens) e a Messages
+  API da Anthropic com o Claude Haiku 5.5 (US$ 0,10 e US$ 0,50 por milhão), com a chave lida de um parâmetro cifrado
+  do Parameter Store. O teto em dólares do código vale para as duas, com o preço de cada uma, e na rodada do relógio
+  ele soma o dia inteiro.
+- O papel da função não ganhou permissão nova. As duas regras que faltam (chamar o modelo e ler o parâmetro da
+  chave) estão descritas no `O_QUE_EXISTE.md` e entram por decisão do Ramon.
+
 ## Sem tag, 13/12/2026 (branch leitura-diaria-modelo-da-nuvem)
 
 - A leitura diária dos contratos suspeitos pelo modelo da nuvem: a função `carga-mapa-leitura-do-modelo`
