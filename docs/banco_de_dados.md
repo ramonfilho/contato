@@ -9,7 +9,7 @@ Versão do esquema: **18**. A 14 (11/12/2026) troca cinco nomes de tabela pelos 
 ### 1.1 Em 6 linhas
 
 1- São dois bancos Postgres com o mesmo desenho e dado separado: `venda` (Bring Data vendendo para prefeituras) e `partido` (a DC-MG montando comissões municipais). Cada um é a URL do segredo `banco_url` da instância (no Mac, o item `venda.banco_url` do Keychain; na nuvem, o RDS PostgreSQL 16.15 `contato-venda` da AWS em us-east-1, na Virgínia, criado em 05/11/2026 por `scripts/aws/criar_banco_rds.sh`). O código fala só Postgres, pelo psycopg 3 (`contato/db.py`, sem camada de compatibilidade desde a fase 3 do porte, 05/11/2026). Histórico: até a v0.2.1 eram dois arquivos SQLite, `~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`.
-2- O desenho tem **12 tabelas** e **3 visões**. Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). A migração 0015, de 12/12/2026, pôs na tabela `orgao` a coluna `nome_e_registro_da_receita_discordam`, a 0016, do mesmo dia, criou a tabela `cidades_que_compoem_cada_consorcio` (vazia), a 0017, do mesmo dia, pôs o valor `associacao_de_municipios` na lista fechada de `orgao.tipo`, e a 0018, do mesmo dia, pôs os dois valores do Portal Nacional (`contrato_de_rateio_no_portal` e `outro_contrato_no_portal`) na lista fechada de `cidades_que_compoem_cada_consorcio.de_onde_veio`. A 0019, do mesmo dia, criou a tabela `contrato_do_tribunal_de_contas_de_minas` (os contratos do arquivo do Tribunal de Contas de Minas). Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
+2- O desenho tem **13 tabelas** e **3 visões**. Desde a migração 0014, de 11/12/2026, cinco tabelas têm nome novo, e o nome antigo de cada uma responde como visão até a migração que as apaga (são mais 5 visões, no fim da seção 4). A migração 0015, de 12/12/2026, pôs na tabela `orgao` a coluna `nome_e_registro_da_receita_discordam`, a 0016, do mesmo dia, criou a tabela `cidades_que_compoem_cada_consorcio` (vazia), a 0017, do mesmo dia, pôs o valor `associacao_de_municipios` na lista fechada de `orgao.tipo`, e a 0018, do mesmo dia, pôs os dois valores do Portal Nacional (`contrato_de_rateio_no_portal` e `outro_contrato_no_portal`) na lista fechada de `cidades_que_compoem_cada_consorcio.de_onde_veio`. A 0019, do mesmo dia, criou a tabela `contrato_do_tribunal_de_contas_de_minas` (os contratos do arquivo do Tribunal de Contas de Minas). A 0021, do mesmo dia, criou a tabela `classificacao_do_contrato_potencial` (o que a leitura do objeto achou em cada contrato potencial). Em 11/12/2026 a migração 0012 apagou as 10 tabelas vazias do envio de mensagens, da venda e do Instagram, com a visão `gargalo` e os 3 gatilhos, e cada sistema cria a própria tabela quando for desenhado. Antes eram 37 tabelas.
 3- `municipio` e `orgao` guardam os lugares (a cidade e a prefeitura, a câmara, o SAAE). `pessoa` guarda quem trabalha num órgão ou, no partido, quem mora numa cidade.
 4- `forma_de_contato` guarda cada jeito de chegar em alguém: um e-mail, um telefone, um perfil de Instagram, um formulário. O dono de uma porta é um órgão (porta de equipe, como o atendimento) ou uma pessoa.
 5- `historico_de_execucao_dos_programas_com_custo_e_erro` guarda uma linha por rodada de job, com custo e erro. `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` e `schema_version` são do próprio banco. `publicacao` guarda cada compra, contrato e ata lidos das fontes, `progresso_da_leitura_por_data_e_fonte` guarda o registro de cada leitura, e `contrato_potencial` guarda a marca de produto de cada publicação.
@@ -523,6 +523,38 @@ INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, 
 VALUES ('pncp', '11111111000111-2-000045/2026', 'ouvidoria', 'ouvidoria', 'especifico', '2026-12-08T15:40:00-03:00');
 ```
 
+### `classificacao_do_contrato_potencial`
+
+**O que guarda:** o que a leitura do objeto achou em cada contrato potencial. Cada linha diz, para uma publicação, um produto e o termo pelo qual ela foi lida, se o objeto é o produto (`produto_nosso`), o produto como parte de um sistema maior (`modulo`), serviço feito por pessoas (`servico_de_pessoas`) ou outra coisa (`fora`), e se quem leu ficou em dúvida. Nasceu na migração 0021, em 12/12/2026, e a primeira carga são as respostas da passada grande dos agentes da assinatura (5.445 contratos, 7.609 linhas).
+
+- **Chave:** `fonte`, `chave_origem`, `produto` e `termo` (PK). O par `fonte` e `chave_origem` aponta para a tabela `publicacao` (FK), e a classificação some junto com a publicação apagada. A chave estrangeira não aponta para `contrato_potencial`, porque o recálculo dela apaga e regrava as linhas.
+- **A dúvida:** `em_duvida` igual a 1 quer dizer que quem leu não teve certeza, e `classificacao` guarda o palpite. A classificação final regrava a mesma linha com `em_duvida` igual a 0 (decisão 973 do registro do Escritório). Enquanto a dúvida existir, o órgão continua na lista alvo.
+- **Escreve:** a operação `classificacoes.gravar` da Lambda banco (`contato/classificacao_do_contrato.py`, `gravar`), até 500 itens por pedido, numa transação, com teto de 10 segundos por comando. O item que já existe é regravado, e o item sem publicação fica de fora e é contado. **Lê:** nenhum programa ainda. A lista de órgãos alvo (`contato/situacao.py`) é quem vai ler.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte da publicação lida | `pncp` | obrigatório, o mesmo valor da linha de `publicacao` |
+| `chave_origem` | TEXT | A chave da publicação lida dentro da fonte | `11111111000111-2-000321/2026` | obrigatório, e junto com a `fonte` é uma linha de `publicacao` |
+| `produto` | TEXT | O identificador do produto no catálogo | `rpps` | obrigatório, em letras minúsculas, números e sublinhado, com 2 caracteres ou mais |
+| `termo` | TEXT | O termo de busca pelo qual o contrato foi lido | `gestão previdenciária` | obrigatório, texto não vazio |
+| `classificacao` | TEXT | O que a leitura do objeto achou | `modulo` | `produto_nosso`, `modulo`, `servico_de_pessoas` ou `fora` |
+| `em_duvida` | INTEGER | Se quem leu ficou em dúvida | `0` | `1` em dúvida até a classificação final, `0` sem dúvida |
+| `motivo` | TEXT | O motivo curto que quem leu escreveu | `sistema de gestão inteiro conta como módulo` | texto, ou nulo |
+| `classificada_por` | TEXT | Quem classificou | `agente-haiku` | obrigatório, em letras minúsculas, números, hífen e sublinhado |
+| `classificada_em` | TEXT | Quando a linha foi gravada pela última vez | `2026-12-12T16:30:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, lido_em, atualizado_em)
+VALUES ('pncp', '11111111000111-2-000321/2026', 'contrato', '11111111000111', 'INSTITUTO DE PREVIDENCIA DE EXEMPLOPOLIS',
+        'Licença de sistema de gestão previdenciária com módulo de atendimento', '2026-12-08T15:40:00-03:00',
+        '2026-12-08T15:40:00-03:00');
+
+INSERT INTO classificacao_do_contrato_potencial (fonte, chave_origem, produto, termo, classificacao, em_duvida, motivo,
+                                                 classificada_por, classificada_em)
+VALUES ('pncp', '11111111000111-2-000321/2026', 'rpps', 'gestão previdenciária', 'modulo', 0,
+        'sistema de gestão inteiro conta como módulo', 'agente-haiku', '2026-12-12T16:30:00-03:00');
+```
+
 ### `contrato_do_tribunal_de_contas_de_minas`
 
 **O que guarda:** cada contrato que as 853 cidades de Minas declararam ao Tribunal de Contas de Minas (TCE-MG) e que o Tribunal publica em dadosabertos.tce.mg.gov.br, um pacote por ano. É a segunda fonte de contratos da base, ao lado do Portal Nacional (`publicacao`, fonte `pncp`). Nasceu na migração 0019, em 12/12/2026, com o nome na regra do Ramon de 09/12/2026 ("O nome da tabela tem que dizer, em linguagem humana e natural, do que se trata."). Todo contrato do arquivo entra, de qualquer assunto (Ramon, 10/12/2026: "É captar tudo e filtrar pelo que temos interesse. Vamos precisar dos outros contratos mais para frente."), e a comparação com o Portal fica escrita na própria linha.
@@ -961,6 +993,23 @@ O **DBeaver** (dbeaver.io) é gratuito e mostra o diagrama das ligações:
 4- As visões ficam na pasta "Views", e o editor de SQL (botão "SQL") roda as consultas da seção 6.
 
 Para o banco do partido, a URL é o segredo `partido.banco_url`, com o mesmo desenho. Até 05/11/2026 os dois bancos eram arquivos SQLite (`~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`), abertos pelo `sqlite3 -readonly` e pelo DB Browser for SQLite, e as consultas desta seção 6 usavam `date('now', '-3 hours')` e `julianday`.
+
+### 7.4 Os usuários do banco, o teto de conexões e os alarmes
+
+O banco da venda na nuvem é a instância `contato-venda` do RDS (PostgreSQL 16, 1 GB de memória, até 79 conexões ao mesmo tempo). Ele tem três papéis, lidos do catálogo `pg_roles` em 13/12/2026 pela operação `consulta.ler` da função do banco:
+
+1- `contato_admin` é o dono. Entra com senha, cria e muda tabela, e é o usuário da função da migração, que a publicação chama. Não tem teto de conexões, para a migração e o conserto entrarem mesmo com o banco cheio.
+2- `contato_lambda` é o usuário restrito. Entra com senha e só lê, insere e atualiza nas tabelas da carga. É o usuário da função `contato-venda-banco`, do contêiner das cargas diária e mensal e do dbt. Desde a mudança de 13/12/2026 ele tem teto de 10 conexões, posto pelo dono na operação `migrar` (`carga_mapa/permissoes.py`, `TETO_DE_CONEXOES`). O teto passa a valer na publicação que rodar essa operação, e até lá o papel segue sem teto. A nona conexão é recusada pelo Postgres com "too many connections for role", e a chamada que a pediu volta com erro.
+3- `contato_consulta` não entra com senha. É o papel só de leitura para o qual a `consulta.ler` troca dentro da transação, e por isso não abre conexão própria.
+
+Por que 8: de 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário das 06:00 e 1 da função), e a conta chega a 7 se o leitor de 15 minutos, o robô de histórico, o leitor de pregão e o relógio da comparação do Tribunal se cruzarem com o fluxo diário. Em 12/12/2026, entre 13:25 e 14:55, a carga feita à mão em oito cadeias de 500 linhas abriu 16 conexões, a memória livre caiu a 58 MB e o banco reiniciou às 14:56. Cada chamada simultânea acorda uma cópia da função, cada cópia abre uma conexão, e a cópia parada segura a conexão por alguns minutos. Por isso a carga feita à mão roda um lote por vez (`contato/um_lote_por_vez.py`).
+
+Os quatro alarmes do banco ficam em `carga_mapa/terraform/banco_alarmes.tf` e mandam e-mail pelo tópico `carga-mapa-alerta`, ao ligar e ao voltar ao normal:
+
+1- `carga-mapa-banco-cpu-alta`: CPU média de 25% ou mais em 3 de 4 períodos de 5 minutos.
+2- `carga-mapa-banco-conexoes-altas`: 12 conexões ou mais em 2 de 3 períodos de 5 minutos.
+3- `carga-mapa-banco-credito-de-cpu-baixo`: saldo de crédito de CPU abaixo de 100 (o máximo é 288).
+4- `carga-mapa-banco-memoria-baixa` (13/12/2026): memória livre abaixo de 50 MB por 10 minutos seguidos. Depois do reinício de 12/12/2026 a memória livre fica entre 119 e 153 MB. Antes dele o banco já vivia abaixo de 80 MB (273 dos 288 períodos de 5 minutos de 10/12/2026, com mínimo de 39 MB), e 80 MB tocaria quase todo dia nesse nível, por isso o limite ficou em 50 MB.
 
 ## 8. Como este documento se mantém certo
 

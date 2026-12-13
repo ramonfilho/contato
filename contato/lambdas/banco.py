@@ -104,6 +104,12 @@ As vinte e quatro operações:
    Compara uma fatia dos contratos do Tribunal ainda não comparados com os contratos do Portal (publicacao, fonte
    pncp) e grava o resultado em cada linha. O resultado traz as contagens (portal_tem, portal_nao_tem,
    orgao_sem_cnpj, mesmo_valor, mesmo_objeto) e proxima, que entra como depois_de.
+32- classificacoes.gravar: {"classificacoes": [...]}, o que a leitura do objeto achou em cada contrato potencial, até
+   500 por pedido, numa transação, com teto de 10 segundos por comando, na tabela classificacao_do_contrato_potencial
+   (migração 0021, contato/classificacao_do_contrato.py). Cada item traz fonte, chave_origem, produto, termo,
+   classificacao (produto_nosso, modulo, servico_de_pessoas ou fora), em_duvida, classificada_por e motivo. O item
+   que já existe é regravado, e é assim que a classificação final troca a dúvida. O resultado é
+   {"gravadas": n, "sem_publicacao": n}.
 """
 from __future__ import annotations
 
@@ -111,9 +117,24 @@ import re
 import sys
 import uuid
 
-from contato import (__version__, cidades_do_consorcio, compra_aberta, config, consulta_livre, contrato_potencial, db,
-                     medicao, orgao_sem_publicacao, orgao_vindo_do_contrato, prorrogacao, publicacao, registro, situacao,
-                     tce_mg)
+from contato import (
+    __version__,
+    cidades_do_consorcio,
+    classificacao_do_contrato,
+    compra_aberta,
+    config,
+    consulta_livre,
+    contrato_potencial,
+    db,
+    medicao,
+    orgao_sem_publicacao,
+    orgao_vindo_do_contrato,
+    prorrogacao,
+    publicacao,
+    registro,
+    situacao,
+    tce_mg,
+)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
@@ -124,7 +145,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
              "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
-             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal")
+             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -299,6 +320,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not {"contratos"} <= set(argumentos) <= {"contratos", "cidades_fechadas"}:
             raise EventoInvalido("contratos_do_tribunal.gravar recebe o campo contratos, e cidades_fechadas opcional")
         return tce_mg.gravar(con, argumentos["contratos"], argumentos.get("cidades_fechadas"))
+    if op == "classificacoes.gravar":
+        if set(argumentos) != {"classificacoes"}:
+            raise EventoInvalido("classificacoes.gravar recebe so o campo classificacoes")
+        return classificacao_do_contrato.gravar(con, argumentos["classificacoes"])
     if op == "contratos_do_tribunal.comparar_com_o_portal":
         if not set(argumentos) <= {"depois_de", "limite", "refazer"}:
             raise EventoInvalido("contratos_do_tribunal.comparar_com_o_portal recebe so depois_de, limite e refazer")

@@ -1,5 +1,5 @@
 # Os alarmes de carga do banco contato-venda (12/12/2026). Entrada: as métricas que o RDS já publica no CloudWatch sem
-# custo (CPUUtilization, DatabaseConnections e CPUCreditBalance). O que acontece: três alarmes comparam cada métrica com
+# custo (CPUUtilization, DatabaseConnections, CPUCreditBalance e, desde 13/12/2026, FreeableMemory). O que acontece: quatro alarmes comparam cada métrica com
 # o limite abaixo. Saída: e-mail pelo tópico do alerta (alerta.tf) quando um liga, e outro quando volta ao normal.
 #
 # O motivo: em 12/12/2026, das 14:47 às 15:01, o banco ficou sobrecarregado e às 14:58 fechou conexões, e nenhum aviso
@@ -15,8 +15,8 @@
 # alarme: ele liga com o saldo abaixo de 100, uns 30 minutos antes de a instância ficar sem fôlego, e a CPU sozinha
 # não mostraria isso, porque a média de 5 minutos do incidente nunca passou de 33%.
 #
-# Custo: 3 alarmes padrão do CloudWatch (de resolução de 5 minutos). A faixa gratuita cobre 10 alarmes, e esta pasta
-# já tem 5 dos leitores mais 3 destes. Os alarmes mandam para o mesmo tópico (aws_sns_topic.alerta), cuja
+# Custo: 4 alarmes padrão do CloudWatch (de resolução de 5 minutos). A faixa gratuita cobre 10 alarmes, e esta pasta
+# já tem 5 dos leitores mais 4 destes, 9 ao todo. Os alarmes mandam para o mesmo tópico (aws_sns_topic.alerta), cuja
 # política já aceita o CloudWatch para alarmes com o nome começando por var.prefixo.
 
 variable "banco_rds" {
@@ -80,6 +80,34 @@ resource "aws_cloudwatch_metric_alarm" "banco_credito_de_cpu_baixo" {
   period              = 300
   evaluation_periods  = 1
   threshold           = 100
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+  ok_actions          = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = var.banco_rds
+  }
+}
+
+# A memória livre abaixo de 50 MB por 10 minutos (13/12/2026). O banco tem 1 GB, e em 12/12/2026 a carga em oito
+# cadeias o levou a 58 MB livres e ao reinício das 14:56, sem aviso, porque nenhum dos três alarmes acima olha
+# memória. Depois do reinício a memória livre fica entre 119 e 153 MB (mínimo de cada período de 5 minutos, até
+# 13/12 às 10:30). O alarme usa o máximo de cada período: os dois períodos seguidos precisam ficar inteiros abaixo
+# do limite, que é 50 x 1024 x 1024 = 52.428.800 bytes, porque a métrica vem em bytes. Antes do reinício o banco já
+# vivia abaixo disso: 216 dos 288 períodos de 09/12, 273 de 10/12 (mínimo de 39 MB às 13:35), 138 de 11/12 e 98 de
+# 12/12 tiveram mínimo abaixo de 80 MB. O limite começou em 80 MB e subiu a 50 MB depois da medição, porque 80 MB
+# tocaria quase todo dia no nível anterior ao reinício. Em 50 MB o alarme liga só com a memória mais baixa que os 58 MB do incidente.
+resource "aws_cloudwatch_metric_alarm" "banco_memoria_baixa" {
+  alarm_name          = "${var.prefixo}-banco-memoria-baixa"
+  alarm_description   = "A memoria livre do banco contato-venda ficou abaixo de 50 MB por 10 minutos seguidos. Depois do reinicio de 12/12/2026: 119 a 153 MB. No incidente: 58 MB e reinicio."
+  namespace           = "AWS/RDS"
+  metric_name         = "FreeableMemory"
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  threshold           = 52428800
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]
