@@ -23,16 +23,26 @@ O que acontece:
 Saída: uma linha JSON com publicações lidas, marcas gravadas e as cadeias abertas.
 
 Uso: python analises/recalculo_marcas_em_ondas.py estado.json [--pistas 3] [--maximo 2000] [--para-em 120]
+
+Um lote por vez (13/12/2026): a opção --pistas só aceita 1, e cada chamada espera a vez na trava de
+contato/um_lote_por_vez.py, que vale também entre dois programas abertos no mesmo Mac. Em 12/12/2026 oito cadeias
+ao mesmo tempo levaram o banco a 16 conexões e ao reinício das 14:56. O texto acima que fala de vários
+trabalhadores, faixas paralelas ou pistas descreve a carga daquele dia, e hoje o programa anda uma chamada por vez.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from contato import um_lote_por_vez  # noqa: E402
 
 MIGRACAO = "carga-mapa-migracao"
 BANCO = "contato-venda-banco"
@@ -46,10 +56,11 @@ def invocar(pasta: Path, perfil: str, funcao: str, evento: dict, tempo: int) -> 
     nome = threading.get_ident()
     carga, resposta = pasta / f"p_{nome}.json", pasta / f"r_{nome}.json"
     carga.write_text(json.dumps(evento), encoding="utf-8")
-    r = subprocess.run(["aws", "lambda", "invoke", "--profile", perfil, "--region", "us-east-1", "--function-name",
-                        funcao, "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", str(tempo),
-                        "--payload", f"file://{carga}", str(resposta)],
-                       capture_output=True, text=True, timeout=tempo + 20, check=False)
+    with um_lote_por_vez.a_vez():  # um lote por vez no banco, neste programa e nos outros do mesmo Mac
+        r = subprocess.run(["aws", "lambda", "invoke", "--profile", perfil, "--region", "us-east-1",
+                            "--function-name", funcao, "--cli-binary-format", "raw-in-base64-out",
+                            "--cli-read-timeout", str(tempo), "--payload", f"file://{carga}", str(resposta)],
+                           capture_output=True, text=True, timeout=tempo + 20, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"invoke: {r.stderr.strip()[:200]}")
     dados = json.loads(resposta.read_text(encoding="utf-8"))
@@ -87,7 +98,7 @@ def chegou(chave: list[str], ate: list[str] | None, fontes: list[str]) -> bool:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("estado")
-    p.add_argument("--pistas", type=int, default=3)
+    p.add_argument("--pistas", type=um_lote_por_vez.um_so, default=1)
     p.add_argument("--maximo", type=int, default=2000)
     p.add_argument("--para-em", type=float, default=120)
     p.add_argument("--perfil", default="agentes")

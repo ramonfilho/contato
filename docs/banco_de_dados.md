@@ -994,6 +994,23 @@ O **DBeaver** (dbeaver.io) é gratuito e mostra o diagrama das ligações:
 
 Para o banco do partido, a URL é o segredo `partido.banco_url`, com o mesmo desenho. Até 05/11/2026 os dois bancos eram arquivos SQLite (`~/sistemas/venda/venda.db` e `~/sistemas/partido/partido.db`), abertos pelo `sqlite3 -readonly` e pelo DB Browser for SQLite, e as consultas desta seção 6 usavam `date('now', '-3 hours')` e `julianday`.
 
+### 7.4 Os usuários do banco, o teto de conexões e os alarmes
+
+O banco da venda na nuvem é a instância `contato-venda` do RDS (PostgreSQL 16, 1 GB de memória, até 79 conexões ao mesmo tempo). Ele tem três papéis, lidos do catálogo `pg_roles` em 13/12/2026 pela operação `consulta.ler` da função do banco:
+
+1- `contato_admin` é o dono. Entra com senha, cria e muda tabela, e é o usuário da função da migração, que a publicação chama. Não tem teto de conexões, para a migração e o conserto entrarem mesmo com o banco cheio.
+2- `contato_lambda` é o usuário restrito. Entra com senha e só lê, insere e atualiza nas tabelas da carga. É o usuário da função `contato-venda-banco`, do contêiner das cargas diária e mensal e do dbt. Desde a mudança de 13/12/2026 ele tem teto de 8 conexões, posto pelo dono na operação `migrar` (`carga_mapa/permissoes.py`, `TETO_DE_CONEXOES`). O teto passa a valer na publicação que rodar essa operação, e até lá o papel segue sem teto. A nona conexão é recusada pelo Postgres com "too many connections for role", e a chamada que a pediu volta com erro.
+3- `contato_consulta` não entra com senha. É o papel só de leitura para o qual a `consulta.ler` troca dentro da transação, e por isso não abre conexão própria.
+
+Por que 8: de 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário das 06:00 e 1 da função), e a conta chega a 7 se o leitor de 15 minutos, o robô de histórico, o leitor de pregão e o relógio da comparação do Tribunal se cruzarem com o fluxo diário. Em 12/12/2026, entre 13:25 e 14:55, a carga feita à mão em oito cadeias de 500 linhas abriu 16 conexões, a memória livre caiu a 58 MB e o banco reiniciou às 14:56. Cada chamada simultânea acorda uma cópia da função, cada cópia abre uma conexão, e a cópia parada segura a conexão por alguns minutos. Por isso a carga feita à mão roda um lote por vez (`contato/um_lote_por_vez.py`).
+
+Os quatro alarmes do banco ficam em `carga_mapa/terraform/banco_alarmes.tf` e mandam e-mail pelo tópico `carga-mapa-alerta`, ao ligar e ao voltar ao normal:
+
+1- `carga-mapa-banco-cpu-alta`: CPU média de 25% ou mais em 3 de 4 períodos de 5 minutos.
+2- `carga-mapa-banco-conexoes-altas`: 12 conexões ou mais em 2 de 3 períodos de 5 minutos.
+3- `carga-mapa-banco-credito-de-cpu-baixo`: saldo de crédito de CPU abaixo de 100 (o máximo é 288).
+4- `carga-mapa-banco-memoria-baixa` (13/12/2026): memória livre abaixo de 80 MB por 10 minutos seguidos. Depois do reinício de 12/12/2026 a memória livre fica entre 119 e 153 MB. Antes dele o banco já vivia abaixo de 80 MB (273 dos 288 períodos de 5 minutos de 10/12/2026, com mínimo de 39 MB), então este alarme volta a ligar se a memória descer de novo a esse nível.
+
 ## 8. Como este documento se mantém certo
 
 1- Toda tabela nova ou coluna nova entra numa migração nova (`contato/migrations/0002_<nome>.sql`), nunca editando a 0001 depois de existir dado. O conserto de 23/10 à tarde editou a 0001 direto porque o banco real ainda não tinha dado de negócio, e recriou o `venda.db` (runbook, banco do esquema antigo). Daqui em diante, com a primeira carga da 2.4, vale a migração nova.

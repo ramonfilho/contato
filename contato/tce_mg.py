@@ -51,7 +51,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from contato import db
+from contato import db, um_lote_por_vez
 
 FONTE = "tce_mg"
 TABELA = "contrato_do_tribunal_de_contas_de_minas"
@@ -654,7 +654,9 @@ def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int | None, 
 
 
 class DestinoLambda:
-    """Chama a função do banco pelo aws lambda invoke, com o perfil que só chama a função. Devolve o resultado."""
+    """Chama a função do banco pelo aws lambda invoke, com o perfil que só chama a função. Devolve o resultado.
+
+    Cada chamada espera a vez na trava de contato/um_lote_por_vez.py: a carga feita à mão roda um lote por vez."""
 
     def __init__(self, perfil: str = PERFIL, regiao: str = REGIAO, funcao: str = FUNCAO, pasta: Path | None = None):
         self.perfil, self.regiao, self.funcao = perfil, regiao, funcao
@@ -664,10 +666,11 @@ class DestinoLambda:
         carga = self.pasta / "pedido.json"
         resposta = self.pasta / "resposta.json"
         carga.write_text(json.dumps({"op": op, **argumentos}, ensure_ascii=False), encoding="utf-8")
-        r = subprocess.run(["aws", "lambda", "invoke", "--profile", self.perfil, "--region", self.regiao,
-                            "--function-name", self.funcao, "--cli-binary-format", "raw-in-base64-out",
-                            "--cli-read-timeout", "60", "--payload", f"file://{carga}", str(resposta)],
-                           capture_output=True, text=True, timeout=120, check=False)
+        with um_lote_por_vez.a_vez():
+            r = subprocess.run(["aws", "lambda", "invoke", "--profile", self.perfil, "--region", self.regiao,
+                                "--function-name", self.funcao, "--cli-binary-format", "raw-in-base64-out",
+                                "--cli-read-timeout", "60", "--payload", f"file://{carga}", str(resposta)],
+                               capture_output=True, text=True, timeout=120, check=False)
         if r.returncode != 0:
             raise RuntimeError(f"aws lambda invoke falhou: {r.stderr.strip()[:300]}")
         dados = json.loads(resposta.read_text(encoding="utf-8"))

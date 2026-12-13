@@ -2,7 +2,17 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
-## Sem tag, 12/12/2026 (branch tce-mg-fluxo-atras-de-variavel)
+## Sem tag, 13/12/2026 (branch banco-teto-conexoes-e-alarme-memoria)
+
+- A carga feita à mão roda um lote por vez: os quatro programas de ondas de `analises/` só aceitam 1 na opção de
+  paralelismo (nasciam em 6, 5 e 3) e cada chamada à função espera a vez na trava de arquivo de
+  `contato/um_lote_por_vez.py`, que vale também entre dois programas no mesmo Mac. Em 12/12/2026 oito cadeias ao mesmo
+  tempo levaram o banco a 16 conexões, 58 MB livres e ao reinício das 14:56.
+- O usuário `contato_lambda` (o da função do banco, do contêiner das cargas e do dbt) ganha teto de 8 conexões no
+  próprio banco, posto pela operação `migrar` da função da migração (`carga_mapa/permissoes.py`, `TETO_DE_CONEXOES`).
+  A rotina agendada usou até 4 conexões de 29/11 a 13/12/2026. O teto só vale depois da publicação.
+- O banco ganha o quarto alarme, `carga-mapa-banco-memoria-baixa`: memória livre abaixo de 80 MB por 10 minutos
+  (`carga_mapa/terraform/banco_alarmes.tf`). Os três que existiam olham CPU, conexões e crédito de CPU.
 
 - O fluxo `tcemg` do Airflow sem servidor só é criado com a variável `fluxo_tce_mg_ligado` em `true`
   (`carga_mapa/terraform/variables.tf`), e ela nasce em `false`. As publicações das PRs 98 e 100 pararam no
