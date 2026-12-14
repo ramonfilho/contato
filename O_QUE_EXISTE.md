@@ -368,7 +368,7 @@ função entrega ao Bedrock só o papel do lote. O pedido e a parada do trabalho
 subir o teto dos serviços (linha dos tetos acima), e a pasta só é publicada depois disso. O código é o
 `carga_mapa/lote_modelo.py`, com os testes em `tests/test_lote_modelo.py`.
 
-**A leitura diária pelo modelo da nuvem (13/12/2026, desligada).** É o passo 3 do desenho da classificação (decisões
+**A leitura diária pelo modelo da nuvem (13/12/2026, ligada no código desde o PR de 13/12/2026).** É o passo 3 do desenho da classificação (decisões
 986 e 987: "Revisar tudo." e "Se os contratos são diários, a análise é diária."). Entrada: o relógio de hora em hora
 do `carga_mapa/terraform/leitura_do_modelo.tf`, que chama a função `carga-mapa-leitura-do-modelo`
 (`carga_mapa/leitura_do_modelo.py`), fora da VPC e na imagem do laço. O que acontece: com um trabalho em curso no
@@ -382,8 +382,8 @@ do teto e com 100 linhas ou mais, ela pede o trabalho à função do lote. Saíd
 `classificacao_do_contrato_potencial` com a origem `modelo_da_nuvem` e a versão do critério. A resposta fora do
 formato e a linha com erro entram como dúvida, e o par que já tem resposta com a mesma versão nunca é lido de novo
 nem regravado. O par que uma pessoa respondeu com o modelo forte (origem `pessoa_com_modelo_forte`) também nunca é
-lido de novo nem regravado, nem quando a versão do critério muda. A leitura nasce desligada pela variável `leitura_do_modelo_ligada` de
-`carga_mapa/terraform/variables.tf`: o relógio fica parado e a função recusa a rodada do relógio. O teste de 100
+lido de novo nem regravado, nem quando a versão do critério muda. A leitura nasceu desligada e o PR de 13/12/2026 trocou o padrão da variável `leitura_do_modelo_ligada` de
+`carga_mapa/terraform/variables.tf` para true (modo direto, rota anthropic, Haiku 5.5, e a segunda leitura pelo Fable 5.2 no mesmo relógio). Com a variável em false o relógio fica parado e a função recusa a rodada do relógio. O teste de 100
 contratos é a chamada à mão com `{"op": "roda", "teste": true}`, que roda com a leitura desligada e grava as respostas
 de verdade. A chamada à mão também aceita um teto próprio só para aquela rodada, com
 `{"op": "roda", "teto_desta_rodada_em_dolares": 4.5}`: o valor acima do limite duro de US$ 5,00, zero, negativo ou que
@@ -394,9 +394,9 @@ mão dentro de 300 segundos não pedem dois lotes. O modelo lê o contrato e a c
 contrato com a mesma resposta (ponto 26, item c). Os testes ficam em `tests/test_leitura_do_modelo.py` (sem nuvem e sem modelo) e em
 `tests/test_classificacao_pelo_modelo.py` (Postgres de teste).
 
-**O modo direto da leitura diária (13/12/2026, desligado).** A função `carga-mapa-leitura-do-modelo` tem dois modos,
+**O modo direto da leitura diária (13/12/2026, padrão desde o PR de 13/12/2026).** A função `carga-mapa-leitura-do-modelo` tem dois modos,
 pela variável `leitura_do_modelo_modo` de `carga_mapa/terraform/variables.tf` (`CARGA_LEITURA_MODO` na função): `lote`,
-que é o padrão e o descrito acima, e `direto`. Entrada do modo direto: a primeira página da fila dos pares sem
+que é o descrito acima, e `direto`, o padrão desde 13/12/2026. Entrada do modo direto: a primeira página da fila dos pares sem
 resposta (até 500 pares). O que acontece: a função chama o modelo um par por chamada, sem esperar juntar 100, com o
 mesmo texto do critério e o mesmo texto por par do lote, e grava as respostas pela mesma operação
 `classificacoes.gravar_do_modelo`, de 25 em 25. A resposta fora do formato entra como dúvida, e o par cuja chamada
@@ -442,8 +442,8 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   O que o modelo forte decide entra no banco com o nome dele e a origem `modelo_forte`, e o que ele também devolve como
   dúvida continua dúvida e é o que chega à pessoa. As operações são `classificacoes.duvidas_para_o_modelo_forte` e
   `classificacoes.gravar_do_modelo_forte`, e o ensaio com `"leitura": "segunda"` relê as dúvidas sem gravar e conta
-  quantas o modelo forte resolveria. Ela anda no relógio da leitura diária, que nasce desligado
-  (`leitura_do_modelo_ligada`). O lote da Anthropic, pela metade do preço, não foi construído. Testes em
+  quantas o modelo forte resolveria. Ela anda no relógio da leitura diária, que o PR de 13/12/2026 liga
+  (`leitura_do_modelo_ligada = true`). O lote da Anthropic, pela metade do preço, não foi construído. Testes em
   `tests/test_segunda_leitura.py`.
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar

@@ -462,8 +462,8 @@ def test_as_categorias_sao_as_do_criterio_e_o_teto_e_o_do_lote():
     assert "TETO_EM_DOLARES =" not in fonte and "lote_modelo.TETO_EM_DOLARES" in fonte
 
 
-def test_o_terraform_nasce_desligado_e_a_imagem_leva_o_arquivo():
-    assert re.search(r'variable "leitura_do_modelo_ligada" \{[^}]*default\s*=\s*false', VARIAVEIS, re.DOTALL)
+def test_o_terraform_nasce_ligado_e_a_imagem_leva_o_arquivo():
+    assert re.search(r'variable "leitura_do_modelo_ligada" \{[^}]*default\s*=\s*true', VARIAVEIS, re.DOTALL)
     assert re.search(r'variable "leitura_do_modelo_pares_por_rodada" \{[^}]*default\s*=\s*0', VARIAVEIS, re.DOTALL)
     assert 'state                        = var.leitura_do_modelo_ligada ? "ENABLED" : "DISABLED"' in TERRAFORM
     assert "CARGA_LEITURA_DO_MODELO_LIGADA = tostring(var.leitura_do_modelo_ligada)" in TERRAFORM
