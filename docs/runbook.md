@@ -461,3 +461,34 @@ soma em `direto_no_dia`. A passada à mão não gasta os US$ 2,00 do relógio, e
 relógio mais o teto próprio da passada à mão (as passadas à mão do mesmo dia somam no mesmo gasto, então vale o maior
 teto usado, até US$ 45,00). O evento `{"op": "segunda_leitura"}` sem teto próprio soma no gasto do relógio.
 
+A segunda leitura do relógio vai pelo lote da Anthropic (`carga_mapa/segunda_em_lote.py`). O relógio de hora em hora
+envia as dúvidas da fila num lote e colhe as respostas numa rodada seguinte, quando o lote acabou. O resumo da
+rodada, no campo `segunda_leitura` do log da função, diz `lotes_enviados`, `lotes_colhidos`, `lotes_pendentes` e
+`lotes_abandonados`, e a colheita traz `custo_medido_em_dolares`, `custo_medido_por_duvida_em_dolares` e
+`pares_que_leram_do_cache`. O lote pendente fica em `modelo/entrada/leitura-diaria/segunda_leitura_em_lote.json` no
+bucket, no campo `lote` (com o id `msgbatch_...`). O envio que ficou sem resposta fica no campo `enviando`, e a
+rodada seguinte procura o lote dele na lista da Anthropic antes de enviar outro. O custo reservado de cada lote soma
+em `relogio_no_dia`, e o que o lote custou de fato não devolve nada ao teto do dia. O erro do lote (envio recusado,
+consulta que falha, lote deixado depois de 30 horas) sobe como erro da função e liga o alarme dela. A chamada à mão
+`{"op": "segunda_leitura"}` continua direta, e ela não lê o par que está num lote pendente.
+
+O lote mínimo. A rodada só envia o lote quando a fila tem pelo menos 5 dúvidas (`LOTE_MINIMO`, calculado no
+`carga_mapa/segunda_em_lote.py`). Palavras do Ramon, 14/12/2026: "Eu precisaria que cada dúvida custasse no máximo 5
+centavos." e "Cinco, pode segurar a dúvida para se juntar às outras." O critério é gravado no cache por um pedido do
+lote e lido pelos outros, então a dúvida sozinha paga a gravação inteira: US$ 0,015582 (8,41 centavos). Com 4
+dúvidas cada uma custa US$ 0,009460 (5,11 centavos) e com 5 custa US$ 0,009051 (4,89 centavos), abaixo do teto de
+US$ 0,009259 (5 centavos a R$ 5,40 por dólar). Com menos de 5 dúvidas a rodada responde `"envio": "espera_juntar"`
+dentro de `enviado`, e o resumo diz `duvidas_esperando_juntar` e `lote_minimo`. Não há prazo de espera nem erro: as
+dúvidas ficam na fila até juntar 5, e a rotina das 08:45 manda para a planilha só o que o modelo forte já leu e
+devolveu como dúvida. Quando o que sobra do teto do dia paga menos de 5 dúvidas, a rodada responde `parou_no_teto` e
+o lote sai no dia seguinte. Para mudar o teto por dúvida ou o câmbio, troque `TETO_POR_DUVIDA_EM_CENTAVOS_DE_REAL`
+ou `REAIS_POR_DOLAR` no módulo: o `LOTE_MINIMO` é recalculado na carga do módulo, e o teste
+`tests/test_segunda_em_lote.py` fixa o valor de hoje.
+
+Para enviar ou colher o lote sem esperar a virada da hora, chame a função com o evento do relógio, `{"op": "roda"}`.
+A função não distingue essa chamada da do relógio: ela faz a leitura diária e depois o passo do lote, e soma o custo
+reservado no mesmo `relogio_no_dia`. A primeira chamada envia o lote (com 5 dúvidas ou mais na fila e teto no dia), e
+uma chamada depois que o lote acabou colhe. Use `--cli-read-timeout 330`, para a linha de comando não repetir o
+pedido sozinha, e não chame nos minutos da rodada do relógio: duas rodadas ao mesmo tempo podem ler o estado sem
+lote e enviar cada uma o seu.
+
