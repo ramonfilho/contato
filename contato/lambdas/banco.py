@@ -136,6 +136,10 @@ As vinte e quatro operações:
 39- classificacoes.gravar_do_modelo_forte: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo
    forte, no formato da operação 34. Só troca a linha que ainda está na fila da operação 38, e grava o modelo em
    classificada_por e a origem modelo_forte (contato/classificacao_do_contrato.py, gravar_do_modelo_forte).
+40- classificacoes.lidas_pelo_modelo_forte: {"limite": n}, opcional, até 100. Só lê: a amostra do ensaio em lote
+   (carga_mapa/ensaio_em_lote.py), com os pares que o modelo forte já leu na versão vigente, na proporção real entre
+   os que ele resolveu e os que ele deixou em dúvida, na ordem do md5 da chave, com a resposta do banco e a régua
+   (contato/classificacao_do_contrato.py, lidas_pelo_modelo_forte).
 """
 from __future__ import annotations
 
@@ -175,7 +179,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar",
              "classificacoes.sem_resposta", "classificacoes.gravar_do_modelo",
              "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas", "classificacoes.com_resposta",
-             "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte")
+             "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte",
+             "classificacoes.lidas_pelo_modelo_forte")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -379,6 +384,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("classificacoes.gravar_do_modelo_forte recebe so versao_do_criterio e respostas")
         return classificacao_do_contrato.gravar_do_modelo_forte(con, argumentos["versao_do_criterio"],
                                                                 argumentos["respostas"])
+    if op == "classificacoes.lidas_pelo_modelo_forte":
+        # Só lê: a amostra do ensaio em lote, com o que o modelo forte já respondeu.
+        if not set(argumentos) <= {"limite"}:
+            raise EventoInvalido("classificacoes.lidas_pelo_modelo_forte recebe so limite, opcional")
+        return classificacao_do_contrato.lidas_pelo_modelo_forte(con, limite=argumentos.get("limite"))
     if op == "classificacoes.duvidas_abertas":
         if not set(argumentos) <= {"limite", "depois_de"}:
             raise EventoInvalido("classificacoes.duvidas_abertas recebe so limite e depois_de, os dois opcionais")

@@ -515,3 +515,61 @@ def gravar_do_modelo_forte(con: db.Conexao, versao: Any, respostas: Any, *, agor
                 ja_tinham += 1
     return {"gravadas": gravadas, "em_duvida": em_duvida, "resolvidas": gravadas - em_duvida,
             "ja_tinham_resposta": ja_tinham, "sem_publicacao": 0, "versao_do_criterio": versao}
+
+
+# ---------- o ensaio em lote: a amostra do que o modelo forte já leu (14/12/2026) ----------
+# Palavras do Ramon, 14/12/2026: "Eu precisaria que cada dúvida custasse no máximo 5 centavos" e "1.6, Pode testar. E
+# manter a parte fixa da pergunta em cache também é uma ótima opção." Entrada: os pares que o modelo forte já leu na
+# versão vigente do critério (origem ORIGEM_DO_MODELO_FORTE), os que ele resolveu e os que ele deixou em dúvida. O que
+# acontece: a amostra sai na proporção real entre os dois grupos e, dentro de cada grupo, na ordem do md5 da chave, que
+# não muda de um pedido para o outro. Saída: a amostra que o ensaio (carga_mapa/ensaio_em_lote.py) relê com outro
+# modelo, com a resposta do banco e a régua de cada produto. Só lê. O par que uma pessoa já respondeu trocou de origem
+# e não entra.
+_DE_ONDE_O_MODELO_FORTE_LEU = (
+    "FROM classificacao_do_contrato_potencial c JOIN publicacao p ON p.fonte = c.fonte "
+    "AND p.chave_origem = c.chave_origem WHERE c.versao_do_criterio = %(versao)s::text "
+    f"AND c.origem = '{ORIGEM_DO_MODELO_FORTE}'")
+_LIDAS_PELO_MODELO_FORTE = (
+    "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.em_duvida, c.origem, c.classificada_por, "
+    f"p.etapa, p.orgao, LEFT(p.objeto, %(corte)s::integer) AS objeto {_DE_ONDE_O_MODELO_FORTE_LEU} "
+    "AND c.em_duvida = %(em_duvida)s::integer "
+    "ORDER BY md5(c.fonte || '|' || c.chave_origem || '|' || c.produto || '|' || c.termo), c.fonte, c.chave_origem, "
+    "c.produto, c.termo LIMIT %(limite)s::integer")
+_CONTA_LIDAS_PELO_MODELO_FORTE = (f"SELECT c.em_duvida AS em_duvida, COUNT(*) AS total {_DE_ONDE_O_MODELO_FORTE_LEU} "
+                                  "GROUP BY c.em_duvida")
+
+
+def cotas_da_amostra(resolvidas: int, em_duvida: int, limite: int) -> tuple[int, int]:
+    """Quantos pares resolvidos e quantos em dúvida entram numa amostra de até limite pares, na proporção dos dois
+    grupos. Com 418 resolvidos e 283 em dúvida, a amostra de 100 leva 60 e 40."""
+    total = resolvidas + em_duvida
+    if total <= limite:
+        return resolvidas, em_duvida
+    das_resolvidas = min(resolvidas, (2 * limite * resolvidas + total) // (2 * total))
+    das_duvidas = min(em_duvida, limite - das_resolvidas)
+    return min(resolvidas, limite - das_duvidas), das_duvidas
+
+
+def lidas_pelo_modelo_forte(con: db.Conexao, *, limite: Any = None) -> dict:
+    """A amostra do ensaio em lote: até AMOSTRA_MAXIMA pares que o modelo forte já leu, na proporção real entre os
+    resolvidos e os que continuam em dúvida, sempre os mesmos. Só lê."""
+    limite = AMOSTRA_MAXIMA if limite is None else limite
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= AMOSTRA_MAXIMA:
+        raise PedidoInvalido(f"limite tem de ser um numero de 1 a {AMOSTRA_MAXIMA}")
+    valores = {"versao": criterio_da_classificacao.VERSAO, "corte": OBJETO_PARA_O_MODELO}
+    with db.escrever(con):  # só lê: a transação existe para o teto de tempo valer só aqui
+        con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
+        conta = {int(linha["em_duvida"]): int(linha["total"])
+                 for linha in con.execute(_CONTA_LIDAS_PELO_MODELO_FORTE, valores).fetchall()}
+        resolvidas, em_duvida = conta.get(0, 0), conta.get(1, 0)
+        das_resolvidas, das_duvidas = cotas_da_amostra(resolvidas, em_duvida, limite)
+        linhas = []
+        for marca, cota in ((0, das_resolvidas), (1, das_duvidas)):
+            if cota:
+                linhas.extend(con.execute(_LIDAS_PELO_MODELO_FORTE,
+                                          {**valores, "em_duvida": marca, "limite": cota}).fetchall())
+    pares, regua = _pares_com_a_resposta_do_banco(linhas)
+    return {"versao_do_criterio": criterio_da_classificacao.VERSAO, "criterio": criterio_da_classificacao.TEXTO,
+            "lidas_pelo_modelo_forte": resolvidas + em_duvida, "resolvidas": resolvidas, "em_duvida": em_duvida,
+            "amostra": {"resolvidas": das_resolvidas, "em_duvida": das_duvidas}, "pares": pares,
+            "regua_por_produto": regua}

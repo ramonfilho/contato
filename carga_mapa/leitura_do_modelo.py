@@ -150,6 +150,7 @@ CHAVE_DO_ENSAIO = f"{lote_modelo.PASTA_ENTRADA}{PASTA}/ensaio.json"
 CAMPOS_DO_ENSAIO = frozenset({"op", "modo", "rota", "pares", "leitura", CAMPO_DO_TETO})
 # A segunda leitura (13/12/2026): o modelo forte lê uma vez cada par que ficou em dúvida, pela rota da Anthropic.
 OP_DA_SEGUNDA_LEITURA = "segunda_leitura"
+OP_DO_ENSAIO_EM_LOTE = "ensaio_em_lote"  # carga_mapa/ensaio_em_lote.py, despachado na entrada da função
 PRIMEIRA, SEGUNDA = "primeira", "segunda"  # o campo leitura do ensaio
 TETO_DA_SEGUNDA_LEITURA_EM_DOLARES = 2.0  # por dia, somado antes de cada chamada
 CAMPO_DO_DIA = "direto_no_dia"  # o gasto do dia da leitura direta e, na segunda leitura, o da chamada com teto próprio
@@ -935,9 +936,18 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     ritmo = Ritmo(resta=(lambda: falta() / 1000) if callable(falta)
                   else (lambda: TRAVA_EM_SEGUNDOS - (time.monotonic() - comeco)))
     try:
-        resposta = roda_as_duas(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
-                                _lote(cliente, cfg.funcao_lote), evento.agora_brasilia(),
-                                _chama(lambda servico: boto3.client(servico, config=sem_repetir), cfg), ritmo)
+        if ev.get("op") == OP_DO_ENSAIO_EM_LOTE:
+            # Operação à parte (14/12/2026): não passa pela leitura de todo dia nem pela segunda leitura.
+            from carga_mapa import ensaio_em_lote
+
+            resposta = ensaio_em_lote.roda(
+                ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
+                ensaio_em_lote.cliente_da_anthropic(lambda servico: boto3.client(servico, config=sem_repetir), cfg),
+                evento.agora_brasilia())
+        else:
+            resposta = roda_as_duas(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
+                                    _lote(cliente, cfg.funcao_lote), evento.agora_brasilia(),
+                                    _chama(lambda servico: boto3.client(servico, config=sem_repetir), cfg), ritmo)
     except Exception as erro:
         _log({"ok": False, "leitura": "parou_com_erro", "erro": f"{type(erro).__name__}: {erro}"[:800]})
         raise
