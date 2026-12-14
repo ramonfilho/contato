@@ -2,6 +2,35 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch leitor-lento-contratos-2026-12-14)
+
+- Nasce o leitor lento dos contratos antigos (`carga_mapa/leitor_lento.py`, a função
+  `carga-mapa-leitor-lento-contratos`, uma rodada por hora). Ele lê a lista de contratos do Portal de 01/01/2022 até a
+  véspera da janela de 365 dias do leitor de 15 minutos, um dia por vez, do mais velho para o mais novo, com até 20
+  páginas de 500 contratos por rodada e 5 segundos de pausa entre um pedido e o seguinte. O ponto de parada (o dia e
+  a página) fica no S3, em `estado/pncp_leitor_lento_contratos.json`. A gravação usa o mesmo caminho da leitura de
+  todo dia: o arquivo bruto, a tabela `publicacao` com a etapa contrato e o registro de leitura da lista `contrato`.
+- O leitor lento para na primeira recusa do Portal (HTTP 403, HTTP 429 ou página no lugar do JSON), sem nova
+  tentativa, e a rodada seguinte continua do dia e da página em que esta parou. A pausa dobra a cada recusa (de 5 até
+  60 segundos, sem cair sozinha), e da segunda recusa seguida em diante ele pula rodadas (1, 3, 7, 15 e no máximo
+  23). A queda de rede e o erro 5xx param a rodada sem contar como recusa.
+- Os leitores do Portal passam a dizer quando estão pedindo (`carga_mapa/vez.py`). O leitor de 15 minutos e o de
+  hora em hora gravam no S3, em `estado/portal_em_uso/`, a hora em que a rodada começou, a hora em que terminou e o
+  intervalo do relógio (variável nova `CARGA_INTERVALO_S`). O que eles leem do Portal não mudou. O leitor lento
+  confere esses arquivos antes de cada pedido e só pede com os dois parados e a mais de 90 segundos da rodada
+  seguinte de cada um. Ele também pergunta ao banco se a leitura diária das assinaturas (`carga_pncp_assinatura`)
+  está rodando, e fica parado das 6 às 12 horas de Brasília, que é a faixa da varredura diária, da reserva e da
+  conferência de prorrogação.
+- A dúvida da classificação do contrato publicado antes de 10/12/2025 não entra mais na fila do modelo forte, nem na
+  leitura direta nem no envio em lote (`O_MODELO_FORTE_LE`, em `contato/classificacao_do_contrato.py`). O filtro de
+  palavras e o modelo barato continuam lendo esses contratos, dentro do teto diário que já existe, e a dúvida fica
+  aberta na aba dos órgãos com potencial. A leitura dos últimos 12 meses não mudou. A contagem das dúvidas ganhou o
+  campo `antigas_fora_do_modelo_forte`, para a fila não parecer parada.
+- Chaves novas no Terraform: `leitor_lento_contratos_ligado` (ligada), `paginas_leitor_lento_contratos` (20),
+  `horario_leitor_lento_contratos` (uma rodada por hora) e `horas_paradas_leitor_lento_contratos` (das 6 às 12).
+  Quando o período termina o leitor grava `terminou_em` e não pede mais nada. Nenhuma migração entrou, e nada foi
+  publicado nem pedido ao Portal por este ramo.
+
 ## Sem tag, 14/12/2026 (branch orgaos-com-potencial-na-planilha)
 
 - Os órgãos com potencial de compra passam a sair todo dia na aba "Órgãos com potencial" da planilha do Google das

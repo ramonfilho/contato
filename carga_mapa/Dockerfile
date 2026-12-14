@@ -9,7 +9,7 @@
 
 # ---------- alvo laco: as funções Lambda do laço, da reserva do PNCP, do lote do modelo e da leitura diária pelo modelo, com as rotas da chamada direta, o ensaio em lote e a segunda leitura em lote (só biblioteca padrão e o boto3 da base) ----------
 FROM public.ecr.aws/lambda/python:3.13 AS laco
-COPY __init__.py armazem.py compra.py duvidas.py evento.py ensaio_em_lote.py segunda_em_lote.py fontes.py laco.py planilha_das_duvidas.py orgaos_com_potencial.py leitura_do_modelo.py lote_modelo.py rota_do_modelo.py pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}/carga_mapa/
+COPY __init__.py armazem.py compra.py duvidas.py evento.py ensaio_em_lote.py segunda_em_lote.py fontes.py laco.py vez.py leitor_lento.py planilha_das_duvidas.py orgaos_com_potencial.py leitura_do_modelo.py lote_modelo.py rota_do_modelo.py pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}/carga_mapa/
 CMD ["carga_mapa.laco.handler"]
 
 # ---------- alvo fontes: o contêiner do Fargate, com o pacote contato, esta pasta e o dbt ----------
@@ -25,6 +25,6 @@ COPY --from=contato contato /app/contato_repo/contato
 COPY --from=contato instancias /app/contato_repo/instancias
 COPY --from=contato scripts/aws/requisitos_lambda.txt /app/requisitos.txt
 RUN pip install --no-cache-dir -r /app/requisitos.txt dbt-postgres
-COPY __init__.py armazem.py compra.py evento.py fontes.py laco.py pncp.py publicacao.py receita_nuvem.py receita_spark.py /app/carga_mapa/
+COPY __init__.py armazem.py compra.py evento.py fontes.py laco.py vez.py pncp.py publicacao.py receita_nuvem.py receita_spark.py /app/carga_mapa/
 COPY dbt /app/dbt
 CMD ["python", "-m", "carga_mapa.fontes", "ibge"]

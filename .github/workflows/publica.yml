@@ -318,7 +318,7 @@ jobs:
             echo "## Publicação ${{ steps.etiqueta.outputs.valor }}"
             echo
             echo '```'
-            for funcao in laco-pncp reserva-pncp historico-contratos conferencia-prorrogacao leitor-pregao-concorrencia-inexigibilidade; do
+            for funcao in laco-pncp reserva-pncp historico-contratos conferencia-prorrogacao leitor-pregao-concorrencia-inexigibilidade leitor-lento-contratos; do
               aws lambda get-function --function-name "${PREFIXO}-${funcao}" \
                 --query '[Configuration.FunctionName, Code.ImageUri, Configuration.LastUpdateStatus]' --output text
             done

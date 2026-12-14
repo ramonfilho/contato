@@ -52,6 +52,9 @@ O que acontece:
    itens 1 a 7, com um cursor e uma linha do registro de leitura por modalidade, e grava só o arquivo bruto e a
    tabela publicacao: nada vira o evento compra.aberta. A dispensa (8) continua só
    neste laço, e os dois leitores nunca leem a mesma modalidade nem gravam o mesmo cursor.
+11- desde 14/12/2026 a entrada deste laço e a do leitor de hora em hora gravam a vez do Portal (vez.py): a hora em que
+   a rodada começou, a hora em que terminou e o intervalo do relógio. O leitor lento dos contratos antigos
+   (leitor_lento.py) lê esse registro antes de cada pedido e só pede com os dois parados. Nada muda no que este laço lê.
 Saída: uma linha de JSON no log por modalidade, com páginas lidas, itens novos, compras abertas, eventos enviados,
 publicações gravadas no banco, o atraso da fonte (agora menos a hora do item mais novo que o PNCP mostrou) e, quando a
 releitura rodou, o resumo dela em "releitura". Erro do PNCP ou da Lambda banco não mexe no cursor e faz a função
@@ -73,7 +76,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 
 from carga_mapa import armazem as arm
-from carga_mapa import compra, evento, pncp, publicacao
+from carga_mapa import compra, evento, pncp, publicacao, vez
 
 # A função para de pedir página quando faltam 120 s, ou um quinto do tempo dela quando ela tem menos de 10 minutos. Um
 # pedido ao PNCP leva até 108 s no pior caso (três tentativas de 30 s com esperas de 6 e 12 s, pncp.py), e a margem de
@@ -84,6 +87,18 @@ MARGEM_MS = 120_000
 def margem_ms(contexto: object) -> int:
     restante = getattr(contexto, "get_remaining_time_in_millis", None)
     return MARGEM_MS if restante is None else min(MARGEM_MS, restante() // 5)
+
+
+def limite_da_funcao_s(contexto: object) -> int:
+    """O tempo máximo desta rodada na nuvem, lido no começo dela. Sem o contexto da Lambda vale 900 s, o maior limite."""
+    restante = getattr(contexto, "get_remaining_time_in_millis", None)
+    return 900 if restante is None else restante() // 1000 + 1
+
+
+def intervalo_do_ambiente(ambiente: Mapping[str, str] = os.environ) -> int | None:
+    """De quantos em quantos segundos o relógio chama este leitor (CARGA_INTERVALO_S). Vazio é relógio sem intervalo fixo."""
+    valor = ambiente.get("CARGA_INTERVALO_S", "").strip()
+    return int(valor) if valor.isdigit() and int(valor) > 0 else None
 
 
 @dataclass(frozen=True)
@@ -631,9 +646,14 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
         return True if restante is None else restante() > max(margem, MARGEM_CONTRATOS_MS)
 
-    resultado = rodar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), evento.agora_brasilia(),
-                      tem_tempo, banco=banco, cliente_contratos=pncp.cliente_contratos(),
-                      tem_tempo_contratos=tem_tempo_contratos)
+    armazem = arm.ArmazemS3(cfg.balde)
+    # A vez do Portal (vez.py, 14/12/2026): a rodada deixa escrito quando começou e quando terminou, e o leitor lento
+    # dos contratos antigos só pede fora dela e longe da rodada seguinte. O registro que falha não derruba a rodada.
+    with vez.do_leitor(armazem, vez.LEITOR_DE_15_MINUTOS, evento.agora_brasilia, limite_da_funcao_s(contexto),
+                       intervalo_do_ambiente()):
+        resultado = rodar(cfg, pncp.Cliente(), armazem, boto3.client("events"), evento.agora_brasilia(),
+                          tem_tempo, banco=banco, cliente_contratos=pncp.cliente_contratos(),
+                          tem_tempo_contratos=tem_tempo_contratos)
     if resultado["erros"]:
         print(json.dumps({"laco": "pncp", "erros": resultado["erros"]}, ensure_ascii=False), file=sys.stderr, flush=True)
         raise RuntimeError("; ".join(resultado["erros"]))
@@ -841,8 +861,11 @@ def handler_outras_modalidades(evento_aws: object = None, contexto: object = Non
         return True if restante is None else restante() > margem
 
     banco = publicacao.BancoLambda(boto3.client("lambda"), cfg.funcao_banco, marcar=cfg.grava_marca)
-    resultado = rodar_outras_modalidades(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"),
-                                         evento.agora_brasilia(), tem_tempo, banco)
+    armazem = arm.ArmazemS3(cfg.balde)
+    with vez.do_leitor(armazem, LEITOR_OUTRAS, evento.agora_brasilia, limite_da_funcao_s(contexto),
+                       intervalo_do_ambiente()):  # a vez do Portal, como no leitor de 15 minutos
+        resultado = rodar_outras_modalidades(cfg, pncp.Cliente(), armazem, boto3.client("events"),
+                                             evento.agora_brasilia(), tem_tempo, banco)
     if resultado["erros"]:
         print(json.dumps({"leitor": LEITOR_OUTRAS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)

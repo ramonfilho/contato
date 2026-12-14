@@ -262,6 +262,10 @@ class BancoLambda:
     def ler_leituras(self, fonte: str, lista: str, desde: str) -> list[dict]:
         return list(self._pedir({"op": "leituras.ler", "fonte": fonte, "lista": lista, "desde": desde})["leituras"])
 
+    def consultar(self, sql: str) -> dict:
+        """Uma consulta só de leitura pela operação consulta.ler da Lambda banco. Devolve colunas e linhas."""
+        return self._pedir({"op": "consulta.ler", "sql": sql})
+
 
 class BancoMemoria:
     """O banco do teste e da rodada local: guarda as publicações e o registro em dicionários, com a mesma contagem."""

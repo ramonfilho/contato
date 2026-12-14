@@ -66,11 +66,16 @@ _ABERTAS = (
     "ORDER BY c.fonte, c.chave_origem, c.produto, c.termo LIMIT %(limite)s::integer"
 )
 # A conta das dúvidas abertas para a pessoa e, ao lado, a das que ela já devolveu como dúvida e não saem mais.
-_TOTAL = (f"SELECT COUNT(*) FILTER (WHERE origem = '{ORIGEM_DO_MODELO_FORTE}') AS abertas, "
-          "COUNT(*) FILTER (WHERE origem = %(pessoa)s::text) AS devolvidas, "
-          f"COUNT(*) FILTER (WHERE origem IS DISTINCT FROM '{ORIGEM_DO_MODELO_FORTE}' "
-          "AND origem IS DISTINCT FROM %(pessoa)s::text) AS esperam "
-          "FROM classificacao_do_contrato_potencial WHERE em_duvida = 1")
+# Desde 14/12/2026 a dúvida do contrato antigo (o que o leitor lento traz) não espera o modelo forte, e é contada à
+# parte em antigas, para a fila do modelo forte não parecer parada por causa dela.
+_SEM_SEGUNDA_LEITURA = (f"c.origem IS DISTINCT FROM '{ORIGEM_DO_MODELO_FORTE}' "
+                        "AND c.origem IS DISTINCT FROM %(pessoa)s::text")
+_TOTAL = (f"SELECT COUNT(*) FILTER (WHERE c.origem = '{ORIGEM_DO_MODELO_FORTE}') AS abertas, "
+          "COUNT(*) FILTER (WHERE c.origem = %(pessoa)s::text) AS devolvidas, "
+          f"COUNT(*) FILTER (WHERE {_SEM_SEGUNDA_LEITURA} AND {classificacao_do_contrato.O_MODELO_FORTE_LE}) AS esperam, "
+          f"COUNT(*) FILTER (WHERE {_SEM_SEGUNDA_LEITURA} AND NOT {classificacao_do_contrato.O_MODELO_FORTE_LE}) "
+          "AS antigas FROM classificacao_do_contrato_potencial c "
+          "LEFT JOIN publicacao p ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem WHERE c.em_duvida = 1")
 _ANTERIORES = (
     "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.em_duvida, c.motivo, c.classificada_por, "
     "c.classificada_em, c.versao_do_criterio, c.origem "
@@ -139,6 +144,7 @@ def abertas(con: db.Conexao, limite: Any = None, depois_de: Any = None) -> dict:
     conta = con.execute(_TOTAL, {"pessoa": ORIGEM_DA_PESSOA}).fetchone()
     return {"duvidas": duvidas, "total": int(conta["abertas"]), "devolvidas_como_duvida": int(conta["devolvidas"]),
             "esperam_o_modelo_forte": int(conta["esperam"]),
+            "antigas_fora_do_modelo_forte": int(conta["antigas"]),
             "proxima": [ultima[campo] for campo in ("fonte", "chave_origem", "produto", "termo")] if ultima else None,
             "versao_do_criterio": criterio_da_classificacao.VERSAO,
             "texto_do_criterio": criterio_da_classificacao.TEXTO}
