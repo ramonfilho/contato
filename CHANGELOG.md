@@ -19,6 +19,15 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   resumo, sem derrubar a tarefa. Na Receita a falha continua falha, porque a carga dela usa o CNPJ da prefeitura que
   vem do Siconfi do dia.
 - O runbook ganhou a seção "Rodar o fluxo diário de novo, à mão".
+- O leitor das assinaturas dos editais do Portal (`carga_pncp_assinatura`) ganhou teto de 50 minutos por rodada
+  (`--teto-minutos`, `pncp_assinatura.TETO_DA_RODADA_S`). A consulta das compras para de pedir aos 35 minutos e a
+  leitura das prefeituras aos 50, o job fecha com sucesso e o resumo diz o que ficou para a rodada seguinte
+  (`parou_no_teto`, `janelas_para_a_proxima`, `prefeituras_para_a_proxima`). Em 13/12/2026 a tarefa foi derrubada
+  duas vezes pelo teto de 1 hora do Airflow sem servidor, sem fechar. A prefeitura já gravada não é baixada de novo.
+- A consulta das compras tenta cada pedido 3 vezes em vez de 6, com os mesmos 60 s por tentativa
+  (`TENTATIVAS_DA_CONSULTA`). Os pedidos do edital continuam com 6. A janela sem resposta custava de 7 a 14 minutos.
+- O `tests/test_carga_mapa.py` ganhou uma guarda: o executor padrão do `fontes.rodar` é trocado em todo teste do
+  arquivo, e o teste que esquecer o executor falso para em vez de subir comando de verdade.
 
 ## Sem tag, 14/12/2026 (branch contador-do-relogio-2026-12-14)
 

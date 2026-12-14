@@ -72,3 +72,47 @@ def test_partido_pula_o_job(novo_banco_url, tmp_path, capsys):
     con = db.conectar("partido", banco)
     assert tuple(con.execute("SELECT job, estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro").fetchone()) == ("carga_pncp_assinatura", "ok", 0)
     con.close()
+
+
+# ---------- o teto de 50 minutos da rodada (13/12/2026: a tarefa foi morta pelo serviço com 1 hora, 2 vezes) ----------
+
+def test_job_passa_o_teto_de_50_minutos_por_padrao_e_o_zero_tira_o_teto(pasta_dados, novo_banco_url, monkeypatch):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+    vistos = []
+
+    def levantar(con, instancia, variavel, **kwargs):
+        vistos.append(kwargs["teto_s"])
+        return {"pessoas": 0, "portas_email": 0}
+
+    monkeypatch.setattr(p, "levantar", levantar)
+    base_argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "3"]
+    assert carga_pncp_assinatura.main(base_argv) == 0
+    assert carga_pncp_assinatura.main(base_argv + ["--teto-minutos", "0"]) == 0
+    assert carga_pncp_assinatura.main(base_argv + ["--teto-minutos", "12.5"]) == 0
+    assert vistos == [3000.0, 0.0, 750.0]
+
+
+def test_job_que_bate_no_teto_fecha_com_sucesso_e_o_resumo_diz_o_que_ficou(pasta_dados, novo_banco_url, capsys):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+    agora = [0.0]
+
+    def relogio():  # cada leitura do relógio anda 1 hora: o prazo vence antes do primeiro pedido
+        agora[0] += 3600.0
+        return agora[0]
+
+    pedidos = []
+
+    def abrir(url, limite_s, maximo_bytes):
+        pedidos.append(url)
+        raise AssertionError("o job pediu ao Portal depois do teto")
+
+    rede, _ = _rede(abrir, relogio=relogio)
+    argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "21", "--modalidades", "6,4",
+            "--sem-modelo"]
+    assert carga_pncp_assinatura.main(argv, rede=rede) == 0
+    saida = capsys.readouterr().out
+    assert '"parou_no_teto": true' in saida and '"janelas_para_a_proxima": 6' in saida and pedidos == []
+    con = db.conectar("venda", banco)
+    assert con.execute("SELECT estado FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_pncp_assinatura' "
+                       "ORDER BY id DESC LIMIT 1").fetchone()[0] == "ok"
+    con.close()

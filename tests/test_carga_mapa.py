@@ -517,6 +517,25 @@ def test_config_do_ambiente():
 
 # ---------- a varredura das fontes ----------
 
+@pytest.fixture(autouse=True)
+def _rodar_nunca_sobe_comando_de_verdade(monkeypatch):
+    """O padrão do parâmetro executar do fontes.rodar é o subprocess.call, preso na definição da função. Em 14/12/2026
+    um teste chamou o fontes.main sem trocar o rodar, e os comandos subiram de verdade, com a rede e com o endereço do
+    banco que a máquina tinha no Keychain. Com esta troca, todo teste deste arquivo que esquecer o executar falso para
+    na hora, sem subir processo."""
+    def proibido(comando):
+        raise AssertionError(f"o teste subiria um comando de verdade: {' '.join(comando)}")
+
+    padroes = fontes.rodar.__defaults__
+    assert padroes[-1] is fontes.subprocess.call
+    monkeypatch.setattr(fontes.rodar, "__defaults__", padroes[:-1] + (proibido,))
+
+
+def test_a_guarda_dos_testes_troca_o_executor_padrao_da_varredura(tmp_path):
+    with pytest.raises(AssertionError, match="comando de verdade"):
+        fontes.rodar("ibge", str(tmp_path), None, date(2026, 12, 14), ufs=("MG",))
+
+
 def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert len(fontes.UFS) == 27 and len(set(fontes.UFS)) == 27
     lista = fontes.comandos("ibge", "/d", date(2026, 11, 13))

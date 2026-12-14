@@ -16,6 +16,9 @@
 # 17/11/2026 nesta mesma tarefa: o leitor gastou 893 s na consulta das compras de 45 dias e 4,44 s por prefeitura (200
 # em 888 s), então 300 prefeituras levam perto de 37 minutos. A prefeitura já lida não gasta o teto, e a rodada do dia
 # seguinte continua de onde esta parou. O dbt não espera o leitor, porque as tabelas derivadas são visões.
+# Desde 14/12/2026 o leitor tem teto próprio de 50 minutos (--teto-minutos, o padrão do job): ao chegar nele o job para
+# de pedir ao Portal, fecha com sucesso e deixa o resto para a rodada seguinte. Sem o teto, o serviço derrubava a tarefa
+# com 1 hora, como nas duas tentativas de 13/12/2026, quando três janelas da consulta ficaram sem resposta do Portal.
 # O leitor do portal da prefeitura (contato.jobs.carga_portal_prefeitura) saiu deste fluxo em 17/11/2026. Na prova do
 # mesmo dia, 22 de 100 portais recusaram o pedido vindo da nuvem (HTTP 403), e o site que recusa fica marcado em meta e
 # não é tentado de novo. Fora da rodada diária, as prefeituras ainda não tentadas ficam guardadas para a prova das

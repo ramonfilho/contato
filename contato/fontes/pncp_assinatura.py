@@ -70,6 +70,14 @@ TENTATIVAS = 6
 ESPERA_BASE_S = 2.0
 ESPERA_TETO_S = 60.0
 TEMPO_LIMITE_S = 60.0
+# A consulta das compras tenta cada pedido 3 vezes, com a mesma espera de 60 s por tentativa. Com 6, a janela que o
+# Portal não respondia custava de 7 a 14 minutos, e em 13/12/2026 três delas levaram a tarefa ao teto de 1 hora.
+TENTATIVAS_DA_CONSULTA = 3
+# O teto da rodada, em segundos, que o job passa a levantar(). O Airflow sem servidor derruba a tarefa com 1 hora, sem
+# deixar o job fechar. Com o teto, a rodada para de pedir aos 50 minutos, fecha com sucesso e deixa o resto para a
+# rodada seguinte. A consulta das compras pode gastar até 70% dele (35 minutos), e o que sobra é das prefeituras.
+TETO_DA_RODADA_S = 50 * 60.0
+PARTE_DA_CONSULTA = 0.7
 HTTP_DE_NOVO = {408, 425, 429, 500, 502, 503, 504}
 # o ssl.SSLError entra porque a conexão TLS pode cair no meio da leitura do corpo (SSLEOFError), depois do urlopen
 ERROS_DE_REDE = (ConnectionError, TimeoutError, socket.timeout, urllib.error.URLError, http.client.HTTPException,
@@ -158,6 +166,10 @@ def _ler_json(corpo: bytes) -> Any:
     return json.loads(corpo) if corpo.strip() else None
 
 
+class TetoDeTempo(RuntimeError):
+    """O prazo da rede passou (Rede.prazo). Nenhum pedido novo sai, e quem chamou fecha a rodada com o que já tem."""
+
+
 @dataclass
 class Rede:
     """O cliente HTTP do leitor. Nos testes, `abrir` e `dormir` são trocados por funções falsas e nada vai à rede."""
@@ -174,9 +186,17 @@ class Rede:
     tentativas_extra: int = 0
     falhas: int = 0
     erros: dict[str, int] = field(default_factory=dict)
+    relogio: Callable[[], float] = time.monotonic
+    prazo: float | None = None  # o instante do relógio a partir do qual nenhuma tentativa nova sai (TetoDeTempo)
 
-    def pedir(self, url: str, *, maximo_bytes: int | None = None, ler: Callable[[bytes], Any] | None = None) -> Resposta:
-        """Devolve a resposta e quantas tentativas ela levou. Levanta FalhaDeRede quando todas caem.
+    def fora_do_prazo(self) -> bool:
+        return self.prazo is not None and self.relogio() >= self.prazo
+
+    def pedir(self, url: str, *, maximo_bytes: int | None = None, ler: Callable[[bytes], Any] | None = None,
+              tentativas: int | None = None) -> Resposta:
+        """Devolve a resposta e quantas tentativas ela levou. Levanta FalhaDeRede quando todas caem. `tentativas` baixa
+        o número de tentativas só deste pedido. Com o prazo vencido, levanta TetoDeTempo antes de cada tentativa, então
+        o que passa do prazo é no máximo uma tentativa que já estava no ar.
 
         Tenta de novo em queda de conexão (connection reset, fim de conexão sem resposta, tempo esgotado, corpo cortado,
         TLS que cai no meio do corpo), em HTTP 408, 425, 429 e 5xx, e quando `ler` não consegue ler o corpo (JSON cortado
@@ -185,7 +205,10 @@ class Rede:
             self.dormir(self.pausa_s)
         self.pedidos += 1
         ultimo: BaseException | None = None
-        for n in range(1, self.tentativas + 1):
+        limite = min(self.tentativas, tentativas) if tentativas else self.tentativas
+        for n in range(1, limite + 1):
+            if self.fora_do_prazo():
+                raise TetoDeTempo(url)
             try:
                 status, corpo = self.abrir(url, self.limite_s, maximo_bytes)
                 dado = ler(corpo) if ler else None
@@ -203,14 +226,14 @@ class Rede:
                 ultimo = erro
             nome = type(ultimo).__name__
             self.erros[nome] = self.erros.get(nome, 0) + 1
-            if n < self.tentativas:
+            if n < limite:
                 self.dormir(espera(n, self.espera_base_s, self.espera_teto_s, self.sorteio))
-        self.tentativas_extra += self.tentativas - 1
+        self.tentativas_extra += limite - 1
         self.falhas += 1
-        raise FalhaDeRede(url, self.tentativas, ultimo)
+        raise FalhaDeRede(url, limite, ultimo)
 
-    def json(self, url: str) -> Resposta:
-        return self.pedir(url, ler=_ler_json)
+    def json(self, url: str, *, tentativas: int | None = None) -> Resposta:
+        return self.pedir(url, ler=_ler_json, tentativas=tentativas)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -228,12 +251,14 @@ def url_consulta(inicio: date, fim: date, modalidade: int, uf: str, pagina: int,
 
 @dataclass
 class Coleta:
-    """O que a consulta trouxe: as compras por numeroControlePNCP, as janelas lidas e as perdidas."""
+    """O que a consulta trouxe: as compras por numeroControlePNCP, as janelas lidas, as perdidas e as que o teto de
+    tempo deixou para a rodada seguinte."""
 
     compras: dict[str, dict] = field(default_factory=dict)
     janelas_lidas: int = 0
     janelas_partidas: int = 0
     perdas: list[tuple[str, str, int]] = field(default_factory=list)  # (início, fim, modalidade)
+    para_a_proxima: int = 0  # janelas que não foram pedidas, ou ficaram pela metade, porque o prazo da rede venceu
 
 
 def janelas(inicio: date, fim: date, dias: int) -> list[tuple[date, date]]:
@@ -249,7 +274,7 @@ def janelas(inicio: date, fim: date, dias: int) -> list[tuple[date, date]]:
 def _ler_janela(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str) -> list[dict]:
     itens, pagina = [], 1
     while True:
-        dado = rede.json(url_consulta(inicio, fim, modalidade, uf, pagina)).dado or {}
+        dado = rede.json(url_consulta(inicio, fim, modalidade, uf, pagina), tentativas=TENTATIVAS_DA_CONSULTA).dado or {}
         itens += dado.get("data") or []
         if pagina >= int(dado.get("totalPaginas") or 0):
             return itens
@@ -259,13 +284,19 @@ def _ler_janela(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str) -
 def consultar(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str, *, fatia_dias: int = 7,
               coleta: Coleta | None = None) -> Coleta:
     """Lê as compras publicadas entre início e fim. A janela que cai depois de todas as tentativas é partida ao meio,
-    até 1 dia, e a de 1 dia que cai entra em `perdas`."""
+    até 1 dia, e a de 1 dia que cai entra em `perdas`. Com o prazo da rede vencido (Rede.prazo), a consulta para: a
+    janela em que parou e as que faltavam são contadas em `para_a_proxima`, e as compras já lidas continuam valendo."""
     coleta = coleta or Coleta()
     pendentes = list(reversed(janelas(inicio, fim, fatia_dias)))
     while pendentes:
         de, ate = pendentes.pop()
         try:
             itens = _ler_janela(rede, de, ate, modalidade, uf)
+        except TetoDeTempo:
+            coleta.para_a_proxima += len(pendentes) + 1
+            LOG.warning("PNCP: o teto de tempo parou a consulta da modalidade %s em %s: %s janelas ficam para a proxima "
+                        "rodada", modalidade, de, len(pendentes) + 1)
+            return coleta
         except FalhaDeRede as erro:
             dias = (ate - de).days + 1
             if dias == 1:
@@ -1196,29 +1227,53 @@ def levantar(
     uso: UsoModelo | None = None,
     ler_texto: Callable[[bytes], str] = texto_do_arquivo,
     modelo: Callable[..., list[Assinatura]] = assinaturas_pelo_modelo,
+    teto_s: float = 0.0,
 ) -> dict[str, Any]:
     """Consulta as compras da UF, baixa o edital mais recente de cada prefeitura do banco, lê as assinaturas e grava.
     `max_orgaos` conta só as prefeituras baixadas nesta rodada: a já lida numa rodada anterior não gasta a cota. A
     prefeitura que ficou sem pessoa numa rodada anterior é tentada por último (comum.fila), e a que fica sem pessoa
-    nesta rodada ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte."""
+    nesta rodada ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte.
+
+    `teto_s` é o tempo da rodada inteira (0 não põe teto). A consulta das compras para de pedir em PARTE_DA_CONSULTA
+    dele, e a leitura das prefeituras no fim dele. Nos dois casos a rodada fecha normalmente, e o resumo diz o que
+    ficou para a seguinte (parou_no_teto, janelas_para_a_proxima, prefeituras_para_a_proxima). Nada se perde com o
+    corte: cada prefeitura é gravada assim que é lida, a já lida não é baixada de novo (ja_lido), e a consulta das
+    compras é refeita todo dia de qualquer jeito, porque é ela que traz as compras novas."""
     rede = rede or Rede(pausa_s=0.3)
     uso = uso if uso is not None else UsoModelo()
+    comeco = rede.relogio()
     alvo = prefeituras(con, uf)
     cidades_uf = frozenset(comum.sem_acento(cidade) for cidade in alvo.values())
     coleta = Coleta()
+    if teto_s:
+        rede.prazo = comeco + teto_s * PARTE_DA_CONSULTA
     for modalidade in modalidades:
         consultar(rede, inicio, fim, int(modalidade), uf, fatia_dias=fatia_dias, coleta=coleta)
+    if teto_s:
+        rede.prazo = comeco + teto_s
     por_orgao = mais_recentes(coleta.compras.values(), set(alvo))
     contagem: dict[str, Any] = {
         "prefeituras_no_banco": len(alvo), "compras_lidas": len(coleta.compras), "prefeituras_com_compra": len(por_orgao),
         "janelas_partidas": coleta.janelas_partidas, "janelas_perdidas": len(coleta.perdas), "orgaos_lidos": 0,
         "ja_lidos": 0, "sem_edital": 0, "falha_rede": 0, "por_regra": 0, "pelo_modelo": 0, "sem_assinatura": 0,
         "pessoas": 0, "portas_email": 0, "portas_de_outra_origem": 0, "emails_pulados": {}, "bytes_baixados": 0,
-        "do_fim_da_fila": 0,
+        "do_fim_da_fila": 0, "parou_no_teto": coleta.para_a_proxima > 0,
+        "janelas_para_a_proxima": coleta.para_a_proxima, "prefeituras_para_a_proxima": 0,
     }
     tentativas = comum.tentativas_sem_pessoa(con, CHAVE_META)
-    for cnpj in comum.fila(por_orgao, tentativas):
+    fila = list(comum.fila(por_orgao, tentativas))
+
+    def para_no_teto(posicao: int) -> None:
+        contagem["parou_no_teto"] = True
+        contagem["prefeituras_para_a_proxima"] = len(fila) - posicao
+        LOG.warning("PNCP: o teto de tempo parou a leitura na prefeitura %s de %s: o resto fica para a proxima rodada",
+                    posicao + 1, len(fila))
+
+    for posicao, cnpj in enumerate(fila):
         if max_orgaos and contagem["orgaos_lidos"] >= max_orgaos:
+            break
+        if rede.fora_do_prazo():
+            para_no_teto(posicao)
             break
         compras = por_orgao[cnpj]
         primeira = compras[0]
@@ -1229,6 +1284,11 @@ def levantar(
         contagem["do_fim_da_fila"] += cnpj in tentativas
         try:
             edital = baixar_edital(rede, cnpj, compras, ler_texto=ler_texto)
+        except TetoDeTempo:  # o prazo venceu no meio desta prefeitura: ela não conta e não ganha motivo de falha
+            contagem["orgaos_lidos"] -= 1
+            contagem["do_fim_da_fila"] -= cnpj in tentativas
+            para_no_teto(posicao)
+            break
         except (FalhaDeRede, urllib.error.HTTPError) as erro:
             LOG.warning("%s (%s): edital nao veio: %s", alvo[cnpj], cnpj, erro)
             contagem["falha_rede"] += 1
