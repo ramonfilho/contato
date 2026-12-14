@@ -1,6 +1,8 @@
 """O job do leitor de assinaturas: python -m contato.jobs.carga_pncp_assinatura, com a rede e o modelo simulados."""
 import json
 
+import pytest
+
 from contato import db
 from contato.fontes import pncp_assinatura as p
 from contato.jobs import carga_fontes, carga_pncp_assinatura
@@ -94,7 +96,7 @@ def test_job_passa_o_teto_de_50_minutos_por_padrao_e_o_zero_tira_o_teto(pasta_da
     assert vistos == [3000.0, 0.0, 750.0]
 
 
-def test_job_que_bate_no_teto_fecha_com_sucesso_e_o_resumo_diz_o_que_ficou(pasta_dados, novo_banco_url, capsys):
+def test_job_que_bate_no_teto_fecha_o_historico_ok_diz_o_que_ficou_e_sai_com_o_codigo_da_sobra(pasta_dados, novo_banco_url, capsys):
     banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     agora = [0.0]
 
@@ -111,7 +113,7 @@ def test_job_que_bate_no_teto_fecha_com_sucesso_e_o_resumo_diz_o_que_ficou(pasta
     rede, _ = _rede(abrir, relogio=relogio)
     argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "21", "--modalidades", "6,4",
             "--sem-modelo"]
-    assert carga_pncp_assinatura.main(argv, rede=rede) == 0
+    assert carga_pncp_assinatura.main(argv, rede=rede) == carga_pncp_assinatura.CODIGO_COM_SOBRA == 75
     saida = capsys.readouterr().out
     assert '"parou_no_teto": true' in saida and '"janelas_para_a_proxima": 6' in saida and pedidos == []
     con = db.conectar("venda", banco)
@@ -136,8 +138,10 @@ def test_job_com_o_portal_recusando_fecha_sem_insistir_e_o_resumo_diz_quantas_ja
     rede, esperas = _rede(abrir)
     argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "21", "--modalidades", "6,4",
             "--sem-modelo"]
-    assert carga_pncp_assinatura.main(argv, rede=rede) == 0
-    saida = capsys.readouterr().out
+    assert carga_pncp_assinatura.main(argv, rede=rede) == carga_pncp_assinatura.CODIGO_COM_SOBRA  # o e-mail de aviso sai
+    lido = capsys.readouterr()
+    saida = lido.out
+    assert "saída 75, porque a rodada deixou 6 janela(s) da consulta para a próxima (portal_recusou true)" in lido.err
     assert len(pedidos) == 1 and esperas == []  # um pedido recusado, nenhuma nova tentativa
     assert '"portal_recusou": true' in saida and '"janelas_para_a_proxima": 6' in saida and '"janelas_perdidas": 0' in saida
     assert '"pausa_da_proxima_consulta_s": 2.0' in saida and '"parou_no_teto": false' in saida
@@ -145,3 +149,40 @@ def test_job_com_o_portal_recusando_fecha_sem_insistir_e_o_resumo_diz_quantas_ja
     estado = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s",
                          (p.CHAVE_DA_CONSULTA,)).fetchone()[0]
     assert len(json.loads(estado)["pendentes"]) == 6
+
+
+# ---------- o código de saída que avisa da sobra (14/12/2026, decisão 1014 do registro do Escritório) ----------
+
+@pytest.mark.parametrize("resumo, codigo", [
+    ({"janelas_para_a_proxima": 0, "portal_recusou": False}, 0),
+    ({"janelas_para_a_proxima": 16, "portal_recusou": True}, 75),  # a carga das 13:33 de 14/12/2026
+    ({"janelas_para_a_proxima": 6, "portal_recusou": False}, 75),  # o teto de tempo, sem recusa
+    ({"janelas_para_a_proxima": 0, "portal_recusou": True}, 75),   # a recusa na leitura do edital, sem janela pendente
+    ({"janelas_para_a_proxima": 0, "portal_recusou": False, "prefeituras_para_a_proxima": 40}, 0),
+    ({}, 0),  # o resumo sem os dois campos não vira aviso
+])
+def test_o_codigo_de_saida_e_75_so_quando_sobra_janela_ou_o_portal_recusa(pasta_dados, novo_banco_url, monkeypatch, capsys,
+                                                                         resumo, codigo):
+    """A tarefa da nuvem que para com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro. O código vem
+    depois de tudo: o resumo já saiu, o levantamento já pôs as portas em ordem e a linha do histórico já fechou ok."""
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+    monkeypatch.setattr(p, "levantar", lambda con, instancia, variavel, **kwargs: {"pessoas": 2, "portas_email": 1, **resumo})
+    argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "3"]
+    assert carga_pncp_assinatura.main(argv) == codigo
+    lido = capsys.readouterr()
+    assert "[carga_pncp_assinatura] venda 2026-10-18..2026-10-20: {" in lido.out and "[carga_pncp_assinatura] ok em" in lido.out
+    assert ("saída 75" in lido.err) == (codigo == 75)
+    con = db.conectar("venda", banco)
+    assert tuple(con.execute("SELECT estado, itens, erro FROM historico_de_execucao_dos_programas_com_custo_e_erro "
+                             "WHERE job = 'carga_pncp_assinatura' ORDER BY id DESC LIMIT 1").fetchone()) == ("ok", 3, None)
+    con.close()
+
+
+def test_o_job_que_cai_com_excecao_continua_saindo_com_1_e_nao_com_o_codigo_da_sobra(pasta_dados, novo_banco_url, monkeypatch):
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+
+    def levantar(con, instancia, variavel, **kwargs):
+        raise RuntimeError("o banco caiu no meio")
+
+    monkeypatch.setattr(p, "levantar", levantar)
+    assert carga_pncp_assinatura.main(["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "3"]) == 1

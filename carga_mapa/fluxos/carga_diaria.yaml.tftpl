@@ -9,15 +9,21 @@
 # leitor das assinaturas e o dbt já liam. Nesse dia o servidor do IBGE ficou sem conexão, a tarefa ibge falhou e a
 # execução inteira terminou FAILED por uma tabela que não tinha mudado. Nenhuma tarefa deste fluxo pede nada ao IBGE.
 # Toda tarefa tem uma nova tentativa (retries: 1, 5 minutos depois, o retry_delay padrão do serviço): em 13/11/2026
-# a tarefa do Sul falhou uma vez ao baixar a imagem do ECR e passou na segunda.
+# a tarefa do Sul falhou uma vez ao baixar a imagem do ECR e passou na segunda. A exceção é a carga_pncp_assinatura, com
+# retries: 0 desde 14/12/2026 (entrada 1016 do registro): depois de uma recusa do Portal a leitura não volta a pedir.
 # O leitor das assinaturas dos editais do PNCP roda depois do diário da AMM. Ele é um job do pacote contato e entra
 # direto no comando, porque o carga_mapa.fontes só conhece as fontes de download. O --max-orgaos sai da prova de
 # 17/11/2026 nesta mesma tarefa: o leitor gastou 893 s na consulta das compras de 45 dias e 4,44 s por prefeitura (200
 # em 888 s), então 300 prefeituras levam perto de 37 minutos. A prefeitura já lida não gasta o teto, e a rodada do dia
 # seguinte continua de onde esta parou. O dbt não espera o leitor, porque as tabelas derivadas são visões.
 # Desde 14/12/2026 o leitor tem teto próprio de 50 minutos (--teto-minutos, o padrão do job): ao chegar nele o job para
-# de pedir ao Portal, fecha com sucesso e deixa o resto para a rodada seguinte. Sem o teto, o serviço derrubava a tarefa
+# de pedir ao Portal, grava o que leu e deixa o resto para a rodada seguinte. Sem o teto, o serviço derrubava a tarefa
 # com 1 hora, como nas duas tentativas de 13/12/2026, quando três janelas da consulta ficaram sem resposta do Portal.
+# No mesmo dia o leitor passou a sair com o código 75 quando o resumo traz janela da consulta para a próxima rodada ou
+# recusa do Portal, com tudo gravado: o contêiner que para com código diferente de 0 vira e-mail pela regra
+# tarefa_parou_com_erro (alerta.tf). Esta tarefa não tem nova tentativa (retries: 0): as janelas que ficaram esperam a
+# carga seguinte, a execução aparece como falha no dia da recusa e saem 2 e-mails (o do contêiner e o da regra
+# fluxo_falhou). O dbt e as outras tarefas não dependem do leitor e rodam do mesmo jeito.
 # O leitor do portal da prefeitura (contato.jobs.carga_portal_prefeitura) saiu deste fluxo em 17/11/2026. Na prova do
 # mesmo dia, 22 de 100 portais recusaram o pedido vindo da nuvem (HTTP 403), e o site que recusa fica marcado em meta e
 # não é tentado de novo. Fora da rodada diária, as prefeituras ainda não tentadas ficam guardadas para a prova das
@@ -155,7 +161,7 @@ carga_mapa_diaria:
       cluster: ${cluster}
       task_definition: ${tarefa}
       launch_type: FARGATE
-      retries: 1
+      retries: 0
       overrides:
         containerOverrides:
           - name: fontes

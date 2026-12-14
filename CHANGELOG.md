@@ -2,6 +2,24 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch saida-com-sobra-assinaturas-2026-12-14)
+
+- O leitor das assinaturas dos editais do Portal (`contato/jobs/carga_pncp_assinatura.py`) passa a sair com o código 75
+  quando o resumo da rodada traz `janelas_para_a_proxima` acima de 0 ou `portal_recusou` verdadeiro (decisão 1014 do
+  registro do Escritório). Antes do código ele grava tudo, escreve o resumo e fecha a linha do histórico como ok. A
+  rodada sem sobra continua saindo com 0, e o job que cai com exceção continua saindo com 1.
+- O aviso usa o que já existia: o contêiner que para com código diferente de 0 vira e-mail pela regra
+  `tarefa_parou_com_erro`, pelo tópico `carga-mapa-alerta`. Nenhum recurso, regra ou permissão nova. Na carga das 13:33
+  de 14/12/2026 a leitura leu 5.086 compras, levou uma recusa 429 às 13:52:01 e fechou com `janelas_para_a_proxima` 16,
+  com a tarefa em SUCCESS e sem aviso nenhum.
+- A leitura não mudou (pausas, janelas e retomada). O que muda é o que o fluxo diário faz com o código: a tarefa
+  não tem nova tentativa (`retries: 0`, entrada 1016 do registro): depois de uma recusa a leitura não volta ao Portal e
+  as janelas ficam para a carga seguinte. A execução aparece como falha no dia da recusa, com 2 e-mails (o do
+  contêiner e o da regra `fluxo_falhou`).
+- O dbt e as outras tarefas do fluxo não dependem do leitor, e o teste novo de `tests/test_carga_mapa.py` segura isso.
+  O arquivo do fluxo (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`) mudou no comentário e no `retries` da tarefa `carga_pncp_assinatura`, que passou de 1 para 0.
+- Custo: nenhum. Não há recurso novo, e o e-mail sai pelo tópico que já existia.
+
 ## Sem tag, 14/12/2026 (branch leitor-lento-log-e-vez-2026-12-14)
 
 - O leitor lento dos contratos antigos passa a escrever no próprio grupo de log. Na primeira rodada do relógio, em
