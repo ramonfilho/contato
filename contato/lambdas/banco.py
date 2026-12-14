@@ -99,7 +99,8 @@ As vinte e quatro operações:
    Tribunal de Contas de Minas (contato/tce_mg.py), até 500 por pedido, numa transação, na tabela
    contrato_do_tribunal_de_contas_de_minas (migração 0019). O CNPJ do órgão é preenchido pela tabela orgao, e cada
    cidade fechada vira uma linha de progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço
-   = IBGE). O resultado é {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}.
+   = IBGE). O resultado é {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}. Desde 14/12/2026 a gravação
+   não toca nas duas colunas que dependem dos aditivos, e as refaz pelos aditivos de todos os anos (operação 42).
 31- contratos_do_tribunal.comparar_com_o_portal: {"depois_de": ..., "limite": n, "refazer": false}, os três opcionais.
    Compara uma fatia dos contratos do Tribunal ainda não comparados com os contratos do Portal (publicacao, fonte
    pncp) e grava o resultado em cada linha. O resultado traz as contagens (portal_tem, portal_nao_tem,
@@ -147,6 +148,16 @@ As vinte e quatro operações:
    consulta da situação (contato/situacao.py, ainda_nao_tem e orgaos_com_potencial). A página lê até 2.000 órgãos do
    mapa, e proxima entra como depois_de. Quem chama é a rodada que escreve a aba "Órgãos com potencial" da planilha
    (carga_mapa/orgaos_com_potencial.py).
+42- aditivos_do_tribunal.gravar: {"aditivos": [...]}, os aditivos lidos do termoContrato.csv do arquivo do Tribunal de
+   Contas de Minas (contato/tce_mg.py, montar_aditivos), até 500 por pedido, numa transação, na tabela
+   aditivo_de_contrato_do_tribunal_de_contas_de_minas (migração 0023). O aditivo entra com ou sem o contrato dele na
+   base. Na mesma transação as colunas fim_da_vigencia_pelos_aditivos e quantidade_de_aditivos dos contratos desses
+   aditivos são refeitas com os aditivos de todos os anos, pela regra de tce_mg.DATA_QUE_VALE_ENTRE_OS_ADITIVOS (a
+   maior data nova). O resultado é {"gravados": n, "com_data_nova": d, "sem_contrato_na_hora": s,
+   "contratos_refeitos": c}.
+43- aditivos_do_tribunal.contar: {"data_nova_depois_de": "AAAA-MM-DD"}, opcional. Só lê: quantos aditivos a tabela tem,
+   quantos acham o contrato (no mesmo ano e em outro ano), quantos não acham contrato nenhum, quantos trazem data nova
+   de fim e quantos trazem data nova depois da data pedida (contato/tce_mg.py, contar_aditivos).
 """
 from __future__ import annotations
 
@@ -183,7 +194,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
              "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
-             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar",
+             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "aditivos_do_tribunal.gravar",
+             "aditivos_do_tribunal.contar", "classificacoes.gravar",
              "classificacoes.sem_resposta", "classificacoes.gravar_do_modelo",
              "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas", "classificacoes.com_resposta",
              "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte",
@@ -362,6 +374,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not {"contratos"} <= set(argumentos) <= {"contratos", "cidades_fechadas"}:
             raise EventoInvalido("contratos_do_tribunal.gravar recebe o campo contratos, e cidades_fechadas opcional")
         return tce_mg.gravar(con, argumentos["contratos"], argumentos.get("cidades_fechadas"))
+    if op == "aditivos_do_tribunal.gravar":
+        if set(argumentos) != {"aditivos"}:
+            raise EventoInvalido("aditivos_do_tribunal.gravar recebe so o campo aditivos")
+        return tce_mg.gravar_aditivos(con, argumentos["aditivos"])
+    if op == "aditivos_do_tribunal.contar":
+        if not set(argumentos) <= {"data_nova_depois_de"}:
+            raise EventoInvalido("aditivos_do_tribunal.contar recebe so data_nova_depois_de, opcional")
+        return tce_mg.contar_aditivos(con, argumentos.get("data_nova_depois_de"))
     if op == "classificacoes.gravar":
         if set(argumentos) != {"classificacoes"}:
             raise EventoInvalido("classificacoes.gravar recebe so o campo classificacoes")

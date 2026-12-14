@@ -2,6 +2,23 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch aditivo-entre-anos-tce-mg-2026-12-14)
+
+- O aditivo do arquivo do Tribunal de Contas de Minas passa a achar o contrato dele em qualquer ano. A migração 0023
+  cria a tabela `aditivo_de_contrato_do_tribunal_de_contas_de_minas`, uma linha por aditivo, e o leitor
+  (`contato/tce_mg.py`) guarda todo aditivo em vez de descartar o que não achava o contrato no pacote do mesmo ano.
+  Nos cinco pacotes de 11/12/2026 isso valia para 116.741 dos 535.984 aditivos, e 273.052 têm o contrato só em
+  pacote de outro ano.
+- A função do banco refaz as colunas `fim_da_vigencia_pelos_aditivos` e `quantidade_de_aditivos` do contrato a cada
+  gravação de aditivo (operação nova `aditivos_do_tribunal.gravar`) e de contrato, com os aditivos de todos os anos.
+  A regra da data continua a mesma, a maior data nova, e mora na constante `DATA_QUE_VALE_ENTRE_OS_ADITIVOS`. A data
+  digitada errada continua valendo como veio, sem teto, e a operação nova `aditivos_do_tribunal.contar` diz quantas
+  existem depois de uma data (39 depois de 31/12/2036 nos pacotes de 11/12/2026).
+- O aditivo sem contrato em pacote nenhum (146.191) fica guardado e contado, e nenhum contrato é criado por causa
+  dele. A carga ganha `carregar --so-aditivos` e o comando `python -m contato.tce_mg aditivos`.
+- Nada foi publicado: a migração 0023 não foi aplicada na nuvem e os aditivos não foram recarregados. A conferência
+  de vencimento (`contato/situacao.py`) ainda não lê a tabela do Tribunal, e essa leitura é a unidade seguinte.
+
 ## Sem tag, 14/12/2026 (branch saida-com-sobra-assinaturas-2026-12-14)
 
 - O leitor das assinaturas dos editais do Portal (`contato/jobs/carga_pncp_assinatura.py`) passa a sair com o código 75

@@ -10,7 +10,7 @@ O que acontece:
 1- ler_orgaos lê, do pacote de órgãos, o nome e o tipo de cada órgão (orgao.csv). O arquivo orgaoResp.csv, que traz
    pessoas, nunca é aberto.
 2- ler_contratos percorre o pacote de contratos cidade a cidade e monta, de cada contrato, a linha com os campos de
-   CAMPOS: o contrato (contratos.csv), os aditivos (termoContrato.csv, o maior novo término e a contagem), a rescisão
+   CAMPOS: o contrato (contratos.csv), a rescisão
    (resContrato.csv) e o fornecedor (contContrato.csv, só quando o documento dele é um CNPJ). O signatário e o
    representante ficam de fora. O tipo do órgão vira prefeitura, camara ou outro, e o CNPJ do órgão é preenchido no
    banco, pela tabela orgao (cidade e tipo), na hora de gravar.
@@ -19,6 +19,15 @@ O que acontece:
    arquivo de novo atualiza as linhas (a chave é o número sequencial do contrato no Tribunal) e não repete nenhuma. No
    fim de cada cidade a carga manda a cidade fechada, e o banco grava a linha dela em
    progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço = o IBGE da cidade).
+3.1- montar_aditivos monta, de cada linha do termoContrato.csv, o aditivo com os campos de CAMPOS_DO_ADITIVO. A carga
+   manda os aditivos da cidade, antes dos contratos dela, à operação aditivos_do_tribunal.gravar, que grava na tabela
+   aditivo_de_contrato_do_tribunal_de_contas_de_minas (migração 0023, 14/12/2026). O aditivo entra com ou sem o
+   contrato dele na base, e com ou sem data nova de fim. Na mesma transação o banco refaz as duas colunas do contrato
+   que dependem dos aditivos (fim_da_vigencia_pelos_aditivos e quantidade_de_aditivos), olhando os aditivos de todos
+   os anos, e a gravação dos contratos faz a mesma conta para os contratos que chegaram. A regra de qual data vale
+   mora só em DATA_QUE_VALE_ENTRE_OS_ADITIVOS. Até 14/12/2026 a conta era feita aqui, dentro do zip da cidade e do
+   ano, e o aditivo de um ano não achava o contrato de outro: de 535.984 aditivos dos pacotes de 2022 a 2026, 273.052
+   tinham o contrato só em pacote de outro ano, e 146.191 em nenhum.
 4- comparar_com_o_portal percorre os contratos ainda não comparados e procura, na publicacao (fonte pncp, etapa
    contrato), o contrato do mesmo órgão (CNPJ) assinado com até 31 dias de diferença, com o valor dentro de 1% (régua
    A, mesmo_valor) ou com o objeto parecido (régua B, mesmo_objeto: pelo menos 5 palavras em comum e metade das
@@ -29,9 +38,11 @@ Saída: quantas linhas foram gravadas por lote e por cidade, e o resultado da co
 
 Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função):
     python -m contato.tce_mg carregar <pasta ou s3://...> [--anos 2026 2025] [--cidades 3144409 ...] [--perfil agentes]
+                                      [--so-aditivos]
+    python -m contato.tce_mg aditivos [--data-nova-depois-de 2036-12-31] [--perfil agentes]
     python -m contato.tce_mg comparar [--perfil agentes] [--maximo 50000] [--limite 200] [--pausa 2]
                                       [--teto-da-fatia 8]
-    As duas aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
+    As três aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
 """
 from __future__ import annotations
 
@@ -93,13 +104,26 @@ REGRAS = ("mesmo_valor", "mesmo_objeto")
 CAMPOS_TEXTO = ("codigo_do_orgao_na_cidade", "nome_do_orgao", "tipo_do_orgao_no_tribunal", "numero_do_contrato",
                 "origem_do_contrato", "tipo_do_processo", "natureza_do_objeto", "tipo_do_instrumento",
                 "veiculo_de_publicacao", "cnpj_do_fornecedor", "nome_do_fornecedor")
-CAMPOS_DATA = ("assinado_em", "vigencia_inicio", "vigencia_fim", "fim_da_vigencia_pelos_aditivos", "rescindido_em",
-               "publicado_em")
+CAMPOS_DATA = ("assinado_em", "vigencia_inicio", "vigencia_fim", "rescindido_em", "publicado_em")
 CAMPOS_VALOR = ("valor_do_contrato", "valor_empenhado", "valor_pago")
-CAMPOS_INTEIRO = ("ano_do_contrato", "quantidade_de_aditivos")
+CAMPOS_INTEIRO = ("ano_do_contrato",)
 CAMPOS_OBRIGATORIOS = ("numero_sequencial_no_tribunal", "ano_do_exercicio", "codigo_ibge_da_cidade",
                        "numero_sequencial_do_orgao", "tipo_do_orgao", "objeto", "data_do_arquivo")
 CAMPOS = (*CAMPOS_OBRIGATORIOS, *CAMPOS_TEXTO, *CAMPOS_DATA, *CAMPOS_VALOR, *CAMPOS_INTEIRO)
+# As duas colunas do contrato que o banco calcula pelos aditivos de todos os anos (_REFAZER_NO_CONTRATO). O leitor não
+# as manda mais. O pedido de um programa antigo que ainda as traga é aceito, e o valor dele não é gravado.
+CAMPOS_QUE_O_BANCO_CALCULA = ("fim_da_vigencia_pelos_aditivos", "quantidade_de_aditivos")
+# Os aditivos (migração 0023, 14/12/2026): uma linha por linha do termoContrato.csv, de qualquer ano.
+TABELA_DOS_ADITIVOS = "aditivo_de_contrato_do_tribunal_de_contas_de_minas"
+CAMPOS_DO_ADITIVO_OBRIGATORIOS = ("numero_sequencial_do_aditivo_no_tribunal", "numero_sequencial_do_contrato_no_tribunal",
+                                  "ano_do_exercicio", "codigo_ibge_da_cidade", "data_do_arquivo")
+CAMPOS_DO_ADITIVO_TEXTO = ("numero_sequencial_do_orgao", "numero_do_aditivo", "tipo_do_aditivo", "alteracao_de_valor")
+CAMPOS_DO_ADITIVO_DATA = ("assinado_em", "novo_fim_da_vigencia")
+CAMPOS_DO_ADITIVO_VALOR = ("valor_do_aditivo",)
+CAMPOS_DO_ADITIVO = (*CAMPOS_DO_ADITIVO_OBRIGATORIOS, *CAMPOS_DO_ADITIVO_TEXTO, *CAMPOS_DO_ADITIVO_DATA,
+                     *CAMPOS_DO_ADITIVO_VALOR)
+CONTAGENS_DOS_ADITIVOS = ("aditivos", "com_contrato", "com_contrato_no_mesmo_ano", "com_contrato_em_outro_ano",
+                          "sem_contrato", "com_data_nova", "sem_data_nova", "com_data_nova_depois_da_data_pedida")
 CAMPOS_CIDADE = ("codigo_ibge_da_cidade", "ano_do_exercicio", "data_do_arquivo", "total_fonte")
 COLUNAS_DA_COMPARACAO = ("publicacao_do_portal_que_corresponde", "resultado_da_comparacao_com_o_portal",
                          "regra_que_casou", "comparado_em")
@@ -304,15 +328,8 @@ def _texto(texto: str | None) -> str | None:
 def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, ibge: str, dia: str,
                      orgaos: Mapping[tuple[str, str], Mapping[str, str]]) -> list[dict]:
     """As linhas de CAMPOS de uma cidade, a partir dos CSVs dela. A linha repetida (o mesmo seq_contrato duas vezes)
-    fica com a última ocorrência."""
-    aditivos: dict[str, dict] = {}
-    for termo in csvs.get("termoContrato", []):
-        chave = termo.get("seq_contrato", "")
-        atual = aditivos.setdefault(chave, {"quantos": 0, "fim": None})
-        atual["quantos"] += 1
-        fim = _data(termo.get("dat_novo_termino"))
-        if fim and (atual["fim"] is None or fim > atual["fim"]):
-            atual["fim"] = fim
+    fica com a última ocorrência. Os aditivos não entram aqui: eles saem de montar_aditivos, e as duas colunas do
+    contrato que dependem deles (CAMPOS_QUE_O_BANCO_CALCULA) são calculadas no banco, com os aditivos de todos os anos."""
     rescisoes = {r.get("seq_contrato", ""): _data(r.get("dat_rescicao")) for r in csvs.get("resContrato", [])}
     fornecedores: dict[str, tuple[str | None, str | None]] = {}
     for contratado in csvs.get("contContrato", []):
@@ -326,7 +343,6 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
             continue
         orgao = orgaos.get((ibge, c.get("seq_orgao", "")), {})
         tipo_bruto = _texto(orgao.get("tipo"))
-        aditivo = aditivos.get(chave, {"quantos": 0, "fim": None})
         fornecedor = fornecedores.get(chave, (None, None))
         linhas[chave] = {
             "numero_sequencial_no_tribunal": chave,
@@ -350,28 +366,63 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
             "assinado_em": _data(c.get("dat_assinatura")),
             "vigencia_inicio": _data(c.get("dat_iniciovigencia")),
             "vigencia_fim": _data(c.get("dat_fimvigencia")),
-            "fim_da_vigencia_pelos_aditivos": aditivo["fim"],
             "rescindido_em": rescisoes.get(chave),
             "publicado_em": _data(c.get("dat_publicacao")),
             "valor_do_contrato": _valor(c.get("vlr_contrato")),
             "valor_empenhado": _valor(c.get("vlr_empenhado")),
             "valor_pago": _valor(c.get("vlr_pago")),
             "ano_do_contrato": _inteiro_ou_nulo(c.get("num_ano_contrato")),
-            "quantidade_de_aditivos": aditivo["quantos"],
         }
     return list(linhas.values())
 
 
-def ler_contratos(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
-                  cidades: Sequence[str] | None = None) -> Iterator[tuple[str, int, list[dict], int]]:
-    """Cidade a cidade do pacote de contratos: (ibge, ano, linhas montadas, linhas do CSV de contratos)."""
+def montar_aditivos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, ibge: str, dia: str) -> list[dict]:
+    """Os aditivos de uma cidade, um por linha do termoContrato.csv, com os campos de CAMPOS_DO_ADITIVO. Todo aditivo
+    entra, com ou sem o contrato dele no mesmo zip, e com ou sem data nova de fim. O aditivo repetido (o mesmo
+    seq_termo_aditivo duas vezes) fica com a última ocorrência, e a linha sem a chave do aditivo ou sem a chave do
+    contrato fica de fora. O texto livre do aditivo (dsc_alteracao) não é lido."""
+    linhas: dict[str, dict] = {}
+    for termo in csvs.get("termoContrato", []):
+        chave, contrato = termo.get("seq_termo_aditivo", ""), termo.get("seq_contrato", "")
+        if not _NUMERO.match(chave) or not _NUMERO.match(contrato):
+            continue
+        linhas[chave] = {
+            "numero_sequencial_do_aditivo_no_tribunal": chave,
+            "numero_sequencial_do_contrato_no_tribunal": contrato,
+            "ano_do_exercicio": ano,
+            "codigo_ibge_da_cidade": ibge,
+            "data_do_arquivo": dia,
+            "numero_sequencial_do_orgao": _texto(termo.get("seq_orgao")),
+            "numero_do_aditivo": _texto(termo.get("num_termo_aditivo")),
+            "tipo_do_aditivo": _texto(termo.get("dsc_tipo_termo")),
+            "alteracao_de_valor": _texto(termo.get("dsc_tipo_alteracao")),
+            "assinado_em": _data(termo.get("dat_ass_termo")),
+            "novo_fim_da_vigencia": _data(termo.get("dat_novo_termino")),
+            "valor_do_aditivo": _valor(termo.get("vlr_termo_aditivo")),
+        }
+    return list(linhas.values())
+
+
+def ler_cidades(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
+                cidades: Sequence[str] | None = None) -> Iterator[tuple[str, int, list[dict], int, list[dict]]]:
+    """Cidade a cidade do pacote de contratos: (ibge, ano, contratos montados, linhas do CSV de contratos, aditivos
+    montados)."""
     quero = set(cidades) if cidades else None
     with zipfile.ZipFile(caminho) as z:
         for ano, ibge, nome in membros(caminho):
             if quero is not None and ibge not in quero:
                 continue
             csvs = _csvs_da_cidade(z.read(nome))
-            yield ibge, ano, montar_contratos(csvs, ano, ibge, dia, orgaos), len(csvs.get("contratos", []))
+            yield (ibge, ano, montar_contratos(csvs, ano, ibge, dia, orgaos), len(csvs.get("contratos", [])),
+                   montar_aditivos(csvs, ano, ibge, dia))
+
+
+def ler_contratos(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
+                  cidades: Sequence[str] | None = None) -> Iterator[tuple[str, int, list[dict], int]]:
+    """Cidade a cidade do pacote de contratos, sem os aditivos: (ibge, ano, linhas montadas, linhas do CSV de
+    contratos)."""
+    for ibge, ano, linhas, no_csv, _ in ler_cidades(caminho, dia, orgaos, cidades):
+        yield ibge, ano, linhas, no_csv
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -393,7 +444,7 @@ def _inteiro(valor: Any) -> bool:
 def _conferir(numero: int, item: Any) -> dict:
     if not isinstance(item, Mapping):
         raise PedidoInvalido(f"contrato {numero}: tem de ser um objeto")
-    sobra = sorted(set(item) - set(CAMPOS))
+    sobra = sorted(set(item) - set(CAMPOS) - set(CAMPOS_QUE_O_BANCO_CALCULA))
     if sobra:
         raise PedidoInvalido(f"contrato {numero}: campos desconhecidos {sobra}")
     chave = item.get("numero_sequencial_no_tribunal")
@@ -428,7 +479,6 @@ def _conferir(numero: int, item: Any) -> dict:
         if valor is not None and not _inteiro(valor):
             raise PedidoInvalido(f"contrato {numero}: {campo} tem de ser inteiro ou nulo")
     linha = {campo: item.get(campo) for campo in CAMPOS}
-    linha["quantidade_de_aditivos"] = linha["quantidade_de_aditivos"] or 0
     if not (linha["cnpj_do_fornecedor"] and _CNPJ.match(linha["cnpj_do_fornecedor"])):
         linha["cnpj_do_fornecedor"] = linha["nome_do_fornecedor"] = None  # sem CNPJ, o nome do fornecedor não entra
     return linha
@@ -486,9 +536,124 @@ _GRAVAR_PROGRESSO = (
 )
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Os aditivos, de qualquer ano, e as duas colunas do contrato que saem deles (migração 0023, 14/12/2026).
+
+# A regra de qual data dos aditivos vale para o contrato mora só aqui: a maior data nova de fim entre os aditivos do
+# contrato, de qualquer ano. É a regra que o leitor já usava dentro do pacote do mesmo ano, e a mesma da conferência
+# de prorrogação do Portal (carga_mapa/prorrogacao.py, o fim mais distante entre os termos). O aditivo sem data nova
+# entra na contagem e não muda a data. Não há teto de data: a data que o órgão digitou errada (22/11/2202) vale como
+# veio, como antes. Na medição de 14/12/2026 a maior data e a data do aditivo mais recente davam resultado diferente em
+# 641 dos 610.383 contratos. Para trocar pela do aditivo mais recente, troca-se só esta expressão, por exemplo por
+# (ARRAY_AGG(a.novo_fim_da_vigencia ORDER BY a.assinado_em DESC NULLS LAST, a.ano_do_exercicio DESC,
+#  a.numero_sequencial_do_aditivo_no_tribunal::bigint DESC) FILTER (WHERE a.novo_fim_da_vigencia IS NOT NULL))[1]
+# e recarregam-se os aditivos, que refazem a coluna de cada contrato.
+DATA_QUE_VALE_ENTRE_OS_ADITIVOS = "MAX(a.novo_fim_da_vigencia)"
+
+_COLUNAS_DO_ADITIVO = (*CAMPOS_DO_ADITIVO, "lido_em", "atualizado_em")
+_GRAVAR_ADITIVO = (
+    f"INSERT INTO {TABELA_DOS_ADITIVOS} ({', '.join(_COLUNAS_DO_ADITIVO)}) "
+    f"VALUES ({', '.join(['%s'] * len(_COLUNAS_DO_ADITIVO))}) "
+    "ON CONFLICT (numero_sequencial_do_aditivo_no_tribunal) DO UPDATE SET "
+    + ", ".join(f"{campo} = EXCLUDED.{campo}" for campo in (*CAMPOS_DO_ADITIVO[1:], "atualizado_em"))
+)
+# Refaz as duas colunas só nos contratos pedidos que têm pelo menos um aditivo na tabela, e só quando o valor muda. O
+# contrato sem aditivo na tabela fica como está (nulo e zero no contrato novo), porque nenhuma operação apaga aditivo.
+_REFAZER_NO_CONTRATO = (
+    f"UPDATE {TABELA} t SET fim_da_vigencia_pelos_aditivos = r.fim, quantidade_de_aditivos = r.quantos, "
+    "atualizado_em = %s "
+    f"FROM (SELECT a.numero_sequencial_do_contrato_no_tribunal AS contrato, {DATA_QUE_VALE_ENTRE_OS_ADITIVOS} AS fim, "
+    f"COUNT(*) AS quantos FROM {TABELA_DOS_ADITIVOS} a "
+    "WHERE a.numero_sequencial_do_contrato_no_tribunal = ANY(%s) GROUP BY 1) r "
+    "WHERE t.numero_sequencial_no_tribunal = r.contrato AND (t.fim_da_vigencia_pelos_aditivos IS DISTINCT FROM r.fim "
+    "OR t.quantidade_de_aditivos IS DISTINCT FROM r.quantos)"
+)
+_SEM_CONTRATO_NO_PEDIDO = (
+    "SELECT COUNT(*) AS total FROM unnest(%s::text[]) AS pedido (contrato) "
+    f"WHERE NOT EXISTS (SELECT 1 FROM {TABELA} t WHERE t.numero_sequencial_no_tribunal = pedido.contrato)"
+)
+_CONTAR_ADITIVOS = (
+    "SELECT COUNT(*) AS aditivos, "
+    "COUNT(*) FILTER (WHERE t.numero_sequencial_no_tribunal IS NOT NULL) AS com_contrato, "
+    "COUNT(*) FILTER (WHERE t.ano_do_exercicio = a.ano_do_exercicio) AS com_contrato_no_mesmo_ano, "
+    "COUNT(*) FILTER (WHERE t.ano_do_exercicio <> a.ano_do_exercicio) AS com_contrato_em_outro_ano, "
+    "COUNT(*) FILTER (WHERE t.numero_sequencial_no_tribunal IS NULL) AS sem_contrato, "
+    "COUNT(*) FILTER (WHERE a.novo_fim_da_vigencia IS NOT NULL) AS com_data_nova, "
+    "COUNT(*) FILTER (WHERE a.novo_fim_da_vigencia IS NULL) AS sem_data_nova, "
+    "COUNT(*) FILTER (WHERE a.novo_fim_da_vigencia > %s::text) AS com_data_nova_depois_da_data_pedida "
+    f"FROM {TABELA_DOS_ADITIVOS} a LEFT JOIN {TABELA} t "
+    "ON t.numero_sequencial_no_tribunal = a.numero_sequencial_do_contrato_no_tribunal"
+)
+
+
+def _conferir_aditivo(numero: int, item: Any) -> dict:
+    if not isinstance(item, Mapping):
+        raise PedidoInvalido(f"aditivo {numero}: tem de ser um objeto")
+    sobra = sorted(set(item) - set(CAMPOS_DO_ADITIVO))
+    if sobra:
+        raise PedidoInvalido(f"aditivo {numero}: campos desconhecidos {sobra}")
+    for campo in ("numero_sequencial_do_aditivo_no_tribunal", "numero_sequencial_do_contrato_no_tribunal"):
+        if not isinstance(item.get(campo), str) or not _NUMERO.match(item[campo]):
+            raise PedidoInvalido(f"aditivo {numero}: {campo} tem de ser texto so com digitos")
+    if not _inteiro(item.get("ano_do_exercicio")) or not 2000 <= item["ano_do_exercicio"] <= 2100:
+        raise PedidoInvalido(f"aditivo {numero}: ano_do_exercicio tem de ser um ano entre 2000 e 2100")
+    if not isinstance(item.get("codigo_ibge_da_cidade"), str) or not _IBGE.match(item["codigo_ibge_da_cidade"]):
+        raise PedidoInvalido(f"aditivo {numero}: codigo_ibge_da_cidade tem de ser o IBGE de 7 digitos")
+    if _data_iso(item.get("data_do_arquivo")) is None:
+        raise PedidoInvalido(f"aditivo {numero}: data_do_arquivo tem de ser uma data AAAA-MM-DD")
+    for campo in CAMPOS_DO_ADITIVO_TEXTO:
+        valor = item.get(campo)
+        if valor is not None and not isinstance(valor, str):
+            raise PedidoInvalido(f"aditivo {numero}: {campo} tem de ser texto ou nulo")
+    for campo in CAMPOS_DO_ADITIVO_DATA:
+        valor = item.get(campo)
+        if valor is not None and _data_iso(valor) is None:
+            raise PedidoInvalido(f"aditivo {numero}: {campo} tem de ser uma data AAAA-MM-DD ou nulo")
+    for campo in CAMPOS_DO_ADITIVO_VALOR:
+        valor = item.get(campo)
+        if valor is not None and (isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0):
+            raise PedidoInvalido(f"aditivo {numero}: {campo} tem de ser numero sem sinal ou nulo")
+    return {campo: item.get(campo) for campo in CAMPOS_DO_ADITIVO}
+
+
+def gravar_aditivos(con: db.Conexao, aditivos: Any) -> dict:
+    """Grava ou atualiza os aditivos numa transação e, na mesma transação, refaz as duas colunas dos contratos deles
+    que já estão na base (_REFAZER_NO_CONTRATO). O aditivo sem contrato na base fica gravado, e nenhum contrato é
+    criado por causa dele. Devolve {"gravados": n, "com_data_nova": d, "sem_contrato_na_hora": s,
+    "contratos_refeitos": c}. sem_contrato_na_hora conta os aditivos do pedido cujo contrato não estava na base na hora
+    da gravação, e a contagem que vale depois da carga inteira é a de contar_aditivos."""
+    linhas = [_conferir_aditivo(numero, item)
+              for numero, item in enumerate(_lista("aditivos", aditivos, MAXIMO_POR_PEDIDO), start=1)]
+    if not linhas:
+        return {"gravados": 0, "com_data_nova": 0, "sem_contrato_na_hora": 0, "contratos_refeitos": 0}
+    agora = db.agora_iso()
+    contratos = [linha["numero_sequencial_do_contrato_no_tribunal"] for linha in linhas]
+    with db.escrever(con), con.cursor() as cursor:
+        cursor.executemany(_GRAVAR_ADITIVO, [(*(linha[c] for c in CAMPOS_DO_ADITIVO), agora, agora) for linha in linhas])
+        cursor.execute(_REFAZER_NO_CONTRATO, (agora, sorted(set(contratos))))
+        refeitos = cursor.rowcount
+        sem_contrato = int(con.execute(_SEM_CONTRATO_NO_PEDIDO, (contratos,)).fetchone()["total"])
+    return {"gravados": len(linhas), "com_data_nova": sum(1 for linha in linhas if linha["novo_fim_da_vigencia"]),
+            "sem_contrato_na_hora": sem_contrato, "contratos_refeitos": refeitos}
+
+
+def contar_aditivos(con: db.Conexao, data_nova_depois_de: Any = None) -> dict:
+    """Só lê: quantos aditivos a tabela tem, quantos acham o contrato (no pacote do mesmo ano ou de outro ano), quantos
+    não acham contrato nenhum, quantos trazem data nova de fim e, quando data_nova_depois_de vem, quantos trazem data
+    nova depois dela (a contagem das datas absurdas, sem teto no código)."""
+    if data_nova_depois_de is not None and _data_iso(data_nova_depois_de) is None:
+        raise PedidoInvalido("data_nova_depois_de tem de ser uma data AAAA-MM-DD, ou nulo")
+    linha = con.execute(_CONTAR_ADITIVOS, (data_nova_depois_de,)).fetchone()
+    return {**{chave: int(linha[chave] or 0) for chave in CONTAGENS_DOS_ADITIVOS},
+            "data_nova_depois_de": data_nova_depois_de}
+
+
 def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dict:
-    """Grava ou atualiza os contratos numa transação, preenche o CNPJ do órgão pela tabela orgao e, para cada cidade
-    fechada, grava a linha do progresso. Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}."""
+    """Grava ou atualiza os contratos numa transação, preenche o CNPJ do órgão pela tabela orgao, refaz as duas colunas
+    que dependem dos aditivos (_REFAZER_NO_CONTRATO, com os aditivos de todos os anos que já estão na tabela dos
+    aditivos) e, para cada cidade fechada, grava a linha do progresso. A gravação do contrato não toca nessas duas
+    colunas, e por isso o contrato regravado não perde a data que um aditivo de outro ano deu. Devolve {"gravadas": n,
+    "com_cnpj_do_orgao": m, "cidades_fechadas": k}."""
     linhas = conferir(contratos)
     cidades = [_conferir_cidade(numero, item)
                for numero, item in enumerate(_lista("cidades_fechadas", cidades_fechadas or [], MAXIMO_DE_CIDADES), start=1)]
@@ -501,6 +666,7 @@ def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dic
             cursor.executemany(_GRAVAR, [(*(linha[c] for c in CAMPOS), agora, agora) for linha in linhas])
             cursor.execute(_CNPJ_DO_ORGAO, ([linha["numero_sequencial_no_tribunal"] for linha in linhas],))
             com_cnpj = cursor.rowcount
+            cursor.execute(_REFAZER_NO_CONTRATO, (agora, [linha["numero_sequencial_no_tribunal"] for linha in linhas]))
         for cidade in cidades:
             total = int(con.execute(_CONTAR_CIDADE, (cidade["codigo_ibge_da_cidade"], cidade["ano_do_exercicio"])).fetchone()["total"])
             con.execute(_GRAVAR_PROGRESSO, (FONTE, LISTA.format(ano=cidade["ano_do_exercicio"]), cidade["codigo_ibge_da_cidade"],
@@ -692,10 +858,13 @@ class DestinoBanco:
 
 
 def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: Sequence[str] | None = None,
-             perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None) -> dict:
+             perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None,
+             so_aditivos: bool = False) -> dict:
     """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens. Com
     cliente_s3 (o boto3 do contêiner da carga mensal), a cópia do S3 sai pelo cliente, e cada pacote de contratos
-    copiado sai da pasta temporária depois de lido."""
+    copiado sai da pasta temporária depois de lido. Os aditivos de cada cidade vão antes dos contratos dela, pela
+    operação aditivos_do_tribunal.gravar. Com so_aditivos só os aditivos são gravados: nenhum contrato é regravado e
+    nenhuma cidade é fechada no progresso (é a recarga dos aditivos sobre contratos que já estão na base)."""
     manifesto = ler_manifesto(origem, perfil, regiao, cliente_s3=cliente_s3)
     dia = data_do_arquivo(origem)
     pacotes = [a for a in manifesto.get("arquivos", []) if a.get("categoria") in ("contrato", "orgao")]
@@ -705,13 +874,27 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
     for a in pacotes:
         if a["categoria"] == "orgao":
             orgaos_por_ano[int(a["ano"])] = ler_orgaos(abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3))
-    total = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0}
+    total = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0, "aditivos": 0,
+             "aditivos_sem_contrato_na_hora": 0, "contratos_refeitos_pelos_aditivos": 0}
     for a in sorted((a for a in pacotes if a["categoria"] == "contrato"), key=lambda a: -int(a["ano"])):
         ano = int(a["ano"])
         # O arquivo de órgãos do ano é o certo. Sem ele (2022 a 2024 só têm contratos), vale o mais novo que existir.
         orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
         caminho = abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3)
-        for ibge, ano_do_membro, linhas, no_csv in ler_contratos(caminho, dia, orgaos, cidades):
+        for ibge, ano_do_membro, linhas, no_csv, aditivos in ler_cidades(caminho, dia, orgaos, cidades):
+            for inicio_do_lote in range(0, len(aditivos), lote):
+                inicio = time.monotonic()
+                resultado = destino.pedir("aditivos_do_tribunal.gravar",
+                                          {"aditivos": aditivos[inicio_do_lote:inicio_do_lote + lote]})
+                total["chamadas"] += 1
+                total["segundos"] += time.monotonic() - inicio
+                total["aditivos"] += int(resultado.get("gravados", 0))
+                total["aditivos_sem_contrato_na_hora"] += int(resultado.get("sem_contrato_na_hora", 0))
+                total["contratos_refeitos_pelos_aditivos"] += int(resultado.get("contratos_refeitos", 0))
+            if so_aditivos:
+                total["cidades"] += 1
+                diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(aditivos)} aditivos")
+                continue
             fechada = {"codigo_ibge_da_cidade": ibge, "ano_do_exercicio": ano_do_membro, "data_do_arquivo": dia,
                        "total_fonte": no_csv}
             fatias = [linhas[i:i + lote] for i in range(0, len(linhas), lote)] or [[]]
@@ -727,7 +910,8 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
                 total["contratos"] += int(resultado.get("gravadas", 0))
                 total["com_cnpj_do_orgao"] += int(resultado.get("com_cnpj_do_orgao", 0))
             total["cidades"] += 1
-            diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(linhas)} contratos em {len(fatias)} chamadas")
+            diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(aditivos)} aditivos e {len(linhas)} contratos em "
+                f"{len(fatias)} chamadas de contrato")
         if cliente_s3 is not None:
             caminho.unlink(missing_ok=True)
     return total
@@ -794,6 +978,8 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("origem", help="a pasta dt=AAAA-MM-DD no Mac, ou s3://balde/bruto/tce_mg/dt=AAAA-MM-DD")
     p1.add_argument("--anos", type=int, nargs="*", default=None)
     p1.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
+    p1.add_argument("--so-aditivos", action="store_true",
+                    help="grava so os aditivos, sem regravar contrato e sem fechar cidade no progresso")
     p2 = sub.add_parser("comparar", help="compara os contratos ainda nao comparados com o Portal")
     p2.add_argument("--maximo", type=int, default=50000)
     p2.add_argument("--limite", type=int, default=LIMITE_DA_LINHA_DE_COMANDO, help="linhas por chamada, de 1 a 500")
@@ -802,7 +988,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="para na fatia que levar mais que estes segundos")
     p2.add_argument("--minuto-da-coleta", type=int, default=MINUTO_DA_COLETA, choices=range(15),
                     help="o minuto em que a rodada da coleta do Portal começa em cada quarto de hora")
-    for p in (p1, p2):
+    p3 = sub.add_parser("aditivos", help="conta os aditivos gravados: com contrato, sem contrato e com data nova")
+    p3.add_argument("--data-nova-depois-de", default=None,
+                    help="conta tambem os aditivos com data nova depois desta data (AAAA-MM-DD)")
+    for p in (p1, p2, p3):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
         p.add_argument("--funcao", default=FUNCAO)
@@ -816,7 +1005,10 @@ def main(argv: list[str] | None = None) -> int:
         destino = DestinoLambda(args.perfil, args.regiao, args.funcao)
     try:
         if args.comando == "carregar":
-            total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao)
+            total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao,
+                             so_aditivos=args.so_aditivos)
+        elif args.comando == "aditivos":
+            total = destino.pedir("aditivos_do_tribunal.contar", {"data_nova_depois_de": args.data_nova_depois_de})
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,

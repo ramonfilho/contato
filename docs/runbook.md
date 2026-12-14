@@ -323,6 +323,34 @@ aws lambda invoke --profile agentes --region us-east-1 --function-name contato-v
 8- Quando `terminou` vier verdadeiro, uma PR põe `leitor_lento_contratos_ligado` em `false`, para o relógio parar de
    chamar a função vazia.
 
+## Os aditivos do Tribunal de Contas de Minas: aplicar a tabela, recarregar e conferir
+
+O que é: a tabela `aditivo_de_contrato_do_tribunal_de_contas_de_minas` (migração 0023, 14/12/2026) guarda os aditivos de
+todos os anos, e a função do banco calcula a partir dela as colunas `fim_da_vigencia_pelos_aditivos` e
+`quantidade_de_aditivos` da tabela dos contratos do Tribunal.
+
+1- A ordem importa. A migração 0023 entra antes do código novo, ou junto com ele, porque a gravação de contrato do
+   código novo lê a tabela dos aditivos. Ela é aplicada pelo mesmo caminho das outras migrações (seções "Rodar as
+   migrações à mão" e "Publicar e conferir a publicação"). A tabela nasce vazia, e nada muda na tabela dos contratos
+   até a recarga do passo 2.
+2- A recarga manda só os aditivos dos pacotes que já foram carregados, sem regravar contrato e sem mexer no progresso
+   das cidades. Com os cinco pacotes de 11/12/2026 são 535.984 aditivos, em lotes de 200 por cidade e ano (entre 4.300
+   e 5.000 chamadas à função do banco, pela conta do tamanho dos lotes, sem medição de tempo). Repetir a recarga não
+   repete linha.
+3- A conferência lê a contagem da tabela. Para os pacotes de 11/12/2026 os números esperados são 535.984 aditivos,
+   389.793 com contrato (116.741 no pacote do mesmo ano e 273.052 em pacote de outro ano), 146.191 sem contrato, 271.974
+   com data nova e 39 com data nova depois de 31/12/2036.
+
+```bash
+python -m contato.tce_mg carregar ~/sistemas/venda/tce_mg/dt=2026-12-11 --so-aditivos
+python -m contato.tce_mg aditivos --data-nova-depois-de 2036-12-31
+```
+
+4- Trocar a regra da data (hoje a maior data nova entre os aditivos do contrato): muda-se só a constante
+   `DATA_QUE_VALE_ENTRE_OS_ADITIVOS`, em `contato/tce_mg.py`, por PR, e roda-se a recarga do passo 2 de novo, que refaz a
+   coluna de cada contrato com aditivo.
+5- A carga mensal (`carga_tce_mg`) já manda os aditivos de cada cidade antes dos contratos dela, sem passo à parte.
+
 ## Mudar o teto do dia
 
 Edite `teto_dia_frios` em `instancias/venda.toml`, abra um pull request e instale a tag nova

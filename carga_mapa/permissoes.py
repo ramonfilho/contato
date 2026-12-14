@@ -39,12 +39,14 @@ from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 # mensal grava com o mesmo usuário (12/12/2026).
 # contrato_do_tribunal_de_contas_de_minas: os contratos do arquivo do Tribunal (migração 0019, 12/12/2026), que a
 # operação contratos_do_tribunal.gravar da Lambda banco grava e a comparação com o Portal atualiza.
+# aditivo_de_contrato_do_tribunal_de_contas_de_minas: os aditivos do arquivo do Tribunal, de qualquer ano (migração
+# 0023, 14/12/2026), que a operação aditivos_do_tribunal.gravar da Lambda banco grava.
 # classificacao_do_contrato_potencial: o que a leitura do objeto achou em cada contrato potencial (migração 0021,
 # 12/12/2026), que a operação classificacoes.gravar da Lambda banco grava e regrava, sem apagar linha.
 ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
            "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial",
            "cidades_que_compoem_cada_consorcio", "contrato_do_tribunal_de_contas_de_minas",
-           "classificacao_do_contrato_potencial")
+           "aditivo_de_contrato_do_tribunal_de_contas_de_minas", "classificacao_do_contrato_potencial")
 ESQUEMA_DERIVADO = "derivado"
 # O teto de conexões do usuário restrito, no próprio banco (13/12/2026). O usuário é o da função do banco, do contêiner
 # das cargas e do dbt. De 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário

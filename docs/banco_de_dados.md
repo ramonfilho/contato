@@ -567,8 +567,9 @@ VALUES ('pncp', '11111111000111-2-000321/2026', 'rpps', 'gestão previdenciária
 **O que guarda:** cada contrato que as 853 cidades de Minas declararam ao Tribunal de Contas de Minas (TCE-MG) e que o Tribunal publica em dadosabertos.tce.mg.gov.br, um pacote por ano. É a segunda fonte de contratos da base, ao lado do Portal Nacional (`publicacao`, fonte `pncp`). Nasceu na migração 0019, em 12/12/2026, com o nome na regra do Ramon de 09/12/2026 ("O nome da tabela tem que dizer, em linguagem humana e natural, do que se trata."). Todo contrato do arquivo entra, de qualquer assunto (Ramon, 10/12/2026: "É captar tudo e filtrar pelo que temos interesse. Vamos precisar dos outros contratos mais para frente."), e a comparação com o Portal fica escrita na própria linha.
 
 - **Chave:** `numero_sequencial_no_tribunal` (PK), o `seq_contrato` do SICOM, único no estado. Carregar o mesmo arquivo de novo atualiza a linha e não cria outra. Não há chave estrangeira: o CNPJ do órgão vem da tabela `orgao` por valor (cidade e tipo), e o Tribunal não publica o CNPJ.
-- **De onde vem cada coluna:** o programa `contato/tce_mg.py` lê, do zip de cada cidade, o `contratos.csv` (o contrato), o `termoContrato.csv` (os aditivos: a contagem e o maior novo término), o `resContrato.csv` (a rescisão), o `contContrato.csv` (o fornecedor, só quando o documento é CNPJ) e, do pacote de órgãos do mesmo ano, o `orgao.csv` (o nome e o tipo do órgão). O signatário, o representante e o `orgaoResp.csv` nunca são lidos, porque são dado de pessoa.
+- **De onde vem cada coluna:** o programa `contato/tce_mg.py` lê, do zip de cada cidade, o `contratos.csv` (o contrato), o `termoContrato.csv` (os aditivos, que vão inteiros para a tabela `aditivo_de_contrato_do_tribunal_de_contas_de_minas`), o `resContrato.csv` (a rescisão), o `contContrato.csv` (o fornecedor, só quando o documento é CNPJ) e, do pacote de órgãos do mesmo ano, o `orgao.csv` (o nome e o tipo do órgão). O signatário, o representante e o `orgaoResp.csv` nunca são lidos, porque são dado de pessoa.
 - **Escreve:** a operação `contratos_do_tribunal.gravar` da Lambda banco, chamada pela carga no Mac (`python -m contato.tce_mg carregar`), em lotes de 200, e a operação `contratos_do_tribunal.comparar_com_o_portal`, que preenche as quatro colunas da comparação. **Lê:** a própria comparação e, por enquanto, nenhum outro programa.
+- **Os aditivos:** as colunas `fim_da_vigencia_pelos_aditivos` e `quantidade_de_aditivos` não vêm mais do leitor. A função do banco calcula as duas a partir da tabela `aditivo_de_contrato_do_tribunal_de_contas_de_minas`, com os aditivos de todos os anos, a cada gravação de aditivo ou de contrato (migração 0023, 14/12/2026). Até essa data o leitor só achava o aditivo que vinha no pacote do mesmo ano do contrato.
 - **A comparação:** procura na `publicacao` o contrato do mesmo CNPJ assinado com até 31 dias de diferença, e casa pelo valor (até 1% de diferença, régua `mesmo_valor`) ou pelo objeto (pelo menos 5 palavras em comum e metade das palavras do texto mais curto, régua `mesmo_objeto`). O órgão que não está no mapa (`orgao`) fica como `orgao_sem_cnpj`.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -592,8 +593,8 @@ VALUES ('pncp', '11111111000111-2-000321/2026', 'rpps', 'gestão previdenciária
 | `assinado_em` | TEXT | A data da assinatura | `2026-02-06` | data ou nulo |
 | `vigencia_inicio` | TEXT | O começo da vigência | `2026-02-06` | data ou nulo |
 | `vigencia_fim` | TEXT | O fim da vigência no contrato | `2026-12-31` | data ou nulo |
-| `fim_da_vigencia_pelos_aditivos` | TEXT | O maior novo término entre os aditivos | `2027-06-30` | data ou nulo |
-| `quantidade_de_aditivos` | INTEGER | Quantas linhas de aditivo o contrato tem | `1` | obrigatório, 0 ou mais |
+| `fim_da_vigencia_pelos_aditivos` | TEXT | O maior novo término entre os aditivos do contrato, de qualquer ano, calculado pelo banco a partir da tabela dos aditivos | `2027-06-30` | data ou nulo |
+| `quantidade_de_aditivos` | INTEGER | Quantos aditivos o contrato tem na tabela dos aditivos, de qualquer ano, calculado pelo banco | `1` | obrigatório, 0 ou mais |
 | `rescindido_em` | TEXT | A data da rescisão, quando há | `2026-09-15` | data ou nulo |
 | `publicado_em` | TEXT | A data de publicação declarada | `2026-03-09` | data ou nulo |
 | `veiculo_de_publicacao` | TEXT | Onde o órgão publicou | `EXTRATO DE PUBLICACAO DE CONTRATO` | texto ou nulo |
@@ -627,6 +628,54 @@ SELECT codigo_ibge_da_cidade, resultado_da_comparacao_com_o_portal, COUNT(*) AS 
 FROM contrato_do_tribunal_de_contas_de_minas
 GROUP BY 1, 2
 ORDER BY 1, 2;
+```
+
+### `aditivo_de_contrato_do_tribunal_de_contas_de_minas`
+
+**O que guarda:** cada aditivo de contrato que as cidades de Minas declararam ao Tribunal de Contas de Minas (TCE-MG), uma linha por linha do `termoContrato.csv`, de qualquer ano. O Tribunal publica um pacote por ano, e o aditivo vem no pacote do ano em que foi assinado, que na maioria das vezes é outro ano que o do contrato: nos cinco pacotes de 11/12/2026 (2022 a 2026) há 535.984 aditivos, 116.741 com o contrato no pacote do mesmo ano, 273.052 com o contrato só em pacote de outro ano e 146.191 sem contrato em pacote nenhum. A tabela existe desde a migração 0023 (14/12/2026).
+
+- **Chave:** `numero_sequencial_do_aditivo_no_tribunal` (PK), o `seq_termo_aditivo` do SICOM, único no estado (535.984 chaves em 535.984 linhas). Carregar o mesmo arquivo de novo atualiza a linha e não cria outra.
+- **A ligação com o contrato:** `numero_sequencial_do_contrato_no_tribunal` é o `seq_contrato`, a chave da tabela `contrato_do_tribunal_de_contas_de_minas`. Não há chave estrangeira, de propósito: o aditivo sem contrato na base fica guardado e contado, e nenhum contrato é criado por causa dele. Quando o contrato chega numa carga seguinte, a gravação dele acha o aditivo que já estava aqui.
+- **Escreve:** a operação `aditivos_do_tribunal.gravar` da Lambda banco, chamada pela carga (`python -m contato.tce_mg carregar`), em lotes de 200, antes dos contratos da mesma cidade. A operação `aditivos_do_tribunal.contar` só lê.
+- **O que sai daqui:** na mesma transação da gravação, a função do banco refaz na tabela dos contratos as colunas `fim_da_vigencia_pelos_aditivos` e `quantidade_de_aditivos` de cada contrato dos aditivos gravados. A gravação de contrato faz a mesma conta para os contratos gravados. A regra da data mora num lugar só, a constante `DATA_QUE_VALE_ENTRE_OS_ADITIVOS` de `contato/tce_mg.py`: a maior data nova entre os aditivos do contrato. O aditivo sem data nova entra na contagem e não muda a data. Não há teto de data: a data digitada errada pelo órgão (como 22/11/2202) vale como veio. Nos pacotes de 11/12/2026, 39 aditivos trazem data nova depois de 31/12/2036.
+- **Quem lê:** hoje, só a conta das duas colunas do contrato. A conferência de vencimento (`contato/situacao.py`) lê a `publicacao` e ainda não lê as tabelas do Tribunal.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `numero_sequencial_do_aditivo_no_tribunal` | TEXT | O número do aditivo no SICOM (`seq_termo_aditivo`), a chave | `8152452` | obrigatório, só dígitos, único |
+| `numero_sequencial_do_contrato_no_tribunal` | TEXT | O número do contrato do aditivo no SICOM (`seq_contrato`) | `3979694` | obrigatório, só dígitos, com ou sem linha na tabela dos contratos |
+| `ano_do_exercicio` | INTEGER | O ano do pacote em que o aditivo veio | `2026` | obrigatório, entre 2000 e 2100 |
+| `codigo_ibge_da_cidade` | TEXT | A cidade, pelo código IBGE de 7 dígitos | `3144409` | obrigatório, 7 dígitos |
+| `numero_sequencial_do_orgao` | TEXT | A chave do órgão no SICOM (`seq_orgao`) | `1332` | texto ou nulo |
+| `numero_do_aditivo` | TEXT | O número que o órgão deu ao aditivo (`num_termo_aditivo`) | `1` | texto ou nulo |
+| `assinado_em` | TEXT | A data da assinatura do aditivo (`dat_ass_termo`) | `2026-10-09` | data ou nulo |
+| `tipo_do_aditivo` | TEXT | O tipo do aditivo, como o Tribunal escreve (`dsc_tipo_termo`) | `7 - ALTERAÇÃO DE PRAZO DE VIGENCIA` | texto ou nulo |
+| `alteracao_de_valor` | TEXT | Se o aditivo aumentou, diminuiu ou não mexeu no valor (`dsc_tipo_alteracao`) | `3 - NÃO HOUVE ALTERAÇÃO DE VALOR` | texto ou nulo |
+| `valor_do_aditivo` | DOUBLE PRECISION | O valor do aditivo, em reais (`vlr_termo_aditivo`) | `0` | número sem sinal ou nulo |
+| `novo_fim_da_vigencia` | TEXT | A data nova de fim do contrato que o aditivo traz (`dat_novo_termino`) | `2027-12-31` | data ou nulo (271.974 dos 535.984 trazem data) |
+| `data_do_arquivo` | TEXT | O dia do download (a pasta `dt=`) | `2026-12-11` | obrigatório, data |
+| `lido_em` | TEXT | A primeira gravação da linha | `2026-12-14T17:30:00-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | A última gravação da linha | `2026-12-14T17:30:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO aditivo_de_contrato_do_tribunal_de_contas_de_minas (numero_sequencial_do_aditivo_no_tribunal,
+  numero_sequencial_do_contrato_no_tribunal, ano_do_exercicio, codigo_ibge_da_cidade, numero_sequencial_do_orgao,
+  numero_do_aditivo, assinado_em, tipo_do_aditivo, alteracao_de_valor, valor_do_aditivo, novo_fim_da_vigencia,
+  data_do_arquivo, lido_em, atualizado_em)
+VALUES ('8152452', '3979694', 2026, '3144409', '1332', '1', '2026-10-09', '7 - ALTERAÇÃO DE PRAZO DE VIGENCIA',
+  '3 - NÃO HOUVE ALTERAÇÃO DE VALOR', 0, '2027-12-31', '2026-12-11', '2026-12-14T17:30:00-03:00',
+  '2026-12-14T17:30:00-03:00');
+
+-- Quantos aditivos acham o contrato no pacote do mesmo ano, no de outro ano, ou em pacote nenhum.
+SELECT CASE WHEN t.numero_sequencial_no_tribunal IS NULL THEN 'sem contrato'
+            WHEN t.ano_do_exercicio = a.ano_do_exercicio THEN 'contrato no mesmo ano'
+            ELSE 'contrato em outro ano' END AS onde_esta_o_contrato,
+       COUNT(*) AS aditivos
+FROM aditivo_de_contrato_do_tribunal_de_contas_de_minas a
+LEFT JOIN contrato_do_tribunal_de_contas_de_minas t
+  ON t.numero_sequencial_no_tribunal = a.numero_sequencial_do_contrato_no_tribunal
+GROUP BY 1
+ORDER BY 1;
 ```
 
 ## 4. As visões
