@@ -8,10 +8,8 @@
 #       -t <repositorio fontes>:0.1.0 carga_mapa
 
 # ---------- alvo laco: as funções Lambda do laço, da reserva do PNCP, do lote do modelo e da leitura diária pelo modelo, com as rotas da chamada direta e o ensaio em lote (só biblioteca padrão e o boto3 da base) ----------
-# Todo módulo de carga_mapa que uma função importa tem de estar na linha COPY abaixo, e o tests/test_imagem_do_laco.py
-# reprova o que faltar. Em 14/12/2026 o ensaio_em_lote.py ficou fora e o pedido do ensaio caiu no import, na nuvem.
 FROM public.ecr.aws/lambda/python:3.13 AS laco
-COPY __init__.py armazem.py compra.py duvidas.py ensaio_em_lote.py evento.py fontes.py laco.py planilha_das_duvidas.py leitura_do_modelo.py lote_modelo.py rota_do_modelo.py pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}/carga_mapa/
+COPY __init__.py armazem.py compra.py duvidas.py evento.py ensaio_em_lote.py fontes.py laco.py planilha_das_duvidas.py leitura_do_modelo.py lote_modelo.py rota_do_modelo.py pncp.py prorrogacao.py publicacao.py ${LAMBDA_TASK_ROOT}/carga_mapa/
 CMD ["carga_mapa.laco.handler"]
 
 # ---------- alvo fontes: o contêiner do Fargate, com o pacote contato, esta pasta e o dbt ----------
