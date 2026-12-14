@@ -15,6 +15,11 @@ A rodada tem teto de 50 minutos (--teto-minutos): a tarefa do fluxo diário é d
 hora, sem fechar, como em 13/12/2026. No teto o job para de pedir ao Portal, fecha com sucesso e o resumo diz quantas
 janelas da consulta e quantas prefeituras ficaram para a rodada seguinte (parou_no_teto, janelas_para_a_proxima,
 prefeituras_para_a_proxima). A prefeitura já gravada não é baixada de novo.
+Nenhuma janela da consulta some calada: a que cai em todas as tentativas, a que o Portal recusa e a que o teto não
+deixa pedir ficam gravadas em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.consulta), e a rodada
+seguinte começa por elas. Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) o job para de pedir,
+sem nova tentativa, fecha com sucesso e o resumo sai com portal_recusou, recusas e janelas_para_a_proxima. A recusa na
+consulta dobra a pausa entre os pedidos da consulta da rodada seguinte, de 1 s até 8 s (pausa_da_proxima_consulta_s).
 Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
 pncp_assinatura.ultima_data em identidade_do_banco_e_ponto_de_parada_de_cada_fonte, e uma linha em historico_de_execucao_dos_programas_com_custo_e_erro com os tokens e o custo do modelo, gravados mesmo quando a
 rodada cai no meio. O job está em levantamento.JOBS_DE_CAPTURA, então a porta nova sai da rodada já com ordem. O partido não roda este job:

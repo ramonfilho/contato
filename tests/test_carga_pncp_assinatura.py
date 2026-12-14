@@ -1,4 +1,6 @@
 """O job do leitor de assinaturas: python -m contato.jobs.carga_pncp_assinatura, com a rede e o modelo simulados."""
+import json
+
 from contato import db
 from contato.fontes import pncp_assinatura as p
 from contato.jobs import carga_fontes, carga_pncp_assinatura
@@ -116,3 +118,30 @@ def test_job_que_bate_no_teto_fecha_com_sucesso_e_o_resumo_diz_o_que_ficou(pasta
     assert con.execute("SELECT estado FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_pncp_assinatura' "
                        "ORDER BY id DESC LIMIT 1").fetchone()[0] == "ok"
     con.close()
+
+
+def test_job_com_o_portal_recusando_fecha_sem_insistir_e_o_resumo_diz_quantas_janelas_ficaram(pasta_dados, novo_banco_url, capsys):
+    """Em 14/12/2026 a consulta recebeu HTTP 429, o job insistiu 245 vezes, perdeu 32 janelas e fechou dizendo
+    janelas_para_a_proxima 0. Agora o primeiro 429 para os pedidos, e as 6 janelas da rodada ficam gravadas."""
+    from email.message import Message
+    import urllib.error
+
+    banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
+    pedidos = []
+
+    def abrir(url, limite_s, maximo_bytes):
+        pedidos.append(url)
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", Message(), None)
+
+    rede, esperas = _rede(abrir)
+    argv = ["--instancia", "venda", "--banco", str(banco), "--ate", "2026-10-20", "--dias", "21", "--modalidades", "6,4",
+            "--sem-modelo"]
+    assert carga_pncp_assinatura.main(argv, rede=rede) == 0
+    saida = capsys.readouterr().out
+    assert len(pedidos) == 1 and esperas == []  # um pedido recusado, nenhuma nova tentativa
+    assert '"portal_recusou": true' in saida and '"janelas_para_a_proxima": 6' in saida and '"janelas_perdidas": 0' in saida
+    assert '"pausa_da_proxima_consulta_s": 2.0' in saida and '"parou_no_teto": false' in saida
+    con = db.conectar("venda", banco)
+    estado = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s",
+                         (p.CHAVE_DA_CONSULTA,)).fetchone()[0]
+    assert len(json.loads(estado)["pendentes"]) == 6

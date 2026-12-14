@@ -2,13 +2,12 @@
 # chaves e manda este arquivo para o S3. Cada tarefa sobe o contêiner da varredura no Fargate e espera ele terminar.
 # O serviço dá no máximo 1 hora por tarefa, e o SAPL lê cada UF por até 500 segundos, então as 27 UFs vão em 7
 # tarefas de até 5 UFs, lado a lado. A ordem é a que a carga pede: a pessoa precisa do município e do órgão já
-# gravados. A reserva do PNCP é chamada sem esperar, porque a função relê o dia de ontem em até 15 minutos.
-# As tarefas do SAPL não esperam a do IBGE desde 14/12/2026. Nesse dia o servidor do IBGE ficou sem conexão, a tarefa
-# ibge falhou e o serviço deixou de rodar as 7 do SAPL, o diário da AMM, o leitor das assinaturas e o dbt
-# (UPSTREAM_FAILED). O serviço ignora trigger_rule, então a saída é tirar a dependência. Os municípios quase nunca
-# mudam e já estão na tabela municipio desde a primeira carga: o SAPL grava a pessoa com o município de ontem, e quando
-# o download do IBGE falha no contêiner dele o coletar lê os nomes dos municípios no banco. A tarefa ibge continua
-# falhando quando o IBGE está fora, em poucos minutos, e é essa falha que marca a execução como FAILED e avisa.
+# gravados no banco. A reserva do PNCP é chamada sem esperar, porque a função relê o dia de ontem em até 15 minutos.
+# O download da tabela de municípios do IBGE saiu deste fluxo em 14/12/2026: a tarefa ibge foi tirada, e as 7 tarefas
+# do SAPL deixaram de baixar o IBGE dentro do contêiner delas. Os municípios quase nunca mudam e já estão na tabela
+# municipio do banco, que continua valendo: o coletar do SAPL lê os nomes dos municípios nela, e o diário da AMM, o
+# leitor das assinaturas e o dbt já liam. Nesse dia o servidor do IBGE ficou sem conexão, a tarefa ibge falhou e a
+# execução inteira terminou FAILED por uma tabela que não tinha mudado. Nenhuma tarefa deste fluxo pede nada ao IBGE.
 # Toda tarefa tem uma nova tentativa (retries: 1, 5 minutos depois, o retry_delay padrão do serviço): em 13/11/2026
 # a tarefa do Sul falhou uma vez ao baixar a imagem do ECR e passou na segunda.
 # O leitor das assinaturas dos editais do PNCP roda depois do diário da AMM. Ele é um job do pacote contato e entra
@@ -30,21 +29,6 @@ carga_mapa_diaria:
   schedule: cron(0 ${hora_utc} * * ? *)
   max_active_runs: 1
   tasks:
-    ibge:
-      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
-      cluster: ${cluster}
-      task_definition: ${tarefa}
-      launch_type: FARGATE
-      retries: 1
-      overrides:
-        containerOverrides:
-          - name: fontes
-            command: ["python", "-m", "carga_mapa.fontes", "ibge"]
-      network_configuration:
-        awsvpcConfiguration:
-          subnets: ${subredes_json}
-          securityGroups: ["${grupo}"]
-          assignPublicIp: ENABLED
     sapl_norte_1:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}

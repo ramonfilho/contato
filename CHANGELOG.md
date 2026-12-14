@@ -23,6 +23,34 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   que deixa só o órgão com contrato vencido, que vence, compra aberta ou dúvida, desligado). O evento
   `{"op": "orgaos"}` roda só a aba. Nada foi publicado nem escrito na planilha de verdade por este ramo.
 
+## Sem tag, 14/12/2026 (branch carga-nada-some-calado-2026-12-14)
+
+- O leitor das assinaturas dos editais do Portal (`contato/fontes/pncp_assinatura.py`) para de pedir na primeira recusa
+  do Portal, sem nova tentativa. A recusa é o HTTP 403, o HTTP 429 ou a página HTML no lugar do JSON, a mesma lista do
+  `carga_mapa/prorrogacao.py`. Na execução de 14/12/2026 a consulta das compras recebeu HTTP 429 (Too Many Requests)
+  desde o primeiro minuto (a primeira janela perdida saiu no registro com 41 s de rodada), o leitor tentou 3 vezes
+  cada pedido recusado, partiu cada janela recusada em pedidos menores, e o resumo fechou com 245 erros, 75 pedidos
+  perdidos e 32 janelas de 1 dia perdidas (29 delas do pregão eletrônico), dizendo `janelas_para_a_proxima` 0.
+- Nenhuma janela da consulta some calada. A que cai em todas as tentativas, a que o Portal recusa e a que o teto de
+  tempo não deixa pedir ficam gravadas na linha `pncp_assinatura.consulta` da tabela
+  `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`, e a rodada seguinte pede primeiro as janelas que cobrem esses
+  dias, de todas as modalidades. O resumo ganhou `portal_recusou`, `recusas`, `portal_pediu_espera` (o cabeçalho
+  Retry-After, quando vem), `janelas_pendentes_da_rodada_anterior`, `janelas_pendentes_fora_do_periodo`,
+  `pausa_da_consulta_s` e `pausa_da_proxima_consulta_s`, e o `janelas_para_a_proxima` passou a contar também a janela
+  perdida. O `parou_no_teto` fica só para o teto de tempo.
+- A pausa entre dois pedidos da consulta das compras subiu de 0,3 s para 1 s, e a rodada que recebe recusa na consulta
+  dobra a pausa da rodada seguinte, até 8 s. A pausa não volta a cair sozinha. Depois de uma recusa a rodada não pede
+  mais nada ao Portal: as prefeituras com compra já lida são contadas em `prefeituras_para_a_proxima`, e a prefeitura
+  cujo edital foi recusado vai para o fim da fila com o motivo `recusa`.
+- A tarefa `ibge` saiu do fluxo diário (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`), e as 7 tarefas do SAPL deixaram
+  de baixar o IBGE dentro do contêiner delas (`carga_mapa/fontes.py`): o `sapl coletar` lê os nomes dos municípios na
+  tabela `municipio` do banco, que continua valendo. Nenhuma tarefa do fluxo diário pede nada ao IBGE. Em 14/12/2026 o
+  servidor do IBGE ficou fora e a execução do dia terminou FAILED só por essa tarefa. O resumo da varredura perdeu o
+  campo `avisos`, que só existia para o IBGE dentro do SAPL.
+- O código do download do IBGE (`contato/fontes/ibge.py`) e a fonte `ibge` da varredura continuam no repositório,
+  porque a carga mensal da Receita depende deles: o `_carregar_receita` de `contato/jobs/carga_fontes.py` lê do arquivo
+  do Siconfi, baixado no mesmo contêiner, o CNPJ de cada prefeitura, que a tabela `municipio` não guarda.
+
 ## Sem tag, 14/12/2026 (branch porteiro-so-formato-do-banco-2026-12-14)
 
 - O porteiro da publicação (`scripts/porteiro_leitores.py`) só espera na PR que muda o formato do banco, por decisão do

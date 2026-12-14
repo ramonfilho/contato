@@ -78,7 +78,18 @@ TENTATIVAS_DA_CONSULTA = 3
 # rodada seguinte. A consulta das compras pode gastar até 70% dele (35 minutos), e o que sobra é das prefeituras.
 TETO_DA_RODADA_S = 50 * 60.0
 PARTE_DA_CONSULTA = 0.7
-HTTP_DE_NOVO = {408, 425, 429, 500, 502, 503, 504}
+HTTP_DE_NOVO = {408, 425, 500, 502, 503, 504}
+# A recusa do Portal: HTTP 403 ou 429, ou uma página HTML no lugar do JSON (bloqueio ou captcha), a mesma lista do
+# carga_mapa/prorrogacao.py. A recusa não ganha nova tentativa: o leitor para de pedir na primeira, e o que faltou
+# fica para a rodada seguinte. Em 14/12/2026 a consulta das compras recebeu HTTP 429 (Too Many Requests) desde o
+# primeiro minuto, o leitor insistiu 3 vezes em cada pedido e partiu cada janela recusada em pedidos menores, e 32
+# janelas de 1 dia sumiram da rodada sem ficar registradas em lugar nenhum.
+HTTP_DE_RECUSA = {403, 429}
+# A pausa entre dois pedidos da consulta das compras, em segundos. Com 0,3 s o Portal recusou pedidos em 11/12, 12/12
+# e 14/12/2026. A rodada que recebe recusa dobra a pausa da rodada seguinte, até o teto, e a pausa não volta a cair
+# sozinha. O valor que vale fica em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.consulta).
+PAUSA_DA_CONSULTA_S = 1.0
+PAUSA_DA_CONSULTA_TETO_S = 8.0
 # o ssl.SSLError entra porque a conexão TLS pode cair no meio da leitura do corpo (SSLEOFError), depois do urlopen
 ERROS_DE_REDE = (ConnectionError, TimeoutError, socket.timeout, urllib.error.URLError, http.client.HTTPException,
                  ssl.SSLError)
@@ -136,6 +147,16 @@ class ArquivoGrande(RuntimeError):
     """O arquivo passa do teto de bytes e não é baixado."""
 
 
+class Recusa(RuntimeError):
+    """O Portal recusou o pedido (HTTP_DE_RECUSA, ou HTML no lugar do JSON). Nenhuma tentativa nova sai: quem chamou
+    para de pedir e deixa o resto para a rodada seguinte. `espera_pedida` é o cabeçalho Retry-After, quando vem."""
+
+    def __init__(self, url: str, codigo: int, espera_pedida: str | None = None):
+        self.url, self.codigo, self.espera_pedida = url, codigo, espera_pedida
+        super().__init__(f"{url}: o Portal recusou com HTTP {codigo}"
+                         + (f" e pediu espera de {espera_pedida}" if espera_pedida else ""))
+
+
 @dataclass
 class Resposta:
     corpo: bytes
@@ -185,6 +206,8 @@ class Rede:
     pedidos: int = 0
     tentativas_extra: int = 0
     falhas: int = 0
+    recusas: int = 0
+    espera_pedida: str | None = None  # o Retry-After da última recusa, para o resumo da rodada
     erros: dict[str, int] = field(default_factory=dict)
     relogio: Callable[[], float] = time.monotonic
     prazo: float | None = None  # o instante do relógio a partir do qual nenhuma tentativa nova sai (TetoDeTempo)
@@ -199,8 +222,9 @@ class Rede:
         o que passa do prazo é no máximo uma tentativa que já estava no ar.
 
         Tenta de novo em queda de conexão (connection reset, fim de conexão sem resposta, tempo esgotado, corpo cortado,
-        TLS que cai no meio do corpo), em HTTP 408, 425, 429 e 5xx, e quando `ler` não consegue ler o corpo (JSON cortado
-        no meio). O certificado recusado não ganha nova tentativa, porque não melhora com o tempo."""
+        TLS que cai no meio do corpo), em HTTP 408, 425 e 5xx, e quando `ler` não consegue ler o corpo (JSON cortado
+        no meio). O certificado recusado não ganha nova tentativa, porque não melhora com o tempo. A recusa do Portal
+        (HTTP 403 ou 429, ou HTML no lugar do JSON) levanta Recusa na primeira vez, sem nova tentativa."""
         if self.pausa_s and self.pedidos:
             self.dormir(self.pausa_s)
         self.pedidos += 1
@@ -211,10 +235,14 @@ class Rede:
                 raise TetoDeTempo(url)
             try:
                 status, corpo = self.abrir(url, self.limite_s, maximo_bytes)
+                if ler and corpo.lstrip()[:1] == b"<":  # pediu JSON e veio página: bloqueio ou captcha
+                    raise self._recusa(url, status, None)
                 dado = ler(corpo) if ler else None
                 self.tentativas_extra += n - 1
                 return Resposta(corpo, status, n, dado)
             except urllib.error.HTTPError as erro:
+                if erro.code in HTTP_DE_RECUSA:
+                    raise self._recusa(url, erro.code, erro.headers.get("Retry-After") if erro.headers else None) from None
                 if erro.code not in HTTP_DE_NOVO:
                     raise
                 ultimo = erro
@@ -231,6 +259,13 @@ class Rede:
         self.tentativas_extra += limite - 1
         self.falhas += 1
         raise FalhaDeRede(url, limite, ultimo)
+
+    def _recusa(self, url: str, codigo: int, espera_pedida: str | None) -> Recusa:
+        self.recusas += 1
+        self.espera_pedida = espera_pedida
+        nome = f"recusa HTTP {codigo}"
+        self.erros[nome] = self.erros.get(nome, 0) + 1
+        return Recusa(url, codigo, espera_pedida)
 
     def json(self, url: str, *, tentativas: int | None = None) -> Resposta:
         return self.pedir(url, ler=_ler_json, tentativas=tentativas)
@@ -249,16 +284,25 @@ def url_consulta(inicio: date, fim: date, modalidade: int, uf: str, pagina: int,
     return f"{URL_CONSULTA}?{urllib.parse.urlencode(parametros)}"
 
 
+Janela = tuple[str, str, int]  # (início, fim, modalidade), as datas em AAAA-MM-DD
+
+
 @dataclass
 class Coleta:
-    """O que a consulta trouxe: as compras por numeroControlePNCP, as janelas lidas, as perdidas e as que o teto de
-    tempo deixou para a rodada seguinte."""
+    """O que a consulta trouxe: as compras por numeroControlePNCP, as janelas lidas, as perdidas e as pendentes, que
+    são todas as que ficam para a rodada seguinte (a perdida, a recusada e a que o teto de tempo não deixou pedir)."""
 
     compras: dict[str, dict] = field(default_factory=dict)
     janelas_lidas: int = 0
     janelas_partidas: int = 0
-    perdas: list[tuple[str, str, int]] = field(default_factory=list)  # (início, fim, modalidade)
-    para_a_proxima: int = 0  # janelas que não foram pedidas, ou ficaram pela metade, porque o prazo da rede venceu
+    perdas: list[Janela] = field(default_factory=list)  # a janela de 1 dia que caiu em todas as tentativas
+    pendentes: list[Janela] = field(default_factory=list)  # tudo que a rodada seguinte pede primeiro, perdas incluídas
+    recusada: bool = False  # o Portal recusou um pedido, e a consulta parou ali
+    parou_no_teto: bool = False  # o prazo da rede venceu, e a consulta parou ali
+
+    @property
+    def para_a_proxima(self) -> int:
+        return len(self.pendentes)
 
 
 def janelas(inicio: date, fim: date, dias: int) -> list[tuple[date, date]]:
@@ -281,37 +325,104 @@ def _ler_janela(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str) -
         pagina += 1
 
 
-def consultar(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str, *, fatia_dias: int = 7,
-              coleta: Coleta | None = None) -> Coleta:
-    """Lê as compras publicadas entre início e fim. A janela que cai depois de todas as tentativas é partida ao meio,
-    até 1 dia, e a de 1 dia que cai entra em `perdas`. Com o prazo da rede vencido (Rede.prazo), a consulta para: a
-    janela em que parou e as que faltavam são contadas em `para_a_proxima`, e as compras já lidas continuam valendo."""
-    coleta = coleta or Coleta()
-    pendentes = list(reversed(janelas(inicio, fim, fatia_dias)))
-    while pendentes:
-        de, ate = pendentes.pop()
+def toca(janela: tuple[date, date, int], pendentes: Iterable[Janela]) -> bool:
+    """A janela cobre algum dia de uma pendente da mesma modalidade."""
+    de, ate, modalidade = janela
+    return any(m == modalidade and inicio <= ate.isoformat() and de.isoformat() <= fim for inicio, fim, m in pendentes)
+
+
+def ordem_da_consulta(inicio: date, fim: date, modalidades: Iterable[int], fatia_dias: int,
+                      primeiro: Iterable[Janela] = ()) -> list[tuple[date, date, int]]:
+    """As janelas da rodada, de todas as modalidades. As que cobrem um dia pendente da rodada anterior vão na frente,
+    para a consulta que para cedo todo dia (recusa ou teto) não deixar sempre os mesmos dias sem leitura."""
+    primeiro = list(primeiro)
+    todas = [(de, ate, int(m)) for m in modalidades for de, ate in janelas(inicio, fim, fatia_dias)]
+    return sorted(todas, key=lambda janela: not toca(janela, primeiro))  # a ordenação mantém a ordem dentro de cada grupo
+
+
+def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, coleta: Coleta) -> Coleta:
+    """Lê as janelas na ordem da fila. A janela que cai depois de todas as tentativas é partida ao meio, até 1 dia, e
+    a de 1 dia que cai entra em `perdas` e em `pendentes`. A consulta para de pedir em dois casos, e em nenhum deles
+    insiste: quando o Portal recusa um pedido (Recusa) e quando o prazo da rede vence (TetoDeTempo). A janela em que
+    parou e as que faltavam entram em `pendentes`, e as compras já lidas continuam valendo."""
+    resto = list(reversed(fila))
+
+    def ficam() -> list[Janela]:
+        return [(de.isoformat(), ate.isoformat(), m) for de, ate, m in reversed(resto)]
+
+    if coleta.recusada or coleta.parou_no_teto:  # a consulta já parou nesta rodada: nenhum pedido novo sai
+        coleta.pendentes += ficam()
+        return coleta
+    while resto:
+        de, ate, modalidade = resto[-1]
         try:
             itens = _ler_janela(rede, de, ate, modalidade, uf)
         except TetoDeTempo:
-            coleta.para_a_proxima += len(pendentes) + 1
+            coleta.parou_no_teto = True
+            coleta.pendentes += ficam()
             LOG.warning("PNCP: o teto de tempo parou a consulta da modalidade %s em %s: %s janelas ficam para a proxima "
-                        "rodada", modalidade, de, len(pendentes) + 1)
+                        "rodada", modalidade, de, len(resto))
+            return coleta
+        except Recusa as erro:
+            coleta.recusada = True
+            coleta.pendentes += ficam()
+            LOG.warning("PNCP: o Portal recusou a consulta da modalidade %s em %s, e a consulta parou sem insistir: %s "
+                        "janelas ficam para a proxima rodada (%s)", modalidade, de, len(resto), erro)
             return coleta
         except FalhaDeRede as erro:
+            resto.pop()
             dias = (ate - de).days + 1
             if dias == 1:
-                LOG.warning("PNCP: janela %s de modalidade %s perdida: %s", de, modalidade, erro)
+                LOG.warning("PNCP: janela %s de modalidade %s perdida, fica para a proxima rodada: %s", de, modalidade, erro)
                 coleta.perdas.append((de.isoformat(), ate.isoformat(), modalidade))
+                coleta.pendentes.append((de.isoformat(), ate.isoformat(), modalidade))
                 continue
             meio = de + timedelta(days=dias // 2 - 1)
             coleta.janelas_partidas += 1
-            pendentes += [(meio + timedelta(days=1), ate), (de, meio)]
+            resto += [(meio + timedelta(days=1), ate, modalidade), (de, meio, modalidade)]
             continue
+        resto.pop()
         coleta.janelas_lidas += 1
         for item in itens:
             chave = item.get("numeroControlePNCP") or f"{_cnpj(item)}-{item.get('anoCompra')}-{item.get('sequencialCompra')}"
             coleta.compras[chave] = item
     return coleta
+
+
+def consultar(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str, *, fatia_dias: int = 7,
+              coleta: Coleta | None = None) -> Coleta:
+    """Lê as compras de uma modalidade publicadas entre início e fim, pelas regras de consultar_janelas."""
+    return consultar_janelas(rede, ordem_da_consulta(inicio, fim, (modalidade,), fatia_dias), uf, coleta or Coleta())
+
+
+# O que a consulta de uma rodada deixa para a seguinte, numa linha de identidade_do_banco_e_ponto_de_parada_de_cada_fonte
+# (pncp_assinatura.consulta, em JSON): as janelas pendentes e a pausa entre pedidos. A linha é trocada a cada rodada e
+# nunca apagada, porque o usuário restrito da nuvem não apaga linha.
+CHAVE_DA_CONSULTA = "pncp_assinatura.consulta"
+
+
+def ler_estado_da_consulta(con: db.Conexao) -> tuple[list[Janela], float]:
+    """(as janelas pendentes da rodada anterior, a pausa entre pedidos desta). Sem linha, ou com a linha ilegível,
+    vale lista vazia e PAUSA_DA_CONSULTA_S."""
+    linha = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s",
+                        (CHAVE_DA_CONSULTA,)).fetchone()
+    try:
+        estado = json.loads(linha[0]) if linha else {}
+        pendentes = [(str(de), str(ate), int(m)) for de, ate, m in estado.get("pendentes") or []]
+        pausa = float(estado.get("pausa_s") or PAUSA_DA_CONSULTA_S)
+    except (ValueError, TypeError):
+        LOG.warning("PNCP: a linha %s nao pode ser lida, e a consulta comeca sem pendentes", CHAVE_DA_CONSULTA)
+        return [], PAUSA_DA_CONSULTA_S
+    return pendentes, min(PAUSA_DA_CONSULTA_TETO_S, max(PAUSA_DA_CONSULTA_S, pausa))
+
+
+def gravar_estado_da_consulta(con: db.Conexao, coleta: Coleta, pausa_s: float, dia: str) -> None:
+    valor = json.dumps({"dia": dia, "pausa_s": pausa_s, "recusada": coleta.recusada, "parou_no_teto": coleta.parou_no_teto,
+                        "pendentes": [list(j) for j in coleta.pendentes]})
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) "
+            "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor", (CHAVE_DA_CONSULTA, valor))
 
 
 def _cnpj(compra: dict) -> str:
@@ -1238,17 +1349,27 @@ def levantar(
     dele, e a leitura das prefeituras no fim dele. Nos dois casos a rodada fecha normalmente, e o resumo diz o que
     ficou para a seguinte (parou_no_teto, janelas_para_a_proxima, prefeituras_para_a_proxima). Nada se perde com o
     corte: cada prefeitura é gravada assim que é lida, a já lida não é baixada de novo (ja_lido), e a consulta das
-    compras é refeita todo dia de qualquer jeito, porque é ela que traz as compras novas."""
+    compras é refeita todo dia de qualquer jeito, porque é ela que traz as compras novas.
+
+    Nenhuma janela some calada. A que cai em todas as tentativas, a que o Portal recusa e a que o teto não deixa
+    pedir ficam gravadas em pncp_assinatura.consulta, e a rodada seguinte começa por elas (janelas_para_a_proxima).
+    Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) a rodada para de pedir ao Portal, sem
+    nova tentativa: o resumo sai com portal_recusou, e a recusa na consulta dobra a pausa entre os pedidos da consulta
+    da rodada seguinte (pausa_da_proxima_consulta_s), até PAUSA_DA_CONSULTA_TETO_S."""
     rede = rede or Rede(pausa_s=0.3)
     uso = uso if uso is not None else UsoModelo()
     comeco = rede.relogio()
     alvo = prefeituras(con, uf)
     cidades_uf = frozenset(comum.sem_acento(cidade) for cidade in alvo.values())
     coleta = Coleta()
+    pendentes_de_antes, pausa_da_consulta = ler_estado_da_consulta(con)
     if teto_s:
         rede.prazo = comeco + teto_s * PARTE_DA_CONSULTA
-    for modalidade in modalidades:
-        consultar(rede, inicio, fim, int(modalidade), uf, fatia_dias=fatia_dias, coleta=coleta)
+    pausa_dos_editais, rede.pausa_s = rede.pausa_s, max(rede.pausa_s, pausa_da_consulta)
+    consultar_janelas(rede, ordem_da_consulta(inicio, fim, modalidades, fatia_dias, pendentes_de_antes), uf, coleta)
+    rede.pausa_s = pausa_dos_editais
+    pausa_da_proxima = min(PAUSA_DA_CONSULTA_TETO_S, pausa_da_consulta * 2) if coleta.recusada else pausa_da_consulta
+    gravar_estado_da_consulta(con, coleta, pausa_da_proxima, fim.isoformat())
     if teto_s:
         rede.prazo = comeco + teto_s
     por_orgao = mais_recentes(coleta.compras.values(), set(alvo))
@@ -1257,8 +1378,12 @@ def levantar(
         "janelas_partidas": coleta.janelas_partidas, "janelas_perdidas": len(coleta.perdas), "orgaos_lidos": 0,
         "ja_lidos": 0, "sem_edital": 0, "falha_rede": 0, "por_regra": 0, "pelo_modelo": 0, "sem_assinatura": 0,
         "pessoas": 0, "portas_email": 0, "portas_de_outra_origem": 0, "emails_pulados": {}, "bytes_baixados": 0,
-        "do_fim_da_fila": 0, "parou_no_teto": coleta.para_a_proxima > 0,
+        "do_fim_da_fila": 0, "parou_no_teto": coleta.parou_no_teto,
         "janelas_para_a_proxima": coleta.para_a_proxima, "prefeituras_para_a_proxima": 0,
+        "janelas_pendentes_da_rodada_anterior": len(pendentes_de_antes),
+        "janelas_pendentes_fora_do_periodo": sum(1 for _, ate, _ in pendentes_de_antes if ate < inicio.isoformat()),
+        "portal_recusou": coleta.recusada, "pausa_da_consulta_s": pausa_da_consulta,
+        "pausa_da_proxima_consulta_s": pausa_da_proxima,
     }
     tentativas = comum.tentativas_sem_pessoa(con, CHAVE_META)
     fila = list(comum.fila(por_orgao, tentativas))
@@ -1272,13 +1397,16 @@ def levantar(
     for posicao, cnpj in enumerate(fila):
         if max_orgaos and contagem["orgaos_lidos"] >= max_orgaos:
             break
-        if rede.fora_do_prazo():
+        if rede.fora_do_prazo() and not contagem["portal_recusou"]:
             para_no_teto(posicao)
             break
         compras = por_orgao[cnpj]
         primeira = compras[0]
         if ja_lido(con, cnpj, URL_PAGINA.format(cnpj=cnpj, ano=primeira["anoCompra"], seq=primeira["sequencialCompra"])):
             contagem["ja_lidos"] += 1
+            continue
+        if contagem["portal_recusou"]:  # depois da recusa nenhum pedido sai: a prefeitura só é contada para a próxima
+            contagem["prefeituras_para_a_proxima"] += 1
             continue
         contagem["orgaos_lidos"] += 1
         contagem["do_fim_da_fila"] += cnpj in tentativas
@@ -1289,6 +1417,15 @@ def levantar(
             contagem["do_fim_da_fila"] -= cnpj in tentativas
             para_no_teto(posicao)
             break
+        except Recusa as erro:  # a prefeitura vai para o fim da fila, e as que faltam são contadas sem pedido nenhum
+            contagem["orgaos_lidos"] -= 1
+            contagem["do_fim_da_fila"] -= cnpj in tentativas
+            contagem["portal_recusou"] = True
+            contagem["prefeituras_para_a_proxima"] += 1
+            comum.gravar_tentativa(con, CHAVE_META, cnpj, "recusa")
+            LOG.warning("PNCP: o Portal recusou o edital de %s (%s), e a rodada parou de pedir sem insistir: %s", alvo[cnpj],
+                        cnpj, erro)
+            continue
         except (FalhaDeRede, urllib.error.HTTPError) as erro:
             LOG.warning("%s (%s): edital nao veio: %s", alvo[cnpj], cnpj, erro)
             contagem["falha_rede"] += 1
@@ -1323,6 +1460,7 @@ def levantar(
         comum.gravar_contagem(con, "pncp_assinatura.prefeituras_com_compra", len(por_orgao))
     contagem.update({
         "pedidos": rede.pedidos, "tentativas_extra": rede.tentativas_extra, "pedidos_perdidos": rede.falhas,
+        "recusas": rede.recusas, "portal_pediu_espera": rede.espera_pedida,
         "erros_de_rede": dict(rede.erros), "modelo_chamadas": uso.chamadas, "modelo_puladas": dict(uso.puladas),
         "tokens_entrada": uso.tokens_entrada, "tokens_saida": uso.tokens_saida, "custo_usd": uso.custo_usd,
         "modelo_desligado": uso.desligado,

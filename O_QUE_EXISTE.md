@@ -79,7 +79,7 @@ a fonte mais a chave dentro da fonte. A ficha das duas tabelas novas está no me
 
 | Tabela | O que guarda | Onde fica |
 |---|---|---|
-| `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. | `contato/migrations/0001_init.sql` |
+| `municipio` | Cada cidade do Brasil, pelo código de 7 dígitos do IBGE. Desde 14/12/2026 o fluxo diário não baixa o IBGE, e a tabela fica como a última carga deixou. Quem ainda baixa o IBGE é a carga mensal da Receita, pelo CNPJ de cada prefeitura que vem do Siconfi e que esta tabela não guarda. | `contato/migrations/0001_init.sql` |
 | `orgao` | Cada órgão público com CNPJ, com a cidade e o tipo: prefeitura, Câmara, fundo de saúde, fundo de assistência, serviço de água, instituto de previdência, consórcio, associação de municípios, autarquia ou outro. | `contato/migrations/0001_init.sql` |
 | `cidades_que_compoem_cada_consorcio` | As cidades que compõem cada consórcio público, uma linha por consórcio e cidade, com de onde a ligação veio e a data do contrato mais recente. A tabela `orgao` guarda do consórcio só a sede. Nasceu em 12/12/2026, vazia. | `contato/migrations/0016_cidades_que_compoem_cada_consorcio.sql` |
 | `pessoa` e `forma_de_contato` | As pessoas do mapa público e os canais de contato de cada pessoa e de cada órgão. É delas que a lista final tira o contato. | `contato/migrations/0001_init.sql` |
@@ -293,7 +293,7 @@ primeira busca deste código parte desse catálogo pelo caminho curto (item 2 da
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
-| O leitor das assinaturas dos editais | Para cada prefeitura, baixa o edital mais recente e lê quem assina e o e-mail de licitação. Grava pessoa e canal de contato, e não grava compra nem contrato. | `contato/fontes/pncp_assinatura.py` e `contato/jobs/carga_pncp_assinatura.py` |
+| O leitor das assinaturas dos editais | Para cada prefeitura, baixa o edital mais recente e lê quem assina e o e-mail de licitação. Grava pessoa e canal de contato, e não grava compra nem contrato. Desde 14/12/2026 para de pedir na primeira recusa do Portal (HTTP 403 ou 429), sem nova tentativa, e a janela da consulta que não foi lida fica gravada na linha `pncp_assinatura.consulta` da tabela `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`, para a rodada seguinte começar por ela. | `contato/fontes/pncp_assinatura.py` e `contato/jobs/carga_pncp_assinatura.py` |
 | Os preços já praticados | Busca contratos assinados na busca pública do Portal, pelos termos de cada sistema, para a planilha de preço das Câmaras. Grava um arquivo fora do repositório e não grava no banco. | `contato/precos/praticados.py` |
 
 ### 1.6 O ramo local de 02/12/2026, fora da linha principal
@@ -733,6 +733,13 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
    agentes estavam lendo os 24 lotes em 13/12/2026. Enquanto ele não entra, a carga grava só a leitura grande e
    responde o nome dele em `arquivos_ausentes`, e o teste do conteúdo dele fica pulado. Ele entra por um commit de
    quem montar, com `monta_carga.py --leva`, e passa a valer na publicação seguinte.
+29. **O aviso de janela pendente do leitor das assinaturas.** O resumo da rodada diz quantas janelas da consulta
+   ficaram para a seguinte e se o Portal recusou (`janelas_para_a_proxima`, `portal_recusou`), mas nenhum alarme lê
+   esses campos. Como o job fecha com sucesso, o aviso do contêiner não dispara, e a pendência que se repete por
+   vários dias só aparece para quem abre o registro.
+30. **A carga da Receita sem o download do IBGE.** O `_carregar_receita` (`contato/jobs/carga_fontes.py`) lê o CNPJ de
+   cada prefeitura no arquivo do Siconfi, que o download do IBGE traz no mesmo contêiner. Enquanto a carga não ler
+   esse CNPJ no banco (a tabela `orgao` já tem as prefeituras), o código do download do IBGE não pode ser apagado.
 
 ## 3. Como o teste segura este documento
 
@@ -774,6 +781,8 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
 - 13/12/2026: o trabalho da publicação passou para uma máquina arm64 do GitHub (`runs-on: ubuntu-24.04-arm` no `.github/workflows/publica.yml`), e a imagem das fontes é montada sem emulação: 50 s na rodada de medição 49138132605, contra 270 a 452 s nas 8 publicações de 12/12/2026 que a montaram. O comando da publicação ganhou o porteiro (`scripts/porteiro_leitores.py`) no lugar da espera pelo minuto certo, consulta o GitHub de 5 em 5 s e escreve quantos segundos se passaram do comando até o código no ar.
 - 14/12/2026: o download do IBGE desiste em menos de 1 minuto quando o servidor não abre conexão (2 tentativas, 20 s no geoftp e 60 s no Siconfi) e o comando sai com o código 75, que a varredura lê para pular o download das outras UFs. As 7 tarefas do SAPL deixaram de depender da tarefa `ibge` no fluxo diário, e o `sapl coletar` lê os nomes dos municípios na tabela `municipio` quando o IBGE do dia não está na pasta. Em 14/12/2026 o geoftp ficou sem conexão, a tarefa `ibge` bateu duas vezes no teto de 1 hora e o resto do fluxo diário não rodou. Arquivos: `contato/fontes/ibge.py`, `contato/fontes/sapl.py`, `carga_mapa/fontes.py`, `carga_mapa/fluxos/carga_diaria.yaml.tftpl`, `docs/runbook.md`, `tests/test_fontes_ibge.py`, `tests/test_fontes_sapl.py` e `tests/test_carga_mapa.py`.
 - 14/12/2026: o leitor das assinaturas dos editais do Portal (`carga_pncp_assinatura`) ganhou teto de 50 minutos por rodada (`--teto-minutos`): a consulta das compras para de pedir aos 35 minutos e a leitura das prefeituras aos 50, o job fecha com sucesso e o resumo diz quantas janelas e quantas prefeituras ficaram para a rodada seguinte. A consulta das compras tenta cada pedido 3 vezes em vez de 6. Em 13/12/2026 a tarefa foi derrubada duas vezes pelo teto de 1 hora do Airflow sem servidor. Arquivos: `contato/fontes/pncp_assinatura.py`, `contato/jobs/carga_pncp_assinatura.py`, `carga_mapa/fluxos/carga_diaria.yaml.tftpl`, `tests/test_pncp_assinatura.py` e `tests/test_carga_pncp_assinatura.py`.
+- 14/12/2026: o leitor das assinaturas dos editais do Portal para de pedir na primeira recusa (HTTP 403 ou 429, ou página no lugar do JSON), sem nova tentativa, e nenhuma janela da consulta some calada: a perdida, a recusada e a que o teto não deixou pedir ficam gravadas em `pncp_assinatura.consulta` e a rodada seguinte começa por elas. A pausa da consulta subiu de 0,3 s para 1 s e dobra, até 8 s, a cada rodada com recusa. O resumo ganhou `portal_recusou`, `recusas`, `portal_pediu_espera`, `janelas_pendentes_da_rodada_anterior`, `janelas_pendentes_fora_do_periodo`, `pausa_da_consulta_s` e `pausa_da_proxima_consulta_s`. Em 14/12/2026 a consulta recebeu HTTP 429, o leitor insistiu, e o resumo fechou com 245 erros, 75 pedidos perdidos, 32 janelas perdidas e `janelas_para_a_proxima` 0. Arquivos: `contato/fontes/pncp_assinatura.py`, `contato/jobs/carga_pncp_assinatura.py`, `tests/test_pncp_assinatura.py`, `tests/test_carga_pncp_assinatura.py` e `docs/runbook.md`.
+- 14/12/2026: a tarefa `ibge` saiu do fluxo diário, e as 7 tarefas do SAPL deixaram de baixar o IBGE no contêiner delas. O `sapl coletar` lê os nomes dos municípios na tabela `municipio`, e nenhuma tarefa do fluxo diário pede nada ao IBGE. O código do download (`contato/fontes/ibge.py`) e a fonte `ibge` da varredura ficaram, porque a carga mensal da Receita lê do arquivo do Siconfi o CNPJ de cada prefeitura (`_carregar_receita`, em `contato/jobs/carga_fontes.py`). Arquivos: `carga_mapa/fluxos/carga_diaria.yaml.tftpl`, `carga_mapa/fontes.py`, `tests/test_carga_mapa.py` e `docs/runbook.md`.
 
 ## 5. Números medidos em 08/12/2026
 
