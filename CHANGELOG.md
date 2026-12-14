@@ -2,6 +2,27 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch orgaos-com-potencial-na-planilha)
+
+- Os órgãos com potencial de compra passam a sair todo dia na aba "Órgãos com potencial" da planilha do Google das
+  dúvidas, uma linha por órgão, com os sistemas que ele ainda não tem e o que nele está vencido, vence em até 120
+  dias ou está em dúvida (`carga_mapa/orgaos_com_potencial.py`, de carona na função da conferência de prorrogação,
+  às 08:45). O órgão sem contrato nenhum entra com todos os produtos vendidos ao tipo dele.
+- A aba sai inteira, com todos os órgãos (decisão do Ramon de 14/12/2026: "3- aba inteira"), e as linhas vêm em
+  quatro grupos: primeiro o órgão com algum sistema de contrato vencido, depois o que tem contrato que vence em até
+  120 dias, depois o que tem dúvida, e por último o órgão sem contrato conhecido. Dentro de cada grupo a ordem é
+  alfabética, por estado, município e órgão. O corte continua como parâmetro desligado.
+- A regra de quem ainda não tem o produto ganhou nome e mora num lugar só: a constante
+  `SITUACOES_EM_QUE_O_ORGAO_JA_TEM` de `contato/situacao.py`. A consulta da situação devolve o campo novo
+  `ainda_nao_tem` em cada linha, e a operação nova `situacao_do_orgao.orgaos_com_potencial` da função do banco usa
+  a mesma função, em páginas pelo CNPJ. A operação só lê.
+- A aba é só de leitura para a pessoa: o programa nunca lê os valores dela, e a rodada seguinte reescreve tudo. A
+  falha ao escrever a aba não derruba as dúvidas nem as conferências, entra no resumo (`orgaos_com_potencial.erro`)
+  e sobe no fim como `AbaDosOrgaosNaoEscrita`, para o alarme da função.
+- Chaves novas no Terraform: `orgaos_com_potencial_ligados` (ligada) e `orgaos_so_com_contrato_ou_compra` (o corte
+  que deixa só o órgão com contrato vencido, que vence, compra aberta ou dúvida, desligado). O evento
+  `{"op": "orgaos"}` roda só a aba. Nada foi publicado nem escrito na planilha de verdade por este ramo.
+
 ## Sem tag, 14/12/2026 (branch carga-nada-some-calado-2026-12-14)
 
 - O leitor das assinaturas dos editais do Portal (`contato/fontes/pncp_assinatura.py`) para de pedir na primeira recusa

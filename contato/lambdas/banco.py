@@ -140,6 +140,13 @@ As vinte e quatro operações:
    (carga_mapa/ensaio_em_lote.py), com os pares que o modelo forte já leu na versão vigente, na proporção real entre
    os que ele resolveu e os que ele deixou em dúvida, na ordem do md5 da chave, com a resposta do banco e a régua
    (contato/classificacao_do_contrato.py, lidas_pelo_modelo_forte).
+41- situacao_do_orgao.orgaos_com_potencial: {"depois_de": cnpj, "limite": n, "so_com_contrato_ou_compra": true ou
+   false}, os três opcionais. Só lê: uma página dos órgãos com potencial de compra, uma linha por órgão do mapa que
+   ainda não tem pelo menos um dos produtos vendidos ao tipo dele, com os produtos que faltam e, dentro deles, os que
+   têm contrato vencido, contrato que vence em até 120 dias, compra aberta e contrato em dúvida. A regra é a da
+   consulta da situação (contato/situacao.py, ainda_nao_tem e orgaos_com_potencial). A página lê até 2.000 órgãos do
+   mapa, e proxima entra como depois_de. Quem chama é a rodada que escreve a aba "Órgãos com potencial" da planilha
+   (carga_mapa/orgaos_com_potencial.py).
 """
 from __future__ import annotations
 
@@ -171,7 +178,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
-             "situacao_do_orgao.contar", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
+             "situacao_do_orgao.contar", "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
@@ -389,6 +396,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not set(argumentos) <= {"limite"}:
             raise EventoInvalido("classificacoes.lidas_pelo_modelo_forte recebe so limite, opcional")
         return classificacao_do_contrato.lidas_pelo_modelo_forte(con, limite=argumentos.get("limite"))
+    if op == "situacao_do_orgao.orgaos_com_potencial":
+        if not set(argumentos) <= {"depois_de", "limite", "so_com_contrato_ou_compra"}:
+            raise EventoInvalido("situacao_do_orgao.orgaos_com_potencial recebe so depois_de, limite e "
+                                 "so_com_contrato_ou_compra, os tres opcionais")
+        return situacao.orgaos_com_potencial(con, **argumentos)
     if op == "classificacoes.duvidas_abertas":
         if not set(argumentos) <= {"limite", "depois_de"}:
             raise EventoInvalido("classificacoes.duvidas_abertas recebe so limite e depois_de, os dois opcionais")
