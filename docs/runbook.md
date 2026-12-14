@@ -199,7 +199,7 @@ stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `his
 ## Rodar o fluxo diário de novo, à mão
 
 O fluxo `carga-mapa-diario` (Airflow sem servidor, conta 205138673153, us-east-1) roda sozinho todo dia. Para rodar de
-novo depois de uma falha, o comando é um só, e ele sobe as 12 tarefas na ordem do `carga_mapa/fluxos/carga_diaria.yaml.tftpl`:
+novo depois de uma falha, o comando é um só, e ele sobe as 11 tarefas na ordem do `carga_mapa/fluxos/carga_diaria.yaml.tftpl`:
 
 ```
 aws mwaa-serverless start-workflow-run --profile ramon-admin --region us-east-1 --workflow-arn "$(aws mwaa-serverless list-workflows --profile ramon-admin --region us-east-1 --query "Workflows[?Name=='carga-mapa-diario'].WorkflowArn" --output text)"
@@ -208,9 +208,44 @@ aws mwaa-serverless start-workflow-run --profile ramon-admin --region us-east-1 
 O perfil `agentes` só lê o fluxo (`airflow-serverless:Get*` e `List*`, em `infra/github/agentes.tf`) e não dispara, então
 o comando roda com o login de administrador. Para acompanhar, com o perfil `agentes`:
 `aws mwaa-serverless list-workflow-runs --workflow-arn <ARN> --profile agentes --region us-east-1`. A carga é
-idempotente (cada fonte grava com `ON CONFLICT`), então rodar duas vezes no mesmo dia não duplica linha. Quando a falha
-foi o IBGE fora do ar, a tarefa `ibge` falha de novo em poucos minutos e as outras rodam com os municípios que já
-estão no banco (14/12/2026).
+idempotente (cada fonte grava com `ON CONFLICT`), então rodar duas vezes no mesmo dia não duplica linha.
+
+O fluxo diário não baixa a tabela de municípios do IBGE desde 14/12/2026: a tarefa `ibge` saiu dele, e as tarefas do
+SAPL leem os nomes dos municípios na tabela `municipio` do banco. O IBGE fora do ar não muda nada na carga diária. O
+download do IBGE continua existindo só dentro da carga mensal da Receita (`python -m carga_mapa.fontes receita`), que
+precisa do CNPJ de cada prefeitura que vem do Siconfi, e na primeira carga de um estado, pela seção "Carregar as fontes
+públicas (fase 0)".
+
+## O leitor das assinaturas deixou janelas para a próxima rodada
+
+Quando usar: o resumo da tarefa `carga_pncp_assinatura` (grupo de log `/ecs/carga-mapa-fontes`, a linha que começa com
+`[carga_pncp_assinatura] venda`) saiu com `janelas_para_a_proxima` maior que 0, ou com `portal_recusou` verdadeiro.
+
+O que cada campo diz:
+
+1- `janelas_para_a_proxima`: quantas janelas da consulta das compras não foram lidas nesta rodada. Elas ficam gravadas
+   e a rodada seguinte começa por elas. Entram a janela de 1 dia que caiu nas 3 tentativas (`janelas_perdidas`), as
+   janelas que faltavam quando o Portal recusou um pedido e as que o teto de tempo não deixou pedir (`parou_no_teto`).
+2- `portal_recusou` e `recusas`: o Portal respondeu HTTP 403 ou 429, ou mandou uma página no lugar do JSON. O leitor
+   para no primeiro pedido recusado e não tenta de novo, então `recusas` é 0 ou 1. O código da recusa aparece em
+   `erros_de_rede` (por exemplo `recusa HTTP 429`), e o `portal_pediu_espera` traz o cabeçalho Retry-After quando vem.
+3- `prefeituras_para_a_proxima`: as prefeituras com compra lida que ficaram sem leitura do edital, pelo teto ou pela
+   recusa.
+4- `pausa_da_consulta_s` e `pausa_da_proxima_consulta_s`: a pausa entre dois pedidos da consulta, nesta rodada e na
+   seguinte. Ela começa em 1 s, dobra a cada rodada com recusa na consulta, até 8 s, e não cai sozinha.
+
+Não há o que rodar à mão: a rodada do dia seguinte lê primeiro o que ficou. O que conferir é se o número cai. Para ver
+as janelas pendentes e a pausa, pela consulta de leitura da seção "Fazer uma consulta de leitura na base":
+
+```
+SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'pncp_assinatura.consulta'
+```
+
+A linha traz o dia da rodada, a pausa da seguinte e a lista das janelas (início, fim e modalidade). Se
+`janelas_para_a_proxima` ficar acima de 0 por vários dias seguidos com a pausa já em 8 s, o Portal está recusando o
+endereço de saída da nuvem ou o horário, e insistir mais não resolve: a saída é mudar a hora da tarefa ou baixar o
+`--dias` da consulta, com decisão de quem cuida do sistema. Para voltar a pausa a 1 s depois de um dia ruim, a linha
+é regravada com `pausa_s` 1.0 por uma mudança de banco, e não à mão.
 
 ## Mudar o teto do dia
 

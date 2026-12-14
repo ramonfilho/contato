@@ -544,7 +544,9 @@ def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert lista[27] == ["python", "-m", "contato.jobs.carga_fontes", "--instancia", "venda", "--fonte", "ibge",
                          "--pasta-dados", "/d", "--uf", "AC"]
     sapl = fontes.comandos("sapl", "/d", date(2026, 11, 13))
-    assert len(sapl) == 27 * 3 and sapl[0][2:4] == ["contato.fontes.ibge", "baixar"] and sapl[27][3] == "coletar"
+    # o SAPL não baixa o IBGE: o coletar lê os nomes dos municípios na tabela municipio do banco
+    assert len(sapl) == 27 * 2 and sapl[0][2:4] == ["contato.fontes.sapl", "coletar"]
+    assert all(c[2:4] != fontes.IBGE_BAIXAR for c in sapl) and sapl[27][2] == "contato.jobs.carga_fontes"
     receita = fontes.comandos("receita", "/d", date(2026, 11, 13))
     assert len(receita) == 1 + 27 + 1 + 27 + 1 and receita[0][3] == "baixar" and receita[-2][-2:] == ["--mes", "2026-11"]
     # a carga da Receita lê os municípios do IBGE no disco, e o filtro das 27 UFs roda no Glue numa passada só
@@ -647,25 +649,25 @@ def test_ibge_fora_a_varredura_do_ibge_espera_uma_uf_so_pula_o_resto_e_termina_c
     resumo = fontes.rodar("ibge", str(tmp_path), None, date(2026, 12, 14), executar=_executar_com_o_ibge_fora(rodados))
     # das 54 chamadas (27 downloads e 27 cargas) só a primeira roda: uma espera pela conexão em vez de 27
     assert rodados == [["contato.fontes.ibge", "baixar", "--uf", "AC", "--pasta-dados", str(tmp_path)]]
-    assert resumo["ibge_fora"] is True and resumo["avisos"] == []
+    assert resumo["ibge_fora"] is True
     assert len(resumo["falhas"]) == 27 + 1 and resumo["falhas"][0].endswith("saiu 75")
     assert sum("pulado, o IBGE esta fora" in f for f in resumo["falhas"]) == 26
     assert resumo["falhas"][-1] == "carga do ibge: pulada nas 27 UFs, o IBGE esta fora"
-    # a tarefa termina com código 1, que é o que o alerta do contêiner (alerta.tf, exitCode diferente de 0) lê
+    # a varredura termina com código 1, que é o que o alerta do contêiner (alerta.tf, exitCode diferente de 0) lê
     monkeypatch.delenv("CARGA_BALDE", raising=False)
     _main_sem_comando_de_verdade(monkeypatch)
     assert fontes.main(["ibge", "--pasta", str(tmp_path)]) == 1
     assert json.loads(capsys.readouterr().out)["varredura"]["ibge_fora"] is True
 
 
-def test_ibge_fora_o_sapl_coleta_e_grava_mesmo_assim_e_a_tarefa_termina_sem_falha(tmp_path, monkeypatch):
+def test_o_sapl_nao_pede_nada_ao_ibge_e_com_o_ibge_fora_coleta_e_grava_sem_falha(tmp_path, monkeypatch):
     rodados: list[list[str]] = []
     resumo = fontes.rodar("sapl", str(tmp_path), None, date(2026, 12, 14), ufs=("ES", "MG", "RJ", "SP"),
                           executar=_executar_com_o_ibge_fora(rodados))
-    assert [c[:2] for c in rodados] == ([["contato.fontes.ibge", "baixar"]] + [["contato.fontes.sapl", "coletar"]] * 4
+    # nenhum download do IBGE sobe no contêiner do SAPL: só o coletar e a carga, uma vez por UF
+    assert [c[:2] for c in rodados] == ([["contato.fontes.sapl", "coletar"]] * 4
                                         + [["contato.jobs.carga_fontes", "--instancia"]] * 4)
-    assert resumo["falhas"] == [] and resumo["ibge_fora"] is True
-    assert len(resumo["avisos"]) == 4 and resumo["avisos"][0].endswith("--uf ES --pasta-dados " + str(tmp_path) + ": saiu 75")
+    assert resumo["falhas"] == [] and resumo["ibge_fora"] is False and "avisos" not in resumo
     monkeypatch.delenv("CARGA_BALDE", raising=False)
     _main_sem_comando_de_verdade(monkeypatch)
     assert fontes.main(["sapl", "--ufs", "ES,MG", "--pasta", str(tmp_path)]) == 0  # o dom_amm e o dbt rodam depois
@@ -681,7 +683,7 @@ def test_falha_do_sapl_continua_falha_e_na_receita_o_ibge_fora_tambem(tmp_path):
     assert len(resumo["falhas"]) == 1 and "contato.fontes.sapl coletar --uf MG" in resumo["falhas"][0]
     receita = fontes.rodar("receita", str(tmp_path), None, date(2026, 12, 14), ufs=("ES", "MG"),
                            executar=_executar_com_o_ibge_fora([]))
-    assert receita["avisos"] == [] and len(receita["falhas"]) == 2  # a carga da Receita precisa do Siconfi do dia
+    assert len(receita["falhas"]) == 2  # a carga da Receita precisa do Siconfi do dia
 
 
 def test_arquivo_acima_do_teto_nao_sobe(tmp_path):
@@ -735,14 +737,26 @@ def test_fluxo_diario_respeita_a_ordem_que_a_carga_pede_e_o_sapl_cobre_as_27_ufs
         grupo = comando[5].split(",")
         assert len(grupo) <= 5  # 5 UFs de até 500 s cada cabem no teto de 1 hora por tarefa
         ufs += grupo
-        assert "dependencies" not in tarefa  # o SAPL não espera o IBGE: a falha do IBGE não deixa o SAPL sem rodar
+        assert "dependencies" not in tarefa  # o SAPL é a primeira leva do fluxo e não espera tarefa nenhuma
     assert sorted(ufs) == sorted(fontes.UFS)
-    assert all("ibge" not in tarefa.get("dependencies", []) for tarefa in tarefas.values())
-    assert "dependencies" not in tarefas["ibge"]
     assert sorted(tarefas["dom_amm"]["dependencies"]) == sorted(sapl)
     assert tarefas["dbt"]["dependencies"] == ["dom_amm"]
-    assert tarefas["ibge"]["overrides"]["containerOverrides"][0]["command"] == ["python", "-m", "carga_mapa.fontes", "ibge"]
     assert tarefas["reserva_pncp"]["invocation_type"] == "Event"
+
+
+def test_fluxo_diario_nao_baixa_a_tabela_de_municipios_do_ibge():
+    """Em 14/12/2026 o servidor do IBGE ficou fora, a tarefa ibge falhou e a execução do dia terminou FAILED por uma
+    tabela que quase nunca muda. A tarefa saiu do fluxo, e as do SAPL leem os nomes dos municípios no banco."""
+    tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
+    assert sorted(tarefas) == sorted(["sapl_norte_1", "sapl_norte_2", "sapl_nordeste_1", "sapl_nordeste_2", "sapl_sudeste",
+                                      "sapl_sul", "sapl_centro_oeste", "dom_amm", "carga_pncp_assinatura", "reserva_pncp",
+                                      "dbt"])
+    for nome, tarefa in tarefas.items():
+        comando = (tarefa.get("overrides") or {}).get("containerOverrides", [{}])[0].get("command", [])
+        assert "ibge" not in comando, nome
+        if comando[:3] == ["python", "-m", "carga_mapa.fontes"] and comando[3] in fontes.FONTES:
+            ufs = tuple(comando[5].split(",")) if "--ufs" in comando else None
+            assert all(c[2:4] != fontes.IBGE_BAIXAR for c in fontes.comandos(comando[3], "/d", date(2026, 12, 14), ufs)), nome
 
 
 def test_fluxo_diario_roda_o_leitor_do_pncp_depois_do_dom_amm_e_deixa_o_do_portal_fora():
