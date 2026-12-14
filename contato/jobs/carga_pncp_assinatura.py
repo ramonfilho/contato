@@ -12,14 +12,19 @@ edital mais recente é baixado e lido pela regra. Quando a regra falha, a janela
 ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.tentativa.<cnpj>) e, na rodada seguinte, é tentada depois de todas as
 outras, para não gastar o --max-orgaos na frente das que ainda não foram lidas.
 A rodada tem teto de 50 minutos (--teto-minutos): a tarefa do fluxo diário é derrubada pelo Airflow sem servidor com 1
-hora, sem fechar, como em 13/12/2026. No teto o job para de pedir ao Portal, fecha com sucesso e o resumo diz quantas
+hora, sem fechar, como em 13/12/2026. No teto o job para de pedir ao Portal, grava o que leu e o resumo diz quantas
 janelas da consulta e quantas prefeituras ficaram para a rodada seguinte (parou_no_teto, janelas_para_a_proxima,
 prefeituras_para_a_proxima). A prefeitura já gravada não é baixada de novo.
 Nenhuma janela da consulta some calada: a que cai em todas as tentativas, a que o Portal recusa e a que o teto não
 deixa pedir ficam gravadas em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.consulta), e a rodada
 seguinte começa por elas. Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) o job para de pedir,
-sem nova tentativa, fecha com sucesso e o resumo sai com portal_recusou, recusas e janelas_para_a_proxima. A recusa na
+sem nova tentativa, grava o que leu e o resumo sai com portal_recusou, recusas e janelas_para_a_proxima. A recusa na
 consulta dobra a pausa entre os pedidos da consulta da rodada seguinte, de 1 s até 8 s (pausa_da_proxima_consulta_s).
+O código de saída avisa da sobra (14/12/2026, decisão 1014 do registro do Escritório). Quando o resumo sai com
+portal_recusou verdadeiro ou com janelas_para_a_proxima acima de 0, o job grava tudo, escreve o resumo, fecha a linha
+do histórico como ok e só então sai com o código 75 (CODIGO_COM_SOBRA). Na nuvem, o contêiner que para com código
+diferente de 0 vira e-mail pela regra tarefa_parou_com_erro (carga_mapa/terraform/alerta.tf), que já existia. A rodada
+sem sobra sai com 0, o job que cai com exceção continua saindo com 1, e a recusa da guarda do banco com 3.
 Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
 pncp_assinatura.ultima_data em identidade_do_banco_e_ponto_de_parada_de_cada_fonte, e uma linha em historico_de_execucao_dos_programas_com_custo_e_erro com os tokens e o custo do modelo, gravados mesmo quando a
 rodada cai no meio. O job está em levantamento.JOBS_DE_CAPTURA, então a porta nova sai da rodada já com ordem. O partido não roda este job:
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import date, timedelta
 
 from contato import config, db
@@ -36,6 +42,10 @@ from contato.fontes import comum, pncp_assinatura
 from contato.jobs import base
 
 NOME = "carga_pncp_assinatura"
+# O código de saída da rodada que gravou tudo e deixou janela da consulta para a próxima, ou que levou recusa do Portal.
+# É o EX_TEMPFAIL do sysexits.h (falha passageira, para tentar de novo depois), e fica longe do 1 (o job caiu), do 3 (a
+# guarda do banco recusou) e do 124 (o teto de tempo do fluxo mensal).
+CODIGO_COM_SOBRA = 75
 
 
 def _modalidades(texto: str) -> tuple[int, ...]:
@@ -70,6 +80,8 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
     fim = date.fromisoformat(proprios.ate) if proprios.ate else date.fromisoformat(comum.hoje())
     inicio = fim - timedelta(days=max(proprios.dias, 1) - 1)
 
+    sobra: dict = {}  # preenchido pelo corpo quando o resumo traz janela pendente ou recusa
+
     def corpo(cfg: config.Config, con) -> int:
         if cfg.instancia == "partido":
             print(f"[{NOME}] partido: pulada (quem assina edital é agente público, e o partido não carrega agente público)")
@@ -85,13 +97,26 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
         finally:
             gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em historico_de_execucao_dos_programas_com_custo_e_erro mesmo quando a rodada cai no meio
         print(f"[{NOME}] {cfg.instancia} {inicio}..{fim}: {json.dumps(resultado, ensure_ascii=False, sort_keys=True)}")
+        janelas = int(resultado.get("janelas_para_a_proxima") or 0)
+        if resultado.get("portal_recusou") or janelas > 0:
+            sobra.update(instancia=cfg.instancia, janelas=janelas, recusou=bool(resultado.get("portal_recusou")))
         return int(resultado["pessoas"]) + int(resultado["portas_email"])
 
-    return base.executar(
+    codigo = base.executar(
         NOME, corpo, resto,
         descricao="assinaturas e e-mail de licitacao dos editais do PNCP (--uf, --dias, --ate, --fatia-dias, "
                   "--modalidades, --max-orgaos, --sem-modelo, --teto-minutos)",
     )
+    if codigo == base.CODIGO_OK and sobra:
+        # o molde já gravou tudo e fechou a linha do histórico como ok: o código só existe para o e-mail de aviso sair
+        print(
+            f"[{NOME}] {sobra['instancia']}: saída {CODIGO_COM_SOBRA}, porque a rodada deixou {sobra['janelas']} janela(s) "
+            f"da consulta para a próxima (portal_recusou {'true' if sobra['recusou'] else 'false'}). O que foi lido está "
+            "gravado, e a linha do histórico fechou ok.",
+            file=sys.stderr,
+        )
+        return CODIGO_COM_SOBRA
+    return codigo
 
 
 if __name__ == "__main__":

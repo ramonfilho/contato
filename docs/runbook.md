@@ -226,6 +226,20 @@ cidades, e a correção é na linha da `orgao` de cada uma.
 Quando usar: o resumo da tarefa `carga_pncp_assinatura` (grupo de log `/ecs/carga-mapa-fontes`, a linha que começa com
 `[carga_pncp_assinatura] venda`) saiu com `janelas_para_a_proxima` maior que 0, ou com `portal_recusou` verdadeiro.
 
+Desde 14/12/2026 quem avisa é o e-mail do contêiner que parou com erro (regra `tarefa_parou_com_erro`, tópico
+`carga-mapa-alerta`, os dois já existiam). Nesses dois casos o job grava tudo, escreve o resumo, fecha a linha do
+histórico como `ok` e só então sai com o código 75. O e-mail traz o comando `contato.jobs.carga_pncp_assinatura` e a
+linha "Código de saída: 75". O código 1 continua sendo o job que caiu com exceção, e o 3 a recusa da guarda do banco.
+No log, a linha `[carga_pncp_assinatura] venda: saída 75` vem logo depois do resumo e diz quantas janelas ficaram.
+
+O que acontece depois do código 75, pelo que o fluxo diário declara (`retries: 1`):
+
+1- A nova tentativa da tarefa sobe 5 minutos depois e começa pelas janelas que ficaram. Se ela fechar sem sobra, a
+   execução do dia termina com sucesso e o e-mail do dia é um só.
+2- Se a nova tentativa também deixar sobra, sai o segundo e-mail do contêiner, a execução do fluxo termina como falha
+   e a regra `fluxo_falhou` manda o terceiro. O dbt e as outras tarefas não dependem do leitor e rodam do mesmo jeito.
+3- A nova tentativa conta como rodada. Com recusa na consulta nas duas, a pausa dobra duas vezes no mesmo dia.
+
 O que cada campo diz:
 
 1- `janelas_para_a_proxima`: quantas janelas da consulta das compras não foram lidas nesta rodada. Elas ficam gravadas
@@ -239,7 +253,7 @@ O que cada campo diz:
 4- `pausa_da_consulta_s` e `pausa_da_proxima_consulta_s`: a pausa entre dois pedidos da consulta, nesta rodada e na
    seguinte. Ela começa em 1 s, dobra a cada rodada com recusa na consulta, até 8 s, e não cai sozinha.
 
-Não há o que rodar à mão: a rodada do dia seguinte lê primeiro o que ficou. O que conferir é se o número cai. Para ver
+Não há o que rodar à mão: a nova tentativa da tarefa e a rodada do dia seguinte leem primeiro o que ficou. O que conferir é se o número cai. Para ver
 as janelas pendentes e a pausa, pela consulta de leitura da seção "Fazer uma consulta de leitura na base":
 
 ```

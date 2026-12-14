@@ -1167,3 +1167,18 @@ def test_reserva_que_nao_anda_nenhuma_pagina_so_vira_erro_depois_das_duas_tentat
     assert pausas == [laco.PAUSA_TENTATIVA_S] * laco.TENTATIVAS_A_MAIS == [20.0, 20.0]
     assert (resumo["sem_avanco"], resumo["itens"], publicador.entradas) == ([ONTEM], 0, [])
     assert "sem avanco" in laco.falha_da_reserva(resultado) and "pagina 1" in laco.falha_da_reserva(resultado)
+
+
+def test_nenhuma_tarefa_do_fluxo_diario_espera_o_leitor_das_assinaturas():
+    """Desde 14/12/2026 o leitor sai com o código 75 quando deixa janela da consulta para a próxima rodada ou leva recusa
+    do Portal (decisão 1014 do registro do Escritório), e a tarefa dele aparece como falha nesse dia. Nada pode depender
+    dela: o dbt e as outras tarefas rodam do mesmo jeito."""
+    tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
+    assert tarefas["carga_pncp_assinatura"]["dependencies"] == ["dom_amm"]
+    assert tarefas["dbt"]["dependencies"] == ["dom_amm"]
+    assert [nome for nome, tarefa in tarefas.items() if "carga_pncp_assinatura" in tarefa.get("dependencies", [])] == []
+    # a nova tentativa continua valendo: 5 minutos depois do código 75 o leitor sobe de novo e começa pelo que ficou
+    assert tarefas["carga_pncp_assinatura"]["retries"] == 1
+    # a regra que manda o e-mail pega qualquer código diferente de 0 de qualquer contêiner do cluster
+    alerta = (PASTA / "terraform" / "alerta.tf").read_text(encoding="utf-8")
+    assert "{ containers = { exitCode = [{ anything-but = 0 }] } }," in alerta
