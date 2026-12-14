@@ -24,6 +24,10 @@ RELOGIO_DO_LEITOR = {"carga-mapa-laco-pncp": {
     "alvo": "arn:aws:lambda:us-east-1:123456789012:function:carga-mapa-laco-pncp"}}
 
 
+# A PR que muda o formato do banco leva um arquivo de contato/migrations. Só nela o porteiro espera (14/12/2026).
+MIGRACAO = "contato/migrations/0023_exemplo.sql"
+
+
 def rodada_do_leitor(comecou_ha_s, duracao_s=10.0, pedido="rodada-do-porteiro"):
     """As linhas START e REPORT de uma rodada, como o porteiro lê. duracao_s None é a rodada que ainda não acabou."""
     inicio_ms = int((HORA0 - comecou_ha_s) * 1000)
@@ -92,7 +96,7 @@ class Mundo:
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
                    "files": [{"path": c, "additions": 1, "deletions": 0}
-                             for c in (arquivos or ["carga_mapa/terraform/variables.tf"])]}
+                             for c in (["carga_mapa/terraform/variables.tf"] if arquivos is None else arquivos)]}
         # O que o porteiro lê: as publicações em andamento, os relógios ligados e o registro de cada leitor. O padrão
         # é o caminho livre: nada publicando, e a última rodada do leitor de 15 minutos terminada há 5 minutos.
         self.publicando = list(publicando if publicando is not None else [[]])
@@ -394,6 +398,7 @@ def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destrui
 
 
 # ---------------------------------------------------------------- o porteiro antes do merge (13/12/2026)
+# Desde 14/12/2026 o porteiro só espera na PR que muda o formato do banco, então os testes da espera levam a MIGRACAO.
 
 
 def ordem(mundo, *comeco):
@@ -401,7 +406,7 @@ def ordem(mundo, *comeco):
 
 
 def test_o_porteiro_passa_depois_da_ci_e_antes_do_merge_e_o_caminho_livre_nao_espera():
-    mundo = Mundo()
+    mundo = Mundo(arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
     ci = next(i for i, c in enumerate(mundo.chamadas) if "espera_ci.py" in c[1])
     assert ci < ordem(mundo, "aws", "scheduler", "list-schedules") < ordem(mundo, "gh", "pr", "merge")
@@ -413,7 +418,7 @@ def test_o_porteiro_passa_depois_da_ci_e_antes_do_merge_e_o_caminho_livre_nao_es
 def test_rodada_do_leitor_em_andamento_segura_o_merge_ate_ela_terminar():
     andando = rodada_do_leitor(3, duracao_s=None, pedido="agora")
     terminou = rodada_do_leitor(3, duracao_s=10.0, pedido="agora")
-    mundo = Mundo(leitores=[andando, andando, terminou])
+    mundo = Mundo(leitores=[andando, andando, terminou], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
     assert "O relógio carga-mapa-laco-pncp tem uma rodada em andamento" in mundo.texto
     assert "O porteiro liberou a publicação depois de 10 s" in mundo.texto
@@ -421,8 +426,8 @@ def test_rodada_do_leitor_em_andamento_segura_o_merge_ate_ela_terminar():
 
 
 def test_rodada_prevista_para_o_trecho_da_troca_segura_o_merge():
-    # A última rodada começou há 780 s, então a próxima começa em 120 s, dentro do trecho de 60 a 200 s.
-    mundo = Mundo(leitores=[rodada_do_leitor(780)])
+    # A última rodada começou há 780 s, então a próxima começa em 120 s, dentro do trecho da troca.
+    mundo = Mundo(leitores=[rodada_do_leitor(780)], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
     assert "A próxima rodada do relógio carga-mapa-laco-pncp começa em 120 s" in mundo.texto
     # A rodada prevista dura 30 s (o piso), e o porteiro espera até ela caber antes dos 60 s: 120 + 30 - 60 + 1.
@@ -430,11 +435,12 @@ def test_rodada_prevista_para_o_trecho_da_troca_segura_o_merge():
 
 
 def test_pr_que_mexe_na_imagem_das_fontes_conta_o_trecho_mais_longo():
-    # A próxima rodada começa em 300 s: fora do trecho de 200 s, dentro do trecho de 350 s da imagem das fontes.
-    livre = Mundo(leitores=[rodada_do_leitor(600)])
+    # A próxima rodada começa em 300 s: fora do trecho de 200 s, dentro do trecho de 350 s da imagem das fontes. A
+    # migração fica em contato/, que entra na imagem das fontes, então o trecho de 200 s só aparece na dúvida.
+    livre = Mundo(leitores=[rodada_do_leitor(600)], arquivos=[])
     assert livre.roda_o_programa() == publica.CERTO
     assert "O porteiro liberou a publicação depois de 0 s" in livre.texto
-    preso = Mundo(leitores=[rodada_do_leitor(600)], arquivos=["contato/fontes/sapl.py"])
+    preso = Mundo(leitores=[rodada_do_leitor(600)], arquivos=[MIGRACAO])
     assert preso.roda_o_programa() == publica.CERTO
     assert "A PR mexe em arquivo que entra na imagem das fontes" in preso.texto
     assert "A próxima rodada do relógio carga-mapa-laco-pncp começa em 300 s" in preso.texto
@@ -442,41 +448,109 @@ def test_pr_que_mexe_na_imagem_das_fontes_conta_o_trecho_mais_longo():
 
 def test_outra_publicacao_rodando_segura_o_merge():
     outra = [{"databaseId": 1, "status": "in_progress", "url": "https://github.com/ramonfilho/contato/actions/runs/1"}]
-    mundo = Mundo(publicando=[outra, outra, []])
+    mundo = Mundo(publicando=[outra, outra, []], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
     assert "Outra publicação está em andamento (https://github.com/ramonfilho/contato/actions/runs/1)" in mundo.texto
     assert "O porteiro liberou a publicação depois de 10 s" in mundo.texto
 
 
 def test_porteiro_que_nao_libera_no_teto_nao_faz_o_merge():
-    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)])
+    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa("--teto-porteiro", "20") == publica.FALHOU
     assert mundo.chamou("gh", "pr", "merge") == []
     assert "o caminho não ficou livre no teto de 20 s" in mundo.texto
 
 
 def test_sem_perfil_da_aws_o_porteiro_nao_le_e_o_merge_nao_sai():
-    mundo = Mundo(sessao=False)
+    mundo = Mundo(sessao=False, arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.FALHOU
     assert mundo.chamou("gh", "pr", "merge") == []
     assert "O porteiro precisa ler os relógios e o registro dos leitores do Portal" in mundo.texto
 
 
 def test_sem_porteiro_faz_o_merge_sem_ler_os_relogios():
-    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)])
+    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa("--sem-porteiro") == publica.CERTO
     assert mundo.chamou("aws", "scheduler") == []
     assert "O porteiro foi dispensado pelo --sem-porteiro" in mundo.texto
 
 
 def test_pr_que_ja_entrou_nao_passa_pelo_porteiro():
-    mundo = Mundo(pr_estado="MERGED")
+    mundo = Mundo(pr_estado="MERGED", arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
     assert mundo.chamou("aws", "scheduler") == []
     assert "O código novo está no ar" not in mundo.texto
 
 
 def test_o_porteiro_nunca_escreve_o_endereco_da_funcao_na_aws():
-    mundo = Mundo(leitores=[rodada_do_leitor(780)])
+    mundo = Mundo(leitores=[rodada_do_leitor(780)], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
     assert "arn:aws" not in mundo.texto and "123456789012" not in mundo.texto
+
+
+# ---------------------------------------------------------------- só a PR que muda o banco espera (14/12/2026)
+
+OUTRA_PUBLICACAO = [{"databaseId": 1, "status": "in_progress",
+                     "url": "https://github.com/ramonfilho/contato/actions/runs/1"}]
+SEM_LISTA = object()
+
+
+def linhas_do_porteiro(mundo):
+    return [linha for linha in mundo.saida if linha.startswith("O porteiro")]
+
+
+def test_pr_que_nao_muda_o_formato_do_banco_segue_direto_para_o_merge():
+    # Uma rodada em andamento e outra publicação rodando seguravam esse merge até 13/12/2026.
+    mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], publicando=[OUTRA_PUBLICACAO],
+                  arquivos=["carga_mapa/leitura_do_modelo.py", "contato/lambdas/banco.py", "tests/test_banco.py"])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert mundo.chamou("aws", "scheduler") == []
+    assert [c for c in mundo.chamou("aws", "logs") if publica.porteiro.FILTRO in c] == []
+    assert [c for c in mundo.chamou("gh", "run", "list") if "--commit" not in c] == []
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+    assert linhas_do_porteiro(mundo) == [
+        ("O porteiro não esperou e o merge segue direto: a PR não muda o formato do banco (nenhum dos 3 arquivos dela "
+         "fica em contato/migrations/).")]
+    assert "0 s de espera do porteiro" in mundo.texto
+
+
+@pytest.mark.parametrize("migracao", [MIGRACAO, "contato/migrations/volta/0023_exemplo.sql"])
+def test_pr_com_migracao_espera_a_janela_dos_leitores_como_antes(migracao):
+    andando = rodada_do_leitor(3, duracao_s=None, pedido="agora")
+    terminou = rodada_do_leitor(3, duracao_s=10.0, pedido="agora")
+    mundo = Mundo(leitores=[andando, andando, terminou], arquivos=["contato/db.py", migracao, "tests/test_db.py"])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert linhas_do_porteiro(mundo)[0] == ("O porteiro espera a janela dos leitores, como antes: a PR muda o formato "
+                                            f"do banco ({migracao}).")
+    assert ordem(mundo, "aws", "scheduler", "list-schedules") < ordem(mundo, "gh", "pr", "merge")
+    assert "O porteiro liberou a publicação depois de 10 s" in mundo.texto
+
+
+@pytest.mark.parametrize("arquivos, motivo", [
+    (SEM_LISTA, "o gh não devolveu a lista dos arquivos que a PR muda"),
+    (None, "o gh não devolveu a lista dos arquivos que a PR muda"),
+    ([], "a lista dos arquivos que a PR muda veio vazia"),
+    ([{"additions": 1, "deletions": 0}], "um arquivo da lista da PR veio sem caminho"),
+    ([{"path": f"docs/{n}.md"} for n in range(100)],
+     "a PR muda 100 arquivos ou mais, e a lista do gh pode ter vindo cortada"),
+])
+def test_na_duvida_sobre_os_arquivos_da_pr_o_porteiro_espera_como_antes(arquivos, motivo):
+    andando = rodada_do_leitor(3, duracao_s=None, pedido="agora")
+    terminou = rodada_do_leitor(3, duracao_s=10.0, pedido="agora")
+    mundo = Mundo(leitores=[andando, andando, terminou])
+    if arquivos is SEM_LISTA:
+        del mundo.pr["files"]
+    else:
+        mundo.pr["files"] = arquivos
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert linhas_do_porteiro(mundo)[0] == f"O porteiro espera como antes, na dúvida: {motivo}."
+    assert ordem(mundo, "aws", "scheduler", "list-schedules") < ordem(mundo, "gh", "pr", "merge")
+    assert "O porteiro liberou a publicação depois de 10 s" in mundo.texto
+
+
+def test_sem_perfil_da_aws_a_pr_que_nao_muda_o_formato_do_banco_faz_o_merge():
+    # O porteiro não lê nada nesse caminho, então a falta do perfil só deixa a conferência na nuvem sem fazer.
+    mundo = Mundo(sessao=False)
+    assert mundo.roda_o_programa() == publica.SEM_NUVEM
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+    assert "a PR não muda o formato do banco" in mundo.texto

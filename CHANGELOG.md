@@ -23,6 +23,18 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   que deixa só o órgão com contrato vencido, que vence, compra aberta ou dúvida, desligado). O evento
   `{"op": "orgaos"}` roda só a aba. Nada foi publicado nem escrito na planilha de verdade por este ramo.
 
+## Sem tag, 14/12/2026 (branch porteiro-so-formato-do-banco-2026-12-14)
+
+- O porteiro da publicação (`scripts/porteiro_leitores.py`) só espera na PR que muda o formato do banco, por decisão do
+  Ramon de 14/12/2026 ("trava só quando muda o formato do banco"). O formato do banco é versionado pelas migrações de
+  `contato/migrations`, então a PR que toca um arquivo dessa pasta (a migração de volta inclusive) espera a janela dos
+  leitores como antes, e a que não toca segue direto para o merge, sem ler relógio, registro nem outra publicação. Nos
+  quatro deploys de 14/12/2026 o porteiro esperou 158, 613, 67 e 297 s, e nenhuma das quatro PRs trazia migração.
+- Na dúvida o porteiro espera como antes: lista de arquivos da PR ausente, vazia, com item sem caminho ou com 100
+  arquivos ou mais (o `gh` corta a lista em 100).
+- O `scripts/publica.py` escreve em uma linha qual caminho a PR tomou e por quê. A PR que segue direto faz o merge
+  também sem perfil da AWS, porque o porteiro não lê nada nesse caminho, e a conferência na nuvem fica sem fazer.
+
 ## Sem tag, 14/12/2026 (branch leitura-diaria-em-lote)
 
 - A segunda leitura das dúvidas na rodada do relógio (Claude Fable 5.2, função `carga-mapa-leitura-do-modelo`) saiu
