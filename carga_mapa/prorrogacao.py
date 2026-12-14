@@ -39,7 +39,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from carga_mapa import armazem, duvidas, evento, pncp, publicacao
+from carga_mapa import armazem, duvidas, evento, orgaos_com_potencial, pncp, publicacao
 
 ROTA_CONTRATO = "https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
 PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequencial/ano, a chave do contrato no Portal
@@ -321,7 +321,8 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     # conferências: o erro sobe no fim, depois do resumo no log, e conta no alarme da função.
     falha_das_duvidas: Exception | None = None
     duvidas_do_dia: dict | None = None
-    if duvidas.ligada():
+    so = evento_aws.get("op") if isinstance(evento_aws, dict) else None
+    if duvidas.ligada() and so != "orgaos":
         try:
             duvidas_do_dia = duvidas.rodar(
                 banco._pedir, armazem.ArmazemS3(os.environ["CARGA_BALDE"]),  # noqa: SLF001
@@ -334,12 +335,36 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
             duvidas_do_dia = {**(duvidas_do_dia or {}), "erro": f"{type(erro).__name__}: {erro}"[:300]}
     # O evento {"op": "duvidas"} (14/12/2026) roda só a parte das dúvidas, sem pedido nenhum ao Portal: serve para a
     # resposta digitada na planilha entrar no banco na hora, sem esperar a rodada das 08:45.
-    if isinstance(evento_aws, dict) and evento_aws.get("op") == "duvidas":
+    if so == "duvidas":
         print(json.dumps({"conferencia": "so_as_duvidas", "duvidas_da_classificacao": duvidas_do_dia},
                          ensure_ascii=False), flush=True)
         if falha_das_duvidas is not None:
             raise falha_das_duvidas
         return {"duvidas_da_classificacao": duvidas_do_dia}
+    # A aba "Órgãos com potencial" da planilha (14/12/2026, carga_mapa/orgaos_com_potencial.py) é reescrita depois das
+    # dúvidas, num bloco separado, só com a chave CARGA_ORGAOS_COM_POTENCIAL_LIGADOS em 1, e usa no máximo até o
+    # segundo 270 da função. A falha dela não mexe no resultado das dúvidas nem impede as conferências: o erro entra
+    # no resumo e sobe no fim, depois do resumo no log, e conta no alarme da função.
+    falha_dos_orgaos: Exception | None = None
+    orgaos_do_dia: dict | None = None
+    if orgaos_com_potencial.ligada():
+        try:
+            orgaos_do_dia = orgaos_com_potencial.rodar(
+                banco._pedir, **duvidas.planilha_do_ambiente(boto3.client),  # noqa: SLF001
+                tem_tempo=lambda: True if restante is None else restante() > orgaos_com_potencial.MARGEM_MS,
+                so_com_contrato_ou_compra=orgaos_com_potencial.com_o_corte())
+            orgaos_com_potencial.conferir(orgaos_do_dia)
+        except Exception as erro:  # noqa: BLE001 - as conferências rodam mesmo assim, e o erro sobe no fim
+            falha_dos_orgaos = erro
+            orgaos_do_dia = {**(orgaos_do_dia or {}), "erro": f"{type(erro).__name__}: {erro}"[:300]}
+    # O evento {"op": "orgaos"} reescreve só a aba dos órgãos, sem as dúvidas e sem pedido nenhum ao Portal: serve
+    # para provar a aba na nuvem sem esperar a rodada das 08:45.
+    if so == "orgaos":
+        print(json.dumps({"conferencia": "so_os_orgaos", "orgaos_com_potencial": orgaos_do_dia},
+                         ensure_ascii=False), flush=True)
+        if falha_dos_orgaos is not None:
+            raise falha_dos_orgaos
+        return {"orgaos_com_potencial": orgaos_do_dia}
     # As compras abertas vêm primeiro e são poucas (18 em 10/12/2026). Elas só usam o tempo acima de MARGEM_COMPRAS_MS,
     # para a conferência de prorrogação ficar com o resto, e a falha delas não impede a prorrogação: o erro sobe no fim,
     # depois do resumo no log, e conta no alarme da função.
@@ -357,9 +382,13 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     resultado = conferir(banco._pedir, portal, evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
                          limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto)
     print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras,
-                      "duvidas_da_classificacao": duvidas_do_dia}, ensure_ascii=False), flush=True)
+                      "duvidas_da_classificacao": duvidas_do_dia, "orgaos_com_potencial": orgaos_do_dia},
+                     ensure_ascii=False), flush=True)
     if falha_das_compras is not None:
         raise falha_das_compras
     if falha_das_duvidas is not None:
         raise falha_das_duvidas
-    return {**resultado, "compras_abertas": compras, "duvidas_da_classificacao": duvidas_do_dia}
+    if falha_dos_orgaos is not None:
+        raise falha_dos_orgaos
+    return {**resultado, "compras_abertas": compras, "duvidas_da_classificacao": duvidas_do_dia,
+            "orgaos_com_potencial": orgaos_do_dia}
