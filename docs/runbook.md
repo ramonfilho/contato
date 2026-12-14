@@ -341,35 +341,74 @@ Para conferir depois, com o perfil `agentes`: a consulta `SELECT current_user AS
 
 ## Pegar as dúvidas da classificação e devolver as respostas
 
-A dúvida é o contrato que o modelo barato e o modelo forte leram e nenhum dos dois decidiu. Todo dia, às 08:45 de
-Brasília, a rodada das dúvidas grava essas dúvidas num arquivo e manda um e-mail para a pessoa.
+A dúvida é o contrato que o modelo barato e o modelo forte leram e nenhum dos dois decidiu. Desde 14/12/2026 a pessoa
+responde na planilha do Google "Dúvidas da classificação dos contratos". Todo dia, às 08:45 de Brasília, a rodada das
+dúvidas atualiza a planilha e manda um e-mail curto com o link.
 
-1. Abra o e-mail "Duvidas da classificacao: N abertas em AAAA-MM-DD". Ele traz a lista das dúvidas, o endereço da pasta
-   no S3 (`s3://<bucket>/estado/duvidas_da_classificacao/abertas/dt=AAAA-MM-DD/`) e como responder. Quando a lista não
-   cabe, o e-mail diz quantas dúvidas ficaram só no arquivo.
-2. Baixe o índice do dia e os lotes. O índice diz quantos lotes há, o texto do critério e a pasta das respostas.
+1. Abra o link do e-mail "Duvidas da classificacao: N para responder". A aba "Dúvidas abertas" tem uma linha por dúvida.
+2. Na coluna "Sua classificação", escolha na lista: licença, módulo, serviço de pessoas, curso, coincidência, outro ou
+   continua dúvida. Também dá para digitar o valor.
+3. Na coluna "Motivo", escreva o motivo em poucas palavras.
+4. Pronto. Não precisa salvar nem avisar ninguém.
+
+Na rodada seguinte (08:45) a resposta entra no banco. A linha sai da aba "Dúvidas abertas" e passa para a aba
+"Respondidas", com a data da gravação. "continua dúvida" também tira a linha da aba, e o órgão continua sinalizado
+como dúvida na lista alvo. O valor que não é da lista não é gravado: a linha fica na aba, com o que foi digitado, e a
+célula mostra um aviso. As outras colunas não são para mexer, e as colunas `id`, `versao_do_criterio` e `fonte` ficam
+escondidas. Responder ao e-mail não grava nada.
+
+Para gravar na hora, sem esperar as 08:45, chame a função só com a parte das dúvidas (nenhum pedido ao Portal):
+
+```bash
+aws lambda invoke --function-name carga-mapa-conferencia-prorrogacao --cli-binary-format raw-in-base64-out \
+  --payload '{"op": "duvidas"}' /dev/stdout
+```
+
+O resumo traz o campo `planilha`, com as respostas gravadas, as linhas `fora_da_lista` e os `avisos`.
+
+### A planilha não foi atualizada
+
+O resumo da rodada diz o motivo no campo `planilha.avisos`, e nesse dia o e-mail não sai. A rodada não termina com erro
+por causa da planilha: os lotes continuam saindo no bucket. As três causas:
+
+1. "o parâmetro ... não foi lido": a chave da conta de serviço do Google ainda não está no cofre. O comando abaixo
+   grava o arquivo da chave no parâmetro cifrado, sem mostrar a chave na tela, e imprime só o número da versão.
+
+   ```bash
+   aws ssm put-parameter --profile agentes --region us-east-1 \
+     --name /contato/venda/google_planilhas_conta_de_servico --type SecureString --overwrite \
+     --value "file://$HOME/.config/emprego_doc/credenciais/google_sheets_sa.json" \
+     --no-cli-pager --query Version --output text
+   ```
+
+2. "recebeu o código 403": a planilha não está compartilhada com a conta de serviço. No botão Compartilhar da
+   planilha, ponha o e-mail da conta de serviço (o campo `client_email` do arquivo da chave) como Editor.
+3. "recebeu o código 404": o id da planilha está errado. Ele é a variável `planilha_das_duvidas` do Terraform
+   (`carga_mapa/terraform/duvidas.tf`), o trecho entre `/d/` e `/edit` do link.
+
+### Responder por arquivo (o caminho antigo, que continua aceito)
+
+A rodada continua gravando as dúvidas em lotes no bucket e lendo arquivos de resposta. Este caminho serve para quem
+responde com um modelo, e a pessoa da planilha não precisa dele.
+
+1. Baixe o índice do dia e os lotes. O índice diz quantos lotes há, o texto do critério e a pasta das respostas.
 
    ```bash
    aws s3 cp s3://<bucket>/estado/duvidas_da_classificacao/abertas/INDICE.json .
    aws s3 cp --recursive s3://<bucket>/estado/duvidas_da_classificacao/abertas/dt=AAAA-MM-DD/ duvidas/
    ```
 
-3. Responda cada linha do lote com o modelo forte, seguindo o campo `como_responder` do índice. A resposta é um
-   arquivo `.jsonl` com uma linha por dúvida, com o `id` e a `versao_do_criterio` copiados do lote.
-4. Suba o arquivo de respostas para a pasta das respostas. O nome é livre, e o mesmo arquivo nunca é lido duas vezes.
+2. Responda cada linha do lote, seguindo o campo `como_responder` do índice. A resposta é um arquivo `.jsonl` com uma
+   linha por dúvida, com o `id` e a `versao_do_criterio` copiados do lote.
+3. Suba o arquivo para a pasta das respostas. O nome é livre, e o mesmo arquivo nunca é lido duas vezes.
 
    ```bash
    aws s3 cp respostas_AAAA-MM-DD.jsonl s3://<bucket>/estado/duvidas_da_classificacao/respostas/
    ```
 
-5. Na rodada seguinte (08:45) as respostas entram no banco e a dúvida respondida sai do arquivo. O recibo de cada
-   arquivo fica em `estado/duvidas_da_classificacao/recibos/`. O arquivo recusado fica sem recibo e a função termina
-   com erro, que chega pelo e-mail dos alarmes. A dúvida devolvida com `"duvida": true` também sai do arquivo, e o
-   órgão continua sinalizado como dúvida na lista alvo.
-
-Responder ao e-mail não grava nada: a resposta volta só pelo arquivo. A pessoa precisa de uma credencial da AWS que
-leia `estado/duvidas_da_classificacao/abertas/` e grave em `estado/duvidas_da_classificacao/respostas/` no bucket de
-dados. Esse acesso ainda não foi conferido na nuvem com a credencial de uma pessoa.
+4. Na rodada seguinte as respostas entram no banco. O recibo de cada arquivo e o de cada volta pela planilha ficam em
+   `estado/duvidas_da_classificacao/recibos/`. O arquivo recusado fica sem recibo e a função termina com erro, que
+   chega pelo e-mail dos alarmes.
 
 ### O e-mail das dúvidas não chegou
 
@@ -383,7 +422,7 @@ aws sns list-topics --query "Topics[?contains(TopicArn, 'duvidas-da-classificaca
 aws sns list-subscriptions-by-topic --topic-arn <ARN do tópico> --query "Subscriptions[].SubscriptionArn"
 ```
 
-Sem dúvida aberta não sai e-mail. Com dúvida aberta e erro no envio, a função da conferência de prorrogação termina
+Sem dúvida aberta não sai e-mail, e sem a planilha atualizada na rodada também não. Com dúvida aberta e erro no envio, a função da conferência de prorrogação termina
 com erro e o alarme dela avisa.
 
 ### Trocar a pessoa que recebe as dúvidas

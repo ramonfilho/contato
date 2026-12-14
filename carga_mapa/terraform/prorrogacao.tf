@@ -46,6 +46,9 @@ resource "aws_lambda_function" "prorrogacao" {
       CARGA_DUVIDAS_LIGADAS = var.duvidas_da_classificacao_ligadas ? "1" : "0"
       # O tópico do e-mail das dúvidas (duvidas.tf): com dúvida aberta, a rodada publica a lista nele.
       CARGA_TOPICO_DAS_DUVIDAS = aws_sns_topic.duvidas.arn
+      # A planilha das dúvidas (duvidas.tf): o id dela e o nome do parâmetro cifrado com a chave da conta de serviço.
+      CARGA_PLANILHA_DAS_DUVIDAS  = var.planilha_das_duvidas
+      CARGA_PARAMETRO_DA_PLANILHA = var.parametro_da_planilha_das_duvidas
     }
   }
 

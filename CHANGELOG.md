@@ -29,6 +29,19 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - O `tests/test_carga_mapa.py` ganhou uma guarda: o executor padrão do `fontes.rodar` é trocado em todo teste do
   arquivo, e o teste que esquecer o executor falso para em vez de subir comando de verdade.
 
+## Sem tag, 14/12/2026 (branch volta-pela-planilha-2026-12-14)
+
+- A pessoa passa a responder as dúvidas da classificação numa planilha do Google, no lugar do arquivo `.jsonl` no
+  bucket, que continua aceito. A rodada das 08:45 lê as linhas preenchidas da aba "Dúvidas abertas", grava cada uma
+  pela mesma operação da volta por arquivo, passa as gravadas para a aba "Respondidas" e regrava a aba das abertas só
+  com o que continua aberto (`carga_mapa/planilha_das_duvidas.py`, só com a biblioteca padrão).
+- A chave da conta de serviço do Google vem do parâmetro cifrado `/contato/venda/google_planilhas_conta_de_servico`,
+  lido em tempo de execução. Sem o parâmetro, ou com a planilha sem responder, a rodada não falha e avisa no resumo.
+- O e-mail das dúvidas ficou curto: quantas dúvidas esperam, o link da planilha e como responder. Ele só sai quando a
+  aba foi regravada na rodada.
+- A função da conferência de prorrogação aceita o evento `{"op": "duvidas"}`, que roda só as dúvidas, sem pedido ao
+  Portal.
+
 ## Sem tag, 14/12/2026 (branch contador-do-relogio-2026-12-14)
 
 - A segunda leitura (Claude Fable 5.2) passou a ter dois gastos do dia no arquivo de estado dela. O relógio soma em

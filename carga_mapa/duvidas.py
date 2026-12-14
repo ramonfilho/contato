@@ -26,26 +26,36 @@ versão e o texto do critério e diz como responder. A pasta do dia anterior fic
 pasta do dia e conta os lotes que estão lá de verdade. Com dúvida aberta no banco e nenhum lote na pasta, a rodada
 termina com erro (DuvidasSemArquivo), e o alarme da função avisa por e-mail.
 
-O e-mail (13/12/2026, palavras do Ramon às 18:42:21: "faz as dúvidas chegarem para a pessoa por e-mail"). Entrada: as
-dúvidas que a saída acabou de gravar e o tópico do SNS de CARGA_TOPICO_DAS_DUVIDAS (carga_mapa/terraform/duvidas.tf).
-O que acontece: com dúvida aberta e lote gravado na pasta do dia, a rodada publica uma mensagem no tópico, com a
-contagem, o lugar dos arquivos, o texto de COMO_RESPONDER e a lista das dúvidas (órgão, id, produto, termo, os
-primeiros OBJETO_NO_AVISO caracteres do objeto e o que o modelo achou). Sem dúvida aberta não sai e-mail. Quando a
-lista não cabe em LIMITE_DO_AVISO bytes, o e-mail leva as primeiras que cabem e diz, com a contagem, que as outras
-estão nos arquivos. Saída: o e-mail para quem assina o tópico, e o campo aviso no resumo da saída. A resposta continua
-voltando por arquivo: responder ao e-mail não grava nada. O envio que falha entra no resumo e sobe como
+A planilha (14/12/2026, decisão do Ramon às 09:01: "Quero link com arquivo xlsx no Google Sheets, em que é possível
+digitar a classificação em uma linha na planilha."). A planilha do Google de CARGA_PLANILHA_DAS_DUVIDAS é onde a pessoa
+responde, e a conversa com ela mora em carga_mapa/planilha_das_duvidas.py. Entrada: a aba "Dúvidas abertas", com uma
+linha por dúvida e as colunas "Sua classificação" e "Motivo" para a pessoa. O que acontece, nesta ordem, depois da
+volta por arquivo: a rodada lê as linhas preenchidas, grava cada uma pela mesma operação da volta por arquivo
+(classificacoes.resolver_duvidas, com o modelo "pessoa" e o recibo em PASTA/recibos/planilha_<hora>.json), acrescenta
+as gravadas na aba "Respondidas" com a data, e regrava a aba das abertas só com o que continua aberto. "continua
+dúvida" grava a linha com duvida verdadeira. A linha com valor fora da lista não é gravada, continua na aba com o que
+a pessoa digitou e entra em fora_da_lista e nos avisos do resumo. Saída: o campo planilha do resumo. Sem o parâmetro
+da chave no cofre, ou com a planilha sem responder, a rodada não falha: ela segue com os lotes e os arquivos, e o
+motivo vai para os avisos do resumo.
+
+O e-mail (13/12/2026, palavras do Ramon às 18:42:21: "faz as dúvidas chegarem para a pessoa por e-mail"). Entrada: a
+contagem das dúvidas abertas e o tópico do SNS de CARGA_TOPICO_DAS_DUVIDAS (carga_mapa/terraform/duvidas.tf). O que
+acontece: com dúvida aberta e a aba das abertas regravada nesta rodada, a rodada publica no tópico uma mensagem curta,
+com quantas dúvidas esperam a pessoa, o link da planilha e duas frases de como responder. Sem dúvida aberta, ou com a
+planilha sem atualizar, não sai e-mail, e o motivo fica no campo aviso. Saída: o e-mail para quem assina o tópico, e
+o campo aviso no resumo da saída. Responder ao e-mail não grava nada. O envio que falha entra no resumo e sobe como
 AvisoNaoEnviado no fim da rodada, para o alarme da função avisar.
 
 Quem chega aqui (13/12/2026): só a dúvida que o modelo forte já leu e também devolveu como dúvida (a segunda leitura,
-em carga_mapa/leitura_do_modelo.py). A que ainda espera o modelo forte não sai no lote nem no e-mail, e a contagem
-dela vai no índice (duvidas_que_ainda_esperam_o_modelo_forte) e no fim do e-mail.
+em carga_mapa/leitura_do_modelo.py). A que ainda espera o modelo forte não sai no lote nem na planilha, e a contagem
+dela vai no índice (duvidas_que_ainda_esperam_o_modelo_forte).
 
 Três escolhas isoladas aqui, fáceis de trocar, porque as frases do Ramon não as cobrem:
 1- o lugar do arquivo é a pasta PASTA do bucket da carga, debaixo de estado/, onde o papel do leitor já grava e lê.
 2- a rodada anda uma vez por dia, de carona na função da conferência de prorrogação das 08:45
    (carga_mapa/prorrogacao.py, handler), com a chave CARGA_DUVIDAS_LIGADAS. A entrada handler deste arquivo existe
    para a rodada virar função própria, com relógio próprio, sem mudar o resto.
-3- a pessoa entrega a resposta pondo o arquivo em PASTA/respostas/.
+3- a pessoa responde na planilha, e o arquivo posto em PASTA/respostas/ continua aceito.
 Saída: o resumo da rodada, que vai para o log da função.
 """
 from __future__ import annotations
@@ -55,6 +65,7 @@ import os
 from typing import Callable
 
 from carga_mapa import armazem as arm
+from carga_mapa import planilha_das_duvidas
 
 PASTA = "estado/duvidas_da_classificacao"
 TAMANHO_DO_LOTE = 300   # o tamanho dos lotes da leitura grande, que cabem no contexto de um modelo
@@ -75,41 +86,14 @@ COMO_RESPONDER = (
 )
 
 
-LIMITE_DO_AVISO = 200_000  # bytes da mensagem. O SNS aceita 262.144, e a folga cobre o assunto e o envelope
-OBJETO_NO_AVISO = 300      # o objeto inteiro (até 4.000 caracteres) fica no arquivo do lote
-ONDE_ESTA_O_PASSO_A_PASSO = ('docs/runbook.md do repositório contato, seção "Pegar as dúvidas da classificação e '
-                             'devolver as respostas"')
-
-
-def texto_do_aviso(duvidas: list[dict], total: int, dia: str, lotes: list[dict], balde: str) -> tuple[str, str, int]:
-    """O assunto, o corpo do e-mail das dúvidas do dia e quantas dúvidas couberam nele."""
-    itens = []
-    for numero, duvida in enumerate(duvidas, start=1):
-        objeto, achado = duvida.get("objeto") or "", duvida.get("resposta_do_modelo") or {}
-        corte = objeto[:OBJETO_NO_AVISO] + (" [...]" if len(objeto) > OBJETO_NO_AVISO else "")
-        itens.append(f"{numero}. {duvida.get('orgao') or '(órgão sem nome)'}\n   id: {duvida['id']}\n"
-                     f"   produto: {duvida['produto']} | termo: {duvida['termo']}\n   objeto: {corte}\n"
-                     f"   o modelo achou: {achado.get('classificacao')} ({achado.get('motivo') or 'sem motivo'})\n")
-    raiz = f"s3://{balde}/{PASTA}" if balde else PASTA
-    cabeca = (f"{total} dúvida(s) da classificação dos contratos esperam uma pessoa (rodada de {dia}).\n\n"
-              f"Onde estão os arquivos:\n  {raiz}/abertas/dt={dia}/ ({len(lotes)} lote(s), de lote_01.jsonl em diante)\n"
-              f"  índice do dia mais novo: {raiz}/abertas/INDICE.json\n\n"
-              "Como devolver a resposta. A resposta volta por arquivo, e responder a este e-mail não grava nada.\n"
-              f"{COMO_RESPONDER}\nO passo a passo com os comandos está em {ONDE_ESTA_O_PASSO_A_PASSO}.\n\n")
-    couberam, tamanho = 0, len(cabeca.encode("utf-8")) + 600  # 600 bytes guardados para a frase do corte
-    for item in itens:
-        tamanho += len(item.encode("utf-8")) + 1
-        if tamanho > LIMITE_DO_AVISO:
-            break
-        couberam += 1
-    corte = ""
-    if couberam < total:
-        corte = (f"ATENÇÃO: este e-mail traz só as primeiras {couberam} das {total} dúvidas, porque a lista inteira não "
-                 "cabe numa mensagem. As outras estão nos arquivos acima, e nenhuma ficou de fora deles"
-                 + ("" if len(duvidas) >= total else f", salvo as {total - len(duvidas)} que a rodada de hoje não "
-                    "chegou a gravar e que saem na rodada seguinte") + ".\n\n")
-    corpo = cabeca + corte + "As dúvidas:\n\n" + "\n".join(itens[:couberam])
-    return f"Duvidas da classificacao: {total} abertas em {dia}", corpo, couberam  # o assunto do SNS só aceita ASCII
+def texto_do_aviso(total: int, link: str) -> tuple[str, str]:
+    """O assunto e o corpo do e-mail das dúvidas: quantas esperam a pessoa, o link da planilha e como responder."""
+    esperam = "1 dúvida da classificação dos contratos espera" if total == 1 else (
+        f"{total} dúvidas da classificação dos contratos esperam")
+    corpo = (f"{esperam} a sua resposta.\n\nA planilha: {link}\n\n"
+             'Em cada linha, escolha a classificação na lista da coluna "Sua classificação" e escreva o motivo na '
+             'coluna "Motivo". A resposta é gravada na rodada seguinte, e a linha passa para a aba "Respondidas".\n')
+    return f"Duvidas da classificacao: {total} para responder", corpo  # o assunto do SNS só aceita ASCII
 
 
 def avisador(ambiente: dict | None = None, cliente: object | None = None) -> Callable[[str, str], None] | None:
@@ -142,8 +126,10 @@ def _jsonl(linhas: list[dict]) -> bytes:
 
 def publicar_abertas(pedir: Callable[[dict], dict], armazem, dia: str,
                      tem_tempo: Callable[[], bool] = lambda: True,
-                     avisar: Callable[[str, str], None] | None = None) -> dict:
-    """Grava no armazém os lotes das dúvidas abertas de hoje e os dois índices, e manda o e-mail. Devolve a conta."""
+                     avisar: Callable[[str, str], None] | None = None, planilha=None,
+                     digitado: dict | None = None) -> dict:
+    """Grava no armazém os lotes das dúvidas abertas de hoje e os dois índices, regrava a aba das abertas da planilha
+    e manda o e-mail. Devolve a conta."""
     duvidas: list[dict] = []
     total, versao, texto, depois_de, incompleta, devolvidas, esperam = 0, None, None, None, False, 0, 0
     for _ in range(TETO_DE_PAGINAS):
@@ -179,24 +165,76 @@ def publicar_abertas(pedir: Callable[[dict], dict], armazem, dia: str,
     # A conferência lê a pasta de novo, em vez de confiar na conta de cima: é o que a pessoa vai achar quando abrir.
     na_pasta = sum(1 for chave, _ in armazem.listar(f"{PASTA}/abertas/dt={dia}/")
                    if chave.rsplit("/", 1)[-1].startswith("lote_") and chave.endswith(".jsonl"))
-    # O e-mail só sai com dúvida aberta e com o lote na pasta, porque ele aponta para o arquivo.
+    # A aba das abertas da planilha fica só com o que continua aberto. A lista incompleta não regrava a aba, para a
+    # dúvida que ficou de fora não perder o que a pessoa digitou nela. A falha da planilha vira aviso e a rodada segue.
+    folha: dict = {"atualizada": False}
+    if planilha is not None and incompleta:
+        folha["aviso"] = "a lista das dúvidas veio incompleta, e a aba das abertas ficou como estava"
+    elif planilha is not None:
+        try:
+            folha = {"atualizada": True, "linhas": planilha_das_duvidas.regravar(planilha, duvidas, digitado)}
+        except planilha_das_duvidas.ErroDaPlanilha as erro:
+            folha["aviso"] = f"a aba das abertas não foi regravada: {erro}"[:300]
+    # O e-mail só sai com dúvida aberta e com a aba regravada nesta rodada, porque ele leva a pessoa para a planilha.
     aviso: dict = {"enviado": False, "motivo": "sem dúvida aberta" if not duvidas else "sem lote na pasta do dia"}
     if duvidas and na_pasta:
-        if avisar is None:
+        if not folha["atualizada"]:
+            aviso = {"enviado": False, "motivo": "a planilha não foi atualizada nesta rodada"}
+        elif avisar is None:
             aviso = {"enviado": False, "motivo": "sem o tópico em CARGA_TOPICO_DAS_DUVIDAS"}
         else:
-            assunto, corpo, couberam = texto_do_aviso(duvidas, total, dia, lotes, getattr(armazem, "balde", ""))
-            if esperam:
-                corpo += (f"\nFora desta lista: {esperam} dúvida(s) ainda esperam a leitura do modelo forte e só "
-                          "chegam aqui se ele também não decidir.\n")
+            assunto, corpo = texto_do_aviso(total, planilha.link)
             try:
                 avisar(assunto, corpo)
-                aviso = {"enviado": True, "assunto": assunto, "duvidas_no_email": couberam, "lista_inteira": couberam >= total}
+                aviso = {"enviado": True, "assunto": assunto}
             except Exception as erro:  # noqa: BLE001 - o erro entra no resumo e sobe no fim da rodada, pelo conferir_recusas
                 aviso = {"enviado": False, "erro": f"{type(erro).__name__}: {erro}"[:300]}
     return {"duvidas_abertas_no_banco": total, "duvidas_nos_lotes": len(duvidas), "lotes": len(lotes),
             "lotes_na_pasta_do_dia": na_pasta, "devolvidas_como_duvida": devolvidas, "incompleta": incompleta,
-            "esperam_o_modelo_forte": esperam, "versao_do_criterio": versao, "aviso": aviso}
+            "esperam_o_modelo_forte": esperam, "versao_do_criterio": versao, "planilha": folha, "aviso": aviso}
+
+
+def ler_planilha(pedir: Callable[[dict], dict], armazem, planilha, agora: str) -> tuple[dict, dict]:
+    """A volta pela planilha: grava o que a pessoa preencheu na aba das abertas e passa as linhas para a aba
+    "Respondidas". A gravação é a mesma da volta por arquivo (classificacoes.resolver_duvidas, em pedidos de até
+    LOTE_DA_VOLTA), com o recibo em PASTA/recibos/planilha_<hora>.json, que guarda a linha da tabela como estava antes
+    de cada troca. Devolve o resumo e o que a pessoa digitou e não foi gravado, para a aba regravada não perder."""
+    resumo: dict = {"respostas": 0, "gravadas": 0, "fora_da_tabela": 0, "sem_publicacao": 0, "fora_da_lista": [],
+                    "recusadas": [], "avisos": []}
+    lido = planilha_das_duvidas.preenchidas(planilha)
+    resumo["fora_da_lista"], digitado, respostas = lido["fora_da_lista"], lido["digitado"], lido["respostas"]
+    if resumo["fora_da_lista"]:
+        resumo["avisos"].append(f"{len(resumo['fora_da_lista'])} linha(s) com classificação fora da lista não foram "
+                                "gravadas e continuam na aba das abertas")
+    anteriores, gravadas = [], []
+    for inicio in range(0, len(respostas), LOTE_DA_VOLTA):
+        fatia = respostas[inicio:inicio + LOTE_DA_VOLTA]
+        try:
+            gravado = pedir({"op": "classificacoes.resolver_duvidas", "respostas": fatia})
+        except Exception as erro:  # noqa: BLE001 - as respostas ficam na aba, e o erro sobe no fim da rodada
+            resumo["recusadas"].append({"respostas": len(fatia), "erro": f"{type(erro).__name__}: {erro}"[:300]})
+            continue
+        resumo["respostas"] += gravado["recebidas"]
+        for campo in ("gravadas", "fora_da_tabela", "sem_publicacao"):
+            resumo[campo] += gravado[campo]
+        anteriores.extend(gravado["anteriores"])
+        na_tabela = {(linha["fonte"], f"{linha['produto']}|{linha['termo']}|{linha['chave_origem']}")
+                     for linha in gravado["anteriores"]}
+        gravadas.extend(resposta for resposta in fatia if (resposta["fonte"], resposta["id"]) in na_tabela)
+    if not gravadas:
+        return resumo, digitado
+    arm.gravar_json(armazem, f"{PASTA}/recibos/planilha_{agora[:19].replace(':', '')}.json", {
+        "origem": "planilha", "planilha": planilha.id, "lido_em": agora, "respostas": gravadas,
+        **{campo: resumo[campo] for campo in ("gravadas", "fora_da_tabela", "sem_publicacao")}, "anteriores": anteriores})
+    for resposta in gravadas:
+        digitado.pop((resposta["fonte"], resposta["id"]), None)
+    try:
+        planilha_das_duvidas.acrescentar_respondidas(
+            planilha, [lido["linhas"][(resposta["fonte"], resposta["id"])] for resposta in gravadas], agora)
+    except planilha_das_duvidas.ErroDaPlanilha as erro:
+        resumo["avisos"].append(f'as respostas foram gravadas no banco, e a aba "Respondidas" não recebeu as linhas: '
+                                f"{erro}"[:300])
+    return resumo, digitado
 
 
 def _linhas_da_resposta(conteudo: bytes) -> list[dict]:
@@ -278,21 +316,45 @@ class AvisoNaoEnviado(RuntimeError):
 
 
 def rodar(pedir: Callable[[dict], dict], armazem, agora: str,
-          tem_tempo: Callable[[], bool] = lambda: True, avisar: Callable[[str, str], None] | None = None) -> dict:
-    """A rodada do dia: primeiro a volta, para a dúvida resolvida já não sair, e depois a saída. agora é a hora de
-    Brasília em texto ISO, e o dia da pasta são os 10 primeiros caracteres dela."""
+          tem_tempo: Callable[[], bool] = lambda: True, avisar: Callable[[str, str], None] | None = None,
+          planilha=None, sem_planilha: str | None = None) -> dict:
+    """A rodada do dia: primeiro a volta (os arquivos e depois a planilha), para a dúvida resolvida já não sair, e
+    depois a saída. agora é a hora de Brasília em texto ISO, e o dia da pasta são os 10 primeiros caracteres dela.
+    planilha é a planilha das dúvidas, e sem ela sem_planilha diz por quê. A planilha que não responde na leitura vira
+    aviso no resumo, a aba dela fica como estava, e a rodada segue com os lotes e os arquivos."""
     volta = ler_respostas(pedir, armazem, agora, tem_tempo)
-    saida = publicar_abertas(pedir, armazem, agora[:10], tem_tempo, avisar)
-    return {"volta": volta, "saida": saida}
+    da_planilha: dict = {"avisos": [sem_planilha or "sem a planilha"]}
+    digitado: dict = {}
+    if planilha is not None:
+        try:
+            da_planilha, digitado = ler_planilha(pedir, armazem, planilha, agora)
+        except planilha_das_duvidas.ErroDaPlanilha as erro:
+            da_planilha = {"avisos": [f"a planilha não foi lida, e a rodada seguiu sem ela: {erro}"[:300]]}
+            planilha = None
+    saida = publicar_abertas(pedir, armazem, agora[:10], tem_tempo, avisar, planilha, digitado)
+    if saida["planilha"].get("aviso"):
+        da_planilha["avisos"].append(saida["planilha"]["aviso"])
+    return {"volta": volta, "planilha": da_planilha, "saida": saida}
+
+
+def planilha_do_ambiente(clientes: Callable[[str], object]) -> dict:
+    """Os dois argumentos da planilha para rodar, lidos do ambiente da função (planilha_das_duvidas.do_ambiente)."""
+    planilha, aviso = planilha_das_duvidas.do_ambiente(dict(os.environ), lambda: clientes("ssm"))
+    return {"planilha": planilha, "sem_planilha": aviso}
 
 
 def conferir_recusas(resumo: dict) -> None:
     """Levanta o erro da rodada depois de o resumo já ter ido para o log: RespostaRecusada quando um arquivo ficou sem
-    recibo fechado, DuvidasSemArquivo quando há dúvida aberta no banco e a pasta do dia ficou sem lote, e
+    recibo fechado ou a gravação recusou respostas da planilha, DuvidasSemArquivo quando há dúvida aberta no banco e a
+    pasta do dia ficou sem lote, e
     AvisoNaoEnviado quando o e-mail das dúvidas falhou."""
     recusados = resumo["volta"]["recusados"]
     if recusados:
         raise RespostaRecusada(f"{len(recusados)} arquivo(s) de respostas recusado(s): {recusados[0]['arquivo']}")
+    da_planilha = (resumo.get("planilha") or {}).get("recusadas")
+    if da_planilha:
+        raise RespostaRecusada(f"{sum(item['respostas'] for item in da_planilha)} resposta(s) da planilha "
+                               f"recusada(s) pela gravação: {da_planilha[0]['erro']}")
     saida = resumo["saida"]
     # A rodada incompleta que não chegou a ler a primeira página não sabe quantas dúvidas há, e também não deixa arquivo.
     if (saida["duvidas_abertas_no_banco"] > 0 or saida["incompleta"]) and not saida.get("lotes_na_pasta_do_dia"):
@@ -326,7 +388,7 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         raise RuntimeError("faltam as variaveis CARGA_FUNCAO_BANCO e CARGA_BALDE")
     banco = publicacao.BancoLambda(boto3.client("lambda"), funcao)
     resumo = rodar(banco._pedir, arm.ArmazemS3(balde), agora_em_texto(evento.agora_brasilia()),  # noqa: SLF001
-                   avisar=avisador())
+                   avisar=avisador(), **planilha_do_ambiente(boto3.client))
     print(json.dumps({"rodada": "duvidas_da_classificacao", **resumo}, ensure_ascii=False), flush=True)
     conferir_recusas(resumo)
     return resumo

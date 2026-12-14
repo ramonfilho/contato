@@ -2,7 +2,7 @@
 # chegarem para a pessoa por e-mail". Entrada: a mensagem que a rodada das dúvidas (carga_mapa/duvidas.py, de carona
 # na função da conferência de prorrogação, às 08:45 de Brasília) publica neste tópico quando há dúvida aberta. O que
 # acontece: o SNS entrega a mensagem a quem assina o tópico. Saída: um e-mail por dia com dúvida, com a lista das
-# dúvidas, o lugar dos arquivos e como devolver a resposta. A resposta continua voltando por arquivo.
+# contagem das dúvidas, o link da planilha e como responder. A resposta volta pela planilha (abaixo).
 #
 # O tópico é só das dúvidas, separado do tópico dos alarmes (alerta.tf), para a pessoa das dúvidas poder ser outra.
 # Quem recebe é var.email_das_duvidas, e vazio quer dizer o mesmo endereço dos alarmes (var.email_alerta). Trocar a
@@ -30,4 +30,25 @@ resource "aws_sns_topic_subscription" "duvidas_email" {
   topic_arn = aws_sns_topic.duvidas.arn
   protocol  = "email"
   endpoint  = var.email_das_duvidas != "" ? var.email_das_duvidas : var.email_alerta
+}
+
+# A planilha das dúvidas (14/12/2026). Decisão do Ramon de 14/12/2026 às 09:01: "Quero link com arquivo xlsx no Google
+# Sheets, em que é possível digitar a classificação em uma linha na planilha." Entrada: o id da planilha e o nome do
+# parâmetro cifrado com a chave da conta de serviço do Google. O que acontece: a função da conferência
+# (prorrogacao.tf) recebe os dois nomes no ambiente e lê o parâmetro em tempo de execução, pelo papel do laço (laco.tf,
+# regra LeAChaveDaPlanilhaDasDuvidas). Saída: a rodada das dúvidas lê as respostas na planilha e regrava a aba das
+# abertas (carga_mapa/planilha_das_duvidas.py). O Terraform não cria o parâmetro nem lê o valor: quem grava a chave é o
+# comando do passo a passo em docs/runbook.md. Sem o parâmetro, a rodada segue só com os lotes e os arquivos, e avisa
+# no resumo. A planilha precisa estar compartilhada, como editor, com o e-mail da conta de serviço.
+
+variable "planilha_das_duvidas" {
+  description = "O id da planilha do Google onde a pessoa responde as dúvidas da classificação (o trecho entre /d/ e /edit do link). Vazio desliga a planilha, e a rodada segue só com os lotes e os arquivos."
+  type        = string
+  default     = "1nIjxYUJVFi-QXEgKYnapG2msrnxCq4encoTmyoa5Hl0"
+}
+
+variable "parametro_da_planilha_das_duvidas" {
+  description = "O nome do parâmetro do SSM (SecureString) com o JSON da chave da conta de serviço do Google que lê e grava a planilha das dúvidas, no padrão /contato/<instancia>/<nome>. O Terraform só passa o nome à função e monta o ARN da permissão de leitura, e nunca lê o valor."
+  type        = string
+  default     = "/contato/venda/google_planilhas_conta_de_servico"
 }
