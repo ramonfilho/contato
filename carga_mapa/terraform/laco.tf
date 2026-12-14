@@ -24,6 +24,9 @@ data "aws_iam_policy_document" "laco" {
       "${aws_cloudwatch_log_group.laco.arn}:*", "${aws_cloudwatch_log_group.reserva.arn}:*",
       "${aws_cloudwatch_log_group.historico.arn}:*", "${aws_cloudwatch_log_group.prorrogacao.arn}:*",
       "${aws_cloudwatch_log_group.outras_modalidades.arn}:*",
+      # O leitor lento usa este papel desde 14/12/2026. Sem esta linha a primeira rodada dele gravou os contratos e não
+      # deixou nenhuma linha de log, porque a função não podia criar o fluxo no próprio grupo.
+      "${aws_cloudwatch_log_group.leitor_lento.arn}:*",
     ]
   }
 
