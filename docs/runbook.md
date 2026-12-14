@@ -196,6 +196,22 @@ Em primeiro plano, com o venv ativo: `python -m contato.jobs.<nome> --instancia 
 motivo e sai com código 0 sem gravar nada. Código 3 é a guarda recusando a instância (o motivo sai em
 stderr), e código 1 é o corpo do job falhando, com o traceback inteiro em `historico_de_execucao_dos_programas_com_custo_e_erro.erro`.
 
+## Rodar o fluxo diário de novo, à mão
+
+O fluxo `carga-mapa-diario` (Airflow sem servidor, conta 205138673153, us-east-1) roda sozinho todo dia. Para rodar de
+novo depois de uma falha, o comando é um só, e ele sobe as 12 tarefas na ordem do `carga_mapa/fluxos/carga_diaria.yaml.tftpl`:
+
+```
+aws mwaa-serverless start-workflow-run --profile ramon-admin --region us-east-1 --workflow-arn "$(aws mwaa-serverless list-workflows --profile ramon-admin --region us-east-1 --query "Workflows[?Name=='carga-mapa-diario'].WorkflowArn" --output text)"
+```
+
+O perfil `agentes` só lê o fluxo (`airflow-serverless:Get*` e `List*`, em `infra/github/agentes.tf`) e não dispara, então
+o comando roda com o login de administrador. Para acompanhar, com o perfil `agentes`:
+`aws mwaa-serverless list-workflow-runs --workflow-arn <ARN> --profile agentes --region us-east-1`. A carga é
+idempotente (cada fonte grava com `ON CONFLICT`), então rodar duas vezes no mesmo dia não duplica linha. Quando a falha
+foi o IBGE fora do ar, a tarefa `ibge` falha de novo em poucos minutos e as outras rodam com os municípios que já
+estão no banco (14/12/2026).
+
 ## Mudar o teto do dia
 
 Edite `teto_dia_frios` em `instancias/venda.toml`, abra um pull request e instale a tag nova

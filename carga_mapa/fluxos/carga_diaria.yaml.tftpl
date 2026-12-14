@@ -3,6 +3,12 @@
 # O serviço dá no máximo 1 hora por tarefa, e o SAPL lê cada UF por até 500 segundos, então as 27 UFs vão em 7
 # tarefas de até 5 UFs, lado a lado. A ordem é a que a carga pede: a pessoa precisa do município e do órgão já
 # gravados. A reserva do PNCP é chamada sem esperar, porque a função relê o dia de ontem em até 15 minutos.
+# As tarefas do SAPL não esperam a do IBGE desde 14/12/2026. Nesse dia o servidor do IBGE ficou sem conexão, a tarefa
+# ibge falhou e o serviço deixou de rodar as 7 do SAPL, o diário da AMM, o leitor das assinaturas e o dbt
+# (UPSTREAM_FAILED). O serviço ignora trigger_rule, então a saída é tirar a dependência. Os municípios quase nunca
+# mudam e já estão na tabela municipio desde a primeira carga: o SAPL grava a pessoa com o município de ontem, e quando
+# o download do IBGE falha no contêiner dele o coletar lê os nomes dos municípios no banco. A tarefa ibge continua
+# falhando quando o IBGE está fora, em poucos minutos, e é essa falha que marca a execução como FAILED e avisa.
 # Toda tarefa tem uma nova tentativa (retries: 1, 5 minutos depois, o retry_delay padrão do serviço): em 13/11/2026
 # a tarefa do Sul falhou uma vez ao baixar a imagem do ECR e passou na segunda.
 # O leitor das assinaturas dos editais do PNCP roda depois do diário da AMM. Ele é um job do pacote contato e entra
@@ -51,7 +57,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     sapl_norte_2:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
@@ -67,7 +72,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     sapl_nordeste_1:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
@@ -83,7 +87,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     sapl_nordeste_2:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
@@ -99,7 +102,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     sapl_sudeste:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
@@ -115,7 +117,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     sapl_sul:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
@@ -131,7 +132,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     sapl_centro_oeste:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
@@ -147,7 +147,6 @@ carga_mapa_diaria:
           subnets: ${subredes_json}
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
-      dependencies: [ibge]
     dom_amm:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
