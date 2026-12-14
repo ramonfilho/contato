@@ -2,6 +2,26 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch alarme-janela-pendente-2026-12-14)
+
+- A leitura das assinaturas dos editais do Portal ganhou um alarme que avisa por e-mail quando sobra janela de
+  consulta para a rodada seguinte (`carga_mapa/terraform/assinaturas_alarme.tf`, decisão 1014 do registro do
+  Escritório). Na carga das 13:33 de 14/12/2026 a leitura leu 5.086 compras, levou uma recusa 429 às 13:52:01 e fechou
+  com `janelas_para_a_proxima` 16, com a tarefa em SUCCESS e sem aviso nenhum.
+- Dois filtros de métrica leem a linha de resumo `[carga_pncp_assinatura] venda` no grupo de log
+  `/ecs/carga-mapa-fontes`. A rodada com `janelas_para_a_proxima` acima de 0 ou com `portal_recusou` verdadeiro grava o
+  ponto 1 na métrica `AssinaturasRodadaComSobra` (espaço `CargaMapa`), e a rodada sem sobra grava o ponto 0. O alarme
+  `carga-mapa-assinaturas-com-janela-pendente` liga no ponto 1, manda e-mail pelo tópico `carga-mapa-alerta`, que já
+  existia, continua ligado enquanto não há rodada nova e volta ao normal sozinho no ponto 0.
+- A leitura não mudou: as pausas, as janelas, a retomada e o estado de saída da tarefa são os mesmos, e o job não
+  ganhou código. Os testes aplicam os dois padrões à linha que o job escreve na rodada limpa, na rodada que bate no teto
+  e na rodada com recusa (`tests/test_alarme_das_assinaturas.py` e `tests/test_carga_pncp_assinatura.py`).
+- O papel da publicação ganhou `logs:PutMetricFilter` nos grupos de log do projeto (`infra/github/main.tf`), dentro
+  do teto que já vale. Ele cria e muda o filtro e não apaga, como no resto da pasta. A publicação aplica essa pasta
+  antes da pasta da carga.
+- Custo: US$ 0,10 por mês, que é o alarme, o 15º da pasta (10 cabem na faixa gratuita). O filtro de métrica não cobra,
+  e a métrica cabe nas 10 métricas próprias da faixa gratuita (fora dela seriam US$ 0,30 por mês).
+
 ## Sem tag, 14/12/2026 (branch leitor-lento-contratos-2026-12-14)
 
 - Nasce o leitor lento dos contratos antigos (`carga_mapa/leitor_lento.py`, a função
