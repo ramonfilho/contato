@@ -397,3 +397,9 @@ o mesmo evento até a resposta trazer `"leitura": "leu"` e `pares_que_ficaram_na
 somado no arquivo de estado dela, então a repetição continua de onde parou e nunca passa do teto do evento. Use
 `--cli-read-timeout 330` na chamada, para a linha de comando não repetir o pedido sozinha.
 
+Desde 14/12/2026 o relógio e a passada à mão com teto próprio têm cada um o seu gasto do dia, no mesmo arquivo de
+estado (`segunda_leitura.json`): o relógio soma em `relogio_no_dia` e a passada com `teto_desta_rodada_em_dolares`
+soma em `direto_no_dia`. A passada à mão não gasta os US$ 2,00 do relógio, e o gasto máximo de um dia é US$ 2,00 do
+relógio mais o teto próprio da passada à mão (as passadas à mão do mesmo dia somam no mesmo gasto, então vale o maior
+teto usado, até US$ 45,00). O evento `{"op": "segunda_leitura"}` sem teto próprio soma no gasto do relógio.
+
