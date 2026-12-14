@@ -9,6 +9,12 @@ migração do banco e pelo pacote novo da função do banco. Nas 2 publicações
 a imagem das fontes (rodadas 49017546606 e 49116986638) esse trecho começou 91 e 102 s depois do merge e terminou aos
 122 e aos 138 s.
 
+Desde 14/12/2026 o porteiro só espera na PR que muda o formato do banco (Ramon, 14/12/2026: "trava só quando muda o
+formato do banco"). O formato do banco é versionado pelas migrações de contato/migrations (o banco estava na versão 22
+nesse dia). A PR que muda, cria ou apaga um arquivo dessa pasta espera como antes, e a que não toca a pasta segue direto
+para o merge, sem ler relógio, registro nem outra publicação. Na dúvida sobre a lista de arquivos da PR o porteiro
+espera como antes. Quem decide é a função muda_o_formato_do_banco, e o scripts/publica.py escreve a frase dela.
+
 Entrada: o perfil da AWS que lê (o agentes), a região, o repositório e o fim do trecho da troca, em segundos depois
 do merge.
 
@@ -66,6 +72,8 @@ ESPERA_CURTA_S = 5
 LEITURAS_JUNTAS = 8
 RELE_A_CADA_S = 60
 MUITOS_ARQUIVOS = 100  # o gh pr view devolve no máximo 100 arquivos
+# O formato do banco é versionado pelas migrações desta pasta (PASTA_MIGRACOES do contato/db.py), a de volta inclusive.
+PASTA_DAS_MIGRACOES = "contato/migrations"
 
 _START = re.compile(r"^START RequestId: (\S+)")
 _REPORT = re.compile(r"^REPORT RequestId: (\S+)\s+Duration: ([0-9.]+) ms")
@@ -104,6 +112,36 @@ def muda_a_imagem_das_fontes(caminhos):
             elif caminho == entrada or caminho.startswith(entrada + "/"):
                 return True
     return False
+
+
+def muda_o_formato_do_banco(arquivos):
+    """Diz se o porteiro espera, pela lista de arquivos que a PR muda contra a main (o campo files do gh pr view).
+    Devolve (espera, frase), e a frase é a linha que a publicação escreve com o caminho tomado e o motivo.
+
+    A PR muda o formato do banco quando toca um arquivo de contato/migrations: só nela o porteiro espera. Na dúvida
+    sobre a lista (ausente, vazia, com item sem caminho ou com 100 arquivos ou mais, que o gh pode ter cortado) o
+    porteiro também espera, como antes de 14/12/2026."""
+    def na_duvida(motivo):
+        return True, f"O porteiro espera como antes, na dúvida: {motivo}."
+
+    if not isinstance(arquivos, list):
+        return na_duvida("o gh não devolveu a lista dos arquivos que a PR muda")
+    if not arquivos:
+        return na_duvida("a lista dos arquivos que a PR muda veio vazia")
+    if len(arquivos) >= MUITOS_ARQUIVOS:
+        return na_duvida(f"a PR muda {MUITOS_ARQUIVOS} arquivos ou mais, e a lista do gh pode ter vindo cortada")
+    caminhos = []
+    for arquivo in arquivos:
+        caminho = arquivo.get("path") if isinstance(arquivo, dict) else None
+        if not isinstance(caminho, str) or not caminho.strip():
+            return na_duvida("um arquivo da lista da PR veio sem caminho")
+        caminhos.append(caminho.strip())
+    migracoes = sorted(c for c in caminhos if c.startswith(PASTA_DAS_MIGRACOES + "/"))
+    if migracoes:
+        mostra = ", ".join(migracoes[:3]) + (f" e mais {len(migracoes) - 3}" if len(migracoes) > 3 else "")
+        return True, f"O porteiro espera a janela dos leitores, como antes: a PR muda o formato do banco ({mostra})."
+    return False, ("O porteiro não esperou e o merge segue direto: a PR não muda o formato do banco (nenhum dos "
+                   f"{len(caminhos)} arquivos dela fica em {PASTA_DAS_MIGRACOES}/).")
 
 
 # ---------------------------------------------------------------- a expressão do relógio
