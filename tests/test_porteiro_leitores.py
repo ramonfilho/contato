@@ -264,3 +264,51 @@ def test_o_porteiro_so_le():
     nuvem.espera()
     verbos = {(c[0], c[2]) for c in nuvem.chamadas}
     assert verbos == {("gh", "list"), ("aws", "list-schedules"), ("aws", "get-schedule"), ("aws", "filter-log-events")}
+
+
+# ---------------------------------------------------------------- só a PR que muda o banco espera (14/12/2026)
+
+
+def arquivos_da_pr(*caminhos):
+    return [{"path": c, "additions": 1, "deletions": 0} for c in caminhos]
+
+
+def test_a_pasta_das_migracoes_e_a_que_o_banco_le():
+    assert (RAIZ / porteiro.PASTA_DAS_MIGRACOES / "0001_init.sql").is_file()
+    codigo_do_banco = (RAIZ / "contato" / "db.py").read_text(encoding="utf-8")
+    assert 'PASTA_MIGRACOES = Path(__file__).resolve().parent / "migrations"' in codigo_do_banco
+
+
+def test_pr_que_nao_toca_migracao_nao_espera():
+    espera, frase = porteiro.muda_o_formato_do_banco(arquivos_da_pr(
+        "carga_mapa/laco.py", "contato/db.py", "contato/lambdas/banco.py", "carga_mapa/terraform/laco.tf",
+        "docs/contato/migrations/nota.md", "contato/migrations.py"))
+    assert espera is False
+    assert frase == ("O porteiro não esperou e o merge segue direto: a PR não muda o formato do banco (nenhum dos 6 "
+                     "arquivos dela fica em contato/migrations/).")
+
+
+@pytest.mark.parametrize("caminho", ["contato/migrations/0023_tabela_nova.sql",
+                                     "contato/migrations/volta/0023_tabela_nova.sql",
+                                     "contato/migrations/0001_init.sql"])
+def test_pr_que_toca_uma_migracao_espera(caminho):
+    espera, frase = porteiro.muda_o_formato_do_banco(arquivos_da_pr("contato/db.py", caminho, "tests/test_db.py"))
+    assert espera is True
+    assert frase == f"O porteiro espera a janela dos leitores, como antes: a PR muda o formato do banco ({caminho})."
+
+
+def test_a_frase_mostra_tres_migracoes_e_conta_as_outras():
+    cinco = [f"contato/migrations/00{n}_x.sql" for n in range(23, 28)]
+    espera, frase = porteiro.muda_o_formato_do_banco(arquivos_da_pr(*cinco))
+    assert espera is True
+    assert frase.endswith("(contato/migrations/0023_x.sql, contato/migrations/0024_x.sql, "
+                          "contato/migrations/0025_x.sql e mais 2).")
+
+
+@pytest.mark.parametrize("arquivos", [None, "contato/db.py", {}, [], [None], ["contato/db.py"], [{"path": ""}],
+                                      [{"path": 7}], [{"additions": 1}],
+                                      [{"path": f"docs/{n}.md"} for n in range(100)]])
+def test_na_duvida_sobre_a_lista_de_arquivos_o_porteiro_espera(arquivos):
+    espera, frase = porteiro.muda_o_formato_do_banco(arquivos)
+    assert espera is True
+    assert frase.startswith("O porteiro espera como antes, na dúvida: ")
