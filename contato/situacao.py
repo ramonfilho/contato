@@ -102,6 +102,18 @@ Cada evidência e cada critério trazem classificacao_do_contrato e classificaca
 origem_do_rotulo ("termo" ou "classificacao"). O peso de cada rótulo é da conta de prioridade, que outra peça faz:
 esta consulta só deixa o rótulo à mão.
 
+Quem ainda não tem o produto, e os órgãos com potencial (14/12/2026). O órgão já tem o produto só na situação
+"tem" (SITUACOES_EM_QUE_O_ORGAO_JA_TEM), e nas outras cinco ele ainda não tem: é o que o texto acima já dizia quando
+fala que contar como "tem" tiraria o órgão da lista alvo. A regra mora na função ainda_nao_tem, que a consulta usa no
+campo ainda_nao_tem de cada linha e que a operação orgaos_com_potencial usa para montar a lista. O passo 6 do desenho
+(decisão 987 do registro do Escritório, 13/12/2026): "O sistema entrega os órgãos com potencial de compra, cada um com
+os sistemas que ainda não tem, e o órgão sem contrato nenhum entra com todos." orgaos_com_potencial devolve uma linha
+por órgão do mapa que ainda não tem pelo menos um dos produtos vendidos ao tipo dele, com os produtos que faltam e,
+entre eles, os que estão com contrato vencido, com contrato que vence em até 120 dias, com compra aberta e com
+contrato em dúvida. Ela usa as mesmas expressões da consulta (a evidência, a melhor ordem por órgão e produto, o
+período lido e os pares do catálogo), em páginas por CNPJ, e não guarda nada. Quem escreve a aba da planilha com essas
+linhas é a rodada da nuvem (carga_mapa/orgaos_com_potencial.py).
+
 O nome de cada situação mora num lugar só: as seis constantes logo abaixo (TEM, VENCE, COMPRANDO_AGORA,
 CONTRATO_VENCIDO, SEM_EVIDENCIA e NAO_LIDO_AINDA). Trocar um nome é trocar o texto de uma delas, e o SQL usa só o
 número da ordem.
@@ -128,6 +140,11 @@ NAO_LIDO_AINDA = "nao_lido_ainda"
 SITUACOES = (TEM, VENCE, COMPRANDO_AGORA, CONTRATO_VENCIDO, SEM_EVIDENCIA, NAO_LIDO_AINDA)
 _COM_EVIDENCIA = {1: TEM, 2: VENCE, 3: COMPRANDO_AGORA, 4: CONTRATO_VENCIDO}  # a ordem em que a linha escolhe
 DIAS_PARA_VENCER = 120
+# A regra de quem ainda não tem o produto, num lugar só (14/12/2026). O órgão já tem o produto só quando a linha dele
+# dá a situação tem. Nas outras cinco situações (vence, comprando agora, contrato vencido, sem evidência e não lido ainda) ele
+# ainda não tem, e o produto entra na lista dos sistemas que faltam ao órgão. Tirar ou pôr uma situação aqui muda, de
+# uma vez, o campo ainda_nao_tem da consulta e a lista dos órgãos com potencial.
+SITUACOES_EM_QUE_O_ORGAO_JA_TEM = (TEM,)
 # Os rótulos de evidência da marca de produto (contato/marca.py) com que o contrato não define a situação. Enquanto
 # ele vale, vira critério de prioridade baixa. Vencido, cancelado ou rescindido, sai da conta.
 EVIDENCIAS_DE_PRIORIDADE_BAIXA = ("pacote", "sem_ia", "servico_de_gente")
@@ -191,6 +208,10 @@ _LISTAS = (
 
 LIMITE_PADRAO = 100
 LIMITE_MAXIMO = 500
+# A página da lista dos órgãos com potencial é por órgão, e não por órgão e produto: cada linha leva só nomes curtos e
+# identificadores de produto, e mil delas ficam perto de 500 KB, longe do limite de 6 MB da resposta da função.
+LIMITE_PADRAO_DOS_ORGAOS = 1000
+LIMITE_MAXIMO_DOS_ORGAOS = 2000
 EVIDENCIAS_POR_LINHA = 5
 
 _PADRAO_CNPJ = re.compile(r"^[0-9A-Z]{14}$")
@@ -317,6 +338,16 @@ _CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   JOIN par ON par.tipo_de_orgao = o.tipo
   LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
   GROUP BY 1, 2, 3, 4, 5, 6"""
+# A lista dos órgãos com potencial lê em duas consultas separadas, e nunca numa junção com LIMIT: uma página de órgãos
+# pela ordem do CNPJ, com a mesma junção com o município que a consulta da situação usa, e a melhor ordem de cada par
+# de órgão e produto só dos órgãos da página, com o mesmo corte por CNPJ que a consulta já usa para as evidências.
+_ORGAOS_DA_PAGINA = """SELECT o.cnpj, o.razao, o.tipo, mu.nome AS municipio, mu.uf
+  FROM orgao o
+  JOIN municipio mu ON mu.ibge = o.ibge
+  WHERE o.tipo = ANY(%(tipos_que_compram)s) AND o.cnpj > %(depois)s
+  ORDER BY o.cnpj LIMIT %(limite)s"""
+_MELHOR_DOS_ORGAOS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
+  SELECT cnpj_do_orgao, produto, ordem, em_duvida FROM melhor"""
 # Quantos órgãos do mapa contam para a prefeitura da cidade, por tipo: os dois fundos e o "outro" reconhecido pelo nome.
 _QUEM_ASSINA_PELA_PREFEITURA = (f"SELECT a.tipo, COUNT(*) AS orgaos FROM orgao a WHERE {_CONTA_PARA_A_PREFEITURA} "
                                 "GROUP BY a.tipo ORDER BY a.tipo")
@@ -374,6 +405,11 @@ def _situacao(ordem: Any, lido: bool) -> str:
     if ordem is not None:
         return _COM_EVIDENCIA[int(ordem)]
     return SEM_EVIDENCIA if lido else NAO_LIDO_AINDA
+
+
+def ainda_nao_tem(situacao: str) -> bool:
+    """A regra de quem ainda não tem o produto, num lugar só: toda situação fora de SITUACOES_EM_QUE_O_ORGAO_JA_TEM."""
+    return situacao not in SITUACOES_EM_QUE_O_ORGAO_JA_TEM
 
 
 def _texto(valor: Any, nome: str, padrao: re.Pattern, exemplo: str) -> str | None:
@@ -481,6 +517,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     linhas = [{"cnpj_do_orgao": linha["cnpj"], "orgao": linha["razao"], "tipo_de_orgao": linha["tipo"],
                "ibge": linha["ibge"], "municipio": linha["municipio"], "uf": linha["uf"], "produto": linha["produto"],
                "situacao": _situacao(linha["ordem"], lido),
+               "ainda_nao_tem": ainda_nao_tem(_situacao(linha["ordem"], lido)),
                "so_compra_que_ja_fechou": linha["ordem"] is None and int(linha["evidencias"]) > 0,
                "evidencias": int(linha["evidencias"]),
                "evidencia": evidencias.get((linha["cnpj"], linha["produto"]), []),
@@ -492,6 +529,78 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     proxima = [pagina[-1]["cnpj"], pagina[-1]["produto"]] if len(lidas) > limite else None
     return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "fontes": fontes, "linhas": linhas,
             "proxima": proxima}
+
+
+def orgaos_com_potencial(con: db.Conexao, depois_de: Any = None, limite: Any = None,
+                         so_com_contrato_ou_compra: Any = None, *, agora: str | None = None,
+                         pares: list[tuple[str, str]] | None = None, nomes: dict[str, str] | None = None) -> dict:
+    """Uma página dos órgãos com potencial de compra: cada órgão do mapa que ainda não tem pelo menos um dos produtos
+    vendidos ao tipo dele, com a lista dos produtos que faltam.
+
+    Entrada: depois_de é o campo proxima da página anterior (um CNPJ), limite é quantos órgãos do mapa a página lê
+    (1.000 quando não vem, 2.000 no máximo) e so_com_contrato_ou_compra é o corte opcional, desligado quando não vem.
+    O que acontece: a página lê os órgãos dos tipos que compram algum produto, pela ordem do CNPJ, e calcula a situação
+    de cada produto vendido ao tipo do órgão pelas mesmas expressões da consulta. O produto entra em ainda_nao_tem pela
+    função ainda_nao_tem, e o órgão entra na página quando a lista dele não está vazia. O órgão sem contrato nenhum
+    entra com todos os produtos do tipo dele. Com o corte ligado, só entra o órgão em que pelo menos um produto que
+    falta tem contrato vencido, contrato que vence em até 120 dias, compra aberta ou contrato em dúvida.
+    Saída: orgaos, com uma linha por órgão (os produtos em ainda_nao_tem e, dentro deles, contrato_vencido, vence,
+    comprando_agora e em_duvida, todos pelo identificador do catálogo e na ordem dele), produtos, com o nome de cada
+    identificador, dias_para_vencer, orgaos_lidos (quantos órgãos do mapa a página leu) e proxima.
+    agora, pares e nomes são trocados no teste."""
+    if depois_de is not None and not isinstance(depois_de, str):
+        raise PedidoInvalido("depois_de tem de ser o cnpj que a pagina anterior devolveu em proxima")
+    if so_com_contrato_ou_compra is not None and not isinstance(so_com_contrato_ou_compra, bool):
+        raise PedidoInvalido("so_com_contrato_ou_compra tem de ser true ou false")
+    limite = conferir_limite(limite, LIMITE_PADRAO_DOS_ORGAOS, LIMITE_MAXIMO_DOS_ORGAOS)
+    agora, hoje = _momento(agora)
+    lido = periodo_lido(fontes_lidas(con, hoje))
+    pares = pares_vendidos() if pares is None else pares
+    do_tipo: dict[str, list[str]] = {}
+    for produto, tipo in pares:
+        do_tipo.setdefault(tipo, []).append(produto)
+    if nomes is None:
+        catalogo = config.produtos_da_captacao()
+        nomes = {produto: str(catalogo[produto]["nome"]) for produto, _ in pares if produto in catalogo}
+
+    lidos = con.execute(_ORGAOS_DA_PAGINA, {"tipos_que_compram": sorted(do_tipo), "depois": depois_de or "",
+                                            "limite": limite + 1}).fetchall()
+    pagina = lidos[:limite]
+    melhor: dict[tuple[str, str], Any] = {}
+    if pagina:
+        corte = " AND {dono}.cnpj = ANY(%(cnpjs)s)"
+        consulta = _MELHOR_DOS_ORGAOS.format(filtro_do_orgao=corte.format(dono="a"),
+                                             filtro_da_prefeitura=corte.format(dono="prefeitura"))
+        for achado in con.execute(consulta, {**_valores(agora, hoje, pares),
+                                             "cnpjs": [orgao["cnpj"] for orgao in pagina]}).fetchall():
+            melhor[(achado["cnpj_do_orgao"], achado["produto"])] = achado
+    orgaos = []
+    for orgao in pagina:
+        falta: list[str] = []
+        por_situacao: dict[str, list[str]] = {CONTRATO_VENCIDO: [], VENCE: [], COMPRANDO_AGORA: []}
+        em_duvida: list[str] = []
+        for produto in do_tipo[orgao["tipo"]]:
+            achado = melhor.get((orgao["cnpj"], produto))
+            da_linha = _situacao(achado["ordem"] if achado else None, lido)
+            if not ainda_nao_tem(da_linha):
+                continue
+            falta.append(produto)
+            if da_linha in por_situacao:
+                por_situacao[da_linha].append(produto)
+            if achado and int(achado["em_duvida"]) > 0:
+                em_duvida.append(produto)
+        com_contrato_ou_compra = bool(em_duvida) or any(por_situacao.values())
+        if not falta or (so_com_contrato_ou_compra and not com_contrato_ou_compra):
+            continue
+        orgaos.append({"cnpj_do_orgao": orgao["cnpj"], "orgao": orgao["razao"], "tipo_de_orgao": orgao["tipo"],
+                       "municipio": orgao["municipio"], "uf": orgao["uf"], "ainda_nao_tem": falta,
+                       # as três listas levam o nome da própria situação: contrato_vencido, vence e comprando_agora
+                       CONTRATO_VENCIDO: por_situacao[CONTRATO_VENCIDO], VENCE: por_situacao[VENCE],
+                       COMPRANDO_AGORA: por_situacao[COMPRANDO_AGORA], "em_duvida": em_duvida})
+    return {"hoje": hoje.isoformat(), "periodo_lido_inteiro": lido, "dias_para_vencer": DIAS_PARA_VENCER,
+            "so_com_contrato_ou_compra": bool(so_com_contrato_ou_compra), "produtos": nomes,
+            "orgaos_lidos": len(pagina), "orgaos": orgaos,
+            "proxima": pagina[-1]["cnpj"] if len(lidos) > limite else None}
 
 
 def contar(con: db.Conexao, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:

@@ -49,6 +49,11 @@ resource "aws_lambda_function" "prorrogacao" {
       # A planilha das dúvidas (duvidas.tf): o id dela e o nome do parâmetro cifrado com a chave da conta de serviço.
       CARGA_PLANILHA_DAS_DUVIDAS  = var.planilha_das_duvidas
       CARGA_PARAMETRO_DA_PLANILHA = var.parametro_da_planilha_das_duvidas
+      # A aba "Órgãos com potencial" da mesma planilha (carga_mapa/orgaos_com_potencial.py): a chave que liga a
+      # escrita diária da aba e o corte opcional da lista. Para desligar a aba ou ligar o corte, uma PR troca o valor
+      # de var.orgaos_com_potencial_ligados ou de var.orgaos_so_com_contrato_ou_compra.
+      CARGA_ORGAOS_COM_POTENCIAL_LIGADOS     = var.orgaos_com_potencial_ligados ? "1" : "0"
+      CARGA_ORGAOS_SO_COM_CONTRATO_OU_COMPRA = var.orgaos_so_com_contrato_ou_compra ? "1" : "0"
     }
   }
 

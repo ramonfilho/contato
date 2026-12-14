@@ -369,3 +369,15 @@ variable "leitura_do_modelo_parametro_da_chave" {
   type        = string
   default     = "/contato/venda/anthropic_leitura_do_modelo"
 }
+
+variable "orgaos_com_potencial_ligados" {
+  description = "Liga a escrita diária da aba \"Órgãos com potencial\" na planilha das dúvidas (carga_mapa/orgaos_com_potencial.py), de carona na função da conferência de prorrogação. A aba traz uma linha por órgão do mapa que ainda não tem algum produto do catálogo, pela regra de contato/situacao.py."
+  type        = bool
+  default     = true
+}
+
+variable "orgaos_so_com_contrato_ou_compra" {
+  description = "O corte opcional da aba \"Órgãos com potencial\". Com false entra todo órgão que ainda não tem algum produto, inclusive o órgão sem contrato nenhum. Com true só entra o órgão em que pelo menos um produto que falta tem contrato vencido, contrato que vence em até 120 dias, compra aberta ou contrato em dúvida."
+  type        = bool
+  default     = false
+}
