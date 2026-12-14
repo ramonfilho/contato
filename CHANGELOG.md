@@ -2,6 +2,21 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch leitor-lento-log-e-vez-2026-12-14)
+
+- O leitor lento dos contratos antigos passa a escrever no próprio grupo de log. Na primeira rodada do relógio, em
+  14/12/2026 às 15:43, a função gravou 410 contratos e o grupo `/aws/lambda/carga-mapa-leitor-lento-contratos` ficou
+  com 0 fluxos, sem a linha de resumo. A causa: a função usa o papel dos leitores, e a declaração `Log` da política
+  dele (`carga_mapa/terraform/laco.tf`) listava só os grupos das outras cinco funções. A declaração ganhou uma linha,
+  o grupo do leitor lento, com as duas ações que ela já tinha (`logs:CreateLogStream` e `logs:PutLogEvents`).
+- O leitor lento passa a gravar a própria rodada na vez do Portal, em `estado/portal_em_uso/leitor_lento_contratos.json`,
+  com a hora em que começou e terminou, como o leitor de 15 minutos e o de hora em hora já faziam. Até aqui ele só
+  lia os registros dos outros dois, e por isso a pasta não tinha arquivo dele. Nenhum leitor espera por esse registro:
+  quem se afasta continua sendo só o leitor lento, e o arquivo serve para conferir as três rodadas lado a lado.
+  Nenhuma permissão mudou para isso, porque o papel já grava em `estado/`. Desligado, ele não grava o registro.
+- Teste novo: toda função que usa o papel dos leitores tem o grupo de log dela na declaração `Log`, e a declaração
+  não tem curinga. A função nova que entrar no papel sem a linha do log reprova na suíte.
+
 ## Sem tag, 14/12/2026 (branch leitor-lento-contratos-2026-12-14)
 
 - Nasce o leitor lento dos contratos antigos (`carga_mapa/leitor_lento.py`, a função

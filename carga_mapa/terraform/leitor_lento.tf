@@ -46,6 +46,8 @@ resource "aws_lambda_function" "leitor_lento" {
       CARGA_LENTO_PAGINAS = tostring(var.paginas_leitor_lento_contratos)
       # As horas de Brasília em que o leitor não pede: o fluxo diário, a reserva e a conferência de prorrogação.
       CARGA_LENTO_HORAS_PARADAS = var.horas_paradas_leitor_lento_contratos
+      # O intervalo do relógio, que vai escrito no registro da vez do próprio leitor lento (vez.py).
+      CARGA_INTERVALO_S = var.horario_leitor_lento_contratos == "rate(1 hour)" ? "3600" : ""
       # A mesma chave do laço: ligada, o contrato antigo passa pela busca dos produtos do catálogo (o contrato potencial).
       CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"
     }

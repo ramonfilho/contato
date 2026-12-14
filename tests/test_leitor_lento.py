@@ -392,6 +392,45 @@ def test_o_terraform_cria_o_leitor_lento_com_relogio_proprio_e_chave():
     assert lento.MARGEM_MS == 90_000 and lento.PAGINAS_POR_RODADA == 20
 
 
+def test_toda_funcao_que_usa_o_papel_dos_leitores_pode_escrever_no_grupo_de_log_dela_e_so_nos_grupos_listados():
+    """14/12/2026: a primeira rodada do leitor lento gravou 410 contratos e deixou o grupo de log com 0 fluxos, porque
+    o papel dos leitores não listava o grupo dele. A função nova que usar o papel sem a linha do log reprova aqui."""
+    funcoes = set()
+    for arquivo in sorted(TERRAFORM.glob("*.tf")):
+        texto = arquivo.read_text(encoding="utf-8")
+        for nome, corpo in re.findall(r'resource "aws_lambda_function" "(\w+)" \{(.+?)\n\}', texto, re.DOTALL):
+            if re.search(r"role\s*=\s*aws_iam_role\.laco\.arn", corpo):
+                funcoes.add(nome)
+                assert f"depends_on = [aws_cloudwatch_log_group.{nome}," in corpo  # o grupo de log tem o nome da função
+    assert "leitor_lento" in funcoes and len(funcoes) == 6
+    laco_tf = (TERRAFORM / "laco.tf").read_text(encoding="utf-8")
+    log = re.search(r'sid\s*=\s*"Log"(.+?)\n  \}', laco_tf, re.DOTALL).group(1)
+    assert 'actions = ["logs:CreateLogStream", "logs:PutLogEvents"]' in log  # só criar o fluxo e escrever a linha
+    grupos = set(re.findall(r'"\$\{aws_cloudwatch_log_group\.(\w+)\.arn\}:\*"', log))
+    assert grupos == funcoes  # um grupo por função do papel, e nenhum curinga
+    assert "*" not in re.sub(r'\.arn\}:\*"', "", re.sub(r"#[^\n]*", "", log))
+
+
+def test_o_leitor_lento_grava_a_propria_rodada_na_vez_do_portal_e_nunca_espera_por_ela(tmp_path):
+    fonte = inspect.getsource(lento.handler)
+    assert "vez.do_leitor(armazem, vez.LEITOR_LENTO, evento.agora_brasilia, laco.limite_da_funcao_s(contexto)" in fonte
+    assert "if opcoes.ligado else contextlib.nullcontext()" in fonte  # desligado, não grava nada
+    assert vez.LEITOR_LENTO not in lento.LEITORES_QUE_SEGURAM  # o registro dele não segura a vez dele mesmo
+    armazem = arm.ArmazemPasta(tmp_path)
+    with vez.do_leitor(armazem, vez.LEITOR_LENTO, lambda: INICIO, 900, 3600):
+        dentro = arm.ler_json(armazem, vez.chave(vez.LEITOR_LENTO))
+        assert dentro["comecou"] == INICIO.isoformat(timespec="seconds") and dentro["terminou"] is None
+        # com a rodada do leitor lento aberta, a vez dos outros dois continua sendo a única coisa que ele confere
+        vez.entrar(armazem, vez.LEITOR_DE_15_MINUTOS, INICIO - timedelta(minutes=5), 600, 900)
+        vez.sair(armazem, vez.LEITOR_DE_15_MINUTOS, INICIO - timedelta(minutes=4))
+        assert vez.quem_segura(armazem, INICIO, lento.FOLGA_S, lento.LEITORES_QUE_SEGURAM) is None
+    fora = arm.ler_json(armazem, vez.chave(vez.LEITOR_LENTO))
+    assert fora["terminou"] == INICIO.isoformat(timespec="seconds") and fora["intervalo_s"] == 3600
+    assert vez.chave(vez.LEITOR_LENTO) == "estado/portal_em_uso/leitor_lento_contratos.json"
+    lento_tf = (TERRAFORM / "leitor_lento.tf").read_text(encoding="utf-8")
+    assert 'CARGA_INTERVALO_S = var.horario_leitor_lento_contratos == "rate(1 hour)" ? "3600" : ""' in lento_tf
+
+
 # ---------- o modelo forte fica fora do contrato antigo (Postgres de teste) ----------
 
 def test_a_duvida_do_contrato_antigo_fica_fora_do_modelo_forte_e_a_da_leitura_diaria_continua(con):  # noqa: F811
