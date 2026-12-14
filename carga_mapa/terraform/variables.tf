@@ -381,3 +381,27 @@ variable "orgaos_so_com_contrato_ou_compra" {
   type        = bool
   default     = false
 }
+
+variable "leitor_lento_contratos_ligado" {
+  description = "A chave do leitor lento dos contratos antigos (a função carga-mapa-leitor-lento-contratos, uma rodada por hora). Ele lê a lista de contratos do Portal de 01/01/2022 até a véspera da janela de 365 dias do leitor de 15 minutos, um dia por vez, e nunca pede enquanto outro leitor do Portal está pedindo. Com false o relógio para e a função recusa a rodada, mesmo chamada à mão. Quando o período termina ele para de pedir sozinho, e uma PR põe false aqui para o relógio parar de chamar a função vazia."
+  type        = bool
+  default     = true
+}
+
+variable "paginas_leitor_lento_contratos" {
+  description = "O teto de páginas de 500 contratos por rodada do leitor lento (CARGA_LENTO_PAGINAS). 20 páginas são um dia inteiro da lista no volume de dezembro de 2026 (16 a 20 páginas por dia de semana)."
+  type        = number
+  default     = 20
+}
+
+variable "horario_leitor_lento_contratos" {
+  description = "O relógio do leitor lento: uma rodada por hora, contada da hora em que o relógio nasceu."
+  type        = string
+  default     = "rate(1 hour)"
+}
+
+variable "horas_paradas_leitor_lento_contratos" {
+  description = "As horas de Brasília em que o leitor lento não pede nada, no formato inicio-fim (CARGA_LENTO_HORAS_PARADAS). 6-12 cobre o fluxo diário das 06:00, a reserva das 6 às 11 e a conferência de prorrogação das 08:45. Vazio tira a parada."
+  type        = string
+  default     = "6-12"
+}

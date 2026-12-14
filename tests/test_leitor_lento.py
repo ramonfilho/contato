@@ -1,0 +1,411 @@
+"""O leitor lento dos contratos antigos do PNCP (carga_mapa/leitor_lento.py) e a vez do Portal (carga_mapa/vez.py), 14/12/2026.
+
+Os testes rodam sem rede: o Portal é a FonteFalsa de test_carga_mapa, o armazém é uma pasta e o banco é o BancoMemoria.
+Só o último teste usa o Postgres de teste, para conferir que a dúvida do contrato antigo fica fora do modelo forte.
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import re
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from carga_mapa import armazem as arm  # noqa: E402
+from carga_mapa import compra, laco, pncp, vez  # noqa: E402
+from carga_mapa import leitor_lento as lento  # noqa: E402
+from carga_mapa import publicacao as leitor  # noqa: E402
+from contato import classificacao_do_contrato as classificacao  # noqa: E402
+from contato import db  # noqa: E402
+from tests.test_carga_mapa import FonteFalsa  # noqa: E402
+from tests.test_contratos_pncp import contrato  # noqa: E402
+from tests.test_duvidas_da_classificacao import CHAVES, HORA, _linha, con, linha_do_modelo, pedir_ao_banco  # noqa: E402, F401
+
+TERRAFORM = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
+INICIO = datetime(2026, 12, 14, 14, 0, 0)  # 14h de Brasília, fora das horas paradas
+CFG = laco.Config(grava_publicacao=True, grava_contratos=True)
+LIGADO = lento.Opcoes(ligado=True, paginas=20)
+DIA_1, DIA_2, DIA_3 = "2022-01-01", "2022-01-02", "2022-01-03"
+
+
+class BancoDoTeste(leitor.BancoMemoria):
+    """O BancoMemoria com a consulta do histórico de execução: rodando traz o início de cada leitura das assinaturas."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rodando: list[str] = []
+        self.consultas: list[str] = []
+        self.fora = False
+
+    def consultar(self, sql: str) -> dict:
+        self.consultas.append(sql)
+        if self.fora:
+            raise compra.CompraNaoGravada("a Lambda banco recusou consulta.ler")
+        return {"colunas": ["inicio"], "linhas": [[inicio] for inicio in self.rodando]}
+
+
+class FonteQueRecusa(FonteFalsa):
+    """A FonteFalsa que devolve uma recusa (ou levanta um erro de rede) num pedido, ou dele em diante."""
+
+    def __init__(self, itens: list[dict], no_pedido: int, resposta=(429, b""), sempre: bool = False) -> None:
+        super().__init__(itens)
+        self.no_pedido, self.resposta, self.sempre = no_pedido, resposta, sempre
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        numero = len(self.urls) + 1
+        if numero == self.no_pedido or (self.sempre and numero > self.no_pedido):
+            self.urls.append(url)
+            if isinstance(self.resposta, Exception):
+                raise self.resposta
+            return self.resposta
+        return super().__call__(url)
+
+
+def cliente_de(fonte, pode_pedir=lambda: None, dormidas: list[float] | None = None, tem_tempo=lambda: True):
+    relogio = iter(range(10_000_000))
+    return lento.ClienteLento(buscar=fonte, dormir=(dormidas if dormidas is not None else []).append,
+                              relogio=lambda: next(relogio) * 0.001, pode_pedir=pode_pedir, tem_tempo=tem_tempo)
+
+
+def periodo_curto(armazem, ate: str = DIA_3) -> None:
+    """Grava o estado do leitor com um período de poucos dias, para o teste não andar os 4 anos."""
+    arm.gravar_json(armazem, lento.CHAVE_DO_ESTADO, {**lento.estado_inicial(INICIO), "ate": ate})
+
+
+def estado_de(armazem) -> dict:
+    return arm.ler_json(armazem, lento.CHAVE_DO_ESTADO)
+
+
+def rodar(fonte, armazem, banco, opcoes=LIGADO, agora=INICIO, **do_cliente) -> tuple[dict, lento.ClienteLento]:
+    cliente = cliente_de(fonte, **do_cliente)
+    resumo = lento.rodar(CFG, opcoes, cliente, armazem, banco, lambda: agora, registrar=lambda _: None)
+    return resumo, cliente
+
+
+def tres_dias() -> list[dict]:
+    """O dia 1 com 1.200 contratos (3 páginas de 500), o dia 2 vazio e o dia 3 com 10."""
+    return [contrato(n, DIA_1) for n in range(1200)] + [contrato(5000 + n, DIA_3) for n in range(10)]
+
+
+# ---------- o período ----------
+
+def test_o_periodo_vai_de_2022_ate_a_vespera_da_janela_de_365_dias_do_leitor_de_todo_dia():
+    estado = lento.estado_inicial(INICIO)
+    assert (estado["de"], estado["proximo"], estado["ate"]) == ("2022-01-01", "2022-01-01", "2025-12-13")
+    mais_velho_da_janela = laco.dias_fechados(INICIO, laco.DIAS_CONFERIDOS_CONTRATOS)[-1]
+    assert mais_velho_da_janela == date(2025, 12, 14) == date.fromisoformat(estado["ate"]) + timedelta(days=1)
+    assert (date.fromisoformat(estado["ate"]) - date.fromisoformat(estado["de"])).days + 1 == 1443
+
+
+def test_as_opcoes_vem_do_ambiente_e_a_chave_nasce_desligada():
+    assert lento.opcoes_do_ambiente({}) == lento.Opcoes(ligado=False, paginas=20, horas_paradas=(6, 12))
+    ligado = lento.opcoes_do_ambiente({"CARGA_LEITOR_LENTO": "1", "CARGA_LENTO_PAGINAS": "8",
+                                       "CARGA_LENTO_HORAS_PARADAS": ""})
+    assert ligado == lento.Opcoes(ligado=True, paginas=8, horas_paradas=None)
+
+
+# ---------- a rodada ----------
+
+def test_le_um_dia_por_vez_pelo_caminho_dos_contratos_guarda_onde_parou_e_se_desliga_no_fim(tmp_path):
+    armazem, banco, fonte = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), FonteFalsa(tres_dias())
+    periodo_curto(armazem)
+    duas_paginas = lento.Opcoes(ligado=True, paginas=2)
+
+    primeira, _ = rodar(fonte, armazem, banco, duas_paginas)
+    assert (primeira["paginas"], primeira["contratos_gravados"], primeira["dias_lidos"]) == (2, 1000, 0)
+    assert (primeira["dias_que_faltam"], primeira["dia_em_leitura"], primeira["pagina"]) == (3, DIA_1, 2)
+    assert primeira["parou_por"] == "o teto de páginas da rodada" and primeira["recusas"] == 0
+
+    segunda, _ = rodar(fonte, armazem, banco, duas_paginas)  # repete a página do cursor e lê a última do dia 1
+    assert (segunda["contratos_gravados"], segunda["dias_lidos"], segunda["dias_que_faltam"]) == (200, 1, 2)
+    assert estado_de(armazem)["proximo"] == DIA_2 and estado_de(armazem)["cursor"] is None
+
+    terceira, cliente = rodar(fonte, armazem, banco, duas_paginas)  # o dia vazio e o dia de 10 contratos
+    assert (terceira["dias_lidos"], terceira["contratos_gravados"], cliente.pedidos) == (2, 10, 2)
+    assert terceira["dias_que_faltam"] == 0 and terceira["terminou"] is True
+    assert terceira["contratos_gravados_no_total"] == 1210 and terceira["dias_abaixo_do_total_do_portal"] == 0
+
+    # os contratos entraram na tabela dos outros, com a etapa contrato, e cada dia tem a linha dele no registro
+    assert len(banco.publicacoes) == 1210
+    assert {p["etapa"] for p in banco.publicacoes.values()} == {leitor.ETAPA_CONTRATO}
+    registro = {linha["dia"]: (linha["total_fonte"], linha["total_gravado"])
+                for linha in banco.ler_leituras(leitor.FONTE, leitor.LISTA_CONTRATOS, DIA_1)}
+    assert registro == {DIA_1: (1200, 1200), DIA_2: (0, 0), DIA_3: (10, 10)}
+    assert len(armazem.listar("bruto/pncp/contratos/")) == 3  # o arquivo bruto de cada lote com contrato
+
+    antes = len(fonte.urls)
+    quarta, cliente = rodar(fonte, armazem, banco, duas_paginas)  # terminado, ele nunca mais pede
+    assert (quarta["parou_por"], cliente.pedidos, len(fonte.urls)) == ("o período terminou", 0, antes)
+    assert quarta["terminou"] is True and quarta["dias_que_faltam"] == 0
+
+
+def test_a_chave_desligada_nao_pede_nada_e_nao_grava_estado(tmp_path):
+    armazem, banco, fonte = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), FonteFalsa(tres_dias())
+    resumo, cliente = rodar(fonte, armazem, banco, lento.Opcoes(ligado=False))
+    assert resumo["ligado"] is False and resumo["parou_por"] == "a chave do leitor lento está desligada"
+    assert cliente.pedidos == 0 and fonte.urls == [] and armazem.ler(lento.CHAVE_DO_ESTADO) is None
+    assert resumo["dias_que_faltam"] == 1443  # o resumo diz o tamanho do período mesmo desligado
+
+
+def test_o_resumo_da_rodada_sai_numa_linha_de_log_com_o_que_o_registro_da_nuvem_precisa(tmp_path):
+    armazem, banco, linhas = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), []
+    periodo_curto(armazem)
+    lento.rodar(CFG, LIGADO, cliente_de(FonteFalsa(tres_dias())), armazem, banco, lambda: INICIO,
+                registrar=linhas.append)
+    resumo = json.loads(linhas[0])
+    assert len(linhas) == 1 and resumo["leitor_lento"] == "contrato"
+    assert {"dias_lidos", "dias_que_faltam", "recusas", "contratos_gravados", "pedidos", "parou_por",
+            "dia_em_leitura", "pausa_s", "terminou", "ligado"} <= set(resumo)
+    assert (resumo["dias_lidos"], resumo["dias_que_faltam"], resumo["contratos_gravados"]) == (3, 0, 1210)
+
+
+# ---------- a recusa ----------
+
+@pytest.mark.parametrize("resposta, motivo", [((429, b""), "HTTP 429"), ((403, b""), "HTTP 403"),
+                                               ((200, b"<html>bloqueio</html>"), "HTTP 200 sem JSON")])
+def test_para_na_primeira_recusa_sem_nova_tentativa_e_a_rodada_seguinte_continua_de_onde_parou(tmp_path, resposta, motivo):
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    periodo_curto(armazem, ate=DIA_1)
+    fonte = FonteQueRecusa(tres_dias(), no_pedido=2, resposta=resposta)
+
+    resumo, cliente = rodar(fonte, armazem, banco)
+    assert (cliente.pedidos, len(fonte.urls)) == (2, 2)  # o pedido recusado não é repetido
+    assert (resumo["recusas"], resumo["contratos_gravados"], resumo["dias_lidos"]) == (1, 500, 0)
+    assert f"recusa {motivo}" in resumo["parou_por"] and resumo["erros"] == []
+    estado = estado_de(armazem)
+    assert (estado["cursor"]["pagina"], estado["recusas_seguidas"], estado["pausa_s"]) == (1, 1, 10.0)
+    assert estado["descansa_ate"] is None  # a primeira recusa só dobra a pausa, e a rodada seguinte tenta
+
+    depois, _ = rodar(fonte, armazem, banco, agora=INICIO + timedelta(hours=1))
+    assert (depois["contratos_gravados"], depois["dias_lidos"], depois["terminou"]) == (700, 1, True)
+    assert depois["pausa_s"] == 10.0 and estado_de(armazem)["recusas_seguidas"] == 0  # a pausa não cai sozinha
+    assert len(banco.publicacoes) == 1200 and depois["recusas_no_total"] == 1
+
+
+def test_a_recusa_seguida_dobra_a_pausa_ate_o_teto_e_faz_o_leitor_pular_rodadas(tmp_path):
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    periodo_curto(armazem)
+    fonte = FonteQueRecusa(tres_dias(), no_pedido=0, sempre=True)  # o Portal recusa todo pedido
+
+    rodar(fonte, armazem, banco)
+    segunda, _ = rodar(fonte, armazem, banco, agora=INICIO + timedelta(hours=1))
+    assert (segunda["pausa_s"], segunda["recusas_no_total"]) == (20.0, 2)
+    assert segunda["descansa_ate"] == "2026-12-14T16:55:00"  # 2 horas contadas do começo da rodada, menos 5 minutos
+    pedidos = len(fonte.urls)
+
+    pulada, cliente = rodar(fonte, armazem, banco, agora=INICIO + timedelta(hours=2))
+    assert cliente.pedidos == 0 and len(fonte.urls) == pedidos and pulada["parou_por"].startswith("descanso")
+
+    terceira, cliente = rodar(fonte, armazem, banco, agora=INICIO + timedelta(hours=3))
+    assert cliente.pedidos == 1 and terceira["pausa_s"] == 40.0
+    assert terceira["descansa_ate"] == "2026-12-14T20:55:00"  # 4 horas depois da terceira recusa seguida
+    assert lento.descanso(INICIO, 9) == INICIO + timedelta(hours=24) - timedelta(minutes=5)
+    for _ in range(4):
+        estado = estado_de(armazem)
+        arm.gravar_json(armazem, lento.CHAVE_DO_ESTADO, {**estado, "descansa_ate": None})
+        ultima, _ = rodar(fonte, armazem, banco)
+    assert ultima["pausa_s"] == lento.PAUSA_MAXIMA_S == 60.0
+
+
+def test_a_queda_de_rede_para_a_rodada_sem_contar_como_recusa_e_guarda_o_que_leu(tmp_path):
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    periodo_curto(armazem)
+    fonte = FonteQueRecusa(tres_dias(), no_pedido=2, resposta=TimeoutError("tempo esgotado"))
+    resumo, cliente = rodar(fonte, armazem, banco)
+    assert (cliente.pedidos, resumo["recusas"], resumo["contratos_gravados"]) == (2, 0, 500)
+    assert "TimeoutError" in resumo["parou_por"] and estado_de(armazem)["pausa_s"] == lento.PAUSA_S
+    erro_500, cliente = rodar(FonteQueRecusa(tres_dias(), no_pedido=1, resposta=(503, b"")), armazem, banco)
+    assert (cliente.pedidos, erro_500["recusas"]) == (1, 0) and "HTTP 503" in erro_500["parou_por"]
+
+
+def test_o_banco_que_recusa_a_gravacao_vira_erro_da_rodada(tmp_path):
+    class BancoQueRecusa(BancoDoTeste):
+        def gravar_publicacoes(self, lista):
+            raise leitor.PublicacaoNaoGravada("a Lambda banco recusou publicacoes.gravar")
+
+    armazem = arm.ArmazemPasta(str(tmp_path))
+    periodo_curto(armazem)
+    resumo, _ = rodar(FonteFalsa(tres_dias()), armazem, BancoQueRecusa())
+    assert resumo["erros"] and resumo["parou_por"] == "o banco recusou a gravação"
+    assert estado_de(armazem)["proximo"] == DIA_1 and estado_de(armazem)["cursor"] is None  # nada andou sem gravar
+
+
+# ---------- o robô: a identificação e a pausa ----------
+
+def test_o_robo_usa_o_pedido_identificado_do_leitor_e_espera_5_segundos_entre_um_pedido_e_o_seguinte(tmp_path):
+    assert lento.ClienteLento()._buscar is pncp.buscar_contratos  # o mesmo pedido, com o User-Agent do leitor
+    assert "User-Agent" in inspect.getsource(pncp.buscar_http) and pncp.USER_AGENT.startswith("carga-mapa/")
+    assert lento.PAUSA_S > pncp.ESPERA_ENTRE_PEDIDOS_S
+    armazem, dormidas = arm.ArmazemPasta(str(tmp_path)), []
+    periodo_curto(armazem)
+    _, cliente = rodar(FonteFalsa(tres_dias()), armazem, BancoDoTeste(), dormidas=dormidas)
+    assert cliente.pedidos == 5 and len(dormidas) == 4 and all(4.9 < pausa <= 5.0 for pausa in dormidas)
+
+
+# ---------- a vez do Portal ----------
+
+def test_a_vez_segura_enquanto_o_outro_leitor_le_e_perto_da_rodada_seguinte_dele(tmp_path):
+    armazem = arm.ArmazemPasta(str(tmp_path))
+    de_15, leitores = vez.LEITOR_DE_15_MINUTOS, {vez.LEITOR_DE_15_MINUTOS: True, "outro": False}
+
+    def segura(minuto: int, segundo: int = 0) -> str | None:
+        return vez.quem_segura(armazem, INICIO + timedelta(minutes=minuto, seconds=segundo), 90, leitores)
+
+    assert "ainda não registrou" in segura(0)  # o leitor obrigatório sem registro segura, e o outro sem registro não
+    vez.entrar(armazem, de_15, INICIO, limite_s=600, intervalo_s=900)
+    assert "está lendo desde 2026-12-14T14:00:00" in segura(5)
+    assert segura(10, 1) is None  # a rodada que morreu sem gravar o fim deixa de segurar no limite da função
+    vez.sair(armazem, de_15, INICIO + timedelta(seconds=30))
+    assert segura(1) is None and segura(13, 29) is None  # livre do fim da rodada até 90 s antes da seguinte
+    assert "começa às 2026-12-14T14:15:00" in segura(13, 31)
+    assert "começa às" in segura(20)  # a rodada seguinte atrasada continua segurando
+    assert segura(45, 1) is None  # 2 intervalos sem rodada nova: o relógio do outro leitor está parado
+    vez.entrar(armazem, "outro", INICIO, limite_s=900)  # leitor sem intervalo fixo só segura enquanto lê
+    assert "o outro está lendo" in segura(1)
+    vez.sair(armazem, "outro", INICIO + timedelta(seconds=50))
+    assert segura(1) is None
+
+
+def test_o_registro_da_vez_fecha_mesmo_quando_a_rodada_cai_e_nunca_derruba_o_leitor(tmp_path):
+    armazem = arm.ArmazemPasta(str(tmp_path))
+    with pytest.raises(RuntimeError), vez.do_leitor(armazem, "leitor", lambda: INICIO, 600, 900):
+        raise RuntimeError("a rodada caiu")
+    registro = arm.ler_json(armazem, vez.chave("leitor"))
+    assert registro["terminou"] == registro["comecou"] == "2026-12-14T14:00:00" and registro["intervalo_s"] == 900
+
+    class ArmazemFora:
+        def gravar(self, chave, conteudo):
+            raise OSError("S3 fora")
+
+        def ler(self, chave):
+            raise OSError("S3 fora")
+
+    with vez.do_leitor(ArmazemFora(), "leitor", lambda: INICIO, 600):
+        pass  # o S3 fora não vira erro do leitor
+    assert "não abriu" in vez.quem_segura(ArmazemFora(), INICIO, 90, {"leitor": False})
+
+
+def test_os_dois_leitores_de_intervalo_fixo_gravam_a_vez_na_entrada_da_rodada():
+    assert "vez.do_leitor(armazem, vez.LEITOR_DE_15_MINUTOS" in inspect.getsource(laco.handler)
+    assert "vez.do_leitor(armazem, LEITOR_OUTRAS" in inspect.getsource(laco.handler_outras_modalidades)
+    assert set(lento.LEITORES_QUE_SEGURAM) == {vez.LEITOR_DE_15_MINUTOS, laco.LEITOR_OUTRAS}
+    assert lento.LEITORES_QUE_SEGURAM[vez.LEITOR_DE_15_MINUTOS] is True
+    assert laco.intervalo_do_ambiente({"CARGA_INTERVALO_S": "900"}) == 900
+    assert laco.intervalo_do_ambiente({}) is None and laco.intervalo_do_ambiente({"CARGA_INTERVALO_S": ""}) is None
+    assert laco.limite_da_funcao_s(None) == 900
+    assert lento.FOLGA_S > pncp.LIMITE_CONTRATOS_S  # nenhum pedido de 55 s fica no ar quando o outro leitor acorda
+
+
+def test_o_cliente_espera_a_vez_do_outro_leitor_e_nao_pede_quando_nao_vale_esperar():
+    fonte, dormidas = FonteFalsa([contrato(1, DIA_1)]), []
+    respostas = iter([("o leitor_de_15_minutos está lendo", True), ("o leitor_de_15_minutos está lendo", True), None])
+    cliente = cliente_de(fonte, pode_pedir=lambda: next(respostas), dormidas=dormidas)
+    pagina = cliente.pagina(pncp.ROTA_CONTRATOS, "20220101", 0, 1)
+    assert len(pagina.itens) == 1 and cliente.esperas == 2 and dormidas == [20.0, 20.0] and len(fonte.urls) == 1
+
+    parado = cliente_de(fonte, pode_pedir=lambda: ("a leitura diária das assinaturas está rodando", False))
+    with pytest.raises(lento.SemVez):
+        parado.pagina(pncp.ROTA_CONTRATOS, "20220101", 0, 1)
+    assert parado.pedidos == 0 and len(fonte.urls) == 1 and "assinaturas" in parado.sem_vez
+
+    sem_tempo = cliente_de(fonte, pode_pedir=lambda: ("o leitor_de_15_minutos está lendo", True),
+                           tem_tempo=lambda: False)
+    with pytest.raises(lento.SemVez):
+        sem_tempo.pagina(pncp.ROTA_CONTRATOS, "20220101", 0, 1)
+    assert sem_tempo.pedidos == 0 and sem_tempo.esperas == 0
+
+
+def test_a_rodada_nao_pede_com_outro_leitor_pedindo_nem_na_hora_parada(tmp_path):
+    armazem, banco, fonte = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), FonteFalsa(tres_dias())
+    periodo_curto(armazem)
+    agora = INICIO + timedelta(minutes=5)
+
+    def tenta(quando: datetime = agora, opcoes: lento.Opcoes = LIGADO) -> tuple[dict, lento.ClienteLento]:
+        return rodar(fonte, armazem, banco, opcoes, agora=quando,
+                     pode_pedir=lambda: lento.motivo_para_nao_pedir(opcoes, armazem, banco, quando),
+                     tem_tempo=lambda: True)
+
+    # 1- o leitor de 15 minutos ainda não registrou rodada: o leitor lento não pede
+    sem_registro = lento.motivo_para_nao_pedir(LIGADO, armazem, banco, agora)
+    assert sem_registro is not None and sem_registro[1] is True and "ainda não registrou" in sem_registro[0]
+    vez.entrar(armazem, vez.LEITOR_DE_15_MINUTOS, INICIO, limite_s=600, intervalo_s=900)
+    vez.sair(armazem, vez.LEITOR_DE_15_MINUTOS, INICIO + timedelta(seconds=30))
+
+    # 2- a leitura diária das assinaturas está rodando: nenhum pedido sai, e a rodada diz o motivo
+    banco.rodando = ["2026-12-14T13:50:00-03:00"]
+    resumo, cliente = tenta()
+    assert cliente.pedidos == 0 and fonte.urls == [] and "assinaturas está rodando" in resumo["parou_por"]
+    assert lento.JOB_DAS_ASSINATURAS in banco.consultas[0] and "estado = 'rodando'" in banco.consultas[0]
+
+    # 3- o banco não respondeu se ela está rodando: o leitor também não pede
+    banco.rodando, banco.fora = [], True
+    resumo, cliente = tenta()
+    assert cliente.pedidos == 0 and "o banco não disse" in resumo["parou_por"]
+
+    # 4- a hora parada, pela hora de Brasília
+    banco.fora = False
+    resumo, cliente = tenta(datetime(2026, 12, 15, 7, 0, 0))
+    assert cliente.pedidos == 0 and resumo["parou_por"] == "hora parada, das 6 às 12 de Brasília"
+    assert lento.hora_parada(LIGADO, datetime(2026, 12, 15, 5, 59)) is False
+    assert lento.hora_parada(LIGADO, datetime(2026, 12, 15, 12, 0)) is False
+
+    # 5- a linha "rodando" de mais de 3 horas é de uma leitura que morreu, e não segura
+    banco.rodando = ["2026-12-14T10:00:00-03:00"]
+    resumo, cliente = tenta()
+    assert cliente.pedidos == 5 and resumo["terminou"] is True and resumo["esperas_pela_vez"] == 0
+    assert len(banco.consultas) >= 5  # a pergunta é feita antes de cada pedido
+
+
+# ---------- a nuvem ----------
+
+def test_o_terraform_cria_o_leitor_lento_com_relogio_proprio_e_chave():
+    lento_tf = (TERRAFORM / "leitor_lento.tf").read_text(encoding="utf-8")
+    funcao = re.search(r'resource "aws_lambda_function" "leitor_lento" \{(.+?)\n\}', lento_tf, re.DOTALL).group(1)
+    assert 'command = ["carga_mapa.leitor_lento.handler"]' in funcao and re.search(r"timeout\s*=\s*900\b", funcao)
+    assert "image_uri     = var.imagem_laco_uri" in funcao  # a mesma imagem do leitor
+    assert 'CARGA_LEITOR_LENTO = local.leitor_lento_ligado ? "1" : "0"' in funcao
+    assert "CARGA_LENTO_PAGINAS = tostring(var.paginas_leitor_lento_contratos)" in funcao
+    assert "CARGA_LENTO_HORAS_PARADAS = var.horas_paradas_leitor_lento_contratos" in funcao
+    relogio = re.search(r'resource "aws_scheduler_schedule" "leitor_lento" \{(.+?)\n\}', lento_tf, re.DOTALL).group(1)
+    assert "schedule_expression = var.horario_leitor_lento_contratos" in relogio
+    assert 'state               = local.leitor_lento_ligado ? "ENABLED" : "DISABLED"' in relogio
+    assert "maximum_retry_attempts = 0" in relogio
+    assert "leitor_lento_ligado = var.leitor_lento_contratos_ligado && var.grava_contratos" in lento_tf
+    assert "aws_cloudwatch_metric_alarm" not in lento_tf  # alarme novo custa, e o resumo da rodada já vai ao log
+    variaveis = (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "leitor_lento_contratos_ligado" \{[^}]*type\s*=\s*bool', variaveis, re.DOTALL)
+    assert re.search(r'variable "horario_leitor_lento_contratos" \{[^}]*default\s*=\s*"rate\(1 hour\)"', variaveis,
+                     re.DOTALL)
+    assert re.search(r'variable "paginas_leitor_lento_contratos" \{[^}]*default\s*=\s*20\b', variaveis, re.DOTALL)
+    assert re.search(r'variable "horas_paradas_leitor_lento_contratos" \{[^}]*default\s*=\s*"6-12"', variaveis,
+                     re.DOTALL)
+    laco_tf = (TERRAFORM / "laco.tf").read_text(encoding="utf-8")
+    assert re.search(r"leitor_lento\s+= aws_lambda_function\.leitor_lento\[0\]\.function_name", laco_tf)
+    assert "aws_lambda_function.leitor_lento[0].arn" in laco_tf  # o papel do relógio chama a função
+    assert "CARGA_INTERVALO_S = tostring(var.intervalo_pncp_minutos * 60)" in laco_tf
+    outras_tf = (TERRAFORM / "outras_modalidades.tf").read_text(encoding="utf-8")
+    assert 'CARGA_INTERVALO_S = var.horario_pregao_concorrencia_inexigibilidade == "rate(1 hour)" ? "3600" : ""' in outras_tf
+    assert lento.MARGEM_MS == 90_000 and lento.PAGINAS_POR_RODADA == 20
+
+
+# ---------- o modelo forte fica fora do contrato antigo (Postgres de teste) ----------
+
+def test_a_duvida_do_contrato_antigo_fica_fora_do_modelo_forte_e_a_da_leitura_diaria_continua(con):  # noqa: F811
+    assert classificacao.PRIMEIRO_DIA_DA_LEITURA_DIARIA == "2025-12-10"
+    classificacao.gravar(con, [linha_do_modelo(CHAVES[0], origem="modelo_da_nuvem"),
+                               linha_do_modelo(CHAVES[1], origem="modelo_da_nuvem")], agora=HORA)
+    with db.escrever(con):  # o primeiro contrato é do leitor lento, e o segundo é do primeiro dia da leitura diária
+        for chave, publicada_em in ((CHAVES[0], "2025-12-09T23:59:59-03:00"), (CHAVES[1], "2025-12-10T00:00:00-03:00")):
+            con.execute("UPDATE publicacao SET etapa = 'contrato', publicada_em = %s WHERE chave_origem = %s",
+                        (publicada_em, chave))
+    pedir = pedir_ao_banco(con)
+    fila = pedir({"op": "classificacoes.duvidas_para_o_modelo_forte"})
+    assert fila["duvidas_sem_segunda_leitura"] == 1 and [p["chave_origem"] for p in fila["pares"]] == [CHAVES[1]]
+    abertas = pedir({"op": "classificacoes.duvidas_abertas"})
+    assert (abertas["total"], abertas["esperam_o_modelo_forte"], abertas["antigas_fora_do_modelo_forte"]) == (0, 1, 1)
+    assert abertas["duvidas"] == []  # o e-mail das dúvidas só leva o que o modelo forte leu
+    assert _linha(con, CHAVES[0])["em_duvida"] == 1  # o contrato antigo continua em dúvida

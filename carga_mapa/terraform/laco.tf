@@ -124,6 +124,9 @@ resource "aws_lambda_function" "laco" {
       CARGA_GRAVA_CONTRATOS = var.grava_contratos && !var.historico_contratos_ligado ? "1" : "0"
       # Liga a marca de produto na gravação da publicação (migração 0008 do contato). Desligada, a publicação entra sem marca.
       CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"
+      # O intervalo do relógio, em segundos, que a rodada grava na vez do Portal (vez.py). O leitor lento dos contratos
+      # antigos usa esse número para saber quando a rodada seguinte começa e não pedir perto dela.
+      CARGA_INTERVALO_S = tostring(var.intervalo_pncp_minutos * 60)
     }
   }
 
@@ -166,6 +169,7 @@ resource "aws_lambda_function_event_invoke_config" "sem_repeticao" {
     historico          = aws_lambda_function.historico[0].function_name
     prorrogacao        = aws_lambda_function.prorrogacao[0].function_name
     outras_modalidades = aws_lambda_function.outras_modalidades[0].function_name
+    leitor_lento       = aws_lambda_function.leitor_lento[0].function_name
   } : {}
   function_name          = each.value
   maximum_retry_attempts = 0
@@ -210,6 +214,7 @@ resource "aws_iam_role_policy" "relogio" {
         aws_lambda_function.laco[0].arn, aws_lambda_function.reserva[0].arn, aws_lambda_function.historico[0].arn,
         aws_lambda_function.prorrogacao[0].arn,
         aws_lambda_function.outras_modalidades[0].arn,
+        aws_lambda_function.leitor_lento[0].arn,
       ], var.funcao_banco == "" ? [] : [local.arn_da_funcao_banco],
       var.funcao_banco == "" ? [] : [local.arn_da_leitura_do_modelo])
     }]

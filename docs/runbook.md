@@ -252,6 +252,56 @@ endereço de saída da nuvem ou o horário, e insistir mais não resolve: a saí
 `--dias` da consulta, com decisão de quem cuida do sistema. Para voltar a pausa a 1 s depois de um dia ruim, a linha
 é regravada com `pausa_s` 1.0 por uma mudança de banco, e não à mão.
 
+## O leitor lento dos contratos antigos: ligar, desligar e conferir
+
+O que é: a função `carga-mapa-leitor-lento-contratos` (`carga_mapa/leitor_lento.py`) lê a lista de contratos do Portal
+de 01/01/2022 até a véspera da janela de 365 dias do leitor de 15 minutos, uma rodada por hora, um dia por vez.
+
+1- Ligar e desligar: a chave é a variável `leitor_lento_contratos_ligado`, em `carga_mapa/terraform/variables.tf`. Uma
+   PR põe `false`, e a publicação para o relógio e faz a função recusar a rodada, mesmo chamada à mão. O ponto de
+   parada continua no S3, então religar faz a leitura continuar de onde parou.
+2- O ritmo muda por PR nas variáveis `paginas_leitor_lento_contratos` (20 páginas por rodada),
+   `horario_leitor_lento_contratos` (uma rodada por hora) e `horas_paradas_leitor_lento_contratos` (`6-12`, a faixa de
+   Brasília em que ele não pede).
+3- O resumo de cada rodada é a linha do log que começa com `{"leitor_lento": "contrato"`, no grupo
+   `/aws/lambda/carga-mapa-leitor-lento-contratos`:
+
+```bash
+aws logs filter-log-events --profile agentes --region us-east-1 \
+  --log-group-name /aws/lambda/carga-mapa-leitor-lento-contratos \
+  --filter-pattern '"leitor_lento"' --limit 5 --query 'events[].message' --output text
+```
+
+O que cada campo diz:
+
+| Campo | O que é |
+|---|---|
+| `dias_lidos` e `paginas` | Quantos dias a rodada fechou e quantas páginas ela leu |
+| `contratos_gravados` | Quantas linhas a rodada mandou à tabela `publicacao` |
+| `dias_que_faltam` e `dias_do_periodo` | Quantos dias ainda faltam, de quantos o período tem |
+| `recusas` e `recusas_no_total` | As recusas do Portal na rodada e desde o começo |
+| `parou_por` | O motivo da parada: a recusa, a vez de outro leitor, a hora parada, o teto de páginas ou o fim do tempo |
+| `dia_em_leitura` e `pagina` | Onde a rodada seguinte recomeça |
+| `pausa_s` e `descansa_ate` | A pausa entre pedidos depois das recusas, e até quando ele pula rodadas |
+| `esperas_pela_vez` | Quantas vezes ele esperou 20 segundos por outro leitor |
+| `terminou` | Verdadeiro quando o período acabou e ele não pede mais |
+
+4- O ponto de parada é o objeto `estado/pncp_leitor_lento_contratos.json` do balde da carga, e a vez do Portal são os
+   objetos de `estado/portal_em_uso/`, um por leitor, com a hora em que a rodada começou e terminou.
+5- A contagem do que entrou sai pela consulta de leitura (seção "Fazer uma consulta de leitura na base"):
+
+```bash
+aws lambda invoke --profile agentes --region us-east-1 --function-name contato-venda-banco \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"op": "consulta.ler", "sql": "SELECT substr(publicada_em, 1, 4) AS ano, count(*) AS contratos FROM publicacao WHERE fonte = \u0027pncp\u0027 AND etapa = \u0027contrato\u0027 AND publicada_em < \u00272025-12-10\u0027 GROUP BY 1 ORDER BY 1"}' \
+  /tmp/consulta.json >/dev/null && cat /tmp/consulta.json
+```
+
+6- Recusa repetida: o leitor já espera sozinho (a pausa dobra e ele pula rodadas). Se o Portal recusar também os
+   outros leitores, a chave do item 1 desliga o leitor lento sem perder o ponto de parada.
+7- Quando `terminou` vier verdadeiro, uma PR põe `leitor_lento_contratos_ligado` em `false`, para o relógio parar de
+   chamar a função vazia.
+
 ## Mudar o teto do dia
 
 Edite `teto_dia_frios` em `instancias/venda.toml`, abra um pull request e instale a tag nova

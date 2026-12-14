@@ -463,8 +463,18 @@ _ESPERA_O_MODELO_FORTE = (
     "c.versao_do_criterio = %(versao)s::text AND c.em_duvida = 1 "
     f"AND c.origem IS DISTINCT FROM '{ORIGEM_DA_PESSOA_COM_MODELO_FORTE}' "
     f"AND c.origem IS DISTINCT FROM '{ORIGEM_DO_MODELO_FORTE}'")
+# O contrato antigo fica fora do modelo forte (14/12/2026). Palavras do Ramon, 14/12/2026: "a classificação dos contratos
+# pelo modelo forte pode ficar de fora e deixa só as condições de modelo fraco, porque os contratos que de fato vão
+# vencer são uma fração dos que estão ativos." Contrato antigo é o que o leitor lento traz (carga_mapa/leitor_lento.py):
+# a etapa é contrato e a publicação no Portal é anterior a 10/12/2025, o primeiro dia dos 12 meses da leitura diária.
+# A dúvida dele continua com em_duvida = 1, sem passar pelo modelo forte, pelo lote nem pelo e-mail das dúvidas (que só
+# leva o que o modelo forte leu). A dúvida da leitura diária, a de compra e a de publicação sem data continuam na fila.
+PRIMEIRO_DIA_DA_LEITURA_DIARIA = "2025-12-10"
+O_MODELO_FORTE_LE = ("(p.etapa IS DISTINCT FROM 'contrato' OR p.publicada_em IS NULL "
+                     f"OR p.publicada_em >= '{PRIMEIRO_DIA_DA_LEITURA_DIARIA}')")
 _DE_ONDE_O_MODELO_FORTE_LE = ("FROM classificacao_do_contrato_potencial c JOIN publicacao p ON p.fonte = c.fonte "
-                              f"AND p.chave_origem = c.chave_origem WHERE {_ESPERA_O_MODELO_FORTE}")
+                              f"AND p.chave_origem = c.chave_origem WHERE {_ESPERA_O_MODELO_FORTE} "
+                              f"AND {O_MODELO_FORTE_LE}")
 _DUVIDAS_PARA_O_MODELO_FORTE = (
     "SELECT c.fonte, c.chave_origem, c.produto, c.termo, c.classificacao, c.em_duvida, c.origem, c.classificada_por, "
     f"p.etapa, p.orgao, LEFT(p.objeto, %(corte)s::integer) AS objeto {_DE_ONDE_O_MODELO_FORTE_LE} "

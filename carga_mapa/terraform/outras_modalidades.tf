@@ -44,6 +44,9 @@ resource "aws_lambda_function" "outras_modalidades" {
       CARGA_PEDIDOS_RODADA = tostring(var.pedidos_pregao_concorrencia_inexigibilidade)
       # A mesma chave da marca de produto do laço: ligada, o aviso passa pela busca dos produtos do catálogo.
       CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"
+      # O intervalo do relógio para a vez do Portal (vez.py). Só vai quando o relógio é o de 1 hora, porque com outro
+      # horário o número estaria errado, e sem ele o leitor lento só não pede enquanto esta rodada está lendo.
+      CARGA_INTERVALO_S = var.horario_pregao_concorrencia_inexigibilidade == "rate(1 hour)" ? "3600" : ""
     }
   }
 
