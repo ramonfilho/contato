@@ -741,7 +741,6 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
    ficaram para a seguinte e se o Portal recusou (`janelas_para_a_proxima`, `portal_recusou`), mas nenhum alarme lê
    esses campos. Como o job fecha com sucesso, o aviso do contêiner não dispara, e a pendência que se repete por
    vários dias só aparece para quem abre o registro.
-<<<<<<< HEAD
 30. **A carga da Receita sem o download do IBGE.** O `_carregar_receita` (`contato/jobs/carga_fontes.py`) lê o CNPJ de
    cada prefeitura no arquivo do Siconfi, que o download do IBGE traz no mesmo contêiner. Enquanto a carga não ler
    esse CNPJ no banco (a tabela `orgao` já tem as prefeituras), o código do download do IBGE não pode ser apagado.
@@ -759,11 +758,9 @@ O que falta para a tabela ter dado de verdade está nos itens 22 e 25 da lista 2
    continua chamando a função vazia uma vez por hora até uma PR pôr `leitor_lento_contratos_ligado` em `false`.
 34. **O aviso do leitor lento parado.** A recusa do Portal e a vez ocupada fecham a rodada com sucesso, e nenhum
    alarme lê o resumo. O leitor que fica dias sem avançar só aparece para quem abre o log da função.
-=======
 30. **A atualização da tabela de municípios e do CNPJ das prefeituras.** Desde 14/12/2026 nenhum programa baixa o
    IBGE nem o Siconfi. Cidade nova, mudança de nome, população nova e troca de CNPJ de prefeitura só entram por
    mudança feita no banco, e um banco novo e vazio não tem comando que encha a tabela `municipio`.
->>>>>>> origin/main
 
 ## 3. Como o teste segura este documento
 

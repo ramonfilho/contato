@@ -30,7 +30,6 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `horario_leitor_lento_contratos` (uma rodada por hora) e `horas_paradas_leitor_lento_contratos` (das 6 às 12).
   Quando o período termina o leitor grava `terminou_em` e não pede mais nada. Nenhuma migração entrou, e nada foi
   publicado nem pedido ao Portal por este ramo.
-=======
 ## Sem tag, 14/12/2026 (branch receita-le-cnpj-do-cadastro-2026-12-14)
 
 - A carga mensal da Receita lê o CNPJ de cada prefeitura no cadastro, na tabela `orgao` (linhas com o tipo
@@ -56,7 +55,6 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - Os testes que montavam o banco pela carga do IBGE gravam as cidades e as prefeituras direto nas tabelas, pelo
   `tests/cadastro_apoio.py`.
 
->>>>>>> origin/main
 
 ## Sem tag, 14/12/2026 (branch prova-do-lote-2026-12-14)
 
