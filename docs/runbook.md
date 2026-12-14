@@ -226,6 +226,20 @@ cidades, e a correção é na linha da `orgao` de cada uma.
 Quando usar: o resumo da tarefa `carga_pncp_assinatura` (grupo de log `/ecs/carga-mapa-fontes`, a linha que começa com
 `[carga_pncp_assinatura] venda`) saiu com `janelas_para_a_proxima` maior que 0, ou com `portal_recusou` verdadeiro.
 
+Desde 14/12/2026 quem avisa é o alarme `carga-mapa-assinaturas-com-janela-pendente`, por e-mail, pelo tópico
+`carga-mapa-alerta` (`carga_mapa/terraform/assinaturas_alarme.tf`). A tarefa continua terminando com sucesso, e a
+carga diária segue. Dois filtros de métrica leem a linha de resumo: a rodada com `janelas_para_a_proxima` acima de 0
+ou com `portal_recusou` verdadeiro grava o ponto 1 na métrica `AssinaturasRodadaComSobra` (espaço `CargaMapa`), e a
+rodada sem sobra grava o ponto 0. O alarme liga no ponto 1, manda um e-mail, continua ligado enquanto não há rodada
+nova e volta ao normal sozinho no ponto 0. Enquanto ele está ligado, a rodada seguinte com sobra não manda outro
+e-mail. O alarme não lê `prefeituras_para_a_proxima`. Para ver os pontos dos últimos dias, com o perfil `agentes`:
+
+```
+aws cloudwatch get-metric-statistics --namespace CargaMapa --metric-name AssinaturasRodadaComSobra \
+  --statistics Maximum --period 300 --start-time 2026-12-14T00:00:00Z --end-time 2026-12-21T00:00:00Z \
+  --profile agentes --region us-east-1
+```
+
 O que cada campo diz:
 
 1- `janelas_para_a_proxima`: quantas janelas da consulta das compras não foram lidas nesta rodada. Elas ficam gravadas

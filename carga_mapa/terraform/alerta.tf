@@ -27,6 +27,11 @@
 #    modelo, a da migração, a do banco da venda e a da porta. Cada um liga com 1 erro da função em 1 hora. Com eles
 #    a pasta passa a ter 14 alarmes, 4 acima da faixa gratuita de 10, a US$ 0,10 por alarme por mês.
 #
+# 7- o alarme da leitura das assinaturas do Portal (14/12/2026, em assinaturas_alarme.tf): é o único que lê uma linha
+#    de log, a do resumo da tarefa carga_pncp_assinatura, por dois filtros de métrica. Liga quando a rodada deixa
+#    janela de consulta para a seguinte ou quando o Portal recusa, e volta sozinho na rodada sem sobra. Com ele a
+#    pasta tem 15 alarmes, 5 acima da faixa gratuita.
+#
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
 # clique no link que a AWS manda para o endereço ("AWS Notification - Subscription Confirmation").

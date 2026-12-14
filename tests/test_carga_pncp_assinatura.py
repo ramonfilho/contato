@@ -6,6 +6,7 @@ from contato.fontes import pncp_assinatura as p
 from contato.jobs import carga_fontes, carga_pncp_assinatura
 
 from tests.cadastro_apoio import semear_banco
+from tests.test_alarme_das_assinaturas import com_sobra, linha_de_resumo, sem_sobra
 from tests.test_pncp_assinatura import TEXTOS, _api_de_editais, _rede
 
 
@@ -31,6 +32,8 @@ def test_job_grava_pessoas_porta_e_o_custo_do_modelo_em_runs(pasta_dados, novo_b
     assert carga_pncp_assinatura.main(argv, rede=rede, ler_texto=TEXTOS.get, modelo=_modelo) == 0
     saida = capsys.readouterr().out
     assert "venda 2026-10-18..2026-10-20" in saida and '"pessoas": 2' in saida
+    # a rodada sem sobra grava o ponto 0 do alarme (assinaturas_alarme.tf), e o alarme ligado volta ao normal
+    assert sem_sobra(linha_de_resumo(saida)) and not com_sobra(linha_de_resumo(saida))
     con = db.conectar("venda", banco)
     run = con.execute("SELECT job, estado, itens, modelo, tokens_entrada, tokens_saida, custo_usd FROM historico_de_execucao_dos_programas_com_custo_e_erro "
                       "ORDER BY id DESC LIMIT 1").fetchone()
@@ -114,6 +117,8 @@ def test_job_que_bate_no_teto_fecha_com_sucesso_e_o_resumo_diz_o_que_ficou(pasta
     assert carga_pncp_assinatura.main(argv, rede=rede) == 0
     saida = capsys.readouterr().out
     assert '"parou_no_teto": true' in saida and '"janelas_para_a_proxima": 6' in saida and pedidos == []
+    # a janela que o teto deixou para a próxima rodada liga o alarme, e o job continua fechando com sucesso
+    assert com_sobra(linha_de_resumo(saida)) and not sem_sobra(linha_de_resumo(saida))
     con = db.conectar("venda", banco)
     assert con.execute("SELECT estado FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_pncp_assinatura' "
                        "ORDER BY id DESC LIMIT 1").fetchone()[0] == "ok"
@@ -141,6 +146,8 @@ def test_job_com_o_portal_recusando_fecha_sem_insistir_e_o_resumo_diz_quantas_ja
     assert len(pedidos) == 1 and esperas == []  # um pedido recusado, nenhuma nova tentativa
     assert '"portal_recusou": true' in saida and '"janelas_para_a_proxima": 6' in saida and '"janelas_perdidas": 0' in saida
     assert '"pausa_da_proxima_consulta_s": 2.0' in saida and '"parou_no_teto": false' in saida
+    # a recusa do Portal liga o alarme pela linha de resumo, e o job continua fechando com sucesso
+    assert com_sobra(linha_de_resumo(saida)) and not sem_sobra(linha_de_resumo(saida))
     con = db.conectar("venda", banco)
     estado = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s",
                          (p.CHAVE_DA_CONSULTA,)).fetchone()[0]

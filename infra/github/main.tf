@@ -255,7 +255,10 @@ locals {
         Resource = "arn:aws:cloudwatch:${local.rc}:alarm:${var.prefixo}-*"
       },
       {
-        Sid      = "GruposDeLog", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource"],
+        # O filtro de métrica entrou em 14/12/2026, com o alarme da leitura das assinaturas (assinaturas_alarme.tf).
+        # O papel cria e muda o filtro, e não apaga.
+        Sid      = "GruposDeLog", Effect = "Allow",
+        Action   = ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource", "logs:PutMetricFilter"],
         Resource = "arn:aws:logs:${local.rc}:log-group:*${var.prefixo}*"
       },
       { Sid = "JobDoGlue", Effect = "Allow", Action = ["glue:UpdateJob", "glue:TagResource"], Resource = local.jobs_glue },
