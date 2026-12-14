@@ -2,6 +2,15 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch imagem-leva-o-ensaio-2026-12-14)
+
+- A imagem das funções Lambda da carga passou a levar o `carga_mapa/ensaio_em_lote.py` (linha COPY do alvo `laco`
+  do `carga_mapa/Dockerfile`). Na publicação da PR 121 o arquivo ficou fora da lista, e o pedido
+  `{"op": "ensaio_em_lote", "pedido": "enviar"}` caiu na nuvem com `cannot import name 'ensaio_em_lote' from
+  'carga_mapa'`. Nenhum lote foi criado e nada foi gasto.
+- O `tests/test_imagem_do_laco.py` lê o código das funções que o Terraform aponta para a imagem, segue os imports
+  de `carga_mapa` (também o import escrito dentro de função) e reprova o arquivo que a linha COPY não leva.
+
 ## Sem tag, 14/12/2026 (branch ensaio-opus-lote)
 
 - A função da leitura pelo modelo ganhou o ensaio em lote, uma operação à parte que não muda a leitura de todo dia

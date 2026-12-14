@@ -449,7 +449,7 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   quantas o modelo forte resolveria. Ela anda no relógio da leitura diária, que o PR de 13/12/2026 liga
   (`leitura_do_modelo_ligada = true`). O lote da Anthropic, pela metade do preço, não foi construído para a leitura
   de todo dia. Testes em `tests/test_segunda_leitura.py`.
-- O ensaio em lote (`carga_mapa/ensaio_em_lote.py`, PR de 14/12/2026, ainda sem publicar e sem rodar) mede quanto
+- O ensaio em lote (`carga_mapa/ensaio_em_lote.py`, publicado em 14/12/2026 e ainda sem rodar) mede quanto
   custa uma dúvida relida pelo Claude Opus 5.5 (`claude-opus-5-5`) no lote da Anthropic, com o critério em cache.
   O evento `{"op": "ensaio_em_lote", "pedido": "enviar"}` pega até 100 pares que o Claude Fable 5.2 já leu (a
   operação de leitura `classificacoes.lidas_pelo_modelo_forte`, na proporção real entre os resolvidos e os que
@@ -459,7 +459,10 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   dúvida, quantas o Opus resolveu, em quantas ele deu a mesma classificação do Fable e as discordâncias com o id.
   Ele não grava nada no banco e não toca no estado da leitura de todo dia. O `max_tokens` do ensaio é 768 (a leitura
   de todo dia usa 1.024) e o cache é o de 5 minutos, para o pior caso de 100 pares caber no teto. Testes em
-  `tests/test_ensaio_em_lote.py`.
+  `tests/test_ensaio_em_lote.py`. Na primeira publicação o arquivo ficou fora da imagem da função, e o pedido de
+  enviar caiu no import, sem criar lote. A linha COPY do alvo `laco` do `carga_mapa/Dockerfile` passou a levar o
+  arquivo, e `tests/test_imagem_do_laco.py` reprova todo módulo de `carga_mapa` que uma função importa e que a
+  imagem não leva.
 
 A chave `grava_publicacao` está ligada desde 08/12/2026. O workflow nunca passa o valor dela, então ligar ou desligar
 a chave é uma PR que muda o padrão em `carga_mapa/terraform/variables.tf`.
