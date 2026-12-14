@@ -437,8 +437,9 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   operação de leitura `classificacoes.com_resposta`. Testes em `tests/test_ensaio_da_leitura.py`.
 - A segunda leitura (`{"op": "segunda_leitura"}`) lê com o Claude Fable 5.2 (`claude-fable-5-2`, US$ 8 e US$ 40 por
   milhão de tokens de entrada e de saída, no modo direto pela rota `anthropic`) cada par que ficou em dúvida, uma vez
-  por versão do critério. Na rodada do relógio ela roda depois da leitura diária, no tempo que sobra, com teto de
-  US$ 2,00 por dia somado antes de cada chamada. A chamada à mão aceita um teto próprio para o dia de até US$ 45,00.
+  por versão do critério. Até 14/12/2026 a rodada do relógio fazia essa leitura direta depois da leitura
+  diária, e hoje a do relógio vai pelo lote da Anthropic (o item seguinte), com o mesmo teto de US$ 2,00 por dia.
+  A chamada à mão continua direta, com o custo máximo somado antes de cada chamada. A chamada à mão aceita um teto próprio para o dia de até US$ 45,00.
   Desde 14/12/2026 são dois gastos do dia no arquivo de estado `segunda_leitura.json`: a chamada sem teto próprio (a
   do relógio) soma em `relogio_no_dia`, e a chamada com teto próprio soma em `direto_no_dia`. A passada à mão não
   gasta os US$ 2,00 do relógio, e o gasto máximo de um dia é US$ 2,00 do relógio mais o teto próprio da passada à mão.
@@ -447,9 +448,27 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   dúvida continua dúvida e é o que chega à pessoa. As operações são `classificacoes.duvidas_para_o_modelo_forte` e
   `classificacoes.gravar_do_modelo_forte`, e o ensaio com `"leitura": "segunda"` relê as dúvidas sem gravar e conta
   quantas o modelo forte resolveria. Ela anda no relógio da leitura diária, que o PR de 13/12/2026 liga
-  (`leitura_do_modelo_ligada = true`). O lote da Anthropic, pela metade do preço, não foi construído para a leitura
-  de todo dia. Testes em `tests/test_segunda_leitura.py`.
-- O ensaio em lote (`carga_mapa/ensaio_em_lote.py`, publicado em 14/12/2026 e ainda sem rodar) mede quanto
+  (`leitura_do_modelo_ligada = true`). Testes em `tests/test_segunda_leitura.py`.
+- A segunda leitura do relógio vai pelo lote da Anthropic, com a parte fixa da pergunta em cache
+  (`carga_mapa/segunda_em_lote.py`, PR de 14/12/2026, ainda sem publicar e sem rodar na nuvem). Palavras do Ramon,
+  14/12/2026: "fable em lote com cache, pode escrever". Na rodada do relógio a função deixou de chamar o Claude
+  Fable 5.2 uma dúvida por chamada. Ela lê a mesma fila, monta o mesmo pedido com o critério num bloco de sistema
+  com cache, reserva o custo máximo no mesmo contador `relogio_no_dia` (teto de US$ 2,00 por dia) e cria um lote
+  (`POST /v1/messages/batches`). Uma rodada seguinte pergunta pelo lote e, quando ele acabou, grava as respostas
+  pela mesma `classificacoes.gravar_do_modelo_forte`. É um lote por vez, e por isso cada dúvida vai uma vez só ao
+  modelo forte. O pedido expirado ou com erro deixa a dúvida na fila, o envio sem resposta é procurado na lista
+  dos lotes antes de qualquer envio novo, e o lote que não se deixa colher em 30 horas é deixado, com erro para o
+  alarme da função. O resumo da rodada traz `lotes_enviados`, `lotes_colhidos`, `lotes_pendentes` e
+  `lotes_abandonados`. O estado do lote fica em `modelo/entrada/leitura-diaria/segunda_leitura_em_lote.json`. A
+  chamada à mão (`{"op": "segunda_leitura"}`) não lê o par que está num lote pendente. O lote só sai com pelo
+  menos 5 dúvidas na fila (`LOTE_MINIMO`), o menor número em que o custo esperado de cada dúvida cabe nos 5
+  centavos de real do Ramon (14/12/2026: "Cinco, pode segurar a dúvida para se juntar às outras."): US$ 0,009051
+  (4,89 centavos) com 5 e US$ 0,009460 (5,11 centavos) com 4, a R$ 5,40 por dólar. Com menos de 5 as dúvidas ficam
+  na fila, sem prazo, e o resumo diz `duvidas_esperando_juntar`. Com os tokens medidos no
+  ensaio de 14/12/2026 e o preço do Fable no lote, a dúvida sai a US$ 0,0058 (US$ 0,0075 com a saída de 297
+  tokens que o Fable gastou na chamada direta), e na chamada direta ela custava US$ 0,0278. Testes em
+  `tests/test_segunda_em_lote.py`.
+- O ensaio em lote (`carga_mapa/ensaio_em_lote.py`, publicado e rodado em 14/12/2026) mede quanto
   custa uma dúvida relida pelo Claude Opus 5.5 (`claude-opus-5-5`) no lote da Anthropic, com o critério em cache.
   O evento `{"op": "ensaio_em_lote", "pedido": "enviar"}` pega até 100 pares que o Claude Fable 5.2 já leu (a
   operação de leitura `classificacoes.lidas_pelo_modelo_forte`, na proporção real entre os resolvidos e os que

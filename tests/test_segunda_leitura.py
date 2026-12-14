@@ -133,96 +133,8 @@ def test_o_teto_de_2_dolares_por_dia_e_somado_antes_de_cada_chamada_e_so_a_chama
     assert resposta["ja_gasto_no_dia_em_dolares"] == 0 and len(modelo.pedidos) == 1
 
 
-def _relogio(do_banco: BancoDasDuvidas, s3: S3Falso, agora=AGORA) -> tuple[dict, ModeloFalso]:
-    """A rodada do relógio como a agenda chama: evento {"op": "roda"}, pela entrada roda_as_duas, com a leitura ligada
-    e a leitura diária sem nenhum par para ler."""
-    relogio = RelogioFalso()
-    modelo = ModeloFalso(relogio)
-
-    def banco(pedido: dict) -> dict:
-        if pedido["op"] == "classificacoes.sem_resposta":
-            return {"versao_do_criterio": criterio.VERSAO, "criterio": criterio.TEXTO, "pares": [], "proxima": None,
-                    "le_a_compra_em_andamento": True, "sem_resposta": {"pares": 0, "publicacoes": 0}}
-        return do_banco(pedido)
-
-    resposta = leitura.roda_as_duas({"op": "roda"}, cfg(modo="direto", rota="anthropic"), s3, banco, LoteFalso(),
-                                    agora, modelo, relogio.ritmo())
-    return resposta["segunda_leitura"], modelo
-
-
-def test_a_passada_a_mao_com_teto_proprio_nao_gasta_o_dia_do_relogio():
-    # O caso de 14/12/2026: a passada à mão com teto de US$ 45 somou US$ 24,07 no gasto do dia, e o relógio das 08:05,
-    # com teto de US$ 2,00, leu 0 pares e ficaria parado até a meia-noite.
-    do_banco, s3 = BancoDasDuvidas(40), S3Falso()
-    a_mao, _, modelo = le({**SEGUNDA, leitura.CAMPO_DO_TETO: 45}, do_banco, s3=s3)
-    por_par = a_mao["custo_maximo_por_par_em_dolares"]
-    assert a_mao["leitura"] == "leu" and len(modelo.pedidos) == 40 and 40 * por_par > 2.0
-    assert set(_estado(s3)) == {"direto_no_dia"}  # a passada à mão continua registrada, no campo que já existia
-    assert _estado(s3)["direto_no_dia"]["custo_maximo_em_dolares"] == pytest.approx(40 * por_par, abs=1e-3)
-    # No mesmo dia o relógio lê as dúvidas novas com os US$ 2,00 dele inteiros.
-    do_banco.fila = BancoDasDuvidas(5).fila
-    do_relogio, modelo = _relogio(do_banco, s3)
-    assert (do_relogio["leitura"], do_relogio["pares_lidos"], len(modelo.pedidos)) == ("leu", 5, 5)
-    assert (do_relogio["ja_gasto_no_dia_em_dolares"], do_relogio["teto_em_dolares"]) == (0, 2.0)
-    assert (do_relogio["origem_do_teto"], do_relogio["contador_do_dia"]) == ("codigo", "relogio_no_dia")
-    estado = _estado(s3)
-    assert estado["relogio_no_dia"]["custo_maximo_em_dolares"] == pytest.approx(5 * por_par, abs=1e-3)
-    assert estado["direto_no_dia"]["custo_maximo_em_dolares"] == pytest.approx(40 * por_par, abs=1e-3)
-    # A passada à mão seguinte do mesmo dia continua de onde a dela parou, sem somar o que o relógio gastou.
-    do_banco.fila = BancoDasDuvidas(3).fila
-    a_mao, _, _ = le({**SEGUNDA, leitura.CAMPO_DO_TETO: 45}, do_banco, s3=s3)
-    assert a_mao["ja_gasto_no_dia_em_dolares"] == pytest.approx(40 * por_par, abs=1e-3) and a_mao["pares_lidos"] == 3
-    assert _estado(s3)["relogio_no_dia"]["custo_maximo_em_dolares"] == pytest.approx(5 * por_par, abs=1e-3)
-
-
-def test_o_relogio_para_no_teto_de_2_dolares_dele_e_a_passada_a_mao_para_no_teto_dela():
-    do_banco, s3 = BancoDasDuvidas(60), S3Falso()
-    primeira, modelo = _relogio(do_banco, s3)
-    por_par = primeira["custo_maximo_por_par_em_dolares"]
-    cabem = int(2.0 / por_par)
-    assert primeira["leitura"] == "parou_no_teto" and len(modelo.pedidos) == cabem and 0 < cabem < 60
-    assert _estado(s3)["relogio_no_dia"]["custo_maximo_em_dolares"] <= 2.0
-    # A rodada da hora seguinte soma no mesmo gasto, e nenhuma chamada sai.
-    segunda, modelo = _relogio(do_banco, s3, agora=AGORA.replace(hour=AGORA.hour + 1))
-    assert segunda["leitura"] == "parou_no_teto" and not modelo.pedidos
-    assert segunda["ja_gasto_no_dia_em_dolares"] == pytest.approx(cabem * por_par, abs=1e-3)
-    # A passada à mão não ganha o que o relógio deixou de gastar: ela para no teto próprio dela.
-    cabem_a_mao = int(1.0 / por_par)
-    a_mao, _, modelo = le({**SEGUNDA, leitura.CAMPO_DO_TETO: 1}, do_banco, s3=s3)
-    assert a_mao["leitura"] == "parou_no_teto" and len(modelo.pedidos) == cabem_a_mao
-    repetida, _, modelo = le({**SEGUNDA, leitura.CAMPO_DO_TETO: 1}, do_banco, s3=s3)
-    assert repetida["leitura"] == "parou_no_teto" and not modelo.pedidos
-    assert len(do_banco.fila) == 60 - cabem - cabem_a_mao
-
-
-def test_o_estado_de_antes_sem_o_campo_do_relogio_e_lido_sem_erro_e_o_relogio_comeca_do_zero():
-    # O arquivo de estado como estava no bucket em 14/12/2026 às 08:05: só o campo antigo, com US$ 24,07 do dia.
-    antigo = {"direto_no_dia": {"dia": "2026-12-14", "custo_maximo_em_dolares": 24.0662, "chamadas": 354,
-                                "rota": "anthropic"}}
-    do_banco, s3 = BancoDasDuvidas(11), S3Falso()
-    s3.put_object(leitura_do_balde(), leitura.CHAVE_DA_SEGUNDA_LEITURA, json.dumps(antigo).encode("utf-8"))
-    do_relogio, modelo = _relogio(do_banco, s3)
-    assert (do_relogio["leitura"], do_relogio["pares_lidos"], len(modelo.pedidos)) == ("leu", 11, 11)
-    assert do_relogio["ja_gasto_no_dia_em_dolares"] == 0 and not do_banco.fila
-    estado = _estado(s3)
-    assert estado["direto_no_dia"] == antigo["direto_no_dia"]  # o campo antigo não é migrado nem apagado
-    assert (estado["relogio_no_dia"]["dia"], estado["relogio_no_dia"]["chamadas"]) == ("2026-12-14", 11)
-    # A passada à mão do mesmo dia ainda lê o campo antigo como o gasto dela.
-    do_banco.fila = BancoDasDuvidas(1).fila
-    a_mao, _, _ = le({**SEGUNDA, leitura.CAMPO_DO_TETO: 45}, do_banco, s3=s3)
-    assert a_mao["ja_gasto_no_dia_em_dolares"] == pytest.approx(24.0662, abs=1e-4) and a_mao["pares_lidos"] == 1
-
-
-def test_a_virada_do_dia_zera_o_contador_do_relogio():
-    do_banco, s3 = BancoDasDuvidas(60), S3Falso()
-    hoje, _ = _relogio(do_banco, s3)
-    lidos_hoje = hoje["pares_lidos"]
-    assert hoje["leitura"] == "parou_no_teto" and lidos_hoje > 0
-    amanha = AGORA.replace(day=AGORA.day + 1)
-    do_dia_seguinte, modelo = _relogio(do_banco, s3, agora=amanha)
-    assert do_dia_seguinte["ja_gasto_no_dia_em_dolares"] == 0 and len(modelo.pedidos) == lidos_hoje
-    do_dia = _estado(s3)["relogio_no_dia"]
-    assert (do_dia["dia"], do_dia["chamadas"]) == (f"{amanha:%Y-%m-%d}", lidos_hoje)
+# A rodada do relógio vai pelo lote da Anthropic desde 14/12/2026 (carga_mapa/segunda_em_lote.py). Os testes dela,
+# do teto do relógio e do gasto do dia separado da passada à mão estão em tests/test_segunda_em_lote.py.
 
 
 def test_a_chamada_repetida_enquanto_a_outra_le_nao_chama_o_modelo():
@@ -246,39 +158,6 @@ def test_o_erro_definitivo_do_modelo_forte_para_a_rodada_com_erro_e_solta_a_trav
     with pytest.raises(leitura.LeituraParada, match="o modelo recusou a chamada pela rota anthropic"):
         le(SEGUNDA, do_banco, s3=s3, modelo=modelo)
     assert "lendo_desde" not in _estado(s3) and not do_banco.gravadas
-
-
-def test_a_rodada_do_relogio_faz_a_leitura_diaria_e_depois_a_segunda_e_a_chamada_a_mao_nao(monkeypatch):
-    chamadas = []
-
-    def diaria(ev, *resto):
-        chamadas.append(ev)
-        return {"ok": True, "teste": False, "leitura": "leu"}
-
-    monkeypatch.setattr(leitura, "roda", diaria)
-    do_banco, relogio = BancoDasDuvidas(2), RelogioFalso()
-    argumentos = (S3Falso(), do_banco, LoteFalso(), AGORA, ModeloFalso(relogio), relogio.ritmo())
-    resposta = leitura.roda_as_duas({"op": "roda"}, cfg(), *argumentos)
-    assert resposta["leitura"] == "leu" and resposta["segunda_leitura"]["resolvidas_pelo_modelo_forte"] == 2
-    # Com a leitura desligada e na chamada à mão, só a rodada pedida acontece.
-    antes = len(do_banco.pedidos)
-    do_banco.fila = BancoDasDuvidas(2).fila
-    for ev, config in (({"op": "roda"}, cfg(ligada=False)), ({"teste": True}, cfg()), ({"op": "ensaio"}, cfg()),
-                       ({leitura.CAMPO_DO_TETO: 3}, cfg()), (SEGUNDA, cfg())):
-        assert "segunda_leitura" not in leitura.roda_as_duas(ev, config, *argumentos)
-    assert len(do_banco.pedidos) == antes
-
-
-def test_a_leitura_diaria_que_para_com_erro_nao_impede_a_segunda_e_o_erro_sobe_no_fim(monkeypatch):
-    def cai(*argumentos):
-        raise leitura.LeituraParada("trabalho_nao_acabou: o trabalho do lote terminou em Failed")
-
-    monkeypatch.setattr(leitura, "roda", cai)
-    do_banco, relogio = BancoDasDuvidas(2), RelogioFalso()
-    with pytest.raises(leitura.LeituraParada, match="trabalho_nao_acabou"):
-        leitura.roda_as_duas({"op": "roda"}, cfg(), S3Falso(), do_banco, LoteFalso(), AGORA, ModeloFalso(relogio),
-                             relogio.ritmo())
-    assert len(do_banco.gravadas) == 2  # a segunda leitura rodou antes de o erro subir
 
 
 def test_o_ensaio_da_segunda_leitura_rele_as_duvidas_sem_gravar_e_conta_quantas_o_modelo_forte_resolveria():

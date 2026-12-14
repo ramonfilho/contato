@@ -148,7 +148,8 @@ def cliente_da_anthropic(clientes: Callable[[str], object], cfg: leitura.Config)
     """O pedido à Anthropic com a chave do parâmetro cifrado, lida só no primeiro pedido e guardada só na memória."""
     guardado: dict = {}
 
-    def pedir(metodo: str, url: str, corpo: Mapping | None = None) -> bytes:
+    def pedir(metodo: str, url: str, corpo: Mapping | None = None, tempo: float | None = None) -> bytes:
+        """tempo é o limite do pedido em segundos. Sem ele vale TEMPO_DO_PEDIDO_EM_SEGUNDOS."""
         if "chave" not in guardado:
             try:
                 parametro = clientes("ssm").get_parameter(Name=cfg.parametro_da_chave, WithDecryption=True)
@@ -157,7 +158,9 @@ def cliente_da_anthropic(clientes: Callable[[str], object], cfg: leitura.Config)
                 raise rota_do_modelo.ErroDaRota(
                     f"o parâmetro {cfg.parametro_da_chave} não foi lido: {type(erro).__name__}",
                     definitivo=True) from None
-        return pede_a_anthropic(guardado["chave"], metodo, url, corpo)
+        if tempo is None:
+            return pede_a_anthropic(guardado["chave"], metodo, url, corpo)
+        return pede_a_anthropic(guardado["chave"], metodo, url, corpo, tempo=tempo)
     return pedir
 
 
