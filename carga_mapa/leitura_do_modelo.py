@@ -99,9 +99,13 @@ Assim a passada à mão não gasta os US$ 2,00 do relógio, e o gasto máximo de
 próprio da passada à mão. Saída: o que o modelo forte decide entra no banco com o nome dele, e o que ele também devolve
 como dúvida continua dúvida e é o que chega à pessoa (carga_mapa/duvidas.py). O estado fica em segunda_leitura.json,
 separado do estado da leitura diária. O ensaio com "leitura": "segunda" relê as dúvidas sem gravar e conta quantas o
-modelo forte resolveria. O lote da Anthropic (metade do preço) não foi construído: ele não usa nada do lote que existe
-aqui (o trabalho do Bedrock, pela função do lote e por arquivos no S3) e pediria envio, consulta e leitura do
-resultado próprios por HTTP, um segundo estado e uma trava contra o lote órfão.
+modelo forte resolveria.
+
+A segunda leitura do relógio vai pelo lote da Anthropic (14/12/2026, palavras do Ramon: "fable em lote com cache,
+pode escrever"). Na rodada do relógio ela deixou a chamada direta: carga_mapa/segunda_em_lote.py envia as dúvidas da
+fila num lote, com o critério em cache, e colhe as respostas numa rodada seguinte. A fila, o teto de US$ 2,00 por
+dia, o contador relogio_no_dia e a gravação (classificacoes.gravar_do_modelo_forte) são os mesmos. A chamada à mão
+({"op": "segunda_leitura"}) continua direta e deixa de fora os pares que estão num lote pendente do relógio.
 """
 from __future__ import annotations
 
@@ -681,13 +685,16 @@ def ensaio(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict],
 
 # ---------- a segunda leitura: o modelo forte lê as dúvidas antes de elas chegarem à pessoa ----------
 
-def _fila_da_segunda_leitura(banco: Callable[[dict], dict]) -> Callable[[dict], dict]:
+def _fila_da_segunda_leitura(banco: Callable[[dict], dict],
+                             fora: frozenset | set = frozenset()) -> Callable[[dict], dict]:
     """A função do banco vista pela leitura direta: a fila são as dúvidas que o modelo forte ainda não leu, e a
-    gravação é a do modelo forte. A leitura direta não muda."""
+    gravação é a do modelo forte. A leitura direta não muda. fora são as chaves dos pares que já estão num lote
+    pendente do relógio (carga_mapa/segunda_em_lote.py), e eles não entram na fila daqui."""
     def pedir(pedido: dict) -> dict:
         if pedido["op"] == "classificacoes.sem_resposta":
             lido = banco({"op": "classificacoes.duvidas_para_o_modelo_forte", "limite": PAGINA})
-            return {"pares": lido["pares"], "criterio": lido["criterio"], "proxima": None,
+            pares = [par for par in lido["pares"] if tuple(par[campo] for campo in CAMPOS_DA_CHAVE) not in fora]
+            return {"pares": pares, "criterio": lido["criterio"], "proxima": None,
                     "versao_do_criterio": lido["versao_do_criterio"], "le_a_compra_em_andamento": None,
                     "sem_resposta": {"pares": lido["duvidas_sem_segunda_leitura"], "publicacoes": 0}}
         if pedido["op"] == "classificacoes.gravar_do_modelo":
@@ -705,7 +712,7 @@ def segunda_leitura(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict],
     rota da Anthropic, com o custo máximo somado no gasto do dia antes de cada chamada. O teto do dia é
     TETO_DA_SEGUNDA_LEITURA_EM_DOLARES, e a chamada à mão pode trazer um teto próprio para o dia, até
     LIMITE_DA_SEGUNDA_LEITURA_EM_DOLARES. São dois gastos do dia no mesmo arquivo de estado (14/12/2026). A chamada
-    sem teto próprio, que é a do relógio (roda_as_duas chama com o evento vazio), soma em CAMPO_DO_DIA_DO_RELOGIO
+    sem teto próprio soma em CAMPO_DO_DIA_DO_RELOGIO, o mesmo campo em que o lote do relógio reserva o custo dele,
     contra o teto do código. A chamada com teto próprio (CAMPO_DO_TETO no evento) soma em CAMPO_DO_DIA contra o teto
     dela, e por isso a chamada repetida continua de onde a anterior parou, sem teto novo, e não gasta o dia do
     relógio. O campo que ainda não existe no estado vale zero. Saída: o resumo da leitura direta, com quantas
@@ -740,7 +747,11 @@ def segunda_leitura(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict],
     estado["lendo_desde"] = agora.isoformat(timespec="seconds")
     guarda(estado)
     try:
-        lido = le_direto(cfg, s3, _fila_da_segunda_leitura(banco), chama, agora, False, estado, teto,
+        from carga_mapa import segunda_em_lote  # aqui dentro, porque o módulo importa este
+
+        # O par que está num lote pendente do relógio já foi ao modelo forte, e não vai de novo por aqui.
+        no_lote = segunda_em_lote.chaves_no_lote(s3, cfg)
+        lido = le_direto(cfg, s3, _fila_da_segunda_leitura(banco, no_lote), chama, agora, False, estado, teto,
                          rota_do_modelo.rota_forte(), ritmo, grava=guarda, soma_sempre=True,
                          campo_do_dia=CAMPO_DO_DIA if origem == ORIGEM_DO_TETO_NA_CHAMADA
                          else CAMPO_DO_DIA_DO_RELOGIO)
@@ -757,14 +768,16 @@ def segunda_leitura(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict],
 
 def roda_as_duas(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lote: Callable[[dict], dict],
                  agora: datetime, chama: Callable[[rota_do_modelo.Rota, dict], dict] | None = None,
-                 ritmo: Ritmo | None = None) -> dict:
+                 ritmo: Ritmo | None = None, anthropic: Callable[..., bytes] | None = None) -> dict:
     """A entrada de toda chamada da função. A rodada do relógio faz a leitura diária e, no tempo que sobra, a segunda
-    leitura das dúvidas. A chamada à mão (teste, teto próprio, ensaio, segunda leitura) faz só o que pediu. O erro de
+    leitura das dúvidas, pelo lote da Anthropic (carga_mapa/segunda_em_lote.py, com o pedido HTTP em anthropic). A chamada à mão (teste, teto próprio, ensaio, segunda leitura) faz só o que pediu. O erro de
     uma leitura não impede a outra, e sobe no fim para o alarme da função."""
     a_mao = (ev.get("teste") is True or CAMPO_DO_TETO in ev or "modo" in ev or "rota" in ev
              or ev.get("op") in (OP_DO_ENSAIO, OP_DA_SEGUNDA_LEITURA))
-    if a_mao or not cfg.ligada or chama is None:
+    if a_mao or not cfg.ligada or anthropic is None:
         return roda(ev, cfg, s3, banco, lote, agora, chama, ritmo)
+    from carga_mapa import segunda_em_lote  # aqui dentro, porque o módulo importa este
+
     parada, resumo = None, {}
     try:
         resumo = roda(ev, cfg, s3, banco, lote, agora, chama, ritmo)
@@ -772,7 +785,7 @@ def roda_as_duas(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict], lo
         parada = erro
         _log({"ok": False, "leitura": "parou_com_erro", "erro": f"{erro}"[:800]})
     try:
-        segunda = segunda_leitura({}, cfg, s3, banco, chama, agora, ritmo or Ritmo())
+        segunda = segunda_em_lote.roda_do_relogio(cfg, s3, banco, anthropic, agora, ritmo or Ritmo())
     except LeituraParada as erro:
         if parada is None:
             raise
@@ -936,18 +949,21 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     ritmo = Ritmo(resta=(lambda: falta() / 1000) if callable(falta)
                   else (lambda: TRAVA_EM_SEGUNDOS - (time.monotonic() - comeco)))
     try:
+        from carga_mapa import ensaio_em_lote  # aqui dentro, porque o módulo importa este
+
+        # O pedido HTTP à API dos lotes da Anthropic, usado pelo ensaio e pela segunda leitura do relógio. A chave
+        # só é lida do parâmetro cifrado no primeiro pedido.
+        dos_lotes = ensaio_em_lote.cliente_da_anthropic(
+            lambda servico: boto3.client(servico, config=sem_repetir), cfg)
         if ev.get("op") == OP_DO_ENSAIO_EM_LOTE:
             # Operação à parte (14/12/2026): não passa pela leitura de todo dia nem pela segunda leitura.
-            from carga_mapa import ensaio_em_lote
-
-            resposta = ensaio_em_lote.roda(
-                ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
-                ensaio_em_lote.cliente_da_anthropic(lambda servico: boto3.client(servico, config=sem_repetir), cfg),
-                evento.agora_brasilia())
+            resposta = ensaio_em_lote.roda(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
+                                           dos_lotes, evento.agora_brasilia())
         else:
             resposta = roda_as_duas(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
                                     _lote(cliente, cfg.funcao_lote), evento.agora_brasilia(),
-                                    _chama(lambda servico: boto3.client(servico, config=sem_repetir), cfg), ritmo)
+                                    _chama(lambda servico: boto3.client(servico, config=sem_repetir), cfg), ritmo,
+                                    dos_lotes)
     except Exception as erro:
         _log({"ok": False, "leitura": "parou_com_erro", "erro": f"{type(erro).__name__}: {erro}"[:800]})
         raise
