@@ -1034,3 +1034,173 @@ def test_levantar_com_a_consulta_lenta_corta_a_consulta_em_70_por_cento_do_teto_
     assert resultado["prefeituras_com_compra"] == 2 and resultado["orgaos_lidos"] == 1
     assert resultado["prefeituras_para_a_proxima"] == 1
     assert p.TETO_DA_RODADA_S == 50 * 60 and p.PARTE_DA_CONSULTA == 0.7  # 35 minutos da consulta, 50 da rodada, 60 do serviço
+
+
+# ---------- a recusa do Portal e a janela que não some (14/12/2026: 32 janelas perdidas com HTTP 429, e o resumo dizia 0) ----------
+
+def _recusando(api, recusa, codigo=429, espera="30"):
+    """O Portal falso que recusa o pedido em que `recusa(url)` é verdadeiro. Guarda todos os pedidos que recebeu."""
+    from email.message import Message
+
+    pedidos = []
+
+    def abrir(url, limite_s, maximo_bytes):
+        pedidos.append(url)
+        if recusa(url):
+            cabecalho = Message()
+            if espera:
+                cabecalho["Retry-After"] = espera
+            raise urllib.error.HTTPError(url, codigo, "Too Many Requests", cabecalho, None)
+        return api(url, limite_s, maximo_bytes)
+
+    return abrir, pedidos
+
+
+def _da_modalidade(numero):
+    return lambda url: url.startswith(p.URL_CONSULTA) and f"codigoModalidadeContratacao={numero}&" in url
+
+
+def _estado_da_consulta(con):
+    linha = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s",
+                        (p.CHAVE_DA_CONSULTA,)).fetchone()
+    return json.loads(linha[0])
+
+
+def test_recusa_429_para_a_consulta_no_primeiro_pedido_sem_nova_tentativa_e_sem_partir_a_janela():
+    api = Consulta()
+    for n in range(1, 22):
+        api.compras[date(2026, 10, n)] = [_compra("18000001000101", date(2026, 10, n), n)]
+    abrir, pedidos = _recusando(api, lambda url: "dataInicial=20261008" in url)
+    rede, esperas = _rede(abrir)
+    coleta = p.consultar(rede, date(2026, 10, 1), date(2026, 10, 21), 6, "MG", fatia_dias=7)
+    # a primeira janela vem inteira (4 páginas de 2), a segunda é recusada no primeiro pedido e a terceira nem é pedida
+    assert len(pedidos) == 5 and esperas == []  # um pedido só na janela recusada, e nenhuma espera de nova tentativa
+    assert coleta.recusada is True and coleta.parou_no_teto is False
+    assert coleta.janelas_lidas == 1 and len(coleta.compras) == 7 and coleta.janelas_partidas == 0 and coleta.perdas == []
+    assert coleta.pendentes == [("2026-10-08", "2026-10-14", 6), ("2026-10-15", "2026-10-21", 6)]
+    assert rede.recusas == 1 and rede.falhas == 0 and rede.tentativas_extra == 0 and rede.espera_pedida == "30"
+    assert rede.erros == {"recusa HTTP 429": 1}
+    # a modalidade seguinte da mesma rodada não faz pedido nenhum, e as 3 janelas dela também ficam pendentes
+    p.consultar(rede, date(2026, 10, 1), date(2026, 10, 21), 4, "MG", fatia_dias=7, coleta=coleta)
+    assert len(pedidos) == 5 and coleta.para_a_proxima == 5
+    assert 429 not in p.HTTP_DE_NOVO and p.HTTP_DE_RECUSA == {403, 429}
+
+
+def test_recusa_403_e_pagina_no_lugar_do_json_tambem_param_no_primeiro_pedido():
+    abrir, pedidos = _recusando(Consulta(), lambda url: True, codigo=403, espera=None)
+    rede, esperas = _rede(abrir)
+    with pytest.raises(p.Recusa, match="HTTP 403"):
+        rede.json("https://pncp.gov.br/x")
+    assert len(pedidos) == 1 and esperas == [] and rede.espera_pedida is None
+
+    paginas = []
+
+    def captcha(url, limite_s, maximo_bytes):
+        paginas.append(url)
+        return 200, b"\n<html><body>captcha</body></html>"
+
+    rede, esperas = _rede(captcha)
+    with pytest.raises(p.Recusa, match="HTTP 200"):
+        rede.json("https://pncp.gov.br/x")
+    assert len(paginas) == 1 and esperas == [] and rede.erros == {"recusa HTTP 200": 1}
+    assert rede.pedir("https://pncp.gov.br/edital.html").corpo.startswith(b"\n<html>")  # o arquivo baixado pode ser HTML
+    assert not issubclass(p.Recusa, p.ERROS_DE_REDE) and not issubclass(p.Recusa, p.FalhaDeRede)
+
+
+def test_janela_perdida_por_queda_fica_pendente_e_a_ordem_da_rodada_seguinte_comeca_por_ela():
+    api = Consulta(dias_mortos=[date(2026, 10, 3)])
+    for n in (1, 2, 3, 4):
+        api.compras[date(2026, 10, n)] = [_compra("18000001000101", date(2026, 10, n), n)]
+    rede, _ = _rede(api, tentativas=2)
+    coleta = p.consultar(rede, date(2026, 10, 1), date(2026, 10, 4), 6, "MG", fatia_dias=4)
+    assert coleta.perdas == coleta.pendentes == [("2026-10-03", "2026-10-03", 6)] and coleta.para_a_proxima == 1
+    assert coleta.recusada is False and len(coleta.compras) == 3
+    # no dia seguinte o período anda 1 dia, e a janela que cobre o dia pendente da modalidade 6 vai na frente das outras
+    ordem = p.ordem_da_consulta(date(2026, 10, 2), date(2026, 10, 15), (6, 4), 7, coleta.pendentes)
+    assert ordem[0] == (date(2026, 10, 2), date(2026, 10, 8), 6)
+    assert ordem[1:] == [(date(2026, 10, 9), date(2026, 10, 15), 6), (date(2026, 10, 2), date(2026, 10, 8), 4),
+                         (date(2026, 10, 9), date(2026, 10, 15), 4)]
+    assert p.toca((date(2026, 10, 3), date(2026, 10, 3), 4), coleta.pendentes) is False  # outra modalidade não conta
+
+
+def test_levantar_com_recusa_na_consulta_para_de_pedir_grava_as_pendentes_e_a_rodada_seguinte_comeca_por_elas(abrir_banco):
+    con = abrir_banco("venda")
+    argumentos = dict(inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6, 4, 7), ler_texto=TEXTOS.get,
+                      usar_modelo=False)
+    abrir, pedidos = _recusando(_api_de_editais(), _da_modalidade(4))
+    rede, esperas = _rede(abrir, tentativas=2)
+    primeira = p.levantar(con, "venda", VARIAVEL, rede=rede, **argumentos)
+    # a modalidade 6 vem em 2 páginas, o primeiro pedido da 4 é recusado, e depois disso nenhum pedido sai: nem a
+    # modalidade 7, nem o edital das 2 prefeituras que já tinham compra lida
+    assert len(pedidos) == 3 and esperas == [1.0, 1.0]  # só a pausa de 1 s entre os pedidos da consulta
+    assert {k: primeira[k] for k in ("portal_recusou", "recusas", "portal_pediu_espera", "janelas_para_a_proxima",
+                                     "janelas_perdidas", "janelas_partidas", "prefeituras_para_a_proxima", "orgaos_lidos",
+                                     "parou_no_teto", "pedidos_perdidos", "tentativas_extra", "pausa_da_consulta_s",
+                                     "pausa_da_proxima_consulta_s", "erros_de_rede")} == {
+        "portal_recusou": True, "recusas": 1, "portal_pediu_espera": "30", "janelas_para_a_proxima": 2,
+        "janelas_perdidas": 0, "janelas_partidas": 0, "prefeituras_para_a_proxima": 2, "orgaos_lidos": 0,
+        "parou_no_teto": False, "pedidos_perdidos": 0, "tentativas_extra": 0, "pausa_da_consulta_s": 1.0,
+        "pausa_da_proxima_consulta_s": 2.0, "erros_de_rede": {"recusa HTTP 429": 1}}
+    estado = _estado_da_consulta(con)
+    assert estado["pendentes"] == [["2026-10-18", "2026-10-20", 4], ["2026-10-18", "2026-10-20", 7]]
+    assert (estado["pausa_s"], estado["recusada"], estado["dia"]) == (2.0, True, "2026-10-20")
+    assert comum.tentativas_sem_pessoa(con, p.CHAVE_META) == {}  # nenhuma prefeitura ganhou motivo de falha
+
+    # a rodada seguinte, com o Portal respondendo: as 2 janelas pendentes são pedidas antes da modalidade 6, com a pausa
+    # dobrada, e as 2 prefeituras são lidas
+    abrir2, pedidos2 = _recusando(_api_de_editais(), lambda url: False)
+    rede2, esperas2 = _rede(abrir2, tentativas=2)
+    segunda = p.levantar(con, "venda", VARIAVEL, rede=rede2, **argumentos)
+    modalidades = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["codigoModalidadeContratacao"][0]
+                   for u in pedidos2 if u.startswith(p.URL_CONSULTA)]
+    assert modalidades == ["4", "7", "6", "6"] and esperas2 == [2.0, 2.0, 2.0]
+    assert {k: segunda[k] for k in ("portal_recusou", "janelas_para_a_proxima", "janelas_pendentes_da_rodada_anterior",
+                                    "janelas_pendentes_fora_do_periodo", "prefeituras_para_a_proxima", "orgaos_lidos",
+                                    "pausa_da_consulta_s", "pausa_da_proxima_consulta_s")} == {
+        "portal_recusou": False, "janelas_para_a_proxima": 0, "janelas_pendentes_da_rodada_anterior": 2,
+        "janelas_pendentes_fora_do_periodo": 0, "prefeituras_para_a_proxima": 0, "orgaos_lidos": 2,
+        "pausa_da_consulta_s": 2.0, "pausa_da_proxima_consulta_s": 2.0}
+    assert _estado_da_consulta(con)["pendentes"] == [] and _estado_da_consulta(con)["pausa_s"] == 2.0
+
+
+def test_levantar_com_janela_perdida_por_queda_diz_no_resumo_e_grava_para_a_rodada_seguinte(abrir_banco):
+    con = abrir_banco("venda")
+    api = _api_de_editais()
+    api.dias_mortos = {date(2026, 10, 19)}
+    resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,),
+                           rede=_rede(api, tentativas=2)[0], ler_texto=TEXTOS.get, usar_modelo=False)
+    # antes do conserto o resumo dizia janelas_perdidas 1 e janelas_para_a_proxima 0, e a janela não ficava em lugar nenhum
+    assert (resultado["janelas_perdidas"], resultado["janelas_para_a_proxima"], resultado["portal_recusou"]) == (1, 1, False)
+    assert resultado["parou_no_teto"] is False and resultado["orgaos_lidos"] == 2  # a queda não para a rodada
+    assert _estado_da_consulta(con)["pendentes"] == [["2026-10-19", "2026-10-19", 6]]
+    assert _estado_da_consulta(con)["pausa_s"] == 1.0  # a queda de rede não muda a pausa, só a recusa
+
+
+def test_levantar_com_recusa_no_edital_para_a_rodada_e_a_prefeitura_recusada_vai_para_o_fim_da_fila(abrir_banco):
+    con = abrir_banco("venda")
+    abrir, pedidos = _recusando(_api_de_editais(), lambda url: url.endswith("/arquivos") and ABADIA in url, codigo=403)
+    resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,),
+                           rede=_rede(abrir, tentativas=2)[0], ler_texto=TEXTOS.get, usar_modelo=False)
+    # Abadia é a primeira da fila e é recusada no primeiro pedido dela, e Abaeté fica para a próxima sem pedido nenhum
+    assert len([u for u in pedidos if not u.startswith(p.URL_CONSULTA)]) == 1
+    assert {k: resultado[k] for k in ("portal_recusou", "recusas", "prefeituras_para_a_proxima", "orgaos_lidos",
+                                      "falha_rede", "janelas_para_a_proxima", "pausa_da_proxima_consulta_s")} == {
+        "portal_recusou": True, "recusas": 1, "prefeituras_para_a_proxima": 2, "orgaos_lidos": 0, "falha_rede": 0,
+        "janelas_para_a_proxima": 0, "pausa_da_proxima_consulta_s": 1.0}
+    assert comum.tentativas_sem_pessoa(con, p.CHAVE_META) == {ABADIA: f"{comum.hoje()} recusa"}
+    assert comum.fila([ABADIA, ABAETE], comum.tentativas_sem_pessoa(con, p.CHAVE_META)) == [ABAETE, ABADIA]
+
+
+def test_pausa_da_consulta_dobra_ate_o_teto_e_a_linha_ilegivel_nao_derruba_a_rodada(abrir_banco):
+    con = abrir_banco("venda")
+    assert p.ler_estado_da_consulta(con) == ([], p.PAUSA_DA_CONSULTA_S) == ([], 1.0)
+    argumentos = dict(inicio=date(2026, 10, 20), fim=date(2026, 10, 20), modalidades=(6,), usar_modelo=False)
+    pausas = []
+    for _ in range(5):
+        abrir, _pedidos = _recusando(_api_de_editais(), lambda url: True)
+        pausas.append(p.levantar(con, "venda", VARIAVEL, rede=_rede(abrir)[0], **argumentos)["pausa_da_proxima_consulta_s"])
+    assert pausas == [2.0, 4.0, 8.0, 8.0, 8.0] and p.PAUSA_DA_CONSULTA_TETO_S == 8.0
+    with comum.db.escrever(con):
+        con.execute("UPDATE identidade_do_banco_e_ponto_de_parada_de_cada_fonte SET valor = 'isto nao e json' WHERE chave = %s",
+                    (p.CHAVE_DA_CONSULTA,))
+    assert p.ler_estado_da_consulta(con) == ([], 1.0)
