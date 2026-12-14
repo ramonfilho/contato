@@ -66,6 +66,20 @@ pedido grava o cache (a Anthropic processa os pedidos do lote ao mesmo tempo), a
 verdade sai na colheita (custo_medido_por_duvida_em_dolares). Quando o que sobra do teto do dia paga menos que
 LOTE_MINIMO dúvidas, a rodada também não envia (parou_no_teto).
 
+O lote de prova (14/12/2026), chamado à mão com o evento {"op": "prova_do_lote"}. Ele existe para conferir na nuvem
+um envio e uma colheita de verdade quando a fila está vazia.
+Entrada: LOTE_MINIMO pares que o modelo forte já leu, da operação classificacoes.lidas_pelo_modelo_forte da função
+do banco, que só lê (a mesma amostra do ensaio em lote, sempre os mesmos pares). A fila das dúvidas não é lida.
+O que acontece: o envio é o de todo dia (o mesmo pedido_do_par com o critério em cache, o mesmo custo máximo somado
+em relogio_no_dia contra o mesmo teto, o mesmo estado e o mesmo POST), e o lote fica no estado com "prova": true. A
+rodada seguinte do relógio pergunta por ele e baixa as respostas como faz com qualquer lote. Na colheita do lote de
+prova a função do banco não é chamada: nenhuma resposta é gravada, a classificação que vale não muda, e nada novo
+chega à planilha nem ao e-mail da pessoa.
+Saída: o resumo do envio e o da colheita com "prova": true, e o arquivo PASTA_DA_PROVA/resultado_<id do lote>.json
+no bucket, com o resumo e uma linha por par (a chave, a resposta que está no banco e a resposta do lote).
+Com um lote pendente, com a leitura desligada ou com campo a mais no evento, a prova não envia nada. Cada prova
+reserva perto de US$ 0,19 do teto de US$ 2,00 do dia e custa perto de US$ 0,045 (5 x US$ 0,009051).
+
 O que pode dar errado e o que a rodada faz:
 - O envio sem resposta (a rede caiu ou a função acabou depois do POST). O lote pode ter sido criado. Os pares do envio
   ficam no estado (enviando), e a rodada seguinte procura na lista dos lotes da Anthropic (GET /v1/messages/batches) um
@@ -93,6 +107,8 @@ from carga_mapa import leitura_do_modelo as leitura
 from carga_mapa import lote_modelo, rota_do_modelo
 
 CHAVE_DO_ESTADO = f"{lote_modelo.PASTA_ENTRADA}{leitura.PASTA}/segunda_leitura_em_lote.json"
+PASTA_DA_PROVA = f"{lote_modelo.PASTA_ENTRADA}{leitura.PASTA}/prova_do_lote"  # o resultado de cada lote de prova
+CAMPOS_DA_PROVA = frozenset({"op"})
 LEITURA_DO_CACHE = 0.025  # Fable 5.2: ler do cache custa 0,025 vez a entrada (US$ 0,20 por milhão, US$ 0,10 no lote)
 TEMPO_MINIMO_EM_SEGUNDOS = 90  # a consulta, o resultado e a gravação no banco (20 + 40 + 15 s) cabem com folga
 TEMPO_DA_CONSULTA_EM_SEGUNDOS = 20
@@ -272,7 +288,8 @@ def colhe(cfg: leitura.Config, banco: Callable[[dict], dict], anthropic: Callabl
         nao_decidiu += dito["categoria"] is None
         itens.append({**pares[do_par], **dito})
     soma = {"gravadas": 0, "em_duvida": 0, "ja_tinham_resposta": 0, "sem_publicacao": 0}
-    for inicio in range(0, len(itens), leitura.LOTE_DE_GRAVACAO):
+    prova = lote.get("prova") is True  # o lote de prova não chama a função do banco: nada é gravado
+    for inicio in range(0, 0 if prova else len(itens), leitura.LOTE_DE_GRAVACAO):
         gravado = banco({"op": "classificacoes.gravar_do_modelo_forte",
                          "versao_do_criterio": lote["versao_do_criterio"],
                          "respostas": itens[inicio:inicio + leitura.LOTE_DE_GRAVACAO]})
@@ -290,18 +307,26 @@ def colhe(cfg: leitura.Config, banco: Callable[[dict], dict], anthropic: Callabl
                        + uso["cache_read_input_tokens"]},
             "pares_que_leram_do_cache": leram_do_cache, "custo_medido_em_dolares": custo,
             "custo_medido_por_duvida_em_dolares": round(custo / len(itens), 6) if itens else None,
-            "custo_maximo_reservado_em_dolares": lote.get("custo_maximo_em_dolares")}
+            "custo_maximo_reservado_em_dolares": lote.get("custo_maximo_em_dolares"),
+            **({"prova": True, "gravou_no_banco": False,
+                "respostas_sem_duvida": sum(1 for item in itens if not item["duvida"]),
+                "respostas_em_duvida": sum(1 for item in itens if item["duvida"]),
+                "linhas_da_prova": itens} if prova else {})}
 
 
 # ---------- o envio ----------
 
 def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Callable[..., bytes], agora: datetime,
-          estado: dict) -> dict:
+          estado: dict, prova: bool = False) -> dict:
     """Lê a fila, reserva o custo máximo no gasto do dia do relógio e cria o lote. Devolve a conta e o que fez em
     "envio": "enviado", "fila_vazia", "espera_juntar" (a fila tem menos de LOTE_MINIMO dúvidas, e elas ficam na fila)
     ou "parou_no_teto" (o que sobra do teto do dia paga menos de LOTE_MINIMO dúvidas). O erro do pedido sobe com os
-    pares guardados em enviando."""
-    lido = banco({"op": "classificacoes.duvidas_para_o_modelo_forte", "limite": leitura.PAGINA})
+    pares guardados em enviando. Com prova, os pares são LOTE_MINIMO dúvidas que o modelo forte já leu, a fila não é
+    lida, e o lote vai para o estado com "prova": true, para a colheita não gravar nada no banco."""
+    if prova:
+        lido = banco({"op": ensaio.OPERACAO_DA_AMOSTRA, "limite": LOTE_MINIMO})  # só lê
+    else:
+        lido = banco({"op": "classificacoes.duvidas_para_o_modelo_forte", "limite": leitura.PAGINA})
     pares, criterio, versao = lido["pares"], lido["criterio"], lido["versao_do_criterio"]
     dia = f"{agora:%Y-%m-%d}"
     contador = _le_contador(s3, cfg)
@@ -319,11 +344,14 @@ def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Cal
         do_par = f"par-{len(pedidos):04d}"
         pedidos.append({"custom_id": do_par, "params": pedido})
         mapa[do_par] = {campo: par[campo] for campo in leitura.CAMPOS_DA_CHAVE}
+        if prova:  # a resposta que está no banco vai ao lado da resposta do lote no arquivo da prova
+            mapa[do_par]["no_banco"] = par.get("no_banco")
         reservado += custo
     if len(pedidos) < LOTE_MINIMO:  # o lote menor que o mínimo custaria mais que o teto por dúvida, e não sai
         pedidos, mapa, reservado = [], {}, 0.0
     forte = rota_do_modelo.rota_forte()
-    conta = {"duvidas_que_esperavam_o_modelo_forte": lido["duvidas_sem_segunda_leitura"],
+    conta = {**({"prova": True, "lidas_pelo_modelo_forte_no_banco": lido.get("lidas_pelo_modelo_forte")} if prova
+                else {"duvidas_que_esperavam_o_modelo_forte": lido["duvidas_sem_segunda_leitura"]}),
              "pares_da_fila_lida": len(pares), "pares_do_lote": len(pedidos), "lote_minimo": LOTE_MINIMO,
              "duvidas_esperando_juntar": 0 if juntou else len(pares),
              "teto_por_duvida_em_dolares": round(teto_por_duvida_em_dolares(), 6),
@@ -335,6 +363,8 @@ def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Cal
              "ja_gasto_no_dia_em_dolares": round(gasto_antes, 6), "teto_em_dolares": teto,
              "contador_do_dia": leitura.CAMPO_DO_DIA_DO_RELOGIO, "versao_do_criterio": versao}
     leitura._log({"leitura": "custo", "modo": leitura.LOTE, "modelo": forte.modelo, **conta})  # antes do pedido
+    if not pedidos and prova and not juntou:  # o banco tem menos de LOTE_MINIMO dúvidas lidas pelo modelo forte
+        return {**conta, "envio": "sem_amostra"}
     if not pedidos:
         return {**conta, "envio": "fila_vazia" if not pares else "parou_no_teto" if juntou else "espera_juntar"}
     hora = agora.isoformat(timespec="seconds")
@@ -345,7 +375,7 @@ def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Cal
         "chamadas": pedidos_antes + len(pedidos), "rota": forte.nome}
     ensaio._guarda(s3, cfg, leitura.CHAVE_DA_SEGUNDA_LEITURA, contador)
     enviando = {"desde": hora, "versao_do_criterio": versao, "custo_maximo_em_dolares": round(reservado, 6),
-                "pares": mapa}
+                "pares": mapa, **({"prova": True} if prova else {})}
     estado["enviando"] = enviando
     _guarda(s3, cfg, estado)
     criado = json.loads(anthropic("POST", ensaio.URL_DOS_LOTES, {"requests": pedidos},
@@ -413,12 +443,16 @@ def roda_do_relogio(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anth
             erros.append(f"o lote {lote['id']} não foi colhido: {erro}"[:400])
         else:
             if visto.pop("acabou"):
+                linhas = visto.pop("linhas_da_prova", None)
+                if linhas is not None:  # o lote de prova: o resultado vai para o bucket, e não para o banco
+                    visto["resultado"] = f"{PASTA_DA_PROVA}/resultado_{visto['lote']}.json"
+                    ensaio._guarda(s3, cfg, visto["resultado"], {**visto, "linhas": linhas})
                 resumo["colhido"] = visto
                 resumo["lotes_colhidos"] = 1
                 del estado["lote"]
                 estado["ultimo_colhido"] = {campo: visto[campo] for campo in (
                     "lote", "enviado_em", "colhido_em", "pares_do_lote", "respostas_lidas", "voltaram_para_a_fila",
-                    "custo_medido_em_dolares")}
+                    "custo_medido_em_dolares")} | ({"prova": True} if visto.get("prova") else {})
                 _guarda(s3, cfg, estado)
             else:
                 resumo["pendente"] = visto
@@ -447,3 +481,41 @@ def roda_do_relogio(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anth
         leitura._log({"segunda_leitura": resumo})  # o que a rodada fez fica no log, e o erro sobe para o alarme
         raise leitura.LeituraParada("segunda leitura em lote: " + " | ".join(erros))
     return resumo
+
+
+# ---------- o lote de prova, chamado à mão ----------
+
+def prova(ev: Mapping, cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Callable[..., bytes],
+          agora: datetime, ritmo: leitura.Ritmo) -> dict:
+    """O evento {"op": "prova_do_lote"}: envia um lote de prova com LOTE_MINIMO dúvidas que o modelo forte já leu,
+    pelo envio de todo dia. A colheita é da rodada seguinte do relógio, e nela nada é gravado no banco. Com um lote
+    pendente, com a leitura desligada ou com campo a mais no evento, nada é enviado."""
+    base = {"ok": True, "prova": True, "leitura": leitura.OP_DA_PROVA_DO_LOTE, "lote_minimo": LOTE_MINIMO,
+            "lotes_enviados": 0}
+    if set(ev) - CAMPOS_DA_PROVA:
+        return {**base, "ok": False, "envio": "prova_recusada",
+                "erro": f"a prova do lote recebe só op, e vieram {sorted(set(ev) - CAMPOS_DA_PROVA)}"}
+    if not cfg.ligada:  # quem colhe o lote é a rodada do relógio, e com a leitura desligada ele ficaria sem colher
+        return {**base, "ok": False, "envio": "prova_recusada",
+                "erro": "a leitura está desligada, e o lote de prova é colhido pela rodada do relógio"}
+    if not (cfg.balde and cfg.funcao_banco):
+        raise leitura.LeituraParada("faltam CARGA_BALDE ou CARGA_FUNCAO_BANCO no ambiente da função")
+    desde = _le_contador(s3, cfg).get("lendo_desde")
+    if desde and (agora - datetime.fromisoformat(desde)).total_seconds() < leitura.TRAVA_EM_SEGUNDOS:
+        return {**base, "envio": "outra_chamada_em_curso", "lendo_desde": desde}
+    estado = le_estado(s3, cfg)
+    pendente = estado.get("lote") or estado.get("enviando")
+    if pendente:  # é um lote por vez: a prova espera a rodada do relógio colher o que está pendente
+        return {**base, "envio": "lote_pendente", "lote": pendente.get("id"),
+                "enviado_em": pendente.get("enviado_em") or pendente.get("desde"),
+                "pendente_e_prova": pendente.get("prova") is True}
+    if ritmo.resta() < TEMPO_MINIMO_EM_SEGUNDOS:
+        return {**base, "envio": "parou_no_tempo"}
+    try:
+        enviado = envia(cfg, s3, banco, anthropic, agora, estado, prova=True)
+    except (rota_do_modelo.ErroDaRota, ValueError) as erro:
+        raise leitura.LeituraParada("prova do lote: o envio parou com erro, e a rodada seguinte do relógio confere "
+                                    f"se o lote foi criado: {erro}"[:400]) from None
+    return {**base, "envio": enviado["envio"], "lotes_enviados": int(enviado["envio"] == "enviado"),
+            "enviado": enviado, "colheita": "na rodada seguinte do relógio, sem gravar no banco",
+            "resultado": f"{PASTA_DA_PROVA}/resultado_{enviado['lote']}.json" if enviado.get("lote") else None}
