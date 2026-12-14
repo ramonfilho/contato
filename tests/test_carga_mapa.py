@@ -517,6 +517,25 @@ def test_config_do_ambiente():
 
 # ---------- a varredura das fontes ----------
 
+@pytest.fixture(autouse=True)
+def _rodar_nunca_sobe_comando_de_verdade(monkeypatch):
+    """O padrão do parâmetro executar do fontes.rodar é o subprocess.call, preso na definição da função. Em 14/12/2026
+    um teste chamou o fontes.main sem trocar o rodar, e os comandos subiram de verdade, com a rede e com o endereço do
+    banco que a máquina tinha no Keychain. Com esta troca, todo teste deste arquivo que esquecer o executar falso para
+    na hora, sem subir processo."""
+    def proibido(comando):
+        raise AssertionError(f"o teste subiria um comando de verdade: {' '.join(comando)}")
+
+    padroes = fontes.rodar.__defaults__
+    assert padroes[-1] is fontes.subprocess.call
+    monkeypatch.setattr(fontes.rodar, "__defaults__", padroes[:-1] + (proibido,))
+
+
+def test_a_guarda_dos_testes_troca_o_executor_padrao_da_varredura(tmp_path):
+    with pytest.raises(AssertionError, match="comando de verdade"):
+        fontes.rodar("ibge", str(tmp_path), None, date(2026, 12, 14), ufs=("MG",))
+
+
 def test_comandos_cobrem_as_27_ufs_e_usam_os_modulos_do_contato():
     assert len(fontes.UFS) == 27 and len(set(fontes.UFS)) == 27
     lista = fontes.comandos("ibge", "/d", date(2026, 11, 13))
@@ -603,6 +622,68 @@ def test_varredura_sobe_o_bruto_entre_o_download_e_a_carga_e_conta_a_falha(tmp_p
     assert resumo["enviados"] == 2 and len(resumo["falhas"]) == 1 and "--uf SP" in resumo["falhas"][0]
 
 
+def _executar_com_o_ibge_fora(rodados: list[list[str]]):
+    def executar(comando: list[str]) -> int:
+        rodados.append(comando[2:])
+        return fontes.CODIGO_FONTE_FORA if comando[2:4] == fontes.IBGE_BAIXAR else 0
+
+    return executar
+
+
+def _main_sem_comando_de_verdade(monkeypatch) -> None:
+    """O fontes.main chama o rodar sem o parâmetro executar, e o padrão dele (subprocess.call) fica preso na definição
+    da função: trocar fontes.subprocess.call não alcança. Sem esta troca do rodar, o teste sobe os comandos de verdade,
+    com a rede e com o banco que a máquina tiver no segredo."""
+    de_verdade = fontes.rodar
+    monkeypatch.setattr(fontes, "rodar", lambda fonte, pasta, armazem, hoje, ufs, mes: de_verdade(
+        fonte, pasta, armazem, hoje, ufs, mes, executar=_executar_com_o_ibge_fora([])))
+
+
+def test_ibge_fora_a_varredura_do_ibge_espera_uma_uf_so_pula_o_resto_e_termina_com_falha(tmp_path, monkeypatch, capsys):
+    from contato.fontes import ibge
+
+    assert fontes.CODIGO_FONTE_FORA == ibge.CODIGO_FONTE_FORA  # o número fica escrito nos dois arquivos
+    rodados: list[list[str]] = []
+    resumo = fontes.rodar("ibge", str(tmp_path), None, date(2026, 12, 14), executar=_executar_com_o_ibge_fora(rodados))
+    # das 54 chamadas (27 downloads e 27 cargas) só a primeira roda: uma espera pela conexão em vez de 27
+    assert rodados == [["contato.fontes.ibge", "baixar", "--uf", "AC", "--pasta-dados", str(tmp_path)]]
+    assert resumo["ibge_fora"] is True and resumo["avisos"] == []
+    assert len(resumo["falhas"]) == 27 + 1 and resumo["falhas"][0].endswith("saiu 75")
+    assert sum("pulado, o IBGE esta fora" in f for f in resumo["falhas"]) == 26
+    assert resumo["falhas"][-1] == "carga do ibge: pulada nas 27 UFs, o IBGE esta fora"
+    # a tarefa termina com código 1, que é o que o alerta do contêiner (alerta.tf, exitCode diferente de 0) lê
+    monkeypatch.delenv("CARGA_BALDE", raising=False)
+    _main_sem_comando_de_verdade(monkeypatch)
+    assert fontes.main(["ibge", "--pasta", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().out)["varredura"]["ibge_fora"] is True
+
+
+def test_ibge_fora_o_sapl_coleta_e_grava_mesmo_assim_e_a_tarefa_termina_sem_falha(tmp_path, monkeypatch):
+    rodados: list[list[str]] = []
+    resumo = fontes.rodar("sapl", str(tmp_path), None, date(2026, 12, 14), ufs=("ES", "MG", "RJ", "SP"),
+                          executar=_executar_com_o_ibge_fora(rodados))
+    assert [c[:2] for c in rodados] == ([["contato.fontes.ibge", "baixar"]] + [["contato.fontes.sapl", "coletar"]] * 4
+                                        + [["contato.jobs.carga_fontes", "--instancia"]] * 4)
+    assert resumo["falhas"] == [] and resumo["ibge_fora"] is True
+    assert len(resumo["avisos"]) == 4 and resumo["avisos"][0].endswith("--uf ES --pasta-dados " + str(tmp_path) + ": saiu 75")
+    monkeypatch.delenv("CARGA_BALDE", raising=False)
+    _main_sem_comando_de_verdade(monkeypatch)
+    assert fontes.main(["sapl", "--ufs", "ES,MG", "--pasta", str(tmp_path)]) == 0  # o dom_amm e o dbt rodam depois
+
+
+def test_falha_do_sapl_continua_falha_e_na_receita_o_ibge_fora_tambem(tmp_path):
+    def executar(comando: list[str]) -> int:
+        if comando[2:4] == fontes.IBGE_BAIXAR:
+            return fontes.CODIGO_FONTE_FORA
+        return 1 if comando[2:4] == ["contato.fontes.sapl", "coletar"] and "MG" in comando else 0
+
+    resumo = fontes.rodar("sapl", str(tmp_path), None, date(2026, 12, 14), ufs=("ES", "MG"), executar=executar)
+    assert len(resumo["falhas"]) == 1 and "contato.fontes.sapl coletar --uf MG" in resumo["falhas"][0]
+    receita = fontes.rodar("receita", str(tmp_path), None, date(2026, 12, 14), ufs=("ES", "MG"),
+                           executar=_executar_com_o_ibge_fora([]))
+    assert receita["avisos"] == [] and len(receita["falhas"]) == 2  # a carga da Receita precisa do Siconfi do dia
+
+
 def test_arquivo_acima_do_teto_nao_sobe(tmp_path):
     (tmp_path / "d" / "receita").mkdir(parents=True)
     (tmp_path / "d" / "receita" / "Estabelecimentos0.zip").write_bytes(b"x" * 20)
@@ -654,8 +735,10 @@ def test_fluxo_diario_respeita_a_ordem_que_a_carga_pede_e_o_sapl_cobre_as_27_ufs
         grupo = comando[5].split(",")
         assert len(grupo) <= 5  # 5 UFs de até 500 s cada cabem no teto de 1 hora por tarefa
         ufs += grupo
-        assert tarefa["dependencies"] == ["ibge"]
+        assert "dependencies" not in tarefa  # o SAPL não espera o IBGE: a falha do IBGE não deixa o SAPL sem rodar
     assert sorted(ufs) == sorted(fontes.UFS)
+    assert all("ibge" not in tarefa.get("dependencies", []) for tarefa in tarefas.values())
+    assert "dependencies" not in tarefas["ibge"]
     assert sorted(tarefas["dom_amm"]["dependencies"]) == sorted(sapl)
     assert tarefas["dbt"]["dependencies"] == ["dom_amm"]
     assert tarefas["ibge"]["overrides"]["containerOverrides"][0]["command"] == ["python", "-m", "carga_mapa.fontes", "ibge"]

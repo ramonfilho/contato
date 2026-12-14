@@ -24,6 +24,13 @@ para a pasta, antes da carga. A coleta do SAPL e a carga da Receita leem a lista
 fonte roda num contêiner à parte, então essas duas baixam o IBGE de novo antes (ibge/municipios_<UF>.json, a DTB
 guardada uma vez só).
 
+Quando o servidor do IBGE está fora, o download da primeira UF sai com o código 75 (CODIGO_FONTE_FORA) em menos de 1
+minuto, e a varredura pula o download do IBGE das outras UFs em vez de repetir a espera 27 vezes. Na fonte ibge a carga
+também é pulada, porque não há arquivo novo para gravar, e a tarefa termina com código 1, que é o que dispara o aviso.
+No SAPL o download do IBGE que falha vira aviso no resumo, sem derrubar a tarefa: o coletar lê os nomes dos municípios
+na tabela municipio do banco, gravada pela última carga do IBGE que passou. Na Receita a falha continua falha, porque a
+carga dela precisa do CNPJ da prefeitura que vem do Siconfi do dia.
+
 O TSE lê duas eleições, a municipal de 2024 e a geral de 2022, e roda nas 27 UFs e no BR (UFS_TSE). O Distrito
 Federal não tem eleição municipal, e o contato.fontes.tse lê nele só a geral (governador, senador e deputado distrital).
 Nas versões 0.5.1 e 0.5.2, que liam só a municipal, a varredura pulava o DF, porque a carga dele parava com KeyError no
@@ -54,6 +61,10 @@ UFS_TSE = UFS + (UE_NACIONAL,)
 FONTES = ("ibge", "sapl", "dom_amm", "tse", "receita")
 TETO_ENVIO_BYTES = 200 * 1024 * 1024
 PY = "python"
+# O código com que `python -m contato.fontes.ibge baixar` sai quando o IBGE não abre conexão, o mesmo número de
+# contato.fontes.ibge.CODIGO_FONTE_FORA. Fica escrito aqui pelo motivo do UE_NACIONAL acima.
+CODIGO_FONTE_FORA = 75
+IBGE_BAIXAR = ["contato.fontes.ibge", "baixar"]
 
 
 def ufs_padrao(fonte: str) -> tuple[str, ...]:
@@ -142,18 +153,32 @@ def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] | No
     cargas = [c for c in lista if c[2].startswith("contato.jobs.")]  # a carga, e na Receita o job que vem depois dela
     downloads = [c for c in lista if c not in cargas]  # o download, e na Receita também o filtro no Glue
     falhas: list[str] = []
+    avisos: list[str] = []
+    ibge_fora = False
 
     def roda(grupo: list[list[str]]) -> None:
+        nonlocal ibge_fora
         for comando in grupo:
+            do_ibge = comando[2:4] == IBGE_BAIXAR
+            # No SAPL o coletar tem o banco como segunda via dos nomes dos municípios, então o IBGE que falha só avisa.
+            destino = avisos if do_ibge and fonte == "sapl" else falhas
+            if do_ibge and ibge_fora:  # a primeira UF já esperou pela conexão, e as outras não repetem a espera
+                destino.append(f"{' '.join(comando[2:])}: pulado, o IBGE esta fora")
+                continue
             codigo = executar(comando)
             if codigo != 0:
-                falhas.append(f"{' '.join(comando[2:])}: saiu {codigo}")
+                destino.append(f"{' '.join(comando[2:])}: saiu {codigo}")
+            if do_ibge and codigo == CODIGO_FONTE_FORA:
+                ibge_fora = True
 
     roda(downloads)
     envio = subir_pasta(armazem, pasta, fonte, hoje) if armazem is not None else {"enviados": [], "acima_do_teto": []}
-    roda(cargas)
-    return {"fonte": fonte, "comandos": len(lista), "falhas": falhas, "enviados": len(envio["enviados"]),
-            "acima_do_teto": envio["acima_do_teto"]}
+    if fonte == "ibge" and ibge_fora:  # sem arquivo novo não há o que gravar, e a tabela municipio fica como estava
+        falhas.append(f"carga do ibge: pulada nas {len(cargas)} UFs, o IBGE esta fora")
+    else:
+        roda(cargas)
+    return {"fonte": fonte, "comandos": len(lista), "falhas": falhas, "avisos": avisos, "ibge_fora": ibge_fora,
+            "enviados": len(envio["enviados"]), "acima_do_teto": envio["acima_do_teto"]}
 
 
 def main(argv: list[str] | None = None) -> int:

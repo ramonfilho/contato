@@ -185,3 +185,93 @@ def test_fernando_de_noronha_entra_sem_prefeitura_e_outro_codigo_continua_erro(t
     (tmp_path / "ibge" / "siconfi_entes.json").write_text(json.dumps({"items": []}))
     with pytest.raises(ValueError, match="2611606"):
         ibge.ler_municipios("PE", tmp_path)
+
+
+# ---------- o IBGE fora do ar: a falha sai rápido (14/12/2026, 27 UFs de 130 s somaram a hora da tarefa, duas vezes) ----------
+
+def test_geoftp_sem_conexao_vira_fonte_fora_em_duas_tentativas_curtas_sem_tentar_outro_ano(tmp_path, monkeypatch):
+    import urllib.error
+    from datetime import date
+
+    pedidos: list[tuple[str, float | None]] = []
+
+    def baixar(url, destino, **kwargs):
+        pedidos.append((url.split("/")[-1], kwargs.get("limite_s")))
+        raise urllib.error.URLError(TimeoutError(110, "Connection timed out"))
+
+    monkeypatch.setattr(ibge.comum, "baixar", baixar)
+    monkeypatch.setattr(ibge, "ESPERA_ENTRE_CONEXOES_S", 0.0)
+    monkeypatch.setenv(ibge.VARIAVEL_ORIGEM, "dtb")
+    monkeypatch.setattr(ibge, "date", type("Hoje", (), {"today": staticmethod(lambda: date(2026, 12, 14))}))
+    with pytest.raises(ibge.FonteFora, match="sem conexao em 2 tentativas de 20 s"):
+        ibge.baixar("AC", tmp_path)
+    # só o ano corrente, duas vezes, com 20 s por conexão: o 404 passa ao ano anterior, a conexão que não abre não passa
+    assert pedidos == [("DTB_2026.zip", 20.0), ("DTB_2026.zip", 20.0)]
+    assert not (tmp_path / "ibge" / "municipios_AC.json").exists()
+
+
+@pytest.mark.parametrize("erro", [TimeoutError("timed out"), ConnectionResetError(104, "Connection reset by peer"),
+                                  ibge.comum.DownloadIncompleto("vieram 10 de 900 bytes")])
+def test_todo_erro_de_conexao_vira_fonte_fora_e_o_erro_http_sobe_como_esta(tmp_path, monkeypatch, erro):
+    import urllib.error
+
+    esperas: list[float] = []
+    monkeypatch.setattr(ibge.comum, "baixar", lambda url, destino, **kwargs: (_ for _ in ()).throw(erro))
+    with pytest.raises(ibge.FonteFora):
+        ibge.baixar_sem_esperar("https://exemplo.invalid/x.zip", tmp_path / "x.zip", 20.0, dormir=esperas.append)
+    assert esperas == [ibge.ESPERA_ENTRE_CONEXOES_S]  # uma espera só, entre as duas tentativas
+
+    def nao_existe(url, destino, **kwargs):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(ibge.comum, "baixar", nao_existe)
+    with pytest.raises(urllib.error.HTTPError):
+        ibge.baixar_sem_esperar("https://exemplo.invalid/x.zip", tmp_path / "x.zip", 20.0, dormir=esperas.append)
+    assert len(esperas) == 1  # o 404 não é tentado de novo
+
+
+def test_servidor_que_aceita_a_conexao_e_nao_responde_falha_no_limite_e_nao_no_tempo_do_sistema(tmp_path):
+    """O caso de verdade, com um servidor local mudo: sem o limite curto o pedido esperaria os 540 s do comum.baixar."""
+    import socket
+    import time
+
+    with socket.socket() as mudo:
+        mudo.bind(("127.0.0.1", 0))
+        mudo.listen(5)
+        inicio = time.monotonic()
+        with pytest.raises(ibge.FonteFora):
+            ibge.baixar_sem_esperar(f"http://127.0.0.1:{mudo.getsockname()[1]}/DTB.zip", tmp_path / "DTB.zip", 0.3,
+                                    dormir=lambda s: None)
+        assert time.monotonic() - inicio < 5
+
+
+def test_comando_sai_com_o_codigo_de_fonte_fora_e_diz_o_motivo(tmp_path, monkeypatch, capsys):
+    def fora(uf, pasta):
+        raise ibge.FonteFora("https://geoftp.ibge.gov.br/x sem conexao em 2 tentativas de 20 s: timed out")
+
+    monkeypatch.setattr(ibge, "baixar", fora)
+    assert ibge.main(["baixar", "--uf", "AC", "--pasta-dados", str(tmp_path)]) == ibge.CODIGO_FONTE_FORA == 75
+    assert "FONTE FORA" in capsys.readouterr().err
+
+
+def test_siconfi_sem_conexao_tambem_vira_fonte_fora_com_o_limite_dele(tmp_path, monkeypatch):
+    import urllib.error
+
+    pedidos: list[tuple[str, float | None]] = []
+    falso = _baixar_falso([])
+
+    def baixar(url, destino, **kwargs):
+        pedidos.append((url.split("/")[-1], kwargs.get("limite_s")))
+        if url == ibge.URL_SICONFI:
+            raise urllib.error.URLError(TimeoutError(110, "Connection timed out"))
+        return falso(url, destino, **kwargs)
+
+    monkeypatch.setattr(ibge.comum, "baixar", baixar)
+    monkeypatch.setattr(ibge, "ESPERA_ENTRE_CONEXOES_S", 0.0)
+    monkeypatch.setenv(ibge.VARIAVEL_ORIGEM, "dtb")
+    _zip_dtb(tmp_path / "DTB.zip")
+    (tmp_path / "ibge").mkdir()
+    (tmp_path / "DTB.zip").rename(tmp_path / "ibge" / f"DTB_{__import__('datetime').date.today().year}.zip")
+    with pytest.raises(ibge.FonteFora):
+        ibge.baixar("MG", tmp_path)
+    assert pedidos == [("entes", 60.0), ("entes", 60.0)]

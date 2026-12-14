@@ -19,6 +19,7 @@ import csv
 import gzip
 import json
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -218,17 +219,41 @@ def carregar(con: db.Conexao, instancia: str, vereadores: list[dict], uf: str = 
     return dict(contagem)
 
 
+def nomes_dos_municipios(uf: str, pasta: Path, instancia: str, url: str | None = None) -> list[str]:
+    """Os nomes dos municípios da UF, para o coletar montar o endereço de cada câmara. Vêm do IBGE baixado na pasta. Sem
+    os arquivos do dia (o IBGE fora do ar, como em 14/12/2026), vêm da tabela municipio do banco, que a última carga do
+    IBGE que passou gravou, numa conexão só de leitura. O cadastro de municípios quase nunca muda de um dia para o outro."""
+    from contato import config
+    from contato.fontes import ibge as fonte_ibge
+
+    try:
+        return [m["nome"] for m in fonte_ibge.ler_municipios(uf, pasta)]
+    except FileNotFoundError as erro:
+        sem_arquivo = erro
+    if url is None:
+        url = db.url_da_config(config.carregar(instancia))
+    con = db.conectar_leitura(instancia, url)
+    try:
+        nomes = [linha["nome"] for linha in con.execute("SELECT nome FROM municipio WHERE uf = %s ORDER BY ibge", (uf,))]
+    finally:
+        con.close()
+    if not nomes:
+        raise FileNotFoundError(f"sem o IBGE do dia na pasta e sem municipio de {uf} no banco") from sem_arquivo
+    print(f"sapl: IBGE do dia ausente em {pasta / 'ibge'}, {len(nomes)} municipios de {uf} lidos do banco", file=sys.stderr)
+    return nomes
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m contato.fontes.sapl")
     parser.add_argument("comando", choices=("coletar",))
     parser.add_argument("--uf", default="MG")
     parser.add_argument("--pasta-dados", default=None)
     parser.add_argument("--limite-s", type=float, default=500.0)
+    parser.add_argument("--instancia", default="venda",
+                        help="o banco que da os nomes dos municipios quando o IBGE do dia nao foi baixado")
     args = parser.parse_args(argv)
     pasta = comum.pasta_dados(args.pasta_dados)
-    from contato.fontes import ibge as fonte_ibge
-
-    slugs = [slug_da_cidade(m["nome"]) for m in fonte_ibge.ler_municipios(args.uf, pasta)]
+    slugs = [slug_da_cidade(nome) for nome in nomes_dos_municipios(args.uf, pasta, args.instancia)]
     print(json.dumps(coletar(slugs, args.uf, pasta, limite_s=args.limite_s), ensure_ascii=False))
     return 0
 
