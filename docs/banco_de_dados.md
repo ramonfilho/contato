@@ -58,7 +58,7 @@ Ficam fora do diagrama as tabelas sem ligação: `identidade_do_banco_e_ponto_de
 **O que guarda:** uma linha por cidade do Brasil que o sistema conhece, com o código do IBGE, e a posição da cidade no calendário de venda.
 
 - **Chave:** `ibge` (PK). Nenhuma FK de saída.
-- **Escreve:** a carga das fontes (2.4, fonte IBGE) grava a cidade. Nenhum programa grava `nota` e `onda` hoje.
+- **Escreve:** até 14/12/2026 a carga das fontes (2.4, fonte IBGE) gravava a cidade. Nesse dia o download do IBGE foi apagado, e nenhum programa grava cidade nova nem atualiza nome, população e região. Nenhum programa grava `nota` e `onda` hoje.
 - **Lê:** as visões `calendario_cidade` e `destino`.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -100,7 +100,7 @@ VALUES ('3199902', 'Vila Modelo', 'MG', 18110, 6.2, 2, '2026-10-23T08:00:00-03:0
 **O que guarda:** uma linha por órgão público com CNPJ (prefeitura, câmara, fundo, SAAE, consórcio), que é quem compra na venda.
 
 - **Chave:** `cnpj` (PK). FK: `ibge` aponta para `municipio.ibge`.
-- **Escreve:** a carga das fontes (2.4, Receita e Siconfi) e a `busca_individual` (5.6). Desde 12/12/2026 a operação `orgaos.incluir_os_vindos_de_contrato` da Lambda banco (`contato/orgao_vindo_do_contrato.py`) inclui o serviço de água e esgoto, a previdência municipal e o consórcio que têm publicação e faltam no cadastro, com o CNPJ, o nome e a cidade da publicação. Ela inclui só a linha que falta e nunca regrava a que existe.
+- **Escreve:** a carga das fontes (2.4, Receita, que desde 14/12/2026 lê o CNPJ de cada prefeitura nesta própria tabela, no lugar do arquivo do Siconfi) e a `busca_individual` (5.6). Desde 12/12/2026 a operação `orgaos.incluir_os_vindos_de_contrato` da Lambda banco (`contato/orgao_vindo_do_contrato.py`) inclui o serviço de água e esgoto, a previdência municipal e o consórcio que têm publicação e faltam no cadastro, com o CNPJ, o nome e a cidade da publicação. Ela inclui só a linha que falta e nunca regrava a que existe.
 - **Lê:** os leitores 3.2 a 3.4 (para casar o nome do órgão), o `levantamento` (3.6) e a visão `destino`.
 - **O telefone e o e-mail do órgão não ficam aqui.** Eles são linhas de `forma_de_contato` com o órgão como dono.
 - **O site, o portal e o horário ficam aqui** porque são do órgão e não são um jeito de mandar mensagem: o leitor do portal (3.4) grava `site` quando um dos sete padrões de endereço abre, o leitor de transparência (3.5) grava `portal_url` e `portal_fornecedor`, e o `visita_lista` (6.7) põe `horario_atendimento` no dossiê da visita (5.1).

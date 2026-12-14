@@ -225,7 +225,7 @@ def classificar_tipo(razao: str, natureza: str = "", cnpj: str = "", prefeituras
     r = comum.sem_acento(razao)
     prefeituras = prefeituras if isinstance(prefeituras, (set, frozenset)) else set(prefeituras)
     if prefeituras:
-        # Com o Siconfi na mão, prefeitura é o CNPJ dele (a matriz). A filial e o fundo que repetem "Município de X" não são.
+        # Com o cadastro na mão, prefeitura é o CNPJ que ele guarda (a matriz). A filial e o fundo que repetem "Município de X" não são.
         if cnpj in prefeituras:
             return "prefeitura"
     elif natureza == NATUREZA_MUNICIPIO and r.startswith(("MUNICIPIO DE", "PREFEITURA MUNICIPAL")):
@@ -267,6 +267,45 @@ def email_da_porta(texto: str) -> str | None:
     return e if PADRAO_EMAIL.match(e) else None
 
 
+# Fernando de Noronha é distrito estadual de Pernambuco: está na tabela municipio e não tem prefeitura.
+MUNICIPIOS_SEM_PREFEITURA = frozenset({"2605459"})
+
+
+def prefeituras_do_cadastro(con: db.Conexao, uf: str) -> dict[str, str]:
+    """{ibge: cnpj} da prefeitura de cada município da UF, lido do cadastro: a linha de orgao com o tipo prefeitura.
+
+    Até 14/12/2026 esse CNPJ vinha do arquivo do Siconfi, baixado junto com o IBGE a cada carga. Naquele dia os 5.570
+    CNPJs do arquivo eram os mesmos 5.570 do cadastro, nas 27 UFs, e o download foi apagado. A carga para com ValueError
+    em três casos, em vez de classificar errado: a UF sem município no banco, o município sem prefeitura no cadastro
+    (fora os de MUNICIPIOS_SEM_PREFEITURA) e o município com mais de uma prefeitura."""
+    prefeituras: dict[str, str] = {}
+    faltam: list[str] = []
+    repetidos: list[str] = []
+    municipios = 0
+    linhas = con.execute(
+        "SELECT m.ibge, m.nome, o.cnpj FROM municipio m LEFT JOIN orgao o ON o.ibge = m.ibge AND o.tipo = 'prefeitura' "
+        "WHERE m.uf = %s ORDER BY m.ibge, o.cnpj", (uf,))
+    for linha in linhas:
+        nome = f"{linha['ibge']} {linha['nome']}"
+        if linha["ibge"] in prefeituras:
+            if nome not in repetidos:
+                repetidos.append(nome)
+            continue
+        municipios += 1
+        if linha["cnpj"] is not None:
+            prefeituras[linha["ibge"]] = linha["cnpj"]
+        elif linha["ibge"] not in MUNICIPIOS_SEM_PREFEITURA:
+            faltam.append(nome)
+    if not municipios:
+        raise ValueError(f"sem municipio de {uf} na tabela municipio")
+    if faltam:
+        raise ValueError(f"{len(faltam)} municipios de {uf} sem prefeitura no cadastro (orgao): {', '.join(faltam[:5])}")
+    if repetidos:
+        raise ValueError(f"{len(repetidos)} municipios de {uf} com mais de uma prefeitura no cadastro (orgao): "
+                         f"{', '.join(repetidos[:5])}")
+    return prefeituras
+
+
 def montar_orgaos(
     estabelecimentos: Iterable[dict],
     empresas: dict[str, tuple[str, str]],
@@ -275,7 +314,7 @@ def montar_orgaos(
     prefeituras: dict[str, str],
     cnaes: Iterable[str] = (CNAE_ORGAO,),
 ) -> tuple[list[dict], Counter]:
-    """Junta estabelecimento, razão social e município. `prefeituras` é {ibge: cnpj} do Siconfi, e toda prefeitura dele entra,
+    """Junta estabelecimento, razão social e município. `prefeituras` é {ibge: cnpj} do cadastro (prefeituras_do_cadastro), e toda prefeitura dele entra,
     mesmo a que a Receita não trouxe no CNAE alvo (com a razão 'Municipio de X' e sem porta). O segundo valor são as contagens
     do que foi lido e do que foi recusado (telefone_invalido, email_invalido), para o aceite comparar com a fonte.
 

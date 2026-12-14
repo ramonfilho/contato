@@ -5,13 +5,13 @@ from contato import db
 from contato.fontes import pncp_assinatura as p
 from contato.jobs import carga_fontes, carga_pncp_assinatura
 
+from tests.cadastro_apoio import semear_banco
 from tests.test_pncp_assinatura import TEXTOS, _api_de_editais, _rede
 
 
 def _banco_com_prefeituras(pasta_dados, novo_banco_url):
     banco = novo_banco_url()
-    assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
-                              "--fonte", "ibge"]) == 0
+    semear_banco(banco, "venda")
     assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
                               "--fonte", "receita"]) == 0
     return banco

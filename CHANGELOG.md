@@ -30,6 +30,33 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `horario_leitor_lento_contratos` (uma rodada por hora) e `horas_paradas_leitor_lento_contratos` (das 6 às 12).
   Quando o período termina o leitor grava `terminou_em` e não pede mais nada. Nenhuma migração entrou, e nada foi
   publicado nem pedido ao Portal por este ramo.
+=======
+## Sem tag, 14/12/2026 (branch receita-le-cnpj-do-cadastro-2026-12-14)
+
+- A carga mensal da Receita lê o CNPJ de cada prefeitura no cadastro, na tabela `orgao` (linhas com o tipo
+  `prefeitura`), pela função nova `receita.prefeituras_do_cadastro` (`contato/fontes/receita.py`). Até aqui o
+  `_carregar_receita` de `contato/jobs/carga_fontes.py` lia esse CNPJ do arquivo do Siconfi, baixado junto com o IBGE
+  a cada carga. Na conferência de 14/12/2026, pela leitura do banco da nuvem, o arquivo do Siconfi de 13/12/2026 tinha
+  5.570 municípios com CNPJ, a `orgao` tinha 5.570 prefeituras, uma por cidade, e os pares de código do IBGE e CNPJ
+  eram os mesmos nas 27 UFs. A única cidade sem prefeitura é Fernando de Noronha, que é distrito estadual.
+- A carga da Receita para com o motivo escrito, em vez de classificar errado, em três casos: a UF sem cidade na tabela
+  `municipio`, a cidade sem prefeitura no cadastro e a cidade com mais de uma prefeitura no cadastro. O erro traz o
+  código e o nome de até 5 cidades.
+- O download do IBGE e do Siconfi foi apagado: o módulo `contato/fontes/ibge.py` (o download da API de localidades, da
+  DTB do geoftp e do Siconfi, a leitura dos arquivos e a gravação da tabela `municipio`), a fonte `ibge` do
+  `contato.jobs.carga_fontes` e do `carga_mapa.fontes`, o código 75 de fonte fora, o campo `ibge_fora` do resumo da
+  varredura, a variável `CONTATO_IBGE_ORIGEM` da tarefa do Fargate e o `tests/test_fontes_ibge.py`. A carga da Receita
+  na nuvem deixa de rodar 27 downloads do IBGE antes do filtro. O comando padrão da tarefa do Fargate, que era a fonte
+  `ibge`, passa a ser a ajuda do `carga_mapa.fontes`, porque toda execução já passa o comando dela.
+- A tabela `municipio`, as migrações e tudo o que lê a tabela ficaram como estavam. O `sapl coletar` lê os nomes dos
+  municípios só na tabela `municipio`, e o `sapl.nomes_dos_municipios` deixou de receber a pasta de dados.
+- A atualização da tabela `municipio` e do CNPJ das prefeituras fica sem programa: cidade nova, mudança de nome,
+  população nova e troca de CNPJ entram por mudança feita no banco, e um banco novo e vazio não tem comando que encha
+  a tabela `municipio`. O item 30 da lista 2 do `O_QUE_EXISTE.md` registra essa falta.
+- Os testes que montavam o banco pela carga do IBGE gravam as cidades e as prefeituras direto nas tabelas, pelo
+  `tests/cadastro_apoio.py`.
+
+>>>>>>> origin/main
 
 ## Sem tag, 14/12/2026 (branch prova-do-lote-2026-12-14)
 

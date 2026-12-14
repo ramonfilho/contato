@@ -2,14 +2,15 @@
 from contato import db
 from contato.fontes import portal_prefeitura as pp
 from contato.jobs import carga_fontes, carga_portal_prefeitura
+from tests.cadastro_apoio import semear_banco
 from tests.portal_gravado_apoio import Gravada
 
 
 def _banco_com_prefeituras(pasta_dados, novo_banco_url):
     banco = novo_banco_url()
-    for fonte in ("ibge", "receita"):
-        assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
-                                  "--fonte", fonte]) == 0
+    semear_banco(banco, "venda")
+    assert carga_fontes.main(["--instancia", "venda", "--pasta-dados", str(pasta_dados), "--banco", str(banco),
+                              "--fonte", "receita"]) == 0
     return banco
 
 
