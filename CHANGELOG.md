@@ -2,7 +2,17 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch prova-do-lote-2026-12-14)
+
+- O lote de prova da segunda leitura em lote: o evento à mão `{"op": "prova_do_lote"}` da função
+  `carga-mapa-leitura-do-modelo` envia, pelo envio de todo dia (o Fable 5.2, o critério em cache e a reserva de custo
+  no `relogio_no_dia`), 5 dúvidas que o modelo forte já leu. A rodada seguinte do relógio colhe o lote e, por ele ser
+  de prova, não chama a função do banco: nada é gravado, a classificação que vale não muda e nada novo vai para a
+  planilha nem para o e-mail. O resultado fica em `modelo/entrada/leitura-diaria/prova_do_lote/` no bucket, e o
+  resumo do envio e o da colheita dizem `"prova": true`. Serve para conferir na nuvem um envio e uma colheita de
+  verdade com a fila vazia. Testes sem rede em `tests/test_segunda_em_lote.py`.
 ## Sem tag, 14/12/2026 (branch orgaos-com-potencial-na-planilha)
+
 
 - Os órgãos com potencial de compra passam a sair todo dia na aba "Órgãos com potencial" da planilha do Google das
   dúvidas, uma linha por órgão, com os sistemas que ele ainda não tem e o que nele está vencido, vence em até 120

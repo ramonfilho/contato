@@ -8,6 +8,9 @@ colher, o envio sem resposta e o teto de US$ 2,00 por dia contado no custo reser
 
 O lote mínimo (14/12/2026, perto de 12:20, palavras dele: "Cinco, pode segurar a dúvida para se juntar às outras."):
 com menos de lote.LOTE_MINIMO dúvidas na fila nada é enviado, e com LOTE_MINIMO o lote sai.
+
+O lote de prova (14/12/2026), chamado à mão com {"op": "prova_do_lote"}: envia pelo caminho de todo dia dúvidas que o
+modelo forte já leu, e a colheita dele, na rodada seguinte do relógio, não chama a função do banco.
 """
 import inspect
 import json
@@ -582,3 +585,159 @@ def test_o_modulo_vai_na_imagem_e_a_entrada_da_funcao_passa_o_pedido_dos_lotes_a
     assert lote.CHAVE_DO_ESTADO not in (leitura.CHAVE_DO_ESTADO, leitura.CHAVE_DA_SEGUNDA_LEITURA,
                                         leitura.CHAVE_DO_ENSAIO, ensaio.CHAVE_DO_ESTADO)
     assert leitura.TETO_DA_SEGUNDA_LEITURA_EM_DOLARES == 2.0
+
+
+# ---------- o lote de prova ----------
+
+class BancoComLidas(BancoDasDuvidas):
+    """A função do banco com a fila das dúvidas e a amostra das que o modelo forte já leu (só leitura)."""
+
+    def __init__(self, duvidas: int = 0, lidas: int = 8):
+        super().__init__(duvidas)
+        self.lidas = [{**par(100 + numero), "no_banco": {"classificacao": "fora", "em_duvida": numero % 2 == 0,
+                                                         "origem": "modelo_forte",
+                                                         "classificada_por": "claude-fable-5-2"}}
+                      for numero in range(lidas)]
+
+    def __call__(self, pedido: dict) -> dict:
+        if pedido["op"] != ensaio.OPERACAO_DA_AMOSTRA:
+            return super().__call__(pedido)
+        self.pedidos.append(pedido)
+        return {"versao_do_criterio": criterio.VERSAO, "criterio": criterio.TEXTO, "lidas_pelo_modelo_forte": 697,
+                "resolvidas": 418, "em_duvida": 279, "pares": self.lidas[:pedido["limite"]], "regua_por_produto": {}}
+
+
+PROVA = {"op": "prova_do_lote"}
+
+
+def prova(do_banco, s3, anthropic, ev=None, agora=AGORA, config=None, resta: float = 100_000.0) -> dict:
+    return lote.prova(ev or PROVA, config or cfg(), s3, do_banco, anthropic, agora, RelogioFalso(resta).ritmo())
+
+
+def _resultado(s3: S3Falso, ident: str) -> dict:
+    return json.loads(s3.arquivos[f"{lote.PASTA_DA_PROVA}/resultado_{ident}.json"])
+
+
+def test_o_lote_de_prova_envia_pelo_caminho_de_todo_dia_as_duvidas_que_o_modelo_forte_ja_leu():
+    do_banco, s3, anthropic = BancoComLidas(), S3Falso(), AnthropicFalso()
+    resposta = prova(do_banco, s3, anthropic)
+    assert resposta["ok"] and resposta["prova"] is True and resposta["leitura"] == "prova_do_lote"
+    assert (resposta["envio"], resposta["lotes_enviados"]) == ("enviado", 1)
+    assert resposta["resultado"] == f"{lote.PASTA_DA_PROVA}/resultado_{PRIMEIRO}.json"
+    enviado = resposta["enviado"]
+    assert (enviado["prova"], enviado["lote"], enviado["pares_do_lote"]) == (True, PRIMEIRO, N)
+    assert enviado["lidas_pelo_modelo_forte_no_banco"] == 697 and "duvidas_que_esperavam_o_modelo_forte" not in enviado
+    # O único pedido à função do banco é a amostra, que só lê. A fila das dúvidas não é lida.
+    assert do_banco.pedidos == [{"op": "classificacoes.lidas_pelo_modelo_forte", "limite": N}]
+    # O pedido de cada par é o de todo dia: o Fable, o critério em cache e o mesmo max_tokens.
+    assert anthropic.pedidos == [("POST", ensaio.URL_DOS_LOTES)]
+    pedidos = anthropic.lotes[PRIMEIRO]["requests"]
+    assert [pedido["params"] for pedido in pedidos] == [lote.pedido_do_par(lida, criterio.TEXTO)
+                                                        for lida in do_banco.lidas[:N]]
+    assert all(pedido["params"]["system"][0]["cache_control"] == {"type": "ephemeral"} for pedido in pedidos)
+    # A mesma reserva de custo, no mesmo contador do relógio e contra o mesmo teto.
+    do_dia = _contador(s3)["relogio_no_dia"]
+    reservado = sum(lote.custo_maximo(pedido["params"]) for pedido in pedidos)
+    assert (do_dia["chamadas"], enviado["teto_em_dolares"], enviado["contador_do_dia"]) == (N, 2.0, "relogio_no_dia")
+    assert do_dia["custo_maximo_em_dolares"] == pytest.approx(reservado, abs=1e-6)
+    # O lote fica no mesmo estado, com o aviso de prova e a resposta que está no banco ao lado de cada par.
+    do_estado = _estado(s3)["lote"]
+    assert (do_estado["id"], do_estado["prova"], len(do_estado["pares"])) == (PRIMEIRO, True, N)
+    assert do_estado["pares"]["par-0000"]["no_banco"] == do_banco.lidas[0]["no_banco"]
+
+
+def test_a_rodada_do_relogio_colhe_o_lote_de_prova_sem_gravar_nada_no_banco():
+    do_banco, s3, anthropic = BancoComLidas(), S3Falso(), AnthropicFalso()
+    prova(do_banco, s3, anthropic)
+    do_banco.fila = duvidas(0, N)  # dúvidas de verdade chegam à fila enquanto o lote de prova está pendente
+    pendente = roda(do_banco, s3, anthropic, agora=mais_tarde(1))
+    assert _lotes(pendente) == (0, 0, 1) and pendente["pendente"]["lote"] == PRIMEIRO and len(do_banco.pedidos) == 1
+    anthropic.textos = {"par-0001": DUVIDA}
+    anthropic.termina(PRIMEIRO)
+    colhida = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
+    colhido = colhida["colhido"]
+    assert (colhido["prova"], colhido["gravou_no_banco"], colhido["lote"]) == (True, False, PRIMEIRO)
+    assert (colhido["respostas_lidas"], colhido["voltaram_para_a_fila"], colhido["gravadas"]) == (N, 0, 0)
+    assert (colhido["respostas_sem_duvida"], colhido["respostas_em_duvida"]) == (N - 1, 1)
+    assert colhido["pares_que_leram_do_cache"] == N and colhido["custo_medido_por_duvida_em_dolares"] > 0
+    assert "linhas_da_prova" not in colhido
+    # A função do banco não recebeu nenhuma gravação: a classificação que vale não muda.
+    assert "classificacoes.gravar_do_modelo_forte" not in do_banco.ops() and not do_banco.gravadas
+    # O resultado da prova fica num arquivo do bucket, com uma linha por par.
+    arquivo = _resultado(s3, PRIMEIRO)
+    assert colhido["resultado"] == f"{lote.PASTA_DA_PROVA}/resultado_{PRIMEIRO}.json"
+    assert arquivo["prova"] is True and arquivo["gravou_no_banco"] is False and len(arquivo["linhas"]) == N
+    assert [linha["chave_origem"] for linha in arquivo["linhas"]] == [lida["chave_origem"]
+                                                                     for lida in do_banco.lidas[:N]]
+    assert arquivo["linhas"][0]["no_banco"] == do_banco.lidas[0]["no_banco"]
+    assert (arquivo["linhas"][0]["categoria"], arquivo["linhas"][1]["duvida"]) == ("licenca", True)
+    estado = _estado(s3)
+    assert estado["ultimo_colhido"]["lote"] == PRIMEIRO and estado["ultimo_colhido"]["prova"] is True
+    # Na mesma rodada as dúvidas de verdade saem no lote seguinte, que não é de prova e é gravado como sempre.
+    assert _lotes(colhida) == (1, 1, 1) and "prova" not in colhida["enviado"] and "prova" not in estado["lote"]
+    assert len(do_banco.fila) == N
+    anthropic.textos = {}
+    anthropic.termina("msgbatch_0002")
+    seguinte = roda(do_banco, s3, anthropic, agora=mais_tarde(3))
+    assert "prova" not in seguinte["colhido"] and seguinte["colhido"]["gravadas"] == N and not do_banco.fila
+    assert {gravada["chave_origem"] for gravada in do_banco.gravadas} == {par(numero)["chave_origem"]
+                                                                          for numero in range(N)}
+    assert f"{lote.PASTA_DA_PROVA}/resultado_msgbatch_0002.json" not in s3.arquivos
+    assert "prova" not in _estado(s3)["ultimo_colhido"]
+
+
+def test_o_envio_de_prova_que_fica_sem_resposta_e_recuperado_e_continua_sendo_de_prova():
+    do_banco, s3, anthropic = BancoComLidas(), S3Falso(), AnthropicFalso()
+    anthropic.perde_a_resposta = True
+    with pytest.raises(leitura.LeituraParada, match="prova do lote: o envio parou com erro"):
+        prova(do_banco, s3, anthropic)
+    assert _estado(s3)["enviando"]["prova"] is True
+    anthropic.perde_a_resposta = False
+    recuperada = roda(do_banco, s3, anthropic, agora=mais_tarde(1))
+    assert recuperada["envio_recuperado"] == PRIMEIRO and _estado(s3)["lote"]["prova"] is True
+    anthropic.termina(PRIMEIRO)
+    colhida = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
+    assert colhida["colhido"]["prova"] is True and not do_banco.gravadas and anthropic.enviados() == 1
+    assert len(_resultado(s3, PRIMEIRO)["linhas"]) == N
+
+
+def test_a_prova_nao_envia_com_lote_pendente_leitura_desligada_campo_a_mais_teto_gasto_ou_amostra_curta():
+    # Com um lote de verdade pendente, e com um lote de prova pendente: é um lote por vez.
+    do_banco, s3, anthropic = BancoComLidas(duvidas=N), S3Falso(), AnthropicFalso()
+    roda(do_banco, s3, anthropic)
+    resposta = prova(do_banco, s3, anthropic, agora=mais_tarde(1))
+    assert (resposta["envio"], resposta["lote"], resposta["pendente_e_prova"]) == ("lote_pendente", PRIMEIRO, False)
+    assert resposta["lotes_enviados"] == 0 and anthropic.enviados() == 1
+    assert ensaio.OPERACAO_DA_AMOSTRA not in do_banco.ops()
+    do_banco, s3, anthropic = BancoComLidas(), S3Falso(), AnthropicFalso()
+    prova(do_banco, s3, anthropic)
+    repetida = prova(do_banco, s3, anthropic, agora=mais_tarde(1))
+    assert (repetida["envio"], repetida["pendente_e_prova"]) == ("lote_pendente", True) and anthropic.enviados() == 1
+    # Campo a mais no evento e leitura desligada: recusada antes de qualquer pedido.
+    for ev, config in (({**PROVA, "pares": 50}, cfg()), (PROVA, cfg(ligada=False))):
+        do_banco, s3, anthropic = BancoComLidas(), S3Falso(), AnthropicFalso()
+        recusada = prova(do_banco, s3, anthropic, ev=ev, config=config)
+        assert (recusada["ok"], recusada["envio"], recusada["prova"]) == (False, "prova_recusada", True)
+        assert not do_banco.pedidos and not anthropic.pedidos and not s3.arquivos
+    # O teto do dia sem espaço para o lote mínimo, a chamada à mão em curso, a amostra curta e o tempo curto.
+    do_banco, s3, anthropic = BancoComLidas(), S3Falso(), AnthropicFalso()
+    do_dia = {"dia": f"{AGORA:%Y-%m-%d}", "custo_maximo_em_dolares": 1.99, "chamadas": 52, "rota": "anthropic"}
+    s3.put_object(cfg().balde, leitura.CHAVE_DA_SEGUNDA_LEITURA, json.dumps({"relogio_no_dia": do_dia}).encode("utf-8"))
+    assert prova(do_banco, s3, anthropic)["envio"] == "parou_no_teto" and _contador(s3)["relogio_no_dia"] == do_dia
+    s3 = S3Falso()
+    lendo = AGORA.isoformat(timespec="seconds")
+    s3.put_object(cfg().balde, leitura.CHAVE_DA_SEGUNDA_LEITURA, json.dumps({"lendo_desde": lendo}).encode("utf-8"))
+    assert prova(do_banco, s3, anthropic)["envio"] == "outra_chamada_em_curso"
+    assert prova(BancoComLidas(lidas=N - 1), S3Falso(), anthropic)["envio"] == "sem_amostra"
+    assert prova(do_banco, S3Falso(), anthropic, resta=lote.TEMPO_MINIMO_EM_SEGUNDOS - 1)["envio"] == "parou_no_tempo"
+    assert not anthropic.pedidos
+
+
+def test_a_entrada_da_funcao_manda_o_evento_de_prova_para_a_prova_do_lote():
+    assert leitura.OP_DA_PROVA_DO_LOTE == "prova_do_lote" == PROVA["op"]
+    entrada = inspect.getsource(leitura.handler)
+    assert 'elif ev.get("op") == OP_DA_PROVA_DO_LOTE:' in entrada and "segunda_em_lote.prova(ev, cfg," in entrada
+    # A colheita do lote de prova não tem caminho para a função do banco.
+    colheita = inspect.getsource(lote.colhe)
+    assert "range(0, 0 if prova else len(itens)" in colheita
+    assert lote.PASTA_DA_PROVA.startswith("modelo/entrada/leitura-diaria/") and lote.PASTA_DA_PROVA != ensaio.PASTA
