@@ -461,3 +461,15 @@ soma em `direto_no_dia`. A passada à mão não gasta os US$ 2,00 do relógio, e
 relógio mais o teto próprio da passada à mão (as passadas à mão do mesmo dia somam no mesmo gasto, então vale o maior
 teto usado, até US$ 45,00). O evento `{"op": "segunda_leitura"}` sem teto próprio soma no gasto do relógio.
 
+A segunda leitura do relógio vai pelo lote da Anthropic (`carga_mapa/segunda_em_lote.py`). O relógio de hora em hora
+envia as dúvidas da fila num lote e colhe as respostas numa rodada seguinte, quando o lote acabou. O resumo da
+rodada, no campo `segunda_leitura` do log da função, diz `lotes_enviados`, `lotes_colhidos`, `lotes_pendentes` e
+`lotes_abandonados`, e a colheita traz `custo_medido_em_dolares`, `custo_medido_por_duvida_em_dolares` e
+`pares_que_leram_do_cache`. O lote pendente fica em `modelo/entrada/leitura-diaria/segunda_leitura_em_lote.json` no
+bucket, no campo `lote` (com o id `msgbatch_...`). O envio que ficou sem resposta fica no campo `enviando`, e a
+rodada seguinte procura o lote dele na lista da Anthropic antes de enviar outro. O custo reservado de cada lote soma
+em `relogio_no_dia`, e o que o lote custou de fato não devolve nada ao teto do dia. O erro do lote (envio recusado,
+consulta que falha, lote deixado depois de 30 horas) sobe como erro da função e liga o alarme dela. Não há evento
+para enviar ou colher o lote à mão: a chamada à mão continua sendo `{"op": "segunda_leitura"}`, direta, e ela não
+lê o par que está num lote pendente.
+

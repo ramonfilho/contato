@@ -2,6 +2,20 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch leitura-diaria-em-lote)
+
+- A segunda leitura das dúvidas na rodada do relógio (Claude Fable 5.2, função `carga-mapa-leitura-do-modelo`) saiu
+  da chamada direta e foi para o lote da Anthropic, com o critério em cache (`carga_mapa/segunda_em_lote.py`). O
+  relógio envia o lote numa rodada e colhe numa rodada seguinte. A fila, o teto de US$ 2,00 por dia contado no custo
+  reservado, o contador `relogio_no_dia` e a gravação pela `classificacoes.gravar_do_modelo_forte` não mudaram.
+- O pedido expirado ou com erro deixa a dúvida na fila, o envio sem resposta é procurado na lista dos lotes antes de
+  outro envio, e o lote que não se deixa colher em 30 horas é deixado, com erro para o alarme. O resumo da rodada diz
+  lotes enviados, colhidos, pendentes e abandonados.
+- A chamada à mão `{"op": "segunda_leitura"}` continua direta e não lê o par que está num lote pendente.
+- A imagem das funções da carga leva o módulo novo (linha COPY do alvo `laco` do `carga_mapa/Dockerfile`).
+- Testes sem rede em `tests/test_segunda_em_lote.py`. Os testes da rodada do relógio que estavam em
+  `tests/test_segunda_leitura.py` foram reescritos lá, para o lote.
+
 ## Sem tag, 14/12/2026 (branch imagem-leva-o-ensaio-2026-12-14)
 
 - A imagem das funções Lambda da carga passou a levar o `carga_mapa/ensaio_em_lote.py` (linha COPY do alvo `laco`
