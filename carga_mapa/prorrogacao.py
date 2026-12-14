@@ -326,11 +326,20 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
             duvidas_do_dia = duvidas.rodar(
                 banco._pedir, armazem.ArmazemS3(os.environ["CARGA_BALDE"]),  # noqa: SLF001
                 duvidas.agora_em_texto(evento.agora_brasilia()),
-                lambda: True if restante is None else restante() > duvidas.MARGEM_MS, duvidas.avisador())
+                lambda: True if restante is None else restante() > duvidas.MARGEM_MS, duvidas.avisador(),
+                **duvidas.planilha_do_ambiente(boto3.client))
             duvidas.conferir_recusas(duvidas_do_dia)
         except Exception as erro:  # noqa: BLE001 - as conferências rodam mesmo assim, e o erro sobe no fim
             falha_das_duvidas = erro
             duvidas_do_dia = {**(duvidas_do_dia or {}), "erro": f"{type(erro).__name__}: {erro}"[:300]}
+    # O evento {"op": "duvidas"} (14/12/2026) roda só a parte das dúvidas, sem pedido nenhum ao Portal: serve para a
+    # resposta digitada na planilha entrar no banco na hora, sem esperar a rodada das 08:45.
+    if isinstance(evento_aws, dict) and evento_aws.get("op") == "duvidas":
+        print(json.dumps({"conferencia": "so_as_duvidas", "duvidas_da_classificacao": duvidas_do_dia},
+                         ensure_ascii=False), flush=True)
+        if falha_das_duvidas is not None:
+            raise falha_das_duvidas
+        return {"duvidas_da_classificacao": duvidas_do_dia}
     # As compras abertas vêm primeiro e são poucas (18 em 10/12/2026). Elas só usam o tempo acima de MARGEM_COMPRAS_MS,
     # para a conferência de prorrogação ficar com o resto, e a falha delas não impede a prorrogação: o erro sobe no fim,
     # depois do resumo no log, e conta no alarme da função.

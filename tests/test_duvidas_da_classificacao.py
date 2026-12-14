@@ -2,15 +2,21 @@
 e carga_mapa/duvidas.py). O banco é o Postgres de teste, e o bucket é uma pasta."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import re
 import sys
 import types
+import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
 
 from carga_mapa import armazem as arm
 from carga_mapa import duvidas as rodada
+from carga_mapa import planilha_das_duvidas as pl
 from carga_mapa import prorrogacao as funcao_das_0515
 from contato import classificacao_do_contrato, criterio_da_classificacao, db
 from contato import duvidas_da_classificacao as duvidas
@@ -207,7 +213,8 @@ def test_a_rodada_grava_os_lotes_do_dia_e_o_indice_com_o_criterio(con, tmp_path,
     assert resumo["saida"] == {"duvidas_abertas_no_banco": 2, "duvidas_nos_lotes": 2, "lotes": 2, "incompleta": False,
                                "lotes_na_pasta_do_dia": 2, "devolvidas_como_duvida": 0, "versao_do_criterio": VERSAO,
                                "esperam_o_modelo_forte": 0,
-                               "aviso": {"enviado": False, "motivo": "sem o tópico em CARGA_TOPICO_DAS_DUVIDAS"}}
+                               "planilha": {"atualizada": False},
+                               "aviso": {"enviado": False, "motivo": "a planilha não foi atualizada nesta rodada"}}
     assert resumo["volta"]["arquivos"] == 0
     indice = _indice(tmp_path)
     assert indice == json.loads((tmp_path / rodada.PASTA / "abertas" / "dt=2026-12-13" / "INDICE.json").read_text("utf-8"))
@@ -547,7 +554,7 @@ def test_ponta_a_ponta_a_duvida_sai_para_o_bucket_a_pessoa_responde_pelo_indice_
     assert "parcial" not in recibo and len(recibo["anteriores"]) == 2
     assert volta["saida"] == {"duvidas_abertas_no_banco": 0, "duvidas_nos_lotes": 0, "lotes": 0, "lotes_na_pasta_do_dia": 0,
                               "devolvidas_como_duvida": 1, "incompleta": False, "versao_do_criterio": VERSAO,
-                              "esperam_o_modelo_forte": 0,
+                              "esperam_o_modelo_forte": 0, "planilha": {"atualizada": False},
                               "aviso": {"enviado": False, "motivo": "sem dúvida aberta"}}
     # No terceiro dia o arquivo já tem recibo e nada muda.
     terceira = rodada.rodar(pedir, armazem, "2026-12-15T08:45:00-03:00")
@@ -560,23 +567,6 @@ def test_ponta_a_ponta_a_duvida_sai_para_o_bucket_a_pessoa_responde_pelo_indice_
 # e-mail: quem recebe a mensagem é uma lista local, e o SNS é um dublê.
 
 
-def test_com_duvida_aberta_a_rodada_manda_um_email_com_a_lista_o_lugar_do_arquivo_e_como_responder(con, tmp_path):
-    enviados = []
-    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA,
-                          avisar=lambda assunto, corpo: enviados.append((assunto, corpo)))
-    assert resumo["saida"]["aviso"] == {"enviado": True, "assunto": "Duvidas da classificacao: 2 abertas em 2026-12-13",
-                                        "duvidas_no_email": 2, "lista_inteira": True}
-    (assunto, corpo), = enviados
-    assert assunto.isascii() and len(assunto) <= 100  # o assunto do SNS só aceita ASCII, até 100 caracteres
-    assert corpo.startswith("2 dúvida(s) da classificação dos contratos esperam uma pessoa (rodada de 2026-12-13).")
-    assert rodada.COMO_RESPONDER in corpo and "responder a este e-mail não grava nada" in corpo
-    assert f"{rodada.PASTA}/abertas/dt=2026-12-13/" in corpo and "docs/runbook.md" in corpo
-    for chave in CHAVES[:2]:
-        assert f"id: ouvidoria|ouvidoria|{chave}" in corpo
-    assert "PREFEITURA 1" in corpo and "o modelo achou:" in corpo and "ATENÇÃO" not in corpo
-    rodada.conferir_recusas(resumo)
-
-
 def test_sem_duvida_aberta_nao_sai_email(tmp_path):
     enviados = []
     vazio = lambda pedido: {"duvidas": [], "total": 0, "versao_do_criterio": VERSAO,  # noqa: E731
@@ -584,40 +574,6 @@ def test_sem_duvida_aberta_nao_sai_email(tmp_path):
     saida = rodada.publicar_abertas(vazio, arm.ArmazemPasta(tmp_path), "2026-12-13", avisar=enviados.append)
     assert enviados == [] and saida["aviso"] == {"enviado": False, "motivo": "sem dúvida aberta"}
     rodada.conferir_recusas({"volta": {"recusados": []}, "saida": saida})
-
-
-def test_a_lista_que_nao_cabe_no_email_sai_cortada_e_o_email_diz_isso_com_a_contagem(con, tmp_path, monkeypatch):
-    # O limite do teste é o tamanho exato em que só a primeira dúvida cabe, medido no e-mail inteiro.
-    cheio = []
-    rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path / "cheio"), HORA,
-                 avisar=lambda assunto, corpo: cheio.append(corpo))
-    cabeca, lista = cheio[0].split("As dúvidas:\n\n")
-    primeira = lista.split("\n2. ")[0]
-    monkeypatch.setattr(rodada, "LIMITE_DO_AVISO", len(cabeca.encode("utf-8")) + 600 + len(primeira.encode("utf-8")) + 1)
-    enviados = []
-    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA,
-                          avisar=lambda assunto, corpo: enviados.append(corpo))
-    aviso = resumo["saida"]["aviso"]
-    assert aviso["enviado"] and aviso["duvidas_no_email"] == 1 and aviso["lista_inteira"] is False
-    assert "ATENÇÃO: este e-mail traz só as primeiras 1 das 2 dúvidas" in enviados[0]
-    assert "As outras estão nos arquivos acima" in enviados[0]
-    assert f"id: ouvidoria|ouvidoria|{CHAVES[0]}" in enviados[0] and f"|{CHAVES[1]}" not in enviados[0]
-    assert len(enviados[0].encode("utf-8")) <= rodada.LIMITE_DO_AVISO
-    # O arquivo continua com as duas: o corte é só do e-mail.
-    lote = (tmp_path / rodada.chave_do_lote("2026-12-13", 1)).read_text(encoding="utf-8").splitlines()
-    assert len(lote) == 2
-
-
-def test_o_email_que_nao_sai_entra_no_resumo_e_vira_erro_no_fim_da_rodada(con, tmp_path):
-    def cai(assunto, corpo):
-        raise RuntimeError("AuthorizationError: sem permissão de publicar")
-
-    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA, avisar=cai)
-    assert resumo["saida"]["aviso"] == {"enviado": False,
-                                        "erro": "RuntimeError: AuthorizationError: sem permissão de publicar"}
-    assert resumo["saida"]["lotes_na_pasta_do_dia"] == 1  # o arquivo ficou gravado mesmo sem o e-mail
-    with pytest.raises(rodada.AvisoNaoEnviado, match="2 dúvida"):
-        rodada.conferir_recusas(resumo)
 
 
 def test_o_avisador_publica_no_topico_do_ambiente_e_sem_topico_nao_existe():
@@ -648,3 +604,290 @@ def test_o_topico_das_duvidas_esta_no_terraform_sem_endereco_escrito_e_a_funcao_
     publica = (pasta.parents[1] / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
     assert "EMAIL_DAS_DUVIDAS: ${{ secrets.EMAIL_DAS_DUVIDAS }}" in publica
     assert '-var "email_das_duvidas=${EMAIL_DAS_DUVIDAS}"' in publica
+
+
+# ---------------------------------------------------------------- a volta pela planilha (14/12/2026)
+# Decisão do Ramon de 14/12/2026 às 09:01: "Quero link com arquivo xlsx no Google Sheets, em que é possível digitar a
+# classificação em uma linha na planilha." Nenhum teste fala com o Google: a API e o endereço do token são um dublê
+# que guarda as abas na memória, e a chave é montada aqui de dois primos conhecidos.
+
+ID_DA_PLANILHA = "planilha-de-teste"
+CABECALHO_DA_PESSOA = ["Nº", "Órgão", "Produto procurado", "Objeto do contrato", "O que o modelo achou",
+                       "Sua classificação", "Motivo (até 15 palavras)", "id", "versao_do_criterio", "fonte"]
+
+
+def _chave_de_teste() -> tuple[str, int, int]:
+    """Uma chave RSA de teste no envelope PKCS#8 em PEM, com o módulo e o expoente público para conferir a assinatura."""
+    p, q, e = 2**521 - 1, 2**607 - 1, 65537  # dois primos de Mersenne: a chave não abre nada fora deste teste
+    n, d = p * q, pow(e, -1, (p - 1) * (q - 1))
+
+    def der(tipo: int, conteudo: bytes) -> bytes:
+        tamanho = len(conteudo)
+        if tamanho < 128:
+            return bytes([tipo, tamanho]) + conteudo
+        em_bytes = tamanho.to_bytes((tamanho.bit_length() + 7) // 8, "big")
+        return bytes([tipo, 0x80 | len(em_bytes)]) + em_bytes + conteudo
+
+    def inteiro(valor: int) -> bytes:
+        return der(0x02, valor.to_bytes(valor.bit_length() // 8 + 1, "big"))
+
+    pkcs1 = der(0x30, b"".join(inteiro(valor) for valor in (0, n, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p))))
+    pkcs8 = der(0x30, inteiro(0) + der(0x30, bytes.fromhex("06092a864886f70d0101010500")) + der(0x04, pkcs1))
+    marca = "PRIVATE " + "KEY-----"  # em pedaços, para o arquivo não levar o cabeçalho de uma chave
+    return f"-----BEGIN {marca}\n{base64.encodebytes(pkcs8).decode()}-----END {marca}\n", n, e
+
+
+PEM_DE_TESTE, MODULO_DE_TESTE, EXPOENTE_DE_TESTE = _chave_de_teste()
+
+
+class _GoogleDeMentira:
+    """A API do Google Sheets e o endereço do token: as abas ficam na memória, e cada pedido é anotado."""
+
+    def __init__(self, abas: dict | None = None, codigo_de_erro: int | None = None, grade: int = 1000) -> None:
+        self.abas = {titulo: [list(linha) for linha in linhas] for titulo, linhas in (abas or {}).items()}
+        self.pedidos, self.mudancas, self.codigo_de_erro, self.grade, self.pedido_de_token = [], [], codigo_de_erro, grade, ""
+
+    def __call__(self, metodo: str, url: str, cabecalhos: dict, corpo: bytes | None) -> dict:
+        self.pedidos.append((metodo, url))
+        if url == pl.ENDERECO_DO_TOKEN:
+            self.pedido_de_token = urllib.parse.parse_qs(corpo.decode("ascii"))["assertion"][0]
+            return {"access_token": "token-de-teste", "expires_in": 3600}
+        assert cabecalhos["Authorization"] == "Bearer token-de-teste"
+        if self.codigo_de_erro:
+            raise urllib.error.HTTPError(url, self.codigo_de_erro, "recusado", None, None)
+        caminho = urllib.parse.unquote(url.removeprefix(f"{pl.API}/{ID_DA_PLANILHA}"))
+        dados = json.loads(corpo) if corpo else None
+        if caminho.startswith("?fields="):
+            return {"sheets": [{"properties": {"sheetId": numero, "title": titulo,
+                                               "gridProperties": {"rowCount": max(self.grade, len(linhas))}}}
+                               for numero, (titulo, linhas) in enumerate(self.abas.items())]}
+        if caminho == ":batchUpdate":
+            for pedido in dados["requests"]:
+                if "addSheet" in pedido:
+                    self.abas[pedido["addSheet"]["properties"]["title"]] = []
+                if "appendDimension" in pedido:
+                    self.grade += pedido["appendDimension"]["length"]
+                self.mudancas.append(pedido)
+            return {}
+        casou = re.match(r"/values/'(.+)'!A(\d+)(?::J(\d*))?(:append|:clear)?(\?.*)?$", caminho)
+        linhas, inicio, acao = self.abas[casou.group(1)], int(casou.group(2)), casou.group(4)
+        if metodo == "GET":
+            return {"values": [list(linha) for linha in linhas]} if linhas else {}
+        if acao == ":append":
+            assert "valueInputOption=RAW" in caminho
+            linhas.extend(dados["values"])
+        elif acao == ":clear":
+            assert int(casou.group(3)) <= self.grade  # limpar além da grade é erro na API de verdade
+            del linhas[inicio - 1:]
+        else:
+            assert metodo == "PUT" and "valueInputOption=RAW" in caminho
+            assert inicio - 1 + len(dados["values"]) <= self.grade  # gravar além da grade é erro na API de verdade
+            linhas[inicio - 1:inicio - 1 + len(dados["values"])] = dados["values"]
+        return {}
+
+
+def _abertas_da_pessoa(*preenchido: tuple[str, str]) -> list[list]:
+    """A aba das abertas como a pessoa a deixou: uma linha por dúvida do banco de teste, com o que ela digitou. A linha
+    sem nada digitado vem curta, porque a API do Google corta as células vazias do fim."""
+    linhas = [CABECALHO_DA_PESSOA]
+    for numero, chave in enumerate(CHAVES[:2], start=1):
+        escolha, motivo = preenchido[numero - 1] if len(preenchido) >= numero else ("", "")
+        linhas.append([str(numero), f"PREFEITURA {numero}", "ouvidoria", "objeto do contrato",
+                       "licença (compra o sistema). objeto curto", escolha, motivo,
+                       f"ouvidoria|ouvidoria|{chave}", VERSAO, "pncp"])
+    return linhas
+
+
+def _planilha(google: _GoogleDeMentira) -> pl.Planilha:
+    conta = {"client_email": "robo@projeto-de-teste.iam.gserviceaccount.com", "private_key": PEM_DE_TESTE}
+    return pl.Planilha(conta, ID_DA_PLANILHA, http=google, relogio=lambda: 1_800_000_000)
+
+
+def _rodar_com_planilha(con, pasta: Path, google: _GoogleDeMentira, **mais) -> dict:
+    return rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(pasta), HORA, planilha=_planilha(google), **mais)
+
+
+def test_a_resposta_digitada_na_planilha_e_gravada_vai_para_as_respondidas_e_a_aba_fica_so_com_as_abertas(con, tmp_path):
+    google = _GoogleDeMentira({pl.ABA_ABERTAS: _abertas_da_pessoa(("licença", "licença de sistema de ouvidoria"))})
+    enviados = []
+    resumo = _rodar_com_planilha(con, tmp_path, google, avisar=lambda assunto, corpo: enviados.append((assunto, corpo)))
+    # a gravação é a da volta por arquivo: a origem da pessoa, o modelo "pessoa" e a categoria na régua da tabela
+    linha = _linha(con, CHAVES[0])
+    assert (linha["classificacao"], linha["em_duvida"], linha["classificada_por"], linha["origem"]) == (
+        "produto_nosso", 0, "pessoa", duvidas.ORIGEM_DA_PESSOA)
+    assert linha["motivo"] == "licença de sistema de ouvidoria" and _linha(con, CHAVES[1])["em_duvida"] == 1
+    assert resumo["planilha"] == {"respostas": 1, "gravadas": 1, "fora_da_tabela": 0, "sem_publicacao": 0,
+                                  "fora_da_lista": [], "recusadas": [], "avisos": []}
+    # o recibo guarda a resposta gravada e a linha da tabela como estava antes (a resposta do modelo)
+    recibo, = (tmp_path / rodada.PASTA / "recibos").glob("planilha_*.json")
+    guardado = json.loads(recibo.read_text(encoding="utf-8"))
+    assert guardado["origem"] == "planilha" and guardado["respostas"][0]["id"] == f"ouvidoria|ouvidoria|{CHAVES[0]}"
+    assert guardado["anteriores"][0]["classificada_por"] == "modelo-da-nuvem" and guardado["gravadas"] == 1
+    # a aba das respondidas foi criada com o cabeçalho e recebeu a linha com a data
+    assert google.abas[pl.ABA_RESPONDIDAS] == [
+        pl.CABECALHO_RESPONDIDAS,
+        ["1", "PREFEITURA 1", "objeto do contrato", "licença", "licença de sistema de ouvidoria", "13/12/2026 09:00"]]
+    # a aba das abertas foi regravada só com a dúvida que continua aberta, no formato das dez colunas
+    abertas = google.abas[pl.ABA_ABERTAS]
+    assert abertas[0] == pl.CABECALHO_ABERTAS and len(abertas) == 2 and resumo["saida"]["planilha"] == {
+        "atualizada": True, "linhas": 1}
+    assert abertas[1][:3] == [1, "PREFEITURA 2", "ouvidoria"] and abertas[1][5:] == [
+        "", "", f"ouvidoria|ouvidoria|{CHAVES[1]}", VERSAO, "pncp"]
+    assert abertas[1][4] == "fora (curso, outro assunto ou coincidência). objeto curto" and CPF not in abertas[1][3]
+    # a lista da coluna da pessoa e as três colunas escondidas são refeitas a cada regravação
+    lista, esconde = google.mudancas[-2]["setDataValidation"], google.mudancas[-1]["updateDimensionProperties"]
+    assert [valor["userEnteredValue"] for valor in lista["rule"]["condition"]["values"]] == [
+        "licença", "módulo", "serviço de pessoas", "curso", "coincidência", "outro", "continua dúvida"]
+    assert (lista["range"]["startColumnIndex"], lista["range"]["startRowIndex"]) == (5, 1)
+    assert (esconde["range"]["startIndex"], esconde["range"]["endIndex"]) == (7, 10)
+    # o e-mail é curto: a contagem, o link e como responder, sem caminho de arquivo nem lista das dúvidas
+    (assunto, corpo), = enviados
+    assert assunto == "Duvidas da classificacao: 1 para responder" and assunto.isascii()
+    assert corpo.startswith("1 dúvida da classificação dos contratos espera a sua resposta.")
+    assert f"https://docs.google.com/spreadsheets/d/{ID_DA_PLANILHA}/edit" in corpo and len(corpo) < 500
+    assert not any(proibido in corpo for proibido in ("s3://", "jsonl", "estado/", CHAVES[1], "PREFEITURA"))
+    assert resumo["saida"]["aviso"] == {"enviado": True, "assunto": assunto}
+    rodada.conferir_recusas(resumo)
+    # a rodada seguinte não acha nada preenchido e não grava de novo
+    de_novo = _rodar_com_planilha(con, tmp_path, google)
+    assert de_novo["planilha"]["respostas"] == 0 and len(google.abas[pl.ABA_RESPONDIDAS]) == 2
+
+
+def test_continua_duvida_grava_a_linha_em_duvida_com_a_categoria_que_o_modelo_achou_e_tira_da_aba(con, tmp_path):
+    google = _GoogleDeMentira({pl.ABA_ABERTAS: _abertas_da_pessoa(("", ""), ("Continua duvida", "o objeto não diz"))})
+    resumo = _rodar_com_planilha(con, tmp_path, google)
+    linha = _linha(con, CHAVES[1])
+    assert (linha["classificacao"], linha["em_duvida"], linha["origem"]) == ("produto_nosso", 1, duvidas.ORIGEM_DA_PESSOA)
+    assert resumo["planilha"]["gravadas"] == 1 and resumo["saida"]["devolvidas_como_duvida"] == 1
+    assert google.abas[pl.ABA_RESPONDIDAS][1][3:] == ["continua dúvida", "o objeto não diz", "13/12/2026 09:00"]
+    assert [linha[7] for linha in google.abas[pl.ABA_ABERTAS][1:]] == [f"ouvidoria|ouvidoria|{CHAVES[0]}"]
+
+
+def test_o_valor_fora_da_lista_nao_e_gravado_fica_na_aba_e_entra_no_aviso_do_resumo(con, tmp_path):
+    google = _GoogleDeMentira({pl.ABA_ABERTAS: _abertas_da_pessoa(("talvez", "não sei"), (" Servico  de pessoas", ""))})
+    resumo = _rodar_com_planilha(con, tmp_path, google)
+    assert resumo["planilha"]["fora_da_lista"] == [{"linha": 2, "valor": "talvez"}]
+    assert resumo["planilha"]["avisos"] == [
+        "1 linha(s) com classificação fora da lista não foram gravadas e continuam na aba das abertas"]
+    assert _linha(con, CHAVES[0])["classificada_por"] == "modelo-da-nuvem"  # a linha fora da lista não mexeu no banco
+    # a outra linha, digitada sem acento e com espaço a mais, é da lista e foi gravada
+    assert (_linha(con, CHAVES[1])["classificacao"], resumo["planilha"]["gravadas"]) == ("servico_de_pessoas", 1)
+    # a aba regravada devolve à linha o que a pessoa digitou, para ela corrigir
+    abertas = google.abas[pl.ABA_ABERTAS]
+    assert len(abertas) == 2 and abertas[1][5:8] == ["talvez", "não sei", f"ouvidoria|ouvidoria|{CHAVES[0]}"]
+    rodada.conferir_recusas(resumo)
+
+
+def test_sem_o_parametro_da_chave_a_rodada_nao_cai_e_segue_com_os_lotes_e_os_arquivos(funcao, monkeypatch, con, tmp_path):
+    class ParameterNotFound(Exception):
+        pass
+
+    class Ssm:
+        def get_parameter(self, **pedido):
+            raise ParameterNotFound("o valor do erro nunca vai para o aviso")
+
+    ambiente = {"CARGA_PLANILHA_DAS_DUVIDAS": ID_DA_PLANILHA, "CARGA_PARAMETRO_DA_PLANILHA": "/contato/venda/chave"}
+    planilha, aviso = pl.do_ambiente(ambiente, Ssm)
+    assert planilha is None and aviso == "sem a planilha: o parâmetro /contato/venda/chave não foi lido (ParameterNotFound)"
+    assert pl.do_ambiente({}, Ssm)[1].startswith("sem a planilha: faltam CARGA_PLANILHA_DAS_DUVIDAS")
+
+    class SsmComLixo:
+        def get_parameter(self, **pedido):
+            assert pedido == {"Name": "/contato/venda/chave", "WithDecryption": True}
+            return {"Parameter": {"Value": "isto não é JSON"}}
+
+    assert pl.do_ambiente(ambiente, SsmComLixo) == (
+        None, "sem a planilha: o parâmetro /contato/venda/chave não é o JSON da conta de serviço")
+    # a rodada com dúvida aberta e sem a planilha: os lotes saem, a resposta por arquivo entra, e o e-mail não sai
+    _por_resposta(tmp_path, "respostas.jsonl", [resposta(CHAVES[0])])
+    enviados = []
+    resumo = rodada.rodar(pedir_ao_banco(con), arm.ArmazemPasta(tmp_path), HORA, avisar=enviados.append, sem_planilha=aviso)
+    assert resumo["planilha"] == {"avisos": [aviso]} and resumo["volta"]["gravadas"] == 1
+    assert resumo["saida"]["lotes_na_pasta_do_dia"] == 1 and enviados == []
+    assert resumo["saida"]["aviso"] == {"enviado": False, "motivo": "a planilha não foi atualizada nesta rodada"}
+    rodada.conferir_recusas(resumo)
+    # a função inteira, com o parâmetro ausente no cofre, termina sem erro e põe o aviso no resumo
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda nome: Ssm() if nome == "ssm" else None))
+    for nome, valor in {**ambiente, "CARGA_DUVIDAS_LIGADAS": "1"}.items():
+        monkeypatch.setenv(nome, valor)
+    assert funcao_das_0515.handler({}, None)["duvidas_da_classificacao"]["planilha"] == {"avisos": [aviso]}
+
+
+def test_a_planilha_que_nao_responde_vira_aviso_e_a_rodada_segue(con, tmp_path):
+    google = _GoogleDeMentira({pl.ABA_ABERTAS: _abertas_da_pessoa(("licença", ""))}, codigo_de_erro=403)
+    enviados = []
+    resumo = _rodar_com_planilha(con, tmp_path, google, avisar=enviados.append)
+    assert resumo["planilha"] == {"avisos": [
+        "a planilha não foi lida, e a rodada seguiu sem ela: a leitura das abas recebeu o código 403"]}
+    assert resumo["saida"]["planilha"] == {"atualizada": False} and resumo["saida"]["lotes_na_pasta_do_dia"] == 1
+    assert enviados == [] and _linha(con, CHAVES[0])["classificada_por"] == "modelo-da-nuvem"
+    assert "token-de-teste" not in json.dumps(resumo) and "PRIVATE" not in json.dumps(resumo)
+    rodada.conferir_recusas(resumo)
+
+
+def test_a_resposta_que_a_gravacao_recusa_fica_na_aba_e_o_erro_sobe_no_fim(con, tmp_path):
+    abertas = _abertas_da_pessoa(("módulo", "parte de um pacote"))
+    abertas[1][8] = "1999-01-01"  # uma versão do critério que não existe
+    google = _GoogleDeMentira({pl.ABA_ABERTAS: abertas})
+    resumo = _rodar_com_planilha(con, tmp_path, google)
+    assert resumo["planilha"]["recusadas"][0]["respostas"] == 1 and resumo["planilha"]["gravadas"] == 0
+    assert google.abas[pl.ABA_ABERTAS][1][5:7] == ["módulo", "parte de um pacote"]
+    assert pl.ABA_RESPONDIDAS not in google.abas or len(google.abas[pl.ABA_RESPONDIDAS]) == 1
+    with pytest.raises(rodada.RespostaRecusada, match="1 resposta\\(s\\) da planilha"):
+        rodada.conferir_recusas(resumo)
+
+
+def test_a_aba_que_falta_e_criada_e_a_grade_curta_ganha_linhas_antes_da_gravacao(con, tmp_path):
+    google = _GoogleDeMentira(grade=2)  # a planilha sem aba nenhuma e com a grade menor que a lista
+    resumo = _rodar_com_planilha(con, tmp_path, google)
+    assert resumo["saida"]["planilha"] == {"atualizada": True, "linhas": 2}
+    assert [linha[0] for linha in google.abas[pl.ABA_ABERTAS]] == ["Nº", 1, 2]
+    assert google.abas[pl.ABA_RESPONDIDAS] == [pl.CABECALHO_RESPONDIDAS]
+    assert any("appendDimension" in pedido for pedido in google.mudancas)
+
+
+def test_o_pedido_de_token_e_assinado_com_a_chave_da_conta_e_so_pede_o_escopo_das_planilhas():
+    google = _GoogleDeMentira()
+    _planilha(google).abas()
+    cabeca, corpo, assinatura = google.pedido_de_token.split(".")
+    aberto = lambda parte: base64.urlsafe_b64decode(parte + "=" * (-len(parte) % 4))  # noqa: E731
+    assert json.loads(aberto(cabeca)) == {"alg": "RS256", "typ": "JWT"}
+    assert json.loads(aberto(corpo)) == {
+        "iss": "robo@projeto-de-teste.iam.gserviceaccount.com", "scope": "https://www.googleapis.com/auth/spreadsheets",
+        "aud": "https://oauth2.googleapis.com/token", "iat": 1_800_000_000, "exp": 1_800_003_600}
+    # a conferência com a chave pública: a assinatura aberta é o bloco PKCS#1 v1.5 com o SHA-256 do que foi assinado
+    tamanho = (MODULO_DE_TESTE.bit_length() + 7) // 8
+    bloco = pow(int.from_bytes(aberto(assinatura), "big"), EXPOENTE_DE_TESTE, MODULO_DE_TESTE).to_bytes(tamanho, "big")
+    assert bloco.startswith(b"\x00\x01\xff") and bloco.endswith(hashlib.sha256(f"{cabeca}.{corpo}".encode()).digest())
+    with pytest.raises(pl.ErroDaPlanilha, match="não é uma chave RSA"):
+        pl.chave_rsa("isto não é uma chave")
+
+
+def test_o_evento_so_das_duvidas_nao_faz_pedido_ao_portal(funcao, monkeypatch, capsys):
+    monkeypatch.setenv("CARGA_DUVIDAS_LIGADAS", "1")
+    resumo = funcao_das_0515.handler({"op": "duvidas"}, None)
+    assert [pedido["op"] for pedido in _BancoDeTeste.pedidos] == ["classificacoes.duvidas_abertas"]
+    assert set(resumo) == {"duvidas_da_classificacao"} and resumo["duvidas_da_classificacao"]["saida"]["lotes"] == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["conferencia"] == "so_as_duvidas"
+    _BancoDeTeste.falha_nas_duvidas = True
+    with pytest.raises(RuntimeError, match="recusou"):
+        funcao_das_0515.handler({"op": "duvidas"}, None)
+
+
+def test_a_planilha_vai_na_imagem_e_o_terraform_so_da_a_leitura_do_parametro():
+    pasta = RAIZ / "carga_mapa"
+    assert "planilha_das_duvidas.py" in (pasta / "Dockerfile").read_text(encoding="utf-8").splitlines()[11]
+    variaveis = (pasta / "terraform" / "duvidas.tf").read_text(encoding="utf-8")
+    assert 'default     = "/contato/venda/google_planilhas_conta_de_servico"' in variaveis
+    assert 'variable "planilha_das_duvidas"' in variaveis and "aws_ssm_parameter" not in variaveis
+    funcao_tf = (pasta / "terraform" / "prorrogacao.tf").read_text(encoding="utf-8")
+    assert "CARGA_PLANILHA_DAS_DUVIDAS  = var.planilha_das_duvidas" in funcao_tf
+    assert "CARGA_PARAMETRO_DA_PLANILHA = var.parametro_da_planilha_das_duvidas" in funcao_tf
+    regra = (pasta / "terraform" / "laco.tf").read_text(encoding="utf-8").split(
+        'sid       = "LeAChaveDaPlanilhaDasDuvidas"')[1].split("}\n")[0]
+    assert 'actions   = ["ssm:GetParameter"]' in regra
+    assert "parameter${var.parametro_da_planilha_das_duvidas}" in regra
+    # o código não leva o id da planilha nem biblioteca de fora: só a biblioteca padrão
+    codigo = (pasta / "planilha_das_duvidas.py").read_text(encoding="utf-8")
+    assert "1nIjxY" not in codigo and "import boto3" not in codigo and "google.oauth2" not in codigo
+

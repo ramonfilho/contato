@@ -53,6 +53,14 @@ data "aws_iam_policy_document" "laco" {
     resources = [aws_sns_topic.duvidas.arn]
   }
 
+  # A chave da conta de serviço do Google da planilha das dúvidas (duvidas.tf, 14/12/2026): só a leitura deste
+  # parâmetro cifrado, que a rodada das dúvidas faz em tempo de execução. O valor é gravado fora do Terraform.
+  statement {
+    sid       = "LeAChaveDaPlanilhaDasDuvidas"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.parametro_da_planilha_das_duvidas}"]
+  }
+
   # A gravação da compra: só a chamada à Lambda banco do contato, que tem a lista fechada de operações no RDS.
   dynamic "statement" {
     for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]

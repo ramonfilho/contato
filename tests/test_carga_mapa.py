@@ -863,8 +863,11 @@ def test_terraform_nasce_com_o_laco_de_15_minutos_e_log_de_14_dias():
     principal = "".join(p.read_text(encoding="utf-8") for p in sorted((PASTA / "terraform").glob("*.tf")))
     assert set(re.findall(r"retention_in_days\s*=\s*(\S+)", principal)) == {"var.dias_de_log"}
     assert re.search(r'variable "dias_de_log" \{[^}]*default\s*=\s*14\b', variaveis, re.DOTALL)
+    # Desde 14/12/2026 a palavra google aparece num lugar só, o nome do parâmetro cifrado com a chave da planilha das
+    # dúvidas (duvidas.tf). O que continua proibido é recurso ou provedor do Google no Terraform.
+    sem_o_parametro = principal.replace("/contato/venda/google_planilhas_conta_de_servico", "")
     for proibido in ("aws_nat_gateway", "aws_eks_cluster", "aws_mwaa_environment", "aws_msk", "google"):
-        assert proibido not in principal
+        assert proibido not in sem_o_parametro
 
 
 def test_glue_da_receita_usa_a_versao_do_pyspark_local_e_o_minimo_de_trabalhadores():
