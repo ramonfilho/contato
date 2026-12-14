@@ -584,6 +584,7 @@ classificação.
 | A primeira passada no estoque das dúvidas, com o teto do dia aprovado de até US$ 45,00 | `{"op": "segunda_leitura", "teto_desta_rodada_em_dolares": 45}` |
 | Manda ao lote da Anthropic até 100 dúvidas que o modelo forte já leu, para o Claude Opus 5.5 reler com o critério em cache, sem gravar no banco, com teto de US$ 1,50 por dia | `{"op": "ensaio_em_lote", "pedido": "enviar"}` |
 | Pergunta pelo lote do ensaio e, quando ele acaba, grava o resultado em `modelo/entrada/leitura-diaria/ensaio_em_lote/` no bucket | `{"op": "ensaio_em_lote", "pedido": "colher"}` |
+| Envia um lote de prova da segunda leitura em lote, com 5 dúvidas que o modelo forte já leu. A rodada seguinte do relógio colhe sem gravar no banco | `{"op": "prova_do_lote"}` |
 
 A função tem 5 minutos por chamada, e a segunda leitura para sozinha quando o tempo acaba (`parou_no_tempo`). Repita
 o mesmo evento até a resposta trazer `"leitura": "leu"` e `pares_que_ficaram_na_rodada` igual a 0. O gasto do dia é
@@ -626,4 +627,19 @@ reservado no mesmo `relogio_no_dia`. A primeira chamada envia o lote (com 5 dúv
 uma chamada depois que o lote acabou colhe. Use `--cli-read-timeout 330`, para a linha de comando não repetir o
 pedido sozinha, e não chame nos minutos da rodada do relógio: duas rodadas ao mesmo tempo podem ler o estado sem
 lote e enviar cada uma o seu.
+
+O lote de prova. Com a fila vazia não há o que enviar, e o evento `{"op": "prova_do_lote"}` existe para conferir na
+nuvem um envio e uma colheita de verdade. Ele pega 5 dúvidas que o modelo forte já leu (a operação
+`classificacoes.lidas_pelo_modelo_forte` da função do banco, que só lê) e envia pelo envio de todo dia: o Fable 5.2,
+o critério em cache e o custo máximo somado no `relogio_no_dia`, perto de US$ 0,19 reservados dos US$ 2,00 do dia. O
+custo esperado é de US$ 0,045 (5 x US$ 0,009051), perto de 25 centavos de real. A resposta traz `"prova": true`,
+`"envio": "enviado"` e o id do lote. A rodada seguinte do relógio (ou o evento `{"op": "roda"}` chamado à mão) colhe
+o lote quando ele acabou. Na colheita do lote de prova a função do banco não é chamada: nenhuma resposta é gravada, a
+classificação que vale não muda e nada novo vai para a planilha das 08:45 nem para o e-mail. O campo `colhido` do
+resumo traz `"prova": true`, `"gravou_no_banco": false`, `respostas_lidas`, `pares_que_leram_do_cache`,
+`custo_medido_por_duvida_em_dolares` e o caminho do arquivo com uma linha por par, em
+`modelo/entrada/leitura-diaria/prova_do_lote/resultado_<id do lote>.json`. Com um lote pendente a prova responde
+`"envio": "lote_pendente"` e não envia nada, e com o teto do dia gasto ela responde `parou_no_teto`. Enquanto o lote
+de prova está pendente, as dúvidas de verdade esperam a rodada que o colhe. Não chame nos minutos da rodada do
+relógio, pelo mesmo motivo do parágrafo acima.
 
