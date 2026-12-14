@@ -439,6 +439,10 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   milhão de tokens de entrada e de saída, no modo direto pela rota `anthropic`) cada par que ficou em dúvida, uma vez
   por versão do critério. Na rodada do relógio ela roda depois da leitura diária, no tempo que sobra, com teto de
   US$ 2,00 por dia somado antes de cada chamada. A chamada à mão aceita um teto próprio para o dia de até US$ 45,00.
+  Desde 14/12/2026 são dois gastos do dia no arquivo de estado `segunda_leitura.json`: a chamada sem teto próprio (a
+  do relógio) soma em `relogio_no_dia`, e a chamada com teto próprio soma em `direto_no_dia`. A passada à mão não
+  gasta os US$ 2,00 do relógio, e o gasto máximo de um dia é US$ 2,00 do relógio mais o teto próprio da passada à mão.
+  O campo que ainda não existe no estado vale zero.
   O que o modelo forte decide entra no banco com o nome dele e a origem `modelo_forte`, e o que ele também devolve como
   dúvida continua dúvida e é o que chega à pessoa. As operações são `classificacoes.duvidas_para_o_modelo_forte` e
   `classificacoes.gravar_do_modelo_forte`, e o ensaio com `"leitura": "segunda"` relê as dúvidas sem gravar e conta

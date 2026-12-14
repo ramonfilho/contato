@@ -2,6 +2,13 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch contador-do-relogio-2026-12-14)
+
+- A segunda leitura (Claude Fable 5.2) passou a ter dois gastos do dia no arquivo de estado dela. O relógio soma em
+  `relogio_no_dia`, contra o teto de US$ 2,00, e a passada à mão com teto próprio soma em `direto_no_dia`, contra o
+  teto dela. Em 14/12/2026 a passada à mão com teto de US$ 45,00 somou US$ 24,07 no gasto único do dia, e o relógio
+  das 08:05 leu 0 pares. O gasto máximo de um dia é US$ 2,00 do relógio mais o teto próprio da passada à mão.
+
 ## Sem tag, 13/12/2026 (branch conserto-cartao-1-2026-12-13)
 
 - O alarme da leitura pelo modelo e o da conferência de prorrogação passaram a olhar 1 hora em vez de 24. Com a janela
