@@ -436,6 +436,53 @@ gh secret set EMAIL_DAS_DUVIDAS --repo ramonfilho/contato
 O valor é digitado no Terminal e não aparece em arquivo nem em log. A publicação seguinte troca a inscrição do tópico,
 e a pessoa nova recebe o e-mail de confirmação da AWS.
 
+### A aba "Órgãos com potencial"
+
+Desde 14/12/2026 a mesma planilha tem a aba "Órgãos com potencial", que a rotina das 08:45 reescreve inteira todo dia,
+depois das dúvidas. Cada linha é um órgão que ainda não tem algum sistema nosso, em ordem de estado, município e órgão:
+
+| Coluna | O que traz |
+|---|---|
+| Órgão | A razão social do órgão no mapa. |
+| Tipo | Prefeitura, Câmara ou Outro, com o tipo do mapa entre parênteses (serviço de água e esgoto, instituto de previdência, consórcio, associação de municípios). |
+| Município e Estado | A cidade do órgão e a sigla do estado. |
+| Sistemas que ainda não tem | Os produtos vendidos ao tipo do órgão que ele não tem, pelo nome do catálogo, separados por " \| ". O órgão sem contrato nenhum traz todos. |
+| Contrato vencido | Entre os sistemas que faltam, os que o órgão já contratou e o contrato acabou. |
+| Vence em até 120 dias | Entre os sistemas que faltam, os que têm contrato acabando em até 120 dias. |
+| Em dúvida | Entre os sistemas que faltam, os que têm contrato ainda não lido ou lido com dúvida. |
+
+A aba é só de leitura. O programa nunca lê o que está nela, então o que for digitado ali não chega ao banco e some na
+rodada seguinte. Para anotar alguma coisa sobre um órgão, use outra aba ou outra planilha. O sistema com compra aberta
+aparece só na coluna "Sistemas que ainda não tem".
+
+Para reescrever a aba na hora, sem esperar as 08:45 e sem nenhum pedido ao Portal:
+
+```bash
+aws lambda invoke --function-name carga-mapa-conferencia-prorrogacao --cli-binary-format raw-in-base64-out \
+  --payload '{"op": "orgaos"}' /dev/stdout
+```
+
+O resumo traz o campo `orgaos_com_potencial`, com `atualizada`, `linhas` (quantos órgãos a aba tem), `paginas` (quantos
+pedidos a função fez ao banco) e `orgaos_do_mapa_lidos`.
+
+**A aba não foi atualizada.** A falha da aba não para as dúvidas nem as conferências: a função roda tudo, o resumo diz o
+motivo em `orgaos_com_potencial.erro` e a função termina com o erro `AbaDosOrgaosNaoEscrita`, que dispara o alarme
+`carga-mapa-conferencia-prorrogacao-com-erro`. As causas:
+
+1. "sem a planilha", "recebeu o código 403" ou "recebeu o código 404": são as três causas da seção "A planilha não foi
+   atualizada", acima, com o mesmo conserto.
+2. "a lista dos órgãos veio incompleta ou faltou tempo para gravar": a função não leu todas as páginas no tempo
+   reservado (do segundo 120 ao 270), e a aba ficou como estava ontem. Chame a função com `{"op": "orgaos"}`, que
+   começa a aba no segundo 0 e dá a ela 270 segundos em vez de 150.
+3. "a lista dos órgãos não foi lida": a função do banco recusou ou não respondeu. O texto traz o motivo.
+4. "a aba dos órgãos não foi reescrita inteira": o Google falhou no meio da gravação, e a aba pode ter linhas de hoje e de ontem
+   misturadas. A rodada seguinte reescreve tudo.
+
+**Desligar a aba, ou deixar só os órgãos com contrato ou compra.** As duas chaves ficam em
+`carga_mapa/terraform/variables.tf` e valem na publicação seguinte. `orgaos_com_potencial_ligados = false` desliga a
+aba, que fica como estava. `orgaos_so_com_contrato_ou_compra = true` tira da aba o órgão sem contrato vencido, sem
+contrato que vence, sem compra aberta e sem dúvida, e a aba cai de milhares de linhas para centenas.
+
 ### Ensaiar a leitura pelo modelo e rodar a segunda leitura à mão
 
 Os eventos são da função `carga-mapa-leitura-do-modelo`. O ensaio e o ensaio em lote não gravam nada na tabela da
