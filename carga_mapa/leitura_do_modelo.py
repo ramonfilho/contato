@@ -93,7 +93,10 @@ pares que ficaram em dúvida na versão vigente do critério e que o modelo fort
 Fable 5.2 lê cada par uma vez, no modo direto, pela rota da Anthropic e com a mesma chave, com o mesmo critério e o
 mesmo formato de resposta. Na rodada do relógio ela roda depois da leitura diária, no tempo que sobra, com o teto de
 US$ 2,00 por dia somado antes de cada chamada. À mão, o evento {"op": "segunda_leitura"} aceita um teto próprio para o
-dia de até US$ 45,00. Saída: o que o modelo forte decide entra no banco com o nome dele, e o que ele também devolve
+dia de até US$ 45,00. O relógio e a chamada com teto próprio somam em contadores separados (14/12/2026): o gasto do
+relógio fica em relogio_no_dia e o da chamada com teto próprio em direto_no_dia, os dois no mesmo arquivo de estado.
+Assim a passada à mão não gasta os US$ 2,00 do relógio, e o gasto máximo de um dia é US$ 2,00 do relógio mais o teto
+próprio da passada à mão. Saída: o que o modelo forte decide entra no banco com o nome dele, e o que ele também devolve
 como dúvida continua dúvida e é o que chega à pessoa (carga_mapa/duvidas.py). O estado fica em segunda_leitura.json,
 separado do estado da leitura diária. O ensaio com "leitura": "segunda" relê as dúvidas sem gravar e conta quantas o
 modelo forte resolveria. O lote da Anthropic (metade do preço) não foi construído: ele não usa nada do lote que existe
@@ -149,6 +152,8 @@ CAMPOS_DO_ENSAIO = frozenset({"op", "modo", "rota", "pares", "leitura", CAMPO_DO
 OP_DA_SEGUNDA_LEITURA = "segunda_leitura"
 PRIMEIRA, SEGUNDA = "primeira", "segunda"  # o campo leitura do ensaio
 TETO_DA_SEGUNDA_LEITURA_EM_DOLARES = 2.0  # por dia, somado antes de cada chamada
+CAMPO_DO_DIA = "direto_no_dia"  # o gasto do dia da leitura direta e, na segunda leitura, o da chamada com teto próprio
+CAMPO_DO_DIA_DO_RELOGIO = "relogio_no_dia"  # o gasto do dia da segunda leitura sem teto próprio (a rodada do relógio)
 # O teto próprio de uma chamada à mão da segunda leitura. US$ 45 é o valor que o Ramon aprovou em 13/12/2026 para a
 # primeira passada nas 618 dúvidas do estoque (618 x US$ 0,066688 = US$ 41,21 no pior caso).
 LIMITE_DA_SEGUNDA_LEITURA_EM_DOLARES = 45.0
@@ -450,15 +455,18 @@ def _grava_direto(banco: Callable[[dict], dict], versao: str, pendentes: list[di
 
 def le_direto(cfg: Config, s3, banco: Callable[[dict], dict], chama: Callable[[rota_do_modelo.Rota, dict], dict],
               agora: datetime, teste: bool, estado: dict, teto: float | None, da_rota: rota_do_modelo.Rota,
-              ritmo: Ritmo, grava: Callable[[dict], None] | None = None, soma_sempre: bool = False) -> dict:
+              ritmo: Ritmo, grava: Callable[[dict], None] | None = None, soma_sempre: bool = False,
+              campo_do_dia: str = CAMPO_DO_DIA) -> dict:
     """Lê os pares sem resposta um por chamada, até acabar a fila da rodada, o teto, o tempo ou a paciência com o
     erro do modelo. Devolve o resumo. teto é o teto próprio da chamada à mão, já conferido. A segunda leitura passa
-    grava (onde o estado dela é guardado) e soma_sempre (toda chamada dela soma no gasto do dia, até a chamada à mão)."""
+    grava (onde o estado dela é guardado), soma_sempre (toda chamada dela soma no gasto do dia, até a chamada à mão) e
+    campo_do_dia (o campo do estado em que o gasto do dia é lido e somado, um para o relógio e outro para a chamada
+    com teto próprio). O campo que não existe no estado vale gasto zero."""
     origem_do_teto = ORIGEM_DO_TETO_NO_CODIGO if teto is None else ORIGEM_DO_TETO_NA_CHAMADA
     a_mao = (teste or teto is not None) and not soma_sempre
     teto = lote_modelo.TETO_EM_DOLARES if teto is None else teto
     dia = f"{agora:%Y-%m-%d}"
-    do_dia = estado.get("direto_no_dia") or {}
+    do_dia = estado.get(campo_do_dia) or {}
     do_mesmo_dia = not a_mao and do_dia.get("dia") == dia
     gasto_antes = float(do_dia.get("custo_maximo_em_dolares") or 0) if do_mesmo_dia else 0.0
     chamadas_antes = int(do_dia.get("chamadas") or 0) if do_mesmo_dia else 0
@@ -477,6 +485,7 @@ def le_direto(cfg: Config, s3, banco: Callable[[dict], dict], chama: Callable[[r
              "preco_entrada_por_milhao": da_rota.preco_entrada_por_milhao,
              "preco_saida_por_milhao": da_rota.preco_saida_por_milhao, "teto_em_dolares": teto,
              "origem_do_teto": origem_do_teto, "ja_gasto_no_dia_em_dolares": round(gasto_antes, 4),
+             "contador_do_dia": None if a_mao else campo_do_dia,
              "teto_do_codigo_em_dolares": lote_modelo.TETO_EM_DOLARES,
              "limite_duro_em_dolares": lote_modelo.LIMITE_DURO_EM_DOLARES,
              "pausa_em_segundos": cfg.pausa_em_segundos, "chamadas_por_minuto": cfg.chamadas_por_minuto}
@@ -491,8 +500,8 @@ def le_direto(cfg: Config, s3, banco: Callable[[dict], dict], chama: Callable[[r
 
     def guarda_o_dia() -> None:
         if not a_mao:  # a chamada à mão não soma no gasto do dia, como não gasta o pedido do dia no lote
-            estado["direto_no_dia"] = {"dia": dia, "custo_maximo_em_dolares": round(gasto, 6),
-                                       "chamadas": chamadas_antes + chamadas, "rota": da_rota.nome}
+            estado[campo_do_dia] = {"dia": dia, "custo_maximo_em_dolares": round(gasto, 6),
+                                    "chamadas": chamadas_antes + chamadas, "rota": da_rota.nome}
             if grava is None:
                 grava_estado(s3, cfg, estado)
             else:
@@ -694,8 +703,11 @@ def segunda_leitura(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict],
     Entrada: a fila da operação classificacoes.duvidas_para_o_modelo_forte. O que acontece: um par por chamada, pela
     rota da Anthropic, com o custo máximo somado no gasto do dia antes de cada chamada. O teto do dia é
     TETO_DA_SEGUNDA_LEITURA_EM_DOLARES, e a chamada à mão pode trazer um teto próprio para o dia, até
-    LIMITE_DA_SEGUNDA_LEITURA_EM_DOLARES. Toda chamada soma no mesmo gasto do dia, do relógio ou à mão, e por isso a
-    chamada repetida continua de onde a anterior parou, sem teto novo. Saída: o resumo da leitura direta, com quantas
+    LIMITE_DA_SEGUNDA_LEITURA_EM_DOLARES. São dois gastos do dia no mesmo arquivo de estado (14/12/2026). A chamada
+    sem teto próprio, que é a do relógio (roda_as_duas chama com o evento vazio), soma em CAMPO_DO_DIA_DO_RELOGIO
+    contra o teto do código. A chamada com teto próprio (CAMPO_DO_TETO no evento) soma em CAMPO_DO_DIA contra o teto
+    dela, e por isso a chamada repetida continua de onde a anterior parou, sem teto novo, e não gasta o dia do
+    relógio. O campo que ainda não existe no estado vale zero. Saída: o resumo da leitura direta, com quantas
     dúvidas o modelo forte resolveu e quantas continuam em dúvida."""
     if set(ev) - {"op", CAMPO_DO_TETO}:
         return {"ok": False, "leitura": "segunda_leitura_recusada",
@@ -728,7 +740,9 @@ def segunda_leitura(ev: Mapping, cfg: Config, s3, banco: Callable[[dict], dict],
     guarda(estado)
     try:
         lido = le_direto(cfg, s3, _fila_da_segunda_leitura(banco), chama, agora, False, estado, teto,
-                         rota_do_modelo.rota_forte(), ritmo, grava=guarda, soma_sempre=True)
+                         rota_do_modelo.rota_forte(), ritmo, grava=guarda, soma_sempre=True,
+                         campo_do_dia=CAMPO_DO_DIA if origem == ORIGEM_DO_TETO_NA_CHAMADA
+                         else CAMPO_DO_DIA_DO_RELOGIO)
     finally:
         estado.pop("lendo_desde", None)
         guarda(estado)
