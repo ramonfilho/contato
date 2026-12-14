@@ -192,7 +192,7 @@ def test_o_erro_longo_e_cortado(con):
 def test_o_catalogo_mostra_as_tabelas_e_visoes_das_migracoes_e_o_endereco(na_banco):
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
-    assert r["resultado"]["tabelas_das_migracoes"] == "11 de 11"  # a 0021 cria a tabela das classificações dos contratos, a 0016 cria a tabela das cidades de cada consórcio e a 0019 a dos contratos do Tribunal. Eram 19 até a 0012, que apaga as 10 vazias, e 9 até a 0013, que junta a conferência
+    assert r["resultado"]["tabelas_das_migracoes"] == "12 de 12"  # a 0023 cria a tabela dos aditivos do Tribunal de Contas de Minas, a 0021 cria a tabela das classificações dos contratos, a 0016 cria a tabela das cidades de cada consórcio e a 0019 a dos contratos do Tribunal. Eram 19 até a 0012, que apaga as 10 vazias, e 9 até a 0013, que junta a conferência
     assert r["resultado"]["visoes_das_migracoes"] == "8 de 8"  # eram 3 até a 0014, que deixa os cinco nomes antigos como visão
     assert r["resultado"]["faltam"] == []
     assert r["resultado"]["versao_esquema"] == len(db.listar_migracoes())
@@ -221,7 +221,7 @@ def test_o_usuario_restrito_ve_as_16_tabelas_no_catalogo_sem_ler_as_outras(na_ba
         restrita.close()
     r = banco.handler({"op": "catalogo"}, None)
     assert r["ok"] is True, r
-    assert r["resultado"]["tabelas_das_migracoes"] == "11 de 11"  # a 0021 cria a tabela das classificações dos contratos, a 0016 cria a tabela das cidades de cada consórcio e a 0019 a dos contratos do Tribunal. Eram 19 até a 0012, que apaga as 10 vazias, e 9 até a 0013, que junta a conferência
+    assert r["resultado"]["tabelas_das_migracoes"] == "12 de 12"  # a 0023 cria a tabela dos aditivos do Tribunal de Contas de Minas, a 0021 cria a tabela das classificações dos contratos, a 0016 cria a tabela das cidades de cada consórcio e a 0019 a dos contratos do Tribunal. Eram 19 até a 0012, que apaga as 10 vazias, e 9 até a 0013, que junta a conferência
     assert r["resultado"]["visoes_das_migracoes"] == "8 de 8"  # eram 3 até a 0014, que deixa os cinco nomes antigos como visão
     assert r["resultado"]["faltam"] == []
 
