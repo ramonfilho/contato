@@ -105,8 +105,10 @@ Quando usar: a primeira carga de um estado, ou a atualização mensal do cadastr
 primeiro vêm os arquivos. Cada passo abaixo pode ser repetido, porque o download retoma o arquivo parcial e a carga
 atualiza sem duplicar.
 
-1- `python -m contato.fontes.ibge baixar --uf MG` (a lista de municípios do IBGE e o Siconfi, que traz o CNPJ de cada
-   prefeitura).
+1- Confira que o banco já tem as cidades da UF na tabela `municipio` e a prefeitura de cada uma na tabela `orgao`
+   (`SELECT count(*) FROM orgao o JOIN municipio m ON m.ibge = o.ibge WHERE o.tipo = 'prefeitura' AND m.uf = 'MG'`
+   dá 853 em Minas). Desde 14/12/2026 nenhum comando baixa o IBGE nem o Siconfi: a carga da Receita lê o CNPJ de cada
+   prefeitura na `orgao` e para com erro quando falta a de alguma cidade.
 2- `python -m contato.fontes.tse baixar` (os candidatos e as redes sociais de 2024, uns 84 MB).
 3- `python -m contato.fontes.receita baixar` com `CONTATO_RECEITA_COMPARTILHAMENTO` no ambiente (uns 7 GB em 21 zips).
    O servidor trava com conexões em paralelo: o módulo baixa um zip de cada vez. Se a conexão cair, rode de novo.
@@ -118,8 +120,8 @@ atualiza sem duplicar.
    vêm com `--fonte tse --uf BR`, nas duas instâncias: a venda guarda os dois eleitos (v0.5.4), e o partido também o
    não eleito.
 
-Para conferir, as contagens saem na tela de cada fonte e ficam em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` (`ibge.municipios_lidos`,
-`receita.orgaos_lidos`, `tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `tse_2022.candidatos_lidos`,
+Para conferir, as contagens saem na tela de cada fonte e ficam em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte` (`receita.orgaos_lidos`,
+`tse_2024.candidatos_lidos`, `tse_2024.links_lidos`, `tse_2022.candidatos_lidos`,
 `tse_2022.links_lidos`, `sapl.vereadores_lidos`). O que o TSE
 publica e não cabe numa porta (TikTok, YouTube, X, site próprio, link de compartilhamento do Facebook, `wa.me/qr`) é
 contado e não gravado. A filiação partidária não é gravada em nenhuma instância.
@@ -210,11 +212,14 @@ o comando roda com o login de administrador. Para acompanhar, com o perfil `agen
 `aws mwaa-serverless list-workflow-runs --workflow-arn <ARN> --profile agentes --region us-east-1`. A carga é
 idempotente (cada fonte grava com `ON CONFLICT`), então rodar duas vezes no mesmo dia não duplica linha.
 
-O fluxo diário não baixa a tabela de municípios do IBGE desde 14/12/2026: a tarefa `ibge` saiu dele, e as tarefas do
-SAPL leem os nomes dos municípios na tabela `municipio` do banco. O IBGE fora do ar não muda nada na carga diária. O
-download do IBGE continua existindo só dentro da carga mensal da Receita (`python -m carga_mapa.fontes receita`), que
-precisa do CNPJ de cada prefeitura que vem do Siconfi, e na primeira carga de um estado, pela seção "Carregar as fontes
-públicas (fase 0)".
+Nenhum fluxo baixa a tabela de municípios do IBGE nem o arquivo do Siconfi desde 14/12/2026: a tarefa `ibge` saiu do
+fluxo diário, e o código do download foi apagado. As tarefas do SAPL leem os nomes dos municípios na tabela
+`municipio` do banco, e a carga mensal da Receita (`python -m carga_mapa.fontes receita`) lê o CNPJ de cada prefeitura
+na tabela `orgao`, que tem as 5.570. A tabela `municipio` fica como está, com 5.571 cidades (Fernando de Noronha é
+distrito estadual e não tem prefeitura). Cidade nova, mudança de nome e troca de CNPJ de prefeitura não entram mais
+sozinhas: entram por uma mudança feita no banco com o login de administrador. Quando a carga da Receita parar com
+"sem prefeitura no cadastro" ou "com mais de uma prefeitura no cadastro", o erro traz o código e o nome das
+cidades, e a correção é na linha da `orgao` de cada uma.
 
 ## O leitor das assinaturas deixou janelas para a próxima rodada
 

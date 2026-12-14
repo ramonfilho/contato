@@ -5,6 +5,7 @@ import pytest
 
 from contato import db
 from contato.jobs import carga_fontes
+from tests.cadastro_apoio import semear_banco
 
 
 def _rodar(pasta_dados, banco, instancia, *extra):
@@ -17,9 +18,11 @@ def _conta(con, sql):
 
 def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
     banco = novo_banco_url()
+    semear_banco(banco, "venda")
     assert _rodar(pasta_dados, banco, "venda") == 0
     saida = capsys.readouterr().out
-    for fonte in ("ibge", "receita", "tse", "sapl"):
+    assert "venda ibge:" not in saida
+    for fonte in ("receita", "tse", "sapl"):
         assert f"venda {fonte}:" in saida
     con = db.conectar("venda", banco)
     assert _conta(con, "SELECT COUNT(*) FROM municipio") == 4
@@ -35,13 +38,14 @@ def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
     run = con.execute("SELECT job, estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run)[:2] == ("carga_fontes", "ok") and run["itens"] > 0
     marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE '%.ultima_data'")}
-    assert set(marcas) == {"ibge.ultima_data", "receita.ultima_data", "tse_2024.ultima_data", "tse_2022.ultima_data",
+    assert set(marcas) == {"receita.ultima_data", "tse_2024.ultima_data", "tse_2022.ultima_data",
                            "sapl.ultima_data"}
     con.close()
 
 
 def test_partido_nao_carrega_orgao_e_guarda_todos_os_candidatos(pasta_dados, novo_banco_url, capsys):
     banco = novo_banco_url()
+    semear_banco(banco, "partido")
     assert _rodar(pasta_dados, banco, "partido") == 0
     assert "o partido nao carrega orgao da Receita" in capsys.readouterr().out
     con = db.conectar("partido", banco)
@@ -74,6 +78,7 @@ def test_a_uf_br_traz_o_presidente_so_com_a_fonte_tse(pasta_dados, novo_banco_ur
 def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, novo_banco_url, instancia):
     banco = novo_banco_url()
     tabelas = ("municipio", "orgao", "pessoa", "forma_de_contato")
+    semear_banco(banco, instancia)
     assert _rodar(pasta_dados, banco, instancia) == 0
     con = db.conectar(instancia, banco)
     antes = [_conta(con, f"SELECT COUNT(*) FROM {t}") for t in tabelas]
@@ -87,15 +92,39 @@ def test_rodar_de_novo_nao_muda_nenhuma_contagem(pasta_dados, novo_banco_url, in
 
 def test_uma_fonte_so(pasta_dados, novo_banco_url, capsys):
     banco = novo_banco_url()
-    assert _rodar(pasta_dados, banco, "venda", "--fonte", "ibge") == 0
+    semear_banco(banco, "venda")
+    assert _rodar(pasta_dados, banco, "venda", "--fonte", "receita") == 0
     linhas = [l for l in capsys.readouterr().out.splitlines() if l.startswith("[carga_fontes] venda")]
-    assert len(linhas) == 1 and json.loads(linhas[0].split(": ", 1)[1]) == {"municipios": 4}
+    assert len(linhas) == 1 and json.loads(linhas[0].split(": ", 1)[1])["lidos"] == 7
+    with pytest.raises(SystemExit):  # a fonte ibge saiu do job em 14/12/2026, com o download
+        _rodar(pasta_dados, banco, "venda", "--fonte", "ibge")
 
 
 def test_arquivo_ausente_falha_e_a_run_guarda_o_erro(novo_banco_url, tmp_path):
     banco = novo_banco_url()
-    assert _rodar(tmp_path / "vazia", banco, "venda", "--fonte", "ibge") == 1
+    semear_banco(banco, "venda")
+    assert _rodar(tmp_path / "vazia", banco, "venda", "--fonte", "receita") == 1
     con = db.conectar("venda", banco)
     run = con.execute("SELECT estado, erro FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_fontes'").fetchone()
-    assert run[0] == "falhou" and "siconfi_entes.json" in run[1]
+    assert run[0] == "falhou" and "Municipios.zip" in run[1]
+    con.close()
+
+
+def test_a_receita_le_o_cnpj_das_prefeituras_no_cadastro_e_para_quando_falta(pasta_dados, novo_banco_url):
+    """Desde 14/12/2026 a pasta de dados não tem arquivo do IBGE nem do Siconfi. O CNPJ de cada prefeitura vem da tabela
+    orgao, e a carga para com o motivo escrito quando uma cidade está sem prefeitura no cadastro."""
+    assert not (pasta_dados / "ibge").exists()
+    banco = novo_banco_url()
+    semear_banco(banco, "venda", prefeituras=False)
+    assert _rodar(pasta_dados, banco, "venda", "--fonte", "receita") == 1
+    con = db.conectar("venda", banco)
+    run = con.execute("SELECT estado, erro FROM historico_de_execucao_dos_programas_com_custo_e_erro WHERE job = 'carga_fontes'").fetchone()
+    assert run[0] == "falhou" and "4 municipios de MG sem prefeitura no cadastro" in run[1]
+    assert _conta(con, "SELECT COUNT(*) FROM orgao") == 0
+    con.close()
+    semear_banco(banco, "venda")
+    assert _rodar(pasta_dados, banco, "venda", "--fonte", "receita") == 0
+    con = db.conectar("venda", banco)
+    assert _conta(con, "SELECT COUNT(*) FROM orgao WHERE tipo = 'prefeitura'") == 4
+    assert _conta(con, "SELECT COUNT(*) FROM orgao") == 7
     con.close()

@@ -74,7 +74,8 @@ def test_tarefa_do_fargate_liga_o_restrito():
 
     texto = (Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform" / "fontes.tf").read_text()
     assert '{ name = "CONTATO_BANCO_RESTRITO", value = "1" }' in texto
-    assert '{ name = "CONTATO_IBGE_ORIGEM", value = "dtb" }' in texto
+    assert "CONTATO_IBGE_ORIGEM" not in texto  # a variável só servia ao download do IBGE, apagado em 14/12/2026
+    assert '"carga_mapa.fontes", "ibge"' not in texto
 
 
 def test_restrito_grava_municipio_e_meta_mas_nao_apaga_nem_cria_tabela(url_carga):

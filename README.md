@@ -96,12 +96,12 @@ Mac. As versões ficam fixadas em `requirements.txt` e só mudam por pull reques
 
 ## Carga das fontes públicas (fase 0)
 
-Os módulos de `contato/fontes/` baixam e leem o IBGE, o Siconfi, o cadastro de CNPJ da Receita, os candidatos do
+Os módulos de `contato/fontes/` baixam e leem o cadastro de CNPJ da Receita, os candidatos do
 TSE 2024 e os vereadores dos SAPL das câmaras. O job `contato/jobs/carga_fontes.py` grava tudo no banco da
 instância, sem rede, e rodar de novo atualiza as linhas sem duplicar. Os arquivos baixados ficam fora do
-repositório, em `~/sistemas/dados_fontes` (ou na pasta de `CONTATO_DADOS`).
+repositório, em `~/sistemas/dados_fontes` (ou na pasta de `CONTATO_DADOS`). As cidades (tabela `municipio`) e o CNPJ
+de cada prefeitura (tabela `orgao`) já estão no banco, e nenhum comando baixa o IBGE nem o Siconfi desde 14/12/2026.
 
-    python -m contato.fontes.ibge baixar --uf MG
     python -m contato.fontes.tse baixar
     CONTATO_RECEITA_COMPARTILHAMENTO=<identificador do link público> python -m contato.fontes.receita baixar
     python -m contato.fontes.receita filtrar --uf MG

@@ -5,9 +5,12 @@
     python -m contato.jobs.carga_fontes --instancia partido --fonte tse --uf BR --pasta-dados <pasta>
     python -m contato.jobs.carga_fontes --instancia venda --fonte dom_amm --desde 2025-01-01 --pasta-dados <pasta>
 
-Entrada: a pasta de dados (fora do repositório) com ibge/, receita/filtrado/, tse/, sapl/ e dom_amm/, que os comandos
-`python -m contato.fontes.<fonte> baixar` ou `coletar` e `... receita filtrar` deixam prontos. O job não usa a rede.
-Processamento, na ordem ibge, receita, tse, sapl, dom_amm (a ordem importa: a pessoa precisa do município e do órgão já gravados):
+Entrada: a pasta de dados (fora do repositório) com receita/filtrado/, tse/, sapl/ e dom_amm/, que os comandos
+`python -m contato.fontes.<fonte> baixar` ou `coletar` e `... receita filtrar` deixam prontos, e o banco já com as cidades
+na tabela municipio e com a prefeitura de cada cidade em orgao. O job não usa a rede. Desde 14/12/2026 nenhum comando
+baixa o IBGE nem o Siconfi: a Receita lê o CNPJ de cada prefeitura no cadastro (receita.prefeituras_do_cadastro) e
+para com erro quando falta a de algum município.
+Processamento, na ordem receita, tse, sapl, dom_amm (a ordem importa: a pessoa precisa do órgão já gravado):
 cada fonte vira linhas de municipio, orgao, pessoa e porta, filtradas pelo papel público da instância. O TSE lê as duas
 eleições da UF, a municipal de 2024 e a geral de 2022 (16/11/2026). A venda carrega do TSE só os eleitos que ocupam o
 cargo, e o partido carrega todo candidato que foi a voto, eleito ou não, prefeito e vice incluídos (tse.papeis_da_instancia).
@@ -24,23 +27,17 @@ import json
 from pathlib import Path
 
 from contato import config, db
-from contato.fontes import comum, dom_amm, ibge, receita, sapl, tse
+from contato.fontes import comum, dom_amm, receita, sapl, tse
 from contato.jobs import base
 
 NOME = "carga_fontes"
-FONTES = ("ibge", "receita", "tse", "sapl", "dom_amm")
-
-
-def _carregar_ibge(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
-    municipios = ibge.ler_municipios(uf, pasta)
-    return {"municipios": ibge.carregar(con, municipios)}
+FONTES = ("receita", "tse", "sapl", "dom_amm")
 
 
 def _carregar_receita(cfg, con, uf: str, pasta: Path, mes: str) -> dict:
     if cfg.instancia == "partido":
         return {"pulada": "o partido nao carrega orgao da Receita"}
-    municipios = ibge.ler_municipios(uf, pasta)
-    prefeituras = {m["ibge"]: m["cnpj_prefeitura"] for m in municipios if m["cnpj_prefeitura"]}
+    prefeituras = receita.prefeituras_do_cadastro(con, uf)
     ibge_por_nome = {comum.sem_acento(l["nome"]): l["ibge"] for l in con.execute("SELECT ibge, nome FROM municipio WHERE uf = %s", (uf,))}
     cidades = receita.ler_municipios_receita(pasta / "receita" / "Municipios.zip")
     orgaos, descartes = receita.montar_orgaos(
@@ -65,7 +62,7 @@ def _carregar_dom_amm(cfg, con, uf: str, pasta: Path, mes: str, desde: str | Non
     return dom_amm.carregar(con, cfg.instancia, dom_amm.ler_materias(pasta, desde), uf)
 
 
-CARREGADORES = {"ibge": _carregar_ibge, "receita": _carregar_receita, "tse": _carregar_tse, "sapl": _carregar_sapl,
+CARREGADORES = {"receita": _carregar_receita, "tse": _carregar_tse, "sapl": _carregar_sapl,
                 "dom_amm": _carregar_dom_amm}
 
 
@@ -97,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
 
     return base.executar(
         NOME, corpo, resto,
-        descricao="carga das fontes publicas (--fonte ibge|receita|tse|sapl|dom_amm|todas, --uf, --pasta-dados, --mes, "
+        descricao="carga das fontes publicas (--fonte receita|tse|sapl|dom_amm|todas, --uf, --pasta-dados, --mes, "
                   "--desde)",
     )
 
