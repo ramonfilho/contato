@@ -465,7 +465,10 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   menos 5 dúvidas na fila (`LOTE_MINIMO`), o menor número em que o custo esperado de cada dúvida cabe nos 5
   centavos de real do Ramon (14/12/2026: "Cinco, pode segurar a dúvida para se juntar às outras."): US$ 0,009051
   (4,89 centavos) com 5 e US$ 0,009460 (5,11 centavos) com 4, a R$ 5,40 por dólar. Com menos de 5 as dúvidas ficam
-  na fila, sem prazo, e o resumo diz `duvidas_esperando_juntar`. Com os tokens medidos no
+  na fila, sem prazo, e o resumo diz `duvidas_esperando_juntar`. O evento à mão `{"op": "prova_do_lote"}` (PR de
+  14/12/2026) envia pelo mesmo caminho 5 dúvidas que o modelo forte já leu, para conferir na nuvem um envio e uma
+  colheita com a fila vazia: a colheita do lote de prova não chama a função do banco, o resultado fica em
+  `modelo/entrada/leitura-diaria/prova_do_lote/` no bucket e os resumos dizem `"prova": true`. Com os tokens medidos no
   ensaio de 14/12/2026 e o preço do Fable no lote, a dúvida sai a US$ 0,0058 (US$ 0,0075 com a saída de 297
   tokens que o Fable gastou na chamada direta), e na chamada direta ela custava US$ 0,0278. Testes em
   `tests/test_segunda_em_lote.py`.

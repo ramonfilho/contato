@@ -106,6 +106,8 @@ pode escrever"). Na rodada do relógio ela deixou a chamada direta: carga_mapa/s
 fila num lote, com o critério em cache, e colhe as respostas numa rodada seguinte. A fila, o teto de US$ 2,00 por
 dia, o contador relogio_no_dia e a gravação (classificacoes.gravar_do_modelo_forte) são os mesmos. A chamada à mão
 ({"op": "segunda_leitura"}) continua direta e deixa de fora os pares que estão num lote pendente do relógio.
+O evento {"op": "prova_do_lote"}, chamado à mão, envia um lote de prova com dúvidas que o modelo forte já leu, e a
+colheita dele não grava nada no banco (carga_mapa/segunda_em_lote.py, prova).
 """
 from __future__ import annotations
 
@@ -155,6 +157,7 @@ CAMPOS_DO_ENSAIO = frozenset({"op", "modo", "rota", "pares", "leitura", CAMPO_DO
 # A segunda leitura (13/12/2026): o modelo forte lê uma vez cada par que ficou em dúvida, pela rota da Anthropic.
 OP_DA_SEGUNDA_LEITURA = "segunda_leitura"
 OP_DO_ENSAIO_EM_LOTE = "ensaio_em_lote"  # carga_mapa/ensaio_em_lote.py, despachado na entrada da função
+OP_DA_PROVA_DO_LOTE = "prova_do_lote"  # carga_mapa/segunda_em_lote.py (prova), despachado na entrada da função
 PRIMEIRA, SEGUNDA = "primeira", "segunda"  # o campo leitura do ensaio
 TETO_DA_SEGUNDA_LEITURA_EM_DOLARES = 2.0  # por dia, somado antes de cada chamada
 CAMPO_DO_DIA = "direto_no_dia"  # o gasto do dia da leitura direta e, na segunda leitura, o da chamada com teto próprio
@@ -959,6 +962,13 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
             # Operação à parte (14/12/2026): não passa pela leitura de todo dia nem pela segunda leitura.
             resposta = ensaio_em_lote.roda(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
                                            dos_lotes, evento.agora_brasilia())
+        elif ev.get("op") == OP_DA_PROVA_DO_LOTE:
+            # O lote de prova, chamado à mão (14/12/2026): envia dúvidas que o modelo forte já leu pelo envio de
+            # todo dia, e a colheita, na rodada seguinte do relógio, não grava nada no banco.
+            from carga_mapa import segunda_em_lote
+
+            resposta = segunda_em_lote.prova(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
+                                             dos_lotes, evento.agora_brasilia(), ritmo)
         else:
             resposta = roda_as_duas(ev, cfg, boto3.client("s3"), _banco(cliente, cfg.funcao_banco),
                                     _lote(cliente, cfg.funcao_lote), evento.agora_brasilia(),
