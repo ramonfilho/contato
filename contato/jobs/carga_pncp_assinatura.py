@@ -11,6 +11,10 @@ edital mais recente é baixado e lido pela regra. Quando a regra falha, a janela
 --sem-modelo, sem a chave anthropic da instância ou com o gestor de limite fechado. A prefeitura que fica sem pessoa
 ganha o dia e o motivo em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.tentativa.<cnpj>) e, na rodada seguinte, é tentada depois de todas as
 outras, para não gastar o --max-orgaos na frente das que ainda não foram lidas.
+A rodada tem teto de 50 minutos (--teto-minutos): a tarefa do fluxo diário é derrubada pelo Airflow sem servidor com 1
+hora, sem fechar, como em 13/12/2026. No teto o job para de pedir ao Portal, fecha com sucesso e o resumo diz quantas
+janelas da consulta e quantas prefeituras ficaram para a rodada seguinte (parou_no_teto, janelas_para_a_proxima,
+prefeituras_para_a_proxima). A prefeitura já gravada não é baixada de novo.
 Saída: pessoa (fonte pncp, com o órgão e sem ibge) e a porta de e-mail do órgão com setor licitacao, a marca
 pncp_assinatura.ultima_data em identidade_do_banco_e_ponto_de_parada_de_cada_fonte, e uma linha em historico_de_execucao_dos_programas_com_custo_e_erro com os tokens e o custo do modelo, gravados mesmo quando a
 rodada cai no meio. O job está em levantamento.JOBS_DE_CAPTURA, então a porta nova sai da rodada já com ordem. O partido não roda este job:
@@ -55,6 +59,8 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
     parser.add_argument("--max-orgaos", type=int, default=0,
                         help="para depois de baixar N prefeituras novas (as já lidas não contam, 0 lê todas)")
     parser.add_argument("--sem-modelo", action="store_true", help="não chama o Haiku quando a regra falha")
+    parser.add_argument("--teto-minutos", type=float, default=pncp_assinatura.TETO_DA_RODADA_S / 60,
+                        help="a rodada para de pedir ao Portal depois de N minutos e fecha com o que leu (0 tira o teto)")
     proprios, resto = parser.parse_known_args(argv)
     fim = date.fromisoformat(proprios.ate) if proprios.ate else date.fromisoformat(comum.hoje())
     inicio = fim - timedelta(days=max(proprios.dias, 1) - 1)
@@ -69,7 +75,7 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
                 con, cfg.instancia, cfg.dados["segredos"][pncp_assinatura.SEGREDO],
                 uf=proprios.uf, inicio=inicio, fim=fim, modalidades=_modalidades(proprios.modalidades),
                 fatia_dias=proprios.fatia_dias, max_orgaos=proprios.max_orgaos, usar_modelo=not proprios.sem_modelo,
-                rede=rede, uso=uso, **injetados,
+                rede=rede, uso=uso, teto_s=max(proprios.teto_minutos, 0.0) * 60, **injetados,
             )
         finally:
             gravar_uso_modelo(con, uso)  # o que o modelo já gastou fica em historico_de_execucao_dos_programas_com_custo_e_erro mesmo quando a rodada cai no meio
@@ -79,7 +85,7 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
     return base.executar(
         NOME, corpo, resto,
         descricao="assinaturas e e-mail de licitacao dos editais do PNCP (--uf, --dias, --ate, --fatia-dias, "
-                  "--modalidades, --max-orgaos, --sem-modelo)",
+                  "--modalidades, --max-orgaos, --sem-modelo, --teto-minutos)",
     )
 
 

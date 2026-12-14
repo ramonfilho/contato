@@ -12,6 +12,33 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 - A função do banco ganhou a operação de leitura `classificacoes.lidas_pelo_modelo_forte`, a amostra do ensaio: os
   pares que o modelo forte já leu, na proporção real entre os resolvidos e os que continuam em dúvida.
 
+## Sem tag, 14/12/2026 (branch ibge-nao-trava-2026-12-14)
+
+- O download do IBGE desiste em menos de 1 minuto quando o servidor não abre conexão: 2 tentativas, com 20 s de espera
+  no geoftp (a DTB) e 60 s no Siconfi, e o comando sai com o código 75 (`contato/fontes/ibge.py`, `FonteFora`). Antes só
+  a resposta HTTP de erro era tratada. Em 14/12/2026 o geoftp ficou sem conexão, cada uma das 27 UFs esperou os 130 s
+  do sistema operacional, e a tarefa `ibge` foi derrubada duas vezes no teto de 1 hora do Airflow sem servidor.
+- A varredura (`carga_mapa/fontes.py`) lê o código 75 e pula o download do IBGE das outras UFs, em vez de repetir a
+  espera 27 vezes. Na fonte `ibge` a carga também é pulada e a tarefa termina com código 1, que dispara o aviso do
+  contêiner. O resumo ganhou os campos `avisos` e `ibge_fora`.
+- As 7 tarefas do SAPL deixaram de depender da tarefa `ibge` no fluxo diário (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`).
+  Com a dependência, a falha do IBGE deixava sem rodar o SAPL, o diário da AMM, o leitor das assinaturas do PNCP e o
+  dbt. O serviço ignora `trigger_rule`, então a dependência saiu.
+- O `sapl coletar` lê os nomes dos municípios na tabela `municipio` do banco quando o IBGE do dia não está na pasta, numa
+  conexão só de leitura (`sapl.nomes_dos_municipios`). No contêiner do SAPL o download do IBGE que falha vira aviso no
+  resumo, sem derrubar a tarefa. Na Receita a falha continua falha, porque a carga dela usa o CNPJ da prefeitura que
+  vem do Siconfi do dia.
+- O runbook ganhou a seção "Rodar o fluxo diário de novo, à mão".
+- O leitor das assinaturas dos editais do Portal (`carga_pncp_assinatura`) ganhou teto de 50 minutos por rodada
+  (`--teto-minutos`, `pncp_assinatura.TETO_DA_RODADA_S`). A consulta das compras para de pedir aos 35 minutos e a
+  leitura das prefeituras aos 50, o job fecha com sucesso e o resumo diz o que ficou para a rodada seguinte
+  (`parou_no_teto`, `janelas_para_a_proxima`, `prefeituras_para_a_proxima`). Em 13/12/2026 a tarefa foi derrubada
+  duas vezes pelo teto de 1 hora do Airflow sem servidor, sem fechar. A prefeitura já gravada não é baixada de novo.
+- A consulta das compras tenta cada pedido 3 vezes em vez de 6, com os mesmos 60 s por tentativa
+  (`TENTATIVAS_DA_CONSULTA`). Os pedidos do edital continuam com 6. A janela sem resposta custava de 7 a 14 minutos.
+- O `tests/test_carga_mapa.py` ganhou uma guarda: o executor padrão do `fontes.rodar` é trocado em todo teste do
+  arquivo, e o teste que esquecer o executor falso para em vez de subir comando de verdade.
+
 ## Sem tag, 14/12/2026 (branch volta-pela-planilha-2026-12-14)
 
 - A pessoa passa a responder as dúvidas da classificação numa planilha do Google, no lugar do arquivo `.jsonl` no

@@ -10,6 +10,11 @@ os mesmos três campos vêm da Divisão Territorial Brasileira (DTB) do IBGE, pu
 responde de lá. O arquivo municipios_<UF>.json sai no mesmo formato da API, e o resto do módulo não muda. A UF vai no
 nome do arquivo para as 27 UFs caberem na mesma pasta, como a varredura da carga do mapa baixa.
 
+Quando o geoftp ou o Siconfi não abre conexão, o download desiste em menos de 1 minuto (2 tentativas com 20 s de espera
+pela conexão no geoftp e 60 s no Siconfi), levanta FonteFora e o comando sai com o código 75. Em 14/12/2026 o geoftp
+ficou sem conexão, cada UF esperou os 130 s do sistema operacional, e as 27 UFs somaram a hora inteira
+que o Airflow sem servidor dá a uma tarefa, duas vezes.
+
     python -m contato.fontes.ibge baixar --uf MG --pasta-dados <pasta>
 """
 from __future__ import annotations
@@ -17,9 +22,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
+import time
 import urllib.error
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -31,11 +39,43 @@ URL_SICONFI = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt/entes"
 URL_DTB = "https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/{ano}/DTB_{ano}.zip"
 VARIAVEL_ORIGEM = "CONTATO_IBGE_ORIGEM"
 LIMITE_API_S = 20.0
+# O tempo que cada pedido espera pela conexão e por cada bloco de resposta, em segundos. O Siconfi devolve o Brasil
+# inteiro (uns 900 KB) numa resposta só, por isso o limite maior que o do zip da DTB.
+LIMITE_DTB_S = 20.0
+LIMITE_SICONFI_S = 60.0
+TENTATIVAS_DE_CONEXAO = 2
+ESPERA_ENTRE_CONEXOES_S = 5.0
+# O código de saída do comando quando a fonte não abre conexão (EX_TEMPFAIL do sysexits.h). A varredura da carga do mapa
+# (carga_mapa/fontes.py, CODIGO_FONTE_FORA) lê este número para não repetir a espera nas outras 26 UFs.
+CODIGO_FONTE_FORA = 75
 _TABELA = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 # Fernando de Noronha é distrito estadual de Pernambuco: está na lista do IBGE, não tem prefeitura e por isso não está
 # no Siconfi. Entra sem população e sem CNPJ, e qualquer outro código fora do Siconfi continua sendo erro.
 SEM_PREFEITURA = {"2605459"}
 FONTE = "ibge"
+
+
+class FonteFora(RuntimeError):
+    """O servidor da fonte não abriu conexão, ou parou de responder, em todas as tentativas. Outro ano da DTB não resolve."""
+
+
+def baixar_sem_esperar(url: str, destino: Path, limite_s: float, *,
+                       dormir: Callable[[float], None] = time.sleep) -> int:
+    """O comum.baixar com espera curta pela conexão e TENTATIVAS_DE_CONEXAO tentativas. A resposta HTTP de erro (o 404
+    do ano que não existe) sobe como está, e a conexão que não abre vira FonteFora. A segunda tentativa retoma o pedaço
+    que a primeira deixou, e sem sucesso o pedaço sai do disco, para ninguém ler um arquivo pela metade."""
+    ultimo: Exception | None = None
+    for tentativa in range(TENTATIVAS_DE_CONEXAO):
+        if tentativa:
+            dormir(ESPERA_ENTRE_CONEXOES_S)
+        try:
+            return comum.baixar(url, destino, limite_s=limite_s)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError, comum.DownloadIncompleto) as erro:
+            ultimo = erro
+    Path(destino).unlink(missing_ok=True)
+    raise FonteFora(f"{url} sem conexao em {TENTATIVAS_DE_CONEXAO} tentativas de {limite_s:.0f} s: {ultimo}")
 
 
 def arquivos(pasta: Path, uf: str) -> tuple[Path, Path]:
@@ -59,19 +99,20 @@ def baixar(uf: str, pasta: Path) -> str:
             localidades.unlink(missing_ok=True)
     if origem == "dtb":
         localidades.write_text(json.dumps(localidades_da_dtb(uf, pasta), ensure_ascii=False), encoding="utf-8")
-    comum.baixar(URL_SICONFI, siconfi)
+    baixar_sem_esperar(URL_SICONFI, siconfi, LIMITE_SICONFI_S)
     return origem
 
 
 def baixar_dtb(pasta: Path, hoje: date | None = None) -> Path:
-    """O zip da DTB mais nova que o geoftp tem, do ano corrente até três anos antes, guardado em <pasta>/ibge."""
+    """O zip da DTB mais nova que o geoftp tem, do ano corrente até três anos antes, guardado em <pasta>/ibge. O geoftp
+    sem conexão levanta FonteFora no primeiro ano pedido, sem tentar os anos anteriores."""
     ano = (hoje or date.today()).year
     for tentativa in range(ano, ano - 4, -1):
         destino = pasta / "ibge" / f"DTB_{tentativa}.zip"
         if destino.exists() and zipfile.is_zipfile(destino):
             return destino
         try:
-            comum.baixar(URL_DTB.format(ano=tentativa), destino)
+            baixar_sem_esperar(URL_DTB.format(ano=tentativa), destino, LIMITE_DTB_S)
         except (urllib.error.HTTPError, comum.DownloadInvalido):  # o ano que não existe, ou o zip que não abre
             destino.unlink(missing_ok=True)
             continue
@@ -171,7 +212,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pasta-dados", default=None)
     args = parser.parse_args(argv)
     pasta = comum.pasta_dados(args.pasta_dados)
-    origem = baixar(args.uf, pasta)
+    try:
+        origem = baixar(args.uf, pasta)
+    except FonteFora as erro:
+        print(f"ibge: FONTE FORA, nada baixado de {args.uf}: {erro}", file=sys.stderr)
+        return CODIGO_FONTE_FORA
     print(f"ibge: {len(ler_municipios(args.uf, pasta))} municipios de {args.uf} em {pasta / 'ibge'} (origem {origem})")
     return 0
 

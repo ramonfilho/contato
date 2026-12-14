@@ -925,3 +925,112 @@ def test_no_fim_da_fila_a_tentativa_mais_antiga_vem_primeiro(abrir_banco):
     assert (resultado["orgaos_lidos"], resultado["do_fim_da_fila"]) == (1, 1)
     assert {x[0] for x in con.execute("SELECT cnpj_orgao FROM pessoa WHERE fonte = 'pncp'")} == {ABAETE}
     assert comum.tentativas_sem_pessoa(con, "pncp_assinatura") == {ABADIA: "2026-10-19 sem_assinatura"}
+
+
+# ---------- o teto de tempo da rodada e as 3 tentativas da consulta (13/12/2026: a tarefa morta com 1 hora, 2 vezes) ----------
+
+class _Relogio:
+    """O relógio falso da rede: cada pedido ao Portal falso gasta `passo` segundos, e nada espera de verdade."""
+
+    def __init__(self, api, passo=100.0):
+        self.api, self.passo, self.agora, self.pedidos = api, passo, 0.0, []
+
+    def __call__(self, url, limite_s, maximo_bytes):
+        self.pedidos.append(url)
+        self.agora += self.passo
+        return self.api(url, limite_s, maximo_bytes)
+
+    def ler(self):
+        return self.agora
+
+
+def test_consulta_tenta_3_vezes_por_pedido_com_os_mesmos_60_s_e_os_outros_pedidos_continuam_com_6():
+    limites = []
+
+    def cai(url, limite_s, maximo_bytes):
+        limites.append(limite_s)
+        raise TimeoutError("timed out")
+
+    rede, esperas = _rede(cai)
+    coleta = p.consultar(rede, date(2026, 10, 30), date(2026, 10, 30), 6, "MG")
+    assert coleta.perdas == [("2026-10-30", "2026-10-30", 6)]
+    assert limites == [p.TEMPO_LIMITE_S] * 3 == [60.0] * 3 and esperas == [2, 4]  # 3 tentativas, e não as 6 de antes
+    assert p.TENTATIVAS_DA_CONSULTA == 3 and p.TENTATIVAS == 6
+    with pytest.raises(p.FalhaDeRede):
+        rede.json("https://pncp.gov.br/api/pncp/v1/orgaos/x/compras/2026/1/arquivos")
+    assert len(limites) == 3 + 6  # o pedido do edital continua com 6
+    # a rede de teste com menos tentativas que 3 continua valendo
+    curta, _ = _rede(cai, tentativas=2)
+    with pytest.raises(p.FalhaDeRede):
+        curta.json("https://pncp.gov.br/x", tentativas=p.TENTATIVAS_DA_CONSULTA)
+    assert len(limites) == 3 + 6 + 2
+
+
+def test_prazo_vencido_para_a_consulta_guarda_o_que_leu_e_conta_as_janelas_que_ficaram():
+    api = Consulta()
+    for n in range(1, 22):
+        api.compras[date(2026, 10, n)] = [_compra("18000001000101", date(2026, 10, n), n)]
+    relogio = _Relogio(api)  # cada janela de 7 dias tem 7 compras, 4 páginas de 2, ou seja 400 s
+    rede, _ = _rede(relogio, relogio=relogio.ler, prazo=500.0)
+    coleta = p.consultar(rede, date(2026, 10, 1), date(2026, 10, 21), 6, "MG", fatia_dias=7)
+    # a primeira janela fecha em 400 s, a segunda para na segunda página (500 s) e a terceira nem é pedida
+    assert coleta.janelas_lidas == 1 and len(coleta.compras) == 7 and coleta.perdas == []
+    assert coleta.para_a_proxima == 2 and len(relogio.pedidos) == 5
+    # com o prazo já vencido, a modalidade seguinte não faz nenhum pedido e conta as 3 janelas dela
+    p.consultar(rede, date(2026, 10, 1), date(2026, 10, 21), 4, "MG", fatia_dias=7, coleta=coleta)
+    assert coleta.para_a_proxima == 5 and len(relogio.pedidos) == 5
+
+
+def test_prazo_vencido_levanta_teto_de_tempo_antes_de_cada_tentativa_e_sem_prazo_nada_muda():
+    relogio = _Relogio(lambda u, l, m: (_ for _ in ()).throw(ConnectionResetError("reset")), passo=40.0)
+    rede, esperas = _rede(relogio, relogio=relogio.ler, prazo=100.0)
+    with pytest.raises(p.TetoDeTempo):
+        rede.json("https://pncp.gov.br/x")
+    assert len(relogio.pedidos) == 3 and esperas == [2, 4, 8]  # 40, 80 e 120 s: a quarta tentativa não sai
+    assert not issubclass(p.TetoDeTempo, p.ERROS_DE_REDE) and not issubclass(p.TetoDeTempo, p.FalhaDeRede)
+    assert p.Rede().prazo is None and p.Rede().fora_do_prazo() is False
+
+
+def test_levantar_para_no_teto_fecha_com_o_que_leu_e_a_rodada_seguinte_continua_sem_repetir(abrir_banco):
+    con = abrir_banco("venda")
+
+    def modelo(janela, instancia, variavel, *, uso):
+        return [p.Assinatura("Bia Souza Lima", "Pregoeira", "servidor", "modelo")]
+
+    # a consulta gasta 2 pedidos (200 s), e cada prefeitura gasta 2 (a lista de arquivos e o edital)
+    relogio = _Relogio(_api_de_editais())
+    rede, _ = _rede(relogio, tentativas=2, relogio=relogio.ler)
+    argumentos = dict(inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,), ler_texto=TEXTOS.get,
+                      modelo=modelo)
+    primeira = p.levantar(con, "venda", VARIAVEL, rede=rede, teto_s=450.0, **argumentos)
+    # a primeira prefeitura fecha em 400 s, e a segunda para no edital, com 500 s, sem contar e sem motivo de falha
+    assert {k: primeira[k] for k in ("parou_no_teto", "janelas_para_a_proxima", "prefeituras_para_a_proxima",
+                                     "orgaos_lidos", "falha_rede", "janelas_perdidas", "pessoas")} == {
+        "parou_no_teto": True, "janelas_para_a_proxima": 0, "prefeituras_para_a_proxima": 1, "orgaos_lidos": 1,
+        "falha_rede": 0, "janelas_perdidas": 0, "pessoas": 1}
+    assert len(relogio.pedidos) == 5
+    assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'pncp'").fetchone()[0] == 1  # gravada antes do corte
+    assert comum.tentativas_sem_pessoa(con, p.CHAVE_META) == {}
+    assert con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = 'pncp_assinatura.ultima_data'").fetchone()[0] == "2026-10-20"
+
+    # a rodada seguinte, sem teto: a prefeitura já gravada não é baixada de novo, e só a que faltou é lida
+    relogio2 = _Relogio(_api_de_editais())
+    segunda = p.levantar(con, "venda", VARIAVEL, rede=_rede(relogio2, tentativas=2, relogio=relogio2.ler)[0], **argumentos)
+    assert {k: segunda[k] for k in ("parou_no_teto", "prefeituras_para_a_proxima", "ja_lidos", "orgaos_lidos", "pessoas")} == {
+        "parou_no_teto": False, "prefeituras_para_a_proxima": 0, "ja_lidos": 1, "orgaos_lidos": 1, "pessoas": 1}
+    assert len([u for u in relogio2.pedidos if not u.startswith(p.URL_CONSULTA)]) == 2
+    assert con.execute("SELECT COUNT(*) FROM pessoa WHERE fonte = 'pncp'").fetchone()[0] == 2
+
+
+def test_levantar_com_a_consulta_lenta_corta_a_consulta_em_70_por_cento_do_teto_e_ainda_le_as_prefeituras(abrir_banco):
+    con = abrir_banco("venda")
+    relogio = _Relogio(_api_de_editais())
+    rede, _ = _rede(relogio, tentativas=2, relogio=relogio.ler)
+    # 3 modalidades, 1 janela cada. A 6 gasta 200 s, a 4 gasta 100 s (vazia), e a 7 não é pedida: 70% de 420 s são 294 s
+    resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6, 4, 7),
+                           rede=rede, ler_texto=TEXTOS.get, usar_modelo=False, teto_s=420.0)
+    assert resultado["janelas_para_a_proxima"] == 1 and resultado["parou_no_teto"] is True
+    # a primeira prefeitura vai de 300 a 500 s, e a segunda não começa, porque o teto de 420 s já passou
+    assert resultado["prefeituras_com_compra"] == 2 and resultado["orgaos_lidos"] == 1
+    assert resultado["prefeituras_para_a_proxima"] == 1
+    assert p.TETO_DA_RODADA_S == 50 * 60 and p.PARTE_DA_CONSULTA == 0.7  # 35 minutos da consulta, 50 da rodada, 60 do serviço
