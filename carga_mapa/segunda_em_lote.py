@@ -14,7 +14,9 @@ O que acontece, na rodada do relógio da função carga-mapa-leitura-do-modelo, 
    grava cada resposta que veio com sucesso pela operação classificacoes.gravar_do_modelo_forte, a mesma da leitura
    direta. O pedido que voltou com erro, cancelado ou expirado não é gravado, e por isso a dúvida dele continua na
    fila e entra num lote seguinte.
-2- Sem lote pendente, a rodada lê a fila, monta um pedido por dúvida (o mesmo da leitura direta, com o critério num
+2- Sem lote pendente, a rodada lê a fila. Com menos de LOTE_MINIMO dúvidas ela não envia nada: as dúvidas ficam na
+   fila, sem prazo para sair, e o resumo diz quantas esperam (duvidas_esperando_juntar). Com LOTE_MINIMO ou mais, ela
+   monta um pedido por dúvida (o mesmo da leitura direta, com o critério num
    bloco de sistema com cache_control) e soma o custo máximo de cada um no gasto do dia do relógio
    (relogio_no_dia, no arquivo segunda_leitura.json) até o teto de leitura_do_modelo.TETO_DA_SEGUNDA_LEITURA_EM_DOLARES.
    O gasto do dia e a lista dos pares vão para o S3 antes do pedido, e só então o lote é criado
@@ -23,8 +25,8 @@ O que acontece, na rodada do relógio da função carga-mapa-leitura-do-modelo, 
    leitura (leitura_do_modelo.segunda_leitura tira da fila dela os pares de chaves_no_lote), e assim cada dúvida vai
    uma vez só ao modelo forte.
 
-Saída: o resumo da rodada, com lotes_enviados, lotes_colhidos, lotes_pendentes e lotes_abandonados, e as respostas no
-banco com o nome do modelo forte. O lote sai numa rodada do relógio e é colhido numa rodada seguinte, de hora em hora.
+Saída: o resumo da rodada, com lotes_enviados, lotes_colhidos, lotes_pendentes, lotes_abandonados, lote_minimo e
+duvidas_esperando_juntar, e as respostas no banco com o nome do modelo forte. O lote sai numa rodada do relógio e é colhido numa rodada seguinte, de hora em hora.
 
 A conta do teto, com os preços da página da Anthropic conferidos em 14/12/2026 (Fable 5.2: US$ 8 e US$ 40 por milhão
 de tokens de entrada e de saída, o lote pela metade, a gravação do cache de 5 minutos a 1,25 vez a entrada e a leitura
@@ -35,6 +37,34 @@ pedido de 5.150 caracteres: 5.150 / 1,5 = 3.433 tokens, 3.433 x 5,00 / 1.000.000
 1.024 x 20,00 / 1.000.000 = US$ 0,0205, o que dá US$ 0,0377 reservados por dúvida. No teto de US$ 2,00 por dia cabem
 perto de 53 dúvidas, e na chamada direta cabiam 29. O gasto do dia conta o custo reservado, e não o medido: o que o
 lote custou de fato sai no resumo da colheita (custo_medido_em_dolares) e não devolve nada ao teto.
+
+O lote mínimo (14/12/2026). O Ramon respondeu, perto de 12:20, à pergunta se os 5 centavos valiam para cada dúvida
+mesmo no dia em que só há uma: "Cinco, pode segurar a dúvida para se juntar às outras." O critério (a parte fixa do
+pedido) é gravado no cache por um pedido do lote e lido pelos outros, então a dúvida sozinha paga a gravação inteira
+e fica acima do teto dele. LOTE_MINIMO é o menor número de dúvidas em que o custo esperado de cada uma cabe no teto.
+A conta, em dólares, para um lote de n dúvidas:
+
+    custo(n) = [n x F x 4,00 + C x 5,00 + (n - 1) x C x 0,10 + n x S x 20,00] / n / 1.000.000
+
+- F são os tokens de entrada fora do cache por dúvida (TOKENS_FORA_DO_CACHE_POR_DUVIDA, 328,03: os 32.803 do ensaio
+  de 100 dúvidas), pagos a US$ 4,00 por milhão.
+- C são os tokens da parte fixa (TOKENS_DA_PARTE_FIXA, 1.666 no ensaio). Um pedido grava no cache, a US$ 5,00 por
+  milhão, e os outros n - 1 leem, a US$ 0,10 por milhão. No ensaio 1 pedido gravou e 99 leram.
+- S são os tokens de saída por dúvida (TOKENS_DE_SAIDA_POR_DUVIDA, 297), pagos a US$ 20,00 por milhão. É a saída
+  do próprio Fable 5.2 nas 701 dúvidas lidas pela chamada direta em 13 e 14/12/2026. No ensaio quem respondeu foi o
+  Opus 5.5, com 212,25 tokens de saída por dúvida, e com esse número o lote mínimo seria de 3 dúvidas. Com 3 dúvidas
+  e a saída de 297, cada uma custaria 5,48 centavos, acima do teto, e por isso a conta usa a saída do Fable.
+- O teto é TETO_POR_DUVIDA_EM_CENTAVOS_DE_REAL (5) dividido por 100 e por REAIS_POR_DOLAR (5,40, suposição da sessão
+  de 14/12/2026, e não uma cotação lida): US$ 0,009259.
+
+Exemplo com n = 5: 5 x 328,03 x 4,00 = 6.560,6, mais 1.666 x 5,00 = 8.330,0, mais 4 x 1.666 x 0,10 = 666,4, mais
+5 x 297 x 20,00 = 29.700,0. A soma de 45.257,0 dividida por 5 e por 1.000.000 dá US$ 0,009051, ou 4,89 centavos.
+Com n = 4 a soma é 37.838,3 e a dúvida custa US$ 0,009460, ou 5,11 centavos, acima do teto. O lote mínimo é 5.
+Os extremos: a dúvida sozinha custa US$ 0,015582 (8,41 centavos), e com n muito grande o custo desce até US$ 0,007419
+(4,01 centavos), que é o piso da conta. A conta é do custo esperado, e não uma garantia: num lote em que mais de um
+pedido grava o cache (a Anthropic processa os pedidos do lote ao mesmo tempo), a dúvida custa mais, e o custo de
+verdade sai na colheita (custo_medido_por_duvida_em_dolares). Quando o que sobra do teto do dia paga menos que
+LOTE_MINIMO dúvidas, a rodada também não envia (parou_no_teto).
 
 O que pode dar errado e o que a rodada faz:
 - O envio sem resposta (a rede caiu ou a função acabou depois do POST). O lote pode ter sido criado. Os pares do envio
@@ -74,6 +104,13 @@ JANELA_DO_ENVIO_EM_SEGUNDOS = 600  # o lote de um envio sem resposta nasce até 
 LOTES_DA_BUSCA = 20
 BRASILIA = timezone(timedelta(hours=-3))  # a hora da rodada vem sem fuso (evento.agora_brasilia), sempre em UTC-3
 
+# O lote mínimo (a conta está na docstring do módulo). O teto e o câmbio ficam só aqui.
+TETO_POR_DUVIDA_EM_CENTAVOS_DE_REAL = 5.0  # Ramon, 14/12/2026: "cada dúvida custasse no máximo 5 centavos"
+REAIS_POR_DOLAR = 5.40  # suposição da sessão de 14/12/2026, e não uma cotação lida
+TOKENS_FORA_DO_CACHE_POR_DUVIDA = 328.03  # ensaio de 14/12/2026: 32.803 tokens em 100 dúvidas
+TOKENS_DA_PARTE_FIXA = 1666  # ensaio de 14/12/2026: o critério, gravado no cache por 1 pedido e lido por 99
+TOKENS_DE_SAIDA_POR_DUVIDA = 297.0  # o Fable 5.2 na chamada direta de 13 e 14/12/2026 (701 dúvidas). O Opus: 212,25
+
 
 # ---------- o pedido de cada dúvida e a conta ----------
 
@@ -97,6 +134,38 @@ def custo_medido(uso: Mapping) -> float:
     entrada = (uso["input_tokens"] + uso["cache_creation_input_tokens"] * ensaio.GRAVACAO_DO_CACHE
                + uso["cache_read_input_tokens"] * LEITURA_DO_CACHE) * forte.preco_entrada_por_milhao
     return round((entrada + uso["output_tokens"] * forte.preco_saida_por_milhao) * ensaio.DESCONTO_DO_LOTE / 1e6, 6)
+
+
+# ---------- o lote mínimo ----------
+
+def teto_por_duvida_em_dolares() -> float:
+    """O teto do Ramon para uma dúvida, em dólares: 5 centavos de real a R$ 5,40 por dólar dão US$ 0,009259."""
+    return TETO_POR_DUVIDA_EM_CENTAVOS_DE_REAL / 100 / REAIS_POR_DOLAR
+
+
+def custo_esperado_por_duvida(duvidas: int) -> float:
+    """O custo esperado de cada dúvida, em dólares, num lote com esse número de dúvidas: um pedido grava a parte fixa
+    no cache e os outros leem. A fórmula, o exemplo e os extremos estão na docstring do módulo."""
+    forte = rota_do_modelo.rota_forte()
+    entrada = (duvidas * TOKENS_FORA_DO_CACHE_POR_DUVIDA + TOKENS_DA_PARTE_FIXA * ensaio.GRAVACAO_DO_CACHE
+               + (duvidas - 1) * TOKENS_DA_PARTE_FIXA * LEITURA_DO_CACHE) * forte.preco_entrada_por_milhao
+    saida = duvidas * TOKENS_DE_SAIDA_POR_DUVIDA * forte.preco_saida_por_milhao
+    return (entrada + saida) * ensaio.DESCONTO_DO_LOTE / 1e6 / duvidas
+
+
+def lote_minimo() -> int:
+    """O menor número de dúvidas em que o custo esperado de cada uma cabe no teto por dúvida. O custo desce com o
+    tamanho do lote, então o primeiro tamanho que cabe é o mínimo. Sem tamanho que caiba até a fila inteira de uma
+    rodada (leitura.PAGINA), a conta sobe o erro em vez de devolver um lote que nunca sairia."""
+    teto = teto_por_duvida_em_dolares()
+    for duvidas in range(1, leitura.PAGINA + 1):
+        if custo_esperado_por_duvida(duvidas) <= teto:
+            return duvidas
+    raise ValueError(f"nenhum lote de até {leitura.PAGINA} dúvidas custa US$ {teto:.6f} ou menos por dúvida: o lote "
+                     f"de {leitura.PAGINA} custa US$ {custo_esperado_por_duvida(leitura.PAGINA):.6f}")
+
+
+LOTE_MINIMO = lote_minimo()  # 5 dúvidas: US$ 0,009051 (4,89 centavos) cada, e com 4 seriam US$ 0,009460 (5,11)
 
 
 # ---------- o estado do lote e o gasto do dia no S3 ----------
@@ -229,7 +298,9 @@ def colhe(cfg: leitura.Config, banco: Callable[[dict], dict], anthropic: Callabl
 def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Callable[..., bytes], agora: datetime,
           estado: dict) -> dict:
     """Lê a fila, reserva o custo máximo no gasto do dia do relógio e cria o lote. Devolve a conta e o que fez em
-    "envio": "enviado", "fila_vazia" ou "parou_no_teto". O erro do pedido sobe com os pares guardados em enviando."""
+    "envio": "enviado", "fila_vazia", "espera_juntar" (a fila tem menos de LOTE_MINIMO dúvidas, e elas ficam na fila)
+    ou "parou_no_teto" (o que sobra do teto do dia paga menos de LOTE_MINIMO dúvidas). O erro do pedido sobe com os
+    pares guardados em enviando."""
     lido = banco({"op": "classificacoes.duvidas_para_o_modelo_forte", "limite": leitura.PAGINA})
     pares, criterio, versao = lido["pares"], lido["criterio"], lido["versao_do_criterio"]
     dia = f"{agora:%Y-%m-%d}"
@@ -239,7 +310,8 @@ def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Cal
     pedidos: list[dict] = []
     mapa: dict[str, dict] = {}
     reservado = 0.0
-    for par in pares:
+    juntou = len(pares) >= LOTE_MINIMO
+    for par in pares if juntou else ():
         pedido = pedido_do_par(par, criterio)
         custo = custo_maximo(pedido)
         if gasto_antes + reservado + custo > teto:
@@ -248,16 +320,23 @@ def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Cal
         pedidos.append({"custom_id": do_par, "params": pedido})
         mapa[do_par] = {campo: par[campo] for campo in leitura.CAMPOS_DA_CHAVE}
         reservado += custo
+    if len(pedidos) < LOTE_MINIMO:  # o lote menor que o mínimo custaria mais que o teto por dúvida, e não sai
+        pedidos, mapa, reservado = [], {}, 0.0
     forte = rota_do_modelo.rota_forte()
     conta = {"duvidas_que_esperavam_o_modelo_forte": lido["duvidas_sem_segunda_leitura"],
-             "pares_da_fila_lida": len(pares), "pares_do_lote": len(pedidos), "max_tokens": forte.max_tokens,
+             "pares_da_fila_lida": len(pares), "pares_do_lote": len(pedidos), "lote_minimo": LOTE_MINIMO,
+             "duvidas_esperando_juntar": 0 if juntou else len(pares),
+             "teto_por_duvida_em_dolares": round(teto_por_duvida_em_dolares(), 6),
+             "custo_esperado_por_duvida_em_dolares": (round(custo_esperado_por_duvida(len(pedidos)), 6)
+                                                      if pedidos else None),
+             "max_tokens": forte.max_tokens,
              "custo_maximo_do_lote_em_dolares": round(reservado, 6),
              "custo_maximo_por_par_em_dolares": round(reservado / len(pedidos), 6) if pedidos else 0.0,
              "ja_gasto_no_dia_em_dolares": round(gasto_antes, 6), "teto_em_dolares": teto,
              "contador_do_dia": leitura.CAMPO_DO_DIA_DO_RELOGIO, "versao_do_criterio": versao}
     leitura._log({"leitura": "custo", "modo": leitura.LOTE, "modelo": forte.modelo, **conta})  # antes do pedido
     if not pedidos:
-        return {**conta, "envio": "parou_no_teto" if pares else "fila_vazia"}
+        return {**conta, "envio": "fila_vazia" if not pares else "parou_no_teto" if juntou else "espera_juntar"}
     hora = agora.isoformat(timespec="seconds")
     # O custo e os pares entram no S3 antes do pedido: se a resposta se perder, o lote pode ter sido criado, e a
     # rodada seguinte procura por ele em vez de pagar outro pelos mesmos pares.
@@ -286,7 +365,8 @@ def envia(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Cal
 
 def roda_do_relogio(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anthropic: Callable[..., bytes],
                     agora: datetime, ritmo: leitura.Ritmo) -> dict:
-    """A segunda leitura da rodada do relógio: colhe o lote que acabou e envia o seguinte. Devolve o resumo."""
+    """A segunda leitura da rodada do relógio: colhe o lote que acabou e envia o seguinte, quando a fila tem pelo
+    menos LOTE_MINIMO dúvidas. Devolve o resumo."""
     if not (cfg.balde and cfg.funcao_banco):
         raise leitura.LeituraParada("faltam CARGA_BALDE ou CARGA_FUNCAO_BANCO no ambiente da função")
     # A chamada à mão da segunda leitura está lendo a fila agora: o lote desta rodada levaria os mesmos pares.
@@ -297,7 +377,7 @@ def roda_do_relogio(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anth
     forte = rota_do_modelo.rota_forte()
     resumo: dict = {"ok": True, "leitura": leitura.LOTE, "modo": leitura.LOTE, "rota": forte.nome,
                     "modelo": forte.modelo, "lotes_enviados": 0, "lotes_colhidos": 0, "lotes_pendentes": 0,
-                    "lotes_abandonados": 0}
+                    "lotes_abandonados": 0, "lote_minimo": LOTE_MINIMO}
     erros: list[str] = []
 
     def sem_tempo() -> bool:
@@ -356,6 +436,8 @@ def roda_do_relogio(cfg: leitura.Config, s3, banco: Callable[[dict], dict], anth
         try:
             resumo["enviado"] = envia(cfg, s3, banco, anthropic, agora, estado)
             resumo["lotes_enviados"] = int(resumo["enviado"]["envio"] == "enviado")
+            # As dúvidas que esperam juntar o lote mínimo ficam na fila, sem prazo e sem erro para o alarme.
+            resumo["duvidas_esperando_juntar"] = resumo["enviado"]["duvidas_esperando_juntar"]
         except (rota_do_modelo.ErroDaRota, ValueError) as erro:
             erros.append(f"o envio do lote parou com erro, e a rodada seguinte confere se ele foi criado: {erro}"[:400])
 

@@ -460,7 +460,11 @@ O que o PR do conserto do cartão 1 mudou nessa função em 13/12/2026, ainda se
   dos lotes antes de qualquer envio novo, e o lote que não se deixa colher em 30 horas é deixado, com erro para o
   alarme da função. O resumo da rodada traz `lotes_enviados`, `lotes_colhidos`, `lotes_pendentes` e
   `lotes_abandonados`. O estado do lote fica em `modelo/entrada/leitura-diaria/segunda_leitura_em_lote.json`. A
-  chamada à mão (`{"op": "segunda_leitura"}`) não lê o par que está num lote pendente. Com os tokens medidos no
+  chamada à mão (`{"op": "segunda_leitura"}`) não lê o par que está num lote pendente. O lote só sai com pelo
+  menos 5 dúvidas na fila (`LOTE_MINIMO`), o menor número em que o custo esperado de cada dúvida cabe nos 5
+  centavos de real do Ramon (14/12/2026: "Cinco, pode segurar a dúvida para se juntar às outras."): US$ 0,009051
+  (4,89 centavos) com 5 e US$ 0,009460 (5,11 centavos) com 4, a R$ 5,40 por dólar. Com menos de 5 as dúvidas ficam
+  na fila, sem prazo, e o resumo diz `duvidas_esperando_juntar`. Com os tokens medidos no
   ensaio de 14/12/2026 e o preço do Fable no lote, a dúvida sai a US$ 0,0058 (US$ 0,0075 com a saída de 297
   tokens que o Fable gastou na chamada direta), e na chamada direta ela custava US$ 0,0278. Testes em
   `tests/test_segunda_em_lote.py`.

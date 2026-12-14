@@ -5,6 +5,9 @@ pergunta em cache também é uma ótima opção" e "fable em lote com cache, pod
 sem rede e sem modelo nenhum: a API dos lotes é a AnthropicFalso, e a guarda executor_falso troca o pedido de verdade
 por uma falha do teste. Eles conferem o envio, a colheita, o lote pendente, o pedido expirado, o lote que não se deixa
 colher, o envio sem resposta e o teto de US$ 2,00 por dia contado no custo reservado.
+
+O lote mínimo (14/12/2026, perto de 12:20, palavras dele: "Cinco, pode segurar a dúvida para se juntar às outras."):
+com menos de lote.LOTE_MINIMO dúvidas na fila nada é enviado, e com LOTE_MINIMO o lote sai.
 """
 import inspect
 import json
@@ -28,6 +31,7 @@ RESOLVE = '{"categoria": "licenca", "duvida": false, "motivo": "o objeto diz lic
 # O uso médio por dúvida do ensaio de 14/12/2026 (100 pares): 328 tokens fora do cache, 1.649 lidos do cache, 212 de saída.
 USO = {"input_tokens": 328, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1649, "output_tokens": 212}
 PRIMEIRO = "msgbatch_0001"
+N = lote.LOTE_MINIMO  # 5 dúvidas
 
 
 @pytest.fixture(autouse=True)
@@ -226,32 +230,38 @@ def test_o_relogio_envia_o_lote_numa_rodada_espera_e_colhe_na_rodada_em_que_ele_
 
 
 def test_o_pedido_expirado_ou_com_erro_volta_para_a_fila_sem_contar_como_lido():
-    do_banco, s3, anthropic = BancoDasDuvidas(4), S3Falso(), AnthropicFalso()
+    do_banco, s3, anthropic = BancoDasDuvidas(N + 1), S3Falso(), AnthropicFalso()
     roda(do_banco, s3, anthropic)
     anthropic.tipos = {"par-0001": "expired", "par-0003": "errored"}
     anthropic.termina(PRIMEIRO)
     resposta = roda(do_banco, s3, anthropic, agora=mais_tarde(1))
     colhido = resposta["colhido"]
-    assert (colhido["respostas_lidas"], colhido["voltaram_para_a_fila"]) == (2, 2)
-    assert colhido["resultados_do_lote"] == {"succeeded": 2, "expired": 1, "errored": 1}
-    assert len(do_banco.gravadas) == 2 and len(do_banco.fila) == 2
-    # As duas que voltaram entram no lote seguinte, na mesma rodada, e só elas.
-    assert _lotes(resposta) == (1, 1, 1) and resposta["enviado"]["pares_do_lote"] == 2
+    assert (colhido["respostas_lidas"], colhido["voltaram_para_a_fila"]) == (N - 1, 2)
+    assert colhido["resultados_do_lote"] == {"succeeded": N - 1, "expired": 1, "errored": 1}
+    assert len(do_banco.gravadas) == N - 1
+    assert {duvida["chave_origem"] for duvida in do_banco.fila} == {par(1)["chave_origem"], par(3)["chave_origem"]}
+    # As duas que voltaram são menos que o lote mínimo: ficam na fila, e a mesma rodada não envia outro lote.
+    assert _lotes(resposta) == (0, 1, 0) and resposta["enviado"]["envio"] == "espera_juntar"
+    assert resposta["duvidas_esperando_juntar"] == 2 and anthropic.enviados() == 1
+    # Chegam dúvidas novas até o lote mínimo, e as duas saem no lote seguinte junto com elas.
+    do_banco.fila = do_banco.fila + duvidas(N + 1, 2 * N - 1)
+    resposta = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
+    assert _lotes(resposta) == (1, 0, 1) and resposta["enviado"]["pares_do_lote"] == N
     no_lote = {do_par["chave_origem"] for do_par in _estado(s3)["lote"]["pares"].values()}
-    assert no_lote == {par(1)["chave_origem"], par(3)["chave_origem"]}
+    assert {par(1)["chave_origem"], par(3)["chave_origem"]} < no_lote and len(no_lote) == N
     # O lote que a Anthropic expira inteiro não grava nada, e as dúvidas voltam de novo.
-    anthropic.tipos = {"par-0000": "expired", "par-0001": "expired"}
+    anthropic.tipos = {f"par-{numero:04d}": "expired" for numero in range(N)}
     anthropic.termina("msgbatch_0002")
     gravacoes = len(do_banco.pedidos)
-    resposta = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
-    assert resposta["colhido"]["respostas_lidas"] == 0 and resposta["colhido"]["voltaram_para_a_fila"] == 2
+    resposta = roda(do_banco, s3, anthropic, agora=mais_tarde(3))
+    assert resposta["colhido"]["respostas_lidas"] == 0 and resposta["colhido"]["voltaram_para_a_fila"] == N
     assert resposta["colhido"]["custo_medido_por_duvida_em_dolares"] is None
     assert [pedido["op"] for pedido in do_banco.pedidos[gravacoes:]] == ["classificacoes.duvidas_para_o_modelo_forte"]
-    assert len(do_banco.gravadas) == 2 and len(do_banco.fila) == 2 and _lotes(resposta) == (1, 1, 1)
+    assert len(do_banco.gravadas) == N - 1 and len(do_banco.fila) == N and _lotes(resposta) == (1, 1, 1)
 
 
 def test_o_lote_que_nao_se_deixa_colher_sobe_o_erro_e_depois_de_30_horas_as_duvidas_voltam_para_a_fila():
-    do_banco, s3, anthropic = BancoDasDuvidas(3), S3Falso(), AnthropicFalso()
+    do_banco, s3, anthropic = BancoDasDuvidas(N), S3Falso(), AnthropicFalso()
     roda(do_banco, s3, anthropic)
     anthropic.falha["consulta"] = rota_do_modelo.ErroDaRota("Anthropic: HTTP 500 api_error: caiu")
     with pytest.raises(leitura.LeituraParada, match=f"o lote {PRIMEIRO} não foi colhido"):
@@ -262,8 +272,8 @@ def test_o_lote_que_nao_se_deixa_colher_sobe_o_erro_e_depois_de_30_horas_as_duvi
         roda(do_banco, s3, anthropic, agora=mais_tarde(31))
     estado = _estado(s3)
     assert estado["ultimo_abandonado"]["lote"] == PRIMEIRO and not do_banco.gravadas
-    # As três dúvidas continuavam na fila e saíram num lote novo, na mesma rodada em que o erro subiu.
-    assert estado["lote"]["id"] == "msgbatch_0002" and len(estado["lote"]["pares"]) == 3
+    # As dúvidas continuavam na fila e saíram num lote novo, na mesma rodada em que o erro subiu.
+    assert estado["lote"]["id"] == "msgbatch_0002" and len(estado["lote"]["pares"]) == N
     # O lote que não acaba em 30 horas tem o mesmo fim.
     del anthropic.falha["consulta"]
     with pytest.raises(leitura.LeituraParada, match="msgbatch_0002"):
@@ -272,7 +282,7 @@ def test_o_lote_que_nao_se_deixa_colher_sobe_o_erro_e_depois_de_30_horas_as_duvi
 
 
 def test_o_banco_que_recusa_a_gravacao_deixa_o_lote_pendente_para_a_rodada_seguinte():
-    do_banco, s3, anthropic = BancoDasDuvidas(3), S3Falso(), AnthropicFalso()
+    do_banco, s3, anthropic = BancoDasDuvidas(N), S3Falso(), AnthropicFalso()
     roda(do_banco, s3, anthropic)
     anthropic.termina(PRIMEIRO)
 
@@ -285,7 +295,98 @@ def test_o_banco_que_recusa_a_gravacao_deixa_o_lote_pendente_para_a_rodada_segui
         roda(recusa, s3, anthropic, agora=mais_tarde(1))
     assert _estado(s3)["lote"]["id"] == PRIMEIRO and anthropic.enviados() == 1
     depois = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
-    assert depois["colhido"]["gravadas"] == 3 and not do_banco.fila
+    assert depois["colhido"]["gravadas"] == N and not do_banco.fila
+
+
+def test_o_lote_minimo_e_o_menor_numero_de_duvidas_em_que_cada_uma_custa_ate_5_centavos(monkeypatch):
+    # 5 centavos de real a R$ 5,40 por dólar: 0,05 / 5,40 = US$ 0,009259.
+    assert (lote.TETO_POR_DUVIDA_EM_CENTAVOS_DE_REAL, lote.REAIS_POR_DOLAR) == (5.0, 5.40)
+    teto = lote.teto_por_duvida_em_dolares()
+    assert teto == pytest.approx(0.05 / 5.40) and round(teto, 6) == 0.009259
+    # Com 5 dúvidas: (5 x 328,03 x 4,00 + 1.666 x 5,00 + 4 x 1.666 x 0,10 + 5 x 297 x 20,00) / 5 / 1.000.000.
+    assert lote.custo_esperado_por_duvida(5) == pytest.approx((6560.6 + 8330.0 + 666.4 + 29700.0) / 5 / 1e6)
+    assert round(lote.custo_esperado_por_duvida(5), 6) == 0.009051  # 4,89 centavos
+    assert round(lote.custo_esperado_por_duvida(4), 6) == 0.009460  # 5,11 centavos
+    assert round(lote.custo_esperado_por_duvida(1), 6) == 0.015582  # a dúvida sozinha, 8,41 centavos
+    assert lote.LOTE_MINIMO == lote.lote_minimo() == 5
+    assert lote.custo_esperado_por_duvida(N) <= teto < lote.custo_esperado_por_duvida(N - 1)
+    # O custo desce com o tamanho do lote, até o piso de US$ 0,007419 (4,01 centavos).
+    custos = [lote.custo_esperado_por_duvida(duvidas) for duvidas in range(1, 501)]
+    assert custos == sorted(custos, reverse=True) and custos[-1] > 0.007419
+    # A conta do lote com n dúvidas bate com a do custo medido, com um pedido gravando o cache e os outros lendo.
+    uso = {"input_tokens": 3280.3, "cache_creation_input_tokens": 1666, "cache_read_input_tokens": 9 * 1666,
+           "output_tokens": 2970}
+    assert lote.custo_esperado_por_duvida(10) == pytest.approx(lote.custo_medido(uso) / 10, abs=1e-7)
+    # Com a saída do Opus no ensaio (212,25 tokens por dúvida) o lote mínimo seria de 3 dúvidas.
+    monkeypatch.setattr(lote, "TOKENS_DE_SAIDA_POR_DUVIDA", 212.25)
+    assert lote.lote_minimo() == 3 and round(lote.custo_esperado_por_duvida(3), 6) == 0.008445
+    # O teto abaixo do piso da conta não tem lote que caiba, e a conta sobe o erro.
+    monkeypatch.setattr(lote, "TOKENS_DE_SAIDA_POR_DUVIDA", 297.0)
+    monkeypatch.setattr(lote, "TETO_POR_DUVIDA_EM_CENTAVOS_DE_REAL", 4.0)
+    with pytest.raises(ValueError, match="nenhum lote de até 500 dúvidas"):
+        lote.lote_minimo()
+
+
+def test_com_menos_duvidas_que_o_lote_minimo_nada_e_enviado_e_elas_esperam_na_fila_sem_prazo():
+    do_banco, s3, anthropic = BancoDasDuvidas(N - 1), S3Falso(), AnthropicFalso()
+    # A mesma fila, na primeira hora, no dia seguinte e um mês depois: nada sai, e nenhum erro sobe.
+    for agora in (AGORA, mais_tarde(1), AGORA + timedelta(days=1), AGORA + timedelta(days=30)):
+        resposta = roda(do_banco, s3, anthropic, agora=agora)
+        assert resposta["ok"] and _lotes(resposta) == (0, 0, 0)
+        assert (resposta["lote_minimo"], resposta["duvidas_esperando_juntar"]) == (N, N - 1)
+        enviado = resposta["enviado"]
+        assert (enviado["envio"], enviado["pares_do_lote"], enviado["pares_da_fila_lida"]) == ("espera_juntar", 0,
+                                                                                                N - 1)
+        assert enviado["custo_maximo_do_lote_em_dolares"] == 0 and enviado["custo_esperado_por_duvida_em_dolares"] is None
+    # Nenhum pedido à Anthropic, nenhum gasto no dia, nenhum estado de lote, e a fila como estava.
+    assert not anthropic.pedidos and not do_banco.gravadas and len(do_banco.fila) == N - 1
+    assert leitura.CHAVE_DA_SEGUNDA_LEITURA not in s3.arquivos and lote.CHAVE_DO_ESTADO not in s3.arquivos
+    assert lote.chaves_no_lote(s3, cfg()) == set()
+
+
+def test_com_o_lote_minimo_de_duvidas_o_lote_sai_com_todas_as_que_esperavam():
+    do_banco, s3, anthropic = BancoDasDuvidas(N - 1), S3Falso(), AnthropicFalso()
+    assert roda(do_banco, s3, anthropic)["enviado"]["envio"] == "espera_juntar"
+    do_banco.fila = do_banco.fila + duvidas(N - 1, N)  # chega a dúvida que faltava
+    resposta = roda(do_banco, s3, anthropic, agora=mais_tarde(1))
+    assert _lotes(resposta) == (1, 0, 1) and resposta["duvidas_esperando_juntar"] == 0
+    enviado = resposta["enviado"]
+    assert (enviado["envio"], enviado["pares_do_lote"], enviado["lote_minimo"]) == ("enviado", N, N)
+    assert enviado["custo_esperado_por_duvida_em_dolares"] == round(lote.custo_esperado_por_duvida(N), 6)
+    assert enviado["custo_esperado_por_duvida_em_dolares"] <= enviado["teto_por_duvida_em_dolares"] == 0.009259
+    assert len(anthropic.lotes[PRIMEIRO]["requests"]) == N and _contador(s3)["relogio_no_dia"]["chamadas"] == N
+    # A colheita continua igual, e a dúvida que chega depois dela espera juntar de novo.
+    anthropic.termina(PRIMEIRO)
+    do_banco.fila = do_banco.fila + duvidas(N, N + 1)
+    colhida = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
+    assert _lotes(colhida) == (0, 1, 0) and colhida["colhido"]["gravadas"] == N
+    assert (colhida["enviado"]["envio"], colhida["duvidas_esperando_juntar"]) == ("espera_juntar", 1)
+
+
+def test_a_chamada_a_mao_le_as_duvidas_que_esperam_juntar_como_antes():
+    do_banco, s3, anthropic = BancoDasDuvidas(N - 1), S3Falso(), AnthropicFalso()
+    assert roda(do_banco, s3, anthropic)["duvidas_esperando_juntar"] == N - 1
+    a_mao, _, modelo = le(SEGUNDA, do_banco, s3=s3)
+    assert a_mao["leitura"] == "leu" and a_mao["pares_lidos"] == N - 1 and len(modelo.pedidos) == N - 1
+    assert not do_banco.fila and not anthropic.pedidos
+    assert roda(do_banco, s3, anthropic, agora=mais_tarde(1))["enviado"]["envio"] == "fila_vazia"
+
+
+def test_o_resto_do_teto_do_dia_que_paga_menos_que_o_lote_minimo_nao_envia_nada():
+    do_banco, s3, anthropic = BancoDasDuvidas(N + 3), S3Falso(), AnthropicFalso()
+    por_par = max(lote.custo_maximo(lote.pedido_do_par(duvida, criterio.TEXTO)) for duvida in do_banco.fila)
+    # O relógio já reservou quase tudo no dia: sobra o custo de N - 1 dúvidas e meia.
+    gasto = round(2.0 - (N - 0.5) * por_par, 6)
+    do_dia = {"dia": f"{AGORA:%Y-%m-%d}", "custo_maximo_em_dolares": gasto, "chamadas": 40, "rota": "anthropic"}
+    s3.put_object(cfg().balde, leitura.CHAVE_DA_SEGUNDA_LEITURA, json.dumps({"relogio_no_dia": do_dia}).encode("utf-8"))
+    resposta = roda(do_banco, s3, anthropic)
+    enviado = resposta["enviado"]
+    assert (enviado["envio"], enviado["pares_do_lote"]) == ("parou_no_teto", 0) and _lotes(resposta) == (0, 0, 0)
+    assert resposta["duvidas_esperando_juntar"] == 0 and enviado["ja_gasto_no_dia_em_dolares"] == gasto
+    assert not anthropic.pedidos and _contador(s3)["relogio_no_dia"] == do_dia and lote.CHAVE_DO_ESTADO not in s3.arquivos
+    # No dia seguinte o teto recomeça e o lote sai com a fila inteira.
+    amanha = roda(do_banco, s3, anthropic, agora=AGORA + timedelta(days=1))
+    assert _lotes(amanha) == (1, 0, 1) and amanha["enviado"]["pares_do_lote"] == N + 3
 
 
 def test_o_teto_de_2_dolares_por_dia_conta_o_custo_reservado_no_contador_do_relogio():
@@ -342,12 +443,12 @@ def test_a_passada_a_mao_nao_gasta_o_dia_do_relogio_e_nao_le_o_par_que_esta_no_l
 
 
 def test_o_envio_sem_resposta_nao_paga_um_segundo_lote_pelos_mesmos_pares():
-    do_banco, s3, anthropic = BancoDasDuvidas(3), S3Falso(), AnthropicFalso()
+    do_banco, s3, anthropic = BancoDasDuvidas(N), S3Falso(), AnthropicFalso()
     anthropic.perde_a_resposta = True
     with pytest.raises(leitura.LeituraParada, match="o envio do lote parou com erro"):
         roda(do_banco, s3, anthropic)
     estado = _estado(s3)
-    assert "lote" not in estado and len(estado["enviando"]["pares"]) == 3
+    assert "lote" not in estado and len(estado["enviando"]["pares"]) == N
     reservado = _contador(s3)["relogio_no_dia"]["custo_maximo_em_dolares"]
     assert reservado > 0
     # Os pares do envio sem resposta não vão ao modelo pela chamada à mão.
@@ -361,25 +462,26 @@ def test_o_envio_sem_resposta_nao_paga_um_segundo_lote_pelos_mesmos_pares():
     assert _contador(s3)["relogio_no_dia"]["custo_maximo_em_dolares"] == reservado
     anthropic.termina(PRIMEIRO)
     colhida = roda(do_banco, s3, anthropic, agora=mais_tarde(2))
-    assert colhida["colhido"]["gravadas"] == 3 and len(anthropic.lotes) == 1 and not do_banco.fila
+    assert colhida["colhido"]["gravadas"] == N and len(anthropic.lotes) == 1 and not do_banco.fila
 
 
 def test_o_envio_recusado_pela_anthropic_volta_para_a_fila_e_o_custo_reservado_continua_contado():
-    do_banco, s3, anthropic = BancoDasDuvidas(3), S3Falso(), AnthropicFalso()
+    do_banco, s3, anthropic = BancoDasDuvidas(N), S3Falso(), AnthropicFalso()
     anthropic.falha["POST"] = rota_do_modelo.ErroDaRota("Anthropic: HTTP 529 overloaded_error: cheio")
     with pytest.raises(leitura.LeituraParada, match="HTTP 529"):
         roda(do_banco, s3, anthropic)
-    assert not anthropic.lotes and len(_estado(s3)["enviando"]["pares"]) == 3
+    assert not anthropic.lotes and len(_estado(s3)["enviando"]["pares"]) == N
     # A lista da Anthropic não tem lote daquele envio: os pares voltam, e a mesma rodada envia de novo.
     del anthropic.falha["POST"]
     seguinte = roda(do_banco, s3, anthropic, agora=mais_tarde(1))
     assert seguinte["envio_sem_lote"] == AGORA.isoformat(timespec="seconds") and _lotes(seguinte) == (1, 0, 1)
     assert len(anthropic.lotes) == 1 and "enviando" not in _estado(s3)
-    assert _contador(s3)["relogio_no_dia"]["chamadas"] == 6  # as duas tentativas ficam reservadas no dia
+    assert _contador(s3)["relogio_no_dia"]["chamadas"] == 2 * N  # as duas tentativas ficam reservadas no dia
     # O lote de outro envio (outro número de pedidos, ou criado fora da janela) não é adotado.
-    enviando = {"desde": AGORA.isoformat(timespec="seconds"), "pares": {"par-0000": {}, "par-0001": {}}}
+    enviando = {"desde": AGORA.isoformat(timespec="seconds"),
+                "pares": {f"par-{numero:04d}": {} for numero in range(N - 1)}}
     assert lote.acha_o_lote_do_envio(anthropic, enviando, set()) is None
-    enviando["pares"]["par-0002"] = {}
+    enviando["pares"]["par-9999"] = {}
     assert lote.acha_o_lote_do_envio(anthropic, enviando, set()) == PRIMEIRO
     assert lote.acha_o_lote_do_envio(anthropic, enviando, {PRIMEIRO}) is None
     antigo = {**enviando, "desde": (AGORA - timedelta(hours=1)).isoformat(timespec="seconds")}
@@ -387,7 +489,7 @@ def test_o_envio_recusado_pela_anthropic_volta_para_a_fila_e_o_custo_reservado_c
 
 
 def test_sem_tempo_de_funcao_a_rodada_nao_pergunta_nem_envia():
-    do_banco, s3, anthropic = BancoDasDuvidas(3), S3Falso(), AnthropicFalso()
+    do_banco, s3, anthropic = BancoDasDuvidas(N), S3Falso(), AnthropicFalso()
     curto = lote.TEMPO_MINIMO_EM_SEGUNDOS - 1
     resposta = roda(do_banco, s3, anthropic, resta=curto)
     assert resposta["parou_no_tempo"] is True and _lotes(resposta) == (0, 0, 0)
@@ -415,7 +517,7 @@ def test_a_rodada_do_relogio_faz_a_leitura_diaria_e_depois_o_lote_e_a_chamada_a_
         return {"ok": True, "teste": False, "leitura": "leu"}
 
     monkeypatch.setattr(leitura, "roda", diaria)
-    do_banco, relogio, anthropic = BancoDasDuvidas(2), RelogioFalso(), AnthropicFalso()
+    do_banco, relogio, anthropic = BancoDasDuvidas(N), RelogioFalso(), AnthropicFalso()
     modelo = ModeloFalso(relogio)
     argumentos = (S3Falso(), do_banco, LoteFalso(), AGORA, modelo, relogio.ritmo())
     resposta = leitura.roda_as_duas({"op": "roda"}, cfg(), *argumentos, anthropic)
@@ -435,7 +537,7 @@ def test_a_leitura_diaria_que_para_com_erro_nao_impede_o_lote_e_o_erro_sobe_no_f
         raise leitura.LeituraParada("trabalho_nao_acabou: o trabalho do lote terminou em Failed")
 
     monkeypatch.setattr(leitura, "roda", cai)
-    do_banco, relogio, anthropic = BancoDasDuvidas(2), RelogioFalso(), AnthropicFalso()
+    do_banco, relogio, anthropic = BancoDasDuvidas(N), RelogioFalso(), AnthropicFalso()
     with pytest.raises(leitura.LeituraParada, match="trabalho_nao_acabou"):
         leitura.roda_as_duas({"op": "roda"}, cfg(), S3Falso(), do_banco, LoteFalso(), AGORA, ModeloFalso(relogio),
                              relogio.ritmo(), anthropic)
