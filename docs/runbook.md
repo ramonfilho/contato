@@ -232,13 +232,12 @@ histórico como `ok` e só então sai com o código 75. O e-mail traz o comando 
 linha "Código de saída: 75". O código 1 continua sendo o job que caiu com exceção, e o 3 a recusa da guarda do banco.
 No log, a linha `[carga_pncp_assinatura] venda: saída 75` vem logo depois do resumo e diz quantas janelas ficaram.
 
-O que acontece depois do código 75, pelo que o fluxo diário declara (`retries: 1`):
+O que acontece depois do código 75, pelo que o fluxo diário declara (`retries: 0`):
 
-1- A nova tentativa da tarefa sobe 5 minutos depois e começa pelas janelas que ficaram. Se ela fechar sem sobra, a
-   execução do dia termina com sucesso e o e-mail do dia é um só.
-2- Se a nova tentativa também deixar sobra, sai o segundo e-mail do contêiner, a execução do fluxo termina como falha
-   e a regra `fluxo_falhou` manda o terceiro. O dbt e as outras tarefas não dependem do leitor e rodam do mesmo jeito.
-3- A nova tentativa conta como rodada. Com recusa na consulta nas duas, a pausa dobra duas vezes no mesmo dia.
+1- A tarefa não tem nova tentativa: depois de uma recusa a leitura não volta ao Portal, e as janelas que ficaram
+   esperam a carga seguinte.
+2- A execução do fluxo aparece como falha no dia da recusa, com 2 e-mails: o do contêiner e o da regra `fluxo_falhou`.
+   O dbt e as outras tarefas não dependem do leitor e rodam do mesmo jeito.
 
 O que cada campo diz:
 

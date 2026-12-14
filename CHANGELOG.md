@@ -12,12 +12,12 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   `tarefa_parou_com_erro`, pelo tópico `carga-mapa-alerta`. Nenhum recurso, regra ou permissão nova. Na carga das 13:33
   de 14/12/2026 a leitura leu 5.086 compras, levou uma recusa 429 às 13:52:01 e fechou com `janelas_para_a_proxima` 16,
   com a tarefa em SUCCESS e sem aviso nenhum.
-- A leitura não mudou (pausas, janelas e retomada). O que muda é o que o fluxo diário faz com o código: a nova tentativa
-  da tarefa (`retries: 1`) sobe 5 minutos depois e começa pelas janelas que ficaram. Quando ela fecha sem sobra, a
-  execução do dia termina com sucesso e o e-mail é um só. Quando ela também deixa sobra, sai o segundo e-mail do
-  contêiner, a execução termina como falha e a regra `fluxo_falhou` manda o terceiro.
+- A leitura não mudou (pausas, janelas e retomada). O que muda é o que o fluxo diário faz com o código: a tarefa
+  não tem nova tentativa (`retries: 0`, entrada 1016 do registro): depois de uma recusa a leitura não volta ao Portal e
+  as janelas ficam para a carga seguinte. A execução aparece como falha no dia da recusa, com 2 e-mails (o do
+  contêiner e o da regra `fluxo_falhou`).
 - O dbt e as outras tarefas do fluxo não dependem do leitor, e o teste novo de `tests/test_carga_mapa.py` segura isso.
-  O arquivo do fluxo (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`) mudou só no comentário.
+  O arquivo do fluxo (`carga_mapa/fluxos/carga_diaria.yaml.tftpl`) mudou no comentário e no `retries` da tarefa `carga_pncp_assinatura`, que passou de 1 para 0.
 - Custo: nenhum. Não há recurso novo, e o e-mail sai pelo tópico que já existia.
 
 ## Sem tag, 14/12/2026 (branch leitor-lento-contratos-2026-12-14)

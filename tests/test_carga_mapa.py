@@ -806,8 +806,11 @@ def test_fluxo_mensal_nao_espera_e_o_tse_so_comeca_depois_da_receita_inteira():
 @pytest.mark.parametrize("nome", ["carga_diaria.yaml.tftpl", "carga_mensal.yaml.tftpl", "carga_tce_mg.yaml.tftpl"])
 def test_toda_tarefa_dos_fluxos_tem_uma_nova_tentativa(nome):
     (dag,) = _fluxo(nome).values()
-    for tarefa in dag["tasks"].values():
-        assert tarefa["retries"] == 1  # o MWAA Serverless aceita de 0 a 3
+    for nome_da_tarefa, tarefa in dag["tasks"].items():
+        # o MWAA Serverless aceita de 0 a 3. A exceção é o leitor das assinaturas (entrada 1016 do registro, 14/12/2026):
+        # depois de uma recusa do Portal ele não volta a pedir, e as janelas ficam para a carga seguinte
+        esperado = 0 if nome_da_tarefa == "carga_pncp_assinatura" else 1
+        assert tarefa["retries"] == esperado
 
 
 def test_definicao_da_tarefa_leva_o_codigo_da_receita_sem_parametro_no_ssm():
@@ -1177,8 +1180,8 @@ def test_nenhuma_tarefa_do_fluxo_diario_espera_o_leitor_das_assinaturas():
     assert tarefas["carga_pncp_assinatura"]["dependencies"] == ["dom_amm"]
     assert tarefas["dbt"]["dependencies"] == ["dom_amm"]
     assert [nome for nome, tarefa in tarefas.items() if "carga_pncp_assinatura" in tarefa.get("dependencies", [])] == []
-    # a nova tentativa continua valendo: 5 minutos depois do código 75 o leitor sobe de novo e começa pelo que ficou
-    assert tarefas["carga_pncp_assinatura"]["retries"] == 1
+    # sem nova tentativa (entrada 1016): depois de uma recusa a leitura não volta ao Portal, e as outras seguem com 1
+    assert tarefas["carga_pncp_assinatura"]["retries"] == 0
     # a regra que manda o e-mail pega qualquer código diferente de 0 de qualquer contêiner do cluster
     alerta = (PASTA / "terraform" / "alerta.tf").read_text(encoding="utf-8")
     assert "{ containers = { exitCode = [{ anything-but = 0 }] } }," in alerta
