@@ -825,6 +825,18 @@ def test_a_planilha_que_nao_responde_vira_aviso_e_a_rodada_segue(con, tmp_path):
     rodada.conferir_recusas(resumo)
 
 
+def test_o_email_que_nao_sai_entra_no_resumo_e_vira_erro_no_fim_da_rodada(con, tmp_path):
+    def cai(assunto, corpo):
+        raise RuntimeError("AuthorizationError: sem permissão de publicar")
+
+    resumo = _rodar_com_planilha(con, tmp_path, _GoogleDeMentira(), avisar=cai)
+    assert resumo["saida"]["aviso"] == {"enviado": False,
+                                        "erro": "RuntimeError: AuthorizationError: sem permissão de publicar"}
+    assert resumo["saida"]["planilha"]["atualizada"] and resumo["saida"]["lotes_na_pasta_do_dia"] == 1
+    with pytest.raises(rodada.AvisoNaoEnviado, match="2 dúvida"):
+        rodada.conferir_recusas(resumo)
+
+
 def test_a_resposta_que_a_gravacao_recusa_fica_na_aba_e_o_erro_sobe_no_fim(con, tmp_path):
     abertas = _abertas_da_pessoa(("módulo", "parte de um pacote"))
     abertas[1][8] = "1999-01-01"  # uma versão do critério que não existe
