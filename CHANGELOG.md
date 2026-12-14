@@ -2,6 +2,16 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 14/12/2026 (branch ensaio-opus-lote)
+
+- A função da leitura pelo modelo ganhou o ensaio em lote, uma operação à parte que não muda a leitura de todo dia
+  (`carga_mapa/ensaio_em_lote.py`). O pedido `{"op": "ensaio_em_lote", "pedido": "enviar"}` manda ao lote da
+  Anthropic até 100 dúvidas que o Claude Fable 5.2 já respondeu, para o Claude Opus 5.5 reler com o critério em
+  cache, e o pedido `{"op": "ensaio_em_lote", "pedido": "colher"}` grava o resultado num arquivo do bucket. Nada é
+  gravado no banco, e o custo máximo somado dos lotes de um dia para em US$ 1,50, numa constante do código.
+- A função do banco ganhou a operação de leitura `classificacoes.lidas_pelo_modelo_forte`, a amostra do ensaio: os
+  pares que o modelo forte já leu, na proporção real entre os resolvidos e os que continuam em dúvida.
+
 ## Sem tag, 14/12/2026 (branch volta-pela-planilha-2026-12-14)
 
 - A pessoa passa a responder as dúvidas da classificação numa planilha do Google, no lugar do arquivo `.jsonl` no

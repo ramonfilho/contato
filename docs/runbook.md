@@ -422,7 +422,8 @@ e a pessoa nova recebe o e-mail de confirmação da AWS.
 
 ### Ensaiar a leitura pelo modelo e rodar a segunda leitura à mão
 
-Os três eventos são da função `carga-mapa-leitura-do-modelo`. O ensaio não grava nada na tabela da classificação.
+Os eventos são da função `carga-mapa-leitura-do-modelo`. O ensaio e o ensaio em lote não gravam nada na tabela da
+classificação.
 
 | O que faz | Evento |
 |---|---|
@@ -430,6 +431,8 @@ Os três eventos são da função `carga-mapa-leitura-do-modelo`. O ensaio não 
 | Relê dúvidas com o modelo forte, sem gravar, e conta quantas ele resolveria | `{"op": "ensaio", "leitura": "segunda", "pares": 70, "teto_desta_rodada_em_dolares": 5}` |
 | Lê as dúvidas com o modelo forte e grava, com o teto do dia de US$ 2,00 | `{"op": "segunda_leitura"}` |
 | A primeira passada no estoque das dúvidas, com o teto do dia aprovado de até US$ 45,00 | `{"op": "segunda_leitura", "teto_desta_rodada_em_dolares": 45}` |
+| Manda ao lote da Anthropic até 100 dúvidas que o modelo forte já leu, para o Claude Opus 5.5 reler com o critério em cache, sem gravar no banco, com teto de US$ 1,50 por dia | `{"op": "ensaio_em_lote", "pedido": "enviar"}` |
+| Pergunta pelo lote do ensaio e, quando ele acaba, grava o resultado em `modelo/entrada/leitura-diaria/ensaio_em_lote/` no bucket | `{"op": "ensaio_em_lote", "pedido": "colher"}` |
 
 A função tem 5 minutos por chamada, e a segunda leitura para sozinha quando o tempo acaba (`parou_no_tempo`). Repita
 o mesmo evento até a resposta trazer `"leitura": "leu"` e `pares_que_ficaram_na_rodada` igual a 0. O gasto do dia é
