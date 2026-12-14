@@ -34,6 +34,7 @@ contato/classificacao_do_contrato.py (PRIMEIRO_DIA_DA_LEITURA_DIARIA), pela data
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -346,7 +347,12 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     banco = publicacao.BancoLambda(boto3.client("lambda"), cfg.funcao_banco, marcar=cfg.grava_marca)
     cliente = ClienteLento(
         pode_pedir=lambda: motivo_para_nao_pedir(opcoes, armazem, banco, evento.agora_brasilia()), tem_tempo=tem_tempo)
-    resultado = rodar(cfg, opcoes, cliente, armazem, banco, evento.agora_brasilia, tem_tempo)
+    # A rodada do leitor lento fica escrita na vez do Portal, como a dos outros dois leitores. Nenhum leitor espera por
+    # ela: o registro existe para a conferência (a rodada dele ao lado das dos outros). Desligado, ele não grava nada.
+    registro = (vez.do_leitor(armazem, vez.LEITOR_LENTO, evento.agora_brasilia, laco.limite_da_funcao_s(contexto),
+                              laco.intervalo_do_ambiente()) if opcoes.ligado else contextlib.nullcontext())
+    with registro:
+        resultado = rodar(cfg, opcoes, cliente, armazem, banco, evento.agora_brasilia, tem_tempo)
     if resultado["erros"]:
         print(json.dumps({"leitor_lento": publicacao.LISTA_CONTRATOS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)

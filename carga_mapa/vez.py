@@ -18,6 +18,10 @@ Saída: None quando a vez está livre, ou uma frase com o motivo, que vai para o
 
 O registro nunca derruba o leitor que o grava: a falha do S3 em entrar e em sair vira uma linha de log, e a rodada
 segue. O leitor lento lê o registro que falta de um leitor obrigatório, ou que não abre, como vez ocupada.
+
+O leitor lento também grava a rodada dele (LEITOR_LENTO), pela mesma entrada e saída. Esse registro serve para quem
+confere depois, pondo os três arquivos lado a lado. O leitor de 15 minutos e o de hora em hora não leem registro
+nenhum e nunca esperam: quem se afasta é sempre o leitor lento.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ from carga_mapa import armazem as arm
 
 PREFIXO = "estado/portal_em_uso/"
 LEITOR_DE_15_MINUTOS = "leitor_de_15_minutos"
+LEITOR_LENTO = "leitor_lento_contratos"  # ele grava a própria rodada, e nenhum outro leitor espera por ela
 INTERVALOS_ATE_O_RELOGIO_PARADO = 2  # sem rodada nova há mais do que isto, o relógio do leitor está desligado
 
 

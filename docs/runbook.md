@@ -299,8 +299,12 @@ O que cada campo diz:
 | `esperas_pela_vez` | Quantas vezes ele esperou 20 segundos por outro leitor |
 | `terminou` | Verdadeiro quando o período acabou e ele não pede mais |
 
-4- O ponto de parada é o objeto `estado/pncp_leitor_lento_contratos.json` do balde da carga, e a vez do Portal são os
-   objetos de `estado/portal_em_uso/`, um por leitor, com a hora em que a rodada começou e terminou.
+4- O ponto de parada é o objeto `estado/pncp_leitor_lento_contratos.json` do balde da carga. A vez do Portal são três
+   objetos em `estado/portal_em_uso/`: `leitor_de_15_minutos.json`, `pregao_concorrencia_inexigibilidade.json` e
+   `leitor_lento_contratos.json`. Cada um traz `comecou` e `terminou`, a hora de Brasília em que a última rodada
+   daquele leitor começou e terminou. O leitor lento lê os dois primeiros antes de cada pedido e grava o terceiro, que
+   nenhum outro leitor lê. Sem conflito, o intervalo entre `comecou` e `terminou` do leitor lento não cruza o dos
+   outros dois. O arquivo guarda só a última rodada, e a prova que fica é a linha do log de cada leitor.
 5- A contagem do que entrou sai pela consulta de leitura (seção "Fazer uma consulta de leitura na base"):
 
 ```bash
@@ -310,9 +314,13 @@ aws lambda invoke --profile agentes --region us-east-1 --function-name contato-v
   /tmp/consulta.json >/dev/null && cat /tmp/consulta.json
 ```
 
-6- Recusa repetida: o leitor já espera sozinho (a pausa dobra e ele pula rodadas). Se o Portal recusar também os
+6- O grupo de log existe e está vazio, com a função rodando: o papel da função não escreve nesse grupo. A declaração
+   `Log` da política dos leitores (`carga_mapa/terraform/laco.tf`) precisa ter a linha do grupo de cada função que
+   usa o papel. Foi o que aconteceu na primeira rodada, em 14/12/2026, e o teste `tests/test_leitor_lento.py` segura
+   isso desde então.
+7- Recusa repetida: o leitor já espera sozinho (a pausa dobra e ele pula rodadas). Se o Portal recusar também os
    outros leitores, a chave do item 1 desliga o leitor lento sem perder o ponto de parada.
-7- Quando `terminou` vier verdadeiro, uma PR põe `leitor_lento_contratos_ligado` em `false`, para o relógio parar de
+8- Quando `terminou` vier verdadeiro, uma PR põe `leitor_lento_contratos_ligado` em `false`, para o relógio parar de
    chamar a função vazia.
 
 ## Mudar o teto do dia
