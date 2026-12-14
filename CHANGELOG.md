@@ -8,6 +8,10 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
   dúvidas, uma linha por órgão, com os sistemas que ele ainda não tem e o que nele está vencido, vence em até 120
   dias ou está em dúvida (`carga_mapa/orgaos_com_potencial.py`, de carona na função da conferência de prorrogação,
   às 08:45). O órgão sem contrato nenhum entra com todos os produtos vendidos ao tipo dele.
+- A aba sai inteira, com todos os órgãos (decisão do Ramon de 14/12/2026: "3- aba inteira"), e as linhas vêm em
+  quatro grupos: primeiro o órgão com algum sistema de contrato vencido, depois o que tem contrato que vence em até
+  120 dias, depois o que tem dúvida, e por último o órgão sem contrato conhecido. Dentro de cada grupo a ordem é
+  alfabética, por estado, município e órgão. O corte continua como parâmetro desligado.
 - A regra de quem ainda não tem o produto ganhou nome e mora num lugar só: a constante
   `SITUACOES_EM_QUE_O_ORGAO_JA_TEM` de `contato/situacao.py`. A consulta da situação devolve o campo novo
   `ainda_nao_tem` em cada linha, e a operação nova `situacao_do_orgao.orgaos_com_potencial` da função do banco usa

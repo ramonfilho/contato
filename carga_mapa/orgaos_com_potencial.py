@@ -13,8 +13,12 @@ código da consulta da situação do órgão, e chega aqui já aplicada.
 O que acontece, uma vez por dia, de carona na função da conferência de prorrogação das 08:45
 (carga_mapa/prorrogacao.py, handler), depois das dúvidas e antes das compras:
 1- listar() pede as páginas da operação, de PAGINA em PAGINA órgãos do mapa, até a página sem proxima.
-2- linhas_da_aba() monta uma linha por órgão, em ordem alfabética de estado, município e órgão, com o nome de cada
-   produto no lugar do identificador. A ordem não é prioridade: a conta de prioridade é de outra peça.
+2- linhas_da_aba() monta uma linha por órgão, com o nome de cada produto no lugar do identificador. As linhas saem
+   em quatro grupos (decisão do Ramon de 14/12/2026, "3- aba inteira", sobre a aba com todos os órgãos e os de
+   contrato vencido ou vencendo no topo): primeiro o órgão com algum sistema de contrato vencido, depois o que tem
+   contrato que vence em até 120 dias, depois o que tem dúvida, e por último o órgão sem contrato conhecido. Dentro
+   de cada grupo a ordem é alfabética, por estado, município e órgão. A aba não calcula prioridade: a conta de
+   prioridade é de outra peça.
 3- regravar() cria a aba quando ela falta, aumenta a grade quando precisa, grava a tabela de LINHAS_POR_GRAVACAO em
    LINHAS_POR_GRAVACAO linhas, limpa o que sobrou da rodada anterior abaixo dela e congela a linha do cabeçalho.
 Saída: a aba reescrita e o resumo da rodada, que vai para o log da função.
@@ -60,6 +64,10 @@ NOME_DO_TIPO = {"prefeitura": "Prefeitura", "camara": "Câmara", "saae": "Outro 
                 "rpps": "Outro (instituto de previdência)", "consorcio": "Outro (consórcio)",
                 "associacao_de_municipios": "Outro (associação de municípios)"}
 _ORDEM_DO_TIPO = {tipo: posicao for posicao, tipo in enumerate(NOME_DO_TIPO)}
+# Os grupos da ordem das linhas, do topo para baixo (14/12/2026). O órgão entra no primeiro grupo em que tem algum
+# produto, e o que não tem produto em nenhum dos três vai para o último grupo, o do órgão sem contrato conhecido
+# (o órgão que só tem compra aberta fica nesse último grupo, porque a compra ainda não é contrato).
+GRUPOS_DA_ORDEM = ("contrato_vencido", "vence", "em_duvida")
 
 
 class AbaDosOrgaosNaoEscrita(RuntimeError):
@@ -102,13 +110,23 @@ def listar(pedir: Callable[[dict], dict], tem_tempo: Callable[[], bool] = lambda
     return saida
 
 
+def grupo_da_ordem(orgao: dict) -> int:
+    """A posição do grupo do órgão na aba: 0 com contrato vencido, 1 com contrato que vence, 2 com dúvida e 3 sem
+    contrato conhecido."""
+    for posicao, campo in enumerate(GRUPOS_DA_ORDEM):
+        if orgao.get(campo):
+            return posicao
+    return len(GRUPOS_DA_ORDEM)
+
+
 def linhas_da_aba(orgaos: list[dict], produtos: dict[str, str]) -> list[list]:
-    """Uma linha por órgão, nas oito colunas da aba, em ordem alfabética de estado, município, tipo e órgão."""
+    """Uma linha por órgão, nas oito colunas da aba. Primeiro vem o grupo do órgão (grupo_da_ordem) e, dentro do
+    grupo, a ordem alfabética de estado, município, tipo e órgão."""
     def nomes(identificadores: list[str]) -> str:
         return SEPARADOR.join(str(produtos.get(produto, produto)) for produto in identificadores)
 
     ordenados = sorted(orgaos, key=lambda orgao: (
-        str(orgao.get("uf") or ""), str(orgao.get("municipio") or ""),
+        grupo_da_ordem(orgao), str(orgao.get("uf") or ""), str(orgao.get("municipio") or ""),
         _ORDEM_DO_TIPO.get(orgao.get("tipo_de_orgao"), len(_ORDEM_DO_TIPO)), str(orgao.get("orgao") or ""),
         str(orgao.get("cnpj_do_orgao") or "")))
     return [[orgao.get("orgao") or "", NOME_DO_TIPO.get(orgao.get("tipo_de_orgao"), f"Outro ({orgao.get('tipo_de_orgao')})"),

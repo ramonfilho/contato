@@ -238,20 +238,32 @@ def test_a_lista_pede_pagina_por_pagina_e_so_manda_o_corte_quando_ele_esta_ligad
     assert cortado.pedidos == [{"op": aba.OPERACAO, "limite": aba.PAGINA, "so_com_contrato_ou_compra": True}]
 
 
-def test_as_linhas_saem_em_ordem_de_estado_municipio_e_orgao_com_o_nome_de_cada_produto():
+def test_as_linhas_saem_em_quatro_grupos_e_dentro_do_grupo_em_ordem_de_estado_municipio_e_orgao():
     linhas = aba.linhas_da_aba([
         orgao(22, "camara", "Cidade C", "SP", comprando_agora=["ouvidoria"]),
         orgao(12, "camara", "Cidade B"),
+        orgao(31, uf="AC", em_duvida=["ouvidoria"]),
+        orgao(32, municipio="Cidade Z", uf="SP", vence=["ouvidoria"]),
+        orgao(33, uf="AC", vence=["ouvidoria"], em_duvida=["ouvidoria"]),
+        orgao(34, municipio="Cidade Z", uf="SP", contrato_vencido=["ouvidoria"]),
         orgao(11, municipio="Cidade B", ainda_nao_tem=["ouvidoria", "atendimento"], contrato_vencido=["ouvidoria"],
               vence=["atendimento"], em_duvida=["atendimento"]),
         orgao(7, "saae"), orgao(2, "camara"), orgao(1)], NOMES)
-    assert [linha[0] for linha in linhas] == ["ORGAO 1", "ORGAO 2", "ORGAO 7", "ORGAO 11", "ORGAO 12", "ORGAO 22"]
-    assert [linha[1] for linha in linhas[:3]] == ["Prefeitura", "Câmara", "Outro (serviço de água e esgoto)"]
-    assert linhas[3] == ["ORGAO 11", "Prefeitura", "Cidade B", "MG",
+    assert [linha[0] for linha in linhas] == [
+        "ORGAO 11", "ORGAO 34",                                 # com algum sistema de contrato vencido (MG antes de SP)
+        "ORGAO 33", "ORGAO 32",                                 # com contrato que vence em até 120 dias (AC antes de SP)
+        "ORGAO 31",                                             # só com dúvida
+        "ORGAO 1", "ORGAO 2", "ORGAO 7", "ORGAO 12", "ORGAO 22"]  # sem contrato conhecido, em ordem alfabética
+    # o órgão entra no primeiro grupo em que tem algum produto, e o que só tem compra aberta fica no último
+    assert [aba.grupo_da_ordem(item) for item in (
+        orgao(1, contrato_vencido=["a"], vence=["b"], em_duvida=["c"]), orgao(1, vence=["b"], em_duvida=["c"]),
+        orgao(1, em_duvida=["c"]), orgao(1, comprando_agora=["d"]), orgao(1))] == [0, 1, 2, 3, 3]
+    assert [linha[1] for linha in linhas[5:8]] == ["Prefeitura", "Câmara", "Outro (serviço de água e esgoto)"]
+    assert linhas[0] == ["ORGAO 11", "Prefeitura", "Cidade B", "MG",
                          "Ouvidoria, e-SIC e pesquisa | Atendimento ao cidadão", "Ouvidoria, e-SIC e pesquisa",
                          "Atendimento ao cidadão", "Atendimento ao cidadão"]
     # a compra aberta não tem coluna: o produto dela fica só na lista dos sistemas que o órgão ainda não tem
-    assert linhas[5] == ["ORGAO 22", "Câmara", "Cidade C", "SP", "Ouvidoria, e-SIC e pesquisa", "", "", ""]
+    assert linhas[9] == ["ORGAO 22", "Câmara", "Cidade C", "SP", "Ouvidoria, e-SIC e pesquisa", "", "", ""]
     assert all(len(linha) == 8 for linha in linhas) and len(aba.cabecalho(120)) == 8
     assert aba.cabecalho(120)[6] == "Vence em até 120 dias"
 

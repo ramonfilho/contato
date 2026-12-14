@@ -439,7 +439,10 @@ e a pessoa nova recebe o e-mail de confirmação da AWS.
 ### A aba "Órgãos com potencial"
 
 Desde 14/12/2026 a mesma planilha tem a aba "Órgãos com potencial", que a rotina das 08:45 reescreve inteira todo dia,
-depois das dúvidas. Cada linha é um órgão que ainda não tem algum sistema nosso, em ordem de estado, município e órgão:
+depois das dúvidas. Cada linha é um órgão que ainda não tem algum sistema nosso. As linhas vêm em quatro grupos: no topo
+o órgão com algum sistema de contrato vencido, depois o que tem contrato que vence em até 120 dias, depois o que tem
+dúvida, e por último o órgão sem contrato conhecido (o que só tem compra aberta fica neste último). Dentro de cada
+grupo a ordem é alfabética, por estado, município e órgão:
 
 | Coluna | O que traz |
 |---|---|
