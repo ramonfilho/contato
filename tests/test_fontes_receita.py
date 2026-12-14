@@ -4,7 +4,8 @@ import json
 import pytest
 
 from contato import db
-from contato.fontes import ibge, receita
+from contato.fontes import receita
+from tests.cadastro_apoio import PREFEITURAS, gravar_municipios, gravar_prefeituras
 
 
 def test_filtro_do_zip_conta_cada_etapa_e_guarda_so_o_alvo(pasta_dados):
@@ -77,8 +78,7 @@ def test_email_da_porta_aceita_so_endereco_inteiro():
 
 @pytest.fixture
 def orgaos(pasta_dados):
-    municipios = ibge.ler_municipios("MG", pasta_dados)
-    prefeituras = {m["ibge"]: m["cnpj_prefeitura"] for m in municipios}
+    prefeituras = dict(PREFEITURAS)
     ibge_por_nome = {"ABADIA DOS DOURADOS": "3100104", "ABAETE": "3100203", "BELO HORIZONTE": "3106200", "DONA EUZEBIA": "3122355"}
     cidades = receita.ler_municipios_receita(pasta_dados / "receita" / "Municipios.zip")
     return receita.montar_orgaos(
@@ -114,7 +114,7 @@ def test_montar_orgaos_normaliza_as_portas_e_conta_o_que_recusou(orgaos):
 def test_carregar_grava_orgao_e_porta_e_nao_duplica(novo_banco_url, orgaos, pasta_dados, tmp_path):
     lista, _ = orgaos
     con = db.conectar("venda", novo_banco_url())
-    ibge.carregar(con, ibge.ler_municipios("MG", pasta_dados))
+    gravar_municipios(con)
     primeira = receita.carregar(con, lista, "2026-10")
     with db.escrever(con):
         con.execute("UPDATE orgao SET site = 'https://abadia.exemplo.gov.br' WHERE cnpj = '18000001000101'")
@@ -264,7 +264,7 @@ def test_montar_orgaos_da_o_tipo_e_a_anotacao_a_quem_entrou_pelo_tipo_juridico(o
 def test_carregar_grava_a_anotacao_e_conta_quem_entrou_pelo_tipo_juridico(novo_banco_url, orgaos_tipo_juridico, pasta_dados):
     lista, _ = orgaos_tipo_juridico
     con = db.conectar("venda", novo_banco_url())
-    ibge.carregar(con, ibge.ler_municipios("MG", pasta_dados))
+    gravar_municipios(con)
     primeira = receita.carregar(con, lista, "2026-12")
     assert primeira["orgao_pelo_tipo_juridico"] == 10
     assert primeira["nome_e_registro_da_receita_discordam_1"] == 4 and primeira["nome_e_registro_da_receita_discordam_0"] == 6
@@ -280,3 +280,42 @@ def test_carregar_grava_a_anotacao_e_conta_quem_entrou_pelo_tipo_juridico(novo_b
     # a anotação é regravada em cada carga, e rodar de novo dá o mesmo resultado
     assert receita.carregar(con, lista, "2026-12") == primeira
     con.close()
+
+
+# ---------- o CNPJ de cada prefeitura vem do cadastro (orgao), sem arquivo do Siconfi (14/12/2026) ----------
+
+def test_prefeituras_do_cadastro_le_orgao_e_para_quando_falta_ou_sobra_prefeitura(novo_banco_url):
+    con = db.conectar("venda", novo_banco_url())
+    with pytest.raises(ValueError, match="sem municipio de MG na tabela municipio"):
+        receita.prefeituras_do_cadastro(con, "MG")
+    gravar_municipios(con)
+    with pytest.raises(ValueError, match="4 municipios de MG sem prefeitura no cadastro"):
+        receita.prefeituras_do_cadastro(con, "MG")
+    gravar_prefeituras(con)
+    assert receita.prefeituras_do_cadastro(con, "MG") == PREFEITURAS
+    with pytest.raises(ValueError, match="sem municipio de AC na tabela municipio"):
+        receita.prefeituras_do_cadastro(con, "AC")
+    with db.escrever(con):  # uma segunda linha com o tipo prefeitura na mesma cidade: a carga para em vez de escolher
+        con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) "
+                    "VALUES ('18000001000292', '3100104', 'prefeitura', 'MUNICIPIO DE ABADIA DOS DOURADOS', 'pncp')")
+    with pytest.raises(ValueError, match="1 municipios de MG com mais de uma prefeitura no cadastro.*3100104 Abadia"):
+        receita.prefeituras_do_cadastro(con, "MG")
+    con.close()
+
+
+def test_fernando_de_noronha_fica_sem_prefeitura_e_nao_para_a_carga(novo_banco_url):
+    con = db.conectar("venda", novo_banco_url())
+    with db.escrever(con):
+        con.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('2605459', 'Fernando de Noronha', 'PE')")
+        con.execute("INSERT INTO municipio (ibge, nome, uf) VALUES ('2611606', 'Recife', 'PE')")
+        con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) "
+                    "VALUES ('18000005000105', '2611606', 'prefeitura', 'MUNICIPIO DO RECIFE', 'siconfi')")
+    assert receita.prefeituras_do_cadastro(con, "PE") == {"2611606": "18000005000105"}
+    con.close()
+
+
+def test_o_modulo_do_download_do_ibge_e_do_siconfi_nao_existe_mais():
+    import importlib
+
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("contato.fontes.ibge")

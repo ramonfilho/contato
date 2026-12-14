@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from contato import db
-from contato.fontes import comum, dom_amm, ibge
+from contato.fontes import comum, dom_amm
 from contato.jobs import carga_fontes
 
 PASTA = Path(__file__).parent / "fixtures" / "amm"
@@ -28,8 +28,10 @@ SECRETARIOS_NA_FIXTURE = 11  # 1 nomeada e 1 exonerada em Diamantina, 1 em Abaet
 def _banco(caminho, instancia="venda", prefeituras=()):
     """Um banco novo com as quatro cidades e, quando pedido, as prefeituras (cnpj, ibge) em orgao."""
     con = db.conectar(instancia, caminho)
-    ibge.carregar(con, [{"ibge": c, "nome": n, "uf": "MG", "populacao": 1000, "regiao_imediata": "Teste"}
-                        for c, n in CIDADES])
+    with db.escrever(con):
+        for c, n in CIDADES:
+            con.execute("INSERT INTO municipio (ibge, nome, uf, populacao, regiao_imediata) VALUES (%s, %s, 'MG', 1000, 'Teste')",
+                        (c, n))
     with db.escrever(con):
         for cnpj, cidade in prefeituras:
             con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao, fonte) VALUES (%s, %s, 'prefeitura', %s, 'teste')",
@@ -629,7 +631,7 @@ def test_ler_materias_entrega_uma_por_vez(novo_banco_url, tmp_path):
 @pytest.mark.parametrize("argv", [
     ["--fonte", "dom_amm", "--desde", "16/10/2026"],
     ["--fonte", "dom_amm", "--desde", "2026-02-31"],
-    ["--fonte", "ibge", "--desde", "2026-10-16"],
+    ["--fonte", "tse", "--desde", "2026-10-16"],
     ["--fonte", "sapl", "--desde", "2026-10-16"],
 ])
 def test_desde_errado_ou_em_outra_fonte_para_na_linha_de_comando(novo_banco_url, tmp_path, argv):

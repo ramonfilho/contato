@@ -4,7 +4,6 @@ As quatro cidades e os cnpjs são inventados. A cidade 3 (Belo Horizonte) e a 4 
 na Receita sintética, e por isso testam a prefeitura que só existe no Siconfi."""
 import csv
 import io
-import json
 import os
 import uuid
 import zipfile
@@ -62,13 +61,7 @@ def banco_url(novo_banco_url) -> str:
     """A URL de um esquema novo e vazio no Postgres de teste, para db.conectar(instancia, banco_url)."""
     return novo_banco_url()
 
-# ibge, nome, cnpj da prefeitura no Siconfi, código de município da Receita
-CIDADES = [
-    ("3100104", "Abadia dos Dourados", "18000001000101", "0001"),
-    ("3100203", "Abaeté", "18000002000102", "0002"),
-    ("3106200", "Belo Horizonte", "18000003000103", "0003"),
-    ("3122355", "Dona Euzébia", "18000004000104", "0004"),
-]
+from tests.cadastro_apoio import CIDADES, PREFEITURAS, gravar_municipios  # noqa: E402
 
 
 def linha_estab(basico, ordem, dv, *, uf="MG", situacao="02", cnae="8411600", municipio="0001", ddd1="", tel1="",
@@ -195,18 +188,8 @@ def _csv_texto(linhas, cabecalho=None):
 
 @pytest.fixture(scope="session")
 def pasta_dados(tmp_path_factory):
-    """A pasta de dados no formato que `contato.fontes.<fonte> baixar` deixa (ibge/, receita/, tse/, sapl/)."""
+    """A pasta de dados no formato que `contato.fontes.<fonte> baixar` deixa (receita/, tse/, sapl/)."""
     pasta = tmp_path_factory.mktemp("dados")
-    (pasta / "ibge").mkdir()
-    (pasta / "ibge" / "municipios_MG.json").write_text(json.dumps([
-        {"id": int(ibge), "nome": nome, "regiao-imediata": {"nome": "Regiao Teste"}} for ibge, nome, _, _ in CIDADES
-    ]), encoding="utf-8")
-    itens = [{"cod_ibge": int(ibge), "uf": "MG", "esfera": "M", "populacao": 1000 + n, "cnpj": cnpj}
-             for n, (ibge, _, cnpj, _) in enumerate(CIDADES)]
-    itens += [{"cod_ibge": 3100000, "uf": "MG", "esfera": "E", "populacao": 1, "cnpj": "18000009000109"},
-              {"cod_ibge": 3500000, "uf": "SP", "esfera": "M", "populacao": 1, "cnpj": "18000008000108"}]
-    (pasta / "ibge" / "siconfi_entes.json").write_text(json.dumps({"items": itens}), encoding="utf-8")
-
     for n in receita.PARTES:
         _zip(pasta / "receita" / f"Estabelecimentos{n}.zip", "K.ESTABELE", "\n".join(ESTABELECIMENTOS if n == 0 else []) + "\n")
         _zip(pasta / "receita" / f"Empresas{n}.zip", "K.EMPRECSV",
@@ -235,22 +218,21 @@ def pasta_dados(tmp_path_factory):
 
 @pytest.fixture
 def abrir_banco(pasta_dados, novo_banco_url):
-    """abrir(instancia) devolve um banco novo com os municípios do IBGE e, na venda, os órgãos da Receita já gravados."""
+    """abrir(instancia) devolve um banco novo com as cidades de teste e, na venda, os órgãos da Receita já gravados."""
     from contato import db
-    from contato.fontes import comum, ibge
+    from contato.fontes import comum
 
     abertos = []
 
     def abrir(instancia):
         con = db.conectar(instancia, novo_banco_url())
-        municipios = ibge.ler_municipios("MG", pasta_dados)
-        ibge.carregar(con, municipios)
+        gravar_municipios(con)
         if instancia == "venda":
-            ibge_por_nome = {comum.sem_acento(m["nome"]): m["ibge"] for m in municipios}
+            ibge_por_nome = {comum.sem_acento(nome): ibge for ibge, nome, _, _ in CIDADES}
             lista, _ = receita.montar_orgaos(
                 receita.ler_filtrados(pasta_dados, "MG"), receita.ler_empresas_filtradas(pasta_dados, "MG"),
                 receita.ler_municipios_receita(pasta_dados / "receita" / "Municipios.zip"), ibge_por_nome,
-                {m["ibge"]: m["cnpj_prefeitura"] for m in municipios},
+                dict(PREFEITURAS),
             )
             receita.carregar(con, lista, "2026-10")
         abertos.append(con)

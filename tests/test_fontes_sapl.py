@@ -172,28 +172,20 @@ def test_a_carga_grava_em_transacoes_curtas_e_da_o_mesmo_resultado(pasta_dados, 
     assert sapl.LOTE_DA_TRANSACAO == 1
 
 
-# ---------- os nomes dos municípios: o IBGE do dia, e o banco quando o IBGE está fora (14/12/2026) ----------
+# ---------- os nomes dos municípios vêm da tabela municipio do banco (14/12/2026) ----------
 
-def test_nomes_dos_municipios_vem_do_ibge_baixado_sem_abrir_o_banco(pasta_dados):
-    nomes = sapl.nomes_dos_municipios("MG", pasta_dados, "venda", url="postgresql://ninguem@127.0.0.1:1/nada")
-    assert "Abadia dos Dourados" in nomes and len(nomes) == 4
-
-
-def test_sem_o_ibge_do_dia_os_nomes_vem_da_tabela_municipio_e_o_coletar_roda(novo_banco_url, pasta_dados, tmp_path,
-                                                                             monkeypatch, capsys):
+def test_os_nomes_dos_municipios_vem_da_tabela_municipio_e_o_coletar_roda(novo_banco_url, tmp_path, monkeypatch):
     from contato import db
-    from contato.fontes import ibge
+    from tests.cadastro_apoio import CIDADES, gravar_municipios
 
     url = novo_banco_url()
     con = db.conectar("venda", url)
-    ibge.carregar(con, ibge.ler_municipios("MG", pasta_dados))
+    gravar_municipios(con)
     con.close()
-    vazia = tmp_path / "dados"  # a pasta do contêiner em que o download do IBGE falhou: nenhum arquivo
-    assert sorted(sapl.nomes_dos_municipios("MG", vazia, "venda", url=url)) == sorted(
-        m["nome"] for m in ibge.ler_municipios("MG", pasta_dados))
-    assert "lidos do banco" in capsys.readouterr().err
-    with pytest.raises(FileNotFoundError, match="sem municipio de AC no banco"):
-        sapl.nomes_dos_municipios("AC", vazia, "venda", url=url)
+    vazia = tmp_path / "dados"  # a pasta do contêiner não tem arquivo nenhum do IBGE: o download foi apagado
+    assert sorted(sapl.nomes_dos_municipios("MG", "venda", url=url)) == sorted(nome for _, nome, _, _ in CIDADES)
+    with pytest.raises(LookupError, match="sem municipio de AC no banco"):
+        sapl.nomes_dos_municipios("AC", "venda", url=url)
 
     # o comando inteiro, com a URL do banco na variável do contêiner: o coletar recebe os endereços das 4 câmaras
     vistos: dict = {}

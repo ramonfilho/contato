@@ -168,13 +168,12 @@ resource "aws_ecs_task_definition" "fontes" {
     name      = "fontes"
     image     = var.imagem_fontes_uri
     essential = true
-    command   = ["python", "-m", "carga_mapa.fontes", "ibge"]
+    # Toda execução passa o comando dela (os fluxos e o run-task à mão). Sem comando, a tarefa só mostra a ajuda.
+    command   = ["python", "-m", "carga_mapa.fontes", "--help"]
     environment = [
       { name = "CONTATO_INSTANCIA", value = "venda" },
       # A URL do Parameter Store é a do usuário restrito, que não cria tabela: o job abre sem bootstrap e sem migração.
       { name = "CONTATO_BANCO_RESTRITO", value = "1" },
-      # A API de localidades do IBGE não responde da Virgínia (13/11/2026), e a lista vem direto da DTB do geoftp.
-      { name = "CONTATO_IBGE_ORIGEM", value = "dtb" },
       { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
       { name = "CARGA_DBT_PASTA", value = "/app/dbt" },
       { name = "CARGA_GLUE_JOB", value = local.nome_glue },
