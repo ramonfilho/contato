@@ -45,12 +45,13 @@ def test_le_a_cidade_inteira_sem_aspas_sem_repetir_e_sem_dado_de_pessoa():
     assert por_chave["3979694"]["nome_do_orgao"] == "PREFEITURA MUNICIPAL DE NATÉRCIA"
     assert por_chave["3979694"]["tipo_do_orgao_no_tribunal"] == "02 - PREFEITURA MUNICIPAL"
     assert por_chave["3822422"]["tipo_do_orgao"] == "camara"
-    # Datas em AAAA-MM-DD, valor em número, o aditivo contado e a rescisão lida dos arquivos ao lado.
+    # Datas em AAAA-MM-DD, valor em número e a rescisão lida do arquivo ao lado.
     assert por_chave["3979694"]["assinado_em"] == "2026-02-06"
     assert por_chave["3979694"]["vigencia_fim"] == "2026-12-31"
     assert por_chave["3979694"]["valor_do_contrato"] == 100000.0
     assert por_chave["3979694"]["tipo_do_instrumento"] is None  # o Tribunal escreve " - "
-    assert sum(linha["quantidade_de_aditivos"] for linha in por_chave.values()) == 1
+    # Os aditivos não entram mais na linha do contrato: saem de montar_aditivos, e o banco calcula as duas colunas.
+    assert set(tce_mg.CAMPOS_QUE_O_BANCO_CALCULA).isdisjoint(tce_mg.CAMPOS)
     assert por_chave["3822422"]["rescindido_em"] == "2026-09-15"
     # O fornecedor só entra quando o documento é CNPJ. A pessoa física do contContrato fica de fora.
     assert por_chave["3822422"]["cnpj_do_fornecedor"] == "19952313000178"
@@ -91,8 +92,15 @@ def test_carrega_pela_operacao_da_lambda_sem_repetir_linha_e_com_o_progresso_por
         _mapa(con)
         destino = tce_mg.DestinoBanco(con)
         total = tce_mg.carregar(str(FIXTURE), destino, lote=2, diz=lambda *_: None)
-        assert total["contratos"] == 5 and total["cidades"] == 1 and total["chamadas"] == 3
+        assert total["contratos"] == 5 and total["cidades"] == 1
+        assert total["chamadas"] == 4  # 1 chamada de aditivo e 3 de contrato
         assert total["com_cnpj_do_orgao"] == 5
+        # O aditivo do recorte vai antes do contrato dele, fica na tabela dos aditivos e, por não trazer data nova,
+        # só conta no contrato.
+        assert (total["aditivos"], total["aditivos_sem_contrato_na_hora"]) == (1, 1)
+        assert _no_contrato(con, "4026477") == (None, 1)
+        contagem = tce_mg.contar_aditivos(con)
+        assert (contagem["aditivos"], contagem["com_contrato_no_mesmo_ano"], contagem["sem_data_nova"]) == (1, 1, 1)
         linhas = con.execute(
             f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, tipo_do_orgao, lido_em, atualizado_em FROM {tce_mg.TABELA} "
             "ORDER BY 1"
@@ -107,7 +115,9 @@ def test_carrega_pela_operacao_da_lambda_sem_repetir_linha_e_com_o_progresso_por
         # A carga repetida não cria linha, mantém o lido_em e troca o atualizado_em.
         lidos = {linha["numero_sequencial_no_tribunal"]: linha["lido_em"] for linha in linhas}
         total2 = tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
-        assert total2["contratos"] == 5 and total2["chamadas"] == 1
+        assert total2["contratos"] == 5 and total2["chamadas"] == 2
+        assert (total2["aditivos"], total2["aditivos_sem_contrato_na_hora"]) == (1, 0)
+        assert tce_mg.contar_aditivos(con)["aditivos"] == 1 and _no_contrato(con, "4026477") == (None, 1)
         depois = con.execute(
             f"SELECT numero_sequencial_no_tribunal, lido_em, atualizado_em FROM {tce_mg.TABELA} ORDER BY 1"
         ).fetchall()
@@ -337,3 +347,191 @@ def test_a_linha_de_comando_para_na_fatia_lenta_e_no_primeiro_erro_sem_tentar_de
     assert "QueryCanceled" in total["parou_por"] and total["proxima"] == "100"
     with pytest.raises(tce_mg.PedidoInvalido):
         tce_mg.comparar(quebrada, limite=501)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Os aditivos de qualquer ano (migração 0023, 14/12/2026). As linhas daqui são de teste, escritas à mão.
+
+
+def _contrato(chave, ano, fim="2022-12-31", **outros):
+    return {"numero_sequencial_no_tribunal": chave, "ano_do_exercicio": ano, "codigo_ibge_da_cidade": IBGE,
+            "numero_sequencial_do_orgao": "1332", "tipo_do_orgao": "prefeitura",
+            "objeto": "LICENCA DE USO DE SOFTWARE DE TESTE", "data_do_arquivo": "2026-12-11", "vigencia_fim": fim, **outros}
+
+
+def _aditivo(chave, contrato, ano, novo_fim, assinado_em=None):
+    return {"numero_sequencial_do_aditivo_no_tribunal": chave, "numero_sequencial_do_contrato_no_tribunal": contrato,
+            "ano_do_exercicio": ano, "codigo_ibge_da_cidade": IBGE, "data_do_arquivo": "2026-12-11",
+            "novo_fim_da_vigencia": novo_fim, "assinado_em": assinado_em,
+            "tipo_do_aditivo": "7 - ALTERAÇÃO DE PRAZO DE VIGENCIA"}
+
+
+def _no_contrato(con, chave):
+    """(fim_da_vigencia_pelos_aditivos, quantidade_de_aditivos) da linha do contrato."""
+    linha = con.execute(f"SELECT fim_da_vigencia_pelos_aditivos, quantidade_de_aditivos FROM {tce_mg.TABELA} "
+                        "WHERE numero_sequencial_no_tribunal = %s", (chave,)).fetchone()
+    return linha["fim_da_vigencia_pelos_aditivos"], linha["quantidade_de_aditivos"]
+
+
+def _total(con, tabela):
+    return con.execute(f"SELECT COUNT(*) AS total FROM {tabela}").fetchone()["total"]
+
+
+def test_monta_todo_aditivo_do_csv_com_ou_sem_contrato_e_com_ou_sem_data():
+    csvs = {
+        "contratos": [{"seq_contrato": "900001"}],
+        "termoContrato": [
+            {"seq_termo_aditivo": "800001", "seq_contrato": "900001", "seq_orgao": "1332", "num_termo_aditivo": "1",
+             "dat_ass_termo": "20221220", "dsc_tipo_termo": "7 - ALTERAÇÃO DE PRAZO DE VIGENCIA",
+             "dsc_tipo_alteracao": "3 - NÃO HOUVE ALTERAÇÃO DE VALOR", "dsc_alteracao": "TEXTO LIVRE QUE NAO ENTRA",
+             "dat_novo_termino": "20231231", "vlr_termo_aditivo": "0"},
+            {"seq_termo_aditivo": "800002", "seq_contrato": "700009", "dat_ass_termo": "20221221",
+             "dsc_tipo_termo": "4 - REAJUSTE", "dat_novo_termino": " - ", "vlr_termo_aditivo": "1500.5"},
+            {"seq_termo_aditivo": "", "seq_contrato": "900001", "dat_novo_termino": "20241231"},
+            {"seq_termo_aditivo": "800003", "seq_contrato": "", "dat_novo_termino": "20241231"},
+        ],
+    }
+    montados = tce_mg.montar_aditivos(csvs, 2022, IBGE, "2026-12-11")
+    aditivos = {a["numero_sequencial_do_aditivo_no_tribunal"]: a for a in montados}
+    assert sorted(aditivos) == ["800001", "800002"]  # a linha sem a chave do aditivo ou do contrato fica de fora
+    assert all(set(a) == set(tce_mg.CAMPOS_DO_ADITIVO) for a in montados)
+    assert aditivos["800001"]["numero_sequencial_do_contrato_no_tribunal"] == "900001"
+    assert (aditivos["800001"]["assinado_em"], aditivos["800001"]["novo_fim_da_vigencia"]) == ("2022-12-20", "2023-12-31")
+    # O aditivo do contrato que não está no zip entra do mesmo jeito, e o que não traz data nova entra sem data.
+    assert aditivos["800002"]["numero_sequencial_do_contrato_no_tribunal"] == "700009"
+    assert (aditivos["800002"]["novo_fim_da_vigencia"], aditivos["800002"]["valor_do_aditivo"]) == (None, 1500.5)
+    assert "TEXTO LIVRE" not in json.dumps(montados, ensure_ascii=False)
+    # O aditivo do recorte de Natércia sai inteiro do leitor, com a chave do contrato dele.
+    (cidade,) = tce_mg.ler_cidades(PACOTE, "2026-12-11", tce_mg.ler_orgaos(ORGAOS))
+    assert [(a["numero_sequencial_do_aditivo_no_tribunal"], a["numero_sequencial_do_contrato_no_tribunal"],
+             a["novo_fim_da_vigencia"]) for a in cidade[4]] == [("8152452", "4026477", None)]
+
+
+def test_o_aditivo_do_mesmo_ano_e_o_de_outro_ano_mudam_a_data_do_contrato(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        banco.executar(con, "contratos_do_tribunal.gravar", {"contratos": [_contrato("900001", 2022)]})
+        assert _no_contrato(con, "900001") == (None, 0)
+        # O aditivo do pacote do mesmo ano.
+        r = banco.executar(con, "aditivos_do_tribunal.gravar", {"aditivos": [_aditivo("800001", "900001", 2022, "2023-12-31")]})
+        assert r == {"gravados": 1, "com_data_nova": 1, "sem_contrato_na_hora": 0, "contratos_refeitos": 1}
+        assert _no_contrato(con, "900001") == ("2023-12-31", 1)
+        # O aditivo do pacote de 2026 acha o contrato de 2022: era o que se perdia até 14/12/2026.
+        r = banco.executar(con, "aditivos_do_tribunal.gravar", {"aditivos": [_aditivo("800002", "900001", 2026, "2027-12-31")]})
+        assert r["contratos_refeitos"] == 1
+        assert _no_contrato(con, "900001") == ("2027-12-31", 2)
+        # A data original do contrato fica como veio.
+        assert con.execute(f"SELECT vigencia_fim FROM {tce_mg.TABELA}").fetchone()["vigencia_fim"] == "2022-12-31"
+        contagem = banco.executar(con, "aditivos_do_tribunal.contar", {})
+        assert (contagem["aditivos"], contagem["com_contrato"], contagem["com_contrato_no_mesmo_ano"],
+                contagem["com_contrato_em_outro_ano"], contagem["sem_contrato"]) == (2, 2, 1, 1, 0)
+    finally:
+        con.close()
+
+
+def test_o_aditivo_sem_contrato_fica_guardado_e_contado_e_vale_quando_o_contrato_chega(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        r = tce_mg.gravar_aditivos(con, [_aditivo("800003", "900002", 2025, "2026-12-31")])
+        assert r == {"gravados": 1, "com_data_nova": 1, "sem_contrato_na_hora": 1, "contratos_refeitos": 0}
+        # O aditivo fica guardado, e nenhum contrato é inventado.
+        assert (_total(con, tce_mg.TABELA_DOS_ADITIVOS), _total(con, tce_mg.TABELA)) == (1, 0)
+        contagem = tce_mg.contar_aditivos(con)
+        assert (contagem["aditivos"], contagem["com_contrato"], contagem["sem_contrato"], contagem["com_data_nova"]) == (1, 0, 1, 1)
+        # O contrato chega depois (outro pacote, outra carga), e a gravação dele acha o aditivo que já estava guardado.
+        tce_mg.gravar(con, [_contrato("900002", 2022)])
+        assert _no_contrato(con, "900002") == ("2026-12-31", 1)
+        contagem = tce_mg.contar_aditivos(con)
+        assert (contagem["com_contrato"], contagem["com_contrato_em_outro_ano"], contagem["sem_contrato"]) == (1, 1, 0)
+    finally:
+        con.close()
+
+
+def test_o_aditivo_sem_data_nova_conta_e_nao_muda_a_data(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        tce_mg.gravar(con, [_contrato("900003", 2023, fim="2023-12-31")])
+        r = tce_mg.gravar_aditivos(con, [_aditivo("800004", "900003", 2024, None)])  # reajuste, sem data nova
+        assert (r["com_data_nova"], r["contratos_refeitos"]) == (0, 1)
+        assert _no_contrato(con, "900003") == (None, 1)
+        tce_mg.gravar_aditivos(con, [_aditivo("800005", "900003", 2024, "2025-12-31")])
+        tce_mg.gravar_aditivos(con, [_aditivo("800006", "900003", 2025, None)])  # outro sem data, depois do que tem
+        assert _no_contrato(con, "900003") == ("2025-12-31", 3)
+        contagem = tce_mg.contar_aditivos(con)
+        assert (contagem["com_data_nova"], contagem["sem_data_nova"]) == (1, 2)
+    finally:
+        con.close()
+
+
+def test_dois_aditivos_do_mesmo_contrato_vale_a_maior_data_e_a_regra_mora_num_lugar_so(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        tce_mg.gravar(con, [_contrato("900004", 2022)])
+        # Dois aditivos assinados no mesmo dia, o de chave maior com a data menor.
+        tce_mg.gravar_aditivos(con, [_aditivo("800007", "900004", 2026, "2027-02-28", assinado_em="2026-02-28"),
+                                     _aditivo("800008", "900004", 2026, "2026-02-28", assinado_em="2026-02-28")])
+        assert _no_contrato(con, "900004") == ("2027-02-28", 2)
+        # A regra é a que o leitor já usava (a maior data nova), escrita num lugar só, que a conta do banco usa.
+        assert tce_mg.DATA_QUE_VALE_ENTRE_OS_ADITIVOS == "MAX(a.novo_fim_da_vigencia)"
+        assert tce_mg.DATA_QUE_VALE_ENTRE_OS_ADITIVOS in tce_mg._REFAZER_NO_CONTRATO
+        # Não há teto: a data absurda vale como veio, como antes, e a contagem diz quantas existem depois de uma data.
+        tce_mg.gravar_aditivos(con, [_aditivo("800009", "900004", 2022, "2202-11-22")])
+        assert _no_contrato(con, "900004") == ("2202-11-22", 3)
+        assert tce_mg.contar_aditivos(con, "2036-12-31")["com_data_nova_depois_da_data_pedida"] == 1
+        assert tce_mg.contar_aditivos(con)["com_data_nova_depois_da_data_pedida"] == 0
+    finally:
+        con.close()
+
+
+def test_a_carga_repetida_nao_repete_aditivo_e_o_contrato_regravado_nao_perde_a_data(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        tce_mg.gravar(con, [_contrato("900005", 2022)])
+        aditivos = [_aditivo("800010", "900005", 2025, "2026-12-31"), _aditivo("800011", "900005", 2026, "2027-12-31")]
+        tce_mg.gravar_aditivos(con, aditivos)
+        r = tce_mg.gravar_aditivos(con, aditivos)  # a mesma carga de novo
+        assert (r["gravados"], r["contratos_refeitos"]) == (2, 0)
+        assert _total(con, tce_mg.TABELA_DOS_ADITIVOS) == 2
+        # A carga mensal regrava o contrato, e o pedido de um programa antigo ainda traz as duas colunas: o valor dele
+        # não é gravado, e o contrato continua com a data dos aditivos de todos os anos.
+        tce_mg.gravar(con, [_contrato("900005", 2022)])
+        tce_mg.gravar(con, [_contrato("900005", 2022, fim_da_vigencia_pelos_aditivos=None, quantidade_de_aditivos=0)])
+        assert _no_contrato(con, "900005") == ("2027-12-31", 2)
+    finally:
+        con.close()
+
+
+def test_a_carga_so_dos_aditivos_nao_regrava_contrato_nem_fecha_cidade(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        total = tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), so_aditivos=True, diz=lambda *_: None)
+        assert (total["aditivos"], total["contratos"], total["cidades"], total["chamadas"]) == (1, 0, 1, 1)
+        assert (_total(con, tce_mg.TABELA_DOS_ADITIVOS), _total(con, tce_mg.TABELA)) == (1, 0)
+        assert _total(con, "progresso_da_leitura_por_data_e_fonte") == 0
+    finally:
+        con.close()
+
+
+def test_recusa_o_aditivo_fora_da_regra_e_a_linha_de_comando_conta(banco_url, capsys):
+    con = db.conectar("venda", banco_url)
+    try:
+        bom = _aditivo("800012", "900006", 2026, None)
+        for ruim in ({"numero_sequencial_do_aditivo_no_tribunal": "x"}, {**bom, "a_mais": 1},
+                     {**bom, "numero_sequencial_do_contrato_no_tribunal": ""}, {**bom, "novo_fim_da_vigencia": "31/12/2027"},
+                     {**bom, "valor_do_aditivo": -1}, {**bom, "ano_do_exercicio": 1999}):
+            with pytest.raises(tce_mg.PedidoInvalido, match="aditivo 1"):
+                tce_mg.gravar_aditivos(con, [ruim])
+        with pytest.raises(tce_mg.PedidoInvalido, match="data_nova_depois_de"):
+            tce_mg.contar_aditivos(con, "2036")
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "aditivos_do_tribunal.gravar", {"linhas": []})
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "aditivos_do_tribunal.contar", {"outra": 1})
+        assert _total(con, tce_mg.TABELA_DOS_ADITIVOS) == 0
+        assert {"aditivos_do_tribunal.gravar", "aditivos_do_tribunal.contar"} <= set(banco.OPERACOES)
+    finally:
+        con.close()
+    # A linha de comando conta os aditivos pelo mesmo caminho.
+    assert tce_mg.main(["aditivos", "--banco", banco_url, "--data-nova-depois-de", "2036-12-31"]) == 0
+    saida = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (saida["aditivos"], saida["data_nova_depois_de"]) == (0, "2036-12-31")
