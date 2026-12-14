@@ -17,7 +17,10 @@ O que acontece, nesta ordem:
      rodando, quando um leitor do Portal está no meio de uma rodada ou quando a próxima rodada cairia no trecho em que
      a publicação troca o código. Antes disso quem publicava esperava, com o relógio, o minuto seguinte a uma rodada
      (08, 23, 38 ou 53), até 15 minutos. Sem perfil da AWS o porteiro não lê nada e o merge não sai. O --sem-porteiro
-     volta ao que era: o merge sai na hora, e a janela fica por conta de quem rodou o comando.
+     volta ao que era: o merge sai na hora, e a janela fica por conta de quem rodou o comando. Desde 14/12/2026 o
+     porteiro só espera na PR que muda o formato do banco, a que toca um arquivo de contato/migrations. A PR que não
+     toca essa pasta segue direto para o merge, sem ler nada na AWS, e na dúvida sobre a lista de arquivos da PR o
+     porteiro espera como antes. A saída diz em uma linha qual dos caminhos a PR tomou e por quê.
   3. Espera a rodada do workflow Publicação do commit que entrou, consultando o gh a cada 5 s, e imprime o link.
      Quando ela termina verde, o programa escreve quantos segundos se passaram do comando até o código novo no ar.
   4. Lê no log da publicação quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha.
@@ -402,7 +405,9 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         elif pr.get("isDraft"):
             raise Falha(f"A PR {a.pr} está em rascunho. Tire do rascunho com gh pr ready {a.pr} e rode de novo.")
         else:
-            if not nuvem and not a.sem_porteiro:
+            espera_os_leitores, caminho_do_porteiro = porteiro.muda_o_formato_do_banco(pr.get("files"))
+            if not nuvem and not a.sem_porteiro and espera_os_leitores:
+                escreve(caminho_do_porteiro)
                 raise Falha("O porteiro precisa ler os relógios e o registro dos leitores do Portal, e nenhum perfil "
                             "da AWS respondeu. O merge não saiu. Confira o perfil com aws sts get-caller-identity "
                             f"--profile {PERFIL_PADRAO} e rode de novo.")
@@ -415,6 +420,9 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
                 if a.sem_porteiro:
                     escreve("O porteiro foi dispensado pelo --sem-porteiro: a janela entre as leituras do Portal fica "
                             "por conta de quem rodou o comando.")
+                    return
+                escreve(caminho_do_porteiro)
+                if not espera_os_leitores:
                     return
                 fim = porteiro.FIM_CRITICO_COM_IMAGEM_S if com_imagem else porteiro.FIM_CRITICO_S
                 if com_imagem:
