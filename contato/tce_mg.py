@@ -563,10 +563,11 @@ _GRAVAR_PROGRESSO = (
 
 # O contrato do arquivo na tabela comum (15/12/2026). Cada coluna da publicacao recebe a coluna do arquivo que diz a
 # mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo, a
-# data em que a linha entrou na fonte). As colunas que só o arquivo tem (o ano do exercício, a chave do órgão, a
-# natureza do objeto, o valor empenhado, o valor pago, a data da rescisão, o veículo e a data de publicação) ficam na
-# tabela do arquivo. A cidade e a UF vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas
-# abaixo e o atualizado_em, e o lido_em fica o da primeira vez.
+# data em que a linha entrou na fonte). Seis colunas que só o arquivo tem ganham lugar na tabela comum desde a migração
+# 0025 (15/12/2026), com nome que serve a qualquer fonte: o ano do exercício, a chave do órgão na fonte, a natureza do
+# objeto, o veículo, o valor empenhado e o valor pago. A data de publicação fica na tabela do arquivo. A cidade e a UF
+# vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas abaixo e o atualizado_em, e o lido_em
+# fica o da primeira vez.
 # O fim pelos aditivos, a contagem de aditivos e a rescisão não saem daqui: quem os escreve na publicacao é a peça única
 # da ligação (termo_do_contrato.ligar), com os termos de todos os anos, e _levar a chama para os contratos que leva.
 _PARA_A_TABELA_COMUM = (
@@ -576,6 +577,9 @@ _PARA_A_TABELA_COMUM = (
     ("valor_final", "t.valor_do_contrato"), ("fornecedor_cnpj", "t.cnpj_do_fornecedor"),
     ("fornecedor", "t.nome_do_fornecedor"), ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
     ("vigencia_fim", "t.vigencia_fim"), ("cancelada", "0"), ("tipo", "t.tipo_do_instrumento"),
+    ("ano_do_exercicio", "t.ano_do_exercicio"), ("chave_do_orgao_na_fonte", "t.numero_sequencial_do_orgao"),
+    ("natureza_do_objeto", "t.natureza_do_objeto"), ("veiculo_de_publicacao", "t.veiculo_de_publicacao"),
+    ("valor_empenhado", "t.valor_empenhado"), ("valor_pago", "t.valor_pago"),
     ("lido_em", "%(agora)s::text"), ("atualizado_em", "%(agora)s::text"),
 )
 _LEVAR = (
