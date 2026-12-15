@@ -50,6 +50,22 @@ def test_os_dois_alarmes_novos_toleram_a_queda_isolada_do_portal():
         assert 'treat_missing_data  = "notBreaching"' in corpo and "local.com_laco ? 1 : 0" in corpo
 
 
+def test_o_alarme_do_laco_so_liga_com_duas_horas_seguidas_de_erro():
+    """15/12/2026 (registro, entrada 1041): o alarme do laço de 15 minutos ligava com 3 rodadas com erro em 1 hora, e a
+    queda do Portal de madrugada mandou 1 e-mail em 14/12 às 04:39 e outro em 15/12 às 04:40. Agora ele pede 3 rodadas
+    com erro ou mais em cada uma de 2 horas seguidas, a mesma conta do alarme do robô de histórico."""
+    achados = alarmes()
+    laco = achados["laco_com_erro"]
+    assert [numero(laco, campo) for campo in ("period", "threshold", "evaluation_periods", "datapoints_to_alarm")] == [
+        3600, 3, 2, 2]
+    assert 'statistic           = "Sum"' in laco and 'comparison_operator = "GreaterThanOrEqualToThreshold"' in laco
+    assert 'treat_missing_data  = "notBreaching"' in laco and "local.com_laco ? 1 : 0" in laco
+    assert "FunctionName = aws_lambda_function.laco[0].function_name" in laco
+    assert "ok_actions" not in laco  # continua sem e-mail na volta ao normal
+    # a reserva, do mesmo arquivo, não mudou nesta entrada
+    assert [numero(achados["reserva_com_erro"], campo) for campo in ("threshold", "evaluation_periods")] == [2, 6]
+
+
 def test_o_topico_do_alerta_aceita_a_publicacao_dos_alarmes_desta_conta():
     tf = (TERRAFORM / "alerta.tf").read_text(encoding="utf-8")
     politica = re.search(r'data "aws_iam_policy_document" "alerta" \{(.+?)\n\}', tf, re.DOTALL).group(1)

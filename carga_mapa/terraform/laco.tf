@@ -274,17 +274,24 @@ resource "aws_scheduler_schedule" "reserva" {
   depends_on = [aws_iam_role_policy.relogio]
 }
 
-# ---------- o alarme: 3 rodadas com erro em 1 hora ----------
+# ---------- o alarme: 2 horas seguidas com 3 rodadas com erro ou mais ----------
+# O laço roda de 15 em 15 minutos, 4 vezes por hora. Até 15/12/2026 o alarme ligava com 3 rodadas com erro em 1 hora, e
+# a queda do Portal de madrugada ligou ele dois dias seguidos: em 14/12/2026 às 04:39 e em 15/12/2026 às 04:40, com a
+# volta ao normal às 05:24 nos dois dias (histórico do alarme lido em 15/12/2026). Cada subida mandou 1 e-mail sobre
+# uma falha que passou sozinha, porque a rodada seguinte continua do cursor. Desde 15/12/2026 (registro, entrada 1041)
+# o alarme liga quando duas horas seguidas tiveram, cada uma, 3 rodadas com erro ou mais, a mesma conta do alarme do
+# robô de histórico (historico.tf), que é perto de 1 hora e meia de falha. Ligado, manda e-mail pelo tópico do alerta.
 
 resource "aws_cloudwatch_metric_alarm" "laco_com_erro" {
   count               = local.com_laco ? 1 : 0
   alarm_name          = "${local.nome_laco}-com-erro"
-  alarm_description   = "O laco do PNCP terminou com erro 3 vezes ou mais em 1 hora"
+  alarm_description   = "O laco do PNCP terminou com erro em 3 rodadas ou mais por hora, em 2 horas seguidas"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   statistic           = "Sum"
   period              = 3600
-  evaluation_periods  = 1
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
   threshold           = 3
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
