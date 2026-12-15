@@ -458,6 +458,9 @@ def test_o_relogio_procura_de_novo_a_copia_que_chega_a_outra_fonte_dias_depois(c
     assert banco.executar(con, OP, {"fonte": A, "outra_fonte": B})["comparadas"] == 0  # só a chamada do relógio
     assert banco.executar(con, OP, {"limite": 1})["comparadas"] == 1 and "c2-novo" in resultados(con)
     assert resultados(con)["a1"][2] == "nao_tem"  # o suspeito novo do último par entrou na frente
+    passos = iter([0.0])  # a chamada que já gastou o tempo das buscas não começa a procurar de novo
+    lenta = peca.comparar(con, relogio=lambda: next(passos, peca.SEM_BUSCA_NOVA_DEPOIS_DE_S))
+    assert (lenta["comparadas"], lenta["ficaram_para_a_proxima"]) == (0, 0)
     rodada = banco.executar(con, OP, {"limite": 200})
     assert (rodada["comparadas"], rodada["tem"], rodada["nao_tem"], rodada["suspeitos_por_comparar"]) == (3, 2, 1, 0)
     assert [par["comparadas"] for par in rodada["por_par"]] == [2, 1]

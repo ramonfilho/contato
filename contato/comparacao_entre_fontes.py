@@ -533,7 +533,7 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
             resta -= do_par["comparadas"] + do_par["ficaram_para_a_proxima"]
             por_par.append(do_par)
         for do_par in por_par if fonte is None else ():  # o relógio: depois dos suspeitos novos de todos os pares
-            if resta > 0:
+            if resta > 0 and tempo.gasto() < SEM_BUSCA_NOVA_DEPOIS_DE_S:
                 outra_vez = _comparar_o_par(con, tempo, do_par["fonte"], do_par["outra_fonte"], resta, None, True, False,
                                             False, de_novo=True)
                 resta -= outra_vez["comparadas"] + outra_vez["ficaram_para_a_proxima"]
