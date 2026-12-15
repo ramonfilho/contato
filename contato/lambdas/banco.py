@@ -101,14 +101,19 @@ As vinte e quatro operações:
    cidade fechada vira uma linha de progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço
    = IBGE). O resultado é {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}.
 31- contratos.comparar_entre_fontes: {"fonte": ..., "outra_fonte": ..., "limite": n, "depois_de": ...,
-   "so_suspeitos": true, "refazer": false}, todos opcionais. É a peça única da comparação entre fontes
-   (contato/comparacao_entre_fontes.py, 15/12/2026), no lugar de contratos_do_tribunal.comparar_com_o_portal, que
-   saiu. Compara uma fatia dos contratos de uma fonte com os da outra fonte do par, pelos quatro campos da tabela
-   comum publicacao, e grava o resultado de cada um em comparacao_do_contrato_com_outra_fonte. Sem fonte e sem
-   outra_fonte passa por todos os pares da lista (a chamada do relógio). Os contratos suspeitos de produto nosso (os de
-   contrato_potencial) vêm na frente, e o resto da fonte só entra com so_suspeitos = false, a partir de depois_de. O
-   resultado traz as contagens (comparadas, tem, nao_tem, orgao_sem_cnpj, mesmo_valor, mesmo_objeto), quantos lidos
-   ficaram para a chamada seguinte, suspeitos_por_comparar, proxima e por_par.
+   "so_suspeitos": true, "refazer": false, "refazer_resultado": null}, todos opcionais. É a peça única da comparação
+   entre fontes (contato/comparacao_entre_fontes.py, 15/12/2026), no lugar de
+   contratos_do_tribunal.comparar_com_o_portal, que saiu. Compara uma fatia dos contratos de uma fonte com os da outra
+   fonte do par, pelos campos da tabela comum publicacao, e grava o resultado de cada um em
+   comparacao_do_contrato_com_outra_fonte. Sem fonte e sem
+   outra_fonte passa por todos os pares da lista (a chamada do relógio), e no lugar que sobra procura de novo os
+   suspeitos que saíram como nao_tem há mais de um dia. Os contratos suspeitos de produto nosso (os de
+   contrato_potencial) vêm na frente, e o resto da fonte só entra com so_suspeitos = false, a partir de depois_de. Com
+   refazer_resultado (tem, nao_tem ou orgao_sem_cnpj) a fatia passa só pelos contratos que já saíram com aquele
+   resultado e que são suspeitos ou têm a cópia suspeita, por posição. O resultado traz as contagens (comparadas, tem,
+   nao_tem, orgao_sem_cnpj, mesmo_valor, mesmo_objeto), quantos lidos ficaram para a chamada seguinte,
+   suspeitos_por_comparar, proxima e por_par. As contagens saem também numa linha do log da função, porque o relógio da
+   comparação não guarda a resposta.
 32- classificacoes.gravar: {"classificacoes": [...]}, o que a leitura do objeto achou em cada contrato potencial, até
    500 por pedido, numa transação, com teto de 10 segundos por comando, na tabela classificacao_do_contrato_potencial
    (migração 0021, contato/classificacao_do_contrato.py). Cada item traz fonte, chave_origem, produto, termo,
@@ -183,6 +188,7 @@ As vinte e quatro operações:
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 import uuid
@@ -449,13 +455,17 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("classificacoes.resolver_duvidas recebe so o campo respostas")
         return duvidas_da_classificacao.resolver(con, argumentos["respostas"])
     if op == "contratos.comparar_entre_fontes":
-        if not set(argumentos) <= {"fonte", "outra_fonte", "limite", "depois_de", "so_suspeitos", "refazer"}:
+        if not set(argumentos) <= {"fonte", "outra_fonte", "limite", "depois_de", "so_suspeitos", "refazer",
+                                   "refazer_resultado"}:
             raise EventoInvalido("contratos.comparar_entre_fontes recebe so fonte, outra_fonte, limite, depois_de, "
-                                 "so_suspeitos e refazer, todos opcionais")
-        return comparacao_entre_fontes.comparar(
+                                 "so_suspeitos, refazer e refazer_resultado, todos opcionais")
+        resultado = comparacao_entre_fontes.comparar(
             con, argumentos.get("fonte"), argumentos.get("outra_fonte"), limite=argumentos.get("limite"),
             depois_de=argumentos.get("depois_de"), so_suspeitos=argumentos.get("so_suspeitos", True),
-            refazer=argumentos.get("refazer", False))
+            refazer=argumentos.get("refazer", False), refazer_resultado=argumentos.get("refazer_resultado"))
+        contagens = {campo: valor for campo, valor in resultado.items() if campo not in ("proxima", "por_par")}
+        print(f"[contato-banco] {op}: {json.dumps(contagens)}", flush=True)  # a prova da rodada do relógio
+        return resultado
     if op == "contratos_do_tribunal.levar_para_a_tabela_comum":
         if not set(argumentos) <= {"depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")

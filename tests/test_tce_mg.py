@@ -148,11 +148,13 @@ def test_recusa_a_linha_e_a_cidade_fora_da_regra(banco_url):
         con.close()
 
 
-def _publicacao(con, chave, cnpj, assinada_em, valor, objeto):
+def _publicacao(con, chave, cnpj, assinada_em, valor, objeto, fornecedor_cnpj="42562174000198"):
+    """Um contrato do Portal. O fornecedor padrão é o do contrato 4026477 do arquivo de exemplo."""
     con.execute(
-        "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, valor_final, assinada_em, cancelada, "
-        "lido_em, atualizado_em) VALUES ('pncp', %s, 'contrato', %s, 'ORGAO', %s, %s, %s, 0, %s, %s)",
-        (chave, cnpj, objeto, valor, assinada_em, db.agora_iso(), db.agora_iso()),
+        "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, fornecedor_cnpj, objeto, valor_final, "
+        "assinada_em, cancelada, lido_em, atualizado_em) "
+        "VALUES ('pncp', %s, 'contrato', %s, 'ORGAO', %s, %s, %s, %s, 0, %s, %s)",
+        (chave, cnpj, fornecedor_cnpj, objeto, valor, assinada_em, db.agora_iso(), db.agora_iso()),
     )
 
 
@@ -162,27 +164,31 @@ def test_o_par_do_tribunal_com_o_portal_e_comparado_pela_peca_unica_e_a_tabela_d
     tabela comum, e que as quatro colunas da comparação na tabela do arquivo não são mais escritas."""
     con = db.conectar("venda", banco_url)
     try:
-        _mapa(con, com_camara=False)  # a Câmara fica fora do mapa: o contrato dela sai como orgao_sem_cnpj
+        _mapa(con, com_camara=False)  # a Câmara fica fora do mapa: o contrato dela é procurado sem o CNPJ
         tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
         with db.escrever(con):
             _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
             _publicacao(con, "B-objeto", CNPJ_PREFEITURA, "2026-04-30", 999.0,
-                        "Aquisição de kits escolares conforme edital para os alunos da rede municipal")
-            _publicacao(con, "longe", CNPJ_PREFEITURA, "2026-04-10", 100000.0, "SHOW")
-            _publicacao(con, "outro-orgao", "99999999000199", "2026-07-13", 246312.5, "MAO DE OBRA MECANICA")
+                        "Aquisição de kits escolares conforme edital para os alunos da rede municipal",
+                         "60720082000170")
+            _publicacao(con, "longe", CNPJ_PREFEITURA, "2026-04-10", 100000.0, "SHOW", "44420116000155")
+            _publicacao(con, "outro-orgao", "99999999000199", "2026-07-13", 246312.5, "MAO DE OBRA MECANICA",
+                         "24736387000107")
         par = {"fonte": tce_mg.FONTE, "outra_fonte": tce_mg.FONTE_DO_PORTAL}
         # Nenhum contrato do recorte é suspeito de produto nosso, e sem pedir o resto nada é comparado.
         assert banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {**par, "limite": 10})["comparadas"] == 0
         resultado = banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {**par, "limite": 10, "so_suspeitos": False})
         assert {campo: resultado[campo] for campo in ("comparadas", "tem", "nao_tem", "orgao_sem_cnpj", "mesmo_valor",
                                                       "mesmo_objeto", "proxima")} == {
-            "comparadas": 5, "tem": 2, "nao_tem": 2, "orgao_sem_cnpj": 1, "mesmo_valor": 1, "mesmo_objeto": 1,
+            "comparadas": 5, "tem": 2, "nao_tem": 3, "orgao_sem_cnpj": 0, "mesmo_valor": 1, "mesmo_objeto": 1,
             "proxima": None}
         ligacoes = _ligacoes(con)
         assert ligacoes["4026477"] == ("tce_mg", "pncp", "tem", "A-valor", "mesmo_valor")
         assert ligacoes["3980434"] == ("tce_mg", "pncp", "tem", "B-objeto", "mesmo_objeto")
         assert ligacoes["3979694"] == ligacoes["4026483"] == ("tce_mg", "pncp", "nao_tem", None, None)
-        assert ligacoes["3822422"] == ("tce_mg", "pncp", "orgao_sem_cnpj", None, None)
+        assert ligacoes["3822422"] == ("tce_mg", "pncp", "nao_tem", None, None)
+        assert con.execute("SELECT cnpj_orgao FROM publicacao WHERE fonte = %s AND chave_origem = '3822422'",
+                           (tce_mg.FONTE,)).fetchone()[0] is None  # sem CNPJ, e mesmo assim procurado
         assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA} WHERE comparado_em IS NOT NULL "
                            "OR resultado_da_comparacao_com_o_portal IS NOT NULL").fetchone()[0] == 0
         # A linha de comando: só os suspeitos por padrão, e o resto com com_o_resto, pela posição.
@@ -191,6 +197,43 @@ def test_o_par_do_tribunal_com_o_portal_e_comparado_pela_peca_unica_e_a_tabela_d
             con.execute("DELETE FROM comparacao_do_contrato_com_outra_fonte")
         resumo = tce_mg.comparar(tce_mg.DestinoBanco(con), diz=lambda *_: None, limite=2, com_o_resto=True)
         assert (resumo["comparadas"], resumo["chamadas"], resumo["proxima"], resumo["parou_por"]) == (5, 3, None, None)
+    finally:
+        con.close()
+
+
+def test_a_linha_de_comando_refaz_so_os_suspeitos_que_sairam_como_orgao_sem_cnpj(banco_url, capsys):
+    """Os contratos comparados antes da busca por cidade e fornecedor (15/12/2026) passam de novo com uma opção do comando,
+    sem a fonte inteira. Aqui a Câmara está fora do mapa, e o Portal tem o contrato dela com o CNPJ."""
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con, com_camara=False)
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        hora = db.agora_iso()
+        with db.escrever(con):
+            for chave, resultado in (("3822422", "orgao_sem_cnpj"), ("3980434", "nao_tem")):
+                con.execute("INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
+                            "VALUES ('tce_mg', %s, 'ouvidoria', 'termo', 'especifico', %s)", (chave, hora))
+                con.execute("INSERT INTO comparacao_do_contrato_com_outra_fonte (fonte, chave_origem, outra_fonte, "
+                            "resultado, comparado_em) VALUES ('tce_mg', %s, 'pncp', %s, %s)", (chave, resultado, hora))
+            con.execute(
+                "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, ibge, municipio, fornecedor_cnpj, "
+                "objeto, valor_final, assinada_em, cancelada, lido_em, atualizado_em) SELECT 'pncp', 'da-camara', etapa, "
+                "%s, 'CAMARA MUNICIPAL DE NATERCIA', ibge, municipio, fornecedor_cnpj, 'OUTRO TEXTO', valor_final, "
+                "assinada_em, 0, lido_em, atualizado_em FROM publicacao WHERE fonte = 'tce_mg' "
+                "AND chave_origem = '3822422'", (CNPJ_CAMARA,))
+        for comparadas in (1, 0):  # repetir não compara ninguém de novo
+            capsys.readouterr()
+            assert tce_mg.main(["comparar", "--banco", banco_url, "--refazer-resultado", "orgao_sem_cnpj"]) == 0
+            resumo = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+            assert (resumo["comparadas"], resumo["tem"], resumo["proxima"], resumo["parou_por"]) == (
+                comparadas, comparadas, None, None)
+            ligacoes = _ligacoes(con)
+            assert ligacoes["3822422"] == ("tce_mg", "pncp", "tem", "da-camara", "mesmo_valor")
+            assert ligacoes["3980434"] == ("tce_mg", "pncp", "nao_tem", None, None) and len(ligacoes) == 2
+        with pytest.raises(tce_mg.PedidoInvalido):
+            tce_mg.comparar(tce_mg.DestinoBanco(con), com_o_resto=True, refazer_resultado="tem")
+        with pytest.raises(SystemExit):
+            tce_mg.main(["comparar", "--banco", banco_url, "--refazer-resultado", "tem", "--com-o-resto"])
     finally:
         con.close()
 

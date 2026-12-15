@@ -850,13 +850,15 @@ def espera_da_coleta(agora: dt.datetime, minuto_da_coleta: int = MINUTO_DA_COLET
 def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_COMPARACAO, pausa: float = 0.0,
              teto_da_fatia: float | None = None, respeita_a_coleta: bool = False,
              minuto_da_coleta: int = MINUTO_DA_COLETA, relogio=time.monotonic, agora=dt.datetime.now,
-             dorme=time.sleep, com_o_resto: bool = False) -> dict:
+             dorme=time.sleep, com_o_resto: bool = False, refazer_resultado: str | None = None) -> dict:
     """Roda a comparação com o Portal em fatias de limite linhas, uma de cada vez, até acabar a fila ou chegar a maximo
     linhas. Quem compara é a peça única (contato/comparacao_entre_fontes.py), chamada com o par deste leitor.
 
     Sem com_o_resto, só os contratos suspeitos de produto nosso entram, e a rodada acaba quando a resposta diz que
     nenhum suspeito ficou sem resultado. Com com_o_resto, os suspeitos continuam na frente e o resto do arquivo vem
-    depois, pela posição que cada resposta devolve em proxima.
+    depois, pela posição que cada resposta devolve em proxima. Com refazer_resultado (tem, nao_tem ou orgao_sem_cnpj),
+    a rodada compara de novo só os contratos que já saíram com aquele resultado, também por posição, e nenhum outro
+    entra.
 
     Entre uma fatia e a seguinte espera pausa segundos. Com respeita_a_coleta, não chama a função nos PAUSA_NA_COLETA_S
     segundos de cada rodada da coleta do Portal. Para, sem nova tentativa, na primeira fatia que voltar com erro ou que
@@ -866,8 +868,12 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
     somadas = ("comparadas", *contrato_entre_fontes.RESULTADOS, *contrato_entre_fontes.REGRAS)
     total = {**{campo: 0 for campo in somadas}, "chamadas": 0, "suspeitos_por_comparar": None, "proxima": None,
              "parou_por": None}
+    if com_o_resto and refazer_resultado:
+        raise PedidoInvalido("com_o_resto e refazer_resultado são rodadas diferentes")
     do_par = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "limite": limite}
-    depois_de = ""  # só com com_o_resto: a posição no resto do arquivo, que proxima encadeia de fatia em fatia
+    da_rodada = {"so_suspeitos": False} if com_o_resto else {"refazer_resultado": refazer_resultado}
+    por_posicao = com_o_resto or bool(refazer_resultado)
+    depois_de = ""  # só por posição: a chave que proxima encadeia de fatia em fatia
     while total["comparadas"] < maximo:
         espera = espera_da_coleta(agora(), minuto_da_coleta) if respeita_a_coleta else 0.0
         if espera:
@@ -876,8 +882,7 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
         inicio = relogio()
         try:
             resultado = destino.pedir(OPERACAO_DA_COMPARACAO,
-                                      {**do_par, "so_suspeitos": False, "depois_de": depois_de} if com_o_resto
-                                      else do_par)
+                                      {**do_par, **da_rodada, "depois_de": depois_de} if por_posicao else do_par)
         except (RuntimeError, subprocess.TimeoutExpired) as erro:
             total["parou_por"] = f"erro na fatia depois de {depois_de}: {str(erro)[:300]}"
             break
@@ -887,15 +892,19 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
             total[chave] += int(resultado.get(chave, 0))
         faltam = resultado.get("suspeitos_por_comparar")
         total["suspeitos_por_comparar"] = faltam
-        depois_de = resultado.get("proxima") if com_o_resto else depois_de
-        total["proxima"] = depois_de if com_o_resto else None
+        estava_em = depois_de
+        depois_de = resultado.get("proxima") if por_posicao else depois_de
+        total["proxima"] = depois_de if por_posicao else None
         diz(f"[tce_mg] fatia {total['chamadas']}: {resultado.get('comparadas', 0)} comparadas em {gasto:.1f} s, "
             f"suspeitos por comparar {faltam}, proxima {total['proxima']}")
-        if com_o_resto and depois_de is None:
+        if por_posicao and depois_de is None:
             break
-        if not com_o_resto and faltam == 0:
+        if por_posicao and depois_de == estava_em and not resultado.get("comparadas"):
+            total["parou_por"] = f"a fatia não comparou nenhum contrato nem saiu da posição {depois_de!r}"
             break
-        if not com_o_resto and not resultado.get("comparadas"):
+        if not por_posicao and faltam == 0:
+            break
+        if not por_posicao and not resultado.get("comparadas"):
             total["parou_por"] = f"a fatia não comparou nenhum contrato e ainda faltam {faltam} suspeitos"
             break
         if teto_da_fatia is not None and gasto > teto_da_fatia:
@@ -1041,8 +1050,11 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("--so-termos", action="store_true",
                     help="grava so os aditivos e as rescisoes, sem regravar contrato e sem fechar cidade no progresso")
     p2 = sub.add_parser("comparar", help="compara com o Portal os contratos suspeitos de produto nosso sem resultado")
-    p2.add_argument("--com-o-resto", action="store_true",
-                    help="depois dos suspeitos, compara tambem o resto do arquivo, na ordem da chave")
+    qual = p2.add_mutually_exclusive_group()
+    qual.add_argument("--com-o-resto", action="store_true",
+                      help="depois dos suspeitos, compara tambem o resto do arquivo, na ordem da chave")
+    qual.add_argument("--refazer-resultado", choices=contrato_entre_fontes.RESULTADOS, default=None,
+                      help="compara de novo so os contratos que ja sairam com este resultado")
     p2.add_argument("--maximo", type=int, default=50000)
     p2.add_argument("--limite", type=int, default=LIMITE_DA_LINHA_DE_COMANDO, help="linhas por chamada, de 1 a 500")
     p2.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre uma fatia e a seguinte")
@@ -1102,7 +1114,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
-                             minuto_da_coleta=args.minuto_da_coleta, com_o_resto=args.com_o_resto)
+                             minuto_da_coleta=args.minuto_da_coleta, com_o_resto=args.com_o_resto,
+                             refazer_resultado=args.refazer_resultado)
     finally:
         if con is not None:
             con.close()

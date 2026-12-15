@@ -745,8 +745,8 @@ A ordem depois do deploy:
 2. Comparar os suspeitos da fonte, à mão, pela peça única (`contato/comparacao_entre_fontes.py`). O contrato de
    fonte que está na lista `PARES` fica em `esperam_a_comparacao`, sem gastar leitura, até ter o resultado dele. O
    roteiro está na seção "Comparar os suspeitos de uma fonte com a outra fonte do par", logo abaixo. O relógio da
-   comparação (`comparacao_tce_mg_ligada`, em `carga_mapa/terraform/variables.tf`) continua desligado desde
-   13/12/2026, e ligar é decisão do Ramon.
+   comparação (`comparacao_tce_mg_ligada`, em `carga_mapa/terraform/variables.tf`) está ligado desde a entrega de
+   15/12/2026, por ordem do Ramon ("ligar"), e compara sozinho o suspeito novo. O comando à mão serve para não esperar.
 3. A leitura diária do modelo barato segue sozinha e lê só o contrato já comparado e que não é repetido.
 
 A prova na nuvem: `classificacoes.sem_resposta` sem argumentos mostra `fora_da_fila.repetidos` maior que zero depois da
@@ -775,14 +775,60 @@ python -m contato.tce_mg comparar --perfil agentes --limite 200 --pausa 2 --teto
    novo continua de onde parou, porque a fila é sempre "os suspeitos sem resultado".
 2. A primeira prova é o resumo do próprio comando: `suspeitos_por_comparar` igual a 0 e `parou_por` nulo.
 3. `python -m contato.tce_mg contar --perfil agentes` traz, em `comparacoes_entre_fontes`, o par `tce_mg` e `pncp` com
-   os três resultados: `tem` (a cópia apontada), `nao_tem` e `orgao_sem_cnpj`.
+   os três resultados: `tem` (a cópia apontada), `nao_tem` (procurado e não achado) e `orgao_sem_cnpj` (sem CNPJ e sem
+   os campos da outra busca, e por isso não procurado).
 4. `classificacoes.sem_resposta` sem argumentos traz `fora_da_fila.esperam_a_comparacao` igual a 0. Antes da
    comparação esse campo tem o total dos pares de suspeito e produto do tribunal.
 5. `situacao_do_orgao.contratos_por_fonte` mostra a linha da fonte `tce_mg` ao lado da do Portal.
 
+### Refazer os contratos comparados antes das réguas de 15/12/2026
+
+Desde 15/12/2026 o contrato de outro fornecedor não é mais ligado, e o contrato sem o CNPJ do órgão é procurado na
+mesma cidade e no mesmo fornecedor. O que foi comparado antes só passa pelas réguas novas quando é refeito. Depois do
+deploy com a migração 0026, e com a cópia principal no main novo (`git pull`), são dois comandos à mão, nesta ordem:
+
+1. As ligações que existem. O comando passa só pelos contratos com resultado `tem` que são suspeitos ou têm a cópia
+   suspeita. A ligação errada sai (o resultado vira `nao_tem`) ou é trocada pela cópia certa, na mesma linha:
+
+```bash
+python -m contato.tce_mg comparar --refazer-resultado tem --perfil agentes --limite 200 --pausa 2 --teto-da-fatia 8
+```
+
+   O resumo esperado, pela medição de 15/12/2026 feita só com leitura: 400 comparadas (319 suspeitos e 81 que só têm a
+   cópia suspeita), 347 `tem` (332 `mesmo_valor` e 15 `mesmo_objeto`), 53 `nao_tem`, 3 chamadas e `parou_por` nulo.
+   Nos 319 suspeitos, 286 continuam ligados e 33 perdem a ligação. O relógio pode ter ligado um contrato a mais antes
+   do comando (o 2536524, que continua certo), e aí as duas primeiras contagens sobem em um.
+2. Os contratos de órgão sem CNPJ, que ficaram como `orgao_sem_cnpj`, sem busca:
+
+```bash
+python -m contato.tce_mg comparar --refazer-resultado orgao_sem_cnpj --perfil agentes --limite 200 --pausa 2 --teto-da-fatia 8
+```
+
+   O resumo esperado: 294 comparadas, 37 `tem` (34 `mesmo_valor` e 3 `mesmo_objeto`), 254 `nao_tem` e 3
+   `orgao_sem_cnpj`, que são os que também vieram sem o fornecedor.
+3. A prova é repetir o primeiro comando. Ele passa pelos que continuam ligados, volta com `nao_tem` igual a 0 e não cria
+   linha. O segundo, repetido, só passa pelos 3 que continuam sem os campos da busca.
+
+O contrato que perde a ligação volta para a fila da leitura pelo modelo, porque deixa de ser repetido.
+
+### Conferir que o relógio da comparação disparou sozinho
+
+1. A regra é a `carga-mapa-comparacao-tce-mg`, no EventBridge Scheduler (grupo `default`), aos 14, 29, 44 e 59 minutos de
+   cada hora na hora de Brasília, menos na hora das 06:00.
+2. O log é o grupo `/aws/lambda/contato-venda-banco`. Cada chamada escreve uma linha que começa com
+   `[contato-banco] contratos.comparar_entre_fontes: {"comparadas":`. Com erro, depois do nome da operação vem o texto do
+   erro no lugar das contagens.
+3. Os campos a olhar são `comparadas` e `suspeitos_por_comparar`. Com a fila em dia o segundo vem em 0, e quando ele não
+   desce de uma chamada para a outra a fila está parada. O `comparadas` conta também os suspeitos procurados de novo,
+   que são os que saíram como `nao_tem` há mais de um dia (`DIAS_ATE_PROCURAR_DE_NOVO`, em
+   `contato/comparacao_entre_fontes.py`), e por isso ele passa de 0 com a fila em dia.
+
+### O resto do arquivo
+
 O resto do arquivo (os contratos que não são suspeitos) só é comparado com `--com-o-resto`, e comparar ou não é
-decisão do Ramon, ainda aberta. O resultado `nao_tem` gravado em 12 e 13/12/2026 pode estar vencido, porque o Portal
-recebeu contratos depois, e a operação aceita `refazer` verdadeiro, com o par e a posição, para comparar de novo.
+decisão do Ramon, ainda aberta. O relógio não passa por ele. O resultado `nao_tem` gravado em 12 e 13/12/2026 pode estar vencido, porque o Portal
+recebeu contratos depois, e a operação aceita `refazer` verdadeiro, com o par e a posição, para comparar de novo. Para os
+suspeitos isso não é preciso, porque o relógio procura de novo sozinho, uma vez por dia.
 
 ## Marcar os contratos de uma fonte e acompanhar a fila do modelo
 
