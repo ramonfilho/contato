@@ -45,6 +45,36 @@ contratos que não são repetidos, né? Independente da fonte, se o contrato é 
   fonte e por situação (tem, vence e contrato vencido). É a prova de que a fonte de tribunal chegou à conferência.
 - Nenhuma migração de banco nesta entrega.
 
+## Sem tag, 15/12/2026 (branch contas-de-prova-em-fatias-2026-12-15)
+
+- As duas contas de prova da tabela comum passam a andar em fatias pela chave primária e a devolver `proxima`:
+  `contratos.contar_por_fonte` (a `publicacao` por fonte e etapa, e as comparações entre fontes) e
+  `termos_do_contrato.contar`, com a `contratos_do_tribunal.contar_termos` por cima. Em 15/12/2026 a conta da
+  `publicacao` inteira num pedido só foi cortada pelo banco aos 12 segundos, depois que a tabela recebeu 610.383
+  contratos de uma fonte, e a mesma contagem em pedaços pela chave respondeu em até 1,94 segundo por pedaço.
+- Cada pedido lê lotes de 5.000 linhas (campo `limite`, até 50.000), para de abrir lote aos 4 segundos e tem cada
+  leitura cortada aos 5 segundos. A peça comum (`contato/contagem_em_fatias.py`) não sabe o nome de tabela nem de fonte.
+- `python -m contato.tce_mg contar` e `python -m contato.tce_mg termos` somam as fatias e imprimem a mesma resposta de
+  antes, com o andamento na saída de erro. `contar` ganha `--fonte` e os dois ganham `--lote`. Quando uma fatia volta
+  com erro, a resposta traz `parou_por` e a soma até ali. Nenhuma migração entrou.
+
+## Sem tag, 15/12/2026 (branch carga-tribunal-espera-e-retoma-2026-12-15)
+
+- `python -m contato.tce_mg levar` ganha `--depois-de <chave>`, que começa a rodada na posição impressa como `proxima`
+  pela rodada anterior. Antes o comando fixava o início da tabela, e em 15/12/2026 cada relançamento regravou as
+  fatias já levadas (112 na primeira tentativa, 106 na segunda).
+- A fatia acima de `--teto-da-fatia` deixa de encerrar a carga. Ela já gravou, e o comando espera e pede a seguinte. A
+  chamada que falha por tempo (o limite de 15 s da função do banco, a leitura do `aws` ou um teto do banco) faz o
+  comando esperar e pedir a mesma fatia. A espera começa em `--espera` (30 s), dobra a cada fatia lenta ou falha
+  seguida e não passa de 300 s. Com `--tentativas` seguidas (8, que somam 22 min e 30 s de espera, contra a janela
+  lenta de 16 minutos medida em 15/12/2026), ou com um erro que não é de tempo, o comando para com código 1 e imprime
+  a posição e o comando inteiro de retomada (`retomar_com` no resultado).
+- Cada linha do registro do `levar` sai com o dia e a hora, e o resultado traz `comecou_em` e `terminou_em`.
+- O `DestinoLambda` passa a dizer o motivo quando a função morre antes de responder (`errorMessage` e `errorType` do
+  serviço da AWS). Antes o erro saía como "None: None", e o limite de tempo da função não dava para reconhecer.
+- Sem migração e sem mudança na função do banco: a operação `contratos_do_tribunal.levar_para_a_tabela_comum` já
+  recebia `depois_de`. O comando `comparar` continua parando na primeira fatia lenta, como antes.
+
 ## Sem tag, 15/12/2026 (branch aditivo-e-rescisao-de-qualquer-fonte-2026-12-15)
 
 - A migração 0024 cria `termo_do_contrato`, o lugar único do aditivo e da rescisão de contrato de qualquer fonte, com a

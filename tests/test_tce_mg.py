@@ -6,8 +6,10 @@ deles pessoa física, com o documento mascarado como o Tribunal publica) e os 2 
 representante foram apagados do recorte, e o orgaoResp.csv não entrou, porque dado de pessoa não entra no
 repositório. Um objeto ganhou aspas duplas de propósito, para provar a leitura sem tratar aspas.
 """
+import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -390,9 +392,11 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha(banco_u
         contagem = banco.executar(con, "contratos.contar_por_fonte", {})
         assert contagem == {"publicacoes_por_fonte": [{"fonte": "pncp", "etapa": "contrato", "total": 1},
                                                       {"fonte": "tce_mg", "etapa": "contrato", "total": 5}],
-                            "comparacoes_entre_fontes": []}
+                            "comparacoes_entre_fontes": [], "proxima": None}
+        so_o_portal = banco.executar(con, "contratos.contar_por_fonte", {"fonte": "pncp"})
+        assert so_o_portal["publicacoes_por_fonte"] == [{"fonte": "pncp", "etapa": "contrato", "total": 1}]
         with pytest.raises(EventoInvalido):
-            banco.executar(con, "contratos.contar_por_fonte", {"fonte": "pncp"})
+            banco.executar(con, "contratos.contar_por_fonte", {"etapa": "contrato"})
 
         # A comparação grava o resultado na linha do arquivo e, na mesma transação, a ligação entre as duas fontes.
         banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"limite": 10})
@@ -542,13 +546,32 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
                  "sem_data": 2, "com_data_nova_depois_da_data_pedida": 1},
                 {"fonte": "tce_mg", "tipo": "rescisao", "termos": 2, "com_contrato": 2, "sem_contrato": 0, "com_data": 2,
                  "sem_data": 0, "com_data_nova_depois_da_data_pedida": 0}],
-            "data_nova_depois_de": "2036-12-31",
+            "data_nova_depois_de": "2036-12-31", "proxima": None,
             "aditivos_com_contrato_no_mesmo_ano": 1, "aditivos_com_contrato_em_outro_ano": 2}
         assert banco.executar(con, "termos_do_contrato.contar", {"fonte": "outra"})["termos_por_fonte_e_tipo"] == []
         capsys.readouterr()
         assert tce_mg.main(["termos", "--banco", banco_url]) == 0
         impresso = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
         assert (impresso["aditivos_com_contrato_no_mesmo_ano"], impresso["aditivos_com_contrato_em_outro_ano"]) == (1, 2)
+
+        # A conta em fatias: com um termo por lote e o tempo do pedido já gasto, cada pedido lê um lote só. O comando
+        # soma as 6 fatias e imprime a mesma resposta da conta feita num pedido só, sem `proxima`.
+        from contato import contagem_em_fatias
+        with pytest.MonkeyPatch.context() as sem_tempo:
+            sem_tempo.setattr(contagem_em_fatias, "TETO_DO_PEDIDO_S", -1.0)
+            primeira = banco.executar(con, "contratos_do_tribunal.contar_termos", {"limite": 1})
+            assert primeira["proxima"]["fonte"] == "tce_mg" and primeira["termos_por_fonte_e_tipo"][0]["termos"] == 1
+            segunda = banco.executar(con, "contratos_do_tribunal.contar_termos",
+                                     {"limite": 1, "depois_de": primeira["proxima"]})
+            assert segunda["proxima"] != primeira["proxima"]
+            assert tce_mg.main(["termos", "--banco", banco_url, "--lote", "1",
+                                "--data-nova-depois-de", "2036-12-31"]) == 0
+            saida = capsys.readouterr()
+            assert json.loads(saida.out.strip().splitlines()[-1]) == {
+                chave: valor for chave, valor in contagem.items() if chave != "proxima"}
+            assert list(json.loads(saida.out.strip().splitlines()[-1])) == [
+                chave for chave in contagem if chave != "proxima"]  # os campos na ordem de antes
+            assert saida.err.count("fatia ") == 7  # 6 termos, um por pedido, e o pedido que acha o fim
 
         for errado in ({"termos": de_outro_ano, "refazer": True}, {}):
             with pytest.raises(EventoInvalido):
@@ -595,3 +618,137 @@ def test_o_contrato_do_tribunal_recebe_a_marca_de_produto_quando_chega_a_tabela_
         assert marcados() == esperados
     finally:
         con.close()
+
+
+class _DestinoQueLeva:
+    """A função do banco de mentira para o levar: cada resposta é (segundos, levados, proxima) ou um erro."""
+
+    def __init__(self, relogio: _Relogio, respostas: list):
+        self.relogio, self.respostas, self.pedidos = relogio, list(respostas), []
+
+    def pedir(self, op: str, argumentos: dict) -> dict:
+        assert op == "contratos_do_tribunal.levar_para_a_tabela_comum"
+        self.pedidos.append(dict(argumentos))
+        resposta = self.respostas.pop(0)
+        if isinstance(resposta, BaseException):
+            raise resposta
+        segundos, levados, proxima = resposta
+        self.relogio.t += segundos
+        return {"levados": levados, "comparacoes": levados, "proxima": proxima}
+
+
+def _levar_de_mentira(respostas: list, **opcoes):
+    """Roda o levar contra a função de mentira, com o relógio dos testes, a partir de 15/12/2026 às 11:24:00."""
+    r = _Relogio("2026-12-15T11:24:00")
+    destino, linhas = _DestinoQueLeva(r, respostas), []
+    total = tce_mg.levar(destino, diz=linhas.append, relogio=r.relogio, agora=r.agora, dorme=r.dorme, **opcoes)
+    return total, destino, r, linhas
+
+
+CORTADA = ("contratos_do_tribunal.levar_para_a_tabela_comum: a funcao nao respondeu: Sandbox.Timedout: "
+           "Task timed out after 15.00 seconds")
+RETOMADA = "python -m contato.tce_mg levar --depois-de {chave} --limite 500 --pausa 2 --teto-da-fatia {teto}"
+
+
+def test_o_levar_retoma_da_chave_dada_e_cada_linha_do_registro_sai_com_a_hora():
+    """--depois-de 2748951 (a posição em que a segunda tentativa de 15/12/2026 parou) começa dali, e não do início."""
+    total, destino, _, linhas = _levar_de_mentira([(1.0, 500, "2749500"), (1.0, 120, None)], limite=500, pausa=2.0,
+                                                  teto_da_fatia=12.0, depois_de="2748951")
+    assert [p["depois_de"] for p in destino.pedidos] == ["2748951", "2749500"]
+    assert (total["levados"], total["chamadas"], total["proxima"]) == (620, 2, None)
+    assert (total["parou_por"], total["retomar_com"]) == (None, None)
+    assert linhas[0] == "[tce_mg] 2026-12-15 11:24:01 fatia 1: 500 levados em 1.0 s, proxima 2749500"
+    assert len(linhas) == 3 and all(re.match(r"\[tce_mg\] 2026-12-15 11:24:0\d ", linha) for linha in linhas)
+    assert (total["comecou_em"], total["terminou_em"]) == ("2026-12-15T11:24:00", "2026-12-15T11:24:04")
+    for errado in ({"depois_de": 5}, {"tentativas": 0}, {"espera": -1.0}, {"limite": 501}):
+        with pytest.raises(tce_mg.PedidoInvalido):
+            tce_mg.levar(destino, **errado)
+
+
+def test_o_levar_espera_e_segue_na_fatia_lenta_e_repete_a_fatia_que_falhou_por_tempo():
+    """A fatia de 14,1 s (acima do teto de 12 s) gravou: o comando espera 30 s e pede a seguinte. As duas chamadas
+    que falham por tempo não gravaram: ele espera 60 s e 120 s e pede a mesma fatia. A fatia de 7 s zera a conta."""
+    respostas = [(1.0, 500, "100"), (14.1, 500, "200"), RuntimeError(CORTADA), subprocess.TimeoutExpired("aws", 120),
+                 (7.0, 500, "300"), (1.0, 500, "400"), (13.0, 500, "500"), (1.0, 7, None)]
+    total, destino, r, linhas = _levar_de_mentira(respostas, limite=500, pausa=2.0, teto_da_fatia=12.0)
+    assert [p["depois_de"] for p in destino.pedidos] == ["", "100", "200", "200", "200", "300", "400", "500"]
+    assert r.sonos == [2.0, 30.0, 60.0, 120.0, 2.0, 2.0, 30.0]
+    assert (total["levados"], total["chamadas"], total["proxima"], total["parou_por"]) == (2507, 6, None, None)
+    assert sum("A fatia gravou. Espera de" in linha for linha in linhas) == 2
+    assert sum("repete a mesma fatia" in linha for linha in linhas) == 2
+
+
+def test_o_levar_para_com_a_posicao_e_o_comando_de_retomada_quando_as_tentativas_acabam():
+    respostas = [(1.0, 500, "2748951"), RuntimeError("aws lambda invoke falhou: Read timeout on endpoint URL"),
+                 (9.0, 500, "2749500"), RuntimeError("levar: QueryCanceled: canceling statement due to statement timeout"),
+                 (1.0, 500, "nunca pedida")]
+    total, destino, r, linhas = _levar_de_mentira(respostas, limite=500, pausa=2.0, teto_da_fatia=8.0, tentativas=3,
+                                                  maximo=5000, opcoes_do_destino=["--perfil", "agentes"])
+    assert [p["depois_de"] for p in destino.pedidos] == ["", "2748951", "2748951", "2749500"]
+    assert r.sonos == [2.0, 30.0, 60.0]
+    assert total["parou_por"].startswith("erro na fatia depois de 2749500: levar: QueryCanceled")
+    assert (total["levados"], total["proxima"]) == (1000, "2749500")
+    comando = RETOMADA.format(chave="2749500", teto="8") + " --tentativas 3 --espera 30 --maximo 4000 --perfil agentes"
+    assert total["retomar_com"] == comando
+    assert linhas[-3].endswith("posicao: depois da chave 2749500")
+    assert linhas[-2] == f"[tce_mg] 2026-12-15 11:25:42 para retomar: {comando}"
+    # Só fatias lentas, uma atrás da outra: a segunda esgota as duas tentativas, e a posição é a da fatia que gravou.
+    total, destino, r, _ = _levar_de_mentira([(9.0, 500, "1"), (9.5, 500, "2"), (1.0, 500, "3")], limite=500,
+                                             pausa=2.0, teto_da_fatia=8.0, tentativas=2)
+    assert total["parou_por"].startswith("fatia lenta: 9.5 s, acima de 8.0 s") and r.sonos == [30.0]
+    assert total["retomar_com"] == RETOMADA.format(chave="2", teto="8") + " --tentativas 2 --espera 30"
+    # Com uma tentativa só, a primeira fatia lenta encerra, como era antes.
+    total, destino, r, _ = _levar_de_mentira([(9.0, 500, "1"), (1.0, 500, "2")], teto_da_fatia=8.0, tentativas=1)
+    assert len(destino.pedidos) == 1 and r.sonos == [] and total["proxima"] == "1"
+
+
+def test_a_espera_do_levar_dobra_ate_o_teto_e_o_erro_que_nao_e_de_tempo_encerra_na_hora():
+    """Oito falhas por tempo seguidas, do início da tabela: as sete esperas somam 1.350 s e o comando para sem
+    --depois-de, porque nada andou."""
+    total, destino, r, linhas = _levar_de_mentira([RuntimeError(CORTADA)] * 8, limite=500, pausa=2.0, teto_da_fatia=8.0)
+    assert r.sonos == [30.0, 60.0, 120.0, 240.0, 300.0, 300.0, 300.0] and sum(r.sonos) == 1350.0
+    assert len(destino.pedidos) == 8 and (total["chamadas"], total["proxima"]) == (0, None)
+    assert total["retomar_com"] == ("python -m contato.tce_mg levar --limite 500 --pausa 2 --teto-da-fatia 8 "
+                                    "--tentativas 8 --espera 30")
+    assert linhas[-3].endswith("posicao: o inicio da tabela")
+    recusado = RuntimeError("contratos_do_tribunal.levar_para_a_tabela_comum: PedidoInvalido: limite invalido")
+    total, destino, r, _ = _levar_de_mentira([(1.0, 500, "100"), recusado, (1.0, 500, "200")], pausa=2.0)
+    assert len(destino.pedidos) == 2 and r.sonos == [2.0]
+    assert total["parou_por"].startswith("erro na fatia depois de 100") and "--depois-de 100 " in total["retomar_com"]
+    assert not tce_mg.falhou_por_tempo(recusado) and tce_mg.falhou_por_tempo(TimeoutError())
+
+
+def test_a_chamada_cortada_pelo_limite_da_funcao_vira_falha_por_tempo_e_o_comando_sai_com_erro(
+        monkeypatch, tmp_path, capsys):
+    """Quando a função morre no limite de 15 s, quem responde é o serviço da AWS, com errorMessage e sem "ok". O
+    DestinoLambda diz o motivo, o levar repete a fatia, e com as tentativas esgotadas a linha de comando sai com
+    código 1 e o comando de retomada. A trava da carga feita à mão usada aqui é a da pasta do teste."""
+    monkeypatch.setenv("CONTATO_TRAVA_DA_CARGA_A_MAO", str(tmp_path / "trava"))
+    pedidos = []
+
+    def aws_de_mentira(comando, **_):
+        pedidos.append(comando)
+        Path(comando[-1]).write_text(json.dumps({
+            "errorMessage": "2026-12-15T14:24:38.000Z 1f2e Task timed out after 15.00 seconds",
+            "errorType": "Sandbox.Timedout"}), encoding="utf-8")
+        return subprocess.CompletedProcess(comando, 0, "", "")
+
+    monkeypatch.setattr(tce_mg.subprocess, "run", aws_de_mentira)
+    with pytest.raises(RuntimeError) as cortada:
+        tce_mg.DestinoLambda(pasta=tmp_path).pedir("contratos_do_tribunal.levar_para_a_tabela_comum",
+                                                   {"depois_de": "", "limite": 500})
+    assert "Task timed out after 15.00 seconds" in str(cortada.value) and tce_mg.falhou_por_tempo(cortada.value)
+    codigo = tce_mg.main(["levar", "--depois-de", "2748951", "--tentativas", "2", "--espera", "0", "--pausa", "0",
+                          "--teto-da-fatia", "12"])
+    saida = capsys.readouterr().out
+    retomada = ("python -m contato.tce_mg levar --depois-de 2748951 --limite 500 --pausa 0 --teto-da-fatia 12 "
+                "--tentativas 2 --espera 0 --perfil agentes")
+    assert codigo == 1 and len(pedidos) == 3
+    assert f"para retomar: {retomada}" in saida
+    assert json.loads(saida.splitlines()[-1])["retomar_com"] == retomada
+    # A URL do banco de teste nunca sai no comando de retomada, porque pode trazer senha.
+    com_banco = argparse.Namespace(banco="url-do-banco-com-segredo", perfil="agentes",
+                                   regiao=tce_mg.REGIAO, funcao=tce_mg.FUNCAO)
+    assert "segredo" not in " ".join(tce_mg._opcoes_do_destino(com_banco))
+    outra = argparse.Namespace(banco=None, perfil="agentes", regiao="sa-east-1", funcao="outra-funcao")
+    assert tce_mg._opcoes_do_destino(outra) == ["--perfil", "agentes", "--regiao", "sa-east-1", "--funcao", "outra-funcao"]
