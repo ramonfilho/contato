@@ -14,8 +14,10 @@ contratos que não são repetidos, né? Independente da fonte, se o contrato é 
   classificação da cópia ligada, do mesmo produto. A evidência ganhou o campo `classificacao_herdada_de_copia`.
 - O contrato de fonte que se compara com outra (a fonte tem linha em `comparacao_do_contrato_com_outra_fonte`) espera o
   resultado da comparação dele antes de ir ao modelo. A fonte que ninguém compara do lado dela segue como antes.
-- O contrato que a comparação não julga (órgão sem CNPJ, ou não achado sem data de assinatura) segue uma constante só,
-  `O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO`, que nasce em False: ele fica fora da fila, sem gasto, até a decisão.
+- O contrato que a comparação não julga tem duas constantes, num ponto só do código. O de órgão sem CNPJ vai ao modelo
+  (`O_ORGAO_SEM_CNPJ_VAI_AO_MODELO = True`, decisão de 15/12/2026 às 11:17: "3.7- se for esse o custo, pode lançar.").
+  O não achado sem data de assinatura fica fora da fila, sem gasto, até ter decisão
+  (`O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO = False`).
 - A primeira página de `classificacoes.sem_resposta` traz `fora_da_fila`, com os pares que cada regra segurou
   (`repetidos`, `esperam_a_comparacao`, `a_comparacao_nao_julga`).
 - Sem migração: as ligações saem da chave primária e do índice pela outra fonte da migração 0023

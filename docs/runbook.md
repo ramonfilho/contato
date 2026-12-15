@@ -712,7 +712,7 @@ pares cada uma segurou:
 |---|---|---|
 | `repetidos` | o contrato ligado a uma cópia de outra fonte com a marca do mesmo produto | nunca vai ao modelo: usa a classificação da cópia na conferência de vencimento |
 | `esperam_a_comparacao` | o contrato de fonte que se compara e que ainda não tem resultado | quando a comparação dele for gravada |
-| `a_comparacao_nao_julga` | o contrato de órgão sem CNPJ, e o não achado sem data de assinatura | quando a constante `O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO` virar True (`contato/classificacao_do_contrato.py`) |
+| `a_comparacao_nao_julga` | o contrato não achado que não tem data de assinatura (o de órgão sem CNPJ vai ao modelo desde 15/12/2026) | quando a constante `O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO` virar True (`contato/classificacao_do_contrato.py`) |
 
 A ordem depois do deploy:
 

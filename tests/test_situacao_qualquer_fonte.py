@@ -268,15 +268,28 @@ def test_o_contrato_de_fonte_que_se_compara_espera_a_comparacao_antes_de_ir_ao_m
     assert do(sem_comparacao) in pares and fora["esperam_a_comparacao"] == 0
 
 
-@pytest.mark.parametrize("resultado, assinada_em", [(contrato_entre_fontes.ORGAO_SEM_CNPJ, "2026-01-10"),
-                                                    (contrato_entre_fontes.NAO_TEM, None)])
-def test_o_que_a_comparacao_nao_julga_segue_um_parametro_so(con, resultado, assinada_em):
+def test_o_contrato_de_orgao_sem_cnpj_que_a_comparacao_nao_julga_vai_ao_modelo(con):
     contrato = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
     publicacao.gravar(con, [contrato])
-    mudar(con, contrato, assinada_em=assinada_em)
-    comparar(con, contrato, resultado)
-    assert classificacao_do_contrato.O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO is False
+    mudar(con, contrato, assinada_em="2026-01-10")
+    comparar(con, contrato, contrato_entre_fontes.ORGAO_SEM_CNPJ)
+    assert classificacao_do_contrato.O_ORGAO_SEM_CNPJ_VAI_AO_MODELO is True
     pares, fora = na_fila(con)
-    assert do(contrato) not in pares and fora["a_comparacao_nao_julga"] >= 1
-    pares, fora = na_fila(con, o_que_a_comparacao_nao_julga_vai=True)
     assert do(contrato) in pares and fora["a_comparacao_nao_julga"] == 0
+    pares, fora = na_fila(con, orgao_sem_cnpj_vai=False)  # a escolha mora num ponto só e desliga sem migração
+    assert do(contrato) not in pares and fora["a_comparacao_nao_julga"] >= 1
+
+
+def test_o_contrato_sem_data_de_assinatura_gravado_como_nao_achado_espera_fora_da_fila(con):
+    sem_data = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    com_data = da_outra_fonte(12, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [sem_data, com_data])
+    mudar(con, sem_data, assinada_em=None)
+    mudar(con, com_data, assinada_em="2026-01-10")
+    for contrato in (sem_data, com_data):
+        comparar(con, contrato, contrato_entre_fontes.NAO_TEM)
+    assert classificacao_do_contrato.O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO is False
+    pares, fora = na_fila(con)
+    assert do(com_data) in pares and do(sem_data) not in pares and fora["a_comparacao_nao_julga"] >= 1
+    pares, fora = na_fila(con, sem_data_de_assinatura_vai=True)
+    assert do(sem_data) in pares and fora["a_comparacao_nao_julga"] == 0

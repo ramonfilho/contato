@@ -328,18 +328,25 @@ _ESPERA_A_COMPARACAO = (
     f"(p.etapa = 'contrato' AND EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v WHERE v.fonte = m.fonte) "
     f"AND NOT EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v WHERE v.fonte = m.fonte "
     "AND v.chave_origem = m.chave_origem))")
-# O contrato que a comparação não consegue julgar: o órgão sem CNPJ, que não é procurado na outra fonte, e o contrato
-# sem data de assinatura, que a comparação grava como não achado sem ter procurado. O que fazer com ele ainda não tem
-# decisão, e a escolha mora só na constante abaixo: False segura o contrato fora da fila do modelo, sem gasto, e True
-# manda ler como contrato que não é repetido. Trocar o valor não pede migração nem apaga nada.
-O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO = False
-_NAO_JULGADO = (
-    f"(p.etapa = 'contrato' AND EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v WHERE v.fonte = m.fonte "
-    f"AND v.chave_origem = m.chave_origem AND (v.resultado = '{contrato_entre_fontes.ORGAO_SEM_CNPJ}' "
-    f"OR (v.resultado = '{contrato_entre_fontes.NAO_TEM}' "
-    "AND (p.assinada_em IS NULL OR p.assinada_em::text = '')))))")
-_VAI_AO_MODELO = (f"(NOT {_REPETIDO} AND NOT {_ESPERA_A_COMPARACAO} "
-                  f"AND (%(nao_julgado_vai)s::boolean OR NOT {_NAO_JULGADO}))")
+# O contrato que a comparação não consegue julgar. São dois casos, e a escolha de cada um mora só nas duas constantes
+# abaixo. True manda ler como contrato que não é repetido, e False segura o contrato fora da fila, sem gasto. Trocar o
+# valor não pede migração nem apaga nada.
+# 1- O órgão sem CNPJ, que não é procurado na outra fonte. Vai ao modelo, por decisão de 15/12/2026 às 11:17 ("3.7- se
+#    for esse o custo, pode lançar.", sobre os 280 contratos de órgão sem CNPJ do primeiro tribunal, uns US$ 0,55).
+# 2- O contrato sem data de assinatura, que a comparação grava como não achado sem ter procurado. Ainda sem decisão e
+#    sem contagem, e por isso fica fora da fila.
+O_ORGAO_SEM_CNPJ_VAI_AO_MODELO = True
+O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO = False
+_DO_ORGAO_SEM_CNPJ = (
+    f"EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v WHERE v.fonte = m.fonte "
+    f"AND v.chave_origem = m.chave_origem AND v.resultado = '{contrato_entre_fontes.ORGAO_SEM_CNPJ}')")
+_SEM_DATA_DE_ASSINATURA = (
+    f"((p.assinada_em IS NULL OR p.assinada_em::text = '') AND EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v "
+    f"WHERE v.fonte = m.fonte AND v.chave_origem = m.chave_origem AND v.resultado = '{contrato_entre_fontes.NAO_TEM}'))")
+_SEGURO_SEM_JULGAR = (
+    f"(p.etapa = 'contrato' AND ((NOT %(orgao_sem_cnpj_vai)s::boolean AND {_DO_ORGAO_SEM_CNPJ}) "
+    f"OR (NOT %(sem_data_vai)s::boolean AND {_SEM_DATA_DE_ASSINATURA})))")
+_VAI_AO_MODELO = f"(NOT {_REPETIDO} AND NOT {_ESPERA_A_COMPARACAO} AND NOT {_SEGURO_SEM_JULGAR})"
 _SEM_RESPOSTA = ("FROM contrato_potencial m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem "
                  f"WHERE {_ETAPA_A_LER} AND {_SEM_RESPOSTA_NA_VERSAO}")
 _DE_ONDE = f"{_SEM_RESPOSTA} AND {_VAI_AO_MODELO}"
@@ -354,8 +361,8 @@ _CONTA_SEM_RESPOSTA = (
     f"COUNT(DISTINCT (m.fonte, m.chave_origem)) FILTER (WHERE {_VAI_AO_MODELO}) AS publicacoes, "
     f"COUNT(*) FILTER (WHERE {_REPETIDO}) AS repetidos, "
     f"COUNT(*) FILTER (WHERE NOT {_REPETIDO} AND {_ESPERA_A_COMPARACAO}) AS esperam_a_comparacao, "
-    f"COUNT(*) FILTER (WHERE NOT {_REPETIDO} AND NOT {_ESPERA_A_COMPARACAO} AND {_NAO_JULGADO} "
-    f"AND NOT %(nao_julgado_vai)s::boolean) AS a_comparacao_nao_julga {_SEM_RESPOSTA}")
+    f"COUNT(*) FILTER (WHERE NOT {_REPETIDO} AND NOT {_ESPERA_A_COMPARACAO} AND {_SEGURO_SEM_JULGAR}) "
+    f"AS a_comparacao_nao_julga {_SEM_RESPOSTA}")
 # A gravação do modelo nunca regrava a linha que já tem a mesma versão do critério, nem a linha com resposta de
 # pessoa, em qualquer versão. A segunda trava vale mesmo se a fila mandar o par por engano.
 _GRAVAR_DO_MODELO = (_GRAVAR + " WHERE classificacao_do_contrato_potencial.versao_do_criterio "
@@ -365,12 +372,14 @@ _PUBLICACAO_EXISTE = "SELECT 1 FROM publicacao WHERE fonte = %(fonte)s::text AND
 
 
 def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, agora: str | None = None,
-                 com_compra: bool | None = None, o_que_a_comparacao_nao_julga_vai: bool | None = None) -> dict:
+                 com_compra: bool | None = None, orgao_sem_cnpj_vai: bool | None = None,
+                 sem_data_de_assinatura_vai: bool | None = None) -> dict:
     """Uma página dos pares que o termo achou e que ainda não têm resposta com a versão vigente do critério.
 
     O contrato repetido em outra fonte fica fora (vai só uma das cópias), o contrato de fonte que se compara espera a
-    comparação dele, e o que a comparação não julga segue a constante O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO. A
-    primeira página diz em fora_da_fila quantos pares cada regra segurou.
+    comparação dele, e o que a comparação não julga segue as constantes O_ORGAO_SEM_CNPJ_VAI_AO_MODELO e
+    O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO. A primeira página diz em fora_da_fila quantos pares cada regra
+    segurou.
 
     O par que uma pessoa já respondeu com o modelo forte nunca entra, com qualquer versão do critério."""
     limite = PAGINA_MAXIMA if limite is None else limite
@@ -386,9 +395,10 @@ def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, 
     valores = {"com_compra": bool(com_compra), "agora": agora or db.agora_iso(),
                "versao": criterio_da_classificacao.VERSAO, "corte": OBJETO_PARA_O_MODELO, "fonte": cursor[0],
                "chave": cursor[1], "produto": cursor[2], "limite": limite,
-               "nao_julgado_vai": bool(O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO
-                                       if o_que_a_comparacao_nao_julga_vai is None
-                                       else o_que_a_comparacao_nao_julga_vai)}
+               "orgao_sem_cnpj_vai": bool(O_ORGAO_SEM_CNPJ_VAI_AO_MODELO if orgao_sem_cnpj_vai is None
+                                          else orgao_sem_cnpj_vai),
+               "sem_data_vai": bool(O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO
+                                    if sem_data_de_assinatura_vai is None else sem_data_de_assinatura_vai)}
     nomes = {ident: bloco["nome"] for ident, bloco in config.produtos(com_inativos=True).items()}
     with db.escrever(con):
         con.execute(f"SET LOCAL statement_timeout = {TETO_POR_COMANDO_MS}")
