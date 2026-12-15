@@ -155,7 +155,7 @@ def test_a_funcao_da_migracao_tem_a_operacao_e_carrega_com_a_url_do_dono(novo_ba
     da_leva = classificacao.linhas_da_passada_grande(leva) if leva.exists() else []
     pares = {(linha["chave_origem"], linha["produto"], linha["termo"]) for linha in [*linhas, *da_leva]
              if linha["chave_origem"] == linhas[-1]["chave_origem"]}
-    assert (resultado["gravadas"], resultado["versao"]) == (len(pares), 24)
+    assert (resultado["gravadas"], resultado["versao"]) == (len(pares), 25)
     assert resultado["arquivos"][0]["arquivo"] == classificacao.ARQUIVO_DA_PASSADA_GRANDE.name
     assert resultado["arquivos_ausentes"] == ([] if leva.exists() else [leva.name])
 

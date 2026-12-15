@@ -137,7 +137,7 @@ def test_recusa_a_linha_e_a_cidade_fora_da_regra(banco_url):
         with pytest.raises(EventoInvalido):
             banco.executar(con, "contratos_do_tribunal.gravar", {"linhas": []})
         with pytest.raises(EventoInvalido):
-            banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"sql": "x"})
+            banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {"sql": "x"})
         assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA}").fetchone()[0] == 0
         # O fornecedor sem CNPJ válido perde o documento e o nome, como na publicacao.
         resultado = tce_mg.gravar(con, [{**boa, "cnpj_do_fornecedor": "123", "nome_do_fornecedor": "FULANO"}])
@@ -156,64 +156,43 @@ def _publicacao(con, chave, cnpj, assinada_em, valor, objeto):
     )
 
 
-def test_compara_com_o_portal_pelas_duas_reguas_e_grava_o_resultado_na_linha(banco_url):
+def test_o_par_do_tribunal_com_o_portal_e_comparado_pela_peca_unica_e_a_tabela_do_arquivo_fica_como_estava(banco_url):
+    """Desde 15/12/2026 quem compara é contato/comparacao_entre_fontes.py (os testes dela estão em
+    tests/test_comparacao_entre_fontes.py). Aqui a prova é que o par deste leitor passa por ela, com o contrato lido na
+    tabela comum, e que as quatro colunas da comparação na tabela do arquivo não são mais escritas."""
     con = db.conectar("venda", banco_url)
     try:
         _mapa(con, com_camara=False)  # a Câmara fica fora do mapa: o contrato dela sai como orgao_sem_cnpj
         tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
         with db.escrever(con):
-            # Régua A: mesmo CNPJ, 3 dias de diferença, valor igual até 1%.
             _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
-            # Régua B: mesmo CNPJ, 2 dias, valor diferente, 5 palavras em comum e metade do texto mais curto.
             _publicacao(con, "B-objeto", CNPJ_PREFEITURA, "2026-04-30", 999.0,
                         "Aquisição de kits escolares conforme edital para os alunos da rede municipal")
-            # Fora da janela de 31 dias, mesmo com o valor igual: não casa.
             _publicacao(con, "longe", CNPJ_PREFEITURA, "2026-04-10", 100000.0, "SHOW")
-            # Outro CNPJ, mesmo valor e data: não casa.
             _publicacao(con, "outro-orgao", "99999999000199", "2026-07-13", 246312.5, "MAO DE OBRA MECANICA")
-        resultado = banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"limite": 10})
-        assert resultado == {"comparadas": 5, "portal_tem": 2, "portal_nao_tem": 2, "orgao_sem_cnpj": 1,
-                             "mesmo_valor": 1, "mesmo_objeto": 1, "proxima": None}
-        linhas = {
-            linha["numero_sequencial_no_tribunal"]: tuple(linha)[1:]
-            for linha in con.execute(
-                f"SELECT numero_sequencial_no_tribunal, {', '.join(tce_mg.COLUNAS_DA_COMPARACAO[:3])} FROM {tce_mg.TABELA}"
-            ).fetchall()
-        }
-        assert linhas["4026477"] == ("A-valor", "portal_tem", "mesmo_valor")
-        assert linhas["3980434"] == ("B-objeto", "portal_tem", "mesmo_objeto")
-        assert linhas["3979694"] == (None, "portal_nao_tem", None)
-        assert linhas["4026483"] == (None, "portal_nao_tem", None)
-        assert linhas["3822422"] == (None, "orgao_sem_cnpj", None)
-        assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA} WHERE comparado_em IS NULL").fetchone()[0] == 0
-        # A segunda chamada não tem fila. Com refazer, tudo entra de novo.
-        assert tce_mg.comparar_com_o_portal(con)["comparadas"] == 0
-        assert tce_mg.comparar_com_o_portal(con, refazer=True)["comparadas"] == 5
-        # Em fatias de 2, a proxima encadeia as chamadas.
-        primeira = tce_mg.comparar_com_o_portal(con, limite=2, refazer=True)
-        assert primeira["comparadas"] == 2 and primeira["proxima"] == "3979694"
-        segunda = tce_mg.comparar_com_o_portal(con, depois_de=primeira["proxima"], limite=2, refazer=True)
-        assert segunda["comparadas"] == 2 and segunda["proxima"] == "4026477"
+        par = {"fonte": tce_mg.FONTE, "outra_fonte": tce_mg.FONTE_DO_PORTAL}
+        # Nenhum contrato do recorte é suspeito de produto nosso, e sem pedir o resto nada é comparado.
+        assert banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {**par, "limite": 10})["comparadas"] == 0
+        resultado = banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {**par, "limite": 10, "so_suspeitos": False})
+        assert {campo: resultado[campo] for campo in ("comparadas", "tem", "nao_tem", "orgao_sem_cnpj", "mesmo_valor",
+                                                      "mesmo_objeto", "proxima")} == {
+            "comparadas": 5, "tem": 2, "nao_tem": 2, "orgao_sem_cnpj": 1, "mesmo_valor": 1, "mesmo_objeto": 1,
+            "proxima": None}
+        ligacoes = _ligacoes(con)
+        assert ligacoes["4026477"] == ("tce_mg", "pncp", "tem", "A-valor", "mesmo_valor")
+        assert ligacoes["3980434"] == ("tce_mg", "pncp", "tem", "B-objeto", "mesmo_objeto")
+        assert ligacoes["3979694"] == ligacoes["4026483"] == ("tce_mg", "pncp", "nao_tem", None, None)
+        assert ligacoes["3822422"] == ("tce_mg", "pncp", "orgao_sem_cnpj", None, None)
+        assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA} WHERE comparado_em IS NOT NULL "
+                           "OR resultado_da_comparacao_com_o_portal IS NOT NULL").fetchone()[0] == 0
+        # A linha de comando: só os suspeitos por padrão, e o resto com com_o_resto, pela posição.
         assert tce_mg.comparar(tce_mg.DestinoBanco(con), diz=lambda *_: None)["comparadas"] == 0
+        with db.escrever(con):
+            con.execute("DELETE FROM comparacao_do_contrato_com_outra_fonte")
+        resumo = tce_mg.comparar(tce_mg.DestinoBanco(con), diz=lambda *_: None, limite=2, com_o_resto=True)
+        assert (resumo["comparadas"], resumo["chamadas"], resumo["proxima"], resumo["parou_por"]) == (5, 3, None, None)
     finally:
         con.close()
-
-
-def test_as_reguas_de_casamento():
-    assert tce_mg.valores_parecidos(100.0, 100.9)
-    assert not tce_mg.valores_parecidos(100.0, 102.0)
-    assert not tce_mg.valores_parecidos(None, 1.0)
-    assert tce_mg.objetos_parecidos("aquisição de kits escolares conforme edital",
-                                    "AQUISICAO DE KITS ESCOLARES CONFORME EDITAL PARA ALUNOS")
-    assert not tce_mg.objetos_parecidos("aquisição de kits", "AQUISICAO DE KITS")  # só 2 palavras em comum
-    assert tce_mg.palavras("Prestação de serviço, URA 2026") == {"prestacao", "servico", "ura", "2026"}
-    contrato = {"assinado_em": "2026-07-17", "valor_do_contrato": 1000.0, "objeto": "x"}
-    perto = {"chave_origem": "perto", "assinada_em": "2026-07-18", "valor_final": 1000.0, "objeto": "y"}
-    longe = {"chave_origem": "longe", "assinada_em": "2026-08-10", "valor_final": 1000.0, "objeto": "y"}
-    assert tce_mg.casar(contrato, [longe, perto]) == ("perto", "mesmo_valor")
-    assert tce_mg.casar({**contrato, "assinado_em": None}, [perto]) is None
-    with pytest.raises(tce_mg.PedidoInvalido):
-        tce_mg.comparar_com_o_portal(None, limite=0)
 
 
 def test_a_linha_de_comando_grava_direto_num_banco(banco_url, capsys):
@@ -226,51 +205,17 @@ def test_a_linha_de_comando_grava_direto_num_banco(banco_url, capsys):
     saida = capsys.readouterr().out.strip().splitlines()
     total = json.loads(saida[-1])
     assert total["contratos"] == 5 and total["cidades"] == 1
-    assert tce_mg.main(["comparar", "--banco", banco_url]) == 0
+    assert tce_mg.main(["comparar", "--banco", banco_url]) == 0  # sem suspeito no recorte, nada a comparar
     resumo = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert resumo["comparadas"] == 5 and resumo["portal_nao_tem"] == 5
+    assert resumo["comparadas"] == 0 and resumo["suspeitos_por_comparar"] == 0
+    assert tce_mg.main(["comparar", "--banco", banco_url, "--com-o-resto"]) == 0
+    resumo = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert resumo["comparadas"] == 5 and resumo["nao_tem"] == 5
     assert tce_mg.data_do_arquivo("s3://balde/bruto/tce_mg/dt=2026-12-11/") == "2026-12-11"
     with pytest.raises(tce_mg.ArquivoInvalido):
         tce_mg.data_do_arquivo("/tmp/sem_data")
     with pytest.raises(tce_mg.ArquivoInvalido):
         tce_mg.abrir_pacote(str(FIXTURE), "nao_existe.zip")
-
-
-def test_a_comparacao_poe_os_tetos_no_banco_e_volta_ao_padrao_mesmo_com_erro(banco_url, monkeypatch):
-    """O incidente de 12/12/2026: sem statement_timeout, a leitura cortada pelos 15 s da função continuava no banco.
-    Durante a comparação cada comando tem o teto de 10 s, a transação que grava tem o teto de 3 s parada, e depois os
-    dois voltam ao padrão da sessão, também quando a fatia termina em erro (e aí nada é gravado)."""
-    con = db.conectar("venda", banco_url)
-    try:
-        _mapa(con, com_camara=False)
-        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
-        padrao = tuple(con.execute(f"SHOW {nome}").fetchone()[0]
-                       for nome in ("statement_timeout", "idle_in_transaction_session_timeout"))
-        vistos = []
-        casar = tce_mg.casar
-
-        def casar_que_olha(contrato, candidatos):
-            vistos.append(tuple(con.execute(f"SHOW {nome}").fetchone()[0]
-                                for nome in ("statement_timeout", "idle_in_transaction_session_timeout")))
-            return casar(contrato, candidatos)
-
-        monkeypatch.setattr(tce_mg, "casar", casar_que_olha)
-        assert tce_mg.comparar_com_o_portal(con, limite=10)["comparadas"] == 5
-        assert set(vistos) == {("10s", "3s")}
-        assert tuple(con.execute(f"SHOW {nome}").fetchone()[0]
-                     for nome in ("statement_timeout", "idle_in_transaction_session_timeout")) == padrao
-
-        def casar_que_quebra(contrato, candidatos):
-            raise RuntimeError("quebrou no meio da fatia")
-
-        monkeypatch.setattr(tce_mg, "casar", casar_que_quebra)
-        antes = con.execute(f"SELECT max(comparado_em) FROM {tce_mg.TABELA}").fetchone()[0]
-        with pytest.raises(RuntimeError):
-            tce_mg.comparar_com_o_portal(con, limite=10, refazer=True)
-        assert con.execute(f"SELECT max(comparado_em) FROM {tce_mg.TABELA}").fetchone()[0] == antes
-        assert con.execute("SHOW statement_timeout").fetchone()[0] == padrao[0]
-    finally:
-        con.close()
 
 
 class _Relogio:
@@ -305,7 +250,8 @@ class _DestinoFalso:
             raise resposta
         segundos, comparadas, proxima = resposta
         self.relogio.t += segundos
-        return {"comparadas": comparadas, "portal_nao_tem": comparadas, "proxima": proxima}
+        return {"comparadas": comparadas, "nao_tem": comparadas, "proxima": proxima,
+                "suspeitos_por_comparar": proxima if isinstance(proxima, int) else 0}
 
 
 def test_a_linha_de_comando_anda_uma_fatia_por_vez_e_para_na_rodada_da_coleta():
@@ -314,9 +260,10 @@ def test_a_linha_de_comando_anda_uma_fatia_por_vez_e_para_na_rodada_da_coleta():
     r = _Relogio("2026-12-12T15:07:56")
     destino = _DestinoFalso(r, [(1.5, 200, "100"), (1.5, 200, "200"), (1.5, 50, None)])
     total = tce_mg.comparar(destino, maximo=10_000, diz=lambda *_: None, limite=200, pausa=2.0, teto_da_fatia=8.0,
-                            respeita_a_coleta=True, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+                            respeita_a_coleta=True, relogio=r.relogio, agora=r.agora, dorme=r.dorme, com_o_resto=True)
     assert [p["depois_de"] for p in destino.pedidos] == ["", "100", "200"]
     assert {p["limite"] for p in destino.pedidos} == {200}
+    assert {(p["fonte"], p["outra_fonte"], p["so_suspeitos"]) for p in destino.pedidos} == {("tce_mg", "pncp", False)}
     assert r.sonos == [2.0, 2.0, 177.0]   # a terceira fatia cairia às 15:08:03 e espera a rodada acabar
     assert total["comparadas"] == 450 and total["chamadas"] == 3
     assert total["proxima"] is None and total["parou_por"] is None
@@ -330,13 +277,23 @@ def test_a_linha_de_comando_para_na_fatia_lenta_e_no_primeiro_erro_sem_tentar_de
     r = _Relogio("2026-12-12T15:30:00")
     lenta = _DestinoFalso(r, [(1.5, 200, "100"), (9.0, 200, "200"), (1.0, 200, "300")])
     total = tce_mg.comparar(lenta, diz=lambda *_: None, limite=200, pausa=2.0, teto_da_fatia=8.0,
-                            relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+                            relogio=r.relogio, agora=r.agora, dorme=r.dorme, com_o_resto=True)
     assert len(lenta.pedidos) == 2 and total["proxima"] == "200"
     assert total["parou_por"].startswith("fatia lenta: 9.0 s")
     quebrada = _DestinoFalso(r, [(1.5, 200, "100"), RuntimeError("contratos_do_tribunal: QueryCanceled"), (1.0, 1, None)])
-    total = tce_mg.comparar(quebrada, diz=lambda *_: None, limite=200, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+    total = tce_mg.comparar(quebrada, diz=lambda *_: None, limite=200, relogio=r.relogio, agora=r.agora, dorme=r.dorme,
+                            com_o_resto=True)
     assert len(quebrada.pedidos) == 2 and total["comparadas"] == 200
     assert "QueryCanceled" in total["parou_por"] and total["proxima"] == "100"
+    # Sem com_o_resto só os suspeitos andam: o pedido vai sem posição, e a rodada acaba quando nenhum suspeito falta.
+    # No destino de mentira o terceiro campo, quando é número, é quantos suspeitos ainda faltam.
+    suspeitos = _DestinoFalso(r, [(1.0, 200, 150), (1.0, 150, 0), (1.0, 1, 0)])
+    total = tce_mg.comparar(suspeitos, diz=lambda *_: None, limite=200, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+    assert suspeitos.pedidos == [{"fonte": "tce_mg", "outra_fonte": "pncp", "limite": 200}] * 2
+    assert (total["comparadas"], total["suspeitos_por_comparar"], total["proxima"], total["parou_por"]) == (350, 0, None, None)
+    parada = _DestinoFalso(r, [(1.0, 0, 7), (1.0, 1, 0)])
+    total = tce_mg.comparar(parada, diz=lambda *_: None, limite=200, relogio=r.relogio, agora=r.agora, dorme=r.dorme)
+    assert len(parada.pedidos) == 1 and "faltam 7 suspeitos" in total["parou_por"]
     with pytest.raises(tce_mg.PedidoInvalido):
         tce_mg.comparar(quebrada, limite=501)
 
@@ -347,10 +304,11 @@ def _ligacoes(con):
         "FROM comparacao_do_contrato_com_outra_fonte ORDER BY 1").fetchall()}
 
 
-def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_marca_de_produto(banco_url):
+def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha(banco_url):
     """15/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos, diferenciando por fonte." O
     contrato do arquivo entra na publicacao com a fonte dele, a linha do Portal fica como estava, a tabela do arquivo
-    continua inteira, e o contrato levado não recebe marca de produto."""
+    continua inteira. Nenhum objeto do recorte casa com termo do catálogo, e por isso nenhuma marca sai aqui: a marca
+    do contrato que casa está em test_o_contrato_do_tribunal_recebe_a_marca_de_produto_quando_chega_a_tabela_comum."""
     con = db.conectar("venda", banco_url)
     try:
         _mapa(con)
@@ -373,11 +331,12 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_m
             origem = do_arquivo[chave]
             assert (linha["etapa"], linha["cancelada"], linha["uf"], linha["municipio"]) == ("contrato", 0, "MG", "Natércia")
             assert [linha[comum] for comum, _ in pares] == [origem[arquivo] for _, arquivo in pares]
-            # a coluna da publicacao sem par no arquivo fica vazia
-            assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "publicada_em", "conferida_em")] == [None] * 6
+            # a coluna da publicacao sem par no arquivo fica vazia, e a data de publicação vai como veio, com o dia do arquivo
+            assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "conferida_em")] == [None] * 5
+            assert linha["publicada_em"] == origem["publicado_em"] + "T00:00:00-03:00"
         assert {linha["cnpj_orgao"] for linha in comuns.values()} == {CNPJ_PREFEITURA, CNPJ_CAMARA}
         assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao WHERE fonte = 'pncp'")] == do_portal
-        assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0  # nenhuma marca de produto
+        assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0  # nenhum objeto casa com termo
 
         # A carga repetida não repete linha na tabela comum, mantém o lido_em e troca o atualizado_em.
         tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
@@ -397,8 +356,9 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_m
         with pytest.raises(EventoInvalido):
             banco.executar(con, "contratos.contar_por_fonte", {"etapa": "contrato"})
 
-        # A comparação grava o resultado na linha do arquivo e, na mesma transação, a ligação entre as duas fontes.
-        banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"limite": 10})
+        # A comparação (a peça única, com o par deste leitor) grava a ligação entre as duas fontes.
+        banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {"fonte": tce_mg.FONTE, "outra_fonte": tce_mg.FONTE_DO_PORTAL,
+                                                            "limite": 10, "so_suspeitos": False})
         ligacoes = _ligacoes(con)
         assert len(ligacoes) == 5
         assert ligacoes["4026477"] == ("tce_mg", "pncp", "tem", "A-valor", "mesmo_valor")
@@ -424,19 +384,29 @@ def test_leva_em_fatias_o_contrato_que_ja_estava_na_tabela_do_arquivo_com_a_comp
     try:
         _mapa(con, com_camara=False)
         with monkeypatch.context() as antes:  # a gravação de antes da mudança: só a tabela do arquivo
-            antes.setattr(tce_mg, "_levar", lambda *_: (0, 0))
-            antes.setattr(tce_mg, "_LEVAR_A_COMPARACAO", "SELECT %(fonte)s::text, %(outra_fonte)s::text, %(chaves)s::text[]")
+            antes.setattr(tce_mg, "_levar", lambda *_: (0, 0, {"marcas": 0, "erro_marca": None}))
             tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
             with db.escrever(con):
                 _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
-            tce_mg.comparar_com_o_portal(con)
+                # O resultado de 12 e 13/12/2026, como o comparador antigo deixou na linha do arquivo.
+                agora = db.agora_iso()
+                con.execute(f"UPDATE {tce_mg.TABELA} SET resultado_da_comparacao_com_o_portal = 'portal_nao_tem', "
+                            "comparado_em = %s", (agora,))
+                con.execute(f"UPDATE {tce_mg.TABELA} SET resultado_da_comparacao_com_o_portal = 'portal_tem', "
+                            "publicacao_do_portal_que_corresponde = 'A-valor', regra_que_casou = 'mesmo_valor' "
+                            "WHERE numero_sequencial_no_tribunal = '4026477'")
+                con.execute(f"UPDATE {tce_mg.TABELA} SET resultado_da_comparacao_com_o_portal = 'orgao_sem_cnpj' "
+                            "WHERE numero_sequencial_no_tribunal = '3822422'")
         assert con.execute("SELECT COUNT(*) FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,)).fetchone()[0] == 0
         assert _ligacoes(con) == {}
 
         primeira = banco.executar(con, "contratos_do_tribunal.levar_para_a_tabela_comum", {"limite": 2})
-        assert primeira == {"levados": 2, "comparacoes": 2, "proxima": "3979694"}
+        assert {campo: primeira[campo] for campo in ("levados", "comparacoes", "proxima")} == {
+            "levados": 2, "comparacoes": 2, "proxima": "3979694"}
+        assert primeira["marcas"] == 0  # nenhum objeto do recorte casa com termo do catálogo
         resumo = tce_mg.levar(tce_mg.DestinoBanco(con), limite=2, diz=lambda *_: None)
-        assert (resumo["levados"], resumo["comparacoes"], resumo["chamadas"], resumo["parou_por"]) == (5, 5, 3, None)
+        # A rodada inteira recomeça do início: os dois resultados já levados ficam como estão e não contam de novo.
+        assert (resumo["levados"], resumo["comparacoes"], resumo["chamadas"], resumo["parou_por"]) == (5, 3, 3, None)
         assert con.execute("SELECT COUNT(*) FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,)).fetchone()[0] == 5
         assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA}").fetchone()[0] == 5  # a tabela do arquivo fica inteira
         ligacoes = _ligacoes(con)
@@ -472,6 +442,46 @@ def test_a_linha_de_comando_leva_e_conta_num_banco_de_teste(banco_url, capsys):
     assert tce_mg.main(["contar", "--banco", banco_url]) == 0
     contagem = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert contagem["publicacoes_por_fonte"] == [{"fonte": "tce_mg", "etapa": "contrato", "total": 5}]
+
+
+def test_as_colunas_que_so_a_fonte_publica_vao_para_a_linha_do_contrato_na_tabela_comum(banco_url):
+    """15/12/2026: "5.4- Ganham lugar." As seis colunas que só o arquivo do tribunal traz chegam à publicacao, na linha
+    do contrato, com nome que serve a qualquer fonte (migração 0025). O contrato do Portal fica com as seis vazias, e
+    levar de novo enche as do contrato que já estava na tabela comum sem elas."""
+    pares = (("ano_do_exercicio", "ano_do_exercicio"), ("chave_do_orgao_na_fonte", "numero_sequencial_do_orgao"),
+             ("natureza_do_objeto", "natureza_do_objeto"), ("veiculo_de_publicacao", "veiculo_de_publicacao"),
+             ("valor_empenhado", "valor_empenhado"), ("valor_pago", "valor_pago"))
+    assert [par for par in tce_mg._PARA_A_TABELA_COMUM if par[0] in dict(pares)] == [
+        (comum, f"t.{arquivo}") for comum, arquivo in pares]
+    ler = f"SELECT chave_origem, {', '.join(comum for comum, _ in pares)} FROM publicacao WHERE fonte = %s"
+    con = db.conectar("venda", banco_url)
+
+    def na_tabela_comum(fonte):
+        return {linha["chave_origem"]: tuple(linha)[1:] for linha in con.execute(ler, (fonte,))}
+
+    try:
+        _mapa(con)
+        with db.escrever(con):
+            _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72, "OBRA DE COBERTURA")
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        no_arquivo = {linha["numero_sequencial_no_tribunal"]: tuple(linha[arquivo] for _, arquivo in pares)
+                      for linha in con.execute(f"SELECT * FROM {tce_mg.TABELA}")}
+        assert len(no_arquivo) == 5 and na_tabela_comum(tce_mg.FONTE) == no_arquivo
+        assert all(linha[0] == 2026 and linha[1] for linha in no_arquivo.values())  # o ano e a chave do órgão em toda linha
+        for posicao, (comum, _) in enumerate(pares):  # o recorte traz valor em cada uma das seis
+            assert any(linha[posicao] is not None for linha in no_arquivo.values()), comum
+        assert na_tabela_comum("pncp") == {"A-valor": (None,) * 6}
+
+        # O contrato que já estava na tabela comum sem as seis: levar de novo enche, sem tocar no do Portal.
+        with db.escrever(con):
+            con.execute(f"UPDATE publicacao SET {', '.join(f'{comum} = NULL' for comum, _ in pares)} WHERE fonte = %s",
+                        (tce_mg.FONTE,))
+        assert set(na_tabela_comum(tce_mg.FONTE).values()) == {(None,) * 6}
+        assert tce_mg.levar_para_a_tabela_comum(con)["levados"] == 5
+        assert na_tabela_comum(tce_mg.FONTE) == no_arquivo
+        assert na_tabela_comum("pncp") == {"A-valor": (None,) * 6}
+    finally:
+        con.close()
 
 
 def _dos_termos(con, chave):
@@ -577,6 +587,42 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
             banco.executar(con, "contratos_do_tribunal.contar_termos", {"fonte": "tce_mg"})
         with pytest.raises(tce_mg.PedidoInvalido):
             tce_mg.contar_termos(con, "31/12/2036")
+    finally:
+        con.close()
+
+
+def test_o_contrato_do_tribunal_recebe_a_marca_de_produto_quando_chega_a_tabela_comum(banco_url, monkeypatch):
+    """15/12/2026: a marca de produto vale para contrato de qualquer fonte. O contrato que o leitor grava e o que a
+    operação de levar traz passam pela mesma busca por termo de toda publicação, na mesma transação, e com a marca
+    eles entram na fila da leitura pelo modelo e na conferência de vencimento."""
+    from contato import marca
+    from tests.test_marca import termos
+
+    con = db.conectar("venda", banco_url)
+
+    def marcados() -> set[str]:
+        return {linha[0] for linha in con.execute("SELECT chave_origem FROM contrato_potencial WHERE fonte = %s",
+                                                  (tce_mg.FONTE,))}
+
+    try:
+        _mapa(con)
+        monkeypatch.setattr(marca, "termos", lambda caminho=None: ())
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        assert marcados() == set()  # sem termo no catálogo, nenhuma marca
+        objetos = {linha["chave_origem"]: linha["objeto"] for linha in con.execute(
+            "SELECT chave_origem, objeto FROM publicacao WHERE fonte = %s AND objeto IS NOT NULL", (tce_mg.FONTE,))}
+        palavra = max(marca.normalizar(sorted(objetos.values())[0]).split(), key=len)
+        lista = termos({"termo": palavra})
+        esperados = {chave for chave, objeto in objetos.items() if marca.casar(objeto, lista)}
+        assert esperados
+        monkeypatch.setattr(marca, "termos", lambda caminho=None: lista)
+        levada = banco.executar(con, "contratos_do_tribunal.levar_para_a_tabela_comum", {"limite": 500})
+        assert (levada["levados"], levada["marcas"], levada["erro_marca"]) == (5, len(esperados), None)
+        assert marcados() == esperados
+        with db.escrever(con):
+            con.execute("DELETE FROM contrato_potencial")
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)  # a gravação do leitor marca igual
+        assert marcados() == esperados
     finally:
         con.close()
 

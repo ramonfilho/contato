@@ -173,32 +173,52 @@ _GRAVAR = (
 )
 
 
-# As fontes cuja publicação recebe a marca de produto (15/12/2026). A marca é a porta de tudo o que vem depois: a
+# A marca vale para a publicação de qualquer fonte (15/12/2026). Palavras do Ramon, 12/12/2026: "Se é contrato, tem que
+# ficar na mesma tabela dos outros contratos, diferenciando por fonte." A marca é a porta de tudo o que vem depois: a
 # publicação marcada entra na fila da leitura pelo modelo (contato/classificacao_do_contrato.py, que custa por
-# chamada), na consulta da situação (contato/situacao.py) e na fila da conferência de prorrogação. A tabela publicacao
-# recebe contrato de qualquer fonte, e a fonte que não está nesta lista fica guardada sem marca: nada dela chega ao
-# modelo nem à situação. Pôr uma fonte aqui é a decisão de ligar a busca de produto nela, e vem depois do aviso de
-# custo da leitura pelo modelo. Toda gravação de marca passa por gravar (a gravação da publicação, o recálculo e a
-# busca refeita quando o catálogo muda), e por isso a lista vale nos três caminhos.
-FONTES_COM_MARCA_DE_PRODUTO = ("pncp",)
+# chamada) e na consulta da situação (contato/situacao.py). Nenhuma lista de fontes decide quem recebe a marca: o que
+# decide é o objeto casar com um termo do catálogo. Toda gravação de marca passa por gravar (a gravação da publicação,
+# a marca do leitor que grava por comando próprio, o recálculo e a busca refeita quando o catálogo muda).
 
 
 def gravar(cursor, publicacoes: Sequence[Mapping], agora: str, lista: Iterable[Termo] | None = None) -> int:
     """Grava a marca das publicações recebidas, dentro da transação de quem chama, e devolve quantas marcas saíram.
 
     Cada publicação traz fonte, chave_origem e objeto, e já está na tabela publicacao. A marca que já existe para o
-    mesmo produto é atualizada, e nenhuma linha é apagada aqui. A publicação de fonte fora de
-    FONTES_COM_MARCA_DE_PRODUTO não recebe marca."""
+    mesmo produto é atualizada, e nenhuma linha é apagada aqui. A fonte da publicação não muda nada: a publicação de
+    qualquer fonte recebe a marca quando o objeto casa com um termo."""
     lista = termos() if lista is None else tuple(lista)
     marcas = [
         (publicacao["fonte"], publicacao["chave_origem"], marca["produto"], marca["termo"], marca["evidencia"], agora)
         for publicacao in publicacoes
-        if publicacao["fonte"] in FONTES_COM_MARCA_DE_PRODUTO
         for marca in casar(publicacao["objeto"], lista)
     ]
     if marcas:
         cursor.executemany(_GRAVAR, marcas)
     return len(marcas)
+
+
+_LER_AS_GRAVADAS = "SELECT fonte, chave_origem, objeto FROM publicacao WHERE fonte = %s AND chave_origem = ANY(%s)"
+
+
+def marcar_as_gravadas(con: db.Conexao, cursor, fonte: str, chaves: Sequence[str], agora: str,
+                       lista: Iterable[Termo] | None = None) -> dict:
+    """A marca das publicações que um leitor acabou de gravar na tabela publicacao por comando próprio, sem passar por
+    contato.publicacao.gravar_com_marca, dentro da transação de quem chama.
+
+    Entrada: a fonte e as chaves das publicações gravadas. O que acontece: o objeto de cada uma é lido da publicacao e
+    passa por gravar, a mesma busca por termo de toda publicação. A marca roda num SAVEPOINT, como na gravação comum:
+    quando ela falha (catálogo malformado, permissão que falta), o banco desfaz só a marca, a gravação do leitor fica,
+    e o erro volta em erro_marca. Quem cobre a publicação que ficou sem marca é o recálculo (recalcular, que aceita
+    começar numa fonte pelo depois_de). Saída: {"marcas": n, "erro_marca": None ou o texto do erro}."""
+    if not chaves:
+        return {"marcas": 0, "erro_marca": None}
+    try:
+        with db.escrever(con):  # dentro da transação aberta ele vira SAVEPOINT (contato.db.escrever)
+            gravadas = con.execute(_LER_AS_GRAVADAS, (fonte, list(chaves))).fetchall()
+            return {"marcas": gravar(cursor, gravadas, agora, lista), "erro_marca": None}
+    except Exception as falha:  # noqa: BLE001 - a marca nunca impede a gravação do leitor
+        return {"marcas": 0, "erro_marca": f"{type(falha).__name__}: {falha}"[:300]}
 
 
 # O {so} recebe o filtro das compras copiadas quando o recálculo é só delas, e fica vazio no recálculo geral.
@@ -224,7 +244,8 @@ def recalcular(con: db.Conexao, lista: Iterable[Termo] | None = None, lote: int 
     pela chave (fonte, chave_origem). Cada lote é uma transação: apaga as marcas das publicações do lote e grava as de
     agora. Por isso rodar de novo não duplica nada, e a rodada interrompida deixa pronto o que já passou.
     depois_de é a chave em que a rodada anterior parou, maximo é o teto de publicações desta rodada e tem_tempo é
-    perguntado antes de cada lote. Devolve quantas publicações leu, quantas marcas gravou, se chegou ao fim (fim) e a
+    perguntado antes de cada lote. As páginas seguem a ordem da fonte, e por isso depois_de com o nome de uma fonte e a
+    chave vazia começa a rodada na primeira publicação dessa fonte, sem passar pelas fontes que vêm antes dela. Devolve quantas publicações leu, quantas marcas gravou, se chegou ao fim (fim) e a
     chave para continuar (proxima, que entra como depois_de na rodada seguinte).
     Com so_copiadas, a rotina passa só pelas compras que a migração 0010 copiou da tabela antiga e que nenhum
     leitor regravou (contato.publicacao.COPIADA_SEM_LEITOR), e a marca das outras publicações fica como está.

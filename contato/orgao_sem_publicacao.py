@@ -38,12 +38,12 @@ _PADRAO_CNPJ = re.compile(r"^[0-9A-Z]{14}$")
 # Só a fonte do período lido conta (15/12/2026). A publicacao passou a receber contrato de outras fontes, que não
 # trazem a data em que a linha entrou na fonte. Sem o filtro, o contrato de outra fonte tiraria o órgão desta lista
 # como "publicação sem data", e a frase desta consulta fala só do período lido na fonte de contato/situacao.py.
-_SEM_PUBLICACAO = f"""NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.cnpj_orgao = o.cnpj AND p.fonte = '{situacao.FONTE}'
+_SEM_PUBLICACAO = f"""NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.cnpj_orgao = o.cnpj AND p.fonte = '{situacao.FONTE_DO_PERIODO_LIDO}'
                      AND (p.publicada_em IS NULL OR p.publicada_em >= %(primeiro)s))"""
 
 _LINHAS = """
 SELECT o.cnpj, o.razao AS nome, o.tipo, o.ibge, mu.nome AS cidade, mu.uf,
-       (SELECT max(p.publicada_em) FROM publicacao p WHERE p.cnpj_orgao = o.cnpj AND p.fonte = '""" + situacao.FONTE + """') AS ultima_publicacao_em
+       (SELECT max(p.publicada_em) FROM publicacao p WHERE p.cnpj_orgao = o.cnpj AND p.fonte = '""" + situacao.FONTE_DO_PERIODO_LIDO + """') AS ultima_publicacao_em
   FROM orgao o JOIN municipio mu ON mu.ibge = o.ibge
  WHERE o.cnpj > %(depois)s{filtro} AND """ + _SEM_PUBLICACAO + """
  ORDER BY o.cnpj LIMIT %(limite)s"""

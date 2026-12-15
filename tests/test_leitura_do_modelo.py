@@ -169,20 +169,54 @@ def test_a_rodada_grava_o_custo_do_volume_inteiro_no_log_antes_de_pedir_o_lote(c
     assert s3.estado()["pedido_no_dia"] == "2026-12-14"
 
 
-def test_o_volume_que_passa_do_teto_para_a_rodada_sem_pedir_nada(capsys):
+def test_a_fila_que_passa_do_teto_e_dividida_e_a_rodada_pede_so_o_que_cabe(capsys):
     # 2.417 pares, o volume medido em 13/12/2026, com o texto do critério vigente e o objeto de 400 caracteres.
     s3, banco, lote = S3Falso(), BancoFalso([par(i) for i in range(2417)]), LoteFalso()
-    # Na rodada do relógio a parada no teto sobe como erro, para o alarme avisar: a rotina não lê nada até alguém agir.
-    with pytest.raises(leitura.LeituraParada, match="parou_no_teto"):
-        leitura.roda({"op": "roda"}, cfg(), s3, banco, lote, AGORA)
-    resposta = json.loads(capsys.readouterr().out.splitlines()[0])
-    assert resposta["leitura"] == "custo" and resposta["pares_do_volume"] == 2417
-    assert resposta["custo_maximo_do_volume_em_dolares"] > lote_modelo.TETO_EM_DOLARES
-    assert resposta["teto_em_dolares"] == 2.0 and resposta["origem_do_teto"] == "codigo"
-    assert not lote.pedidos and not s3.arquivos
+    resposta = leitura.roda({"op": "roda"}, cfg(), s3, banco, lote, AGORA)
+    conta = json.loads(capsys.readouterr().out.splitlines()[0])
+    assert conta["leitura"] == "custo" and conta["pares_do_volume"] == 2417
+    assert conta["custo_maximo_do_volume_em_dolares"] > lote_modelo.TETO_EM_DOLARES
+    assert conta["teto_em_dolares"] == 2.0 and conta["origem_do_teto"] == "codigo"
+    assert conta["dividida_pelo_teto"] is True
+    # A rodada pede os pares do começo da fila que cabem no teto do código, e um par a mais já passaria dele.
+    cabem = resposta["pares_da_rodada"]
+    assert resposta["leitura"] == "pediu" and lote_modelo.MINIMO_DE_LINHAS <= cabem < 2417
+    assert resposta["custo_maximo_da_rodada_em_dolares"] <= lote_modelo.TETO_EM_DOLARES
+    assert resposta["pares_que_ficam_para_a_rodada_seguinte"] == 2417 - cabem
+    assert leitura.cabem_no_teto(banco.pares, criterio.TEXTO, lote_modelo.TETO_EM_DOLARES) == cabem
+    um_a_mais = leitura.monta(banco.pares[:cabem + 1], criterio.TEXTO)[0]
+    assert leitura.custo_do_arquivo(um_a_mais)[1] > lote_modelo.TETO_EM_DOLARES
+    # O pedido sai sem teto próprio, e o mapa do lote tem só os pares pedidos, na ordem da fila.
+    assert [p["op"] for p in lote.pedidos] == ["pede"] and lote_modelo.CAMPO_DO_TETO_PROPRIO not in lote.pedidos[0]
+    mapa = json.loads(next(corpo for chave, corpo in s3.arquivos.items() if chave.endswith("mapa.json")))
+    assert list(mapa["pares"].values()) == [{c: p[c] for c in ("fonte", "chave_origem", "produto", "termo")}
+                                            for p in banco.pares[:cabem]]
     # O banco serviu uma página por vez, cada uma pelo cursor da anterior.
     assert banco.ops() == ["classificacoes.sem_resposta"] * 5
     assert "depois_de" not in banco.pedidos[0] and all("depois_de" in pedido for pedido in banco.pedidos[1:])
+
+
+def test_a_fila_de_3731_pares_de_outra_fonte_sai_em_4_lotes_de_ate_2_dolares():
+    """A conta dos dias da fila dos contratos do primeiro tribunal (15/12/2026): 3.731 pares de contrato e produto,
+    um lote por dia, cada lote com o custo máximo até o teto do código. O objeto do teste tem 400 caracteres, o
+    tamanho máximo que o pedido leva, e por isso a conta real nunca dá mais lotes que esta."""
+    fila = [{**par(i), "fonte": "fonte_nova"} for i in range(3731)]
+    lotes = []
+    while fila:
+        cabem = leitura.cabem_no_teto(fila, criterio.TEXTO, lote_modelo.TETO_EM_DOLARES)
+        assert leitura.custo_do_arquivo(leitura.monta(fila[:cabem], criterio.TEXTO)[0])[1] <= lote_modelo.TETO_EM_DOLARES
+        lotes.append(cabem)
+        fila = fila[cabem:]
+    assert len(lotes) == 4 and sum(lotes) == 3731
+    assert all(pares >= lote_modelo.MINIMO_DE_LINHAS for pares in lotes)  # o último lote também passa do mínimo de 100
+
+
+def test_quando_nem_o_minimo_do_lote_cabe_no_teto_a_rodada_para_com_erro(monkeypatch):
+    monkeypatch.setattr(lote_modelo, "TETO_EM_DOLARES", 0.05)  # cabem uns 29 pares, menos que os 100 do lote
+    s3, banco, lote = S3Falso(), BancoFalso([par(i) for i in range(300)]), LoteFalso()
+    with pytest.raises(leitura.LeituraParada, match="parou_no_teto"):
+        leitura.roda({"op": "roda"}, cfg(), s3, banco, lote, AGORA)
+    assert not lote.pedidos and not s3.arquivos
 
 
 def test_o_corte_por_rodada_so_vale_quando_o_parametro_e_maior_que_zero():
@@ -400,19 +434,23 @@ def test_o_teto_proprio_pode_chegar_ao_limite_duro_de_5_dolares_e_tambem_para_a_
 def test_a_rotina_agendada_nunca_usa_teto_proprio():
     # O evento do relógio é fixo no Terraform e não traz o campo do teto.
     assert 'input    = jsonencode({ op = "roda" })' in TERRAFORM and "teto" not in TERRAFORM.lower().split("target {")[1]
-    # Com o evento do relógio, o volume de 2.417 pares para no teto do código, com a leitura ligada.
+    # Com o evento do relógio, o volume de 2.417 pares é dividido pelo teto do código, e o pedido não leva teto próprio.
     s3, banco, lote = S3Falso(), BancoFalso([par(i) for i in range(2417)]), LoteFalso()
-    with pytest.raises(leitura.LeituraParada, match=r"parou_no_teto.*o teto é US\$ 2.0"):
-        leitura.roda({"op": "roda"}, cfg(ligada=True), s3, banco, lote, AGORA)
-    assert lote_modelo.TETO_EM_DOLARES == 2.0 and not lote.pedidos
+    do_relogio = leitura.roda({"op": "roda"}, cfg(ligada=True), s3, banco, lote, AGORA)
+    assert do_relogio["leitura"] == "pediu" and do_relogio["origem_do_teto"] == "codigo"
+    assert do_relogio["teto_em_dolares"] == lote_modelo.TETO_EM_DOLARES == 2.0
+    assert do_relogio["custo_maximo_da_rodada_em_dolares"] <= 2.0
+    assert lote_modelo.CAMPO_DO_TETO_PROPRIO not in lote.pedidos[0]
     # O trabalho pedido à mão com teto próprio não deixa teto nenhum para a rodada seguinte do relógio.
     s3, banco, lote = S3Falso(), BancoFalso([par(i) for i in range(2417)]), LoteFalso(situacao="Failed")
     assert leitura.roda(A_MAO, cfg(), s3, banco, lote, AGORA)["leitura"] == "pediu"
     with pytest.raises(leitura.LeituraParada, match="trabalho_nao_acabou"):
         leitura.roda({"op": "roda"}, cfg(), s3, banco, lote, AGORA.replace(hour=7))
-    with pytest.raises(leitura.LeituraParada, match=r"parou_no_teto.*o teto é US\$ 2.0"):
-        leitura.roda({"op": "roda"}, cfg(), s3, banco, lote, AGORA.replace(day=15))
-    assert [p["op"] for p in lote.pedidos] == ["pede", "estado"]
+    no_dia_seguinte = leitura.roda({"op": "roda"}, cfg(), s3, banco, lote, AGORA.replace(day=15))
+    assert no_dia_seguinte["leitura"] == "pediu" and no_dia_seguinte["origem_do_teto"] == "codigo"
+    assert no_dia_seguinte["teto_em_dolares"] == 2.0 and no_dia_seguinte["custo_maximo_da_rodada_em_dolares"] <= 2.0
+    assert [p["op"] for p in lote.pedidos] == ["pede", "estado", "pede"]
+    assert lote_modelo.CAMPO_DO_TETO_PROPRIO not in lote.pedidos[-1]
 
 
 def test_a_chamada_a_mao_repetida_enquanto_a_primeira_ainda_monta_o_lote_nao_pede_um_segundo_lote():

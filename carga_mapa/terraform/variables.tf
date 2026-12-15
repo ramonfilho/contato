@@ -260,7 +260,7 @@ variable "horario_pregao_concorrencia_inexigibilidade" {
 }
 
 variable "comparacao_tce_mg_ligada" {
-  description = "Liga o relógio da comparação dos contratos do Tribunal de Contas de Minas com o Portal (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco. Desligada, o relógio para, e a tabela e a função continuam como estão."
+  description = "Liga o relógio da comparação entre fontes (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco com a operação contratos.comparar_entre_fontes e compara os contratos suspeitos de produto nosso de todos os pares da lista. Desligada, o relógio para, e a tabela e a função continuam como estão."
   type        = bool
   default     = false
 }
@@ -272,7 +272,7 @@ variable "ritmo_comparacao_tce_mg" {
 }
 
 variable "limite_comparacao_tce_mg" {
-  description = "Quantas linhas cada chamada do relógio compara, de 1 a 500 (o MAXIMO_DA_COMPARACAO de contato/tce_mg.py). Em 12/12/2026, chamadas de 500 linhas em 8 ondas ao mesmo tempo passaram dos 15 s da função e empilharam consultas no banco. O relógio faz uma chamada de 200 por vez."
+  description = "Quantas linhas cada chamada do relógio compara, de 1 a 500 (o MAXIMO_POR_CHAMADA de contato/comparacao_entre_fontes.py). Em 12/12/2026, chamadas de 500 linhas em 8 ondas ao mesmo tempo passaram dos 15 s da função e empilharam consultas no banco. O relógio faz uma chamada de 200 por vez."
   type        = number
   default     = 200
 

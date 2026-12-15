@@ -46,6 +46,35 @@ vira linha.
 A data de fim que vale é a mais distante entre a da publicação e as duas da conferência de prorrogação, porque a
 prorrogação não devolve o contrato à lista que o leitor lê.
 
+Contrato de qualquer fonte (15/12/2026). Palavras do Ramon, 12/12/2026: "Se é contrato, tem que ficar na mesma tabela
+dos outros contratos, diferenciando por fonte." A consulta parte da marca de produto e da tabela publicacao sem
+olhar a fonte, e a marca vale para a publicação de qualquer fonte (contato/marca.py). O contrato que o leitor de um
+tribunal de contas leva para a publicacao passa pelos mesmos filtros de data do contrato do Portal, e a evidência
+traz a fonte na linha. A fonte só aparece escrita na regra do período lido (FONTE_DO_PERIODO_LIDO e _LISTAS), que
+continua medida nas listas diárias que o leitor do Portal registra por data.
+
+A rescisão com data (15/12/2026: "5- Entra.", sobre o texto "o contrato rescindido valendo como encerrado na data da
+rescisão"). A coluna rescindido_em da publicacao (migração 0024, escrita por contato/termo_do_contrato.py, que guarda
+a primeira data quando há duas rescisões) passa a ser a data de fim que vale: antes dela o contrato segue os filtros
+de data (tem ou vence), e depois dela conta como contrato vencido. O contrato rescindido sem data continua contando
+como vencido desde já, como antes.
+
+O mesmo contrato em duas fontes (15/12/2026, texto aprovado com "3.7.2- aprovado, pode construir."): "Quando duas
+fontes trazem o mesmo contrato, as duas linhas ficam e são ligadas uma à outra. Quando as cópias discordam na data de
+fim, vale a maior." A ligação mora em comparacao_do_contrato_com_outra_fonte (migração 0023,
+contato/contrato_entre_fontes.py), e a consulta a lê nos dois sentidos. Para cada contrato, a data de fim é a maior
+entre a da linha e as das cópias ligadas (_COPIAS e _VALE). O par conta como um contrato só: quando duas cópias
+ligadas do mesmo órgão e produto entram na evidência, fica a de menor chave (fonte, chave_origem), e a outra sai da
+conta e da lista (_SEM_REPETIR). As duas linhas continuam na publicacao. A evidência traz copias_em_outra_fonte, com
+quantas cópias a linha tem. Três escolhas desta consulta não vieram escritas na decisão e ficam em _VALE, cada uma numa
+linha: a rescisão de qualquer cópia vale para o par, na primeira data, a cópia cancelada na fonte não empresta a data
+de fim dela, e o par só conta como cancelado quando todas as cópias estão canceladas.
+
+O contrato repetido herda a classificação (15/12/2026, por volta das 11:05: "mas no caso, só os contratos que não são
+repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."). A fila do modelo
+manda só uma das cópias (contato/classificacao_do_contrato.py), e a linha sem classificação própria usa a da cópia
+ligada, do mesmo produto (_HERDADA). A evidência diz quando isso aconteceu, em classificacao_herdada_de_copia.
+
 Prioridade baixa (decisões de 09/12/2026). O contrato em que o produto aparece só como módulo de um sistema maior
 (evidência pacote), na versão comum sem inteligência artificial (sem_ia) ou como serviço feito por pessoas
 (servico_de_gente) não conta para "tem", "vence" nem "contrato_vencido": a situação da linha é calculada sem ele.
@@ -125,7 +154,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from contato import config, db
+from contato import config, contrato_entre_fontes, db
 from contato.contrato_potencial import conferir_limite, conferir_produto
 from contato.criterio_da_classificacao import LE_A_COMPRA_EM_ANDAMENTO
 from contato.publicacao import PedidoInvalido
@@ -186,7 +215,9 @@ TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "s
 
 # O período do órgão lido. Os três números são os do leitor: DIAS_CONFERIDOS_CONTRATOS, DIAS_ABERTOS e
 # MINIMO_GRAVADO_PCT de carga_mapa/laco.py. Eles ficam repetidos aqui porque a Lambda banco não leva o pacote do leitor.
-FONTE = "pncp"
+# A fonte das listas diárias em que o período lido é medido. Ela vale só para a regra do órgão lido (fontes_lidas): o
+# contrato entra na consulta com qualquer fonte, pela marca de produto.
+FONTE_DO_PERIODO_LIDO = "pncp"
 LISTA_DOS_CONTRATOS = "contrato"
 DIAS_DO_PERIODO = 365
 DIAS_ABERTOS_NA_FONTE = 2
@@ -198,12 +229,15 @@ DIAS_DAS_COMPRAS = 30
 LISTAS_DO_LEITOR_DE_HORA_EM_HORA = (("compra/6", "pregão eletrônico"), ("compra/7", "pregão presencial"),
                                     ("compra/4", "concorrência eletrônica"), ("compra/5", "concorrência presencial"),
                                     ("compra/9", "inexigibilidade"))
+# Cada lista leva a fonte dela na linha: a lista de outra fonte que registrar a leitura por data entra aqui como dado.
 _LISTAS = (
-    (LISTA_DOS_CONTRATOS, DIAS_DO_PERIODO, "contratos e empenhos do Portal Nacional de Contratações Públicas", True),
-    (LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS, "compras por dispensa de licitação do Portal Nacional, a lista do leitor de 15 minutos",
-     False),
-    *((lista, DIAS_DAS_COMPRAS, f"avisos de {nome} do Portal Nacional, uma das cinco listas do leitor de hora em hora",
-       False) for lista, nome in LISTAS_DO_LEITOR_DE_HORA_EM_HORA),
+    (FONTE_DO_PERIODO_LIDO, LISTA_DOS_CONTRATOS, DIAS_DO_PERIODO,
+     "contratos e empenhos do Portal Nacional de Contratações Públicas", True),
+    (FONTE_DO_PERIODO_LIDO, LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS,
+     "compras por dispensa de licitação do Portal Nacional, a lista do leitor de 15 minutos", False),
+    *((FONTE_DO_PERIODO_LIDO, lista, DIAS_DAS_COMPRAS,
+       f"avisos de {nome} do Portal Nacional, uma das cinco listas do leitor de hora em hora", False)
+      for lista, nome in LISTAS_DO_LEITOR_DE_HORA_EM_HORA),
 )
 
 LIMITE_PADRAO = 100
@@ -218,14 +252,48 @@ _PADRAO_CNPJ = re.compile(r"^[0-9A-Z]{14}$")
 _PADRAO_IBGE = re.compile(r"^[0-9]{7}$")
 _PADRAO_UF = re.compile(r"^[A-Z]{2}$")
 
-_FIM = "GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)"
+# A data de fim da própria linha: a maior entre a da publicação e as duas que a conferência de prorrogação e a ligação
+# dos termos (contato/termo_do_contrato.py) escrevem.
+_FIM_DA_LINHA = "GREATEST({p}.vigencia_fim, {p}.fim_da_vigencia_no_contrato, {p}.fim_da_vigencia_nos_aditivos)"
+# A chave de uma linha da publicacao num texto só, para a lista das cópias caber numa coluna. O chr(31) é o separador
+# de campo do ASCII, que nenhuma fonte usa em chave.
+_CHAVE_DA_LINHA = "{p}.fonte || chr(31) || {p}.chave_origem"
+# As cópias do contrato em outra fonte (15/12/2026): as linhas que a tabela da comparação liga a ele, nos dois
+# sentidos, porque quem compara grava a ligação só do lado dele. Cada sentido usa um índice da tabela (a chave
+# primária e o índice pela outra fonte). A subconsulta devolve sempre uma linha: sem cópia, todas as colunas vêm
+# vazias. A data de fim das cópias deixa de fora a cópia cancelada na fonte.
+_COPIAS = f"""LEFT JOIN LATERAL (
+      SELECT MAX({_FIM_DA_LINHA.format(p="o")}) FILTER (WHERE o.cancelada = 0) AS fim,
+             MAX(COALESCE(o.rescindido, 0)) AS rescindido,
+             MIN(o.rescindido_em) FILTER (WHERE COALESCE(o.rescindido, 0) = 1) AS rescindido_em,
+             MIN(o.cancelada) AS cancelada, ARRAY_AGG({_CHAVE_DA_LINHA.format(p="o")}) AS chaves,
+             ARRAY_AGG(o.fonte) AS fontes, ARRAY_AGG(o.chave_origem) AS chaves_origem
+      FROM ({contrato_entre_fontes.ligadas_a("p")}) ligada
+      JOIN publicacao o ON o.fonte = ligada.fonte AND o.chave_origem = ligada.chave_origem AND o.etapa = 'contrato'
+    ) copia ON p.etapa = 'contrato'"""
+# O que vale para o contrato, juntando a linha e as cópias dela. Cada regra mora numa linha desta subconsulta:
+# cancelado: o contrato só conta como cancelado quando a linha e todas as cópias estão canceladas na fonte.
+# rescindido e rescindido_em: a rescisão de qualquer cópia vale para o contrato, na primeira data (a mesma regra de
+#   contato/termo_do_contrato.py para duas rescisões do mesmo contrato).
+# fim_entre_as_copias: "Quando as cópias discordam na data de fim, vale a maior." A linha cancelada não empresta a
+#   data dela, e quando todas estão canceladas a coluna mostra a data da própria linha.
+_VALE = f"""CROSS JOIN LATERAL (
+      SELECT (p.cancelada = 1 AND COALESCE(copia.cancelada, 1) = 1) AS cancelado,
+             (COALESCE(p.rescindido, 0) = 1 OR COALESCE(copia.rescindido, 0) = 1) AS rescindido,
+             LEAST(CASE WHEN COALESCE(p.rescindido, 0) = 1 THEN p.rescindido_em END, copia.rescindido_em) AS rescindido_em,
+             COALESCE(GREATEST(CASE WHEN p.cancelada = 0 THEN {_FIM_DA_LINHA.format(p="p")} END, copia.fim),
+                      {_FIM_DA_LINHA.format(p="p")}) AS fim_entre_as_copias
+    ) vale"""
+# A data de fim que vale: a da rescisão, quando o contrato foi rescindido com data, e senão a maior entre as cópias.
+_FIM = "COALESCE(vale.rescindido_em, vale.fim_entre_as_copias)"
 _COMPRA_PARADA = ("(p.cancelada = 1 OR LOWER(BTRIM(COALESCE(p.situacao, ''))) IN ("
                   + ", ".join(f"'{nome}'" for nome in SITUACOES_DE_COMPRA_PARADA) + "))")
 # ordem_do_documento é a situação da própria publicação. ordem é a que a linha usa: vazia no contrato de prioridade
 # baixa e no contrato em dúvida que vale por mais de 120 dias. _ENTRA tira da evidência o contrato de prioridade
 # baixa que já venceu (a ordem 4).
 _ORDEM_DO_DOCUMENTO = f"""CASE
-      WHEN p.etapa = 'contrato' AND (p.cancelada = 1 OR COALESCE(p.rescindido, 0) = 1) THEN 4
+      WHEN p.etapa = 'contrato' AND vale.cancelado THEN 4
+      WHEN p.etapa = 'contrato' AND vale.rescindido AND vale.rescindido_em IS NULL THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} < %(hoje)s THEN 4
       WHEN p.etapa = 'contrato' AND {_FIM} <= %(vence_ate)s THEN 2
       WHEN p.etapa = 'contrato' THEN 1
@@ -271,9 +339,12 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     p.chave_origem, p.etapa, p.tipo AS tipo_do_documento, p.cnpj_orgao AS cnpj_de_quem_assinou, p.orgao AS quem_assinou,
     p.unidade AS unidade_que_assinou, a.tipo AS tipo_de_quem_assinou, p.objeto, p.valor_estimado, p.valor_final,
     p.assinada_em, p.vigencia_inicio, p.vigencia_fim, {_FIM} AS fim_da_vigencia_conferido,
-    p.conferida_em AS prorrogacao_conferida_em, p.cancelada, COALESCE(p.rescindido, 0) AS rescindido, p.encerra_em,
+    p.conferida_em AS prorrogacao_conferida_em, p.cancelada, vale.rescindido::integer AS rescindido,
+    vale.rescindido_em, COALESCE(CARDINALITY(copia.chaves), 0) AS copias_em_outra_fonte, copia.chaves AS copias,
+    p.encerra_em,
     p.link_fonte, p.situacao AS situacao_na_fonte, c.classificacao AS classificacao_do_contrato,
-    (c.em_duvida = 1) AS classificacao_em_duvida, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_GRUPO} AS grupo,
+    (c.em_duvida = 1) AS classificacao_em_duvida, c.herdada_de_copia AS classificacao_herdada_de_copia,
+    {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_GRUPO} AS grupo,
     {_ROTULO} AS rotulo, {_ORIGEM_DO_ROTULO} AS origem_do_rotulo, {_ORIGEM_DA_DUVIDA} AS origem_da_duvida,
     {_ORDEM_NA_LINHA} AS ordem"""
 # Sai da evidência o contrato lido como fora do produto e o contrato de prioridade baixa que já venceu (a ordem 4). O
@@ -285,14 +356,36 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
 _NAO_VALE_MAIS = f"({_ORDEM_DO_DOCUMENTO} = 4 OR (p.etapa = 'compra' AND {_ORDEM_DO_DOCUMENTO} IS NULL))"
 _ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
           f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS})")
+# A classificação herdada da cópia (15/12/2026). Palavras do Ramon, 15/12/2026, por volta das 11:05: "mas no caso, só
+# os contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar
+# ele." O contrato repetido não vai ao modelo (contato/classificacao_do_contrato.py tira da fila), e aqui ele usa a
+# classificação da cópia: quando a linha não tem classificação própria, vale a da cópia ligada com marca do mesmo
+# produto, lida pelo termo que achou a cópia. Com mais de uma cópia classificada vale a de menor chave. A
+# classificação própria, quando existe, passa na frente. O apelido c continua sendo a classificação que a linha usa.
+_HERDADA = """LEFT JOIN LATERAL (
+      SELECT h.classificacao, h.em_duvida
+      FROM unnest(copia.fontes, copia.chaves_origem) AS k (fonte, chave_origem)
+      JOIN contrato_potencial mk ON mk.fonte = k.fonte AND mk.chave_origem = k.chave_origem AND mk.produto = m.produto
+      JOIN classificacao_do_contrato_potencial h ON h.fonte = mk.fonte AND h.chave_origem = mk.chave_origem
+        AND h.produto = mk.produto AND h.termo = mk.termo
+      ORDER BY k.fonte, k.chave_origem LIMIT 1
+    ) herdada ON propria.fonte IS NULL
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(propria.classificacao, herdada.classificacao) AS classificacao,
+             COALESCE(propria.em_duvida, herdada.em_duvida) AS em_duvida,
+             (propria.fonte IS NULL AND herdada.classificacao IS NOT NULL) AS herdada_de_copia
+    ) c"""
 # A classificação entra pelo mesmo termo que achou o contrato. A lida por outro termo fica guardada e não entra,
 # porque a regra que junta duas leituras do mesmo contrato ainda não existe (migração 0021). Sem a linha do mesmo
 # termo, o contrato vale como ainda não lido.
-_MARCADA = """FROM contrato_potencial m
+_MARCADA = f"""FROM contrato_potencial m
     JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
     JOIN orgao a ON a.cnpj = p.cnpj_orgao
-    LEFT JOIN classificacao_do_contrato_potencial c ON c.fonte = m.fonte AND c.chave_origem = m.chave_origem
-      AND c.produto = m.produto AND c.termo = m.termo"""
+    LEFT JOIN classificacao_do_contrato_potencial propria ON propria.fonte = m.fonte
+      AND propria.chave_origem = m.chave_origem AND propria.produto = m.produto AND propria.termo = m.termo
+    {_COPIAS}
+    {_HERDADA}
+    {_VALE}"""
 # Quem assina pela prefeitura: os dois tipos de fundo do mapa, e a secretaria e o fundo que o mapa guarda como "outro".
 _CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
                             r"OR (a.tipo = 'outro' AND a.razao ~* '\m(SECRETARIA|FUNDO)\M'))")
@@ -305,6 +398,20 @@ _EVIDENCIA = f"""SELECT {_COLUNAS.format(dono="a")} {_MARCADA}
     JOIN orgao prefeitura ON prefeitura.ibge = a.ibge AND prefeitura.tipo = 'prefeitura' AND prefeitura.cnpj <> a.cnpj
     JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = 'prefeitura'
     WHERE {_ENTRA} AND {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
+# O par de cópias conta como um contrato só (15/12/2026). Das cópias ligadas que entram na evidência do mesmo órgão e
+# produto fica a de menor chave (fonte, chave_origem), e as outras saem. A linha sem cópia passa direto. A cópia que
+# não entra na evidência (sem marca do produto, lida como fora, de órgão sem CNPJ) não tira a outra da conta.
+# O NOT EXISTS fica sem OR, para o banco resolver por junção pela igualdade de órgão e produto, e o lado de dentro só
+# tem as linhas com cópia, que são poucas. Na linha sem cópia a lista vem vazia, a comparação com ANY não casa, e ela
+# passa direto.
+_SEM_REPETIR = f"""evidencia_de_cada_linha AS ({_EVIDENCIA}),
+  evidencia AS (
+    SELECT e.* FROM evidencia_de_cada_linha e
+    WHERE NOT EXISTS (
+      SELECT 1 FROM evidencia_de_cada_linha o
+      WHERE o.cnpj_do_orgao = e.cnpj_do_orgao AND o.produto = e.produto AND o.etapa = 'contrato'
+        AND o.copias IS NOT NULL AND (o.fonte, o.chave_origem) < (e.fonte, e.chave_origem)
+        AND {_CHAVE_DA_LINHA.format(p="o")} = ANY(e.copias)))"""
 _PAR = "par (produto, tipo_de_orgao) AS (SELECT * FROM unnest(%(produtos)s::text[], %(tipos)s::text[]))"
 _MELHOR = ("melhor AS (SELECT cnpj_do_orgao, produto, MIN(ordem) AS ordem, "
            f"COUNT(*) FILTER (WHERE grupo = '{GRUPO_DA_SITUACAO}') AS evidencias, "
@@ -312,7 +419,7 @@ _MELHOR = ("melhor AS (SELECT cnpj_do_orgao, produto, MIN(ordem) AS ordem, "
            f"COUNT(*) FILTER (WHERE grupo = '{GRUPO_EM_DUVIDA}') AS em_duvida, "
            f"COUNT(*) FILTER (WHERE origem_da_duvida = '{ORIGEM_DA_DUVIDA_SEM_LEITURA}') AS ainda_nao_lidos "
            "FROM evidencia GROUP BY cnpj_do_orgao, produto)")
-_LINHAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
+_LINHAS = f"""WITH {_PAR}, {_SEM_REPETIR}, {_MELHOR}
   SELECT o.cnpj, o.razao, o.tipo, o.ibge, mu.nome AS municipio, mu.uf, par.produto, melhor.ordem,
          COALESCE(melhor.evidencias, 0) AS evidencias, COALESCE(melhor.de_prioridade_baixa, 0) AS de_prioridade_baixa,
          COALESCE(melhor.em_duvida, 0) AS em_duvida, COALESCE(melhor.ainda_nao_lidos, 0) AS ainda_nao_lidos
@@ -322,14 +429,14 @@ _LINHAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
   WHERE (o.cnpj, par.produto) > (%(depois_cnpj)s, %(depois_produto)s){{filtro}}
   ORDER BY o.cnpj, par.produto LIMIT %(limite)s"""
-_EVIDENCIAS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA})
+_EVIDENCIAS = f"""WITH {_PAR}, {_SEM_REPETIR}
   SELECT * FROM (
     SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.cnpj_do_orgao, e.produto, e.grupo
                                    ORDER BY e.ordem_do_documento, e.fim_da_vigencia_conferido DESC NULLS LAST, e.fonte,
                                             e.chave_origem) AS posicao
     FROM evidencia e) numerada
   WHERE posicao <= %(por_linha)s ORDER BY cnpj_do_orgao, produto, grupo, posicao"""
-_CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
+_CONTAGEM = f"""WITH {_PAR}, {_SEM_REPETIR}, {_MELHOR}
   SELECT par.produto, o.tipo AS tipo_de_orgao, melhor.ordem,
          COALESCE(melhor.de_prioridade_baixa, 0) > 0 AS com_criterio,
          COALESCE(melhor.em_duvida, 0) > 0 AS com_duvida,
@@ -338,6 +445,11 @@ _CONTAGEM = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
   JOIN par ON par.tipo_de_orgao = o.tipo
   LEFT JOIN melhor ON melhor.cnpj_do_orgao = o.cnpj AND melhor.produto = par.produto
   GROUP BY 1, 2, 3, 4, 5, 6"""
+# A prova da conferência com qualquer fonte: os contratos da evidência por fonte e pela situação do próprio contrato.
+# O contrato que conta para o órgão que assinou e para a prefeitura, ou para dois produtos, é contado uma vez.
+_CONTRATOS_POR_FONTE = f"""WITH {_PAR}, {_SEM_REPETIR}
+  SELECT fonte, ordem_do_documento, COUNT(DISTINCT chave_origem) AS contratos
+  FROM evidencia WHERE etapa = 'contrato' GROUP BY fonte, ordem_do_documento ORDER BY fonte, ordem_do_documento"""
 # A lista dos órgãos com potencial lê em duas consultas separadas, e nunca numa junção com LIMIT: uma página de órgãos
 # pela ordem do CNPJ, com a mesma junção com o município que a consulta da situação usa, e a melhor ordem de cada par
 # de órgão e produto só dos órgãos da página, com o mesmo corte por CNPJ que a consulta já usa para as evidências.
@@ -346,7 +458,7 @@ _ORGAOS_DA_PAGINA = """SELECT o.cnpj, o.razao, o.tipo, mu.nome AS municipio, mu.
   JOIN municipio mu ON mu.ibge = o.ibge
   WHERE o.tipo = ANY(%(tipos_que_compram)s) AND o.cnpj > %(depois)s
   ORDER BY o.cnpj LIMIT %(limite)s"""
-_MELHOR_DOS_ORGAOS = f"""WITH {_PAR}, evidencia AS ({_EVIDENCIA}), {_MELHOR}
+_MELHOR_DOS_ORGAOS = f"""WITH {_PAR}, {_SEM_REPETIR}, {_MELHOR}
   SELECT cnpj_do_orgao, produto, ordem, em_duvida FROM melhor"""
 # Quantos órgãos do mapa contam para a prefeitura da cidade, por tipo: os dois fundos e o "outro" reconhecido pelo nome.
 _QUEM_ASSINA_PELA_PREFEITURA = (f"SELECT a.tipo, COUNT(*) AS orgaos FROM orgao a WHERE {_CONTA_PARA_A_PREFEITURA} "
@@ -357,8 +469,10 @@ _DIAS_INTEIROS = """SELECT COUNT(DISTINCT dia) AS inteiros FROM progresso_da_lei
 _CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "termo", "tipo_de_evidencia",
                         "cnpj_de_quem_assinou", "quem_assinou", "unidade_que_assinou", "tipo_de_quem_assinou", "objeto",
                         "valor_estimado", "valor_final", "assinada_em", "vigencia_inicio", "vigencia_fim",
-                        "fim_da_vigencia_conferido", "prorrogacao_conferida_em", "cancelada", "rescindido", "encerra_em",
-                        "situacao_na_fonte", "link_fonte", "classificacao_do_contrato", "classificacao_em_duvida")
+                        "fim_da_vigencia_conferido", "prorrogacao_conferida_em", "cancelada", "rescindido", "rescindido_em",
+                        "copias_em_outra_fonte", "encerra_em",
+                        "situacao_na_fonte", "link_fonte", "classificacao_do_contrato", "classificacao_em_duvida",
+                        "classificacao_herdada_de_copia")
 
 
 def pares_vendidos(caminho: Path | None = None) -> list[tuple[str, str]]:
@@ -383,14 +497,14 @@ def _momento(agora: str | None) -> tuple[str, dt.date]:
 def fontes_lidas(con: db.Conexao, hoje: dt.date) -> list[dict]:
     """Cada lista lida, quantos dias fechados do período ela tem inteiros e se ela entra na regra do órgão lido."""
     fontes = []
-    for lista, dias, o_que_e, conta in _LISTAS:
+    for fonte, lista, dias, o_que_e, conta in _LISTAS:
         primeiro = hoje - dt.timedelta(days=dias)
         ultimo = hoje - dt.timedelta(days=DIAS_ABERTOS_NA_FONTE + 1)
         esperados = dias - DIAS_ABERTOS_NA_FONTE
         inteiros = int(con.execute(_DIAS_INTEIROS, {
-            "fonte": FONTE, "lista": lista, "primeiro": primeiro.isoformat(), "ultimo": ultimo.isoformat(),
+            "fonte": fonte, "lista": lista, "primeiro": primeiro.isoformat(), "ultimo": ultimo.isoformat(),
             "minimo": MINIMO_GRAVADO_PCT}).fetchone()["inteiros"])
-        fontes.append({"fonte": FONTE, "lista": lista, "o_que_e": o_que_e, "primeiro_dia": primeiro.isoformat(),
+        fontes.append({"fonte": fonte, "lista": lista, "o_que_e": o_que_e, "primeiro_dia": primeiro.isoformat(),
                        "ultimo_dia": ultimo.isoformat(), "dias_do_periodo": esperados, "dias_lidos_inteiros": inteiros,
                        "lida_inteira": inteiros >= esperados, "conta_para_orgao_lido": conta})
     return fontes
@@ -601,6 +715,26 @@ def orgaos_com_potencial(con: db.Conexao, depois_de: Any = None, limite: Any = N
             "so_com_contrato_ou_compra": bool(so_com_contrato_ou_compra), "produtos": nomes,
             "orgaos_lidos": len(pagina), "orgaos": orgaos,
             "proxima": pagina[-1]["cnpj"] if len(lidos) > limite else None}
+
+
+def contratos_por_fonte(con: db.Conexao, *, agora: str | None = None,
+                        pares: list[tuple[str, str]] | None = None) -> dict:
+    """Quantos contratos da conferência cada fonte tem em cada situação do próprio contrato: tem, vence e
+    contrato_vencido. Só lê.
+
+    Entram os contratos da evidência: com marca de um produto vendido ao tipo do órgão, de órgão do mapa e que a
+    leitura não deu como fora do produto, com qualquer grupo (situação, dúvida e prioridade baixa). O par de cópias
+    ligadas conta uma vez, na fonte da linha de menor chave. É a prova de que o contrato de outra fonte chegou a
+    "vencido" e a "vence em 120 dias"."""
+    agora, hoje = _momento(agora)
+    pares = pares_vendidos() if pares is None else pares
+    por_fonte: dict[str, dict] = {}
+    consulta = _CONTRATOS_POR_FONTE.format(filtro_do_orgao="", filtro_da_prefeitura="")
+    for linha in con.execute(consulta, _valores(agora, hoje, pares)).fetchall():
+        item = por_fonte.setdefault(linha["fonte"], {"fonte": linha["fonte"], TEM: 0, VENCE: 0, CONTRATO_VENCIDO: 0})
+        item[_COM_EVIDENCIA[int(linha["ordem_do_documento"])]] += int(linha["contratos"])
+    return {"hoje": hoje.isoformat(), "dias_para_vencer": DIAS_PARA_VENCER,
+            "contratos_por_fonte": [por_fonte[fonte] for fonte in sorted(por_fonte)]}
 
 
 def contar(con: db.Conexao, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:

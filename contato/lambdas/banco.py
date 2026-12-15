@@ -100,10 +100,15 @@ As vinte e quatro operações:
    contrato_do_tribunal_de_contas_de_minas (migração 0019). O CNPJ do órgão é preenchido pela tabela orgao, e cada
    cidade fechada vira uma linha de progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço
    = IBGE). O resultado é {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}.
-31- contratos_do_tribunal.comparar_com_o_portal: {"depois_de": ..., "limite": n, "refazer": false}, os três opcionais.
-   Compara uma fatia dos contratos do Tribunal ainda não comparados com os contratos do Portal (publicacao, fonte
-   pncp) e grava o resultado em cada linha. O resultado traz as contagens (portal_tem, portal_nao_tem,
-   orgao_sem_cnpj, mesmo_valor, mesmo_objeto) e proxima, que entra como depois_de.
+31- contratos.comparar_entre_fontes: {"fonte": ..., "outra_fonte": ..., "limite": n, "depois_de": ...,
+   "so_suspeitos": true, "refazer": false}, todos opcionais. É a peça única da comparação entre fontes
+   (contato/comparacao_entre_fontes.py, 15/12/2026), no lugar de contratos_do_tribunal.comparar_com_o_portal, que
+   saiu. Compara uma fatia dos contratos de uma fonte com os da outra fonte do par, pelos quatro campos da tabela
+   comum publicacao, e grava o resultado de cada um em comparacao_do_contrato_com_outra_fonte. Sem fonte e sem
+   outra_fonte passa por todos os pares da lista (a chamada do relógio). Os contratos suspeitos de produto nosso (os de
+   contrato_potencial) vêm na frente, e o resto da fonte só entra com so_suspeitos = false, a partir de depois_de. O
+   resultado traz as contagens (comparadas, tem, nao_tem, orgao_sem_cnpj, mesmo_valor, mesmo_objeto), quantos lidos
+   ficaram para a chamada seguinte, suspeitos_por_comparar, proxima e por_par.
 32- classificacoes.gravar: {"classificacoes": [...]}, o que a leitura do objeto achou em cada contrato potencial, até
    500 por pedido, numa transação, com teto de 10 segundos por comando, na tabela classificacao_do_contrato_potencial
    (migração 0021, contato/classificacao_do_contrato.py). Cada item traz fonte, chave_origem, produto, termo,
@@ -115,7 +120,8 @@ As vinte e quatro operações:
    pares de publicação e produto que o termo de busca achou e que ainda não têm resposta com a versão vigente do
    critério, com o texto e a versão do critério (contato/classificacao_do_contrato.py, sem_resposta). É a entrada da
    leitura diária pelo modelo da nuvem (carga_mapa/leitura_do_modelo.py). O resultado traz pares, proxima (que entra
-   como depois_de) e, na primeira página, a conta de todos os pares sem resposta.
+   como depois_de) e, na primeira página, a conta de todos os pares sem resposta e, em fora_da_fila, quantos pares
+   ficaram fora: os repetidos em outra fonte, os que esperam a comparação e os que a comparação não julga.
 34- classificacoes.gravar_do_modelo: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo da
    nuvem, cada uma com fonte, chave_origem, produto, termo, categoria (uma das seis do critério, ou nula quando o
    modelo não decidiu), duvida e motivo. Grava com a origem modelo_da_nuvem, a resposta sem categoria entra como
@@ -171,6 +177,9 @@ As vinte e quatro operações:
    opcionais. Só lê, uma fatia por pedido, com `proxima` como na operação 43: a contagem da operação 45 para a fonte
    do leitor do Tribunal e, dos aditivos com contrato, quantos o acham no pacote do mesmo ano e quantos
    só no de outro ano (contato/tce_mg.py, contar_termos).
+47- situacao_do_orgao.contratos_por_fonte: sem campos. Só lê: quantos contratos da conferência de vencimento cada
+   fonte tem em tem, vence e contrato_vencido, com o par de cópias ligadas contado uma vez (contato/situacao.py,
+   contratos_por_fonte). É a prova de que o contrato de outra fonte chegou à conferência.
 """
 from __future__ import annotations
 
@@ -181,6 +190,7 @@ import uuid
 from contato import (
     __version__,
     cidades_do_consorcio,
+    comparacao_entre_fontes,
     contrato_entre_fontes,
     termo_do_contrato,
     classificacao_do_contrato,
@@ -204,12 +214,13 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
-             "situacao_do_orgao.contar", "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
+             "situacao_do_orgao.contar", "situacao_do_orgao.contratos_por_fonte",
+             "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
              "consorcios.de_uma_cidade", "consorcios.contar_cidades_conhecidas", "consorcios.gravar_cidades_pelo_portal",
-             "contratos_do_tribunal.gravar", "contratos_do_tribunal.comparar_com_o_portal", "classificacoes.gravar",
+             "contratos_do_tribunal.gravar", "contratos.comparar_entre_fontes", "classificacoes.gravar",
              "classificacoes.sem_resposta", "classificacoes.gravar_do_modelo",
              "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas", "classificacoes.com_resposta",
              "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte",
@@ -437,11 +448,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"respostas"}:
             raise EventoInvalido("classificacoes.resolver_duvidas recebe so o campo respostas")
         return duvidas_da_classificacao.resolver(con, argumentos["respostas"])
-    if op == "contratos_do_tribunal.comparar_com_o_portal":
-        if not set(argumentos) <= {"depois_de", "limite", "refazer"}:
-            raise EventoInvalido("contratos_do_tribunal.comparar_com_o_portal recebe so depois_de, limite e refazer")
-        return tce_mg.comparar_com_o_portal(con, argumentos.get("depois_de"), argumentos.get("limite"),
-                                            argumentos.get("refazer", False))
+    if op == "contratos.comparar_entre_fontes":
+        if not set(argumentos) <= {"fonte", "outra_fonte", "limite", "depois_de", "so_suspeitos", "refazer"}:
+            raise EventoInvalido("contratos.comparar_entre_fontes recebe so fonte, outra_fonte, limite, depois_de, "
+                                 "so_suspeitos e refazer, todos opcionais")
+        return comparacao_entre_fontes.comparar(
+            con, argumentos.get("fonte"), argumentos.get("outra_fonte"), limite=argumentos.get("limite"),
+            depois_de=argumentos.get("depois_de"), so_suspeitos=argumentos.get("so_suspeitos", True),
+            refazer=argumentos.get("refazer", False))
     if op == "contratos_do_tribunal.levar_para_a_tabela_comum":
         if not set(argumentos) <= {"depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")
@@ -475,6 +489,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return contrato_potencial.contar(con)
     if op == "situacao_do_orgao.contar":
         return situacao.contar(con)
+    if op == "situacao_do_orgao.contratos_por_fonte":
+        return situacao.contratos_por_fonte(con)
     if op == "ping":
         registro.ping(con)
         return "pong"
