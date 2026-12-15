@@ -108,6 +108,19 @@ def dias_entre(fim: str, inicio: str) -> int | None:
         return None
 
 
+# O dia numa coluna de hora (15/12/2026). A coluna de hora só aceita AAAA-MM-DDTHH:MM:SS-03:00 (contato_hora_valida,
+# migração 0001), e há fonte que só diz o dia, como o arquivo de tribunal com a data de publicação no diário do órgão.
+# O dia dela entra com a hora 00:00 de Brasília, que é só o que o formato pede a mais: o dia continua sendo
+# substr(coluna, 1, 10), e a hora 00:00:00 não é hora que a fonte disse.
+HORA_DE_QUEM_SO_DIZ_O_DIA = "T00:00:00-03:00"
+
+
+def dia_em_coluna_de_hora(coluna: str) -> str:
+    """O trecho de SQL que põe o dia AAAA-MM-DD de `coluna` no formato de uma coluna de hora, para qualquer fonte que só
+    diz o dia. O dia vazio continua vazio, e o dia não é mudado nem conferido aqui."""
+    return f"{coluna} || '{HORA_DE_QUEM_SO_DIZ_O_DIA}'"
+
+
 # A guarda de instância mora em contato/guarda.py (desenho, seção 4). Estes nomes ficam aqui para
 # quem já importava de db.
 guarda_destino = guarda.conferir_destino

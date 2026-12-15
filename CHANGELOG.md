@@ -1,6 +1,81 @@
 # Mudanças
 
-Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
+Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12). Desde 15/12/2026 a PR não escreve neste
+arquivo: ela escreve a seção dela em `docs/mudancas/<ramo>.md`, e o `python scripts/junta_mudancas.py` traz as seções
+para cá. O que entrou depois da última junção está em `docs/mudancas/`.
+
+## Sem tag, 15/12/2026 (branch conferencia-de-vencimento-qualquer-fonte-2026-12-15)
+
+**O contrato repetido em duas fontes não vai ao modelo de novo.** A regra é de 15/12/2026: "mas no caso, só os
+contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."
+
+- A fila do modelo (`contato/classificacao_do_contrato.py`, `sem_resposta`) deixa fora o contrato que a comparação
+  entre fontes ligou a uma cópia com a marca do mesmo produto. Das cópias sem resposta vai só a de menor chave (fonte e
+  chave_origem), e a cópia que já tem resposta dispensa a leitura das outras.
+- A conferência de vencimento (`contato/situacao.py`, `_HERDADA`) dá ao contrato sem classificação própria a
+  classificação da cópia ligada, do mesmo produto. A evidência ganhou o campo `classificacao_herdada_de_copia`.
+- O contrato de fonte que se compara com outra (a fonte tem linha em `comparacao_do_contrato_com_outra_fonte`) espera o
+  resultado da comparação dele antes de ir ao modelo. A fonte que ninguém compara do lado dela segue como antes.
+- O contrato que a comparação não julga tem duas constantes, num ponto só do código. O de órgão sem CNPJ vai ao modelo
+  (`O_ORGAO_SEM_CNPJ_VAI_AO_MODELO = True`, decisão de 15/12/2026 às 11:17: "3.7- se for esse o custo, pode lançar.").
+  O não achado sem data de assinatura fica fora da fila, sem gasto, até ter decisão
+  (`O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO = False`).
+- A primeira página de `classificacoes.sem_resposta` traz `fora_da_fila`, com os pares que cada regra segurou
+  (`repetidos`, `esperam_a_comparacao`, `a_comparacao_nao_julga`).
+- Sem migração: as ligações saem da chave primária e do índice pela outra fonte da migração 0023
+  (`contrato_entre_fontes.ligadas_a`, usada pela conferência e pela fila).
+
+- A conferência de vencimento (`contato/situacao.py`) passa a valer para contrato de qualquer fonte da tabela
+  `publicacao`. A fonte fica escrita só na regra do período lido (`FONTE_DO_PERIODO_LIDO`, antes `FONTE`), que continua
+  medida nas listas diárias do Portal, e cada lista de `_LISTAS` leva a fonte dela na linha.
+- O contrato rescindido com data vale como encerrado na data da rescisão (coluna `rescindido_em`, palavras do Ramon de
+  15/12/2026: "5- Entra."). Antes da data ele segue os filtros de tem e vence, e depois dela conta como contrato
+  vencido. O rescindido sem data continua vencido desde já.
+- O mesmo contrato em duas fontes: a consulta lê `comparacao_do_contrato_com_outra_fonte` nos dois sentidos, usa a
+  maior data de fim entre as cópias ("Quando as cópias discordam na data de fim, vale a maior.") e conta o par como um
+  contrato só, ficando com a linha de menor chave. As duas linhas continuam na tabela. A evidência ganha
+  `rescindido_em` e `copias_em_outra_fonte`.
+- A marca de produto deixa de ter lista de fontes: `FONTES_COM_MARCA_DE_PRODUTO` saiu de `contato/marca.py`, e o
+  contrato de qualquer fonte que casa com um termo entra na fila da leitura pelo modelo. O leitor de tribunal marca
+  cada contrato que grava ou leva para a `publicacao`, na mesma transação (`marca.marcar_as_gravadas`), e a resposta
+  dele traz `marcas` e `erro_marca`.
+- A leitura diária em lote divide a fila que não cabe no teto de US$ 2,00, em vez de parar com `parou_no_teto`: a
+  rodada pede os pares do começo da fila que cabem no teto (`cabem_no_teto`) e o resto fica para o dia seguinte. A
+  rodada só para quando nem o mínimo de 100 pares do lote cabe. O modo direto já dividia pelo gasto do dia. O aviso
+  do pedido ao modelo deixa de dizer que o texto veio do Portal.
+- A operação nova `situacao_do_orgao.contratos_por_fonte` da função do banco conta os contratos da conferência por
+  fonte e por situação (tem, vence e contrato vencido). É a prova de que a fonte de tribunal chegou à conferência.
+- Nenhuma migração de banco nesta entrega.
+
+## Sem tag, 15/12/2026 (branch contas-de-prova-em-fatias-2026-12-15)
+
+- As duas contas de prova da tabela comum passam a andar em fatias pela chave primária e a devolver `proxima`:
+  `contratos.contar_por_fonte` (a `publicacao` por fonte e etapa, e as comparações entre fontes) e
+  `termos_do_contrato.contar`, com a `contratos_do_tribunal.contar_termos` por cima. Em 15/12/2026 a conta da
+  `publicacao` inteira num pedido só foi cortada pelo banco aos 12 segundos, depois que a tabela recebeu 610.383
+  contratos de uma fonte, e a mesma contagem em pedaços pela chave respondeu em até 1,94 segundo por pedaço.
+- Cada pedido lê lotes de 5.000 linhas (campo `limite`, até 50.000), para de abrir lote aos 4 segundos e tem cada
+  leitura cortada aos 5 segundos. A peça comum (`contato/contagem_em_fatias.py`) não sabe o nome de tabela nem de fonte.
+- `python -m contato.tce_mg contar` e `python -m contato.tce_mg termos` somam as fatias e imprimem a mesma resposta de
+  antes, com o andamento na saída de erro. `contar` ganha `--fonte` e os dois ganham `--lote`. Quando uma fatia volta
+  com erro, a resposta traz `parou_por` e a soma até ali. Nenhuma migração entrou.
+
+## Sem tag, 15/12/2026 (branch carga-tribunal-espera-e-retoma-2026-12-15)
+
+- `python -m contato.tce_mg levar` ganha `--depois-de <chave>`, que começa a rodada na posição impressa como `proxima`
+  pela rodada anterior. Antes o comando fixava o início da tabela, e em 15/12/2026 cada relançamento regravou as
+  fatias já levadas (112 na primeira tentativa, 106 na segunda).
+- A fatia acima de `--teto-da-fatia` deixa de encerrar a carga. Ela já gravou, e o comando espera e pede a seguinte. A
+  chamada que falha por tempo (o limite de 15 s da função do banco, a leitura do `aws` ou um teto do banco) faz o
+  comando esperar e pedir a mesma fatia. A espera começa em `--espera` (30 s), dobra a cada fatia lenta ou falha
+  seguida e não passa de 300 s. Com `--tentativas` seguidas (8, que somam 22 min e 30 s de espera, contra a janela
+  lenta de 16 minutos medida em 15/12/2026), ou com um erro que não é de tempo, o comando para com código 1 e imprime
+  a posição e o comando inteiro de retomada (`retomar_com` no resultado).
+- Cada linha do registro do `levar` sai com o dia e a hora, e o resultado traz `comecou_em` e `terminou_em`.
+- O `DestinoLambda` passa a dizer o motivo quando a função morre antes de responder (`errorMessage` e `errorType` do
+  serviço da AWS). Antes o erro saía como "None: None", e o limite de tempo da função não dava para reconhecer.
+- Sem migração e sem mudança na função do banco: a operação `contratos_do_tribunal.levar_para_a_tabela_comum` já
+  recebia `depois_de`. O comando `comparar` continua parando na primeira fatia lenta, como antes.
 
 ## Sem tag, 15/12/2026 (branch aditivo-e-rescisao-de-qualquer-fonte-2026-12-15)
 

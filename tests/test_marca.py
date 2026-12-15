@@ -550,11 +550,15 @@ def test_a_funcao_da_migracao_recalcula_so_as_copiadas(novo_banco_url, monkeypat
     assert recusada["ok"] is False and "so_copiadas" in recusada["erro"]
 
 
-def test_a_publicacao_de_fonte_fora_da_lista_fica_sem_marca_na_gravacao_e_no_recalculo(banco_url):
-    """15/12/2026: a publicacao recebe contrato de qualquer fonte, e só a fonte de FONTES_COM_MARCA_DE_PRODUTO recebe
-    a marca. Sem marca, o contrato da fonte nova não entra na fila da leitura pelo modelo nem na situação."""
-    assert marca.FONTES_COM_MARCA_DE_PRODUTO == ("pncp",)
+def test_a_publicacao_de_qualquer_fonte_recebe_a_marca_na_gravacao_no_leitor_e_no_recalculo(banco_url):
+    """15/12/2026: a publicacao recebe contrato de qualquer fonte, e a marca de produto vale para todas. Nenhuma lista
+    de fontes decide quem recebe a marca: com ela, o contrato entra na fila da leitura pelo modelo e na situação."""
+    assert not hasattr(marca, "FONTES_COM_MARCA_DE_PRODUTO")
     con = db.conectar("venda", banco_url)
+
+    def fontes_marcadas() -> list[str]:
+        return sorted(linha[0] for linha in con.execute("SELECT fonte FROM contrato_potencial"))
+
     try:
         lista = termos({"termo": "ouvidoria"})
         hora = db.agora_iso()
@@ -564,10 +568,27 @@ def test_a_publicacao_de_fonte_fora_da_lista_fica_sem_marca_na_gravacao_e_no_rec
             for linha in linhas:
                 cursor.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, objeto, cancelada, lido_em, atualizado_em) "
                                "VALUES (%s, %s, 'contrato', %s, 0, %s, %s)", (linha["fonte"], "C-1", linha["objeto"], hora, hora))
-            assert marca.gravar(cursor, linhas, hora, lista) == 1
-        assert [linha[0] for linha in con.execute("SELECT fonte FROM contrato_potencial")] == ["pncp"]
+            assert marca.gravar(cursor, linhas, hora, lista) == 2
+        assert fontes_marcadas() == ["fonte_nova", "pncp"]
+        # O leitor que grava na publicacao por comando próprio marca pelas chaves que acabou de gravar.
+        with db.escrever(con):
+            con.execute("DELETE FROM contrato_potencial")
+        with db.escrever(con), con.cursor() as cursor:
+            assert marca.marcar_as_gravadas(con, cursor, "fonte_nova", ["C-1", "C-que-nao-existe"], hora, lista) == {
+                "marcas": 1, "erro_marca": None}
+            assert marca.marcar_as_gravadas(con, cursor, "fonte_nova", [], hora, lista) == {"marcas": 0, "erro_marca": None}
+        assert fontes_marcadas() == ["fonte_nova"]
+        # A marca que falha devolve o erro e não desfaz o que o leitor gravou na mesma transação.
+        with db.escrever(con), con.cursor() as cursor:
+            cursor.execute("UPDATE publicacao SET orgao = 'ORGAO NOVO' WHERE fonte = 'fonte_nova'")
+            falha = marca.marcar_as_gravadas(con, cursor, "fonte_nova", ["C-1"], hora, lista=object())
+            assert falha["marcas"] == 0 and falha["erro_marca"].startswith("TypeError")
+        assert con.execute("SELECT orgao FROM publicacao WHERE fonte = 'fonte_nova'").fetchone()[0] == "ORGAO NOVO"
+        # O recálculo marca as duas fontes, e o depois_de com o nome de uma fonte começa a rodada nela.
         refeito = marca.recalcular(con, lista)
-        assert (refeito["publicacoes"], refeito["marcas"]) == (2, 1)
-        assert [linha[0] for linha in con.execute("SELECT fonte FROM contrato_potencial")] == ["pncp"]
+        assert (refeito["publicacoes"], refeito["marcas"]) == (2, 2)
+        assert fontes_marcadas() == ["fonte_nova", "pncp"]
+        da_fonte_em_diante = marca.recalcular(con, lista, depois_de=("pncp", ""))
+        assert (da_fonte_em_diante["publicacoes"], da_fonte_em_diante["marcas"]) == (1, 1)
     finally:
         con.close()

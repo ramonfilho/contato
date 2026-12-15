@@ -32,8 +32,9 @@ O que acontece:
    O resultado da comparação com o Portal vai junto para comparacao_do_contrato_com_outra_fonte
    (contato/contrato_entre_fontes.py, migração 0023), que liga a linha do Tribunal à linha do Portal. A operação
    contratos_do_tribunal.levar_para_a_tabela_comum leva, em fatias, os contratos que já estavam na tabela do arquivo
-   antes desta mudança, sem reler arquivo nenhum. Nenhum contrato levado recebe a marca de produto
-   (contato/marca.py, FONTES_COM_MARCA_DE_PRODUTO), e por isso nenhum entra na leitura pelo modelo nem na situação.
+   antes desta mudança, sem reler arquivo nenhum. Todo contrato levado passa, na mesma transação, pela marca de
+   produto de toda publicação (contato/marca.py, marcar_as_gravadas): o que casa com um termo do catálogo entra na
+   fila da leitura pelo modelo e na situação, como o contrato de qualquer fonte.
 6- montar_termos monta, de cada linha do termoContrato.csv, um aditivo, e de cada linha do resContrato.csv, uma
    rescisão, com os campos de contato/termo_do_contrato.py. A carga manda os termos da cidade, antes dos contratos
    dela, à operação termos_do_contrato.gravar, que os grava na tabela termo_do_contrato (migração 0024, 15/12/2026)
@@ -49,6 +50,9 @@ Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função)
     python -m contato.tce_mg comparar [--perfil agentes] [--maximo 50000] [--limite 200] [--pausa 2]
                                       [--teto-da-fatia 8]
     python -m contato.tce_mg levar [--perfil agentes] [--maximo 700000] [--limite 500] [--pausa 2] [--teto-da-fatia 8]
+                                   [--depois-de <chave>] [--tentativas 8] [--espera 30]
+        A fatia acima do teto e a chamada que falha por tempo fazem o levar esperar e seguir, em vez de encerrar. Quando
+        ele para, a última linha traz a posição e o comando inteiro de retomada, com --depois-de.
     python -m contato.tce_mg contar [--perfil agentes]
     python -m contato.tce_mg carregar <origem> --so-termos [--anos 2022 ...] [--perfil agentes]
     python -m contato.tce_mg termos [--data-nova-depois-de 2036-12-31] [--perfil agentes]
@@ -62,6 +66,7 @@ import datetime as dt
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -72,7 +77,9 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from contato import contagem_em_fatias
 from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
+from contato import marca
 
 FONTE = "tce_mg"
 FONTE_DO_PORTAL = "pncp"  # a outra fonte da comparação: o Portal Nacional de Contratações Públicas
@@ -106,6 +113,21 @@ PAUSA_NA_COLETA_S = 180
 LIMITE_DA_LINHA_DE_COMANDO = 200
 PAUSA_ENTRE_FATIAS_S = 2.0
 TETO_DA_FATIA_S = 8.0
+# A espera do levar (15/12/2026). Em 15/12/2026 a lentidão do banco veio em janelas de minutos (08:46 a 08:48, 10:53 a
+# 10:57 e 11:09 a 11:25): a fatia de 500 contratos, que leva 1 s, passou a levar de 7 a 14 s, a função do banco corta a
+# chamada em 15 s, e o comando parava na primeira fatia acima do teto e recomeçava do zero. Agora a fatia acima do teto
+# e a chamada que falha por tempo fazem o comando esperar e seguir. A espera começa em ESPERA_DO_LEVAR_S, dobra a cada
+# fatia lenta ou falha por tempo seguida e para de crescer em TETO_DA_ESPERA_DO_LEVAR_S. Com TENTATIVAS_DO_LEVAR = 8
+# as esperas somam 30 + 60 + 120 + 240 + 300 + 300 + 300 = 1.350 s (22 min e 30 s), mais que a janela de 16 minutos,
+# a mais longa das três. A fatia que volta dentro do teto zera a conta.
+TENTATIVAS_DO_LEVAR = 8
+ESPERA_DO_LEVAR_S = 30.0
+TETO_DA_ESPERA_DO_LEVAR_S = 300.0
+MAXIMO_DO_LEVAR = 700_000
+# O que o texto do erro traz quando a chamada falhou por tempo: o limite da função ("Task timed out after 15.00
+# seconds", Sandbox.Timedout), a leitura do aws ("Read timeout on endpoint URL") e os tetos do próprio banco
+# (QueryCanceled com "statement timeout", LockNotAvailable com "lock timeout"). A comparação é em minúsculas.
+SINAIS_DE_FALHA_POR_TEMPO = ("timed out", "timedout", "timeout", "querycanceled", "locknotavailable")
 DIAS_DE_TOLERANCIA = 31
 TOLERANCIA_DE_VALOR = 0.01
 PALAVRAS_EM_COMUM = 5
@@ -562,12 +584,13 @@ _GRAVAR_PROGRESSO = (
 
 
 # O contrato do arquivo na tabela comum (15/12/2026). Cada coluna da publicacao recebe a coluna do arquivo que diz a
-# mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo, a
-# data em que a linha entrou na fonte). Seis colunas que só o arquivo tem ganham lugar na tabela comum desde a migração
-# 0025 (15/12/2026), com nome que serve a qualquer fonte: o ano do exercício, a chave do órgão na fonte, a natureza do
-# objeto, o veículo, o valor empenhado e o valor pago. A data de publicação fica na tabela do arquivo. A cidade e a UF
-# vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas abaixo e o atualizado_em, e o lido_em
-# fica o da primeira vez.
+# mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo).
+# A data de publicação no diário do órgão, que o arquivo traz só com o dia, vai para a publicada_em como veio, no
+# formato da coluna (db.dia_em_coluna_de_hora), e quem lê a publicada_em passa a ler a de qualquer fonte. Seis colunas
+# que só o arquivo tem ganham lugar na tabela comum desde a migração 0025 (15/12/2026), com nome que serve a qualquer
+# fonte: o ano do exercício, a chave do órgão na fonte, a natureza do objeto, o veículo, o valor empenhado e o valor
+# pago. A cidade e a UF vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas abaixo e o
+# atualizado_em, e o lido_em fica o da primeira vez.
 # O fim pelos aditivos, a contagem de aditivos e a rescisão não saem daqui: quem os escreve na publicacao é a peça única
 # da ligação (termo_do_contrato.ligar), com os termos de todos os anos, e _levar a chama para os contratos que leva.
 _PARA_A_TABELA_COMUM = (
@@ -576,6 +599,7 @@ _PARA_A_TABELA_COMUM = (
     ("ibge", "t.codigo_ibge_da_cidade"), ("municipio", "m.nome"), ("objeto", "t.objeto"),
     ("valor_final", "t.valor_do_contrato"), ("fornecedor_cnpj", "t.cnpj_do_fornecedor"),
     ("fornecedor", "t.nome_do_fornecedor"), ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
+    ("publicada_em", db.dia_em_coluna_de_hora("t.publicado_em")),
     ("vigencia_fim", "t.vigencia_fim"), ("cancelada", "0"), ("tipo", "t.tipo_do_instrumento"),
     ("ano_do_exercicio", "t.ano_do_exercicio"), ("chave_do_orgao_na_fonte", "t.numero_sequencial_do_orgao"),
     ("natureza_do_objeto", "t.natureza_do_objeto"), ("veiculo_de_publicacao", "t.veiculo_de_publicacao"),
@@ -608,16 +632,17 @@ _CHAVES_A_LEVAR = (f"SELECT numero_sequencial_no_tribunal FROM {TABELA} WHERE nu
                    "ORDER BY numero_sequencial_no_tribunal LIMIT %s")
 
 
-def _levar(cursor: Any, chaves: Sequence[str], agora: str) -> tuple[int, int]:
+def _levar(con: db.Conexao, cursor: Any, chaves: Sequence[str], agora: str) -> tuple[int, int, dict]:
     """Leva os contratos das chaves, da tabela do arquivo para a publicacao, e o resultado da comparação deles para a
-    tabela da ligação, dentro da transação de quem chama. Devolve (contratos levados, comparações levadas)."""
+    tabela da ligação, dentro da transação de quem chama. Cada contrato levado passa pela marca de produto de toda
+    publicação. Devolve (contratos levados, comparações levadas, o resultado da marca)."""
     parametros = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "agora": agora, "chaves": list(chaves)}
     cursor.execute(_LEVAR, parametros)
     levados = cursor.rowcount
     cursor.execute(_LEVAR_A_COMPARACAO, parametros)
     comparacoes = cursor.rowcount
     termo_do_contrato.ligar(cursor, FONTE, chaves, agora)  # o termo que chegou antes do contrato é ligado aqui
-    return levados, comparacoes
+    return levados, comparacoes, marca.marcar_as_gravadas(con, cursor, FONTE, chaves, agora)
 
 
 def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: Any = None) -> dict:
@@ -626,7 +651,8 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
 
     depois_de é a chave (numero_sequencial_no_tribunal) da última linha da fatia anterior, e limite é quantos
     contratos (até MAXIMO_A_LEVAR). Levar de novo o mesmo contrato troca a linha, sem repetir. Devolve
-    {"levados": n, "comparacoes": m, "proxima": chave ou null quando acabou}. Nenhuma linha é apagada."""
+    {"levados": n, "comparacoes": m, "marcas": k, "erro_marca": null ou o erro da marca, "proxima": chave ou null
+    quando acabou}. Nenhuma linha é apagada."""
     if depois_de is not None and not isinstance(depois_de, str):
         raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
     if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_A_LEVAR):
@@ -635,10 +661,11 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
     chaves = [linha["numero_sequencial_no_tribunal"]
               for linha in con.execute(_CHAVES_A_LEVAR, (depois_de or "", limite)).fetchall()]
     if not chaves:
-        return {"levados": 0, "comparacoes": 0, "proxima": None}
+        return {"levados": 0, "comparacoes": 0, "marcas": 0, "erro_marca": None, "proxima": None}
     with db.escrever(con), con.cursor() as cursor:
-        levados, comparacoes = _levar(cursor, chaves, db.agora_iso())
-    return {"levados": levados, "comparacoes": comparacoes, "proxima": chaves[-1] if len(chaves) == limite else None}
+        levados, comparacoes, da_marca = _levar(con, cursor, chaves, db.agora_iso())
+    return {"levados": levados, "comparacoes": comparacoes, **da_marca,
+            "proxima": chaves[-1] if len(chaves) == limite else None}
 
 
 # Os aditivos deste leitor que acham o contrato no pacote do mesmo ano e os que só acham em pacote de outro ano. O ano do
@@ -647,45 +674,62 @@ _ADITIVOS_POR_ANO = (
     "SELECT COUNT(*) FILTER (WHERE c.ano_do_exercicio = t.ano_do_arquivo) AS no_mesmo_ano, "
     "COUNT(*) FILTER (WHERE c.ano_do_exercicio <> t.ano_do_arquivo) AS em_outro_ano "
     f"FROM {termo_do_contrato.TABELA} t JOIN {TABELA} c ON c.numero_sequencial_no_tribunal = t.chave_origem_do_contrato "
-    "WHERE t.fonte = %s AND t.tipo = %s"
+    "WHERE t.fonte = %(fonte)s AND t.tipo = %(tipo)s"
 )
 
 
-def contar_termos(con: db.Conexao, data_nova_depois_de: Any = None) -> dict:
-    """Só lê: a contagem dos termos deste leitor na tabela comum (termo_do_contrato.contar, com a fonte dele) e, dos
-    aditivos que acham o contrato, quantos o acham no pacote do mesmo ano e quantos só no de outro ano."""
+def contar_termos(con: db.Conexao, data_nova_depois_de: Any = None, depois_de: Any = None, limite: Any = None) -> dict:
+    """Só lê, uma fatia por pedido: a contagem dos termos deste leitor na tabela comum (termo_do_contrato.contar, com
+    a fonte dele) e, dos aditivos que acham o contrato, quantos o acham no pacote do mesmo ano e quantos só no de outro
+    ano. A conta por ano olha os mesmos termos de cada lote da contagem comum, e `proxima` diz onde o pedido seguinte
+    continua."""
+    chave = termo_do_contrato.CHAVE
+    por_ano = {"no_mesmo_ano": 0, "em_outro_ano": 0}
+
+    def aditivos_do_lote(fatia: contagem_em_fatias.Fatia, antes: tuple | None, depois: tuple) -> None:
+        condicoes = [contagem_em_fatias.ate_a_posicao(chave, "t."),
+                     *([contagem_em_fatias.depois_da_posicao(chave, "t.")] if antes is not None else [])]
+        linha = fatia.ler(_ADITIVOS_POR_ANO + " AND " + " AND ".join(condicoes),
+                          {"fonte": FONTE, "tipo": termo_do_contrato.ADITIVO,
+                           **contagem_em_fatias.valores_da_posicao("depois", antes),
+                           **contagem_em_fatias.valores_da_posicao("ate", depois)})[0]
+        for campo in por_ano:
+            por_ano[campo] += int(linha[campo] or 0)
+
     try:
-        contagem = termo_do_contrato.contar(con, FONTE, data_nova_depois_de)
+        contagem = termo_do_contrato.contar(con, FONTE, data_nova_depois_de, depois_de, limite, aditivos_do_lote)
     except termo_do_contrato.PedidoInvalido as erro:
         raise PedidoInvalido(str(erro)) from erro
-    linha = con.execute(_ADITIVOS_POR_ANO, (FONTE, termo_do_contrato.ADITIVO)).fetchone()
-    return {**contagem, "aditivos_com_contrato_no_mesmo_ano": int(linha["no_mesmo_ano"] or 0),
-            "aditivos_com_contrato_em_outro_ano": int(linha["em_outro_ano"] or 0)}
+    return {**contagem, "aditivos_com_contrato_no_mesmo_ano": por_ano["no_mesmo_ano"],
+            "aditivos_com_contrato_em_outro_ano": por_ano["em_outro_ano"]}
 
 
 def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dict:
     """Grava ou atualiza os contratos numa transação, preenche o CNPJ do órgão pela tabela orgao, leva cada contrato
     para a tabela comum publicacao (com a fonte na linha) e, para cada cidade fechada, grava a linha do progresso.
-    Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "na_tabela_comum": p, "cidades_fechadas": k}."""
+    Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "na_tabela_comum": p, "marcas": q, "erro_marca": null ou o erro
+    da marca, "cidades_fechadas": k}."""
     linhas = conferir(contratos)
     cidades = [_conferir_cidade(numero, item)
                for numero, item in enumerate(_lista("cidades_fechadas", cidades_fechadas or [], MAXIMO_DE_CIDADES), start=1)]
     if not linhas and not cidades:
-        return {"gravadas": 0, "com_cnpj_do_orgao": 0, "na_tabela_comum": 0, "cidades_fechadas": 0}
+        return {"gravadas": 0, "com_cnpj_do_orgao": 0, "na_tabela_comum": 0, "marcas": 0, "erro_marca": None,
+                "cidades_fechadas": 0}
     agora = db.agora_iso()
     com_cnpj = na_comum = 0
+    da_marca: dict = {"marcas": 0, "erro_marca": None}
     with db.escrever(con), con.cursor() as cursor:
         if linhas:
             chaves = [linha["numero_sequencial_no_tribunal"] for linha in linhas]
             cursor.executemany(_GRAVAR, [(*(linha[c] for c in CAMPOS), agora, agora) for linha in linhas])
             cursor.execute(_CNPJ_DO_ORGAO, (chaves,))
             com_cnpj = cursor.rowcount
-            na_comum, _ = _levar(cursor, chaves, agora)
+            na_comum, _, da_marca = _levar(con, cursor, chaves, agora)
         for cidade in cidades:
             total = int(con.execute(_CONTAR_CIDADE, (cidade["codigo_ibge_da_cidade"], cidade["ano_do_exercicio"])).fetchone()["total"])
             con.execute(_GRAVAR_PROGRESSO, (FONTE, LISTA.format(ano=cidade["ano_do_exercicio"]), cidade["codigo_ibge_da_cidade"],
                                             ETAPA, cidade["data_do_arquivo"], cidade["total_fonte"], total, agora, agora))
-    return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "na_tabela_comum": na_comum,
+    return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "na_tabela_comum": na_comum, **da_marca,
             "cidades_fechadas": len(cidades)}
 
 
@@ -859,6 +903,11 @@ class DestinoLambda:
             raise RuntimeError(f"aws lambda invoke falhou: {r.stderr.strip()[:300]}")
         dados = json.loads(resposta.read_text(encoding="utf-8"))
         if not dados.get("ok"):
+            if "errorMessage" in dados:
+                # A função morreu antes de montar a resposta dela (o limite de 15 s, por exemplo), e quem responde é o
+                # serviço da AWS, com errorMessage e errorType. Sem este ramo o erro saía como "None: None".
+                raise RuntimeError(f"{op}: a funcao nao respondeu: {dados.get('errorType')}: "
+                                   f"{str(dados.get('errorMessage'))[:300]}")
             raise RuntimeError(f"{op}: {dados.get('tipo')}: {dados.get('erro')}")
         return dados["resultado"]
 
@@ -989,41 +1038,129 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
     diz(f"[tce_mg] comparacao: {json.dumps(total, ensure_ascii=False)}")
     return total
 
-def levar(destino, maximo: int = 700_000, diz=print, limite: int = MAXIMO_A_LEVAR, pausa: float = 0.0,
-          teto_da_fatia: float | None = None, relogio=time.monotonic, dorme=time.sleep) -> dict:
+def falhou_por_tempo(erro: BaseException) -> bool:
+    """Diz se a chamada falhou por tempo (o limite da função, a leitura do aws ou um teto do banco), que é a falha que
+    o levar espera e repete. Qualquer outro erro encerra a carga na hora."""
+    if isinstance(erro, (subprocess.TimeoutExpired, TimeoutError)):
+        return True
+    texto = str(erro).lower()
+    return any(sinal in texto for sinal in SINAIS_DE_FALHA_POR_TEMPO)
+
+
+def comando_para_retomar(depois_de: str, limite: int, pausa: float, teto_da_fatia: float | None, tentativas: int,
+                         espera: float, maximo: int | None = None, opcoes_do_destino: Sequence[str] = ()) -> str:
+    """O comando inteiro que retoma o levar da posição depois_de, com as mesmas opções da rodada que parou. Sem
+    depois_de (nada andou desde o início da tabela) o comando sai sem --depois-de."""
+    partes = ["python", "-m", "contato.tce_mg", "levar"]
+    if depois_de:
+        partes += ["--depois-de", depois_de]
+    partes += ["--limite", str(limite), "--pausa", f"{pausa:g}"]
+    if teto_da_fatia is not None:
+        partes += ["--teto-da-fatia", f"{teto_da_fatia:g}"]
+    partes += ["--tentativas", str(tentativas), "--espera", f"{espera:g}"]
+    if maximo is not None:
+        partes += ["--maximo", str(maximo)]
+    return shlex.join([*partes, *opcoes_do_destino])
+
+
+def levar(destino, maximo: int = MAXIMO_DO_LEVAR, diz=print, limite: int = MAXIMO_A_LEVAR, pausa: float = 0.0,
+          teto_da_fatia: float | None = None, relogio=time.monotonic, dorme=time.sleep, depois_de: str = "",
+          tentativas: int = TENTATIVAS_DO_LEVAR, espera: float = ESPERA_DO_LEVAR_S,
+          opcoes_do_destino: Sequence[str] = (), agora=dt.datetime.now) -> dict:
     """Leva para a tabela comum, em fatias de limite contratos, uma de cada vez, os contratos que já estão na tabela
-    do arquivo, até acabar ou chegar a maximo. Para, sem nova tentativa, na primeira fatia que voltar com erro ou que
-    levar mais que teto_da_fatia segundos, com o motivo em parou_por. Rodar de novo recomeça do início e só troca as
-    linhas já levadas."""
+    do arquivo, até acabar ou chegar a maximo.
+
+    Entrada: depois_de é a posição em que a rodada começa (a chave impressa como proxima na rodada anterior, ou vazio
+    para o início da tabela). O que acontece: a fatia que leva mais que teto_da_fatia segundos já gravou, e o comando
+    espera e segue para a seguinte. A chamada que falha por tempo (falhou_por_tempo) não conta como gravada, e o
+    comando espera e repete a mesma fatia, o que é seguro porque levar de novo só troca as mesmas linhas. A espera
+    começa em espera segundos, dobra a cada fatia lenta ou falha por tempo seguida e não passa de
+    TETO_DA_ESPERA_DO_LEVAR_S. A fatia dentro do teto zera a conta. Com tentativas fatias lentas ou falhas seguidas, ou
+    com um erro que não é de tempo, a carga para. Saída: o total, com proxima (a posição em que a rodada seguinte
+    começa), parou_por (o motivo, ou nulo quando acabou ou chegou a maximo) e retomar_com (o comando inteiro de
+    retomada, quando parou). Cada linha do registro sai com o dia e a hora."""
     if not _inteiro(limite) or not 1 <= limite <= MAXIMO_A_LEVAR:
         raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_A_LEVAR}")
-    total = {"levados": 0, "comparacoes": 0, "chamadas": 0, "proxima": None, "parou_por": None}
-    depois_de = ""
+    if not isinstance(depois_de, str):
+        raise PedidoInvalido("depois_de tem de ser a chave em texto, ou vazio para o início")
+    if not _inteiro(tentativas) or tentativas < 1:
+        raise PedidoInvalido("tentativas tem de ser inteiro a partir de 1")
+    if espera < 0:
+        raise PedidoInvalido("espera tem de ser zero ou mais segundos")
+
+    def fala(texto: str) -> None:
+        diz(f"[tce_mg] {agora():%Y-%m-%d %H:%M:%S} {texto}")
+
+    total = {"levados": 0, "comparacoes": 0, "chamadas": 0, "proxima": depois_de or None, "parou_por": None,
+             "retomar_com": None, "comecou_em": agora().isoformat(timespec="seconds"), "terminou_em": None}
+    seguidas = 0  # fatias lentas ou falhas por tempo, uma atrás da outra
     while total["levados"] < maximo:
         inicio = relogio()
         try:
             resultado = destino.pedir("contratos_do_tribunal.levar_para_a_tabela_comum",
                                       {"depois_de": depois_de, "limite": limite})
-        except (RuntimeError, subprocess.TimeoutExpired) as erro:
-            total["parou_por"] = f"erro na fatia depois de {depois_de}: {str(erro)[:300]}"
-            break
+        except Exception as erro:  # noqa: BLE001 - toda falha encerra com a posição e o comando de retomada
+            motivo = f"erro na fatia depois de {depois_de}: {str(erro)[:300]}"
+            if not falhou_por_tempo(erro):
+                total["parou_por"] = motivo
+                break
+            seguidas += 1
+            if seguidas >= tentativas:
+                total["parou_por"] = f"{motivo} ({seguidas} fatias lentas ou falhas por tempo seguidas)"
+                break
+            segundos = min(espera * 2 ** (seguidas - 1), TETO_DA_ESPERA_DO_LEVAR_S)
+            fala(f"a chamada falhou por tempo e a fatia depois de {depois_de or 'o inicio'} nao conta como gravada: "
+                 f"{str(erro)[:300]}. Espera de {segundos:.0f} s e repete a mesma fatia "
+                 f"({seguidas} de {tentativas} seguidas)")
+            dorme(segundos)
+            continue
         gasto = relogio() - inicio
         total["chamadas"] += 1
         total["levados"] += int(resultado.get("levados", 0))
         total["comparacoes"] += int(resultado.get("comparacoes", 0))
         depois_de = resultado.get("proxima")
         total["proxima"] = depois_de
-        diz(f"[tce_mg] fatia {total['chamadas']}: {resultado.get('levados', 0)} levados em {gasto:.1f} s, "
-            f"proxima {depois_de}")
+        fala(f"fatia {total['chamadas']}: {resultado.get('levados', 0)} levados em {gasto:.1f} s, "
+             f"proxima {depois_de}")
         if not depois_de:
             break
         if teto_da_fatia is not None and gasto > teto_da_fatia:
-            total["parou_por"] = f"fatia lenta: {gasto:.1f} s, acima de {teto_da_fatia:.1f} s"
-            break
+            seguidas += 1
+            lenta = f"fatia lenta: {gasto:.1f} s, acima de {teto_da_fatia:.1f} s"
+            if seguidas >= tentativas:
+                total["parou_por"] = f"{lenta} ({seguidas} fatias lentas ou falhas por tempo seguidas)"
+                break
+            segundos = min(espera * 2 ** (seguidas - 1), TETO_DA_ESPERA_DO_LEVAR_S)
+            fala(f"{lenta}. A fatia gravou. Espera de {segundos:.0f} s antes da seguinte "
+                 f"({seguidas} de {tentativas} seguidas)")
+            dorme(segundos)
+            continue
+        seguidas = 0
         if pausa:
             dorme(pausa)
-    diz(f"[tce_mg] tabela comum: {json.dumps(total, ensure_ascii=False)}")
+    if total["parou_por"]:
+        resto = maximo - total["levados"] if maximo != MAXIMO_DO_LEVAR else None
+        total["retomar_com"] = comando_para_retomar(depois_de or "", limite, pausa, teto_da_fatia, tentativas, espera,
+                                                    resto, opcoes_do_destino)
+        fala(f"parou: {total['parou_por']}")
+        fala(f"posicao: {'depois da chave ' + depois_de if depois_de else 'o inicio da tabela'}")
+        fala(f"para retomar: {total['retomar_com']}")
+    total["terminou_em"] = agora().isoformat(timespec="seconds")
+    fala(f"tabela comum: {json.dumps(total, ensure_ascii=False)}")
     return total
+
+
+def _opcoes_do_destino(args: argparse.Namespace) -> list[str]:
+    """As opções do destino que entram no comando de retomada. A URL do --banco nunca é impressa, porque pode trazer
+    senha: no lugar dela vai um aviso de que é a mesma URL."""
+    if args.banco:
+        return ["--banco", "<a mesma URL do banco de teste>"]
+    opcoes = ["--perfil", args.perfil]
+    if args.regiao != REGIAO:
+        opcoes += ["--regiao", args.regiao]
+    if args.funcao != FUNCAO:
+        opcoes += ["--funcao", args.funcao]
+    return opcoes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1044,15 +1181,24 @@ def main(argv: list[str] | None = None) -> int:
     p2.add_argument("--minuto-da-coleta", type=int, default=MINUTO_DA_COLETA, choices=range(15),
                     help="o minuto em que a rodada da coleta do Portal começa em cada quarto de hora")
     p3 = sub.add_parser("levar", help="leva para a tabela comum os contratos que ja estao na tabela do arquivo")
-    p3.add_argument("--maximo", type=int, default=700_000)
+    p3.add_argument("--maximo", type=int, default=MAXIMO_DO_LEVAR)
     p3.add_argument("--limite", type=int, default=MAXIMO_A_LEVAR, help="contratos por chamada, de 1 a 500")
     p3.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre uma fatia e a seguinte")
     p3.add_argument("--teto-da-fatia", type=float, default=TETO_DA_FATIA_S,
-                    help="para na fatia que levar mais que estes segundos")
+                    help="a fatia que levar mais que estes segundos conta como lenta: o comando espera e segue")
+    p3.add_argument("--depois-de", default="",
+                    help="a chave em que a rodada anterior parou (a proxima impressa), para retomar dali")
+    p3.add_argument("--tentativas", type=int, default=TENTATIVAS_DO_LEVAR,
+                    help="quantas fatias lentas ou falhas por tempo seguidas a carga aguenta antes de parar")
+    p3.add_argument("--espera", type=float, default=ESPERA_DO_LEVAR_S,
+                    help="segundos da primeira espera depois de fatia lenta ou falha por tempo (dobra ate 300)")
     p4 = sub.add_parser("contar", help="conta as linhas da tabela comum por fonte, e as comparacoes entre fontes")
+    p4.add_argument("--fonte", default=None, help="conta so as linhas desta fonte")
     p5 = sub.add_parser("termos", help="conta os aditivos e as rescisoes gravados: com contrato, sem contrato e com data")
     p5.add_argument("--data-nova-depois-de", default=None,
                     help="conta tambem os aditivos com data nova depois desta data (AAAA-MM-DD)")
+    for p in (p4, p5):
+        p.add_argument("--lote", type=int, default=None, help="linhas por leitura em cada fatia da contagem")
     for p in (p1, p2, p3, p4, p5):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
@@ -1070,12 +1216,19 @@ def main(argv: list[str] | None = None) -> int:
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao,
                              so_termos=args.so_termos)
         elif args.comando == "termos":
-            total = destino.pedir("contratos_do_tribunal.contar_termos",
-                                  {"data_nova_depois_de": args.data_nova_depois_de})
+            total = contagem_em_fatias.somar_as_fatias(
+                destino.pedir, "contratos_do_tribunal.contar_termos",
+                {"data_nova_depois_de": args.data_nova_depois_de, **({"limite": args.lote} if args.lote else {})},
+                diz=contagem_em_fatias.andamento_na_saida_de_erro)
         elif args.comando == "levar":
-            total = levar(destino, args.maximo, limite=args.limite, pausa=args.pausa, teto_da_fatia=args.teto_da_fatia)
+            total = levar(destino, args.maximo, limite=args.limite, pausa=args.pausa, teto_da_fatia=args.teto_da_fatia,
+                          depois_de=args.depois_de, tentativas=args.tentativas, espera=args.espera,
+                          opcoes_do_destino=_opcoes_do_destino(args))
         elif args.comando == "contar":
-            total = destino.pedir("contratos.contar_por_fonte", {})
+            total = contagem_em_fatias.somar_as_fatias(
+                destino.pedir, "contratos.contar_por_fonte",
+                {**({"fonte": args.fonte} if args.fonte else {}), **({"limite": args.lote} if args.lote else {})},
+                diz=contagem_em_fatias.andamento_na_saida_de_erro)
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
