@@ -16,6 +16,9 @@ from contato.lambdas import EventoInvalido, banco
 A, B = "fonte_a", "fonte_b"
 ORGAO = "18188243000111"
 OUTRO_ORGAO = "99999999000199"
+FORNECEDOR = "11222333000181"
+A_FILIAL = "11222333000262"  # a mesma raiz do FORNECEDOR
+OUTRO_FORNECEDOR = "55666777000107"
 OP = "contratos.comparar_entre_fontes"
 
 
@@ -30,7 +33,7 @@ def con(banco_url, monkeypatch):
 
 
 def contrato(con, fonte, chave, cnpj=ORGAO, assinada_em="2026-07-17", valor=1000.0, objeto="OBRA", suspeito=False,
-             orgao="ORGAO", unidade=None, ibge=None, municipio=None, fornecedor_cnpj=None):
+             orgao="ORGAO", unidade=None, ibge=None, municipio=None, fornecedor_cnpj=FORNECEDOR):
     agora = db.agora_iso()
     with db.escrever(con):
         con.execute(
@@ -51,23 +54,66 @@ def resultados(con) -> dict:
         f"FROM {contrato_entre_fontes.TABELA} ORDER BY 1").fetchall()}
 
 
-def test_as_reguas_de_casamento_sao_as_mesmas_e_leem_os_campos_da_tabela_comum():
+def test_as_reguas_de_casamento_leem_os_campos_da_tabela_comum():
     assert peca.valores_parecidos(100.0, 100.9)
     assert not peca.valores_parecidos(100.0, 102.0)
     assert not peca.valores_parecidos(None, 1.0)
     assert peca.objetos_parecidos("aquisição de kits escolares conforme edital",
                                   "AQUISICAO DE KITS ESCOLARES CONFORME EDITAL PARA ALUNOS")
     assert not peca.objetos_parecidos("aquisição de kits", "AQUISICAO DE KITS")  # só 2 palavras em comum
+    assert not peca.objetos_parecidos("obra de pavimentação com drenagem e meio fio na rua das Flores",
+                                      "obra de pavimentação com drenagem e meio fio na travessa do Campo")  # 6 de 8
     assert peca.palavras("Prestação de serviço, URA 2026") == {"prestacao", "servico", "ura", "2026"}
-    do_contrato = {"assinada_em": "2026-07-17", "valor_final": 1000.0, "objeto": "x"}
-    perto = {"chave_origem": "perto", "assinada_em": "2026-07-18", "valor_final": 1000.0, "objeto": "y"}
-    longe = {"chave_origem": "longe", "assinada_em": "2026-08-18", "valor_final": 1000.0, "objeto": "y"}  # 32 dias
-    no_limite = {"chave_origem": "no-limite", "assinada_em": "2026-08-17", "valor_final": 1000.0, "objeto": "y"}
+    do_contrato = {"assinada_em": "2026-07-17", "valor_final": 1000.0, "objeto": "x", "fornecedor_cnpj": FORNECEDOR}
+    perto = {**do_contrato, "chave_origem": "perto", "assinada_em": "2026-07-18", "objeto": "y"}
+    longe = {**perto, "chave_origem": "longe", "assinada_em": "2026-08-18"}  # 32 dias
+    no_limite = {**perto, "chave_origem": "no-limite", "assinada_em": "2026-08-17"}
     assert peca.casar(do_contrato, [longe, perto]) == ("perto", "mesmo_valor")
     assert peca.casar(do_contrato, [longe]) is None
     assert peca.casar(do_contrato, [no_limite]) == ("no-limite", "mesmo_valor")  # 31 dias ainda casa
     assert peca.casar({**do_contrato, "assinada_em": None}, [perto]) is None
-    assert (peca.DIAS_DE_TOLERANCIA, peca.TOLERANCIA_DE_VALOR, peca.PALAVRAS_EM_COMUM) == (31, 0.01, 5)
+    assert (peca.DIAS_DE_TOLERANCIA, peca.TOLERANCIA_DE_VALOR, peca.PALAVRAS_EM_COMUM, peca.PARTE_DO_OBJETO) == (
+        31, 0.01, 5, 0.8)
+
+
+def test_o_contrato_de_outro_fornecedor_nao_e_o_mesmo_contrato():
+    """Palavras do Ramon, 15/12/2026 às 11:53:49: "contrato único é contado uma vez só, independente da fonte." O órgão
+    assina, no mesmo mês, contratos de valor ou texto parecido com fornecedores diferentes, e eles são contratos
+    diferentes. Os valores e os textos são os dos casos lidos naquele dia."""
+    casar, texto = peca.casar, "Licença de uso de sistema de gestão com suporte técnico mensal"
+    base = {"assinada_em": "2026-07-17", "valor_final": 1000.0, "objeto": texto, "fornecedor_cnpj": FORNECEDOR}
+
+    def candidato(chave="copia", **troca):
+        return {**base, "chave_origem": chave, **troca}
+
+    # Outro fornecedor é recusado com o mesmo dia, o mesmo valor e o mesmo texto, e não esconde a cópia certa.
+    assert casar(base, [candidato(fornecedor_cnpj=OUTRO_FORNECEDOR)]) is None
+    certa = candidato("certa", assinada_em="2026-07-30", objeto="outro texto")
+    assert casar(base, [candidato("errada", fornecedor_cnpj=OUTRO_FORNECEDOR), certa]) == ("certa", "mesmo_valor")
+    # A matriz e a filial são o mesmo fornecedor. O CPF não tem raiz: dois documentos parecidos são duas pessoas.
+    assert casar(base, [candidato(fornecedor_cnpj=A_FILIAL)]) == ("copia", "mesmo_valor")
+    pessoa = {**base, "fornecedor_cnpj": "12345678901"}
+    assert casar(pessoa, [candidato(fornecedor_cnpj="12345678901")]) == ("copia", "mesmo_valor")
+    assert casar(pessoa, [candidato(fornecedor_cnpj="12345678999")]) is None
+    # Sem o fornecedor em um dos lados, o valor e o objeto têm de bater juntos (o caso de Janaúba: R$ 804,90 de uma ata
+    # de saúde ligados aos R$ 800,00 de uma cessão de espaço no Carnaval, cuja linha veio sem fornecedor).
+    for sem in (None, ""):
+        assert casar(base, [candidato(fornecedor_cnpj=sem)]) == ("copia", "mesmo_valor")
+        assert casar({**base, "fornecedor_cnpj": sem}, [candidato()]) == ("copia", "mesmo_valor")
+        assert casar(base, [candidato(fornecedor_cnpj=sem, valor_final=1005.0, objeto="cessão de espaço")]) is None
+        assert casar(base, [candidato(fornecedor_cnpj=sem, valor_final=2000.0)]) is None
+    # O objeto sozinho liga o mesmo fornecedor, e não escolhe entre dois contratos do mesmo dia com o texto-padrão.
+    assert casar(base, [candidato(valor_final=2000.0)]) == ("copia", "mesmo_objeto")
+    do_mesmo_dia = [candidato("rua-1", valor_final=2000.0), candidato("rua-2", valor_final=3000.0)]
+    assert casar(base, do_mesmo_dia) is None
+    do_dia_seguinte = candidato("rua-2", valor_final=3000.0, assinada_em="2026-07-18")
+    assert casar(base, [do_dia_seguinte, do_mesmo_dia[0]]) == ("rua-1", "mesmo_objeto")
+    # O empate de dia pelo valor: o valor mais próximo, depois o texto mais parecido, depois a menor chave, sem depender
+    # da ordem em que o banco devolve as linhas.
+    a, b = candidato("a", valor_final=1004.0), candidato("b", objeto="outro texto")
+    assert casar(base, [a, b]) == casar(base, [b, a]) == ("b", "mesmo_valor")
+    b, c, d = candidato("b", objeto="outro curso"), candidato("c"), candidato("d")
+    assert casar(base, [b, d, c]) == casar(base, [c, d, b]) == ("c", "mesmo_valor")
 
 
 def test_a_peca_mora_fora_do_leitor_do_tribunal_e_nenhum_comando_dela_traz_nome_de_fonte():
@@ -76,7 +122,7 @@ def test_a_peca_mora_fora_do_leitor_do_tribunal_e_nenhum_comando_dela_traz_nome_
     peca.conferir_os_pares(peca.PARES)
     nomes = {nome for par in peca.PARES for nome in par}
     comandos = (peca._SUSPEITOS, peca._SUSPEITOS_POR_COMPARAR, peca._JANELA, peca._CANDIDATOS,
-                peca._CANDIDATOS_SEM_CNPJ, peca._SAIU_SEM_CNPJ, peca._NAO_TEM_DE_ANTES)
+                peca._CANDIDATOS_SEM_CNPJ, peca._COM_O_RESULTADO, peca._NAO_TEM_DE_ANTES)
     for comando in comandos:
         assert not any(f"'{nome}'" in comando or f" {nome} " in comando for nome in nomes), comando
     # A lista é o único trecho do módulo que escreve o nome de uma fonte como valor.
@@ -127,10 +173,11 @@ def test_compara_um_par_qualquer_pelas_duas_reguas_e_grava_so_na_tabela_da_compa
     for errado in ({"fonte": B, "outra_fonte": A}, {"fonte": A, "outra_fonte": "pncp"}, {"fonte": A},
                    {"fonte": A, "outra_fonte": B, "limite": 0}, {"fonte": A, "outra_fonte": B, "limite": 501},
                    {"fonte": A, "outra_fonte": B, "depois_de": 5}, {"fonte": A, "outra_fonte": B, "refazer": "sim"},
-                   {"depois_de": "1"}, {"so_suspeitos": False}, {"refazer": True}, {"refazer_sem_cnpj": True},
-                   {"fonte": A, "outra_fonte": B, "refazer_sem_cnpj": "sim"},
-                   {"fonte": A, "outra_fonte": B, "refazer_sem_cnpj": True, "refazer": True},
-                   {"fonte": A, "outra_fonte": B, "refazer_sem_cnpj": True, "so_suspeitos": False}):
+                   {"depois_de": "1"}, {"so_suspeitos": False}, {"refazer": True}, {"refazer_resultado": "tem"},
+                   {"fonte": A, "outra_fonte": B, "refazer_resultado": True},
+                   {"fonte": A, "outra_fonte": B, "refazer_resultado": "outro"},
+                   {"fonte": A, "outra_fonte": B, "refazer_resultado": "tem", "refazer": True},
+                   {"fonte": A, "outra_fonte": B, "refazer_resultado": "tem", "so_suspeitos": False}):
         with pytest.raises(peca.PedidoInvalido):
             banco.executar(con, OP, errado)
     with pytest.raises(EventoInvalido):
@@ -197,7 +244,6 @@ def test_o_suspeito_sem_cnpj_e_sem_os_campos_da_outra_busca_recebe_o_resultado_s
 
 
 # O contrato de órgão sem CNPJ (15/12/2026): a autarquia da cidade, como ela chega numa fonte e como está na outra.
-FORNECEDOR = "11222333000181"
 DA_AUTARQUIA = {"orgao": "SERVICO AUTONOMO DE AGUA E ESGOTO", "ibge": "3123601", "municipio": "Elói Mendes",
                 "fornecedor_cnpj": FORNECEDOR}
 NA_OUTRA_FONTE = {**DA_AUTARQUIA, "orgao": "SERVIÇO AUTÔNOMO DE ÁGUA E ESGOTO DE ELÓI MENDES", "municipio": "ELOI MENDES"}
@@ -285,7 +331,7 @@ def test_o_contrato_sem_cnpj_de_uma_terceira_fonte_conta_uma_vez_e_as_duas_linha
     assert (cortada["comparadas"], cortada["ficaram_para_a_proxima"], cortada["suspeitos_por_comparar"]) == (0, 1, 1)
 
 
-def test_refazer_sem_cnpj_so_passa_por_quem_saiu_assim_e_repetir_nao_duplica(con, monkeypatch, capsys):
+def test_refazer_os_de_orgao_sem_cnpj_so_passa_por_quem_saiu_assim_e_repetir_nao_duplica(con, monkeypatch, capsys):
     """Os contratos comparados antes da busca por cidade e fornecedor ficaram como orgao_sem_cnpj. A chamada à mão passa
     só por eles, por posição, e nenhum outro resultado é tocado."""
     for chave in ("1", "2", "3"):
@@ -302,7 +348,7 @@ def test_refazer_sem_cnpj_so_passa_por_quem_saiu_assim_e_repetir_nao_duplica(con
     contrato(con, B, "copia", **NA_OUTRA_FONTE)
     contrato(con, B, "copia-5", valor=33.0)  # chegou depois: a chamada não pode tocar no resultado do 5-com-cnpj
     capsys.readouterr()
-    pedido = {"fonte": A, "outra_fonte": B, "limite": 2, "refazer_sem_cnpj": True}
+    pedido = {"fonte": A, "outra_fonte": B, "limite": 2, "refazer_resultado": "orgao_sem_cnpj"}
     primeira = banco.executar(con, OP, pedido)
     assert (primeira["comparadas"], primeira["tem"], primeira["proxima"]) == (2, 2, "2")
     # A linha do log, que é a prova da rodada que o relógio chama, porque ele não guarda a resposta.
@@ -321,6 +367,62 @@ def test_refazer_sem_cnpj_so_passa_por_quem_saiu_assim_e_repetir_nao_duplica(con
     assert intactos == ["5-com-cnpj", "6-resto"]
     # Repetir a rodada só passa de novo por quem continua sem CNPJ e sem os campos, e nenhuma linha nasce.
     assert (banco.executar(con, OP, pedido)["comparadas"], resultados(con)) == (1, esperado)
+
+
+def test_refazer_os_que_tem_copia_tira_a_ligacao_errada_troca_a_que_mudou_e_nao_toca_no_resto(con):
+    """As ligações gravadas antes de 15/12/2026 não olhavam o fornecedor. A chamada à mão passa só por quem saiu como
+    tem, e a ligação errada sai da tabela ou dá lugar à certa."""
+    contrato(con, A, "1-certa", valor=10.0, suspeito=True)
+    contrato(con, A, "2-errada", valor=20.0, suspeito=True)
+    contrato(con, A, "3-trocada", valor=30.0, suspeito=True)
+    contrato(con, A, "4-nao-tem", valor=40.0, suspeito=True)
+    contrato(con, A, "5-sem-cnpj", cnpj=None, suspeito=True)
+    contrato(con, A, "6-a-copia-e-suspeita", valor=60.0)  # o contrato não é suspeito, e a cópia dele é
+    contrato(con, A, "7-resto", valor=70.0)  # nem ele nem a cópia são suspeitos
+    contrato(con, B, "copia-1", valor=10.0)
+    contrato(con, B, "de-outro-2", valor=20.0, fornecedor_cnpj=OUTRO_FORNECEDOR)
+    contrato(con, B, "de-outro-3", valor=30.0, fornecedor_cnpj=OUTRO_FORNECEDOR)
+    contrato(con, B, "copia-3", valor=30.0, assinada_em="2026-07-27")
+    contrato(con, B, "copia-4", valor=40.0)
+    contrato(con, B, "de-outro-6", valor=60.0, fornecedor_cnpj=OUTRO_FORNECEDOR, suspeito=True)
+    contrato(con, B, "de-outro-7", valor=70.0, fornecedor_cnpj=OUTRO_FORNECEDOR)
+    antigas = {"1-certa": "copia-1", "2-errada": "de-outro-2", "3-trocada": "de-outro-3", "4-nao-tem": None,
+               "5-sem-cnpj": None, "6-a-copia-e-suspeita": "de-outro-6", "7-resto": "de-outro-7"}
+    with db.escrever(con), con.cursor() as cursor:
+        contrato_entre_fontes.gravar(cursor, [
+            {"fonte": A, "chave_origem": chave, "outra_fonte": B, "chave_origem_na_outra_fonte": copia,
+             "resultado": "tem" if copia else "orgao_sem_cnpj" if chave == "5-sem-cnpj" else "nao_tem",
+             "regra_que_casou": "mesmo_valor" if copia else None, "comparado_em": "2026-12-13T10:00:00-03:00"}
+            for chave, copia in antigas.items()])
+
+    def ligadas(fonte, chave):
+        return [tuple(linha) for linha in con.execute(
+            f"SELECT l.fonte, l.chave_origem FROM publicacao p, LATERAL ({contrato_entre_fontes.ligadas_a('p')}) l "
+            "WHERE p.fonte = %s AND p.chave_origem = %s", (fonte, chave)).fetchall()]
+
+    assert ligadas(B, "de-outro-2") == [(A, "2-errada")]
+    pedido = {"fonte": A, "outra_fonte": B, "limite": 3, "refazer_resultado": "tem"}
+    primeira = banco.executar(con, OP, pedido)
+    assert (primeira["comparadas"], primeira["tem"], primeira["nao_tem"], primeira["proxima"]) == (3, 2, 1, "3-trocada")
+    segunda = banco.executar(con, OP, {**pedido, "depois_de": primeira["proxima"]})
+    assert (segunda["comparadas"], segunda["tem"], segunda["nao_tem"], segunda["proxima"]) == (1, 0, 1, None)
+    nao_tem = (A, B, "nao_tem", None, None)
+    esperado = {"1-certa": (A, B, "tem", "copia-1", "mesmo_valor"), "2-errada": nao_tem,
+                "3-trocada": (A, B, "tem", "copia-3", "mesmo_valor"), "4-nao-tem": nao_tem,
+                "5-sem-cnpj": (A, B, "orgao_sem_cnpj", None, None), "6-a-copia-e-suspeita": nao_tem,
+                "7-resto": (A, B, "tem", "de-outro-7", "mesmo_valor")}
+    assert resultados(con) == esperado
+    # A ligação errada sumiu dos dois lados, e a trocada aponta para a cópia certa dos dois lados.
+    assert ligadas(A, "2-errada") == []
+    assert [ligadas(B, chave) for chave in ("de-outro-2", "de-outro-3", "de-outro-6")] == [[], [], []]
+    assert ligadas(A, "3-trocada") == [(B, "copia-3")] and ligadas(B, "copia-3") == [(A, "3-trocada")]
+    intactos = [linha[0] for linha in con.execute(
+        f"SELECT chave_origem FROM {contrato_entre_fontes.TABELA} WHERE comparado_em = '2026-12-13T10:00:00-03:00' "
+        "ORDER BY 1")]
+    assert intactos == ["4-nao-tem", "5-sem-cnpj", "7-resto"]
+    # Repetir só passa pelos que continuam com cópia, e nada muda nem nasce.
+    repetida = banco.executar(con, OP, pedido)
+    assert (repetida["comparadas"], repetida["tem"], resultados(con)) == (2, 2, esperado)
 
 
 def test_a_busca_dos_candidatos_e_por_contrato_e_nao_le_o_periodo_entre_dois_contratos_distantes(con):

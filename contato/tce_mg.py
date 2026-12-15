@@ -850,14 +850,15 @@ def espera_da_coleta(agora: dt.datetime, minuto_da_coleta: int = MINUTO_DA_COLET
 def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_COMPARACAO, pausa: float = 0.0,
              teto_da_fatia: float | None = None, respeita_a_coleta: bool = False,
              minuto_da_coleta: int = MINUTO_DA_COLETA, relogio=time.monotonic, agora=dt.datetime.now,
-             dorme=time.sleep, com_o_resto: bool = False, refazer_sem_cnpj: bool = False) -> dict:
+             dorme=time.sleep, com_o_resto: bool = False, refazer_resultado: str | None = None) -> dict:
     """Roda a comparação com o Portal em fatias de limite linhas, uma de cada vez, até acabar a fila ou chegar a maximo
     linhas. Quem compara é a peça única (contato/comparacao_entre_fontes.py), chamada com o par deste leitor.
 
     Sem com_o_resto, só os contratos suspeitos de produto nosso entram, e a rodada acaba quando a resposta diz que
     nenhum suspeito ficou sem resultado. Com com_o_resto, os suspeitos continuam na frente e o resto do arquivo vem
-    depois, pela posição que cada resposta devolve em proxima. Com refazer_sem_cnpj, a rodada compara de novo só os
-    suspeitos que já saíram como orgao_sem_cnpj, também por posição, e nenhum outro contrato entra.
+    depois, pela posição que cada resposta devolve em proxima. Com refazer_resultado (tem, nao_tem ou orgao_sem_cnpj),
+    a rodada compara de novo só os contratos que já saíram com aquele resultado, também por posição, e nenhum outro
+    entra.
 
     Entre uma fatia e a seguinte espera pausa segundos. Com respeita_a_coleta, não chama a função nos PAUSA_NA_COLETA_S
     segundos de cada rodada da coleta do Portal. Para, sem nova tentativa, na primeira fatia que voltar com erro ou que
@@ -867,11 +868,11 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
     somadas = ("comparadas", *contrato_entre_fontes.RESULTADOS, *contrato_entre_fontes.REGRAS)
     total = {**{campo: 0 for campo in somadas}, "chamadas": 0, "suspeitos_por_comparar": None, "proxima": None,
              "parou_por": None}
-    if com_o_resto and refazer_sem_cnpj:
-        raise PedidoInvalido("com_o_resto e refazer_sem_cnpj são rodadas diferentes")
+    if com_o_resto and refazer_resultado:
+        raise PedidoInvalido("com_o_resto e refazer_resultado são rodadas diferentes")
     do_par = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "limite": limite}
-    da_rodada = {"so_suspeitos": False} if com_o_resto else {"refazer_sem_cnpj": True}
-    por_posicao = com_o_resto or refazer_sem_cnpj
+    da_rodada = {"so_suspeitos": False} if com_o_resto else {"refazer_resultado": refazer_resultado}
+    por_posicao = com_o_resto or bool(refazer_resultado)
     depois_de = ""  # só por posição: a chave que proxima encadeia de fatia em fatia
     while total["comparadas"] < maximo:
         espera = espera_da_coleta(agora(), minuto_da_coleta) if respeita_a_coleta else 0.0
@@ -1052,8 +1053,8 @@ def main(argv: list[str] | None = None) -> int:
     qual = p2.add_mutually_exclusive_group()
     qual.add_argument("--com-o-resto", action="store_true",
                       help="depois dos suspeitos, compara tambem o resto do arquivo, na ordem da chave")
-    qual.add_argument("--refazer-sem-cnpj", action="store_true",
-                      help="compara de novo so os suspeitos que ja sairam como orgao_sem_cnpj")
+    qual.add_argument("--refazer-resultado", choices=contrato_entre_fontes.RESULTADOS, default=None,
+                      help="compara de novo so os contratos que ja sairam com este resultado")
     p2.add_argument("--maximo", type=int, default=50000)
     p2.add_argument("--limite", type=int, default=LIMITE_DA_LINHA_DE_COMANDO, help="linhas por chamada, de 1 a 500")
     p2.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre uma fatia e a seguinte")
@@ -1114,7 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
                              minuto_da_coleta=args.minuto_da_coleta, com_o_resto=args.com_o_resto,
-                             refazer_sem_cnpj=args.refazer_sem_cnpj)
+                             refazer_resultado=args.refazer_resultado)
     finally:
         if con is not None:
             con.close()

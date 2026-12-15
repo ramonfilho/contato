@@ -781,19 +781,35 @@ python -m contato.tce_mg comparar --perfil agentes --limite 200 --pausa 2 --teto
    comparação esse campo tem o total dos pares de suspeito e produto do tribunal.
 5. `situacao_do_orgao.contratos_por_fonte` mostra a linha da fonte `tce_mg` ao lado da do Portal.
 
-### Os contratos que saíram como `orgao_sem_cnpj` antes da busca por cidade e fornecedor
+### Refazer os contratos comparados antes das réguas de 15/12/2026
 
-O contrato que chega sem o CNPJ do órgão é procurado, desde 15/12/2026, na mesma cidade e no mesmo fornecedor. Os
-suspeitos comparados antes disso (294 do primeiro tribunal) ficaram com o resultado `orgao_sem_cnpj`, sem busca. Depois
-do deploy com a migração 0026, uma rodada à mão passa só por eles, em 2 chamadas:
+Desde 15/12/2026 o contrato de outro fornecedor não é mais ligado, e o contrato sem o CNPJ do órgão é procurado na
+mesma cidade e no mesmo fornecedor. O que foi comparado antes só passa pelas réguas novas quando é refeito. Depois do
+deploy com a migração 0026, e com a cópia principal no main novo (`git pull`), são dois comandos à mão, nesta ordem:
+
+1. As ligações que existem. O comando passa só pelos contratos com resultado `tem` que são suspeitos ou têm a cópia
+   suspeita. A ligação errada sai (o resultado vira `nao_tem`) ou é trocada pela cópia certa, na mesma linha:
 
 ```bash
-python -m contato.tce_mg comparar --refazer-sem-cnpj --perfil agentes --limite 200 --pausa 2 --teto-da-fatia 8
+python -m contato.tce_mg comparar --refazer-resultado tem --perfil agentes --limite 200 --pausa 2 --teto-da-fatia 8
 ```
 
-A medição de 15/12/2026, feita só com leitura, diz o que esperar no resumo: 294 comparadas, 37 `tem` (34 `mesmo_valor` e
-3 `mesmo_objeto`), 254 `nao_tem` e 3 `orgao_sem_cnpj`, que são os que também vieram sem o fornecedor. Repetir o comando
-só passa de novo por esses 3 e não cria linha.
+   O resumo esperado, pela medição de 15/12/2026 feita só com leitura: 400 comparadas (319 suspeitos e 81 que só têm a
+   cópia suspeita), 347 `tem` (332 `mesmo_valor` e 15 `mesmo_objeto`), 53 `nao_tem`, 3 chamadas e `parou_por` nulo.
+   Nos 319 suspeitos, 286 continuam ligados e 33 perdem a ligação. O relógio pode ter ligado um contrato a mais antes
+   do comando (o 2536524, que continua certo), e aí as duas primeiras contagens sobem em um.
+2. Os contratos de órgão sem CNPJ, que ficaram como `orgao_sem_cnpj`, sem busca:
+
+```bash
+python -m contato.tce_mg comparar --refazer-resultado orgao_sem_cnpj --perfil agentes --limite 200 --pausa 2 --teto-da-fatia 8
+```
+
+   O resumo esperado: 294 comparadas, 37 `tem` (34 `mesmo_valor` e 3 `mesmo_objeto`), 254 `nao_tem` e 3
+   `orgao_sem_cnpj`, que são os que também vieram sem o fornecedor.
+3. A prova é repetir o primeiro comando. Ele passa pelos que continuam ligados, volta com `nao_tem` igual a 0 e não cria
+   linha. O segundo, repetido, só passa pelos 3 que continuam sem os campos da busca.
+
+O contrato que perde a ligação volta para a fila da leitura pelo modelo, porque deixa de ser repetido.
 
 ### Conferir que o relógio da comparação disparou sozinho
 

@@ -26,18 +26,21 @@ O que acontece, em comparar:
    mesmo órgão que se encostam viram uma só. Assim uma fatia com suspeitos de anos diferentes não lê os anos do meio.
    O contrato que chegou sem o CNPJ do órgão é procurado, desde 15/12/2026, na mesma cidade e no mesmo fornecedor, na
    mesma janela, com um segundo comando por bloco.
-3- As réguas, que são as mesmas de 12/12/2026: a assinatura a até 31 dias, e depois o valor dentro de 1% (mesmo_valor)
-   ou o objeto com 5 palavras em comum e metade das palavras do texto mais curto (mesmo_objeto). O contrato de órgão
-   sem CNPJ passa por réguas mais apertadas (casar_sem_cnpj): o nome do órgão tem de concordar, e o objeto só vale
-   quando o fornecedor tem um contrato só ali. Só recebe orgao_sem_cnpj, sem busca, o contrato que também veio sem a
+3- As réguas. Desde 15/12/2026 o contrato de outro fornecedor é recusado antes de tudo, com a matriz e a filial
+   valendo como o mesmo fornecedor (a raiz do CNPJ). Depois vêm a assinatura a até 31 dias e o valor dentro de 1%
+   (mesmo_valor) ou o objeto com 5 palavras em comum e 80% das palavras do texto mais curto (mesmo_objeto). Quando um
+   dos lados veio sem fornecedor, o valor e o objeto têm de bater juntos. O contrato de órgão sem CNPJ passa por réguas
+   mais apertadas (casar_sem_cnpj): o nome do órgão tem de concordar, e o objeto só vale quando o fornecedor tem um
+   contrato só ali. Só recebe orgao_sem_cnpj, sem busca, o contrato que também veio sem a
    cidade, sem o fornecedor ou sem a data de assinatura. O contrato sem data de assinatura não casa.
 4- O tempo. Cada comando tem teto no banco (TETO_DO_COMANDO_MS, e menos quando a chamada já gastou tempo), nenhuma
    busca nova começa depois de SEM_BUSCA_NOVA_DEPOIS_DE_S, e o que não coube fica na fila para a chamada seguinte.
 5- A gravação. O resultado de cada contrato vai, numa transação só, direto para a tabela
    comparacao_do_contrato_com_outra_fonte (contato/contrato_entre_fontes.py), que é o único lugar do resultado.
 
-Com refazer_sem_cnpj = true a fila é outra: só os suspeitos que já saíram como orgao_sem_cnpj, por posição. É como os
-contratos comparados antes de 15/12/2026 ganham a busca nova sem a fonte inteira passar de novo.
+Com refazer_resultado a fila é outra: só os contratos que já saíram com aquele resultado, por posição. É como os
+contratos comparados antes de 15/12/2026 passam pelas réguas novas sem a fonte inteira passar de novo: tem refaz as
+ligações, e orgao_sem_cnpj refaz os contratos de órgão sem CNPJ.
 
 Saída: as contagens da fatia (comparadas, tem, nao_tem, orgao_sem_cnpj, mesmo_valor, mesmo_objeto), quantos contratos
 lidos ficaram para a chamada seguinte, quantos suspeitos ainda estão sem resultado (suspeitos_por_comparar) e proxima,
@@ -73,10 +76,12 @@ CONTRATOS_POR_BUSCA = 50      # contratos em cada comando de busca dos candidato
 DIAS_DE_TOLERANCIA = 31
 TOLERANCIA_DE_VALOR = 0.01
 PALAVRAS_EM_COMUM = 5
+# A parte das palavras do texto mais curto que tem de estar no outro. Era metade até 15/12/2026. Nos 319 suspeitos
+# ligados até aquele dia, os oito pares certos que só o objeto liga têm 98% ou mais.
+PARTE_DO_OBJETO = 0.8
 # O contrato de órgão sem CNPJ. O mesmo fornecedor assina contratos diferentes na mesma cidade com o mesmo texto: na
 # medição de 15/12/2026, em 719 suspeitos com CNPJ conhecido, 26 pares de contratos diferentes do mesmo fornecedor
-# tinham 80% das palavras em comum. Por isso o objeto só liga quando os três limites abaixo valem juntos.
-PARTE_DO_OBJETO_SEM_CNPJ = 0.8      # a parte das palavras do texto mais curto que tem de estar no outro
+# tinham 80% das palavras em comum. Por isso o objeto só liga quando os dois limites abaixo também valem.
 DIAS_DO_OBJETO_SEM_CNPJ = 3         # a distância entre as assinaturas (os pares certos lidos tinham 0 ou 1 dia)
 CANDIDATOS_DO_OBJETO_SEM_CNPJ = 1   # quantos contratos do fornecedor com aquele órgão a janela pode ter
 # A cópia pode chegar à outra fonte dias depois da comparação. Por isso a chamada do relógio procura de novo, quando
@@ -121,7 +126,8 @@ def colunas_dos_pares() -> tuple[list[str], list[str]]:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# As réguas, as mesmas de 12/12/2026 (vieram de contato/tce_mg.py sem mudar de conteúdo).
+# As réguas. Vieram de contato/tce_mg.py, e em 15/12/2026 ganharam o fornecedor. Palavras do Ramon, naquele dia às
+# 11:53:49: "contrato único é contado uma vez só, independente da fonte."
 
 
 def _sem_acento(texto: str) -> str:
@@ -143,12 +149,9 @@ def palavras(texto: str | None) -> set[str]:
 
 
 def objetos_parecidos(a: str | None, b: str | None) -> bool:
-    """A régua B: pelo menos PALAVRAS_EM_COMUM em comum e metade das palavras do texto mais curto."""
+    """A régua B: pelo menos PALAVRAS_EM_COMUM em comum e PARTE_DO_OBJETO das palavras do texto mais curto."""
     pa, pb = palavras(a), palavras(b)
-    if not pa or not pb:
-        return False
-    comum = len(pa & pb)
-    return comum >= PALAVRAS_EM_COMUM and comum * 2 >= min(len(pa), len(pb))
+    return len(pa & pb) >= max(PALAVRAS_EM_COMUM, PARTE_DO_OBJETO * min(len(pa), len(pb)))
 
 
 def valores_parecidos(a: float | None, b: float | None) -> bool:
@@ -160,33 +163,55 @@ def valores_parecidos(a: float | None, b: float | None) -> bool:
     return abs(a - b) <= TOLERANCIA_DE_VALOR * maior if maior else True
 
 
+def _quem_fornece(linha: Mapping[str, Any]) -> str:
+    """O que identifica o fornecedor da linha: a raiz do CNPJ (os 8 primeiros dígitos, iguais na matriz e nas filiais)
+    ou, no CPF, o documento inteiro. Vazio quando a linha veio sem fornecedor."""
+    documento = linha.get("fornecedor_cnpj") or ""
+    return documento[:8] if len(documento) == 14 else documento
+
+
+def mesmo_fornecedor(contrato: Mapping[str, Any], candidato: Mapping[str, Any]) -> bool | None:
+    """Se os dois lados têm o mesmo fornecedor, com matriz e filial valendo como o mesmo. Nulo quando um dos lados veio
+    sem fornecedor."""
+    do_contrato, do_candidato = _quem_fornece(contrato), _quem_fornece(candidato)
+    return do_contrato == do_candidato if do_contrato and do_candidato else None
+
+
 def casar(contrato: Mapping[str, Any], candidatos: Sequence[Mapping[str, Any]]) -> tuple[str, str] | None:
     """A chave do candidato que é a cópia do contrato, e a régua que casou. O contrato e os candidatos trazem os campos
-    da tabela comum (assinada_em, valor_final, objeto), e os candidatos já são do mesmo CNPJ. A régua A (mesmo_valor)
-    vem antes da régua B (mesmo_objeto), e dentro de cada uma vale a assinatura mais próxima."""
+    da tabela comum (fornecedor_cnpj, assinada_em, valor_final, objeto), e os candidatos já são do mesmo CNPJ de órgão.
+
+    O contrato de outro fornecedor é outro contrato, e sai antes das réguas (15/12/2026: 33 dos 319 suspeitos ligados
+    apontavam para o contrato de outro fornecedor, que só tinha o valor ou o texto parecido). Quando um dos lados veio
+    sem fornecedor, o valor só liga junto com o objeto.
+
+    A régua A (mesmo_valor) vem antes da régua B (mesmo_objeto), e nas duas vale a assinatura mais próxima. No empate
+    de dia, a régua A fica com o valor mais próximo, depois com o texto de mais palavras em comum, e por fim com a
+    menor chave, para a mesma entrada dar sempre a mesma cópia. A régua B não desempata: dois contratos do mesmo
+    fornecedor, do mesmo dia e com o mesmo texto-padrão deixam dúvida, e na dúvida o resultado é não achar."""
     assinatura = _data_iso(contrato.get("assinada_em"))
     if assinatura is None:
         return None
-    perto = []
+    valor, texto = contrato.get("valor_final"), palavras(contrato.get("objeto"))
+    pelo_valor, pelo_objeto = [], []
     for c in candidatos:
-        data = _data_iso(c.get("assinada_em"))
-        if data is None:
+        data, fornecedor = _data_iso(c.get("assinada_em")), mesmo_fornecedor(contrato, c)
+        dias = DIAS_DE_TOLERANCIA + 1 if data is None else abs((data - assinatura).days)
+        if dias > DIAS_DE_TOLERANCIA or fornecedor is False:
             continue
-        dias = abs((data - assinatura).days)
-        if dias <= DIAS_DE_TOLERANCIA:
-            perto.append((dias, c))
-    perto.sort(key=lambda item: item[0])
-    for dias, c in perto:
-        if valores_parecidos(contrato.get("valor_final"), c.get("valor_final")):
-            return str(c["chave_origem"]), "mesmo_valor"
-    for dias, c in perto:
-        if objetos_parecidos(contrato.get("objeto"), c.get("objeto")):
-            return str(c["chave_origem"]), "mesmo_objeto"
-    return None
+        chave, texto_parecido = str(c["chave_origem"]), objetos_parecidos(contrato.get("objeto"), c.get("objeto"))
+        if valores_parecidos(valor, c.get("valor_final")) and (fornecedor or texto_parecido):
+            distancia = abs(float(valor) - float(c["valor_final"]))
+            pelo_valor.append((dias, distancia, -len(texto & palavras(c.get("objeto"))), chave))
+        elif fornecedor and texto_parecido:
+            pelo_objeto.append((dias, chave))
+    if pelo_valor:
+        return min(pelo_valor)[-1], "mesmo_valor"
+    do_dia_mais_proximo = [chave for dias, chave in pelo_objeto if dias == min(pelo_objeto)[0]]
+    return (do_dia_mais_proximo[0], "mesmo_objeto") if len(do_dia_mais_proximo) == 1 else None
 
 
-# O contrato que chegou sem o CNPJ do órgão (15/12/2026). Palavras do Ramon, 15/12/2026 às 11:53:49: "contrato único é
-# contado uma vez só, independente da fonte."
+# O contrato que chegou sem o CNPJ do órgão (15/12/2026).
 
 
 def tem_os_campos_sem_cnpj(contrato: Mapping[str, Any]) -> bool:
@@ -223,8 +248,8 @@ def casar_sem_cnpj(contrato: Mapping[str, Any], candidatos: Sequence[Mapping[str
 
     O valor liga quando os dois lados publicaram um valor e ele é igual até 1%. Se o valor bate em contratos de dois
     órgãos, há dúvida e o contrato não é ligado. O objeto só liga o contrato que é o único daquele fornecedor com
-    aquele órgão na janela, com a assinatura a até DIAS_DO_OBJETO_SEM_CNPJ dias e PARTE_DO_OBJETO_SEM_CNPJ do texto
-    mais curto em comum. Na dúvida o resultado é não achar, porque ligar o contrato errado tira um contrato da conta."""
+    aquele órgão na janela, com a assinatura a até DIAS_DO_OBJETO_SEM_CNPJ dias. Na dúvida o resultado é não achar,
+    porque ligar o contrato errado tira um contrato da conta."""
     assinatura = _data_iso(contrato.get("assinada_em"))
     if assinatura is None:
         return None
@@ -241,10 +266,9 @@ def casar_sem_cnpj(contrato: Mapping[str, Any], candidatos: Sequence[Mapping[str
     if pelo_valor:
         um_orgao_so = len({c.get("cnpj_orgao") for _, _, c in pelo_valor}) == 1
         return (pelo_valor[0][1], "mesmo_valor") if um_orgao_so else None
-    if 1 <= len(perto) <= CANDIDATOS_DO_OBJETO_SEM_CNPJ and perto[0][0] <= DIAS_DO_OBJETO_SEM_CNPJ:
-        a, b = palavras(contrato.get("objeto")), palavras(perto[0][2].get("objeto"))
-        if len(a & b) >= max(PALAVRAS_EM_COMUM, PARTE_DO_OBJETO_SEM_CNPJ * min(len(a), len(b))):
-            return perto[0][1], "mesmo_objeto"
+    if (1 <= len(perto) <= CANDIDATOS_DO_OBJETO_SEM_CNPJ and perto[0][0] <= DIAS_DO_OBJETO_SEM_CNPJ
+            and objetos_parecidos(contrato.get("objeto"), perto[0][2].get("objeto"))):
+        return perto[0][1], "mesmo_objeto"
     return None
 
 
@@ -262,9 +286,6 @@ def _sem_resultado(linha: str) -> str:
             "AND v.outra_fonte = %(outra_fonte)s::text)")
 
 
-# O contrato da linha `m` já saiu como orgao_sem_cnpj para o par. É o filtro da chamada com refazer_sem_cnpj.
-_SAIU_SEM_CNPJ = (f"EXISTS (SELECT 1 FROM {_T} v WHERE v.fonte = m.fonte AND v.chave_origem = m.chave_origem "
-                  f"AND v.outra_fonte = %(outra_fonte)s::text AND v.resultado = '{contrato_entre_fontes.ORGAO_SEM_CNPJ}')")
 # O contrato da linha `m` saiu como nao_tem para o par antes da hora antes_de (a hora gravada tem formato e fuso fixos).
 _NAO_TEM_DE_ANTES = (f"EXISTS (SELECT 1 FROM {_T} v WHERE v.fonte = m.fonte AND v.chave_origem = m.chave_origem "
                      f"AND v.outra_fonte = %(outra_fonte)s::text AND v.resultado = '{contrato_entre_fontes.NAO_TEM}' "
@@ -276,6 +297,23 @@ _SUSPEITOS = (
     "WHERE m.fonte = %(fonte)s::text AND m.chave_origem > %(depois_de)s::text {filtro}) s "
     "JOIN publicacao p ON p.fonte = %(fonte)s::text AND p.chave_origem = s.chave_origem "
     "WHERE p.etapa = 'contrato' ORDER BY p.chave_origem LIMIT %(limite)s::integer"
+)
+# Os contratos da fonte que já saíram com um resultado para o par, na ordem da chave, para só eles serem refeitos. Entra
+# o contrato que é suspeito e também o que tem a cópia suspeita, porque a ligação é lida nos dois sentidos: o suspeito
+# da outra fonte usa a data de fim do contrato que está ligado a ele (contato/situacao.py). O limite fica dentro da
+# lista das chaves: com ele do lado de fora o banco anda pela publicacao inteira da fonte e passa do teto do comando
+# (medido na nuvem em 15/12/2026: cortado aos 12 s de um jeito, e 1,1 s do outro).
+_COM_O_RESULTADO = (
+    f"SELECT {_CAMPOS_DO_CONTRATO} FROM (SELECT achados.chave_origem FROM ("
+    f"SELECT v.chave_origem FROM contrato_potencial m JOIN {_T} v "
+    "ON v.fonte = m.fonte AND v.chave_origem = m.chave_origem AND v.outra_fonte = %(outra_fonte)s::text "
+    "WHERE m.fonte = %(fonte)s::text AND v.chave_origem > %(depois_de)s::text AND v.resultado = %(resultado)s::text "
+    f"UNION SELECT v.chave_origem FROM contrato_potencial m JOIN {_T} v "
+    "ON v.outra_fonte = m.fonte AND v.chave_origem_na_outra_fonte = m.chave_origem AND v.fonte = %(fonte)s::text "
+    "WHERE m.fonte = %(outra_fonte)s::text AND v.chave_origem > %(depois_de)s::text "
+    "AND v.resultado = %(resultado)s::text) achados ORDER BY achados.chave_origem LIMIT %(limite)s::integer) s "
+    "JOIN publicacao p ON p.fonte = %(fonte)s::text AND p.chave_origem = s.chave_origem "
+    "WHERE p.etapa = 'contrato' ORDER BY p.chave_origem"
 )
 _SUSPEITOS_POR_COMPARAR = (
     "SELECT COUNT(DISTINCT m.chave_origem) FROM contrato_potencial m "
@@ -295,7 +333,7 @@ _JANELA = (
 # com o valor no texto o banco consegue usar o índice parcial dos contratos daquela fonte por órgão e assinatura (o da
 # migração 0020 serve o Portal), o que ele não faz quando a fonte chega como parâmetro de um comando preparado.
 _CANDIDATOS = (
-    "SELECT c.chave_origem, c.cnpj_orgao, c.assinada_em, c.valor_final, c.objeto "
+    "SELECT c.chave_origem, c.cnpj_orgao, c.fornecedor_cnpj, c.assinada_em, c.valor_final, c.objeto "
     "FROM unnest(%(cnpjs)s::text[], %(de)s::text[], %(ate)s::text[]) AS j(cnpj, de, ate) "
     "JOIN publicacao c ON c.cnpj_orgao = j.cnpj AND c.assinada_em >= j.de AND c.assinada_em <= j.ate "
     "WHERE c.fonte = {outra_fonte} AND c.etapa = 'contrato'"
@@ -378,21 +416,21 @@ def _contagem_vazia() -> dict:
 
 
 def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str, limite: int,
-                    depois_de: str | None, so_suspeitos: bool, refazer: bool, refazer_sem_cnpj: bool,
+                    depois_de: str | None, so_suspeitos: bool, refazer: bool, refazer_resultado: str | None,
                     de_novo: bool = False) -> dict:
     """Uma fatia de um par. Com limite zero só conta os suspeitos que faltam. Com de_novo a fila é a dos suspeitos que
     saíram como nao_tem há mais de DIAS_ATE_PROCURAR_DE_NOVO dias, e não conta os que faltam."""
     antes_de = dt.datetime.now(db.FUSO) - dt.timedelta(days=DIAS_ATE_PROCURAR_DE_NOVO)
     valores = {"fonte": fonte, "outra_fonte": outra_fonte, "depois_de": depois_de or "", "limite": limite,
-               "antes_de": antes_de.isoformat(timespec="seconds")}
+               "antes_de": antes_de.isoformat(timespec="seconds"), "resultado": refazer_resultado}
     contagem = _contagem_vazia()
-    refazer = refazer or refazer_sem_cnpj
+    refazer = refazer or refazer_resultado is not None
     com_posicao = refazer or not so_suspeitos  # a chamada anda por posição (depois_de) e devolve proxima
     fila: list[tuple[dict, bool, bool]] = []    # (o contrato, veio da leitura por posição, pular sem comparar)
     cheia = False
     if limite > 0 and refazer:
-        filtro = "AND " + _SAIU_SEM_CNPJ if refazer_sem_cnpj else ""
-        lidos = tempo.ler(_SUSPEITOS.format(filtro=filtro) if so_suspeitos else _JANELA, valores)
+        todos = _SUSPEITOS.format(filtro="") if so_suspeitos else _JANELA
+        lidos = tempo.ler(_COM_O_RESULTADO if refazer_resultado is not None else todos, valores)
         fila = [(contrato, True, False) for contrato in lidos]
         cheia = len(lidos) == limite
     elif limite > 0:
@@ -481,7 +519,7 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
 
 
 def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, limite: Any = None,
-             depois_de: Any = None, so_suspeitos: Any = True, refazer: Any = False, refazer_sem_cnpj: Any = False,
+             depois_de: Any = None, so_suspeitos: Any = True, refazer: Any = False, refazer_resultado: Any = None,
              relogio=time.monotonic) -> dict:
     """Compara uma fatia de contratos de uma fonte com os contratos da outra fonte do par e grava o resultado de cada
     um na tabela da comparação.
@@ -496,9 +534,10 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
     resultado, e proxima volta nula. Com so_suspeitos = false os suspeitos continuam na frente, e a fatia é completada
     com o resto dos contratos da fonte depois de depois_de: proxima é a posição da chamada seguinte, ou nula quando o
     resto acabou. Com refazer = true a fatia anda por posição e compara de novo o contrato que já tem resultado. Com
-    refazer_sem_cnpj = true ela anda do mesmo jeito, só pelos suspeitos que já saíram como orgao_sem_cnpj: o que ganha
-    outro resultado sai desse grupo, e repetir a rodada não grava linha a mais. depois_de, so_suspeitos = false, refazer
-    e refazer_sem_cnpj pedem o par.
+    refazer_resultado (tem, nao_tem ou orgao_sem_cnpj) ela anda do mesmo jeito, só pelos contratos que já saíram com
+    aquele resultado e que são suspeitos ou têm a cópia suspeita. O resultado novo entra no lugar do antigo: a ligação
+    que a régua de hoje recusa sai, e a que muda de cópia é trocada. Repetir a rodada não grava linha a mais. depois_de,
+    so_suspeitos = false, refazer e refazer_resultado pedem o par.
 
     Devolve as contagens somadas, suspeitos_por_comparar (nulo quando a contagem não coube no tempo), proxima e
     por_par, com as mesmas contagens de cada par. O teto de cada comando volta ao padrão da sessão no fim, mesmo
@@ -511,13 +550,15 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
         raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_POR_CHAMADA}")
     if depois_de is not None and not isinstance(depois_de, str):
         raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
-    if not all(isinstance(valor, bool) for valor in (so_suspeitos, refazer, refazer_sem_cnpj)):
-        raise PedidoInvalido("so_suspeitos, refazer e refazer_sem_cnpj têm de ser true ou false")
-    if refazer_sem_cnpj and (refazer or not so_suspeitos):
-        raise PedidoInvalido("refazer_sem_cnpj anda só pelos suspeitos, e não se junta com refazer nem com o resto")
+    if not all(isinstance(valor, bool) for valor in (so_suspeitos, refazer)):
+        raise PedidoInvalido("so_suspeitos e refazer têm de ser true ou false")
+    if refazer_resultado is not None and refazer_resultado not in contrato_entre_fontes.RESULTADOS:
+        raise PedidoInvalido(f"refazer_resultado tem de ser um destes: {', '.join(contrato_entre_fontes.RESULTADOS)}")
+    if refazer_resultado is not None and (refazer or not so_suspeitos):
+        raise PedidoInvalido("refazer_resultado não se junta com refazer nem com so_suspeitos = false")
     if fonte is None:
-        if depois_de is not None or not so_suspeitos or refazer or refazer_sem_cnpj:
-            raise PedidoInvalido("depois_de, so_suspeitos = false, refazer e refazer_sem_cnpj pedem fonte e outra_fonte")
+        if depois_de is not None or not so_suspeitos or refazer or refazer_resultado is not None:
+            raise PedidoInvalido("depois_de, so_suspeitos = false, refazer e refazer_resultado pedem o par")
         escolhidos = list(PARES)
     elif (fonte, outra_fonte) not in PARES:
         raise PedidoInvalido(f"o par {fonte!r} e {outra_fonte!r} não está na lista de pares da comparação")
@@ -529,13 +570,13 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
     try:
         for a_fonte, a_outra in escolhidos:
             do_par = _comparar_o_par(con, tempo, a_fonte, a_outra, max(resta, 0), depois_de, so_suspeitos, refazer,
-                                     refazer_sem_cnpj)
+                                     refazer_resultado)
             resta -= do_par["comparadas"] + do_par["ficaram_para_a_proxima"]
             por_par.append(do_par)
         for do_par in por_par if fonte is None else ():  # o relógio: depois dos suspeitos novos de todos os pares
             if resta > 0 and tempo.gasto() < SEM_BUSCA_NOVA_DEPOIS_DE_S:
                 outra_vez = _comparar_o_par(con, tempo, do_par["fonte"], do_par["outra_fonte"], resta, None, True, False,
-                                            False, de_novo=True)
+                                            None, de_novo=True)
                 resta -= outra_vez["comparadas"] + outra_vez["ficaram_para_a_proxima"]
                 do_par.update({campo: do_par[campo] + outra_vez[campo] for campo in _contagem_vazia()})
     finally:

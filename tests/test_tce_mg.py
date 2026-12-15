@@ -148,11 +148,13 @@ def test_recusa_a_linha_e_a_cidade_fora_da_regra(banco_url):
         con.close()
 
 
-def _publicacao(con, chave, cnpj, assinada_em, valor, objeto):
+def _publicacao(con, chave, cnpj, assinada_em, valor, objeto, fornecedor_cnpj="42562174000198"):
+    """Um contrato do Portal. O fornecedor padrão é o do contrato 4026477 do arquivo de exemplo."""
     con.execute(
-        "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, valor_final, assinada_em, cancelada, "
-        "lido_em, atualizado_em) VALUES ('pncp', %s, 'contrato', %s, 'ORGAO', %s, %s, %s, 0, %s, %s)",
-        (chave, cnpj, objeto, valor, assinada_em, db.agora_iso(), db.agora_iso()),
+        "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, fornecedor_cnpj, objeto, valor_final, "
+        "assinada_em, cancelada, lido_em, atualizado_em) "
+        "VALUES ('pncp', %s, 'contrato', %s, 'ORGAO', %s, %s, %s, %s, 0, %s, %s)",
+        (chave, cnpj, fornecedor_cnpj, objeto, valor, assinada_em, db.agora_iso(), db.agora_iso()),
     )
 
 
@@ -167,9 +169,11 @@ def test_o_par_do_tribunal_com_o_portal_e_comparado_pela_peca_unica_e_a_tabela_d
         with db.escrever(con):
             _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
             _publicacao(con, "B-objeto", CNPJ_PREFEITURA, "2026-04-30", 999.0,
-                        "Aquisição de kits escolares conforme edital para os alunos da rede municipal")
-            _publicacao(con, "longe", CNPJ_PREFEITURA, "2026-04-10", 100000.0, "SHOW")
-            _publicacao(con, "outro-orgao", "99999999000199", "2026-07-13", 246312.5, "MAO DE OBRA MECANICA")
+                        "Aquisição de kits escolares conforme edital para os alunos da rede municipal",
+                         "60720082000170")
+            _publicacao(con, "longe", CNPJ_PREFEITURA, "2026-04-10", 100000.0, "SHOW", "44420116000155")
+            _publicacao(con, "outro-orgao", "99999999000199", "2026-07-13", 246312.5, "MAO DE OBRA MECANICA",
+                         "24736387000107")
         par = {"fonte": tce_mg.FONTE, "outra_fonte": tce_mg.FONTE_DO_PORTAL}
         # Nenhum contrato do recorte é suspeito de produto nosso, e sem pedir o resto nada é comparado.
         assert banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {**par, "limite": 10})["comparadas"] == 0
@@ -219,7 +223,7 @@ def test_a_linha_de_comando_refaz_so_os_suspeitos_que_sairam_como_orgao_sem_cnpj
                 "AND chave_origem = '3822422'", (CNPJ_CAMARA,))
         for comparadas in (1, 0):  # repetir não compara ninguém de novo
             capsys.readouterr()
-            assert tce_mg.main(["comparar", "--banco", banco_url, "--refazer-sem-cnpj"]) == 0
+            assert tce_mg.main(["comparar", "--banco", banco_url, "--refazer-resultado", "orgao_sem_cnpj"]) == 0
             resumo = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
             assert (resumo["comparadas"], resumo["tem"], resumo["proxima"], resumo["parou_por"]) == (
                 comparadas, comparadas, None, None)
@@ -227,9 +231,9 @@ def test_a_linha_de_comando_refaz_so_os_suspeitos_que_sairam_como_orgao_sem_cnpj
             assert ligacoes["3822422"] == ("tce_mg", "pncp", "tem", "da-camara", "mesmo_valor")
             assert ligacoes["3980434"] == ("tce_mg", "pncp", "nao_tem", None, None) and len(ligacoes) == 2
         with pytest.raises(tce_mg.PedidoInvalido):
-            tce_mg.comparar(tce_mg.DestinoBanco(con), com_o_resto=True, refazer_sem_cnpj=True)
+            tce_mg.comparar(tce_mg.DestinoBanco(con), com_o_resto=True, refazer_resultado="tem")
         with pytest.raises(SystemExit):
-            tce_mg.main(["comparar", "--banco", banco_url, "--refazer-sem-cnpj", "--com-o-resto"])
+            tce_mg.main(["comparar", "--banco", banco_url, "--refazer-resultado", "tem", "--com-o-resto"])
     finally:
         con.close()
 

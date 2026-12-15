@@ -1,10 +1,22 @@
 ## Sem tag, 15/12/2026 (branch contrato-de-orgao-sem-cnpj-2026-12-15)
 
-**O contrato que chegou sem o CNPJ do órgão também é procurado na outra fonte, e o relógio da comparação volta a rodar.**
+**O contrato de outro fornecedor não é mais ligado como cópia, o contrato que chegou sem o CNPJ do órgão também é
+procurado na outra fonte, e o relógio da comparação volta a rodar.**
 Palavras do Ramon, 15/12/2026 às 11:53:49: "contrato único é contado uma vez só, independente da fonte." e, sobre o
 contrato sem CNPJ, "como é que a gente faz essa ligação? Para deduplicar e todas as outras comparações?". Sobre o
 relógio, no mesmo dia: "ligar".
 
+- A procura pelo CNPJ do órgão (`casar`, em `contato/comparacao_entre_fontes.py`) recusa o contrato de outro fornecedor,
+  para qualquer par de fontes. A matriz e a filial valem como o mesmo fornecedor (a raiz do CNPJ). Quando um dos lados
+  veio sem fornecedor, o valor e o objeto têm de bater juntos. O objeto sozinho passa a pedir 80% das palavras do texto
+  mais curto (antes era metade), e não liga quando dois contratos do mesmo fornecedor, do mesmo dia, têm o texto-padrão.
+  No empate de dia vale o valor mais próximo, depois o texto com mais palavras em comum, depois a menor chave.
+- A medição, só com leitura, sobre os 319 suspeitos ligados até 15/12/2026: 286 continuam ligados e 33 perdem a ligação.
+  Dos 286, 282 ficam com a mesma cópia, 3 passam para a cópia certa (3760389, 3967087 e 4054112) e 1 (4003471) passa para
+  a outra linha do mesmo contrato, que o Portal publicou duas vezes. Os 33 foram lidos, e nenhum era par certo: 32
+  apontavam para outro fornecedor, e o 3859859, de Janaúba, para uma linha do Portal que veio sem fornecedor.
+- Há mais 81 ligações em que só a linha do Portal é suspeita, e 20 delas também são recusadas. Elas contam porque o
+  suspeito do Portal usa a data de fim do contrato ligado a ele.
 - O contrato de órgão sem CNPJ é procurado, para qualquer par de fontes, na mesma cidade e no mesmo fornecedor, com a
   assinatura a até 31 dias (`casar_sem_cnpj`, em `contato/comparacao_entre_fontes.py`). Ele só é ligado quando o nome do
   órgão concorda nos dois lados e o valor é igual até 1%. O objeto liga sem o valor só quando o fornecedor tem um
@@ -16,8 +28,10 @@ relógio, no mesmo dia: "ligar".
 - O controle: em 719 suspeitos com CNPJ conhecido, a regra sem CNPJ ligou 280, todos no órgão certo.
 - O resultado `orgao_sem_cnpj` agora quer dizer que o contrato também veio sem a cidade, o fornecedor ou a data, e não
   foi procurado. O que foi procurado e não achado sai como `nao_tem`. Os dois continuam indo ao modelo.
-- `python -m contato.tce_mg comparar --refazer-sem-cnpj` (na operação, `refazer_sem_cnpj` verdadeiro) compara de novo só
-  os suspeitos que já saíram como `orgao_sem_cnpj`, por posição. Repetir não cria linha.
+- `python -m contato.tce_mg comparar --refazer-resultado tem` (na operação, `refazer_resultado`) compara de novo só os
+  contratos que já saíram com aquele resultado e que são suspeitos ou têm a cópia suspeita, por posição. A ligação errada
+  sai ou é trocada na mesma linha, e repetir não cria linha. Com `orgao_sem_cnpj`, ele refaz os 294 que saíram sem busca.
+  Os dois comandos e o resultado esperado de cada um estão em `docs/runbook.md`.
 - A migração 0026 cria o índice `idx_publicacao_contrato_por_cidade_fornecedor_e_assinatura`, que serve qualquer fonte
   procurada. A montagem segura a gravação na `publicacao` enquanto dura, e por isso o deploy sai logo depois de uma
   rodada da coleta.
