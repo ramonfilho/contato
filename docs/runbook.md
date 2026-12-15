@@ -742,13 +742,47 @@ A ordem depois do deploy:
 
 1. Marcar os contratos da fonte que já estavam na tabela (seção abaixo, `recalcular_marcas`). Essa passada não chama o
    modelo.
-2. Ligar o relógio da comparação da fonte. No tribunal de Minas é a variável `comparacao_tce_mg_ligada` do Terraform
-   (`carga_mapa/terraform/variables.tf`), desligada desde 13/12/2026. Enquanto ele não rodar, o contrato sem resultado
-   fica em `esperam_a_comparacao` e não gasta leitura.
+2. Comparar os suspeitos da fonte, à mão, pela peça única (`contato/comparacao_entre_fontes.py`). O contrato de
+   fonte que está na lista `PARES` fica em `esperam_a_comparacao`, sem gastar leitura, até ter o resultado dele. O
+   roteiro está na seção "Comparar os suspeitos de uma fonte com a outra fonte do par", logo abaixo. O relógio da
+   comparação (`comparacao_tce_mg_ligada`, em `carga_mapa/terraform/variables.tf`) continua desligado desde
+   13/12/2026, e ligar é decisão do Ramon.
 3. A leitura diária do modelo barato segue sozinha e lê só o contrato já comparado e que não é repetido.
 
 A prova na nuvem: `classificacoes.sem_resposta` sem argumentos mostra `fora_da_fila.repetidos` maior que zero depois da
 comparação, e a soma de `sem_resposta.pares` com os três campos dá o total de pares marcados sem resposta.
+
+## Comparar os suspeitos de uma fonte com a outra fonte do par
+
+Desde 15/12/2026 a comparação entre fontes é uma peça só (`contato/comparacao_entre_fontes.py`), e a fila dela traz
+primeiro o contrato suspeito de produto nosso, que é o que a busca por palavras gravou em `contrato_potencial`. O
+primeiro par é o arquivo do Tribunal de Contas de Minas (`tce_mg`) procurado no Portal (`pncp`).
+
+Antes: o deploy desta entrega e da conferência de vencimento com qualquer fonte, e o passo 1 da seção acima, porque o
+suspeito do tribunal só existe em `contrato_potencial` depois da passada da busca por palavras.
+
+1. Rodar, com uma chamada de cada vez:
+
+```bash
+python -m contato.tce_mg comparar --perfil agentes --limite 200 --pausa 2 --teto-da-fatia 8
+```
+
+   Cada chamada compara até 200 suspeitos sem resultado. A conta para o primeiro tribunal: 3.171 suspeitos ÷ 200 por
+   chamada = 15,9, que arredonda para 16 chamadas. Com 2 s de pausa e até 13 s por chamada, são até 4 minutos de
+   relógio, mais os 3 minutos em que o comando espera cada rodada da coleta do Portal. O suspeito que já tem resultado
+   não entra de novo, e com todos comparados a primeira chamada volta com zero. O comando para na fatia com erro, na
+   fatia acima de 8 segundos ou na fatia que não comparou nenhum contrato, e diz o motivo em `parou_por`. Rodar de
+   novo continua de onde parou, porque a fila é sempre "os suspeitos sem resultado".
+2. A primeira prova é o resumo do próprio comando: `suspeitos_por_comparar` igual a 0 e `parou_por` nulo.
+3. `python -m contato.tce_mg contar --perfil agentes` traz, em `comparacoes_entre_fontes`, o par `tce_mg` e `pncp` com
+   os três resultados: `tem` (a cópia apontada), `nao_tem` e `orgao_sem_cnpj`.
+4. `classificacoes.sem_resposta` sem argumentos traz `fora_da_fila.esperam_a_comparacao` igual a 0. Antes da
+   comparação esse campo tem o total dos pares de suspeito e produto do tribunal.
+5. `situacao_do_orgao.contratos_por_fonte` mostra a linha da fonte `tce_mg` ao lado da do Portal.
+
+O resto do arquivo (os contratos que não são suspeitos) só é comparado com `--com-o-resto`, e comparar ou não é
+decisão do Ramon, ainda aberta. O resultado `nao_tem` gravado em 12 e 13/12/2026 pode estar vencido, porque o Portal
+recebeu contratos depois, e a operação aceita `refazer` verdadeiro, com o par e a posição, para comparar de novo.
 
 ## Marcar os contratos de uma fonte e acompanhar a fila do modelo
 

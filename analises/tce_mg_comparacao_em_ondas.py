@@ -3,7 +3,7 @@
 
 Por que existe: o caminho do repositório (python -m contato.tce_mg comparar) anda numa fila só, de 500 em 500, e os
 610.383 contratos da primeira carga pedem umas 1.221 chamadas em sequência. Este programa chama a mesma operação
-(contratos_do_tribunal.comparar_com_o_portal da função contato-venda-banco, com o perfil agentes) em várias faixas
+(desde 15/12/2026 contratos.comparar_entre_fontes da função contato-venda-banco, com o perfil agentes) em várias faixas
 da chave ao mesmo tempo, e cada onda fica abaixo de três minutos. A conta tem 10 execuções simultâneas de função para
 tudo (o laço do Portal inclusive): com 16 chamadas ao mesmo tempo, 124 de 380 voltaram com TooManyRequests em
 12/12, então --simultaneas segura quantas chamadas saem juntas.
@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tce_mg_carga_em_ondas import Funcao  # noqa: E402
 
-from contato import tce_mg, um_lote_por_vez  # noqa: E402
+from contato import contrato_entre_fontes, tce_mg, um_lote_por_vez  # noqa: E402
 
 MENOR_LIMITE = 100
 
@@ -76,8 +76,8 @@ def main(argv: list[str] | None = None) -> int:
     funcao = Funcao(args.perfil, args.regiao, args.funcao)
     trava = threading.Lock()
     vaga = threading.Semaphore(max(1, args.simultaneas))
-    soma = {"chamadas": 0, "falhas": 0, "comparadas": 0, **{r: 0 for r in tce_mg.RESULTADOS},
-            **{r: 0 for r in tce_mg.REGRAS}}
+    soma = {"chamadas": 0, "falhas": 0, "comparadas": 0, **{r: 0 for r in contrato_entre_fontes.RESULTADOS},
+            **{r: 0 for r in contrato_entre_fontes.REGRAS}}
     erros: list[str] = []
     segundos: list[float] = []
 
@@ -88,8 +88,12 @@ def main(argv: list[str] | None = None) -> int:
                     return
                 antes = time.monotonic()
                 try:
-                    r = funcao.pedir("contratos_do_tribunal.comparar_com_o_portal",
-                                     {"depois_de": faixa["depois_de"], "limite": faixa["limite"]})
+                    # Desde 15/12/2026 a operação é a da peça única (contato/comparacao_entre_fontes.py), chamada
+                    # com o par do Tribunal e do Portal e com o resto do arquivo, pela posição de cada faixa.
+                    r = funcao.pedir(tce_mg.OPERACAO_DA_COMPARACAO,
+                                     {"fonte": tce_mg.FONTE, "outra_fonte": tce_mg.FONTE_DO_PORTAL,
+                                      "so_suspeitos": False, "depois_de": faixa["depois_de"],
+                                      "limite": faixa["limite"]})
                 except Exception as erro:  # noqa: BLE001 - tenta de novo, com metade do limite se foi o tempo
                     with trava:
                         soma["chamadas"] += 1
@@ -104,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             with trava:
                 soma["chamadas"] += 1
                 segundos.append(time.monotonic() - antes)
-                for chave in ("comparadas", *tce_mg.RESULTADOS, *tce_mg.REGRAS):
+                for chave in ("comparadas", *contrato_entre_fontes.RESULTADOS, *contrato_entre_fontes.REGRAS):
                     soma[chave] += int(r.get(chave, 0))
             proxima = r.get("proxima")
             if not proxima or proxima >= faixa["ate"]:

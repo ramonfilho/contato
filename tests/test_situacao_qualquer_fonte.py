@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from contato import classificacao_do_contrato, contrato_entre_fontes, db, publicacao, situacao
+from contato import classificacao_do_contrato, comparacao_entre_fontes, contrato_entre_fontes, db, publicacao, situacao
 from contato.lambdas import EventoInvalido, banco
 from tests.test_situacao import (AGORA, PARES, cnpj, com_a_lista, con, consultar, gravar_lido,  # noqa: F401 - fixtures
                                  pub)
@@ -252,20 +252,44 @@ def test_a_classificacao_propria_passa_na_frente_da_herdada(con):
     assert evidencia["classificacao_herdada_de_copia"] is False
 
 
-def test_o_contrato_de_fonte_que_se_compara_espera_a_comparacao_antes_de_ir_ao_modelo(con):
-    comparado = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
-    sem_comparacao = da_outra_fonte(12, 1, vigencia_fim="2027-12-31")
-    publicacao.gravar(con, [comparado, sem_comparacao])
-    for contrato in (comparado, sem_comparacao):
+def test_o_contrato_de_fonte_que_se_compara_espera_o_resultado_dele_antes_de_ir_ao_modelo(con, monkeypatch):
+    """Quem diz que a fonte se compara é a lista de pares da peça única, e o contrato só sai da espera com o resultado
+    DELE. Até 15/12/2026 a regra olhava se existia alguma linha da fonte na tabela da comparação: a fonte nova, antes
+    da primeira comparação, mandava todos os suspeitos direto ao modelo."""
+    primeiro = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    segundo = da_outra_fonte(12, 1, vigencia_fim="2027-12-31")
+    do_portal = pub(13, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [primeiro, segundo, do_portal])
+    for contrato in (primeiro, segundo):
         mudar(con, contrato, assinada_em="2026-01-10")
+    # A fonte fora da lista de pares não tem o que esperar.
+    assert (OUTRA_FONTE, "pncp") not in comparacao_entre_fontes.PARES
+    pares, fora = na_fila(con)
+    assert {do(primeiro), do(segundo), do(do_portal)} <= pares and fora["esperam_a_comparacao"] == 0
+    # A fonte entra na lista: os dois contratos esperam, mesmo sem nenhuma linha dela na tabela da comparação.
+    monkeypatch.setattr(comparacao_entre_fontes, "PARES", ((OUTRA_FONTE, "pncp"),))
+    assert con.execute("SELECT COUNT(*) FROM comparacao_do_contrato_com_outra_fonte").fetchone()[0] == 0
+    pares, fora = na_fila(con)
+    assert do(primeiro) not in pares and do(segundo) not in pares and fora["esperam_a_comparacao"] >= 2
+    assert do(do_portal) in pares  # o Portal é o lado procurado, e não espera
+    # O resultado de um contrato solta só ele.
+    comparar(con, primeiro, contrato_entre_fontes.NAO_TEM)
+    pares, fora = na_fila(con)
+    assert do(primeiro) in pares and do(segundo) not in pares and fora["esperam_a_comparacao"] >= 1
+    comparar(con, segundo, contrato_entre_fontes.NAO_TEM)
+    pares, fora = na_fila(con)
+    assert do(segundo) in pares and fora["esperam_a_comparacao"] == 0
+    # A fonte procurada em duas outras: o contrato espera o resultado dele nas duas.
+    monkeypatch.setattr(comparacao_entre_fontes, "PARES", ((OUTRA_FONTE, "pncp"), (OUTRA_FONTE, "portal_do_estado")))
+    pares, fora = na_fila(con)
+    assert do(primeiro) not in pares and do(segundo) not in pares and fora["esperam_a_comparacao"] >= 2
+    with db.escrever(con), con.cursor() as cursor:
+        contrato_entre_fontes.gravar(cursor, [{
+            "fonte": primeiro["fonte"], "chave_origem": primeiro["chave_origem"], "outra_fonte": "portal_do_estado",
+            "resultado": contrato_entre_fontes.NAO_TEM, "chave_origem_na_outra_fonte": None, "regra_que_casou": None,
+            "comparado_em": AGORA}])
     pares, _ = na_fila(con)
-    assert {do(comparado), do(sem_comparacao)} <= pares  # a fonte que ninguém comparou ainda não tem o que esperar
-    comparar(con, comparado, contrato_entre_fontes.NAO_TEM)
-    pares, fora = na_fila(con)
-    assert do(comparado) in pares and do(sem_comparacao) not in pares and fora["esperam_a_comparacao"] >= 1
-    comparar(con, sem_comparacao, contrato_entre_fontes.NAO_TEM)
-    pares, fora = na_fila(con)
-    assert do(sem_comparacao) in pares and fora["esperam_a_comparacao"] == 0
+    assert do(primeiro) in pares and do(segundo) not in pares
 
 
 def test_o_contrato_de_orgao_sem_cnpj_que_a_comparacao_nao_julga_vai_ao_modelo(con):

@@ -70,7 +70,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from contato import contrato_entre_fontes
+from contato import comparacao_entre_fontes, contrato_entre_fontes
 from contato import config, criterio_da_classificacao, db
 from contato.publicacao import PedidoInvalido
 
@@ -321,13 +321,18 @@ _REPETIDO = (
     "JOIN publicacao pk ON pk.fonte = k.fonte AND pk.chave_origem = k.chave_origem AND pk.etapa = 'contrato' "
     "JOIN contrato_potencial mk ON mk.fonte = k.fonte AND mk.chave_origem = k.chave_origem AND mk.produto = m.produto "
     f"WHERE (k.fonte, k.chave_origem) < (m.fonte, m.chave_origem) OR NOT {_sem_resposta_na_versao('mk')}))")
-# A comparação vem antes da classificação: o contrato de uma fonte que se compara com outra (a fonte tem linha na
-# tabela da comparação) espera o resultado dele antes de ir ao modelo. A fonte que ninguém compara do lado dela (hoje
-# o Portal, que é o lado procurado) segue como antes, porque não existe resultado a esperar.
+# A comparação vem antes da classificação: o contrato de uma fonte que se compara com outra espera o resultado DELE
+# antes de ir ao modelo. Quem diz que a fonte se compara é a lista de pares da peça única
+# (contato/comparacao_entre_fontes.py, PARES), que entra aqui como dois parâmetros alinhados, e não a tabela da
+# comparação. Até 15/12/2026 a regra olhava se existia alguma linha da fonte na tabela, e a fonte nova, antes da
+# primeira comparação, mandava todos os suspeitos dela direto ao modelo. O contrato espera enquanto faltar o resultado
+# dele em algum par da fonte dele, então a fonte procurada em duas outras só solta o contrato depois das duas buscas.
+# A fonte que não está na lista como fonte comparada (hoje o Portal, que é o lado procurado) segue como antes.
 _ESPERA_A_COMPARACAO = (
-    f"(p.etapa = 'contrato' AND EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v WHERE v.fonte = m.fonte) "
+    "(p.etapa = 'contrato' AND EXISTS (SELECT 1 FROM unnest(%(fontes_comparadas)s::text[], "
+    "%(fontes_procuradas)s::text[]) AS par(fonte, outra_fonte) WHERE par.fonte = m.fonte "
     f"AND NOT EXISTS (SELECT 1 FROM {contrato_entre_fontes.TABELA} v WHERE v.fonte = m.fonte "
-    "AND v.chave_origem = m.chave_origem))")
+    "AND v.chave_origem = m.chave_origem AND v.outra_fonte = par.outra_fonte)))")
 # O contrato que a comparação não consegue julgar. São dois casos, e a escolha de cada um mora só nas duas constantes
 # abaixo. True manda ler como contrato que não é repetido, e False segura o contrato fora da fila, sem gasto. Trocar o
 # valor não pede migração nem apaga nada.
@@ -376,8 +381,8 @@ def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, 
                  sem_data_de_assinatura_vai: bool | None = None) -> dict:
     """Uma página dos pares que o termo achou e que ainda não têm resposta com a versão vigente do critério.
 
-    O contrato repetido em outra fonte fica fora (vai só uma das cópias), o contrato de fonte que se compara espera a
-    comparação dele, e o que a comparação não julga segue as constantes O_ORGAO_SEM_CNPJ_VAI_AO_MODELO e
+    O contrato repetido em outra fonte fica fora (vai só uma das cópias), o contrato de fonte que está na lista de
+    pares da comparação espera o resultado dele em todos os pares da fonte, e o que a comparação não julga segue as constantes O_ORGAO_SEM_CNPJ_VAI_AO_MODELO e
     O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO. A primeira página diz em fora_da_fila quantos pares cada regra
     segurou.
 
@@ -392,7 +397,9 @@ def sem_resposta(con: db.Conexao, *, depois_de: Any = None, limite: Any = None, 
     else:
         raise PedidoInvalido("depois_de tem de ser a lista proxima da pagina anterior: fonte, chave_origem e produto")
     com_compra = criterio_da_classificacao.LE_A_COMPRA_EM_ANDAMENTO if com_compra is None else com_compra
+    fontes_comparadas, fontes_procuradas = comparacao_entre_fontes.colunas_dos_pares()
     valores = {"com_compra": bool(com_compra), "agora": agora or db.agora_iso(),
+               "fontes_comparadas": fontes_comparadas, "fontes_procuradas": fontes_procuradas,
                "versao": criterio_da_classificacao.VERSAO, "corte": OBJETO_PARA_O_MODELO, "fonte": cursor[0],
                "chave": cursor[1], "produto": cursor[2], "limite": limite,
                "orgao_sem_cnpj_vai": bool(O_ORGAO_SEM_CNPJ_VAI_AO_MODELO if orgao_sem_cnpj_vai is None
