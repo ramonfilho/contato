@@ -155,6 +155,18 @@ As vinte e quatro operações:
 43- contratos.contar_por_fonte: sem argumentos. Só lê: as linhas da publicacao por fonte e por etapa, e as
    comparações entre fontes por resultado (contato/contrato_entre_fontes.py, contar). É a prova de que os contratos
    de uma fonte chegaram à tabela comum.
+44- termos_do_contrato.gravar: {"termos": [...]}, até 500. Grava ou troca os aditivos e as rescisões de contrato de
+   qualquer fonte na tabela termo_do_contrato (migração 0024), com a fonte na linha, e na mesma transação liga cada
+   termo ao contrato dele que já está na publicacao: o fim pelos aditivos (a maior data), a contagem de aditivos, se
+   foi rescindido e a data da rescisão, com os termos de todos os anos (contato/termo_do_contrato.py, gravar). O termo
+   sem contrato na base fica gravado. O resultado é {"gravados": n, "aditivos": a, "rescisoes": r, "com_data": d,
+   "sem_contrato_na_hora": s, "contratos_ligados": c}.
+45- termos_do_contrato.contar: {"fonte": texto, "data_nova_depois_de": data}, os dois opcionais. Só lê: por fonte e
+   por tipo, quantos termos acham o contrato na publicacao, quantos não acham e quantos trazem data
+   (contato/termo_do_contrato.py, contar).
+46- contratos_do_tribunal.contar_termos: {"data_nova_depois_de": data}, opcional. Só lê: a contagem da operação 45
+   para a fonte do leitor do Tribunal e, dos aditivos com contrato, quantos o acham no pacote do mesmo ano e quantos
+   só no de outro ano (contato/tce_mg.py, contar_termos).
 """
 from __future__ import annotations
 
@@ -166,6 +178,7 @@ from contato import (
     __version__,
     cidades_do_consorcio,
     contrato_entre_fontes,
+    termo_do_contrato,
     classificacao_do_contrato,
     compra_aberta,
     config,
@@ -197,7 +210,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas", "classificacoes.com_resposta",
              "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte",
              "classificacoes.lidas_pelo_modelo_forte", "contratos_do_tribunal.levar_para_a_tabela_comum",
-             "contratos.contar_por_fonte")
+             "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
+             "contratos_do_tribunal.contar_termos")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -428,6 +442,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not set(argumentos) <= {"depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")
         return tce_mg.levar_para_a_tabela_comum(con, argumentos.get("depois_de"), argumentos.get("limite"))
+    if op == "termos_do_contrato.gravar":
+        if set(argumentos) != {"termos"}:
+            raise EventoInvalido("termos_do_contrato.gravar recebe so o campo termos")
+        return termo_do_contrato.gravar(con, argumentos["termos"])
+    if op == "termos_do_contrato.contar":
+        if not set(argumentos) <= {"fonte", "data_nova_depois_de"}:
+            raise EventoInvalido("termos_do_contrato.contar recebe so fonte e data_nova_depois_de, os dois opcionais")
+        return termo_do_contrato.contar(con, argumentos.get("fonte"), argumentos.get("data_nova_depois_de"))
+    if op == "contratos_do_tribunal.contar_termos":
+        if not set(argumentos) <= {"data_nova_depois_de"}:
+            raise EventoInvalido("contratos_do_tribunal.contar_termos recebe so data_nova_depois_de, opcional")
+        return tce_mg.contar_termos(con, argumentos.get("data_nova_depois_de"))
     _sem_argumentos(op, argumentos)
     if op == "contratos.contar_por_fonte":
         return contrato_entre_fontes.contar(con)

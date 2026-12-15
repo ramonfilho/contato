@@ -432,6 +432,7 @@ As compras do PNCP lidas de 16/11 a 10/12/2026 ficam aqui, com a etapa `compra`.
 | `fim_da_vigencia_nos_aditivos` | TEXT | O fim de vigência mais distante entre os aditivos do contrato | `2027-12-31` | data, ou vazio quando nenhum aditivo traz data |
 | `aditivos` | INTEGER | Quantos termos a fonte listou para o contrato (aditivo, apostilamento e rescisão) | `1` | número inteiro de zero para cima, ou vazio no contrato nunca relido |
 | `rescindido` | INTEGER | Se a fonte lista um termo de rescisão do contrato | `0` | `0` (não) ou `1` (sim), ou vazio no contrato nunca relido |
+| `rescindido_em` | TEXT | A data da rescisão do contrato, escrita pela ligação dos termos (`termo_do_contrato`) | `2026-09-15` | data, ou vazio no contrato sem termo de rescisão com data |
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, poder, unidade_codigo, unidade, uf, ibge,
@@ -446,7 +447,9 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
         '2026-12-08T10:15:04-03:00');
 ```
 
-**A conferência de prorrogação mora aqui desde a migração 0013 (11/12/2026).** As 5 últimas colunas da tabela guardam o que a releitura de um contrato na fonte achou: `conferida_em`, `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`. Antes elas ficavam numa tabela separada, com a mesma chave, apagada pela mesma migração. Quem grava é a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`), chamada uma vez por dia por `carga_mapa/prorrogacao.py`, e a segunda conferência do mesmo contrato troca a primeira. O leitor da lista (`publicacoes.gravar`) atualiza só as colunas dele e não toca nestas 5. Quem lê são a fila do que reler (`prorrogacoes.a_conferir`) e a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `vigencia_fim` e as duas datas da conferência.
+**Os termos de qualquer fonte desde a migração 0024 (15/12/2026).** O aditivo e a rescisão que o leitor de uma fonte entrega ficam na tabela `termo_do_contrato`, com a fonte na linha. A cada gravação de termo ou de contrato, a ligação (`contato/termo_do_contrato.py`, `ligar`) refaz quatro colunas daqui com os termos de todos os anos: `fim_da_vigencia_nos_aditivos` (a maior data nova de fim, sem teto), `aditivos` (quantos aditivos), `rescindido` e `rescindido_em` (a primeira data de rescisão). O contrato que nenhum termo cita fica como está, e por isso a conferência de prorrogação do Portal, que escreve as mesmas colunas pela releitura, continua valendo para a fonte dela.
+
+**A conferência de prorrogação mora aqui desde a migração 0013 (11/12/2026).** Cinco colunas da tabela guardam o que a releitura de um contrato na fonte achou: `conferida_em`, `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`. Antes elas ficavam numa tabela separada, com a mesma chave, apagada pela mesma migração. Quem grava é a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`), chamada uma vez por dia por `carga_mapa/prorrogacao.py`, e a segunda conferência do mesmo contrato troca a primeira. O leitor da lista (`publicacoes.gravar`) atualiza só as colunas dele e não toca nestas 5. Quem lê são a fila do que reler (`prorrogacoes.a_conferir`) e a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `vigencia_fim` e as duas datas da conferência.
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, objeto, assinada_em, vigencia_inicio, vigencia_fim,
@@ -660,6 +663,41 @@ SELECT a.fonte, a.chave_origem, a.vigencia_fim, b.fonte AS outra_fonte, b.chave_
   JOIN publicacao a ON a.fonte = c.fonte AND a.chave_origem = c.chave_origem
   JOIN publicacao b ON b.fonte = c.outra_fonte AND b.chave_origem = c.chave_origem_na_outra_fonte
  WHERE c.resultado = 'tem' LIMIT 20;
+```
+
+### `termo_do_contrato`
+
+**O que guarda:** o aditivo e a rescisão de contrato de qualquer fonte, uma linha por termo, com a fonte na linha. Nasceu na migração 0024, em 15/12/2026, com a decisão do Ramon do mesmo dia: "O aditivo de qualquer fonte mora num lugar só, também com a fonte na linha." A rescisão entrou no mesmo lugar ("5- Entra."), com o contrato rescindido valendo como encerrado na data da rescisão.
+
+- **Chave:** `fonte`, `tipo` e `chave_origem` (PK). Gravar de novo o mesmo termo troca a linha.
+- **Sem chave estrangeira, de propósito:** o termo liga ao contrato por valor (`fonte` e `chave_origem_do_contrato` contra `fonte` e `chave_origem` da `publicacao`), e entra antes de o contrato chegar. O termo sem contrato fica guardado e é ligado quando o contrato chega.
+- **A ligação:** a cada gravação, `contato/termo_do_contrato.py` (`ligar`) refaz na `publicacao` o fim pelos aditivos, a contagem de aditivos, se foi rescindido e a data da rescisão, com os termos de todos os anos. A data que vale entre vários aditivos é a maior (`DATA_QUE_VALE_ENTRE_OS_ADITIVOS`), e a data fica como veio, sem teto.
+- **Escreve:** o leitor de cada fonte, pela operação `termos_do_contrato.gravar` da Lambda banco (hoje o leitor de tribunal, `contato/tce_mg.py`). **Lê:** as contagens `termos_do_contrato.contar` e `contratos_do_tribunal.contar_termos`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte que entregou o termo, como na coluna `fonte` da `publicacao` | `tce_mg` | obrigatório |
+| `tipo` | TEXT | O que o termo é | `aditivo` | `aditivo` ou `rescisao` |
+| `chave_origem` | TEXT | A chave do termo dentro da fonte | `8152452` | obrigatório |
+| `chave_origem_do_contrato` | TEXT | A chave do contrato dentro da fonte, a `chave_origem` dele na `publicacao` | `4026477` | obrigatório, com ou sem linha na `publicacao` |
+| `numero` | TEXT | O número que o órgão deu ao termo | `1` | texto ou nulo |
+| `tipo_na_fonte` | TEXT | O tipo do termo nas palavras da fonte | `7 - ALTERAÇÃO DE PRAZO DE VIGENCIA` | texto ou nulo |
+| `alteracao_de_valor` | TEXT | O que o termo fez com o valor, nas palavras da fonte | `1 - ACRESCIMO DE VALOR` | texto ou nulo |
+| `valor` | DOUBLE PRECISION | O valor do termo | `10239.43` | número sem sinal ou nulo |
+| `assinado_em` | TEXT | A data da assinatura do termo | `2026-10-09` | data ou nulo |
+| `novo_fim_da_vigencia` | TEXT | A data nova de fim que o aditivo dá ao contrato, como veio da fonte | `2027-12-31` | data, só no aditivo, ou nulo no aditivo que não muda o prazo |
+| `rescindido_em` | TEXT | A data da rescisão | `2026-09-15` | data, só na rescisão, ou nulo |
+| `ano_do_arquivo` | INTEGER | O ano do arquivo em que a fonte entregou o termo | `2026` | de 2000 a 2100, ou nulo na fonte que não entrega por ano |
+| `lido_em` | TEXT | Quando o termo foi gravado pela primeira vez | `2026-12-15T10:00:00-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | Quando o termo foi gravado pela última vez | `2026-12-15T10:00:00-03:00` | data e hora, obrigatório |
+
+```sql
+-- Os termos de um contrato, de todos os anos, ao lado do que a ligação escreveu na publicacao.
+SELECT t.tipo, t.chave_origem, t.ano_do_arquivo, t.novo_fim_da_vigencia, t.rescindido_em,
+       p.fim_da_vigencia_nos_aditivos, p.aditivos, p.rescindido, p.rescindido_em AS rescisao_no_contrato
+  FROM termo_do_contrato t
+  LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato
+ WHERE t.fonte = 'tce_mg' AND t.chave_origem_do_contrato = '4026477';
 ```
 
 ## 4. As visões

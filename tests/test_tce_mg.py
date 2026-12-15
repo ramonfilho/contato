@@ -91,7 +91,7 @@ def test_carrega_pela_operacao_da_lambda_sem_repetir_linha_e_com_o_progresso_por
         _mapa(con)
         destino = tce_mg.DestinoBanco(con)
         total = tce_mg.carregar(str(FIXTURE), destino, lote=2, diz=lambda *_: None)
-        assert total["contratos"] == 5 and total["cidades"] == 1 and total["chamadas"] == 3
+        assert total["contratos"] == 5 and total["cidades"] == 1 and total["chamadas"] == 4  # 1 de termos e 3 de contratos
         assert total["com_cnpj_do_orgao"] == 5
         linhas = con.execute(
             f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, tipo_do_orgao, lido_em, atualizado_em FROM {tce_mg.TABELA} "
@@ -107,7 +107,7 @@ def test_carrega_pela_operacao_da_lambda_sem_repetir_linha_e_com_o_progresso_por
         # A carga repetida não cria linha, mantém o lido_em e troca o atualizado_em.
         lidos = {linha["numero_sequencial_no_tribunal"]: linha["lido_em"] for linha in linhas}
         total2 = tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
-        assert total2["contratos"] == 5 and total2["chamadas"] == 1
+        assert total2["contratos"] == 5 and total2["chamadas"] == 2  # 1 de termos e 1 de contratos
         depois = con.execute(
             f"SELECT numero_sequencial_no_tribunal, lido_em, atualizado_em FROM {tce_mg.TABELA} ORDER BY 1"
         ).fetchall()
@@ -366,13 +366,11 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_m
         pares = (("cnpj_orgao", "cnpj_do_orgao"), ("orgao", "nome_do_orgao"), ("ibge", "codigo_ibge_da_cidade"),
                  ("objeto", "objeto"), ("valor_final", "valor_do_contrato"), ("fornecedor_cnpj", "cnpj_do_fornecedor"),
                  ("fornecedor", "nome_do_fornecedor"), ("assinada_em", "assinado_em"),
-                 ("vigencia_inicio", "vigencia_inicio"), ("vigencia_fim", "vigencia_fim"), ("tipo", "tipo_do_instrumento"),
-                 ("fim_da_vigencia_nos_aditivos", "fim_da_vigencia_pelos_aditivos"), ("aditivos", "quantidade_de_aditivos"))
+                 ("vigencia_inicio", "vigencia_inicio"), ("vigencia_fim", "vigencia_fim"), ("tipo", "tipo_do_instrumento"))
         for chave, linha in comuns.items():
             origem = do_arquivo[chave]
             assert (linha["etapa"], linha["cancelada"], linha["uf"], linha["municipio"]) == ("contrato", 0, "MG", "Natércia")
             assert [linha[comum] for comum, _ in pares] == [origem[arquivo] for _, arquivo in pares]
-            assert linha["rescindido"] == int(origem["rescindido_em"] is not None)
             # a coluna da publicacao sem par no arquivo fica vazia
             assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "publicada_em", "conferida_em")] == [None] * 6
         assert {linha["cnpj_orgao"] for linha in comuns.values()} == {CNPJ_PREFEITURA, CNPJ_CAMARA}
@@ -470,3 +468,91 @@ def test_a_linha_de_comando_leva_e_conta_num_banco_de_teste(banco_url, capsys):
     assert tce_mg.main(["contar", "--banco", banco_url]) == 0
     contagem = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert contagem["publicacoes_por_fonte"] == [{"fonte": "tce_mg", "etapa": "contrato", "total": 5}]
+
+
+def _dos_termos(con, chave):
+    linha = con.execute("SELECT fim_da_vigencia_nos_aditivos, aditivos, rescindido, rescindido_em FROM publicacao "
+                        "WHERE fonte = %s AND chave_origem = %s", (tce_mg.FONTE, chave)).fetchone()
+    return tuple(linha)
+
+
+def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha_o_contrato(banco_url, capsys):
+    """15/12/2026: "O aditivo de qualquer fonte mora num lugar só, também com a fonte na linha." O leitor entrega os
+    aditivos e as rescisões antes dos contratos da cidade, a ligação acontece quando o contrato chega, o termo de
+    outro ano acha o contrato pela chave, a maior data vale e a data digitada errada fica como veio."""
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        destino = tce_mg.DestinoBanco(con)
+        total = tce_mg.carregar(str(FIXTURE), destino, lote=2, diz=lambda *_: None)
+        # os 2 termos da cidade foram antes dos contratos dela, e nenhum achou contrato na hora
+        assert (total["contratos"], total["termos"], total["termos_sem_contrato_na_hora"]) == (5, 2, 2)
+        termos = [dict(linha) for linha in con.execute(
+            "SELECT fonte, tipo, chave_origem, chave_origem_do_contrato, novo_fim_da_vigencia, rescindido_em, "
+            "ano_do_arquivo FROM termo_do_contrato ORDER BY tipo")]
+        assert termos == [
+            {"fonte": "tce_mg", "tipo": "aditivo", "chave_origem": "8152452", "chave_origem_do_contrato": "4026477",
+             "novo_fim_da_vigencia": None, "rescindido_em": None, "ano_do_arquivo": 2026},
+            {"fonte": "tce_mg", "tipo": "rescisao", "chave_origem": "3822422/1/2026-09-15",
+             "chave_origem_do_contrato": "3822422", "novo_fim_da_vigencia": None, "rescindido_em": "2026-09-15",
+             "ano_do_arquivo": 2026}]
+        # a gravação do contrato ligou o termo que já estava lá
+        assert _dos_termos(con, "4026477") == (None, 1, 0, None)
+        assert _dos_termos(con, "3822422") == (None, 0, 1, "2026-09-15")
+        assert _dos_termos(con, "3979694") == (None, None, None, None)  # o contrato sem termo fica como entrou
+
+        # Os termos de um pacote de outro ano: dois aditivos do contrato 4026477 (o assinado por último traz a data
+        # menor, e a outra data é a digitada errada), a rescisão de outro contrato e um aditivo sem contrato na base.
+        def termo(tipo, chave, contrato, **campos):
+            return {"fonte": tce_mg.FONTE, "tipo": tipo, "chave_origem": chave, "chave_origem_do_contrato": contrato,
+                    "ano_do_arquivo": 2025, **campos}
+        de_outro_ano = [
+            termo("aditivo", "7000001", "4026477", assinado_em="2025-03-10", novo_fim_da_vigencia="2202-11-22"),
+            termo("aditivo", "7000002", "4026477", assinado_em="2025-08-10", novo_fim_da_vigencia="2027-06-30"),
+            termo("rescisao", "3979694/1/2025-11-01", "3979694", rescindido_em="2025-11-01"),
+            termo("aditivo", "7000003", "1111111"),
+        ]
+        resultado = banco.executar(con, "termos_do_contrato.gravar", {"termos": de_outro_ano})
+        assert resultado == {"gravados": 4, "aditivos": 3, "rescisoes": 1, "com_data": 3, "sem_contrato_na_hora": 1,
+                             "contratos_ligados": 2}
+        assert _dos_termos(con, "4026477") == ("2202-11-22", 3, 0, None)   # a maior data, sem teto
+        assert _dos_termos(con, "3979694") == (None, 0, 1, "2025-11-01")   # rescindido, com a data da rescisão
+        assert con.execute("SELECT COUNT(*) FROM publicacao WHERE chave_origem = '1111111'").fetchone()[0] == 0
+
+        # A carga repetida do contrato não desfaz o que o termo de outro ano deu, e a tabela do arquivo fica com a
+        # conta do pacote do mesmo ano.
+        tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
+        assert _dos_termos(con, "4026477") == ("2202-11-22", 3, 0, None)
+        do_arquivo = con.execute(f"SELECT fim_da_vigencia_pelos_aditivos, quantidade_de_aditivos FROM {tce_mg.TABELA} "
+                                 "WHERE numero_sequencial_no_tribunal = '4026477'").fetchone()
+        assert tuple(do_arquivo) == (None, 1)
+        # Só os termos: nenhum contrato é regravado.
+        so_termos = tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None, so_termos=True)
+        assert (so_termos["contratos"], so_termos["termos"], so_termos["termos_sem_contrato_na_hora"]) == (0, 2, 0)
+        assert con.execute("SELECT COUNT(*) FROM termo_do_contrato").fetchone()[0] == 6
+
+        # A prova: a contagem dos termos da fonte, com o aditivo que acha o contrato no mesmo ano e em outro ano.
+        contagem = banco.executar(con, "contratos_do_tribunal.contar_termos", {"data_nova_depois_de": "2036-12-31"})
+        assert contagem == {
+            "termos_por_fonte_e_tipo": [
+                {"fonte": "tce_mg", "tipo": "aditivo", "termos": 4, "com_contrato": 3, "sem_contrato": 1, "com_data": 2,
+                 "sem_data": 2, "com_data_nova_depois_da_data_pedida": 1},
+                {"fonte": "tce_mg", "tipo": "rescisao", "termos": 2, "com_contrato": 2, "sem_contrato": 0, "com_data": 2,
+                 "sem_data": 0, "com_data_nova_depois_da_data_pedida": 0}],
+            "data_nova_depois_de": "2036-12-31",
+            "aditivos_com_contrato_no_mesmo_ano": 1, "aditivos_com_contrato_em_outro_ano": 2}
+        assert banco.executar(con, "termos_do_contrato.contar", {"fonte": "outra"})["termos_por_fonte_e_tipo"] == []
+        capsys.readouterr()
+        assert tce_mg.main(["termos", "--banco", banco_url]) == 0
+        impresso = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert (impresso["aditivos_com_contrato_no_mesmo_ano"], impresso["aditivos_com_contrato_em_outro_ano"]) == (1, 2)
+
+        for errado in ({"termos": de_outro_ano, "refazer": True}, {}):
+            with pytest.raises(EventoInvalido):
+                banco.executar(con, "termos_do_contrato.gravar", errado)
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "contratos_do_tribunal.contar_termos", {"fonte": "tce_mg"})
+        with pytest.raises(tce_mg.PedidoInvalido):
+            tce_mg.contar_termos(con, "31/12/2036")
+    finally:
+        con.close()

@@ -2,6 +2,25 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 15/12/2026 (branch aditivo-e-rescisao-de-qualquer-fonte-2026-12-15)
+
+- A migração 0024 cria `termo_do_contrato`, o lugar único do aditivo e da rescisão de contrato de qualquer fonte, com a
+  fonte na linha, e põe na `publicacao` a coluna `rescindido_em`. Palavras do Ramon, 15/12/2026: "O aditivo de qualquer
+  fonte mora num lugar só, também com a fonte na linha." e, sobre a rescisão, "5- Entra."
+- A peça única da ligação (`contato/termo_do_contrato.py`, `ligar`) refaz na `publicacao`, a cada gravação de termo ou de
+  contrato, o fim pelos aditivos, a contagem de aditivos, se o contrato foi rescindido e a data da rescisão, com os
+  termos de todos os anos. A data que vale entre vários aditivos mora em `DATA_QUE_VALE_ENTRE_OS_ADITIVOS` (a maior:
+  "4- Maior data."), e a data fica como veio, sem teto ("6- Pode manter a data absurda original do aditivo.").
+- O leitor de tribunal (`contato/tce_mg.py`) entrega os aditivos (termoContrato.csv) e as rescisões (resContrato.csv)
+  de cada cidade antes dos contratos dela, pela operação nova `termos_do_contrato.gravar`. O termo sem contrato na base
+  fica guardado e é ligado quando o contrato chega. `carregar --so-termos` grava só os termos, e
+  `python -m contato.tce_mg termos` conta (operações `termos_do_contrato.contar` e
+  `contratos_do_tribunal.contar_termos`).
+- O contrato levado para a tabela comum deixa de copiar da tabela do arquivo a conta de aditivos e de rescisão feita
+  dentro do pacote do mesmo ano. A tabela do arquivo fica como estava. A conferência de prorrogação do Portal não muda.
+- Esta entrega refaz, com tabela e chave comuns, a lógica da PR 133 (aditivo entre anos na tabela do Tribunal), que
+  fica aberta com a nota de qual PR a substitui.
+
 ## Sem tag, 15/12/2026 (branch contrato-de-tribunal-na-tabela-comum-2026-12-15)
 
 - O contrato lido do arquivo de um tribunal passa a entrar na tabela comum `publicacao`, com a fonte na linha
