@@ -586,10 +586,11 @@ _GRAVAR_PROGRESSO = (
 # O contrato do arquivo na tabela comum (15/12/2026). Cada coluna da publicacao recebe a coluna do arquivo que diz a
 # mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo).
 # A data de publicação no diário do órgão, que o arquivo traz só com o dia, vai para a publicada_em como veio, no
-# formato da coluna (db.dia_em_coluna_de_hora), e quem lê a publicada_em passa a ler a de qualquer fonte. As colunas
-# que só o arquivo tem (o ano do exercício, a chave do órgão, a natureza do objeto, o valor empenhado, o valor pago,
-# a data da rescisão e o veículo) ficam na tabela do arquivo. A cidade e a UF vêm da tabela municipio, pelo IBGE. A
-# linha levada de novo troca as colunas abaixo e o atualizado_em, e o lido_em fica o da primeira vez.
+# formato da coluna (db.dia_em_coluna_de_hora), e quem lê a publicada_em passa a ler a de qualquer fonte. Seis colunas
+# que só o arquivo tem ganham lugar na tabela comum desde a migração 0025 (15/12/2026), com nome que serve a qualquer
+# fonte: o ano do exercício, a chave do órgão na fonte, a natureza do objeto, o veículo, o valor empenhado e o valor
+# pago. A cidade e a UF vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas abaixo e o
+# atualizado_em, e o lido_em fica o da primeira vez.
 # O fim pelos aditivos, a contagem de aditivos e a rescisão não saem daqui: quem os escreve na publicacao é a peça única
 # da ligação (termo_do_contrato.ligar), com os termos de todos os anos, e _levar a chama para os contratos que leva.
 _PARA_A_TABELA_COMUM = (
@@ -600,6 +601,9 @@ _PARA_A_TABELA_COMUM = (
     ("fornecedor", "t.nome_do_fornecedor"), ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
     ("publicada_em", db.dia_em_coluna_de_hora("t.publicado_em")),
     ("vigencia_fim", "t.vigencia_fim"), ("cancelada", "0"), ("tipo", "t.tipo_do_instrumento"),
+    ("ano_do_exercicio", "t.ano_do_exercicio"), ("chave_do_orgao_na_fonte", "t.numero_sequencial_do_orgao"),
+    ("natureza_do_objeto", "t.natureza_do_objeto"), ("veiculo_de_publicacao", "t.veiculo_de_publicacao"),
+    ("valor_empenhado", "t.valor_empenhado"), ("valor_pago", "t.valor_pago"),
     ("lido_em", "%(agora)s::text"), ("atualizado_em", "%(agora)s::text"),
 )
 _LEVAR = (

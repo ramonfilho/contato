@@ -433,6 +433,12 @@ As compras do PNCP lidas de 16/11 a 10/12/2026 ficam aqui, com a etapa `compra`.
 | `aditivos` | INTEGER | Quantos termos a fonte listou para o contrato (aditivo, apostilamento e rescisão) | `1` | número inteiro de zero para cima, ou vazio no contrato nunca relido |
 | `rescindido` | INTEGER | Se a fonte lista um termo de rescisão do contrato | `0` | `0` (não) ou `1` (sim), ou vazio no contrato nunca relido |
 | `rescindido_em` | TEXT | A data da rescisão do contrato, escrita pela ligação dos termos (`termo_do_contrato`) | `2026-09-15` | data, ou vazio no contrato sem termo de rescisão com data |
+| `ano_do_exercicio` | INTEGER | O ano do exercício em que a fonte entregou o contrato (migração 0025). Só a fonte que entrega por ano preenche | `2026` | ano entre 2000 e 2100, ou vazio na fonte que não traz |
+| `chave_do_orgao_na_fonte` | TEXT | A chave que a fonte dá ao órgão no cadastro dela (migração 0025). No arquivo do Tribunal de Contas de Minas é o `numero_sequencial_do_orgao` | `4321` | texto não vazio, ou vazio na fonte que não traz |
+| `natureza_do_objeto` | TEXT | A natureza do objeto nas palavras da fonte (migração 0025) | `2 - COMPRAS E SERVIÇOS` | texto, ou vazio na fonte que não traz |
+| `veiculo_de_publicacao` | TEXT | Onde o órgão publicou o contrato, nas palavras da fonte (migração 0025) | `DIÁRIO OFICIAL DO MUNICÍPIO` | texto, ou vazio na fonte que não traz |
+| `valor_empenhado` | DOUBLE PRECISION | Quanto o órgão reservou para pagar o contrato (migração 0025) | `60000.0` | número de zero para cima, ou vazio na fonte que não traz |
+| `valor_pago` | DOUBLE PRECISION | Quanto o órgão já pagou do contrato (migração 0025) | `20000.0` | número de zero para cima, ou vazio na fonte que não traz |
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, poder, unidade_codigo, unidade, uf, ibge,
@@ -446,6 +452,8 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
         'Sistema de Compras Exemplo', 'https://exemplopolis.mg.gov.br/compras/123', '2026-12-08T10:15:04-03:00',
         '2026-12-08T10:15:04-03:00');
 ```
+
+**As colunas que só uma fonte publica, desde a migração 0025 (15/12/2026).** Seis colunas guardam, na linha do contrato, o que só uma fonte traz: `ano_do_exercicio`, `chave_do_orgao_na_fonte`, `natureza_do_objeto`, `veiculo_de_publicacao`, `valor_empenhado` e `valor_pago`. O nome de cada uma serve a qualquer fonte, e por isso não leva tribunal nem estado. Palavras do Ramon, 15/12/2026: "5.4- Ganham lugar." Hoje quem as preenche é o leitor do Tribunal de Contas de Minas (`contato/tce_mg.py`, `_PARA_A_TABELA_COMUM`), com o valor da coluna de mesmo sentido da tabela `contrato_do_tribunal_de_contas_de_minas`, e na linha do Portal elas ficam vazias. Nenhuma consulta do sistema lê essas colunas ainda. A data de publicação do arquivo do tribunal continua só na tabela do arquivo.
 
 **Os termos de qualquer fonte desde a migração 0024 (15/12/2026).** O aditivo e a rescisão que o leitor de uma fonte entrega ficam na tabela `termo_do_contrato`, com a fonte na linha. A cada gravação de termo ou de contrato, a ligação (`contato/termo_do_contrato.py`, `ligar`) refaz quatro colunas daqui com os termos de todos os anos: `fim_da_vigencia_nos_aditivos` (a maior data nova de fim, sem teto), `aditivos` (quantos aditivos), `rescindido` e `rescindido_em` (a primeira data de rescisão). O contrato que nenhum termo cita fica como está, e por isso a conferência de prorrogação do Portal, que escreve as mesmas colunas pela releitura, continua valendo para a fonte dela.
 

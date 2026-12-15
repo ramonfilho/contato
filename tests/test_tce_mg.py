@@ -478,6 +478,46 @@ def test_a_linha_de_comando_leva_e_conta_num_banco_de_teste(banco_url, capsys):
     assert contagem["publicacoes_por_fonte"] == [{"fonte": "tce_mg", "etapa": "contrato", "total": 5}]
 
 
+def test_as_colunas_que_so_a_fonte_publica_vao_para_a_linha_do_contrato_na_tabela_comum(banco_url):
+    """15/12/2026: "5.4- Ganham lugar." As seis colunas que só o arquivo do tribunal traz chegam à publicacao, na linha
+    do contrato, com nome que serve a qualquer fonte (migração 0025). O contrato do Portal fica com as seis vazias, e
+    levar de novo enche as do contrato que já estava na tabela comum sem elas."""
+    pares = (("ano_do_exercicio", "ano_do_exercicio"), ("chave_do_orgao_na_fonte", "numero_sequencial_do_orgao"),
+             ("natureza_do_objeto", "natureza_do_objeto"), ("veiculo_de_publicacao", "veiculo_de_publicacao"),
+             ("valor_empenhado", "valor_empenhado"), ("valor_pago", "valor_pago"))
+    assert [par for par in tce_mg._PARA_A_TABELA_COMUM if par[0] in dict(pares)] == [
+        (comum, f"t.{arquivo}") for comum, arquivo in pares]
+    ler = f"SELECT chave_origem, {', '.join(comum for comum, _ in pares)} FROM publicacao WHERE fonte = %s"
+    con = db.conectar("venda", banco_url)
+
+    def na_tabela_comum(fonte):
+        return {linha["chave_origem"]: tuple(linha)[1:] for linha in con.execute(ler, (fonte,))}
+
+    try:
+        _mapa(con)
+        with db.escrever(con):
+            _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72, "OBRA DE COBERTURA")
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        no_arquivo = {linha["numero_sequencial_no_tribunal"]: tuple(linha[arquivo] for _, arquivo in pares)
+                      for linha in con.execute(f"SELECT * FROM {tce_mg.TABELA}")}
+        assert len(no_arquivo) == 5 and na_tabela_comum(tce_mg.FONTE) == no_arquivo
+        assert all(linha[0] == 2026 and linha[1] for linha in no_arquivo.values())  # o ano e a chave do órgão em toda linha
+        for posicao, (comum, _) in enumerate(pares):  # o recorte traz valor em cada uma das seis
+            assert any(linha[posicao] is not None for linha in no_arquivo.values()), comum
+        assert na_tabela_comum("pncp") == {"A-valor": (None,) * 6}
+
+        # O contrato que já estava na tabela comum sem as seis: levar de novo enche, sem tocar no do Portal.
+        with db.escrever(con):
+            con.execute(f"UPDATE publicacao SET {', '.join(f'{comum} = NULL' for comum, _ in pares)} WHERE fonte = %s",
+                        (tce_mg.FONTE,))
+        assert set(na_tabela_comum(tce_mg.FONTE).values()) == {(None,) * 6}
+        assert tce_mg.levar_para_a_tabela_comum(con)["levados"] == 5
+        assert na_tabela_comum(tce_mg.FONTE) == no_arquivo
+        assert na_tabela_comum("pncp") == {"A-valor": (None,) * 6}
+    finally:
+        con.close()
+
+
 def _dos_termos(con, chave):
     linha = con.execute("SELECT fim_da_vigencia_nos_aditivos, aditivos, rescindido, rescindido_em FROM publicacao "
                         "WHERE fonte = %s AND chave_origem = %s", (tce_mg.FONTE, chave)).fetchone()
