@@ -80,10 +80,27 @@ def test_mover_leva_a_secao_do_topo_para_o_arquivo_do_ramo(sala):
         junta.mover(sala)
 
 
-def test_mover_para_quando_o_ramo_mudou_o_historico_fora_do_topo(sala):
-    _commit(sala, junta.HISTORICO, CABECALHO + ANTIGA + "- Uma linha a mais na seção antiga.\n")
-    with pytest.raises(SystemExit, match="fora do topo"):
+def test_mover_acha_a_secao_abaixo_das_que_entraram_na_main_depois(sala, tmp_path):
+    """O ramo traz a main, e a seção dele fica abaixo da seção que entrou na main nesse meio tempo."""
+    outra = tmp_path / "outra"
+    _git_ok(tmp_path, "clone", "-q", str(tmp_path / "remoto.git"), str(outra))
+    _commit(outra, junta.HISTORICO, CABECALHO + secao("entrou-antes") + "\n" + ANTIGA)
+    _git_ok(outra, "push", "-q", "origin", "main")
+    _git_ok(sala, "fetch", "-q", "origin")
+    _git_ok(sala, "merge", "-q", "--no-edit", "origin/main")
+    da_main = CABECALHO + secao("entrou-antes") + "\n" + ANTIGA
+    _commit(sala, junta.HISTORICO, CABECALHO + secao("entrou-antes") + "\n" + secao("frente/x") + "\n" + ANTIGA)
+    assert junta.mover(sala) == "docs/mudancas/frente-x.md"
+    assert (sala / "docs" / "mudancas" / "frente-x.md").read_text(encoding="utf-8") == secao("frente/x")
+    assert (sala / junta.HISTORICO).read_text(encoding="utf-8") == da_main
+    assert junta.fora_da_juncao(sala) == ""
+
+
+def test_mover_para_quando_o_ramo_mudou_linha_que_ja_estava_no_historico(sala):
+    _commit(sala, junta.HISTORICO, CABECALHO + secao("frente/x") + "\n" + ANTIGA.replace("já estava", "estava"))
+    with pytest.raises(SystemExit, match="mudou ou apagou"):
         junta.mover(sala)
+    assert not (sala / "docs" / "mudancas").exists()
 
 
 def test_a_trava_deixa_o_cabecalho_o_trecho_novo_e_a_juncao(sala):

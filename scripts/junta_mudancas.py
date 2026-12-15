@@ -13,13 +13,14 @@ que conflitar. Este programa faz as duas passagens entre a pasta e o CHANGELOG.m
                                             entrou por último na linha principal em cima, e apaga os arquivos. Roda
                                             quando a versão sobe, ou antes, numa PR só dele.
   python scripts/junta_mudancas.py mover    uma vez, na PR aberta antes da mudança: tira do CHANGELOG.md a seção que
-                                            o ramo escreveu no topo, grava em docs/mudancas/<ramo>.md e devolve o
-                                            CHANGELOG.md ao que ele era quando o ramo saiu da linha principal.
+                                            o ramo escreveu, grava em docs/mudancas/<ramo>.md e devolve as
+                                            seções do CHANGELOG.md ao que eram quando o ramo saiu da linha principal.
 
 O teste tests/test_mudancas.py reprova o ramo que muda as seções do CHANGELOG.md sem ser pela junção.
 """
 from __future__ import annotations
 
+import difflib
 import subprocess
 import sys
 from pathlib import Path
@@ -88,16 +89,22 @@ def mover(raiz: Path = RAIZ, base: str = BASE) -> str:
     ramo = (_git(raiz, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
     if antes is None or not ramo or ramo == "HEAD":
         raise SystemExit(f"Sem o git, sem a {base} ou sem ramo: nada foi movido.")
-    secoes_antes, secoes_agora = separar(antes)[1], separar((raiz / HISTORICO).read_text(encoding="utf-8"))[1]
+    secoes_antes = separar(antes)[1]
+    cabecalho_agora, secoes_agora = separar((raiz / HISTORICO).read_text(encoding="utf-8"))
     if secoes_agora == secoes_antes:
         raise SystemExit(f"O ramo não escreveu seção no {HISTORICO}: nada a mover.")
-    if not secoes_agora.endswith(secoes_antes):
-        raise SystemExit(f"O ramo mudou o {HISTORICO} fora do topo. Mova a seção à mão para {PASTA}/{ramo}.md e "
-                         f"devolva o arquivo com: git checkout {ponto} -- {HISTORICO}")
+    # A seção do ramo é o que o arquivo de agora tem a mais. Ela pode estar no topo ou, depois de o ramo trazer a main,
+    # abaixo das seções que entraram na main nesse meio tempo.
+    linhas_antes, linhas_agora = secoes_antes.splitlines(keepends=True), secoes_agora.splitlines(keepends=True)
+    passos = difflib.SequenceMatcher(None, linhas_antes, linhas_agora, autojunk=False).get_opcodes()
+    if any(passo not in ("equal", "insert") for passo, *_ in passos):
+        raise SystemExit(f"O ramo mudou ou apagou linha que já estava no {HISTORICO}. Mova a seção à mão para "
+                         f"{PASTA}/{ramo}.md e devolva o arquivo com: git checkout {ponto} -- {HISTORICO}")
+    a_mais = "".join("".join(linhas_agora[j1:j2]) for passo, _, _, j1, j2 in passos if passo == "insert")
     destino = raiz / PASTA / (ramo.replace("/", "-") + ".md")
     destino.parent.mkdir(parents=True, exist_ok=True)
-    destino.write_text(secoes_agora[: len(secoes_agora) - len(secoes_antes)].strip("\n") + "\n", encoding="utf-8")
-    (raiz / HISTORICO).write_text(antes, encoding="utf-8")
+    destino.write_text(a_mais.strip("\n") + "\n", encoding="utf-8")
+    (raiz / HISTORICO).write_text(cabecalho_agora + secoes_antes, encoding="utf-8")
     return str(destino.relative_to(raiz))
 
 
@@ -124,7 +131,7 @@ def fora_da_juncao(raiz: Path = RAIZ, base: str = BASE) -> str | None:
 
 def main(argumentos: list[str]) -> int:
     if argumentos == ["mover"]:
-        print(f"Seção movida para {mover()}. O {HISTORICO} voltou ao que era na saída do ramo.")
+        print(f"Seção movida para {mover()}. As seções do {HISTORICO} voltaram ao que eram na saída do ramo.")
         return 0
     if argumentos:
         print("uso: python scripts/junta_mudancas.py [mover]", file=sys.stderr)
