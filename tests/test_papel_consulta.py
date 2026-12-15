@@ -59,7 +59,7 @@ def test_o_papel_le_as_10_tabelas_e_fica_sem_a_visao_destino(con, papeis):
         "pessoa", "forma_de_contato", "publicacao", "contrato_potencial", "historico_de_execucao_dos_programas_com_custo_e_erro", "schema_version",
         "publicacao_produto", "leitura_fonte", "porta", "runs", "meta", "cidades_que_compoem_cada_consorcio",
         "contrato_do_tribunal_de_contas_de_minas", "classificacao_do_contrato_potencial",
-        "comparacao_do_contrato_com_outra_fonte"])
+        "comparacao_do_contrato_com_outra_fonte", "termo_do_contrato"])
     assert set(primeira["leitura"]) | set(primeira["fora"]) == set(db.tabelas(con)) | set(db.visoes(con))
     for relacao in primeira["leitura"]:
         assert pode(con, consulta, relacao)

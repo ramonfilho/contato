@@ -698,3 +698,37 @@ python -m contato.tce_mg contar --perfil agentes
    total da tabela do arquivo. `comparacoes_entre_fontes` traz os resultados da comparação já feita.
 4. Ligar a marca de produto numa fonte nova é outra decisão: pôr a fonte em `FONTES_COM_MARCA_DE_PRODUTO`
    (`contato/marca.py`) faz o contrato dela entrar na fila da leitura pelo modelo, que custa por chamada.
+
+## Gravar os aditivos e as rescisões de tribunal e conferir a ligação
+
+Desde 15/12/2026 o aditivo e a rescisão de contrato de qualquer fonte moram na tabela `termo_do_contrato`, e a ligação
+(`contato/termo_do_contrato.py`) refaz na `publicacao` o fim pelos aditivos, a contagem de aditivos e a rescisão, com os
+termos de todos os anos. A carga nova do leitor de tribunal já manda os termos de cada cidade antes dos contratos dela.
+Para os contratos que já estão na base, a ordem é esta:
+
+1. A migração 0024 entra antes do código novo, ou junto com ele, porque a gravação de contrato do código novo chama a
+   ligação, que lê a tabela `termo_do_contrato` e escreve a coluna `rescindido_em` da `publicacao`.
+2. Levar os contratos para a tabela comum (a seção acima), porque o termo só é ligado ao contrato que está na
+   `publicacao`.
+3. Gravar só os termos, relendo os pacotes do download, sem regravar contrato:
+
+```bash
+python -m contato.tce_mg carregar s3://<balde>/bruto/tce_mg/dt=<AAAA-MM-DD> --so-termos --perfil agentes
+```
+
+   Os pacotes de 2022 a 2026 trazem 535.984 aditivos e perto de 10.836 rescisões. Em lotes de 200 por cidade e ano são
+   pelo menos 2.735 chamadas cheias à função do banco, mais uma chamada parcial por cidade e ano que tiver termo.
+   Nenhuma chamada ao modelo sai desta carga.
+4. Conferir:
+
+```bash
+python -m contato.tce_mg termos --perfil agentes --data-nova-depois-de 2036-12-31
+```
+
+   Na linha do tipo `aditivo` a resposta tem de dar 535.984 em `termos`, 389.793 em `com_contrato`, 146.191 em
+   `sem_contrato` e 271.974 em `com_data`. Fora da lista, `aditivos_com_contrato_no_mesmo_ano` tem de dar 116.741 e
+   `aditivos_com_contrato_em_outro_ano` 273.052 (os dois comparam o ano do arquivo do aditivo com o ano que a tabela do
+   arquivo guarda para o contrato). `com_data_nova_depois_da_data_pedida` conta as datas digitadas erradas (39 depois
+   de 31/12/2036), que ficam como vieram.
+5. Trocar a regra da data que vale entre vários aditivos é trocar a constante `DATA_QUE_VALE_ENTRE_OS_ADITIVOS` e rodar
+   o passo 3 de novo, que refaz a coluna de cada contrato.

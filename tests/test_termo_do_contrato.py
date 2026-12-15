@@ -1,0 +1,121 @@
+"""O aditivo e a rescisão de contrato de qualquer fonte num lugar só, e a peça única da ligação (migração 0024).
+
+Palavras do Ramon, 15/12/2026: "O aditivo de qualquer fonte mora num lugar só, também com a fonte na linha.", "4- Maior
+data.", "5- Entra." (a rescisão, "com o contrato rescindido valendo como encerrado na data da rescisão") e "6- Pode
+manter a data absurda original do aditivo."
+"""
+from __future__ import annotations
+
+import inspect
+
+import pytest
+
+from contato import db, termo_do_contrato
+from contato.lambdas import banco
+
+HORA = "2026-12-15T10:00:00-03:00"
+
+
+def _contrato(con, fonte, chave, **colunas):
+    campos = {"fonte": fonte, "chave_origem": chave, "etapa": "contrato", "cancelada": 0, "lido_em": HORA,
+              "atualizado_em": HORA, **colunas}
+    con.execute(f"INSERT INTO publicacao ({', '.join(campos)}) VALUES ({', '.join(['%s'] * len(campos))})",
+                tuple(campos.values()))
+
+
+def _dos_termos(con, fonte, chave):
+    return tuple(con.execute("SELECT fim_da_vigencia_nos_aditivos, aditivos, rescindido, rescindido_em FROM publicacao "
+                             "WHERE fonte = %s AND chave_origem = %s", (fonte, chave)).fetchone())
+
+
+def _termo(fonte, tipo, chave, contrato, **campos):
+    return {"fonte": fonte, "tipo": tipo, "chave_origem": chave, "chave_origem_do_contrato": contrato, **campos}
+
+
+def test_o_modulo_nao_sabe_o_nome_de_fonte_nenhuma_e_a_regra_da_data_mora_numa_constante_so():
+    fonte = inspect.getsource(termo_do_contrato).lower()
+    assert not any(nome in fonte for nome in ("tce", "minas", "pncp", "sicom"))
+    assert termo_do_contrato.DATA_QUE_VALE_ENTRE_OS_ADITIVOS == "MAX(t.novo_fim_da_vigencia)"
+    assert termo_do_contrato._LIGAR.count(termo_do_contrato.DATA_QUE_VALE_ENTRE_OS_ADITIVOS) == 1
+    assert inspect.getsource(termo_do_contrato).count("MAX(") == 1  # a regra não está repetida em outra consulta
+
+
+def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a_data_da_rescisao(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        with db.escrever(con):
+            _contrato(con, "fonte_a", "C1", vigencia_fim="2026-12-31")
+            _contrato(con, "fonte_b", "C1", vigencia_fim="2026-12-31")  # a mesma chave em outra fonte é outro contrato
+            _contrato(con, "fonte_c", "C9", fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=1, rescindido=0)
+        termos = [
+            # o aditivo assinado por último traz a data menor: vale a maior data, e não a do mais recente
+            _termo("fonte_a", "aditivo", "A1", "C1", assinado_em="2026-01-10", novo_fim_da_vigencia="2028-01-31",
+                   numero="1", tipo_na_fonte="PRAZO", alteracao_de_valor="NENHUMA", valor=0, ano_do_arquivo=2025),
+            _termo("fonte_a", "aditivo", "A2", "C1", assinado_em="2026-06-10", novo_fim_da_vigencia="2027-06-30"),
+            _termo("fonte_a", "aditivo", "A3", "C1"),  # sem data nova: conta e não muda a data
+            _termo("fonte_b", "aditivo", "A1", "C1", novo_fim_da_vigencia="2202-11-22"),  # a data sem teto, como veio
+            _termo("fonte_a", "aditivo", "A4", "C2", novo_fim_da_vigencia="2029-01-31"),  # o contrato ainda não chegou
+            _termo("fonte_a", "rescisao", "R1", "C2", rescindido_em="2026-10-05"),
+            _termo("fonte_a", "rescisao", "R2", "C2", rescindido_em="2026-09-20"),
+        ]
+        resultado = banco.executar(con, "termos_do_contrato.gravar", {"termos": termos})
+        assert resultado == {"gravados": 7, "aditivos": 5, "rescisoes": 2, "com_data": 6, "sem_contrato_na_hora": 3,
+                             "contratos_ligados": 2}
+        assert _dos_termos(con, "fonte_a", "C1") == ("2028-01-31", 3, 0, None)
+        assert _dos_termos(con, "fonte_b", "C1") == ("2202-11-22", 1, 0, None)
+        assert _dos_termos(con, "fonte_c", "C9") == ("2027-12-31", 1, 0, None)  # a fonte sem termo aqui fica como estava
+        assert con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == 3  # nenhum contrato nasce do termo
+
+        # O termo sem contrato fica guardado, e é ligado quando o contrato chega (quem grava o contrato chama ligar).
+        with db.escrever(con), con.cursor() as cursor:
+            _contrato(con, "fonte_a", "C2")
+            assert termo_do_contrato.ligar(cursor, "fonte_a", ["C2", "C2", "C3"], HORA) == 1
+            assert termo_do_contrato.ligar(cursor, "fonte_a", [], HORA) == 0
+        assert _dos_termos(con, "fonte_a", "C2") == ("2029-01-31", 1, 1, "2026-09-20")  # rescindido na primeira data
+
+        # Gravar de novo não repete linha nem muda contrato, e o termo trocado refaz a conta do contrato dele.
+        de_novo = banco.executar(con, "termos_do_contrato.gravar", {"termos": termos})
+        assert (de_novo["gravados"], de_novo["sem_contrato_na_hora"], de_novo["contratos_ligados"]) == (7, 0, 0)
+        assert con.execute("SELECT COUNT(*) FROM termo_do_contrato").fetchone()[0] == 7
+        trocado = banco.executar(con, "termos_do_contrato.gravar", {"termos": [
+            _termo("fonte_a", "aditivo", "A1", "C1", novo_fim_da_vigencia="2027-01-31"),
+            _termo("fonte_a", "aditivo", "A1", "C1", novo_fim_da_vigencia="2027-02-28")]})  # repetido: vale o último
+        assert (trocado["gravados"], trocado["contratos_ligados"]) == (1, 1)
+        assert _dos_termos(con, "fonte_a", "C1") == ("2027-06-30", 3, 0, None)
+
+        contagem = banco.executar(con, "termos_do_contrato.contar", {"data_nova_depois_de": "2036-12-31"})
+        assert contagem == {"data_nova_depois_de": "2036-12-31", "termos_por_fonte_e_tipo": [
+            {"fonte": "fonte_a", "tipo": "aditivo", "termos": 4, "com_contrato": 4, "sem_contrato": 0, "com_data": 3,
+             "sem_data": 1, "com_data_nova_depois_da_data_pedida": 0},
+            {"fonte": "fonte_a", "tipo": "rescisao", "termos": 2, "com_contrato": 2, "sem_contrato": 0, "com_data": 2,
+             "sem_data": 0, "com_data_nova_depois_da_data_pedida": 0},
+            {"fonte": "fonte_b", "tipo": "aditivo", "termos": 1, "com_contrato": 1, "sem_contrato": 0, "com_data": 1,
+             "sem_data": 0, "com_data_nova_depois_da_data_pedida": 1}]}
+        so_b = banco.executar(con, "termos_do_contrato.contar", {"fonte": "fonte_b"})
+        assert [linha["fonte"] for linha in so_b["termos_por_fonte_e_tipo"]] == ["fonte_b"]
+    finally:
+        con.close()
+
+
+def test_recusa_o_termo_fora_da_regra_sem_gravar_nada(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        bom = _termo("fonte_a", "aditivo", "A1", "C1")
+        errados = (
+            "nao e lista", [bom] * (termo_do_contrato.MAXIMO_POR_PEDIDO + 1), ["nao e objeto"],
+            [{**bom, "campo_a_mais": 1}], [{**bom, "fonte": ""}], [{**bom, "chave_origem_do_contrato": None}],
+            [{**bom, "tipo": "apostila"}], [{**bom, "numero": 1}], [{**bom, "valor": -1}], [{**bom, "valor": True}],
+            [{**bom, "novo_fim_da_vigencia": "31/01/2027"}], [{**bom, "ano_do_arquivo": 1999}],
+            [{**bom, "rescindido_em": "2026-09-15"}],
+            [_termo("fonte_a", "rescisao", "R1", "C1", novo_fim_da_vigencia="2027-01-31")],
+        )
+        for termos in errados:
+            with pytest.raises(termo_do_contrato.PedidoInvalido):
+                termo_do_contrato.gravar(con, termos)
+        for fonte, depois_de in (("", None), (7, None), (None, "31/12/2036")):
+            with pytest.raises(termo_do_contrato.PedidoInvalido):
+                termo_do_contrato.contar(con, fonte, depois_de)
+        assert termo_do_contrato.gravar(con, [])["gravados"] == 0
+        assert con.execute("SELECT COUNT(*) FROM termo_do_contrato").fetchone()[0] == 0
+    finally:
+        con.close()
