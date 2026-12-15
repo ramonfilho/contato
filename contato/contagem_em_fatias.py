@@ -17,6 +17,7 @@ Saída: uma resposta só, com as contagens das fatias somadas, igual à de uma c
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -155,6 +156,11 @@ def _juntar(total: dict, listas: dict, parte: Mapping[str, Any]) -> None:
             total[campo] = total.get(campo, 0) + valor
         else:
             total.setdefault(campo, valor)
+
+
+def andamento_na_saida_de_erro(texto: str) -> None:
+    """O andamento das fatias vai para a saída de erro, e a saída padrão do comando fica só com a resposta."""
+    print(f"[contagem] {texto}", file=sys.stderr, flush=True)
 
 
 def somar_as_fatias(pedir: Callable[[str, dict], dict], op: str, argumentos: Mapping[str, Any] | None = None,

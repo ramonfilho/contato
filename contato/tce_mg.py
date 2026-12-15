@@ -72,7 +72,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from contato import contagem_em_fatias, contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
+from contato import contagem_em_fatias
+from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
 
 FONTE = "tce_mg"
 FONTE_DO_PORTAL = "pncp"  # a outra fonte da comparação: o Portal Nacional de Contratações Públicas
@@ -1036,11 +1037,6 @@ def levar(destino, maximo: int = 700_000, diz=print, limite: int = MAXIMO_A_LEVA
     return total
 
 
-def _diz_no_erro(texto: str) -> None:
-    """O andamento das fatias de uma contagem vai para a saída de erro, e a saída padrão fica só com a resposta."""
-    print(f"[tce_mg] {texto}", file=sys.stderr, flush=True)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m contato.tce_mg", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="comando", required=True)
@@ -1091,14 +1087,14 @@ def main(argv: list[str] | None = None) -> int:
             total = contagem_em_fatias.somar_as_fatias(
                 destino.pedir, "contratos_do_tribunal.contar_termos",
                 {"data_nova_depois_de": args.data_nova_depois_de, **({"limite": args.lote} if args.lote else {})},
-                diz=_diz_no_erro)
+                diz=contagem_em_fatias.andamento_na_saida_de_erro)
         elif args.comando == "levar":
             total = levar(destino, args.maximo, limite=args.limite, pausa=args.pausa, teto_da_fatia=args.teto_da_fatia)
         elif args.comando == "contar":
             total = contagem_em_fatias.somar_as_fatias(
                 destino.pedir, "contratos.contar_por_fonte",
                 {**({"fonte": args.fonte} if args.fonte else {}), **({"limite": args.lote} if args.lote else {})},
-                diz=_diz_no_erro)
+                diz=contagem_em_fatias.andamento_na_saida_de_erro)
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
