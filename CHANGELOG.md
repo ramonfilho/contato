@@ -4,6 +4,23 @@ Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
 ## Sem tag, 15/12/2026 (branch conferencia-de-vencimento-qualquer-fonte-2026-12-15)
 
+**O contrato repetido em duas fontes não vai ao modelo de novo.** A regra é de 15/12/2026: "mas no caso, só os
+contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."
+
+- A fila do modelo (`contato/classificacao_do_contrato.py`, `sem_resposta`) deixa fora o contrato que a comparação
+  entre fontes ligou a uma cópia com a marca do mesmo produto. Das cópias sem resposta vai só a de menor chave (fonte e
+  chave_origem), e a cópia que já tem resposta dispensa a leitura das outras.
+- A conferência de vencimento (`contato/situacao.py`, `_HERDADA`) dá ao contrato sem classificação própria a
+  classificação da cópia ligada, do mesmo produto. A evidência ganhou o campo `classificacao_herdada_de_copia`.
+- O contrato de fonte que se compara com outra (a fonte tem linha em `comparacao_do_contrato_com_outra_fonte`) espera o
+  resultado da comparação dele antes de ir ao modelo. A fonte que ninguém compara do lado dela segue como antes.
+- O contrato que a comparação não julga (órgão sem CNPJ, ou não achado sem data de assinatura) segue uma constante só,
+  `O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO`, que nasce em False: ele fica fora da fila, sem gasto, até a decisão.
+- A primeira página de `classificacoes.sem_resposta` traz `fora_da_fila`, com os pares que cada regra segurou
+  (`repetidos`, `esperam_a_comparacao`, `a_comparacao_nao_julga`).
+- Sem migração: as ligações saem da chave primária e do índice pela outra fonte da migração 0023
+  (`contrato_entre_fontes.ligadas_a`, usada pela conferência e pela fila).
+
 - A conferência de vencimento (`contato/situacao.py`) passa a valer para contrato de qualquer fonte da tabela
   `publicacao`. A fonte fica escrita só na regra do período lido (`FONTE_DO_PERIODO_LIDO`, antes `FONTE`), que continua
   medida nas listas diárias do Portal, e cada lista de `_LISTAS` leva a fonte dela na linha.

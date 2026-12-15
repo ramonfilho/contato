@@ -115,7 +115,8 @@ As vinte e quatro operações:
    pares de publicação e produto que o termo de busca achou e que ainda não têm resposta com a versão vigente do
    critério, com o texto e a versão do critério (contato/classificacao_do_contrato.py, sem_resposta). É a entrada da
    leitura diária pelo modelo da nuvem (carga_mapa/leitura_do_modelo.py). O resultado traz pares, proxima (que entra
-   como depois_de) e, na primeira página, a conta de todos os pares sem resposta.
+   como depois_de) e, na primeira página, a conta de todos os pares sem resposta e, em fora_da_fila, quantos pares
+   ficaram fora: os repetidos em outra fonte, os que esperam a comparação e os que a comparação não julga.
 34- classificacoes.gravar_do_modelo: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo da
    nuvem, cada uma com fonte, chave_origem, produto, termo, categoria (uma das seis do critério, ou nula quando o
    modelo não decidiu), duvida e motivo. Grava com a origem modelo_da_nuvem, a resposta sem categoria entra como

@@ -175,3 +175,108 @@ def test_a_copia_que_nao_entra_na_evidencia_nao_tira_a_outra_da_conta(con):
     classifica(con, da_outra, "fora")  # a cópia de menor chave foi lida como fora do produto e sai da evidência
     junta = linha(con, 2)
     assert (junta["situacao"], junta["evidencias"], junta["evidencia"][0]["fonte"]) == ("tem", 1, "pncp")
+
+
+
+def comparar(con, contrato: dict, resultado: str) -> None:
+    """Grava o resultado da comparação de um contrato que não foi ligado a cópia nenhuma."""
+    with db.escrever(con), con.cursor() as cursor:
+        contrato_entre_fontes.gravar(cursor, [{
+            "fonte": contrato["fonte"], "chave_origem": contrato["chave_origem"], "outra_fonte": "pncp",
+            "resultado": resultado, "chave_origem_na_outra_fonte": None, "regra_que_casou": None,
+            "comparado_em": AGORA}])
+
+
+def na_fila(con, **parametros) -> tuple[set, dict]:
+    fila = classificacao_do_contrato.sem_resposta(con, agora=AGORA, **parametros)
+    return {(par["fonte"], par["chave_origem"]) for par in fila["pares"]}, fila["fora_da_fila"]
+
+
+def do(contrato: dict) -> tuple[str, str]:
+    return contrato["fonte"], contrato["chave_origem"]
+
+
+def test_do_contrato_repetido_em_duas_fontes_so_uma_copia_vai_ao_modelo_e_a_resposta_dela_tira_as_duas_da_fila(con):
+    do_portal = pub(2, 1, vigencia_fim="2027-12-31")
+    da_outra = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    sozinho = pub(12, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [do_portal, da_outra, sozinho])
+    antes, _ = na_fila(con)
+    assert {do(do_portal), do(sozinho)} <= antes  # sem ligação, o Portal segue na fila como sempre
+    ligar(con, da_outra, do_portal)
+    pares, fora = na_fila(con)
+    # Das duas cópias vai a de menor chave (a fonte inventada vem antes do Portal na ordem das letras).
+    assert do(da_outra) in pares and do(sozinho) in pares and do(do_portal) not in pares
+    assert fora["repetidos"] >= 1 and fora["esperam_a_comparacao"] == 0 == fora["a_comparacao_nao_julga"]
+    classifica(con, da_outra, "produto_nosso")
+    pares, fora = na_fila(con)
+    assert do(do_portal) not in pares and do(da_outra) not in pares and fora["repetidos"] >= 1
+
+
+def test_a_copia_de_menor_chave_nao_vai_ao_modelo_quando_a_outra_ja_tem_resposta(con):
+    do_portal = pub(2, 1, vigencia_fim="2027-12-31")
+    da_outra = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [do_portal, da_outra])
+    ligar(con, da_outra, do_portal)
+    classifica(con, do_portal, "produto_nosso")
+    pares, _ = na_fila(con)
+    assert do(do_portal) not in pares and do(da_outra) not in pares
+
+
+@pytest.mark.parametrize("da_copia, esperada", [("produto_nosso", "tem"), ("fora", None)])
+def test_o_contrato_repetido_herda_na_conferencia_a_classificacao_da_copia(con, da_copia, esperada):
+    do_portal = pub(2, 1, vigencia_fim="2027-12-31")
+    da_outra = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [do_portal, da_outra])  # sem leitura nenhuma gravada ainda
+    ligar(con, da_outra, do_portal)
+    classifica(con, do_portal, da_copia)  # só a cópia do Portal foi lida, e a da outra fonte herda
+    linhas = consultar(con, cnpj=cnpj(2))["linhas"]
+    if esperada is None:
+        assert all(item["situacao"] != "tem" and not item["evidencia"] for item in linhas), linhas
+        return
+    (junta,) = linhas
+    (evidencia,) = junta["evidencia"]
+    assert (junta["situacao"], junta["evidencias"], evidencia["fonte"]) == (esperada, 1, OUTRA_FONTE)
+    assert evidencia["classificacao_do_contrato"] == da_copia and evidencia["classificacao_herdada_de_copia"] is True
+
+
+def test_a_classificacao_propria_passa_na_frente_da_herdada(con):
+    do_portal = pub(2, 1, vigencia_fim="2027-12-31")
+    da_outra = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [do_portal, da_outra])  # sem leitura nenhuma gravada ainda
+    ligar(con, da_outra, do_portal)
+    classifica(con, da_outra, "fora")
+    classifica(con, do_portal, "produto_nosso")
+    (evidencia,) = linha(con, 2)["evidencia"]
+    assert evidencia["classificacao_do_contrato"] == "produto_nosso"
+    assert evidencia["classificacao_herdada_de_copia"] is False
+
+
+def test_o_contrato_de_fonte_que_se_compara_espera_a_comparacao_antes_de_ir_ao_modelo(con):
+    comparado = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    sem_comparacao = da_outra_fonte(12, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [comparado, sem_comparacao])
+    for contrato in (comparado, sem_comparacao):
+        mudar(con, contrato, assinada_em="2026-01-10")
+    pares, _ = na_fila(con)
+    assert {do(comparado), do(sem_comparacao)} <= pares  # a fonte que ninguém comparou ainda não tem o que esperar
+    comparar(con, comparado, contrato_entre_fontes.NAO_TEM)
+    pares, fora = na_fila(con)
+    assert do(comparado) in pares and do(sem_comparacao) not in pares and fora["esperam_a_comparacao"] >= 1
+    comparar(con, sem_comparacao, contrato_entre_fontes.NAO_TEM)
+    pares, fora = na_fila(con)
+    assert do(sem_comparacao) in pares and fora["esperam_a_comparacao"] == 0
+
+
+@pytest.mark.parametrize("resultado, assinada_em", [(contrato_entre_fontes.ORGAO_SEM_CNPJ, "2026-01-10"),
+                                                    (contrato_entre_fontes.NAO_TEM, None)])
+def test_o_que_a_comparacao_nao_julga_segue_um_parametro_so(con, resultado, assinada_em):
+    contrato = da_outra_fonte(2, 1, vigencia_fim="2027-12-31")
+    publicacao.gravar(con, [contrato])
+    mudar(con, contrato, assinada_em=assinada_em)
+    comparar(con, contrato, resultado)
+    assert classificacao_do_contrato.O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO is False
+    pares, fora = na_fila(con)
+    assert do(contrato) not in pares and fora["a_comparacao_nao_julga"] >= 1
+    pares, fora = na_fila(con, o_que_a_comparacao_nao_julga_vai=True)
+    assert do(contrato) in pares and fora["a_comparacao_nao_julga"] == 0

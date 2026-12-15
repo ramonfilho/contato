@@ -700,6 +700,32 @@ python -m contato.tce_mg contar --perfil agentes
    total da tabela do arquivo. `comparacoes_entre_fontes` traz os resultados da comparação já feita.
 4. A marca de produto vale para contrato de qualquer fonte, sem lista de fontes (`contato/marca.py`).
 
+## O contrato repetido em duas fontes e a ordem de ligar a comparação
+
+Desde 15/12/2026 o contrato repetido não vai ao modelo de novo. Palavras do Ramon, 15/12/2026: "mas no caso, só os
+contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."
+
+A fila (`classificacoes.sem_resposta`) aplica três regras ao contrato, e a primeira página diz em `fora_da_fila` quantos
+pares cada uma segurou:
+
+| Campo de `fora_da_fila` | O que ficou fora | Quando sai de lá |
+|---|---|---|
+| `repetidos` | o contrato ligado a uma cópia de outra fonte com a marca do mesmo produto | nunca vai ao modelo: usa a classificação da cópia na conferência de vencimento |
+| `esperam_a_comparacao` | o contrato de fonte que se compara e que ainda não tem resultado | quando a comparação dele for gravada |
+| `a_comparacao_nao_julga` | o contrato de órgão sem CNPJ, e o não achado sem data de assinatura | quando a constante `O_QUE_A_COMPARACAO_NAO_JULGA_VAI_AO_MODELO` virar True (`contato/classificacao_do_contrato.py`) |
+
+A ordem depois do deploy:
+
+1. Marcar os contratos da fonte que já estavam na tabela (seção abaixo, `recalcular_marcas`). Essa passada não chama o
+   modelo.
+2. Ligar o relógio da comparação da fonte. No tribunal de Minas é a variável `comparacao_tce_mg_ligada` do Terraform
+   (`carga_mapa/terraform/variables.tf`), desligada desde 13/12/2026. Enquanto ele não rodar, o contrato sem resultado
+   fica em `esperam_a_comparacao` e não gasta leitura.
+3. A leitura diária do modelo barato segue sozinha e lê só o contrato já comparado e que não é repetido.
+
+A prova na nuvem: `classificacoes.sem_resposta` sem argumentos mostra `fora_da_fila.repetidos` maior que zero depois da
+comparação, e a soma de `sem_resposta.pares` com os três campos dá o total de pares marcados sem resposta.
+
 ## Marcar os contratos de uma fonte e acompanhar a fila do modelo
 
 Desde 15/12/2026 a marca de produto, a fila da leitura pelo modelo e a conferência de vencimento valem para contrato

@@ -41,6 +41,18 @@ _COMPARACOES = (f"SELECT fonte, outra_fonte, resultado, COUNT(*) AS total FROM {
                 "GROUP BY fonte, outra_fonte, resultado ORDER BY fonte, outra_fonte, resultado")
 
 
+def ligadas_a(linha: str) -> str:
+    """O SQL das cópias de um contrato em outra fonte: a fonte e a chave de cada linha que a tabela liga à linha de
+    apelido `linha` (que tem fonte e chave_origem), nos dois sentidos, porque quem compara grava a ligação só do lado
+    dele. Cada sentido usa um índice da tabela: a chave primária e o índice pela outra fonte. Quem lê o vencimento
+    (contato/situacao.py) e quem monta a fila do modelo (contato/classificacao_do_contrato.py) usam este mesmo texto."""
+    return (f"SELECT v.outra_fonte AS fonte, v.chave_origem_na_outra_fonte AS chave_origem FROM {TABELA} v "
+            f"WHERE v.fonte = {linha}.fonte AND v.chave_origem = {linha}.chave_origem "
+            "AND v.chave_origem_na_outra_fonte IS NOT NULL "
+            f"UNION SELECT v.fonte, v.chave_origem FROM {TABELA} v "
+            f"WHERE v.outra_fonte = {linha}.fonte AND v.chave_origem_na_outra_fonte = {linha}.chave_origem")
+
+
 def gravar(cursor: Any, linhas: Sequence[Mapping[str, Any]]) -> int:
     """Grava ou troca o resultado da comparação de cada contrato, dentro da transação de quem chama."""
     if linhas:

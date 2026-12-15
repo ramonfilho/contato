@@ -70,6 +70,11 @@ quantas cópias a linha tem. Três escolhas desta consulta não vieram escritas 
 linha: a rescisão de qualquer cópia vale para o par, na primeira data, a cópia cancelada na fonte não empresta a data
 de fim dela, e o par só conta como cancelado quando todas as cópias estão canceladas.
 
+O contrato repetido herda a classificação (15/12/2026, por volta das 11:05: "mas no caso, só os contratos que não são
+repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."). A fila do modelo
+manda só uma das cópias (contato/classificacao_do_contrato.py), e a linha sem classificação própria usa a da cópia
+ligada, do mesmo produto (_HERDADA). A evidência diz quando isso aconteceu, em classificacao_herdada_de_copia.
+
 Prioridade baixa (decisões de 09/12/2026). O contrato em que o produto aparece só como módulo de um sistema maior
 (evidência pacote), na versão comum sem inteligência artificial (sem_ia) ou como serviço feito por pessoas
 (servico_de_gente) não conta para "tem", "vence" nem "contrato_vencido": a situação da linha é calculada sem ele.
@@ -261,15 +266,9 @@ _COPIAS = f"""LEFT JOIN LATERAL (
       SELECT MAX({_FIM_DA_LINHA.format(p="o")}) FILTER (WHERE o.cancelada = 0) AS fim,
              MAX(COALESCE(o.rescindido, 0)) AS rescindido,
              MIN(o.rescindido_em) FILTER (WHERE COALESCE(o.rescindido, 0) = 1) AS rescindido_em,
-             MIN(o.cancelada) AS cancelada, ARRAY_AGG({_CHAVE_DA_LINHA.format(p="o")}) AS chaves
-      FROM (SELECT v.outra_fonte AS fonte, v.chave_origem_na_outra_fonte AS chave_origem
-              FROM {contrato_entre_fontes.TABELA} v
-             WHERE v.fonte = p.fonte AND v.chave_origem = p.chave_origem
-               AND v.chave_origem_na_outra_fonte IS NOT NULL
-            UNION
-            SELECT v.fonte, v.chave_origem
-              FROM {contrato_entre_fontes.TABELA} v
-             WHERE v.outra_fonte = p.fonte AND v.chave_origem_na_outra_fonte = p.chave_origem) ligada
+             MIN(o.cancelada) AS cancelada, ARRAY_AGG({_CHAVE_DA_LINHA.format(p="o")}) AS chaves,
+             ARRAY_AGG(o.fonte) AS fontes, ARRAY_AGG(o.chave_origem) AS chaves_origem
+      FROM ({contrato_entre_fontes.ligadas_a("p")}) ligada
       JOIN publicacao o ON o.fonte = ligada.fonte AND o.chave_origem = ligada.chave_origem AND o.etapa = 'contrato'
     ) copia ON p.etapa = 'contrato'"""
 # O que vale para o contrato, juntando a linha e as cópias dela. Cada regra mora numa linha desta subconsulta:
@@ -344,7 +343,8 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
     vale.rescindido_em, COALESCE(CARDINALITY(copia.chaves), 0) AS copias_em_outra_fonte, copia.chaves AS copias,
     p.encerra_em,
     p.link_fonte, p.situacao AS situacao_na_fonte, c.classificacao AS classificacao_do_contrato,
-    (c.em_duvida = 1) AS classificacao_em_duvida, {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_GRUPO} AS grupo,
+    (c.em_duvida = 1) AS classificacao_em_duvida, c.herdada_de_copia AS classificacao_herdada_de_copia,
+    {_ORDEM_DO_DOCUMENTO} AS ordem_do_documento, {_GRUPO} AS grupo,
     {_ROTULO} AS rotulo, {_ORIGEM_DO_ROTULO} AS origem_do_rotulo, {_ORIGEM_DA_DUVIDA} AS origem_da_duvida,
     {_ORDEM_NA_LINHA} AS ordem"""
 # Sai da evidência o contrato lido como fora do produto e o contrato de prioridade baixa que já venceu (a ordem 4). O
@@ -356,15 +356,35 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
 _NAO_VALE_MAIS = f"({_ORDEM_DO_DOCUMENTO} = 4 OR (p.etapa = 'compra' AND {_ORDEM_DO_DOCUMENTO} IS NULL))"
 _ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
           f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS})")
+# A classificação herdada da cópia (15/12/2026). Palavras do Ramon, 15/12/2026, por volta das 11:05: "mas no caso, só
+# os contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar
+# ele." O contrato repetido não vai ao modelo (contato/classificacao_do_contrato.py tira da fila), e aqui ele usa a
+# classificação da cópia: quando a linha não tem classificação própria, vale a da cópia ligada com marca do mesmo
+# produto, lida pelo termo que achou a cópia. Com mais de uma cópia classificada vale a de menor chave. A
+# classificação própria, quando existe, passa na frente. O apelido c continua sendo a classificação que a linha usa.
+_HERDADA = """LEFT JOIN LATERAL (
+      SELECT h.classificacao, h.em_duvida
+      FROM unnest(copia.fontes, copia.chaves_origem) AS k (fonte, chave_origem)
+      JOIN contrato_potencial mk ON mk.fonte = k.fonte AND mk.chave_origem = k.chave_origem AND mk.produto = m.produto
+      JOIN classificacao_do_contrato_potencial h ON h.fonte = mk.fonte AND h.chave_origem = mk.chave_origem
+        AND h.produto = mk.produto AND h.termo = mk.termo
+      ORDER BY k.fonte, k.chave_origem LIMIT 1
+    ) herdada ON propria.fonte IS NULL
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(propria.classificacao, herdada.classificacao) AS classificacao,
+             COALESCE(propria.em_duvida, herdada.em_duvida) AS em_duvida,
+             (propria.fonte IS NULL AND herdada.classificacao IS NOT NULL) AS herdada_de_copia
+    ) c"""
 # A classificação entra pelo mesmo termo que achou o contrato. A lida por outro termo fica guardada e não entra,
 # porque a regra que junta duas leituras do mesmo contrato ainda não existe (migração 0021). Sem a linha do mesmo
 # termo, o contrato vale como ainda não lido.
 _MARCADA = f"""FROM contrato_potencial m
     JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
     JOIN orgao a ON a.cnpj = p.cnpj_orgao
-    LEFT JOIN classificacao_do_contrato_potencial c ON c.fonte = m.fonte AND c.chave_origem = m.chave_origem
-      AND c.produto = m.produto AND c.termo = m.termo
+    LEFT JOIN classificacao_do_contrato_potencial propria ON propria.fonte = m.fonte
+      AND propria.chave_origem = m.chave_origem AND propria.produto = m.produto AND propria.termo = m.termo
     {_COPIAS}
+    {_HERDADA}
     {_VALE}"""
 # Quem assina pela prefeitura: os dois tipos de fundo do mapa, e a secretaria e o fundo que o mapa guarda como "outro".
 _CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
@@ -451,7 +471,8 @@ _CAMPOS_DA_EVIDENCIA = ("fonte", "chave_origem", "etapa", "tipo_do_documento", "
                         "valor_estimado", "valor_final", "assinada_em", "vigencia_inicio", "vigencia_fim",
                         "fim_da_vigencia_conferido", "prorrogacao_conferida_em", "cancelada", "rescindido", "rescindido_em",
                         "copias_em_outra_fonte", "encerra_em",
-                        "situacao_na_fonte", "link_fonte", "classificacao_do_contrato", "classificacao_em_duvida")
+                        "situacao_na_fonte", "link_fonte", "classificacao_do_contrato", "classificacao_em_duvida",
+                        "classificacao_herdada_de_copia")
 
 
 def pares_vendidos(caminho: Path | None = None) -> list[tuple[str, str]]:
