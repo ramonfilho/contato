@@ -336,8 +336,10 @@ _ESPERA_A_COMPARACAO = (
 # O contrato que a comparação não consegue julgar. São dois casos, e a escolha de cada um mora só nas duas constantes
 # abaixo. True manda ler como contrato que não é repetido, e False segura o contrato fora da fila, sem gasto. Trocar o
 # valor não pede migração nem apaga nada.
-# 1- O órgão sem CNPJ, que não é procurado na outra fonte. Vai ao modelo, por decisão de 15/12/2026 às 11:17 ("3.7- se
-#    for esse o custo, pode lançar.", sobre os 280 contratos de órgão sem CNPJ do primeiro tribunal, uns US$ 0,55).
+# 1- O órgão sem CNPJ em contrato que também veio sem a cidade, sem o fornecedor ou sem a data de assinatura, que são os
+#    campos da busca sem CNPJ (contato/comparacao_entre_fontes.py, casar_sem_cnpj). Ele não é procurado na outra fonte.
+#    Vai ao modelo, por decisão de 15/12/2026 às 11:17 ("3.7- se for esse o custo, pode lançar.", sobre os 280 contratos
+#    de órgão sem CNPJ do primeiro tribunal, uns US$ 0,55). O que foi procurado e não achado vai como nao_tem.
 # 2- O contrato sem data de assinatura, que a comparação grava como não achado sem ter procurado. Ainda sem decisão e
 #    sem contagem, e por isso fica fora da fila.
 O_ORGAO_SEM_CNPJ_VAI_AO_MODELO = True

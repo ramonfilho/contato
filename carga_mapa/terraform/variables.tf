@@ -260,15 +260,15 @@ variable "horario_pregao_concorrencia_inexigibilidade" {
 }
 
 variable "comparacao_tce_mg_ligada" {
-  description = "Liga o relógio da comparação entre fontes (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco com a operação contratos.comparar_entre_fontes e compara os contratos suspeitos de produto nosso de todos os pares da lista. Desligada, o relógio para, e a tabela e a função continuam como estão."
+  description = "Liga o relógio da comparação entre fontes (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco com a operação contratos.comparar_entre_fontes e compara os contratos suspeitos de produto nosso de todos os pares da lista. Ligado de novo em 15/12/2026 por ordem do Ramon (\"ligar\"), porque o suspeito passou a esperar a comparação antes de ir ao modelo. Desligada, o relógio para, e a tabela e a função continuam como estão."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "ritmo_comparacao_tce_mg" {
-  description = "O ritmo do relógio da comparação dos contratos do Tribunal. A cada 2 minutos, com 200 linhas por chamada, são 6.000 linhas por hora: as 486.008 linhas que estavam sem resultado em 12/12/2026 às 15:01 levam umas 81 horas, e depois a fila só recebe o que a carga mensal grava. A função do banco tem 15 s, então duas chamadas nunca rodam juntas."
+  description = "O horário do relógio da comparação entre fontes, na hora de Brasília: aos 14, 29, 44 e 59 minutos de cada hora, menos na hora das 06:00, que é a do fluxo diário. Cada minuto cai 6 minutos depois do começo de uma rodada do leitor de 15 minutos (08, 23, 38 e 53), que grava no banco nos primeiros 3 minutos. O minuto 14 cai depois do teto da leitura do modelo, que começa perto do minuto 05 e para aos 300 s, e o 59 cai antes dela. São 92 chamadas por dia, com até 800 contratos por hora. Até 13/12/2026 era rate(2 minutes), que batia com todos eles. Em 15/12/2026, com a fila vazia, as duas leituras da chamada levaram menos de 1 segundo cada, com a ida e a volta até a nuvem. A função do banco tem 15 s, então duas chamadas nunca rodam juntas."
   type        = string
-  default     = "rate(2 minutes)"
+  default     = "cron(14/15 0-5,7-23 * * ? *)"
 }
 
 variable "limite_comparacao_tce_mg" {

@@ -12,7 +12,7 @@ Quando o progresso já tem uma linha daquela data para cada cidade de cada pacot
 a rodada termina sem gravar nada, a não ser com --de-novo. Senão, o job copia cada pacote pelo boto3 e grava pelo mesmo
 contratos_do_tribunal.gravar da Lambda banco, direto no banco, com o usuário restrito (CONTATO_BANCO_RESTRITO=1 na
 definição da tarefa). A comparação com o Portal fica com o relógio de carga_mapa/terraform/tce_mg.tf, que chama a
-Lambda banco a cada 2 minutos e pega o que a carga gravou sem resultado.
+Lambda banco quatro vezes por hora e pega o contrato suspeito que a carga gravou sem resultado.
 
 Saída: a linha de JSON com as contagens na tela (carga = sem_download, nada_novo ou gravada), e o número de contratos
 gravados como itens da linha em historico_de_execucao_dos_programas_com_custo_e_erro, pelo molde de
