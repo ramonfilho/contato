@@ -685,8 +685,23 @@ A carga nova já leva cada contrato que grava. Os que entraram antes (610.383 do
 python -m contato.tce_mg levar --perfil agentes --limite 500 --pausa 2 --teto-da-fatia 8
 ```
 
-   São 610.383 contratos em fatias de 500, 1.221 chamadas pela conta. O comando para na primeira fatia com erro ou
-   acima de 8 segundos e diz o motivo em `parou_por`. Rodar de novo recomeça do início e só troca as linhas já levadas.
+   São 610.383 contratos em fatias de 500, 1.221 chamadas pela conta. Cada linha do registro sai com o dia e a hora, e
+   a linha de cada fatia traz `proxima`, a posição em que a fatia seguinte começa. Desde 15/12/2026 a fatia lenta não
+   encerra a carga:
+   - A fatia que passa de `--teto-da-fatia` segundos já gravou. O comando espera e pede a seguinte.
+   - A chamada que falha por tempo (o limite de 15 segundos da função, a leitura do `aws` ou um teto do banco) não
+     conta como gravada. O comando espera e pede a mesma fatia, e levar de novo só troca as mesmas linhas.
+   - A espera começa em `--espera` segundos (30), dobra a cada fatia lenta ou falha por tempo seguida e não passa de
+     300. Uma fatia dentro do teto zera a conta. Com `--tentativas` seguidas (8, que somam 22 min e 30 s de espera),
+     ou com um erro que não é de tempo, o comando para com código 1, diz o motivo em `parou_por` e imprime a posição
+     e o comando inteiro de retomada (`retomar_com`), como este:
+
+```bash
+python -m contato.tce_mg levar --depois-de 2748951 --limite 500 --pausa 2 --teto-da-fatia 8 --tentativas 8 --espera 30 --perfil agentes
+```
+
+   Rodar sem `--depois-de` recomeça do início e só troca as linhas já levadas. Quando o processo é encerrado de fora,
+   a posição é a `proxima` da última linha de fatia do registro.
    Nenhuma chamada ao modelo sai desta carga, porque o contrato levado não recebe marca de produto.
 3. Conferir:
 
