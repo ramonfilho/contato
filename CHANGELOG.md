@@ -1,6 +1,8 @@
 # Mudanças
 
-Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
+Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12). Desde 15/12/2026 a PR não escreve neste
+arquivo: ela escreve a seção dela em `docs/mudancas/<ramo>.md`, e o `python scripts/junta_mudancas.py` traz as seções
+para cá. O que entrou depois da última junção está em `docs/mudancas/`.
 
 ## Sem tag, 15/12/2026 (branch conferencia-de-vencimento-qualquer-fonte-2026-12-15)
 

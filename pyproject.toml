@@ -25,6 +25,9 @@ contato = ["migrations/*.sql", "precos_modelo.json", "precos/*.json", "texto/*.m
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+markers = [
+    "em_serie: o resultado depende do servidor Postgres inteiro, e a CI roda o teste depois da rodada em paralelo",
+]
 
 [tool.ruff]
 line-length = 120

@@ -795,6 +795,17 @@ ser corrigida reprova por esse segundo teste.
 O limite do teste: ele confere que o arquivo mudou, e não confere se o texto novo está certo. Isso continua com quem
 escreve e com a revisão automática, que comenta a PR.
 
+### 3.1 O histórico de mudanças por arquivo e a suíte em paralelo (15/12/2026)
+
+A seção de cada PR no histórico mora em `docs/mudancas/<ramo>.md`, e o `scripts/junta_mudancas.py` junta os arquivos no
+topo do `CHANGELOG.md` (sem argumento) ou leva para o arquivo do ramo a seção que uma PR antiga escreveu no topo
+(`mover`). O `tests/test_mudancas.py` reprova o ramo que muda as seções do `CHANGELOG.md` sem ser pela junção. O
+`CHANGELOG.md merge=union` foi testado no GitHub em 15/12/2026 e não é respeitado (PRs de teste 143, 144 e 145).
+
+O trabalho `test` da CI roda a suíte em paralelo (`pytest -n auto --dist loadfile`, com o `pytest-xdist` do
+`requirements.txt`) e depois, em série, os testes com a marca `em_serie`, registrada no `pyproject.toml`. Hoje a marca
+está só em `tests/test_busca_dos_termos_refeita.py`. O `scripts/feature-finish.sh` continua rodando a suíte em série.
+
 ## 4. Mudanças de código que não mexeram nas duas listas
 
 Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
