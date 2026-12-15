@@ -709,6 +709,14 @@ python -m contato.tce_mg levar --depois-de 2748951 --limite 500 --pausa 2 --teto
 python -m contato.tce_mg contar --perfil agentes
 ```
 
+   Desde 15/12/2026 a conta anda em fatias pela chave da tabela, porque a conta da `publicacao` inteira num pedido só
+   foi cortada pelo banco aos 12 segundos depois da carga dos 610.383 contratos. O comando chama a função do banco uma
+   vez por fatia, escreve o andamento na saída de erro (`fatia N ... proxima ...`) e imprime no fim uma resposta só,
+   com as fatias somadas. Cada chamada para de abrir leitura aos 4 segundos, e cada leitura é cortada aos 5.
+   `--fonte tce_mg` conta só as linhas de uma fonte, e `--lote` troca as linhas de cada leitura (5.000 quando não
+   vem, até 50.000). Quando uma fatia volta com erro, a resposta traz `parou_por`, a `proxima` em que parou e a soma
+   até ali, e o caminho é rodar de novo com `--lote` menor.
+
    A resposta traz `publicacoes_por_fonte`, e a linha `{"fonte": "tce_mg", "etapa": "contrato"}` tem de mostrar o
    total da tabela do arquivo. `comparacoes_entre_fontes` traz os resultados da comparação já feita.
 4. Ligar a marca de produto numa fonte nova é outra decisão: pôr a fonte em `FONTES_COM_MARCA_DE_PRODUTO`
@@ -739,6 +747,9 @@ python -m contato.tce_mg carregar s3://<balde>/bruto/tce_mg/dt=<AAAA-MM-DD> --so
 ```bash
 python -m contato.tce_mg termos --perfil agentes --data-nova-depois-de 2036-12-31
 ```
+
+   Esta conta também anda em fatias pela chave da tabela dos termos, com `--lote` e `parou_por` como no comando
+   `contar` da seção acima, e imprime no fim a resposta somada.
 
    Na linha do tipo `aditivo` a resposta tem de dar 535.984 em `termos`, 389.793 em `com_contrato`, 146.191 em
    `sem_contrato` e 271.974 em `com_data`. Fora da lista, `aditivos_com_contrato_no_mesmo_ano` tem de dar 116.741 e

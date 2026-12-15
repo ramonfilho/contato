@@ -76,6 +76,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from contato import contagem_em_fatias
 from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
 
 FONTE = "tce_mg"
@@ -662,20 +663,34 @@ _ADITIVOS_POR_ANO = (
     "SELECT COUNT(*) FILTER (WHERE c.ano_do_exercicio = t.ano_do_arquivo) AS no_mesmo_ano, "
     "COUNT(*) FILTER (WHERE c.ano_do_exercicio <> t.ano_do_arquivo) AS em_outro_ano "
     f"FROM {termo_do_contrato.TABELA} t JOIN {TABELA} c ON c.numero_sequencial_no_tribunal = t.chave_origem_do_contrato "
-    "WHERE t.fonte = %s AND t.tipo = %s"
+    "WHERE t.fonte = %(fonte)s AND t.tipo = %(tipo)s"
 )
 
 
-def contar_termos(con: db.Conexao, data_nova_depois_de: Any = None) -> dict:
-    """Só lê: a contagem dos termos deste leitor na tabela comum (termo_do_contrato.contar, com a fonte dele) e, dos
-    aditivos que acham o contrato, quantos o acham no pacote do mesmo ano e quantos só no de outro ano."""
+def contar_termos(con: db.Conexao, data_nova_depois_de: Any = None, depois_de: Any = None, limite: Any = None) -> dict:
+    """Só lê, uma fatia por pedido: a contagem dos termos deste leitor na tabela comum (termo_do_contrato.contar, com
+    a fonte dele) e, dos aditivos que acham o contrato, quantos o acham no pacote do mesmo ano e quantos só no de outro
+    ano. A conta por ano olha os mesmos termos de cada lote da contagem comum, e `proxima` diz onde o pedido seguinte
+    continua."""
+    chave = termo_do_contrato.CHAVE
+    por_ano = {"no_mesmo_ano": 0, "em_outro_ano": 0}
+
+    def aditivos_do_lote(fatia: contagem_em_fatias.Fatia, antes: tuple | None, depois: tuple) -> None:
+        condicoes = [contagem_em_fatias.ate_a_posicao(chave, "t."),
+                     *([contagem_em_fatias.depois_da_posicao(chave, "t.")] if antes is not None else [])]
+        linha = fatia.ler(_ADITIVOS_POR_ANO + " AND " + " AND ".join(condicoes),
+                          {"fonte": FONTE, "tipo": termo_do_contrato.ADITIVO,
+                           **contagem_em_fatias.valores_da_posicao("depois", antes),
+                           **contagem_em_fatias.valores_da_posicao("ate", depois)})[0]
+        for campo in por_ano:
+            por_ano[campo] += int(linha[campo] or 0)
+
     try:
-        contagem = termo_do_contrato.contar(con, FONTE, data_nova_depois_de)
+        contagem = termo_do_contrato.contar(con, FONTE, data_nova_depois_de, depois_de, limite, aditivos_do_lote)
     except termo_do_contrato.PedidoInvalido as erro:
         raise PedidoInvalido(str(erro)) from erro
-    linha = con.execute(_ADITIVOS_POR_ANO, (FONTE, termo_do_contrato.ADITIVO)).fetchone()
-    return {**contagem, "aditivos_com_contrato_no_mesmo_ano": int(linha["no_mesmo_ano"] or 0),
-            "aditivos_com_contrato_em_outro_ano": int(linha["em_outro_ano"] or 0)}
+    return {**contagem, "aditivos_com_contrato_no_mesmo_ano": por_ano["no_mesmo_ano"],
+            "aditivos_com_contrato_em_outro_ano": por_ano["em_outro_ano"]}
 
 
 def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dict:
@@ -1164,9 +1179,12 @@ def main(argv: list[str] | None = None) -> int:
     p3.add_argument("--espera", type=float, default=ESPERA_DO_LEVAR_S,
                     help="segundos da primeira espera depois de fatia lenta ou falha por tempo (dobra ate 300)")
     p4 = sub.add_parser("contar", help="conta as linhas da tabela comum por fonte, e as comparacoes entre fontes")
+    p4.add_argument("--fonte", default=None, help="conta so as linhas desta fonte")
     p5 = sub.add_parser("termos", help="conta os aditivos e as rescisoes gravados: com contrato, sem contrato e com data")
     p5.add_argument("--data-nova-depois-de", default=None,
                     help="conta tambem os aditivos com data nova depois desta data (AAAA-MM-DD)")
+    for p in (p4, p5):
+        p.add_argument("--lote", type=int, default=None, help="linhas por leitura em cada fatia da contagem")
     for p in (p1, p2, p3, p4, p5):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
@@ -1184,14 +1202,19 @@ def main(argv: list[str] | None = None) -> int:
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao,
                              so_termos=args.so_termos)
         elif args.comando == "termos":
-            total = destino.pedir("contratos_do_tribunal.contar_termos",
-                                  {"data_nova_depois_de": args.data_nova_depois_de})
+            total = contagem_em_fatias.somar_as_fatias(
+                destino.pedir, "contratos_do_tribunal.contar_termos",
+                {"data_nova_depois_de": args.data_nova_depois_de, **({"limite": args.lote} if args.lote else {})},
+                diz=contagem_em_fatias.andamento_na_saida_de_erro)
         elif args.comando == "levar":
             total = levar(destino, args.maximo, limite=args.limite, pausa=args.pausa, teto_da_fatia=args.teto_da_fatia,
                           depois_de=args.depois_de, tentativas=args.tentativas, espera=args.espera,
                           opcoes_do_destino=_opcoes_do_destino(args))
         elif args.comando == "contar":
-            total = destino.pedir("contratos.contar_por_fonte", {})
+            total = contagem_em_fatias.somar_as_fatias(
+                destino.pedir, "contratos.contar_por_fonte",
+                {**({"fonte": args.fonte} if args.fonte else {}), **({"limite": args.lote} if args.lote else {})},
+                diz=contagem_em_fatias.andamento_na_saida_de_erro)
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
