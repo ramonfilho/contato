@@ -23,7 +23,12 @@ relógio, no mesmo dia: "ligar".
   rodada da coleta.
 - O relógio da comparação está ligado (`comparacao_tce_mg_ligada = true`), aos 14, 29, 44 e 59 minutos de cada hora,
   menos na hora das 06:00. O `rate(2 minutes)` de antes batia com o leitor do Portal, com a leitura do modelo e com o
-  fluxo diário. Ele compara só os suspeitos sem resultado, até 200 por chamada, e o resto do arquivo não entra.
+  fluxo diário. Cada chamada compara até 200 suspeitos, e o resto do arquivo não entra.
+- O relógio também procura de novo, uma vez por dia e depois dos suspeitos novos, o suspeito que saiu como `nao_tem`
+  (`DIAS_ATE_PROCURAR_DE_NOVO = 1`), para qualquer par de fontes. Antes, quem saía como `nao_tem` não voltava à fila, e a
+  cópia que chegasse ao Portal dias depois ficava sem ligação. Na simulação de 15/12/2026, só com leitura, os 1.140
+  suspeitos comparados em 12 e 13/12 ganhariam uma ligação: o contrato 2536524, de Conquista, que o Portal só
+  trouxe em 14/12, com o mesmo fornecedor, o mesmo valor e a mesma data.
 - Cada chamada da comparação escreve as contagens numa linha do log da função do banco, porque o relógio não guarda a
   resposta. A conferência na nuvem está em `docs/runbook.md`.
 - A forma de gravar a ligação não mudou: uma linha só, lida nos dois sentidos.

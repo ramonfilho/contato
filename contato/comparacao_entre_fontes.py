@@ -18,7 +18,9 @@ palavras gravou em contrato_potencial.
 O que acontece, em comparar:
 1- A fila. Na frente vêm os suspeitos da fonte que ainda não têm resultado para o par. Só com so_suspeitos = false, e
    depois de os suspeitos acabarem, a fatia é completada com o resto dos contratos da fonte, lidos na ordem da chave
-   a partir de depois_de (uma janela de tamanho fixo, que pula o contrato já comparado).
+   a partir de depois_de (uma janela de tamanho fixo, que pula o contrato já comparado). A chamada do relógio, depois
+   dos suspeitos novos de todos os pares, procura de novo os que saíram como nao_tem há mais de
+   DIAS_ATE_PROCURAR_DE_NOVO dias, porque a cópia pode chegar à outra fonte depois da comparação.
 2- A busca dos candidatos. O contrato é procurado só no CNPJ do órgão dele e na janela de DIAS_DE_TOLERANCIA dias da
    assinatura dele. A busca anda em blocos de CONTRATOS_POR_BUSCA contratos, um comando por bloco, e as janelas do
    mesmo órgão que se encostam viram uma só. Assim uma fatia com suspeitos de anos diferentes não lê os anos do meio.
@@ -77,6 +79,9 @@ PALAVRAS_EM_COMUM = 5
 PARTE_DO_OBJETO_SEM_CNPJ = 0.8      # a parte das palavras do texto mais curto que tem de estar no outro
 DIAS_DO_OBJETO_SEM_CNPJ = 3         # a distância entre as assinaturas (os pares certos lidos tinham 0 ou 1 dia)
 CANDIDATOS_DO_OBJETO_SEM_CNPJ = 1   # quantos contratos do fornecedor com aquele órgão a janela pode ter
+# A cópia pode chegar à outra fonte dias depois da comparação. Por isso a chamada do relógio procura de novo, quando
+# sobra lugar na fatia, o suspeito que saiu como nao_tem há mais destes dias.
+DIAS_ATE_PROCURAR_DE_NOVO = 1
 # As palavras que o nome de qualquer órgão da cidade pode ter, e que por isso não dizem qual órgão é.
 PALAVRAS_DE_QUALQUER_ORGAO = frozenset({"municipal", "municipais", "municipio", "dos", "das"})
 # Os tetos (o incidente de 12/12/2026: chamadas passaram dos 15 s da função do banco, e cada chamada cortada deixava a
@@ -260,6 +265,10 @@ def _sem_resultado(linha: str) -> str:
 # O contrato da linha `m` já saiu como orgao_sem_cnpj para o par. É o filtro da chamada com refazer_sem_cnpj.
 _SAIU_SEM_CNPJ = (f"EXISTS (SELECT 1 FROM {_T} v WHERE v.fonte = m.fonte AND v.chave_origem = m.chave_origem "
                   f"AND v.outra_fonte = %(outra_fonte)s::text AND v.resultado = '{contrato_entre_fontes.ORGAO_SEM_CNPJ}')")
+# O contrato da linha `m` saiu como nao_tem para o par antes da hora antes_de (a hora gravada tem formato e fuso fixos).
+_NAO_TEM_DE_ANTES = (f"EXISTS (SELECT 1 FROM {_T} v WHERE v.fonte = m.fonte AND v.chave_origem = m.chave_origem "
+                     f"AND v.outra_fonte = %(outra_fonte)s::text AND v.resultado = '{contrato_entre_fontes.NAO_TEM}' "
+                     "AND v.comparado_em < %(antes_de)s::text)")
 # Os suspeitos da fonte, na ordem da chave. A leitura parte de contrato_potencial pela chave primária dela (fonte,
 # chave_origem, produto), e o contrato com dois produtos sai uma vez só. {filtro} deixa só os que estão sem resultado.
 _SUSPEITOS = (
@@ -369,9 +378,13 @@ def _contagem_vazia() -> dict:
 
 
 def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str, limite: int,
-                    depois_de: str | None, so_suspeitos: bool, refazer: bool, refazer_sem_cnpj: bool) -> dict:
-    """Uma fatia de um par. Com limite zero só conta os suspeitos que faltam."""
-    valores = {"fonte": fonte, "outra_fonte": outra_fonte, "depois_de": depois_de or "", "limite": limite}
+                    depois_de: str | None, so_suspeitos: bool, refazer: bool, refazer_sem_cnpj: bool,
+                    de_novo: bool = False) -> dict:
+    """Uma fatia de um par. Com limite zero só conta os suspeitos que faltam. Com de_novo a fila é a dos suspeitos que
+    saíram como nao_tem há mais de DIAS_ATE_PROCURAR_DE_NOVO dias, e não conta os que faltam."""
+    antes_de = dt.datetime.now(db.FUSO) - dt.timedelta(days=DIAS_ATE_PROCURAR_DE_NOVO)
+    valores = {"fonte": fonte, "outra_fonte": outra_fonte, "depois_de": depois_de or "", "limite": limite,
+               "antes_de": antes_de.isoformat(timespec="seconds")}
     contagem = _contagem_vazia()
     refazer = refazer or refazer_sem_cnpj
     com_posicao = refazer or not so_suspeitos  # a chamada anda por posição (depois_de) e devolve proxima
@@ -383,7 +396,8 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
         fila = [(contrato, True, False) for contrato in lidos]
         cheia = len(lidos) == limite
     elif limite > 0:
-        pendentes = tempo.ler(_SUSPEITOS.format(filtro="AND " + _sem_resultado("m")), {**valores, "depois_de": ""})
+        filtro = "AND " + (_NAO_TEM_DE_ANTES if de_novo else _sem_resultado("m"))
+        pendentes = tempo.ler(_SUSPEITOS.format(filtro=filtro), {**valores, "depois_de": ""})
         fila = [(contrato, False, False) for contrato in pendentes]
         vagas = limite - len(pendentes)
         if not so_suspeitos and vagas > 0:  # o resto da fonte só entra quando os suspeitos não enchem a fatia
@@ -455,7 +469,7 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
             con.execute(f"SET LOCAL idle_in_transaction_session_timeout = {int(TETO_PARADA_NA_TRANSACAO_MS)}")
             contrato_entre_fontes.gravar(cursor, linhas)
     por_comparar = None
-    if tempo.gasto() < SEM_CONTAGEM_DEPOIS_DE_S:
+    if not de_novo and tempo.gasto() < SEM_CONTAGEM_DEPOIS_DE_S:
         try:
             tempo.por_o_teto()
             por_comparar = int(con.execute(_SUSPEITOS_POR_COMPARAR, valores).fetchone()[0])
@@ -473,7 +487,9 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
     um na tabela da comparação.
 
     Sem fonte e sem outra_fonte, a chamada passa por todos os pares de PARES, na ordem da lista, dentro do mesmo
-    limite e do mesmo tempo (é a chamada do relógio). Com as duas, só aquele par, que tem de estar em PARES.
+    limite e do mesmo tempo (é a chamada do relógio). Depois dos suspeitos novos de todos os pares, ela completa a
+    fatia com os que saíram como nao_tem há mais de DIAS_ATE_PROCURAR_DE_NOVO dias, porque a cópia pode ter chegado
+    depois. Com as duas, só aquele par, que tem de estar em PARES.
 
     limite é quantos contratos a fatia lê (até MAXIMO_POR_CHAMADA, padrão LIMITE_PADRAO). Com so_suspeitos = true, que
     é o padrão, só os suspeitos de produto nosso sem resultado entram, a chamada seguinte pega os que continuam sem
@@ -516,6 +532,12 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
                                      refazer_sem_cnpj)
             resta -= do_par["comparadas"] + do_par["ficaram_para_a_proxima"]
             por_par.append(do_par)
+        for do_par in por_par if fonte is None else ():  # o relógio: depois dos suspeitos novos de todos os pares
+            if resta > 0:
+                outra_vez = _comparar_o_par(con, tempo, do_par["fonte"], do_par["outra_fonte"], resta, None, True, False,
+                                            False, de_novo=True)
+                resta -= outra_vez["comparadas"] + outra_vez["ficaram_para_a_proxima"]
+                do_par.update({campo: do_par[campo] + outra_vez[campo] for campo in _contagem_vazia()})
     finally:
         if not con.closed:
             con.execute("RESET statement_timeout")

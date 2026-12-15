@@ -802,14 +802,17 @@ só passa de novo por esses 3 e não cria linha.
 2. O log é o grupo `/aws/lambda/contato-venda-banco`. Cada chamada escreve uma linha que começa com
    `[contato-banco] contratos.comparar_entre_fontes: {"comparadas":`. Com erro, depois do nome da operação vem o texto do
    erro no lugar das contagens.
-3. Os campos a olhar são `comparadas` e `suspeitos_por_comparar`. Com a fila em dia os dois vêm em 0, e
-   `suspeitos_por_comparar` que não desce de uma chamada para a outra é sinal de fila parada.
+3. Os campos a olhar são `comparadas` e `suspeitos_por_comparar`. Com a fila em dia o segundo vem em 0, e quando ele não
+   desce de uma chamada para a outra a fila está parada. O `comparadas` conta também os suspeitos procurados de novo,
+   que são os que saíram como `nao_tem` há mais de um dia (`DIAS_ATE_PROCURAR_DE_NOVO`, em
+   `contato/comparacao_entre_fontes.py`), e por isso ele passa de 0 com a fila em dia.
 
 ### O resto do arquivo
 
 O resto do arquivo (os contratos que não são suspeitos) só é comparado com `--com-o-resto`, e comparar ou não é
 decisão do Ramon, ainda aberta. O relógio não passa por ele. O resultado `nao_tem` gravado em 12 e 13/12/2026 pode estar vencido, porque o Portal
-recebeu contratos depois, e a operação aceita `refazer` verdadeiro, com o par e a posição, para comparar de novo.
+recebeu contratos depois, e a operação aceita `refazer` verdadeiro, com o par e a posição, para comparar de novo. Para os
+suspeitos isso não é preciso, porque o relógio procura de novo sozinho, uma vez por dia.
 
 ## Marcar os contratos de uma fonte e acompanhar a fila do modelo
 

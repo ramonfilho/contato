@@ -106,7 +106,8 @@ As vinte e quatro operações:
    contratos_do_tribunal.comparar_com_o_portal, que saiu. Compara uma fatia dos contratos de uma fonte com os da outra
    fonte do par, pelos campos da tabela comum publicacao, e grava o resultado de cada um em
    comparacao_do_contrato_com_outra_fonte. Sem fonte e sem
-   outra_fonte passa por todos os pares da lista (a chamada do relógio). Os contratos suspeitos de produto nosso (os de
+   outra_fonte passa por todos os pares da lista (a chamada do relógio), e no lugar que sobra procura de novo os
+   suspeitos que saíram como nao_tem há mais de um dia. Os contratos suspeitos de produto nosso (os de
    contrato_potencial) vêm na frente, e o resto da fonte só entra com so_suspeitos = false, a partir de depois_de. Com
    refazer_sem_cnpj = true a fatia passa só pelos suspeitos que já saíram como orgao_sem_cnpj, por posição. O
    resultado traz as contagens (comparadas, tem, nao_tem, orgao_sem_cnpj, mesmo_valor, mesmo_objeto), quantos lidos

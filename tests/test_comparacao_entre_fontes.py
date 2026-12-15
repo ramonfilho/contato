@@ -76,7 +76,7 @@ def test_a_peca_mora_fora_do_leitor_do_tribunal_e_nenhum_comando_dela_traz_nome_
     peca.conferir_os_pares(peca.PARES)
     nomes = {nome for par in peca.PARES for nome in par}
     comandos = (peca._SUSPEITOS, peca._SUSPEITOS_POR_COMPARAR, peca._JANELA, peca._CANDIDATOS,
-                peca._CANDIDATOS_SEM_CNPJ, peca._SAIU_SEM_CNPJ)
+                peca._CANDIDATOS_SEM_CNPJ, peca._SAIU_SEM_CNPJ, peca._NAO_TEM_DE_ANTES)
     for comando in comandos:
         assert not any(f"'{nome}'" in comando or f" {nome} " in comando for nome in nomes), comando
     # A lista é o único trecho do módulo que escreve o nome de uma fonte como valor.
@@ -440,6 +440,32 @@ def test_a_chamada_do_relogio_passa_por_todos_os_pares_sem_posicao_e_so_com_os_s
     assert [(par["fonte"], par["comparadas"]) for par in fatias[0]["por_par"]] == [(A, 2), ("fonte_c", 0)]
     assert set(resultados(con)) == {"a1", "a2", "c1"}  # o resto da fonte não entrou
     assert resultados(con)["c1"] == ("fonte_c", B, "tem", "copia", "mesmo_valor")
+
+
+def test_o_relogio_procura_de_novo_a_copia_que_chega_a_outra_fonte_dias_depois(con, monkeypatch):
+    """Para qualquer par, com e sem CNPJ do órgão, sem passar na frente de suspeito novo e sem repetir no mesmo dia."""
+    monkeypatch.setattr(peca, "PARES", ((A, B), ("fonte_c", B)))
+    contrato(con, A, "a1", valor=33.0, suspeito=True)
+    contrato(con, A, "a2-sem-cnpj", cnpj=None, suspeito=True, **DA_AUTARQUIA)
+    contrato(con, "fonte_c", "c1-sem-copia", valor=5.0, suspeito=True)
+    assert banco.executar(con, OP, {})["nao_tem"] == 3
+    contrato(con, B, "copia", valor=33.0)  # as duas cópias chegam depois da comparação
+    contrato(con, B, "copia-da-autarquia", **NA_OUTRA_FONTE)
+    assert banco.executar(con, OP, {})["comparadas"] == 0  # o resultado tem menos de um dia
+    with db.escrever(con):
+        con.execute(f"UPDATE {contrato_entre_fontes.TABELA} SET comparado_em = '2020-01-01T10:00:00-03:00'")
+    contrato(con, "fonte_c", "c2-novo", valor=7.0, suspeito=True)
+    assert banco.executar(con, OP, {"fonte": A, "outra_fonte": B})["comparadas"] == 0  # só a chamada do relógio
+    assert banco.executar(con, OP, {"limite": 1})["comparadas"] == 1 and "c2-novo" in resultados(con)
+    assert resultados(con)["a1"][2] == "nao_tem"  # o suspeito novo do último par entrou na frente
+    rodada = banco.executar(con, OP, {"limite": 200})
+    assert (rodada["comparadas"], rodada["tem"], rodada["nao_tem"], rodada["suspeitos_por_comparar"]) == (3, 2, 1, 0)
+    assert [par["comparadas"] for par in rodada["por_par"]] == [2, 1]
+    assert resultados(con) == {"a1": (A, B, "tem", "copia", "mesmo_valor"),
+                               "a2-sem-cnpj": (A, B, "tem", "copia-da-autarquia", "mesmo_valor"),
+                               "c1-sem-copia": ("fonte_c", B, "nao_tem", None, None),
+                               "c2-novo": ("fonte_c", B, "nao_tem", None, None)}
+    assert banco.executar(con, OP, {})["comparadas"] == 0  # a hora nova tira o contrato da fila por mais um dia
 
 
 def test_a_gravacao_da_carga_nao_troca_o_resultado_novo_pelo_antigo_da_tabela_do_arquivo(banco_url):
