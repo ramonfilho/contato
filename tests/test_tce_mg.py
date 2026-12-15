@@ -347,10 +347,11 @@ def _ligacoes(con):
         "FROM comparacao_do_contrato_com_outra_fonte ORDER BY 1").fetchall()}
 
 
-def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_marca_de_produto(banco_url):
+def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha(banco_url):
     """15/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos, diferenciando por fonte." O
     contrato do arquivo entra na publicacao com a fonte dele, a linha do Portal fica como estava, a tabela do arquivo
-    continua inteira, e o contrato levado não recebe marca de produto."""
+    continua inteira. Nenhum objeto do recorte casa com termo do catálogo, e por isso nenhuma marca sai aqui: a marca
+    do contrato que casa está em test_o_contrato_do_tribunal_recebe_a_marca_de_produto_quando_chega_a_tabela_comum."""
     con = db.conectar("venda", banco_url)
     try:
         _mapa(con)
@@ -377,7 +378,7 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_m
             assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "publicada_em", "conferida_em")] == [None] * 6
         assert {linha["cnpj_orgao"] for linha in comuns.values()} == {CNPJ_PREFEITURA, CNPJ_CAMARA}
         assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao WHERE fonte = 'pncp'")] == do_portal
-        assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0  # nenhuma marca de produto
+        assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0  # nenhum objeto casa com termo
 
         # A carga repetida não repete linha na tabela comum, mantém o lido_em e troca o atualizado_em.
         tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
@@ -424,7 +425,7 @@ def test_leva_em_fatias_o_contrato_que_ja_estava_na_tabela_do_arquivo_com_a_comp
     try:
         _mapa(con, com_camara=False)
         with monkeypatch.context() as antes:  # a gravação de antes da mudança: só a tabela do arquivo
-            antes.setattr(tce_mg, "_levar", lambda *_: (0, 0))
+            antes.setattr(tce_mg, "_levar", lambda *_: (0, 0, {"marcas": 0, "erro_marca": None}))
             antes.setattr(tce_mg, "_LEVAR_A_COMPARACAO", "SELECT %(fonte)s::text, %(outra_fonte)s::text, %(chaves)s::text[]")
             tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
             with db.escrever(con):
@@ -434,7 +435,9 @@ def test_leva_em_fatias_o_contrato_que_ja_estava_na_tabela_do_arquivo_com_a_comp
         assert _ligacoes(con) == {}
 
         primeira = banco.executar(con, "contratos_do_tribunal.levar_para_a_tabela_comum", {"limite": 2})
-        assert primeira == {"levados": 2, "comparacoes": 2, "proxima": "3979694"}
+        assert {campo: primeira[campo] for campo in ("levados", "comparacoes", "proxima")} == {
+            "levados": 2, "comparacoes": 2, "proxima": "3979694"}
+        assert primeira["marcas"] == 0  # nenhum objeto do recorte casa com termo do catálogo
         resumo = tce_mg.levar(tce_mg.DestinoBanco(con), limite=2, diz=lambda *_: None)
         assert (resumo["levados"], resumo["comparacoes"], resumo["chamadas"], resumo["parou_por"]) == (5, 5, 3, None)
         assert con.execute("SELECT COUNT(*) FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,)).fetchone()[0] == 5
@@ -577,6 +580,42 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
             banco.executar(con, "contratos_do_tribunal.contar_termos", {"fonte": "tce_mg"})
         with pytest.raises(tce_mg.PedidoInvalido):
             tce_mg.contar_termos(con, "31/12/2036")
+    finally:
+        con.close()
+
+
+def test_o_contrato_do_tribunal_recebe_a_marca_de_produto_quando_chega_a_tabela_comum(banco_url, monkeypatch):
+    """15/12/2026: a marca de produto vale para contrato de qualquer fonte. O contrato que o leitor grava e o que a
+    operação de levar traz passam pela mesma busca por termo de toda publicação, na mesma transação, e com a marca
+    eles entram na fila da leitura pelo modelo e na conferência de vencimento."""
+    from contato import marca
+    from tests.test_marca import termos
+
+    con = db.conectar("venda", banco_url)
+
+    def marcados() -> set[str]:
+        return {linha[0] for linha in con.execute("SELECT chave_origem FROM contrato_potencial WHERE fonte = %s",
+                                                  (tce_mg.FONTE,))}
+
+    try:
+        _mapa(con)
+        monkeypatch.setattr(marca, "termos", lambda caminho=None: ())
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        assert marcados() == set()  # sem termo no catálogo, nenhuma marca
+        objetos = {linha["chave_origem"]: linha["objeto"] for linha in con.execute(
+            "SELECT chave_origem, objeto FROM publicacao WHERE fonte = %s AND objeto IS NOT NULL", (tce_mg.FONTE,))}
+        palavra = max(marca.normalizar(sorted(objetos.values())[0]).split(), key=len)
+        lista = termos({"termo": palavra})
+        esperados = {chave for chave, objeto in objetos.items() if marca.casar(objeto, lista)}
+        assert esperados
+        monkeypatch.setattr(marca, "termos", lambda caminho=None: lista)
+        levada = banco.executar(con, "contratos_do_tribunal.levar_para_a_tabela_comum", {"limite": 500})
+        assert (levada["levados"], levada["marcas"], levada["erro_marca"]) == (5, len(esperados), None)
+        assert marcados() == esperados
+        with db.escrever(con):
+            con.execute("DELETE FROM contrato_potencial")
+        tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)  # a gravação do leitor marca igual
+        assert marcados() == esperados
     finally:
         con.close()
 

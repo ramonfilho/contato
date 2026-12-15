@@ -115,7 +115,8 @@ As vinte e quatro operações:
    pares de publicação e produto que o termo de busca achou e que ainda não têm resposta com a versão vigente do
    critério, com o texto e a versão do critério (contato/classificacao_do_contrato.py, sem_resposta). É a entrada da
    leitura diária pelo modelo da nuvem (carga_mapa/leitura_do_modelo.py). O resultado traz pares, proxima (que entra
-   como depois_de) e, na primeira página, a conta de todos os pares sem resposta.
+   como depois_de) e, na primeira página, a conta de todos os pares sem resposta e, em fora_da_fila, quantos pares
+   ficaram fora: os repetidos em outra fonte, os que esperam a comparação e os que a comparação não julga.
 34- classificacoes.gravar_do_modelo: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo da
    nuvem, cada uma com fonte, chave_origem, produto, termo, categoria (uma das seis do critério, ou nula quando o
    modelo não decidiu), duvida e motivo. Grava com a origem modelo_da_nuvem, a resposta sem categoria entra como
@@ -171,6 +172,9 @@ As vinte e quatro operações:
    opcionais. Só lê, uma fatia por pedido, com `proxima` como na operação 43: a contagem da operação 45 para a fonte
    do leitor do Tribunal e, dos aditivos com contrato, quantos o acham no pacote do mesmo ano e quantos
    só no de outro ano (contato/tce_mg.py, contar_termos).
+47- situacao_do_orgao.contratos_por_fonte: sem campos. Só lê: quantos contratos da conferência de vencimento cada
+   fonte tem em tem, vence e contrato_vencido, com o par de cópias ligadas contado uma vez (contato/situacao.py,
+   contratos_por_fonte). É a prova de que o contrato de outra fonte chegou à conferência.
 """
 from __future__ import annotations
 
@@ -204,7 +208,8 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
-             "situacao_do_orgao.contar", "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
+             "situacao_do_orgao.contar", "situacao_do_orgao.contratos_por_fonte",
+             "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
@@ -475,6 +480,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return contrato_potencial.contar(con)
     if op == "situacao_do_orgao.contar":
         return situacao.contar(con)
+    if op == "situacao_do_orgao.contratos_por_fonte":
+        return situacao.contratos_por_fonte(con)
     if op == "ping":
         registro.ping(con)
         return "pong"
