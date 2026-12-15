@@ -10,7 +10,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from contato import db, tce_mg
+from contato import comparacao_entre_fontes, db, tce_mg
 
 ESCRITOR = r"""
 import sys
@@ -864,8 +864,9 @@ def test_migracao_0020_vai_e_volta_e_so_cria_o_indice_que_a_comparacao_do_tribun
         assert "fonte = 'pncp'" in depois[INDICE_DA_0020] and "etapa = 'contrato'" in depois[INDICE_DA_0020]
         assert (db.tabelas(con), db.visoes(con), db.colunas(con, "publicacao")) == (tabelas, visoes, colunas)
         con.execute("SET enable_seqscan = off")
-        plano = con.execute("EXPLAIN (FORMAT JSON) " + tce_mg._CANDIDATOS,
-                            (["18188243000111"], "2026-01-01", "2026-12-31")).fetchone()[0]
+        # A busca dos candidatos da peça única, com o Portal como a outra fonte, anda por este índice.
+        plano = con.execute("EXPLAIN (FORMAT JSON) " + comparacao_entre_fontes.consulta_dos_candidatos("pncp"),
+                            {"cnpjs": ["18188243000111"], "de": ["2026-01-01"], "ate": ["2026-12-31"]}).fetchone()[0]
         con.execute("RESET enable_seqscan")
         assert INDICE_DA_0020 in json.dumps(plano)
 

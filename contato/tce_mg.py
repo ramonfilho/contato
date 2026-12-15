@@ -19,20 +19,21 @@ O que acontece:
    arquivo de novo atualiza as linhas (a chave é o número sequencial do contrato no Tribunal) e não repete nenhuma. No
    fim de cada cidade a carga manda a cidade fechada, e o banco grava a linha dela em
    progresso_da_leitura_por_data_e_fonte (fonte tce_mg, lista contrato/<ano>, pedaço = o IBGE da cidade).
-4- comparar_com_o_portal percorre os contratos ainda não comparados e procura, na publicacao (fonte pncp, etapa
-   contrato), o contrato do mesmo órgão (CNPJ) assinado com até 31 dias de diferença, com o valor dentro de 1% (régua
-   A, mesmo_valor) ou com o objeto parecido (régua B, mesmo_objeto: pelo menos 5 palavras em comum e metade das
-   palavras do texto mais curto). O resultado fica na própria linha: portal_tem, portal_nao_tem ou orgao_sem_cnpj.
-   Cada comando da comparação tem um teto no banco (statement_timeout de 10 s, abaixo dos 15 s da função), e a
-   transação que grava encerra a sessão que ficar parada esperando o comando seguinte (os tetos estão abaixo).
+4- a comparação com o Portal saiu deste leitor em 15/12/2026. Quem compara é a peça única de
+   contato/comparacao_entre_fontes.py, que serve qualquer par de fontes, lê os dois lados na tabela comum publicacao e
+   grava o resultado só em comparacao_do_contrato_com_outra_fonte. Aqui ficou o comando comparar da linha de comando,
+   que chama a operação contratos.comparar_entre_fontes com o par deste leitor, uma fatia por vez: sem opção, só os
+   contratos suspeitos de produto nosso (os de contrato_potencial), e com --com-o-resto também o resto do arquivo,
+   depois dos suspeitos. As quatro colunas da comparação na tabela do arquivo guardam o resultado de 12 e 13/12/2026
+   e não são mais escritas.
 5- todo contrato gravado vai, na mesma transação, para a tabela comum publicacao, com a fonte tce_mg na linha
    (15/12/2026, palavras do Ramon de 12/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos,
    diferenciando por fonte."). A tabela do arquivo continua recebendo a linha inteira, com as colunas que só o
    Tribunal tem, e a publicacao recebe as colunas que ela já tinha (levar_para_a_tabela_comum diz qual vai para onde).
-   O resultado da comparação com o Portal vai junto para comparacao_do_contrato_com_outra_fonte
-   (contato/contrato_entre_fontes.py, migração 0023), que liga a linha do Tribunal à linha do Portal. A operação
-   contratos_do_tribunal.levar_para_a_tabela_comum leva, em fatias, os contratos que já estavam na tabela do arquivo
-   antes desta mudança, sem reler arquivo nenhum. Todo contrato levado passa, na mesma transação, pela marca de
+   A operação contratos_do_tribunal.levar_para_a_tabela_comum leva, em fatias, os contratos que já estavam na tabela
+   do arquivo antes desta mudança, sem reler arquivo nenhum, e só ela leva o resultado antigo da comparação (o de 12
+   e 13/12/2026) para comparacao_do_contrato_com_outra_fonte, sem trocar o resultado que já estiver lá. A gravação
+   da carga não copia mais esse resultado. Todo contrato levado passa, na mesma transação, pela marca de
    produto de toda publicação (contato/marca.py, marcar_as_gravadas): o que casa com um termo do catálogo entra na
    fila da leitura pelo modelo e na situação, como o contrato de qualquer fonte.
 6- montar_termos monta, de cada linha do termoContrato.csv, um aditivo, e de cada linha do resContrato.csv, uma
@@ -75,9 +76,11 @@ from typing import Any
 
 from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
 from contato import marca
+from contato import comparacao_entre_fontes
 
 FONTE = "tce_mg"
-FONTE_DO_PORTAL = "pncp"  # a outra fonte da comparação: o Portal Nacional de Contratações Públicas
+FONTE_DO_PORTAL = "pncp"  # a outra fonte do par deste leitor em comparacao_entre_fontes.PARES: o Portal Nacional
+OPERACAO_DA_COMPARACAO = "contratos.comparar_entre_fontes"
 TABELA = "contrato_do_tribunal_de_contas_de_minas"
 LISTA = "contrato/{ano}"
 ETAPA = "contrato"
@@ -87,16 +90,9 @@ REGIAO = "us-east-1"
 LOTE = 200               # linhas por chamada da Lambda: 200 linhas com objeto longo ficam bem abaixo dos 15 segundos
 MAXIMO_POR_PEDIDO = 500  # o teto que a Lambda aceita num pedido
 MAXIMO_DE_CIDADES = 100
-MAXIMO_DA_COMPARACAO = 500
+MAXIMO_DA_COMPARACAO = comparacao_entre_fontes.MAXIMO_POR_CHAMADA
 MAXIMO_A_LEVAR = 500         # contratos por chamada de levar_para_a_tabela_comum
-# Os tetos da comparação (12/12/2026). Das 14:47 às 15:01 de 12/12 as chamadas da comparação passaram dos 15 s da
-# função do banco, e cada chamada cortada deixava a leitura rodando no banco, somada às das chamadas seguintes.
-# O statement_timeout corta no próprio banco o comando que passa de TETO_DA_COMPARACAO_MS, e a chamada volta com
-# erro em vez de morrer no limite da função. Dentro da transação que grava, idle_in_transaction_session_timeout
-# encerra a sessão parada mais de TETO_PARADA_NA_TRANSACAO_MS esperando o comando seguinte, que é o que sobra quando
-# a função morre no meio da gravação: sem ele, a sessão órfã segura a trava de escrita e todo gravador espera.
-TETO_DA_COMPARACAO_MS = 10_000
-TETO_PARADA_NA_TRANSACAO_MS = 3_000
+# Os tetos da comparação no banco moram em contato/comparacao_entre_fontes.py desde 15/12/2026.
 # A coleta do Portal (a função carga-mapa-laco-pncp) roda a cada 15 minutos (rate, local.ritmo em
 # carga_mapa/terraform/main.tf), e em 12/12/2026 as rodadas começavam nos minutos 08, 23, 38 e 53. Com rate, o minuto
 # vem da hora em que a regra nasceu: quem recriar a regra confere o minuto e passa --minuto-da-coleta. A comparação
@@ -108,12 +104,7 @@ PAUSA_NA_COLETA_S = 180
 LIMITE_DA_LINHA_DE_COMANDO = 200
 PAUSA_ENTRE_FATIAS_S = 2.0
 TETO_DA_FATIA_S = 8.0
-DIAS_DE_TOLERANCIA = 31
-TOLERANCIA_DE_VALOR = 0.01
-PALAVRAS_EM_COMUM = 5
 TIPOS_DO_ORGAO = ("prefeitura", "camara", "outro")
-RESULTADOS = ("portal_tem", "portal_nao_tem", "orgao_sem_cnpj")
-REGRAS = ("mesmo_valor", "mesmo_objeto")
 
 CAMPOS_TEXTO = ("codigo_do_orgao_na_cidade", "nome_do_orgao", "tipo_do_orgao_no_tribunal", "numero_do_contrato",
                 "origem_do_contrato", "tipo_do_processo", "natureza_do_objeto", "tipo_do_instrumento",
@@ -133,7 +124,6 @@ _CNPJ = re.compile(r"^[0-9A-Z]{12}[0-9]{2}$")
 _IBGE = re.compile(r"^[0-9]{7}$")
 _NUMERO = re.compile(r"^[0-9]+$")
 _MEMBRO = re.compile(r"^SICOM\.(\d{4})\.(\d{7})\.(contrato|orgao)\.zip$")
-_PALAVRA = re.compile(r"[a-z0-9]{3,}")
 
 
 class PedidoInvalido(ValueError):
@@ -589,7 +579,9 @@ _LEVAR = (
     + ", ".join(f"{coluna} = EXCLUDED.{coluna}" for coluna, _ in _PARA_A_TABELA_COMUM
                 if coluna not in ("fonte", "chave_origem", "lido_em"))
 )
-# O resultado da comparação com o Portal, da linha do arquivo para a tabela que liga o mesmo contrato em duas fontes.
+# O resultado antigo da comparação com o Portal (o de 12 e 13/12/2026, gravado na linha do arquivo), levado para a
+# tabela que liga o mesmo contrato em duas fontes. Só a operação levar_para_a_tabela_comum roda este comando, e ele
+# nunca troca a linha que já existe: o resultado que a peça única gravou (contato/comparacao_entre_fontes.py) fica.
 _LEVAR_A_COMPARACAO = (
     f"INSERT INTO {contrato_entre_fontes.TABELA} ({', '.join(contrato_entre_fontes.COLUNAS)}) "
     "SELECT %(fonte)s::text, t.numero_sequencial_no_tribunal, %(outra_fonte)s::text, "
@@ -599,22 +591,27 @@ _LEVAR_A_COMPARACAO = (
     "t.regra_que_casou, t.comparado_em "
     f"FROM {TABELA} t WHERE t.numero_sequencial_no_tribunal = ANY(%(chaves)s) "
     "AND t.resultado_da_comparacao_com_o_portal IS NOT NULL AND t.comparado_em IS NOT NULL "
-    "ON CONFLICT (fonte, chave_origem, outra_fonte) DO UPDATE SET "
-    + ", ".join(f"{coluna} = EXCLUDED.{coluna}" for coluna in contrato_entre_fontes.COLUNAS[3:])
+    "ON CONFLICT (fonte, chave_origem, outra_fonte) DO NOTHING"
 )
 _CHAVES_A_LEVAR = (f"SELECT numero_sequencial_no_tribunal FROM {TABELA} WHERE numero_sequencial_no_tribunal > %s "
                    "ORDER BY numero_sequencial_no_tribunal LIMIT %s")
 
 
-def _levar(con: db.Conexao, cursor: Any, chaves: Sequence[str], agora: str) -> tuple[int, int, dict]:
-    """Leva os contratos das chaves, da tabela do arquivo para a publicacao, e o resultado da comparação deles para a
-    tabela da ligação, dentro da transação de quem chama. Cada contrato levado passa pela marca de produto de toda
-    publicação. Devolve (contratos levados, comparações levadas, o resultado da marca)."""
+def _levar(con: db.Conexao, cursor: Any, chaves: Sequence[str], agora: str,
+           com_a_comparacao_antiga: bool = False) -> tuple[int, int, dict]:
+    """Leva os contratos das chaves, da tabela do arquivo para a publicacao, dentro da transação de quem chama. Cada
+    contrato levado passa pela marca de produto de toda publicação. Com com_a_comparacao_antiga (só a operação
+    levar_para_a_tabela_comum), leva também o resultado de 12 e 13/12/2026 que está na linha do arquivo, para o
+    contrato que ainda não tem linha na tabela da comparação. A gravação da carga não leva: desde 15/12/2026 quem
+    escreve o resultado é a peça única, e a cópia a cada gravação trocaria o resultado novo pelo antigo. Devolve
+    (contratos levados, comparações levadas, o resultado da marca)."""
     parametros = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "agora": agora, "chaves": list(chaves)}
     cursor.execute(_LEVAR, parametros)
     levados = cursor.rowcount
-    cursor.execute(_LEVAR_A_COMPARACAO, parametros)
-    comparacoes = cursor.rowcount
+    comparacoes = 0
+    if com_a_comparacao_antiga:
+        cursor.execute(_LEVAR_A_COMPARACAO, parametros)
+        comparacoes = cursor.rowcount
     termo_do_contrato.ligar(cursor, FONTE, chaves, agora)  # o termo que chegou antes do contrato é ligado aqui
     return levados, comparacoes, marca.marcar_as_gravadas(con, cursor, FONTE, chaves, agora)
 
@@ -624,7 +621,8 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
     reler arquivo nenhum. Serve para os contratos gravados antes de 15/12/2026, quando a gravação ainda não levava.
 
     depois_de é a chave (numero_sequencial_no_tribunal) da última linha da fatia anterior, e limite é quantos
-    contratos (até MAXIMO_A_LEVAR). Levar de novo o mesmo contrato troca a linha, sem repetir. Devolve
+    contratos (até MAXIMO_A_LEVAR). Levar de novo o mesmo contrato troca a linha, sem repetir. O resultado antigo da
+    comparação (comparacoes) só entra para o contrato que ainda não tem linha na tabela da comparação. Devolve
     {"levados": n, "comparacoes": m, "marcas": k, "erro_marca": null ou o erro da marca, "proxima": chave ou null
     quando acabou}. Nenhuma linha é apagada."""
     if depois_de is not None and not isinstance(depois_de, str):
@@ -637,7 +635,7 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
     if not chaves:
         return {"levados": 0, "comparacoes": 0, "marcas": 0, "erro_marca": None, "proxima": None}
     with db.escrever(con), con.cursor() as cursor:
-        levados, comparacoes, da_marca = _levar(con, cursor, chaves, db.agora_iso())
+        levados, comparacoes, da_marca = _levar(con, cursor, chaves, db.agora_iso(), com_a_comparacao_antiga=True)
     return {"levados": levados, "comparacoes": comparacoes, **da_marca,
             "proxima": chaves[-1] if len(chaves) == limite else None}
 
@@ -691,150 +689,6 @@ def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dic
                                             ETAPA, cidade["data_do_arquivo"], cidade["total_fonte"], total, agora, agora))
     return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "na_tabela_comum": na_comum, **da_marca,
             "cidades_fechadas": len(cidades)}
-
-
-# ---------------------------------------------------------------------------------------------------------
-# A comparação com o Portal (a tabela publicacao, fonte pncp).
-
-
-def palavras(texto: str | None) -> set[str]:
-    """As palavras de 3 letras ou mais do texto, sem acento e em minúsculas."""
-    return set(_PALAVRA.findall(_sem_acento(texto or "").lower()))
-
-
-def objetos_parecidos(a: str | None, b: str | None) -> bool:
-    """A régua B: pelo menos PALAVRAS_EM_COMUM em comum e metade das palavras do texto mais curto."""
-    pa, pb = palavras(a), palavras(b)
-    if not pa or not pb:
-        return False
-    comum = len(pa & pb)
-    return comum >= PALAVRAS_EM_COMUM and comum * 2 >= min(len(pa), len(pb))
-
-
-def valores_parecidos(a: float | None, b: float | None) -> bool:
-    """A régua A: a diferença dentro de TOLERANCIA_DE_VALOR do maior dos dois."""
-    if a is None or b is None:
-        return False
-    maior = max(abs(a), abs(b))
-    return abs(a - b) <= TOLERANCIA_DE_VALOR * maior if maior else True
-
-
-def casar(contrato: Mapping[str, Any], candidatos: Sequence[Mapping[str, Any]]) -> tuple[str, str] | None:
-    """A publicação do Portal que corresponde ao contrato do Tribunal, e a régua que casou. Os candidatos já são do
-    mesmo CNPJ. A régua A (mesmo_valor) vem antes da régua B (mesmo_objeto), e dentro de cada uma vale a assinatura
-    mais próxima."""
-    assinatura = _data_iso(contrato.get("assinado_em"))
-    if assinatura is None:
-        return None
-    perto = []
-    for c in candidatos:
-        data = _data_iso(c.get("assinada_em"))
-        if data is None:
-            continue
-        dias = abs((data - assinatura).days)
-        if dias <= DIAS_DE_TOLERANCIA:
-            perto.append((dias, c))
-    perto.sort(key=lambda item: item[0])
-    for dias, c in perto:
-        if valores_parecidos(contrato.get("valor_do_contrato"), c.get("valor_final")):
-            return str(c["chave_origem"]), "mesmo_valor"
-    for dias, c in perto:
-        if objetos_parecidos(contrato.get("objeto"), c.get("objeto")):
-            return str(c["chave_origem"]), "mesmo_objeto"
-    return None
-
-
-_FILA = (
-    f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, assinado_em, valor_do_contrato, objeto FROM {TABELA} "
-    "WHERE numero_sequencial_no_tribunal > %s {filtro} ORDER BY numero_sequencial_no_tribunal LIMIT %s"
-)
-# Sem cursor e sem refazer (a chamada do relógio, carga_mapa/terraform/tce_mg.tf), a fila sai pelo índice da coluna do
-# resultado (idx_contrato_do_tribunal_comparacao, migração 0019), na ordem dele: a consulta lê só linhas sem resultado
-# e para no limite, em qualquer ponto da fila. Na ordem da chave e sem cursor, cada chamada passaria antes por todas as
-# linhas já comparadas, que crescem a cada chamada.
-_FILA_DO_RELOGIO = (
-    f"SELECT numero_sequencial_no_tribunal, cnpj_do_orgao, assinado_em, valor_do_contrato, objeto FROM {TABELA} "
-    "WHERE resultado_da_comparacao_com_o_portal IS NULL ORDER BY resultado_da_comparacao_com_o_portal LIMIT %s"
-)
-_CANDIDATOS = (
-    "SELECT chave_origem, cnpj_orgao, assinada_em, valor_final, objeto FROM publicacao "
-    "WHERE fonte = 'pncp' AND etapa = 'contrato' AND cnpj_orgao = ANY(%s) AND assinada_em >= %s AND assinada_em <= %s"
-)
-_RESULTADO = (
-    f"UPDATE {TABELA} SET publicacao_do_portal_que_corresponde = %s, resultado_da_comparacao_com_o_portal = %s, "
-    "regra_que_casou = %s, comparado_em = %s WHERE numero_sequencial_no_tribunal = %s"
-)
-
-
-def comparar_com_o_portal(con: db.Conexao, depois_de: Any = None, limite: Any = None, refazer: Any = False) -> dict:
-    """Compara uma fatia dos contratos do Tribunal com os contratos do Portal e grava o resultado em cada linha.
-
-    depois_de é a chave (numero_sequencial_no_tribunal) da última linha da fatia anterior, e limite é quantas linhas
-    (até MAXIMO_DA_COMPARACAO). Sem refazer, só o contrato ainda não comparado entra. Devolve as contagens da fatia e
-    proxima, que entra como depois_de na chamada seguinte, ou null quando acabou.
-
-    Sem depois_de e sem refazer é a chamada do relógio (carga_mapa/terraform/tce_mg.tf): a fila sai pelo índice da
-    coluna do resultado (_FILA_DO_RELOGIO), proxima volta sempre null, e a chamada seguinte, também sem cursor, pega as
-    linhas que continuam sem resultado. Cada comando tem o teto TETO_DA_COMPARACAO_MS, e o teto da sessão volta ao
-    padrão no fim, mesmo quando um comando é cortado."""
-    if depois_de is not None and not isinstance(depois_de, str):
-        raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
-    if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_DA_COMPARACAO):
-        raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_DA_COMPARACAO}")
-    if not isinstance(refazer, bool):
-        raise PedidoInvalido("refazer tem de ser true ou false")
-    con.execute(f"SET statement_timeout = {int(TETO_DA_COMPARACAO_MS)}")
-    try:
-        return _comparar_fatia(con, depois_de, limite, refazer)
-    finally:
-        if not con.closed:
-            con.execute("RESET statement_timeout")
-
-
-def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int | None, refazer: bool) -> dict:
-    """O corpo de comparar_com_o_portal, já com o teto de cada comando posto na sessão."""
-    limite = limite or MAXIMO_DA_COMPARACAO
-    pelo_relogio = depois_de is None and not refazer
-    if pelo_relogio:
-        fila = con.execute(_FILA_DO_RELOGIO, (limite,)).fetchall()
-    else:
-        filtro = "" if refazer else "AND resultado_da_comparacao_com_o_portal IS NULL"
-        fila = con.execute(_FILA.format(filtro=filtro), (depois_de or "", limite)).fetchall()
-    contagem = {resultado: 0 for resultado in RESULTADOS}
-    regras = {regra: 0 for regra in REGRAS}
-    if not fila:
-        return {"comparadas": 0, **contagem, **regras, "proxima": None}
-    cnpjs = sorted({linha["cnpj_do_orgao"] for linha in fila if linha["cnpj_do_orgao"]})
-    datas = [linha["assinado_em"] for linha in fila if linha["assinado_em"]]
-    candidatos: dict[str, list] = {}
-    if cnpjs and datas:
-        folga = dt.timedelta(days=DIAS_DE_TOLERANCIA)
-        de = (dt.date.fromisoformat(min(datas)) - folga).isoformat()
-        ate = (dt.date.fromisoformat(max(datas)) + folga).isoformat()
-        for c in con.execute(_CANDIDATOS, (cnpjs, de, ate)).fetchall():
-            candidatos.setdefault(c["cnpj_orgao"], []).append(dict(zip(c.keys(), c)))
-    agora = db.agora_iso()
-    with db.escrever(con):
-        con.execute(f"SET LOCAL idle_in_transaction_session_timeout = {int(TETO_PARADA_NA_TRANSACAO_MS)}")
-        for linha in fila:
-            contrato = dict(zip(linha.keys(), linha))
-            if not contrato["cnpj_do_orgao"]:
-                resultado, chave, regra = "orgao_sem_cnpj", None, None
-            else:
-                casou = casar(contrato, candidatos.get(contrato["cnpj_do_orgao"], []))
-                if casou:
-                    chave, regra = casou
-                    resultado = "portal_tem"
-                    regras[regra] += 1
-                else:
-                    resultado, chave, regra = "portal_nao_tem", None, None
-            contagem[resultado] += 1
-            con.execute(_RESULTADO, (chave, resultado, regra, agora, contrato["numero_sequencial_no_tribunal"]))
-        # O mesmo resultado vai para a tabela que liga o contrato das duas fontes (migração 0023), na mesma transação.
-        con.execute(_LEVAR_A_COMPARACAO, {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL,
-                                          "chaves": [linha["numero_sequencial_no_tribunal"] for linha in fila]})
-    proxima = fila[-1]["numero_sequencial_no_tribunal"] if not pelo_relogio and len(fila) == limite else None
-    return {"comparadas": len(fila), **contagem, **regras, "proxima": proxima}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -951,18 +805,24 @@ def espera_da_coleta(agora: dt.datetime, minuto_da_coleta: int = MINUTO_DA_COLET
 def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_COMPARACAO, pausa: float = 0.0,
              teto_da_fatia: float | None = None, respeita_a_coleta: bool = False,
              minuto_da_coleta: int = MINUTO_DA_COLETA, relogio=time.monotonic, agora=dt.datetime.now,
-             dorme=time.sleep) -> dict:
+             dorme=time.sleep, com_o_resto: bool = False) -> dict:
     """Roda a comparação com o Portal em fatias de limite linhas, uma de cada vez, até acabar a fila ou chegar a maximo
-    linhas.
+    linhas. Quem compara é a peça única (contato/comparacao_entre_fontes.py), chamada com o par deste leitor.
+
+    Sem com_o_resto, só os contratos suspeitos de produto nosso entram, e a rodada acaba quando a resposta diz que
+    nenhum suspeito ficou sem resultado. Com com_o_resto, os suspeitos continuam na frente e o resto do arquivo vem
+    depois, pela posição que cada resposta devolve em proxima.
 
     Entre uma fatia e a seguinte espera pausa segundos. Com respeita_a_coleta, não chama a função nos PAUSA_NA_COLETA_S
     segundos de cada rodada da coleta do Portal. Para, sem nova tentativa, na primeira fatia que voltar com erro ou que
     levar mais que teto_da_fatia segundos (o banco lento), com o motivo em parou_por. proxima é a chave da última fatia."""
     if not _inteiro(limite) or not 1 <= limite <= MAXIMO_DA_COMPARACAO:
         raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_DA_COMPARACAO}")
-    total = {"comparadas": 0, **{r: 0 for r in RESULTADOS}, **{r: 0 for r in REGRAS}, "chamadas": 0,
-             "proxima": None, "parou_por": None}
-    depois_de = ""  # com cursor desde a primeira chamada: a fila anda na ordem da chave, e proxima encadeia as fatias
+    somadas = ("comparadas", *contrato_entre_fontes.RESULTADOS, *contrato_entre_fontes.REGRAS)
+    total = {**{campo: 0 for campo in somadas}, "chamadas": 0, "suspeitos_por_comparar": None, "proxima": None,
+             "parou_por": None}
+    do_par = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "limite": limite}
+    depois_de = ""  # só com com_o_resto: a posição no resto do arquivo, que proxima encadeia de fatia em fatia
     while total["comparadas"] < maximo:
         espera = espera_da_coleta(agora(), minuto_da_coleta) if respeita_a_coleta else 0.0
         if espera:
@@ -970,20 +830,28 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
             dorme(espera)
         inicio = relogio()
         try:
-            resultado = destino.pedir("contratos_do_tribunal.comparar_com_o_portal",
-                                      {"depois_de": depois_de, "limite": limite})
+            resultado = destino.pedir(OPERACAO_DA_COMPARACAO,
+                                      {**do_par, "so_suspeitos": False, "depois_de": depois_de} if com_o_resto
+                                      else do_par)
         except (RuntimeError, subprocess.TimeoutExpired) as erro:
             total["parou_por"] = f"erro na fatia depois de {depois_de}: {str(erro)[:300]}"
             break
         gasto = relogio() - inicio
         total["chamadas"] += 1
-        for chave in ("comparadas", *RESULTADOS, *REGRAS):
+        for chave in somadas:
             total[chave] += int(resultado.get(chave, 0))
-        depois_de = resultado.get("proxima")
-        total["proxima"] = depois_de
+        faltam = resultado.get("suspeitos_por_comparar")
+        total["suspeitos_por_comparar"] = faltam
+        depois_de = resultado.get("proxima") if com_o_resto else depois_de
+        total["proxima"] = depois_de if com_o_resto else None
         diz(f"[tce_mg] fatia {total['chamadas']}: {resultado.get('comparadas', 0)} comparadas em {gasto:.1f} s, "
-            f"proxima {depois_de}")
-        if not depois_de:
+            f"suspeitos por comparar {faltam}, proxima {total['proxima']}")
+        if com_o_resto and depois_de is None:
+            break
+        if not com_o_resto and faltam == 0:
+            break
+        if not com_o_resto and not resultado.get("comparadas"):
+            total["parou_por"] = f"a fatia não comparou nenhum contrato e ainda faltam {faltam} suspeitos"
             break
         if teto_da_fatia is not None and gasto > teto_da_fatia:
             total["parou_por"] = f"fatia lenta: {gasto:.1f} s, acima de {teto_da_fatia:.1f} s"
@@ -1039,7 +907,9 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
     p1.add_argument("--so-termos", action="store_true",
                     help="grava so os aditivos e as rescisoes, sem regravar contrato e sem fechar cidade no progresso")
-    p2 = sub.add_parser("comparar", help="compara os contratos ainda nao comparados com o Portal")
+    p2 = sub.add_parser("comparar", help="compara com o Portal os contratos suspeitos de produto nosso sem resultado")
+    p2.add_argument("--com-o-resto", action="store_true",
+                    help="depois dos suspeitos, compara tambem o resto do arquivo, na ordem da chave")
     p2.add_argument("--maximo", type=int, default=50000)
     p2.add_argument("--limite", type=int, default=LIMITE_DA_LINHA_DE_COMANDO, help="linhas por chamada, de 1 a 500")
     p2.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre uma fatia e a seguinte")
@@ -1083,7 +953,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,
-                             minuto_da_coleta=args.minuto_da_coleta)
+                             minuto_da_coleta=args.minuto_da_coleta, com_o_resto=args.com_o_resto)
     finally:
         if con is not None:
             con.close()

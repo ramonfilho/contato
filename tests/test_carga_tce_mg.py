@@ -114,32 +114,26 @@ def test_o_job_carrega_o_download_novo_e_na_segunda_rodada_nao_grava_nada(banco_
         carga_tce_mg.main(["--instancia", "venda"])  # sem balde e sem CARGA_BALDE
 
 
-def test_a_chamada_do_relogio_anda_pela_fila_sem_cursor_e_com_teto_em_cada_consulta(banco_url, monkeypatch):
+def test_a_chamada_do_relogio_anda_pelos_suspeitos_sem_posicao_e_devolve_o_teto_da_sessao(banco_url):
+    """O relógio manda só op e limite. A operação é a da peça única (contato/comparacao_entre_fontes.py): pega os
+    suspeitos de produto nosso que continuam sem resultado, proxima volta nula, e o resto do arquivo não entra."""
     con = db.conectar("venda", banco_url)
     try:
         _mapa(con)
         tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+        with db.escrever(con):  # três dos cinco contratos do recorte viram suspeitos
+            con.execute("INSERT INTO contrato_potencial (fonte, chave_origem, produto, termo, evidencia, marcada_em) "
+                        "SELECT fonte, chave_origem, 'ouvidoria', 'termo', 'especifico', %s FROM publicacao "
+                        "WHERE fonte = %s AND chave_origem IN ('3822422', '3980434', '4026483')",
+                        (db.agora_iso(), tce_mg.FONTE))
         antes = con.execute("SHOW statement_timeout").fetchone()[0]
-        op = "contratos_do_tribunal.comparar_com_o_portal"
-        # O relógio manda só op e limite. Cada chamada pega o que continua sem resultado, e proxima volta nula.
-        fatias = [banco.executar(con, op, {"limite": 2}) for _ in range(4)]
-        assert [f["comparadas"] for f in fatias] == [2, 2, 1, 0]
+        fatias = [banco.executar(con, tce_mg.OPERACAO_DA_COMPARACAO, {"limite": 2}) for _ in range(3)]
+        assert [f["comparadas"] for f in fatias] == [2, 1, 0]
+        assert [f["suspeitos_por_comparar"] for f in fatias] == [1, 0, 0]
         assert {f["proxima"] for f in fatias} == {None}
-        assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA} WHERE comparado_em IS NULL").fetchone()[0] == 0
-        assert con.execute("SHOW statement_timeout").fetchone()[0] == antes
-        # A fila do relógio sai pelo índice da coluna do resultado, e não pela chave.
-        assert "ORDER BY resultado_da_comparacao_com_o_portal LIMIT" in tce_mg._FILA_DO_RELOGIO
-        # O teto vale durante a fatia e é desligado mesmo quando a fatia cai no meio.
-        vistos = []
-
-        def espia(con_da_fatia, *_):
-            vistos.append(con_da_fatia.execute("SHOW statement_timeout").fetchone()[0])
-            raise RuntimeError("caiu no meio")
-
-        monkeypatch.setattr(tce_mg, "_comparar_fatia", espia)
-        with pytest.raises(RuntimeError):
-            tce_mg.comparar_com_o_portal(con)
-        assert vistos == [f"{tce_mg.TETO_DA_COMPARACAO_MS // 1000}s"]
+        comparados = [linha[0] for linha in con.execute(
+            "SELECT chave_origem FROM comparacao_do_contrato_com_outra_fonte ORDER BY 1").fetchall()]
+        assert comparados == ["3822422", "3980434", "4026483"]
         assert con.execute("SHOW statement_timeout").fetchone()[0] == antes
     finally:
         con.close()
@@ -158,9 +152,13 @@ def test_o_relogio_chama_a_lambda_banco_e_o_papel_do_relogio_pode_chamar_a_funca
     assert re.search(r'state\s*=\s*var\.comparacao_tce_mg_ligada \? "ENABLED" : "DISABLED"', relogio)
     assert re.search(r"arn\s*=\s*local\.arn_da_funcao_banco", relogio)
     assert re.search(r"role_arn\s*=\s*aws_iam_role\.relogio\[0\]\.arn", relogio)
-    assert re.search(r'op\s*=\s*"contratos_do_tribunal\.comparar_com_o_portal"', relogio)
+    assert re.search(r'op\s*=\s*"contratos\.comparar_entre_fontes"', relogio)
+    assert tce_mg.OPERACAO_DA_COMPARACAO == "contratos.comparar_entre_fontes" in banco.OPERACOES
+    pedido = re.search(r"jsonencode\(\{(.+?)\}\)", relogio, re.DOTALL).group(1)
+    assert re.findall(r"^\s*(\w+)\s*=", pedido, re.MULTILINE) == ["op", "limite"]  # sem par: todos os pares da lista
     assert re.search(r"limite\s*=\s*var\.limite_comparacao_tce_mg", relogio)
-    assert "depois_de" not in relogio and "refazer" not in relogio  # sem cursor: a fila do relógio
+    assert "depois_de" not in relogio and "refazer" not in relogio  # sem posição: só os suspeitos sem resultado
+    assert "so_suspeitos" not in relogio  # o resto do arquivo não entra pelo relógio
     assert "maximum_retry_attempts = 0" in relogio
     assert '"arn:aws:lambda:${var.regiao}:${local.conta}:function:${var.funcao_banco}"' in tf
     laco = (PASTA / "terraform" / "laco.tf").read_text(encoding="utf-8")
