@@ -702,7 +702,10 @@ python -m contato.tce_mg levar --depois-de 2748951 --limite 500 --pausa 2 --teto
 
    Rodar sem `--depois-de` recomeça do início e só troca as linhas já levadas. Quando o processo é encerrado de fora,
    a posição é a `proxima` da última linha de fatia do registro.
-   Nenhuma chamada ao modelo sai desta carga, porque o contrato levado não recebe marca de produto.
+   Nenhuma chamada ao modelo sai desta carga.
+   Desde a entrega da conferência de vencimento com qualquer fonte (15/12/2026), cada contrato levado passa pela
+   marca de produto na mesma transação, e a resposta traz `marcas` e `erro_marca`. O contrato marcado entra na fila
+   da leitura pelo modelo (a seção "Marcar os contratos de uma fonte e acompanhar a fila do modelo", logo abaixo).
 3. Conferir:
 
 ```bash
@@ -719,8 +722,59 @@ python -m contato.tce_mg contar --perfil agentes
 
    A resposta traz `publicacoes_por_fonte`, e a linha `{"fonte": "tce_mg", "etapa": "contrato"}` tem de mostrar o
    total da tabela do arquivo. `comparacoes_entre_fontes` traz os resultados da comparação já feita.
-4. Ligar a marca de produto numa fonte nova é outra decisão: pôr a fonte em `FONTES_COM_MARCA_DE_PRODUTO`
-   (`contato/marca.py`) faz o contrato dela entrar na fila da leitura pelo modelo, que custa por chamada.
+4. A marca de produto vale para contrato de qualquer fonte, sem lista de fontes (`contato/marca.py`).
+
+## O contrato repetido em duas fontes e a ordem de ligar a comparação
+
+Desde 15/12/2026 o contrato repetido não vai ao modelo de novo. Palavras do Ramon, 15/12/2026: "mas no caso, só os
+contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."
+
+A fila (`classificacoes.sem_resposta`) aplica três regras ao contrato, e a primeira página diz em `fora_da_fila` quantos
+pares cada uma segurou:
+
+| Campo de `fora_da_fila` | O que ficou fora | Quando sai de lá |
+|---|---|---|
+| `repetidos` | o contrato ligado a uma cópia de outra fonte com a marca do mesmo produto | nunca vai ao modelo: usa a classificação da cópia na conferência de vencimento |
+| `esperam_a_comparacao` | o contrato de fonte que se compara e que ainda não tem resultado | quando a comparação dele for gravada |
+| `a_comparacao_nao_julga` | o contrato não achado que não tem data de assinatura (o de órgão sem CNPJ vai ao modelo desde 15/12/2026) | quando a constante `O_CONTRATO_SEM_DATA_DE_ASSINATURA_VAI_AO_MODELO` virar True (`contato/classificacao_do_contrato.py`) |
+
+A ordem depois do deploy:
+
+1. Marcar os contratos da fonte que já estavam na tabela (seção abaixo, `recalcular_marcas`). Essa passada não chama o
+   modelo.
+2. Ligar o relógio da comparação da fonte. No tribunal de Minas é a variável `comparacao_tce_mg_ligada` do Terraform
+   (`carga_mapa/terraform/variables.tf`), desligada desde 13/12/2026. Enquanto ele não rodar, o contrato sem resultado
+   fica em `esperam_a_comparacao` e não gasta leitura.
+3. A leitura diária do modelo barato segue sozinha e lê só o contrato já comparado e que não é repetido.
+
+A prova na nuvem: `classificacoes.sem_resposta` sem argumentos mostra `fora_da_fila.repetidos` maior que zero depois da
+comparação, e a soma de `sem_resposta.pares` com os três campos dá o total de pares marcados sem resposta.
+
+## Marcar os contratos de uma fonte e acompanhar a fila do modelo
+
+Desde 15/12/2026 a marca de produto, a fila da leitura pelo modelo e a conferência de vencimento valem para contrato
+de qualquer fonte da tabela `publicacao`. Palavras do Ramon, 12/12/2026: "Se é contrato, tem que ficar na mesma tabela
+dos outros contratos, diferenciando por fonte."
+
+1. O contrato que chega depois do deploy recebe a marca na mesma transação da gravação, sem passo à mão.
+2. O contrato que já estava na `publicacao` antes do deploy fica sem marca até o recálculo passar por ele. A operação
+   `recalcular_marcas` da função da migração (`contato/lambdas/migracao.py`) anda na ordem da fonte, e o `depois_de`
+   com o nome da fonte e a chave vazia começa a rodada na primeira publicação dela:
+   `{"op": "recalcular_marcas", "depois_de": ["<fonte>", ""]}`. Enquanto a resposta trouxer `fim` falso, a chamada
+   seguinte leva o `proxima` da anterior em `depois_de`. Essa passada não chama o modelo.
+3. A fila do modelo barato anda sozinha, pela rotina da leitura diária (`carga_mapa/leitura_do_modelo.py`), com o teto
+   de US$ 2,00 por dia do código (`lote_modelo.TETO_EM_DOLARES`). No modo direto, o padrão do Terraform, a rodada de
+   hora em hora lê um par por chamada até o gasto do dia chegar ao teto e continua no dia seguinte. No modo em lote,
+   a fila maior que o teto é dividida: a rodada pede os pares do começo da fila que cabem no teto (`cabem_no_teto`) e
+   o resto fica para o lote do dia seguinte. Nenhum dos dois modos pede teto próprio.
+4. A conta para 3.731 pares, o tamanho da fila dos contratos do primeiro tribunal, com o objeto de 400 caracteres:
+   em lote são 4 lotes (até 1.169 pares cada, a US$ 0,00171 por par, US$ 6,38 no total). No modo direto pela rota
+   `amazon` cada par custa até US$ 0,00342, cabem 585 pares por dia, e a fila leva 7 dias e até US$ 12,76. Pela rota
+   `anthropic` cada par custa até US$ 0,00085, cabem 2.362 por dia, e a fila leva 2 dias e até US$ 3,16.
+5. A prova: a operação `situacao_do_orgao.contratos_por_fonte` da função do banco, sem campos, devolve uma linha por
+   fonte com quantos contratos ela tem em `tem`, `vence` (acaba em até 120 dias) e `contrato_vencido`. A fonte do
+   tribunal tem de aparecer ao lado da do Portal. O contrato marcado e ainda não lido pelo modelo já conta, como
+   dúvida, e por isso a linha da fonte aparece logo depois do passo 2, antes de a fila do modelo acabar.
 
 ## Gravar os aditivos e as rescisões de tribunal e conferir a ligação
 
