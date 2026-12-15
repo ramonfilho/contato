@@ -562,11 +562,12 @@ _GRAVAR_PROGRESSO = (
 
 
 # O contrato do arquivo na tabela comum (15/12/2026). Cada coluna da publicacao recebe a coluna do arquivo que diz a
-# mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo, a
-# data em que a linha entrou na fonte). As colunas que só o arquivo tem (o ano do exercício, a chave do órgão, a
-# natureza do objeto, o valor empenhado, o valor pago, a data da rescisão, o veículo e a data de publicação) ficam na
-# tabela do arquivo. A cidade e a UF vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas
-# abaixo e o atualizado_em, e o lido_em fica o da primeira vez.
+# mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo).
+# A data de publicação no diário do órgão, que o arquivo traz só com o dia, vai para a publicada_em como veio, no
+# formato da coluna (db.dia_em_coluna_de_hora), e quem lê a publicada_em passa a ler a de qualquer fonte. As colunas
+# que só o arquivo tem (o ano do exercício, a chave do órgão, a natureza do objeto, o valor empenhado, o valor pago,
+# a data da rescisão e o veículo) ficam na tabela do arquivo. A cidade e a UF vêm da tabela municipio, pelo IBGE. A
+# linha levada de novo troca as colunas abaixo e o atualizado_em, e o lido_em fica o da primeira vez.
 # O fim pelos aditivos, a contagem de aditivos e a rescisão não saem daqui: quem os escreve na publicacao é a peça única
 # da ligação (termo_do_contrato.ligar), com os termos de todos os anos, e _levar a chama para os contratos que leva.
 _PARA_A_TABELA_COMUM = (
@@ -575,6 +576,7 @@ _PARA_A_TABELA_COMUM = (
     ("ibge", "t.codigo_ibge_da_cidade"), ("municipio", "m.nome"), ("objeto", "t.objeto"),
     ("valor_final", "t.valor_do_contrato"), ("fornecedor_cnpj", "t.cnpj_do_fornecedor"),
     ("fornecedor", "t.nome_do_fornecedor"), ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
+    ("publicada_em", db.dia_em_coluna_de_hora("t.publicado_em")),
     ("vigencia_fim", "t.vigencia_fim"), ("cancelada", "0"), ("tipo", "t.tipo_do_instrumento"),
     ("lido_em", "%(agora)s::text"), ("atualizado_em", "%(agora)s::text"),
 )
