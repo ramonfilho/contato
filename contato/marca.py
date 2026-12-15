@@ -173,15 +173,27 @@ _GRAVAR = (
 )
 
 
+# As fontes cuja publicação recebe a marca de produto (15/12/2026). A marca é a porta de tudo o que vem depois: a
+# publicação marcada entra na fila da leitura pelo modelo (contato/classificacao_do_contrato.py, que custa por
+# chamada), na consulta da situação (contato/situacao.py) e na fila da conferência de prorrogação. A tabela publicacao
+# recebe contrato de qualquer fonte, e a fonte que não está nesta lista fica guardada sem marca: nada dela chega ao
+# modelo nem à situação. Pôr uma fonte aqui é a decisão de ligar a busca de produto nela, e vem depois do aviso de
+# custo da leitura pelo modelo. Toda gravação de marca passa por gravar (a gravação da publicação, o recálculo e a
+# busca refeita quando o catálogo muda), e por isso a lista vale nos três caminhos.
+FONTES_COM_MARCA_DE_PRODUTO = ("pncp",)
+
+
 def gravar(cursor, publicacoes: Sequence[Mapping], agora: str, lista: Iterable[Termo] | None = None) -> int:
     """Grava a marca das publicações recebidas, dentro da transação de quem chama, e devolve quantas marcas saíram.
 
     Cada publicação traz fonte, chave_origem e objeto, e já está na tabela publicacao. A marca que já existe para o
-    mesmo produto é atualizada, e nenhuma linha é apagada aqui."""
+    mesmo produto é atualizada, e nenhuma linha é apagada aqui. A publicação de fonte fora de
+    FONTES_COM_MARCA_DE_PRODUTO não recebe marca."""
     lista = termos() if lista is None else tuple(lista)
     marcas = [
         (publicacao["fonte"], publicacao["chave_origem"], marca["produto"], marca["termo"], marca["evidencia"], agora)
         for publicacao in publicacoes
+        if publicacao["fonte"] in FONTES_COM_MARCA_DE_PRODUTO
         for marca in casar(publicacao["objeto"], lista)
     ]
     if marcas:

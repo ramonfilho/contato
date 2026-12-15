@@ -461,6 +461,12 @@ SET conferida_em = '2026-12-09T09:10:00-03:00', fim_da_vigencia_no_contrato = '2
 WHERE fonte = 'pncp' AND chave_origem = '11111111000111-2-000046/2025';
 ```
 
+**Contrato de outra fonte desde 15/12/2026.** Palavras do Ramon, 12/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos, diferenciando por fonte." O leitor do arquivo de um tribunal grava cada contrato também aqui, com a fonte dele na coluna `fonte` (hoje `tce_mg`, o Tribunal de Contas de Minas) e a chave do contrato naquela fonte em `chave_origem`. A linha do Portal e a linha do tribunal do mesmo contrato ficam as duas, e a tabela `comparacao_do_contrato_com_outra_fonte` liga uma à outra. O contrato de tribunal chega com as colunas que o arquivo tem (órgão, CNPJ do órgão achado na tabela `orgao`, cidade, objeto, valor, fornecedor, assinatura, vigência, tipo do instrumento, aditivos e rescisão), e as colunas sem par no arquivo ficam vazias (`esfera`, `poder`, `modalidade`, `processo`, `publicada_em`). Ele não recebe marca de produto enquanto a fonte não entra em `FONTES_COM_MARCA_DE_PRODUTO` (`contato/marca.py`), e por isso não aparece na situação do órgão nem entra na leitura pelo modelo. A contagem por fonte sai pela operação `contratos.contar_por_fonte` da Lambda banco.
+
+```sql
+SELECT fonte, etapa, COUNT(*) FROM publicacao GROUP BY fonte, etapa ORDER BY fonte, etapa;
+```
+
 ### `progresso_da_leitura_por_data_e_fonte`
 
 **O nome:** até 11/12/2026 a tabela se chamava `leitura_fonte`. O nome novo é escolha do Ramon, de 09/12/2026, e entrou na migração 0014. O nome antigo continua respondendo como visão (seção 4).
@@ -627,6 +633,33 @@ SELECT codigo_ibge_da_cidade, resultado_da_comparacao_com_o_portal, COUNT(*) AS 
 FROM contrato_do_tribunal_de_contas_de_minas
 GROUP BY 1, 2
 ORDER BY 1, 2;
+```
+
+### `comparacao_do_contrato_com_outra_fonte`
+
+**O que guarda:** o resultado de comparar o contrato de uma fonte com os contratos de outra fonte, uma linha por contrato comparado e por fonte procurada. Quando a outra fonte tem o mesmo contrato, a linha traz a chave dele lá, e é isso que liga as duas linhas da `publicacao`. Nasceu na migração 0023, em 15/12/2026, com a decisão do Ramon: "Quando duas fontes trazem o mesmo contrato, as duas linhas ficam e são ligadas uma à outra." É o lugar das três colunas da comparação com o Portal que nasceram na tabela do arquivo do Tribunal de Contas de Minas (o resultado, a linha correspondente e a regra que casou), agora sem nome de fonte na coluna.
+
+- **Chave:** `fonte`, `chave_origem` e `outra_fonte` (PK). Comparar de novo o mesmo contrato com a mesma fonte troca a linha. O contrato sem linha aqui ainda não foi comparado com aquela fonte.
+- **Sem chave estrangeira, de propósito:** a ligação com a `publicacao` é por valor, nos dois lados, e a comparação pode ser gravada antes de o contrato chegar à tabela comum.
+- **Escreve:** o leitor de tribunal (`contato/tce_mg.py`), pelas operações `contratos_do_tribunal.gravar`, `contratos_do_tribunal.comparar_com_o_portal` e `contratos_do_tribunal.levar_para_a_tabela_comum` da Lambda banco, sempre na mesma transação em que grava a linha do arquivo. **Lê:** a contagem `contratos.contar_por_fonte` (`contato/contrato_entre_fontes.py`). A consulta da situação ainda não lê esta tabela.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte do contrato comparado, como na coluna `fonte` da `publicacao` | `tce_mg` | obrigatório, em letras minúsculas, números e sublinhado |
+| `chave_origem` | TEXT | A chave do contrato comparado dentro da fonte dele | `4026477` | obrigatório |
+| `outra_fonte` | TEXT | A fonte onde o mesmo contrato foi procurado | `pncp` | obrigatório, diferente da `fonte` |
+| `resultado` | TEXT | O que a comparação achou | `tem` | `tem` (a outra fonte tem o mesmo contrato), `nao_tem` ou `orgao_sem_cnpj` (o órgão não tem CNPJ e o contrato não foi procurado) |
+| `chave_origem_na_outra_fonte` | TEXT | A chave do mesmo contrato na outra fonte: a ligação entre as duas linhas | `11111111000111-2-000046/2025` | texto, só com o resultado `tem`, ou nulo |
+| `regra_que_casou` | TEXT | A régua que achou o mesmo contrato | `mesmo_valor` | `mesmo_valor`, `mesmo_objeto`, ou nulo |
+| `comparado_em` | TEXT | Quando a comparação rodou | `2026-12-15T10:00:00-03:00` | data e hora, obrigatório |
+
+```sql
+-- As duas linhas do mesmo contrato, lado a lado.
+SELECT a.fonte, a.chave_origem, a.vigencia_fim, b.fonte AS outra_fonte, b.chave_origem AS chave_na_outra, b.vigencia_fim AS fim_na_outra
+  FROM comparacao_do_contrato_com_outra_fonte c
+  JOIN publicacao a ON a.fonte = c.fonte AND a.chave_origem = c.chave_origem
+  JOIN publicacao b ON b.fonte = c.outra_fonte AND b.chave_origem = c.chave_origem_na_outra_fonte
+ WHERE c.resultado = 'tem' LIMIT 20;
 ```
 
 ## 4. As visões

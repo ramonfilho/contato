@@ -147,6 +147,14 @@ As vinte e quatro operações:
    consulta da situação (contato/situacao.py, ainda_nao_tem e orgaos_com_potencial). A página lê até 2.000 órgãos do
    mapa, e proxima entra como depois_de. Quem chama é a rodada que escreve a aba "Órgãos com potencial" da planilha
    (carga_mapa/orgaos_com_potencial.py).
+42- contratos_do_tribunal.levar_para_a_tabela_comum: {"depois_de": chave, "limite": n}, os dois opcionais, até 500.
+   Leva uma fatia dos contratos da tabela do arquivo do Tribunal para a tabela comum publicacao, com a fonte na
+   linha, e o resultado da comparação deles para comparacao_do_contrato_com_outra_fonte (migração 0023), sem reler
+   arquivo (contato/tce_mg.py, levar_para_a_tabela_comum). Desde 15/12/2026 a operação 30 já leva cada contrato que
+   grava, e esta serve para os que entraram antes. O resultado é {"levados": n, "comparacoes": m, "proxima": chave}.
+43- contratos.contar_por_fonte: sem argumentos. Só lê: as linhas da publicacao por fonte e por etapa, e as
+   comparações entre fontes por resultado (contato/contrato_entre_fontes.py, contar). É a prova de que os contratos
+   de uma fonte chegaram à tabela comum.
 """
 from __future__ import annotations
 
@@ -157,6 +165,7 @@ import uuid
 from contato import (
     __version__,
     cidades_do_consorcio,
+    contrato_entre_fontes,
     classificacao_do_contrato,
     compra_aberta,
     config,
@@ -187,7 +196,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "classificacoes.sem_resposta", "classificacoes.gravar_do_modelo",
              "classificacoes.duvidas_abertas", "classificacoes.resolver_duvidas", "classificacoes.com_resposta",
              "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte",
-             "classificacoes.lidas_pelo_modelo_forte")
+             "classificacoes.lidas_pelo_modelo_forte", "contratos_do_tribunal.levar_para_a_tabela_comum",
+             "contratos.contar_por_fonte")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -414,7 +424,13 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("contratos_do_tribunal.comparar_com_o_portal recebe so depois_de, limite e refazer")
         return tce_mg.comparar_com_o_portal(con, argumentos.get("depois_de"), argumentos.get("limite"),
                                             argumentos.get("refazer", False))
+    if op == "contratos_do_tribunal.levar_para_a_tabela_comum":
+        if not set(argumentos) <= {"depois_de", "limite"}:
+            raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")
+        return tce_mg.levar_para_a_tabela_comum(con, argumentos.get("depois_de"), argumentos.get("limite"))
     _sem_argumentos(op, argumentos)
+    if op == "contratos.contar_por_fonte":
+        return contrato_entre_fontes.contar(con)
     if op == "consorcios.contar_cidades_conhecidas":
         return cidades_do_consorcio.contar(con)
     if op == "contratos_potenciais.contar":

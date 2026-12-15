@@ -25,13 +25,24 @@ O que acontece:
    palavras do texto mais curto). O resultado fica na própria linha: portal_tem, portal_nao_tem ou orgao_sem_cnpj.
    Cada comando da comparação tem um teto no banco (statement_timeout de 10 s, abaixo dos 15 s da função), e a
    transação que grava encerra a sessão que ficar parada esperando o comando seguinte (os tetos estão abaixo).
+5- todo contrato gravado vai, na mesma transação, para a tabela comum publicacao, com a fonte tce_mg na linha
+   (15/12/2026, palavras do Ramon de 12/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos,
+   diferenciando por fonte."). A tabela do arquivo continua recebendo a linha inteira, com as colunas que só o
+   Tribunal tem, e a publicacao recebe as colunas que ela já tinha (levar_para_a_tabela_comum diz qual vai para onde).
+   O resultado da comparação com o Portal vai junto para comparacao_do_contrato_com_outra_fonte
+   (contato/contrato_entre_fontes.py, migração 0023), que liga a linha do Tribunal à linha do Portal. A operação
+   contratos_do_tribunal.levar_para_a_tabela_comum leva, em fatias, os contratos que já estavam na tabela do arquivo
+   antes desta mudança, sem reler arquivo nenhum. Nenhum contrato levado recebe a marca de produto
+   (contato/marca.py, FONTES_COM_MARCA_DE_PRODUTO), e por isso nenhum entra na leitura pelo modelo nem na situação.
 Saída: quantas linhas foram gravadas por lote e por cidade, e o resultado da comparação por contrato.
 
 Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função):
     python -m contato.tce_mg carregar <pasta ou s3://...> [--anos 2026 2025] [--cidades 3144409 ...] [--perfil agentes]
     python -m contato.tce_mg comparar [--perfil agentes] [--maximo 50000] [--limite 200] [--pausa 2]
                                       [--teto-da-fatia 8]
-    As duas aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
+    python -m contato.tce_mg levar [--perfil agentes] [--maximo 700000] [--limite 500] [--pausa 2] [--teto-da-fatia 8]
+    python -m contato.tce_mg contar [--perfil agentes]
+    As quatro aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
 """
 from __future__ import annotations
 
@@ -51,9 +62,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from contato import db, um_lote_por_vez
+from contato import contrato_entre_fontes, db, um_lote_por_vez
 
 FONTE = "tce_mg"
+FONTE_DO_PORTAL = "pncp"  # a outra fonte da comparação: o Portal Nacional de Contratações Públicas
 TABELA = "contrato_do_tribunal_de_contas_de_minas"
 LISTA = "contrato/{ano}"
 ETAPA = "contrato"
@@ -64,6 +76,7 @@ LOTE = 200               # linhas por chamada da Lambda: 200 linhas com objeto l
 MAXIMO_POR_PEDIDO = 500  # o teto que a Lambda aceita num pedido
 MAXIMO_DE_CIDADES = 100
 MAXIMO_DA_COMPARACAO = 500
+MAXIMO_A_LEVAR = 500         # contratos por chamada de levar_para_a_tabela_comum
 # Os tetos da comparação (12/12/2026). Das 14:47 às 15:01 de 12/12 as chamadas da comparação passaram dos 15 s da
 # função do banco, e cada chamada cortada deixava a leitura rodando no banco, somada às das chamadas seguintes.
 # O statement_timeout corta no próprio banco o comando que passa de TETO_DA_COMPARACAO_MS, e a chamada volta com
@@ -486,26 +499,104 @@ _GRAVAR_PROGRESSO = (
 )
 
 
+# O contrato do arquivo na tabela comum (15/12/2026). Cada coluna da publicacao recebe a coluna do arquivo que diz a
+# mesma coisa, e a coluna da publicacao sem par no arquivo fica vazia (a esfera, o poder, a modalidade, o processo, a
+# data em que a linha entrou na fonte). As colunas que só o arquivo tem (o ano do exercício, a chave do órgão, a
+# natureza do objeto, o valor empenhado, o valor pago, a data da rescisão, o veículo e a data de publicação) ficam na
+# tabela do arquivo. A cidade e a UF vêm da tabela municipio, pelo IBGE. A linha levada de novo troca as colunas
+# abaixo e o atualizado_em, e o lido_em fica o da primeira vez.
+_PARA_A_TABELA_COMUM = (
+    ("fonte", "%(fonte)s::text"), ("chave_origem", "t.numero_sequencial_no_tribunal"), ("etapa", f"'{ETAPA}'"),
+    ("cnpj_orgao", "t.cnpj_do_orgao"), ("orgao", "t.nome_do_orgao"), ("uf", "m.uf"),
+    ("ibge", "t.codigo_ibge_da_cidade"), ("municipio", "m.nome"), ("objeto", "t.objeto"),
+    ("valor_final", "t.valor_do_contrato"), ("fornecedor_cnpj", "t.cnpj_do_fornecedor"),
+    ("fornecedor", "t.nome_do_fornecedor"), ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
+    ("vigencia_fim", "t.vigencia_fim"), ("cancelada", "0"), ("tipo", "t.tipo_do_instrumento"),
+    ("fim_da_vigencia_nos_aditivos", "t.fim_da_vigencia_pelos_aditivos"), ("aditivos", "t.quantidade_de_aditivos"),
+    ("rescindido", "(t.rescindido_em IS NOT NULL)::integer"),
+    ("lido_em", "%(agora)s::text"), ("atualizado_em", "%(agora)s::text"),
+)
+_LEVAR = (
+    f"INSERT INTO publicacao ({', '.join(coluna for coluna, _ in _PARA_A_TABELA_COMUM)}) "
+    f"SELECT {', '.join(origem for _, origem in _PARA_A_TABELA_COMUM)} "
+    f"FROM {TABELA} t LEFT JOIN municipio m ON m.ibge = t.codigo_ibge_da_cidade "
+    "WHERE t.numero_sequencial_no_tribunal = ANY(%(chaves)s) "
+    "ON CONFLICT (fonte, chave_origem) DO UPDATE SET "
+    + ", ".join(f"{coluna} = EXCLUDED.{coluna}" for coluna, _ in _PARA_A_TABELA_COMUM
+                if coluna not in ("fonte", "chave_origem", "lido_em"))
+)
+# O resultado da comparação com o Portal, da linha do arquivo para a tabela que liga o mesmo contrato em duas fontes.
+_LEVAR_A_COMPARACAO = (
+    f"INSERT INTO {contrato_entre_fontes.TABELA} ({', '.join(contrato_entre_fontes.COLUNAS)}) "
+    "SELECT %(fonte)s::text, t.numero_sequencial_no_tribunal, %(outra_fonte)s::text, "
+    f"CASE t.resultado_da_comparacao_com_o_portal WHEN 'portal_tem' THEN '{contrato_entre_fontes.TEM}' "
+    f"WHEN 'portal_nao_tem' THEN '{contrato_entre_fontes.NAO_TEM}' ELSE '{contrato_entre_fontes.ORGAO_SEM_CNPJ}' END, "
+    "CASE WHEN t.resultado_da_comparacao_com_o_portal = 'portal_tem' THEN t.publicacao_do_portal_que_corresponde END, "
+    "t.regra_que_casou, t.comparado_em "
+    f"FROM {TABELA} t WHERE t.numero_sequencial_no_tribunal = ANY(%(chaves)s) "
+    "AND t.resultado_da_comparacao_com_o_portal IS NOT NULL AND t.comparado_em IS NOT NULL "
+    "ON CONFLICT (fonte, chave_origem, outra_fonte) DO UPDATE SET "
+    + ", ".join(f"{coluna} = EXCLUDED.{coluna}" for coluna in contrato_entre_fontes.COLUNAS[3:])
+)
+_CHAVES_A_LEVAR = (f"SELECT numero_sequencial_no_tribunal FROM {TABELA} WHERE numero_sequencial_no_tribunal > %s "
+                   "ORDER BY numero_sequencial_no_tribunal LIMIT %s")
+
+
+def _levar(cursor: Any, chaves: Sequence[str], agora: str) -> tuple[int, int]:
+    """Leva os contratos das chaves, da tabela do arquivo para a publicacao, e o resultado da comparação deles para a
+    tabela da ligação, dentro da transação de quem chama. Devolve (contratos levados, comparações levadas)."""
+    parametros = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "agora": agora, "chaves": list(chaves)}
+    cursor.execute(_LEVAR, parametros)
+    levados = cursor.rowcount
+    cursor.execute(_LEVAR_A_COMPARACAO, parametros)
+    return levados, cursor.rowcount
+
+
+def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: Any = None) -> dict:
+    """Leva uma fatia dos contratos da tabela do arquivo para a tabela comum publicacao, com a fonte na linha, sem
+    reler arquivo nenhum. Serve para os contratos gravados antes de 15/12/2026, quando a gravação ainda não levava.
+
+    depois_de é a chave (numero_sequencial_no_tribunal) da última linha da fatia anterior, e limite é quantos
+    contratos (até MAXIMO_A_LEVAR). Levar de novo o mesmo contrato troca a linha, sem repetir. Devolve
+    {"levados": n, "comparacoes": m, "proxima": chave ou null quando acabou}. Nenhuma linha é apagada."""
+    if depois_de is not None and not isinstance(depois_de, str):
+        raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
+    if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_A_LEVAR):
+        raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_A_LEVAR}")
+    limite = limite or MAXIMO_A_LEVAR
+    chaves = [linha["numero_sequencial_no_tribunal"]
+              for linha in con.execute(_CHAVES_A_LEVAR, (depois_de or "", limite)).fetchall()]
+    if not chaves:
+        return {"levados": 0, "comparacoes": 0, "proxima": None}
+    with db.escrever(con), con.cursor() as cursor:
+        levados, comparacoes = _levar(cursor, chaves, db.agora_iso())
+    return {"levados": levados, "comparacoes": comparacoes, "proxima": chaves[-1] if len(chaves) == limite else None}
+
+
 def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dict:
-    """Grava ou atualiza os contratos numa transação, preenche o CNPJ do órgão pela tabela orgao e, para cada cidade
-    fechada, grava a linha do progresso. Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "cidades_fechadas": k}."""
+    """Grava ou atualiza os contratos numa transação, preenche o CNPJ do órgão pela tabela orgao, leva cada contrato
+    para a tabela comum publicacao (com a fonte na linha) e, para cada cidade fechada, grava a linha do progresso.
+    Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "na_tabela_comum": p, "cidades_fechadas": k}."""
     linhas = conferir(contratos)
     cidades = [_conferir_cidade(numero, item)
                for numero, item in enumerate(_lista("cidades_fechadas", cidades_fechadas or [], MAXIMO_DE_CIDADES), start=1)]
     if not linhas and not cidades:
-        return {"gravadas": 0, "com_cnpj_do_orgao": 0, "cidades_fechadas": 0}
+        return {"gravadas": 0, "com_cnpj_do_orgao": 0, "na_tabela_comum": 0, "cidades_fechadas": 0}
     agora = db.agora_iso()
-    com_cnpj = 0
+    com_cnpj = na_comum = 0
     with db.escrever(con), con.cursor() as cursor:
         if linhas:
+            chaves = [linha["numero_sequencial_no_tribunal"] for linha in linhas]
             cursor.executemany(_GRAVAR, [(*(linha[c] for c in CAMPOS), agora, agora) for linha in linhas])
-            cursor.execute(_CNPJ_DO_ORGAO, ([linha["numero_sequencial_no_tribunal"] for linha in linhas],))
+            cursor.execute(_CNPJ_DO_ORGAO, (chaves,))
             com_cnpj = cursor.rowcount
+            na_comum, _ = _levar(cursor, chaves, agora)
         for cidade in cidades:
             total = int(con.execute(_CONTAR_CIDADE, (cidade["codigo_ibge_da_cidade"], cidade["ano_do_exercicio"])).fetchone()["total"])
             con.execute(_GRAVAR_PROGRESSO, (FONTE, LISTA.format(ano=cidade["ano_do_exercicio"]), cidade["codigo_ibge_da_cidade"],
                                             ETAPA, cidade["data_do_arquivo"], cidade["total_fonte"], total, agora, agora))
-    return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "cidades_fechadas": len(cidades)}
+    return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "na_tabela_comum": na_comum,
+            "cidades_fechadas": len(cidades)}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -645,6 +736,9 @@ def _comparar_fatia(con: db.Conexao, depois_de: str | None, limite: int | None, 
                     resultado, chave, regra = "portal_nao_tem", None, None
             contagem[resultado] += 1
             con.execute(_RESULTADO, (chave, resultado, regra, agora, contrato["numero_sequencial_no_tribunal"]))
+        # O mesmo resultado vai para a tabela que liga o contrato das duas fontes (migração 0023), na mesma transação.
+        con.execute(_LEVAR_A_COMPARACAO, {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL,
+                                          "chaves": [linha["numero_sequencial_no_tribunal"] for linha in fila]})
     proxima = fila[-1]["numero_sequencial_no_tribunal"] if not pelo_relogio and len(fila) == limite else None
     return {"comparadas": len(fila), **contagem, **regras, "proxima": proxima}
 
@@ -787,6 +881,43 @@ def comparar(destino, maximo: int = 50000, diz=print, limite: int = MAXIMO_DA_CO
     diz(f"[tce_mg] comparacao: {json.dumps(total, ensure_ascii=False)}")
     return total
 
+def levar(destino, maximo: int = 700_000, diz=print, limite: int = MAXIMO_A_LEVAR, pausa: float = 0.0,
+          teto_da_fatia: float | None = None, relogio=time.monotonic, dorme=time.sleep) -> dict:
+    """Leva para a tabela comum, em fatias de limite contratos, uma de cada vez, os contratos que já estão na tabela
+    do arquivo, até acabar ou chegar a maximo. Para, sem nova tentativa, na primeira fatia que voltar com erro ou que
+    levar mais que teto_da_fatia segundos, com o motivo em parou_por. Rodar de novo recomeça do início e só troca as
+    linhas já levadas."""
+    if not _inteiro(limite) or not 1 <= limite <= MAXIMO_A_LEVAR:
+        raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_A_LEVAR}")
+    total = {"levados": 0, "comparacoes": 0, "chamadas": 0, "proxima": None, "parou_por": None}
+    depois_de = ""
+    while total["levados"] < maximo:
+        inicio = relogio()
+        try:
+            resultado = destino.pedir("contratos_do_tribunal.levar_para_a_tabela_comum",
+                                      {"depois_de": depois_de, "limite": limite})
+        except (RuntimeError, subprocess.TimeoutExpired) as erro:
+            total["parou_por"] = f"erro na fatia depois de {depois_de}: {str(erro)[:300]}"
+            break
+        gasto = relogio() - inicio
+        total["chamadas"] += 1
+        total["levados"] += int(resultado.get("levados", 0))
+        total["comparacoes"] += int(resultado.get("comparacoes", 0))
+        depois_de = resultado.get("proxima")
+        total["proxima"] = depois_de
+        diz(f"[tce_mg] fatia {total['chamadas']}: {resultado.get('levados', 0)} levados em {gasto:.1f} s, "
+            f"proxima {depois_de}")
+        if not depois_de:
+            break
+        if teto_da_fatia is not None and gasto > teto_da_fatia:
+            total["parou_por"] = f"fatia lenta: {gasto:.1f} s, acima de {teto_da_fatia:.1f} s"
+            break
+        if pausa:
+            dorme(pausa)
+    diz(f"[tce_mg] tabela comum: {json.dumps(total, ensure_ascii=False)}")
+    return total
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m contato.tce_mg", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="comando", required=True)
@@ -802,7 +933,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="para na fatia que levar mais que estes segundos")
     p2.add_argument("--minuto-da-coleta", type=int, default=MINUTO_DA_COLETA, choices=range(15),
                     help="o minuto em que a rodada da coleta do Portal começa em cada quarto de hora")
-    for p in (p1, p2):
+    p3 = sub.add_parser("levar", help="leva para a tabela comum os contratos que ja estao na tabela do arquivo")
+    p3.add_argument("--maximo", type=int, default=700_000)
+    p3.add_argument("--limite", type=int, default=MAXIMO_A_LEVAR, help="contratos por chamada, de 1 a 500")
+    p3.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre uma fatia e a seguinte")
+    p3.add_argument("--teto-da-fatia", type=float, default=TETO_DA_FATIA_S,
+                    help="para na fatia que levar mais que estes segundos")
+    p4 = sub.add_parser("contar", help="conta as linhas da tabela comum por fonte, e as comparacoes entre fontes")
+    for p in (p1, p2, p3, p4):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
         p.add_argument("--funcao", default=FUNCAO)
@@ -817,6 +955,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.comando == "carregar":
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao)
+        elif args.comando == "levar":
+            total = levar(destino, args.maximo, limite=args.limite, pausa=args.pausa, teto_da_fatia=args.teto_da_fatia)
+        elif args.comando == "contar":
+            total = destino.pedir("contratos.contar_por_fonte", {})
         else:
             total = comparar(destino, args.maximo, limite=args.limite, pausa=args.pausa,
                              teto_da_fatia=args.teto_da_fatia, respeita_a_coleta=con is None,

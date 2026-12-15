@@ -2,6 +2,25 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 15/12/2026 (branch contrato-de-tribunal-na-tabela-comum-2026-12-15)
+
+- O contrato lido do arquivo de um tribunal passa a entrar na tabela comum `publicacao`, com a fonte na linha
+  (`tce_mg` para o Tribunal de Contas de Minas). Palavras do Ramon, 12/12/2026: "Se é contrato, tem que ficar na mesma
+  tabela dos outros contratos, diferenciando por fonte." A gravação (`contratos_do_tribunal.gravar`) leva cada contrato
+  na mesma transação, e a operação nova `contratos_do_tribunal.levar_para_a_tabela_comum` leva, em fatias de até 500,
+  os que já estavam na tabela do arquivo, sem reler arquivo. A tabela do arquivo não é apagada nem esvaziada.
+- A migração 0023 cria `comparacao_do_contrato_com_outra_fonte`, que liga o mesmo contrato lido em duas fontes. O
+  resultado da comparação com o Portal (o resultado, a linha correspondente e a regra que casou) passa a ser gravado
+  também nela, sem nome de fonte em coluna.
+- O contrato de fonte nova não recebe marca de produto: `FONTES_COM_MARCA_DE_PRODUTO` (`contato/marca.py`) tem só
+  `pncp`. Sem a marca, ele não entra na fila da leitura pelo modelo, na situação do órgão nem na conferência de
+  prorrogação. A carga não dispara chamada ao modelo.
+- A lista dos órgãos sem publicação (`contato/orgao_sem_publicacao.py`) passa a olhar só a fonte do período lido, e o
+  contrato de outra fonte não tira o órgão dela.
+- A operação nova `contratos.contar_por_fonte` (`python -m contato.tce_mg contar`) conta as linhas da `publicacao` por
+  fonte e etapa, e as comparações entre fontes por resultado. É a prova depois da carga.
+- Nada foi publicado, migrado ou carregado na nuvem por esta mudança.
+
 ## Sem tag, 14/12/2026 (branch saida-com-sobra-assinaturas-2026-12-14)
 
 - O leitor das assinaturas dos editais do Portal (`contato/jobs/carga_pncp_assinatura.py`) passa a sair com o código 75
