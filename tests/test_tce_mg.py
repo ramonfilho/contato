@@ -374,8 +374,9 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha(banco_u
             origem = do_arquivo[chave]
             assert (linha["etapa"], linha["cancelada"], linha["uf"], linha["municipio"]) == ("contrato", 0, "MG", "Natércia")
             assert [linha[comum] for comum, _ in pares] == [origem[arquivo] for _, arquivo in pares]
-            # a coluna da publicacao sem par no arquivo fica vazia
-            assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "publicada_em", "conferida_em")] == [None] * 6
+            # a coluna da publicacao sem par no arquivo fica vazia, e a data de publicação vai como veio, com o dia do arquivo
+            assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "conferida_em")] == [None] * 5
+            assert linha["publicada_em"] == origem["publicado_em"] + "T00:00:00-03:00"
         assert {linha["cnpj_orgao"] for linha in comuns.values()} == {CNPJ_PREFEITURA, CNPJ_CAMARA}
         assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao WHERE fonte = 'pncp'")] == do_portal
         assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0  # nenhum objeto casa com termo
