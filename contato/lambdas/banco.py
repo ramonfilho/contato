@@ -115,7 +115,8 @@ As vinte e quatro operações:
    pares de publicação e produto que o termo de busca achou e que ainda não têm resposta com a versão vigente do
    critério, com o texto e a versão do critério (contato/classificacao_do_contrato.py, sem_resposta). É a entrada da
    leitura diária pelo modelo da nuvem (carga_mapa/leitura_do_modelo.py). O resultado traz pares, proxima (que entra
-   como depois_de) e, na primeira página, a conta de todos os pares sem resposta.
+   como depois_de) e, na primeira página, a conta de todos os pares sem resposta e, em fora_da_fila, quantos pares
+   ficaram fora: os repetidos em outra fonte, os que esperam a comparação e os que a comparação não julga.
 34- classificacoes.gravar_do_modelo: {"versao_do_criterio": v, "respostas": [...]}, até 500 respostas do modelo da
    nuvem, cada uma com fonte, chave_origem, produto, termo, categoria (uma das seis do critério, ou nula quando o
    modelo não decidiu), duvida e motivo. Grava com a origem modelo_da_nuvem, a resposta sem categoria entra como
@@ -152,21 +153,28 @@ As vinte e quatro operações:
    linha, e o resultado da comparação deles para comparacao_do_contrato_com_outra_fonte (migração 0023), sem reler
    arquivo (contato/tce_mg.py, levar_para_a_tabela_comum). Desde 15/12/2026 a operação 30 já leva cada contrato que
    grava, e esta serve para os que entraram antes. O resultado é {"levados": n, "comparacoes": m, "proxima": chave}.
-43- contratos.contar_por_fonte: sem argumentos. Só lê: as linhas da publicacao por fonte e por etapa, e as
-   comparações entre fontes por resultado (contato/contrato_entre_fontes.py, contar). É a prova de que os contratos
-   de uma fonte chegaram à tabela comum.
+43- contratos.contar_por_fonte: {"fonte": texto, "depois_de": posição, "limite": n}, os três opcionais. Só lê, uma
+   fatia por pedido: as linhas da publicacao por fonte e por etapa, e as comparações entre fontes por resultado
+   (contato/contrato_entre_fontes.py, contar). A leitura anda pela chave primária, em lotes de limite linhas (5.000
+   quando não vem), e a resposta traz `proxima`, que volta no depois_de do pedido seguinte e é nula no fim. Quem pede
+   soma as fatias (contato/contagem_em_fatias.py). É a prova de que os contratos de uma fonte chegaram à tabela comum.
 44- termos_do_contrato.gravar: {"termos": [...]}, até 500. Grava ou troca os aditivos e as rescisões de contrato de
    qualquer fonte na tabela termo_do_contrato (migração 0024), com a fonte na linha, e na mesma transação liga cada
    termo ao contrato dele que já está na publicacao: o fim pelos aditivos (a maior data), a contagem de aditivos, se
    foi rescindido e a data da rescisão, com os termos de todos os anos (contato/termo_do_contrato.py, gravar). O termo
    sem contrato na base fica gravado. O resultado é {"gravados": n, "aditivos": a, "rescisoes": r, "com_data": d,
    "sem_contrato_na_hora": s, "contratos_ligados": c}.
-45- termos_do_contrato.contar: {"fonte": texto, "data_nova_depois_de": data}, os dois opcionais. Só lê: por fonte e
-   por tipo, quantos termos acham o contrato na publicacao, quantos não acham e quantos trazem data
-   (contato/termo_do_contrato.py, contar).
-46- contratos_do_tribunal.contar_termos: {"data_nova_depois_de": data}, opcional. Só lê: a contagem da operação 45
-   para a fonte do leitor do Tribunal e, dos aditivos com contrato, quantos o acham no pacote do mesmo ano e quantos
+45- termos_do_contrato.contar: {"fonte": texto, "data_nova_depois_de": data, "depois_de": posição, "limite": n}, os
+   quatro opcionais. Só lê, uma fatia por pedido, com `proxima` como na operação 43: por fonte e por tipo, quantos
+   termos acham o contrato na publicacao, quantos não acham e quantos trazem data (contato/termo_do_contrato.py,
+   contar).
+46- contratos_do_tribunal.contar_termos: {"data_nova_depois_de": data, "depois_de": posição, "limite": n}, os três
+   opcionais. Só lê, uma fatia por pedido, com `proxima` como na operação 43: a contagem da operação 45 para a fonte
+   do leitor do Tribunal e, dos aditivos com contrato, quantos o acham no pacote do mesmo ano e quantos
    só no de outro ano (contato/tce_mg.py, contar_termos).
+47- situacao_do_orgao.contratos_por_fonte: sem campos. Só lê: quantos contratos da conferência de vencimento cada
+   fonte tem em tem, vence e contrato_vencido, com o par de cópias ligadas contado uma vez (contato/situacao.py,
+   contratos_por_fonte). É a prova de que o contrato de outra fonte chegou à conferência.
 """
 from __future__ import annotations
 
@@ -200,7 +208,8 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
-             "situacao_do_orgao.contar", "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
+             "situacao_do_orgao.contar", "situacao_do_orgao.contratos_por_fonte",
+             "situacao_do_orgao.orgaos_com_potencial", "prorrogacoes.a_conferir", "prorrogacoes.gravar", "compras_abertas.a_conferir",
              "compras_abertas.gravar_situacao", "contratos.atraso_de_publicacao", "orgaos_municipais.por_tipo",
              "contratos.contar_por_termo", "consulta.ler", "orgaos.incluir_os_vindos_de_contrato",
              "orgaos.sem_publicacao_no_periodo_lido", "consorcios.gravar_cidades", "consorcios.cidades_de_um_consorcio",
@@ -447,22 +456,32 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("termos_do_contrato.gravar recebe so o campo termos")
         return termo_do_contrato.gravar(con, argumentos["termos"])
     if op == "termos_do_contrato.contar":
-        if not set(argumentos) <= {"fonte", "data_nova_depois_de"}:
-            raise EventoInvalido("termos_do_contrato.contar recebe so fonte e data_nova_depois_de, os dois opcionais")
-        return termo_do_contrato.contar(con, argumentos.get("fonte"), argumentos.get("data_nova_depois_de"))
+        if not set(argumentos) <= {"fonte", "data_nova_depois_de", "depois_de", "limite"}:
+            raise EventoInvalido("termos_do_contrato.contar recebe so fonte, data_nova_depois_de, depois_de e limite, "
+                                 "os quatro opcionais")
+        return termo_do_contrato.contar(con, argumentos.get("fonte"), argumentos.get("data_nova_depois_de"),
+                                        argumentos.get("depois_de"), argumentos.get("limite"))
     if op == "contratos_do_tribunal.contar_termos":
-        if not set(argumentos) <= {"data_nova_depois_de"}:
-            raise EventoInvalido("contratos_do_tribunal.contar_termos recebe so data_nova_depois_de, opcional")
-        return tce_mg.contar_termos(con, argumentos.get("data_nova_depois_de"))
-    _sem_argumentos(op, argumentos)
+        if not set(argumentos) <= {"data_nova_depois_de", "depois_de", "limite"}:
+            raise EventoInvalido("contratos_do_tribunal.contar_termos recebe so data_nova_depois_de, depois_de e "
+                                 "limite, os tres opcionais")
+        return tce_mg.contar_termos(con, argumentos.get("data_nova_depois_de"), argumentos.get("depois_de"),
+                                    argumentos.get("limite"))
     if op == "contratos.contar_por_fonte":
-        return contrato_entre_fontes.contar(con)
+        # Só lê, uma fatia da chave por pedido: quem pede repete com depois_de igual à proxima, até ela voltar nula.
+        if not set(argumentos) <= {"fonte", "depois_de", "limite"}:
+            raise EventoInvalido("contratos.contar_por_fonte recebe so fonte, depois_de e limite, os tres opcionais")
+        return contrato_entre_fontes.contar(con, argumentos.get("fonte"), argumentos.get("depois_de"),
+                                            argumentos.get("limite"))
+    _sem_argumentos(op, argumentos)
     if op == "consorcios.contar_cidades_conhecidas":
         return cidades_do_consorcio.contar(con)
     if op == "contratos_potenciais.contar":
         return contrato_potencial.contar(con)
     if op == "situacao_do_orgao.contar":
         return situacao.contar(con)
+    if op == "situacao_do_orgao.contratos_por_fonte":
+        return situacao.contratos_por_fonte(con)
     if op == "ping":
         registro.ping(con)
         return "pong"

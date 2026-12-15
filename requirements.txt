@@ -50,3 +50,8 @@ py4j==0.10.9.9
 # carga_mapa/fluxos/). Sem ele, o pytest.importorskip pulava esses testes no Mac e na CI. A versão é a do pip show no
 # Python do Mac no mesmo dia, e o PyPI tem wheel dela para o Linux x86_64 do Python 3.11 da CI.
 PyYAML==6.0.3
+# O pytest-xdist entrou em 15/12/2026 para a CI rodar a suíte em paralelo, um trabalhador por núcleo do runner
+# (.github/workflows/ci.yml). O execnet é o que o pip instalou junto no venv ~/.venvs/contato no mesmo dia, e o PyPI tem
+# wheel dos dois para qualquer plataforma (py3-none-any).
+execnet==2.1.2
+pytest-xdist==3.9.0
