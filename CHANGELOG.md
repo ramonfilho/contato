@@ -2,6 +2,24 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 15/12/2026 (branch teste-B)
+
+- Linha 1 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 2 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 3 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 4 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 5 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 6 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 7 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 8 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 9 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 10 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 11 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 12 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 13 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 14 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+- Linha 15 do teste B, que simula a seção que toda PR escreve no topo deste arquivo, com texto próprio.
+
 ## Sem tag, 15/12/2026 (branch contas-de-prova-em-fatias-2026-12-15)
 
 - As duas contas de prova da tabela comum passam a andar em fatias pela chave primária e a devolver `proxima`:
