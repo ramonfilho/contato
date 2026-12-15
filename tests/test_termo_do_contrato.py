@@ -10,7 +10,7 @@ import inspect
 
 import pytest
 
-from contato import db, termo_do_contrato
+from contato import contagem_em_fatias, db, termo_do_contrato
 from contato.lambdas import banco
 
 HORA = "2026-12-15T10:00:00-03:00"
@@ -40,7 +40,8 @@ def test_o_modulo_nao_sabe_o_nome_de_fonte_nenhuma_e_a_regra_da_data_mora_numa_c
     assert inspect.getsource(termo_do_contrato).count("MAX(") == 1  # a regra não está repetida em outra consulta
 
 
-def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a_data_da_rescisao(banco_url):
+def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a_data_da_rescisao(banco_url,
+                                                                                                  monkeypatch):
     con = db.conectar("venda", banco_url)
     try:
         with db.escrever(con):
@@ -84,7 +85,7 @@ def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a
         assert _dos_termos(con, "fonte_a", "C1") == ("2027-06-30", 3, 0, None)
 
         contagem = banco.executar(con, "termos_do_contrato.contar", {"data_nova_depois_de": "2036-12-31"})
-        assert contagem == {"data_nova_depois_de": "2036-12-31", "termos_por_fonte_e_tipo": [
+        assert contagem == {"data_nova_depois_de": "2036-12-31", "proxima": None, "termos_por_fonte_e_tipo": [
             {"fonte": "fonte_a", "tipo": "aditivo", "termos": 4, "com_contrato": 4, "sem_contrato": 0, "com_data": 3,
              "sem_data": 1, "com_data_nova_depois_da_data_pedida": 0},
             {"fonte": "fonte_a", "tipo": "rescisao", "termos": 2, "com_contrato": 2, "sem_contrato": 0, "com_data": 2,
@@ -93,6 +94,20 @@ def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a
              "sem_data": 0, "com_data_nova_depois_da_data_pedida": 1}]}
         so_b = banco.executar(con, "termos_do_contrato.contar", {"fonte": "fonte_b"})
         assert [linha["fonte"] for linha in so_b["termos_por_fonte_e_tipo"]] == ["fonte_b"]
+
+        # Em fatias de 3 termos, com o tempo do pedido já gasto, a soma das fatias dá a conta de um pedido só.
+        monkeypatch.setattr(contagem_em_fatias, "TETO_DO_PEDIDO_S", -1.0)
+        fatias = []
+        somada = contagem_em_fatias.somar_as_fatias(
+            lambda op, argumentos: fatias.append(banco.executar(con, op, argumentos)) or fatias[-1],
+            "termos_do_contrato.contar", {"data_nova_depois_de": "2036-12-31", "limite": 3})
+        assert len(fatias) == 3 and [fatia["proxima"] is None for fatia in fatias] == [False, False, True]
+        assert fatias[0]["proxima"] == {"fonte": "fonte_a", "tipo": "aditivo", "chave_origem": "A3"}
+        assert somada == {chave: valor for chave, valor in contagem.items() if chave != "proxima"}
+        for errado in ({"limite": 0}, {"limite": "3"}, {"depois_de": "A3"}, {"depois_de": {"fonte": "fonte_a"}},
+                       {"depois_de": {"fonte": "fonte_a", "tipo": "aditivo", "chave_origem": 3}}):
+            with pytest.raises(termo_do_contrato.PedidoInvalido):
+                banco.executar(con, "termos_do_contrato.contar", errado)
     finally:
         con.close()
 

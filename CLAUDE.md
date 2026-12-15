@@ -11,7 +11,11 @@ Data, e a seção 5 diz o que mudou.
    pasta própria com o ramo da frente) em `~/contato.worktrees/<ramo>`, sempre a partir do `origin/main` atual. A
    base nunca é a main local, que fica velha quando outra sessão avança a main.
 2- **Trabalhar na sala.** Código, teste e doc da frente só mudam dentro dela. A pasta principal
-   (`/Users/ramonmoreira/Desktop/bring_data/contato`) fica na main e não recebe edição de código.
+   (`/Users/ramonmoreira/Desktop/bring_data/contato`) fica na main e não recebe edição de código. A seção da frente no
+   histórico vai num arquivo próprio, `docs/mudancas/<ramo>.md`, que começa pela linha
+   `## Sem tag, <data> (branch <ramo>)`. Desde 15/12/2026 nenhuma PR escreve no topo do `CHANGELOG.md`, porque duas PRs
+   abertas escreviam no mesmo ponto e a segunda conflitava sempre. O teste `tests/test_mudancas.py` reprova a que
+   escreve, e `python scripts/junta_mudancas.py mover` leva para o arquivo do ramo a seção de uma PR aberta antes.
 3- **Commitar no fim de cada passo.** A mensagem diz o que mudou no sistema e por quê. Ela nunca cita pessoa nem
    "pedido de alguém", porque quem lê o log é engenheiro. Quando quem escreve é uma sessão, a mensagem termina com a
    linha `Co-Authored-By` do modelo.
@@ -23,7 +27,8 @@ Data, e a seção 5 diz o que mudou.
 5- **Merge sem pedir.** Abriu PR, funde na sequência (Bring Data, 16/08/2026: "Não existe 'meu merge'. Fez PR, faz o
    merge."). A exceção única é a mudança que o Ramon marcou como decisão aberta dele, e aí o fechamento é
    `bash scripts/feature-finish.sh --sem-merge "mensagem"`.
-6- **Etiqueta.** Quando a versão sobe (`contato/__init__.py` e a seção nova do `CHANGELOG.md`), a sessão cria a
+6- **Etiqueta.** Quando a versão sobe (`contato/__init__.py` e o `python scripts/junta_mudancas.py`, que põe no
+   `CHANGELOG.md` as seções de `docs/mudancas/` e apaga os arquivos), a sessão cria a
    etiqueta no commit da main com a CI verde e dá push dela, sem pedir (regra do escritório de 05/11/2026). O
    `scripts/deploy.sh` só instala etiqueta.
 7- **Limpar.** `bash scripts/worktree-janitor.sh` mostra as salas e os ramos cujo trabalho já está na main, e

@@ -22,6 +22,12 @@ from contato import db, marca, publicacao
 from contato.lambdas import migracao
 from tests.test_marca import LISTA, contrato, marcas, termos
 
+# O caminho curto guarda como começo da busca a transação aberta mais antiga do servidor Postgres inteiro
+# (marca._INSTANTE). Com a suíte em paralelo, a transação aberta de um teste de outro trabalhador entra nessa conta, o
+# fecho refaz as publicações que a varredura já refez, e a contagem dobra (visto em 15/12/2026, 2 falhas em 4 rodadas).
+# Por isso estes testes rodam na rodada em série da CI.
+pytestmark = pytest.mark.em_serie
+
 RAIZ = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("refaz_busca_dos_termos",
                                                RAIZ / "scripts" / "aws" / "refaz_busca_dos_termos.py")
