@@ -32,8 +32,9 @@ O que acontece:
    O resultado da comparação com o Portal vai junto para comparacao_do_contrato_com_outra_fonte
    (contato/contrato_entre_fontes.py, migração 0023), que liga a linha do Tribunal à linha do Portal. A operação
    contratos_do_tribunal.levar_para_a_tabela_comum leva, em fatias, os contratos que já estavam na tabela do arquivo
-   antes desta mudança, sem reler arquivo nenhum. Nenhum contrato levado recebe a marca de produto
-   (contato/marca.py, FONTES_COM_MARCA_DE_PRODUTO), e por isso nenhum entra na leitura pelo modelo nem na situação.
+   antes desta mudança, sem reler arquivo nenhum. Todo contrato levado passa, na mesma transação, pela marca de
+   produto de toda publicação (contato/marca.py, marcar_as_gravadas): o que casa com um termo do catálogo entra na
+   fila da leitura pelo modelo e na situação, como o contrato de qualquer fonte.
 6- montar_termos monta, de cada linha do termoContrato.csv, um aditivo, e de cada linha do resContrato.csv, uma
    rescisão, com os campos de contato/termo_do_contrato.py. A carga manda os termos da cidade, antes dos contratos
    dela, à operação termos_do_contrato.gravar, que os grava na tabela termo_do_contrato (migração 0024, 15/12/2026)
@@ -73,6 +74,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
+from contato import marca
 
 FONTE = "tce_mg"
 FONTE_DO_PORTAL = "pncp"  # a outra fonte da comparação: o Portal Nacional de Contratações Públicas
@@ -604,16 +606,17 @@ _CHAVES_A_LEVAR = (f"SELECT numero_sequencial_no_tribunal FROM {TABELA} WHERE nu
                    "ORDER BY numero_sequencial_no_tribunal LIMIT %s")
 
 
-def _levar(cursor: Any, chaves: Sequence[str], agora: str) -> tuple[int, int]:
+def _levar(con: db.Conexao, cursor: Any, chaves: Sequence[str], agora: str) -> tuple[int, int, dict]:
     """Leva os contratos das chaves, da tabela do arquivo para a publicacao, e o resultado da comparação deles para a
-    tabela da ligação, dentro da transação de quem chama. Devolve (contratos levados, comparações levadas)."""
+    tabela da ligação, dentro da transação de quem chama. Cada contrato levado passa pela marca de produto de toda
+    publicação. Devolve (contratos levados, comparações levadas, o resultado da marca)."""
     parametros = {"fonte": FONTE, "outra_fonte": FONTE_DO_PORTAL, "agora": agora, "chaves": list(chaves)}
     cursor.execute(_LEVAR, parametros)
     levados = cursor.rowcount
     cursor.execute(_LEVAR_A_COMPARACAO, parametros)
     comparacoes = cursor.rowcount
     termo_do_contrato.ligar(cursor, FONTE, chaves, agora)  # o termo que chegou antes do contrato é ligado aqui
-    return levados, comparacoes
+    return levados, comparacoes, marca.marcar_as_gravadas(con, cursor, FONTE, chaves, agora)
 
 
 def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: Any = None) -> dict:
@@ -622,7 +625,8 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
 
     depois_de é a chave (numero_sequencial_no_tribunal) da última linha da fatia anterior, e limite é quantos
     contratos (até MAXIMO_A_LEVAR). Levar de novo o mesmo contrato troca a linha, sem repetir. Devolve
-    {"levados": n, "comparacoes": m, "proxima": chave ou null quando acabou}. Nenhuma linha é apagada."""
+    {"levados": n, "comparacoes": m, "marcas": k, "erro_marca": null ou o erro da marca, "proxima": chave ou null
+    quando acabou}. Nenhuma linha é apagada."""
     if depois_de is not None and not isinstance(depois_de, str):
         raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
     if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_A_LEVAR):
@@ -631,10 +635,11 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
     chaves = [linha["numero_sequencial_no_tribunal"]
               for linha in con.execute(_CHAVES_A_LEVAR, (depois_de or "", limite)).fetchall()]
     if not chaves:
-        return {"levados": 0, "comparacoes": 0, "proxima": None}
+        return {"levados": 0, "comparacoes": 0, "marcas": 0, "erro_marca": None, "proxima": None}
     with db.escrever(con), con.cursor() as cursor:
-        levados, comparacoes = _levar(cursor, chaves, db.agora_iso())
-    return {"levados": levados, "comparacoes": comparacoes, "proxima": chaves[-1] if len(chaves) == limite else None}
+        levados, comparacoes, da_marca = _levar(con, cursor, chaves, db.agora_iso())
+    return {"levados": levados, "comparacoes": comparacoes, **da_marca,
+            "proxima": chaves[-1] if len(chaves) == limite else None}
 
 
 # Os aditivos deste leitor que acham o contrato no pacote do mesmo ano e os que só acham em pacote de outro ano. O ano do
@@ -662,26 +667,29 @@ def contar_termos(con: db.Conexao, data_nova_depois_de: Any = None) -> dict:
 def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dict:
     """Grava ou atualiza os contratos numa transação, preenche o CNPJ do órgão pela tabela orgao, leva cada contrato
     para a tabela comum publicacao (com a fonte na linha) e, para cada cidade fechada, grava a linha do progresso.
-    Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "na_tabela_comum": p, "cidades_fechadas": k}."""
+    Devolve {"gravadas": n, "com_cnpj_do_orgao": m, "na_tabela_comum": p, "marcas": q, "erro_marca": null ou o erro
+    da marca, "cidades_fechadas": k}."""
     linhas = conferir(contratos)
     cidades = [_conferir_cidade(numero, item)
                for numero, item in enumerate(_lista("cidades_fechadas", cidades_fechadas or [], MAXIMO_DE_CIDADES), start=1)]
     if not linhas and not cidades:
-        return {"gravadas": 0, "com_cnpj_do_orgao": 0, "na_tabela_comum": 0, "cidades_fechadas": 0}
+        return {"gravadas": 0, "com_cnpj_do_orgao": 0, "na_tabela_comum": 0, "marcas": 0, "erro_marca": None,
+                "cidades_fechadas": 0}
     agora = db.agora_iso()
     com_cnpj = na_comum = 0
+    da_marca: dict = {"marcas": 0, "erro_marca": None}
     with db.escrever(con), con.cursor() as cursor:
         if linhas:
             chaves = [linha["numero_sequencial_no_tribunal"] for linha in linhas]
             cursor.executemany(_GRAVAR, [(*(linha[c] for c in CAMPOS), agora, agora) for linha in linhas])
             cursor.execute(_CNPJ_DO_ORGAO, (chaves,))
             com_cnpj = cursor.rowcount
-            na_comum, _ = _levar(cursor, chaves, agora)
+            na_comum, _, da_marca = _levar(con, cursor, chaves, agora)
         for cidade in cidades:
             total = int(con.execute(_CONTAR_CIDADE, (cidade["codigo_ibge_da_cidade"], cidade["ano_do_exercicio"])).fetchone()["total"])
             con.execute(_GRAVAR_PROGRESSO, (FONTE, LISTA.format(ano=cidade["ano_do_exercicio"]), cidade["codigo_ibge_da_cidade"],
                                             ETAPA, cidade["data_do_arquivo"], cidade["total_fonte"], total, agora, agora))
-    return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "na_tabela_comum": na_comum,
+    return {"gravadas": len(linhas), "com_cnpj_do_orgao": com_cnpj, "na_tabela_comum": na_comum, **da_marca,
             "cidades_fechadas": len(cidades)}
 
 
