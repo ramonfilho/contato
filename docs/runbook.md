@@ -669,3 +669,32 @@ resumo traz `"prova": true`, `"gravou_no_banco": false`, `respostas_lidas`, `par
 de prova está pendente, as dúvidas de verdade esperam a rodada que o colhe. Não chame nos minutos da rodada do
 relógio, pelo mesmo motivo do parágrafo acima.
 
+
+
+## Levar os contratos de tribunal para a tabela comum e conferir
+
+Desde 15/12/2026 o contrato lido do arquivo de um tribunal entra também na tabela `publicacao`, com a fonte na linha.
+A carga nova já leva cada contrato que grava. Os que entraram antes (610.383 do Tribunal de Contas de Minas na carga de
+12/12/2026) são levados por uma operação da função do banco, sem reler arquivo.
+
+1. A migração 0023 entra antes do código novo, ou junto com ele, porque a gravação de contrato do código novo escreve
+   na tabela `comparacao_do_contrato_com_outra_fonte`.
+2. Levar, em fatias de 500, com uma chamada de cada vez (a trava de `contato/um_lote_por_vez.py`):
+
+```bash
+python -m contato.tce_mg levar --perfil agentes --limite 500 --pausa 2 --teto-da-fatia 8
+```
+
+   São 610.383 contratos em fatias de 500, 1.221 chamadas pela conta. O comando para na primeira fatia com erro ou
+   acima de 8 segundos e diz o motivo em `parou_por`. Rodar de novo recomeça do início e só troca as linhas já levadas.
+   Nenhuma chamada ao modelo sai desta carga, porque o contrato levado não recebe marca de produto.
+3. Conferir:
+
+```bash
+python -m contato.tce_mg contar --perfil agentes
+```
+
+   A resposta traz `publicacoes_por_fonte`, e a linha `{"fonte": "tce_mg", "etapa": "contrato"}` tem de mostrar o
+   total da tabela do arquivo. `comparacoes_entre_fontes` traz os resultados da comparação já feita.
+4. Ligar a marca de produto numa fonte nova é outra decisão: pôr a fonte em `FONTES_COM_MARCA_DE_PRODUTO`
+   (`contato/marca.py`) faz o contrato dela entrar na fila da leitura pelo modelo, que custa por chamada.

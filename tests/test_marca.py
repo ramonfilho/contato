@@ -548,3 +548,26 @@ def test_a_funcao_da_migracao_recalcula_so_as_copiadas(novo_banco_url, monkeypat
         "publicacoes": 1, "marcas": 1, "fim": True}
     recusada = migracao.handler({"op": "recalcular_marcas", "so_copiadas": "sim"})
     assert recusada["ok"] is False and "so_copiadas" in recusada["erro"]
+
+
+def test_a_publicacao_de_fonte_fora_da_lista_fica_sem_marca_na_gravacao_e_no_recalculo(banco_url):
+    """15/12/2026: a publicacao recebe contrato de qualquer fonte, e só a fonte de FONTES_COM_MARCA_DE_PRODUTO recebe
+    a marca. Sem marca, o contrato da fonte nova não entra na fila da leitura pelo modelo nem na situação."""
+    assert marca.FONTES_COM_MARCA_DE_PRODUTO == ("pncp",)
+    con = db.conectar("venda", banco_url)
+    try:
+        lista = termos({"termo": "ouvidoria"})
+        hora = db.agora_iso()
+        linhas = [{"fonte": fonte, "chave_origem": "C-1", "objeto": "Licença de sistema de ouvidoria"}
+                  for fonte in ("pncp", "fonte_nova")]
+        with db.escrever(con), con.cursor() as cursor:
+            for linha in linhas:
+                cursor.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, objeto, cancelada, lido_em, atualizado_em) "
+                               "VALUES (%s, %s, 'contrato', %s, 0, %s, %s)", (linha["fonte"], "C-1", linha["objeto"], hora, hora))
+            assert marca.gravar(cursor, linhas, hora, lista) == 1
+        assert [linha[0] for linha in con.execute("SELECT fonte FROM contrato_potencial")] == ["pncp"]
+        refeito = marca.recalcular(con, lista)
+        assert (refeito["publicacoes"], refeito["marcas"]) == (2, 1)
+        assert [linha[0] for linha in con.execute("SELECT fonte FROM contrato_potencial")] == ["pncp"]
+    finally:
+        con.close()

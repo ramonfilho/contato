@@ -109,3 +109,18 @@ def test_a_lambda_banco_lista_os_orgaos_sem_publicacao(na_banco):
     with pytest.raises(EventoInvalido):
         banco.executar(dono, "orgaos.sem_publicacao_no_periodo_lido", {"agora": AGORA})
     dono.close()
+
+
+def test_o_contrato_de_outra_fonte_nao_tira_o_orgao_da_lista(con):
+    """15/12/2026: a publicacao recebe contrato de outras fontes, sem a data em que a linha entrou na fonte. A lista
+    continua falando só da fonte do período lido, e o órgão calado nela continua na lista."""
+    ler_o_periodo(con)
+    antes = [linha["cnpj"] for linha in listar(con)["linhas"]]
+    assert AGUA in antes
+    hora = db.agora_iso()
+    with db.escrever(con):
+        con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, objeto, cancelada, lido_em, atualizado_em) "
+                    "VALUES ('fonte_nova', 'C-1', 'contrato', %s, 'CONTRATO DE OUTRA FONTE', 0, %s, %s)", (AGUA, hora, hora))
+    depois = listar(con)
+    assert [linha["cnpj"] for linha in depois["linhas"]] == antes
+    assert next(linha for linha in depois["linhas"] if linha["cnpj"] == AGUA)["ultima_publicacao_em"].startswith("2025-06-01")

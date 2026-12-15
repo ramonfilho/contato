@@ -337,3 +337,136 @@ def test_a_linha_de_comando_para_na_fatia_lenta_e_no_primeiro_erro_sem_tentar_de
     assert "QueryCanceled" in total["parou_por"] and total["proxima"] == "100"
     with pytest.raises(tce_mg.PedidoInvalido):
         tce_mg.comparar(quebrada, limite=501)
+
+
+def _ligacoes(con):
+    return {linha["chave_origem"]: tuple(linha)[1:] for linha in con.execute(
+        "SELECT chave_origem, fonte, outra_fonte, resultado, chave_origem_na_outra_fonte, regra_que_casou "
+        "FROM comparacao_do_contrato_com_outra_fonte ORDER BY 1").fetchall()}
+
+
+def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_marca_de_produto(banco_url):
+    """15/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos, diferenciando por fonte." O
+    contrato do arquivo entra na publicacao com a fonte dele, a linha do Portal fica como estava, a tabela do arquivo
+    continua inteira, e o contrato levado não recebe marca de produto."""
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        with db.escrever(con):
+            _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
+        do_portal = [dict(linha) for linha in con.execute("SELECT * FROM publicacao")]
+        destino = tce_mg.DestinoBanco(con)
+        total = tce_mg.carregar(str(FIXTURE), destino, lote=2, diz=lambda *_: None)
+        assert total["contratos"] == 5
+        do_arquivo = {linha["numero_sequencial_no_tribunal"]: dict(linha)
+                      for linha in con.execute(f"SELECT * FROM {tce_mg.TABELA}")}
+        comuns = {linha["chave_origem"]: dict(linha)
+                  for linha in con.execute("SELECT * FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,))}
+        assert set(comuns) == set(do_arquivo) and len(comuns) == 5
+        pares = (("cnpj_orgao", "cnpj_do_orgao"), ("orgao", "nome_do_orgao"), ("ibge", "codigo_ibge_da_cidade"),
+                 ("objeto", "objeto"), ("valor_final", "valor_do_contrato"), ("fornecedor_cnpj", "cnpj_do_fornecedor"),
+                 ("fornecedor", "nome_do_fornecedor"), ("assinada_em", "assinado_em"),
+                 ("vigencia_inicio", "vigencia_inicio"), ("vigencia_fim", "vigencia_fim"), ("tipo", "tipo_do_instrumento"),
+                 ("fim_da_vigencia_nos_aditivos", "fim_da_vigencia_pelos_aditivos"), ("aditivos", "quantidade_de_aditivos"))
+        for chave, linha in comuns.items():
+            origem = do_arquivo[chave]
+            assert (linha["etapa"], linha["cancelada"], linha["uf"], linha["municipio"]) == ("contrato", 0, "MG", "Natércia")
+            assert [linha[comum] for comum, _ in pares] == [origem[arquivo] for _, arquivo in pares]
+            assert linha["rescindido"] == int(origem["rescindido_em"] is not None)
+            # a coluna da publicacao sem par no arquivo fica vazia
+            assert [linha[c] for c in ("esfera", "poder", "modalidade", "processo", "publicada_em", "conferida_em")] == [None] * 6
+        assert {linha["cnpj_orgao"] for linha in comuns.values()} == {CNPJ_PREFEITURA, CNPJ_CAMARA}
+        assert [dict(linha) for linha in con.execute("SELECT * FROM publicacao WHERE fonte = 'pncp'")] == do_portal
+        assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0  # nenhuma marca de produto
+
+        # A carga repetida não repete linha na tabela comum, mantém o lido_em e troca o atualizado_em.
+        tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
+        depois = {linha["chave_origem"]: dict(linha)
+                  for linha in con.execute("SELECT * FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,))}
+        assert set(depois) == set(comuns)
+        assert all(depois[chave]["lido_em"] == comuns[chave]["lido_em"] for chave in comuns)
+        assert all(depois[chave]["atualizado_em"] >= comuns[chave]["atualizado_em"] for chave in comuns)
+
+        # A prova: a contagem por fonte mostra a fonte do tribunal ao lado da do Portal.
+        contagem = banco.executar(con, "contratos.contar_por_fonte", {})
+        assert contagem == {"publicacoes_por_fonte": [{"fonte": "pncp", "etapa": "contrato", "total": 1},
+                                                      {"fonte": "tce_mg", "etapa": "contrato", "total": 5}],
+                            "comparacoes_entre_fontes": []}
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "contratos.contar_por_fonte", {"fonte": "pncp"})
+
+        # A comparação grava o resultado na linha do arquivo e, na mesma transação, a ligação entre as duas fontes.
+        banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"limite": 10})
+        ligacoes = _ligacoes(con)
+        assert len(ligacoes) == 5
+        assert ligacoes["4026477"] == ("tce_mg", "pncp", "tem", "A-valor", "mesmo_valor")
+        assert ligacoes["3979694"] == ("tce_mg", "pncp", "nao_tem", None, None)
+        assert sorted(resultado[2] for resultado in ligacoes.values()) == ["nao_tem"] * 4 + ["tem"]
+        # as duas linhas ficam: a do Portal e a do tribunal, ligadas pela tabela da comparação
+        juntas = con.execute(
+            "SELECT a.fonte, b.fonte FROM comparacao_do_contrato_com_outra_fonte c "
+            "JOIN publicacao a ON a.fonte = c.fonte AND a.chave_origem = c.chave_origem "
+            "JOIN publicacao b ON b.fonte = c.outra_fonte AND b.chave_origem = c.chave_origem_na_outra_fonte").fetchall()
+        assert [tuple(linha) for linha in juntas] == [("tce_mg", "pncp")]
+        assert banco.executar(con, "contratos.contar_por_fonte", {})["comparacoes_entre_fontes"] == [
+            {"fonte": "tce_mg", "outra_fonte": "pncp", "resultado": "nao_tem", "total": 4},
+            {"fonte": "tce_mg", "outra_fonte": "pncp", "resultado": "tem", "total": 1}]
+    finally:
+        con.close()
+
+
+def test_leva_em_fatias_o_contrato_que_ja_estava_na_tabela_do_arquivo_com_a_comparacao_dele(banco_url, monkeypatch):
+    """O contrato gravado antes de 15/12/2026 está só na tabela do arquivo. A operação leva em fatias, pela chave, sem
+    reler arquivo, e leva junto o resultado da comparação que já estava na linha (o orgao_sem_cnpj incluído)."""
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con, com_camara=False)
+        with monkeypatch.context() as antes:  # a gravação de antes da mudança: só a tabela do arquivo
+            antes.setattr(tce_mg, "_levar", lambda *_: (0, 0))
+            antes.setattr(tce_mg, "_LEVAR_A_COMPARACAO", "SELECT %(fonte)s::text, %(outra_fonte)s::text, %(chaves)s::text[]")
+            tce_mg.carregar(str(FIXTURE), tce_mg.DestinoBanco(con), diz=lambda *_: None)
+            with db.escrever(con):
+                _publicacao(con, "A-valor", CNPJ_PREFEITURA, "2026-07-20", 71405.72 * 1.005, "OBRA DE COBERTURA")
+            tce_mg.comparar_com_o_portal(con)
+        assert con.execute("SELECT COUNT(*) FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,)).fetchone()[0] == 0
+        assert _ligacoes(con) == {}
+
+        primeira = banco.executar(con, "contratos_do_tribunal.levar_para_a_tabela_comum", {"limite": 2})
+        assert primeira == {"levados": 2, "comparacoes": 2, "proxima": "3979694"}
+        resumo = tce_mg.levar(tce_mg.DestinoBanco(con), limite=2, diz=lambda *_: None)
+        assert (resumo["levados"], resumo["comparacoes"], resumo["chamadas"], resumo["parou_por"]) == (5, 5, 3, None)
+        assert con.execute("SELECT COUNT(*) FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,)).fetchone()[0] == 5
+        assert con.execute(f"SELECT COUNT(*) FROM {tce_mg.TABELA}").fetchone()[0] == 5  # a tabela do arquivo fica inteira
+        ligacoes = _ligacoes(con)
+        assert ligacoes["4026477"] == ("tce_mg", "pncp", "tem", "A-valor", "mesmo_valor")
+        assert ligacoes["3822422"] == ("tce_mg", "pncp", "orgao_sem_cnpj", None, None)
+        assert con.execute("SELECT cnpj_orgao FROM publicacao WHERE fonte = %s AND chave_origem = '3822422'",
+                           (tce_mg.FONTE,)).fetchone()[0] is None  # o órgão sem CNPJ entra na tabela comum assim mesmo
+        assert con.execute("SELECT COUNT(*) FROM contrato_potencial").fetchone()[0] == 0
+        for errado in ({"limite": 0}, {"limite": 501}, {"depois_de": 5}):
+            with pytest.raises(tce_mg.PedidoInvalido):
+                tce_mg.levar_para_a_tabela_comum(con, **errado)
+        with pytest.raises(EventoInvalido):
+            banco.executar(con, "contratos_do_tribunal.levar_para_a_tabela_comum", {"refazer": True})
+
+        class Quebrado:
+            def pedir(self, op, argumentos):
+                raise RuntimeError("o banco nao respondeu")
+
+        assert tce_mg.levar(Quebrado(), diz=lambda *_: None)["parou_por"].startswith("erro na fatia")
+    finally:
+        con.close()
+
+
+def test_a_linha_de_comando_leva_e_conta_num_banco_de_teste(banco_url, capsys):
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+    finally:
+        con.close()
+    assert tce_mg.main(["carregar", str(FIXTURE), "--banco", banco_url]) == 0
+    assert tce_mg.main(["levar", "--banco", banco_url, "--pausa", "0"]) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["levados"] == 5
+    assert tce_mg.main(["contar", "--banco", banco_url]) == 0
+    contagem = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert contagem["publicacoes_por_fonte"] == [{"fonte": "tce_mg", "etapa": "contrato", "total": 5}]
