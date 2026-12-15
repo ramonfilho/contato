@@ -389,9 +389,11 @@ def test_o_contrato_gravado_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_sem_m
         contagem = banco.executar(con, "contratos.contar_por_fonte", {})
         assert contagem == {"publicacoes_por_fonte": [{"fonte": "pncp", "etapa": "contrato", "total": 1},
                                                       {"fonte": "tce_mg", "etapa": "contrato", "total": 5}],
-                            "comparacoes_entre_fontes": []}
+                            "comparacoes_entre_fontes": [], "proxima": None}
+        so_o_portal = banco.executar(con, "contratos.contar_por_fonte", {"fonte": "pncp"})
+        assert so_o_portal["publicacoes_por_fonte"] == [{"fonte": "pncp", "etapa": "contrato", "total": 1}]
         with pytest.raises(EventoInvalido):
-            banco.executar(con, "contratos.contar_por_fonte", {"fonte": "pncp"})
+            banco.executar(con, "contratos.contar_por_fonte", {"etapa": "contrato"})
 
         # A comparação grava o resultado na linha do arquivo e, na mesma transação, a ligação entre as duas fontes.
         banco.executar(con, "contratos_do_tribunal.comparar_com_o_portal", {"limite": 10})
@@ -539,13 +541,32 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
                  "sem_data": 2, "com_data_nova_depois_da_data_pedida": 1},
                 {"fonte": "tce_mg", "tipo": "rescisao", "termos": 2, "com_contrato": 2, "sem_contrato": 0, "com_data": 2,
                  "sem_data": 0, "com_data_nova_depois_da_data_pedida": 0}],
-            "data_nova_depois_de": "2036-12-31",
+            "data_nova_depois_de": "2036-12-31", "proxima": None,
             "aditivos_com_contrato_no_mesmo_ano": 1, "aditivos_com_contrato_em_outro_ano": 2}
         assert banco.executar(con, "termos_do_contrato.contar", {"fonte": "outra"})["termos_por_fonte_e_tipo"] == []
         capsys.readouterr()
         assert tce_mg.main(["termos", "--banco", banco_url]) == 0
         impresso = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
         assert (impresso["aditivos_com_contrato_no_mesmo_ano"], impresso["aditivos_com_contrato_em_outro_ano"]) == (1, 2)
+
+        # A conta em fatias: com um termo por lote e o tempo do pedido já gasto, cada pedido lê um lote só. O comando
+        # soma as 6 fatias e imprime a mesma resposta da conta feita num pedido só, sem `proxima`.
+        from contato import contagem_em_fatias
+        with pytest.MonkeyPatch.context() as sem_tempo:
+            sem_tempo.setattr(contagem_em_fatias, "TETO_DO_PEDIDO_S", -1.0)
+            primeira = banco.executar(con, "contratos_do_tribunal.contar_termos", {"limite": 1})
+            assert primeira["proxima"]["fonte"] == "tce_mg" and primeira["termos_por_fonte_e_tipo"][0]["termos"] == 1
+            segunda = banco.executar(con, "contratos_do_tribunal.contar_termos",
+                                     {"limite": 1, "depois_de": primeira["proxima"]})
+            assert segunda["proxima"] != primeira["proxima"]
+            assert tce_mg.main(["termos", "--banco", banco_url, "--lote", "1",
+                                "--data-nova-depois-de", "2036-12-31"]) == 0
+            saida = capsys.readouterr()
+            assert json.loads(saida.out.strip().splitlines()[-1]) == {
+                chave: valor for chave, valor in contagem.items() if chave != "proxima"}
+            assert list(json.loads(saida.out.strip().splitlines()[-1])) == [
+                chave for chave in contagem if chave != "proxima"]  # os campos na ordem de antes
+            assert saida.err.count("fatia ") == 7  # 6 termos, um por pedido, e o pedido que acha o fim
 
         for errado in ({"termos": de_outro_ano, "refazer": True}, {}):
             with pytest.raises(EventoInvalido):

@@ -18,9 +18,10 @@ O que acontece:
 3- A data que vale entre vários aditivos do mesmo contrato mora só em DATA_QUE_VALE_ENTRE_OS_ADITIVOS (a maior). Não há
    teto nem filtro de data: a data fica como veio no aditivo e é usada como está.
 4- contar só lê: por fonte e por tipo, quantos termos acham o contrato na publicacao, quantos não acham e quantos
-   trazem data.
+   trazem data. A leitura anda em fatias pela chave primária da tabela (contato/contagem_em_fatias.py), para a conta
+   caber no tempo da função do banco com a tabela cheia.
 Saída: de gravar, quantos termos foram gravados e quantos contratos foram ligados. De ligar, quantos contratos mudaram.
-De contar, as contagens por fonte e tipo.
+De contar, as contagens por fonte e tipo da fatia lida, com `proxima` dizendo onde o pedido seguinte continua.
 
 Este módulo não sabe o nome de fonte nenhuma. O contrato que nenhum termo cita fica como está, e por isso a conferência
 de prorrogação do Portal (carga_mapa/prorrogacao.py), que escreve as mesmas colunas da publicacao sem passar por aqui,
@@ -29,18 +30,18 @@ continua valendo para a fonte dela.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import db
+from contato import contagem_em_fatias, db
 
 TABELA = "termo_do_contrato"
 ADITIVO = "aditivo"
 RESCISAO = "rescisao"
 TIPOS = (ADITIVO, RESCISAO)
 MAXIMO_POR_PEDIDO = 500
-# O teto de cada contagem, abaixo dos 15 segundos da função do banco.
-TETO_DA_CONTAGEM_MS = 12_000
+CHAVE = ("fonte", "tipo", "chave_origem")  # a chave primária, por onde a contagem anda
 
 CAMPOS_OBRIGATORIOS = ("fonte", "tipo", "chave_origem", "chave_origem_do_contrato")
 CAMPOS_TEXTO = ("numero", "tipo_na_fonte", "alteracao_de_valor")
@@ -84,14 +85,15 @@ _SEM_CONTRATO_NO_PEDIDO = (
     "SELECT COUNT(*) AS total FROM unnest(%s::text[], %s::text[]) AS pedido (fonte, contrato) "
     "WHERE NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.fonte = pedido.fonte AND p.chave_origem = pedido.contrato)"
 )
-_CONTAR = (
-    "SELECT t.fonte, t.tipo, COUNT(*) AS termos, COUNT(p.chave_origem) AS com_contrato, "
-    "COUNT(*) FILTER (WHERE p.chave_origem IS NULL) AS sem_contrato, "
-    "COUNT(*) FILTER (WHERE COALESCE(t.novo_fim_da_vigencia, t.rescindido_em) IS NOT NULL) AS com_data, "
-    "COUNT(*) FILTER (WHERE COALESCE(t.novo_fim_da_vigencia, t.rescindido_em) IS NULL) AS sem_data, "
-    "COUNT(*) FILTER (WHERE t.novo_fim_da_vigencia > %(depois_de)s::text) AS com_data_nova_depois_da_data_pedida "
-    f"FROM {TABELA} t LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato "
-    "WHERE (%(fonte)s::text IS NULL OR t.fonte = %(fonte)s::text) GROUP BY t.fonte, t.tipo ORDER BY t.fonte, t.tipo"
+# Um lote da contagem: os termos depois da posição, na ordem da chave, cada um com o que a conta olha nele. O contrato
+# de cada termo é procurado na publicacao pela chave primária dela.
+_COLUNAS_DO_LOTE = "fonte, tipo, chave_origem, chave_origem_do_contrato, novo_fim_da_vigencia, rescindido_em"
+_LOTE_DA_CONTAGEM = (
+    "SELECT t.fonte, t.tipo, t.chave_origem, (p.chave_origem IS NOT NULL) AS com_contrato, "
+    "(COALESCE(t.novo_fim_da_vigencia, t.rescindido_em) IS NOT NULL) AS com_data, "
+    "COALESCE(t.novo_fim_da_vigencia > %(depois_de)s::text, FALSE) AS com_data_nova_depois_da_data_pedida "
+    "FROM ({termos}) t LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato "
+    "ORDER BY t.fonte, t.tipo, t.chave_origem"
 )
 
 
@@ -199,21 +201,42 @@ def gravar(con: db.Conexao, termos: Any) -> dict:
             "sem_contrato_na_hora": sem_contrato, "contratos_ligados": ligados}
 
 
-def contar(con: db.Conexao, fonte: Any = None, data_nova_depois_de: Any = None) -> dict:
-    """Só lê: por fonte e por tipo, quantos termos a tabela tem, quantos acham o contrato na publicacao, quantos não
-    acham, quantos trazem data (a data nova de fim no aditivo, a data da rescisão na rescisão) e, quando
-    data_nova_depois_de vem, quantos aditivos trazem data nova depois dela (a contagem das datas digitadas erradas,
-    que o código não corta). Com fonte, conta só a dela."""
+def contar(con: db.Conexao, fonte: Any = None, data_nova_depois_de: Any = None, depois_de: Any = None,
+           limite: Any = None, a_cada_lote: Callable[[contagem_em_fatias.Fatia, tuple | None, tuple], None] | None = None,
+           relogio: Callable[[], float] = time.monotonic) -> dict:
+    """Uma fatia da contagem. Só lê: por fonte e por tipo, quantos termos a fatia tem, quantos acham o contrato na
+    publicacao, quantos não acham, quantos trazem data (a data nova de fim no aditivo, a data da rescisão na rescisão)
+    e, quando data_nova_depois_de vem, quantos aditivos trazem data nova depois dela (a contagem das datas digitadas
+    erradas, que o código não corta). Com fonte, conta só a dela.
+
+    A leitura anda pela chave primária, em lotes de `limite` termos, a partir de depois_de (o objeto que o pedido
+    anterior devolveu em `proxima`), e para de abrir lote quando o tempo do pedido passa. `proxima` volta nula quando a
+    tabela chegou ao fim, e quem pede soma as fatias (contagem_em_fatias.somar_as_fatias). O leitor que tem uma conta
+    própria sobre os mesmos termos passa a_cada_lote, que recebe a fatia e a posição de antes e de depois do lote."""
     if fonte is not None and not _texto_cheio(fonte):
         raise PedidoInvalido("fonte tem de ser texto, ou nulo")
     if data_nova_depois_de is not None and _data_iso(data_nova_depois_de) is None:
         raise PedidoInvalido("data_nova_depois_de tem de ser uma data AAAA-MM-DD, ou nulo")
-    con.execute(f"SET statement_timeout = {int(TETO_DA_CONTAGEM_MS)}")
     try:
-        linhas = con.execute(_CONTAR, {"fonte": fonte, "depois_de": data_nova_depois_de}).fetchall()
-    finally:
-        if not con.closed:
-            con.execute("RESET statement_timeout")
-    return {"termos_por_fonte_e_tipo": [{"fonte": linha["fonte"], "tipo": linha["tipo"],
-                                         **{chave: int(linha[chave] or 0) for chave in CONTAGENS}} for linha in linhas],
-            "data_nova_depois_de": data_nova_depois_de}
+        posicao = contagem_em_fatias.posicao_do_pedido(depois_de, CHAVE)
+        fatia = contagem_em_fatias.Fatia(con, limite, relogio)
+    except contagem_em_fatias.PedidoInvalido as erro:
+        raise PedidoInvalido(str(erro)) from erro
+    contagem: dict[tuple[str, str], dict] = {}
+
+    def conta(linhas: list, antes: tuple | None, depois: tuple) -> None:
+        for linha in linhas:
+            item = contagem.setdefault((linha["fonte"], linha["tipo"]), dict.fromkeys(CONTAGENS, 0))
+            item["termos"] += 1
+            item["com_contrato" if linha["com_contrato"] else "sem_contrato"] += 1
+            item["com_data" if linha["com_data"] else "sem_data"] += 1
+            item["com_data_nova_depois_da_data_pedida"] += 1 if linha["com_data_nova_depois_da_data_pedida"] else 0
+        if a_cada_lote is not None:
+            a_cada_lote(fatia, antes, depois)
+
+    termos = contagem_em_fatias.consulta_do_lote(_COLUNAS_DO_LOTE, TABELA, CHAVE, fonte is not None)
+    posicao, fim = fatia.andar(lambda tem_posicao: _LOTE_DA_CONTAGEM.format(termos=termos(tem_posicao)),
+                               {"fonte": fonte, "depois_de": data_nova_depois_de}, CHAVE, posicao, conta)
+    return {"termos_por_fonte_e_tipo": [{"fonte": quem[0], "tipo": quem[1], **contagem[quem]} for quem in sorted(contagem)],
+            "data_nova_depois_de": data_nova_depois_de,
+            "proxima": None if fim else dict(zip(CHAVE, posicao or ()))}

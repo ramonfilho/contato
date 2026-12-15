@@ -2,6 +2,19 @@
 
 Uma linha por mudança, a tag mais nova em cima (engenharia, seção 3.12).
 
+## Sem tag, 15/12/2026 (branch contas-de-prova-em-fatias-2026-12-15)
+
+- As duas contas de prova da tabela comum passam a andar em fatias pela chave primária e a devolver `proxima`:
+  `contratos.contar_por_fonte` (a `publicacao` por fonte e etapa, e as comparações entre fontes) e
+  `termos_do_contrato.contar`, com a `contratos_do_tribunal.contar_termos` por cima. Em 15/12/2026 a conta da
+  `publicacao` inteira num pedido só foi cortada pelo banco aos 12 segundos, depois que a tabela recebeu 610.383
+  contratos de uma fonte, e a mesma contagem em pedaços pela chave respondeu em até 1,94 segundo por pedaço.
+- Cada pedido lê lotes de 5.000 linhas (campo `limite`, até 50.000), para de abrir lote aos 4 segundos e tem cada
+  leitura cortada aos 5 segundos. A peça comum (`contato/contagem_em_fatias.py`) não sabe o nome de tabela nem de fonte.
+- `python -m contato.tce_mg contar` e `python -m contato.tce_mg termos` somam as fatias e imprimem a mesma resposta de
+  antes, com o andamento na saída de erro. `contar` ganha `--fonte` e os dois ganham `--lote`. Quando uma fatia volta
+  com erro, a resposta traz `parou_por` e a soma até ali. Nenhuma migração entrou.
+
 ## Sem tag, 15/12/2026 (branch aditivo-e-rescisao-de-qualquer-fonte-2026-12-15)
 
 - A migração 0024 cria `termo_do_contrato`, o lugar único do aditivo e da rescisão de contrato de qualquer fonte, com a
