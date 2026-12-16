@@ -172,8 +172,8 @@ def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REG
                  pasta_temporaria: Path | None = None, cliente_s3: Any = None) -> Path:
     """O caminho local do pacote `nome` da origem. Da pasta do Mac é o próprio arquivo. Do S3 o arquivo é copiado para
     uma pasta temporária, e o caminho da cópia é devolvido. A cópia sai pelo cliente do boto3 quando cliente_s3 vem (o
-    contêiner da carga mensal, contato/jobs/carga_tce_mg.py), e pelo `aws s3 cp` com o perfil quando não vem (o Mac,
-    onde o boto3 não está)."""
+    contêiner da carga mensal, contato/jobs/carga_fonte_fechada.py), e pelo `aws s3 cp` com o perfil quando não vem (o
+    Mac, onde o boto3 não está)."""
     if not _e_s3(origem):
         caminho = Path(origem) / nome
         if not caminho.exists():
@@ -208,27 +208,9 @@ def data_do_arquivo(origem: str) -> str:
     return casou.group(1)
 
 
-# O download mais novo no S3 e a conferência do que já entrou: a porta da carga mensal (contato/jobs/carga_tce_mg.py).
-PREFIXO_NO_BALDE = "bruto/tce_mg/"
-_PASTA_DO_DOWNLOAD = re.compile(r"dt=\d{4}-\d{2}-\d{2}/$")
+# A conferência do que já entrou. A procura do download mais novo no S3 saiu daqui em 16/12/2026, porque ela vale para
+# qualquer fonte fechada (contato/fonte_fechada.py, download_mais_novo).
 _CIDADES_DA_DATA = "SELECT COUNT(*) AS total FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND dia = %s"
-
-
-def ultimo_download_no_s3(cliente_s3: Any, balde: str, prefixo: str = PREFIXO_NO_BALDE) -> str | None:
-    """A pasta s3://balde/bruto/tce_mg/dt=AAAA-MM-DD do download mais novo que já tem o manifesto.json, ou None quando
-    não há nenhuma. O manifesto sobe por último, então a pasta sem ele é um envio pela metade e fica de fora."""
-    pastas: list[str] = []
-    pedido: dict[str, Any] = {"Bucket": balde, "Prefix": prefixo, "Delimiter": "/"}
-    while True:
-        resposta = cliente_s3.list_objects_v2(**pedido)
-        pastas += [p["Prefix"] for p in resposta.get("CommonPrefixes", []) if _PASTA_DO_DOWNLOAD.search(p["Prefix"])]
-        if not resposta.get("IsTruncated"):
-            break
-        pedido["ContinuationToken"] = resposta["NextContinuationToken"]
-    for pasta in sorted(pastas, reverse=True):
-        if cliente_s3.list_objects_v2(Bucket=balde, Prefix=f"{pasta}manifesto.json", MaxKeys=1).get("KeyCount", 0):
-            return f"s3://{balde}/{pasta.rstrip('/')}"
-    return None
 
 
 def ja_carregado(con: db.Conexao, dia: str, manifesto: Mapping) -> bool:
@@ -459,6 +441,23 @@ def ler_contratos(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapp
     contratos)."""
     for ibge, ano, linhas, no_csv, _ in ler_cidades(caminho, dia, orgaos, cidades):
         yield ibge, ano, linhas, no_csv
+
+
+def contrato_no_arquivo(origem: str, linha: Mapping) -> dict | None:
+    """O contrato como o arquivo traz, com os nomes de coluna da tabela comum, ou None quando ele não está no arquivo.
+    linha é a linha dele em publicacao, e dela saem a chave, a cidade e o ano, para abrir só o zip daquela cidade. É a
+    parte deste leitor na prova que segue um contrato até a lista alvo (contato/prova_de_fonte_fechada.py)."""
+    dia, ano = data_do_arquivo(origem), int(linha["ano_do_exercicio"])
+    for pacote in ler_manifesto(origem)["arquivos"]:
+        if pacote.get("categoria") != "contrato" or int(pacote["ano"]) != ano:
+            continue
+        for _, _, contratos, _ in ler_contratos(abrir_pacote(origem, pacote["nome"]), dia, {}, [linha["ibge"]]):
+            for contrato in contratos:
+                if contrato["numero_sequencial_no_tribunal"] == linha["chave_origem"]:
+                    return {"objeto": contrato["objeto"], "assinada_em": contrato["assinado_em"],
+                            "vigencia_inicio": contrato["vigencia_inicio"], "vigencia_fim": contrato["vigencia_fim"],
+                            "valor_final": contrato["valor_do_contrato"]}
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------

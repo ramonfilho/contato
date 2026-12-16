@@ -7,6 +7,8 @@
    "ano": 2026,
    "categoria": "contrato",
    "grupo": "mensal",
+   "bytes": 3070,
+   "sha256": "8a3bd5ef655badd077c31a04c6a9c0a5d9b6ae3b7bee3b97994f10f983682df7",
    "membros": 1,
    "linhas_contratos": 6
   },
@@ -15,6 +17,8 @@
    "ano": 2026,
    "categoria": "orgao",
    "grupo": "mensal",
+   "bytes": 746,
+   "sha256": "4ac6fe23a8e6e7563cd9a15d2efcdfd8a01b0b8ba89e3a200bd9d1590c08b644",
    "membros": 1
   }
  ]

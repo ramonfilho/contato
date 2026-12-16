@@ -1,25 +1,28 @@
-# A carga mensal dos contratos do Tribunal de Contas de Minas (12/12/2026). Entrada: o relógio do próprio fluxo, no dia
-# dia_tce_mg de cada mês, na hora UTC hora_tce_mg (variáveis dia_tce_mg e hora_tce_mg_utc do Terraform, dia 20 ao
-# meio-dia de Brasília). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de
-# cada órgão, e o meio-dia fica depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40.
-# O que acontece: um contêiner da imagem da varredura roda o job contato.jobs.carga_tce_mg, que acha o download mais
-# novo no S3 (a pasta bruto/tce_mg/dt=AAAA-MM-DD com o manifesto.json), pula a data que o progresso já tem inteira e,
-# senão, lê os pacotes pelo boto3 e grava direto no banco com o usuário restrito. Saída: as linhas em
-# contrato_do_tribunal_de_contas_de_minas, o progresso por cidade e a linha do job no histórico de execução. A
+# A carga mensal das fontes fechadas, as que só abrem pelo navegador e que o Mac baixa e envia ao S3 (12/12/2026, e
+# desde 16/12/2026 para qualquer fonte de contato/fonte_fechada.py). A primeira é o Tribunal de Contas de Minas, e o
+# nome deste arquivo é de quando só ela existia. Entrada: o relógio do próprio fluxo, no dia dia_fechadas de cada mês, na
+# hora UTC hora_fechadas (variáveis dia_fontes_fechadas e hora_fontes_fechadas_utc do Terraform, dia 20 ao meio-dia de
+# Brasília). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de cada órgão, e o
+# meio-dia fica depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40.
+# O que acontece: um contêiner da imagem da varredura, a mesma das fontes abertas, roda o job
+# contato.jobs.carga_fonte_fechada, que para cada fonte acha o download completo mais novo no S3 (a pasta
+# bruto/<fonte>/dt=AAAA-MM-DD, com o manifesto.json e todos os arquivos dele), pula a data que o progresso já tem
+# inteira e, senão, grava direto no banco com o usuário restrito. Com --avisa-atraso, o arquivo do mês que não chegou
+# vira um e-mail, uma vez por mês, pela regra arquivo_atrasado (terraform/alerta.tf).
+# Saída: as linhas na publicacao e na tabela de cada arquivo, o progresso e a linha do job no histórico de execução. A
 # comparação com o Portal fica com o relógio de terraform/tce_mg.tf.
 # O fluxo não espera o contêiner, porque o teto de uma tarefa do Airflow sem servidor é 1 hora. O comando tem o teto
-# teto_tce_mg (variável teto_tce_mg_horas): passou, o timeout para com o código 124, e o -k 60 mata o que não parou 60
-# segundos depois. O contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro
+# teto_fechadas (variável teto_fontes_fechadas_horas): passou, o timeout para com o código 124, e o -k 60 mata o que não
+# parou 60 segundos depois. O contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro
 # (terraform/alerta.tf), que vale para todo contêiner do cluster. A nova tentativa (retries) sobe o contêiner de novo
 # só quando o pedido ao ECS falha.
-# Enquanto o envio do Mac para o S3 não existe (contato/jobs/tce_download.py, ENVIO_LIGADO = False), o download mais
-# novo no S3 é o de 11/12/2026, que já entrou inteiro, e a rodada termina com carga nada_novo.
-carga_mapa_tce_mg:
-  dag_id: carga_mapa_tce_mg
-  schedule: cron(0 ${hora_tce_mg} ${dia_tce_mg} * ? *)
+# O fluxo nasce com a variável fluxo_fontes_fechadas_ligado, que está desligada.
+carga_mapa_fontes_fechadas:
+  dag_id: carga_mapa_fontes_fechadas
+  schedule: cron(0 ${hora_fechadas} ${dia_fechadas} * ? *)
   max_active_runs: 1
   tasks:
-    contratos_do_tribunal:
+    fontes_fechadas:
       operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
       cluster: ${cluster}
       task_definition: ${tarefa}
@@ -29,7 +32,7 @@ carga_mapa_tce_mg:
       overrides:
         containerOverrides:
           - name: fontes
-            command: ["sh", "-c", "timeout -k 60 ${teto_tce_mg} python -m contato.jobs.carga_tce_mg --instancia venda"]
+            command: ["sh", "-c", "timeout -k 60 ${teto_fechadas} python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte todas --avisa-atraso"]
       network_configuration:
         awsvpcConfiguration:
           subnets: ${subredes_json}

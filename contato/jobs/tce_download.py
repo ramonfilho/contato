@@ -26,7 +26,12 @@ comando traz janela ou aba para a frente (a guarda de foco do Claude não enxerg
 O que sai. Os arquivos ficam em ~/sistemas/<instancia>/tce_mg/dt=AAAA-MM-DD/ (fora de repositório), cada um conferido
 no tamanho e no fim do zip (em 11/12/2026 um download veio cortado, sem o índice do fim), com o manifesto.json ao lado.
 O estado fica em ~/sistemas/<instancia>/tce_mg/estado.json, e o aviso que o lembrete do chat lê fica em
-~/.claude/avisos/ativos.json. O envio à nuvem é um passo separado e está desligado, porque o destino ainda não existe.
+~/.claude/avisos/ativos.json.
+
+O envio. Depois do download, a mesma rodada manda a pasta para o S3 pela peça comum das fontes fechadas
+(contato/envio_de_fonte_fechada.py), com o manifesto.json por último. O envio que falha fica pendente no estado, e cada
+rodada seguinte tenta de novo, sem entrar no portal e sem baixar nada outra vez. A carga é da nuvem, no dia 20
+(contato/jobs/carga_fonte_fechada.py), e é ela que manda o e-mail quando o arquivo do mês não chegou.
 """
 from __future__ import annotations
 
@@ -46,7 +51,12 @@ import time
 import zipfile
 from pathlib import Path
 
+from contato import envio_de_fonte_fechada
+from contato.envio_de_fonte_fechada import ENVIADO, PENDENTE
+from contato.fonte_fechada import MANIFESTO
+
 NOME = "tce_download"
+FONTE = "tce_mg"       # o nome da fonte no registro das fontes fechadas (contato/fonte_fechada.py)
 ENTRADA = "https://dadosabertos.tce.mg.gov.br/"
 HOST = "dadosabertos.tce.mg.gov.br"
 MARCA = "captacao:tcemg"
@@ -56,7 +66,6 @@ AVISOS = Path(os.environ.get("TCE_AVISOS") or Path.home() / ".claude/avisos/ativ
 CHAVE_AVISO = "tce_mg_download"
 DIAS_TENTA = 28        # a tarefa tenta todo dia a partir de 28 dias do último arquivo bom
 DIAS_AVISA = 31        # o chat avisa aos 31 dias (ou na primeira parada)
-DIAS_EMAIL = 35        # o e-mail sai da nuvem aos 35 dias, e não é enviado por este programa
 ESPERA_QUADRO_S = 60   # espera do teste de robô sumir sozinho
 PAUSA_S = 5.0
 TENTATIVAS_ARQUIVO = 3
@@ -65,7 +74,6 @@ PEDACO = 2 * 1024 * 1024
 MEMBROS_CONTRATO = 853  # um zip por município de Minas dentro do pacote de Contratos
 PISO_TAMANHO = 0.90
 ANOS_ANTIGOS = (2022, 2023, 2024)
-ENVIO_LIGADO = False   # o destino na nuvem ainda não existe (s3://carga-mapa-.../bruto/tce_mg/dt=AAAA-MM-DD/)
 LINHA_DA_CATEGORIA = {"contrato": "^contratos?$", "orgao": "^[oó]rg[aã]os?$"}
 MAX_LINHAS_AVISO = 3
 
@@ -315,7 +323,7 @@ def diz(texto: str) -> None:
 # ---------------------------------------------------------------- estado, aviso e a conta dos dias
 
 def pasta_base(instancia: str) -> Path:
-    return Path(os.environ.get("TCE_PASTA") or Path.home() / "sistemas" / instancia / "tce_mg")
+    return Path(os.environ.get("TCE_PASTA") or Path.home() / "sistemas" / instancia / FONTE)
 
 
 def carrega_estado(base: Path) -> dict:
@@ -325,11 +333,16 @@ def carrega_estado(base: Path) -> dict:
         return {"situacao": "nunca_rodou", "ultimo_bom": None, "antigos_ok": False, "tamanhos_bons": {}}
 
 
+def grava_json(caminho: Path, dados: dict) -> None:
+    """Grava num arquivo ao lado e troca de uma vez, para ninguém ler um arquivo pela metade."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    tmp = caminho.with_name(caminho.name + ".tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, caminho)
+
+
 def grava_estado(base: Path, st: dict) -> None:
-    base.mkdir(parents=True, exist_ok=True)
-    tmp = base / "estado.json.tmp"
-    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, base / "estado.json")
+    grava_json(base / "estado.json", st)
 
 
 def dias_desde(ultimo_bom: str | None, hoje: datetime.date) -> int | None:
@@ -374,15 +387,16 @@ def linhas_do_atraso() -> list[str]:
     return [
         "Aviso do Escritório (outra sessão ignora, e a do Escritório repete em uma linha no bloco de estado de toda "
         "resposta, até o aviso sumir): o último arquivo bom do Tribunal de Contas de Minas é de {data}, há {dias} "
-        f"dias. A tarefa do Mac tenta do dia {DIAS_TENTA} ao {DIAS_EMAIL - 1}, e o e-mail sai aos {DIAS_EMAIL}.",
+        f"dias. A tarefa do Mac tenta todo dia depois dos {DIAS_TENTA} dias, e no dia 20 a nuvem manda um e-mail quando "
+        "o arquivo do mês não chegou.",
         "Conferir se a tarefa com.bringdata.venda-tce-download está carregada, se o Mac ficou ligado com o Safari "
         "aberto, e o log em ~/sistemas/venda/logs/.",
     ]
 
 
 def grava_aviso(st: dict, janela: int | None = None, caminho: Path | None = None) -> dict:
-    """Escreve a entrada do Tribunal no arquivo de avisos que o lembrete do chat lê. A parada sai na hora, e o atraso
-    é calculado pelo lembrete a cada mensagem, pela data do último arquivo bom."""
+    """Escreve a entrada do Tribunal no arquivo de avisos que o lembrete do chat lê. A parada do download sai na hora, e
+    sem ela sai o envio que falhou. O atraso é calculado pelo lembrete a cada mensagem, pela data do último arquivo bom."""
     caminho = caminho or AVISOS
     try:
         tudo = json.loads(caminho.read_text(encoding="utf-8"))
@@ -395,14 +409,14 @@ def grava_aviso(st: dict, janela: int | None = None, caminho: Path | None = None
         parada = {"quando": st.get("quando"),
                   "linhas": linhas_da_parada(st.get("situacao", ""), st.get("motivo", ""), janela,
                                              st.get("quando") or agora_txt())[:MAX_LINHAS_AVISO]}
+    elif envio_pendente(st) and st["envio"].get("motivo"):
+        parada = {"quando": st["envio"].get("quando"),
+                  "linhas": envio_de_fonte_fechada.linhas_do_envio_parado(FONTE, st["envio"])[:MAX_LINHAS_AVISO]}
     entrada = {"data_base": st.get("ultimo_bom"), "avisa_aos_dias": DIAS_AVISA,
                "linhas_atraso": linhas_do_atraso()[:MAX_LINHAS_AVISO], "parada": parada,
                "gravado_em": agora_txt(), "origem": "contato/jobs/tce_download.py"}
     tudo["avisos"][CHAVE_AVISO] = entrada
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    tmp = caminho.with_suffix(".tmp")
-    tmp.write_text(json.dumps(tudo, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, caminho)
+    grava_json(caminho, tudo)
     return entrada
 
 
@@ -775,41 +789,72 @@ def janela_de_trabalho(cria: bool = True) -> tuple[int, bool]:
     return novo, True
 
 
-def envia_nuvem(pasta: Path) -> str:
-    """O envio à nuvem, separado do download e desligado. Quando o destino existir, este passo manda os arquivos e,
-    por último, o manifesto.json, que é a porta da carga."""
-    if not ENVIO_LIGADO:
-        return "desligado: o destino na nuvem ainda não existe, e os arquivos ficam em " + str(pasta)
-    raise NotImplementedError("o envio à nuvem ainda não foi construído")
+def envio_pendente(st: dict) -> bool:
+    """True quando há um download no Mac que ainda não subiu. Até 15/12/2026 o campo envio era um texto, e nunca era
+    pendente: a pasta de 11/12/2026 subiu à mão em 12/12/2026."""
+    envio = st.get("envio")
+    return isinstance(envio, dict) and envio.get("situacao") == PENDENTE
+
+
+def manda_pendente(base: Path) -> bool:
+    """Manda para a nuvem o download que está no Mac e ainda não subiu, e grava o resultado no estado e no aviso.
+    Devolve False só quando a tentativa falhou. Com a máquina dormindo ou sem rede, fica para a próxima rodada."""
+    st = carrega_estado(base)
+    if not envio_pendente(st):
+        return True
+    if not maquina_pronta():
+        diz("máquina dormindo ou sem rede: o envio fica para a próxima rodada")
+        return True
+    st["envio"] = envio_de_fonte_fechada.tenta(FONTE, Path(st["envio"]["pasta"]), diz=diz)
+    grava_estado(base, st)
+    grava_aviso(st, (st.get("rodada") or {}).get("janela"))
+    if st["envio"]["situacao"] == ENVIADO:
+        diz(f"envio à nuvem: inteiro em {st['envio']['destino']}, {st['envio']['enviados']} arquivos subiram agora e "
+            f"{st['envio']['ja_estavam']} já estavam lá")
+        return True
+    diz(f"envio à nuvem: parou ({st['envio']['motivo']}), e a próxima rodada continua do que falta")
+    return False
 
 
 def fecha_rodada(base: Path, st: dict, hoje: datetime.date) -> None:
-    """Todos os arquivos conferidos: grava o manifesto, a data do último arquivo bom e os tamanhos de referência."""
+    """Todos os arquivos conferidos: grava o manifesto, a data do último arquivo bom e os tamanhos de referência. Com os
+    arquivos do mês inteiros, a pasta fica pendente de envio. Sem um deles, o manifesto diz completo = false com o que
+    falta, e a pasta não sobe."""
     rodada = st["rodada"]
     feitos = [i for i in rodada["itens"] if i["fase"] == "ok"]
-    manifesto = {"gerado_em": agora_txt(), "fonte": ENTRADA, "arquivos": [
-        {"nome": Path(i["arquivo"]).name, "ano": i["ano"], "categoria": i["cat"], "grupo": i["grupo"],
-         "bytes": i["bytes"], "sha256": i["sha256"], "membros": i["membros"],
-         "linhas_contratos": i["linhas_contratos"], "linhas_csv": i["linhas_csv"]} for i in feitos]}
-    (Path(rodada["pasta"]) / "manifesto.json").write_text(json.dumps(manifesto, ensure_ascii=False, indent=1),
-                                                         encoding="utf-8")
+    falta = {g: [f"{i['ano']} {i['cat']} ({i.get('falha')})" for i in rodada["itens"] if i["grupo"] == g and i["fase"] != "ok"]
+             for g in ("mensal", "antigos")}
+    grava_json(Path(rodada["pasta"]) / MANIFESTO, {
+        "gerado_em": agora_txt(), "fonte": ENTRADA, "completo": not falta["mensal"], "falta": falta["mensal"],
+        "arquivos": [
+            {"nome": Path(i["arquivo"]).name, "ano": i["ano"], "categoria": i["cat"], "grupo": i["grupo"],
+             "bytes": i["bytes"], "sha256": i["sha256"], "membros": i["membros"],
+             "linhas_contratos": i["linhas_contratos"], "linhas_csv": i["linhas_csv"]} for i in feitos]})
     for i in feitos:
         st.setdefault("tamanhos_bons", {})[f"{i['ano']}.{i['cat']}"] = i["bytes"]
     antigos = [i for i in rodada["itens"] if i["grupo"] == "antigos"]
     if antigos and all(i["fase"] == "ok" for i in antigos):
         st["antigos_ok"] = True
-    falta = {g: [f"{i['ano']} {i['cat']} ({i.get('falha')})" for i in rodada["itens"] if i["grupo"] == g and i["fase"] != "ok"]
-             for g in ("mensal", "antigos")}
     if falta["mensal"]:
         st.update({"situacao": "tela_mudada", "motivo": ("faltou " + ", ".join(falta["mensal"]))[:400],
                    "quando": agora_txt()})
     else:
         st.update({"situacao": "carga_boa", "quando": agora_txt(), "ultimo_bom": hoje.isoformat(),
-                   "motivo": ("faltou nos antigos " + ", ".join(falta["antigos"]))[:400] if falta["antigos"] else ""})
-    st["envio"] = envia_nuvem(Path(rodada["pasta"]))
+                   "motivo": ("faltou nos antigos " + ", ".join(falta["antigos"]))[:400] if falta["antigos"] else "",
+                   "envio": {"situacao": PENDENTE, "pasta": rodada["pasta"], "motivo": "", "quando": agora_txt()}})
 
 
 def rodar(instancia: str, limite_s: float, forca: bool = False, rel: Relogio | None = None, aba=None) -> int:
+    """A rodada da tarefa: o download, quando é dia dele, e depois o envio do que está no Mac e ainda não subiu. O envio
+    roda mesmo quando o download parou, porque ele não toca o portal. O código 1 sai quando um dos dois falhou."""
+    try:
+        codigo = baixa(instancia, limite_s, forca, rel, aba)
+    finally:
+        enviou = manda_pendente(pasta_base(instancia))
+    return codigo or int(not enviou)
+
+
+def baixa(instancia: str, limite_s: float, forca: bool = False, rel: Relogio | None = None, aba=None) -> int:
     rel = rel or Relogio()
     fim = rel.agora() + limite_s
     base = pasta_base(instancia)
@@ -825,9 +870,12 @@ def rodar(instancia: str, limite_s: float, forca: bool = False, rel: Relogio | N
         diz("parou hoje no teste de robô, e não tenta de novo no mesmo dia")
         return 1
     if not continua and st.get("situacao") != "parou_no_teste_de_robo" and not forca and not deve_rodar(st, hoje):
-        diz(f"último arquivo bom em {st.get('ultimo_bom')}, a janela abre aos {DIAS_TENTA} dias: nada a fazer")
+        diz(f"último arquivo bom em {st.get('ultimo_bom')}, a janela abre aos {DIAS_TENTA} dias: nada a baixar")
         grava_aviso(st)
         return 0
+    if not continua and st.get("situacao") != "parou_no_teste_de_robo" and rodada.get("entrada_dia") == dia:
+        diz(f"já houve uma entrada no portal hoje ({st.get('situacao')}), e a regra é uma por dia: fica para amanhã")
+        return 1
     janela = rodada.get("janela")
     try:
         if not maquina_pronta():
@@ -850,8 +898,6 @@ def rodar(instancia: str, limite_s: float, forca: bool = False, rel: Relogio | N
         elif continua:
             tela_livre(aba, rel, rodada)
         else:
-            if rodada.get("entrada_dia") == dia:
-                raise Parada("aba_perdida", "já houve uma entrada no portal hoje, e a regra é uma por dia")
             pasta = base / f"dt={dia}"
             pasta.mkdir(parents=True, exist_ok=True)
             rodada = {"dia": dia, "pasta": str(pasta), "janela": janela, "entrada_dia": dia, "entrada_em": agora_txt(),
@@ -899,8 +945,7 @@ def rodar(instancia: str, limite_s: float, forca: bool = False, rel: Relogio | N
         fecha_rodada(base, st, hoje)
         grava_estado(base, st)
         grava_aviso(st, janela)
-        diz(f"rodada fechada ({st['situacao']} {st['motivo']}), arquivos em {rodada['pasta']}. Envio à nuvem: "
-            + st["envio"])
+        diz(f"download fechado ({st['situacao']} {st['motivo']}), arquivos em {rodada['pasta']}")
         return 0 if st["situacao"] == "carga_boa" else 1
     except Parada as e:
         st.update({"situacao": e.situacao, "motivo": e.motivo, "quando": agora_txt()})

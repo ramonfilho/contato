@@ -2,7 +2,8 @@
 
 O que os testes seguram: o teste de robô nunca é tocado (o programa só lê a tela, para aos 60 segundos e não tenta de
 novo no mesmo dia), a recusa do site para a rodada e trava as seguintes, o arquivo cortado é pego pelo fim do zip, o
-aviso do chat nunca passa de 3 linhas, e todo comando que toca a janela de trabalho a devolve minimizada.
+aviso do chat nunca passa de 3 linhas, e todo comando que toca a janela de trabalho a devolve minimizada. O envio para a
+nuvem roda contra o S3 de mentira de tests/fonte_fechada_apoio.py: o que falha fica pendente e sobe na rodada seguinte.
 """
 import base64
 import datetime
@@ -14,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from contato import fonte_fechada
 from contato.jobs import tce_download as m
+from tests.fonte_fechada_apoio import BALDE, S3Falso
 
 
 class RelogioFalso(m.Relogio):
@@ -118,7 +121,15 @@ class Portal:
 
 
 @pytest.fixture
-def casa(tmp_path, monkeypatch):
+def s3(monkeypatch):
+    """O S3 de mentira do envio, no lugar do programa aws."""
+    falso = S3Falso()
+    monkeypatch.setattr(m.envio_de_fonte_fechada, "S3PeloAws", lambda: falso)
+    return falso
+
+
+@pytest.fixture
+def casa(tmp_path, monkeypatch, s3):
     """A pasta dos arquivos e o arquivo de avisos numa pasta do teste, e a máquina sempre pronta."""
     monkeypatch.setenv("TCE_PASTA", str(tmp_path / "tce_mg"))
     monkeypatch.setattr(m, "AVISOS", tmp_path / "avisos" / "ativos.json")
@@ -192,14 +203,13 @@ def test_a_recusa_do_site_para_na_hora_e_trava_as_rodadas_seguintes(casa):
     assert len(aviso(casa)["parada"]["linhas"]) <= m.MAX_LINHAS_AVISO
 
 
-def test_a_rodada_inteira_baixa_confere_e_fecha_com_o_envio_desligado(casa):
+def test_a_rodada_inteira_baixa_confere_e_manda_a_pasta_para_a_nuvem(casa, s3):
     aba, rel = Portal(arquivos=todos_os_arquivos()), RelogioFalso()
     assert m.rodar("venda", 5000, rel=rel, aba=aba) == 0
     st = estado(casa)
     assert st["situacao"] == "carga_boa"
     assert st["ultimo_bom"] == datetime.date.today().isoformat()
     assert st["antigos_ok"] is True
-    assert st["envio"].startswith("desligado")
     assert aba.aberturas == 1
     pasta = Path(st["rodada"]["pasta"])
     manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
@@ -207,11 +217,87 @@ def test_a_rodada_inteira_baixa_confere_e_fecha_com_o_envio_desligado(casa):
     assert all((pasta / a["nome"]).stat().st_size == a["bytes"] for a in manifesto["arquivos"])
     assert [a["linhas_contratos"] for a in manifesto["arquivos"]][:5] == [6] * 5
     assert not list(pasta.glob("*.part"))
+    # O envio: os 7 arquivos e o manifesto por último, e a nuvem já acha o download completo.
+    assert (manifesto["completo"], manifesto["falta"]) == (True, [])
+    assert (st["envio"]["situacao"], st["envio"]["enviados"], st["envio"]["ja_estavam"]) == ("enviado", 8, 0)
+    assert s3.mandados[-1] == f"bruto/tce_mg/{pasta.name}/manifesto.json" and len(s3.mandados) == 8
+    assert fonte_fechada.download_mais_novo(s3, BALDE, fonte_fechada.fonte("tce_mg")).dia == st["ultimo_bom"]
     assert aviso(casa)["parada"] is None
     assert aviso(casa)["data_base"] == st["ultimo_bom"]
-    # a rodada seguinte, antes dos 28 dias, sai sem abrir nada
+    # a rodada seguinte, antes dos 28 dias, sai sem abrir nada e sem mandar nada
     assert m.rodar("venda", 5000, rel=rel, aba=aba) == 0
-    assert aba.aberturas == 1
+    assert aba.aberturas == 1 and len(s3.mandados) == 8
+
+
+def test_o_envio_que_falha_fica_pendente_avisa_no_chat_e_a_rodada_seguinte_manda_o_que_falta(casa, s3):
+    aba, rel = Portal(arquivos=todos_os_arquivos()), RelogioFalso()
+    s3.cai_no = f"SICOM.{datetime.date.today().year}.todos_municipios.orgao.zip"
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 1, "o download ficou bom, e o envio falhou"
+    st = estado(casa)
+    assert st["situacao"] == "carga_boa" and st["ultimo_bom"] == datetime.date.today().isoformat()
+    assert st["envio"]["situacao"] == "pendente" and "a rede caiu" in st["envio"]["motivo"]
+    linhas = aviso(casa)["parada"]["linhas"]
+    assert len(linhas) <= m.MAX_LINHAS_AVISO and "não subiu para a nuvem" in linhas[0]
+    mandados, pedidos = len(s3.mandados), len(aba.pedidos)
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 1, "continua sem rede, e a rodada falha de novo"
+    assert len(s3.mandados) == mandados
+    s3.cai_no = ""
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 0
+    st = estado(casa)
+    assert (st["envio"]["situacao"], st["envio"]["ja_estavam"]) == ("enviado", mandados)
+    assert len(s3.mandados) == 8, "nenhum arquivo subiu duas vezes"
+    assert aviso(casa)["parada"] is None
+    assert (aba.aberturas, len(aba.pedidos)) == (1, pedidos), "o envio não toca o portal"
+
+
+def test_o_envio_pendente_sobe_mesmo_com_o_download_travado_pela_recusa_do_site(casa, s3):
+    aba, rel = Portal(arquivos=todos_os_arquivos()), RelogioFalso()
+    s3.cai_no = "manifesto.json"
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 1
+    base = m.pasta_base("venda")
+    m.grava_estado(base, {**estado(casa), "situacao": "recusa_do_site", "motivo": "HTTP 403", "quando": "hoje"})
+    s3.cai_no = ""
+    pedidos = len(aba.pedidos)
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 1, "o download continua travado"
+    st = estado(casa)
+    assert (st["situacao"], st["envio"]["situacao"]) == ("recusa_do_site", "enviado")
+    assert len(aba.pedidos) == pedidos
+    assert "recusa do site" in aviso(casa)["parada"]["linhas"][0], "a parada do download continua no aviso"
+
+
+def test_sem_rede_o_envio_espera_a_proxima_rodada_sem_aviso(casa, s3, monkeypatch):
+    aba, rel = Portal(arquivos=todos_os_arquivos()), RelogioFalso()
+    s3.cai_no = "manifesto.json"
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 1
+    antes = estado(casa)["envio"]
+    monkeypatch.setattr(m, "maquina_pronta", lambda: False)
+    s3.cai_no = ""
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 0
+    assert estado(casa)["envio"] == antes
+
+
+def test_o_estado_de_antes_do_envio_nao_e_pendente_e_nao_manda_nada(casa, s3):
+    """O estado.json de 11/12/2026 tem o envio como texto, e a pasta daquele dia já subiu à mão."""
+    ontem = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    m.grava_estado(m.pasta_base("venda"), {"situacao": "carga_boa", "ultimo_bom": ontem, "antigos_ok": True,
+                                           "tamanhos_bons": {}, "envio": "desligado: o destino ainda não existe"})
+    aba = Portal()
+    assert m.rodar("venda", 5000, rel=RelogioFalso(), aba=aba) == 0
+    assert s3.mandados == [] and aba.aberturas == 0
+    assert aviso(casa)["parada"] is None
+
+
+def test_a_segunda_rodada_do_dia_nao_entra_de_novo_no_portal_e_guarda_o_motivo_da_primeira(casa):
+    arquivos = todos_os_arquivos()
+    del arquivos[(datetime.date.today().year, "orgao")]
+    aba, rel = Portal(arquivos=arquivos), RelogioFalso()
+    assert m.rodar("venda", 5000, rel=rel, aba=aba) == 1
+    antes, pedidos = estado(casa), len(aba.pedidos)
+    assert antes["situacao"] == "tela_mudada"
+    for forca in (False, True):
+        assert m.rodar("venda", 5000, forca=forca, rel=rel, aba=aba) == 1
+    assert estado(casa) == antes
+    assert (aba.aberturas, len(aba.pedidos)) == (1, pedidos)
 
 
 def test_o_arquivo_cortado_e_baixado_de_novo_ate_3_vezes_e_depois_a_rodada_para(casa):
@@ -227,7 +313,7 @@ def test_o_arquivo_cortado_e_baixado_de_novo_ate_3_vezes_e_depois_a_rodada_para(
     assert not list(Path(st["rodada"]["pasta"]).glob("*.zip"))
 
 
-def test_o_arquivo_que_a_tela_nao_tem_fica_fora_e_os_outros_continuam(casa):
+def test_o_arquivo_que_a_tela_nao_tem_fica_fora_e_os_outros_continuam(casa, s3):
     arquivos = todos_os_arquivos()
     ano = datetime.date.today().year
     del arquivos[(ano, "orgao")]
@@ -237,6 +323,10 @@ def test_o_arquivo_que_a_tela_nao_tem_fica_fora_e_os_outros_continuam(casa):
     assert st["situacao"] == "tela_mudada"
     assert st["ultimo_bom"] is None
     assert [i["fase"] for i in st["rodada"]["itens"]].count("ok") == 6
+    # O manifesto diz que o download não terminou inteiro, e a pasta não sobe.
+    manifesto = json.loads((Path(st["rodada"]["pasta"]) / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["completo"] is False and manifesto["falta"][0].startswith(f"{ano} orgao")
+    assert "envio" not in st and s3.mandados == []
 
 
 def test_confere_zip_pega_o_cortado_o_tamanho_errado_e_o_pacote_incompleto(tmp_path):
@@ -263,13 +353,14 @@ def test_a_janela_abre_aos_28_dias_do_ultimo_arquivo_bom():
     assert m.deve_rodar({"ultimo_bom": None}, hoje)
     assert not m.deve_rodar({"ultimo_bom": (hoje - datetime.timedelta(days=27)).isoformat()}, hoje)
     assert m.deve_rodar({"ultimo_bom": (hoje - datetime.timedelta(days=28)).isoformat()}, hoje)
-    assert (m.DIAS_TENTA, m.DIAS_AVISA, m.DIAS_EMAIL) == (28, 31, 35)
+    assert (m.DIAS_TENTA, m.DIAS_AVISA) == (28, 31)
 
 
 @pytest.mark.parametrize("situacao", ["parou_no_teste_de_robo", "recusa_do_site", "arquivo_cortado", "tela_mudada"])
 def test_o_aviso_nunca_passa_de_3_linhas(situacao):
     assert 1 <= len(m.linhas_da_parada(situacao, "motivo", 77, "11/12/2026 21:00:00")) <= 3
     assert 1 <= len(m.linhas_do_atraso()) <= 3
+    assert all(len(linha.format(data="11/12/2026", dias=31)) <= 600 for linha in m.linhas_do_atraso())
 
 
 def test_todo_comando_que_toca_a_janela_de_trabalho_a_devolve_minimizada():
@@ -280,6 +371,6 @@ def test_todo_comando_que_toca_a_janela_de_trabalho_a_devolve_minimizada():
     assert "set miniaturized of window id novo to true" in m.APPLESCRIPT_JANELA
 
 
-def test_o_envio_a_nuvem_esta_desligado(tmp_path):
-    assert m.ENVIO_LIGADO is False
-    assert m.envia_nuvem(tmp_path).startswith("desligado")
+def test_a_fonte_do_programa_esta_no_registro_das_fontes_fechadas(monkeypatch):
+    monkeypatch.delenv("TCE_PASTA", raising=False)
+    assert fonte_fechada.fonte(m.FONTE).nome == m.pasta_base("venda").name == "tce_mg"

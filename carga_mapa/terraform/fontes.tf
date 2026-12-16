@@ -28,6 +28,8 @@ data "aws_security_group" "banco" {
 locals {
   arn_banco_url = "arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.parametro_banco_url}"
   nome_fontes   = "${var.prefixo}-fontes"
+  # A chave tcemg e o nome do arquivo dela são de quando a carga lia uma fonte só. Eles ficam porque o YAML já está no
+  # S3 e no estado, e trocar qualquer um dos dois apagaria o objeto, o que a trava da publicação recusa.
   fluxos = {
     diario = "carga_diaria.yaml.tftpl"
     mensal = "carga_mensal.yaml.tftpl"
@@ -144,6 +146,12 @@ resource "aws_iam_role_policy" "fontes_tarefa" {
         Effect   = "Allow"
         Action   = ["glue:StartJobRun", "glue:GetJobRun"]
         Resource = "arn:aws:glue:${var.regiao}:${local.conta}:job/${local.nome_glue}"
+      },
+      {
+        # O aviso do arquivo atrasado de uma fonte fechada (contato/jobs/carga_fonte_fechada.py), só neste barramento.
+        Effect   = "Allow"
+        Action   = "events:PutEvents"
+        Resource = aws_cloudwatch_event_bus.captacao.arn
       }
     ]
   })
@@ -175,6 +183,7 @@ resource "aws_ecs_task_definition" "fontes" {
       # A URL do Parameter Store é a do usuário restrito, que não cria tabela: o job abre sem bootstrap e sem migração.
       { name = "CONTATO_BANCO_RESTRITO", value = "1" },
       { name = "CARGA_BALDE", value = aws_s3_bucket.dados.bucket },
+      { name = "CARGA_BARRAMENTO", value = aws_cloudwatch_event_bus.captacao.name },
       { name = "CARGA_DBT_PASTA", value = "/app/dbt" },
       { name = "CARGA_GLUE_JOB", value = local.nome_glue },
       # O código do link público da Receita, que o download dos zips pede. Até a revisão 6 a tarefa não tinha esta
@@ -292,9 +301,9 @@ locals {
       dia_mensal    = var.dia_mensal
       teto_receita  = "${var.teto_receita_horas}h"
       teto_tse      = "${var.teto_tse_horas}h"
-      dia_tce_mg    = var.dia_tce_mg
-      hora_tce_mg   = var.hora_tce_mg_utc
-      teto_tce_mg   = "${var.teto_tce_mg_horas}h"
+      dia_fechadas  = var.dia_fontes_fechadas
+      hora_fechadas = var.hora_fontes_fechadas_utc
+      teto_fechadas = "${var.teto_fontes_fechadas_horas}h"
     })
   }
 }
@@ -310,11 +319,12 @@ resource "aws_s3_object" "fluxo" {
 # O serviço guarda uma cópia do YAML quando o fluxo é criado ou atualizado, e mudar só o arquivo no S3 não muda o fluxo.
 # O resumo MD5 do YAML na descrição faz o Terraform atualizar o fluxo sempre que o YAML muda, e a atualização
 # (UpdateWorkflow) lê o arquivo do S3 de novo e cria uma versão nova do fluxo, com o mesmo ARN.
-# O fluxo tcemg só nasce com var.fluxo_tce_mg_ligado = true. O YAML dele no S3 (aws_s3_object.fluxo) continua
-# sendo gravado, porque já existe no estado e sair do for_each dele seria uma destruição.
+# O fluxo das fontes fechadas (a chave tcemg) só nasce com var.fluxo_fontes_fechadas_ligado = true, e nasce com o nome
+# carga-mapa-fontes-fechadas, porque ele carrega qualquer fonte fechada. O YAML dele no S3 (aws_s3_object.fluxo)
+# continua sendo gravado, porque já existe no estado e sair do for_each dele seria uma destruição.
 resource "awscc_mwaaserverless_workflow" "fluxo" {
-  for_each    = local.com_fontes ? { for nome, arquivo in local.fluxos : nome => arquivo if nome != "tcemg" || var.fluxo_tce_mg_ligado } : {}
-  name        = "${var.prefixo}-${each.key}"
+  for_each    = local.com_fontes ? { for nome, arquivo in local.fluxos : nome => arquivo if nome != "tcemg" || var.fluxo_fontes_fechadas_ligado } : {}
+  name        = "${var.prefixo}-${each.key == "tcemg" ? "fontes-fechadas" : each.key}"
   description = "Carga do mapa publico, fluxo ${each.key}, definicao ${substr(md5(local.definicao_fluxo[each.key]), 0, 12)}"
   role_arn    = aws_iam_role.fluxo[0].arn
 

@@ -1,21 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  com.bringdata.venda-tce-download: o download mensal dos pacotes do Tribunal de Contas de Minas pelo Safari do Mac,
-  todo dia às 10:00, sem modelo de linguagem. O programa (contato/jobs/tce_download.py) sai em menos de 1 segundo
-  enquanto o último arquivo bom tem menos de 28 dias, e só entra no portal do dia 28 em diante.
-  DESLIGADO desde que nasceu, em 11/12/2026. A agenda só liga quando o envio à nuvem existir (o passo envia_nuvem do
-  programa está desligado, porque o destino ainda não existe). Por isso o arquivo fica em launchd/desligados/, que o
-  scripts/deploy.sh não instala. Para ligar, uma PR move o arquivo para launchd/, e a instalação é:
+  com.bringdata.venda-tce-download: o download mensal dos pacotes do Tribunal de Contas de Minas pelo Safari do Mac, e
+  o envio deles para a nuvem, todo dia às 10:00, 13:00, 16:00 e 19:00, sem modelo de linguagem. O programa
+  (contato/jobs/tce_download.py) sai em menos de 1 segundo enquanto o último arquivo bom tem menos de 28 dias e não há
+  envio pendente, e só entra no portal do dia 28 em diante, uma vez por dia.
+  DESLIGADO desde que nasceu, em 11/12/2026. O envio existe desde 16/12/2026 (contato/envio_de_fonte_fechada.py), e a
+  agenda só liga depois da prova dele na nuvem (docs/runbook.md, "A fonte fechada"). Por isso o arquivo fica em
+  launchd/desligados/, que o scripts/deploy.sh não instala. Para ligar, uma PR move o arquivo para launchd/, e a
+  instalação é:
     cp launchd/com.bringdata.venda-tce-download.plist ~/Library/LaunchAgents/
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bringdata.venda-tce-download.plist
     launchctl print gui/$(id -u)/com.bringdata.venda-tce-download
   O programa é o lançador do empregabilidade e não o /bin/bash, pelo mesmo motivo do batimento: o lançador tem a
   permissão da Mesa e a de controlar o Safari (aprovadas em 23/09/2026), e passa só o caminho do script ao bash.
-  Nenhuma variável aqui é segredo. O limite de 3000 segundos cobre os 2400 do programa, que para sozinho antes e
-  continua na rodada seguinte, da mesma aba.
-  Se o Mac estiver dormindo às 10:00, o launchd roda a rodada quando ele acordar. Com o Mac desligado a rodada do
-  dia não acontece, e a do dia seguinte tenta de novo.
+  Nenhuma variável aqui é segredo. O limite de 5400 segundos cobre os 2400 do download, que para sozinho antes e
+  continua na rodada seguinte, da mesma aba, e o envio. O envio cortado pelo limite continua do que falta.
+  Se o Mac estiver dormindo na hora, o launchd roda a rodada quando ele acordar. Com o Mac desligado a rodada se perde,
+  e a hora seguinte do mesmo dia tenta de novo. O portal continua com uma entrada por dia, que o programa garante.
 -->
 <plist version="1.0">
 <dict>
@@ -39,15 +41,35 @@
 		<key>CONTATO_VENV</key>
 		<string>/Users/ramonmoreira/.venvs/contato</string>
 		<key>CONTATO_LIMITE_S</key>
-		<string>3000</string>
+		<string>5400</string>
 	</dict>
 	<key>StartCalendarInterval</key>
-	<dict>
-		<key>Hour</key>
-		<integer>10</integer>
-		<key>Minute</key>
-		<integer>0</integer>
-	</dict>
+	<array>
+		<dict>
+			<key>Hour</key>
+			<integer>10</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>13</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>16</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>19</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+	</array>
 	<key>RunAtLoad</key>
 	<false/>
 	<key>LimitLoadToSessionType</key>

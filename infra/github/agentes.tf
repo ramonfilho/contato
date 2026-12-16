@@ -192,3 +192,49 @@ resource "aws_iam_user_policy_attachment" "agentes_modelo_de_linguagem" {
   user       = var.usuario_agentes
   policy_arn = aws_iam_policy.agentes_modelo_de_linguagem.arn
 }
+
+# O envio do arquivo de uma fonte fechada, a que só abre pelo navegador (16/12/2026). Entrada: a lista das fontes
+# fechadas, a mesma de contato/fonte_fechada.py (o tests/test_fonte_fechada.py reprova quando as duas divergem). Saída:
+# uma política gerenciada que deixa o perfil agentes listar, gravar e reler só o que está em bruto/<fonte>/ do balde dos
+# dados, o lugar que a carga da nuvem já lê. Quem usa é contato/envio_de_fonte_fechada.py, no Mac.
+#
+# Ela não dá nada que o usuário ainda não tivesse: a política antiga dele (agentes-captacao-politica, de fora deste
+# Terraform) já grava em qualquer balde. O que muda é a permissão do envio ficar escrita no código, para ele continuar
+# funcionando no dia em que a antiga for apertada. Apagar objeto fica de fora, porque o envio nunca apaga. O envio pede
+# a lista da pasta antes de reler um objeto, porque sem a lista liberada no balde inteiro a AWS responde o objeto que
+# não existe com acesso negado.
+
+variable "fontes_fechadas" {
+  description = "As fontes que só abrem pelo navegador, pelo nome da pasta delas no balde dos dados (bruto/<fonte>/). São as mesmas de FONTES, em contato/fonte_fechada.py."
+  type        = list(string)
+  default     = ["tce_mg"]
+}
+
+resource "aws_iam_policy" "agentes_envio_de_fonte_fechada" {
+  name        = "agentes-envio-de-fonte-fechada"
+  description = "O perfil agentes lista, grava e rele os arquivos das fontes fechadas no balde dos dados."
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # O que já está na pasta da fonte, para o envio interrompido continuar do que falta.
+        Sid       = "ListaAPastaDaFonte", Effect = "Allow",
+        Action    = ["s3:ListBucket"],
+        Resource  = local.dados,
+        Condition = { StringLike = { "s3:prefix" = [for f in var.fontes_fechadas : "bruto/${f}/*"] } }
+      },
+      {
+        # O arquivo que sobe, e o tamanho e o hash que o S3 guardou dele.
+        Sid      = "GravaEReleAPastaDaFonte", Effect = "Allow",
+        Action   = ["s3:PutObject", "s3:GetObject"],
+        Resource = [for f in var.fontes_fechadas : "${local.dados}/bruto/${f}/*"]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_user_policy_attachment" "agentes_envio_de_fonte_fechada" {
+  user       = var.usuario_agentes
+  policy_arn = aws_iam_policy.agentes_envio_de_fonte_fechada.arn
+}

@@ -331,3 +331,26 @@ voltar o teto. Com esta PR na branch principal, a PR 101 publica o lote do model
 O que não foi conferido antes desse comando: o plano contra a conta real, que pede o administrador. O
 `terraform validate` passou, e `tests/test_teto_de_permissoes.py` confere a regra nova, o teto dos serviços com as
 duas ações do lote e que cada teto cabe no limite de 6.144 caracteres.
+
+## O envio do arquivo de uma fonte fechada pelo perfil agentes (16/12/2026)
+
+Fonte fechada é a que só abre pelo navegador. O Mac baixa o arquivo do mês e o manda ao S3 com o perfil `agentes`
+(`contato/envio_de_fonte_fechada.py`). A política gerenciada nova `agentes-envio-de-fonte-fechada`, no fim do
+`agentes.tf`, escreve essa permissão no código: listar, gravar e reler só o que está em `bruto/<fonte>/` do bucket de
+dados, para cada fonte da variável `fontes_fechadas`. Apagar fica de fora, porque o envio nunca apaga.
+
+Ela não dá nada que o perfil ainda não tivesse. A política antiga dele (`agentes-captacao-politica`, de fora deste
+Terraform) já grava em qualquer bucket, e o teto dos agentes já libera o S3. O que muda é o envio continuar funcionando
+no dia em que a antiga for apertada. Nenhuma chave nova entra no Mac.
+
+Nenhum comando do administrador é preciso. O papel da publicação já cria política com o nome `agentes-*` e a anexa ao
+usuário `agentes-captacao`, e o plano esperado desta pasta na publicação é de 2 recursos a criar (a política e o anexo),
+nenhum a mudar e nenhum a destruir. O plano contra a conta real não foi rodado antes do merge, porque ele pede a
+credencial da publicação. O `terraform validate` passou, e `tests/test_fonte_fechada.py` confere que a permissão cobre
+as mesmas fontes do registro e só a pasta delas.
+
+Duas coisas das seções de 12/12/2026 mudaram de estado. A variável `fluxo_tce_mg_ligado` agora se chama
+`fluxo_fontes_fechadas_ligado`, porque a carga do dia 20 serve qualquer fonte fechada. E a permissão de criar fluxo do
+Airflow (`CriaFluxoDoAirflow`) está aplicada: em 15/12/2026 a publicação do commit 4fa52f7 comparou a conta com esta
+pasta e o plano respondeu "No changes". Ligar a carga do dia 20 é uma PR que troca o padrão da variável para `true`,
+depois da prova descrita em `docs/runbook.md`, na seção "A fonte fechada".

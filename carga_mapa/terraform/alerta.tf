@@ -17,6 +17,9 @@
 #    compras no banco dois dias depois de entrar na releitura (carga_mapa/laco.py, reler_incompletos), e a regra
 #    fica nesse barramento. O evento de barramento próprio cobra 1 dólar por milhão, e este sai no máximo uma vez
 #    por dia para cada dia incompleto.
+#    A quinta regra, arquivo_atrasado (16/12/2026), fica no mesmo barramento. A carga do dia 20 publica o evento
+#    arquivo.atrasado quando o arquivo do mês de uma fonte fechada (a que só abre pelo navegador, e que o Mac baixa e
+#    envia) não chegou ao S3 (contato/jobs/carga_fonte_fechada.py). Sai um evento por fonte e por mês atrasado.
 #
 # 5- os alarmes dos leitores (10/12/2026): os cinco programas agendados de leitura do Portal têm, cada um, um alarme do
 #    CloudWatch sobre os erros da função, e todos mandam e-mail por este tópico quando ligam. A regra de cada alarme
@@ -47,7 +50,7 @@ resource "aws_sns_topic_subscription" "alerta_email" {
   endpoint  = var.email_alerta
 }
 
-# Só as quatro regras deste arquivo e os alarmes dos leitores publicam no tópico.
+# Só as cinco regras deste arquivo e os alarmes dos leitores publicam no tópico.
 data "aws_iam_policy_document" "alerta" {
   # Os cinco alarmes dos programas agendados de leitura (10/12/2026): o laço de 15 minutos e a reserva (laco.tf), o
   # leitor de pregão, concorrência e inexigibilidade (outras_modalidades.tf), a conferência de prorrogação
@@ -88,6 +91,7 @@ data "aws_iam_policy_document" "alerta" {
         aws_cloudwatch_event_rule.glue_da_receita_falhou.arn,
         aws_cloudwatch_event_rule.fluxo_falhou.arn,
         aws_cloudwatch_event_rule.leitura_incompleta.arn,
+        aws_cloudwatch_event_rule.arquivo_atrasado.arn,
       ]
     }
   }
@@ -253,6 +257,40 @@ resource "aws_cloudwatch_event_target" "leitura_incompleta" {
       "Dias, com as compras gravadas e o total que o PNCP disse ter: <dias>"
       "Hora (UTC): <hora>"
       "O laço relê cada um desses dias uma vez a cada 24 horas. A linha de cada dia fica na tabela progresso_da_leitura_por_data_e_fonte do banco da venda, e o resumo de cada rodada fica no log da função ${local.nome_laco}, no campo releitura."
+    EOT
+  }
+}
+
+# ---------- o arquivo do mês de uma fonte fechada que não chegou (a quinta regra) ----------
+
+resource "aws_cloudwatch_event_rule" "arquivo_atrasado" {
+  name           = "${local.nome_alerta}-arquivo"
+  description    = "Arquivo do mês de uma fonte fechada que não chegou ao S3 até o dia da carga"
+  event_bus_name = aws_cloudwatch_event_bus.captacao.name
+  event_pattern = jsonencode({
+    source      = ["bringdata.carga_mapa"]
+    detail-type = ["arquivo.atrasado"]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
+  rule           = aws_cloudwatch_event_rule.arquivo_atrasado.name
+  event_bus_name = aws_cloudwatch_event_bus.captacao.name
+  arn            = aws_sns_topic.alerta.arn
+
+  input_transformer {
+    input_paths = {
+      descricao = "$.detail.descricao"
+      mes       = "$.detail.mes"
+      ultimo    = "$.detail.ultimo"
+      motivo    = "$.detail.motivo"
+    }
+    input_template = <<-EOT
+      "Captação: o arquivo de <mes> da fonte <descricao> não chegou à nuvem até o dia da carga."
+      "Último arquivo completo na nuvem: <ultimo>"
+      "Motivo: <motivo>"
+      "O que fazer: deixar o Mac ligado com o Safari aberto. A tarefa do Mac tenta baixar e enviar várias vezes por dia, e o log dela fica em ~/sistemas/venda/logs/."
+      "Este e-mail sai uma vez só por mês atrasado."
     EOT
   }
 }

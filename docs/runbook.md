@@ -892,3 +892,119 @@ python -m contato.tce_mg termos --perfil agentes --data-nova-depois-de 2036-12-3
    de 31/12/2036), que ficam como vieram.
 5. Trocar a regra da data que vale entre vários aditivos é trocar a constante `DATA_QUE_VALE_ENTRE_OS_ADITIVOS` e rodar
    o passo 3 de novo, que refaz a coluna de cada contrato.
+
+## A fonte fechada
+
+O que é: a fonte fechada é a que só abre pelo navegador. Um programa no Mac baixa o arquivo do mês e o envia, e no dia
+20 a nuvem carrega. A primeira é o Tribunal de Contas de Minas (`tce_mg`), e a lista das fontes é `FONTES`, em
+`contato/fonte_fechada.py`. O envio, o lugar no S3, a carga, o aviso e a prova são os mesmos para qualquer uma. Em
+16/12/2026 a tarefa do Mac e o fluxo da nuvem estão prontos e desligados.
+
+O caminho de um mês:
+
+1. No Mac, o programa de download da fonte (`contato/jobs/tce_download.py`) grava a pasta `dt=<AAAA-MM-DD>` em
+   `~/sistemas/venda/tce_mg/`, com o `manifesto.json`. Ele lista cada arquivo com o tamanho e o hash, e diz em
+   `completo` se o download terminou inteiro.
+2. Na mesma rodada, `contato/envio_de_fonte_fechada.py` manda a pasta para
+   `s3://carga-mapa-205138673153/bruto/tce_mg/dt=<AAAA-MM-DD>/`, com o `manifesto.json` por último.
+3. No dia 20, ao meio-dia de Brasília, o fluxo `carga-mapa-fontes-fechadas` roda o job
+   `contato/jobs/carga_fonte_fechada.py`, que carrega o download completo mais novo de cada fonte.
+
+### Enviar à mão
+
+De dentro da cópia do repositório com a branch principal atualizada, com o perfil `agentes`:
+
+```bash
+~/.venvs/contato/bin/python -m contato.envio_de_fonte_fechada --fonte tce_mg --pasta ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD>
+```
+
+O código é 0 com a pasta inteira no S3 e 1 quando parou, com o motivo em `motivo`. Repetir o comando não deixa nada em
+dobro: o arquivo que já está lá com o mesmo tamanho e o mesmo hash é pulado, e o envio interrompido continua do que
+falta. A pasta de 11/12/2026 subiu à mão em 12/12/2026, sem o hash guardado, e por isso o primeiro envio dela por este
+comando manda os 7 arquivos e o manifesto outra vez, nos mesmos endereços.
+
+### Carregar à mão
+
+O perfil `agentes` não sobe contêiner, então o comando roda com o login de administrador. Ele sobe o contêiner das
+fontes abertas com o job, do mesmo jeito que o fluxo do dia 20:
+
+```bash
+aws ecs run-task --profile ramon-admin --region us-east-1 --cluster carga-mapa --task-definition carga-mapa-fontes --launch-type FARGATE --network-configuration "awsvpcConfiguration={subnets=[$(aws ec2 describe-subnets --profile ramon-admin --region us-east-1 --filters Name=default-for-az,Values=true --query 'join(`,`, Subnets[].SubnetId)' --output text)],securityGroups=[$(aws ec2 describe-security-groups --profile ramon-admin --region us-east-1 --filters Name=group-name,Values=carga-mapa-fontes --query 'SecurityGroups[0].GroupId' --output text)],assignPublicIp=ENABLED}" --overrides '{"containerOverrides":[{"name":"fontes","command":["sh","-c","timeout -k 60 3h python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte tce_mg"]}]}' --query 'tasks[0].taskArn' --output text
+```
+
+A data que já entrou inteira termina com `nada_novo`, sem gravar. Para carregar a mesma data outra vez, o comando do job
+leva `--de-novo` depois de `--fonte tce_mg`. O contrato repetido atualiza a linha dele, e nenhuma linha fica em dobro.
+Sem `--avisa-atraso`, a carga à mão não manda o e-mail do arquivo atrasado.
+
+O resumo sai no log, com o perfil `agentes`:
+
+```bash
+aws logs tail /ecs/carga-mapa-fontes --profile agentes --region us-east-1 --since 4h --filter-pattern carga_fonte_fechada
+```
+
+O campo `carga` diz o que aconteceu: `gravada`, `nada_novo`, `sem_download` (o S3 não tem nenhuma pasta da fonte) ou
+`manifesto_incompleto` (há pasta, e nenhuma está inteira). A pasta pulada aparece em `recusados`, com o motivo.
+
+### Provar a cadeia até a lista alvo
+
+Depois do envio e da carga, com o perfil `agentes`, sem gravar nada em lugar nenhum:
+
+```bash
+~/.venvs/contato/bin/python -m contato.prova_de_fonte_fechada --fonte tce_mg --pasta ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD>
+```
+
+O programa confere cinco elos: o arquivo no S3 com o tamanho e o hash do Mac, a rodada da nuvem que gravou aquela data
+no histórico de execução, um contrato do arquivo na tabela `publicacao`, o mesmo contrato explicando a situação do órgão
+num produto do catálogo, e o órgão na lista alvo com esse produto. O código é 0 com a cadeia inteira, e a saída termina
+num JSON com os fatos. O código 1 vem com a frase do elo que faltou.
+
+Sem `--contrato <chave>` o programa escolhe o contrato: ele tenta até 40, primeiro os que entraram na base naquela
+rodada. O que não chega à lista sai em `tentados` com o motivo, e isso é normal, porque o contrato repetido de outra
+fonte e o do órgão que já tem o produto ficam de fora dela.
+
+### Ligar
+
+Depois da prova com um arquivo real, uma PR faz as duas mudanças:
+
+1. Em `carga_mapa/terraform/variables.tf`, o padrão de `fluxo_fontes_fechadas_ligado` passa a `true`. A publicação cria
+   o fluxo `carga-mapa-fontes-fechadas`, e a permissão para isso já está no papel dela.
+2. O arquivo `com.bringdata.venda-tce-download.plist` sai de `launchd/desligados/` e vai para `launchd/`.
+
+Os testes que conferem o estado desligado mudam na mesma PR (`tests/test_launchd.py` e
+`tests/test_carga_fonte_fechada.py`). Depois do merge, com a cópia principal do Mac atualizada, a tarefa é instalada:
+
+```bash
+cp launchd/com.bringdata.venda-tce-download.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bringdata.venda-tce-download.plist && launchctl print gui/$(id -u)/com.bringdata.venda-tce-download | head -20
+```
+
+Para desligar a tarefa do Mac: `launchctl bootout gui/$(id -u)/com.bringdata.venda-tce-download`.
+
+Para desligar o fluxo da nuvem, voltar a variável para `false` não basta: o plano apagaria o fluxo, e a trava da
+publicação recusa plano que apaga recurso. O administrador apaga o fluxo à mão, e logo depois entra a PR com a variável
+em `false`. Uma publicação entre os dois passos criaria o fluxo de novo. Esse caminho nunca foi usado.
+
+```bash
+aws mwaa-serverless delete-workflow --profile ramon-admin --region us-east-1 --workflow-arn "$(aws mwaa-serverless list-workflows --profile ramon-admin --region us-east-1 --query "Workflows[?Name=='carga-mapa-fontes-fechadas'].WorkflowArn" --output text)"
+```
+
+### O que cada aviso quer dizer
+
+| O que aconteceu | Por onde chega | O que fazer |
+|---|---|---|
+| O download parou no teste de robô ou na recusa do site | Até 3 linhas no chat do Escritório, em toda resposta, até resolver | O que a própria linha diz. No teste de robô, uma pessoa resolve o quadro na aba parada, e a tarefa continua no dia seguinte. |
+| O download terminou e o envio falhou | Duas linhas no chat do Escritório, com o motivo e o comando | Nada, se for rede: a rodada seguinte tenta de novo. Quando o motivo se repete, rodar o envio à mão e ler o erro. |
+| O último arquivo bom tem 31 dias ou mais | Linhas no chat do Escritório | Deixar o Mac ligado com o Safari aberto e conferir se a tarefa está carregada. |
+| O arquivo do mês não chegou à nuvem até o dia 20 | Um e-mail por fonte e por mês, pela regra `arquivo_atrasado` | O mesmo do item acima. Quando o arquivo subir, a carga do dia 20 seguinte o lê, ou alguém carrega à mão. |
+| A carga parou com erro ou passou de 3 horas | O e-mail do contêiner que parou com erro, pela regra `tarefa_parou_com_erro` | Ler o log com o comando acima e rodar a carga à mão. Ela lê o arquivo inteiro outra vez e atualiza o que já tinha entrado, sem deixar nada em dobro. |
+
+### Pôr outra fonte fechada
+
+São quatro peças, e nenhuma muda o envio, a carga, o aviso ou a prova:
+
+1. A linha da fonte em `FONTES`, em `contato/fonte_fechada.py`, com o nome, a descrição e o leitor.
+2. O programa de download dela, que grava a pasta `dt=<AAAA-MM-DD>` com o `manifesto.json` e chama
+   `envio_de_fonte_fechada.tenta` no fim, e a tarefa do launchd dele.
+3. O leitor dela, um módulo com `ja_carregado`, `carregar`, `DestinoBanco` e `contrato_no_arquivo`. O `carregar` grava o
+   contrato na `publicacao` com o nome da fonte, e a data da pasta em `progresso_da_leitura_por_data_e_fonte`.
+4. O nome dela no padrão da variável `fontes_fechadas`, em `infra/github/agentes.tf`. O `tests/test_fonte_fechada.py`
+   reprova quando essa lista e o registro não são iguais.
