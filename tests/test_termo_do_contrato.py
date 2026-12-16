@@ -112,6 +112,28 @@ def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a
         con.close()
 
 
+def test_diz_quais_termos_sao_novos_ou_diferentes_sem_gravar_nada(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        um = _termo("fonte_a", "aditivo", "A1", "C1", novo_fim_da_vigencia="2028-01-31", valor=10.5, ano_do_arquivo=2025)
+        outro = _termo("fonte_a", "aditivo", "A2", "C1")
+        rescisao = _termo("fonte_a", "rescisao", "R1", "C2", rescindido_em="2026-10-05")
+        assert termo_do_contrato.que_mudaram(con, "fonte_a", [um, outro, rescisao]) == [um, outro, rescisao]
+        assert con.execute("SELECT COUNT(*) FROM termo_do_contrato").fetchone()[0] == 0
+        termo_do_contrato.gravar(con, [um, outro, rescisao])
+        assert termo_do_contrato.que_mudaram(con, "fonte_a", [um, outro, rescisao]) == []
+        assert termo_do_contrato.que_mudaram(con, "fonte_a", []) == []
+        com_outra_data = {**um, "novo_fim_da_vigencia": "2028-02-29"}
+        de_outro_contrato = {**outro, "chave_origem_do_contrato": "C3"}
+        assert termo_do_contrato.que_mudaram(con, "fonte_a", [com_outra_data, de_outro_contrato, rescisao]) == [
+            com_outra_data, de_outro_contrato]
+        # A mesma chave em outra fonte é outro termo.
+        de_outra_fonte = {**um, "fonte": "fonte_b"}
+        assert termo_do_contrato.que_mudaram(con, "fonte_b", [de_outra_fonte]) == [de_outra_fonte]
+    finally:
+        con.close()
+
+
 def test_recusa_o_termo_fora_da_regra_sem_gravar_nada(banco_url):
     con = db.conectar("venda", banco_url)
     try:

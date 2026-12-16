@@ -334,7 +334,7 @@ duas ações do lote e que cada teto cabe no limite de 6.144 caracteres.
 
 ## O envio do arquivo de uma fonte fechada pelo perfil agentes (16/12/2026)
 
-Fonte fechada é a que só abre pelo navegador. O Mac baixa o arquivo do mês e o manda ao S3 com o perfil `agentes`
+Fonte fechada é a que só abre pelo navegador. O Mac baixa o que mudou no site e o manda ao S3 com o perfil `agentes`
 (`contato/envio_de_fonte_fechada.py`). A política gerenciada nova `agentes-envio-de-fonte-fechada`, no fim do
 `agentes.tf`, escreve essa permissão no código: listar, gravar e reler só o que está em `bruto/<fonte>/` do bucket de
 dados, para cada fonte da variável `fontes_fechadas`. Apagar fica de fora, porque o envio nunca apaga.
@@ -350,7 +350,7 @@ credencial da publicação. O `terraform validate` passou, e `tests/test_fonte_f
 as mesmas fontes do registro e só a pasta delas.
 
 Duas coisas das seções de 12/12/2026 mudaram de estado. A variável `fluxo_tce_mg_ligado` agora se chama
-`fluxo_fontes_fechadas_ligado`, porque a carga do dia 20 serve qualquer fonte fechada. E a permissão de criar fluxo do
+`fluxo_fontes_fechadas_ligado`, porque a carga da nuvem serve qualquer fonte fechada. E a permissão de criar fluxo do
 Airflow (`CriaFluxoDoAirflow`) está aplicada: em 15/12/2026 a publicação do commit 4fa52f7 comparou a conta com esta
-pasta e o plano respondeu "No changes". Ligar a carga do dia 20 é uma PR que troca o padrão da variável para `true`,
+pasta e o plano respondeu "No changes". Ligar a carga das 21:00 é uma PR que troca o padrão da variável para `true`,
 depois da prova descrita em `docs/runbook.md`, na seção "A fonte fechada".

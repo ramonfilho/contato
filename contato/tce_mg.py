@@ -44,6 +44,11 @@ O que acontece:
    olhando os termos de todos os anos, na gravação dos termos e na gravação do contrato. As colunas
    fim_da_vigencia_pelos_aditivos, quantidade_de_aditivos e rescindido_em da tabela do arquivo continuam com a conta
    de dentro do pacote do mesmo ano, como antes, e não vão mais para a publicacao.
+7- com so_o_que_mudou (16/12/2026, a carga da nuvem, contato/jobs/carga_fonte_fechada.py), a carga compara cada contrato
+   e cada termo do arquivo com o que já está no banco, que veio do último arquivo carregado, e grava só o novo e o
+   diferente. A cidade que já entrou com a data da pasta, ou com uma mais nova, nem é comparada, e por isso a carga que
+   parou no meio continua de onde parou e a pasta antiga nunca troca o dado novo. O contrato que some do arquivo fica no
+   banco, porque nenhuma carga apaga linha.
 Saída: quantas linhas foram gravadas por lote e por cidade, e o resultado da comparação por contrato.
 
 Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função):
@@ -172,7 +177,7 @@ def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REG
                  pasta_temporaria: Path | None = None, cliente_s3: Any = None) -> Path:
     """O caminho local do pacote `nome` da origem. Da pasta do Mac é o próprio arquivo. Do S3 o arquivo é copiado para
     uma pasta temporária, e o caminho da cópia é devolvido. A cópia sai pelo cliente do boto3 quando cliente_s3 vem (o
-    contêiner da carga mensal, contato/jobs/carga_fonte_fechada.py), e pelo `aws s3 cp` com o perfil quando não vem (o
+    contêiner da carga na nuvem, contato/jobs/carga_fonte_fechada.py), e pelo `aws s3 cp` com o perfil quando não vem (o
     Mac, onde o boto3 não está)."""
     if not _e_s3(origem):
         caminho = Path(origem) / nome
@@ -208,19 +213,28 @@ def data_do_arquivo(origem: str) -> str:
     return casou.group(1)
 
 
-# A conferência do que já entrou. A procura do download mais novo no S3 saiu daqui em 16/12/2026, porque ela vale para
-# qualquer fonte fechada (contato/fonte_fechada.py, download_mais_novo).
-_CIDADES_DA_DATA = "SELECT COUNT(*) AS total FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND dia = %s"
+# A conferência do que já entrou. A procura dos downloads no S3 saiu daqui em 16/12/2026, porque ela vale para qualquer
+# fonte fechada (contato/fonte_fechada.py, downloads_completos).
+_CIDADES_EM_DIA = "SELECT pedaco FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND lista = %s AND dia >= %s"
+
+
+def cidades_em_dia(con: db.Conexao, ano: int, dia: str) -> set[str]:
+    """O IBGE de cada cidade cujo arquivo daquele ano já entrou com a data `dia` ou com uma mais nova. Cada cidade
+    carregada grava a linha dela no progresso, com a data da pasta (gravar, cidades_fechadas)."""
+    return {linha["pedaco"] for linha in con.execute(_CIDADES_EM_DIA, (FONTE, LISTA.format(ano=ano), dia)).fetchall()}
+
+
+def pacote_em_dia(con: db.Conexao, pacote: Mapping, dia: str) -> bool:
+    """True quando todas as cidades do pacote de contratos estão em dia. O campo membros, que o manifesto traz, é o
+    número de zips de cidade do pacote."""
+    return 0 < int(pacote.get("membros", 0)) <= len(cidades_em_dia(con, int(pacote["ano"]), dia))
 
 
 def ja_carregado(con: db.Conexao, dia: str, manifesto: Mapping) -> bool:
-    """True quando o progresso já tem uma linha com a data `dia` para cada cidade de cada pacote de contratos do
-    manifesto. O campo membros de cada pacote é o número de zips de cidade dele (um por cidade e ano), e cada cidade
-    carregada grava a linha dela com a data do arquivo (gravar, cidades_fechadas)."""
-    esperadas = sum(int(a.get("membros", 0)) for a in manifesto.get("arquivos", []) if a.get("categoria") == "contrato")
-    if esperadas <= 0:
-        return False
-    return int(con.execute(_CIDADES_DA_DATA, (FONTE, dia)).fetchone()["total"]) >= esperadas
+    """True quando cada pacote de contratos do manifesto já entrou inteiro, com a data `dia` ou com uma mais nova. A pasta
+    antiga cujos anos uma pasta mais nova já trouxe conta como carregada."""
+    pacotes = [a for a in manifesto.get("arquivos", []) if a.get("categoria") == "contrato"]
+    return bool(pacotes) and all(pacote_em_dia(con, pacote, dia) for pacote in pacotes)
 
 
 def _linhas_do_csv(dados: bytes) -> list[dict[str, str]]:
@@ -730,6 +744,38 @@ def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dic
             "cidades_fechadas": len(cidades)}
 
 
+# O que a comparação olha: todo campo do arquivo, menos a data do download, que muda a cada pasta.
+_CAMPOS_COMPARADOS = tuple(campo for campo in CAMPOS if campo != "data_do_arquivo")
+_DA_CIDADE = (f"SELECT cnpj_do_orgao, {', '.join(_CAMPOS_COMPARADOS)} FROM {TABELA} "
+              "WHERE codigo_ibge_da_cidade = %s AND ano_do_exercicio = %s")
+_CNPJS_DO_MAPA = "SELECT ibge, tipo, cnpj FROM orgao WHERE tipo IN ('prefeitura', 'camara')"
+
+
+def cnpjs_do_mapa(con: db.Conexao) -> dict[tuple[str, str], set[str]]:
+    """Os CNPJs das prefeituras e das Câmaras da tabela orgao, por cidade e tipo. A tabela não tem índice por cidade, e
+    por isso a carga lê todos de uma vez, em vez de varrer a tabela a cada cidade."""
+    cnpjs: dict[tuple[str, str], set[str]] = {}
+    for orgao in con.execute(_CNPJS_DO_MAPA).fetchall():
+        cnpjs.setdefault((orgao["ibge"], orgao["tipo"]), set()).add(orgao["cnpj"])
+    return cnpjs
+
+
+def contratos_que_mudaram(con: db.Conexao, ibge: str, ano: int, contratos: Sequence[Mapping],
+                          cnpjs: Mapping[tuple[str, str], set[str]]) -> list[Mapping]:
+    """Só lê: dos contratos de uma cidade num ano, os que ainda não estão na tabela do arquivo ou que estão diferentes
+    nela, na ordem em que vieram. O contrato igual também sai quando o CNPJ gravado do órgão não é mais um dos da tabela
+    orgao (cnpjs, de cnpjs_do_mapa), porque é na gravação que ele é preenchido."""
+    gravados = {linha["numero_sequencial_no_tribunal"]: linha for linha in con.execute(_DA_CIDADE, (ibge, ano)).fetchall()}
+    saida = []
+    for numero, contrato in enumerate(contratos, start=1):
+        novo = _conferir(numero, contrato)
+        gravado = gravados.get(novo["numero_sequencial_no_tribunal"])
+        if (gravado is None or any(novo[campo] != gravado[campo] for campo in _CAMPOS_COMPARADOS)
+                or gravado["cnpj_do_orgao"] not in cnpjs.get((ibge, novo["tipo_do_orgao"]), {gravado["cnpj_do_orgao"]})):
+            saida.append(contrato)
+    return saida
+
+
 # ---------------------------------------------------------------------------------------------------------
 # A carga pelo Mac: cada lote vira uma chamada da Lambda banco (ou uma gravação direta, com --banco).
 
@@ -779,12 +825,14 @@ class DestinoBanco:
 
 def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: Sequence[str] | None = None,
              perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None,
-             so_termos: bool = False) -> dict:
+             so_termos: bool = False, so_o_que_mudou: bool = False) -> dict:
     """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens. Com
-    cliente_s3 (o boto3 do contêiner da carga mensal), a cópia do S3 sai pelo cliente, e cada pacote de contratos
+    cliente_s3 (o boto3 do contêiner da carga na nuvem), a cópia do S3 sai pelo cliente, e cada pacote de contratos
     copiado sai da pasta temporária depois de lido. Os termos de cada cidade (aditivos e rescisões) vão antes dos
     contratos dela, pela operação termos_do_contrato.gravar. Com so_termos só os termos são gravados: nenhum contrato
-    é regravado e nenhuma cidade é fechada no progresso (é a carga dos termos sobre contratos que já estão na base)."""
+    é regravado e nenhuma cidade é fechada no progresso (é a carga dos termos sobre contratos que já estão na base).
+    Com so_o_que_mudou, que pede o DestinoBanco porque a comparação lê o banco, a cidade em dia é pulada e das outras só
+    vai o que é novo ou diferente. A cidade sem diferença nenhuma ainda fecha a linha dela no progresso."""
     manifesto = ler_manifesto(origem, perfil, regiao, cliente_s3=cliente_s3)
     dia = data_do_arquivo(origem)
     pacotes = [a for a in manifesto.get("arquivos", []) if a.get("categoria") in ("contrato", "orgao")]
@@ -795,13 +843,26 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
         if a["categoria"] == "orgao":
             orgaos_por_ano[int(a["ano"])] = ler_orgaos(abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3))
     total = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0, "termos": 0,
-             "termos_sem_contrato_na_hora": 0, "contratos_ligados_pelos_termos": 0}
+             "termos_sem_contrato_na_hora": 0, "contratos_ligados_pelos_termos": 0, "contratos_iguais": 0,
+             "termos_iguais": 0}
+    cnpjs = cnpjs_do_mapa(destino.con) if so_o_que_mudou else {}
     for a in sorted((a for a in pacotes if a["categoria"] == "contrato"), key=lambda a: -int(a["ano"])):
         ano = int(a["ano"])
-        # O arquivo de órgãos do ano é o certo. Sem ele (2022 a 2024 só têm contratos), vale o mais novo que existir.
+        if so_o_que_mudou and pacote_em_dia(destino.con, a, dia):
+            continue
+        # O arquivo de órgãos do ano é o certo. Sem ele (na pasta de 11/12/2026, 2022 a 2024), vale o mais novo da pasta.
         orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
         caminho = abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3)
+        ja_entraram = cidades_em_dia(destino.con, ano, dia) if so_o_que_mudou else set()
         for ibge, ano_do_membro, linhas, no_csv, termos in ler_cidades(caminho, dia, orgaos, cidades):
+            if ibge in ja_entraram:
+                continue
+            if so_o_que_mudou:
+                do_arquivo = len(linhas), len(termos)
+                linhas = contratos_que_mudaram(destino.con, ibge, ano_do_membro, linhas, cnpjs)
+                termos = termo_do_contrato.que_mudaram(destino.con, FONTE, termos)
+                total["contratos_iguais"] += do_arquivo[0] - len(linhas)
+                total["termos_iguais"] += do_arquivo[1] - len(termos)
             for inicio_do_lote in range(0, len(termos), lote):
                 inicio = time.monotonic()
                 resultado = destino.pedir("termos_do_contrato.gravar",

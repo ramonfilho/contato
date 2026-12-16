@@ -148,7 +148,8 @@ resource "aws_iam_role_policy" "fontes_tarefa" {
         Resource = "arn:aws:glue:${var.regiao}:${local.conta}:job/${local.nome_glue}"
       },
       {
-        # O aviso do arquivo atrasado de uma fonte fechada (contato/jobs/carga_fonte_fechada.py), só neste barramento.
+        # O aviso do Mac há dias sem entrar no site de uma fonte fechada (contato/jobs/carga_fonte_fechada.py), só neste
+        # barramento.
         Effect   = "Allow"
         Action   = "events:PutEvents"
         Resource = aws_cloudwatch_event_bus.captacao.arn
@@ -301,7 +302,6 @@ locals {
       dia_mensal    = var.dia_mensal
       teto_receita  = "${var.teto_receita_horas}h"
       teto_tse      = "${var.teto_tse_horas}h"
-      dia_fechadas  = var.dia_fontes_fechadas
       hora_fechadas = var.hora_fontes_fechadas_utc
       teto_fechadas = "${var.teto_fontes_fechadas_horas}h"
     })

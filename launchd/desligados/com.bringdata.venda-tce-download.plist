@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  com.bringdata.venda-tce-download: o download mensal dos pacotes do Tribunal de Contas de Minas pelo Safari do Mac, e
-  o envio deles para a nuvem, todo dia às 10:00, 13:00, 16:00 e 19:00, sem modelo de linguagem. O programa
-  (contato/jobs/tce_download.py) sai em menos de 1 segundo enquanto o último arquivo bom tem menos de 28 dias e não há
-  envio pendente, e só entra no portal do dia 28 em diante, uma vez por dia.
+  com.bringdata.venda-tce-download: a visita diária ao portal do Tribunal de Contas de Minas pelo Safari do Mac, e o
+  envio do que mudou para a nuvem, sem modelo de linguagem. São quatro horas (10:00, 13:00, 16:00 e 19:00) e uma visita
+  só: depois que ela terminou, o programa (contato/jobs/tce_download.py) sai sem entrar no portal, e só manda o envio
+  que tiver ficado pendente.
   DESLIGADO desde que nasceu, em 11/12/2026. O envio existe desde 16/12/2026 (contato/envio_de_fonte_fechada.py), e a
   agenda só liga depois da prova dele na nuvem (docs/runbook.md, "A fonte fechada"). Por isso o arquivo fica em
   launchd/desligados/, que o scripts/deploy.sh não instala. Para ligar, uma PR move o arquivo para launchd/, e a

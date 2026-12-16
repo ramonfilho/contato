@@ -895,20 +895,42 @@ python -m contato.tce_mg termos --perfil agentes --data-nova-depois-de 2036-12-3
 
 ## A fonte fechada
 
-O que é: a fonte fechada é a que só abre pelo navegador. Um programa no Mac baixa o arquivo do mês e o envia, e no dia
-20 a nuvem carrega. A primeira é o Tribunal de Contas de Minas (`tce_mg`), e a lista das fontes é `FONTES`, em
-`contato/fonte_fechada.py`. O envio, o lugar no S3, a carga, o aviso e a prova são os mesmos para qualquer uma. Em
-16/12/2026 a tarefa do Mac e o fluxo da nuvem estão prontos e desligados.
+O que é: a fonte fechada é a que só abre pelo navegador. Um programa no Mac entra no site todo dia e manda para a nuvem
+o que mudou, e toda noite a nuvem carrega o que chegou. A primeira é o Tribunal de Contas de Minas (`tce_mg`), e a lista
+das fontes é `FONTES`, em `contato/fonte_fechada.py`. O envio, o lugar no S3, a carga, o aviso e a prova são os mesmos
+para qualquer uma. Em 16/12/2026 a tarefa do Mac e o fluxo da nuvem estão prontos e desligados.
 
-O caminho de um mês:
+O caminho de um dia:
 
-1. No Mac, o programa de download da fonte (`contato/jobs/tce_download.py`) grava a pasta `dt=<AAAA-MM-DD>` em
+1. No Mac, o programa de download da fonte (`contato/jobs/tce_download.py`) entra no site uma vez e olha o pacote de
+   cada ano, de 2022 ao corrente. A página do tribunal não mostra a data do pacote. Ela mostra a quantidade de arquivos
+   e o tamanho, e o endereço do botão Baixar termina no número do pacote. Com os três iguais aos da última vez, nada é
+   baixado e o dia fica como `sem_arquivo_novo`.
+2. O ano que mudou é baixado (os contratos e a lista de órgãos dele) para a pasta `dt=<AAAA-MM-DD>`, em
    `~/sistemas/venda/tce_mg/`, com o `manifesto.json`. Ele lista cada arquivo com o tamanho e o hash, e diz em
-   `completo` se o download terminou inteiro.
-2. Na mesma rodada, `contato/envio_de_fonte_fechada.py` manda a pasta para
-   `s3://carga-mapa-205138673153/bruto/tce_mg/dt=<AAAA-MM-DD>/`, com o `manifesto.json` por último.
-3. No dia 20, ao meio-dia de Brasília, o fluxo `carga-mapa-fontes-fechadas` roda o job
-   `contato/jobs/carga_fonte_fechada.py`, que carrega o download completo mais novo de cada fonte.
+   `completo` se o download terminou inteiro. O pacote gerado de novo com o mesmo conteúdo não vai para a nuvem.
+3. Na mesma rodada, `contato/envio_de_fonte_fechada.py` manda a pasta para
+   `s3://carga-mapa-205138673153/bruto/tce_mg/dt=<AAAA-MM-DD>/`, com o `manifesto.json` por último. Depois ele manda o
+   `bruto/tce_mg/visita.json`, com a data da visita, e isso acontece também no dia sem arquivo novo.
+4. Às 21:00 de Brasília, o fluxo `carga-mapa-fontes-fechadas` roda o job `contato/jobs/carga_fonte_fechada.py`. Ele
+   carrega cada pasta completa que ainda não entrou, compara cada contrato com o que já está no banco e grava só o novo
+   e o diferente. Na noite sem pasta nova ele só lê o progresso e termina.
+
+A fonte tem duas datas, que são coisas diferentes. A última visita é o dia em que o Mac olhou o site inteiro, e a visita
+atrasada é problema do Mac. A data do pacote é o dia em que o tribunal gerou o arquivo, e o pacote velho é o ritmo dele.
+As duas estão no estado do Mac, em `ultima_visita` e em `gerado_no_tribunal_em` de cada pacote:
+
+```bash
+~/.venvs/contato/bin/python -m contato.jobs.tce_download --instancia venda --situacao
+```
+
+O que a comparação deixa passar:
+
+- A mudança que só aparece na lista de órgãos de um ano espera a próxima mudança dos contratos daquele ano.
+- O contrato que some do arquivo do tribunal continua no banco, porque nenhuma carga apaga linha.
+- Se o tribunal gerasse um pacote novo com o mesmo número, a mesma quantidade e o mesmo tamanho na tela, a visita não
+  veria a mudança. Para baixar tudo outra vez, apagar o campo `pacotes` de `~/sistemas/venda/tce_mg/estado.json`: a
+  visita do dia seguinte baixa os cinco anos, e a nuvem continua gravando só o que é diferente.
 
 ### Enviar à mão
 
@@ -926,15 +948,15 @@ comando manda os 7 arquivos e o manifesto outra vez, nos mesmos endereços.
 ### Carregar à mão
 
 O perfil `agentes` não sobe contêiner, então o comando roda com o login de administrador. Ele sobe o contêiner das
-fontes abertas com o job, do mesmo jeito que o fluxo do dia 20:
+fontes abertas com o job, do mesmo jeito que o fluxo das 21:00:
 
 ```bash
 aws ecs run-task --profile ramon-admin --region us-east-1 --cluster carga-mapa --task-definition carga-mapa-fontes --launch-type FARGATE --network-configuration "awsvpcConfiguration={subnets=[$(aws ec2 describe-subnets --profile ramon-admin --region us-east-1 --filters Name=default-for-az,Values=true --query 'join(`,`, Subnets[].SubnetId)' --output text)],securityGroups=[$(aws ec2 describe-security-groups --profile ramon-admin --region us-east-1 --filters Name=group-name,Values=carga-mapa-fontes --query 'SecurityGroups[0].GroupId' --output text)],assignPublicIp=ENABLED}" --overrides '{"containerOverrides":[{"name":"fontes","command":["sh","-c","timeout -k 60 3h python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte tce_mg"]}]}' --query 'tasks[0].taskArn' --output text
 ```
 
-A data que já entrou inteira termina com `nada_novo`, sem gravar. Para carregar a mesma data outra vez, o comando do job
-leva `--de-novo` depois de `--fonte tce_mg`. O contrato repetido atualiza a linha dele, e nenhuma linha fica em dobro.
-Sem `--avisa-atraso`, a carga à mão não manda o e-mail do arquivo atrasado.
+O que já entrou termina com `nada_novo`, sem gravar. Para gravar a pasta mais nova inteira outra vez, sem comparar, o
+comando do job leva `--de-novo` depois de `--fonte tce_mg`. O contrato repetido atualiza a linha dele, e nenhuma linha
+fica em dobro. Sem `--avisa-atraso`, a carga à mão não manda o e-mail da visita atrasada.
 
 O resumo sai no log, com o perfil `agentes`:
 
@@ -942,8 +964,17 @@ O resumo sai no log, com o perfil `agentes`:
 aws logs tail /ecs/carga-mapa-fontes --profile agentes --region us-east-1 --since 4h --filter-pattern carga_fonte_fechada
 ```
 
-O campo `carga` diz o que aconteceu: `gravada`, `nada_novo`, `sem_download` (o S3 não tem nenhuma pasta da fonte) ou
-`manifesto_incompleto` (há pasta, e nenhuma está inteira). A pasta pulada aparece em `recusados`, com o motivo.
+O campo `carga` diz o que aconteceu:
+
+| `carga` | O que quer dizer |
+|---|---|
+| `gravada` | Havia pasta por carregar. `contratos` diz quantos eram novos ou diferentes, `contratos_iguais` quantos já estavam iguais no banco, e `origens` quais pastas foram lidas. |
+| `nada_novo` | Toda pasta completa já tinha entrado. |
+| `sem_download` | O S3 não tem nenhuma pasta da fonte. |
+| `manifesto_incompleto` | Há pasta, e nenhuma está inteira. |
+| `outra_rodada` | Outra rodada da mesma fonte estava no meio, e esta saiu sem gravar, para nada entrar em dobro. |
+
+A pasta incompleta que é mais nova do que todas as completas aparece em `recusados`, com o motivo.
 
 ### Provar a cadeia até a lista alvo
 
@@ -953,14 +984,15 @@ Depois do envio e da carga, com o perfil `agentes`, sem gravar nada em lugar nen
 ~/.venvs/contato/bin/python -m contato.prova_de_fonte_fechada --fonte tce_mg --pasta ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD>
 ```
 
-O programa confere cinco elos: o arquivo no S3 com o tamanho e o hash do Mac, a rodada da nuvem que gravou aquela data
+O programa confere cinco elos: o arquivo no S3 com o tamanho e o hash do Mac, a rodada da nuvem que terminou aquela data
 no histórico de execução, um contrato do arquivo na tabela `publicacao`, o mesmo contrato explicando a situação do órgão
 num produto do catálogo, e o órgão na lista alvo com esse produto. O código é 0 com a cadeia inteira, e a saída termina
 num JSON com os fatos. O código 1 vem com a frase do elo que faltou.
 
-Sem `--contrato <chave>` o programa escolhe o contrato: ele tenta até 40, primeiro os que entraram na base naquela
-rodada. O que não chega à lista sai em `tentados` com o motivo, e isso é normal, porque o contrato repetido de outra
-fonte e o do órgão que já tem o produto ficam de fora dela.
+Sem `--contrato <chave>` o programa escolhe o contrato: ele tenta até 40 dos que aquela rodada gravou, primeiro os que
+entraram na base nela. O que não chega à lista sai em `tentados` com o motivo, e isso é normal, porque o contrato
+repetido de outra fonte e o do órgão que já tem o produto ficam de fora dela. Quando a rodada gravou poucos contratos e
+nenhum cita um produto do catálogo, `--contrato` segue um que já estava na base e veio igual no arquivo.
 
 ### Ligar
 
@@ -971,11 +1003,15 @@ Depois da prova com um arquivo real, uma PR faz as duas mudanças:
 2. O arquivo `com.bringdata.venda-tce-download.plist` sai de `launchd/desligados/` e vai para `launchd/`.
 
 Os testes que conferem o estado desligado mudam na mesma PR (`tests/test_launchd.py` e
-`tests/test_carga_fonte_fechada.py`). Depois do merge, com a cópia principal do Mac atualizada, a tarefa é instalada:
+`tests/test_carga_fonte_fechada.py`). Depois do merge, com a cópia principal do Mac atualizada, a tarefa é instalada no
+mesmo dia, antes das 19:00. Se nenhuma visita tiver chegado à nuvem, a primeira noite do fluxo manda o e-mail do atraso.
 
 ```bash
 cp launchd/com.bringdata.venda-tce-download.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bringdata.venda-tce-download.plist && launchctl print gui/$(id -u)/com.bringdata.venda-tce-download | head -20
 ```
+
+A primeira visita baixa os cinco anos, perto de 370 MB, porque o estado que está no Mac é o de 11/12/2026, de um formato
+anterior. As visitas seguintes só baixam o que mudar.
 
 Para desligar a tarefa do Mac: `launchctl bootout gui/$(id -u)/com.bringdata.venda-tce-download`.
 
@@ -989,22 +1025,28 @@ aws mwaa-serverless delete-workflow --profile ramon-admin --region us-east-1 --w
 
 ### O que cada aviso quer dizer
 
+Os dois prazos da visita atrasada são uma proposta de 16/12/2026, à espera da decisão do Ramon. Eles moram em
+`contato/fonte_fechada.py`, nas constantes `DIAS_SEM_VISITA_NO_CHAT` (2) e `DIAS_SEM_VISITA_NO_EMAIL` (3).
+
 | O que aconteceu | Por onde chega | O que fazer |
 |---|---|---|
-| O download parou no teste de robô ou na recusa do site | Até 3 linhas no chat do Escritório, em toda resposta, até resolver | O que a própria linha diz. No teste de robô, uma pessoa resolve o quadro na aba parada, e a tarefa continua no dia seguinte. |
-| O download terminou e o envio falhou | Duas linhas no chat do Escritório, com o motivo e o comando | Nada, se for rede: a rodada seguinte tenta de novo. Quando o motivo se repete, rodar o envio à mão e ler o erro. |
-| O último arquivo bom tem 31 dias ou mais | Linhas no chat do Escritório | Deixar o Mac ligado com o Safari aberto e conferir se a tarefa está carregada. |
-| O arquivo do mês não chegou à nuvem até o dia 20 | Um e-mail por fonte e por mês, pela regra `arquivo_atrasado` | O mesmo do item acima. Quando o arquivo subir, a carga do dia 20 seguinte o lê, ou alguém carrega à mão. |
-| A carga parou com erro ou passou de 3 horas | O e-mail do contêiner que parou com erro, pela regra `tarefa_parou_com_erro` | Ler o log com o comando acima e rodar a carga à mão. Ela lê o arquivo inteiro outra vez e atualiza o que já tinha entrado, sem deixar nada em dobro. |
+| A visita parou no teste de robô ou na recusa do site | Até 3 linhas no chat do Escritório, em toda resposta, até resolver | O que a própria linha diz. No teste de robô, uma pessoa resolve o quadro na aba parada, e a tarefa continua no dia seguinte. |
+| O arquivo ou a data da visita não subiu para a nuvem | Duas linhas no chat do Escritório, com o motivo | Nada, se for rede: a rodada seguinte tenta de novo. Quando o motivo se repete, rodar o envio à mão e ler o erro. |
+| A última visita completa ao site tem 2 dias ou mais | Linhas no chat do Escritório | Deixar o Mac ligado com o Safari aberto e conferir se a tarefa está carregada. |
+| A última visita que chegou à nuvem tem 3 dias ou mais | Um e-mail por fonte e por atraso, pela regra `arquivo_atrasado` | O mesmo do item acima. O e-mail traz o motivo, quando o Mac conseguiu contar. |
+| O tribunal não troca o arquivo há semanas, e a visita está em dia | Nenhum aviso | Nada. Quem decide quando o pacote muda é o tribunal. |
+| A carga parou com erro ou passou de 3 horas | O e-mail do contêiner que parou com erro, pela regra `tarefa_parou_com_erro` | Ler o log com o comando acima. A rodada da noite seguinte continua das cidades que faltam, sem deixar nada em dobro, e a carga à mão faz o mesmo na hora. |
 
 ### Pôr outra fonte fechada
 
 São quatro peças, e nenhuma muda o envio, a carga, o aviso ou a prova:
 
 1. A linha da fonte em `FONTES`, em `contato/fonte_fechada.py`, com o nome, a descrição e o leitor.
-2. O programa de download dela, que grava a pasta `dt=<AAAA-MM-DD>` com o `manifesto.json` e chama
-   `envio_de_fonte_fechada.tenta` no fim, e a tarefa do launchd dele.
+2. O programa de download dela e a tarefa do launchd dele. O programa grava a pasta `dt=<AAAA-MM-DD>` só com o que
+   mudou, com o `manifesto.json`, e o `visita.json` com a data da visita. No fim ele chama
+   `envio_de_fonte_fechada.tenta` para a pasta e `tenta_visita` para a data.
 3. O leitor dela, um módulo com `ja_carregado`, `carregar`, `DestinoBanco` e `contrato_no_arquivo`. O `carregar` grava o
-   contrato na `publicacao` com o nome da fonte, e a data da pasta em `progresso_da_leitura_por_data_e_fonte`.
+   contrato na `publicacao` com o nome da fonte, e a data da pasta em `progresso_da_leitura_por_data_e_fonte`. Com
+   `so_o_que_mudou`, ele grava só o registro novo ou diferente do que já está no banco.
 4. O nome dela no padrão da variável `fontes_fechadas`, em `infra/github/agentes.tf`. O `tests/test_fonte_fechada.py`
    reprova quando essa lista e o registro não são iguais.

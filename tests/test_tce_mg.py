@@ -9,6 +9,7 @@ repositório. Um objeto ganhou aspas duplas de propósito, para provar a leitura
 import argparse
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -117,6 +118,37 @@ def test_carrega_pela_operacao_da_lambda_sem_repetir_linha_e_com_o_progresso_por
         assert {linha["numero_sequencial_no_tribunal"]: linha["lido_em"] for linha in depois} == lidos
         assert all(linha["atualizado_em"] >= linha["lido_em"] for linha in depois)
         assert con.execute("SELECT COUNT(*) FROM progresso_da_leitura_por_data_e_fonte").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_o_arquivo_igual_com_outra_data_nao_regrava_nada_e_o_cnpj_novo_do_orgao_regrava_os_contratos_dele(banco_url, tmp_path):
+    """A comparação que a carga da nuvem faz toda noite (so_o_que_mudou), com o recorte do arquivo real."""
+    pasta = tmp_path / "dt=2026-12-20"
+    shutil.copytree(FIXTURE, pasta)
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        with db.escrever(con):  # a cidade pode ter dois órgãos do mesmo tipo, e o contrato fica com o CNPJ de um deles
+            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao) VALUES ('18188243000200', %s, 'prefeitura', 'FILIAL')", (IBGE,))
+        destino = tce_mg.DestinoBanco(con)
+        tce_mg.carregar(str(FIXTURE), destino, diz=lambda *_: None)
+        total = tce_mg.carregar(str(pasta), destino, diz=lambda *_: None, so_o_que_mudou=True)
+        assert {campo: total[campo] for campo in ("contratos", "contratos_iguais", "termos", "termos_iguais", "cidades")} == {
+            "contratos": 0, "contratos_iguais": 5, "termos": 0, "termos_iguais": 2, "cidades": 1}
+        assert {linha[0] for linha in con.execute(f"SELECT data_do_arquivo FROM {tce_mg.TABELA}").fetchall()} == {"2026-12-11"}
+        assert tuple(con.execute("SELECT dia, total_fonte, total_gravado FROM progresso_da_leitura_por_data_e_fonte")
+                     .fetchone()) == ("2026-12-20", 6, 5)
+        _, _, por_chave, _ = _linhas()
+        with db.escrever(con):
+            con.execute("DELETE FROM orgao WHERE tipo = 'prefeitura'")
+        contratos = list(por_chave.values())
+        assert tce_mg.contratos_que_mudaram(con, IBGE, 2026, contratos, tce_mg.cnpjs_do_mapa(con)) == [], (
+            "sem órgão no mapa, fica o gravado")
+        with db.escrever(con):
+            con.execute("INSERT INTO orgao (cnpj, ibge, tipo, razao) VALUES ('18188243000300', %s, 'prefeitura', 'NOVO')", (IBGE,))
+        mudaram = tce_mg.contratos_que_mudaram(con, IBGE, 2026, contratos, tce_mg.cnpjs_do_mapa(con))
+        assert {linha["tipo_do_orgao"] for linha in mudaram} == {"prefeitura"} and len(mudaram) == 4
     finally:
         con.close()
 

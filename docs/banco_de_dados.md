@@ -619,7 +619,7 @@ VALUES ('pncp', '11111111000111-2-000321/2026', 'rpps', 'gestão previdenciária
 | `valor_pago` | REAL | O valor pago declarado | `0` | número sem sinal ou nulo |
 | `cnpj_do_fornecedor` | TEXT | O CNPJ do contratado, só quando o documento é CNPJ | `44420116000155` | 14 caracteres ou nulo |
 | `nome_do_fornecedor` | TEXT | O nome do contratado, só quando ele tem CNPJ | `FUTURE PRODUCOES ARTISTICAS LTDA` | texto ou nulo |
-| `data_do_arquivo` | TEXT | O dia do download (a pasta `dt=`) | `2026-12-11` | obrigatório, data |
+| `data_do_arquivo` | TEXT | O dia do download (a pasta `dt=`) que escreveu a linha pela última vez. Desde 16/12/2026 a carga da nuvem não regrava o contrato que veio igual, e a linha dele fica com a data antiga | `2026-12-11` | obrigatório, data |
 | `publicacao_do_portal_que_corresponde` | TEXT | A `chave_origem` da `publicacao` (fonte `pncp`) que a comparação casou | `18188243000111-2-000022/2026` | texto ou nulo |
 | `resultado_da_comparacao_com_o_portal` | TEXT | O que a comparação achou | `portal_nao_tem` | `portal_tem`, `portal_nao_tem`, `orgao_sem_cnpj`, ou nulo no contrato ainda não comparado |
 | `regra_que_casou` | TEXT | A régua que casou, quando casou | `mesmo_valor` | `mesmo_valor`, `mesmo_objeto` ou nulo |

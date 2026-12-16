@@ -14,9 +14,13 @@ O que acontece:
 5- o manifesto.json sobe por último, do mesmo jeito. Enquanto ele não está lá, a carga da nuvem não lê a pasta.
 Saída: os arquivos em s3://<balde>/bruto/<fonte>/dt=AAAA-MM-DD/ e um dicionário com o que subiu e o que já estava.
 
+O visita.json, com a data da última visita ao site, sobe do mesmo jeito para s3://<balde>/bruto/<fonte>/visita.json
+(envia_visita), sempre no mesmo endereço. A nuvem lê esse arquivo para saber se o Mac parou de entrar no site.
+
 O caminho até o S3 é o programa aws com o perfil agentes, que o Mac já tem e que já grava neste balde. Nenhuma chave
 nova e nenhuma função nova entraram, e a permissão escrita para este passo está em infra/github/agentes.tf. O programa
-de download de cada fonte chama tenta, que não levanta erro: ela devolve o estado que ele guarda, enviado ou pendente.
+de download de cada fonte chama tenta e tenta_visita, que não levantam erro: elas devolvem o estado que ele guarda,
+enviado ou pendente.
 """
 from __future__ import annotations
 
@@ -32,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import fonte_fechada
-from contato.fonte_fechada import MANIFESTO, ManifestoIncompleto
+from contato.fonte_fechada import MANIFESTO, VISITA, ManifestoIncompleto
 
 PERFIL = "agentes"
 REGIAO = "us-east-1"
@@ -114,6 +118,14 @@ def confere_no_disco(pasta: Path) -> list[dict]:
     return [*arquivos, {"nome": MANIFESTO, "bytes": manifesto.stat().st_size, "sha256": sha256_do_arquivo(manifesto)}]
 
 
+def _manda_e_confere(s3: Any, chave: str, arquivo: Path, certo: tuple[int, str]) -> None:
+    """Sobe um arquivo e lê de volta o tamanho e o hash que o S3 guardou."""
+    s3.manda(chave, arquivo, certo[1])
+    guardado = s3.tamanho_e_hash(chave)
+    if guardado != certo:
+        raise EnvioFalhou(f"{arquivo.name} chegou diferente ao S3: {guardado[0]} bytes de {certo[0]}")
+
+
 def envia(fonte: str, pasta: Path, s3: Any, diz: Callable[[str], None] = print) -> dict:
     """Manda o que falta da pasta, com o manifesto.json por último. Devolve o destino, o que subiu e o que já estava."""
     pasta = Path(pasta).expanduser()
@@ -126,37 +138,54 @@ def envia(fonte: str, pasta: Path, s3: Any, diz: Callable[[str], None] = print) 
         if no_s3.get(chave) == arquivo["bytes"] and s3.tamanho_e_hash(chave) == certo:
             ja_estavam.append(arquivo["nome"])
             continue
-        s3.manda(chave, pasta / arquivo["nome"], arquivo["sha256"])
-        guardado = s3.tamanho_e_hash(chave)
-        if guardado != certo:
-            raise EnvioFalhou(f"{arquivo['nome']} chegou diferente ao S3: {guardado[0]} bytes de {arquivo['bytes']}")
+        _manda_e_confere(s3, chave, pasta / arquivo["nome"], certo)
         enviados.append(arquivo["nome"])
         diz(f"{arquivo['nome']} subiu e foi conferido ({arquivo['bytes']} bytes)")
     return {"destino": f"s3://{s3.balde}/{destino.rstrip('/')}", "enviados": enviados, "ja_estavam": ja_estavam}
 
 
-def tenta(fonte: str, pasta: Path, s3: Any = None, diz: Callable[[str], None] = print) -> dict:
-    """O envio para quem chama de dentro de um programa de download: nunca levanta erro de envio, e devolve o estado que
-    o programa guarda. Pendente continua pendente até uma tentativa dar certo."""
-    estado = {"situacao": PENDENTE, "pasta": str(pasta), "motivo": "", "quando": time.strftime("%d/%m/%Y %H:%M:%S")}
+def envia_visita(fonte: str, arquivo: Path, s3: Any) -> str:
+    """Manda o visita.json da fonte e devolve o endereço dele no S3."""
+    chave = fonte_fechada.fonte(fonte).pasta_no_balde() + VISITA
+    _manda_e_confere(s3, chave, arquivo, (arquivo.stat().st_size, sha256_do_arquivo(arquivo)))
+    return f"s3://{s3.balde}/{chave}"
+
+
+def _sem_levantar(faz: Callable[[], dict], pasta: str) -> dict:
+    """O estado que o programa de download guarda: enviado com o que o envio devolveu, ou pendente com o motivo."""
+    estado = {"situacao": PENDENTE, "pasta": pasta, "motivo": "", "quando": time.strftime("%d/%m/%Y %H:%M:%S")}
     try:
-        feito = envia(fonte, pasta, s3 or S3PeloAws(), diz)
+        return {**estado, **faz(), "situacao": ENVIADO}
     except (EnvioFalhou, OSError, ValueError) as erro:  # ManifestoIncompleto é um ValueError
         return {**estado, "motivo": str(erro)[:400]}
-    return {**estado, "situacao": ENVIADO, "destino": feito["destino"], "enviados": len(feito["enviados"]),
-            "ja_estavam": len(feito["ja_estavam"])}
+
+
+def tenta(fonte: str, pasta: Path, s3: Any = None, diz: Callable[[str], None] = print) -> dict:
+    """O envio de uma pasta para quem chama de dentro de um programa de download: nunca levanta erro de envio. Pendente
+    continua pendente até uma tentativa dar certo."""
+    def faz() -> dict:
+        feito = envia(fonte, pasta, s3 or S3PeloAws(), diz)
+        return {"destino": feito["destino"], "enviados": len(feito["enviados"]), "ja_estavam": len(feito["ja_estavam"])}
+    return _sem_levantar(faz, str(pasta))
+
+
+def tenta_visita(fonte: str, arquivo: Path, s3: Any = None) -> dict:
+    """O mesmo que tenta, para o visita.json. A pasta do estado fica vazia, porque não há pasta para mandar de novo."""
+    return _sem_levantar(lambda: {"destino": envia_visita(fonte, arquivo, s3 or S3PeloAws())}, "")
 
 
 def linhas_do_envio_parado(fonte: str, estado: dict) -> list[str]:
-    """As linhas do aviso do chat quando o download está no Mac e não chegou à nuvem. São 2, e cada uma cabe nos 600
-    caracteres que o lembrete do chat mostra, por isso o motivo entra cortado. O motivo inteiro fica no estado."""
-    return [
-        "Aviso do Escritório (outra sessão ignora, e a do Escritório repete em uma linha no bloco de estado de toda "
-        f"resposta, até o aviso sumir): o arquivo da fonte {fonte_fechada.fonte(fonte).descricao} foi baixado em "
-        f"{estado.get('pasta')} e não subiu para a nuvem em {estado.get('quando')} ({str(estado.get('motivo'))[:150]}).",
-        "A tarefa do Mac tenta de novo na próxima rodada, sem baixar nada outra vez. À mão: python -m "
-        f"contato.envio_de_fonte_fechada --fonte {fonte} --pasta {estado.get('pasta')}",
-    ]
+    """As linhas do aviso do chat quando o que está no Mac não chegou à nuvem: o arquivo baixado ou a data da visita.
+    São 2, e cada uma cabe nos 600 caracteres que o lembrete do chat mostra, por isso o motivo entra cortado. O motivo
+    inteiro fica no estado."""
+    nome, pasta = fonte_fechada.fonte(fonte).descricao, estado.get("pasta")
+    parado = (f"o arquivo da fonte {nome} foi baixado em {pasta} e não subiu" if pasta
+              else f"a data da última visita ao site da fonte {nome} não subiu")
+    aviso = ("Aviso do Escritório (outra sessão ignora, e a do Escritório repete em uma linha no bloco de estado de toda "
+             f"resposta, até o aviso sumir): {parado} para a nuvem em {estado.get('quando')} "
+             f"({str(estado.get('motivo'))[:150]}).")
+    a_mao = f" À mão: python -m contato.envio_de_fonte_fechada --fonte {fonte} --pasta {pasta}" if pasta else ""
+    return [aviso, f"A tarefa do Mac tenta de novo na próxima rodada, sem baixar nada outra vez.{a_mao}"]
 
 
 def main(argv: list[str] | None = None) -> int:

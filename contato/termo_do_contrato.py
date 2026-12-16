@@ -20,8 +20,11 @@ O que acontece:
 4- contar só lê: por fonte e por tipo, quantos termos acham o contrato na publicacao, quantos não acham e quantos
    trazem data. A leitura anda em fatias pela chave primária da tabela (contato/contagem_em_fatias.py), para a conta
    caber no tempo da função do banco com a tabela cheia.
+5- que_mudaram também só lê: dos termos que o leitor montou, diz quais são novos ou diferentes dos da tabela, para a
+   carga que confere a fonte todo dia gravar só esses.
 Saída: de gravar, quantos termos foram gravados e quantos contratos foram ligados. De ligar, quantos contratos mudaram.
-De contar, as contagens por fonte e tipo da fatia lida, com `proxima` dizendo onde o pedido seguinte continua.
+De contar, as contagens por fonte e tipo da fatia lida, com `proxima` dizendo onde o pedido seguinte continua. De
+que_mudaram, a lista dos termos a gravar.
 
 Este módulo não sabe o nome de fonte nenhuma. O contrato que nenhum termo cita fica como está, e por isso a conferência
 de prorrogação do Portal (carga_mapa/prorrogacao.py), que escreve as mesmas colunas da publicacao sem passar por aqui,
@@ -81,6 +84,8 @@ _LIGAR = (
     "AND (p.fim_da_vigencia_nos_aditivos IS DISTINCT FROM r.fim OR p.aditivos IS DISTINCT FROM r.aditivos "
     "OR p.rescindido IS DISTINCT FROM r.rescindido OR p.rescindido_em IS DISTINCT FROM r.rescindido_em)"
 )
+_DOS_CONTRATOS = (f"SELECT {', '.join(CAMPOS)} FROM {TABELA} "
+                  "WHERE fonte = %s AND chave_origem_do_contrato = ANY(%s)")
 _SEM_CONTRATO_NO_PEDIDO = (
     "SELECT COUNT(*) AS total FROM unnest(%s::text[], %s::text[]) AS pedido (fonte, contrato) "
     "WHERE NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.fonte = pedido.fonte AND p.chave_origem = pedido.contrato)"
@@ -159,6 +164,23 @@ def conferir(termos: Any) -> list[dict]:
         linha = _conferir(numero, item)
         linhas[(linha["fonte"], linha["tipo"], linha["chave_origem"])] = linha
     return list(linhas.values())
+
+
+def que_mudaram(con: db.Conexao, fonte: str, termos: Sequence[Mapping]) -> list[Mapping]:
+    """Dos termos de uma fonte, os que ainda não estão na tabela ou que estão diferentes nela, na ordem em que vieram. Os
+    da tabela são procurados pelo contrato, e por isso o termo que trocou de contrato também sai aqui."""
+    contratos = sorted({termo["chave_origem_do_contrato"] for termo in termos})
+    if not contratos:
+        return []
+    na_tabela = {(linha["tipo"], linha["chave_origem"]): linha
+                 for linha in con.execute(_DOS_CONTRATOS, (fonte, contratos)).fetchall()}
+    saida = []
+    for numero, termo in enumerate(termos, start=1):
+        novo = _conferir(numero, termo)
+        gravado = na_tabela.get((novo["tipo"], novo["chave_origem"]))
+        if gravado is None or any(novo[campo] != gravado[campo] for campo in CAMPOS):
+            saida.append(termo)
+    return saida
 
 
 def ligar(cursor: Any, fonte: str, contratos: Sequence[str], agora: str) -> int:
