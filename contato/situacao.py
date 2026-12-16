@@ -389,15 +389,33 @@ _MARCADA = f"""FROM contrato_potencial m
 # Quem assina pela prefeitura: os dois tipos de fundo do mapa, e a secretaria e o fundo que o mapa guarda como "outro".
 _CONTA_PARA_A_PREFEITURA = (r"(a.tipo IN ('fundo_saude', 'fundo_assistencia') "
                             r"OR (a.tipo = 'outro' AND a.razao ~* '\m(SECRETARIA|FUNDO)\M'))")
+_PREFEITURA_DA_CIDADE = ("JOIN orgao prefeitura ON prefeitura.ibge = a.ibge AND prefeitura.tipo = 'prefeitura' "
+                         "AND prefeitura.cnpj <> a.cnpj")
 # As duas junções ficam separadas, cada uma por igualdade, para o banco usar o índice do CNPJ nas duas.
 _EVIDENCIA = f"""SELECT {_COLUNAS.format(dono="a")} {_MARCADA}
     JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = a.tipo
     WHERE {_ENTRA}{{filtro_do_orgao}}
   UNION ALL
   SELECT {_COLUNAS.format(dono="prefeitura")} {_MARCADA}
-    JOIN orgao prefeitura ON prefeitura.ibge = a.ibge AND prefeitura.tipo = 'prefeitura' AND prefeitura.cnpj <> a.cnpj
+    {_PREFEITURA_DA_CIDADE}
     JOIN par ON par.produto = m.produto AND par.tipo_de_orgao = 'prefeitura'
     WHERE {_ENTRA} AND {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
+# Os dois comandos pequenos que rodam antes da evidência quando o pedido diz os órgãos (16/12/2026): quem assina por
+# eles, com o tipo de órgão em que o contrato conta, e as marcas das publicações de quem assina. A lista das marcas
+# entra no corte da evidência (_cortes). Sem ela, o banco não tinha como saber que o órgão tem poucas marcas e abria a
+# publicação de todas as marcas do país, uma a uma, para ficar com as dele: na nuvem, um órgão e um produto liam perto
+# de 22 mil páginas do disco e levavam 14 segundos. Os dois comandos usam as mesmas peças da evidência (a junção com a
+# prefeitura e quem conta para ela), para a lista nunca perder uma marca que a evidência aceita. A lista leva a chave
+# sem a fonte: a mesma chave em duas fontes só deixa passar uma linha a mais, que o corte do órgão tira.
+_QUEM_ASSINA = f"""SELECT a.cnpj, a.tipo AS conta_como FROM orgao a WHERE TRUE{{filtro_do_orgao}}
+  UNION ALL
+  SELECT a.cnpj, prefeitura.tipo FROM orgao a
+    {_PREFEITURA_DA_CIDADE}
+    WHERE {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
+_MARCAS_DE_QUEM_ASSINA = """SELECT DISTINCT m.chave_origem FROM contrato_potencial m
+  JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
+  WHERE p.cnpj_orgao = ANY(%(assinam)s) AND m.produto = ANY(%(vendidos)s)"""
+_DA_PAGINA = " AND {dono}.cnpj = ANY(%(cnpjs)s)"  # a condição dos órgãos da página, no formato que _cortes recebe
 # O par de cópias conta como um contrato só (15/12/2026). Das cópias ligadas que entram na evidência do mesmo órgão e
 # produto fica a de menor chave (fonte, chave_origem), e as outras saem. A linha sem cópia passa direto. A cópia que
 # não entra na evidência (sem marca do produto, lida como fora, de órgão sem CNPJ) não tira a outra da conta.
@@ -452,7 +470,7 @@ _CONTRATOS_POR_FONTE = f"""WITH {_PAR}, {_SEM_REPETIR}
   FROM evidencia WHERE etapa = 'contrato' GROUP BY fonte, ordem_do_documento ORDER BY fonte, ordem_do_documento"""
 # A lista dos órgãos com potencial lê em duas consultas separadas, e nunca numa junção com LIMIT: uma página de órgãos
 # pela ordem do CNPJ, com a mesma junção com o município que a consulta da situação usa, e a melhor ordem de cada par
-# de órgão e produto só dos órgãos da página, com o mesmo corte por CNPJ que a consulta já usa para as evidências.
+# de órgão e produto só dos órgãos da página, com os mesmos cortes que a consulta usa para as evidências (_cortes).
 _ORGAOS_DA_PAGINA = """SELECT o.cnpj, o.razao, o.tipo, mu.nome AS municipio, mu.uf
   FROM orgao o
   JOIN municipio mu ON mu.ibge = o.ibge
@@ -549,6 +567,30 @@ def _valores(agora: str, hoje: dt.date, pares: list[tuple[str, str]]) -> dict:
             "produtos": [produto for produto, _ in pares], "tipos": [tipo for _, tipo in pares]}
 
 
+def _cortes(con: db.Conexao, valores: dict, dos_orgaos: str) -> tuple[dict, dict]:
+    """Os dois cortes da evidência, o de quem assina e o da prefeitura, com os valores do comando que os usa.
+
+    Entrada: dos_orgaos é a condição que diz os órgãos do pedido, com {dono} no lugar de quem recebe a linha, e vem
+    vazia quando o pedido é do mapa inteiro. O que acontece: com a condição, a função lê a lista das marcas de quem
+    assina por esses órgãos, só dos produtos vendidos ao tipo deles, e põe a lista nos dois cortes. O segundo comando
+    do mesmo pedido usa a lista que o primeiro já leu, porque os órgãos da página saem dos órgãos do pedido. A lista só
+    tira linha que a condição dos órgãos e os pares de produto e tipo já tirariam, e por isso a resposta não muda."""
+    do_produto = " AND m.produto = %(produto)s" if "produto" in valores else ""
+    do_orgao, da_prefeitura = dos_orgaos.format(dono="a"), dos_orgaos.format(dono="prefeitura")
+    if dos_orgaos and "marcas" not in valores:
+        assinam = con.execute(_QUEM_ASSINA.format(filtro_do_orgao=do_orgao, filtro_da_prefeitura=da_prefeitura),
+                              valores).fetchall()
+        conta_como = {orgao["conta_como"] for orgao in assinam}
+        vendidos = {produto for produto, tipo in zip(valores["produtos"], valores["tipos"])
+                    if tipo in conta_como and valores.get("produto") in (None, produto)}
+        marcas = con.execute(_MARCAS_DE_QUEM_ASSINA, {"assinam": sorted({orgao["cnpj"] for orgao in assinam}),
+                                                      "vendidos": sorted(vendidos)}).fetchall()
+        valores = {**valores, "marcas": sorted(marca["chave_origem"] for marca in marcas)}
+    das_marcas = " AND m.chave_origem = ANY(%(marcas)s)" if "marcas" in valores else ""
+    return {"filtro_do_orgao": do_produto + do_orgao + das_marcas,
+            "filtro_da_prefeitura": do_produto + da_prefeitura + das_marcas}, valores
+
+
 def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_de_orgao: Any = None, cnpj: Any = None,
               ibge: Any = None, uf: Any = None, prioridade_baixa: Any = None, depois_de: Any = None,
               limite: Any = None, *, agora: str | None = None, pares: list[tuple[str, str]] | None = None) -> dict:
@@ -580,8 +622,8 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
 
     valores = {**_valores(agora, hoje, pares_vendidos() if pares is None else pares), "depois_cnpj": depois_cnpj,
                "depois_produto": depois_produto, "limite": limite + 1}
-    filtro, do_orgao, da_prefeitura = "", "", ""
-    for nome, valor, coluna, na_evidencia in (("produto", produto, "par.produto", "m.produto"),
+    filtro, dos_orgaos = "", ""
+    for nome, valor, coluna, na_evidencia in (("produto", produto, "par.produto", None),  # _cortes põe o do produto
                                               ("tipo_de_orgao", tipo_de_orgao, "o.tipo", None),
                                               ("cnpj", cnpj, "o.cnpj", "{dono}.cnpj"),
                                               ("ibge", ibge, "o.ibge", "{dono}.ibge"), ("uf", uf, "mu.uf", None)):
@@ -590,8 +632,7 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
         valores[nome] = valor
         filtro += f" AND {coluna} = %({nome})s"
         if na_evidencia:  # o mesmo corte dentro da evidência, para o banco não somar a base inteira
-            do_orgao += f" AND {na_evidencia.format(dono='a')} = %({nome})s"
-            da_prefeitura += f" AND {na_evidencia.format(dono='prefeitura')} = %({nome})s"
+            dos_orgaos += f" AND {na_evidencia} = %({nome})s"
     if situacao in _COM_EVIDENCIA.values():
         valores["ordem"] = next(ordem for ordem, nome in _COM_EVIDENCIA.items() if nome == situacao)
         filtro += " AND melhor.ordem = %(ordem)s"
@@ -600,8 +641,8 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     if prioridade_baixa is not None:
         filtro += " AND COALESCE(melhor.de_prioridade_baixa, 0) " + ("> 0" if prioridade_baixa else "= 0")
 
-    lidas = con.execute(_LINHAS.format(filtro=filtro, filtro_do_orgao=do_orgao, filtro_da_prefeitura=da_prefeitura),
-                        valores).fetchall()
+    cortes, valores = _cortes(con, valores, dos_orgaos)
+    lidas = con.execute(_LINHAS.format(filtro=filtro, **cortes), valores).fetchall()
     pagina = lidas[:limite]
     evidencias: dict[tuple[str, str], list[dict]] = {}
     criterios: dict[tuple[str, str], list[dict]] = {}
@@ -609,12 +650,8 @@ def consultar(con: db.Conexao, produto: Any = None, situacao: Any = None, tipo_d
     cnpjs = sorted({linha["cnpj"] for linha in pagina
                     if linha["evidencias"] or linha["de_prioridade_baixa"] or linha["em_duvida"]})
     if cnpjs:
-        corte = " AND {dono}.cnpj = ANY(%(cnpjs)s)"
-        achadas = con.execute(
-            _EVIDENCIAS.format(filtro_do_orgao=corte.format(dono="a"),
-                               filtro_da_prefeitura=corte.format(dono="prefeitura")),
-            {**valores, "cnpjs": cnpjs, "por_linha": EVIDENCIAS_POR_LINHA}).fetchall()
-        for achada in achadas:
+        cortes, valores = _cortes(con, {**valores, "cnpjs": cnpjs, "por_linha": EVIDENCIAS_POR_LINHA}, _DA_PAGINA)
+        for achada in con.execute(_EVIDENCIAS.format(**cortes), valores).fetchall():
             item = {campo: achada[campo] for campo in _CAMPOS_DA_EVIDENCIA}
             chave = (achada["cnpj_do_orgao"], achada["produto"])
             do_contrato = _COM_EVIDENCIA.get(achada["ordem_do_documento"])
@@ -682,11 +719,9 @@ def orgaos_com_potencial(con: db.Conexao, depois_de: Any = None, limite: Any = N
     pagina = lidos[:limite]
     melhor: dict[tuple[str, str], Any] = {}
     if pagina:
-        corte = " AND {dono}.cnpj = ANY(%(cnpjs)s)"
-        consulta = _MELHOR_DOS_ORGAOS.format(filtro_do_orgao=corte.format(dono="a"),
-                                             filtro_da_prefeitura=corte.format(dono="prefeitura"))
-        for achado in con.execute(consulta, {**_valores(agora, hoje, pares),
-                                             "cnpjs": [orgao["cnpj"] for orgao in pagina]}).fetchall():
+        cortes, valores = _cortes(con, {**_valores(agora, hoje, pares), "cnpjs": [orgao["cnpj"] for orgao in pagina]},
+                                  _DA_PAGINA)
+        for achado in con.execute(_MELHOR_DOS_ORGAOS.format(**cortes), valores).fetchall():
             melhor[(achado["cnpj_do_orgao"], achado["produto"])] = achado
     orgaos = []
     for orgao in pagina:
