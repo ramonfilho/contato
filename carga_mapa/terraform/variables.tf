@@ -282,26 +282,26 @@ variable "limite_comparacao_tce_mg" {
   }
 }
 
-variable "dia_tce_mg" {
-  description = "O dia do mês da carga mensal dos contratos do Tribunal de Contas de Minas (o fluxo tcemg). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de cada órgão."
+variable "dia_fontes_fechadas" {
+  description = "O dia do mês da carga das fontes fechadas, as que só abrem pelo navegador e que o Mac baixa e envia (contato/fonte_fechada.py). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de cada órgão."
   type        = number
   default     = 20
 }
 
-variable "hora_tce_mg_utc" {
-  description = "A hora UTC da carga mensal dos contratos do Tribunal. 15 é meio-dia em Brasília, depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40."
+variable "hora_fontes_fechadas_utc" {
+  description = "A hora UTC da carga das fontes fechadas. 15 é meio-dia em Brasília, depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40."
   type        = number
   default     = 15
 }
 
-variable "teto_tce_mg_horas" {
-  description = "O tempo máximo, em horas, do comando da carga mensal dos contratos do Tribunal. Passou disso, o timeout para o comando com o código 124, e o contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro. As 3 horas são um teto, e não uma medida: a carga no contêiner ainda não rodou, e a primeira rodada vai dizer o tempo real no log."
+variable "teto_fontes_fechadas_horas" {
+  description = "O tempo máximo, em horas, do comando da carga das fontes fechadas. Passou disso, o timeout para o comando com o código 124, e o contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro. As 3 horas são um teto, e não uma medida: a carga no contêiner ainda não rodou, e a primeira rodada vai dizer o tempo real no log."
   type        = number
   default     = 3
 }
 
-variable "fluxo_tce_mg_ligado" {
-  description = "Cria o fluxo tcemg do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), a carga mensal dos contratos do Tribunal no dia var.dia_tce_mg. Fica desligado até o papel github-publica-captacao poder criar fluxo: em 12/12/2026 o serviço conferiu o airflow-serverless:CreateWorkflow em workflow/*, a política escrita de infra/github/main.tf só libera workflow/carga-mapa-*, e as publicações das PRs 98 e 100 pararam no terraform apply. O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
+variable "fluxo_fontes_fechadas_ligado" {
+  description = "Cria o fluxo carga-mapa-fontes-fechadas do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), que no dia var.dia_fontes_fechadas carrega o arquivo que o Mac enviou e avisa por e-mail quando o arquivo do mês não chegou. Fica desligado até a prova com um arquivo real enviado pelo Mac. Ligar é trocar este padrão para true numa PR: a permissão de criar o fluxo já está no papel da publicação (CriaFluxoDoAirflow, em infra/github/main.tf). O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
   type        = bool
   default     = false
 }

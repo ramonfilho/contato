@@ -18,6 +18,7 @@ PLISTS = sorted((RAIZ / "launchd").glob("*.plist"))
 DESLIGADOS = sorted((RAIZ / "launchd" / "desligados").glob("*.plist"))
 TODOS = PLISTS + DESLIGADOS
 BATIMENTO = RAIZ / "launchd" / "desligados" / "com.bringdata.venda-batimento.plist"
+TCE = RAIZ / "launchd" / "desligados" / "com.bringdata.venda-tce-download.plist"
 ROTULO = re.compile(r"^com\.bringdata\.(?P<instancia>venda|partido)-(?P<nome>[a-z0-9]+(-[a-z0-9]+)*)$")
 VARIAVEIS_SEM_SEGREDO = {"HOME", "CONTATO_JOB", "CONTATO_INSTANCIA", "CONTATO_REPO", "CONTATO_VENV", "CONTATO_LIMITE_S"}
 
@@ -38,6 +39,17 @@ def test_o_batimento_roda_a_rodada_vazia_todo_dia_as_0650():
     assert plist["StartCalendarInterval"] == {"Hour": 6, "Minute": 50}
     assert plist["EnvironmentVariables"]["CONTATO_JOB"] == "vazio"
     assert plist["EnvironmentVariables"]["CONTATO_INSTANCIA"] == "venda"
+
+
+def test_o_download_da_fonte_fechada_esta_pronto_desligado_e_tenta_quatro_vezes_por_dia():
+    """Com o Mac desligado na hora, o launchd perde a rodada, e a hora seguinte do mesmo dia tenta de novo. O arquivo
+    fica em launchd/desligados/ até o envio ser provado na nuvem. O limite cabe entre uma rodada e a seguinte e abaixo
+    dos 120 minutos em que o scripts/rodada.sh joga a trava fora."""
+    assert TCE in DESLIGADOS and TCE.name not in {p.name for p in PLISTS}
+    plist = _le(TCE)
+    assert [(h["Hour"], h["Minute"]) for h in plist["StartCalendarInterval"]] == [(10, 0), (13, 0), (16, 0), (19, 0)]
+    assert plist["EnvironmentVariables"]["CONTATO_JOB"] == "tce_download"
+    assert 2400 < int(plist["EnvironmentVariables"]["CONTATO_LIMITE_S"]) < 120 * 60
 
 
 @pytest.mark.parametrize("caminho", TODOS, ids=lambda c: c.name)
@@ -74,7 +86,8 @@ def test_o_job_existe_e_nenhuma_variavel_e_segredo(caminho):
 def test_agenda_sessao_e_pasta_dos_logs(caminho):
     plist = _le(caminho)
     agenda = plist["StartCalendarInterval"]
-    assert 0 <= agenda["Hour"] <= 23 and 0 <= agenda["Minute"] <= 59
+    horas = agenda if isinstance(agenda, list) else [agenda]  # o launchd aceita uma hora ou uma lista de horas
+    assert horas and all(0 <= h["Hour"] <= 23 and 0 <= h["Minute"] <= 59 for h in horas)
     assert plist["RunAtLoad"] is False
     assert plist["LimitLoadToSessionType"] == "Aqua"
     instancia = plist["EnvironmentVariables"]["CONTATO_INSTANCIA"]

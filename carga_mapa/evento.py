@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 FONTE = "bringdata.carga_mapa"
 TIPO = "compra.aberta"
 TIPO_LEITURA_INCOMPLETA = "leitura.incompleta"  # o dia que a releitura não fechou, que vira e-mail pelo tópico de alerta
+TIPO_ARQUIVO_ATRASADO = "arquivo.atrasado"  # o arquivo do mês de uma fonte fechada que não chegou, que vira um e-mail
 LOTE = 10
 BRASILIA = timezone(timedelta(hours=-3))  # o Brasil não tem horário de verão desde 2019, e o PNCP grava a hora de Brasília sem fuso
 
@@ -101,11 +102,21 @@ def publicar(cliente_eventos, lista: list[dict]) -> dict:
     return {"enviados": enviados, "falhas": falhas}
 
 
-def entrada_leitura_incompleta(barramento: str, detalhe_do_alerta: dict) -> dict:
-    """A entrada do PutEvents do alerta de leitura incompleta. A regra do barramento manda o texto ao tópico de alerta."""
+def _entrada_do_alerta(barramento: str, tipo: str, detalhe_do_alerta: dict) -> dict:
+    """A entrada do PutEvents de um alerta. A regra do barramento com este tipo manda o texto ao tópico de alerta."""
     return {
         "EventBusName": barramento,
         "Source": FONTE,
-        "DetailType": TIPO_LEITURA_INCOMPLETA,
+        "DetailType": tipo,
         "Detail": json.dumps(detalhe_do_alerta, ensure_ascii=False),
     }
+
+
+def entrada_leitura_incompleta(barramento: str, detalhe_do_alerta: dict) -> dict:
+    """O alerta do dia do Portal que continua incompleto no banco."""
+    return _entrada_do_alerta(barramento, TIPO_LEITURA_INCOMPLETA, detalhe_do_alerta)
+
+
+def entrada_arquivo_atrasado(barramento: str, detalhe_do_alerta: dict) -> dict:
+    """O alerta do arquivo do mês de uma fonte fechada que não chegou ao S3 (contato/jobs/carga_fonte_fechada.py)."""
+    return _entrada_do_alerta(barramento, TIPO_ARQUIVO_ATRASADO, detalhe_do_alerta)

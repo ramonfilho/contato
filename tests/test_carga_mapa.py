@@ -887,14 +887,15 @@ def _blocos_do_alerta() -> dict[str, str]:
     return blocos
 
 
-def test_alerta_manda_email_pelo_sns_a_partir_de_quatro_regras():
+def test_alerta_manda_email_pelo_sns_a_partir_de_cinco_regras():
     blocos = _blocos_do_alerta()
     regras = sorted(nome.split(".")[1] for nome in blocos if nome.startswith("aws_cloudwatch_event_rule."))
-    assert regras == ["fluxo_falhou", "glue_da_receita_falhou", "leitura_incompleta", "tarefa_parou_com_erro"]
+    assert regras == ["arquivo_atrasado", "fluxo_falhou", "glue_da_receita_falhou", "leitura_incompleta",
+                      "tarefa_parou_com_erro"]
     for regra in regras:
         alvo = blocos[f"aws_cloudwatch_event_target.{regra}"]
-        if regra == "leitura_incompleta":
-            # o evento do laço sai no barramento da captação, então a regra e o alvo ficam nele
+        if regra in ("arquivo_atrasado", "leitura_incompleta"):
+            # o evento do laço e o da carga das fontes fechadas saem no barramento da captação, e a regra fica nele
             assert "event_bus_name = aws_cloudwatch_event_bus.captacao.name" in blocos[f"aws_cloudwatch_event_rule.{regra}"]
             assert "event_bus_name = aws_cloudwatch_event_bus.captacao.name" in alvo
         else:

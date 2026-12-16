@@ -20,7 +20,7 @@ def _depois_de(marca: str) -> str:
 
 def _declaracoes() -> dict[str, str]:
     """Cada declaração da política, pelo nome dela (o Sid)."""
-    bloco = _depois_de('resource "aws_iam_policy" "agentes_modelo_de_linguagem"')
+    bloco = _depois_de('resource "aws_iam_policy" "agentes_modelo_de_linguagem"').split("\n}\n", 1)[0]
     pedacos = re.split(r'Sid\s*=\s*"', bloco)[1:]
     return {pedaco.split('"', 1)[0]: pedaco for pedaco in pedacos}
 

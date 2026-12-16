@@ -71,7 +71,7 @@ def test_o_topico_do_alerta_aceita_a_publicacao_dos_alarmes_desta_conta():
     politica = re.search(r'data "aws_iam_policy_document" "alerta" \{(.+?)\n\}', tf, re.DOTALL).group(1)
     assert 'identifiers = ["cloudwatch.amazonaws.com"]' in politica
     assert "alarm:${var.prefixo}-*" in politica and "${local.conta}" in politica
-    assert 'identifiers = ["events.amazonaws.com"]' in politica  # as quatro regras continuam publicando
+    assert 'identifiers = ["events.amazonaws.com"]' in politica  # as regras continuam publicando
 
 
 def test_a_publicacao_monta_a_imagem_das_fontes_prova_que_ela_sobe_e_confere_a_tarefa():
