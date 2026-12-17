@@ -1,31 +1,30 @@
-"""O aviso do arquivo novo de uma fonte fechada, no chat do Escritório (17/12/2026).
+"""A conferência da carga de uma fonte fechada quando o arquivo do tribunal muda, e o aviso só se ela falhar (17/12/2026).
 
-    python -m contato.aviso_do_arquivo_novo --fonte tce_mg            mostra o aviso aberto
-    python -m contato.aviso_do_arquivo_novo --fonte tce_mg --fecha    fecha o aviso, depois de conferir a carga
+    python -m contato.aviso_do_arquivo_novo --fonte tce_mg            mostra a conferência e o aviso abertos
+    python -m contato.aviso_do_arquivo_novo --fonte tce_mg --fecha    fecha o aviso de falha, depois de tratar a carga
 
-Palavras do Ramon em 17/12/2026: "garanta que o aviso do mac se a rotina não rodar apareça, de forma que nos lembre de
-verificar se a execução foi bem sucedida ou não quando o arquivo deles for atualizado."
+Palavras do Ramon em 17/12/2026: "Que porra é essa de aviso? Falando toda hora que o Mac baixou e precisa de conferência?
+A conferência tem que ser feita por uma própria LLM ou agente do sistema, porque humano não vai conferir isso aí todo dia
+não. O aviso é só se falhar, não que precise de conferência."
 
 Entrada: o nome da fonte (contato/fonte_fechada.py), a data da pasta dt= que o Mac baixou, o arquivo de avisos que o
 lembrete do chat lê (~/.claude/avisos/ativos.json) e o carga.json que a carga da nuvem grava em bruto/<fonte>/carga.json.
 O que acontece:
 1- abre: quando a visita do Mac acha um pacote que mudou e o baixa, o programa de download da fonte chama abre com a data
-   da pasta. A entrada <fonte>_arquivo_novo nasce no arquivo de avisos e diz que o arquivo mudou, a data, e que a carga
-   das 21:00 precisa de conferência.
-2- confere: em cada rodada do Mac, com o aviso aberto e ainda sem a carga gravada, o programa lê o carga.json pelo
-   programa aws, com o perfil agentes, que já lê e grava em bruto/<fonte>/ (infra/github/agentes.tf). Nenhuma permissão
-   nova entrou. O aviso troca para o resultado da pasta:
-   - carga_gravada, com os contratos novos e mudados;
-   - carga_falhou, com o erro, e a nuvem também manda o e-mail pela regra do atraso (carga_mapa/terraform/alerta.tf);
+   da pasta. Nasce uma pendência de conferência no arquivo conferencia_ativos.json, ao lado do arquivo de avisos, que o
+   lembrete do chat não lê. O chat não recebe linha nenhuma.
+2- confere: em cada rodada do Mac, o programa lê o carga.json pelo programa aws, com o perfil agentes, que já lê e grava em
+   bruto/<fonte>/ (infra/github/agentes.tf). Nenhuma permissão nova entrou. O resultado da pasta decide:
+   - carga_gravada: a pendência sai e fica silêncio, sem linha no chat;
+   - carga_falhou, com o erro (a nuvem também manda o e-mail pela regra do atraso, carga_mapa/terraform/alerta.tf);
    - carga_nao_rodou, quando a noite do envio passou e o carga.json não tem a pasta. É o caso do fluxo desligado, do
      contêiner que não subiu e do carga.json que a nuvem não conseguiu gravar.
-   Enquanto a pasta não sobe, o aviso diz isso, e enquanto a noite do envio não passa, ele diz que a carga é desta noite.
-3- fecha: o aviso só sai do arquivo pelo comando --fecha. A carga gravada também fica no aviso até alguém fechar, porque
-   o aviso é o lembrete de conferir a lista alvo. A pasta nova com o aviso ainda aberto toma o lugar dele e guarda, numa
-   frase, o que o aviso anterior dizia.
-Saída: a entrada no arquivo de avisos, com uma linha no campo parada, que o lembrete do chat mostra como está (o
-lembrete mostra no máximo 3 linhas de todos os avisos juntos, na ordem das chaves, e corta cada uma em 600 caracteres).
-Nenhum modelo de linguagem é chamado, e nada aqui escreve na nuvem.
+   Nos dois últimos, a linha <fonte>_arquivo_novo nasce em ativos.json dizendo o que falhou e o dia, e a pendência sai.
+   Enquanto a pasta não sobe ou a noite do envio não passa, nada aparece.
+3- fecha: a linha de falha só sai do arquivo de avisos pelo comando --fecha.
+Saída: a linha de falha no arquivo de avisos, com uma linha no campo parada (o lembrete mostra no máximo 3 linhas de todos
+os avisos juntos, na ordem das chaves, e corta cada uma em 600 caracteres). Nenhum modelo de linguagem é chamado, e nada
+aqui escreve na nuvem.
 """
 from __future__ import annotations
 
@@ -51,6 +50,11 @@ LINHA_MAX = 600  # o lembrete do chat (~/.claude/hooks/lembrete_turno.py) corta 
 
 def chave(fonte: str) -> str:
     return f"{fonte}_arquivo_novo"
+
+
+def conferencia(caminho: Path) -> Path:
+    """O arquivo das pendências de conferência, ao lado do arquivo de avisos e fora da leitura do lembrete do chat."""
+    return caminho.with_name("conferencia_" + caminho.name)
 
 
 def comando_de_fechar(fonte: str) -> str:
@@ -96,43 +100,31 @@ def _contratos(carga: dict) -> str:
 
 
 def linhas(entrada: dict) -> list[str]:
-    """O aviso numa linha só, com o estado da pasta e o comando que fecha o aviso. O lembrete do chat mostra no máximo 3
-    linhas de todos os avisos juntos, na ordem das chaves, e esta chave vem antes da <fonte>_download: com uma linha
+    """A linha de falha, só para os estados carga_falhou e carga_nao_rodou, com o comando que fecha o aviso. O lembrete do
+    chat mostra no máximo 3 linhas de todos os avisos juntos, na ordem das chaves, e esta chave vem antes da <fonte>_download: com uma linha
     aqui, o aviso da visita parada ou atrasada continua com as 2 linhas dele (só a terceira linha do teste de robô, a que
-    diz que a tarefa continua sozinha, fica de fora). Os trechos que variam (o erro, a leitura e o aviso anterior) entram
+    diz que a tarefa continua sozinha, fica de fora). Os trechos que variam (o erro e o aviso anterior) entram
     cortados para a linha caber nos 600 caracteres."""
     nome = fonte_fechada.fonte(entrada["fonte"]).descricao
     data, carga = _por_extenso(entrada["dia"]), entrada.get("carga") or {}
     estado = entrada.get("estado")
-    if estado == ESPERANDO_ENVIO:
-        texto = (f"o arquivo da fonte {nome} mudou no site, e o Mac baixou a pasta de {data}, que ainda não subiu para a "
-                 "nuvem.")
-    elif estado == GRAVADA:
-        texto = (f"o arquivo da fonte {nome} que mudou em {data} entrou na carga da nuvem de "
-                 f"{_por_extenso(carga.get('quando'))}, com {_contratos(carga)}. Conferir a lista alvo.")
-    elif estado == FALHOU:
+    if estado == FALHOU:
         texto = (f"a carga da nuvem de {_por_extenso(carga.get('quando'))} falhou com o arquivo da fonte {nome} que mudou "
                  f"em {data} ({' '.join(str(carga.get('erro') or '').split())[:80]}). O e-mail do alarme também saiu, e o "
                  "log fica na tarefa carga-mapa-fontes.")
-    elif estado == NAO_RODOU:
+    else:
         ultima = carga.get("ultima")
         texto = (f"a carga das 21:00 não gravou o arquivo da fonte {nome} que mudou em {data}, e a última carga da nuvem "
                  f"foi {_por_extenso(ultima) if ultima else 'nenhuma'}. Conferir fluxo_fontes_fechadas_ligado e o log da "
                  "tarefa carga-mapa-fontes.")
-    else:
-        texto = (f"o arquivo da fonte {nome} mudou no site, e o Mac baixou e enviou a pasta de {data}. A carga das "
-                 "21:00 de hoje precisa de conferência, e o resultado aparece aqui na rodada seguinte do Mac.")
-    if entrada.get("leitura"):
-        texto += f" A leitura do resultado falhou ({entrada['leitura'][:60]})."
     linha = f"{ABRE}{texto} Fecha com: {comando_de_fechar(entrada['fonte'])}."
     anterior = f" Antes deste, {entrada['anterior']}" if entrada.get("anterior") else ""
     return [linha + anterior if len(linha + anterior) <= LINHA_MAX else linha]
 
 
 def _resumo(entrada: dict) -> str:
-    """Uma frase do aviso que sai do lugar, para a pasta nova guardar."""
-    return (f"o aviso da pasta de {_por_extenso(entrada.get('dia'))} ficou aberto em {entrada.get('estado')}"
-            + (f" ({_contratos(entrada['carga'])})" if entrada.get("estado") == GRAVADA else "") + ".")
+    """Uma frase da pendência que sai do lugar, para a pasta nova guardar."""
+    return f"a conferência da pasta de {_por_extenso(entrada.get('dia'))} estava em {entrada.get('estado')}."
 
 
 def _poe(tudo: dict, entrada: dict) -> dict:
@@ -142,9 +134,9 @@ def _poe(tudo: dict, entrada: dict) -> dict:
 
 
 def abre(fonte: str, dia: str, caminho: Path | None = None) -> dict:
-    """O aviso do arquivo novo, na hora em que o Mac fecha a pasta dt= de um pacote que mudou. O aviso da mesma pasta não
-    nasce de novo."""
-    caminho = caminho or AVISOS
+    """A pendência de conferência da pasta dt= de um pacote que mudou, na hora em que o Mac a fecha. Nada aparece no chat.
+    A mesma pasta não abre a pendência de novo."""
+    caminho = conferencia(caminho or AVISOS)
     fonte_fechada.fonte(fonte)
     tudo = _le(caminho)
     antes = tudo["avisos"].get(chave(fonte))
@@ -153,21 +145,23 @@ def abre(fonte: str, dia: str, caminho: Path | None = None) -> dict:
     entrada = {"fonte": fonte, "dia": dia, "pasta": f"dt={dia}", "estado": ESPERANDO_ENVIO, "baixado_em": agora_txt(),
                "enviado_em": None, "carga": None, "anterior": _resumo(antes) if isinstance(antes, dict) else "",
                "fecha_com": comando_de_fechar(fonte), "origem": "contato/aviso_do_arquivo_novo.py"}
-    _poe(tudo, entrada)
+    tudo["avisos"][chave(fonte)] = entrada
     _grava(caminho, tudo)
     return entrada
 
 
 def confere(fonte: str, hoje: dt.date, s3: Any, pendentes: Sequence[str] = (), caminho: Path | None = None) -> dict | None:
-    """Troca o aviso aberto pelo resultado da carga, lido do carga.json. Devolve a entrada, ou None sem aviso aberto.
-    pendentes são as datas das pastas que ainda não subiram. s3 é o leitor do Mac (S3PeloAws, com o método le), e None
-    quando a máquina está sem rede, e aí nada é lido. Nunca levanta erro: a leitura que falha fica escrita no aviso, e a
-    rodada seguinte tenta de novo."""
-    caminho = caminho or AVISOS
-    tudo = _le(caminho)
-    entrada = tudo["avisos"].get(chave(fonte))
-    if not isinstance(entrada, dict) or entrada.get("estado") == GRAVADA:
-        return entrada if isinstance(entrada, dict) else None
+    """Confere a pendência pelo carga.json. Gravou: a pendência sai e nada vai ao chat. Falhou ou não rodou: a pendência
+    vira a linha de falha no arquivo de avisos. Devolve a entrada com o estado, ou None sem pendência. pendentes são as
+    datas das pastas que ainda não subiram. s3 é o leitor do Mac (S3PeloAws, com o método le), e None quando a máquina
+    está sem rede, e aí nada é lido. Nunca levanta erro: a leitura que falha fica na pendência, e a rodada seguinte tenta
+    de novo."""
+    avisos = caminho or AVISOS
+    arquivo = conferencia(avisos)
+    pend = _le(arquivo)
+    entrada = pend["avisos"].get(chave(fonte))
+    if not isinstance(entrada, dict):
+        return None
     dia = entrada["dia"]
     if dia in pendentes:
         entrada["estado"] = ESPERANDO_ENVIO
@@ -178,7 +172,7 @@ def confere(fonte: str, hoje: dt.date, s3: Any, pendentes: Sequence[str] = (), c
             carga = json.loads(bruto) if bruto else {}
             if not isinstance(carga, dict):
                 raise TypeError("o carga.json não é um JSON com campos")
-        except Exception as erro:  # noqa: BLE001  (o aviso guarda a falha, e a rodada do Mac segue)
+        except Exception as erro:  # noqa: BLE001  (a pendência guarda a falha, e a rodada do Mac segue)
             entrada["leitura"] = " ".join(str(erro).split())[:200]
         else:
             entrada["leitura"] = ""
@@ -189,13 +183,20 @@ def confere(fonte: str, hoje: dt.date, s3: Any, pendentes: Sequence[str] = (), c
                 entrada["estado"], entrada["carga"] = NAO_RODOU, {"ultima": carga.get("rodou_em")}
             else:
                 entrada["estado"] = ESPERANDO_CARGA
-    _poe(tudo, entrada)
-    _grava(caminho, tudo)
+    if entrada["estado"] in (GRAVADA, FALHOU, NAO_RODOU):
+        pend["avisos"].pop(chave(fonte), None)
+        if entrada["estado"] != GRAVADA:  # só a falha chega ao chat
+            tudo = _le(avisos)
+            _poe(tudo, entrada)
+            _grava(avisos, tudo)
+    else:
+        pend["avisos"][chave(fonte)] = entrada
+    _grava(arquivo, pend)
     return entrada
 
 
 def fecha(fonte: str, caminho: Path | None = None) -> dict | None:
-    """Tira o aviso do arquivo de avisos e devolve o que ele dizia, ou None quando não havia aviso aberto."""
+    """Tira a linha de falha do arquivo de avisos e devolve o que ela dizia, ou None quando não havia aviso aberto."""
     caminho = caminho or AVISOS
     tudo = _le(caminho)
     entrada = tudo["avisos"].pop(chave(fonte), None)
@@ -207,17 +208,17 @@ def fecha(fonte: str, caminho: Path | None = None) -> dict | None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m contato.aviso_do_arquivo_novo", description=__doc__.splitlines()[0])
     p.add_argument("--fonte", required=True, choices=sorted(fonte_fechada.FONTES))
-    p.add_argument("--fecha", action="store_true", help="fecha o aviso, depois de conferir a carga")
+    p.add_argument("--fecha", action="store_true", help="fecha o aviso de falha, depois de tratar a carga")
     p.add_argument("--avisos", type=Path, default=None, help="o arquivo de avisos (o padrão é ~/.claude/avisos/ativos.json)")
     a = p.parse_args(argv)
     caminho = a.avisos or AVISOS
     if a.fecha:
         entrada = fecha(a.fonte, caminho)
         print(f"aviso fechado: a pasta de {_por_extenso(entrada['dia'])} estava em {entrada.get('estado')}" if entrada
-              else "nenhum aviso de arquivo novo aberto para esta fonte")
+              else "nenhum aviso de falha aberto para esta fonte")
         return 0
-    entrada = _le(caminho)["avisos"].get(chave(a.fonte))
-    print(json.dumps(entrada, ensure_ascii=False, indent=1) if entrada else "nenhum aviso de arquivo novo aberto")
+    entrada = _le(caminho)["avisos"].get(chave(a.fonte)) or _le(conferencia(caminho))["avisos"].get(chave(a.fonte))
+    print(json.dumps(entrada, ensure_ascii=False, indent=1) if entrada else "nenhuma conferência nem aviso abertos")
     return 0
 
 

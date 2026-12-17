@@ -1094,22 +1094,29 @@ Os dois prazos da visita atrasada foram decididos pelo Ramon em 17/12/2026 ("avi
 | A carga da pasta nova falhou | A mesma linha, com o erro, e um e-mail por pasta pela regra `arquivo_atrasado`, além do e-mail do contêiner | Ler o log. A noite seguinte tenta de novo, e a carga à mão faz o mesmo na hora. |
 | A pasta nova não entrou na carga da noite em que chegou | A linha com `carga_nao_rodou` no dia seguinte, e um e-mail pela regra `arquivo_atrasado` quando uma noite depois ela entra | Conferir se o fluxo existe (`fluxo_fontes_fechadas_ligado`) e o histórico do job. Com o fluxo desligado só a linha do chat avisa, porque o e-mail sai da própria carga. |
 
-### O aviso do arquivo novo
+### A conferência da carga e o aviso de falha
 
-Palavras do Ramon, 17/12/2026: "garanta que o aviso do mac se a rotina não rodar apareça, de forma que nos lembre de
-verificar se a execução foi bem sucedida ou não quando o arquivo deles for atualizado."
+Palavras do Ramon, 17/12/2026: "Que porra é essa de aviso? Falando toda hora que o Mac baixou e precisa de conferência?
+A conferência tem que ser feita por uma própria LLM ou agente do sistema, porque humano não vai conferir isso aí todo dia
+não. O aviso é só se falhar, não que precise de conferência."
 
-Quando a visita baixa um pacote que mudou, nasce a entrada `tce_mg_arquivo_novo` em `~/.claude/avisos/ativos.json`, e o
-lembrete do chat mostra a linha dela em toda resposta do Escritório. Em cada rodada seguinte o Mac lê o `carga.json` com o
-perfil `agentes` e troca o estado: `esperando_envio`, `esperando_carga`, `carga_gravada`, `carga_falhou` ou
-`carga_nao_rodou`. O aviso nunca some sozinho. Depois de conferir a lista alvo:
+Quando a visita baixa um pacote que mudou, nasce uma pendência em `~/.claude/avisos/conferencia_ativos.json`, que o
+lembrete do chat não lê. Em cada rodada seguinte o Mac lê o `carga.json` com o perfil `agentes` e confere a pasta:
+
+| Resultado da pasta | O que acontece |
+|---|---|
+| `carga_gravada` | A pendência sai. Silêncio, nenhuma linha no chat. |
+| `carga_falhou` | Nasce a linha `tce_mg_arquivo_novo` em `ativos.json`, com o erro e o dia. |
+| `carga_nao_rodou` (a noite do envio passou e a pasta não está no `carga.json`) | Nasce a mesma linha, dizendo que a carga não gravou e qual foi a última carga. |
+
+Enquanto a pasta não sobe ou a noite do envio não passa, nada aparece. A linha de falha só sai com:
 
 ```bash
-~/.venvs/contato/bin/python -m contato.aviso_do_arquivo_novo --fonte tce_mg          # mostra o aviso aberto
-~/.venvs/contato/bin/python -m contato.aviso_do_arquivo_novo --fonte tce_mg --fecha  # fecha
+~/.venvs/contato/bin/python -m contato.aviso_do_arquivo_novo --fonte tce_mg          # mostra a conferência e o aviso abertos
+~/.venvs/contato/bin/python -m contato.aviso_do_arquivo_novo --fonte tce_mg --fecha  # fecha a linha de falha
 ```
 
-A pasta nova que chega com o aviso ainda aberto toma o lugar dele e guarda, numa frase, o que ele dizia.
+A pasta nova com a conferência ainda aberta toma o lugar dela e guarda, numa frase, o que ela dizia.
 
 ### Provar o aviso da visita atrasada
 
