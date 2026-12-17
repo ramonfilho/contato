@@ -51,70 +51,80 @@ def caminho(tmp_path):
     return arquivo
 
 
-def test_o_aviso_nasce_com_a_pasta_e_troca_para_o_resultado_da_carga(caminho):
+def _pend(caminho: Path) -> dict:
+    arq = aviso.conferencia(caminho)
+    return json.loads(arq.read_text(encoding="utf-8"))["avisos"] if arq.exists() else {}
+
+
+def test_a_carga_gravada_fica_em_silencio_e_a_conferencia_sai(caminho):
     s3 = S3Falso()
     entrada = aviso.abre("tce_mg", "2026-12-18", caminho)
-    assert entrada["estado"] == aviso.ESPERANDO_ENVIO and "mudou no site" in _linha(entrada)
-    assert "18/12/2026" in _linha(entrada) and "ainda não subiu" in _linha(entrada)
-    assert set(_avisos(caminho)) == {"tce_mg_download", "tce_mg_arquivo_novo"}
-    # A pasta ainda está na fila do envio, e nada é lido.
+    assert entrada["estado"] == aviso.ESPERANDO_ENVIO
+    # Nenhuma linha no chat, so a pendencia de conferencia.
+    assert set(_avisos(caminho)) == {"tce_mg_download"} and set(_pend(caminho)) == {"tce_mg_arquivo_novo"}
+    # A pasta ainda esta na fila do envio, e nada e lido.
     s3.cai_no = "le"
     assert aviso.confere("tce_mg", DIA, s3, ["2026-12-18"], caminho)["estado"] == aviso.ESPERANDO_ENVIO
     s3.cai_no = ""
-    # Subiu, e a noite do envio não passou.
+    # Subiu, e a noite do envio nao passou.
     entrada = aviso.confere("tce_mg", DIA, s3, [], caminho)
     assert (entrada["estado"], entrada["enviado_em"]) == (aviso.ESPERANDO_CARGA, "2026-12-18")
-    assert "21:00 de hoje precisa de conferência" in _linha(entrada)
-    # A carga da noite falhou.
+    assert set(_avisos(caminho)) == {"tce_mg_download"}
+    # A noite gravou: silencio, e a pendencia sai.
+    _carga(s3, **{"2026-12-18": {"carga": "gravada", "quando": "2026-12-18T21:03:00-03:00", "contratos": 12,
+                                 "contratos_novos": 4, "contratos_mudados": 8}})
+    assert aviso.confere("tce_mg", _dia(1), s3, [], caminho)["estado"] == aviso.GRAVADA
+    assert set(_avisos(caminho)) == {"tce_mg_download"} and _pend(caminho) == {}
+    assert aviso.confere("tce_mg", _dia(2), s3, [], caminho) is None
+
+
+def test_a_carga_que_falhou_cria_a_linha_de_falha_e_so_o_comando_fecha(caminho):
+    s3 = S3Falso()
+    aviso.abre("tce_mg", "2026-12-18", caminho)
+    aviso.confere("tce_mg", DIA, s3, [], caminho)
     _carga(s3, **{"2026-12-18": {"carga": "falhou", "quando": "2026-12-18T21:04:00-03:00",
                                  "erro": "ArquivoInvalido: o pacote veio com outra forma"}})
     entrada = aviso.confere("tce_mg", _dia(1), s3, [], caminho)
-    assert entrada["estado"] == aviso.FALHOU
-    assert all(trecho in _linha(entrada) for trecho in ("falhou", "18/12/2026", "outra forma", "e-mail"))
-    # A noite seguinte gravou, com os contratos novos e os mudados.
-    _carga(s3, **{"2026-12-18": {"carga": "gravada", "quando": "2026-12-19T21:03:00-03:00", "contratos": 12,
-                                 "contratos_novos": 4, "contratos_mudados": 8, "pastas_na_mesma_carga": 1}})
-    entrada = aviso.confere("tce_mg", _dia(2), s3, [], caminho)
-    assert entrada["estado"] == aviso.GRAVADA
-    assert "carga da nuvem de 19/12/2026, com 4 contratos novos e 8 mudados" in _linha(entrada)
-    # A carga gravada não é lida de novo, e o aviso não some sozinho, nem 30 dias depois.
-    s3.cai_no = "le"
-    assert aviso.confere("tce_mg", _dia(30), s3, [], caminho)["estado"] == aviso.GRAVADA
-    assert "tce_mg_arquivo_novo" in _avisos(caminho)
-    # Só o comando fecha, e o outro aviso fica.
+    assert entrada["estado"] == aviso.FALHOU and _pend(caminho) == {}
+    linha = _avisos(caminho)["tce_mg_arquivo_novo"]["parada"]["linhas"][0]
+    assert all(trecho in linha for trecho in ("falhou", "18/12/2026", "outra forma", "e-mail", "Fecha com"))
+    assert set(_avisos(caminho)) == {"tce_mg_download", "tce_mg_arquivo_novo"}
     assert aviso.main(["--fonte", "tce_mg", "--fecha", "--avisos", str(caminho)]) == 0
     assert set(_avisos(caminho)) == {"tce_mg_download"}
     assert aviso.fecha("tce_mg", caminho) is None
 
 
-def test_a_carga_que_nao_rodou_aparece_depois_da_noite_do_envio(caminho):
+def test_a_carga_que_nao_rodou_cria_a_linha_depois_da_noite_do_envio(caminho):
     s3 = S3Falso()
     aviso.abre("tce_mg", "2026-12-18", caminho)
     aviso.confere("tce_mg", DIA, s3, [], caminho)
-    # O carga.json existe, de uma carga anterior, e não tem a pasta.
+    # O carga.json existe, de uma carga anterior, e nao tem a pasta, mas a noite ainda nao passou.
     _carga(s3, **{"2026-12-11": {"carga": "gravada", "quando": "2026-12-11T21:02:00-03:00", "contratos": 5}})
+    assert aviso.confere("tce_mg", DIA, s3, [], caminho)["estado"] == aviso.ESPERANDO_CARGA
+    assert set(_avisos(caminho)) == {"tce_mg_download"}
     entrada = aviso.confere("tce_mg", _dia(1), s3, [], caminho)
     assert entrada["estado"] == aviso.NAO_RODOU
-    assert "não gravou" in _linha(entrada) and "última carga da nuvem foi 18/12/2026" in _linha(entrada)
-    assert "fluxo_fontes_fechadas_ligado" in _linha(entrada)
-    # Sem carga.json nenhum, a última carga é nenhuma.
-    del s3.objetos[CARGA]
-    assert "última carga da nuvem foi nenhuma" in _linha(aviso.confere("tce_mg", _dia(2), s3, [], caminho))
-    # A leitura que falha fica escrita no aviso, e o estado de antes continua.
+    linha = _avisos(caminho)["tce_mg_arquivo_novo"]["parada"]["linhas"][0]
+    assert "não gravou" in linha and "última carga da nuvem foi 18/12/2026" in linha
+    assert "fluxo_fontes_fechadas_ligado" in linha and _pend(caminho) == {}
+
+
+def test_a_leitura_que_falha_e_o_sem_rede_ficam_em_silencio_e_tentam_de_novo(caminho):
+    s3 = S3Falso()
+    aviso.abre("tce_mg", "2026-12-18", caminho)
+    aviso.confere("tce_mg", DIA, s3, [], caminho)
     s3.cai_no = "le"
     entrada = aviso.confere("tce_mg", _dia(3), s3, [], caminho)
-    assert entrada["estado"] == aviso.NAO_RODOU and "rede caiu" in entrada["leitura"]
-    assert "A leitura do resultado falhou" in _linha(entrada)
-    # Sem rede, nada é lido nem trocado. A pasta enviada que a nuvem grava depois troca o aviso.
-    assert aviso.confere("tce_mg", _dia(4), None, [], caminho)["estado"] == aviso.NAO_RODOU
+    assert "rede caiu" in entrada["leitura"] and set(_avisos(caminho)) == {"tce_mg_download"}
+    assert aviso.confere("tce_mg", _dia(4), None, [], caminho)["estado"] == aviso.ESPERANDO_CARGA
     s3.cai_no = ""
     _carga(s3, **{"2026-12-18": {"carga": "gravada", "quando": "2026-12-22T21:03:00-03:00", "contratos": 3}})
-    entrada = aviso.confere("tce_mg", _dia(4), s3, [], caminho)
-    assert entrada["estado"] == aviso.GRAVADA and "3 contratos gravados" in _linha(entrada) and not entrada["leitura"]
+    assert aviso.confere("tce_mg", _dia(4), s3, [], caminho)["estado"] == aviso.GRAVADA
+    assert set(_avisos(caminho)) == {"tce_mg_download"} and _pend(caminho) == {}
 
 
 def test_a_pasta_enviada_um_dia_depois_espera_a_noite_do_envio(caminho):
-    """A pasta baixada em 18/12 que só subiu em 19/12 é da carga de 19/12, e não vira "não rodou" no dia do envio."""
+    """A pasta baixada em 18/12 que so subiu em 19/12 e da carga de 19/12, e nao vira "nao rodou" no dia do envio."""
     s3 = S3Falso()
     aviso.abre("tce_mg", "2026-12-18", caminho)
     assert aviso.confere("tce_mg", DIA, s3, ["2026-12-18"], caminho)["estado"] == aviso.ESPERANDO_ENVIO
@@ -123,48 +133,39 @@ def test_a_pasta_enviada_um_dia_depois_espera_a_noite_do_envio(caminho):
     assert aviso.confere("tce_mg", _dia(2), s3, [], caminho)["estado"] == aviso.NAO_RODOU
 
 
-def test_a_pasta_nova_com_o_aviso_aberto_toma_o_lugar_e_guarda_o_anterior(caminho):
-    s3 = S3Falso()
+def test_a_pasta_nova_com_a_conferencia_aberta_toma_o_lugar_e_guarda_a_anterior(caminho):
     aviso.abre("tce_mg", "2026-12-18", caminho)
-    _carga(s3, **{"2026-12-18": {"carga": "gravada", "quando": "2026-12-18T21:04:00-03:00", "contratos": 2,
-                                 "contratos_novos": 2, "contratos_mudados": 0}})
-    aviso.confere("tce_mg", DIA, s3, [], caminho)
     entrada = aviso.abre("tce_mg", "2026-12-22", caminho)
     assert (entrada["dia"], entrada["estado"]) == ("2026-12-22", aviso.ESPERANDO_ENVIO)
-    assert entrada["anterior"] == ("o aviso da pasta de 18/12/2026 ficou aberto em carga_gravada (2 contratos novos e 0 "
-                                   "mudados).")
-    assert "Antes deste, o aviso da pasta de 18/12/2026" in entrada["parada"]["linhas"][0]
-    # A mesma pasta não abre outro aviso por cima do que já anda.
-    aviso.confere("tce_mg", _dia(4), s3, [], caminho)
-    assert aviso.abre("tce_mg", "2026-12-22", caminho)["estado"] == aviso.ESPERANDO_CARGA
+    assert entrada["anterior"] == "a conferência da pasta de 18/12/2026 estava em esperando_envio."
+    # A mesma pasta nao abre outra conferencia por cima da que ja anda.
+    assert aviso.abre("tce_mg", "2026-12-22", caminho)["anterior"] == entrada["anterior"]
 
 
-def test_o_aviso_e_uma_linha_que_cabe_no_lembrete_do_chat_e_diz_como_fechar(caminho):
-    """O lembrete mostra no máximo 3 linhas de todos os avisos e corta cada uma em 600 caracteres."""
+def test_a_linha_de_falha_cabe_no_lembrete_do_chat_e_diz_como_fechar(caminho):
+    """O lembrete mostra no maximo 3 linhas de todos os avisos e corta cada uma em 600 caracteres."""
     erro = "x" * 1000
-    for estado, carga in ((aviso.ESPERANDO_ENVIO, None), (aviso.ESPERANDO_CARGA, None),
-                          (aviso.GRAVADA, {"quando": "2026-12-18T21:04:00-03:00", "contratos": 9}),
-                          (aviso.FALHOU, {"quando": "2026-12-18T21:04:00-03:00", "erro": erro}),
+    for estado, carga in ((aviso.FALHOU, {"quando": "2026-12-18T21:04:00-03:00", "erro": erro}),
                           (aviso.NAO_RODOU, {"ultima": None})):
-        for leitura in ("", erro):
-            entrada = {"fonte": "tce_mg", "dia": "2026-12-18", "estado": estado, "carga": carga, "leitura": leitura,
-                       "anterior": "o aviso da pasta de 11/12/2026 ficou aberto em carga_gravada (2073 contratos novos "
-                                   "e 0 mudados)."}
-            linhas = aviso.linhas(entrada)
-            assert len(linhas) == 1 and len(linhas[0]) <= aviso.LINHA_MAX, (estado, len(linhas[0]))
-            assert "Fecha com: python -m contato.aviso_do_arquivo_novo --fonte tce_mg --fecha." in linhas[0]
+        entrada = {"fonte": "tce_mg", "dia": "2026-12-18", "estado": estado, "carga": carga,
+                   "anterior": "a conferência da pasta de 11/12/2026 estava em esperando_carga."}
+        linhas = aviso.linhas(entrada)
+        assert len(linhas) == 1 and len(linhas[0]) <= aviso.LINHA_MAX, (estado, len(linhas[0]))
+        assert "Fecha com: python -m contato.aviso_do_arquivo_novo --fonte tce_mg --fecha." in linhas[0]
 
 
-def test_o_aviso_do_arquivo_novo_nao_esconde_o_aviso_da_visita_atrasada(caminho, monkeypatch, tmp_path):
-    """Com os dois avisos abertos, o lembrete mostra a linha do arquivo novo e as 2 linhas do atraso da visita."""
-    caminho.parent.mkdir(parents=True, exist_ok=True)
+def test_a_linha_de_falha_nao_esconde_o_aviso_da_visita_atrasada(caminho, monkeypatch, tmp_path):
+    """Com os dois avisos abertos, o lembrete mostra a linha da falha e as 2 linhas do atraso da visita."""
     monkeypatch.setattr(tce_download, "hoje", lambda: DIA)
     st = {"situacao": "sem_arquivo_novo", "ultima_visita": _dia(-3).isoformat()}
     tce_download.grava_aviso(st, caminho=caminho)
+    s3 = S3Falso()
     aviso.abre("tce_mg", "2026-12-15", caminho)
+    _carga(s3, **{"2026-12-15": {"carga": "falhou", "quando": "2026-12-15T21:04:00-03:00", "erro": "boom"}})
+    aviso.confere("tce_mg", DIA, s3, [], caminho)
     linhas = _lembrete(tmp_path, caminho, hoje=DIA)
     assert len(linhas) == 3
-    assert "mudou no site" in linhas[0] and "há 3 dias" in linhas[1] and "com.bringdata.venda-tce-download" in linhas[2]
+    assert "falhou" in linhas[0] and "há 3 dias" in linhas[1] and "com.bringdata.venda-tce-download" in linhas[2]
 
 
 # ---------------------------------------------------------------- a prova do aviso de visita atrasada

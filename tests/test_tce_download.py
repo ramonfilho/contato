@@ -609,43 +609,48 @@ def test_a_data_da_visita_que_nao_sobe_avisa_no_chat_e_sobe_na_rodada_seguinte(c
     assert fonte_fechada.visita_no_s3(s3, BALDE, TCE)["ultima_visita"] == "2026-12-18"
 
 
-def test_o_pacote_que_mudou_abre_o_aviso_do_arquivo_novo_e_a_rodada_seguinte_mostra_a_carga(casa, s3):
-    """Ramon, 17/12/2026: "garanta que o aviso do mac se a rotina não rodar apareça, de forma que nos lembre de verificar
-    se a execução foi bem sucedida ou não quando o arquivo deles for atualizado." """
-    def novo():
-        return json.loads((casa.raiz / "avisos" / "ativos.json").read_text(encoding="utf-8"))["avisos"].get(
-            aviso_do_arquivo_novo.chave("tce_mg"))
+def test_o_pacote_que_mudou_so_avisa_o_chat_se_a_carga_falhar_ou_nao_rodar(casa, s3):
+    """Ramon, 17/12/2026: "O aviso é só se falhar, não que precise de conferência." """
+    avisos = casa.raiz / "avisos" / "ativos.json"
+
+    def chat():
+        return json.loads(avisos.read_text(encoding="utf-8"))["avisos"].get(aviso_do_arquivo_novo.chave("tce_mg"))
+
+    def pendencia():
+        arq = aviso_do_arquivo_novo.conferencia(avisos)
+        return json.loads(arq.read_text(encoding="utf-8"))["avisos"].get(aviso_do_arquivo_novo.chave("tce_mg")) \
+            if arq.exists() else None
 
     aba = Portal(arquivos=cinco_anos())
     s3.cai_no = "manifesto.json"
     assert casa.roda(aba) == 1
-    assert (novo()["dia"], novo()["estado"]) == ("2026-12-17", aviso_do_arquivo_novo.ESPERANDO_ENVIO)
-    assert casa.aviso["parada"] is not None, "o aviso do envio parado continua ao lado"
+    assert (pendencia()["dia"], pendencia()["estado"]) == ("2026-12-17", aviso_do_arquivo_novo.ESPERANDO_ENVIO)
+    assert chat() is None, "o pacote novo nao cria linha no chat"
+    assert casa.aviso["parada"] is not None, "o aviso do envio parado continua"
     s3.cai_no = ""
     assert casa.roda(aba) == 0
-    assert (novo()["estado"], novo()["enviado_em"]) == (aviso_do_arquivo_novo.ESPERANDO_CARGA, "2026-12-17")
-    # A nuvem gravou a pasta às 21:00, e a primeira rodada do dia seguinte troca o aviso pelo resultado.
+    assert (pendencia()["estado"], pendencia()["enviado_em"]) == (aviso_do_arquivo_novo.ESPERANDO_CARGA, "2026-12-17")
+    assert chat() is None
+    # A nuvem gravou a pasta as 21:00: silencio, e a pendencia sai.
     s3.objetos["bruto/tce_mg/carga.json"] = json.dumps({"rodou_em": "2026-12-17T21:05:00-03:00", "pastas": {
         "2026-12-17": {"carga": "gravada", "quando": "2026-12-17T21:05:00-03:00", "contratos": 30,
                        "contratos_novos": 28, "contratos_mudados": 2}}}).encode()
     casa.passa()
     assert casa.roda(aba) == 0 and casa.estado["situacao"] == "sem_arquivo_novo"
-    assert novo()["estado"] == aviso_do_arquivo_novo.GRAVADA
-    assert "28 contratos novos e 2 mudados" in novo()["parada"]["linhas"][0]
-    # Sem pacote novo, o aviso não some sozinho, e a pasta que muda depois toma o lugar dele.
+    assert chat() is None and pendencia() is None
+    # Uma pasta nova que a noite nao grava vira a linha de "nao rodou" na rodada seguinte.
     casa.passa()
     aba.gera((2026, "contrato"), pacote(linhas=9))
     assert casa.roda(aba) == 0
-    assert (novo()["dia"], novo()["estado"]) == ("2026-12-19", aviso_do_arquivo_novo.ESPERANDO_CARGA)
-    assert "2026-12-17" not in novo()["anterior"] and "17/12/2026" in novo()["anterior"]
-    # A noite de 19/12 não gravou nada, e a rodada de 20/12 diz que a carga não rodou.
+    assert (pendencia()["dia"], pendencia()["estado"]) == ("2026-12-19", aviso_do_arquivo_novo.ESPERANDO_CARGA)
+    assert chat() is None
     casa.passa()
     assert casa.roda(aba) == 0
-    assert novo()["estado"] == aviso_do_arquivo_novo.NAO_RODOU
-    assert m.main(["--instancia", "venda", "--situacao"]) == 0  # o estado local não muda com o aviso
-    assert aviso_do_arquivo_novo.main(["--fonte", "tce_mg", "--fecha", "--avisos",
-                                       str(casa.raiz / "avisos" / "ativos.json")]) == 0
-    assert novo() is None and casa.aviso["data_base"] == "2026-12-20"
+    assert chat()["estado"] == aviso_do_arquivo_novo.NAO_RODOU and pendencia() is None
+    assert "não gravou" in chat()["parada"]["linhas"][0] and "19/12/2026" in chat()["parada"]["linhas"][0]
+    assert m.main(["--instancia", "venda", "--situacao"]) == 0  # o estado local nao muda com o aviso
+    assert aviso_do_arquivo_novo.main(["--fonte", "tce_mg", "--fecha", "--avisos", str(avisos)]) == 0
+    assert chat() is None and casa.aviso["data_base"] == "2026-12-20"
 
 
 def test_a_conferencia_do_aviso_que_quebra_nao_para_a_rodada(casa, s3, monkeypatch):

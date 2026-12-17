@@ -49,10 +49,10 @@ com a data da visita. O envio que falha fica pendente no estado, e cada rodada s
 portal e sem baixar nada outra vez. A carga é da nuvem, toda noite às 21:00 (contato/jobs/carga_fonte_fechada.py), e é
 ela que manda o e-mail quando o Mac passa dias sem visitar o site.
 
-O aviso do arquivo novo (17/12/2026, contato/aviso_do_arquivo_novo.py). Quando a visita baixa um pacote que mudou, a
-pasta dt= abre um segundo aviso no mesmo arquivo, que diz que a carga da noite precisa de conferência. No fim de cada
-rodada, o programa lê o carga.json que a nuvem grava no S3, e o aviso troca para o resultado: gravada, com os contratos
-novos e mudados, falhou ou não rodou. Esse aviso só sai pelo comando --fecha daquele programa.
+A conferência da carga (17/12/2026, contato/aviso_do_arquivo_novo.py). Quando a visita baixa um pacote que mudou, a pasta
+dt= abre uma pendência de conferência, sem linha no chat. No fim de cada rodada, o programa lê o carga.json que a nuvem
+grava no S3. Se a carga gravou, a pendência sai em silêncio. Só quando a carga falhou ou não rodou nasce a linha no chat,
+que diz o que falhou e o dia, e só sai pelo comando --fecha daquele programa.
 """
 from __future__ import annotations
 
