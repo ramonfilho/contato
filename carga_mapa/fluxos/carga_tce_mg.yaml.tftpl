@@ -6,9 +6,10 @@
 # O que acontece: um contêiner da imagem da varredura, a mesma das fontes abertas, roda o job
 # contato.jobs.carga_fonte_fechada, que para cada fonte acha no S3 os downloads completos (a pasta
 # bruto/<fonte>/dt=AAAA-MM-DD, com o manifesto.json e todos os arquivos dele), pula o que o progresso já tem inteiro e
-# grava no banco, com o usuário restrito, só o contrato novo ou diferente do que já está lá. Sem arquivo novo, ele lê o
-# progresso e termina. Com --avisa-atraso, o Mac há dias sem entrar no site vira um e-mail, um por atraso, pela regra
-# arquivo_atrasado (terraform/alerta.tf).
+# grava no banco, com o usuário restrito, só o contrato novo ou diferente do que já está lá. Sem arquivo novo, ele roda
+# só o passo do contrato que só veio em aditivo. O resultado de cada pasta vai para bruto/<fonte>/carga.json, que o Mac
+# lê. Com --avisa-atraso, o Mac há dias sem entrar no site, a carga da pasta nova que falhou e a que só entrou depois da
+# primeira noite viram e-mail, um por caso, pela regra arquivo_atrasado (terraform/alerta.tf).
 # Saída: as linhas na publicacao e na tabela de cada arquivo, o progresso e a linha do job no histórico de execução. A
 # comparação com o Portal fica com o relógio de terraform/tce_mg.tf.
 # O fluxo não espera o contêiner, porque o teto de uma tarefa do Airflow sem servidor é 1 hora. Por isso o
