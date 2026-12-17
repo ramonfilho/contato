@@ -1,5 +1,5 @@
-"""O que vale para qualquer fonte fechada (contato/fonte_fechada.py, 16/12/2026): o registro, o manifesto, o download
-completo mais novo no S3 e o atraso do arquivo do mês. Nada aqui fala com a nuvem: o S3 é o de tests/fonte_fechada_apoio.py.
+"""O que vale para qualquer fonte fechada (contato/fonte_fechada.py, 16/12/2026): o registro, o manifesto, os downloads
+completos no S3 e a visita atrasada. Nada aqui fala com a nuvem: o S3 é o de tests/fonte_fechada_apoio.py.
 """
 import copy
 import datetime as dt
@@ -12,7 +12,6 @@ import pytest
 from carga_mapa import fontes
 from contato import fonte_fechada
 from contato.fonte_fechada import ManifestoIncompleto
-from contato.jobs import tce_download
 from tests.fonte_fechada_apoio import BALDE, S3Falso, no_balde, pasta_de_download
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -95,9 +94,9 @@ def test_o_manifesto_que_nao_e_um_objeto_e_recusado():
             fonte_fechada.arquivos_do_manifesto(outro)
 
 
-# ---------------------------------------------------------------- regra 2: o download completo mais novo no S3
+# ---------------------------------------------------------------- regra 2: os downloads completos no S3
 
-def test_o_download_mais_novo_e_o_completo_e_os_incompletos_saem_com_o_motivo(tmp_path):
+def test_os_completos_saem_do_mais_novo_ao_mais_antigo_e_os_incompletos_saem_com_o_motivo(tmp_path):
     """Cinco pastas no balde, da mais velha à mais nova: duas completas e três que o envio ou o download deixou pela
     metade. Com duas chaves por página, a lista do S3 também vem em várias páginas."""
     arquivos = {"a.zip": b"aaaa", "b.zip": b"bb"}
@@ -109,60 +108,60 @@ def test_o_download_mais_novo_e_o_completo_e_os_incompletos_saem_com_o_motivo(tm
                **no_balde("tce_mg", pastas["2026-12-31"], sem=("b.zip",)), **no_balde("tce_mg", parcial),
                "bruto/tce_mg/leia_me.txt": b"x", "bruto/tce_mg/rascunho/a.zip": b"x",
                "bruto/outra/dt=2027-02-01/manifesto.json": b"{}"}
-    achado = fonte_fechada.download_mais_novo(S3Falso(objetos, por_pagina=2), BALDE, TCE)
-    assert (achado.origem, achado.dia) == (f"s3://{BALDE}/bruto/tce_mg/dt=2026-11-05", "2026-11-05")
-    assert [a["nome"] for a in achado.manifesto["arquivos"]] == ["a.zip", "b.zip"]
-    assert [r["dia"] for r in achado.recusados] == ["2027-01-28", "2026-12-31", "2026-12-03"]
-    motivos = [r["motivo"] for r in achado.recusados]
+    completos, recusados = fonte_fechada.downloads_completos(S3Falso(objetos, por_pagina=2), BALDE, TCE)
+    assert [(d.origem, d.dia) for d in completos] == [
+        (f"s3://{BALDE}/bruto/tce_mg/dt={dia}", dia) for dia in ("2026-11-05", "2026-10-08")]
+    assert [a["nome"] for a in completos[0].manifesto["arquivos"]] == ["a.zip", "b.zip"]
+    assert [r["dia"] for r in recusados] == ["2027-01-28", "2026-12-31", "2026-12-03"]
+    motivos = [r["motivo"] for r in recusados]
     assert "faltou: 2027 orgao" in motivos[0]
     assert "b.zip não está na pasta" in motivos[1]
     assert "o manifesto.json sobe por último e não está na pasta" in motivos[2]
+
+
+def test_a_pasta_incompleta_mais_velha_do_que_uma_completa_nao_e_um_envio_parado(tmp_path):
+    velha, nova = (pasta_de_download(tmp_path, dia, {"a.zip": b"aaaa"}) for dia in ("2026-12-11", "2027-01-08"))
+    balde = S3Falso({**no_balde("tce_mg", velha, sem=("a.zip",)), **no_balde("tce_mg", nova)})
+    completos, recusados = fonte_fechada.downloads_completos(balde, BALDE, TCE)
+    assert ([d.dia for d in completos], recusados) == (["2027-01-08"], [])
 
 
 def test_o_arquivo_com_outro_tamanho_e_o_manifesto_ilegivel_nao_passam(tmp_path):
     pasta = pasta_de_download(tmp_path, "2026-12-11", {"a.zip": b"aaaa"})
     objetos = no_balde("tce_mg", pasta)
     cortado = S3Falso({**objetos, "bruto/tce_mg/dt=2026-12-11/a.zip": b"aa"})
-    achado = fonte_fechada.download_mais_novo(cortado, BALDE, TCE)
-    assert (achado.origem, achado.dia) == (None, None)
-    assert "a.zip tem 2 bytes, e o manifesto diz 4" in achado.recusados[0]["motivo"]
+    completos, recusados = fonte_fechada.downloads_completos(cortado, BALDE, TCE)
+    assert completos == [] and "a.zip tem 2 bytes, e o manifesto diz 4" in recusados[0]["motivo"]
     ilegivel = S3Falso({**objetos, "bruto/tce_mg/dt=2026-12-11/manifesto.json": b"{pela metade"})
-    assert "não é um JSON" in fonte_fechada.download_mais_novo(ilegivel, BALDE, TCE).recusados[0]["motivo"]
+    assert "não é um JSON" in fonte_fechada.downloads_completos(ilegivel, BALDE, TCE)[1][0]["motivo"]
 
 
 def test_o_balde_sem_nenhuma_pasta_da_fonte_devolve_nada():
-    achado = fonte_fechada.download_mais_novo(S3Falso(), BALDE, TCE)
-    assert (achado.origem, achado.dia, achado.manifesto, achado.recusados) == (None, None, {}, [])
+    assert fonte_fechada.downloads_completos(S3Falso(), BALDE, TCE) == ([], [])
 
 
-# ---------------------------------------------------------------- regra 3: o arquivo do mês atrasado
+# ---------------------------------------------------------------- regra 3: a visita atrasada
 
-@pytest.mark.parametrize(("ultimo", "hoje", "esperado"), [
-    (None, "2027-01-20", True),
-    ("2026-12-11", "2027-01-20", True),   # só há o arquivo que já entrou na carga de dezembro
-    ("2026-12-20", "2027-01-20", True),   # o arquivo do próprio dia da carga de dezembro também já entrou
-    ("2026-12-21", "2027-01-20", False),
-    ("2027-01-08", "2027-01-20", False),
-    ("2027-02-28", "2027-03-31", True),   # fevereiro é mais curto: um mês antes de 31/03 é o dia 28/02
-    ("2027-03-01", "2027-03-31", False),
+@pytest.mark.parametrize(("ultima", "hoje", "no_chat", "no_email"), [
+    ("2026-12-16", "2026-12-16", False, False),
+    ("2026-12-16", "2026-12-17", False, False),  # a visita de hoje ainda não aconteceu
+    ("2026-12-16", "2026-12-18", True, False),   # um dia inteiro sem visita
+    ("2026-12-16", "2026-12-19", True, True),
+    ("2026-12-18", "2026-12-20", True, False),   # sexta-feira a domingo, com o Mac desligado no fim de semana
+    (None, "2026-12-16", True, True),
+    ("", "2026-12-16", True, True),
+    ("ontem", "2026-12-16", True, True),
+    (20261216, "2026-12-16", True, True),
 ])
-def test_o_arquivo_do_mes_esta_atrasado_quando_nada_chegou_depois_da_carga_do_mes_anterior(ultimo, hoje, esperado):
-    assert fonte_fechada.atrasado(ultimo, dt.date.fromisoformat(hoje)) is esperado
+def test_a_visita_atrasa_pelo_prazo_do_chat_e_pelo_do_email(ultima, hoje, no_chat, no_email):
+    dia = dt.date.fromisoformat(hoje)
+    assert fonte_fechada.visita_atrasada(ultima, dia, fonte_fechada.DIAS_SEM_VISITA_NO_CHAT) is no_chat
+    assert fonte_fechada.visita_atrasada(ultima, dia, fonte_fechada.DIAS_SEM_VISITA_NO_EMAIL) is no_email
 
 
-def test_com_o_mac_ligado_nenhum_mes_atrasa_e_com_ele_desligado_atrasam_so_os_meses_sem_arquivo():
-    """Três anos, dia a dia: o Mac baixa quando o último arquivo tem 28 dias ou mais, e a carga é no dia 20. Com o Mac
-    desligado de 01/05 a 25/07/2027, a carga de maio ainda acha o arquivo de 30/04, atrasam junho e julho, e em agosto a
-    carga já acha o arquivo de 26/07."""
-    def atrasos(desligado) -> list[str]:
-        dia, ultimo, saida = dt.date(2026, 12, 12), "2026-12-11", []
-        while dia < dt.date(2029, 12, 31):
-            if tce_download.deve_rodar({"ultimo_bom": ultimo}, dia) and not desligado(dia):
-                ultimo = dia.isoformat()
-            if dia.day == 20 and dia >= dt.date(2027, 1, 20) and fonte_fechada.atrasado(ultimo, dia):
-                saida.append(f"{dia:%Y-%m}")
-            dia += dt.timedelta(days=1)
-        return saida
-
-    assert atrasos(lambda dia: False) == []
-    assert atrasos(lambda dia: dt.date(2027, 5, 1) <= dia <= dt.date(2027, 7, 25)) == ["2027-06", "2027-07"]
+def test_a_visita_do_s3_e_lida_e_a_que_falta_ou_nao_se_le_vem_vazia():
+    chave = "bruto/tce_mg/visita.json"
+    assert fonte_fechada.visita_no_s3(S3Falso({chave: b'{"ultima_visita": "2026-12-16"}'}), BALDE, TCE) == {
+        "ultima_visita": "2026-12-16"}
+    for objetos in ({}, {chave: b"{pela metade"}, {chave: b"[1]"}, {chave: b"\xff\xfe"}, {chave + ".velho": b"{}"}):
+        assert fonte_fechada.visita_no_s3(S3Falso(objetos), BALDE, TCE) == {}

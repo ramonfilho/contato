@@ -5,7 +5,7 @@ Entrada: a pasta com os arquivos SICOM.<ano>.todos_municipios.contrato.zip do po
 do módulo de contratos, separados por ponto e vírgula. Dois deles entram aqui: contratos.csv (um contrato por linha, com
 cod_municipio, que é o IBGE da cidade que contratou, dsc_objetocontrato e dat_assinatura) e contContrato.csv (o
 contratado de cada contrato, com num_doc_credor e dsc_nome_credor). A cópia no Mac fica em
-~/sistemas/venda/tce_mg/dt=<data>/, baixada pelo job mensal do TCE-MG.
+~/sistemas/venda/tce_mg/dt=<data>/, baixada pelo contato/jobs/tce_download.py.
 
 Processamento: o contrato cujo contratado é um consórcio liga a cidade ao consórcio. O contratado é consórcio quando o
 CNPJ dele está na lista recebida (os consórcios do cadastro ou da Receita) ou quando o nome dele diz consórcio pela regra

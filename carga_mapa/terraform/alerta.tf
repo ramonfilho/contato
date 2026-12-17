@@ -17,9 +17,11 @@
 #    compras no banco dois dias depois de entrar na releitura (carga_mapa/laco.py, reler_incompletos), e a regra
 #    fica nesse barramento. O evento de barramento próprio cobra 1 dólar por milhão, e este sai no máximo uma vez
 #    por dia para cada dia incompleto.
-#    A quinta regra, arquivo_atrasado (16/12/2026), fica no mesmo barramento. A carga do dia 20 publica o evento
-#    arquivo.atrasado quando o arquivo do mês de uma fonte fechada (a que só abre pelo navegador, e que o Mac baixa e
-#    envia) não chegou ao S3 (contato/jobs/carga_fonte_fechada.py). Sai um evento por fonte e por mês atrasado.
+#    A quinta regra, arquivo_atrasado (16/12/2026), fica no mesmo barramento. A conferência diária das fontes fechadas
+#    (as que só abrem pelo navegador, e que o Mac visita, baixa e envia) publica o evento arquivo.atrasado quando o Mac
+#    está há dias sem entrar no site de uma delas (contato/jobs/carga_fonte_fechada.py). Sai um evento por atraso.
+#    Desde 17/12/2026 o mesmo evento também sai quando a carga de uma pasta nova falhou ou só entrou depois da primeira
+#    noite, um por pasta e por caso, e o texto do e-mail vem do próprio evento (assunto e o_que_fazer).
 #
 # 5- os alarmes dos leitores (10/12/2026): os cinco programas agendados de leitura do Portal têm, cada um, um alarme do
 #    CloudWatch sobre os erros da função, e todos mandam e-mail por este tópico quando ligam. A regra de cada alarme
@@ -261,11 +263,11 @@ resource "aws_cloudwatch_event_target" "leitura_incompleta" {
   }
 }
 
-# ---------- o arquivo do mês de uma fonte fechada que não chegou (a quinta regra) ----------
+# ---------- o Mac há dias sem entrar no site de uma fonte fechada, ou a carga da pasta nova que falhou ou atrasou ----------
 
 resource "aws_cloudwatch_event_rule" "arquivo_atrasado" {
   name           = "${local.nome_alerta}-arquivo"
-  description    = "Arquivo do mês de uma fonte fechada que não chegou ao S3 até o dia da carga"
+  description    = "O Mac há dias sem entrar no site de uma fonte fechada, ou a carga da pasta nova que falhou ou atrasou"
   event_bus_name = aws_cloudwatch_event_bus.captacao.name
   event_pattern = jsonencode({
     source      = ["bringdata.carga_mapa"]
@@ -280,17 +282,20 @@ resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
 
   input_transformer {
     input_paths = {
-      descricao = "$.detail.descricao"
-      mes       = "$.detail.mes"
-      ultimo    = "$.detail.ultimo"
-      motivo    = "$.detail.motivo"
+      descricao   = "$.detail.descricao"
+      assunto     = "$.detail.assunto"
+      visita      = "$.detail.visita"
+      ultimo      = "$.detail.ultimo"
+      motivo      = "$.detail.motivo"
+      o_que_fazer = "$.detail.o_que_fazer"
     }
     input_template = <<-EOT
-      "Captação: o arquivo de <mes> da fonte <descricao> não chegou à nuvem até o dia da carga."
+      "Captação, fonte <descricao>: <assunto>"
+      "Última visita completa ao site: <visita>"
       "Último arquivo completo na nuvem: <ultimo>"
       "Motivo: <motivo>"
-      "O que fazer: deixar o Mac ligado com o Safari aberto. A tarefa do Mac tenta baixar e enviar várias vezes por dia, e o log dela fica em ~/sistemas/venda/logs/."
-      "Este e-mail sai uma vez só por mês atrasado."
+      "O que fazer: <o_que_fazer>"
+      "Este e-mail sai uma vez só para cada caso."
     EOT
   }
 }

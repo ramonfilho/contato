@@ -1,5 +1,5 @@
 # Os contratos do Tribunal de Contas de Minas na nuvem (12/12/2026): o relógio da comparação com o Portal. A agenda
-# mensal da carga é o fluxo das fontes fechadas do Airflow sem servidor, em fontes.tf (local.fluxos, na chave tcemg) e
+# diária da carga é o fluxo das fontes fechadas do Airflow sem servidor, em fontes.tf (local.fluxos, na chave tcemg) e
 # no YAML carga_mapa/fluxos/carga_tce_mg.yaml.tftpl.
 #
 # De 13 a 15/12/2026 o relógio ficou desligado, porque a comparação do arquivo inteiro já tinha cumprido o objetivo dela.

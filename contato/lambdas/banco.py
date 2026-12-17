@@ -173,7 +173,8 @@ As vinte e quatro operações:
    termo ao contrato dele que já está na publicacao: o fim pelos aditivos (a maior data), a contagem de aditivos, se
    foi rescindido e a data da rescisão, com os termos de todos os anos (contato/termo_do_contrato.py, gravar). O termo
    sem contrato na base fica gravado. O resultado é {"gravados": n, "aditivos": a, "rescisoes": r, "com_data": d,
-   "sem_contrato_na_hora": s, "contratos_ligados": c}.
+   "sem_contrato_na_hora": s, "contratos_ligados": c, "linhas_de_aditivo_encerradas": e}. O termo que muda de contrato
+   refaz os dois, e a linha que só existia por causa dele (operação 48) e ficou sem termo é encerrada, sem ser apagada.
 45- termos_do_contrato.contar: {"fonte": texto, "data_nova_depois_de": data, "depois_de": posição, "limite": n}, os
    quatro opcionais. Só lê, uma fatia por pedido, com `proxima` como na operação 43: por fonte e por tipo, quantos
    termos acham o contrato na publicacao, quantos não acham e quantos trazem data (contato/termo_do_contrato.py,
@@ -185,6 +186,14 @@ As vinte e quatro operações:
 47- situacao_do_orgao.contratos_por_fonte: sem campos. Só lê: quantos contratos da conferência de vencimento cada
    fonte tem em tem, vence e contrato_vencido, com o par de cópias ligadas contado uma vez (contato/situacao.py,
    contratos_por_fonte). É a prova de que o contrato de outra fonte chegou à conferência.
+48- termos_do_contrato.gravar_contratos_sem_o_original: {"contratos": [...]}, até 500. Faz contar como contrato ativo,
+   na mesma tabela publicacao, o contrato que a fonte só cita em aditivo. Quem decide são os termos dele que já estão
+   na tabela (operação 44): a maior data nova de fim tem de ser de hoje em diante, e a rescisão encerra. A coluna tipo
+   fica com "aditivo sem o contrato original", o texto do aditivo passa pela mesma busca por palavras, e o contrato que
+   já tem o original na tabela nunca é tocado (contato/termo_do_contrato.py, gravar_contratos_sem_o_original). O
+   resultado é {"recebidos": n, "gravados": g, "com_texto": t, "com_cnpj_do_orgao": c, "sem_termo": s,
+   "ja_tinham_o_original": o, "sem_data_de_hoje_em_diante": d, "encerrados_pela_rescisao": r, "achados_da_busca": a,
+   "erro_da_busca": null ou o erro}.
 """
 from __future__ import annotations
 
@@ -232,6 +241,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "classificacoes.duvidas_para_o_modelo_forte", "classificacoes.gravar_do_modelo_forte",
              "classificacoes.lidas_pelo_modelo_forte", "contratos_do_tribunal.levar_para_a_tabela_comum",
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
+             "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
@@ -474,6 +484,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"termos"}:
             raise EventoInvalido("termos_do_contrato.gravar recebe so o campo termos")
         return termo_do_contrato.gravar(con, argumentos["termos"])
+    if op == "termos_do_contrato.gravar_contratos_sem_o_original":
+        if set(argumentos) != {"contratos"}:
+            raise EventoInvalido("termos_do_contrato.gravar_contratos_sem_o_original recebe so o campo contratos")
+        return termo_do_contrato.gravar_contratos_sem_o_original(con, argumentos["contratos"])
     if op == "termos_do_contrato.contar":
         if not set(argumentos) <= {"fonte", "data_nova_depois_de", "depois_de", "limite"}:
             raise EventoInvalido("termos_do_contrato.contar recebe so fonte, data_nova_depois_de, depois_de e limite, "

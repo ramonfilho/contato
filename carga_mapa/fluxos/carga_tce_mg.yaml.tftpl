@@ -1,17 +1,19 @@
-# A carga mensal das fontes fechadas, as que só abrem pelo navegador e que o Mac baixa e envia ao S3 (12/12/2026, e
-# desde 16/12/2026 para qualquer fonte de contato/fonte_fechada.py). A primeira é o Tribunal de Contas de Minas, e o
-# nome deste arquivo é de quando só ela existia. Entrada: o relógio do próprio fluxo, no dia dia_fechadas de cada mês, na
-# hora UTC hora_fechadas (variáveis dia_fontes_fechadas e hora_fontes_fechadas_utc do Terraform, dia 20 ao meio-dia de
-# Brasília). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de cada órgão, e o
-# meio-dia fica depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40.
+# A conferência diária das fontes fechadas, as que só abrem pelo navegador e que o Mac visita, baixa e envia ao S3
+# (12/12/2026, e desde 16/12/2026 para qualquer fonte de contato/fonte_fechada.py e em todos os dias). A primeira é o
+# Tribunal de Contas de Minas, e o nome deste arquivo é de quando só ela existia. Entrada: o relógio do próprio fluxo,
+# todo dia, na hora UTC hora_fechadas (variável hora_fontes_fechadas_utc do Terraform, 21:00 em Brasília). A tarefa do
+# Mac roda pela última vez às 19:00, com limite de 90 minutos, então às 21:00 o arquivo do dia já subiu.
 # O que acontece: um contêiner da imagem da varredura, a mesma das fontes abertas, roda o job
-# contato.jobs.carga_fonte_fechada, que para cada fonte acha o download completo mais novo no S3 (a pasta
-# bruto/<fonte>/dt=AAAA-MM-DD, com o manifesto.json e todos os arquivos dele), pula a data que o progresso já tem
-# inteira e, senão, grava direto no banco com o usuário restrito. Com --avisa-atraso, o arquivo do mês que não chegou
-# vira um e-mail, uma vez por mês, pela regra arquivo_atrasado (terraform/alerta.tf).
+# contato.jobs.carga_fonte_fechada, que para cada fonte acha no S3 os downloads completos (a pasta
+# bruto/<fonte>/dt=AAAA-MM-DD, com o manifesto.json e todos os arquivos dele), pula o que o progresso já tem inteiro e
+# grava no banco, com o usuário restrito, só o contrato novo ou diferente do que já está lá. Sem arquivo novo, ele roda
+# só o passo do contrato que só veio em aditivo. O resultado de cada pasta vai para bruto/<fonte>/carga.json, que o Mac
+# lê. Com --avisa-atraso, o Mac há dias sem entrar no site, a carga da pasta nova que falhou e a que só entrou depois da
+# primeira noite viram e-mail, um por caso, pela regra arquivo_atrasado (terraform/alerta.tf).
 # Saída: as linhas na publicacao e na tabela de cada arquivo, o progresso e a linha do job no histórico de execução. A
 # comparação com o Portal fica com o relógio de terraform/tce_mg.tf.
-# O fluxo não espera o contêiner, porque o teto de uma tarefa do Airflow sem servidor é 1 hora. O comando tem o teto
+# O fluxo não espera o contêiner, porque o teto de uma tarefa do Airflow sem servidor é 1 hora. Por isso o
+# max_active_runs não separa dois contêineres, e quem separa é a trava que o job pede ao banco. O comando tem o teto
 # teto_fechadas (variável teto_fontes_fechadas_horas): passou, o timeout para com o código 124, e o -k 60 mata o que não
 # parou 60 segundos depois. O contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro
 # (terraform/alerta.tf), que vale para todo contêiner do cluster. A nova tentativa (retries) sobe o contêiner de novo
@@ -19,7 +21,7 @@
 # O fluxo nasce com a variável fluxo_fontes_fechadas_ligado, que está desligada.
 carga_mapa_fontes_fechadas:
   dag_id: carga_mapa_fontes_fechadas
-  schedule: cron(0 ${hora_fechadas} ${dia_fechadas} * ? *)
+  schedule: cron(0 ${hora_fechadas} * * ? *)
   max_active_runs: 1
   tasks:
     fontes_fechadas:

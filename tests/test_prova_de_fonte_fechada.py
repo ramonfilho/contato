@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from contato import db, envio_de_fonte_fechada, prova_de_fonte_fechada, tce_mg
+from contato import db, envio_de_fonte_fechada, prova_de_fonte_fechada, tce_mg, termo_do_contrato
 from contato.jobs import carga_fonte_fechada as job
 from contato.prova_de_fonte_fechada import EloFaltando, prova
 from tests.fonte_fechada_apoio import BALDE, S3Falso, no_balde, pasta_de_download
@@ -112,10 +112,10 @@ def test_um_contrato_que_so_o_arquivo_novo_tem_e_seguido_do_mac_ate_a_lista_alvo
     fatos = prova("tce_mg", pasta, nuvem.s3, banco, diz=falas.append)
     assert fatos["arquivo"] == {"origem": f"s3://{BALDE}/bruto/tce_mg/dt={DIA}", "arquivos": 3,
                                 "bytes": sum(p.stat().st_size for p in pasta.iterdir())}
-    # A rodada é a última do histórico, a que carregou o arquivo de janeiro, com os 6 contratos dele.
+    # A rodada é a última do histórico, a que carregou o arquivo de janeiro. Dos 6 contratos dele, só um é novo.
     ((run_id, itens),) = _consulta(banco_com_mapa, "SELECT run_id, itens FROM "
                                    "historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1")
-    assert (fatos["rodada"]["run_id"], fatos["rodada"]["itens"], itens) == (run_id, 6, 6)
+    assert (fatos["rodada"]["run_id"], fatos["rodada"]["itens"], itens) == (run_id, 1, 1)
     assert fatos["contrato"] == {
         "chave_origem": "5000001", "produto": "ouvidoria", "cnpj_do_orgao": CNPJ_PREFEITURA,
         "orgao": "MUNICIPIO DE NATERCIA", "municipio": "Natércia", "uf": "MG", "objeto": OBJETO,
@@ -135,8 +135,21 @@ def test_o_contrato_que_entrou_naquela_rodada_vem_antes_e_o_antigo_pode_ser_pedi
     _envia_e_carrega(banco_com_mapa, nuvem, pasta)
     contrato = _segue(nuvem, banco, pasta)["contrato"]
     assert (contrato["chave_origem"], contrato["entrou_nesta_rodada"]) == ("5000001", True)
+    # O 5000002 veio igual na segunda pasta, a carga não o regravou, e mesmo assim a prova o segue quando ele é pedido.
+    _muda(banco, "UPDATE publicacao SET atualizado_em = '2026-12-12T10:00:00-03:00' WHERE chave_origem = '5000002'")
     contrato = _segue(nuvem, banco, pasta, contrato="5000002")["contrato"]
     assert (contrato["chave_origem"], contrato["entrou_nesta_rodada"]) == ("5000002", False)
+
+
+def test_a_carga_que_parou_no_meio_e_provada_pela_rodada_que_a_terminou(banco_com_mapa, nuvem, banco, tmp_path):  # noqa: F811
+    """Uma cidade da mesma data entrou antes, na rodada que caiu, e a rodada ok só gravou a última."""
+    pasta = _download_com(tmp_path, {"5000001": VENCE_LOGO})
+    _envia_e_carrega(banco_com_mapa, nuvem, pasta)
+    _muda(banco, "INSERT INTO progresso_da_leitura_por_data_e_fonte (fonte, lista, pedaco, etapa, dia, total_fonte, "
+                 "total_gravado, primeira_leitura_em, lido_em) VALUES ('tce_mg', 'contrato/2026', '3100104', 'contrato', "
+                 "%s, 1, 1, '2026-12-01T21:00:00-03:00', '2026-12-01T21:00:00-03:00')", DIA)
+    fatos = _segue(nuvem, banco, pasta)
+    assert (fatos["contrato"]["chave_origem"], fatos["rodada"]["linhas_do_progresso"]) == ("5000001", 2)
 
 
 # ---------------------------------------------------------------- a cadeia quebrada, elo por elo
@@ -153,7 +166,7 @@ def test_a_prova_para_no_primeiro_elo_que_falta(banco_com_mapa, nuvem, banco, tm
         _segue(nuvem, banco, pasta)
     nuvem.s3 = S3Falso()
     envio_de_fonte_fechada.envia("tce_mg", pasta, nuvem.s3, diz=lambda *_: None)
-    with pytest.raises(EloFaltando, match=f"a nuvem ainda não carregou o arquivo de {DIA}"):
+    with pytest.raises(EloFaltando, match=f"não tem a data {DIA}: a nuvem ainda não carregou esse arquivo, ou uma pasta mais"):
         _segue(nuvem, banco, pasta)
     tce_mg.carregar(str(pasta), banco, diz=lambda *_: None)  # entrou na base à mão, sem rodada no histórico
     with pytest.raises(EloFaltando, match="nenhuma rodada ok de carga_fonte_fechada cobre esse horário"):
@@ -164,7 +177,7 @@ def test_a_prova_para_no_primeiro_elo_que_falta(banco_com_mapa, nuvem, banco, tm
 
 def test_sem_contrato_de_produto_nosso_a_prova_diz_que_nao_ha_o_que_seguir(banco_com_mapa, nuvem, banco):  # noqa: F811
     assert job.main(_rodada(banco_com_mapa)) == 0
-    with pytest.raises(EloFaltando, match="nenhum contrato está na tabela comum com a fonte tce_mg"):
+    with pytest.raises(EloFaltando, match="nenhum contrato que a rodada gravou está na tabela comum com a fonte tce_mg"):
         _segue(nuvem, banco, FIXTURE)
     with pytest.raises(EloFaltando, match="o contrato 4026477 não está na tabela comum com a fonte tce_mg"):
         _segue(nuvem, banco, FIXTURE, contrato="4026477")
@@ -219,6 +232,19 @@ def test_a_prova_compara_a_tabela_comum_com_o_arquivo_do_mac(banco_com_mapa, nuv
     _muda(banco, "UPDATE publicacao SET ano_do_exercicio = 2025 WHERE chave_origem = '4026477'")
     with pytest.raises(EloFaltando, match="o contrato 4026477 está na tabela comum e não está no arquivo do Mac"):
         _segue(nuvem, banco, pasta)
+
+
+def test_o_contrato_que_so_veio_em_aditivo_fica_fora_da_escolha_porque_o_arquivo_nao_tem_o_original(
+        banco_com_mapa, nuvem, banco, tmp_path):  # noqa: F811
+    """16/12/2026: a linha dele na tabela comum não tem par no arquivo, e o elo 3 pararia a prova com a cadeia inteira."""
+    pasta = _download_com(tmp_path, {"5000001": VENCE_LOGO, "5000002": VENCE_LOGO})
+    _envia_e_carrega(banco_com_mapa, nuvem, pasta)
+    assert _segue(nuvem, banco, pasta)["contrato"]["chave_origem"] == "5000001"
+    _muda(banco, "UPDATE publicacao SET tipo = %s WHERE chave_origem = '5000001'", termo_do_contrato.SEM_O_ORIGINAL)
+    fatos = _segue(nuvem, banco, pasta)
+    assert (fatos["contrato"]["chave_origem"], fatos["tentados"]) == ("5000002", [])
+    with pytest.raises(EloFaltando, match="o contrato 5000001 não está na tabela comum .*, com o contrato original"):
+        _segue(nuvem, banco, pasta, contrato="5000001")
 
 
 def test_o_orgao_que_ja_tem_o_produto_nao_esta_na_lista_alvo_e_a_prova_diz(banco_com_mapa, nuvem, banco, tmp_path):  # noqa: F811

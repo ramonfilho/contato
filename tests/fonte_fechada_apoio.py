@@ -1,9 +1,9 @@
 """Apoio dos testes das fontes fechadas (16/12/2026): um S3 de mentira, na memória, e uma pasta de download inventada.
 
-O S3 de mentira tem os dois lados que o código usa. O lado do Mac são as três chamadas de
-contato/envio_de_fonte_fechada.py (tamanhos, tamanho_e_hash e manda). O lado da nuvem são as três chamadas do boto3 que a
-carga faz (list_objects_v2, get_object e download_file). O mesmo objeto serve os dois, e por isso um teste manda a pasta
-por um lado e carrega pelo outro.
+O S3 de mentira tem os dois lados que o código usa. O lado do Mac são as quatro chamadas de
+contato/envio_de_fonte_fechada.py (tamanhos, tamanho_e_hash, manda e le). O lado da nuvem são as quatro chamadas do boto3
+que a carga faz (list_objects_v2, get_object, download_file e put_object, que grava o carga.json). O mesmo objeto serve
+os dois, e por isso um teste manda a pasta por um lado e carrega pelo outro.
 """
 import hashlib
 import io
@@ -24,6 +24,9 @@ class S3Falso:
         self.por_pagina = por_pagina
         self.mandados: list[str] = []     # o que o Mac mandou, na ordem
         self.copias: list[str] = []       # o que a nuvem copiou, na ordem
+        self.gravados: list[str] = []     # o que a nuvem gravou no balde (o carga.json), na ordem
+        self.agora = None                 # a hora que o S3 dá ao que chega (LastModified), quando o teste quer uma
+        self.chegadas: dict[str, object] = {}
 
     # ------------------------------------------------ o lado do Mac
 
@@ -40,6 +43,13 @@ class S3Falso:
         assert hashlib.sha256(corpo).hexdigest() == sha256, "o S3 de verdade recusa o arquivo com outro hash"
         self.mandados.append(chave)
         self.objetos[chave], self.hashes[chave] = corpo, sha256
+        if self.agora is not None:
+            self.chegadas[chave] = self.agora
+
+    def le(self, chave: str) -> bytes | None:
+        if self.cai_no == "le":
+            raise EnvioFalhou("o pedido get-object ao S3 falhou: a rede caiu")
+        return self.objetos.get(chave)
 
     # ------------------------------------------------ o lado da nuvem (o boto3)
 
@@ -52,7 +62,8 @@ class S3Falso:
                 pasta = Prefix + resto.split(Delimiter, 1)[0] + Delimiter
                 itens[pasta] = {"Prefix": pasta}
             else:
-                itens[chave] = {"Key": chave, "Size": len(self.objetos[chave])}
+                itens[chave] = {"Key": chave, "Size": len(self.objetos[chave]),
+                                **({"LastModified": self.chegadas[chave]} if chave in self.chegadas else {})}
         inicio = int(ContinuationToken)
         pagina = list(itens.values())[inicio:inicio + self.por_pagina]
         fim = inicio + self.por_pagina
@@ -67,6 +78,13 @@ class S3Falso:
     def get_object(self, Bucket, Key):
         assert Bucket == self.balde
         return {"Body": io.BytesIO(self.objetos[Key])}
+
+    def put_object(self, Bucket, Key, Body, ContentType=None):
+        assert Bucket == self.balde
+        if self.cai_no == "put_object":
+            raise RuntimeError("An error occurred (AccessDenied) when calling the PutObject operation")
+        self.objetos[Key] = Body if isinstance(Body, bytes) else Body.encode("utf-8")
+        self.gravados.append(Key)
 
     def download_file(self, Bucket, Key, Filename):
         assert Bucket == self.balde

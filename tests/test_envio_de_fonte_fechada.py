@@ -1,13 +1,16 @@
 """O envio do download de uma fonte fechada, do Mac para o S3 (contato/envio_de_fonte_fechada.py, 16/12/2026).
 
-Os testes seguram quatro coisas: o manifesto sobe por último, o envio interrompido continua do que falta, o envio
-repetido não manda nada, e o download incompleto ou mudado no disco não sai do Mac. Nenhum teste fala com a nuvem: o S3
-é o de tests/fonte_fechada_apoio.py, e o programa aws é trocado por uma função que guarda o comando.
+Os testes seguram seis coisas: o manifesto sobe por último, o envio interrompido continua do que falta, o envio
+repetido não manda nada, o download incompleto ou mudado no disco não sai do Mac, a data da visita sobe conferida, e o
+resultado da carga da nuvem (carga.json) é lido com o mesmo perfil.
+Nenhum teste fala com a nuvem: o S3 é o de tests/fonte_fechada_apoio.py, e o programa aws é trocado por uma função que
+guarda o comando.
 """
 import base64
 import hashlib
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -30,14 +33,20 @@ def _calado(texto):
     return None
 
 
-def test_o_envio_manda_a_pasta_do_mes_com_o_manifesto_por_ultimo(pasta):
+def _na_nuvem(s3):
+    """Os dias dos downloads completos que a carga acha, e os motivos dos recusados."""
+    completos, recusados = fonte_fechada.downloads_completos(s3, BALDE, fonte_fechada.fonte("tce_mg"))
+    return [d.dia for d in completos], [r["motivo"] for r in recusados]
+
+
+def test_o_envio_manda_a_pasta_com_o_manifesto_por_ultimo(pasta):
     s3 = S3Falso()
     feito = envio.envia("tce_mg", pasta, s3, diz=_calado)
     assert s3.mandados == [NO_S3 + nome for nome in ("a.zip", "b.zip", "c.zip", "manifesto.json")]
     assert feito == {"destino": f"s3://{BALDE}/bruto/tce_mg/dt=2026-12-11",
                      "enviados": ["a.zip", "b.zip", "c.zip", "manifesto.json"], "ja_estavam": []}
     assert s3.objetos[NO_S3 + "b.zip"] == ARQUIVOS["b.zip"]
-    assert fonte_fechada.download_mais_novo(s3, BALDE, fonte_fechada.fonte("tce_mg")).dia == "2026-12-11"
+    assert _na_nuvem(s3) == (["2026-12-11"], [])
 
 
 def test_o_envio_interrompido_nao_abre_a_porta_da_carga_e_continua_do_que_falta(pasta):
@@ -46,8 +55,8 @@ def test_o_envio_interrompido_nao_abre_a_porta_da_carga_e_continua_do_que_falta(
     assert estado["situacao"] == envio.PENDENTE and "a rede caiu" in estado["motivo"]
     assert s3.mandados == [NO_S3 + "a.zip"]
     # Sem o manifesto na pasta, a carga da nuvem não acha download nenhum para ler.
-    achado = fonte_fechada.download_mais_novo(s3, BALDE, fonte_fechada.fonte("tce_mg"))
-    assert achado.origem is None and "o envio não terminou" in achado.recusados[0]["motivo"]
+    completos, motivos = _na_nuvem(s3)
+    assert completos == [] and "o envio não terminou" in motivos[0]
     s3.cai_no = ""
     estado = envio.tenta("tce_mg", pasta, s3, diz=_calado)
     assert (estado["situacao"], estado["enviados"], estado["ja_estavam"], estado["motivo"]) == (envio.ENVIADO, 3, 1, "")
@@ -58,7 +67,7 @@ def test_o_envio_que_cai_no_manifesto_deixa_a_porta_fechada(pasta):
     s3 = S3Falso(cai_no="manifesto.json")
     assert envio.tenta("tce_mg", pasta, s3, diz=_calado)["situacao"] == envio.PENDENTE
     assert len(s3.mandados) == 3
-    assert fonte_fechada.download_mais_novo(s3, BALDE, fonte_fechada.fonte("tce_mg")).origem is None
+    assert _na_nuvem(s3)[0] == []
 
 
 def test_o_envio_repetido_nao_manda_nada_e_nao_deixa_nada_em_dobro(pasta):
@@ -147,6 +156,27 @@ def test_a_fonte_desconhecida_e_a_pasta_sem_data_ficam_pendentes_com_o_motivo(pa
     assert "dt=AAAA-MM-DD" in envio.tenta("tce_mg", tmp_path, S3Falso(), diz=_calado)["motivo"]
 
 
+# ---------------------------------------------------------------- a data da visita
+
+def test_a_visita_sobe_sempre_no_mesmo_endereco_fora_das_pastas_dt(tmp_path):
+    s3, arquivo = S3Falso(), tmp_path / "visita.json"
+    for dia in ("2026-12-16", "2026-12-17"):
+        arquivo.write_text(json.dumps({"ultima_visita": dia}), encoding="utf-8")
+        estado = envio.tenta_visita("tce_mg", arquivo, s3)
+        assert (estado["situacao"], estado["pasta"]) == (envio.ENVIADO, "")
+        assert estado["destino"] == f"s3://{BALDE}/bruto/tce_mg/visita.json"
+        assert fonte_fechada.visita_no_s3(s3, BALDE, fonte_fechada.fonte("tce_mg")) == {"ultima_visita": dia}
+    assert list(s3.objetos) == ["bruto/tce_mg/visita.json"] and _na_nuvem(s3) == ([], [])
+
+
+def test_a_visita_que_nao_sobe_fica_pendente_com_o_motivo(tmp_path):
+    arquivo = tmp_path / "visita.json"
+    assert envio.tenta_visita("tce_mg", arquivo, S3Falso())["situacao"] == envio.PENDENTE, "o arquivo não existe"
+    arquivo.write_text("{}", encoding="utf-8")
+    estado = envio.tenta_visita("tce_mg", arquivo, S3Falso(cai_no="visita.json"))
+    assert estado["situacao"] == envio.PENDENTE and "a rede caiu" in estado["motivo"]
+
+
 # ---------------------------------------------------------------- o programa aws
 
 class ProgramaAws:
@@ -195,6 +225,29 @@ def test_a_lista_e_a_conferencia_leem_a_resposta_do_s3(monkeypatch):
     assert s3.tamanho_e_hash("bruto/x/a.zip") == (1, "")
 
 
+def test_a_leitura_do_carga_json_usa_o_get_object_do_perfil_dos_agentes(monkeypatch):
+    """O aviso do arquivo novo lê o resultado da carga da nuvem com a mesma permissão do envio (17/12/2026)."""
+    class GravaOArquivo(ProgramaAws):
+        def __call__(self, comando, **opcoes):
+            resposta = super().__call__(comando, **opcoes)
+            if resposta.returncode == 0:
+                Path(comando[comando.index("--key") + 2]).write_bytes(b'{"carga": "gravada"}')
+            return resposta
+
+    aws = GravaOArquivo(json.dumps({"ContentLength": 20}))
+    monkeypatch.setattr(envio.subprocess, "run", aws)
+    s3 = envio.S3PeloAws(BALDE)
+    assert s3.le("bruto/tce_mg/carga.json") == b'{"carga": "gravada"}'
+    comando = aws.comandos[-1]
+    assert comando[:3] == ["aws", "s3api", "get-object"] and comando[comando.index("--key") + 1] == "bruto/tce_mg/carga.json"
+    assert comando[comando.index("--profile") + 1] == "agentes"
+    aws.codigo, aws.erro = 254, "An error occurred (NoSuchKey) when calling the GetObject operation"
+    assert s3.le("bruto/tce_mg/carga.json") is None  # a nuvem ainda não gravou nenhum
+    aws.erro = "An error occurred (AccessDenied) when calling the GetObject operation"
+    with pytest.raises(envio.EnvioFalhou, match="AccessDenied"):
+        s3.le("bruto/tce_mg/carga.json")
+
+
 @pytest.mark.parametrize(("aws", "motivo"), [
     (ProgramaAws(codigo=254, erro="\nAn error occurred (AccessDenied) when calling the PutObject operation"), "AccessDenied"),
     (ProgramaAws(levanta=subprocess.TimeoutExpired("aws", 120)), "passou de 120 segundos"),
@@ -230,3 +283,7 @@ def test_o_aviso_do_envio_parado_cabe_no_lembrete_do_chat(pasta):
     assert len(linhas) == 2 and all(len(linha) <= 600 for linha in linhas)
     assert "Tribunal de Contas de Minas Gerais" in linhas[0] and "put-object" in linhas[0]
     assert linhas[1].endswith("--fonte tce_mg --pasta /Users/alguem/sistemas/venda/tce_mg/dt=2026-12-11")
+    visita = envio.linhas_do_envio_parado("tce_mg", {**estado, "pasta": ""})
+    assert len(visita) == 2 and all(len(linha) <= 600 for linha in visita)
+    assert "a data da última visita ao site da fonte Tribunal de Contas de Minas Gerais não subiu" in visita[0]
+    assert "--pasta" not in visita[1], "a visita não tem pasta para mandar à mão"

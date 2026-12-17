@@ -282,26 +282,20 @@ variable "limite_comparacao_tce_mg" {
   }
 }
 
-variable "dia_fontes_fechadas" {
-  description = "O dia do mês da carga das fontes fechadas, as que só abrem pelo navegador e que o Mac baixa e envia (contato/fonte_fechada.py). O dia 20 fica depois da Receita do dia 16, que regrava a tabela orgao de onde sai o CNPJ de cada órgão."
-  type        = number
-  default     = 20
-}
-
 variable "hora_fontes_fechadas_utc" {
-  description = "A hora UTC da carga das fontes fechadas. 15 é meio-dia em Brasília, depois da varredura diária das 06:00 e da reserva do PNCP, que vai até as 11:40."
+  description = "A hora UTC da conferência diária das fontes fechadas, as que só abrem pelo navegador e que o Mac visita, baixa e envia (contato/fonte_fechada.py). 0 é 21:00 em Brasília, depois da última rodada da tarefa do Mac, que começa às 19:00 e tem limite de 90 minutos."
   type        = number
-  default     = 15
+  default     = 0
 }
 
 variable "teto_fontes_fechadas_horas" {
-  description = "O tempo máximo, em horas, do comando da carga das fontes fechadas. Passou disso, o timeout para o comando com o código 124, e o contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro. As 3 horas são um teto, e não uma medida: a carga no contêiner ainda não rodou, e a primeira rodada vai dizer o tempo real no log."
+  description = "O tempo máximo, em horas, do comando da carga das fontes fechadas. Passou disso, o timeout para o comando com o código 124, e o contêiner que sai com código diferente de 0 vira e-mail pela regra tarefa_parou_com_erro. As 3 horas são um teto. A carga inteira do arquivo de 11/12/2026, no contêiner, levou 1.642,7 segundos (uns 27 minutos) em 16/12/2026, e a noite que só compara leva menos."
   type        = number
   default     = 3
 }
 
 variable "fluxo_fontes_fechadas_ligado" {
-  description = "Cria o fluxo carga-mapa-fontes-fechadas do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), que no dia var.dia_fontes_fechadas carrega o arquivo que o Mac enviou e avisa por e-mail quando o arquivo do mês não chegou. Fica desligado até a prova com um arquivo real enviado pelo Mac. Ligar é trocar este padrão para true numa PR: a permissão de criar o fluxo já está no papel da publicação (CriaFluxoDoAirflow, em infra/github/main.tf). O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
+  description = "Cria o fluxo carga-mapa-fontes-fechadas do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), que todo dia, na hora var.hora_fontes_fechadas_utc, carrega o que o Mac enviou, escreve o resultado em bruto/<fonte>/carga.json para o Mac ler, e avisa por e-mail quando o Mac está há dias sem entrar no site, quando a carga da pasta nova falha e quando a pasta nova só entra depois da primeira noite em que já estava no S3. Fica desligado até a prova com um arquivo real enviado pelo Mac. Ligar é trocar este padrão para true numa PR: a permissão de criar o fluxo já está no papel da publicação (CriaFluxoDoAirflow, em infra/github/main.tf). O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
   type        = bool
   default     = false
 }

@@ -44,6 +44,24 @@ O que acontece:
    olhando os termos de todos os anos, na gravação dos termos e na gravação do contrato. As colunas
    fim_da_vigencia_pelos_aditivos, quantidade_de_aditivos e rescindido_em da tabela do arquivo continuam com a conta
    de dentro do pacote do mesmo ano, como antes, e não vão mais para a publicacao.
+7- ler_aditivos_sem_contrato acha, com os pacotes de todos os anos abertos, os aditivos cujo contrato não está em
+   nenhum deles (16/12/2026, palavras do Ramon: "Então precisa contar. Precisamos ter aditivos contando como contratos
+   ativos."). No arquivo de 11/12/2026 são 146.191 dos 535.984 aditivos, de 43.870 contratos. A pasta de um download
+   pode ter só uma parte dos anos, e cada ano é lido da pasta mais nova que o tem, entre as que estão no mesmo lugar.
+   Dois caminhos:
+   a) o contrato está no arquivo com outra chave. A identidade dele é o órgão, o número, o ano e o dia da assinatura,
+      que o aditivo também traz. O aditivo e a rescisão vão com a chave que o arquivo dá ao contrato, e o contrato
+      ganha a maior data sem contar duas vezes.
+   b) o contrato não está no arquivo. Quando a maior data nova é de hoje em diante, ele vai à operação
+      termos_do_contrato.gravar_contratos_sem_o_original, depois dos termos, com o órgão, o dia da assinatura e o
+      texto dos aditivos (dsc_alteracao) e dos itens deles (itemTrmContrato.csv). Quem decide se ele conta e quem
+      grava é contato/termo_do_contrato.py, que serve qualquer fonte.
+8- com so_o_que_mudou (16/12/2026, a carga da nuvem, contato/jobs/carga_fonte_fechada.py), a carga compara cada contrato
+   e cada termo do arquivo com o que já está no banco, que veio do último arquivo carregado, e grava só o novo e o
+   diferente. A cidade que já entrou com a data da pasta, ou com uma mais nova, nem é comparada, e por isso a carga que
+   parou no meio continua de onde parou e a pasta antiga nunca troca o dado novo. O contrato que some do arquivo fica no
+   banco, porque nenhuma carga apaga linha. O item 7 roda também nesse modo, com os termos dos contratos de outra
+   chave comparados como os outros.
 Saída: quantas linhas foram gravadas por lote e por cidade, e o resultado da comparação por contrato.
 
 Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função):
@@ -56,14 +74,18 @@ Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função)
         ele para, a última linha traz a posição e o comando inteiro de retomada, com --depois-de.
     python -m contato.tce_mg contar [--perfil agentes]
     python -m contato.tce_mg carregar <origem> --so-termos [--anos 2022 ...] [--perfil agentes]
+    python -m contato.tce_mg aditivos-sem-contrato <origem> [--cidades 3144409 ...] [--perfil agentes]
+        Só o item 7, para a base em que os contratos e os termos do mesmo arquivo já entraram. A carga já o faz.
     python -m contato.tce_mg termos [--data-nova-depois-de 2036-12-31] [--perfil agentes]
     Todas aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import datetime as dt
+import functools
 import io
 import json
 import re
@@ -76,12 +98,14 @@ import unicodedata
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from contato import contagem_em_fatias
 from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
+from contato import fonte_fechada
 from contato import marca
 from contato import comparacao_entre_fontes
+from contato.envio_de_fonte_fechada import S3PeloAws
 
 FONTE = "tce_mg"
 FONTE_DO_PORTAL = "pncp"  # a outra fonte do par deste leitor em comparacao_entre_fontes.PARES: o Portal Nacional
@@ -125,6 +149,12 @@ MAXIMO_DO_LEVAR = 700_000
 # (QueryCanceled com "statement timeout", LockNotAvailable com "lock timeout"). A comparação é em minúsculas.
 SINAIS_DE_FALHA_POR_TEMPO = ("timed out", "timedout", "timeout", "querycanceled", "locknotavailable")
 TIPOS_DO_ORGAO = ("prefeitura", "camara", "outro")
+# Os CSVs do zip de uma cidade que cada leitura abre, pelo nome curto. O orgaoResp, que traz pessoas, nunca entra. Os
+# itens do contrato (itemContrato, o maior arquivo) ficam fora, e os itens do aditivo só são lidos para o contrato que
+# não está no arquivo, porque ali eles são o único texto que diz o que foi contratado.
+CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", "contContrato", "orgao")
+CSVS_DOS_TERMOS = ("contratos", "termoContrato", "resContrato")
+ITENS_DO_ADITIVO = "itemTrmContrato"
 
 CAMPOS_TEXTO = ("codigo_do_orgao_na_cidade", "nome_do_orgao", "tipo_do_orgao_no_tribunal", "numero_do_contrato",
                 "origem_do_contrato", "tipo_do_processo", "natureza_do_objeto", "tipo_do_instrumento",
@@ -143,7 +173,9 @@ COLUNAS_DA_COMPARACAO = ("publicacao_do_portal_que_corresponde", "resultado_da_c
 _CNPJ = re.compile(r"^[0-9A-Z]{12}[0-9]{2}$")
 _IBGE = re.compile(r"^[0-9]{7}$")
 _NUMERO = re.compile(r"^[0-9]+$")
+_LETRA_OU_NUMERO = re.compile(r"[^\W_]")
 _MEMBRO = re.compile(r"^SICOM\.(\d{4})\.(\d{7})\.(contrato|orgao)\.zip$")
+_MANIFESTO_DE_UMA_PASTA = re.compile(r"/dt=\d{4}-\d{2}-\d{2}/" + re.escape(fonte_fechada.MANIFESTO) + "$")
 
 
 class PedidoInvalido(ValueError):
@@ -172,7 +204,7 @@ def abrir_pacote(origem: str, nome: str, perfil: str = PERFIL, regiao: str = REG
                  pasta_temporaria: Path | None = None, cliente_s3: Any = None) -> Path:
     """O caminho local do pacote `nome` da origem. Da pasta do Mac é o próprio arquivo. Do S3 o arquivo é copiado para
     uma pasta temporária, e o caminho da cópia é devolvido. A cópia sai pelo cliente do boto3 quando cliente_s3 vem (o
-    contêiner da carga mensal, contato/jobs/carga_fonte_fechada.py), e pelo `aws s3 cp` com o perfil quando não vem (o
+    contêiner da carga na nuvem, contato/jobs/carga_fonte_fechada.py), e pelo `aws s3 cp` com o perfil quando não vem (o
     Mac, onde o boto3 não está)."""
     if not _e_s3(origem):
         caminho = Path(origem) / nome
@@ -208,19 +240,28 @@ def data_do_arquivo(origem: str) -> str:
     return casou.group(1)
 
 
-# A conferência do que já entrou. A procura do download mais novo no S3 saiu daqui em 16/12/2026, porque ela vale para
-# qualquer fonte fechada (contato/fonte_fechada.py, download_mais_novo).
-_CIDADES_DA_DATA = "SELECT COUNT(*) AS total FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND dia = %s"
+# A conferência do que já entrou. A procura dos downloads no S3 saiu daqui em 16/12/2026, porque ela vale para qualquer
+# fonte fechada (contato/fonte_fechada.py, downloads_completos).
+_CIDADES_EM_DIA = "SELECT pedaco FROM progresso_da_leitura_por_data_e_fonte WHERE fonte = %s AND lista = %s AND dia >= %s"
+
+
+def cidades_em_dia(con: db.Conexao, ano: int, dia: str) -> set[str]:
+    """O IBGE de cada cidade cujo arquivo daquele ano já entrou com a data `dia` ou com uma mais nova. Cada cidade
+    carregada grava a linha dela no progresso, com a data da pasta (gravar, cidades_fechadas)."""
+    return {linha["pedaco"] for linha in con.execute(_CIDADES_EM_DIA, (FONTE, LISTA.format(ano=ano), dia)).fetchall()}
+
+
+def pacote_em_dia(con: db.Conexao, pacote: Mapping, dia: str) -> bool:
+    """True quando todas as cidades do pacote de contratos estão em dia. O campo membros, que o manifesto traz, é o
+    número de zips de cidade do pacote."""
+    return 0 < int(pacote.get("membros", 0)) <= len(cidades_em_dia(con, int(pacote["ano"]), dia))
 
 
 def ja_carregado(con: db.Conexao, dia: str, manifesto: Mapping) -> bool:
-    """True quando o progresso já tem uma linha com a data `dia` para cada cidade de cada pacote de contratos do
-    manifesto. O campo membros de cada pacote é o número de zips de cidade dele (um por cidade e ano), e cada cidade
-    carregada grava a linha dela com a data do arquivo (gravar, cidades_fechadas)."""
-    esperadas = sum(int(a.get("membros", 0)) for a in manifesto.get("arquivos", []) if a.get("categoria") == "contrato")
-    if esperadas <= 0:
-        return False
-    return int(con.execute(_CIDADES_DA_DATA, (FONTE, dia)).fetchone()["total"]) >= esperadas
+    """True quando cada pacote de contratos do manifesto já entrou inteiro, com a data `dia` ou com uma mais nova. A pasta
+    antiga cujos anos uma pasta mais nova já trouxe conta como carregada."""
+    pacotes = [a for a in manifesto.get("arquivos", []) if a.get("categoria") == "contrato"]
+    return bool(pacotes) and all(pacote_em_dia(con, pacote, dia) for pacote in pacotes)
 
 
 def _linhas_do_csv(dados: bytes) -> list[dict[str, str]]:
@@ -239,10 +280,8 @@ def _linhas_do_csv(dados: bytes) -> list[dict[str, str]]:
     return linhas
 
 
-def _csvs_da_cidade(dados: bytes) -> dict[str, list[dict[str, str]]]:
-    """Os CSVs do zip de uma cidade, pelo nome curto (contratos, termoContrato, resContrato, contContrato, orgao).
-    O orgaoResp, que traz pessoas, não é lido. O itemContrato (os itens, o maior arquivo) também fica fora."""
-    quero = {"contratos", "termoContrato", "resContrato", "contContrato", "orgao"}
+def _csvs_da_cidade(dados: bytes, quero: Sequence[str] = CSVS_DA_CARGA) -> dict[str, list[dict[str, str]]]:
+    """Os CSVs do zip de uma cidade que estão em quero, pelo nome curto. Nenhum outro é aberto."""
     saida: dict[str, list[dict[str, str]]] = {}
     with zipfile.ZipFile(io.BytesIO(dados)) as z:
         for nome in z.namelist():
@@ -379,14 +418,18 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
     return list(linhas.values())
 
 
-def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int) -> list[dict]:
+def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int,
+                  outra_chave: Mapping[str, str] | None = None) -> list[dict]:
     """Os termos de uma cidade, com os campos de termo_do_contrato.CAMPOS e a fonte deste leitor: um aditivo por linha
     do termoContrato.csv e uma rescisão por linha do resContrato.csv. Todo termo entra, com ou sem o contrato dele no
     mesmo zip, e com ou sem data. A data vai como veio, sem teto. O termo repetido fica com a última ocorrência, e a
     linha sem a chave do contrato (ou, no aditivo, sem a chave do aditivo) fica de fora. O texto livre do aditivo
-    (dsc_alteracao) não é lido. A chave da rescisão junta o contrato, o número da rescisão e a data, porque o
-    seq_rescisao_contrato sozinho se repete entre contratos."""
+    (dsc_alteracao) não vai no termo: quem lê é ler_aditivos_sem_contrato. A chave da rescisão junta o contrato, o
+    número da rescisão e a data, porque o seq_rescisao_contrato sozinho se repete entre contratos. outra_chave diz, do
+    contrato que o termo cita, a chave que o arquivo dá a ele, e só a ligação ao contrato muda: a chave do termo
+    continua a mesma."""
     vazio = {campo: None for campo in termo_do_contrato.CAMPOS}
+    outra_chave = outra_chave or {}
     linhas: dict[tuple[str, str], dict] = {}
     for termo in csvs.get("termoContrato", []):
         chave, contrato = termo.get("seq_termo_aditivo", ""), termo.get("seq_contrato", "")
@@ -395,7 +438,7 @@ def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int) -> 
         valor = _valor(termo.get("vlr_termo_aditivo"))
         linhas[(termo_do_contrato.ADITIVO, chave)] = {
             **vazio, "fonte": FONTE, "tipo": termo_do_contrato.ADITIVO, "chave_origem": chave,
-            "chave_origem_do_contrato": contrato,
+            "chave_origem_do_contrato": outra_chave.get(contrato, contrato),
             "numero": _texto(termo.get("num_termo_aditivo")),
             "tipo_na_fonte": _texto(termo.get("dsc_tipo_termo")),
             "alteracao_de_valor": _texto(termo.get("dsc_tipo_alteracao")),
@@ -413,7 +456,7 @@ def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int) -> 
         valor = _valor(rescisao.get("vlr_rescisao"))
         linhas[(termo_do_contrato.RESCISAO, chave)] = {
             **vazio, "fonte": FONTE, "tipo": termo_do_contrato.RESCISAO, "chave_origem": chave,
-            "chave_origem_do_contrato": contrato,
+            "chave_origem_do_contrato": outra_chave.get(contrato, contrato),
             "valor": valor if valor is not None and valor >= 0 else None,
             "rescindido_em": dia,
             "ano_do_arquivo": ano,
@@ -422,9 +465,10 @@ def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int) -> 
 
 
 def ler_cidades(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
-                cidades: Sequence[str] | None = None) -> Iterator[tuple[str, int, list[dict], int, list[dict]]]:
+                cidades: Sequence[str] | None = None, outra_chave: Mapping[str, str] | None = None,
+                ) -> Iterator[tuple[str, int, list[dict], int, list[dict]]]:
     """Cidade a cidade do pacote de contratos: (ibge, ano, contratos montados, linhas do CSV de contratos, termos
-    montados)."""
+    montados). outra_chave é o de montar_termos."""
     quero = set(cidades) if cidades else None
     with zipfile.ZipFile(caminho) as z:
         for ano, ibge, nome in membros(caminho):
@@ -432,7 +476,7 @@ def ler_cidades(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mappin
                 continue
             csvs = _csvs_da_cidade(z.read(nome))
             yield (ibge, ano, montar_contratos(csvs, ano, ibge, dia, orgaos), len(csvs.get("contratos", [])),
-                   montar_termos(csvs, ano))
+                   montar_termos(csvs, ano, outra_chave))
 
 
 def ler_contratos(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
@@ -441,6 +485,107 @@ def ler_contratos(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapp
     contratos)."""
     for ibge, ano, linhas, no_csv, _ in ler_cidades(caminho, dia, orgaos, cidades):
         yield ibge, ano, linhas, no_csv
+
+
+class AditivosSemContrato(NamedTuple):
+    """O que ler_aditivos_sem_contrato achou."""
+
+    outra_chave: dict[str, str]  # a chave que o aditivo cita, e a chave que o arquivo dá ao mesmo contrato
+    termos: list[dict]           # os aditivos e as rescisões desses contratos, já com a chave do arquivo
+    contratos: list[dict]        # os contratos que não estão no arquivo, com data nova de hoje em diante
+
+
+def _identidade(linha: Mapping[str, str]) -> tuple[str, str, str, str] | None:
+    """O que diz qual é o contrato, no CSV dos contratos e no dos aditivos: o órgão, o número sem os zeros da frente, o
+    ano do contrato e o dia da assinatura. None quando falta um dos quatro.
+
+    Medido no arquivo de 11/12/2026: entre os 389.793 aditivos cujo contrato está no arquivo com a mesma chave, a
+    identidade acha um contrato só em 386.231, e é o certo em 386.200."""
+    partes = (linha.get("seq_orgao", ""), linha.get("num_contrato", "").lstrip("0"), linha.get("num_ano_contrato", ""),
+              _data(linha.get("dat_assinatura")) or "")
+    return partes if all(partes) else None
+
+
+def _montar_contrato_do_aditivo(chave: str, ibge: str, termos: Sequence[Mapping[str, str]],
+                                itens: Mapping[str, Sequence[str]],
+                                orgaos_por_ano: Mapping[int, Mapping[tuple[str, str], Mapping[str, str]]]) -> dict:
+    """O contrato que não está no arquivo, com o que os aditivos dizem dele, nos campos de
+    termo_do_contrato.CAMPOS_DO_CONTRATO. O texto junta os itens e a descrição de cada aditivo, do mais novo ao mais
+    velho, sem repetir trecho e sem o trecho que não tem letra nem número. O órgão sai do arquivo de órgãos mais novo
+    que o tiver."""
+    do_mais_novo = sorted(termos, reverse=True,
+                          key=lambda termo: (_data(termo.get("dat_ass_termo")) or "", int(termo["seq_termo_aditivo"])))
+    trechos = [trecho for termo in do_mais_novo
+               for trecho in (*itens.get(termo["seq_termo_aditivo"], ()), termo.get("dsc_alteracao", ""))]
+    do_orgao = (ibge, do_mais_novo[0].get("seq_orgao", ""))
+    orgao = next((orgaos_por_ano[ano][do_orgao] for ano in sorted(orgaos_por_ano, reverse=True)
+                  if do_orgao in orgaos_por_ano[ano]), {})
+    return {
+        "fonte": FONTE, "chave_origem": chave, "ibge": ibge, "orgao": _texto(orgao.get("nome")),
+        "tipo_do_orgao": tipo_do_orgao(orgao.get("tipo")),
+        "objeto": " | ".join(dict.fromkeys(trecho for trecho in trechos if _LETRA_OU_NUMERO.search(trecho))) or None,
+        "assinada_em": next((dia for termo in do_mais_novo if (dia := _data(termo.get("dat_assinatura")))), None),
+    }
+
+
+def ler_aditivos_sem_contrato(pacotes: Sequence[tuple[int, Path]],
+                              orgaos_por_ano: Mapping[int, Mapping[tuple[str, str], Mapping[str, str]]],
+                              cidades: Sequence[str] | None = None, hoje: dt.date | None = None) -> AditivosSemContrato:
+    """Os aditivos cujo contrato não está no arquivo com a chave que eles citam (item 7 do cabeçalho).
+
+    Entrada: os pacotes de contratos de todos os anos, porque 273.052 aditivos do arquivo de 11/12/2026 só acham o
+    contrato no pacote de outro ano. Com um pacote a menos, o aditivo de contrato daquele ano pareceria sem contrato.
+    O que acontece, uma cidade por vez: a procura pela chave e, quando ela não acha, pela identidade, que só vale quando
+    acha um contrato só. O contrato que o arquivo repete com a mesma identidade fica com a chave do pacote mais novo, e
+    no arquivo de 11/12/2026 nenhum dos contratos achados pela identidade se repete. Os itens dos aditivos só são lidos
+    na cidade que tem contrato a entregar.
+    Saída: AditivosSemContrato. O corte pela data de hoje só evita mandar os contratos que o banco recusaria, e quem
+    decide se o contrato conta é contato/termo_do_contrato.py."""
+    quero, de_hoje = set(cidades) if cidades else None, (hoje or dt.datetime.now(db.FUSO).date()).isoformat()
+    achados = AditivosSemContrato({}, [], [])
+    with contextlib.ExitStack() as abertos:
+        por_cidade: dict[str, list[tuple[int, zipfile.ZipFile, str]]] = {}
+        for _, caminho in sorted(pacotes, key=lambda item: item[0]):
+            pacote = abertos.enter_context(zipfile.ZipFile(caminho))
+            for ano, ibge, nome in membros(caminho):
+                if quero is None or ibge in quero:
+                    por_cidade.setdefault(ibge, []).append((ano, pacote, nome))
+        for ibge in sorted(por_cidade):
+            zips = [(ano, pacote.read(nome)) for ano, pacote, nome in por_cidade[ibge]]
+            lidos = [(ano, _csvs_da_cidade(dados, CSVS_DOS_TERMOS)) for ano, dados in zips]
+            por_chave = {linha["seq_contrato"]: linha for _, csvs in lidos for linha in csvs.get("contratos", [])
+                         if _NUMERO.match(linha.get("seq_contrato", ""))}
+            por_identidade = {_identidade(linha): chave for chave, linha in por_chave.items()}
+            sem_contrato: dict[str, dict[str, dict[str, str]]] = {}
+            for _, csvs in lidos:
+                for termo in csvs.get("termoContrato", []):
+                    contrato, aditivo = termo.get("seq_contrato", ""), termo.get("seq_termo_aditivo", "")
+                    if contrato not in por_chave and _NUMERO.match(contrato) and _NUMERO.match(aditivo):
+                        sem_contrato.setdefault(contrato, {})[aditivo] = termo
+            outra_chave, a_entregar = {}, {}
+            for contrato, termos in sem_contrato.items():
+                no_arquivo = {por_identidade[quem] for quem in map(_identidade, termos.values())
+                              if quem is not None and quem in por_identidade}
+                if len(no_arquivo) == 1:
+                    outra_chave[contrato] = no_arquivo.pop()
+                elif max(_data(termo.get("dat_novo_termino")) or "" for termo in termos.values()) >= de_hoje:
+                    a_entregar[contrato] = list(termos.values())
+            if outra_chave:
+                achados.outra_chave.update(outra_chave)
+                for ano, csvs in lidos:
+                    so_deles = {nome: [linha for linha in csvs.get(nome, [])
+                                       if linha.get("seq_contrato") in outra_chave]
+                                for nome in ("termoContrato", "resContrato")}
+                    achados.termos.extend(montar_termos(so_deles, ano, outra_chave))
+            if a_entregar:
+                itens: dict[str, list[str]] = {}
+                for _, dados in zips:
+                    for item in _csvs_da_cidade(dados, (ITENS_DO_ADITIVO,)).get(ITENS_DO_ADITIVO, []):
+                        if item.get("seq_contrato") in a_entregar:
+                            itens.setdefault(item.get("seq_termo_aditivo", ""), []).append(item.get("dsc_item", ""))
+                achados.contratos.extend(_montar_contrato_do_aditivo(contrato, ibge, termos, itens, orgaos_por_ano)
+                                         for contrato, termos in a_entregar.items())
+    return achados
 
 
 def contrato_no_arquivo(origem: str, linha: Mapping) -> dict | None:
@@ -730,6 +875,41 @@ def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dic
             "cidades_fechadas": len(cidades)}
 
 
+# O que a comparação olha: todo campo do arquivo, menos a data do download, que muda a cada pasta.
+_CAMPOS_COMPARADOS = tuple(campo for campo in CAMPOS if campo != "data_do_arquivo")
+_DA_CIDADE = (f"SELECT cnpj_do_orgao, {', '.join(_CAMPOS_COMPARADOS)} FROM {TABELA} "
+              "WHERE codigo_ibge_da_cidade = %s AND ano_do_exercicio = %s")
+_CNPJS_DO_MAPA = "SELECT ibge, tipo, cnpj FROM orgao WHERE tipo IN ('prefeitura', 'camara')"
+
+
+def cnpjs_do_mapa(con: db.Conexao) -> dict[tuple[str, str], set[str]]:
+    """Os CNPJs das prefeituras e das Câmaras da tabela orgao, por cidade e tipo. A tabela não tem índice por cidade, e
+    por isso a carga lê todos de uma vez, em vez de varrer a tabela a cada cidade."""
+    cnpjs: dict[tuple[str, str], set[str]] = {}
+    for orgao in con.execute(_CNPJS_DO_MAPA).fetchall():
+        cnpjs.setdefault((orgao["ibge"], orgao["tipo"]), set()).add(orgao["cnpj"])
+    return cnpjs
+
+
+def contratos_que_mudaram(con: db.Conexao, ibge: str, ano: int, contratos: Sequence[Mapping],
+                          cnpjs: Mapping[tuple[str, str], set[str]], conta: dict | None = None) -> list[Mapping]:
+    """Só lê: dos contratos de uma cidade num ano, os que ainda não estão na tabela do arquivo ou que estão diferentes
+    nela, na ordem em que vieram. O contrato igual também sai quando o CNPJ gravado do órgão não é mais um dos da tabela
+    orgao (cnpjs, de cnpjs_do_mapa), porque é na gravação que ele é preenchido. Com conta, soma em contratos_novos o que
+    ainda não estava na tabela e em contratos_mudados o resto, que é o número que o aviso do arquivo novo mostra."""
+    gravados = {linha["numero_sequencial_no_tribunal"]: linha for linha in con.execute(_DA_CIDADE, (ibge, ano)).fetchall()}
+    saida = []
+    for numero, contrato in enumerate(contratos, start=1):
+        novo = _conferir(numero, contrato)
+        gravado = gravados.get(novo["numero_sequencial_no_tribunal"])
+        if (gravado is None or any(novo[campo] != gravado[campo] for campo in _CAMPOS_COMPARADOS)
+                or gravado["cnpj_do_orgao"] not in cnpjs.get((ibge, novo["tipo_do_orgao"]), {gravado["cnpj_do_orgao"]})):
+            saida.append(contrato)
+            if conta is not None:
+                conta["contratos_novos" if gravado is None else "contratos_mudados"] += 1
+    return saida
+
+
 # ---------------------------------------------------------------------------------------------------------
 # A carga pelo Mac: cada lote vira uma chamada da Lambda banco (ou uma gravação direta, com --banco).
 
@@ -777,63 +957,184 @@ class DestinoBanco:
         return banco.executar(self.con, op, argumentos)
 
 
+class Pacotes(NamedTuple):
+    """Os pacotes de um download no disco. Cada pacote de contratos vem como (ano, caminho)."""
+
+    da_pasta: list[tuple[int, Path]]          # os contratos da pasta pedida, que são os que a carga grava
+    de_todos_os_anos: list[tuple[int, Path]]  # os contratos de cada ano, da pasta mais nova que tem o ano
+    orgaos_por_ano: dict[int, dict]           # os órgãos de cada ano, já lidos, da pasta mais nova que tem o ano
+
+
+def _pastas_com_manifesto(origem: str, perfil: str, regiao: str, cliente_s3: Any) -> list[str]:
+    """As pastas dt=AAAA-MM-DD do lugar da origem que já têm o manifesto.json, que é o último arquivo a chegar."""
+    if not _e_s3(origem):
+        manifestos = [str(caminho) for caminho in Path(origem).parent.glob(f"dt=*/{fonte_fechada.MANIFESTO}")]
+    else:
+        balde, chave = _balde_e_chave(origem)
+        pedido = {"Bucket": balde, "Prefix": chave.rpartition("/")[0] + "/"}
+        if cliente_s3 is None:
+            chaves = list(S3PeloAws(balde, perfil, regiao).tamanhos(pedido["Prefix"]))
+        else:
+            chaves, pagina = [], {"IsTruncated": True}
+            while pagina.get("IsTruncated"):
+                pagina = cliente_s3.list_objects_v2(**pedido)
+                chaves += [objeto["Key"] for objeto in pagina.get("Contents", [])]
+                pedido["ContinuationToken"] = pagina.get("NextContinuationToken")
+        manifestos = [f"s3://{balde}/{chave}" for chave in chaves]
+    return [m.rpartition("/")[0] for m in manifestos if _MANIFESTO_DE_UMA_PASTA.search(m)]
+
+
+def _copiar_os_pacotes(origem: str, pasta: Path, perfil: str, regiao: str, cliente_s3: Any) -> Pacotes:
+    """Os pacotes que a carga e o item 7 do cabeçalho usam, no disco. A cópia do S3 fica em pasta, que quem chama apaga
+    no fim, e da pasta do Mac o caminho é o do próprio arquivo.
+
+    A pasta pedida pode ter só uma parte dos anos: o programa de download traz 2022 a 2024 uma vez só. Sem os outros
+    anos, o aditivo de um contrato deles pareceria sem contrato. Por isso cada ano sai da pasta mais nova que o tem,
+    entre as que estão no mesmo lugar e têm o manifesto completo."""
+    origem = str(origem).rstrip("/") if _e_s3(origem) else str(Path(origem).absolute())
+
+    @functools.cache
+    def no_disco(de: str, nome: str) -> Path:
+        copia = pasta / f"dt={data_do_arquivo(de)}"  # o pacote de um ano tem o mesmo nome em todas as pastas
+        copia.mkdir(exist_ok=True)
+        return abrir_pacote(de, nome, perfil, regiao, copia, cliente_s3)
+
+    nomes: dict[str, dict[tuple[str, int], str]] = {}
+    for de in sorted({origem, *_pastas_com_manifesto(origem, perfil, regiao, cliente_s3)}, key=data_do_arquivo):
+        try:
+            manifesto = json.loads(no_disco(de, fonte_fechada.MANIFESTO).read_text(encoding="utf-8"))
+            if de != origem:
+                fonte_fechada.arquivos_do_manifesto(manifesto)
+        except ValueError:  # o manifesto que não é um JSON, ou o que diz que o download não terminou
+            if de == origem:
+                raise
+            continue
+        nomes[de] = {(a["categoria"], int(a["ano"])): a["nome"] for a in manifesto.get("arquivos", [])
+                     if a.get("categoria") in ("contrato", "orgao")}
+    mais_novos = {qual: (de, nome) for de, da_pasta in nomes.items() for qual, nome in da_pasta.items()}
+    return Pacotes(
+        [(ano, no_disco(origem, nome)) for (categoria, ano), nome in nomes[origem].items() if categoria == "contrato"],
+        [(ano, no_disco(*onde)) for (categoria, ano), onde in mais_novos.items() if categoria == "contrato"],
+        {ano: ler_orgaos(no_disco(*onde)) for (categoria, ano), onde in mais_novos.items() if categoria == "orgao"})
+
+
+def _mandar(destino, op: str, campo: str, itens: Sequence[dict], lote: int, total: dict) -> Iterator[dict]:
+    """Manda os itens pela operação op em lotes, soma as chamadas e os segundos em total e devolve cada resposta."""
+    for inicio_do_lote in range(0, len(itens), lote):
+        inicio = time.monotonic()
+        resultado = destino.pedir(op, {campo: itens[inicio_do_lote:inicio_do_lote + lote]})
+        total["chamadas"] += 1
+        total["segundos"] += time.monotonic() - inicio
+        yield resultado
+
+
+def _mandar_os_aditivos_sem_contrato(destino, achados: AditivosSemContrato, lote: int, total: dict, diz,
+                                     so_o_que_mudou: bool = False) -> None:
+    """Entrega o que ler_aditivos_sem_contrato achou: os termos dos contratos que estão no arquivo com outra chave, e
+    depois os contratos que só vieram em aditivo. Com so_o_que_mudou (o DestinoBanco da carga na nuvem), o termo que já
+    está igual na tabela não vai de novo. O contrato que só veio em aditivo vai sempre, porque é a data de hoje que
+    decide se ele conta, e repetir troca as mesmas linhas. Em total entram só números, e a resposta do banco sai em
+    diz."""
+    termos = termo_do_contrato.que_mudaram(destino.con, FONTE, achados.termos) if so_o_que_mudou else achados.termos
+    total["contratos_com_outra_chave"] = len(achados.outra_chave)
+    total["termos_com_outra_chave"] = sum(int(resultado.get("gravados", 0)) for resultado in _mandar(
+        destino, "termos_do_contrato.gravar", "termos", termos, lote, total))
+    soma: dict = {"recebidos": 0, "gravados": 0, "erro_da_busca": None}
+    for resultado in _mandar(destino, "termos_do_contrato.gravar_contratos_sem_o_original", "contratos",
+                             achados.contratos, lote, total):
+        for campo, valor in resultado.items():
+            soma[campo] = soma.get(campo) or valor if campo == "erro_da_busca" else soma.get(campo, 0) + int(valor)
+    total["contratos_sem_o_original"] = soma["gravados"]
+    diz(f"[tce_mg] contratos que so vieram em aditivo: {json.dumps(soma, ensure_ascii=False)}")
+
+
 def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: Sequence[str] | None = None,
              perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None,
-             so_termos: bool = False) -> dict:
-    """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens. Com
-    cliente_s3 (o boto3 do contêiner da carga mensal), a cópia do S3 sai pelo cliente, e cada pacote de contratos
-    copiado sai da pasta temporária depois de lido. Os termos de cada cidade (aditivos e rescisões) vão antes dos
-    contratos dela, pela operação termos_do_contrato.gravar. Com so_termos só os termos são gravados: nenhum contrato
-    é regravado e nenhuma cidade é fechada no progresso (é a carga dos termos sobre contratos que já estão na base)."""
-    manifesto = ler_manifesto(origem, perfil, regiao, cliente_s3=cliente_s3)
+             so_termos: bool = False, so_o_que_mudou: bool = False) -> dict:
+    """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens, só com
+    números. Com cliente_s3 (o boto3 do contêiner da carga na nuvem), a cópia do S3 sai pelo cliente. Os pacotes copiados
+    ficam numa pasta temporária, todos juntos, porque o aditivo procura o contrato nos pacotes de todos os anos, e saem
+    dela no fim. Os termos de cada cidade (aditivos e rescisões) vão antes dos contratos dela, pela operação
+    termos_do_contrato.gravar. Com so_termos só os termos são gravados: nenhum contrato é regravado e nenhuma cidade é
+    fechada no progresso (é a carga dos termos sobre contratos que já estão na base). Com so_o_que_mudou, que pede o
+    DestinoBanco porque a comparação lê o banco, o pacote e a cidade em dia são pulados e das outras cidades só vai o que
+    é novo ou diferente. A cidade sem diferença nenhuma ainda fecha a linha dela no progresso. No fim, depois de todos os
+    termos, vai o item 7 do cabeçalho, também com so_termos e com so_o_que_mudou. anos corta os pacotes que são
+    gravados, e não os que são lidos para saber quais aditivos estão sem contrato."""
     dia = data_do_arquivo(origem)
-    pacotes = [a for a in manifesto.get("arquivos", []) if a.get("categoria") in ("contrato", "orgao")]
-    if anos:
-        pacotes = [a for a in pacotes if int(a.get("ano", 0)) in set(anos)]
-    orgaos_por_ano: dict[int, dict] = {}
-    for a in pacotes:
-        if a["categoria"] == "orgao":
-            orgaos_por_ano[int(a["ano"])] = ler_orgaos(abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3))
-    total = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0, "termos": 0,
-             "termos_sem_contrato_na_hora": 0, "contratos_ligados_pelos_termos": 0}
-    for a in sorted((a for a in pacotes if a["categoria"] == "contrato"), key=lambda a: -int(a["ano"])):
-        ano = int(a["ano"])
-        # O arquivo de órgãos do ano é o certo. Sem ele (2022 a 2024 só têm contratos), vale o mais novo que existir.
-        orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
-        caminho = abrir_pacote(origem, a["nome"], perfil, regiao, cliente_s3=cliente_s3)
-        for ibge, ano_do_membro, linhas, no_csv, termos in ler_cidades(caminho, dia, orgaos, cidades):
-            for inicio_do_lote in range(0, len(termos), lote):
-                inicio = time.monotonic()
-                resultado = destino.pedir("termos_do_contrato.gravar",
-                                          {"termos": termos[inicio_do_lote:inicio_do_lote + lote]})
-                total["chamadas"] += 1
-                total["segundos"] += time.monotonic() - inicio
-                total["termos"] += int(resultado.get("gravados", 0))
-                total["termos_sem_contrato_na_hora"] += int(resultado.get("sem_contrato_na_hora", 0))
-                total["contratos_ligados_pelos_termos"] += int(resultado.get("contratos_ligados", 0))
-            if so_termos:
-                total["cidades"] += 1
-                diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(termos)} termos")
+    do_manifesto = {int(a["ano"]): a for a in ler_manifesto(origem, perfil, regiao, cliente_s3=cliente_s3).get("arquivos", [])
+                    if a.get("categoria") == "contrato"}
+    total: dict = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0, "termos": 0,
+                   "termos_sem_contrato_na_hora": 0, "contratos_ligados_pelos_termos": 0, "contratos_iguais": 0,
+                   "termos_iguais": 0, "contratos_novos": 0, "contratos_mudados": 0}
+    cnpjs = cnpjs_do_mapa(destino.con) if so_o_que_mudou else {}
+
+    def manda_termos(termos: Sequence[dict]) -> None:
+        for resultado in _mandar(destino, "termos_do_contrato.gravar", "termos", termos, lote, total):
+            total["termos"] += int(resultado.get("gravados", 0))
+            total["termos_sem_contrato_na_hora"] += int(resultado.get("sem_contrato_na_hora", 0))
+            total["contratos_ligados_pelos_termos"] += int(resultado.get("contratos_ligados", 0))
+
+    with tempfile.TemporaryDirectory(prefix="tce_mg_") as pasta:
+        da_pasta, de_todos_os_anos, orgaos_por_ano = _copiar_os_pacotes(origem, Path(pasta), perfil, regiao, cliente_s3)
+        sem_contrato = ler_aditivos_sem_contrato(de_todos_os_anos, orgaos_por_ano, cidades)
+        for ano, caminho in sorted(da_pasta, key=lambda item: -item[0]):
+            if (anos and ano not in anos) or (so_o_que_mudou and pacote_em_dia(destino.con, do_manifesto.get(ano, {}), dia)):
                 continue
-            fechada = {"codigo_ibge_da_cidade": ibge, "ano_do_exercicio": ano_do_membro, "data_do_arquivo": dia,
-                       "total_fonte": no_csv}
-            fatias = [linhas[i:i + lote] for i in range(0, len(linhas), lote)] or [[]]
-            for numero, fatia in enumerate(fatias, start=1):
-                argumentos = {"contratos": fatia}
-                if numero == len(fatias):
-                    argumentos["cidades_fechadas"] = [fechada]
-                inicio = time.monotonic()
-                resultado = destino.pedir("contratos_do_tribunal.gravar", argumentos)
-                gasto = time.monotonic() - inicio
-                total["chamadas"] += 1
-                total["segundos"] += gasto
-                total["contratos"] += int(resultado.get("gravadas", 0))
-                total["com_cnpj_do_orgao"] += int(resultado.get("com_cnpj_do_orgao", 0))
-            total["cidades"] += 1
-            diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(termos)} termos e {len(linhas)} contratos em "
-                f"{len(fatias)} chamadas de contrato")
-        if cliente_s3 is not None:
-            caminho.unlink(missing_ok=True)
+            # O arquivo de órgãos do ano é o certo. Sem ele (2022 a 2024 só têm contratos), vale o mais novo que há.
+            orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
+            ja_entraram = cidades_em_dia(destino.con, ano, dia) if so_o_que_mudou else set()
+            for ibge, ano_do_membro, linhas, no_csv, termos in ler_cidades(caminho, dia, orgaos, cidades,
+                                                                           sem_contrato.outra_chave):
+                if ibge in ja_entraram:
+                    continue
+                if so_o_que_mudou:
+                    do_arquivo = len(linhas), len(termos)
+                    linhas = contratos_que_mudaram(destino.con, ibge, ano_do_membro, linhas, cnpjs, total)
+                    termos = termo_do_contrato.que_mudaram(destino.con, FONTE, termos)
+                    total["contratos_iguais"] += do_arquivo[0] - len(linhas)
+                    total["termos_iguais"] += do_arquivo[1] - len(termos)
+                manda_termos(termos)
+                if so_termos:
+                    total["cidades"] += 1
+                    diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(termos)} termos")
+                    continue
+                fechada = {"codigo_ibge_da_cidade": ibge, "ano_do_exercicio": ano_do_membro, "data_do_arquivo": dia,
+                           "total_fonte": no_csv}
+                fatias = [linhas[i:i + lote] for i in range(0, len(linhas), lote)] or [[]]
+                for numero, fatia in enumerate(fatias, start=1):
+                    argumentos = {"contratos": fatia}
+                    if numero == len(fatias):
+                        argumentos["cidades_fechadas"] = [fechada]
+                    inicio = time.monotonic()
+                    resultado = destino.pedir("contratos_do_tribunal.gravar", argumentos)
+                    gasto = time.monotonic() - inicio
+                    total["chamadas"] += 1
+                    total["segundos"] += gasto
+                    total["contratos"] += int(resultado.get("gravadas", 0))
+                    total["com_cnpj_do_orgao"] += int(resultado.get("com_cnpj_do_orgao", 0))
+                total["cidades"] += 1
+                diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(termos)} termos e {len(linhas)} contratos em "
+                    f"{len(fatias)} chamadas de contrato")
+    # O laço só passa pelos termos dos anos que grava, e o contrato que está no arquivo com outra chave precisa de todos
+    # os termos dele, de todos os anos, na mesma chave. Por isso eles vão outra vez, juntos.
+    _mandar_os_aditivos_sem_contrato(destino, sem_contrato, lote, total, diz, so_o_que_mudou)
+    return total
+
+
+def gravar_aditivos_sem_contrato(origem: str, destino, cidades: Sequence[str] | None = None, perfil: str = PERFIL,
+                                 regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None,
+                                 so_o_que_mudou: bool = False) -> dict:
+    """Só o item 7 do cabeçalho, para a base em que os contratos e os termos do mesmo arquivo já entraram: lê os
+    pacotes, regrava os termos dos contratos que estão no arquivo com outra chave e entrega os contratos que só vieram
+    em aditivo. Nenhum outro contrato é regravado e nenhuma cidade é fechada no progresso. Repetir troca as mesmas
+    linhas. É o passo que a carga da nuvem (contato/jobs/carga_fonte_fechada.py) roda na noite em que a pasta mais nova
+    já entrou inteira, com so_o_que_mudou, que é o de _mandar_os_aditivos_sem_contrato."""
+    with tempfile.TemporaryDirectory(prefix="tce_mg_") as pasta:
+        pacotes = _copiar_os_pacotes(origem, Path(pasta), perfil, regiao, cliente_s3)
+        sem_contrato = ler_aditivos_sem_contrato(pacotes.de_todos_os_anos, pacotes.orgaos_por_ano, cidades)
+    total: dict = {"chamadas": 0, "segundos": 0.0}
+    _mandar_os_aditivos_sem_contrato(destino, sem_contrato, lote, total, diz, so_o_que_mudou)
     return total
 
 
@@ -1078,9 +1379,13 @@ def main(argv: list[str] | None = None) -> int:
     p5 = sub.add_parser("termos", help="conta os aditivos e as rescisoes gravados: com contrato, sem contrato e com data")
     p5.add_argument("--data-nova-depois-de", default=None,
                     help="conta tambem os aditivos com data nova depois desta data (AAAA-MM-DD)")
+    p6 = sub.add_parser("aditivos-sem-contrato",
+                        help="faz contar o contrato que so veio em aditivo, sem carregar o resto do arquivo de novo")
+    p6.add_argument("origem", help="a pasta dt=AAAA-MM-DD no Mac, ou s3://balde/bruto/tce_mg/dt=AAAA-MM-DD")
+    p6.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
     for p in (p4, p5):
         p.add_argument("--lote", type=int, default=None, help="linhas por leitura em cada fatia da contagem")
-    for p in (p1, p2, p3, p4, p5):
+    for p in (p1, p2, p3, p4, p5, p6):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
         p.add_argument("--funcao", default=FUNCAO)
@@ -1096,6 +1401,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.comando == "carregar":
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao,
                              so_termos=args.so_termos)
+        elif args.comando == "aditivos-sem-contrato":
+            total = gravar_aditivos_sem_contrato(args.origem, destino, args.cidades, args.perfil, args.regiao)
         elif args.comando == "termos":
             total = contagem_em_fatias.somar_as_fatias(
                 destino.pedir, "contratos_do_tribunal.contar_termos",

@@ -6,10 +6,11 @@ Entrada: o nome da fonte (contato/fonte_fechada.py) e a pasta do download, que o
 Com --contrato a prova segue o contrato daquela chave, e sem ele o programa escolhe um.
 O que acontece, elo por elo, sem gravar nada em lugar nenhum:
 1- o arquivo chegou ao S3: cada arquivo do manifesto, e o próprio manifesto.json, tem no S3 o tamanho e o hash do Mac.
-2- a nuvem carregou: o progresso da fonte tem a data da pasta, e a rodada que gravou esse progresso está em
+2- a nuvem carregou: o progresso da fonte tem a data da pasta, e a rodada que terminou de gravar esse progresso está em
    historico_de_execucao_dos_programas_com_custo_e_erro, com o job carga_fonte_fechada e o estado ok.
-3- o contrato está na tabela comum publicacao, com o nome da fonte, gravado naquela rodada, e o objeto, as datas e o
-   valor são os do arquivo do Mac.
+3- o contrato está na tabela comum publicacao, com o nome da fonte, e o objeto, as datas e o valor são os do arquivo do
+   Mac. O contrato que o programa escolhe é um que aquela rodada gravou. O de --contrato pode ter entrado antes, porque a
+   carga não regrava o contrato que veio igual.
 4- o contrato explica a situação do órgão num produto do catálogo (situacao_do_orgao.consultar).
 5- o órgão está na lista alvo com aquele produto (situacao_do_orgao.orgaos_com_potencial, a operação que a rodada da
    planilha chama).
@@ -17,7 +18,8 @@ Quando o programa escolhe, ele tenta até CANDIDATOS contratos potenciais, que s
 (a tabela contrato_potencial), primeiro os que entraram na base pela primeira vez naquela rodada, e por último os que a
 leitura deu como fora do produto. Nem todo contrato potencial chega à lista: o repetido de outra fonte e o do órgão que
 já tem o produto também ficam de fora dela. O que não chega sai em tentados, com o motivo, e o programa tenta o
-seguinte. O contrato que está diferente do arquivo, no elo 3, encerra a prova na hora.
+seguinte. O contrato que está diferente do arquivo, no elo 3, encerra a prova na hora. O contrato que só veio em aditivo
+(contato/termo_do_contrato.py) não entra na escolha, porque o arquivo não tem o contrato original para o elo 3 comparar.
 Saída: uma linha por elo e um JSON com os fatos. O código é 0 com a cadeia inteira e 1 no primeiro elo que falta, ou
 quando a função do banco ou o S3 não responde, com uma frase diferente para cada caso.
 
@@ -33,7 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from contato import db, envio_de_fonte_fechada, fonte_fechada, situacao
+from contato import db, envio_de_fonte_fechada, fonte_fechada, situacao, termo_do_contrato
 from contato.envio_de_fonte_fechada import PERFIL, S3PeloAws
 from contato.jobs.carga_fonte_fechada import NOME as JOB
 from contato.tce_mg import DestinoLambda
@@ -80,35 +82,40 @@ def arquivo_no_s3(qual: fonte_fechada.FonteFechada, pasta: Path, s3: Any) -> dic
 
 
 def rodada_que_carregou(banco: Any, qual: fonte_fechada.FonteFechada, dia: str) -> dict:
-    """Elo 2. A rodada da nuvem que gravou o progresso inteiro daquela data, com o registro dela."""
-    (progresso,) = _ler(banco, "SELECT COUNT(*) AS linhas, MIN(lido_em) AS primeira, MAX(lido_em) AS ultima "
+    """Elo 2. A rodada da nuvem que terminou de gravar o progresso daquela data, com o registro dela. Ela pode ter
+    continuado uma que parou no meio, e por isso só a última linha do progresso tem de caber no horário dela."""
+    (progresso,) = _ler(banco, "SELECT COUNT(*) AS linhas, MAX(lido_em) AS ultima "
                                "FROM progresso_da_leitura_por_data_e_fonte "
                                f"WHERE fonte = {_texto(qual.nome)} AND dia = {_texto(dia)}")
     if not progresso["linhas"]:
-        raise EloFaltando(f"a nuvem ainda não carregou o arquivo de {dia}: o progresso da fonte não tem essa data")
+        raise EloFaltando(f"o progresso da fonte não tem a data {dia}: a nuvem ainda não carregou esse arquivo, ou uma "
+                          "pasta mais nova já trouxe os mesmos anos")
     rodadas = _ler(banco, "SELECT run_id, versao, inicio, fim, itens "
                           "FROM historico_de_execucao_dos_programas_com_custo_e_erro "
-                          f"WHERE job = {_texto(JOB)} AND estado = 'ok' AND inicio <= {_texto(progresso['primeira'])} "
+                          f"WHERE job = {_texto(JOB)} AND estado = 'ok' AND inicio <= {_texto(progresso['ultima'])} "
                           f"AND fim >= {_texto(progresso['ultima'])} ORDER BY id DESC LIMIT 1")
     if not rodadas:
-        raise EloFaltando(f"o arquivo de {dia} está na base, gravado de {progresso['primeira']} a {progresso['ultima']}, "
-                          f"e nenhuma rodada ok de {JOB} cobre esse horário")
+        raise EloFaltando(f"o arquivo de {dia} está na base, gravado até {progresso['ultima']}, e nenhuma rodada ok de "
+                          f"{JOB} cobre esse horário")
     return {**rodadas[0], "linhas_do_progresso": progresso["linhas"]}
 
 
 def candidatos(banco: Any, qual: fonte_fechada.FonteFechada, inicio: str, contrato: str | None = None) -> list[dict]:
-    """Os contratos potenciais da fonte gravados desde o início da rodada, de produto vendido ao tipo do órgão. Sem
-    contrato, só os que já venceram ou vencem em até 120 dias, que são os que põem o órgão na lista alvo."""
+    """Os contratos potenciais da fonte, de produto vendido ao tipo do órgão e com o contrato original no arquivo. Sem
+    contrato, só os gravados desde o início da rodada que já venceram ou vencem em até 120 dias, que são os que põem o
+    órgão na lista alvo."""
     pares = ", ".join(f"({_texto(produto)}, {_texto(tipo)})" for produto, tipo in situacao.pares_vendidos())
     vence_ate = dt.datetime.now(db.FUSO).date() + dt.timedelta(days=situacao.DIAS_PARA_VENCER)
-    corte = f"p.chave_origem = {_texto(contrato)}" if contrato else f"{_FIM_DA_VIGENCIA} <= {_texto(vence_ate.isoformat())}"
+    corte = (f"p.chave_origem = {_texto(contrato)}" if contrato else
+             f"p.atualizado_em >= {_texto(inicio)} AND {_FIM_DA_VIGENCIA} <= {_texto(vence_ate.isoformat())}")
     return _ler(banco, "SELECT p.chave_origem, m.produto, o.cnpj, o.razao AS orgao, p.ibge, p.ano_do_exercicio, "
                        "p.objeto, p.assinada_em, p.vigencia_inicio, p.vigencia_fim, p.valor_final, p.lido_em "
                        "FROM contrato_potencial m "
                        "JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem "
                        "JOIN orgao o ON o.cnpj = p.cnpj_orgao "
                        f"WHERE m.fonte = {_texto(qual.nome)} AND p.etapa = 'contrato' "
-                       f"AND p.atualizado_em >= {_texto(inicio)} AND (m.produto, o.tipo) IN (VALUES {pares}) AND {corte} "
+                       f"AND p.tipo IS DISTINCT FROM {_texto(termo_do_contrato.SEM_O_ORIGINAL)} "
+                       f"AND (m.produto, o.tipo) IN (VALUES {pares}) AND {corte} "
                        f"ORDER BY {_LIDO_COMO_FORA}, (p.lido_em >= {_texto(inicio)}) DESC, {_FIM_DA_VIGENCIA} DESC, "
                        f"p.chave_origem, m.produto LIMIT {CANDIDATOS}")
 
@@ -161,13 +168,13 @@ def prova(fonte: str, pasta: Path, s3: Any, banco: Any, contrato: str | None = N
     arquivo = arquivo_no_s3(qual, pasta, s3)
     diz(f"1. O arquivo chegou ao S3: {arquivo['arquivos']} arquivos com o tamanho e o hash do Mac, em {arquivo['origem']}")
     rodada = rodada_que_carregou(banco, qual, dia)
-    diz(f"2. A nuvem carregou: a rodada {rodada['run_id']} gravou a data {dia} de {rodada['inicio']} a {rodada['fim']}, "
-        f"com {rodada['itens']} contratos")
+    diz(f"2. A nuvem carregou: a rodada {rodada['run_id']} terminou a data {dia}, de {rodada['inicio']} a {rodada['fim']}, "
+        f"e gravou {rodada['itens']} contratos novos ou mudados")
     achados = candidatos(banco, qual, rodada["inicio"], contrato)
     if not achados:
-        qual_deles = f"o contrato {contrato} não está" if contrato else "nenhum contrato está"
-        raise EloFaltando(f"{qual_deles} na tabela comum com a fonte {fonte}, gravado nessa rodada e citando um produto "
-                          "vendido ao tipo do órgão")
+        raise EloFaltando((f"o contrato {contrato} não está na tabela comum com a fonte {fonte}" if contrato else
+                           f"nenhum contrato que a rodada gravou está na tabela comum com a fonte {fonte}")
+                          + ", citando um produto vendido ao tipo do órgão, com o contrato original")
     tentados: list[dict] = []
     for candidato in achados:
         do_arquivo = igual_ao_arquivo(qual, pasta, candidato)
