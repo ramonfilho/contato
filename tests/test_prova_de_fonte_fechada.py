@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from contato import db, envio_de_fonte_fechada, prova_de_fonte_fechada, tce_mg
+from contato import db, envio_de_fonte_fechada, prova_de_fonte_fechada, tce_mg, termo_do_contrato
 from contato.jobs import carga_fonte_fechada as job
 from contato.prova_de_fonte_fechada import EloFaltando, prova
 from tests.fonte_fechada_apoio import BALDE, S3Falso, no_balde, pasta_de_download
@@ -232,6 +232,19 @@ def test_a_prova_compara_a_tabela_comum_com_o_arquivo_do_mac(banco_com_mapa, nuv
     _muda(banco, "UPDATE publicacao SET ano_do_exercicio = 2025 WHERE chave_origem = '4026477'")
     with pytest.raises(EloFaltando, match="o contrato 4026477 está na tabela comum e não está no arquivo do Mac"):
         _segue(nuvem, banco, pasta)
+
+
+def test_o_contrato_que_so_veio_em_aditivo_fica_fora_da_escolha_porque_o_arquivo_nao_tem_o_original(
+        banco_com_mapa, nuvem, banco, tmp_path):  # noqa: F811
+    """16/12/2026: a linha dele na tabela comum não tem par no arquivo, e o elo 3 pararia a prova com a cadeia inteira."""
+    pasta = _download_com(tmp_path, {"5000001": VENCE_LOGO, "5000002": VENCE_LOGO})
+    _envia_e_carrega(banco_com_mapa, nuvem, pasta)
+    assert _segue(nuvem, banco, pasta)["contrato"]["chave_origem"] == "5000001"
+    _muda(banco, "UPDATE publicacao SET tipo = %s WHERE chave_origem = '5000001'", termo_do_contrato.SEM_O_ORIGINAL)
+    fatos = _segue(nuvem, banco, pasta)
+    assert (fatos["contrato"]["chave_origem"], fatos["tentados"]) == ("5000002", [])
+    with pytest.raises(EloFaltando, match="o contrato 5000001 não está na tabela comum .*, com o contrato original"):
+        _segue(nuvem, banco, pasta, contrato="5000001")
 
 
 def test_o_orgao_que_ja_tem_o_produto_nao_esta_na_lista_alvo_e_a_prova_diz(banco_com_mapa, nuvem, banco, tmp_path):  # noqa: F811

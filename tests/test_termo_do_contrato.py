@@ -61,7 +61,7 @@ def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a
         ]
         resultado = banco.executar(con, "termos_do_contrato.gravar", {"termos": termos})
         assert resultado == {"gravados": 7, "aditivos": 5, "rescisoes": 2, "com_data": 6, "sem_contrato_na_hora": 3,
-                             "contratos_ligados": 2}
+                             "contratos_ligados": 2, "linhas_de_aditivo_encerradas": 0}
         assert _dos_termos(con, "fonte_a", "C1") == ("2028-01-31", 3, 0, None)
         assert _dos_termos(con, "fonte_b", "C1") == ("2202-11-22", 1, 0, None)
         assert _dos_termos(con, "fonte_c", "C9") == ("2027-12-31", 1, 0, None)  # a fonte sem termo aqui fica como estava

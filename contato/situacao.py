@@ -70,6 +70,14 @@ quantas cópias a linha tem. Três escolhas desta consulta não vieram escritas 
 linha: a rescisão de qualquer cópia vale para o par, na primeira data, a cópia cancelada na fonte não empresta a data
 de fim dela, e o par só conta como cancelado quando todas as cópias estão canceladas.
 
+O contrato que a fonte só cita em aditivo (16/12/2026). Palavras do Ramon: "Então precisa contar. Precisamos ter
+aditivos contando como contratos ativos." Quem grava a linha dele na publicacao é contato/termo_do_contrato.py, e aqui
+ele passa pelos mesmos filtros de data, pela mesma dúvida e pela mesma classificação de qualquer contrato. A evidência
+mostra tipo_do_documento com "aditivo sem o contrato original", que é a anotação de que o contrato original não veio.
+Quando o original chega com outra chave, os aditivos passam para ele e a linha do aditivo é encerrada. A linha
+encerrada (_LINHA_DE_ADITIVO_ENCERRADA) sai da evidência e da conta das cópias, porque o contrato já conta pela linha do
+original. Sem isso ela contaria como um contrato vencido a mais.
+
 O contrato repetido herda a classificação (15/12/2026, por volta das 11:05: "mas no caso, só os contratos que não são
 repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar ele."). A fila do modelo
 manda só uma das cópias (contato/classificacao_do_contrato.py), e a linha sem classificação própria usa a da cópia
@@ -154,7 +162,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from contato import config, contrato_entre_fontes, db
+from contato import config, contrato_entre_fontes, db, termo_do_contrato
 from contato.contrato_potencial import conferir_limite, conferir_produto
 from contato.criterio_da_classificacao import LE_A_COMPRA_EM_ANDAMENTO
 from contato.publicacao import PedidoInvalido
@@ -255,18 +263,24 @@ _PADRAO_UF = re.compile(r"^[A-Z]{2}$")
 # A data de fim da própria linha: a maior entre a da publicação e as duas que a conferência de prorrogação e a ligação
 # dos termos (contato/termo_do_contrato.py) escrevem.
 _FIM_DA_LINHA = "GREATEST({p}.vigencia_fim, {p}.fim_da_vigencia_no_contrato, {p}.fim_da_vigencia_nos_aditivos)"
+# A linha que só existia por causa do aditivo e foi encerrada porque o contrato original chegou com outra chave
+# (contato/termo_do_contrato.py). Ela não conta em lugar nenhum: o contrato é o da linha do original.
+_LINHA_DE_ADITIVO_ENCERRADA = ("({p}.cancelada = 1 AND {p}.tipo IS NOT DISTINCT FROM "
+                               f"'{termo_do_contrato.SEM_O_ORIGINAL}')")
 # A chave de uma linha da publicacao num texto só, para a lista das cópias caber numa coluna. O chr(31) é o separador
 # de campo do ASCII, que nenhuma fonte usa em chave.
 _CHAVE_DA_LINHA = "{p}.fonte || chr(31) || {p}.chave_origem"
 # As cópias do contrato em outra fonte (15/12/2026): as linhas que a tabela da comparação liga a ele, nos dois
 # sentidos, porque quem compara grava a ligação só do lado dele. Cada sentido usa um índice da tabela (a chave
 # primária e o índice pela outra fonte). A subconsulta devolve sempre uma linha: sem cópia, todas as colunas vêm
-# vazias. A data de fim das cópias deixa de fora a cópia cancelada na fonte.
+# vazias. A data de fim das cópias deixa de fora a cópia cancelada na fonte. A linha de aditivo encerrada não conta
+# como cópia (a coluna chaves), e a classificação que ela já tem continua valendo para a cópia ligada a ela (_HERDADA).
 _COPIAS = f"""LEFT JOIN LATERAL (
       SELECT MAX({_FIM_DA_LINHA.format(p="o")}) FILTER (WHERE o.cancelada = 0) AS fim,
              MAX(COALESCE(o.rescindido, 0)) AS rescindido,
              MIN(o.rescindido_em) FILTER (WHERE COALESCE(o.rescindido, 0) = 1) AS rescindido_em,
-             MIN(o.cancelada) AS cancelada, ARRAY_AGG({_CHAVE_DA_LINHA.format(p="o")}) AS chaves,
+             MIN(o.cancelada) AS cancelada, ARRAY_AGG({_CHAVE_DA_LINHA.format(p="o")})
+               FILTER (WHERE NOT {_LINHA_DE_ADITIVO_ENCERRADA.format(p="o")}) AS chaves,
              ARRAY_AGG(o.fonte) AS fontes, ARRAY_AGG(o.chave_origem) AS chaves_origem
       FROM ({contrato_entre_fontes.ligadas_a("p")}) ligada
       JOIN publicacao o ON o.fonte = ligada.fonte AND o.chave_origem = ligada.chave_origem AND o.etapa = 'contrato'
@@ -353,9 +367,10 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
 # contato/criterio_da_classificacao.py): a lida como fora sai por _FORA_PELA_LEITURA, e a de prioridade baixa sai
 # quando deixa de estar em andamento, que na compra é a ordem vazia (fechou ou parou na fonte). É o par do contrato de
 # prioridade baixa que venceu. A compra em dúvida fica, como o contrato em dúvida.
+# A linha de aditivo encerrada também sai (16/12/2026): o contrato dela já conta pela linha do original.
 _NAO_VALE_MAIS = f"({_ORDEM_DO_DOCUMENTO} = 4 OR (p.etapa = 'compra' AND {_ORDEM_DO_DOCUMENTO} IS NULL))"
 _ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
-          f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS})")
+          f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS}) AND NOT {_LINHA_DE_ADITIVO_ENCERRADA.format(p='p')}")
 # A classificação herdada da cópia (15/12/2026). Palavras do Ramon, 15/12/2026, por volta das 11:05: "mas no caso, só
 # os contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar
 # ele." O contrato repetido não vai ao modelo (contato/classificacao_do_contrato.py tira da fila), e aqui ele usa a

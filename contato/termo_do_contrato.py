@@ -10,7 +10,8 @@ dele nessa fonte, a chave do contrato nessa fonte (a chave_origem da publicacao)
 aditivo) ou a data da rescisão.
 O que acontece:
 1- gravar confere o pedido e grava ou troca cada termo na tabela termo_do_contrato, pela chave (fonte, tipo,
-   chave_origem). O termo entra com ou sem o contrato dele na publicacao, e nenhum contrato é criado por causa dele.
+   chave_origem). O termo entra com ou sem o contrato dele na publicacao. Gravar termo não cria contrato: quem cria é o
+   item 5.
 2- Na mesma transação, ligar refaz, nos contratos desses termos que já estão na publicacao, as quatro colunas que saem
    dos termos: fim_da_vigencia_nos_aditivos, aditivos, rescindido e rescindido_em. A conta olha todos os termos do
    contrato naquela fonte, de qualquer ano. O leitor que grava um contrato na publicacao chama ligar para ele, e assim
@@ -20,11 +21,30 @@ O que acontece:
 4- contar só lê: por fonte e por tipo, quantos termos acham o contrato na publicacao, quantos não acham e quantos
    trazem data. A leitura anda em fatias pela chave primária da tabela (contato/contagem_em_fatias.py), para a conta
    caber no tempo da função do banco com a tabela cheia.
-5- que_mudaram também só lê: dos termos que o leitor montou, diz quais são novos ou diferentes dos da tabela, para a
+5- gravar_contratos_sem_o_original faz o aditivo sem contrato contar como contrato ativo (16/12/2026). Palavras do
+   Ramon, 16/12/2026: "Então precisa contar. Precisamos ter aditivos contando como contratos ativos." De 12/12/2026:
+   "Se é contrato, tem que ficar na mesma tabela dos outros contratos, diferenciando por fonte." De 15/12/2026: "contrato
+   único é contado uma vez só, independente da fonte."
+   a) O leitor da fonte entrega o contrato que ela só cita em aditivo, com o que o aditivo diz dele: a chave, a cidade,
+      o órgão, o dia da assinatura e o texto dos aditivos. Este módulo não procura o contrato em arquivo nenhum.
+   b) Quem diz se ele conta são os termos dele que já estão na tabela: a maior data nova de fim tem de ser de hoje em
+      diante, e a rescisão encerra. O contrato que já tem o original na publicacao nunca é tocado.
+   c) O que conta vira uma linha da publicacao, uma por contrato, com a mesma chave que o original teria e com
+      SEM_O_ORIGINAL na coluna tipo, que é a anotação de que o contrato original não veio. A data de fim fica em
+      fim_da_vigencia_nos_aditivos, escrita por ligar, e a vigencia_fim fica vazia, porque ninguém a leu.
+   d) O texto vai no objeto e passa pela mesma busca por palavras de toda publicação (contato/publicacao.py), e o que a
+      busca acha entra na mesma fila da leitura pelo modelo. Sem texto o objeto fica vazio, a busca não acha nada, e o
+      órgão continua na lista alvo com todos os produtos.
+   e) O original que chega com a mesma chave troca a linha inteira, inclusive a coluna tipo. Quando a fonte passa a
+      entregar o aditivo com a chave de outro contrato (o original chegou com outra chave), gravar liga o termo ao
+      contrato novo e encerra a linha que ficou sem termo nenhum (cancelada = 1). Nenhuma linha é apagada, e a situação
+      do órgão (contato/situacao.py) deixa a linha encerrada fora da conta.
+6- que_mudaram também só lê: dos termos que o leitor montou, diz quais são novos ou diferentes dos da tabela, para a
    carga que confere a fonte todo dia gravar só esses.
 Saída: de gravar, quantos termos foram gravados e quantos contratos foram ligados. De ligar, quantos contratos mudaram.
 De contar, as contagens por fonte e tipo da fatia lida, com `proxima` dizendo onde o pedido seguinte continua. De
-que_mudaram, a lista dos termos a gravar.
+gravar_contratos_sem_o_original, quantos contratos entraram, quantos ficaram de fora por cada motivo e quantos a busca
+por palavras achou. De que_mudaram, a lista dos termos a gravar.
 
 Este módulo não sabe o nome de fonte nenhuma. O contrato que nenhum termo cita fica como está, e por isso a conferência
 de prorrogação do Portal (carga_mapa/prorrogacao.py), que escreve as mesmas colunas da publicacao sem passar por aqui,
@@ -37,7 +57,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import contagem_em_fatias, db
+from contato import contagem_em_fatias, db, publicacao
 
 TABELA = "termo_do_contrato"
 ADITIVO = "aditivo"
@@ -53,6 +73,23 @@ CAMPOS_DATA = ("assinado_em", "novo_fim_da_vigencia", "rescindido_em")
 CAMPOS_INTEIRO = ("ano_do_arquivo",)
 CAMPOS = (*CAMPOS_OBRIGATORIOS, *CAMPOS_TEXTO, *CAMPOS_VALOR, *CAMPOS_DATA, *CAMPOS_INTEIRO)
 CONTAGENS = ("termos", "com_contrato", "sem_contrato", "com_data", "sem_data", "com_data_nova_depois_da_data_pedida")
+
+# A anotação de que o contrato original não veio, na coluna tipo da publicacao, onde a fonte escreve o tipo do
+# instrumento. O original que chega com a mesma chave troca o valor pelo dele.
+SEM_O_ORIGINAL = "aditivo sem o contrato original"
+# O que o leitor de uma fonte entrega de cada contrato que ela só cita em aditivo: os campos da publicação, menos os
+# três que este módulo escreve, e o tipo do órgão, que só serve para achar o CNPJ dele no mapa.
+CAMPOS_DO_CONTRATO = (*(campo for campo in publicacao.CAMPOS if campo not in ("etapa", "tipo", "cancelada")),
+                      "tipo_do_orgao")
+# O mapa de órgãos tem uma prefeitura e uma Câmara por cidade. Nos outros tipos a cidade e o tipo não dizem qual é o
+# órgão, e o contrato fica sem CNPJ, como o contrato original do mesmo órgão.
+TIPOS_COM_UM_ORGAO_POR_CIDADE = ("prefeitura", "camara")
+# Por que um contrato pedido não vira linha, com o nome que a resposta usa.
+SEM_TERMO = "sem_termo"
+JA_TINHA_O_ORIGINAL = "ja_tinham_o_original"
+SEM_DATA_DE_HOJE_EM_DIANTE = "sem_data_de_hoje_em_diante"
+ENCERRADO_PELA_RESCISAO = "encerrados_pela_rescisao"
+MOTIVOS = (SEM_TERMO, JA_TINHA_O_ORIGINAL, SEM_DATA_DE_HOJE_EM_DIANTE, ENCERRADO_PELA_RESCISAO)
 
 # A regra de qual data dos aditivos vale para o contrato mora só aqui (Ramon, 15/12/2026: "4- Maior data."): a maior
 # data nova de fim entre os aditivos do contrato na fonte, de qualquer ano. O aditivo sem data nova entra na contagem e
@@ -70,34 +107,73 @@ _GRAVAR = (
     "ON CONFLICT (fonte, tipo, chave_origem) DO UPDATE SET "
     + ", ".join(f"{campo} = EXCLUDED.{campo}" for campo in (*CAMPOS[3:], "atualizado_em"))
 )
+# O que os termos de cada contrato pedido dizem dele, com os termos de todos os anos. É a mesma conta para ligar o termo
+# ao contrato e para decidir se o contrato que só veio em aditivo está ativo.
+_O_QUE_OS_TERMOS_DIZEM = (
+    f"SELECT t.chave_origem_do_contrato AS contrato, {DATA_QUE_VALE_ENTRE_OS_ADITIVOS} AS fim, "
+    f"(COUNT(*) FILTER (WHERE t.tipo = '{ADITIVO}'))::integer AS aditivos, "
+    f"(COUNT(*) FILTER (WHERE t.tipo = '{RESCISAO}') > 0)::integer AS rescindido, "
+    f"{DATA_QUE_VALE_ENTRE_AS_RESCISOES} AS rescindido_em "
+    f"FROM {TABELA} t WHERE t.fonte = %(fonte)s AND t.chave_origem_do_contrato = ANY(%(contratos)s) GROUP BY 1"
+)
 # Refaz as quatro colunas só nos contratos pedidos que têm pelo menos um termo na tabela, e só quando o valor muda. O
 # contrato sem termo na tabela fica como está, porque nenhuma operação apaga termo.
 _LIGAR = (
     "UPDATE publicacao p SET fim_da_vigencia_nos_aditivos = r.fim, aditivos = r.aditivos, rescindido = r.rescindido, "
     "rescindido_em = r.rescindido_em, atualizado_em = %(agora)s "
-    f"FROM (SELECT t.chave_origem_do_contrato AS contrato, {DATA_QUE_VALE_ENTRE_OS_ADITIVOS} AS fim, "
-    f"(COUNT(*) FILTER (WHERE t.tipo = '{ADITIVO}'))::integer AS aditivos, "
-    f"(COUNT(*) FILTER (WHERE t.tipo = '{RESCISAO}') > 0)::integer AS rescindido, "
-    f"{DATA_QUE_VALE_ENTRE_AS_RESCISOES} AS rescindido_em "
-    f"FROM {TABELA} t WHERE t.fonte = %(fonte)s AND t.chave_origem_do_contrato = ANY(%(contratos)s) GROUP BY 1) r "
+    f"FROM ({_O_QUE_OS_TERMOS_DIZEM}) r "
     "WHERE p.fonte = %(fonte)s AND p.chave_origem = r.contrato AND p.etapa = 'contrato' "
     "AND (p.fim_da_vigencia_nos_aditivos IS DISTINCT FROM r.fim OR p.aditivos IS DISTINCT FROM r.aditivos "
     "OR p.rescindido IS DISTINCT FROM r.rescindido OR p.rescindido_em IS DISTINCT FROM r.rescindido_em)"
 )
 _DOS_CONTRATOS = (f"SELECT {', '.join(CAMPOS)} FROM {TABELA} "
                   "WHERE fonte = %s AND chave_origem_do_contrato = ANY(%s)")
+# Os contratos que os termos do pedido deixam: o termo já estava na tabela com um contrato e vem agora com outro. A
+# leitura roda antes da gravação, que troca o valor antigo.
+_CONTRATOS_QUE_OS_TERMOS_DEIXAM = (
+    "SELECT DISTINCT t.fonte, t.chave_origem_do_contrato AS contrato "
+    "FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[]) AS pedido (fonte, tipo, chave_origem, contrato) "
+    f"JOIN {TABELA} t ON t.fonte = pedido.fonte AND t.tipo = pedido.tipo AND t.chave_origem = pedido.chave_origem "
+    "WHERE t.chave_origem_do_contrato <> pedido.contrato"
+)
+# Encerra a linha que só existia por causa do aditivo e ficou sem termo nenhum, porque os termos dela passaram para o
+# contrato original, que chegou com outra chave. Só a linha com SEM_O_ORIGINAL é tocada, e nenhuma é apagada.
+_ENCERRAR_A_LINHA_SEM_TERMO = (
+    "UPDATE publicacao p SET cancelada = 1, fim_da_vigencia_nos_aditivos = NULL, aditivos = 0, rescindido = 0, "
+    "rescindido_em = NULL, atualizado_em = %(agora)s "
+    "WHERE p.fonte = %(fonte)s AND p.chave_origem = ANY(%(contratos)s) AND p.etapa = 'contrato' "
+    f"AND p.tipo = '{SEM_O_ORIGINAL}' AND p.cancelada = 0 "
+    f"AND NOT EXISTS (SELECT 1 FROM {TABELA} t WHERE t.fonte = p.fonte AND t.chave_origem_do_contrato = p.chave_origem)"
+)
+# O que decide se o contrato pedido conta: o que os termos dizem dele e se a publicacao já tem a linha dele.
+_ESTADO_DO_CONTRATO = (
+    "SELECT r.contrato, r.fim, r.rescindido, r.rescindido_em, (p.chave_origem IS NOT NULL) AS na_tabela, "
+    f"p.tipo AS tipo_na_tabela FROM ({_O_QUE_OS_TERMOS_DIZEM}) r "
+    "LEFT JOIN publicacao p ON p.fonte = %(fonte)s AND p.chave_origem = r.contrato"
+)
+_CNPJ_PELA_CIDADE_E_PELO_TIPO = (
+    "SELECT o.ibge, o.tipo, MIN(o.cnpj) AS cnpj FROM orgao o WHERE o.ibge = ANY(%s) AND o.tipo = ANY(%s) "
+    "GROUP BY o.ibge, o.tipo HAVING COUNT(*) = 1"
+)
+_CIDADES = "SELECT m.ibge, m.uf, m.nome FROM municipio m WHERE m.ibge = ANY(%s)"
+# A linha que só existe por causa do aditivo não é o contrato, e o termo dela continua contado como termo sem contrato.
 _SEM_CONTRATO_NO_PEDIDO = (
     "SELECT COUNT(*) AS total FROM unnest(%s::text[], %s::text[]) AS pedido (fonte, contrato) "
-    "WHERE NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.fonte = pedido.fonte AND p.chave_origem = pedido.contrato)"
+    "WHERE NOT EXISTS (SELECT 1 FROM publicacao p WHERE p.fonte = pedido.fonte AND p.chave_origem = pedido.contrato "
+    f"AND p.tipo IS DISTINCT FROM '{SEM_O_ORIGINAL}')"
 )
 # Um lote da contagem: os termos depois da posição, na ordem da chave, cada um com o que a conta olha nele. O contrato
-# de cada termo é procurado na publicacao pela chave primária dela.
+# de cada termo é procurado na publicacao pela chave primária dela. As linhas que só existem por causa do aditivo são
+# poucas e saem à parte, pelo índice da etapa e do tipo, para o lote não abrir a linha da publicacao de cada termo.
 _COLUNAS_DO_LOTE = "fonte, tipo, chave_origem, chave_origem_do_contrato, novo_fim_da_vigencia, rescindido_em"
 _LOTE_DA_CONTAGEM = (
-    "SELECT t.fonte, t.tipo, t.chave_origem, (p.chave_origem IS NOT NULL) AS com_contrato, "
+    "WITH so_de_aditivo AS MATERIALIZED (SELECT fonte, chave_origem FROM publicacao "
+    f"WHERE etapa = 'contrato' AND tipo = '{SEM_O_ORIGINAL}') "
+    "SELECT t.fonte, t.tipo, t.chave_origem, (p.chave_origem IS NOT NULL AND s.chave_origem IS NULL) AS com_contrato, "
     "(COALESCE(t.novo_fim_da_vigencia, t.rescindido_em) IS NOT NULL) AS com_data, "
     "COALESCE(t.novo_fim_da_vigencia > %(depois_de)s::text, FALSE) AS com_data_nova_depois_da_data_pedida "
     "FROM ({termos}) t LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato "
+    "LEFT JOIN so_de_aditivo s ON s.fonte = t.fonte AND s.chave_origem = t.chave_origem_do_contrato "
     "ORDER BY t.fonte, t.tipo, t.chave_origem"
 )
 
@@ -197,22 +273,30 @@ def ligar(cursor: Any, fonte: str, contratos: Sequence[str], agora: str) -> int:
 def gravar(con: db.Conexao, termos: Any) -> dict:
     """Grava ou troca os termos numa transação e, na mesma transação, liga cada um ao contrato dele que já está na
     publicacao. O termo sem contrato na base fica gravado. Devolve {"gravados": n, "aditivos": a, "rescisoes": r,
-    "com_data": d, "sem_contrato_na_hora": s, "contratos_ligados": c}. sem_contrato_na_hora conta os termos do pedido
-    cujo contrato não estava na publicacao na hora da gravação, e a contagem que vale depois da carga inteira é a de
-    contar."""
+    "com_data": d, "sem_contrato_na_hora": s, "contratos_ligados": c, "linhas_de_aditivo_encerradas": e}.
+    sem_contrato_na_hora conta os termos do pedido cujo contrato não estava na publicacao na hora da gravação, e a
+    contagem que vale depois da carga inteira é a de contar. O termo que muda de contrato refaz os dois contratos, e
+    linhas_de_aditivo_encerradas conta as linhas que só existiam por causa dele e ficaram sem termo."""
     linhas = conferir(termos)
     if not linhas:
         return {"gravados": 0, "aditivos": 0, "rescisoes": 0, "com_data": 0, "sem_contrato_na_hora": 0,
-                "contratos_ligados": 0}
+                "contratos_ligados": 0, "linhas_de_aditivo_encerradas": 0}
     agora = db.agora_iso()
     por_fonte: dict[str, list[str]] = {}
     for linha in linhas:
         por_fonte.setdefault(linha["fonte"], []).append(linha["chave_origem_do_contrato"])
-    ligados = 0
+    ligados = encerradas = 0
     with db.escrever(con), con.cursor() as cursor:
+        deixados: dict[str, list[str]] = {}
+        for linha in con.execute(_CONTRATOS_QUE_OS_TERMOS_DEIXAM, tuple(
+                [linha[campo] for linha in linhas] for campo in CAMPOS_OBRIGATORIOS)).fetchall():
+            deixados.setdefault(linha["fonte"], []).append(linha["contrato"])
         cursor.executemany(_GRAVAR, [(*(linha[campo] for campo in CAMPOS), agora, agora) for linha in linhas])
         for fonte, contratos in sorted(por_fonte.items()):
-            ligados += ligar(cursor, fonte, contratos, agora)
+            ligados += ligar(cursor, fonte, [*contratos, *deixados.get(fonte, [])], agora)
+        for fonte, contratos in sorted(deixados.items()):
+            cursor.execute(_ENCERRAR_A_LINHA_SEM_TERMO, {"fonte": fonte, "contratos": contratos, "agora": agora})
+            encerradas += cursor.rowcount
         sem_contrato = int(con.execute(_SEM_CONTRATO_NO_PEDIDO, (
             [linha["fonte"] for linha in linhas], [linha["chave_origem_do_contrato"] for linha in linhas],
         )).fetchone()["total"])
@@ -220,7 +304,107 @@ def gravar(con: db.Conexao, termos: Any) -> dict:
             "aditivos": sum(1 for linha in linhas if linha["tipo"] == ADITIVO),
             "rescisoes": sum(1 for linha in linhas if linha["tipo"] == RESCISAO),
             "com_data": sum(1 for linha in linhas if linha["novo_fim_da_vigencia"] or linha["rescindido_em"]),
-            "sem_contrato_na_hora": sem_contrato, "contratos_ligados": ligados}
+            "sem_contrato_na_hora": sem_contrato, "contratos_ligados": ligados,
+            "linhas_de_aditivo_encerradas": encerradas}
+
+
+def _conferir_contratos(contratos: Any) -> dict[tuple[str, str], tuple[dict, str | None]]:
+    """Os contratos pedidos, conferidos, pela fonte e pela chave: a linha com os campos da publicação e o tipo do
+    órgão. O contrato repetido no pedido fica com a última ocorrência."""
+    if not isinstance(contratos, Sequence) or isinstance(contratos, (str, bytes)):
+        raise PedidoInvalido("contratos tem de ser uma lista")
+    if len(contratos) > MAXIMO_POR_PEDIDO:
+        raise PedidoInvalido(f"no maximo {MAXIMO_POR_PEDIDO} itens em contratos por pedido, e vieram {len(contratos)}")
+    tipos, linhas = [], []
+    for numero, item in enumerate(contratos, start=1):
+        if not isinstance(item, Mapping):
+            raise PedidoInvalido(f"contrato {numero}: tem de ser um objeto")
+        sobra = sorted(set(item) - set(CAMPOS_DO_CONTRATO))
+        if sobra:
+            raise PedidoInvalido(f"contrato {numero}: campos desconhecidos {sobra}")
+        tipo = item.get("tipo_do_orgao")
+        if tipo is not None and not isinstance(tipo, str):
+            raise PedidoInvalido(f"contrato {numero}: tipo_do_orgao tem de ser texto ou nulo")
+        tipos.append(tipo)
+        linhas.append({**{campo: valor for campo, valor in item.items() if campo != "tipo_do_orgao"},
+                       "etapa": "contrato", "tipo": SEM_O_ORIGINAL})
+    try:
+        linhas = publicacao.conferir(linhas)
+    except publicacao.PedidoInvalido as erro:
+        raise PedidoInvalido(str(erro)) from erro
+    return {(linha["fonte"], linha["chave_origem"]): (linha, tipo) for linha, tipo in zip(linhas, tipos)}
+
+
+def _por_que_nao_conta(estado: Any, hoje: str) -> str | None:
+    """O motivo que deixa o contrato pedido de fora, ou None quando ele conta como contrato ativo."""
+    if estado is None:
+        return SEM_TERMO
+    if estado["na_tabela"] and estado["tipo_na_tabela"] != SEM_O_ORIGINAL:
+        return JA_TINHA_O_ORIGINAL
+    if estado["fim"] is None or estado["fim"] < hoje:
+        return SEM_DATA_DE_HOJE_EM_DIANTE
+    # A rescisão com data de hoje em diante ainda não encerrou o contrato, como na situação do órgão.
+    if estado["rescindido"] and (estado["rescindido_em"] is None or estado["rescindido_em"] < hoje):
+        return ENCERRADO_PELA_RESCISAO
+    return None
+
+
+def _completar(con: db.Conexao, contratos: Sequence[tuple[dict, str | None]]) -> list[dict]:
+    """As linhas com o que a fonte não trouxe e o banco sabe: o CNPJ da prefeitura e da Câmara, pelo mapa de órgãos,
+    e o nome e a UF da cidade, pela tabela municipio. O que a fonte trouxe fica como veio."""
+    cidades = sorted({linha["ibge"] for linha, _ in contratos if linha["ibge"]})
+    cnpjs = {(achado["ibge"], achado["tipo"]): achado["cnpj"] for achado in con.execute(
+        _CNPJ_PELA_CIDADE_E_PELO_TIPO, (cidades, list(TIPOS_COM_UM_ORGAO_POR_CIDADE))).fetchall()}
+    nomes = {achado["ibge"]: achado for achado in con.execute(_CIDADES, (cidades,)).fetchall()}
+    prontas = []
+    for linha, tipo in contratos:
+        cidade = nomes.get(linha["ibge"])
+        prontas.append({**linha, "objeto": (linha["objeto"] or "").strip() or None,
+                        "cnpj_orgao": linha["cnpj_orgao"] or cnpjs.get((linha["ibge"], tipo)),
+                        "uf": linha["uf"] or (cidade["uf"] if cidade else None),
+                        "municipio": linha["municipio"] or (cidade["nome"] if cidade else None)})
+    return prontas
+
+
+def gravar_contratos_sem_o_original(con: db.Conexao, contratos: Any, hoje: dt.date | None = None) -> dict:
+    """Faz contar como contrato ativo o contrato que a fonte só cita em aditivo (item 5 do cabeçalho).
+
+    Entrada: até MAXIMO_POR_PEDIDO contratos, cada um com os campos de CAMPOS_DO_CONTRATO que o aditivo traz (a fonte e a
+    chave são obrigatórias). Os termos deles já têm de estar na tabela, porque são eles que dizem a data de fim e a
+    rescisão.
+    O que acontece, numa transação: o contrato com a maior data nova de hoje em diante, sem rescisão que já valeu e sem
+    o original na publicacao ganha uma linha lá, ou troca a que já tinha vindo do aditivo. A gravação é a de toda
+    publicação, com a mesma busca por palavras no texto, e a data de fim vem de ligar.
+    Saída: {"recebidos": n, "gravados": g, "com_texto": t, "com_cnpj_do_orgao": c, um número para cada motivo de
+    MOTIVOS, "achados_da_busca": a, "erro_da_busca": nulo ou o texto do erro}. A linha que já tinha vindo do aditivo e
+    deixou de contar não é apagada nem trocada: a data de fim dela passou, ou a rescisão está nela."""
+    pedidos = _conferir_contratos(contratos)
+    resultado = {"recebidos": len(pedidos), "gravados": 0, "com_texto": 0, "com_cnpj_do_orgao": 0,
+                 **dict.fromkeys(MOTIVOS, 0), "achados_da_busca": 0, "erro_da_busca": None}
+    if not pedidos:
+        return resultado
+    hoje_iso, agora = (hoje or dt.datetime.now(db.FUSO).date()).isoformat(), db.agora_iso()
+    por_fonte: dict[str, list[str]] = {}
+    for fonte, chave in pedidos:
+        por_fonte.setdefault(fonte, []).append(chave)
+    with db.escrever(con), con.cursor() as cursor:
+        contam = []
+        for fonte, chaves in sorted(por_fonte.items()):
+            estados = {estado["contrato"]: estado for estado in con.execute(
+                _ESTADO_DO_CONTRATO, {"fonte": fonte, "contratos": chaves}).fetchall()}
+            for chave in chaves:
+                motivo = _por_que_nao_conta(estados.get(chave), hoje_iso)
+                if motivo is None:
+                    contam.append(pedidos[(fonte, chave)])
+                else:
+                    resultado[motivo] += 1
+        linhas = _completar(con, contam)
+        da_busca = publicacao.gravar_com_marca(con, linhas)
+        for fonte in por_fonte:
+            ligar(cursor, fonte, [linha["chave_origem"] for linha in linhas if linha["fonte"] == fonte], agora)
+    return {**resultado, "gravados": len(linhas), "com_texto": sum(1 for linha in linhas if linha["objeto"]),
+            "com_cnpj_do_orgao": sum(1 for linha in linhas if linha["cnpj_orgao"]),
+            "achados_da_busca": da_busca["marcas"], "erro_da_busca": da_busca["erro_marca"]}
 
 
 def contar(con: db.Conexao, fonte: Any = None, data_nova_depois_de: Any = None, depois_de: Any = None,

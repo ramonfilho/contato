@@ -18,7 +18,8 @@ Quando o programa escolhe, ele tenta até CANDIDATOS contratos potenciais, que s
 (a tabela contrato_potencial), primeiro os que entraram na base pela primeira vez naquela rodada, e por último os que a
 leitura deu como fora do produto. Nem todo contrato potencial chega à lista: o repetido de outra fonte e o do órgão que
 já tem o produto também ficam de fora dela. O que não chega sai em tentados, com o motivo, e o programa tenta o
-seguinte. O contrato que está diferente do arquivo, no elo 3, encerra a prova na hora.
+seguinte. O contrato que está diferente do arquivo, no elo 3, encerra a prova na hora. O contrato que só veio em aditivo
+(contato/termo_do_contrato.py) não entra na escolha, porque o arquivo não tem o contrato original para o elo 3 comparar.
 Saída: uma linha por elo e um JSON com os fatos. O código é 0 com a cadeia inteira e 1 no primeiro elo que falta, ou
 quando a função do banco ou o S3 não responde, com uma frase diferente para cada caso.
 
@@ -34,7 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from contato import db, envio_de_fonte_fechada, fonte_fechada, situacao
+from contato import db, envio_de_fonte_fechada, fonte_fechada, situacao, termo_do_contrato
 from contato.envio_de_fonte_fechada import PERFIL, S3PeloAws
 from contato.jobs.carga_fonte_fechada import NOME as JOB
 from contato.tce_mg import DestinoLambda
@@ -100,8 +101,9 @@ def rodada_que_carregou(banco: Any, qual: fonte_fechada.FonteFechada, dia: str) 
 
 
 def candidatos(banco: Any, qual: fonte_fechada.FonteFechada, inicio: str, contrato: str | None = None) -> list[dict]:
-    """Os contratos potenciais da fonte, de produto vendido ao tipo do órgão. Sem contrato, só os gravados desde o início
-    da rodada que já venceram ou vencem em até 120 dias, que são os que põem o órgão na lista alvo."""
+    """Os contratos potenciais da fonte, de produto vendido ao tipo do órgão e com o contrato original no arquivo. Sem
+    contrato, só os gravados desde o início da rodada que já venceram ou vencem em até 120 dias, que são os que põem o
+    órgão na lista alvo."""
     pares = ", ".join(f"({_texto(produto)}, {_texto(tipo)})" for produto, tipo in situacao.pares_vendidos())
     vence_ate = dt.datetime.now(db.FUSO).date() + dt.timedelta(days=situacao.DIAS_PARA_VENCER)
     corte = (f"p.chave_origem = {_texto(contrato)}" if contrato else
@@ -112,6 +114,7 @@ def candidatos(banco: Any, qual: fonte_fechada.FonteFechada, inicio: str, contra
                        "JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem "
                        "JOIN orgao o ON o.cnpj = p.cnpj_orgao "
                        f"WHERE m.fonte = {_texto(qual.nome)} AND p.etapa = 'contrato' "
+                       f"AND p.tipo IS DISTINCT FROM {_texto(termo_do_contrato.SEM_O_ORIGINAL)} "
                        f"AND (m.produto, o.tipo) IN (VALUES {pares}) AND {corte} "
                        f"ORDER BY {_LIDO_COMO_FORA}, (p.lido_em >= {_texto(inicio)}) DESC, {_FIM_DA_VIGENCIA} DESC, "
                        f"p.chave_origem, m.produto LIMIT {CANDIDATOS}")
@@ -171,7 +174,7 @@ def prova(fonte: str, pasta: Path, s3: Any, banco: Any, contrato: str | None = N
     if not achados:
         raise EloFaltando((f"o contrato {contrato} não está na tabela comum com a fonte {fonte}" if contrato else
                            f"nenhum contrato que a rodada gravou está na tabela comum com a fonte {fonte}")
-                          + ", citando um produto vendido ao tipo do órgão")
+                          + ", citando um produto vendido ao tipo do órgão, com o contrato original")
     tentados: list[dict] = []
     for candidato in achados:
         do_arquivo = igual_ao_arquivo(qual, pasta, candidato)

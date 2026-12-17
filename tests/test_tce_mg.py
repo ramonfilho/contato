@@ -7,16 +7,24 @@ representante foram apagados do recorte, e o orgaoResp.csv não entrou, porque d
 repositório. Um objeto ganhou aspas duplas de propósito, para provar a leitura sem tratar aspas.
 """
 import argparse
+import datetime as dt
+import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
+import zipfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
-from contato import db, tce_mg
+from contato import db, tce_mg, termo_do_contrato
+from contato.envio_de_fonte_fechada import S3PeloAws
+from contato.fonte_fechada import ManifestoIncompleto
 from contato.lambdas import EventoInvalido, banco
+from tests.fonte_fechada_apoio import S3Falso, no_balde
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "tce_mg" / "dt=2026-12-11"
 PACOTE = FIXTURE / "SICOM.2026.todos_municipios.contrato.zip"
@@ -603,7 +611,7 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
         ]
         resultado = banco.executar(con, "termos_do_contrato.gravar", {"termos": de_outro_ano})
         assert resultado == {"gravados": 4, "aditivos": 3, "rescisoes": 1, "com_data": 3, "sem_contrato_na_hora": 1,
-                             "contratos_ligados": 2}
+                             "contratos_ligados": 2, "linhas_de_aditivo_encerradas": 0}
         assert _dos_termos(con, "4026477") == ("2202-11-22", 3, 0, None)   # a maior data, sem teto
         assert _dos_termos(con, "3979694") == (None, 0, 1, "2025-11-01")   # rescindido, com a data da rescisão
         assert con.execute("SELECT COUNT(*) FROM publicacao WHERE chave_origem = '1111111'").fetchone()[0] == 0
@@ -664,6 +672,417 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
             tce_mg.contar_termos(con, "31/12/2036")
     finally:
         con.close()
+
+
+# ---------------------------------------------------------------- o contrato que só veio em aditivo (16/12/2026)
+
+OUVIDORIA = "LICENCA DE USO DE SOFTWARE DE OUVIDORIA"
+PREFEITURA, CAMARA, SEM_NOME = "10", "20", "30"  # o número sequencial do órgão, e o terceiro não está no arquivo de órgãos
+
+
+def _download_de_anos(raiz: Path, dia: str, contratos: dict[int, dict[str, list[dict]]],
+                      anos_dos_orgaos: tuple[int, ...] = (2025, 2026), **do_manifesto) -> Path:
+    """Um download inventado no formato do Tribunal, com a cidade do recorte e um pacote de contratos por ano: as linhas
+    de cada CSV, pelo nome curto. Os órgãos estão em dois anos, e a Câmara só no mais velho. anos_dos_orgaos diz quais
+    arquivos de órgãos vieram, e do_manifesto entra no manifesto.json."""
+    prefeitura = {"seq_orgao": PREFEITURA, "tipo_orgao": "02 - PREFEITURA MUNICIPAL"}
+    orgaos = {2025: {"orgao": [{**prefeitura, "nom_orgao": "NOME ANTIGO"},
+                               {"seq_orgao": CAMARA, "tipo_orgao": "01 - CAMARA MUNICIPAL", "nom_orgao": "CAMARA DE NATERCIA"}]},
+              2026: {"orgao": [{**prefeitura, "nom_orgao": "PREFEITURA DE NATERCIA"}]}}
+    pasta = raiz / f"dt={dia}"
+    pasta.mkdir(parents=True)
+    arquivos = []
+    for categoria, por_ano in (("contrato", contratos), ("orgao", {ano: orgaos[ano] for ano in anos_dos_orgaos})):
+        for ano, csvs in por_ano.items():
+            cidade, nome = io.BytesIO(), f"SICOM.{ano}.todos_municipios.{categoria}.zip"
+            with zipfile.ZipFile(cidade, "w") as z:
+                for curto, linhas in csvs.items():
+                    colunas = list(dict.fromkeys(coluna for linha in linhas for coluna in linha))
+                    z.writestr(f"{ano}.{IBGE}.{categoria}.{curto}.csv", "\n".join(
+                        [";".join(colunas), *(";".join(linha.get(coluna, "") for coluna in colunas) for linha in linhas)]))
+            with zipfile.ZipFile(pasta / nome, "w") as z:
+                z.writestr(f"SICOM.{ano}.{IBGE}.{categoria}.zip", cidade.getvalue())
+            dados = (pasta / nome).read_bytes()
+            arquivos.append({"nome": nome, "ano": ano, "categoria": categoria, "membros": 1, "bytes": len(dados),
+                             "sha256": hashlib.sha256(dados).hexdigest()})
+    (pasta / "manifesto.json").write_text(json.dumps({"arquivos": arquivos, **do_manifesto}), encoding="utf-8")
+    return pasta
+
+
+def _quem(contrato: str, numero: str, assinatura: str, orgao: str = PREFEITURA) -> dict:
+    """O que o CSV dos contratos e o dos aditivos trazem do mesmo contrato: a chave, o órgão, o número, o ano e o dia."""
+    return {"seq_contrato": contrato, "seq_orgao": orgao, "num_contrato": numero, "num_ano_contrato": assinatura[:4],
+            "dat_assinatura": assinatura}
+
+
+def _original(contrato: str, numero: str, assinatura: str, orgao: str = PREFEITURA, objeto: str = "LIMPEZA URBANA") -> dict:
+    return {**_quem(contrato, numero, assinatura, orgao), "dsc_objetocontrato": objeto, "dat_fimvigencia": "20251231",
+            "tipo_instrumento": "CONTRATO"}
+
+
+def _aditivo(chave: str, quem: dict, assinado: str, fim: str = " - ", texto: str = ".") -> dict:
+    return {"seq_termo_aditivo": chave, **quem, "dat_ass_termo": assinado, "dat_novo_termino": fim, "dsc_alteracao": texto}
+
+
+def _item(aditivo: str, contrato: str, texto: str) -> dict:
+    return {"seq_termo_aditivo": aditivo, "seq_contrato": contrato, "dsc_item": texto}
+
+
+DE_OUTRO_ANO = _original("100", "5", "20220110")          # o contrato está no pacote de 2022, e o aditivo no de 2025
+COM_OUTRA_CHAVE = _original("900", "7", "20210301")       # os aditivos dele citam a chave 300, e o número vem com zeros
+CITADO_COMO_300 = _quem("300", "0007", "20210301")
+SO_EM_ADITIVO = _quem("500", "65", "20210611", CAMARA)    # o contrato não está em pacote nenhum
+SEM_TEXTO = _quem("800", "12", "20200504", SEM_NOME)
+RESCINDIDO = _quem("950", "13", "20200504")
+
+
+def _de_dezembro() -> dict[int, dict[str, list[dict]]]:
+    """Os pacotes de um download com cada caso: o aditivo com o contrato em outro ano, o contrato com outra chave, o que
+    só veio em aditivo com texto e sem texto, o que já foi rescindido, o vencido e o sem data nova."""
+    return {
+        2022: {"contratos": [DE_OUTRO_ANO]},
+        2025: {"contratos": [_original("101", "6", "20250110")],
+               "termoContrato": [_aditivo("1", _quem("100", "5", "20220110"), "20250105", "20991231"),
+                                 _aditivo("2", CITADO_COMO_300, "20250301", "20270301", "PRORROGA"),
+                                 _aditivo("3", SO_EM_ADITIVO, "20250601", "20260611", "PRORROGACAO DO PRAZO")],
+               "itemTrmContrato": [_item("3", "500", OUVIDORIA), _item("1", "100", "ITEM DE CONTRATO QUE ESTA NO ARQUIVO")]},
+        2026: {"contratos": [COM_OUTRA_CHAVE],
+               "termoContrato": [_aditivo("4", CITADO_COMO_300, "20260301", "20991231"),
+                                 _aditivo("5", SO_EM_ADITIVO, "20260605", "20991231"),
+                                 _aditivo("6", _quem("600", "14", "20190101"), "20190601", "20200101", OUVIDORIA),
+                                 _aditivo("7", _quem("700", "15", "20190101"), "20190601", texto=OUVIDORIA),
+                                 _aditivo("8", SEM_TEXTO, "20260504", "20991231", " - "),
+                                 _aditivo("9", RESCINDIDO, "20260504", "20991231", OUVIDORIA)],
+               "itemTrmContrato": [_item("5", "500", OUVIDORIA), _item("5", "500", "SUPORTE TECNICO"),
+                                   _item("5", "500", "...")],
+               "resContrato": [{"seq_rescisao_contrato": "1", "seq_contrato": "300", "dat_rescicao": "20991001"},
+                               {"seq_rescisao_contrato": "1", "seq_contrato": "950", "dat_rescicao": "20260930"}]},
+    }
+
+
+SILENCIO = {"diz": lambda *_: None}
+
+
+def _do_banco(avisos: list[str]) -> dict:
+    """O que o banco respondeu dos contratos que só vieram em aditivo, na última vez em que a carga disse."""
+    return json.loads([aviso for aviso in avisos if "so vieram em aditivo" in aviso][-1].partition("aditivo: ")[2])
+
+
+def _da_base(con) -> tuple[list[dict], list[dict]]:
+    """As linhas da fonte na tabela comum e na dos termos, sem as horas da gravação."""
+    def linhas(tabela: str) -> list[dict]:
+        return [{coluna: valor for coluna, valor in dict(linha).items() if coluna not in ("lido_em", "atualizado_em")}
+                for linha in con.execute(f"SELECT * FROM {tabela} WHERE fonte = 'tce_mg' ORDER BY chave_origem")]
+    return linhas("publicacao"), linhas("termo_do_contrato")
+
+
+def _na_comum(con, chave: str):
+    return con.execute("SELECT * FROM publicacao WHERE fonte = 'tce_mg' AND chave_origem = %s", (chave,)).fetchone()
+
+
+def _achados(origem, copia: Path, cidades=None, hoje: str = "2026-12-16", cliente_s3=None) -> tce_mg.AditivosSemContrato:
+    pacotes = tce_mg._copiar_os_pacotes(str(origem), copia, "agentes", "us-east-1", cliente_s3)
+    return tce_mg.ler_aditivos_sem_contrato(pacotes.de_todos_os_anos, pacotes.orgaos_por_ano, cidades,
+                                            dt.date.fromisoformat(hoje))
+
+
+def test_le_os_aditivos_sem_contrato_com_os_pacotes_de_todos_os_anos(tmp_path):
+    pasta = _download_de_anos(tmp_path, "2026-12-11", _de_dezembro())
+    achados = _achados(pasta, tmp_path)
+    # O contrato 900 é o que os aditivos citam como 300. A chave de cada termo fica, e só a ligação muda.
+    assert achados.outra_chave == {"300": "900"}
+    assert [(t["tipo"], t["chave_origem"], t["chave_origem_do_contrato"], t["ano_do_arquivo"]) for t in achados.termos] == [
+        ("aditivo", "2", "900", 2025), ("aditivo", "4", "900", 2026), ("rescisao", "300/1/2099-10-01", "900", 2026)]
+    # O aditivo 1 tem o contrato no pacote de 2022. O 600 já venceu e o 700 não tem data nova, e nenhum dos dois vai.
+    assert achados.contratos == [
+        # O texto vai do aditivo mais novo ao mais velho, sem o trecho repetido e sem o que só tem pontuação.
+        {"fonte": "tce_mg", "chave_origem": "500", "ibge": IBGE, "orgao": "CAMARA DE NATERCIA", "tipo_do_orgao": "camara",
+         "objeto": f"{OUVIDORIA} | SUPORTE TECNICO | PRORROGACAO DO PRAZO", "assinada_em": "2021-06-11"},
+        {"fonte": "tce_mg", "chave_origem": "800", "ibge": IBGE, "orgao": None, "tipo_do_orgao": "outro", "objeto": None,
+         "assinada_em": "2020-05-04"},
+        {"fonte": "tce_mg", "chave_origem": "950", "ibge": IBGE, "orgao": "PREFEITURA DE NATERCIA",
+         "tipo_do_orgao": "prefeitura", "objeto": OUVIDORIA, "assinada_em": "2020-05-04"}]
+    for contrato in achados.contratos:
+        assert set(contrato) <= set(termo_do_contrato.CAMPOS_DO_CONTRATO)
+    # Na data em que o último aditivo do 500 acaba ele ainda vai, e no dia seguinte nenhum vai.
+    ultimo, depois = (_achados(pasta, tmp_path, hoje=dia) for dia in ("2099-12-31", "2100-01-01"))
+    assert [c["chave_origem"] for c in ultimo.contratos] == ["500", "800", "950"] and depois.contratos == []
+    assert _achados(pasta, tmp_path, ["3100104"]) == ({}, [], [])  # a cidade pedida não tem
+
+
+def test_a_identidade_so_troca_a_chave_quando_o_aditivo_diz_tudo_e_acha_um_contrato_so(tmp_path):
+    quem = _quem("1", "0012", "20210301")
+    assert tce_mg._identidade(quem) == (PREFEITURA, "12", "2021", "2021-03-01")
+    for falta in ({"seq_orgao": ""}, {"num_contrato": "000"}, {"num_ano_contrato": ""}, {"dat_assinatura": " - "}):
+        assert tce_mg._identidade({**quem, **falta}) is None
+    dois = [_original("900", "7", "20210301"), _original("901", "8", "20210301")]
+    repetido = [_original("902", "9", "20210301")]  # o arquivo traz o 9/2021 com uma chave em cada ano
+    pasta = _download_de_anos(tmp_path, "2026-12-11", {
+        2025: {"contratos": [*dois, _original("899", "9", "20210301")]},
+        2026: {"contratos": repetido, "termoContrato": [
+            _aditivo("1", _quem("300", "7", "20210301"), "20260101", "20991231"),
+            _aditivo("2", _quem("300", "8", "20210301"), "20260201", "20991231"),        # o mesmo contrato com dois números
+            _aditivo("3", _quem("310", "7", "20210301", CAMARA), "20260201", "20991231"),  # o número é de outro órgão
+            _aditivo("4", _quem("320", "7", "20210302"), "20260201", "20991231"),        # assinado em outro dia
+            _aditivo("5", _quem("330", "9", "20210301"), "20260201", "20991231")]}})
+    achados = _achados(pasta, tmp_path)
+    assert achados.outra_chave == {"330": "902"}  # o do pacote mais novo
+    assert [contrato["chave_origem"] for contrato in achados.contratos] == ["300", "310", "320"]
+
+
+def test_a_carga_faz_o_aditivo_sem_contrato_contar_e_o_original_que_chega_depois_toma_o_lugar(banco_url, tmp_path):
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        destino = tce_mg.DestinoBanco(con)
+        pasta = _download_de_anos(tmp_path, "2026-12-11", _de_dezembro())
+        avisos: list[str] = []
+        total = tce_mg.carregar(str(pasta), destino, diz=avisos.append)
+        assert _do_banco(avisos) == {
+            "recebidos": 3, "gravados": 2, "erro_da_busca": None, "com_texto": 1, "com_cnpj_do_orgao": 1, "sem_termo": 0,
+            "ja_tinham_o_original": 0, "sem_data_de_hoje_em_diante": 0, "encerrados_pela_rescisao": 1, "achados_da_busca": 1}
+        assert (total["contratos"], total["termos"], total["contratos_com_outra_chave"], total["termos_com_outra_chave"],
+                total["contratos_sem_o_original"]) == (3, 11, 1, 3, 2)
+        # 2 de termos, 3 de contratos, 1 dos termos com outra chave e 1 dos contratos que só vieram em aditivo.
+        assert total["chamadas"] == 7
+        # O job da nuvem soma o resumo de mais de uma pasta, e por isso só há número nele.
+        assert Counter(total) + Counter(total) == Counter({campo: 2 * valor for campo, valor in total.items() if valor})
+        contratos, termos = _da_base(con)
+        assert [linha["chave_origem"] for linha in contratos] == ["100", "101", "500", "800", "900"]
+        assert {linha["tipo"] for linha in contratos if linha["chave_origem"] in ("500", "800")} == {
+            termo_do_contrato.SEM_O_ORIGINAL}
+        so_em_aditivo = _na_comum(con, "500")
+        assert (so_em_aditivo["cnpj_orgao"], so_em_aditivo["municipio"], so_em_aditivo["uf"], so_em_aditivo["vigencia_fim"],
+                so_em_aditivo["objeto"]) == (CNPJ_CAMARA, "Natércia", "MG", None,
+                                             f"{OUVIDORIA} | SUPORTE TECNICO | PRORROGACAO DO PRAZO")
+        assert _dos_termos(con, "500") == ("2099-12-31", 2, 0, None)
+        assert _dos_termos(con, "800") == ("2099-12-31", 1, 0, None)
+        assert _dos_termos(con, "100") == ("2099-12-31", 1, 0, None)          # o contrato no pacote de outro ano
+        assert _dos_termos(con, "900") == ("2099-12-31", 2, 1, "2099-10-01")  # os aditivos que citavam a chave 300
+        assert len(termos) == 11 and {t["chave_origem_do_contrato"] for t in termos} == {
+            "100", "500", "600", "700", "800", "900", "950"}
+        # A carga repetida do mesmo arquivo deixa a base igual.
+        assert tce_mg.carregar(str(pasta), destino, **SILENCIO)["contratos_sem_o_original"] == 2
+        assert _da_base(con) == (contratos, termos)
+
+        # No arquivo seguinte o original do 500 chega com a mesma chave, e o do 800 chega com a chave 850.
+        de_janeiro = _de_dezembro()
+        de_janeiro[2022]["contratos"] += [
+            _original("500", "65", "20210611", CAMARA, "OUVIDORIA ELETRONICA"),
+            _original("850", "12", "20200504", SEM_NOME, "MANUTENCAO DE VEICULOS")]
+        outra = _download_de_anos(tmp_path, "2027-01-08", de_janeiro)
+        total = tce_mg.carregar(str(outra), destino, diz=avisos.append)
+        assert (total["contratos_com_outra_chave"], _do_banco(avisos)["recebidos"]) == (2, 1)  # sobra o 950
+        do_500, do_850, do_800 = (_na_comum(con, chave) for chave in ("500", "850", "800"))
+        assert (do_500["tipo"], do_500["objeto"], do_500["vigencia_fim"], do_500["cancelada"]) == (
+            "CONTRATO", "OUVIDORIA ELETRONICA", "2025-12-31", 0)
+        assert _dos_termos(con, "500") == ("2099-12-31", 2, 0, None)
+        assert (do_850["tipo"], do_850["cancelada"]) == ("CONTRATO", 0) and _dos_termos(con, "850") == (
+            "2099-12-31", 1, 0, None)
+        assert (do_800["tipo"], do_800["cancelada"]) == (termo_do_contrato.SEM_O_ORIGINAL, 1)
+        assert _dos_termos(con, "800") == (None, 0, 0, None)
+        assert con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == 6  # nenhuma linha foi apagada
+    finally:
+        con.close()
+
+
+def test_so_o_passo_dos_aditivos_deixa_a_base_igual_a_da_carga_inteira(novo_banco_url, tmp_path, monkeypatch, capsys):
+    """A nuvem já tem os contratos e os termos do arquivo, gravados pela carga de antes. O comando leve, em cima deles,
+    chega ao mesmo lugar da carga inteira, sem regravar contrato e sem fechar cidade no progresso."""
+    pasta = _download_de_anos(tmp_path, "2026-12-11", _de_dezembro())
+
+    def base_nova() -> tuple[str, db.Conexao]:
+        url = novo_banco_url()
+        con = db.conectar("venda", url)
+        _mapa(con)
+        return url, con
+
+    _, inteira = base_nova()
+    url, de_antes = base_nova()
+    try:
+        tce_mg.carregar(str(pasta), tce_mg.DestinoBanco(inteira), **SILENCIO)
+        with monkeypatch.context() as antes:  # a carga de antes desta peça: o aditivo vai com a chave que ele cita
+            antes.setattr(tce_mg, "ler_aditivos_sem_contrato", lambda *_: tce_mg.AditivosSemContrato({}, [], []))
+            tce_mg.carregar(str(pasta), tce_mg.DestinoBanco(de_antes), **SILENCIO)
+        assert [linha["chave_origem"] for linha in _da_base(de_antes)[0]] == ["100", "101", "900"]
+        assert _dos_termos(de_antes, "900") == (None, None, None, None)
+        progresso = "SELECT pedaco, lista, lido_em FROM progresso_da_leitura_por_data_e_fonte ORDER BY 1, 2"
+        fechadas = [tuple(linha) for linha in de_antes.execute(progresso)]
+        assert tce_mg.main(["aditivos-sem-contrato", str(pasta), "--banco", url]) == 0
+        avisos = capsys.readouterr().out.strip().splitlines()
+        impresso = json.loads(avisos[-1])
+        assert (impresso["chamadas"], impresso["termos_com_outra_chave"], impresso["contratos_com_outra_chave"]) == (2, 3, 1)
+        assert (_do_banco(avisos)["recebidos"], impresso["contratos_sem_o_original"]) == (3, 2)
+        assert _da_base(de_antes) == _da_base(inteira)
+        assert [tuple(linha) for linha in de_antes.execute(progresso)] == fechadas
+        # Uma cidade que não está no pedido fica fora, e repetir troca as mesmas linhas.
+        assert tce_mg.main(["aditivos-sem-contrato", str(pasta), "--banco", url, "--cidades", "3100104"]) == 0
+        assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["chamadas"] == 0
+        tce_mg.gravar_aditivos_sem_contrato(str(pasta), tce_mg.DestinoBanco(de_antes), **SILENCIO)
+        assert _da_base(de_antes) == _da_base(inteira)
+    finally:
+        inteira.close()
+        de_antes.close()
+
+
+def test_a_carga_de_um_ano_so_le_os_pacotes_dos_outros_para_saber_o_que_esta_sem_contrato(banco_url, tmp_path):
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        destino = tce_mg.DestinoBanco(con)
+        pasta, avisos = str(_download_de_anos(tmp_path, "2026-12-11", _de_dezembro())), []
+        total = tce_mg.carregar(pasta, destino, anos=[2022], diz=avisos.append)
+        # O contrato de 2022 entra com o nome e o tipo do órgão, que estão no arquivo de órgãos de outro ano.
+        assert (total["contratos"], total["cidades"]) == (1, 1)
+        assert (_na_comum(con, "100")["orgao"], _na_comum(con, "100")["cnpj_orgao"]) == (
+            "PREFEITURA DE NATERCIA", CNPJ_PREFEITURA)
+        # Os 3 termos do contrato com outra chave vão todos juntos, mesmo sem nenhum ano deles no pedido. Os contratos que
+        # só vieram em aditivo ficam de fora, porque os termos deles ainda não entraram.
+        assert (total["termos"], total["termos_com_outra_chave"], _do_banco(avisos)["sem_termo"]) == (0, 3, 3)
+        assert con.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == 1
+        # Só os termos, de um ano por vez.
+        total = tce_mg.carregar(pasta, destino, anos=[2025], so_termos=True, diz=avisos.append)
+        assert (total["contratos"], total["termos"], _do_banco(avisos)["sem_data_de_hoje_em_diante"]) == (0, 3, 1)
+        total = tce_mg.carregar(pasta, destino, anos=[2026], so_termos=True, **SILENCIO)
+        assert (total["contratos"], total["contratos_sem_o_original"]) == (0, 2)
+        assert [linha["chave_origem"] for linha in _da_base(con)[0]] == ["100", "500", "800"]
+    finally:
+        con.close()
+
+
+# A pasta de um download pode ter só uma parte dos anos: o programa de download traz 2022 a 2024 uma vez só.
+
+DO_ANO_QUE_NAO_VEIO = _original("901", "21", "20220301")  # está no pacote de 2022, e o aditivo novo cita a chave 301
+
+
+def _duas_pastas(raiz: Path) -> tuple[Path, Path, Path]:
+    """A pasta cheia de 11/12, a de 17/12 só com o pacote de 2026 e sem órgão nenhum, e, em outro lugar, a de 17/12 com
+    os mesmos pacotes de 2026 e os dos outros anos. As duas de 17/12 têm de dar a mesma base."""
+    antes = _de_dezembro()
+    antes[2022]["contratos"] = [DE_OUTRO_ANO, DO_ANO_QUE_NAO_VEIO]
+    depois = {ano: {curto: list(linhas) for curto, linhas in csvs.items()} for ano, csvs in antes.items()}
+    depois[2026]["termoContrato"] += [
+        _aditivo("10", _quem("100", "5", "20220110"), "20261210", "21001231"),
+        _aditivo("11", _quem("301", "21", "20220301"), "20261210", "21001231"),
+        _aditivo("12", SO_EM_ADITIVO, "20261210", "21001231")]
+    return (_download_de_anos(raiz / "nuvem", "2026-12-11", antes),
+            _download_de_anos(raiz / "nuvem", "2026-12-17", {2026: depois[2026]}, anos_dos_orgaos=(), completo=True),
+            _download_de_anos(raiz / "cheia", "2026-12-17", depois))
+
+
+def _quais(pacotes: list[tuple[int, Path]]) -> list[tuple[int, str]]:
+    return sorted((ano, caminho.parent.name) for ano, caminho in pacotes)
+
+
+def test_cada_ano_sai_da_pasta_mais_nova_que_o_tem(tmp_path):
+    cheia, parcial, inteira = _duas_pastas(tmp_path)
+    pacotes = tce_mg._copiar_os_pacotes(str(parcial) + "/", tmp_path, "", "", None)
+    assert _quais(pacotes.da_pasta) == [(2026, "dt=2026-12-17")]  # a carga grava só o que a pasta pedida trouxe
+    assert _quais(pacotes.de_todos_os_anos) == [
+        (2022, "dt=2026-12-11"), (2025, "dt=2026-12-11"), (2026, "dt=2026-12-17")]
+    assert sorted(pacotes.orgaos_por_ano) == [2025, 2026]
+    achados = _achados(parcial, tmp_path)
+    assert achados == _achados(inteira, tmp_path)
+    assert achados.outra_chave == {"300": "900", "301": "901"}
+    assert [(c["chave_origem"], c["orgao"], c["objeto"]) for c in achados.contratos][:1] == [
+        ("500", "CAMARA DE NATERCIA", f"{OUVIDORIA} | SUPORTE TECNICO | PRORROGACAO DO PRAZO")]
+    # A pasta antiga pedida depois da nova grava os anos dela, e o que está sem contrato sai dos pacotes mais novos.
+    pacotes = tce_mg._copiar_os_pacotes(str(cheia), tmp_path, "", "", None)
+    assert _quais(pacotes.da_pasta) == [(ano, "dt=2026-12-11") for ano in (2022, 2025, 2026)]
+    assert _quais(pacotes.de_todos_os_anos)[-1] == (2026, "dt=2026-12-17")
+    assert _achados(cheia, tmp_path) == achados
+
+
+def test_a_pasta_que_nao_terminou_nao_empresta_ano_nenhum(tmp_path):
+    """A pasta irmã sem o manifesto, com o manifesto que diz que faltou arquivo, com o manifesto que não se lê e a que
+    não tem a data no nome ficam de fora. O manifesto ruim da própria pasta pedida é erro."""
+    cheia, parcial, _ = _duas_pastas(tmp_path)
+    nuvem = cheia.parent
+    shutil.copytree(cheia, nuvem / "dt=2026-12-18")
+    (nuvem / "dt=2026-12-18" / "manifesto.json").unlink()
+    _download_de_anos(nuvem, "2026-12-19", _de_dezembro(), completo=False, falta=["contrato de 2025"])
+    shutil.copytree(cheia, nuvem / "dt=2026-12-20")
+    (nuvem / "dt=2026-12-20" / "manifesto.json").write_text('{"arquivos": [', encoding="utf-8")
+    shutil.copytree(cheia, nuvem / "dt=2026-12-21-copia")
+    pacotes = tce_mg._copiar_os_pacotes(str(parcial), tmp_path, "", "", None)
+    assert _quais(pacotes.de_todos_os_anos) == [
+        (2022, "dt=2026-12-11"), (2025, "dt=2026-12-11"), (2026, "dt=2026-12-17")]
+    with pytest.raises(json.JSONDecodeError):
+        tce_mg._copiar_os_pacotes(str(nuvem / "dt=2026-12-20"), tmp_path, "", "", None)
+    # O pacote que o manifesto completo lista e que não está na pasta para a carga, em vez de sumir com o ano.
+    (cheia / "SICOM.2022.todos_municipios.contrato.zip").unlink()
+    with pytest.raises(tce_mg.ArquivoInvalido, match="2022"):
+        tce_mg._copiar_os_pacotes(str(parcial), tmp_path, "", "", None)
+
+
+def test_os_outros_anos_saem_do_s3_pelo_cliente_da_nuvem_e_pelo_programa_aws(tmp_path, monkeypatch):
+    cheia, parcial, _ = _duas_pastas(tmp_path)
+    s3 = S3Falso({**no_balde("tce_mg", cheia), **no_balde("tce_mg", parcial), "bruto/tce_mg/solto.txt": b"x",
+                  "bruto/outra/dt=2026-12-18/manifesto.json": b"{}"}, por_pagina=2)
+    origem = f"s3://{s3.balde}/bruto/tce_mg/{parcial.name}"
+    do_mac = _achados(parcial, tmp_path)
+    (tmp_path / "nuvem_por_cliente").mkdir()
+    assert _achados(origem + "/", tmp_path / "nuvem_por_cliente", cliente_s3=s3) == do_mac
+    # Cada arquivo é copiado uma vez só. O pacote de 2026 sai da pasta nova, e o da antiga nem é copiado.
+    assert sorted(s3.copias) == sorted(f"bruto/tce_mg/{pasta}/{nome}" for pasta, nome in (
+        ("dt=2026-12-11", "manifesto.json"), ("dt=2026-12-17", "manifesto.json"),
+        ("dt=2026-12-11", "SICOM.2022.todos_municipios.contrato.zip"),
+        ("dt=2026-12-11", "SICOM.2025.todos_municipios.contrato.zip"),
+        ("dt=2026-12-17", "SICOM.2026.todos_municipios.contrato.zip"),
+        ("dt=2026-12-11", "SICOM.2025.todos_municipios.orgao.zip"),
+        ("dt=2026-12-11", "SICOM.2026.todos_municipios.orgao.zip")))
+
+    def aws_de_mentira(comando, **_):
+        assert comando[:3] == ["aws", "s3", "cp"] and comando[comando.index("--profile") + 1] == "agentes"
+        balde, chave = tce_mg._balde_e_chave(comando[-2])
+        s3.download_file(balde, chave, comando[-1])
+        return subprocess.CompletedProcess(comando, 0, "", "")
+
+    monkeypatch.setattr(S3PeloAws, "tamanhos", lambda aws, prefixo: s3.tamanhos(prefixo) if (
+        aws.balde, aws.perfil, aws.regiao) == (s3.balde, "agentes", "us-east-1") else {})
+    monkeypatch.setattr(tce_mg.subprocess, "run", aws_de_mentira)
+    (tmp_path / "nuvem_pelo_aws").mkdir()
+    assert _achados(origem, tmp_path / "nuvem_pelo_aws") == do_mac
+
+
+def test_a_carga_da_pasta_com_um_ano_so_deixa_a_base_igual_a_da_pasta_cheia(novo_banco_url, tmp_path):
+    """A base que recebeu a pasta cheia de 11/12 e depois a de 17/12, só com 2026, fica igual à que recebeu as duas
+    cheias. E o contrato original que chega numa pasta só com o ano dele toma o lugar da linha do aditivo."""
+    cheia, parcial, inteira = _duas_pastas(tmp_path)
+
+    def base_nova() -> db.Conexao:
+        con = db.conectar("venda", novo_banco_url())
+        _mapa(con)
+        return con
+
+    pela_parcial, pela_inteira = base_nova(), base_nova()
+    try:
+        for con, pasta in ((pela_parcial, parcial), (pela_inteira, inteira)):
+            tce_mg.carregar(str(cheia), tce_mg.DestinoBanco(con), **SILENCIO)
+            total = tce_mg.carregar(str(pasta), tce_mg.DestinoBanco(con), **SILENCIO)
+            assert (total["contratos_com_outra_chave"], total["contratos_sem_o_original"]) == (2, 2)
+        assert _da_base(pela_parcial) == _da_base(pela_inteira)
+        contratos, _ = _da_base(pela_parcial)
+        assert {linha["chave_origem"]: linha["fim_da_vigencia_nos_aditivos"] for linha in contratos} == {
+            "100": "2100-12-31", "101": None, "500": "2100-12-31", "800": "2099-12-31", "900": "2099-12-31",
+            "901": "2100-12-31"}
+        # A carga da mais nova para a mais antiga, como a do job, chega ao mesmo lugar.
+        tce_mg.carregar(str(cheia), tce_mg.DestinoBanco(pela_parcial), **SILENCIO)
+        assert [linha["chave_origem"] for linha in _da_base(pela_parcial)[0]] == ["100", "101", "500", "800", "900", "901"]
+        assert _dos_termos(pela_parcial, "901") == ("2100-12-31", 1, 0, None)
+
+        chegou = _download_de_anos(cheia.parent, "2026-12-18", {2022: {"contratos": [
+            DE_OUTRO_ANO, DO_ANO_QUE_NAO_VEIO, _original("500", "65", "20210611", CAMARA, "OUVIDORIA ELETRONICA")]}},
+            anos_dos_orgaos=())
+        total = tce_mg.carregar(str(chegou), tce_mg.DestinoBanco(pela_parcial), **SILENCIO)
+        assert (total["cidades"], total["contratos"], total["contratos_sem_o_original"]) == (1, 3, 1)  # sobra o 800
+        do_500 = _na_comum(pela_parcial, "500")
+        assert (do_500["tipo"], do_500["objeto"], do_500["vigencia_fim"], do_500["fim_da_vigencia_nos_aditivos"]) == (
+            "CONTRATO", "OUVIDORIA ELETRONICA", "2025-12-31", "2100-12-31")
+        assert pela_parcial.execute("SELECT COUNT(*) FROM publicacao").fetchone()[0] == 6
+    finally:
+        pela_parcial.close()
+        pela_inteira.close()
 
 
 def test_o_contrato_do_tribunal_recebe_a_marca_de_produto_quando_chega_a_tabela_comum(banco_url, monkeypatch):
