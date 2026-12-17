@@ -761,7 +761,7 @@ def test_o_fluxo_das_fontes_fechadas_so_nasce_com_a_variavel_ligada_e_o_yaml_e_o
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
     bloco = _bloco(variaveis, 'variable "fluxo_fontes_fechadas_ligado"')
     assert re.search(r"type\s*=\s*bool", bloco)
-    assert re.search(r"default\s*=\s*false[ \t]*(\n|$)", bloco)
+    assert re.search(r"default\s*=\s*true[ \t]*(\n|$)", bloco)
     # O relógio da comparação, que já roda, não depende da variável do fluxo.
     assert "fluxo_fontes_fechadas_ligado" not in (PASTA / "terraform" / "tce_mg.tf").read_text(encoding="utf-8")
 
