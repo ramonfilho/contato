@@ -5,10 +5,8 @@
   envio do que mudou para a nuvem, sem modelo de linguagem. São quatro horas (10:00, 13:00, 16:00 e 19:00) e uma visita
   só: depois que ela terminou, o programa (contato/jobs/tce_download.py) sai sem entrar no portal, e só manda o envio
   que tiver ficado pendente.
-  DESLIGADO desde que nasceu, em 11/12/2026. O envio existe desde 16/12/2026 (contato/envio_de_fonte_fechada.py), e a
-  agenda só liga depois da prova dele na nuvem (docs/runbook.md, "A fonte fechada"). Por isso o arquivo fica em
-  launchd/desligados/, que o scripts/deploy.sh não instala. Para ligar, uma PR move o arquivo para launchd/, e a
-  instalação é:
+  LIGADO em 17/12/2026, depois da prova do envio na nuvem (docs/runbook.md, "A fonte fechada"). O arquivo saiu de
+  launchd/desligados/ e o scripts/deploy.sh o instala. A instalação à mão é:
     cp launchd/com.bringdata.venda-tce-download.plist ~/Library/LaunchAgents/
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bringdata.venda-tce-download.plist
     launchctl print gui/$(id -u)/com.bringdata.venda-tce-download

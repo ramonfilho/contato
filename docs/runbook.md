@@ -937,7 +937,7 @@ essa linha fora da conta.
 O que é: a fonte fechada é a que só abre pelo navegador. Um programa no Mac entra no site todo dia e manda para a nuvem
 o que mudou, e toda noite a nuvem carrega o que chegou. A primeira é o Tribunal de Contas de Minas (`tce_mg`), e a lista
 das fontes é `FONTES`, em `contato/fonte_fechada.py`. O envio, o lugar no S3, a carga, o aviso e a prova são os mesmos
-para qualquer uma. Em 16/12/2026 a tarefa do Mac e o fluxo da nuvem estão prontos e desligados.
+para qualquer uma. Desde 17/12/2026 a tarefa do Mac e o fluxo da nuvem estão ligados.
 
 O caminho de um dia:
 

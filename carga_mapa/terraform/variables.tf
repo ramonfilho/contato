@@ -295,9 +295,9 @@ variable "teto_fontes_fechadas_horas" {
 }
 
 variable "fluxo_fontes_fechadas_ligado" {
-  description = "Cria o fluxo carga-mapa-fontes-fechadas do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), que todo dia, na hora var.hora_fontes_fechadas_utc, carrega o que o Mac enviou, escreve o resultado em bruto/<fonte>/carga.json para o Mac ler, e avisa por e-mail quando o Mac está há dias sem entrar no site, quando a carga da pasta nova falha e quando a pasta nova só entra depois da primeira noite em que já estava no S3. Fica desligado até a prova com um arquivo real enviado pelo Mac. Ligar é trocar este padrão para true numa PR: a permissão de criar o fluxo já está no papel da publicação (CriaFluxoDoAirflow, em infra/github/main.tf). O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
+  description = "Cria o fluxo carga-mapa-fontes-fechadas do Airflow sem servidor (awscc_mwaaserverless_workflow.fluxo, em fontes.tf), que todo dia, na hora var.hora_fontes_fechadas_utc, carrega o que o Mac enviou, escreve o resultado em bruto/<fonte>/carga.json para o Mac ler, e avisa por e-mail quando o Mac está há dias sem entrar no site, quando a carga da pasta nova falha e quando a pasta nova só entra depois da primeira noite em que já estava no S3. Ligado em 17/12/2026, depois da prova na nuvem com o arquivo real. Desligar é voltar este padrão para false numa PR, mas o plano apagaria o fluxo, e a trava da publicação recusa isso (docs/runbook.md, "Ligar"). A ligação foi trocar este padrão para true numa PR: a permissão de criar o fluxo já está no papel da publicação (CriaFluxoDoAirflow, em infra/github/main.tf). O YAML do fluxo no S3 e o relógio da comparação (tce_mg.tf) não dependem desta variável."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "leitura_do_modelo_ligada" {
