@@ -19,11 +19,11 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from carga_mapa import evento
-from contato import db, envio_de_fonte_fechada, fonte_fechada, marca, tce_mg
+from contato import db, envio_de_fonte_fechada, fonte_fechada, marca, tce_mg, termo_do_contrato
 from contato.jobs import carga_fonte_fechada as job
 from contato.lambdas import banco
 from tests.fonte_fechada_apoio import BALDE, S3Falso, pasta_de_download
-from tests.test_tce_mg import CNPJ_PREFEITURA, FIXTURE, _mapa
+from tests.test_tce_mg import CNPJ_PREFEITURA, FIXTURE, _de_dezembro, _download_de_anos, _mapa
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA = RAIZ / "carga_mapa"
@@ -222,12 +222,13 @@ def test_o_job_carrega_o_que_o_mac_enviou_e_na_segunda_rodada_nao_grava_nada(ban
     assert (primeira["contratos"], primeira["contratos_iguais"], primeira["cidades"]) == (5, 0, 1)
     assert [r["dia"] for r in primeira["recusados"]] == ["2027-01-05"]
     assert "bruto/tce_mg/dt=2026-12-11/SICOM.2026.todos_municipios.contrato.zip" in nuvem.s3.copias
-    # A segunda rodada acha a mesma data inteira no progresso, não copia pacote nenhum e não grava nada.
+    # A segunda rodada acha a mesma data inteira no progresso e não grava contrato nenhum. Ela só roda o passo dos
+    # aditivos sem contrato, que lê os pacotes de todos os anos e não acha nada novo.
     copias = len(nuvem.s3.copias)
     assert job.main(argv) == 0
     segunda = _resumos(capsys)["tce_mg"]
     assert (segunda["carga"], segunda["ultimo_download"]) == ("nada_novo", "2026-12-11")
-    assert "origens" not in segunda and len(nuvem.s3.copias) == copias
+    assert "origens" not in segunda and segunda["aditivos_sem_contrato"]["contratos_sem_o_original"] == 0
     assert job.main([*argv, "--de-novo"]) == 0  # o pedido à mão grava tudo outra vez
     assert (_resumos(capsys)["tce_mg"]["contratos"], len(nuvem.s3.copias) > copias) == (5, True)
     # Os contratos estão na tabela comum, com a fonte na linha, e o histórico tem uma linha por rodada.
@@ -296,10 +297,12 @@ def test_com_varias_pastas_por_carregar_a_mais_nova_vale_e_a_antiga_so_completa_
     assert [origem[-10:] for origem in resumo["origens"]] == ["2026-12-17", "2026-12-15", "2026-12-11"]
     assert (resumo["contratos"], resumo["ultimo_download"]) == (3, "2026-12-17")
     assert _contratos(banco_com_mapa) == {"1": ("novo", "2026-12-15"), "2": ("novo", "2026-12-17"), "3": ("papel", "2026-12-11")}
-    copiados = [chave.split("/")[-2:] for chave in nuvem.s3.copias if chave.endswith("contrato.zip")]
-    assert copiados == [["dt=2026-12-17", "SICOM.2025.todos_municipios.contrato.zip"],
-                        ["dt=2026-12-15", "SICOM.2026.todos_municipios.contrato.zip"],
-                        ["dt=2026-12-11", "SICOM.2024.todos_municipios.contrato.zip"]], "o ano em dia nem é copiado"
+    # Cada ano sai da pasta mais nova que o tem. Os anos em dia também são copiados (o passo dos aditivos sem contrato lê
+    # todos), e o contrato deles não é gravado de novo, porque a rodada gravou só 3.
+    copiados = {tuple(chave.split("/")[-2:]) for chave in nuvem.s3.copias if chave.endswith("contrato.zip")}
+    assert {("dt=2026-12-17", "SICOM.2025.todos_municipios.contrato.zip"),
+            ("dt=2026-12-15", "SICOM.2026.todos_municipios.contrato.zip"),
+            ("dt=2026-12-11", "SICOM.2024.todos_municipios.contrato.zip")} <= copiados
     assert job.main(_rodada(banco_com_mapa)) == 0
     assert _resumos(capsys)["tce_mg"]["carga"] == "nada_novo"
     # A pasta antiga gravada à mão troca o dado, e a rodada seguinte devolve o mais novo sozinha.
@@ -375,7 +378,8 @@ def test_o_envio_incompleto_nunca_e_lido(banco_com_mapa, nuvem, capsys):
 def test_o_balde_vazio_termina_sem_erro_e_o_pedido_mal_escrito_e_recusado(banco_com_mapa, nuvem, capsys):
     nuvem.s3 = S3Falso()
     assert job.main(_rodada(banco_com_mapa)) == 0
-    assert _resumos(capsys)["tce_mg"] == {"carga": "sem_download", "fonte": "tce_mg", "ultimo_download": None}
+    assert _resumos(capsys)["tce_mg"] == {"carga": "sem_download", "fonte": "tce_mg", "ultimo_download": None,
+                                          "resultado_no_s3": "gravado"}
     for argv in (["--instancia", "venda", "--fonte", "tce_mg"],                     # sem balde e sem CARGA_BALDE
                  ["--instancia", "venda", "--balde", BALDE],                        # sem a fonte
                  _rodada(banco_com_mapa, fonte="tce_sp"),                           # fonte que não existe
@@ -405,9 +409,11 @@ def test_a_visita_atrasada_manda_um_email_por_atraso_e_o_pacote_velho_nao_manda_
     """A última visita é da sexta, 18/12/2026, e o arquivo é o de 11/12. O fim de semana com o Mac desligado não avisa."""
     avisos = {dia: _noite(banco_com_mapa, nuvem, capsys, f"2026-12-{dia}")["aviso"] for dia in range(18, 24)}
     assert avisos == {18: "no_prazo", 19: "no_prazo", 20: "no_prazo", 21: "avisado", 22: "ja_avisado", 23: "ja_avisado"}
-    assert _detalhes(nuvem) == [{
+    (detalhe,) = _detalhes(nuvem)
+    assert detalhe.pop("o_que_fazer").startswith("quando o motivo é o teste de robô do site")
+    assert detalhe == {
         "fonte": "tce_mg", "descricao": "Tribunal de Contas de Minas Gerais", "visita": "18/12/2026", "ultimo": "11/12/2026",
-        "motivo": "o Mac não entrou no site depois dessa data"}]
+        "assunto": "o Mac está há dias sem entrar no site.", "motivo": "o Mac não entrou no site depois dessa data"}
     # A visita voltou e parou de novo: é outro atraso, com outro e-mail.
     nuvem.visita("2026-12-24")
     resumo = _noite(banco_com_mapa, nuvem, capsys, "2026-12-24")
@@ -449,6 +455,120 @@ def test_o_aviso_recusado_pelo_barramento_faz_a_rodada_falhar_e_a_seguinte_tenta
     nuvem.barramento = bom
     assert job.main(_da_noite(banco_com_mapa)) == 0
     assert [d["visita"] for d in _detalhes(nuvem)] == ["18/12/2026"]
+
+
+# ---------------------------------------------------------------- o aditivo sem contrato na noite sem pasta nova
+
+def test_a_noite_sem_pasta_nova_roda_so_o_passo_dos_aditivos_e_repetir_nao_conta_duas_vezes(banco_com_mapa, nuvem,
+                                                                                         tmp_path, monkeypatch, capsys):
+    """Ramon, 16/12/2026: "Então precisa contar. Precisamos ter aditivos contando como contratos ativos." A pasta que
+    entrou inteira antes do passo dos aditivos existir ganha, na noite seguinte e sem pasta nova, os contratos que só
+    vieram em aditivo (o 500 e o 800 de tests/test_tce_mg.py, e o 950, rescindido, fica fora)."""
+    nuvem.s3 = S3Falso()
+    _manda(nuvem, _download_de_anos(tmp_path, "2026-12-11", _de_dezembro()))
+    with monkeypatch.context() as antes:  # a carga de antes desta peça
+        antes.setattr(tce_mg, "ler_aditivos_sem_contrato", lambda *_: tce_mg.AditivosSemContrato({}, [], []))
+        assert job.main(_rodada(banco_com_mapa)) == 0
+    assert _resumos(capsys)["tce_mg"]["carga"] == "gravada"
+    do_aditivo = "SELECT chave_origem FROM publicacao WHERE fonte = 'tce_mg' AND tipo = %s ORDER BY 1"
+    assert _consulta(banco_com_mapa, do_aditivo, termo_do_contrato.SEM_O_ORIGINAL) == []
+    assert job.main(_rodada(banco_com_mapa)) == 0
+    resumo = _resumos(capsys)["tce_mg"]
+    assert (resumo["carga"], resumo["aditivos_sem_contrato"]["contratos_sem_o_original"]) == ("nada_novo", 2)
+    assert "segundos" not in resumo["aditivos_sem_contrato"]
+    assert _consulta(banco_com_mapa, do_aditivo, termo_do_contrato.SEM_O_ORIGINAL) == [("500",), ("800",)]
+    # Repetir troca as mesmas linhas: nenhuma linha nova e nenhum contrato contado duas vezes.
+    linhas = _consulta(banco_com_mapa, "SELECT COUNT(*) FROM publicacao")
+    assert job.main(_rodada(banco_com_mapa)) == 0
+    assert _resumos(capsys)["tce_mg"]["aditivos_sem_contrato"]["contratos_sem_o_original"] == 2
+    assert _consulta(banco_com_mapa, "SELECT COUNT(*) FROM publicacao") == linhas
+    assert _consulta(banco_com_mapa, "SELECT chave_origem FROM publicacao GROUP BY fonte, chave_origem "
+                                     "HAVING COUNT(*) > 1") == []
+
+
+# ---------------------------------------------------------------- o resultado da carga, que o aviso do Mac lê
+
+def _carga_json(nuvem) -> dict:
+    return json.loads(nuvem.s3.objetos["bruto/tce_mg/" + fonte_fechada.CARGA])
+
+
+def _quebra(*_, **__):
+    raise tce_mg.ArquivoInvalido("o pacote de 2026 veio cortado")
+
+
+def test_o_resultado_de_cada_pasta_vai_para_o_carga_json_que_o_mac_le(banco_com_mapa, nuvem, tmp_path, monkeypatch,
+                                                                       capsys):
+    nuvem.s3 = S3Falso()
+    _manda(nuvem, _do_tribunal(tmp_path, "2026-12-11", {2026: {NATERCIA: {"1": "papel", "2": "caneta"}}}))
+    assert job.main(_rodada(banco_com_mapa)) == 0
+    assert _resumos(capsys)["tce_mg"]["resultado_no_s3"] == "gravado"
+    pasta = _carga_json(nuvem)["pastas"]["2026-12-11"]
+    assert {campo: pasta[campo] for campo in ("carga", "contratos", "contratos_novos", "contratos_mudados",
+                                              "pastas_na_mesma_carga")} == {
+        "carga": "gravada", "contratos": 2, "contratos_novos": 2, "contratos_mudados": 0, "pastas_na_mesma_carga": 1}
+    # Na pasta seguinte um contrato entrou e outro mudou, e a pasta de antes continua no resultado.
+    _manda(nuvem, _do_tribunal(tmp_path, "2026-12-15", {2026: {NATERCIA: {"1": "papel", "2": "lápis", "4": "cola"}}}))
+    assert job.main(_rodada(banco_com_mapa)) == 0
+    capsys.readouterr()
+    carga = _carga_json(nuvem)
+    assert sorted(carga["pastas"]) == ["2026-12-11", "2026-12-15"]
+    assert (carga["pastas"]["2026-12-15"]["contratos_novos"], carga["pastas"]["2026-12-15"]["contratos_mudados"]) == (1, 1)
+    assert (carga["fonte"], carga["carga"], carga["ultimo_download"], carga["erro"]) == (
+        "tce_mg", "gravada", "2026-12-15", None)
+    # A noite sem pasta nova regrava o carga.json com a hora dela, e as pastas ficam como estavam.
+    assert job.main(_rodada(banco_com_mapa)) == 0
+    capsys.readouterr()
+    assert (_carga_json(nuvem)["carga"], _carga_json(nuvem)["pastas"]) == ("nada_novo", carga["pastas"])
+    # A carga que falha grava a falha da pasta nova, e a rodada termina com erro.
+    _manda(nuvem, _do_tribunal(tmp_path, "2026-12-17", {2026: {NATERCIA: {"1": "papel"}}}))
+    with monkeypatch.context() as falha:
+        falha.setattr(tce_mg, "carregar", _quebra)
+        assert job.main(_rodada(banco_com_mapa)) == 1
+    capsys.readouterr()
+    carga = _carga_json(nuvem)
+    assert (carga["carga"], carga["pastas"]["2026-12-17"]["carga"]) == ("falhou", "falhou")
+    assert "ArquivoInvalido: o pacote de 2026 veio cortado" in carga["pastas"]["2026-12-17"]["erro"]
+    assert carga["pastas"]["2026-12-15"]["carga"] == "gravada"
+    # O carga.json que não sobe não derruba a carga. O aviso do Mac, sem a pasta no resultado, diz que a carga não rodou.
+    nuvem.s3.cai_no = "put_object"
+    assert job.main(_rodada(banco_com_mapa)) == 0
+    resumo = _resumos(capsys)["tce_mg"]
+    assert resumo["carga"] == "gravada" and resumo["resultado_no_s3"].startswith("falhou")
+    assert _carga_json(nuvem)["pastas"]["2026-12-17"]["carga"] == "falhou"
+
+
+def test_a_carga_que_falha_ou_atrasa_manda_um_email_por_pasta_e_por_caso(banco_com_mapa, nuvem, tmp_path, monkeypatch,
+                                                                         capsys):
+    """A pasta chega inteira às 10:30 de 18/12/2026, a carga falha nas noites de 18 e 19 e entra na de 20. A pasta que
+    chega às 22:00 de 22/12 entra na noite de 23, que é a primeira depois dela, e não manda nada."""
+    nuvem.s3 = S3Falso()
+    nuvem.s3.agora = dt.datetime(2026, 12, 18, 10, 30, tzinfo=db.FUSO)
+    _manda(nuvem, _do_tribunal(tmp_path, "2026-12-18", {2026: {NATERCIA: {"1": "papel"}}}))
+    nuvem.visita("2026-12-18")
+    with monkeypatch.context() as falha:
+        falha.setattr(tce_mg, "carregar", _quebra)
+        for dia in (18, 19):
+            nuvem.dia = dt.date(2026, 12, dia)
+            assert job.main(_da_noite(banco_com_mapa)) == 1
+    capsys.readouterr()
+    (falhou,) = _detalhes(nuvem)
+    assert (falhou["assunto"], falhou["visita"], falhou["ultimo"]) == (
+        "a carga do arquivo novo falhou.", "18/12/2026", "18/12/2026")
+    assert falhou["motivo"] == "a pasta de 18/12/2026 não entrou: ArquivoInvalido: o pacote de 2026 veio cortado"
+    assert falhou["o_que_fazer"].startswith("ler o log da tarefa carga-mapa-fontes")
+    resumo = _noite(banco_com_mapa, nuvem, capsys, "2026-12-20")
+    assert (resumo["carga"], resumo["aviso"], resumo["aviso_da_carga"]) == ("gravada", "no_prazo", "avisado")
+    atrasou = _detalhes(nuvem)[-1]
+    assert atrasou["assunto"] == "o arquivo novo não entrou na carga da noite em que chegou."
+    assert atrasou["motivo"] == ("a pasta de 18/12/2026 estava inteira no S3 antes da carga de 18/12/2026, e só entrou na "
+                                 "carga de hoje, 20/12/2026: a carga das noites do meio não rodou ou falhou.")
+    assert len(_detalhes(nuvem)) == 2
+    # A pasta que chega depois das 21:00 entra na noite seguinte, que é a primeira dela.
+    nuvem.s3.agora = dt.datetime(2026, 12, 22, 22, 0, tzinfo=db.FUSO)
+    _manda(nuvem, _do_tribunal(tmp_path, "2026-12-22", {2026: {NATERCIA: {"1": "caneta"}}}))
+    nuvem.visita("2026-12-22")
+    resumo = _noite(banco_com_mapa, nuvem, capsys, "2026-12-23")
+    assert resumo["carga"] == "gravada" and "aviso_da_carga" not in resumo and len(_detalhes(nuvem)) == 2
 
 
 # ---------------------------------------------------------------- uma segunda fonte fechada, inventada
@@ -624,7 +744,7 @@ def test_o_evento_do_atraso_vira_um_email_pela_regra_do_barramento():
     assert re.search(r"arn\s*=\s*aws_sns_topic\.alerta\.arn", alvo)
     # Todo campo que o texto do e-mail usa existe no evento que o job publica.
     usados = set(re.findall(r'"\$\.detail\.(\w+)"', alvo))
-    assert usados == {"descricao", "visita", "ultimo", "motivo"}
+    assert usados == {"descricao", "assunto", "visita", "ultimo", "motivo", "o_que_fazer"}
     assert set(re.findall(r"<(\w+)>", alvo)) == usados
     assert "aws_cloudwatch_event_rule.arquivo_atrasado.arn" in _bloco(alerta, 'data "aws_iam_policy_document" "alerta"')
 

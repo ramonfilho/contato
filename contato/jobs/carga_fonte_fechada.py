@@ -25,6 +25,14 @@ O que acontece, uma fonte por vez:
    <fonte>.aviso_de_atraso, e por isso cada atraso manda um e-mail só. O atraso não é erro do job: ele termina com o
    código 0, para o contêiner não mandar um segundo e-mail. O pacote velho com a visita em dia não é atraso, porque quem
    decide quando o arquivo muda é quem publica.
+5- depois de cada fonte, com a carga boa ou com a falha, o job grava em s3://<balde>/bruto/<fonte>/carga.json o
+   resultado de cada pasta (gravada, com os contratos novos e mudados, ou falhou, com o erro), pela permissão de gravar
+   em bruto/ que o papel da tarefa já tem. O Mac lê esse arquivo para trocar o aviso do arquivo novo pelo resultado
+   (contato/aviso_do_arquivo_novo.py, 17/12/2026). A gravação que falha fica no resumo e não derruba a carga, e o aviso
+   do Mac mostra "não rodou".
+6- com --avisa-atraso, a pasta nova que falhou na carga, ou que só entrou numa noite depois da primeira noite em que ela
+   já estava inteira no S3, manda um e-mail pela mesma regra arquivo_atrasado, um por pasta e por caso, com a chave
+   <fonte>.aviso_da_carga no banco.
 A fonte que falha não para a seguinte. No fim, qualquer falha faz o job terminar com o código 1, que vira e-mail pela
 regra tarefa_parou_com_erro.
 
@@ -51,6 +59,8 @@ from contato.jobs import base
 NOME = "carga_fonte_fechada"
 TODAS = "todas"
 REGIAO = "us-east-1"
+HORA_DA_CARGA = 21          # a rodada da noite (hora_fontes_fechadas_utc, em carga_mapa/terraform/variables.tf, menos 3)
+PASTAS_NO_RESULTADO = 30    # as pastas mais novas que o carga.json guarda
 _LER = "SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s"
 _GUARDAR = ("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) "
             "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor")
@@ -104,7 +114,12 @@ def acha(s3: Any, balde: str, qual: fonte_fechada.FonteFechada,
 def carrega(con: db.Conexao, s3: Any, qual: fonte_fechada.FonteFechada, downloads: Sequence[fonte_fechada.Download],
             de_novo: bool = False) -> dict:
     """Grava no banco o que ainda não entrou, pelo leitor da fonte, e devolve as contagens somadas das pastas lidas. A
-    mais nova vai primeiro, e a conferência da seguinte é feita depois dela, porque a nova pode já cobrir a antiga."""
+    mais nova vai primeiro, e a conferência da seguinte é feita depois dela, porque a nova pode já cobrir a antiga.
+
+    O contrato que a fonte só cita em aditivo (o passo gravar_aditivos_sem_contrato do leitor, quando ele tem) roda toda
+    noite. O carregar já faz esse passo no fim. Na noite em que nenhuma pasta precisou de carga, ele roda sozinho, com a
+    pasta mais nova, porque a pasta que entrou antes do passo existir, ou o contrato que só começa a contar por um
+    aditivo novo, não esperam o próximo arquivo do site."""
     leitor, origens, contagens = qual.modulo(), [], Counter()
     for download in downloads[:1] if de_novo else downloads:
         if not de_novo and leitor.ja_carregado(con, download.dia, download.manifesto):
@@ -112,7 +127,14 @@ def carrega(con: db.Conexao, s3: Any, qual: fonte_fechada.FonteFechada, download
         contagens.update(leitor.carregar(download.origem, leitor.DestinoBanco(con), cliente_s3=s3,
                                          so_o_que_mudou=not de_novo))
         origens.append(download.origem)
-    return {**contagens, "carga": "gravada", "origens": origens} if origens else {"carga": "nada_novo"}
+    if origens:
+        return {**contagens, "carga": "gravada", "origens": origens}
+    so_os_aditivos = getattr(leitor, "gravar_aditivos_sem_contrato", None)
+    if so_os_aditivos is None or not downloads:
+        return {"carga": "nada_novo"}
+    passo = so_os_aditivos(downloads[0].origem, leitor.DestinoBanco(con), cliente_s3=s3, so_o_que_mudou=True)
+    return {"carga": "nada_novo", "aditivos_sem_contrato": {campo: valor for campo, valor in passo.items()
+                                                            if campo != "segundos"}}
 
 
 def _por_extenso(dia: Any, sem_data: str) -> str:
@@ -120,6 +142,11 @@ def _por_extenso(dia: Any, sem_data: str) -> str:
         return f"{dt.date.fromisoformat(dia):%d/%m/%Y}"
     except (TypeError, ValueError):
         return sem_data
+
+
+def _uma_linha(texto: Any, maximo: int = 300) -> str:
+    """O texto numa linha que cabe no e-mail. As aspas saem porque a regra do EventBridge põe o texto dentro de aspas."""
+    return " ".join(str(texto).replace('"', "").split())[:maximo]
 
 
 def motivo_do_atraso(visita: Mapping, recusados: Sequence[Mapping]) -> str:
@@ -131,7 +158,7 @@ def motivo_do_atraso(visita: Mapping, recusados: Sequence[Mapping]) -> str:
         motivo = visita.get("motivo") or "o Mac não entrou no site depois dessa data"
     else:
         motivo = "nenhuma visita do Mac chegou à nuvem"
-    return " ".join(str(motivo).replace('"', "").split())[:300]
+    return _uma_linha(motivo)
 
 
 def avisa_atraso(con: db.Conexao, eventos: Any, barramento: str, qual: fonte_fechada.FonteFechada, visita: Mapping,
@@ -144,31 +171,121 @@ def avisa_atraso(con: db.Conexao, eventos: Any, barramento: str, qual: fonte_fec
     gravado = con.execute(_LER, (chave,)).fetchone()
     if gravado and gravado["valor"] == ultima_visita:
         return "ja_avisado"
-    from carga_mapa import evento  # aqui dentro, porque a imagem da função do banco não leva a pasta carga_mapa
-
-    entrada = evento.entrada_arquivo_atrasado(barramento, {
-        "fonte": qual.nome, "descricao": qual.descricao, "visita": ultima_visita,
-        "ultimo": _por_extenso(downloads[0].dia if downloads else None, "nenhum"),
-        "motivo": motivo_do_atraso(visita, recusados)})
-    if evento.publicar(eventos, [entrada])["falhas"]:
-        raise RuntimeError(f"o barramento {barramento} recusou o aviso de atraso de {qual.nome}")
+    _publica(eventos, barramento, qual, visita, downloads, assunto="o Mac está há dias sem entrar no site.",
+             motivo=motivo_do_atraso(visita, recusados), o_que_fazer=(
+                 "quando o motivo é o teste de robô do site, resolver o quadro na aba parada do Safari do Mac. Nos outros "
+                 "casos, deixar o Mac ligado com o Safari aberto e ler o log da tarefa, em ~/sistemas/venda/logs/."))
     with db.escrever(con):
         con.execute(_GUARDAR, (chave, ultima_visita))
     return "avisado"
 
 
+def _publica(eventos: Any, barramento: str, qual: fonte_fechada.FonteFechada, visita: Mapping,
+             downloads: Sequence[fonte_fechada.Download], assunto: str, motivo: str, o_que_fazer: str) -> None:
+    """O evento arquivo.atrasado, que a regra do barramento manda por e-mail. Todo campo do texto vai em todo evento."""
+    from carga_mapa import evento  # aqui dentro, porque a imagem da função do banco não leva a pasta carga_mapa
+
+    entrada = evento.entrada_arquivo_atrasado(barramento, {
+        "fonte": qual.nome, "descricao": qual.descricao, "assunto": assunto,
+        "visita": _por_extenso(visita.get("ultima_visita"), "nenhuma"),
+        "ultimo": _por_extenso(downloads[0].dia if downloads else None, "nenhum"),
+        "motivo": _uma_linha(motivo), "o_que_fazer": o_que_fazer})
+    if evento.publicar(eventos, [entrada])["falhas"]:
+        raise RuntimeError(f"o barramento {barramento} recusou o aviso de {qual.nome}")
+
+
+def primeira_noite(chegou_em: dt.datetime | None) -> dt.date | None:
+    """A primeira rodada da noite depois de a pasta chegar inteira ao S3: a do mesmo dia, quando ela chegou antes das
+    21:00 de Brasília, e a do dia seguinte, quando chegou depois. None quando o S3 não deu a hora."""
+    if chegou_em is None:
+        return None
+    local = chegou_em.astimezone(db.FUSO)
+    return local.date() + dt.timedelta(days=int(local.hour >= HORA_DA_CARGA))
+
+
+def avisa_a_carga(con: db.Conexao, eventos: Any, barramento: str, qual: fonte_fechada.FonteFechada, visita: Mapping,
+                  downloads: Sequence[fonte_fechada.Download], nova: fonte_fechada.Download, caso: str,
+                  erro: str = "") -> str:
+    """O e-mail da pasta nova que falhou na carga (caso falhou) ou que entrou depois da primeira noite (caso atrasou),
+    um por pasta e por caso. Devolve avisado ou ja_avisado."""
+    chave, valor = f"{qual.nome}.aviso_da_carga", f"{nova.dia}:{caso}"
+    gravado = con.execute(_LER, (chave,)).fetchone()
+    if gravado and gravado["valor"] == valor:
+        return "ja_avisado"
+    pasta = _por_extenso(nova.dia, nova.dia)
+    if caso == "falhou":
+        assunto, motivo = "a carga do arquivo novo falhou.", f"a pasta de {pasta} não entrou: {erro}"
+        o_que_fazer = ("ler o log da tarefa carga-mapa-fontes no CloudWatch. A carga tenta de novo na noite seguinte, e o "
+                       "aviso do arquivo novo no chat do Escritório mostra o mesmo resultado.")
+    else:
+        assunto = "o arquivo novo não entrou na carga da noite em que chegou."
+        motivo = (f"a pasta de {pasta} estava inteira no S3 antes da carga de "
+                  f"{_por_extenso(str(primeira_noite(nova.chegou_em)), 'outra noite')}, e só entrou na carga de hoje, "
+                  f"{_por_extenso(str(hoje()), 'hoje')}: a carga das noites do meio não rodou ou falhou.")
+        o_que_fazer = ("conferir se o fluxo das fontes fechadas rodou nessas noites, pelo histórico do job "
+                       f"{NOME} na tabela historico_de_execucao_dos_programas_com_custo_e_erro.")
+    _publica(eventos, barramento, qual, visita, downloads, assunto, motivo, o_que_fazer)
+    with db.escrever(con):
+        con.execute(_GUARDAR, (chave, valor))
+    return "avisado"
+
+
+def grava_o_resultado(s3: Any, balde: str, qual: fonte_fechada.FonteFechada, resumo: Mapping,
+                      nova: fonte_fechada.Download | None, erro: str = "") -> str:
+    """Grava o carga.json da fonte, com o resultado das pastas desta rodada somado ao das rodadas anteriores, e devolve
+    gravado ou o motivo da falha. A falha não derruba a rodada, porque a carga já aconteceu."""
+    quando = db.agora_iso()
+    try:
+        anterior = fonte_fechada.carga_no_s3(s3, balde, qual)
+        pastas = dict(anterior.get("pastas") or {}) if isinstance(anterior.get("pastas"), dict) else {}
+        origens = list(resumo.get("origens", []))
+        for origem in origens:
+            pastas[fonte_fechada.dia_da_pasta(origem)] = {
+                "carga": "gravada", "quando": quando, "pastas_na_mesma_carga": len(origens),
+                **{campo: int(resumo.get(campo, 0)) for campo in ("contratos", "contratos_novos", "contratos_mudados")}}
+        if erro and nova is not None:
+            pastas[nova.dia] = {"carga": "falhou", "quando": quando, "erro": _uma_linha(erro)}
+        corpo = {"fonte": qual.nome, "rodou_em": quando, "carga": "falhou" if erro else resumo.get("carga"),
+                 "ultimo_download": resumo.get("ultimo_download"), "erro": _uma_linha(erro) if erro else None,
+                 "pastas": dict(sorted(pastas.items())[-PASTAS_NO_RESULTADO:])}
+        s3.put_object(Bucket=balde, Key=qual.pasta_no_balde() + fonte_fechada.CARGA, ContentType="application/json",
+                      Body=json.dumps(corpo, ensure_ascii=False, indent=1).encode("utf-8"))
+    except Exception as falha:  # noqa: BLE001  (o resultado que não subiu vira "não rodou" no aviso do Mac)
+        return f"falhou: {_uma_linha(falha, 200)}"
+    return "gravado"
+
+
 def rodada(con: db.Conexao, s3: Any, qual: fonte_fechada.FonteFechada, pedido: argparse.Namespace) -> dict:
-    """A conferência de uma fonte, com a trava dela já na mão: acha, carrega o que falta e, quando pedido, avisa o atraso."""
+    """A conferência de uma fonte, com a trava dela já na mão: acha, carrega o que falta, grava o resultado no
+    carga.json e, quando pedido, avisa o atraso e a carga que falhou ou que atrasou."""
     downloads, recusados = acha(s3, pedido.balde, qual, pedido.origem)
+    balde = pedido.balde or str(pedido.origem).removeprefix("s3://").partition("/")[0]
     resumo: dict = {"fonte": qual.nome, "ultimo_download": downloads[0].dia if downloads else None}
     if recusados:
         resumo["recusados"] = recusados
-    resumo |= (carrega(con, s3, qual, downloads, pedido.de_novo) if downloads
-               else {"carga": "manifesto_incompleto" if recusados else "sem_download"})
+    # A pasta mais nova que ainda não entrou é a que o aviso do arquivo novo do Mac espera.
+    nova = (downloads[0] if downloads and not pedido.de_novo
+            and not qual.modulo().ja_carregado(con, downloads[0].dia, downloads[0].manifesto) else None)
+    try:
+        resumo |= (carrega(con, s3, qual, downloads, pedido.de_novo) if downloads
+                   else {"carga": "manifesto_incompleto" if recusados else "sem_download"})
+    except Exception as erro:
+        texto = f"{type(erro).__name__}: {erro}"
+        resumo["resultado_no_s3"] = grava_o_resultado(s3, balde, qual, resumo, nova, texto)
+        if pedido.avisa_atraso and nova is not None:
+            with contextlib.suppress(Exception):  # o erro da carga é o que sai, e o contêiner também manda o dele
+                avisa_a_carga(con, cliente_eventos(), pedido.barramento, qual,
+                              fonte_fechada.visita_no_s3(s3, balde, qual), downloads, nova, "falhou", texto)
+        raise
+    resumo["resultado_no_s3"] = grava_o_resultado(s3, balde, qual, resumo, nova)
     if pedido.avisa_atraso:
-        visita = fonte_fechada.visita_no_s3(s3, pedido.balde, qual)
+        visita, eventos = fonte_fechada.visita_no_s3(s3, pedido.balde, qual), cliente_eventos()
         resumo["ultima_visita"] = visita.get("ultima_visita")
-        resumo["aviso"] = avisa_atraso(con, cliente_eventos(), pedido.barramento, qual, visita, downloads, recusados, hoje())
+        resumo["aviso"] = avisa_atraso(con, eventos, pedido.barramento, qual, visita, downloads, recusados, hoje())
+        noite = primeira_noite(nova.chegou_em) if nova is not None else None
+        if noite is not None and noite < hoje() and nova.origem in resumo.get("origens", []):
+            resumo["aviso_da_carga"] = avisa_a_carga(con, eventos, pedido.barramento, qual, visita, downloads, nova,
+                                                     "atrasou")
     return resumo
 
 

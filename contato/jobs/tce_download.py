@@ -48,6 +48,11 @@ O envio. Depois da visita, a mesma rodada manda para o S3, pela peça comum das 
 com a data da visita. O envio que falha fica pendente no estado, e cada rodada seguinte tenta de novo, sem entrar no
 portal e sem baixar nada outra vez. A carga é da nuvem, toda noite às 21:00 (contato/jobs/carga_fonte_fechada.py), e é
 ela que manda o e-mail quando o Mac passa dias sem visitar o site.
+
+O aviso do arquivo novo (17/12/2026, contato/aviso_do_arquivo_novo.py). Quando a visita baixa um pacote que mudou, a
+pasta dt= abre um segundo aviso no mesmo arquivo, que diz que a carga da noite precisa de conferência. No fim de cada
+rodada, o programa lê o carga.json que a nuvem grava no S3, e o aviso troca para o resultado: gravada, com os contratos
+novos e mudados, falhou ou não rodou. Esse aviso só sai pelo comando --fecha daquele programa.
 """
 from __future__ import annotations
 
@@ -69,7 +74,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from contato import envio_de_fonte_fechada
+from contato import aviso_do_arquivo_novo, envio_de_fonte_fechada, fonte_fechada
 from contato.envio_de_fonte_fechada import PENDENTE
 from contato.fonte_fechada import DIAS_SEM_VISITA_NO_CHAT, DIAS_SEM_VISITA_NO_EMAIL, MANIFESTO, VISITA
 
@@ -926,6 +931,7 @@ def guarda_o_que_veio(st: dict) -> None:
             "baixado_em": i["fim_hora"], **{campo: i[campo] for campo in PARA_COMPARAR}}
     st.setdefault("a_enviar", []).append(str(pasta))
     st["ultimo_bom"] = pasta.name.removeprefix("dt=")
+    aviso_do_arquivo_novo.abre(FONTE, st["ultimo_bom"], AVISOS)  # o pacote mudou: a carga da noite pede conferência
 
 
 def fecha_rodada(st: dict) -> None:
@@ -942,13 +948,30 @@ def fecha_rodada(st: dict) -> None:
                "motivo": ", ".join(sem_pacote)[:400], "quando": agora_txt(), "ultima_visita": st["rodada"]["dia"]})
 
 
+def confere_a_carga(base: Path) -> dict | None:
+    """O aviso do arquivo novo troca para o resultado da carga da nuvem, que o carga.json do S3 conta. Sem rede, fica
+    para a próxima rodada."""
+    try:
+        pendentes = [fonte_fechada.dia_da_pasta(pasta) for pasta in carrega_estado(base).get("a_enviar", [])]
+        s3 = envio_de_fonte_fechada.S3PeloAws() if maquina_pronta() else None
+        entrada = aviso_do_arquivo_novo.confere(FONTE, hoje(), s3, pendentes, AVISOS)
+    except Exception as erro:  # noqa: BLE001  (o aviso nunca para a rodada do Mac)
+        diz(f"aviso do arquivo novo: a conferência falhou ({erro})")
+        return None
+    if entrada:
+        diz(f"aviso do arquivo novo: a pasta de {entrada['dia']} está em {entrada['estado']}")
+    return entrada
+
+
 def rodar(instancia: str, limite_s: float, rel: Relogio | None = None, aba=None) -> int:
-    """A rodada da tarefa: a visita ao portal, uma por dia, e depois o envio do que está no Mac e ainda não subiu. O
-    envio roda mesmo quando a visita parou, porque ele não toca o portal. O código 1 sai quando um dos dois falhou."""
+    """A rodada da tarefa: a visita ao portal, uma por dia, depois o envio do que está no Mac e ainda não subiu, e por
+    fim a conferência do aviso do arquivo novo. O envio e a conferência rodam mesmo quando a visita parou, porque não
+    tocam o portal. O código 1 sai quando a visita ou o envio falhou."""
     try:
         codigo = baixa(instancia, limite_s, rel, aba)
     finally:
         enviou = manda_pendente(pasta_base(instancia))
+        confere_a_carga(pasta_base(instancia))
     return codigo or int(not enviou)
 
 

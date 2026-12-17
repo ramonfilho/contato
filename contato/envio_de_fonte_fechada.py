@@ -30,6 +30,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -51,7 +52,8 @@ class EnvioFalhou(RuntimeError):
 
 
 class S3PeloAws:
-    """As três chamadas ao S3 que o envio e a prova fazem, pelo programa aws. O boto3 só existe na imagem da nuvem."""
+    """As chamadas ao S3 que o envio, a prova e o aviso do arquivo novo fazem, pelo programa aws. O boto3 só existe na
+    imagem da nuvem."""
 
     def __init__(self, balde: str = fonte_fechada.BALDE, perfil: str = PERFIL, regiao: str = REGIAO):
         self.balde, self.perfil, self.regiao = balde, perfil, regiao
@@ -82,6 +84,19 @@ class S3PeloAws:
     def manda(self, chave: str, arquivo: Path, sha256: str) -> None:
         self._aws("put-object", "--key", chave, "--body", str(arquivo), "--checksum-sha256",
                   base64.b64encode(bytes.fromhex(sha256)).decode("ascii"), limite_s=LIMITE_ARQUIVO_S)
+
+    def le(self, chave: str) -> bytes | None:
+        """O conteúdo de um objeto pequeno, como o carga.json, ou None quando ele ainda não existe. A leitura usa a mesma
+        permissão do envio (s3:GetObject em bruto/<fonte>/, em infra/github/agentes.tf)."""
+        with tempfile.TemporaryDirectory(prefix="fonte_fechada_") as pasta:
+            saida = Path(pasta) / "objeto"
+            try:
+                self._aws("get-object", "--key", chave, str(saida))
+            except EnvioFalhou as erro:
+                if "NoSuchKey" in str(erro):
+                    return None
+                raise
+            return saida.read_bytes()
 
 
 def _em_hexadecimal(em_base64: str | None) -> str:

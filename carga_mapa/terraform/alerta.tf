@@ -20,6 +20,8 @@
 #    A quinta regra, arquivo_atrasado (16/12/2026), fica no mesmo barramento. A conferência diária das fontes fechadas
 #    (as que só abrem pelo navegador, e que o Mac visita, baixa e envia) publica o evento arquivo.atrasado quando o Mac
 #    está há dias sem entrar no site de uma delas (contato/jobs/carga_fonte_fechada.py). Sai um evento por atraso.
+#    Desde 17/12/2026 o mesmo evento também sai quando a carga de uma pasta nova falhou ou só entrou depois da primeira
+#    noite, um por pasta e por caso, e o texto do e-mail vem do próprio evento (assunto e o_que_fazer).
 #
 # 5- os alarmes dos leitores (10/12/2026): os cinco programas agendados de leitura do Portal têm, cada um, um alarme do
 #    CloudWatch sobre os erros da função, e todos mandam e-mail por este tópico quando ligam. A regra de cada alarme
@@ -261,11 +263,11 @@ resource "aws_cloudwatch_event_target" "leitura_incompleta" {
   }
 }
 
-# ---------- o Mac há dias sem entrar no site de uma fonte fechada (a quinta regra) ----------
+# ---------- o Mac há dias sem entrar no site de uma fonte fechada, ou a carga da pasta nova que falhou ou atrasou ----------
 
 resource "aws_cloudwatch_event_rule" "arquivo_atrasado" {
   name           = "${local.nome_alerta}-arquivo"
-  description    = "O Mac está há dias sem entrar no site de uma fonte fechada"
+  description    = "O Mac há dias sem entrar no site de uma fonte fechada, ou a carga da pasta nova que falhou ou atrasou"
   event_bus_name = aws_cloudwatch_event_bus.captacao.name
   event_pattern = jsonencode({
     source      = ["bringdata.carga_mapa"]
@@ -280,18 +282,20 @@ resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
 
   input_transformer {
     input_paths = {
-      descricao = "$.detail.descricao"
-      visita    = "$.detail.visita"
-      ultimo    = "$.detail.ultimo"
-      motivo    = "$.detail.motivo"
+      descricao   = "$.detail.descricao"
+      assunto     = "$.detail.assunto"
+      visita      = "$.detail.visita"
+      ultimo      = "$.detail.ultimo"
+      motivo      = "$.detail.motivo"
+      o_que_fazer = "$.detail.o_que_fazer"
     }
     input_template = <<-EOT
-      "Captação: o Mac está há dias sem entrar no site da fonte <descricao>."
+      "Captação, fonte <descricao>: <assunto>"
       "Última visita completa ao site: <visita>"
       "Último arquivo completo na nuvem: <ultimo>"
       "Motivo: <motivo>"
-      "O que fazer: quando o motivo é o teste de robô do site, resolver o quadro na aba parada do Safari do Mac. Nos outros casos, deixar o Mac ligado com o Safari aberto e ler o log da tarefa, em ~/sistemas/venda/logs/."
-      "Este e-mail sai uma vez só por atraso."
+      "O que fazer: <o_que_fazer>"
+      "Este e-mail sai uma vez só para cada caso."
     EOT
   }
 }

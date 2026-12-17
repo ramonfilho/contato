@@ -1,7 +1,8 @@
 """O envio do download de uma fonte fechada, do Mac para o S3 (contato/envio_de_fonte_fechada.py, 16/12/2026).
 
-Os testes seguram cinco coisas: o manifesto sobe por último, o envio interrompido continua do que falta, o envio
-repetido não manda nada, o download incompleto ou mudado no disco não sai do Mac, e a data da visita sobe conferida.
+Os testes seguram seis coisas: o manifesto sobe por último, o envio interrompido continua do que falta, o envio
+repetido não manda nada, o download incompleto ou mudado no disco não sai do Mac, a data da visita sobe conferida, e o
+resultado da carga da nuvem (carga.json) é lido com o mesmo perfil.
 Nenhum teste fala com a nuvem: o S3 é o de tests/fonte_fechada_apoio.py, e o programa aws é trocado por uma função que
 guarda o comando.
 """
@@ -9,6 +10,7 @@ import base64
 import hashlib
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -221,6 +223,29 @@ def test_a_lista_e_a_conferencia_leem_a_resposta_do_s3(monkeypatch):
     assert s3.tamanho_e_hash("bruto/x/a.zip") == (1, "")
     aws.saida = json.dumps({"ContentLength": 1, "ChecksumSHA256": em_base64 + "-3"})  # subiu em partes
     assert s3.tamanho_e_hash("bruto/x/a.zip") == (1, "")
+
+
+def test_a_leitura_do_carga_json_usa_o_get_object_do_perfil_dos_agentes(monkeypatch):
+    """O aviso do arquivo novo lê o resultado da carga da nuvem com a mesma permissão do envio (17/12/2026)."""
+    class GravaOArquivo(ProgramaAws):
+        def __call__(self, comando, **opcoes):
+            resposta = super().__call__(comando, **opcoes)
+            if resposta.returncode == 0:
+                Path(comando[comando.index("--key") + 2]).write_bytes(b'{"carga": "gravada"}')
+            return resposta
+
+    aws = GravaOArquivo(json.dumps({"ContentLength": 20}))
+    monkeypatch.setattr(envio.subprocess, "run", aws)
+    s3 = envio.S3PeloAws(BALDE)
+    assert s3.le("bruto/tce_mg/carga.json") == b'{"carga": "gravada"}'
+    comando = aws.comandos[-1]
+    assert comando[:3] == ["aws", "s3api", "get-object"] and comando[comando.index("--key") + 1] == "bruto/tce_mg/carga.json"
+    assert comando[comando.index("--profile") + 1] == "agentes"
+    aws.codigo, aws.erro = 254, "An error occurred (NoSuchKey) when calling the GetObject operation"
+    assert s3.le("bruto/tce_mg/carga.json") is None  # a nuvem ainda não gravou nenhum
+    aws.erro = "An error occurred (AccessDenied) when calling the GetObject operation"
+    with pytest.raises(envio.EnvioFalhou, match="AccessDenied"):
+        s3.le("bruto/tce_mg/carga.json")
 
 
 @pytest.mark.parametrize(("aws", "motivo"), [
