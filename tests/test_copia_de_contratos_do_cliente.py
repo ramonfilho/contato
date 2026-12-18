@@ -265,7 +265,11 @@ def test_a_captacao_que_recusa_o_pedido_vira_erro_sem_gravar(captacao, piloto):
 
 def test_o_cliente_e_a_funcao_da_captacao_vem_da_configuracao():
     cfg = config.carregar("compras")
-    assert compras_contratos.cliente_da_config(cfg) == {"cnpjs": ["18715508000131"], "ibge": "3118601"}
+    cliente = compras_contratos.cliente_da_config(cfg)
+    assert cliente["ibge"] == "3118601" and set(cliente) == {"cnpjs", "ibge"}
+    # a lista dos 25 órgãos que o Ramon decidiu em 18/12/2026: o Município primeiro, sem repetição, todos de 14 dígitos
+    assert cliente["cnpjs"][0] == "18715508000131" and len(cliente["cnpjs"]) == len(set(cliente["cnpjs"])) == 25
+    assert all(c.isdigit() and len(c) == 14 for c in cliente["cnpjs"])
     assert cfg.dados["captacao"]["funcao_do_banco"] == "contato-venda-banco"
     assert compras_contratos.par_da_config(cfg) in peca.PARES
 

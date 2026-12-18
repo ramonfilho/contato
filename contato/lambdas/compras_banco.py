@@ -53,7 +53,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "compras_do_orgao.estado",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -158,6 +158,12 @@ def plano_anual_gravar(con: db.Conexao, argumentos: dict) -> dict:
             "novos": r.novos, "alterados": r.alterados, "retirados": r.retirados, "sem_mudanca": r.sem_mudanca}
 
 
+def plano_anual_conferidos(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"ano"}:
+        raise EventoInvalido("plano_anual.conferidos recebe so o campo ano")
+    return {"conferidos": banco_do_piloto.plano_conferido_por_orgao(con, _inteiro(argumentos, "ano", 2000))}
+
+
 def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
     if set(argumentos) != {"cnpj", "ano", "ciclo"}:
         raise EventoInvalido("compras_do_orgao.estado recebe so cnpj, ano e ciclo")
@@ -168,14 +174,20 @@ def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
 
 def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
     campos = {"cnpj", "inicio", "fim", "ciclo", "modalidade", "pagina", "total_paginas", "total_na_fonte", "recebidos_ate_aqui", "linhas"}
-    if set(argumentos) != campos:
-        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)))
+    # cnpjs e opcional: na leitura do municipio inteiro, cnpj e a chave "ibge:<codigo>" e cnpjs sao os orgaos do cliente
+    if not campos <= set(argumentos) <= campos | {"cnpjs"}:
+        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)) + " e, se quiser, cnpjs")
+    cnpjs = argumentos.get("cnpjs")
+    if cnpjs is not None and (not isinstance(cnpjs, list) or not cnpjs or not all(isinstance(c, str) and c for c in cnpjs)):
+        raise EventoInvalido("cnpjs tem de ser uma lista de textos")
     linhas = argumentos["linhas"]
     if not isinstance(linhas, list) or not all(
             isinstance(l, dict) and set(banco_do_piloto.COLUNAS_COMPRA) <= set(l) and isinstance(l["chave_origem"], str) for l in linhas):
         raise EventoInvalido("linhas tem de ser uma lista de compras com " + ", ".join(banco_do_piloto.COLUNAS_COMPRA))
+    if cnpjs is not None and not all(l.get("cnpj_orgao") in cnpjs for l in linhas):
+        raise EventoInvalido("toda linha tem de ser de um dos cnpjs da lista")
     return banco_do_piloto.gravar_pagina_de_compras(
-        con, cnpj=_texto(argumentos, "cnpj"), inicio=_dia(argumentos, "inicio"), fim=_dia(argumentos, "fim"),
+        con, cnpjs=cnpjs, cnpj=_texto(argumentos, "cnpj"), inicio=_dia(argumentos, "inicio"), fim=_dia(argumentos, "fim"),
         ciclo=_dia(argumentos, "ciclo").isoformat(), modalidade=_inteiro(argumentos, "modalidade", 1),
         pagina=_inteiro(argumentos, "pagina", 1), total_paginas=_inteiro(argumentos, "total_paginas"),
         total_na_fonte=_inteiro(argumentos, "total_na_fonte"), recebidos_ate_aqui=_inteiro(argumentos, "recebidos_ate_aqui"),
@@ -257,6 +269,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return secretaria_do_plano_gravar(con, argumentos)
     if op == "plano_anual.gravar":
         return plano_anual_gravar(con, argumentos)
+    if op == "plano_anual.conferidos":
+        return plano_anual_conferidos(con, argumentos)
     if op == "compras_do_orgao.estado":
         return compras_do_orgao_estado(con, argumentos)
     if op == "compras_do_orgao.gravar_pagina":

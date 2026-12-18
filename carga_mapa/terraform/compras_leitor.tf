@@ -22,15 +22,15 @@ variable "horario_leitor_compras" {
 }
 
 variable "horario_leitor_plano_mensal" {
-  description = "O relógio mensal da conferência do plano anual, na hora de Brasília (dia 1)."
+  description = "O relógio mensal da conferência do plano anual, na hora de Brasília, nos dias 1 a 3: o que não coube numa rodada é lido na seguinte, sem disparo à mão."
   type        = string
-  default     = "cron(0 4 1 * ? *)"
+  default     = "cron(0 4 1-3 * ? *)"
 }
 
 variable "horario_leitor_plano_anual" {
-  description = "O relógio anual da leitura do plano do ano novo, na hora de Brasília (2 de janeiro)."
+  description = "O relógio anual da leitura do plano do ano novo, na hora de Brasília, de 2 a 4 de janeiro: o que não coube numa rodada é lido na seguinte, sem disparo à mão."
   type        = string
-  default     = "cron(30 4 2 1 ? *)"
+  default     = "cron(30 4 2-4 1 ? *)"
 }
 
 variable "leitor_compras_ligado" {
