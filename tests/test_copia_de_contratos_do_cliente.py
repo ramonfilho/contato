@@ -1,0 +1,306 @@
+"""A cópia noturna dos contratos do cliente para o banco do piloto de compras (passos 7 e 8, 18/12/2026).
+
+Dois bancos de teste: um faz o papel da captação (instância venda, com a tabela comum publicacao e a comparação entre
+fontes) e outro o do piloto (instância compras, com a migração 0006). As duas fontes têm nome inventado."""
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from contato import comparacao_entre_fontes as peca
+from contato import compras_contratos, config, contratos_do_cliente, db
+from contato.lambdas import EventoInvalido, banco, compras_banco
+
+RAIZ = Path(__file__).resolve().parent.parent
+A, B = "fonte_a", "fonte_b"
+CNPJ = "18715508000131"
+OUTRO_CNPJ = "99999999000199"
+FORNECEDOR = "11222333000181"
+CLIENTE = {"cnpjs": [CNPJ], "ibge": "3118601"}
+
+
+@pytest.fixture()
+def captacao(banco_url, monkeypatch):
+    monkeypatch.setattr(peca, "PARES", ((A, B),))
+    con = db.conectar("venda", banco_url)
+    yield con
+    con.close()
+
+
+@pytest.fixture()
+def pasta_do_piloto(tmp_path):
+    """A 0001 do piloto e a 0006 renomeada para 0002, para a numeração fechar sem as migrações das outras peças."""
+    origem = RAIZ / "contato" / "migracoes_compras"
+    pasta = tmp_path / "migracoes_compras"
+    pasta.mkdir()
+    for arquivo in origem.glob("0001_*.sql"):
+        shutil.copy(arquivo, pasta / arquivo.name)
+    for arquivo in origem.glob("0006_*.sql"):
+        shutil.copy(arquivo, pasta / arquivo.name.replace("0006_", "0002_"))
+    return pasta
+
+
+@pytest.fixture()
+def piloto(novo_banco_url, pasta_do_piloto):
+    con = db.conectar("compras", novo_banco_url(), pasta_migracoes=pasta_do_piloto)
+    yield con
+    con.close()
+
+
+def contrato(con, fonte, chave, cnpj=CNPJ, ibge=None, valor=1000.0, objeto="SISTEMA DE OUVIDORIA", unidade="Saude",
+             codigo="7", fim="2026-12-31", fim_aditivos=None, rescindido=None, rescindido_em=None, aditivos=None,
+             link=None, assinada_em="2026-01-10", cancelada=0):
+    agora = db.agora_iso()
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, unidade_codigo, unidade, ibge, "
+            "fornecedor_cnpj, objeto, valor_final, assinada_em, vigencia_fim, fim_da_vigencia_nos_aditivos, aditivos, "
+            "rescindido, rescindido_em, link_fonte, cancelada, lido_em, atualizado_em) "
+            "VALUES (%s, %s, 'contrato', %s, 'PREFEITURA', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (fonte, chave, cnpj, codigo, unidade, ibge, FORNECEDOR, objeto, valor, assinada_em, fim, fim_aditivos,
+             aditivos, rescindido, rescindido_em, link, cancelada, agora, agora))
+
+
+def ligar(con, fonte, chave, outra, chave_outra):
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO comparacao_do_contrato_com_outra_fonte (fonte, chave_origem, outra_fonte, resultado, "
+            "chave_origem_na_outra_fonte, regra_que_casou, comparado_em) VALUES (%s, %s, %s, 'tem', %s, 'mesmo_valor', %s)",
+            (fonte, chave, outra, chave_outra, db.agora_iso()))
+
+
+def pedir_de(con):
+    return lambda op, argumentos: banco.executar(con, op, argumentos)
+
+
+def total(con, tabela):
+    return int(con.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0])
+
+
+# ---------- passo 7: a comparação pela lista de CNPJs ----------
+
+def test_a_comparacao_do_cliente_pega_o_contrato_que_nao_e_suspeito_e_deixa_o_dos_outros(captacao):
+    contrato(captacao, A, "1", valor=500.0)
+    contrato(captacao, A, "2", cnpj=OUTRO_CNPJ)
+    contrato(captacao, B, "x1", valor=500.0)
+    resposta = peca.comparar(captacao, A, B, cnpjs=[CNPJ])
+    assert resposta["comparadas"] == 1 and resposta["tem"] == 1 and resposta["proxima"] is None
+    linhas = captacao.execute("SELECT chave_origem, chave_origem_na_outra_fonte FROM comparacao_do_contrato_com_outra_fonte").fetchall()
+    assert [tuple(l) for l in linhas] == [("1", "x1")]
+
+
+def test_a_comparacao_do_cliente_anda_por_posicao_e_nao_repete_o_que_ja_tem_resultado(captacao):
+    for numero in range(1, 4):
+        contrato(captacao, A, str(numero), valor=100.0 * numero)
+        contrato(captacao, B, f"x{numero}", valor=100.0 * numero)
+    primeira = peca.comparar(captacao, A, B, cnpjs=[CNPJ], limite=2)
+    assert primeira["comparadas"] == 2 and primeira["proxima"] == "2"
+    segunda = peca.comparar(captacao, A, B, cnpjs=[CNPJ], limite=2, depois_de=primeira["proxima"])
+    assert segunda["comparadas"] == 1 and segunda["proxima"] is None
+    de_novo = peca.comparar(captacao, A, B, cnpjs=[CNPJ], limite=2)
+    assert de_novo["comparadas"] == 0
+    refeita = peca.comparar(captacao, A, B, cnpjs=[CNPJ], refazer=True)
+    assert refeita["comparadas"] == 3 and total(captacao, "comparacao_do_contrato_com_outra_fonte") == 3
+
+
+def test_o_contrato_sem_cnpj_do_orgao_entra_pela_cidade(captacao):
+    contrato(captacao, A, "1", cnpj=None, ibge="3118601")
+    contrato(captacao, A, "2", cnpj=None, ibge="3106200")
+    resposta = peca.comparar(captacao, A, B, cnpjs=[CNPJ], ibge="3118601")
+    assert resposta["comparadas"] == 1
+
+
+@pytest.mark.parametrize("pedido", [
+    {"cnpjs": []}, {"cnpjs": ["123"]}, {"cnpjs": "18715508000131"}, {"cnpjs": [CNPJ], "ibge": "31"},
+    {"cnpjs": [CNPJ], "so_suspeitos": False}, {"cnpjs": [CNPJ], "refazer_resultado": "tem"}, {"ibge": "3118601"},
+])
+def test_a_comparacao_do_cliente_recusa_pedido_fora_da_regra(captacao, pedido):
+    with pytest.raises(peca.PedidoInvalido):
+        peca.comparar(captacao, A, B, **pedido)
+    with pytest.raises(peca.PedidoInvalido):
+        peca.comparar(captacao, cnpjs=[CNPJ])  # sem o par
+
+
+def test_a_operacao_do_banco_aceita_cnpjs_e_a_nova_leitura_esta_na_lista(captacao):
+    assert "contratos.ler_do_cliente" in banco.OPERACOES
+    contrato(captacao, A, "1")
+    resposta = banco.executar(captacao, "contratos.comparar_entre_fontes", {"fonte": A, "outra_fonte": B, "cnpjs": [CNPJ]})
+    assert resposta["comparadas"] == 1
+    with pytest.raises(EventoInvalido):
+        banco.executar(captacao, "contratos.ler_do_cliente", {"ibge": "3118601"})
+
+
+# ---------- a leitura da captação ----------
+
+def test_a_leitura_anda_em_paginas_e_traz_contratos_e_ligacoes(captacao):
+    for numero in range(1, 4):
+        contrato(captacao, A, str(numero), valor=100.0 * numero)
+        contrato(captacao, B, f"x{numero}", valor=100.0 * numero, link=f"https://fonte_b/{numero}")
+        ligar(captacao, A, str(numero), B, f"x{numero}")
+    contrato(captacao, A, "9", cnpj=OUTRO_CNPJ)
+    contratos, ligacoes = compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE, pagina=2)
+    assert [(c["fonte"], c["chave_origem"]) for c in contratos] == [(A, "1"), (A, "2"), (A, "3"), (B, "x1"), (B, "x2"), (B, "x3")]
+    assert [l["chave_origem"] for l in ligacoes] == ["1", "2", "3"]
+    assert ligacoes[0]["link_da_outra_fonte"] == "https://fonte_b/1"
+    assert all(c["cnpj_orgao"] == CNPJ for c in contratos)
+
+
+def test_a_leitura_nao_grava_nada_na_captacao(captacao):
+    contrato(captacao, A, "1")
+    antes = (total(captacao, "publicacao"), total(captacao, "comparacao_do_contrato_com_outra_fonte"))
+    compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE)
+    assert (total(captacao, "publicacao"), total(captacao, "comparacao_do_contrato_com_outra_fonte")) == antes
+
+
+@pytest.mark.parametrize("pedido", [{"cnpjs": []}, {"cnpjs": [CNPJ], "limite": 0}, {"cnpjs": [CNPJ], "limite": 5000},
+                                   {"cnpjs": [CNPJ], "depois_de": {"parte": "outra"}}])
+def test_a_leitura_recusa_pedido_fora_da_regra(captacao, pedido):
+    with pytest.raises(contratos_do_cliente.PedidoInvalido):
+        contratos_do_cliente.ler(captacao, **pedido)
+
+
+# ---------- passo 8: a cópia para o banco do piloto ----------
+
+def dois_contratos_ligados(captacao):
+    contrato(captacao, A, "1", valor=1000.0, fim="2026-12-31", fim_aditivos="2027-06-30", aditivos=1,
+             link="https://fonte_a/1", unidade=None, codigo=None)
+    contrato(captacao, B, "x1", valor=1000.0, fim="2026-12-31", link="https://fonte_b/1", unidade="Saude", codigo="7")
+    ligar(captacao, A, "1", B, "x1")
+
+
+def test_o_par_de_copias_entra_uma_vez_so_com_as_duas_fontes_e_a_secretaria(captacao, piloto):
+    dois_contratos_ligados(captacao)
+    contagem = compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert contagem["contratos_novos"] == 1 and contagem["copias_novas"] == 2 and contagem["absorvidos"] == 0
+    assert total(piloto, "contrato_do_cliente") == 1 and total(piloto, "copia_do_contrato_do_cliente") == 2
+    linha = piloto.execute("SELECT * FROM contrato_do_cliente_sem_duplicado").fetchone()
+    assert (linha["fonte"], linha["chave_origem"]) == (A, "1")
+    assert linha["fontes"] == f"{A}, {B}" and linha["links"] == "https://fonte_a/1 | https://fonte_b/1"
+    assert (linha["secretaria"], linha["secretaria_codigo"]) == ("Saude", "7")  # a cópia principal veio sem secretaria
+    assert linha["fim_da_vigencia_corrigido"] == "2027-06-30" and linha["aditivos"] == 1
+
+
+def test_a_segunda_rodada_seguida_grava_zero_linhas(captacao, piloto):
+    dois_contratos_ligados(captacao)
+    compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    antes = piloto.execute("SELECT fonte, chave_origem, atualizado_em FROM contrato_do_cliente").fetchall()
+    segunda = compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert segunda["contratos_novos"] == segunda["contratos_mudados"] == segunda["copias_novas"] == segunda["copias_mudadas"] == 0
+    assert segunda["sem_mudanca"] == 1
+    assert piloto.execute("SELECT fonte, chave_origem, atualizado_em FROM contrato_do_cliente").fetchall() == antes
+
+
+def test_contrato_que_mudou_na_captacao_e_atualizado_sem_duplicar(captacao, piloto):
+    dois_contratos_ligados(captacao)
+    compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    with db.escrever(captacao):
+        captacao.execute("UPDATE publicacao SET valor_final = 1500, rescindido = 1, rescindido_em = '2027-01-15' "
+                         "WHERE fonte = %s AND chave_origem = '1'", (A,))
+    contagem = compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert contagem["contratos_mudados"] == 1 and contagem["contratos_novos"] == 0
+    linha = piloto.execute("SELECT valor, rescindido, fim_da_vigencia_corrigido FROM contrato_do_cliente").fetchone()
+    assert (linha["valor"], linha["rescindido"], linha["fim_da_vigencia_corrigido"]) == (1500.0, 1, "2027-01-15")
+    assert total(piloto, "contrato_do_cliente") == 1
+
+
+def test_a_ligacao_que_chega_depois_junta_as_copias_sem_apagar_linha(captacao, piloto):
+    contrato(captacao, A, "1", link="https://fonte_a/1")
+    contrato(captacao, B, "x1", link="https://fonte_b/1")
+    primeira = compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert primeira["contratos_novos"] == 2 and total(piloto, "contrato_do_cliente_sem_duplicado") == 2
+    ligar(captacao, A, "1", B, "x1")
+    segunda = compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert segunda["absorvidos"] == 1
+    assert total(piloto, "contrato_do_cliente") == 2  # nada foi apagado
+    assert total(piloto, "contrato_do_cliente_sem_duplicado") == 1
+    absorvido = piloto.execute("SELECT absorvido_por_fonte, absorvido_por_chave FROM contrato_do_cliente WHERE fonte = %s", (B,)).fetchone()
+    assert tuple(absorvido) == (A, "1")
+    copias = piloto.execute("SELECT fonte, contrato_fonte, contrato_chave FROM copia_do_contrato_do_cliente ORDER BY fonte").fetchall()
+    assert [tuple(c) for c in copias] == [(A, A, "1"), (B, A, "1")]
+    assert compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)["absorvidos"] == 0  # e a terceira não muda nada
+
+
+def test_a_cadeia_de_tres_copias_vira_um_contrato(captacao, piloto, monkeypatch):
+    C = "fonte_c"
+    contrato(captacao, A, "1")
+    contrato(captacao, B, "x1")
+    contrato(captacao, C, "y1")
+    ligar(captacao, A, "1", B, "x1")
+    ligar(captacao, B, "x1", C, "y1")
+    contagem = compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert contagem["grupos"] == 1 and total(piloto, "contrato_do_cliente") == 1 and total(piloto, "copia_do_contrato_do_cliente") == 3
+
+
+def test_a_copia_achada_fora_da_lista_de_cnpjs_entra_so_com_o_link(captacao, piloto):
+    contrato(captacao, A, "1", link="https://fonte_a/1")
+    contrato(captacao, B, "x1", cnpj=OUTRO_CNPJ, link="https://fonte_b/1")
+    ligar(captacao, A, "1", B, "x1")
+    compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE)
+    assert total(piloto, "contrato_do_cliente") == 1
+    linha = piloto.execute("SELECT fontes, links FROM contrato_do_cliente_sem_duplicado").fetchone()
+    assert linha["fontes"] == f"{A}, {B}" and linha["links"] == "https://fonte_a/1 | https://fonte_b/1"
+
+
+def test_leitura_que_passa_do_tempo_falha_sem_gravar_nada(captacao, piloto):
+    for numero in range(1, 4):
+        contrato(captacao, A, str(numero))
+    relogio = iter([0.0, 100.0, 200.0, 300.0, 400.0])
+    with pytest.raises(compras_contratos.CopiaFalhou):
+        compras_contratos.copiar(piloto, pedir_de(captacao), CLIENTE, pagina=1, relogio=lambda: next(relogio))
+    assert total(piloto, "contrato_do_cliente") == 0 and total(piloto, "copia_do_contrato_do_cliente") == 0
+
+
+def test_a_captacao_que_recusa_o_pedido_vira_erro_sem_gravar(captacao, piloto):
+    def pedir(op, argumentos):
+        raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente")
+    with pytest.raises(compras_contratos.CopiaFalhou):
+        compras_contratos.copiar(piloto, pedir, CLIENTE)
+    assert total(piloto, "contrato_do_cliente") == 0
+
+
+# ---------- a configuração, a rotina e a numeração ----------
+
+def test_o_cliente_e_a_funcao_da_captacao_vem_da_configuracao():
+    cfg = config.carregar("compras")
+    assert compras_contratos.cliente_da_config(cfg) == {"cnpjs": ["18715508000131"], "ibge": "3118601"}
+    assert cfg.dados["captacao"]["funcao_do_banco"] == "contato-venda-banco"
+
+
+def test_nenhum_programa_novo_traz_o_nome_da_cidade_nem_de_uma_fonte():
+    import ast
+    for arquivo in ("contato/compras_contratos.py", "contato/contratos_do_cliente.py"):
+        arvore = ast.parse((RAIZ / arquivo).read_text(encoding="utf-8"))
+        textos = [no.value for no in ast.walk(arvore) if isinstance(no, ast.Constant) and isinstance(no.value, str)]
+        docstrings = {ast.get_docstring(no, clean=False) for no in ast.walk(arvore)
+                      if isinstance(no, (ast.Module, ast.FunctionDef, ast.ClassDef))}
+        for texto in textos:
+            if texto in docstrings:
+                continue
+            for palavra in ("Contagem", "Minas", "tce_mg", "pncp", "3118601", "18715508000131"):
+                assert palavra.lower() not in texto.lower(), (arquivo, palavra, texto[:60])
+    migracao = (RAIZ / "contato/migracoes_compras/0006_contrato_do_cliente_sem_duplicado.sql").read_text(encoding="utf-8")
+    codigo = "\n".join(l for l in migracao.splitlines() if not l.startswith("--"))
+    assert not any(p in codigo.lower() for p in ("contagem", "tce_mg", "pncp"))
+
+
+def test_a_copia_e_rotina_do_relogio_diario_do_piloto():
+    assert compras_banco.ROTINAS["contratos_do_cliente"] is compras_contratos.rotina
+
+
+def test_a_rotina_que_falha_nao_para_as_outras_e_a_operacao_diz_qual(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(compras_banco, "ROTINAS", {"quebra": lambda con: 1 / 0, "segue": lambda con: chamadas.append(1) or {}})
+    with pytest.raises(RuntimeError, match="quebra"):
+        compras_banco.rotinas(None)
+    assert chamadas == [1]
+
+
+def test_a_pasta_do_piloto_tem_a_0006_e_o_executor_exige_numeracao_sem_buraco():
+    nomes = sorted(p.name for p in (RAIZ / "contato" / "migracoes_compras").glob("*.sql"))
+    assert any(n.startswith("0006_") for n in nomes)
+    numeros = [int(n[:4]) for n in nomes]
+    if numeros != list(range(1, len(numeros) + 1)):  # enquanto 0002 a 0005 não chegam, o executor recusa a pasta
+        with pytest.raises(db.MigracaoInvalida):
+            db.listar_migracoes(RAIZ / "contato" / "migracoes_compras")
