@@ -92,3 +92,21 @@ CREATE TABLE leitura_do_portal_por_orgao (
     lido_em TEXT NOT NULL,
     PRIMARY KEY (tipo, cnpj_orgao, ano, recorte)
 );
+
+-- A ligação da linha do plano à compra publicada e ao contrato assinado (passo 13, 18/12/2026). Uma linha por linha do
+-- plano e por compra ou contrato candidato. Sem chave estrangeira para o contrato, porque a cópia dos contratos no banco
+-- do piloto (passo 8) ainda não existe. "duvida" é ligação que o programa não consegue afirmar, com o motivo no JSON.
+CREATE TABLE ligacao_do_plano_anual (
+    id_pca TEXT NOT NULL,
+    numero_item INTEGER NOT NULL,
+    tipo_alvo TEXT NOT NULL CHECK (tipo_alvo IN ('compra', 'contrato')),
+    chave_alvo TEXT NOT NULL,                 -- numeroControlePNCP da compra, ou a chave do contrato na fonte dele
+    fonte_do_alvo TEXT NOT NULL,              -- pncp (compra) ou tce_mg (contrato do Tribunal de Contas)
+    situacao TEXT NOT NULL CHECK (situacao IN ('certa', 'duvida')),
+    como TEXT NOT NULL CHECK (como IN ('identificador', 'comparacao')),
+    pontos INTEGER NOT NULL,                  -- 0 a 4: secretaria, palavras, valor e data
+    motivo TEXT NOT NULL,                     -- JSON: o que a comparação achou, e por que ficou em dúvida
+    calculada_em TEXT NOT NULL,
+    PRIMARY KEY (id_pca, numero_item, tipo_alvo, chave_alvo, fonte_do_alvo)
+);
+CREATE INDEX ligacao_do_plano_anual_alvo ON ligacao_do_plano_anual (tipo_alvo, fonte_do_alvo, chave_alvo);

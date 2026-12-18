@@ -1,0 +1,19 @@
+## Sem tag, 18/12/2026 (branch ligacao-plano-compra-contrato-2026-12-18)
+
+- Entra a ligação da linha do plano anual à compra publicada e ao contrato assinado (`contato/ligacao_do_plano.py`), o passo
+  13 do sistema 1 do piloto de compras. A base é o ramo do leitor do plano e das compras (PR 155). O órgão é dado, e o
+  contrato de qualquer fonte entra convertido para `Alvo` (há a conversão do contrato do Tribunal de Contas de Minas, com a
+  unidade da migração 0027 do PR 154, que este ramo não traz: o teste usa o arquivo de 17/12/2026 já convertido).
+- A regra não chama modelo de IA. Identificador primeiro (contrato que traz a chave da compra). Depois, comparação por
+  secretaria (nomes normalizados: mesma, outra, parecida, desconhecida), palavras do objeto sem plural, valor (o candidato
+  acima de 110% da linha sai) e ano. "Certa" exige a secretaria igual nos dois lados e o valor igual ao da linha (1 real), ou
+  texto forte de 3 palavras. Sinal mais fraco fica como "dúvida", com o motivo em JSON, no máximo 5 por linha e por tipo.
+  Nada incerto é gravado como certo.
+- Tabela nova `ligacao_do_plano_anual` no arquivo de esquema do piloto (ainda não é migração, como as outras cinco) e a
+  consulta `situacao_das_linhas`, que o painel do plano vai ler: secretaria do plano, estado (contrato, compra, em dúvida,
+  sem ligação) e se a data desejada já passou.
+- Medido nas 580 linhas de Contagem de 2026, com as 50 compras de pregão eletrônico gravadas e os 235 contratos de 2026 do
+  Tribunal: 1 linha com contrato certo, 7 em dúvida, 572 sem ligação, nenhuma por identificador (nenhuma fonte gravada
+  traz o plano na compra nem a compra no contrato), nenhuma com compra. Limites: 427 linhas vêm sem secretaria (passo 12), a
+  linha do plano é uma categoria ampla, e só 50 das 70 compras de uma das 13 modalidades estão gravadas.
+- Nada foi publicado, migrado nem provado na nuvem.
