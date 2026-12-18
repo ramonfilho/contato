@@ -1,0 +1,203 @@
+"""O leitor dos documentos das compras no portal federal (PNCP), que roda FORA da rede privada (pacote 1 da ligação do plano, 18/12/2026).
+
+Entrada: o evento `compras.documentos` da função carga-mapa-compras-leitor (contato/compras_leitor.py), com os campos opcionais
+cnpj e limite_de_compras (1 a 500, padrão 50), a lista de CNPJs do cliente e a função que chama o banco do piloto.
+O que acontece:
+1- Pergunta ao banco do piloto (documentos_da_compra.pendentes) quais compras ainda precisam de leitura. A compra que já foi lida e
+   o portal não atualizou não volta, e o arquivo que já tem situação final nunca é baixado de novo (o portal não troca o conteúdo
+   de um sequencial: a troca vira sequencial novo). Por isso a segunda rodada seguida não faz pedido nenhum ao portal.
+2- Para cada compra: 1 pedido da lista de arquivos e 1 por arquivo de edital, termo de referência, projeto básico ou estudo técnico
+   (sem nenhum desses, vale o aviso ou o ato de contratação direta). Cada arquivo vira texto (contato/referencia_ao_plano.py),
+   ganha uma das seis situações e as citações da linha do plano. A compra é gravada de uma vez, pela função do banco.
+3- A leitura retoma entre chamadas: cada chamada faz o que cabe nos 900 s da função, grava a compra inteira que terminou e devolve
+   `completo` = false com as compras que faltam. Arquivo maior que 20 MiB vira "grande_demais" sem ser lido (a função tem 256 MB).
+Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
+resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação
+(captcha), sem tentar de novo e deixando a invocação marcada como falha. Nada é guardado do edital além das citações.
+Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados e as compras por situação.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from carga_mapa import pncp
+from contato import referencia_ao_plano as regra
+from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
+
+OP_PENDENTES = "documentos_da_compra.pendentes"
+OP_GRAVAR = "documentos_da_compra.gravar"
+LIMITE_PADRAO_DE_COMPRAS = 50
+LIMITE_MAXIMO_DE_COMPRAS = 500
+MAXIMO_DO_ARQUIVO_BYTES = 20 * 1024 * 1024
+MAXIMO_DA_LISTA_BYTES = 2 * 1024 * 1024
+ESPERA_ENTRE_PEDIDOS_S = pncp.ESPERA_ENTRE_PEDIDOS_S
+USER_AGENT = pncp.USER_AGENT
+LIMITE_DO_PEDIDO_S = 40.0
+MARGEM_DA_COMPRA_S = 200.0   # a lista, mais um arquivo, mais a gravação, de olho nos 900 s da função
+MARGEM_DO_ARQUIVO_S = 120.0  # baixar até 20 MiB, tirar o texto (uns 6 s por 3 MB) e esperar os 3 s
+CODIGOS_DE_RECUSA = (401, 403, 429, 451)
+TIPOS_PRINCIPAIS = (2, 4, 6, 7)   # edital, termo de referência, projeto básico, estudo técnico preliminar
+TIPOS_DE_RESERVA = (1, 20)        # aviso de contratação direta, ato que autoriza a contratação direta
+SINAIS_DE_VERIFICACAO = (b"g-recaptcha", b"h-captcha", b"cf-challenge", b"challenge-platform", b"verify you are human")
+CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d+)/(\d{4})$")
+
+Pedir = Callable[[str, dict], Any]
+Buscar = Callable[[str, int], tuple[int, bytes, bool]]   # (url, maximo_de_bytes) -> (codigo, corpo, maior_que_o_maximo)
+
+
+class FonteRecusou(RuntimeError):
+    """O portal recusou o robô ou pediu verificação. A leitura para, sem tentar de novo."""
+
+
+def buscar_do_portal(url: str, maximo: int) -> tuple[int, bytes, bool]:
+    """Um GET com o robô identificado. Erro HTTP vira código. Arquivo maior que o máximo volta sem corpo e com o aviso."""
+    pedido = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/pdf, */*"})
+    try:
+        with urllib.request.urlopen(pedido, timeout=LIMITE_DO_PEDIDO_S) as resposta:
+            declarado = resposta.headers.get("Content-Length")
+            if declarado and declarado.isdigit() and int(declarado) > maximo:
+                return resposta.status, b"", True
+            corpo = resposta.read(maximo + 1)
+            return resposta.status, corpo[:maximo], len(corpo) > maximo
+    except urllib.error.HTTPError as erro:
+        return erro.code, b"", False
+
+
+class Ritmo:
+    """Espera, antes de cada pedido, o que falta para fechar 3 s desde a resposta do pedido anterior."""
+
+    def __init__(self, dormir: Callable[[float], None], relogio: Callable[[], float]) -> None:
+        self._dormir, self._relogio, self._ultima = dormir, relogio, None
+
+    def esperar(self) -> None:
+        if self._ultima is not None:
+            falta = ESPERA_ENTRE_PEDIDOS_S - (self._relogio() - self._ultima)
+            if falta > 0:
+                self._dormir(falta)
+
+    def respondeu(self) -> None:
+        self._ultima = self._relogio()
+
+
+def _conferir(rotulo: str, codigo: int, corpo: bytes) -> None:
+    if codigo in CODIGOS_DE_RECUSA or codigo >= 500:
+        raise FonteRecusou(f"o portal respondeu HTTP {codigo} em {rotulo}: a leitura parou, sem tentar de novo")
+    if codigo == 200 and corpo[:4000].lower().lstrip().startswith((b"<!doctype html", b"<html")) \
+            and any(sinal in corpo[:20000].lower() for sinal in SINAIS_DE_VERIFICACAO):
+        raise FonteRecusou(f"o portal pediu verificacao de robo (captcha) em {rotulo}: a leitura parou, sem tentar de novo")
+
+
+def arquivos_da_lista(lista: Any) -> list[dict]:
+    """Os arquivos ativos de edital, termo, projeto básico e estudo (ou, sem nenhum, os de contratação direta), na ordem do sequencial."""
+    if not isinstance(lista, list):
+        return []
+    ativos = [a for a in lista if isinstance(a, dict) and a.get("statusAtivo", True) is not False
+              and isinstance(a.get("sequencialDocumento"), int) and not isinstance(a.get("sequencialDocumento"), bool)]
+    escolhidos = [a for a in ativos if a.get("tipoDocumentoId") in TIPOS_PRINCIPAIS] or \
+                 [a for a in ativos if a.get("tipoDocumentoId") in TIPOS_DE_RESERVA]
+    return sorted(escolhidos, key=lambda a: a["sequencialDocumento"])
+
+
+def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None]:
+    try:
+        situacao, achadas = regra.situacao_e_referencias(corpo)
+    except regra.ArquivoIlegivel as erro:
+        return regra.FORMATO_NAO_LIDO, [], f"arquivo que a biblioteca nao abre ({erro})"[:300]
+    return situacao, [a.como_dicionario() for a in achadas], None
+
+
+def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Buscar, ritmo: Ritmo, prazo, r: dict) -> None:
+    achou = CHAVE_DA_COMPRA.match(chave)
+    if not achou:
+        r["chaves_fora_do_formato"] += 1
+        return
+    cnpj, sequencial, ano = achou.group(1), int(achou.group(2)), int(achou.group(3))
+    ritmo.esperar()
+    r["pedidos"] += 1
+    codigo, corpo, _ = buscar(URL_COMPRA.format(cnpj=cnpj, ano=ano, seq=sequencial) + "/arquivos", MAXIMO_DA_LISTA_BYTES)
+    ritmo.respondeu()
+    _conferir("a lista de arquivos", codigo, corpo)
+    if codigo != 200:
+        r["listas_que_falharam"] += 1
+        return
+    try:
+        lista = json.loads(corpo.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        r["listas_que_falharam"] += 1
+        return
+    escolhidos = arquivos_da_lista(lista)
+    ja_lidos = {a["sequencial_documento"] for a in compra["arquivos_lidos"]}
+    gravados: list[dict] = []
+    completa = True
+    recusa: FonteRecusou | None = None
+    for arquivo in escolhidos:
+        numero = arquivo["sequencialDocumento"]
+        if numero in ja_lidos:
+            continue
+        if not prazo.cabe(MARGEM_DO_ARQUIVO_S):
+            completa = False
+            break
+        base = {"sequencial_documento": numero, "tipo_id": arquivo.get("tipoDocumentoId"), "tipo_nome": arquivo.get("tipoDocumentoNome"),
+                "titulo": arquivo.get("titulo")}
+        ritmo.esperar()
+        r["pedidos"] += 1
+        try:
+            codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, numero), MAXIMO_DO_ARQUIVO_BYTES)
+        except (urllib.error.URLError, TimeoutError, OSError) as erro:
+            ritmo.respondeu()
+            gravados.append({**base, "situacao": regra.FALHOU, "motivo": f"o pedido falhou ({type(erro).__name__})"})
+            continue
+        ritmo.respondeu()
+        try:
+            _conferir("um arquivo da compra", codigo, corpo)
+        except FonteRecusou as erro:
+            recusa, completa = erro, False
+            break
+        if codigo != 200:
+            gravados.append({**base, "situacao": regra.FALHOU, "motivo": f"HTTP {codigo}"})
+        elif grande:
+            gravados.append({**base, "situacao": regra.GRANDE_DEMAIS, "motivo": f"passa de {MAXIMO_DO_ARQUIVO_BYTES // (1024 * 1024)} MiB"})
+        else:
+            r["arquivos_baixados"] += 1
+            r["bytes_baixados"] += len(corpo)
+            situacao, referencias, motivo = _ler_arquivo(corpo)
+            gravados.append({**base, "situacao": situacao, "motivo": motivo, "tamanho_bytes": len(corpo),
+                             "impressao_digital": hashlib.sha256(corpo).hexdigest(), "referencias": referencias})
+    g = pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
+                          "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados})
+    r["compras_gravadas"] += 1
+    r["por_situacao"][g["situacao"]] = r["por_situacao"].get(g["situacao"], 0) + 1
+    if not completa:
+        r["completo"] = False
+        r["pendentes"].append(chave)
+    if recusa is not None:
+        raise recusa
+
+
+def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str | None = None,
+                   limite_de_compras: int = LIMITE_PADRAO_DE_COMPRAS, buscar: Buscar | None = None,
+                   dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic) -> dict:
+    buscar = buscar or buscar_do_portal
+    ritmo = Ritmo(dormir, relogio)
+    r: dict[str, Any] = {"completo": True, "pendentes": [], "total_pendentes_no_inicio": 0, "compras_gravadas": 0, "pedidos": 0,
+                         "arquivos_baixados": 0, "bytes_baixados": 0, "por_situacao": {}, "listas_que_falharam": 0,
+                         "chaves_fora_do_formato": 0}
+    lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, **({"cnpj": cnpj} if cnpj else {})})
+    r["total_pendentes_no_inicio"] = lote["total_pendentes"]
+    compras = lote["compras"]
+    for posicao, compra in enumerate(compras):
+        if not prazo.cabe(MARGEM_DA_COMPRA_S):
+            r["completo"] = False
+            r["pendentes"].extend(c["chave_compra"] for c in compras[posicao:])
+            break
+        _ler_compra(compra["chave_compra"], compra, pedir, buscar, ritmo, prazo, r)
+    if lote["total_pendentes"] > len(compras):
+        r["completo"] = False   # o lote pediu menos do que falta: a chamada seguinte continua
+    return r

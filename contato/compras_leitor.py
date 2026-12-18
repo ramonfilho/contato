@@ -18,6 +18,8 @@ noturna (contato/compras_contratos.py).
 3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
    sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
    prefeitura (a operação 4). O campo modo (anual ou mensal) só diz qual relógio chamou.
+5- compras.documentos (pacote 1 do item 9, contato/documentos_da_compra_leitor.py): lê, nas compras que o banco ainda não leu, a lista de
+   arquivos e o edital, o termo, o projeto básico e o estudo, e grava a linha do plano anual que o texto cita. Retoma entre chamadas.
 4- plano.secretarias (item 8 do cartão do sistema 1): lê o plano do portal federal e, depois, a página de transparência da
    prefeitura (portal.contagem.mg.gov.br/portal/transparencia/822/plano-de-contratacoes-anual/), acha o PDF mais recente de cada
    plano, baixa, tira o texto em Python puro (contato/plano_pdf.py, pdfminer.six) e manda as linhas à operação
@@ -42,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
-from contato import compras_do_orgao, config, nuvem, plano_anual, plano_pdf, secretaria_do_plano
+from contato import compras_do_orgao, config, documentos_da_compra_leitor, nuvem, plano_anual, plano_pdf, secretaria_do_plano
 
 OP_PLANO = "plano_anual.gravar"
 OP_ESTADO = "compras_do_orgao.estado"
@@ -190,7 +192,7 @@ def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, An
     elif all(p["sem_mudanca"] for p in gravados):
         r["resumo"] = "sem mudança"
     else:
-        r["resumo"] = "; ".join(f"{p['id_pca']}: {p['novos']} novos, {p['alterados']} alterados, {p['retirados']} retirados"
+        r["resumo"] = "; ".join(f"{p['id_pca']}: {p['novos']} novos, {p['alterados']} alterados, {p['retirados']} retirados, {p.get('completados', 0)} completados"
                                 for p in gravados if not p["sem_mudanca"])
     return r
 
@@ -317,15 +319,18 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
 
 # ---------- a porta das quatro operações ----------
 
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias")
+OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
-          "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"}}
+          "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
+          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}}
 MODOS = ("anual", "mensal")
 
 
 def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pedir: Pedir, *, prazo: Prazo,
           cliente_de_compras: pncp.Cliente | None = None, cliente_do_plano: pncp.Cliente | None = None,
-          buscar_pdf: Buscar | None = None, dormir: Callable[[float], None] = time.sleep) -> dict:
+          buscar_pdf: Buscar | None = None, dormir: Callable[[float], None] = time.sleep,
+          buscar_documento: documentos_da_compra_leitor.Buscar | None = None,
+          relogio: Callable[[], float] = time.monotonic) -> dict:
     """Valida o evento e roda a operação. Evento com campo fora da lista, CNPJ que não é do cliente ou data mal escrita é recusado."""
     if op not in OPERACOES:
         raise ValueError(f"operacao {op!r} fora de {list(OPERACOES)}")
@@ -354,6 +359,12 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             raise ValueError("ano tem de ser um inteiro entre 2000 e o ano seguinte")
         anos = [ano] if ano is not None else plano_anual.anos_da_rotina(hoje)
         return ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=anos, cnpj=cnpj)
+    if op == "compras.documentos":
+        limite = argumentos.get("limite_de_compras", documentos_da_compra_leitor.LIMITE_PADRAO_DE_COMPRAS)
+        if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= documentos_da_compra_leitor.LIMITE_MAXIMO_DE_COMPRAS:
+            raise ValueError(f"limite_de_compras tem de ser um inteiro de 1 a {documentos_da_compra_leitor.LIMITE_MAXIMO_DE_COMPRAS}")
+        return documentos_da_compra_leitor.ler_documentos(pedir, cliente, prazo, cnpj=cnpj, limite_de_compras=limite,
+                                                          buscar=buscar_documento, dormir=dormir, relogio=relogio)
     if op == "plano.secretarias":
         return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
                                     buscar=buscar_pdf, dormir=dormir)

@@ -78,6 +78,7 @@ def linha_do_item(item: dict) -> dict:
         "classe_codigo": _texto(item.get("classificacaoSuperiorCodigo")),
         "classe_nome": _texto(item.get("classificacaoSuperiorNome")),
         "grupo_contratacao": _texto(item.get("grupoContratacaoNome")),
+        "grupo_contratacao_codigo": _texto(item.get("grupoContratacaoCodigo")),
         "quantidade": _numero(item.get("quantidadeEstimada")),
         "unidade_de_fornecimento": _texto(item.get("unidadeFornecimento")),
         "valor_unitario": _numero(item.get("valorUnitario")),
