@@ -17,6 +17,7 @@ import pytest
 from contato import banco_do_piloto as banco
 from contato import compras_do_orgao, db, plano_anual
 from contato import ligacao_do_plano as lig
+from contato.lambdas import compras_banco
 from contato.ligacao_do_plano import Alvo
 
 PASTA = Path(__file__).resolve().parent / "fixtures" / "portal_orgao"
@@ -52,8 +53,7 @@ def contratos_gravados() -> list[Alvo]:
 
 @pytest.fixture
 def con(banco_url):
-    con = db.abrir(banco_url)
-    banco.aplicar_esquema(con)
+    con = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)  # as migrações 0003 e 0005 trazem as tabelas
     yield con
     con.close()
 
