@@ -21,6 +21,8 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral, só no que o usuário pode ver
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
+O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
+das prefeituras acrescenta ao repassar o caminho. Sem o cabeçalho, ou com a variável vazia, responde 403.
 Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. Sistema que ainda não está pronto não aparece no menu.
 """
 from __future__ import annotations
@@ -49,6 +51,8 @@ from contato import tela_visual as visual
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
 VARIAVEL_FUNCAO = "CONTATO_TELA_FUNCAO_BANCO"
+VARIAVEL_REPASSE = "CONTATO_TELA_REPASSE"
+CABECALHO_DO_REPASSE = "x-repasse-bring"
 BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
@@ -385,6 +389,15 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
                                         total=len(filtrados), r=exemplo.resumo(filtrados), ano_sem_dados=ano_sem_dados))
 
 
+def repasse_confere(evento: dict, esperado: str) -> bool:
+    """O pedido veio do site, que carrega o segredo do repasse no cabeçalho x-repasse-bring. Sem segredo configurado, nada confere."""
+    if len(esperado) < 32:
+        return False
+    cabecalhos = evento.get("headers")
+    recebido = next((str(v) for k, v in cabecalhos.items() if str(k).lower() == CABECALHO_DO_REPASSE), "") if isinstance(cabecalhos, dict) else ""
+    return hmac.compare_digest(recebido.encode(), esperado.encode())
+
+
 def handler(evento: object, contexto: object = None) -> dict:
     base = os.environ.get(VARIAVEL_BASE, BASE_PADRAO)
     segredo = os.environ.get(VARIAVEL_SEGREDO, "")
@@ -392,6 +405,10 @@ def handler(evento: object, contexto: object = None) -> dict:
     if len(segredo) < 32 or not funcao:
         print("[tela-do-piloto] configuracao incompleta", file=sys.stderr, flush=True)
         return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+    # O endereço da função abre sem login da AWS. Quem não vem pelo site (sem o cabeçalho combinado) leva 403 antes de qualquer outra coisa.
+    if not repasse_confere(evento if isinstance(evento, dict) else {}, os.environ.get(VARIAVEL_REPASSE, "")):
+        print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
+        return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
     try:
         return tratar(evento if isinstance(evento, dict) else {}, fonte_pela_lambda(funcao), segredo, base)
     except FonteIndisponivel as erro:

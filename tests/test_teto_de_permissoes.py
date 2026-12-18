@@ -20,8 +20,9 @@ VINCULO = RAIZ / "infra" / "github"
 CARGA = RAIZ / "carga_mapa" / "terraform"
 LIMITE_DA_AWS = 6144
 # Nomes entre aspas com dois-pontos que são chave de condição ou ação de confiança, e não ação de política.
+# lambda:InvokeFunctionUrl é a ação da aws_lambda_permission do endereço da tela (compras_tela.tf), que vale na política da função e não no papel dela.
 NAO_SAO_ACAO = {"iam:PolicyARN", "iam:PassedToService", "iam:PermissionsBoundary", "bedrock:InferenceProfileArn",
-                "servicequotas:service", "s3:prefix", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity",
+                "servicequotas:service", "s3:prefix", "lambda:InvokeFunctionUrl", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity",
                 "kms:ViaService"}
 
 
@@ -208,8 +209,9 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
             papeis += 1
     # 7 até 12/12/2026, mais os dois do lote do modelo de linguagem (carga_mapa/terraform/lote_modelo.tf)
     # e o da leitura diária pelo modelo da nuvem (carga_mapa/terraform/leitura_do_modelo.tf, 13/12/2026)
-    # e os dois do piloto de compras (carga_mapa/terraform/compras_funcoes.tf, 18/12/2026): o das funções e o do relógio
-    assert papeis == 12
+    # e os três do piloto de compras (carga_mapa/terraform/compras_funcoes.tf, 18/12/2026): o das funções e o do relógio,
+    # mais o da tela (carga_mapa/terraform/compras_tela.tf)
+    assert papeis == 13
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")

@@ -1,0 +1,128 @@
+# A tela do piloto de compras de Contagem na nuvem (18/12/2026): login e painel do plano anual (contato/tela_do_piloto.py).
+# Entrada: o zip da tela (scripts/aws/montar_pacote_lambda.sh tela), o nome da função do banco do piloto
+# (carga-mapa-compras-banco, criada em compras_funcoes.tf) e o segredo do repasse, que vem do segredo do repositório no
+# GitHub. O que acontece: o Terraform cria a função carga-mapa-compras-tela, sorteia o segredo que assina a sessão do login
+# (CONTATO_TELA_SEGREDO, como sorteia a senha do banco do piloto) e dá à função um endereço https próprio (function URL).
+# Saída: o endereço (output compras_tela_endereco), para a função do Cloudflare Pages repassar o caminho /prefeituras/compras/.
+#
+# O nome da função é fixo. A permissão da publicação (infra/github, regra EnderecoDaTelaDoPiloto) só cria o endereço para
+# carga-mapa-compras-tela. A função fica FORA da rede privada: dentro dela não haveria saída para a API da Lambda, e a tela
+# precisa chamar a função do banco. Ela chama só a carga-mapa-compras-banco (a regra do papel abaixo), nunca abre o banco.
+#
+# O endereço abre sem login da AWS. Quem protege é o cabeçalho x-repasse-bring: o site o acrescenta ao repassar, a tela
+# compara com CONTATO_TELA_REPASSE e responde 403 a quem não o traz. O Terraform não lê parâmetro do SSM e nenhum segredo
+# fica em arquivo: o do repasse entra por variável sensível (TF_VAR_tela_segredo_do_repasse), o da sessão nasce aqui.
+
+locals {
+  nome_compras_tela          = "${var.prefixo}-compras-tela"
+  nome_compras_banco_da_tela = "${var.prefixo}-compras-banco"
+}
+
+variable "pacote_tela_zip" {
+  description = "O caminho do zip da tela do piloto (scripts/aws/montar_pacote_lambda.sh tela), visto da pasta em que o terraform roda. O zip precisa existir antes do plano."
+  type        = string
+  default     = "../../dist/contato_lambda_tela_arm64.zip"
+}
+
+variable "tela_segredo_do_repasse" {
+  description = "O segredo que o site manda no cabeçalho x-repasse-bring. Vem do segredo do repositório (CONTATO_TELA_REPASSE). Vazio quer dizer que a tela recusa todo pedido com 403."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "tela_caminho_base" {
+  description = "O caminho do site em que a tela abre (o repasse do Cloudflare Pages preserva esse caminho)."
+  type        = string
+  default     = "/prefeituras/compras"
+}
+
+# O segredo que assina o cookie da sessão. Só tem letras e números, tem 48 caracteres (a tela exige pelo menos 32) e nunca sai da AWS.
+resource "random_password" "tela_sessao" {
+  length  = 48
+  special = false
+}
+
+data "aws_iam_policy_document" "compras_tela" {
+  statement {
+    sid       = "Log"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.compras_tela.arn}:*"]
+  }
+
+  # A tela chama só a função do banco do piloto. O ARN sai do nome fixo, sem depender do recurso criado em compras_funcoes.tf (as duas peças entram na nuvem na mesma publicação ou em publicações diferentes).
+  statement {
+    sid       = "ChamaSoAFuncaoDoBancoDoPiloto"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}"]
+  }
+}
+
+resource "aws_iam_role" "compras_tela" {
+  name                 = local.nome_compras_tela
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = local.teto_dos_servicos
+}
+
+resource "aws_iam_role_policy" "compras_tela" {
+  name   = "chama-a-funcao-do-banco-do-piloto"
+  role   = aws_iam_role.compras_tela.id
+  policy = data.aws_iam_policy_document.compras_tela.json
+}
+
+resource "aws_cloudwatch_log_group" "compras_tela" {
+  name              = "/aws/lambda/${local.nome_compras_tela}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_lambda_function" "compras_tela" {
+  function_name = local.nome_compras_tela
+  role          = aws_iam_role.compras_tela.arn
+  runtime       = "python3.13"
+  handler       = "contato.tela_do_piloto.handler"
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = 30
+
+  filename         = var.pacote_tela_zip
+  source_code_hash = filebase64sha256(var.pacote_tela_zip)
+
+  environment {
+    variables = {
+      CONTATO_TELA_SEGREDO      = sensitive(random_password.tela_sessao.result)
+      CONTATO_TELA_REPASSE      = sensitive(var.tela_segredo_do_repasse)
+      CONTATO_TELA_BASE         = var.tela_caminho_base
+      CONTATO_TELA_FUNCAO_BANCO = local.nome_compras_banco_da_tela
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.compras_tela, aws_iam_role_policy.compras_tela]
+}
+
+# O endereço próprio da função, sem login da AWS. A recusa de quem não vem pelo site é do cabeçalho do repasse, dentro da tela.
+resource "aws_lambda_function_url" "compras_tela" {
+  function_name      = aws_lambda_function.compras_tela.function_name
+  authorization_type = "NONE"
+}
+
+# Desde o fim de 2025 a AWS pede duas permissões para o endereço sem login abrir: a do endereço e a da chamada que vem por ele.
+resource "aws_lambda_permission" "compras_tela_endereco" {
+  statement_id           = "EnderecoPublico"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.compras_tela.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+resource "aws_lambda_permission" "compras_tela_chamada" {
+  statement_id             = "ChamadaPeloEndereco"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.compras_tela.function_name
+  principal                = "*"
+  invoked_via_function_url = true
+}
+
+output "compras_tela_endereco" {
+  description = "O endereço https da tela do piloto, para o repasse do site das prefeituras. Não é segredo."
+  value       = aws_lambda_function_url.compras_tela.function_url
+}

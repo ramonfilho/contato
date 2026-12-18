@@ -78,6 +78,23 @@ def test_o_zip_leva_o_pacote_as_dependencias_e_so_o_toml_da_venda(tmp_path):
     assert (saida / "contato_lambda_venda_arm64.versoes.txt").read_text(encoding="utf-8") == "boto3==1.43.127\n"
 
 
+def test_o_zip_da_tela_leva_a_tela_e_os_arquivos_estaticos_e_nenhum_toml(tmp_path):
+    pip, _ = pip_falso(tmp_path)
+    saida = tmp_path / "dist"
+    r = montar(tmp_path, pip, "tela", str(saida))
+    assert r.returncode == 0, r.stderr
+    resumo = json.loads(r.stdout)
+    assert resumo["dentro_do_limite"] is True
+    assert resumo["handlers"] == ["contato.tela_do_piloto.handler"]
+    with zipfile.ZipFile(saida / "contato_lambda_tela_arm64.zip") as z:
+        nomes = set(z.namelist())
+    for nome in ("contato/tela_do_piloto.py", "contato/tela_visual.py", "contato/tela_exemplo.py", "contato/nuvem.py",
+                 "contato/tela_estatica/tela.css", "contato/tela_estatica/tela.js", "contato/tela_estatica/sora-400-latin.woff2",
+                 "boto3/__init__.py"):
+        assert nome in nomes
+    assert not any(n.startswith("instancias/") for n in nomes)
+
+
 def test_o_pip_baixa_para_linux_arm64_e_python_3_13_so_em_roda(tmp_path):
     pip, anotacoes = pip_falso(tmp_path)
     assert montar(tmp_path, pip, "venda", str(tmp_path / "dist")).returncode == 0
