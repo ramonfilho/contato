@@ -61,14 +61,27 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 import sys
 from collections.abc import Callable
 
-import datetime as dt
-
-from contato import (acesso_do_piloto, banco_do_piloto, busca_do_piloto, chamadas_de_ia, compras_contratos, config, cotacao_dolar,
-                     db, documentos_da_compra, leitura_do_piloto, orgaos_do_cliente, secretaria_do_plano, trava_do_leitor)
+from contato import (
+    acesso_do_piloto,
+    banco_do_piloto,
+    busca_do_piloto,
+    chamadas_de_ia,
+    compras_contratos,
+    config,
+    cotacao_dolar,
+    db,
+    documentos_da_compra,
+    leitura_do_piloto,
+    orgaos_do_cliente,
+    pagamentos_do_municipio,
+    secretaria_do_plano,
+    trava_do_leitor,
+)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -78,6 +91,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
+             "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -302,6 +316,34 @@ def orgaos_do_cliente_executar(con: db.Conexao, op: str, argumentos: dict) -> di
         raise EventoInvalido(str(erro)) from None
 
 
+def pagamentos_do_municipio_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """18/12/2026, migração 0012: os pagamentos da prefeitura por credor (contato/pagamentos_do_municipio.py)."""
+    try:
+        if op == "pagamentos_do_municipio.sem_cnpj":
+            if not set(argumentos) <= {"limite"}:
+                raise EventoInvalido("pagamentos_do_municipio.sem_cnpj recebe so o campo limite, opcional")
+            limite = _inteiro(argumentos, "limite", 1) if "limite" in argumentos else pagamentos_do_municipio.LIMITE_DE_CREDORES_SEM_CNPJ
+            return {"credores": pagamentos_do_municipio.credores_sem_cnpj(con, min(limite, pagamentos_do_municipio.LIMITE_DE_CREDORES_SEM_CNPJ))}
+        if op == "pagamentos_do_municipio.ligar":
+            if set(argumentos) != {"dia"}:
+                raise EventoInvalido("pagamentos_do_municipio.ligar recebe so o campo dia")
+            return pagamentos_do_municipio.ligar(con, _dia(argumentos, "dia").isoformat(), pagamentos_do_municipio.PORTAL + pagamentos_do_municipio.RELATORIO)
+        if set(argumentos) != {"ano", "mes", "hoje", "credores", "linhas_lidas"}:
+            raise EventoInvalido("pagamentos_do_municipio.gravar recebe ano, mes, hoje, credores e linhas_lidas")
+        ano, mes = _inteiro(argumentos, "ano", 2000), _inteiro(argumentos, "mes", 1)
+        credores = argumentos["credores"]
+        campos = {"ano", "mes", "credor", "pagamentos", "centavos", "naps"}
+        if mes > 12 or not isinstance(credores, list) or not all(
+                isinstance(c, dict) and set(c) == campos and isinstance(c["credor"], str) and c["credor"].strip()
+                and isinstance(c["pagamentos"], int) and isinstance(c["centavos"], int) and isinstance(c["naps"], str) for c in credores):
+            raise EventoInvalido("credores tem de ser uma lista de " + ", ".join(sorted(campos)) + " e mes de 1 a 12")
+        return pagamentos_do_municipio.gravar(con, ano, mes, _dia(argumentos, "hoje").isoformat(), credores,
+                                              _inteiro(argumentos, "linhas_lidas", 0),
+                                              pagamentos_do_municipio.PORTAL + pagamentos_do_municipio.RELATORIO)
+    except pagamentos_do_municipio.PagamentosInvalidos as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -405,6 +447,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return banco_do_piloto.contar_plano(con)
     if op.startswith("orgaos_do_cliente."):
         return orgaos_do_cliente_executar(con, op, argumentos)
+    if op.startswith("pagamentos_do_municipio."):
+        return pagamentos_do_municipio_executar(con, op, argumentos)
     if op == "leitura.pagina":
         if not {"conjunto"} <= set(argumentos) <= {"conjunto", "depois_de", "limite", "cnpj"}:
             raise EventoInvalido("leitura.pagina recebe conjunto e, se quiser, depois_de, limite e cnpj")
