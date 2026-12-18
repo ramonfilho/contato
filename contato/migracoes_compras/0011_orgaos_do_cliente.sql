@@ -1,7 +1,6 @@
--- Migração 0010 do banco do piloto de compras de Contagem (18/12/2026): a lista de órgãos do cliente passa do arquivo de
+-- Migração 0011 do banco do piloto de compras de Contagem (18/12/2026): a lista de órgãos do cliente passa do arquivo de
 -- configuração para o banco, e a rotina da noite acha sozinha o órgão municipal que faltava.
--- AVISO DE NÚMERO: as PRs 174 (0010), 177 (0011) e 179 (0012) também criam migração. A segunda a ser publicada precisa ser
--- renumerada antes (o aplicador de migrações para quando dois arquivos têm o mesmo número).
+-- AVISO DE NÚMERO: a 0010 é a do custo de IA (já no ar). As PRs 174, 177 e 179 renumeram depois desta: 0012, 0013 e 0014.
 --
 -- Critério do Ramon, 18/12/2026, que substitui o "23- ok." para Câmara, previdência e órgãos de fora: "se existe alguma relação do setor
 -- de compras com o órgão, seja qual for, ou seja, se o dinheiro sai da prefeitura para um órgão e existe qualquer arquivo, processo ou
@@ -101,3 +100,14 @@ INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, esfera, pode
      'entra pelo critério do Ramon de 18/12/2026: fundo de previdência do município', 'semente', NULL, NULL, '2026-12-18', NULL),
     ('21120498000104', NULL, 'incluido',
      'entra pelo critério do Ramon de 18/12/2026: fundo de previdência do município', 'semente', NULL, NULL, '2026-12-18', NULL);
+
+-- A trava do leitor (18/12/2026): a função dos leitores só roda uma rodada por vez. Em 18/12 o aws cli repetiu uma chamada
+-- que passou do tempo de leitura dele e a leitura dos documentos rodou três vezes ao mesmo tempo. A conta não deixa reservar
+-- uma execução só (o limite de 10 execuções já é o mínimo livre), então a trava mora aqui. A linha vence sozinha em `ate`,
+-- e assim uma rodada que caiu não prende a próxima. Ninguém apaga linha: soltar é pôr `ate` no passado.
+CREATE TABLE trava_do_leitor (
+    nome TEXT PRIMARY KEY CHECK (nome ~ '^[a-z_]{1,40}$'),
+    dono TEXT NOT NULL,
+    desde TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ate TIMESTAMPTZ NOT NULL
+);
