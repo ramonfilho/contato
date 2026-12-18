@@ -9,7 +9,7 @@ palavras_barradas = []
 
 # O cliente do piloto é dado, não código: a cópia noturna dos contratos lê só esta seção, e uma cidade nova entra aqui
 # (e no cadastro do banco), sem programa novo. cnpjs são os CNPJs dos órgãos do cliente (a Prefeitura de Contagem
-# aparece com 1.760 contratos do Tribunal, e a lista de 24 órgãos foi decidida pelo Ramon em 18/12/2026, "23- ok.": entram a Prefeitura, os fundos, as secretarias e as duas autarquias, e ficam fora a Câmara, o consórcio, a previdência e os órgãos do Estado e da União),
+# aparece com 1.760 contratos do Tribunal, e a lista de 25 órgãos foi decidida pelo Ramon em 18/12/2026, "23- ok.": entram a Prefeitura, os fundos, as secretarias e as duas autarquias, e ficam fora a Câmara, o consórcio, a previdência e os órgãos do Estado e da União),
 # e ibge é a cidade, que pega o contrato de órgão que veio sem CNPJ.
 [cliente]
 nome = "Contagem"
@@ -19,6 +19,7 @@ cnpjs = [
     "18715508000212",  # MUNICIPIO DE CONTAGEM
     "55645676000124",  # AUTARQUIA MUNICIPAL DE PARQUES E PRACAS DE CONTAGEM -PARC
     "08435854000102",  # AUTARQUIA MUNICIPAL DE TRANSITO E TRANSPORTE DE CONTAGEM - TRANSCON
+    "16694465000120",  # FUNEC - fundacao de ensino de Contagem (24 linhas no plano anual, fora do arquivo dos 37 orgaos)
     "16937362000143",  # FUNDO DA PROCURADORIA GERAL DO MUNICIPIO DE CONTAGEM
     "34623198000181",  # FUNDO DO TRABALHO DE CONTAGEM
     "19105716000181",  # FUNDO MUNICIPAL DA CRIANCA E DO ADOLESCENTE DE CONTAGEM
@@ -58,6 +59,9 @@ comparar_com = "pncp"
 # ficam na rede privada e uma não alcança a outra (a função da cópia fica fora dela).
 [piloto]
 funcao_do_banco = "carga-mapa-compras-banco"
+# O CNPJ do órgão cujo PDF de plano anual está na página de transparência da prefeitura (o Município). A rotina do plano lê esse
+# PDF uma vez por ano, e só para o plano desse CNPJ. Sem esta chave vale o primeiro CNPJ de [cliente].cnpjs.
+cnpj_do_pdf = "18715508000131"
 
 [caminhos]
 logs = "~/sistemas/compras/logs"

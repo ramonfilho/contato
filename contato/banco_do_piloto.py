@@ -186,6 +186,14 @@ def plano_de_dicionario(dados: dict) -> PlanoLido:
     return PlanoLido(dados["id_pca"], dados["cnpj_orgao"], dados["ano"], dados["cabecalho"], dados["itens"])
 
 
+def plano_conferido_por_orgao(con: db.Conexao, ano: int) -> dict[str, str]:
+    """Quando cada órgão teve o plano do ano conferido pela última vez (só quem tem plano gravado). A rotina do plano usa isto
+    para ler primeiro quem nunca foi lido ou foi lido há mais tempo, e assim a chamada seguinte continua de onde a anterior parou."""
+    return {l["cnpj_orgao"]: l["ultima"] for l in con.execute(
+        "SELECT cnpj_orgao, max(conferido_em) AS ultima FROM plano_anual_de_contratacoes WHERE ano = %s GROUP BY cnpj_orgao",
+        (ano,)).fetchall()}
+
+
 def estado_das_compras(con: db.Conexao, cnpj: str, ano: int, ciclo: str) -> dict[int, dict]:
     """Onde a leitura das compras de um órgão e de um ano parou, por modalidade, só no ciclo pedido (o dia em que ela começou)."""
     linhas = con.execute(

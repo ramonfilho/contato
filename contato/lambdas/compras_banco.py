@@ -53,7 +53,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "compras_do_orgao.estado",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -156,6 +156,12 @@ def plano_anual_gravar(con: db.Conexao, argumentos: dict) -> dict:
     r = banco_do_piloto.gravar_plano(con, plano)
     return {"id_pca": r.id_pca, "ano": r.ano, "itens_lidos": r.itens_lidos, "valor_total": r.valor_total,
             "novos": r.novos, "alterados": r.alterados, "retirados": r.retirados, "sem_mudanca": r.sem_mudanca}
+
+
+def plano_anual_conferidos(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"ano"}:
+        raise EventoInvalido("plano_anual.conferidos recebe so o campo ano")
+    return {"conferidos": banco_do_piloto.plano_conferido_por_orgao(con, _inteiro(argumentos, "ano", 2000))}
 
 
 def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
@@ -263,6 +269,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return secretaria_do_plano_gravar(con, argumentos)
     if op == "plano_anual.gravar":
         return plano_anual_gravar(con, argumentos)
+    if op == "plano_anual.conferidos":
+        return plano_anual_conferidos(con, argumentos)
     if op == "compras_do_orgao.estado":
         return compras_do_orgao_estado(con, argumentos)
     if op == "compras_do_orgao.gravar_pagina":

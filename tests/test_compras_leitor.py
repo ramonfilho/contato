@@ -621,3 +621,40 @@ def test_com_o_pdf_real_o_cadastro_do_piloto_e_o_plano_gravado_as_580_linhas_fic
     antes = secretarias(con)
     de_novo = compras_leitor.ler_secretarias(pedir, cliente_real, [{"id_pca": id_pca, "ano": 2026}], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
     assert de_novo["pdfs"][0]["novas"] == 0 and de_novo["pdfs"][0]["alteradas"] == 0 and secretarias(con) == antes
+
+
+# ---------- a lista maior de órgãos nas rotinas do plano (19/12/2026) ----------
+
+def test_a_leitura_do_plano_comeca_por_quem_nunca_foi_lido_e_a_chamada_seguinte_continua_de_onde_parou(con, pedir):
+    portal = Portal()
+    dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ]}
+    primeira = compras_leitor.ler_plano(pedir, cliente(portal), dois, HOJE, PrazoDe(1), anos=[2026])
+    assert primeira["completo"] is False and primeira["pendentes"] == [f"{OUTRO_CNPJ}/2026"]
+    portal.urls.clear()
+    segunda = compras_leitor.ler_plano(pedir, cliente(portal), dois, HOJE, SEM_LIMITE, anos=[2026])
+    assert segunda["completo"] and f"cnpj={OUTRO_CNPJ}" in portal.urls[0]  # o que ficou para trás vai primeiro
+
+
+def test_a_funcao_do_banco_diz_quando_cada_orgao_foi_conferido(con, pedir):
+    assert pedir("plano_anual.conferidos", {"ano": 2026}) == {"conferidos": {}}
+    compras_leitor.ler_plano(pedir, cliente(Portal()), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])
+    conferidos = pedir("plano_anual.conferidos", {"ano": 2026})["conferidos"]
+    assert list(conferidos) == [CNPJ] and conferidos[CNPJ]
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "plano_anual.conferidos", {"ano": 2026, "sql": "x"})
+
+
+def test_o_pdf_da_prefeitura_e_pedido_uma_vez_e_so_para_o_plano_do_orgao_do_pdf(con, pedir, plano_de_teste, tmp_path):
+    prefeitura = Prefeitura(tmp_path)
+    cliente_pdf = {**CLIENTE_DE_TESTE, "cnpj_do_pdf": CNPJ}
+    planos = [{**plano_de_teste, "cnpj": CNPJ}] + [{"id_pca": f"{OUTRO_CNPJ}-1-{n}", "ano": 2026, "cnpj": OUTRO_CNPJ} for n in range(24)]
+    r = compras_leitor.ler_secretarias(pedir, cliente_pdf, planos, SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
+    assert r["completo"] and len(r["pdfs"]) == 1 and r["pedidos"] == 2 and len(prefeitura.urls) == 2
+
+
+def test_o_cadastro_traz_o_cnpj_do_pdf_e_ele_tem_de_estar_na_lista():
+    assert compras_leitor.cliente_da_config(config.carregar("compras"))["cnpj_do_pdf"] == CNPJ
+    cfg = config.carregar("compras")
+    cfg.dados["piloto"] = {**cfg.dados["piloto"], "cnpj_do_pdf": "00000000000000"}
+    with pytest.raises(compras_leitor.LeitorFalhou):
+        compras_leitor.cliente_da_config(cfg)
