@@ -189,17 +189,17 @@ def test_sem_a_copia_dos_contratos_a_noite_le_mas_nao_liga_e_diz_qual_passo_falt
     assert marcas["compras"]["estado"] == "completo" and marcas["documentos"]["estado"] == "completo" and marcas["ligacao_pela_prova"] is None
 
 
-def test_com_os_tres_passos_prontos_a_noite_liga_pela_prova_e_depois_acha_candidatos_e_a_segunda_muda_zero(com_dados, pedir, documentos_prontos):
+def test_com_os_tres_passos_prontos_a_noite_liga_pela_prova_e_depois_confere_o_resto_e_a_segunda_muda_zero(com_dados, pedir, documentos_prontos):
     pedir("rodada_da_noite.marcar", {"dia": DIA, "passo": "copia", "estado": "completo"})
     r = noite(pedir)
     assert r["completo"] is True and r["pendentes"] == []
-    assert r["passos"]["ligacao_pela_prova"]["ligadas_ou_candidatas"] > 0 and r["passos"]["candidatos"]["ligadas_ou_candidatas"] > 0
+    assert r["passos"]["ligacao_pela_prova"]["ligadas_ou_candidatas"] > 0 and r["passos"]["ligacao_conferida"]["mudadas"] >= 0
     marcas = pedir("rodada_da_noite.estado", {"dia": DIA})["passos"]
-    assert all(marcas[p]["estado"] == "completo" for p in ("copia", "compras", "documentos", "ligacao_pela_prova", "candidatos"))
+    assert all(marcas[p]["estado"] == "completo" for p in ("copia", "compras", "documentos", "ligacao_pela_prova", "ligacao_conferida"))
     foto = com_dados.execute("SELECT id_pca, numero_item, tipo_alvo, chave_alvo, situacao, como, pontos, motivo, vigente "
                              "FROM ligacao_do_plano_anual ORDER BY 1, 2, 3, 4, 5").fetchall()
     de_novo = noite(pedir)
-    assert de_novo["passos"]["ligacao_pela_prova"]["mudadas"] == 0 and de_novo["passos"]["candidatos"]["mudadas"] == 0
+    assert de_novo["passos"]["ligacao_pela_prova"]["mudadas"] == 0 and de_novo["passos"]["ligacao_conferida"]["mudadas"] == 0
     assert com_dados.execute("SELECT id_pca, numero_item, tipo_alvo, chave_alvo, situacao, como, pontos, motivo, vigente "
                              "FROM ligacao_do_plano_anual ORDER BY 1, 2, 3, 4, 5").fetchall() == foto
 

@@ -1,0 +1,12 @@
+## Sem tag, 2026-12-18 (branch ligacao-certa-e-a-confirmar-2026-12-18)
+
+**A ligação das 580 linhas do plano anual de Contagem a compras, atas e contratos, agora com dois estados: certa e a confirmar.** Só código e teste: nada foi publicado nem aplicado na nuvem.
+
+- Para que serve: a conferência às cegas de 18/12/2026 confirmou só 5 de 20 ligações "prováveis". A ligação passa a ser "certa" só quando há prova. O resto vai para "a confirmar", com o motivo gravado.
+- Regra da certa: o objeto, a secretaria e o valor fecham juntos (valor até 10% de diferença, por ano de contrato quando o contrato passa de 18 meses, e a soma de contratos da mesma linha também conta), ou o edital cita o plano e o item. Compra, ata ou contrato sem secretaria ("Unidade Única") nunca é certa. Compra que cita o plano de outro ano nunca é certa. Duas linhas que cabem igualmente viram as duas a confirmar.
+- Carga única (`scripts/ligacao_carga_unica.py`, comandos `preparar`, `aplicar`, `textos`, `ligar` e `contar`): a leitura feita no Mac vira um arquivo fora do repositório e sobe em partes de 300 pela função do banco do piloto. Cada entrada é conferida de novo contra o banco, então a carga nunca afirma "certa" sozinha. Repetir muda 0 linhas.
+- Rotina da noite (`ligacao_conferida.ligar`, passo novo da rodada da noite no lugar de `candidatos`): liga só o alvo que ainda não tem carga nem prova, pelo vocabulário de objeto (`contato/vocabulario_de_objeto.py`) ou pela parecença com objetos que a carga ligou à mesma linha. Grava a confirmar só com objeto mais secretaria ou valor. Alvo sem nenhuma linha vai para `alvo_sem_ligacao`. A lista de órgãos vem de `orgao_do_cliente`, sem número fixo.
+- Edital que chega depois: `scripts/ligacao_carga_unica.py textos --pasta DIR` envia os textos lidos, grava só a citação do plano (nunca assinatura nem nome) e repetir muda 0.
+- Mudança no PR 174: citação de plano e item sem código de classe ou grupo agora liga como certa (antes era dúvida), e a prova diz `sem_codigo_para_conferir` (caso da compra 042 e da linha 334).
+- Migração `0014_ligacao_certa_e_a_confirmar.sql` neste ramo, porque o executor recusa salto de numeração e o ramo não tem a 0014 do PR 179. O publicador renumera para 0015 depois que o PR 179 entrar.
+- A tabela `ligacao_do_plano_anual` ganha a situação `a_confirmar`, os `como` `carga` e `regra` e a exigência de prova nesses dois. A nuvem não tem DELETE, então a ligação superada fica com `vigente` falso.

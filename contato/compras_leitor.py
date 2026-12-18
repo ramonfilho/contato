@@ -457,8 +457,7 @@ def rodar_a_noite(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo
                   buscar_documento: documentos_da_compra_leitor.Buscar | None = None,
                   dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic) -> dict:
     """A cadeia da noite do piloto, na ordem: (1) confere que a cópia dos contratos rodou hoje (ela marca o passo dela, às 03:00), (2) lê as
-    compras, (3) lê os documentos das compras e só então (4) liga as linhas do plano pela prova escrita e (5) acha os candidatos por palavras e
-    valor. A ligação só roda quando a cópia, as compras e os documentos estão completos no dia: com um deles pela metade, a cadeia diz qual
+    compras, (3) lê os documentos das compras e só então (4) liga as linhas do plano pela prova escrita e (5) confere o que ainda não tem ligação (objeto, secretaria e valor: certa ou a confirmar). A ligação só roda quando a cópia, as compras e os documentos estão completos no dia: com um deles pela metade, a cadeia diz qual
     foi, não liga e devolve completo = false, e a chamada seguinte (o mesmo evento, à mão ou no outro dia) continua de onde parou, porque
     cada passo é regravável e só lê o que falta. Cada passo marca o resultado em rodada_da_noite. Falha do portal sobe como exceção depois de
     marcar o passo como "parou". Nenhum modelo é chamado."""
@@ -490,9 +489,9 @@ def rodar_a_noite(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo
     faltam = [nome for nome, pronto in (("copia", copia is not None), ("compras", compras["completo"]), ("documentos", documentos["completo"]))
               if not pronto]
     if faltam:
-        passos["ligacao_pela_prova"] = passos["candidatos"] = {"estado": "esperando", "falta": faltam}
+        passos["ligacao_pela_prova"] = passos["ligacao_conferida"] = {"estado": "esperando", "falta": faltam}
         return {"dia": dia, "completo": False, "pendentes": [f"passo {nome}" for nome in faltam], "parou_antes_de_ligar": True, "passos": passos}
-    for passo, op, contagem in (("ligacao_pela_prova", OP_LIGAR_PELA_PROVA, "ligacoes"), ("candidatos", OP_LIGAR_CANDIDATOS, "candidatos")):
+    for passo, op, contagem in (("ligacao_pela_prova", OP_LIGAR_PELA_PROVA, "ligacoes"), ("ligacao_conferida", OP_LIGAR_CONFERIDA, "ligacoes")):
         soma = {"ligadas_ou_candidatas": 0, "mudadas": 0, "aposentadas": 0}
         try:
             for cnpj in cliente["cnpjs"]:
@@ -513,7 +512,7 @@ def rodar_a_noite(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo
 OP_MARCAR = "rodada_da_noite.marcar"
 OP_ESTADO_DA_NOITE = "rodada_da_noite.estado"
 OP_LIGAR_PELA_PROVA = "ligacao_pela_prova.ligar"
-OP_LIGAR_CANDIDATOS = "ligacao_por_candidato.ligar"
+OP_LIGAR_CONFERIDA = "ligacao_conferida.ligar"
 OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "compras.noite")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
           "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},

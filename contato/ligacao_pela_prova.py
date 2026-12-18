@@ -133,7 +133,9 @@ def _conferir_codigos(c: Citacao, linha: Mapping[str, Any]) -> tuple[str, dict]:
     if falham:
         return "duvida", {**conferido, "por_que_duvida": "um código que o edital cita não bate com o da linha do plano"}
     if not batem:
-        return "duvida", {**conferido, "por_que_duvida": "o edital cita o item sem classe nem grupo, e não há código para conferir"}
+        # 18/12/2026, critério do Ramon: "Certa só quando [...] o edital ou um documento cita a linha do plano". Plano e item citados fecham a linha
+        # sem código para conferir (compra 042 cita o item 334 do plano de 2026, e a linha 334 existe).
+        return "certa", {**conferido, "sem_codigo_para_conferir": "o edital cita o plano e o item, sem classe nem grupo"}
     return "certa", conferido
 
 

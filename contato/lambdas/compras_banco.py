@@ -51,6 +51,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ligacao_pela_prova.contar recebe cnpj, só lê, e conta as linhas do plano por ano (com contrato, só com compra, só em dúvida e sem
    ligação) e as ligações por tipo, regra e situação. ligacao_pela_prova.provas recebe id_pca e numero_item e mostra cada
    ligação vigente da linha com a prova que a sustenta (o documento e as frases do edital, ou a chave da compra).
+14- as seis da ligação certa e a confirmar (migração 0014 neste ramo e 0015 depois da PR 179, contato/ligacao_conferida.py). carregar recebe cnpj e entradas (a carga única, em partes), grava
+   como = carga e confere de novo secretaria e valor no banco. aposentar recebe a lista do que a carga inteira manteve e aposenta o resto. ligar é o passo da noite
+   por cnpj (só os alvos sem prova escrita nem carga). contar e linha só leem. textos_de_editais.gravar recebe até 20 textos de edital já lidos e grava só as citações.
 13- as quatro do pacote 3b e do pacote 5 (migração 0013). ligacao_por_candidato.ligar recebe cnpj e grava, para cada linha do plano sem
    ligação certa, até 5 compras e 5 contratos candidatos por palavras e valor (contato/ligacao_por_candidato.py). Todo candidato é
    `duvida` com `como = comparacao`: nunca vira ligação confirmada, e a prova escrita tem a vez antes. ligacao_por_candidato.candidatos recebe
@@ -80,8 +83,8 @@ from collections.abc import Callable
 import datetime as dt
 
 from contato import (acesso_do_piloto, banco_do_piloto, busca_do_piloto, chamadas_de_ia, compras_contratos, config, cotacao_dolar,
-                     db, documentos_da_compra, leitura_do_piloto, ligacao_pela_prova, ligacao_por_candidato, orgaos_do_cliente,
-                     rodada_da_noite, secretaria_do_plano, trava_do_leitor)
+                     db, documentos_da_compra, leitura_do_piloto, ligacao_conferida, ligacao_pela_prova, ligacao_por_candidato, orgaos_do_cliente,
+                     rodada_da_noite, secretaria_do_plano, textos_de_editais, trava_do_leitor)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -92,6 +95,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "ligacao_pela_prova.ligar", "ligacao_pela_prova.contar", "ligacao_pela_prova.provas", "ligacao_por_candidato.ligar",
              "ligacao_por_candidato.candidatos", "rodada_da_noite.marcar", "rodada_da_noite.estado",
+             "ligacao_conferida.carregar", "ligacao_conferida.aposentar", "ligacao_conferida.ligar", "ligacao_conferida.contar",
+             "ligacao_conferida.linha", "textos_de_editais.gravar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
@@ -334,6 +339,41 @@ def ligacao_por_candidato_candidatos(con: db.Conexao, argumentos: dict) -> dict:
     return ligacao_por_candidato.candidatos_da_linha(con, _texto(argumentos, "id_pca"), _inteiro(argumentos, "numero_item", 1))
 
 
+def ligacao_conferida_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    try:
+        if op == "ligacao_conferida.carregar":
+            if set(argumentos) != {"cnpj", "entradas"}:
+                raise EventoInvalido("ligacao_conferida.carregar recebe cnpj e entradas")
+            return ligacao_conferida.carregar(con, _cnpj(argumentos), argumentos["entradas"])
+        if op == "ligacao_conferida.aposentar":
+            if set(argumentos) != {"cnpj", "mantidas"} or not isinstance(argumentos["mantidas"], list):
+                raise EventoInvalido("ligacao_conferida.aposentar recebe cnpj e mantidas (lista)")
+            return {"aposentadas": ligacao_conferida.aposentar_a_carga_que_sumiu(con, _cnpj(argumentos), [tuple(m) for m in argumentos["mantidas"]])}
+        if op == "ligacao_conferida.ligar":
+            if set(argumentos) != {"cnpj"}:
+                raise EventoInvalido("ligacao_conferida.ligar recebe so o campo cnpj")
+            return ligacao_conferida.ligar_o_orgao(con, _cnpj(argumentos))
+        if op == "ligacao_conferida.contar":
+            if set(argumentos) != {"cnpj"}:
+                raise EventoInvalido("ligacao_conferida.contar recebe so o campo cnpj")
+            return ligacao_conferida.contar(con, _cnpj(argumentos))
+        if set(argumentos) != {"id_pca", "numero_item"}:
+            raise EventoInvalido("ligacao_conferida.linha recebe so id_pca e numero_item")
+        return ligacao_conferida.da_linha(con, _texto(argumentos, "id_pca"), _inteiro(argumentos, "numero_item", 1))
+    except ligacao_conferida.CargaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def textos_de_editais_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    textos = argumentos.get("textos")
+    if set(argumentos) != {"textos"} or not isinstance(textos, list) or len(textos) > 20 or not all(
+            isinstance(t, dict) and set(t) == {"chave_compra", "sequencial_documento", "texto"} and isinstance(t["chave_compra"], str)
+            and isinstance(t["texto"], str) and isinstance(t["sequencial_documento"], int) and not isinstance(t["sequencial_documento"], bool)
+            for t in textos):
+        raise EventoInvalido("textos_de_editais.gravar recebe textos: ate 20 de {chave_compra, sequencial_documento, texto}")
+    return textos_de_editais.gravar_textos(con, [(t["chave_compra"], t["sequencial_documento"], t["texto"]) for t in textos])
+
+
 def rodada_da_noite_marcar(con: db.Conexao, argumentos: dict) -> dict:
     if not {"dia", "passo", "estado"} <= set(argumentos) <= {"dia", "passo", "estado", "detalhe"}:
         raise EventoInvalido("rodada_da_noite.marcar recebe dia, passo, estado e, se quiser, detalhe")
@@ -352,6 +392,9 @@ def rodada_da_noite_estado(con: db.Conexao, argumentos: dict) -> dict:
     try:
         return rodada_da_noite.estado(con, argumentos["dia"])
     except ValueError as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def orgaos_do_cliente_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     try:
         if op == "orgaos_do_cliente.listar":
@@ -490,6 +533,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return rodada_da_noite_marcar(con, argumentos)
     if op == "rodada_da_noite.estado":
         return rodada_da_noite_estado(con, argumentos)
+    if op.startswith("ligacao_conferida."):
+        return ligacao_conferida_executar(con, op, argumentos)
+    if op == "textos_de_editais.gravar":
+        return textos_de_editais_gravar(con, argumentos)
     if op.startswith("orgaos_do_cliente."):
         return orgaos_do_cliente_executar(con, op, argumentos)
     if op == "leitura.pagina":

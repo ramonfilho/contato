@@ -68,9 +68,11 @@ def test_classe_citada_diferente_da_da_linha_fica_em_duvida_com_o_motivo():
     assert p.situacao == "duvida" and p.pontos == 2 and "não bate" in p.prova["conferido"]["por_que_duvida"]
 
 
-def test_item_citado_sem_classe_nem_grupo_nao_tem_codigo_para_conferir_e_fica_em_duvida():
+def test_item_citado_sem_classe_nem_grupo_fecha_a_linha_pelo_plano_e_item_e_diz_que_nao_havia_codigo():
+    """Compra 042 de Contagem cita "Id PCA PNCP: ...-0-000001/2026 | Id do item no PCA: 334", sem código, e a linha 334 existe (Ramon, 18/12/2026:
+    certa quando o edital cita a linha do plano)."""
     (p,) = ligar([linha(1)], [cit(classe=None)]).ligacoes
-    assert p.situacao == "duvida" and "não há código para conferir" in p.prova["conferido"]["por_que_duvida"]
+    assert p.situacao == "certa" and "sem_codigo_para_conferir" in p.prova["conferido"]
 
 
 def test_o_grupo_citado_junto_do_item_confere_como_a_classe():

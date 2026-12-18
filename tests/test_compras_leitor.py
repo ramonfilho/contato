@@ -430,7 +430,7 @@ def test_os_tres_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'jsonencode({ op = "plano.rotina", modo = "mensal" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
     assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
-    assert 'cron(15 4 * * ? *)' in LEITOR_TF and LEITOR_TF.count('jsonencode({ op = "compras.ler" })') == 2
+    assert 'cron(15 4 * * ? *)' in LEITOR_TF and LEITOR_TF.count('jsonencode({ op = "compras.ler" })') == 1  # o relógio das 03:30 virou compras.noite (PR 177) e o das 04:15 segue em compras.ler
     assert LEITOR_TF.count("maximum_retry_attempts = 0") == 4
     assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 4
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
