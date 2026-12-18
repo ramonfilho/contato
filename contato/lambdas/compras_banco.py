@@ -26,15 +26,17 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
-8- as três da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
+8- contratos_do_cliente.contar: sem argumento, só leitura. Devolve quantos contratos a cópia deixou no banco, quantos estão
+   absorvidos como cópia de outro, quantos a visão sem duplicado mostra, quantos têm secretaria e quantas cópias há.
+9- as três da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
    rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
    (contato/banco_do_piloto.py, gravar_plano). compras_do_orgao.estado recebe cnpj, ano e ciclo e devolve onde a leitura parou em
    cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
-9- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
+10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
    Devolve as contagens e a lista de nomes que o cadastro não tem.
-10- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+11- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
@@ -51,8 +53,8 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
-             "contratos_do_cliente.gravar", "plano_anual.gravar", "compras_do_orgao.estado", "compras_do_orgao.gravar_pagina",
-             "secretaria_do_plano.gravar", "rotinas")
+             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "compras_do_orgao.estado",
+             "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -248,14 +250,17 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return acesso_do_piloto.processos(con, argumentos["usuario_id"], argumentos["sistema"])
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
+    if op == "contratos_do_cliente.contar":
+        _sem_argumentos(op, argumentos)
+        return compras_contratos.contar(con)
+    if op == "secretaria_do_plano.gravar":
+        return secretaria_do_plano_gravar(con, argumentos)
     if op == "plano_anual.gravar":
         return plano_anual_gravar(con, argumentos)
     if op == "compras_do_orgao.estado":
         return compras_do_orgao_estado(con, argumentos)
     if op == "compras_do_orgao.gravar_pagina":
         return compras_do_orgao_gravar_pagina(con, argumentos)
-    if op == "secretaria_do_plano.gravar":
-        return secretaria_do_plano_gravar(con, argumentos)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)
