@@ -1,0 +1,17 @@
+# Instância compras: o piloto de compras da Prefeitura de Contagem (18/12/2026). Ela tem banco próprio (o RDS
+# compras-piloto, separado do contato-venda) e funções próprias na nuvem (carga-mapa-compras-*). Nenhum segredo entra
+# aqui: a seção [segredos] guarda só o NOME da variável de ambiente que carrega cada valor.
+
+instancia = "compras"
+uf = "MG"
+prefixo_launchd = "com.bringdata.compras"
+palavras_barradas = []
+
+[caminhos]
+logs = "~/sistemas/compras/logs"
+backup = "~/sistemas/backup/compras"
+perfil_navegador = "~/.config/compras/playwright"
+
+[segredos]
+banco_url = "CONTATO_COMPRAS_BANCO_URL"   # na função do banco, o usuário restrito. Na função da migração, o usuário dono.
+app_senha = "CONTATO_COMPRAS_APP_SENHA"   # a senha do usuário restrito, que a função da migração dá a ele

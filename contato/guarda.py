@@ -26,7 +26,7 @@ from pathlib import Path
 
 import psycopg
 
-from contato.config import INSTANCIAS
+from contato.config import INSTANCIAS, PAR_ISOLADO
 
 PREFIXO_AMBIENTE = "CONTATO_"
 _SENHA_NA_URL = re.compile(r"(://[^:/@\s]+:)[^@\s]+@")
@@ -48,7 +48,9 @@ def outras(instancia: str) -> list[str]:
     """As instâncias que não são a pedida. Instância desconhecida é recusada aqui mesmo."""
     if instancia not in INSTANCIAS:
         raise BancoErrado(f"instancia desconhecida: {instancia!r} (conhecidas: {', '.join(INSTANCIAS)})")
-    return [outra for outra in INSTANCIAS if outra != instancia]
+    # A venda e o partido recusam só um ao outro, como sempre foi. O piloto de compras recusa os dois. O nome "compras"
+    # não entra na lista da venda nem do partido, porque os textos deles citam compra à toa (compras_abertas, por exemplo).
+    return [outra for outra in (PAR_ISOLADO if instancia in PAR_ISOLADO else INSTANCIAS) if outra != instancia]
 
 
 def e_destino(texto: str) -> bool:

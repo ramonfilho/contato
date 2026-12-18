@@ -1,0 +1,8 @@
+{
+  "aviso": "Usuarios ficticios de teste. Troque as senhas antes de carregar em qualquer banco que nao seja o de teste.",
+  "prefeitura": "contagem",
+  "usuarios": [
+    {"email": "central@teste.invalid", "nome": "Usuario de teste do setor central", "papel": "central", "senha": "teste-central-0001"},
+    {"email": "saude@teste.invalid", "nome": "Usuario de teste da Saude", "papel": "secretaria", "secretaria": "saude", "senha": "teste-saude-0002"}
+  ]
+}

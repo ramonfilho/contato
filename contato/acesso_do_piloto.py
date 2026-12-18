@@ -1,0 +1,315 @@
+"""O cadastro em cascata e o acesso por secretaria do piloto de compras (passo 4).
+
+Entrada: o cadastro (prefeitura, setor de compras dentro dela, sistemas dentro do setor, secretarias da prefeitura), os
+usuários (e-mail, senha, papel central ou de secretaria) e os processos de cada secretaria em cada sistema.
+Processamento: a cascata prefeitura > setor > sistema é uma cadeia de tabelas, e a secretaria é dono dos processos. Quem
+lê não abre o banco como dono: `visao_do_usuario` troca para o papel compras_acesso (SET LOCAL ROLE) e diz ao banco quem
+é o usuário (prefeitura, papel e secretaria, em variáveis da transação). A regra de acesso por linha do Postgres (RLS)
+faz o resto: o usuário de secretaria só enxerga a própria secretaria e os processos dela, o usuário central enxerga todas
+as secretarias da própria prefeitura, e sem usuário na sessão nenhuma linha sai. A função que filtra no Python
+(`cascata`, `processos`) é a primeira barreira, e a RLS é a segunda (a que vale mesmo se alguém errar a primeira).
+Saída: a cascata do usuário, a lista de processos de um sistema, o login com bloqueio depois de cinco erros seguidos.
+
+A cidade é dado: nenhum programa daqui traz o nome de uma cidade. O cadastro de Contagem mora em
+contato/dados/cadastro_do_piloto_de_compras.json, e uma cidade nova é outro arquivo com o mesmo formato.
+
+As tabelas, o papel compras_acesso e a regra de acesso por linha nascem na migração 0004 do banco do piloto
+(contato/migracoes_compras/0004_cadastro_em_cascata_e_acesso_por_secretaria.sql). As operações acesso.* ficam na função
+do banco do piloto (contato/lambdas/compras_banco.py), e o usuário restrito dela recebe o papel de leitura pela função
+de migração (contato/lambdas/compras_migracao.py).
+"""
+from __future__ import annotations
+
+import base64
+import contextlib
+import datetime as dt
+import hashlib
+import hmac
+import json
+import re
+import secrets
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from contato import db
+
+PAPEL_DE_LEITURA = "compras_acesso"
+PAPEIS = ("central", "secretaria")
+ERROS_PARA_BLOQUEAR = 5
+MINUTOS_DE_BLOQUEIO = 15
+TAMANHO_MINIMO_DA_SENHA = 10
+CADASTRO_PADRAO = Path(__file__).parent / "dados" / "cadastro_do_piloto_de_compras.json"
+PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
+PADRAO_EMAIL = re.compile(r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
+
+# As variáveis da transação que a regra de acesso por linha lê. Quem as escreve é visao_do_usuario, e mais ninguém.
+VARIAVEIS = ("app.prefeitura_id", "app.papel", "app.secretaria_id")
+
+
+
+class AcessoNegado(Exception):
+    """Login recusado. A mensagem é a mesma para e-mail que não existe e senha errada, para a tela não dizer qual dos dois."""
+
+
+class ContaBloqueada(AcessoNegado):
+    """Cinco erros de senha seguidos: a conta espera MINUTOS_DE_BLOQUEIO minutos."""
+
+
+class CadastroInvalido(ValueError):
+    """Dado de cadastro fora da regra (slug, e-mail, papel, senha curta, secretaria de outra prefeitura)."""
+
+
+@dataclass(frozen=True)
+class Usuario:
+    id: int
+    email: str
+    nome: str
+    papel: str
+    prefeitura_id: int
+    secretaria_id: int | None
+
+    def como_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "email": self.email, "nome": self.nome, "papel": self.papel,
+                "prefeitura_id": self.prefeitura_id, "secretaria_id": self.secretaria_id}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Senha. Só a biblioteca padrão: scrypt com sal próprio de cada usuário.
+
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
+
+
+def hash_da_senha(texto: str) -> str:
+    if not isinstance(texto, str) or len(texto) < TAMANHO_MINIMO_DA_SENHA:
+        raise CadastroInvalido(f"a senha precisa ter pelo menos {TAMANHO_MINIMO_DA_SENHA} caracteres")
+    sal = secrets.token_bytes(16)
+    resumo = hashlib.scrypt(texto.encode(), salt=sal, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+    return "scrypt${}${}${}${}${}".format(
+        _SCRYPT_N, _SCRYPT_R, _SCRYPT_P, base64.b64encode(sal).decode(), base64.b64encode(resumo).decode())
+
+
+def senha_confere(texto: str, guardado: str) -> bool:
+    try:
+        formato, n, r, p, sal, resumo = guardado.split("$")
+        if formato != "scrypt":
+            return False
+        calculado = hashlib.scrypt(texto.encode(), salt=base64.b64decode(sal), n=int(n), r=int(r), p=int(p), dklen=32)
+        return hmac.compare_digest(calculado, base64.b64decode(resumo))
+    except (ValueError, TypeError):
+        return False
+
+
+_HASH_FALSO = hash_da_senha("senha-de-mentira-so-para-gastar-o-mesmo-tempo")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Cadastro. Escreve o dono do banco (a migração, a carga), nunca o papel de leitura.
+
+def _slug(campo: str, valor: Any) -> str:
+    if not isinstance(valor, str) or not PADRAO_SLUG.match(valor):
+        raise CadastroInvalido(f"{campo} tem de ser texto com minusculas, numeros e hifen, de 2 a 60 caracteres")
+    return valor
+
+
+def _nome(campo: str, valor: Any) -> str:
+    if not isinstance(valor, str) or not 1 <= len(valor.strip()) <= 120:
+        raise CadastroInvalido(f"{campo} tem de ser texto de 1 a 120 caracteres")
+    return valor.strip()
+
+
+def carregar_cadastro(caminho: Path = CADASTRO_PADRAO) -> dict[str, Any]:
+    return json.loads(caminho.read_text(encoding="utf-8"))
+
+
+def semear_cadastro(con: db.Conexao, cadastro: Mapping[str, Any]) -> dict[str, int]:
+    """Grava a prefeitura, o setor, os sistemas e as secretarias de um arquivo de cadastro. Rodar de novo atualiza o nome e
+    não duplica linha. Devolve as contagens gravadas."""
+    pref = _slug("prefeitura.slug", cadastro["prefeitura"]["slug"])
+    setor = cadastro["setor"]
+    with db.escrever(con):
+        prefeitura_id = con.execute(
+            "INSERT INTO prefeitura (slug, nome) VALUES (%s, %s) ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome "
+            "RETURNING id", (pref, _nome("prefeitura.nome", cadastro["prefeitura"]["nome"]))).fetchone()["id"]
+        setor_id = con.execute(
+            "INSERT INTO setor (prefeitura_id, slug, nome) VALUES (%s, %s, %s) "
+            "ON CONFLICT (prefeitura_id, slug) DO UPDATE SET nome = EXCLUDED.nome RETURNING id",
+            (prefeitura_id, _slug("setor.slug", setor["slug"]), _nome("setor.nome", setor["nome"]))).fetchone()["id"]
+        for ordem, s in enumerate(cadastro["sistemas"], start=1):
+            con.execute(
+                "INSERT INTO sistema (setor_id, slug, nome, descricao, ordem) VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (setor_id, slug) DO UPDATE SET nome = EXCLUDED.nome, descricao = EXCLUDED.descricao, "
+                "ordem = EXCLUDED.ordem",
+                (setor_id, _slug("sistema.slug", s["slug"]), _nome("sistema.nome", s["nome"]), s.get("descricao"), ordem))
+        for s in cadastro["secretarias"]:
+            if s.get("administracao") not in ("direta", "indireta"):
+                raise CadastroInvalido("secretaria.administracao tem de ser direta ou indireta")
+            con.execute(
+                "INSERT INTO secretaria (prefeitura_id, slug, nome, administracao) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (prefeitura_id, slug) DO UPDATE SET nome = EXCLUDED.nome, administracao = EXCLUDED.administracao",
+                (prefeitura_id, _slug("secretaria.slug", s["slug"]), _nome("secretaria.nome", s["nome"]), s["administracao"]))
+    return {"sistemas": len(cadastro["sistemas"]), "secretarias": len(cadastro["secretarias"])}
+
+
+def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, papel: str, senha_clara: str,
+                  secretaria: str | None = None) -> int:
+    """Cria o usuário, ou troca a senha, o nome e o papel dele quando o e-mail já existe. Usuário de secretaria exige a
+    secretaria, e a secretaria tem de ser da mesma prefeitura dele (a chave estrangeira composta do esquema também confere)."""
+    email = email.strip().lower() if isinstance(email, str) else email
+    if not isinstance(email, str) or not PADRAO_EMAIL.match(email):
+        raise CadastroInvalido("e-mail fora do formato")
+    if papel not in PAPEIS:
+        raise CadastroInvalido(f"papel fora de {list(PAPEIS)}")
+    if (papel == "secretaria") != (secretaria is not None):
+        raise CadastroInvalido("usuario de secretaria leva a secretaria, e usuario central nao leva")
+    senha_guardada = hash_da_senha(senha_clara)
+    with db.escrever(con):
+        linha_p = con.execute("SELECT id FROM prefeitura WHERE slug = %s", (prefeitura,)).fetchone()
+        if linha_p is None:
+            raise CadastroInvalido(f"prefeitura {prefeitura!r} fora do cadastro")
+        secretaria_id = None
+        if secretaria is not None:
+            linha_s = con.execute("SELECT id FROM secretaria WHERE prefeitura_id = %s AND slug = %s",
+                                  (linha_p["id"], secretaria)).fetchone()
+            if linha_s is None:
+                raise CadastroInvalido(f"secretaria {secretaria!r} fora do cadastro desta prefeitura")
+            secretaria_id = linha_s["id"]
+        return con.execute(
+            "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO UPDATE SET nome = EXCLUDED.nome, "
+            "senha_hash = EXCLUDED.senha_hash, papel = EXCLUDED.papel, secretaria_id = EXCLUDED.secretaria_id, "
+            "prefeitura_id = EXCLUDED.prefeitura_id, erros_seguidos = 0, bloqueado_ate = NULL RETURNING id",
+            (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id)).fetchone()["id"]
+
+
+def semear_usuarios(con: db.Conexao, usuarios: list[Mapping[str, Any]], prefeitura: str) -> int:
+    """Cria os usuários de um arquivo de exemplo (instancias/compras_piloto_usuarios_exemplo.json)."""
+    for u in usuarios:
+        criar_usuario(con, prefeitura=prefeitura, email=u["email"], nome=u["nome"], papel=u["papel"],
+                      senha_clara=u["senha"], secretaria=u.get("secretaria"))
+    return len(usuarios)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Login.
+
+def _agora() -> dt.datetime:
+    return dt.datetime.now(db.FUSO)
+
+
+def _usuario(linha: Mapping[str, Any]) -> Usuario:
+    return Usuario(id=linha["id"], email=linha["email"], nome=linha["nome"], papel=linha["papel"],
+                   prefeitura_id=linha["prefeitura_id"], secretaria_id=linha["secretaria_id"])
+
+
+def usuario_por_id(con: db.Conexao, usuario_id: int) -> Usuario | None:
+    linha = con.execute(
+        "SELECT id, email, nome, papel, prefeitura_id, secretaria_id FROM usuario WHERE id = %s", (usuario_id,)).fetchone()
+    return None if linha is None else _usuario(linha)
+
+
+def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datetime | None = None) -> Usuario:
+    """O usuário do par e-mail e senha. Erra de três jeitos, todos com a mesma recusa: e-mail que não existe, senha errada e
+    conta bloqueada (esta com ContaBloqueada, que a tela mostra como espera). Cinco senhas erradas seguidas bloqueiam a conta
+    por 15 minutos, e o bloqueio vale mesmo para a senha certa. O e-mail que não existe gasta o mesmo tempo de uma senha
+    errada, para a resposta não dizer se ele está cadastrado."""
+    agora = agora or _agora()
+    chave = email.strip().lower() if isinstance(email, str) else ""
+    texto = senha_digitada if isinstance(senha_digitada, str) else ""
+    with db.escrever(con):
+        linha = con.execute(
+            "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, senha_hash, erros_seguidos, bloqueado_ate "
+            "FROM usuario WHERE email = %s FOR UPDATE", (chave,)).fetchone()
+        if linha is None:
+            senha_confere(texto, _HASH_FALSO)
+            raise AcessoNegado("e-mail ou senha incorretos")
+        if linha["bloqueado_ate"] is not None and dt.datetime.fromisoformat(linha["bloqueado_ate"]) > agora:
+            raise ContaBloqueada("conta bloqueada por erros seguidos de senha")
+        if senha_confere(texto, linha["senha_hash"]):
+            con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = NULL WHERE id = %s", (linha["id"],))
+            return _usuario(linha)
+        erros = linha["erros_seguidos"] + 1
+        if erros >= ERROS_PARA_BLOQUEAR:
+            ate = (agora + dt.timedelta(minutes=MINUTOS_DE_BLOQUEIO)).isoformat(timespec="seconds")
+            con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = %s WHERE id = %s", (ate, linha["id"]))
+        else:
+            con.execute("UPDATE usuario SET erros_seguidos = %s WHERE id = %s", (erros, linha["id"]))
+    raise AcessoNegado("e-mail ou senha incorretos")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Leitura em nome do usuário.
+
+@contextlib.contextmanager
+def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
+    """Uma transação só de leitura, no papel compras_acesso, com o usuário dito ao banco. Dentro dela o Postgres devolve só
+    as linhas que a regra de acesso permite a esse usuário. Termina sempre em ROLLBACK, e o papel volta ao de antes.
+    Usuário que não existe levanta AcessoNegado."""
+    if con.in_transaction:
+        raise RuntimeError("visao_do_usuario abre a propria transacao")
+    usuario = usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise AcessoNegado("usuario fora do cadastro")
+    con.execute("BEGIN READ ONLY")
+    try:
+        con.execute("SET LOCAL ROLE compras_acesso")
+        valores = (usuario.prefeitura_id, usuario.papel, usuario.secretaria_id)
+        for nome, valor in zip(VARIAVEIS, valores, strict=True):
+            con.execute("SELECT set_config(%s, %s, true)", (nome, "" if valor is None else str(valor)))
+        yield con
+    finally:
+        con.execute("ROLLBACK")
+
+
+def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
+    """O que o usuário alcança, na ordem da cascata: a prefeitura, o setor de compras, os sistemas (com quantos processos ele
+    vê em cada um) e as secretarias que ele enxerga (todas para o central, só a dele para o de secretaria)."""
+    quem = usuario_por_id(con, usuario_id)
+    if quem is None:
+        raise AcessoNegado("usuario fora do cadastro")
+    with visao_do_usuario(con, usuario_id) as v:
+        prefeitura = v.execute("SELECT slug, nome FROM prefeitura").fetchone()
+        setor = v.execute("SELECT slug, nome FROM setor ORDER BY id").fetchone()
+        if prefeitura is None or setor is None:
+            raise AcessoNegado("usuario sem prefeitura ou setor no cadastro")
+        sistemas = [dict(l) for l in v.execute(
+            "SELECT s.slug, s.nome, s.descricao, s.ordem, "
+            "(SELECT count(*) FROM processo p WHERE p.sistema_id = s.id) AS processos "
+            "FROM sistema s ORDER BY s.ordem").fetchall()]
+        secretarias = [dict(l) for l in v.execute(
+            "SELECT slug, nome, administracao FROM secretaria ORDER BY nome").fetchall()]
+    return {"usuario": {"nome": quem.nome, "papel": quem.papel}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
+
+
+def processos(con: db.Conexao, usuario_id: int, sistema_slug: str) -> dict[str, Any] | None:
+    """Os processos de um sistema que o usuário pode ver, com a secretaria de cada um. Sistema que não existe devolve None."""
+    with visao_do_usuario(con, usuario_id) as v:
+        sistema = v.execute("SELECT id, slug, nome, descricao FROM sistema WHERE slug = %s", (sistema_slug,)).fetchone()
+        if sistema is None:
+            return None
+        linhas = [dict(l) for l in v.execute(
+            "SELECT p.referencia, p.titulo, p.situacao, p.criado_em, s.slug AS secretaria_slug, s.nome AS secretaria "
+            "FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.sistema_id = %s "
+            "ORDER BY p.criado_em DESC, p.id DESC", (sistema["id"],)).fetchall()]
+    return {"sistema": {"slug": sistema["slug"], "nome": sistema["nome"], "descricao": sistema["descricao"]},
+            "processos": linhas}
+
+
+def registrar_processo(con: db.Conexao, *, sistema: str, secretaria: str, referencia: str, titulo: str,
+                       situacao: str = "aberto") -> int:
+    """Grava um processo de uma secretaria num sistema da mesma prefeitura (escrita do dono do banco, para as cargas dos passos
+    seguintes). Os slugs se repetem entre prefeituras, e a secretaria diz de qual delas é o sistema. Só vale para slug de
+    secretaria único no banco: quando duas prefeituras tiverem a mesma, quem carrega precisa de outra entrada."""
+    with db.escrever(con):
+        linha = con.execute(
+            "SELECT si.id AS sistema_id, se.id AS secretaria_id FROM secretaria se "
+            "JOIN setor st ON st.prefeitura_id = se.prefeitura_id JOIN sistema si ON si.setor_id = st.id "
+            "WHERE si.slug = %s AND se.slug = %s", (sistema, secretaria)).fetchone()
+        if linha is None:
+            raise CadastroInvalido("sistema ou secretaria fora do cadastro")
+        return con.execute(
+            "INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, situacao, criado_em) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (sistema_id, secretaria_id, referencia) DO UPDATE SET "
+            "titulo = EXCLUDED.titulo, situacao = EXCLUDED.situacao RETURNING id",
+            (linha["sistema_id"], linha["secretaria_id"], referencia, titulo, situacao, db.agora_iso())).fetchone()["id"]
