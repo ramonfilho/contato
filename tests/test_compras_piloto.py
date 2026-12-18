@@ -345,3 +345,90 @@ def test_o_relogio_das_3_horas_chama_a_copia():
     assert 'default     = "cron(0 3 * * ? *)"' in FUNCOES_TF
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda
+
+
+# ---------- o cadastro do piloto entra sozinho na publicação (18/12/2026) ----------
+
+TABELAS_DO_CADASTRO = ("prefeitura", "setor", "sistema", "secretaria")
+
+
+def _foto_do_cadastro(con) -> dict:
+    return {t: [tuple(dict(l).values()) for l in con.execute(f"SELECT * FROM {t} ORDER BY id").fetchall()] for t in TABELAS_DO_CADASTRO}
+
+
+def test_a_migracao_grava_o_cadastro_do_piloto_e_nenhum_usuario(piloto):
+    from contato import acesso_do_piloto as acesso, secretaria_do_plano
+
+    dono, _ = piloto
+    resposta = compras_migracao.handler({"op": "migrar"})
+    assert resposta["ok"] is True, resposta
+    assert resposta["resultado"]["cadastro"] == {"prefeitura": "contagem", "sistemas": 4, "secretarias": 29}
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    try:
+        assert [l["slug"] for l in con.execute("SELECT slug FROM prefeitura").fetchall()] == ["contagem"]
+        assert len(secretaria_do_plano.cadastro_da_prefeitura(con, "contagem")) == 29
+        assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 0
+    finally:
+        con.close()
+    assert acesso.carregar_cadastro()["prefeitura"]["slug"] == "contagem"
+
+
+def test_a_segunda_migracao_deixa_o_cadastro_igual(piloto):
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    antes = _foto_do_cadastro(con)
+    con.close()
+    segunda = compras_migracao.handler({"op": "migrar"})
+    assert segunda["ok"] is True and segunda["resultado"]["aplicadas"] == []
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    try:
+        assert _foto_do_cadastro(con) == antes
+        assert len(antes["secretaria"]) == 29
+    finally:
+        con.close()
+
+
+def test_o_cadastro_grava_so_com_select_insert_e_update_e_o_compras_app_nao_grava_nele(piloto):
+    """Dois papéis, como na nuvem. 1) Um papel com as mesmas permissões do compras_app (SELECT, INSERT e UPDATE, sem DELETE) mais
+    a passagem pela regra de acesso por linha, que é o que o dono tem, refaz o cadastro sem mudar nada e não apaga linha: o
+    cadastro só precisa de INSERT e UPDATE. 2) O próprio compras_app (criado pela migração) é barrado pela regra de acesso por
+    linha das tabelas do cadastro, e por isso a carga mora na função da migração, que abre como dono, e não na do banco."""
+    from contato import acesso_do_piloto as acesso
+
+    dono, papel = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    admin = psycopg.connect(dono, autocommit=True)
+    esquema = str(admin.execute("SELECT current_schema()").fetchone()[0])
+    restrito = f"t_so_iu_{uuid.uuid4().hex[:8]}"
+    try:
+        admin.execute(sql.SQL("CREATE ROLE {} LOGIN BYPASSRLS PASSWORD {}").format(sql.Identifier(restrito), sql.Literal(SENHA_DE_TESTE)))
+        admin.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        admin.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        admin.execute(sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        con = db.conectar_restrito("compras", _url_do_app(dono, restrito).replace(papel, restrito))
+        try:
+            antes = _foto_do_cadastro(con)
+            acesso.semear_cadastro(con, acesso.carregar_cadastro())
+            assert _foto_do_cadastro(con) == antes
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                con.execute("DELETE FROM secretaria")
+        finally:
+            con.close()
+        app = db.conectar_restrito("compras", _url_do_app(dono, papel))
+        try:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                acesso.semear_cadastro(app, acesso.carregar_cadastro())
+        finally:
+            app.close()
+    finally:
+        admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(restrito)))
+        admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(restrito)))
+        admin.close()
+
+
+def test_o_cadastro_e_o_zip_nao_levam_senha_nem_endereco():
+    from contato import acesso_do_piloto as acesso
+
+    texto = acesso.CADASTRO_PADRAO.read_text(encoding="utf-8").lower()
+    assert "senha" not in texto and "@" not in texto and "cnpj" not in texto

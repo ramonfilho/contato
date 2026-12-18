@@ -10,13 +10,16 @@ O que acontece:
           (contato.db.migrar, cada uma na própria transação) e dá ao usuário restrito compras_app o que a função do
           banco precisa: criar o usuário (ou trocar a senha dele pela da variável), SELECT, INSERT e UPDATE nas tabelas
           do esquema e nas que o dono criar daqui em diante, uso das sequências e teto de 10 conexões. Nada de apagar
-          linha nem de criar tabela. Rodar de novo não muda nada, fora a senha, que volta ao valor da variável.
+          linha nem de criar tabela. Por fim grava o cadastro do piloto (a prefeitura, o setor, os sistemas e as
+          secretarias de contato/dados/cadastro_do_piloto_de_compras.json), só com INSERT e UPDATE. Rodar de novo não
+          muda nada, fora a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
 endereço do banco.
 """
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from psycopg import sql
 
@@ -83,6 +86,14 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
     ]
 
 
+def carregar_cadastro(con: db.Conexao, caminho: Path = acesso_do_piloto.CADASTRO_PADRAO) -> dict:
+    """Grava o cadastro do piloto que a publicação leva no pacote. Só INSERT e UPDATE (ON CONFLICT), sem apagar nada, então rodar
+    de novo deixa o banco igual. Não cria usuário nem senha: o cadastro não tem nenhum."""
+    cadastro = acesso_do_piloto.carregar_cadastro(caminho)
+    contagens = acesso_do_piloto.semear_cadastro(con, cadastro)
+    return {"prefeitura": cadastro["prefeitura"]["slug"], **contagens}
+
+
 def migrar(instancia: str) -> dict:
     cfg = config.carregar(instancia)
     senha = config.segredo(cfg, "app_senha")
@@ -92,6 +103,7 @@ def migrar(instancia: str) -> dict:
         antes = db.versao_atual(con)
         aplicadas = db.migrar(con, PASTA)
         concedido = conceder(con, senha, PAPEL_RESTRITO)
+        cadastro = carregar_cadastro(con)
         return {
             "versao_antes": antes,
             "versao": db.versao_atual(con),
@@ -100,6 +112,7 @@ def migrar(instancia: str) -> dict:
             "usuario": _usuario(con),
             "papel": PAPEL_RESTRITO,
             "permissoes": concedido,
+            "cadastro": cadastro,
             "tabelas": db.tabelas(con),
         }
     finally:
@@ -119,7 +132,7 @@ def handler(evento: object, contexto: object = None) -> dict:
             return ok(op, estado(instancia))
         resultado = migrar(instancia)
         print(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
-              f"aplicadas {resultado['aplicadas']}", flush=True)
+              f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}", flush=True)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
