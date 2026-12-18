@@ -71,6 +71,7 @@ PARES: tuple[tuple[str, str], ...] = (
 )
 
 MAXIMO_POR_CHAMADA = 500
+MAXIMO_DE_CNPJS_DO_CLIENTE = 200
 LIMITE_PADRAO = 200           # 200 contratos por chamada, como o relógio de 12/12/2026
 CONTRATOS_POR_BUSCA = 50      # contratos em cada comando de busca dos candidatos
 DIAS_DE_TOLERANCIA = 31
@@ -328,6 +329,14 @@ _JANELA = (
     "FROM publicacao p WHERE p.fonte = %(fonte)s::text AND p.etapa = 'contrato' "
     "AND p.chave_origem > %(depois_de)s::text ORDER BY p.chave_origem LIMIT %(limite)s::integer"
 )
+# Os contratos de um cliente (a lista de CNPJs dos órgãos dele e, para o contrato que veio sem CNPJ, a cidade), na ordem
+# da chave, sem o filtro de suspeito de produto. {filtro} deixa só os que estão sem resultado para o par. Passo 7 do
+# piloto de compras (18/12/2026): o índice idx_publicacao_orgao serve a lista de CNPJs e o idx_publicacao_ibge a cidade.
+_DO_CLIENTE = (
+    f"SELECT {_CAMPOS_DO_CONTRATO} FROM publicacao p WHERE p.fonte = %(fonte)s::text AND p.etapa = 'contrato' "
+    "AND (p.cnpj_orgao = ANY(%(cnpjs)s::text[]) OR (p.cnpj_orgao IS NULL AND p.ibge = %(ibge)s::text)) "
+    "AND p.chave_origem > %(depois_de)s::text {filtro} ORDER BY p.chave_origem LIMIT %(limite)s::integer"
+)
 # Os candidatos de um bloco de contratos: os contratos da outra fonte do mesmo CNPJ, assinados dentro da janela de cada
 # um. {outra_fonte} entra no texto como valor entre aspas, já conferido contra PARES e contra a regra do nome de fonte:
 # com o valor no texto o banco consegue usar o índice parcial dos contratos daquela fonte por órgão e assinatura (o da
@@ -417,9 +426,11 @@ def _contagem_vazia() -> dict:
 
 def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str, limite: int,
                     depois_de: str | None, so_suspeitos: bool, refazer: bool, refazer_resultado: str | None,
-                    de_novo: bool = False) -> dict:
+                    de_novo: bool = False, do_cliente: Mapping[str, Any] | None = None) -> dict:
     """Uma fatia de um par. Com limite zero só conta os suspeitos que faltam. Com de_novo a fila é a dos suspeitos que
-    saíram como nao_tem há mais de DIAS_ATE_PROCURAR_DE_NOVO dias, e não conta os que faltam."""
+    saíram como nao_tem há mais de DIAS_ATE_PROCURAR_DE_NOVO dias, e não conta os que faltam. Com do_cliente (os campos
+    cnpjs e ibge) a fila é a dos contratos do cliente, suspeitos ou não, por posição: sem refazer só os que estão sem
+    resultado para o par, e com refazer todos."""
     antes_de = dt.datetime.now(db.FUSO) - dt.timedelta(days=DIAS_ATE_PROCURAR_DE_NOVO)
     valores = {"fonte": fonte, "outra_fonte": outra_fonte, "depois_de": depois_de or "", "limite": limite,
                "antes_de": antes_de.isoformat(timespec="seconds"), "resultado": refazer_resultado}
@@ -428,7 +439,15 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
     com_posicao = refazer or not so_suspeitos  # a chamada anda por posição (depois_de) e devolve proxima
     fila: list[tuple[dict, bool, bool]] = []    # (o contrato, veio da leitura por posição, pular sem comparar)
     cheia = False
-    if limite > 0 and refazer:
+    if do_cliente is not None:
+        com_posicao = True
+        if limite > 0:
+            filtro = "" if refazer else "AND " + _sem_resultado("p")
+            lidos = tempo.ler(_DO_CLIENTE.format(filtro=filtro),
+                              {**valores, "cnpjs": list(do_cliente["cnpjs"]), "ibge": do_cliente["ibge"]})
+            fila = [(contrato, True, False) for contrato in lidos]
+            cheia = len(lidos) == limite
+    elif limite > 0 and refazer:
         todos = _SUSPEITOS.format(filtro="") if so_suspeitos else _JANELA
         lidos = tempo.ler(_COM_O_RESULTADO if refazer_resultado is not None else todos, valores)
         fila = [(contrato, True, False) for contrato in lidos]
@@ -507,7 +526,7 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
             con.execute(f"SET LOCAL idle_in_transaction_session_timeout = {int(TETO_PARADA_NA_TRANSACAO_MS)}")
             contrato_entre_fontes.gravar(cursor, linhas)
     por_comparar = None
-    if not de_novo and tempo.gasto() < SEM_CONTAGEM_DEPOIS_DE_S:
+    if not de_novo and do_cliente is None and tempo.gasto() < SEM_CONTAGEM_DEPOIS_DE_S:
         try:
             tempo.por_o_teto()
             por_comparar = int(con.execute(_SUSPEITOS_POR_COMPARAR, valores).fetchone()[0])
@@ -520,7 +539,7 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
 
 def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, limite: Any = None,
              depois_de: Any = None, so_suspeitos: Any = True, refazer: Any = False, refazer_resultado: Any = None,
-             relogio=time.monotonic) -> dict:
+             cnpjs: Any = None, ibge: Any = None, relogio=time.monotonic) -> dict:
     """Compara uma fatia de contratos de uma fonte com os contratos da outra fonte do par e grava o resultado de cada
     um na tabela da comparação.
 
@@ -539,6 +558,12 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
     que a régua de hoje recusa sai, e a que muda de cópia é trocada. Repetir a rodada não grava linha a mais. depois_de,
     so_suspeitos = false, refazer e refazer_resultado pedem o par.
 
+    cnpjs (a lista de CNPJs dos órgãos de um cliente) troca a fila pela dos contratos desse cliente, suspeitos ou não, e
+    ibge (a cidade) junta a ela o contrato que veio sem CNPJ de órgão. É o passo 7 do piloto de compras de Contagem
+    (18/12/2026), e a lista vem da configuração da instância, nunca do código. Pede o par, e não se junta com
+    so_suspeitos = false nem com refazer_resultado. A fatia anda por posição (depois_de e proxima) e, sem refazer, só
+    pega o contrato que ainda está sem resultado para o par.
+
     Devolve as contagens somadas, suspeitos_por_comparar (nulo quando a contagem não coube no tempo), proxima e
     por_par, com as mesmas contagens de cada par. O teto de cada comando volta ao padrão da sessão no fim, mesmo
     quando um comando é cortado."""
@@ -556,6 +581,14 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
         raise PedidoInvalido(f"refazer_resultado tem de ser um destes: {', '.join(contrato_entre_fontes.RESULTADOS)}")
     if refazer_resultado is not None and (refazer or not so_suspeitos):
         raise PedidoInvalido("refazer_resultado não se junta com refazer nem com so_suspeitos = false")
+    if cnpjs is not None or ibge is not None:
+        if (not isinstance(cnpjs, list) or not cnpjs or len(cnpjs) > MAXIMO_DE_CNPJS_DO_CLIENTE
+                or not all(isinstance(c, str) and c.isdigit() and len(c) == 14 for c in cnpjs)):
+            raise PedidoInvalido(f"cnpjs tem de ser uma lista de 1 a {MAXIMO_DE_CNPJS_DO_CLIENTE} CNPJs de 14 dígitos")
+        if ibge is not None and (not isinstance(ibge, str) or not ibge.isdigit() or len(ibge) != 7):
+            raise PedidoInvalido("ibge tem de ser o código da cidade, 7 dígitos em texto, ou nulo")
+        if fonte is None or not so_suspeitos or refazer_resultado is not None:
+            raise PedidoInvalido("cnpjs pede o par, e não se junta com so_suspeitos = false nem com refazer_resultado")
     if fonte is None:
         if depois_de is not None or not so_suspeitos or refazer or refazer_resultado is not None:
             raise PedidoInvalido("depois_de, so_suspeitos = false, refazer e refazer_resultado pedem o par")
@@ -564,13 +597,14 @@ def comparar(con: db.Conexao, fonte: Any = None, outra_fonte: Any = None, *, lim
         raise PedidoInvalido(f"o par {fonte!r} e {outra_fonte!r} não está na lista de pares da comparação")
     else:
         escolhidos = [(fonte, outra_fonte)]
+    do_cliente = {"cnpjs": cnpjs, "ibge": ibge} if cnpjs is not None else None
     resta = limite or LIMITE_PADRAO
     tempo = _Tempo(con, relogio)
     por_par = []
     try:
         for a_fonte, a_outra in escolhidos:
             do_par = _comparar_o_par(con, tempo, a_fonte, a_outra, max(resta, 0), depois_de, so_suspeitos, refazer,
-                                     refazer_resultado)
+                                     refazer_resultado, do_cliente=do_cliente)
             resta -= do_par["comparadas"] + do_par["ficaram_para_a_proxima"]
             por_par.append(do_par)
         for do_par in por_par if fonte is None else ():  # o relógio: depois dos suspeitos novos de todos os pares

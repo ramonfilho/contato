@@ -220,6 +220,7 @@ def test_o_relogio_roda_cada_rotina_registrada(piloto, monkeypatch):
     dono, papel = piloto
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     _ao_app(monkeypatch, dono, papel)
+    monkeypatch.setattr(compras_banco, "ROTINAS", {})
     assert compras_banco.handler({"op": "rotinas"})["resultado"] == {"rotinas": {}}
     monkeypatch.setitem(compras_banco.ROTINAS, "contagem", lambda con: {"linhas": 0})
     assert compras_banco.handler({"op": "rotinas"})["resultado"] == {"rotinas": {"contagem": {"linhas": 0}}}

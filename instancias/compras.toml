@@ -7,6 +7,19 @@ uf = "MG"
 prefixo_launchd = "com.bringdata.compras"
 palavras_barradas = []
 
+# O cliente do piloto é dado, não código: a cópia noturna dos contratos lê só esta seção, e uma cidade nova entra aqui
+# (e no cadastro do banco), sem programa novo. cnpjs são os CNPJs dos órgãos do cliente (a Prefeitura de Contagem
+# aparece com 1.760 contratos do Tribunal, e os outros sete órgãos da cidade entram quando o Ramon confirmar a lista),
+# e ibge é a cidade, que pega o contrato de órgão que veio sem CNPJ.
+[cliente]
+nome = "Contagem"
+ibge = "3118601"
+cnpjs = ["18715508000131"]
+
+# A função do banco da captação, de onde a cópia noturna lê os contratos (operação contratos.ler_do_cliente).
+[captacao]
+funcao_do_banco = "contato-venda-banco"
+
 [caminhos]
 logs = "~/sistemas/compras/logs"
 backup = "~/sistemas/backup/compras"

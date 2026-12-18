@@ -24,15 +24,17 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sistemas e as secretarias que esse usuário alcança. processos recebe usuario_id e sistema (o slug) e devolve os processos
    do sistema que a regra de acesso por linha deixa esse usuário ver. As leituras trocam para o papel compras_acesso.
 7- rotinas: o que o relógio do piloto chama (carga_mapa/terraform/compras_funcoes.tf). Roda cada rotina de ROTINAS, na
-   ordem, e devolve o resultado de cada uma. Hoje ROTINAS está vazia: o leitor do plano anual, o das compras e a
-   cópia dos contratos entram nela quando suas PRs chegarem.
+   ordem, e devolve o resultado de cada uma. Uma rotina que falha não impede as outras: ao fim, se alguma falhou, a
+   operação responde com erro dizendo quais (e o log da função guarda o motivo de cada uma). Hoje ROTINAS tem a cópia
+   noturna dos contratos do cliente (contato/compras_contratos.py, passo 8). O leitor do plano anual e o das compras
+   entram nela quando suas PRs chegarem.
 """
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable
 
-from contato import acesso_do_piloto, chamadas_de_ia, config, db
+from contato import acesso_do_piloto, chamadas_de_ia, compras_contratos, config, db
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -45,7 +47,7 @@ LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
 
 # nome da rotina: função que recebe a conexão e devolve um dicionário. Uma PR por rotina acrescenta a dela aqui.
-ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {}
+ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {"contratos_do_cliente": compras_contratos.rotina}
 
 _conexao: db.Conexao | None = None
 
@@ -95,7 +97,17 @@ def prova_ler(con: db.Conexao, argumentos: dict) -> dict:
 
 
 def rotinas(con: db.Conexao) -> dict:
-    return {"rotinas": {nome: funcao(con) for nome, funcao in ROTINAS.items()}}
+    resultados: dict[str, dict] = {}
+    falhas: list[str] = []
+    for nome, funcao in ROTINAS.items():
+        try:
+            resultados[nome] = funcao(con)
+        except Exception as erro:  # noqa: BLE001 - uma rotina que falha não para as outras
+            falhas.append(nome)
+            print(f"[compras-banco] rotina {nome} falhou: {falha(None, erro)['erro']}", file=sys.stderr, flush=True)
+    if falhas:
+        raise RuntimeError(f"rotinas que falharam: {', '.join(falhas)} (o motivo de cada uma esta no log da funcao)")
+    return {"rotinas": resultados}
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
