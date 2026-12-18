@@ -53,14 +53,14 @@ PAGINA_MINIMA = 5  # a menor página a que a leitura desce quando o banco corta 
 COLUNAS_DO_CONTRATO = (
     "cnpj_orgao", "orgao", "secretaria_codigo", "secretaria", "objeto", "valor", "fornecedor_cnpj", "fornecedor",
     "assinada_em", "vigencia_inicio", "vigencia_fim", "fim_da_vigencia_corrigido", "aditivos", "rescindido",
-    "rescindido_em", "tipo", "situacao", "cancelada", "absorvido_por_fonte", "absorvido_por_chave",
+    "rescindido_em", "tipo", "situacao", "cancelada", "absorvido_por_fonte", "absorvido_por_chave", "chave_da_compra",
 )
 # Os campos de um contrato lido que a gravação usa. O resto não vai à função do banco do piloto (cabe mais num pedido só).
 CAMPOS_LIDOS = (
     "fonte", "chave_origem", "link_fonte", "link_origem", "unidade", "unidade_codigo", "cnpj_orgao", "orgao", "objeto",
     "valor_final", "fornecedor_cnpj", "fornecedor", "assinada_em", "vigencia_inicio", "vigencia_fim",
     "fim_da_vigencia_nos_aditivos", "fim_da_vigencia_no_contrato", "aditivos", "rescindido", "rescindido_em", "tipo",
-    "situacao", "cancelada",
+    "situacao", "cancelada", "chave_compra",
 )
 CAMPOS_DA_LIGACAO = ("fonte", "chave_origem", "outra_fonte", "chave_origem_na_outra_fonte", "link_da_outra_fonte")
 Chave = tuple[str, str]  # (fonte, chave_origem)
@@ -240,6 +240,8 @@ def _linha_do_contrato(principal: Mapping[str, Any], copias: Sequence[Mapping[st
         "tipo": principal.get("tipo"), "situacao": principal.get("situacao"),
         "cancelada": 1 if all(c.get("cancelada") for c in copias) else 0,
         "absorvido_por_fonte": None, "absorvido_por_chave": None,
+        # a chave da compra que deu origem ao contrato: a da cópia principal, ou a de qualquer cópia que a tenha
+        "chave_da_compra": next((c["chave_compra"] for c in [principal, *copias] if c.get("chave_compra")), None),
     }
 
 
@@ -329,17 +331,19 @@ def contar(con: db.Conexao) -> dict:
     """Só lê: as contagens do que a cópia noturna deixou no banco do piloto (a tabela é pequena, uns milhares de linhas).
     contratos é o total de linhas de contrato_do_cliente, absorvidos os que viraram cópia de outro contrato (saem da visão
     contrato_do_cliente_sem_duplicado), sem_duplicado os que a visão mostra, com_secretaria os que têm o nome da secretaria
-    preenchido (de todos e dos que a visão mostra) e copias as linhas de copia_do_contrato_do_cliente."""
+    preenchido (de todos e dos que a visão mostra), com_chave_da_compra os que trazem a chave da compra de origem e copias as linhas de copia_do_contrato_do_cliente."""
     linha = con.execute(
         "SELECT COUNT(*) AS contratos, "
         "COUNT(*) FILTER (WHERE absorvido_por_fonte IS NOT NULL) AS absorvidos, "
         "COUNT(*) FILTER (WHERE absorvido_por_fonte IS NULL) AS sem_duplicado, "
         "COUNT(*) FILTER (WHERE secretaria IS NOT NULL AND secretaria <> '') AS com_secretaria, "
         "COUNT(*) FILTER (WHERE absorvido_por_fonte IS NULL AND secretaria IS NOT NULL AND secretaria <> '') "
-        "AS sem_duplicado_com_secretaria FROM contrato_do_cliente").fetchone()
+        "AS sem_duplicado_com_secretaria, "
+        "COUNT(*) FILTER (WHERE chave_da_compra IS NOT NULL AND chave_da_compra <> '') AS com_chave_da_compra "
+        "FROM contrato_do_cliente").fetchone()
     copias = con.execute("SELECT COUNT(*) AS copias FROM copia_do_contrato_do_cliente").fetchone()
     return {**{c: int(linha[c]) for c in ("contratos", "absorvidos", "sem_duplicado", "com_secretaria",
-                                          "sem_duplicado_com_secretaria")}, "copias": int(copias["copias"])}
+                                          "sem_duplicado_com_secretaria", "com_chave_da_compra")}, "copias": int(copias["copias"])}
 
 
 def _gravar_contrato(con: db.Conexao, fonte: str, chave: str, linha: Mapping[str, Any], agora: str) -> None:

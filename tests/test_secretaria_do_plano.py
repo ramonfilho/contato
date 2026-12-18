@@ -143,7 +143,7 @@ CAB = {"unidade_codigo": None, "unidade": None, "publicado_em": None, "atualizad
 
 def gravar_plano_de_teste(con, itens):
     cheios = [{**i, "unidade_de_fornecimento": None, "codigo_item": None, "categoria": None, "classe_codigo": None,
-               "classe_nome": None, "grupo_contratacao": None, "data_desejada": None, "incluido_em": None,
+               "classe_nome": None, "grupo_contratacao": None, "grupo_contratacao_codigo": None, "data_desejada": None, "incluido_em": None,
                "atualizado_no_portal_em": None} for i in itens]
     banco_do_piloto.gravar_plano(con, plano_anual.PlanoLido(ID_PCA, "00000000000000", 2026, CAB, cheios))
 

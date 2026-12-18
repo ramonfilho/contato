@@ -1,0 +1,562 @@
+"""A leitura dos documentos das compras e as duas chaves do plano (pacotes 1 e 2 do item 9, 18/12/2026).
+
+O portal federal é um dicionário de respostas montado aqui, e a função do banco do piloto é a de verdade (compras_banco.executar)
+sobre o Postgres de teste. Nenhum teste abre a internet nem espera relógio. Os documentos são escritos à mão, sem nome de pessoa."""
+from __future__ import annotations
+
+import json
+import urllib.request
+
+import pytest
+
+from carga_mapa import pncp
+from contato import compras_leitor, db, documentos_da_compra_leitor as leitor, plano_anual
+from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
+from contato.lambdas import EventoInvalido, compras_banco
+from tests.pdf_apoio import pdf_de_teste
+from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe, cliente as cliente_do_portal
+
+CNPJ = "18715508000131"
+PLANO = f"{CNPJ}-0-000001/2026"
+
+
+def sem_espera(segundos):
+    return None
+
+
+def chave(n: int) -> str:
+    return f"{CNPJ}-1-{n:06d}/2026"
+
+
+@pytest.fixture
+def con(banco_url):
+    con = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+    yield con
+    con.close()
+
+
+@pytest.fixture
+def pedir(con):
+    def _pedir(op: str, argumentos: dict):
+        argumentos = json.loads(json.dumps(argumentos))
+        return json.loads(json.dumps(compras_banco.executar(con, op, argumentos)))
+    return _pedir
+
+
+@pytest.fixture(autouse=True)
+def sem_internet(monkeypatch):
+    def proibido(*a, **k):
+        raise AssertionError("o teste tentou abrir a internet ou esperar relógio")
+    monkeypatch.setattr(urllib.request, "urlopen", proibido)
+    monkeypatch.setattr(leitor.time, "sleep", proibido)
+
+
+def compra(con, n: int, atualizada="2026-12-01T10:00:00", numero=None, objeto="AQUISICAO DE CAFE"):
+    agora = db.agora_iso()
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, ano_da_compra, numero_da_compra, modalidade_nome, objeto, "
+            "atualizada_no_portal_em, lido_em, atualizado_em) VALUES (%s, %s, 2026, %s, 'Pregão - Eletrônico', %s, %s, %s, %s) "
+            "ON CONFLICT (chave_origem) DO UPDATE SET atualizada_no_portal_em = EXCLUDED.atualizada_no_portal_em",
+            (chave(n), CNPJ, numero or f"{n}/2026", objeto, atualizada, agora, agora))
+
+
+def arquivo(seq: int, tipo: int = 2, nome: str = "Edital", ativo: bool = True) -> dict:
+    return {"tipoDocumentoId": tipo, "tipoDocumentoNome": nome, "sequencialDocumento": seq, "titulo": f"arquivo{seq}.pdf", "statusAtivo": ativo}
+
+
+class PortalDeDocumentos:
+    """O portal de mentira dos arquivos: url -> (codigo, corpo). O que não está no dicionário é 404."""
+
+    def __init__(self) -> None:
+        self.respostas: dict[str, tuple[int, bytes]] = {}
+        self.urls: list[str] = []
+
+    def lista(self, n: int, *arquivos: dict, codigo: int = 200) -> None:
+        self.respostas[URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=n) + "/arquivos"] = (codigo, json.dumps(list(arquivos)).encode())
+
+    def corpo(self, n: int, seq: int, corpo: bytes, codigo: int = 200) -> None:
+        self.respostas[url_arquivo(CNPJ, 2026, n, seq)] = (codigo, corpo)
+
+    def __call__(self, url: str, maximo: int):
+        self.urls.append(url)
+        codigo, corpo = self.respostas.get(url, (404, b""))
+        return codigo, corpo[:maximo], len(corpo) > maximo
+
+    def arquivos_pedidos(self) -> list[str]:
+        return [u for u in self.urls if not u.endswith("/arquivos")]
+
+
+def edital(tmp_path, item: int | None, nome="a") -> bytes:
+    texto = "EDITAL\nObjeto: aquisicao de material de consumo para as unidades da rede municipal, conforme as especificacoes do anexo"
+    if item is not None:
+        texto += f"\nID PCA no PNCP: {PLANO}\nID do item no PCA: {item}\nClasse/Grupo: 2992734560 - CAFE\nAssinado por Pessoa Exemplo"
+    return pdf_de_teste(texto, tmp_path / f"{nome}.pdf").read_bytes()
+
+
+def rodar(pedir, portal, prazo=SEM_LIMITE, esperas=None, **extra):
+    return leitor.ler_documentos(pedir, CLIENTE, prazo, buscar=portal, dormir=(esperas.append if esperas is not None else sem_espera),
+                                 relogio=lambda: 0.0, **extra)
+
+
+def situacoes(con) -> dict:
+    return {l["chave_compra"]: l["situacao"] for l in con.execute("SELECT chave_compra, situacao FROM leitura_de_documentos_da_compra").fetchall()}
+
+
+@pytest.fixture
+def tres_compras(con, tmp_path):
+    for n in (1, 2, 3):
+        compra(con, n, numero=f"{n * 18}/2026")
+    portal = PortalDeDocumentos()
+    portal.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"), arquivo(9, 16, "Outros"), arquivo(3, ativo=False))
+    portal.corpo(1, 1, edital(tmp_path, 208, "e1"))
+    portal.corpo(1, 2, edital(tmp_path, None, "t1"))
+    portal.lista(2, arquivo(1))
+    portal.corpo(2, 1, edital(tmp_path, None, "e2"))
+    portal.lista(3)
+    return portal
+
+
+# ---------- a rodada, a prova na nuvem e a segunda rodada sem baixar nada ----------
+
+def test_a_primeira_rodada_acha_o_item_208_e_conta_as_compras_por_situacao(con, pedir, tres_compras):
+    r = rodar(pedir, tres_compras)
+    assert r["completo"] and r["compras_gravadas"] == 3 and r["arquivos_baixados"] == 3
+    assert situacoes(con) == {chave(1): "citou", chave(2): "nao_citou", chave(3): "sem_arquivo"}
+    # o tipo "Outros" e o arquivo inativo não entram: 3 arquivos pedidos e 3 listas
+    assert len(tres_compras.arquivos_pedidos()) == 3 and len(tres_compras.urls) == 6
+    contagem = pedir("documentos_da_compra.contar", {})
+    assert contagem["compras_por_situacao"] == {"citou": 1, "nao_citou": 1, "sem_arquivo": 1}
+    assert contagem["arquivos_por_situacao"] == {"citou": 1, "nao_citou": 2} and contagem["compras_que_citam"] == 1
+    achada = pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"]
+    assert [(c["chave_compra"], c["numero_da_compra"], c["itens"], c["id_pca"], c["classe_codigo"]) for c in achada] == [
+        (chave(1), "18/2026", [208], PLANO, "2992734560")]
+    assert pedir("documentos_da_compra.citacoes", {"item": 999})["citacoes"] == []
+
+
+def test_a_segunda_rodada_seguida_nao_faz_pedido_nenhum_ao_portal(con, pedir, tres_compras):
+    rodar(pedir, tres_compras)
+    antes = list(tres_compras.urls)
+    linhas = con.execute("SELECT chave_compra, lista_lida_em FROM leitura_de_documentos_da_compra ORDER BY 1").fetchall()
+    r = rodar(pedir, tres_compras)
+    assert tres_compras.urls == antes and r["pedidos"] == 0 and r["arquivos_baixados"] == 0 and r["completo"]
+    assert r["total_pendentes_no_inicio"] == 0
+    depois = con.execute("SELECT chave_compra, lista_lida_em FROM leitura_de_documentos_da_compra ORDER BY 1").fetchall()
+    assert [tuple(l) for l in linhas] == [tuple(l) for l in depois]
+
+
+def test_a_compra_que_o_portal_atualizou_pede_a_lista_de_novo_mas_nao_baixa_o_arquivo_ja_lido(con, pedir, tres_compras, tmp_path):
+    rodar(pedir, tres_compras)
+    compra(con, 1, atualizada="2026-12-17T09:00:00")
+    tres_compras.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"), arquivo(5, 7, "ETP"))
+    tres_compras.corpo(1, 5, edital(tmp_path, None, "etp"))
+    antes = len(tres_compras.urls)
+    r = rodar(pedir, tres_compras)
+    assert tres_compras.urls[antes:] == [URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=1) + "/arquivos", url_arquivo(CNPJ, 2026, 1, 5)]
+    assert r["arquivos_baixados"] == 1 and situacoes(con)[chave(1)] == "citou"
+
+
+# ---------- a retomada entre chamadas ----------
+
+def test_sem_tempo_a_chamada_para_entre_compras_e_a_seguinte_continua_sem_repetir(con, pedir, tres_compras):
+    primeira = rodar(pedir, tres_compras, prazo=PrazoDe(3))   # compra 1 (1) e os dois arquivos dela (2), e o tempo acaba
+    assert primeira["completo"] is False and primeira["compras_gravadas"] == 1
+    assert chave(2) in primeira["pendentes"] and chave(3) in primeira["pendentes"]
+    assert situacoes(con) == {chave(1): "citou"}
+    antes = len(tres_compras.urls)
+    segunda = rodar(pedir, tres_compras)
+    assert segunda["completo"] and segunda["compras_gravadas"] == 2
+    assert not any("/000001/" in u or "/1/arquivos" in u for u in tres_compras.urls[antes:])
+    assert pedir("documentos_da_compra.contar", {})["compras"] == 3
+
+
+def test_sem_tempo_no_meio_da_compra_ela_fica_pendente_e_o_arquivo_lido_nao_volta(con, pedir, tres_compras):
+    r = rodar(pedir, tres_compras, prazo=PrazoDe(2))   # compra 1 (1) e o primeiro arquivo (1), sem tempo para o segundo
+    assert r["completo"] is False and r["pendentes"][0] == chave(1)
+    assert situacoes(con)[chave(1)] == "pendente"
+    antes = len(tres_compras.arquivos_pedidos())
+    rodar(pedir, tres_compras)
+    baixados = tres_compras.arquivos_pedidos()[antes:]
+    assert url_arquivo(CNPJ, 2026, 1, 1) not in baixados and url_arquivo(CNPJ, 2026, 1, 2) in baixados
+    assert situacoes(con)[chave(1)] == "citou"
+
+
+def test_o_lote_menor_que_o_que_falta_diz_que_ficou_pela_metade(con, pedir, tres_compras):
+    r = rodar(pedir, tres_compras, limite_de_compras=2)
+    assert r["completo"] is False and r["compras_gravadas"] == 2 and r["total_pendentes_no_inicio"] == 3
+    assert rodar(pedir, tres_compras, limite_de_compras=2)["completo"]
+
+
+# ---------- o robô honesto ----------
+
+def test_o_robo_espera_tres_segundos_entre_pedidos_e_o_primeiro_vai_sem_espera(con, pedir, tres_compras):
+    esperas: list[float] = []
+    rodar(pedir, tres_compras, esperas=esperas)
+    assert esperas == [leitor.ESPERA_ENTRE_PEDIDOS_S] * (len(tres_compras.urls) - 1) and esperas[0] == 3.0
+
+
+def test_o_robo_se_identifica_como_o_resto_da_carga_sem_email_nem_contato(monkeypatch):
+    vistos = []
+
+    class Resposta:
+        status = 200
+        headers = {"Content-Length": "3"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return b"abc"
+
+    def abrir(pedido, timeout):
+        vistos.append((pedido, timeout))
+        return Resposta()
+
+    monkeypatch.setattr(urllib.request, "urlopen", abrir)
+    assert leitor.buscar_do_portal("https://exemplo.invalido/x", 100) == (200, b"abc", False)
+    pedido, tempo = vistos[0]
+    assert pedido.get_header("User-agent") == pncp.USER_AGENT == "carga-mapa/1.0" and tempo == leitor.LIMITE_DO_PEDIDO_S
+    assert not any(h.lower() in ("from", "x-contact") for h in pedido.headers) and "@" not in str(pedido.headers)
+
+
+def test_arquivo_com_tamanho_declarado_acima_do_teto_nem_e_lido(monkeypatch):
+    class Resposta:
+        status = 200
+        headers = {"Content-Length": str(leitor.MAXIMO_DO_ARQUIVO_BYTES + 1)}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            raise AssertionError("o corpo nao devia ser lido")
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda pedido, timeout: Resposta())
+    assert leitor.buscar_do_portal("https://exemplo.invalido/x", leitor.MAXIMO_DO_ARQUIVO_BYTES) == (200, b"", True)
+
+
+@pytest.mark.parametrize("codigo", [401, 403, 429, 451, 500, 503])
+def test_na_primeira_recusa_no_arquivo_a_leitura_para_sem_tentar_de_novo_e_guarda_o_que_leu(con, pedir, tres_compras, codigo):
+    tres_compras.corpo(1, 2, b"", codigo=codigo)
+    with pytest.raises(leitor.FonteRecusou, match=str(codigo)):
+        rodar(pedir, tres_compras)
+    assert tres_compras.urls.count(url_arquivo(CNPJ, 2026, 1, 2)) == 1
+    assert not any(f"/{n}/arquivos" in u for u in tres_compras.urls for n in (2, 3))
+    assert situacoes(con) == {chave(1): "pendente"}
+    assert con.execute("SELECT situacao FROM documento_da_compra WHERE sequencial_documento = 1").fetchone()[0] == "citou"
+
+
+def test_na_recusa_da_lista_a_leitura_para_antes_de_qualquer_outra_compra(con, pedir, tres_compras):
+    tres_compras.lista(1, codigo=429)
+    with pytest.raises(leitor.FonteRecusou, match="429"):
+        rodar(pedir, tres_compras)
+    assert len(tres_compras.urls) == 1 and situacoes(con) == {}
+
+
+def test_pagina_de_verificacao_no_lugar_do_arquivo_para_a_leitura(con, pedir, tres_compras):
+    tres_compras.corpo(1, 2, b"<!DOCTYPE html><html><div class='g-recaptcha'></div></html>")
+    with pytest.raises(leitor.FonteRecusou, match="captcha"):
+        rodar(pedir, tres_compras)
+    assert len(tres_compras.arquivos_pedidos()) == 2
+
+
+# ---------- as seis situações do arquivo ----------
+
+def test_arquivo_maior_que_o_teto_vira_grande_demais_sem_ser_lido_e_nao_volta(con, pedir, tres_compras, monkeypatch):
+    assert leitor.MAXIMO_DO_ARQUIVO_BYTES == 20 * 1024 * 1024
+    monkeypatch.setattr(leitor, "MAXIMO_DO_ARQUIVO_BYTES", 50)
+    r = rodar(pedir, tres_compras)
+    estado = {l["situacao"] for l in con.execute("SELECT situacao FROM documento_da_compra").fetchall()}
+    assert estado == {"grande_demais"} and r["arquivos_baixados"] == 0 and situacoes(con)[chave(1)] == "nao_lido"
+    assert rodar(pedir, tres_compras)["pedidos"] == 0
+
+
+def test_escaneado_formato_desconhecido_e_arquivo_quebrado(con, pedir, tmp_path, monkeypatch):
+    for n in (1, 2, 3):
+        compra(con, n)
+    portal = PortalDeDocumentos()
+    for n in (1, 2, 3):
+        portal.lista(n, arquivo(1))
+    portal.corpo(1, 1, b"GIF89a-uma-imagem")
+    portal.corpo(2, 1, b"%PDF-1.4 quebrado")
+    portal.corpo(3, 1, edital(tmp_path, None))
+    monkeypatch.setattr(leitor.regra, "_e_escaneado", lambda texto: "aquisicao" in texto)   # o texto do PDF de teste passa por "imagem"
+    rodar(pedir, portal)
+    assert situacoes(con) == {chave(1): "nao_lido", chave(2): "nao_lido", chave(3): "escaneado"}
+    motivos = {l["chave_compra"]: l["motivo"] for l in con.execute("SELECT chave_compra, motivo FROM documento_da_compra").fetchall()}
+    assert "nao abre" in motivos[chave(2)] and motivos[chave(1)] is None
+
+
+def test_arquivo_que_falhou_deixa_a_compra_em_erro_e_so_ele_volta_na_rodada_seguinte(con, pedir, tres_compras, tmp_path):
+    tres_compras.corpo(1, 2, b"", codigo=404)
+    rodar(pedir, tres_compras)
+    assert situacoes(con)[chave(1)] == "erro"
+    antes = len(tres_compras.arquivos_pedidos())
+    tres_compras.corpo(1, 2, edital(tmp_path, None, "refeito"))
+    rodar(pedir, tres_compras)
+    assert tres_compras.arquivos_pedidos()[antes:] == [url_arquivo(CNPJ, 2026, 1, 2)] and situacoes(con)[chave(1)] == "citou"
+
+
+def test_sem_edital_o_aviso_ou_o_ato_de_contratacao_direta_vale(con, pedir, tmp_path):
+    compra(con, 1)
+    portal = PortalDeDocumentos()
+    portal.lista(1, arquivo(1, 16, "Outros"), arquivo(2, 1, "Aviso de Contratação Direta"))
+    portal.corpo(1, 2, edital(tmp_path, 7))
+    rodar(pedir, portal)
+    assert portal.arquivos_pedidos() == [url_arquivo(CNPJ, 2026, 1, 2)] and situacoes(con)[chave(1)] == "citou"
+
+
+# ---------- privacidade ----------
+
+def test_so_a_citacao_fica_no_banco_sem_assinatura_nem_nome(con, pedir, tres_compras):
+    rodar(pedir, tres_compras)
+    tudo = json.dumps([[str(v) for v in l] for t in ("referencia_ao_plano_na_compra", "documento_da_compra", "leitura_de_documentos_da_compra")
+                       for l in con.execute(f"SELECT * FROM {t}").fetchall()])
+    assert "Pessoa Exemplo" not in tudo and "Assinado" not in tudo and "EDITAL" not in tudo and "aquisicao de material" not in tudo
+    assert "ID do item no PCA: 208" in tudo
+    colunas = {l[0] for l in con.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'documento_da_compra'").fetchall()}
+    assert not {"texto", "corpo", "conteudo"} & colunas
+
+
+# ---------- as operações do banco recusam o que não cabe ----------
+
+@pytest.mark.parametrize("op, argumentos", [
+    ("documentos_da_compra.pendentes", {"limite": 0}), ("documentos_da_compra.pendentes", {"limite": 501}),
+    ("documentos_da_compra.pendentes", {"outro": 1}), ("documentos_da_compra.contar", {"x": 1}), ("plano_anual.contar", {"x": 1}),
+    ("documentos_da_compra.citacoes", {"limite": 101}), ("documentos_da_compra.citacoes", {"item": 0}),
+    ("documentos_da_compra.gravar", {"chave_compra": "x"}),
+    ("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 0, "completa": "sim", "arquivos": []}),
+    ("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 1, "completa": True,
+                                     "arquivos": [{"sequencial_documento": 1, "situacao": "inventada"}]}),
+    ("documentos_da_compra.gravar", {"chave_compra": chave(99), "atualizada_no_portal_em": None, "arquivos_na_lista": 0, "completa": True, "arquivos": []}),
+])
+def test_operacoes_novas_recusam_pedido_fora_da_regra(con, op, argumentos):
+    compra(con, 1)
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, op, argumentos)
+
+
+def test_as_operacoes_novas_estao_na_lista_fechada_e_o_leitor_aceita_o_evento():
+    for op in ("documentos_da_compra.pendentes", "documentos_da_compra.gravar", "documentos_da_compra.contar",
+               "documentos_da_compra.citacoes", "plano_anual.contar"):
+        assert op in compras_banco.OPERACOES
+    assert "compras.documentos" in compras_leitor.OPERACOES
+    assert compras_leitor.CAMPOS["compras.documentos"] == {"hoje", "cnpj", "limite_de_compras"}
+
+
+def test_o_evento_do_leitor_valida_campos_e_roda_pela_porta_unica(con, pedir, tres_compras):
+    r = compras_leitor.rodar("compras.documentos", {"limite_de_compras": 5}, CLIENTE, pedir, prazo=SEM_LIMITE,
+                             buscar_documento=tres_compras, dormir=sem_espera)
+    assert r["compras_gravadas"] == 3
+    for ruim in ({"limite_de_compras": 0}, {"limite_de_compras": True}, {"cnpj": "00000000000000"}, {"refazer": True}):
+        with pytest.raises(ValueError):
+            compras_leitor.rodar("compras.documentos", ruim, CLIENTE, pedir, prazo=SEM_LIMITE, buscar_documento=tres_compras)
+
+
+# ---------- pacote 2: o código do grupo no plano ----------
+
+def test_o_item_do_portal_traz_o_codigo_do_grupo_alem_do_nome():
+    linha = plano_anual.linha_do_item({"numeroItem": 1, "grupoContratacaoCodigo": "928040-119/2026", "grupoContratacaoNome": "CAFE"})
+    assert linha["grupo_contratacao_codigo"] == "928040-119/2026" and linha["grupo_contratacao"] == "CAFE"
+
+
+def test_o_plano_entra_com_o_codigo_do_grupo_e_a_linha_ja_gravada_e_completada_sem_historico(con, pedir):
+    portal = Portal()
+    primeira = compras_leitor.ler_plano(pedir, cliente_do_portal(portal), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])["planos"][0]
+    assert primeira["novos"] == 580 and primeira["completados"] == 0
+    contagem = pedir("plano_anual.contar", {})
+    assert contagem["itens_ativos"] == 580 and contagem["com_codigo_do_grupo"] > 0
+    assert contagem["com_codigo_do_grupo"] + contagem["sem_codigo_do_grupo"] == 580
+    com = contagem["com_codigo_do_grupo"]
+    historico = con.execute("SELECT count(*) FROM mudanca_do_plano_anual").fetchone()[0]
+    with db.escrever(con):   # o estado de hoje na nuvem: 580 linhas sem o código
+        con.execute("UPDATE item_do_plano_anual SET grupo_contratacao_codigo = NULL")
+    assert pedir("plano_anual.contar", {})["com_codigo_do_grupo"] == 0
+    segunda = compras_leitor.ler_plano(pedir, cliente_do_portal(portal), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])["planos"][0]
+    assert segunda["completados"] == com and segunda["alterados"] == 0 and segunda["novos"] == 0 and not segunda["sem_mudanca"]
+    assert pedir("plano_anual.contar", {})["com_codigo_do_grupo"] == com
+    assert con.execute("SELECT count(*) FROM mudanca_do_plano_anual").fetchone()[0] == historico
+    terceira = compras_leitor.ler_plano(pedir, cliente_do_portal(portal), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])["planos"][0]
+    assert terceira["sem_mudanca"] is True and terceira["completados"] == 0
+
+
+def test_o_plano_sem_o_codigo_do_grupo_e_recusado_pela_funcao_do_banco(con):
+    portal = Portal()
+    plano = plano_anual.ler_plano(cliente_do_portal(portal), CNPJ, 2026, HOJE)[0]
+    dados = {"id_pca": plano.id_pca, "cnpj_orgao": plano.cnpj_orgao, "ano": plano.ano, "cabecalho": plano.cabecalho,
+             "itens": [{k: v for k, v in plano.itens[0].items() if k != "grupo_contratacao_codigo"}]}
+    with pytest.raises(EventoInvalido, match="grupo_contratacao_codigo"):
+        compras_banco.executar(con, "plano_anual.gravar", {"plano": dados})
+
+
+# ---------- a lista de arquivos que dá erro não trava o lote ----------
+
+def test_lista_que_da_404_e_gravada_como_erro_nao_trava_as_seguintes_e_so_volta_depois_da_espera(con, pedir, tres_compras):
+    tres_compras.lista(1, codigo=404)
+    r = rodar(pedir, tres_compras)
+    assert r["completo"] and r["listas_que_falharam"] == 1 and r["compras_gravadas"] == 2
+    assert situacoes(con) == {chave(1): "erro", chave(2): "nao_citou", chave(3): "sem_arquivo"}
+    assert con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s", (chave(1),)).fetchone()[0] == "HTTP 404"
+    antes = len(tres_compras.urls)
+    assert rodar(pedir, tres_compras)["pedidos"] == 0 and len(tres_compras.urls) == antes
+    com_espera_zero = rodar(pedir, tres_compras, espera_da_lista_dias=0)
+    assert com_espera_zero["pedidos"] == 1 and com_espera_zero["listas_que_falharam"] == 1
+
+
+def test_a_lista_que_volta_a_funcionar_limpa_o_motivo_e_a_espera_vem_da_configuracao(con, pedir, tres_compras, monkeypatch):
+    tres_compras.lista(1, codigo=404)
+    rodar(pedir, tres_compras)
+    tres_compras.lista(1, arquivo(1))
+    assert leitor.CHAVE_DA_ESPERA == "espera_da_lista_com_erro_dias"
+    cfg = compras_leitor.cliente_da_config(compras_leitor.config.carregar("compras"))
+    assert cfg[leitor.CHAVE_DA_ESPERA] == 7
+    rodar(pedir, tres_compras, espera_da_lista_dias=0)
+    assert con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s", (chave(1),)).fetchone()[0] is None
+
+
+def test_lista_com_erro_de_rede_tambem_e_gravada_sem_derrubar_o_lote(con, pedir, tres_compras):
+    import urllib.error
+
+    def buscar(url, maximo):
+        if url.endswith("/000001/2026/arquivos") or "/1/arquivos" in url:
+            raise urllib.error.URLError("sem rota")
+        return tres_compras(url, maximo)
+
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=buscar, dormir=sem_espera, relogio=lambda: 0.0)
+    assert r["listas_que_falharam"] == 1 and situacoes(con)[chave(1)] == "erro"
+    assert "URLError" in con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s", (chave(1),)).fetchone()[0]
+
+
+def test_citacao_que_a_releitura_nao_acha_mais_sai_por_update_e_nao_aparece(con, pedir, tres_compras):
+    rodar(pedir, tres_compras)
+    assert len(pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"]) == 1
+    pedir("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 1, "completa": True,
+                                          "arquivos": [{"sequencial_documento": 1, "situacao": "nao_citou", "referencias": []}]})
+    assert pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"] == []
+    assert pedir("documentos_da_compra.contar", {})["citacoes"] == 0
+    assert con.execute("SELECT count(*) FROM referencia_ao_plano_na_compra WHERE NOT vigente").fetchone()[0] == 1   # a linha continua, marcada
+    pedir("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 1, "completa": True,
+                                          "arquivos": [{"sequencial_documento": 1, "situacao": "citou", "referencias": [
+                                              {"id_pca": PLANO, "ano_do_plano": 2026, "itens": [208], "linha": "ID do item no PCA: 208"}]}]})
+    assert len(pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"]) == 1
+
+
+# ---------- com o papel restrito da nuvem (SELECT, INSERT e UPDATE, sem DELETE) ----------
+
+@pytest.fixture
+def como_compras_app(con):
+    """Troca a sessão do teste para um papel com os mesmos privilégios que a função de migração dá ao compras_app."""
+    from contato.lambdas import compras_migracao
+
+    papel = "teste_compras_app_" + db.agora_iso()[-14:-6].replace(":", "") + str(id(con) % 10000)
+    compras_migracao.conceder(con, "senha-de-teste", papel)
+    con.execute(f'SET ROLE "{papel}"')
+    yield papel
+    con.execute("RESET ROLE")
+    con.execute(f'DROP OWNED BY "{papel}"')
+    con.execute(f'DROP ROLE "{papel}"')
+
+
+def test_o_papel_restrito_nao_tem_delete_e_a_gravacao_dos_documentos_funciona_com_ele(con, pedir, tres_compras, como_compras_app):
+    import psycopg
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        con.execute("DELETE FROM referencia_ao_plano_na_compra")
+    r = rodar(pedir, tres_compras)
+    assert r["completo"] and r["compras_gravadas"] == 3
+    assert rodar(pedir, tres_compras)["pedidos"] == 0
+    pedir("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 1, "completa": True,
+                                          "arquivos": [{"sequencial_documento": 1, "situacao": "citou", "referencias": [
+                                              {"id_pca": PLANO, "itens": [208], "linha": "x"}, {"id_pca": PLANO, "itens": [209], "linha": "y"}]}]})
+    pedir("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 1, "completa": True,
+                                          "arquivos": [{"sequencial_documento": 1, "situacao": "citou", "referencias": [
+                                              {"id_pca": PLANO, "itens": [208], "linha": "x"}]}]})
+    assert [c["itens"] for c in pedir("documentos_da_compra.citacoes", {})["citacoes"]] == [[208]]
+    pedir("documentos_da_compra.contar", {})
+    pedir("documentos_da_compra.pendentes", {"limite": 5, "espera_dias": 7})
+    pedir("plano_anual.contar", {})
+
+
+def test_o_papel_restrito_grava_o_plano_completa_a_linha_e_copia_contrato(con, pedir, como_compras_app):
+    portal = Portal()
+    primeira = compras_leitor.ler_plano(pedir, cliente_do_portal(portal), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])["planos"][0]
+    assert primeira["novos"] == 580
+    con.execute("RESET ROLE")
+    con.execute("UPDATE item_do_plano_anual SET grupo_contratacao_codigo = NULL")
+    con.execute(f'SET ROLE "{como_compras_app}"')
+    segunda = compras_leitor.ler_plano(pedir, cliente_do_portal(portal), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])["planos"][0]
+    assert segunda["completados"] > 0
+    contrato = {"fonte": "tce_mg", "chave_origem": "1", "cnpj_orgao": CNPJ, "chave_compra": chave(1), "valor_final": 1.0}
+    from contato import compras_contratos
+    campos = {c: contrato.get(c) for c in compras_contratos.CAMPOS_LIDOS}
+    assert compras_banco.executar(con, "contratos_do_cliente.gravar", {"contratos": [campos], "ligacoes": []})["contratos_novos"] == 1
+    assert compras_banco.executar(con, "contratos_do_cliente.contar", {})["com_chave_da_compra"] == 1
+
+
+# ---------- o urllib de verdade, contra um servidor local ----------
+
+URLOPEN_DE_VERDADE = urllib.request.urlopen
+
+
+@pytest.fixture
+def servidor_local(monkeypatch):
+    import http.server
+    import threading
+
+    monkeypatch.setattr(urllib.request, "urlopen", URLOPEN_DE_VERDADE)
+    pedidos: list[str] = []
+
+    class Manejador(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_GET(self):
+            pedidos.append(self.path)
+            if self.path == "/ok":
+                corpo = b"abc"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(corpo)))
+                self.end_headers()
+                self.wfile.write(corpo)
+            elif self.path == "/declarado":
+                self.send_response(200)
+                self.send_header("Content-Length", str(leitor.MAXIMO_DO_ARQUIVO_BYTES + 1))
+                self.end_headers()
+            elif self.path == "/sem-tamanho":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"x" * 500)
+            elif self.path == "/a%C3%A7%C3%A3o/edital%20n%C2%BA1.pdf":
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+            else:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Manejador)
+    fio = threading.Thread(target=servidor.serve_forever, daemon=True)
+    fio.start()
+    yield f"http://127.0.0.1:{servidor.server_address[1]}", pedidos
+    servidor.shutdown()
+    servidor.server_close()
+    fio.join(5)
+
+
+def test_a_busca_de_verdade_cobre_200_404_tamanho_declarado_corpo_sem_tamanho_e_caminho_com_acento(servidor_local):
+    base, pedidos = servidor_local
+    assert leitor.buscar_do_portal(base + "/ok", 100) == (200, b"abc", False)
+    assert leitor.buscar_do_portal(base + "/nao-existe", 100) == (404, b"", False)
+    assert leitor.buscar_do_portal(base + "/declarado", leitor.MAXIMO_DO_ARQUIVO_BYTES) == (200, b"", True)
+    codigo, corpo, grande = leitor.buscar_do_portal(base + "/sem-tamanho", 100)
+    assert (codigo, len(corpo), grande) == (200, 100, True)
+    assert leitor.buscar_do_portal(base + "/ação/edital nº1.pdf", 100) == (200, b"ok", False)
+    assert pedidos[-1] == "/a%C3%A7%C3%A3o/edital%20n%C2%BA1.pdf"

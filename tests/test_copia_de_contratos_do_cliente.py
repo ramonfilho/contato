@@ -32,7 +32,7 @@ def captacao(banco_url, monkeypatch):
 
 @pytest.fixture()
 def pasta_do_piloto(tmp_path):
-    """A 0001 do piloto e a 0006 renomeada para 0002, para a numeração fechar sem as migrações das outras peças."""
+    """A 0001 do piloto, a 0006 renomeada para 0002 e a coluna da chave da compra (0009) como 0003, para a numeração fechar sem as migrações das outras peças."""
     origem = RAIZ / "contato" / "migracoes_compras"
     pasta = tmp_path / "migracoes_compras"
     pasta.mkdir()
@@ -40,6 +40,7 @@ def pasta_do_piloto(tmp_path):
         shutil.copy(arquivo, pasta / arquivo.name)
     for arquivo in origem.glob("0006_*.sql"):
         shutil.copy(arquivo, pasta / arquivo.name.replace("0006_", "0002_"))
+    (pasta / "0003_chave_da_compra.sql").write_text("ALTER TABLE contrato_do_cliente ADD COLUMN chave_da_compra TEXT;\n", encoding="utf-8")  # a parte da 0009 que este arquivo usa
     return pasta
 
 
@@ -480,7 +481,7 @@ def test_a_leitura_da_rotina_anda_de_50_em_50(captacao, piloto):
 def test_a_contagem_do_piloto_diz_total_absorvidos_e_secretaria(captacao, piloto):
     assert compras_banco.executar(piloto, "contratos_do_cliente.contar", {}) == {
         "contratos": 0, "absorvidos": 0, "sem_duplicado": 0, "com_secretaria": 0, "sem_duplicado_com_secretaria": 0,
-        "copias": 0}
+        "com_chave_da_compra": 0, "copias": 0}
     contrato(captacao, A, "1", unidade="Saude")
     contrato(captacao, A, "2", unidade=None, codigo=None)
     contrato(captacao, B, "x1", unidade=None, codigo=None)
@@ -536,3 +537,37 @@ def test_a_funcao_de_fora_devolve_o_resultado_ou_levanta_o_erro(monkeypatch):
 
 def test_a_configuracao_diz_qual_e_a_funcao_do_banco_do_piloto():
     assert config.carregar("compras").dados["piloto"]["funcao_do_banco"] == "carga-mapa-compras-banco"
+
+
+# ---------- pacote 2 do item 9: a chave da compra que deu origem ao contrato ----------
+
+def _com_chave_da_compra(captacao, fonte, chave_do_contrato, chave_da_compra):
+    with db.escrever(captacao):
+        captacao.execute("UPDATE publicacao SET chave_compra = %s WHERE fonte = %s AND chave_origem = %s",
+                         (chave_da_compra, fonte, chave_do_contrato))
+
+
+def test_a_chave_da_compra_do_contrato_da_captacao_chega_ao_piloto(captacao, piloto):
+    contrato(captacao, A, "1")
+    contrato(captacao, A, "2")
+    _com_chave_da_compra(captacao, A, "1", "18715508000131-1-000123/2026")
+    assert "chave_compra" in contratos_do_cliente.COLUNAS_DO_CONTRATO
+    lidos, ligacoes = compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE)
+    assert {l["chave_origem"]: l["chave_compra"] for l in lidos} == {"1": "18715508000131-1-000123/2026", "2": None}
+    compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
+    gravadas = {l["chave_origem"]: l["chave_da_compra"] for l in piloto.execute("SELECT chave_origem, chave_da_compra FROM contrato_do_cliente").fetchall()}
+    assert gravadas == {"1": "18715508000131-1-000123/2026", "2": None}
+    assert compras_banco.executar(piloto, "contratos_do_cliente.contar", {})["com_chave_da_compra"] == 1
+    de_novo = compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
+    assert de_novo["contratos_novos"] == 0 and de_novo["contratos_mudados"] == 0
+
+
+def test_a_chave_da_compra_de_uma_copia_vale_para_o_contrato_unido(captacao, piloto):
+    contrato(captacao, A, "1")
+    contrato(captacao, B, "x1")
+    ligar(captacao, A, "1", B, "x1")
+    _com_chave_da_compra(captacao, B, "x1", "18715508000131-1-000777/2026")
+    lidos, ligacoes = compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE)
+    compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
+    linha = piloto.execute("SELECT chave_da_compra FROM contrato_do_cliente WHERE absorvido_por_fonte IS NULL").fetchall()
+    assert [l["chave_da_compra"] for l in linha] == ["18715508000131-1-000777/2026"]

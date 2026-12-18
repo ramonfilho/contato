@@ -36,7 +36,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
    Devolve as contagens e a lista de nomes que o cadastro não tem.
-11- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
+   (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. documentos_da_compra.gravar
+   recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
+   situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
+   situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
+   plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
+12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
@@ -47,14 +53,17 @@ from collections.abc import Callable
 
 import datetime as dt
 
-from contato import acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, secretaria_do_plano
+from contato import (acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
+                     secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
-             "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "rotinas")
+             "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
+             "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -155,7 +164,7 @@ def plano_anual_gravar(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
     r = banco_do_piloto.gravar_plano(con, plano)
     return {"id_pca": r.id_pca, "ano": r.ano, "itens_lidos": r.itens_lidos, "valor_total": r.valor_total,
-            "novos": r.novos, "alterados": r.alterados, "retirados": r.retirados, "sem_mudanca": r.sem_mudanca}
+            "novos": r.novos, "alterados": r.alterados, "retirados": r.retirados, "completados": r.completados, "sem_mudanca": r.sem_mudanca}
 
 
 def plano_anual_conferidos(con: db.Conexao, argumentos: dict) -> dict:
@@ -202,6 +211,51 @@ def secretaria_do_plano_gravar(con: db.Conexao, argumentos: dict) -> dict:
                                           linhas=secretaria_do_plano.linhas_de_dicionarios(argumentos["linhas"]))
     except secretaria_do_plano.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
+
+
+def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
+    limite = argumentos.get("limite", padrao)
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= maximo:
+        raise EventoInvalido(f"limite tem de ser um inteiro de 1 a {maximo}")
+    return limite
+
+
+def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
+    if not set(argumentos) <= {"limite", "cnpj", "espera_dias"}:
+        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj e espera_dias")
+    cnpj = argumentos.get("cnpj")
+    if cnpj is not None:
+        _texto(argumentos, "cnpj")
+    espera = argumentos.get("espera_dias", documentos_da_compra.ESPERA_PADRAO_DA_LISTA_DIAS)
+    if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
+        raise EventoInvalido("espera_dias tem de ser um inteiro de 0 a 365")
+    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera)
+
+
+def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    obrigatorios = {"chave_compra", "atualizada_no_portal_em", "arquivos_na_lista", "completa", "arquivos"}
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"lista_falhou"}:
+        raise EventoInvalido("documentos_da_compra.gravar recebe so chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e, se a lista falhou, lista_falhou")
+    if not isinstance(argumentos["completa"], bool):
+        raise EventoInvalido("completa tem de ser verdadeiro ou falso")
+    try:
+        return documentos_da_compra.gravar(con, chave_compra=argumentos["chave_compra"], atualizada_no_portal_em=argumentos["atualizada_no_portal_em"],
+                                           arquivos_na_lista=argumentos["arquivos_na_lista"], completa=argumentos["completa"],
+                                           arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"))
+    except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def documentos_citacoes(con: db.Conexao, argumentos: dict) -> dict:
+    if not set(argumentos) <= {"item", "id_pca", "limite"}:
+        raise EventoInvalido("documentos_da_compra.citacoes recebe so item, id_pca e limite")
+    item = argumentos.get("item")
+    if item is not None:
+        _inteiro(argumentos, "item", 1)
+    id_pca = argumentos.get("id_pca")
+    if id_pca is not None:
+        _texto(argumentos, "id_pca")
+    return documentos_da_compra.citacoes(con, item=item, id_pca=id_pca, limite=_limite(argumentos, documentos_da_compra.LIMITE_DAS_CITACOES, 20))
 
 
 def rotinas(con: db.Conexao) -> dict:
@@ -275,6 +329,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return compras_do_orgao_estado(con, argumentos)
     if op == "compras_do_orgao.gravar_pagina":
         return compras_do_orgao_gravar_pagina(con, argumentos)
+    if op == "documentos_da_compra.pendentes":
+        return documentos_pendentes(con, argumentos)
+    if op == "documentos_da_compra.gravar":
+        return documentos_gravar(con, argumentos)
+    if op == "documentos_da_compra.contar":
+        _sem_argumentos(op, argumentos)
+        return documentos_da_compra.contar(con)
+    if op == "documentos_da_compra.citacoes":
+        return documentos_citacoes(con, argumentos)
+    if op == "plano_anual.contar":
+        _sem_argumentos(op, argumentos)
+        return banco_do_piloto.contar_plano(con)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)

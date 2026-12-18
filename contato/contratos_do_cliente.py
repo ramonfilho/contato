@@ -32,7 +32,7 @@ COLUNAS_DO_CONTRATO = (
     "fonte", "chave_origem", "cnpj_orgao", "orgao", "unidade_codigo", "unidade", "objeto", "valor_final",
     "fornecedor_cnpj", "fornecedor", "assinada_em", "vigencia_inicio", "vigencia_fim", "conferida_em",
     "fim_da_vigencia_no_contrato", "fim_da_vigencia_nos_aditivos", "aditivos", "rescindido", "rescindido_em", "tipo",
-    "situacao", "cancelada", "link_fonte", "link_origem", "atualizado_em",
+    "situacao", "cancelada", "link_fonte", "link_origem", "atualizado_em", "chave_compra",
 )
 # O contrato é do cliente quando o órgão está na lista de CNPJs, ou quando veio sem CNPJ de órgão e a cidade é a dele.
 DO_CLIENTE = "(p.cnpj_orgao = ANY(%(cnpjs)s::text[]) OR (p.cnpj_orgao IS NULL AND p.ibge = %(ibge)s::text))"

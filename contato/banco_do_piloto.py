@@ -31,7 +31,8 @@ from contato.plano_anual import PlanoLido
 CAMPOS_QUE_MUDAM = ("unidade_requisitante", "descricao", "codigo_item", "categoria", "classe_codigo", "classe_nome",
                     "grupo_contratacao", "quantidade", "unidade_de_fornecimento", "valor_unitario", "valor_total",
                     "data_desejada")
-COLUNAS_ITEM = ("numero_item", *CAMPOS_QUE_MUDAM, "incluido_em", "atualizado_no_portal_em")
+# O código do grupo (pacote 2, 18/12/2026) não está em CAMPOS_QUE_MUDAM: completar as 580 linhas já lidas não é mudança do órgão.
+COLUNAS_ITEM = ("numero_item", *CAMPOS_QUE_MUDAM, "grupo_contratacao_codigo", "incluido_em", "atualizado_no_portal_em")
 COLUNAS_COMPRA = ("chave_origem", "cnpj_orgao", "orgao", "unidade_codigo", "unidade", "ano_da_compra", "numero_da_compra",
                   "processo", "modalidade", "modalidade_nome", "modo_disputa", "amparo_legal", "registro_preco", "objeto",
                   "valor_estimado", "valor_final", "situacao", "cancelada", "publicada_em", "atualizada_no_portal_em",
@@ -47,10 +48,11 @@ class ResultadoDoPlano:
     novos: int = 0
     alterados: int = 0
     retirados: int = 0
+    completados: int = 0   # linha que só ganhou o código do grupo, sem mudar nada do que o órgão publicou
 
     @property
     def sem_mudanca(self) -> bool:
-        return not (self.novos or self.alterados or self.retirados)
+        return not (self.novos or self.alterados or self.retirados or self.completados)
 
 
 @dataclass
@@ -103,6 +105,9 @@ def gravar_plano(con: db.Conexao, plano: PlanoLido, agora: str | None = None) ->
             elif antes["retirado_em"] is not None or _mudou(antes, item):
                 resultado.alterados += 1
                 _historico(con, plano.id_pca, numero, "alterado", antes, item, agora)
+            if antes is not None and antes["retirado_em"] is None and not _mudou(antes, item) and \
+                    antes["grupo_contratacao_codigo"] != item["grupo_contratacao_codigo"]:
+                resultado.completados += 1
             if antes is None or antes["retirado_em"] is not None or any(antes[c] != item[c] for c in COLUNAS_ITEM):
                 _gravar_item(con, plano, item, agora)  # item igual ao que o banco tem não é regravado (a segunda rodada não muda linha)
         for numero, antes in existentes.items():
@@ -265,3 +270,12 @@ def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim
             "atualizada_em = EXCLUDED.atualizada_em",
             (cnpj, ano, modalidade, ciclo, proxima, recebidos, total_na_fonte, concluida_em, agora))
     return resposta
+
+
+def contar_plano(con: db.Conexao) -> dict:
+    """Só lê: quantos planos e quantas linhas ativas o banco tem, e quantas dessas linhas já trazem o código do grupo."""
+    l = con.execute(
+        "SELECT COUNT(*) AS itens, COUNT(*) FILTER (WHERE grupo_contratacao_codigo IS NOT NULL AND grupo_contratacao_codigo <> '') "
+        "AS com_codigo_do_grupo, COUNT(DISTINCT id_pca) AS planos FROM item_do_plano_anual WHERE retirado_em IS NULL").fetchone()
+    itens, com = int(l["itens"]), int(l["com_codigo_do_grupo"])
+    return {"planos": int(l["planos"]), "itens_ativos": itens, "com_codigo_do_grupo": com, "sem_codigo_do_grupo": itens - com}
