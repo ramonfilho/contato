@@ -1,0 +1,413 @@
+"""A aparência da tela do piloto: o HTML de cada página (casca, login, painel, detalhe, busca, estados).
+
+Entrada: o que a rota já decidiu (cascata do usuário, itens já filtrados e ordenados, o estado dos filtros).
+Processamento: monta HTML com as classes do pacote @govbr-ds/core 3.7.0 (botão, campo, tabela, etiqueta, aviso, paginação,
+trilha) e as folhas `tema-bring.css` (só variáveis) e `tela.css` (leiaute e movimento). Nenhum estilo na linha e nenhum script
+na linha, porque a política de conteúdo só aceita arquivos do próprio site (`/static/`).
+Saída: texto HTML. Tudo o que vem de fora passa por `_e`.
+"""
+from __future__ import annotations
+
+import html
+from decimal import Decimal
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from contato import tela_exemplo as ex
+
+VERSAO_ESTATICA = "1"
+SISTEMAS_PRONTOS = {"plano-anual": "Plano anual"}
+CUSTO_IA = "custo-ia"  # só para o perfil central; não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
+CORRENTE = ' aria-current="page"'
+SITUACAO_ROTULO = {k: v[0] for k, v in ex.SITUACOES.items()}
+
+_ICONES = {
+    "check": '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 9.5"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "alert": '<path d="M12 3.5 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+    "x": '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+    "calendar": '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4m8-4v4"/>',
+    "search": '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    "download": '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M4.5 19.5h15"/>',
+    "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "logout": '<path d="M14 4.5H6.5v15H14M10 12h10m-3.5-3.5L20 12l-3.5 3.5"/>',
+    "chevron": '<path d="m9 6 6 6-6 6"/>',
+    "back": '<path d="M19 12H5m6-6-6 6 6 6"/>',
+    "external": '<path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v5.5H4.5V7H10"/>',
+    "lock": '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+    "list": '<path d="M8 7h12M8 12h12M8 17h12M4 7h.1M4 12h.1M4 17h.1"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.1"/>',
+    "inbox": '<path d="M3.5 13.5 6 5.5h12l2.5 8v5h-17zM3.5 13.5H9a3 3 0 0 0 6 0h5.5"/>',
+    "refresh": '<path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4.5v4h-4"/>',
+    "sort": '<path d="M8 5v14m0 0-3-3m3 3 3-3M16 19V5m0 0-3 3m3-3 3 3"/>',
+}
+
+
+def _e(texto: Any) -> str:
+    return html.escape(str(texto if texto is not None else ""), quote=True)
+
+
+def icone(nome: str, classe: str = "ic") -> str:
+    return (f'<svg class="{classe}" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{_ICONES[nome]}</svg>')
+
+
+def reais(valor: Decimal) -> str:
+    inteiro, _, centavos = f"{valor:,.2f}".partition(".")
+    return f"R$ {inteiro.replace(',', '.')},{centavos}"
+
+
+def data_br(d) -> str:
+    return d.strftime("%d/%m/%Y")
+
+
+def numero_br(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+def estatico(base: str, nome: str) -> str:
+    return f"{_e(base)}/static/{nome}?v={VERSAO_ESTATICA}"
+
+
+def consulta(parametros: dict, **troca) -> str:
+    """A string de consulta (`?a=1&b=2`) com os parâmetros que têm valor, na ordem fixa, trocando os pedidos."""
+    mistura = {**parametros, **troca}
+    ordem = ("ano", "secretaria", "situacao", "vmin", "vmax", "q", "ordem", "dir", "pagina")
+    pares = [(k, str(mistura[k])) for k in ordem if mistura.get(k) not in (None, "")]
+    return "?" + urlencode(pares) if pares else ""
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A casca das páginas.
+
+def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> str:
+    return ('<!DOCTYPE html>\n<html lang="pt-BR">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="robots" content="noindex">\n'
+            f'<title>{_e(titulo)} | Bring Data</title>\n'
+            f'<link rel="preload" href="{estatico(base, "sora-400-latin.woff2")}" as="font" type="font/woff2" crossorigin>\n'
+            f'<link rel="stylesheet" href="{estatico(base, "govbr.css")}">\n'
+            f'<link rel="stylesheet" href="{estatico(base, "tema-bring.css")}">\n'
+            f'<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n'
+            f'<script src="{estatico(base, "tela.js")}" defer></script>\n</head>\n')
+
+
+def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo: str = "", migalhas: list | None = None,
+                     busca: str = "", exemplo: bool = False) -> str:
+    u, c = cascata["usuario"], cascata
+    central = u["papel"] == "central"
+    etiqueta = c["setor"]["nome"] if central else (c["secretarias"][0]["nome"] if c["secretarias"] else "Secretaria")
+    itens = "".join(
+        f'<li><a href="{_e(base)}/{_e(s["slug"])}"{CORRENTE if s["slug"] == ativo else ""}>{icone("list")}'
+        f'<span>{_e(SISTEMAS_PRONTOS[s["slug"]])}</span></a></li>'
+        for s in c["sistemas"] if s["slug"] in SISTEMAS_PRONTOS)
+    if central:
+        itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
+    trilha = ""
+    if migalhas:
+        partes = []
+        for k, (rotulo, destino) in enumerate(migalhas):
+            ultimo = k == len(migalhas) - 1
+            sep = icone("chevron", "ic sep") if k else ""
+            partes.append(f'<li>{sep}<span aria-current="page">{_e(rotulo)}</span></li>' if ultimo or not destino
+                          else f'<li>{sep}<a href="{_e(destino)}">{_e(rotulo)}</a></li>')
+        trilha = f'<nav class="trilha" aria-label="Trilha"><ol>{"".join(partes)}</ol></nav>'
+    aviso = (f'<div class="faixa-exemplo" role="note">{icone("info")}<span>Dados de exemplo, inventados para mostrar a tela. '
+             'Nenhum número aqui é do município.</span></div>' if exemplo else "")
+    return (cabecalho_da_pagina(titulo, base) +
+            '<body class="app">\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
+            '<header class="topo">\n'
+            f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
+            '<span class="sr-only">Menu</span></button>\n'
+            f'<a class="logo" href="{_e(base)}/"><img src="{_e(base)}/static/logo-branca-bring.svg" alt="Bring Data" width="79" height="26"></a>\n'
+            f'<span class="orgao">{_e(c["prefeitura"]["nome"])}</span>\n'
+            f'<form class="busca-geral" role="search" method="get" action="{_e(base)}/busca">'
+            f'<label class="sr-only" for="busca-geral">Buscar em tudo que você pode ver</label>'
+            f'<input id="busca-geral" name="q" type="search" placeholder="Buscar" value="{_e(busca)}" maxlength="80" autocomplete="off">'
+            f'<button type="submit" class="br-button circle" aria-label="Buscar">{icone("search")}</button></form>\n'
+            f'<div class="usuario"><span class="nome">{_e(u["nome"])}</span><span class="etiqueta-perfil">{_e(etiqueta)}</span>\n'
+            f'<form method="post" action="{_e(base)}/sair"><button class="br-button secondary small sair" type="submit">{icone("logout")}'
+            '<span>Sair</span></button></form></div>\n</header>\n'
+            '<div class="corpo">\n'
+            f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
+            f'<ul>{itens}</ul>\n</nav>\n<div class="veu" hidden></div>\n'
+            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{corpo}\n</main>\n</div>\n'
+            '<div class="avisos" role="status" aria-live="polite"></div>\n</body>\n</html>\n')
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Páginas sem casca: login e erro.
+
+def pagina_de_entrada(base: str, aviso: str | None = None) -> str:
+    erro = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+            f'<span class="message-title">{_e(aviso)}</span></div></div>' if aviso else "")
+    return (cabecalho_da_pagina("Entrar", base) +
+            '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
+            '<main id="conteudo" class="cartao-entrada">\n'
+            f'<img class="logo-entrada" src="{_e(base)}/static/logo-azul-escura-bring.svg" alt="Bring Data" width="133" height="44">\n'
+            f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar">\n'
+            '<div class="br-input"><label for="email">E-mail</label>'
+            '<input id="email" name="email" type="email" autocomplete="username" required></div>\n'
+            '<div class="br-input"><label for="senha">Senha</label>'
+            '<input id="senha" name="senha" type="password" autocomplete="current-password" required></div>\n'
+            '<button class="br-button primary block" type="submit">Entrar</button>\n</form>\n'
+            f'<a class="esqueci" href="{_e(base)}/esqueci-a-senha">Esqueci a senha</a>\n</main>\n</body>\n</html>\n')
+
+
+def pagina_esqueci(base: str) -> str:
+    return (cabecalho_da_pagina("Esqueci a senha", base) +
+            '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
+            '<main id="conteudo" class="cartao-entrada">\n'
+            f'<img class="logo-entrada" src="{_e(base)}/static/logo-azul-escura-bring.svg" alt="Bring Data" width="133" height="44">\n'
+            '<h1>Esqueci a senha</h1>\n<p>A senha é trocada pela equipe da Bring Data que acompanha o piloto. '
+            'Peça a troca a quem cadastrou o seu acesso.</p>\n'
+            f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n</main>\n</body>\n</html>\n')
+
+
+def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = None) -> str:
+    corpo = (f'<section class="vazio" aria-labelledby="h-erro">{icone("alert", "ic grande")}<h1 id="h-erro">{_e(titulo)}</h1>'
+             f'<p>{_e(texto)}</p><a class="br-button primary" href="{_e(base)}/">Voltar ao início</a></section>')
+    if cascata:
+        return pagina_com_casca(titulo, corpo, base=base, cascata=cascata)
+    return (cabecalho_da_pagina(titulo, base) + f'<body class="entrada">\n<main id="conteudo" class="cartao-entrada">{corpo}</main>\n'
+            '</body>\n</html>\n')
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Início (a cascata).
+
+def pagina_inicial(c: dict, base: str) -> str:
+    prontos = [s for s in c["sistemas"] if s["slug"] in SISTEMAS_PRONTOS]
+    cartoes = "".join(
+        f'<a class="br-card sistema" href="{_e(base)}/{_e(s["slug"])}"><div class="card-content"><h2>{_e(SISTEMAS_PRONTOS[s["slug"]])}</h2>'
+        f'<p>{_e(s["descricao"])}</p></div><span class="ir">Abrir{icone("chevron")}</span></a>' for s in prontos)
+    secretarias = "".join(f"<li>{_e(s['nome'])}</li>" for s in c["secretarias"])
+    rotulo = "Secretarias" if len(c["secretarias"]) != 1 else "Secretaria"
+    corpo = (f'<h1>{_e(c["setor"]["nome"])}</h1>\n<p class="sub">{_e(c["prefeitura"]["nome"])}</p>\n'
+             f'<section aria-labelledby="h-sis"><h2 id="h-sis" class="sr-only">Sistemas</h2><div class="grade-sistemas">{cartoes}</div></section>\n'
+             f'<section aria-labelledby="h-sec"><h2 id="h-sec" class="h-mini">{rotulo}</h2><ul class="lista-simples">{secretarias}</ul></section>')
+    return pagina_com_casca(c["setor"]["nome"], corpo, base=base, cascata=c,
+                            migalhas=[(c["prefeitura"]["nome"], None), (c["setor"]["nome"], None)])
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Painel do plano anual.
+
+def etiqueta_situacao(codigo: str) -> str:
+    rotulo, classe, ic = ex.SITUACOES[codigo]
+    return f'<span class="br-tag sit {classe}">{icone(ic, "ic mini")}<span>{_e(rotulo)}</span></span>'
+
+
+def _campo_select(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str, travado: bool = False) -> str:
+    itens = "".join(f'<option value="{_e(v)}"{" selected" if v == atual else ""}>{_e(t)}</option>' for v, t in opcoes)
+    extra = f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p>' if travado else ""
+    return (f'<div class="br-input campo-select"><label for="{id_}">{_e(rotulo)}</label>'
+            f'<select id="{id_}" name="{nome}"{" disabled" if travado else ""}>{itens}</select>{extra}</div>')
+
+
+def cartoes_de_resumo(r: dict, central: bool) -> str:
+    situ = "".join(f'<li>{etiqueta_situacao(k)}<span class="n">{numero_br(r["por_situacao"][k])}</span></li>' for k in ex.SITUACOES)
+    sec = (f'<div class="resumo"><p class="rotulo">Secretarias</p><p class="grande" data-count="{r["secretarias"]}">{r["secretarias"]}</p></div>'
+           if central else "")
+    return ('<section class="resumos" aria-label="Resumo do que está filtrado">'
+            f'<div class="resumo"><p class="rotulo">Itens</p><p class="grande" data-count="{r["itens"]}">{numero_br(r["itens"])}</p></div>'
+            f'<div class="resumo"><p class="rotulo">Valor total</p><p class="grande valor" data-moeda="{int(r["valor"] * 100)}">{reais(r["valor"])}</p></div>'
+            f'<div class="resumo situacoes"><p class="rotulo">Itens por situação</p><ul>{situ}</ul></div>{sec}</section>')
+
+
+def _cabecalho_da_coluna(rotulo: str, chave: str, p: dict, base: str, classe: str = "") -> str:
+    ativa = p.get("ordem") == chave
+    decresc = p.get("dir") == "desc"
+    proximo = "desc" if ativa and not decresc else "asc"
+    aria = (' aria-sort="descending"' if decresc else ' aria-sort="ascending"') if ativa else ""
+    seta = f' <span class="seta">{icone("sort", "ic mini")}</span>'
+    return (f'<th scope="col" class="{classe}"{aria}><a href="{_e(base)}/plano-anual{_e(consulta(p, ordem=chave, dir=proximo, pagina=""))}"'
+            f' data-carrega>{_e(rotulo)}{seta}</a></th>')
+
+
+def tabela(itens_da_pagina: list, p: dict, base: str, central: bool) -> str:
+    cab = ("<tr>" + _cabecalho_da_coluna("Objeto", "objeto", p, base) +
+           (_cabecalho_da_coluna("Secretaria", "secretaria", p, base) if central else "") +
+           _cabecalho_da_coluna("Valor (R$)", "valor", p, base, "num") + _cabecalho_da_coluna("Situação", "situacao", p, base) +
+           _cabecalho_da_coluna("Data prevista", "data", p, base) + '<th scope="col">Fonte</th></tr>')
+    linhas, cartoes = [], []
+    for k, i in enumerate(itens_da_pagina):
+        voltar = quote(consulta(p, pagina=p.get("pagina") or ""), safe="")
+        detalhe = f'{_e(base)}/plano-anual/{i.id}?v={voltar}'
+        fonte = f'<a href="{_e(i.fonte_url)}" rel="noopener" target="_blank">Ver no portal federal{icone("external", "ic mini")}</a>'
+        linhas.append(f'<tr data-i="{k}"><td class="objeto"><a href="{detalhe}">{_e(i.objeto)}</a></td>' +
+                      (f"<td>{_e(i.secretaria)}</td>" if central else "") +
+                      f'<td class="num">{reais(i.valor)}</td><td>{etiqueta_situacao(i.situacao)}</td><td>{data_br(i.data_prevista)}</td>'
+                      f'<td>{fonte}</td></tr>')
+        cartoes.append(f'<li class="br-card item"><a class="titulo" href="{detalhe}">{_e(i.objeto)}</a>'
+                       + (f'<p class="sec">{_e(i.secretaria)}</p>' if central else "") +
+                       f'<p class="valor">{reais(i.valor)}</p><p>{etiqueta_situacao(i.situacao)}</p>'
+                       f'<p class="data">Previsto para {data_br(i.data_prevista)}</p>{fonte}</li>')
+    corpo_t = "".join(linhas)
+    return ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela do plano anual">'
+            f'<table><caption>Itens do plano anual de contratações</caption><thead>{cab}</thead><tbody>{corpo_t}</tbody></table></div></div>'
+            f'<ul class="cartoes-celular">{"".join(cartoes)}</ul>')
+
+
+def paginacao(total: int, pagina: int, p: dict, base: str) -> str:
+    por = ex.POR_PAGINA
+    paginas = max(1, -(-total // por))
+    de, ate = (pagina - 1) * por + 1, min(total, pagina * por)
+    def alvo(n: int) -> str:
+        return f'{_e(base)}/plano-anual{_e(consulta(p, pagina=n if n > 1 else ""))}'
+    def botao(n: int, rotulo: str, ic: str, desligado: bool) -> str:
+        if desligado:
+            return f'<li><button type="button" class="br-button circle desligado" disabled aria-label="{rotulo}">{icone(ic)}</button></li>'
+        return f'<li><a class="br-button circle" href="{alvo(n)}" aria-label="{rotulo}" data-carrega>{icone(ic)}</a></li>'
+    janela = sorted({1, paginas, *range(max(1, pagina - 2), min(paginas, pagina + 2) + 1)})
+    numeros, anterior = [], 0
+    for n in janela:
+        if n - anterior > 1:
+            numeros.append('<li class="reticencias" aria-hidden="true">…</li>')
+        atual = n == pagina
+        numeros.append(f'<li><a class="page{" active" if atual else ""}" href="{alvo(n)}" aria-label="Página {n}"'
+                       f'{CORRENTE if atual else ""} data-carrega>{n}</a></li>')
+        anterior = n
+    return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{numero_br(de)} a {numero_br(ate)} de {numero_br(total)}</p>'
+            f'<nav class="br-pagination" aria-label="Paginação"><ul>{botao(pagina - 1, "Página anterior", "back", pagina <= 1)}'
+            f'{"".join(numeros)}{botao(pagina + 1, "Próxima página", "chevron", pagina >= paginas)}</ul></nav></div>')
+
+
+def esqueleto() -> str:
+    linhas = "".join('<div class="linha-esq"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>' for _ in range(6))
+    return f'<div class="esqueleto" aria-hidden="true">{linhas}</div>'
+
+
+def estado_vazio(titulo: str, texto: str, acao: str = "") -> str:
+    return f'<section class="vazio" aria-label="Sem resultados">{icone("inbox", "ic grande")}<h2>{_e(titulo)}</h2><p>{_e(texto)}</p>{acao}</section>'
+
+
+def estado_de_erro(base: str, p: dict) -> str:
+    return (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+            f'<span class="message-title">Não foi possível carregar o plano anual.</span>'
+            f'<span class="message-body"> Tente de novo em alguns instantes.</span></div>'
+            f'<div class="acao"><a class="br-button secondary small" href="{_e(base)}/plano-anual{_e(consulta(p))}">{icone("refresh")}Tentar de novo</a></div></div>')
+
+
+def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: list, total_sem_filtro: int, total: int,
+           r: dict, ano_sem_dados: bool, erro: bool = False) -> str:
+    central = cascata["usuario"]["papel"] == "central"
+    secs = [("", "Todas")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
+    travado = not central
+    sec_atual = cascata["secretarias"][0]["slug"] if travado and cascata["secretarias"] else p.get("secretaria", "")
+    filtros = ('<form class="filtros" method="get" action="' + _e(base) + '/plano-anual" aria-label="Filtros" id="filtros">'
+               + _campo_select("f-ano", "ano", "Ano", [(str(a), str(a)) for a in ex.ANOS], str(p["ano"]))
+               + _campo_select("f-sec", "secretaria", "Secretaria", secs if central else secs[1:], sec_atual, travado)
+               + _campo_select("f-sit", "situacao", "Situação", [("", "Todas")] + [(k, v[0]) for k, v in ex.SITUACOES.items()], p.get("situacao", ""))
+               + f'<div class="br-input"><label for="f-vmin">Valor de (R$)</label><input id="f-vmin" name="vmin" inputmode="decimal" value="{_e(p.get("vmin", ""))}" placeholder="0,00"></div>'
+               + f'<div class="br-input"><label for="f-vmax">Valor até (R$)</label><input id="f-vmax" name="vmax" inputmode="decimal" value="{_e(p.get("vmax", ""))}" placeholder="sem limite"></div>'
+               + f'<div class="br-input campo-texto"><label for="f-q">Buscar no objeto</label><input id="f-q" name="q" value="{_e(p.get("q", ""))}" maxlength="80" placeholder="Ex.: medicamentos"></div>'
+               + f'<div class="acoes"><button class="br-button primary" type="submit">Filtrar</button>'
+               f'<a class="br-button secondary" href="{_e(base)}/plano-anual?ano={p["ano"]}">Limpar filtros</a></div></form>')
+    limpar = f'<a class="br-button secondary" href="{_e(base)}/plano-anual?ano={p["ano"]}">Limpar filtros</a>'
+    if erro:
+        area = estado_de_erro(base, p)
+    elif ano_sem_dados:
+        area = estado_vazio("Nenhum item neste ano ainda.", "Escolha outro ano. Os itens aparecem aqui assim que o plano daquele ano for lido da fonte.")
+    elif not filtrados:
+        area = estado_vazio("Nada encontrado com esses filtros.", "Afrouxe um filtro ou volte a ver tudo.", limpar)
+    else:
+        area = tabela(pagina_itens, p, base, central) + paginacao(total, p["pagina"], p, base)
+    exportar = ""
+    if filtrados and not erro:
+        exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/plano-anual/exportar{_e(consulta(p, pagina="", ordem=p.get("ordem", ""), dir=p.get("dir", "")))}"'
+                    f' data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas." download>{icone("download")}Exportar para planilha</a>')
+    corpo = ('<div class="titulo-pagina"><h1>Plano anual de contratações</h1>'
+             f'<span class="ano-selo">{p["ano"]}</span></div>\n'
+             + (cartoes_de_resumo(r, central) if not erro else "") + "\n"
+             + filtros +
+             f'\n<section class="area-tabela" id="area" aria-labelledby="h-tab" aria-busy="false"><div class="barra-tabela"><h2 id="h-tab">Itens do plano</h2>{exportar}</div>\n'
+             f'{esqueleto()}<div class="conteudo-tabela">{area}</div></section>')
+    return pagina_com_casca("Plano anual de contratações", corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=True,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras e licitações", f"{base}/"), ("Plano anual", None)])
+
+
+def detalhe(*, base: str, cascata: dict, item, voltar: str) -> str:
+    hist = "".join(f'<li><time datetime="{d.isoformat()}">{data_br(d)}</time><span>{_e(t)}</span></li>' for d, t in item.historico)
+    corpo = (f'<h1>{_e(item.objeto)}</h1>\n<p><a class="br-button secondary small" href="{_e(base)}/plano-anual{_e(voltar)}">{icone("back")}Voltar ao painel</a></p>\n'
+             '<div class="blocos"><section class="br-card bloco" aria-labelledby="b1"><h2 id="b1">Resumo</h2><dl>'
+             f'<dt>Valor</dt><dd class="valor">{reais(item.valor)}</dd><dt>Secretaria</dt><dd>{_e(item.secretaria)}</dd>'
+             f'<dt>Situação</dt><dd>{etiqueta_situacao(item.situacao)}</dd><dt>Data prevista</dt><dd>{data_br(item.data_prevista)}</dd></dl></section>\n'
+             '<section class="br-card bloco" aria-labelledby="b2"><h2 id="b2">Origem</h2><dl>'
+             f'<dt>Fonte</dt><dd>{_e(item.fonte_nome)}</dd><dt>Última leitura</dt><dd>{data_br(item.ultima_leitura)}</dd>'
+             f'<dt>Link</dt><dd><a href="{_e(item.fonte_url)}" rel="noopener" target="_blank">Ver no portal federal{icone("external", "ic mini")}</a></dd></dl></section>\n'
+             f'<section class="br-card bloco largo" aria-labelledby="b3"><h2 id="b3">Histórico</h2><ol class="historico">{hist}</ol></section></div>')
+    return pagina_com_casca(item.objeto, corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=True,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras e licitações", f"{base}/"),
+                                      ("Plano anual", f"{base}/plano-anual{voltar}"), (item.objeto, None)])
+
+
+def pagina_de_busca(*, base: str, cascata: dict, q: str, achados: list, limite: int) -> str:
+    if not q:
+        area = estado_vazio("Digite o que procura.", "A busca olha o objeto, a secretaria e a situação de tudo que você pode ver.")
+    elif not achados:
+        area = estado_vazio("Nada encontrado.", f"Nenhum item bate com “{q}”.")
+    else:
+        itens = "".join(f'<li class="br-card resultado"><a class="titulo" href="{_e(base)}/plano-anual/{i.id}">{_e(i.objeto)}</a>'
+                        f'<p>{_e(i.secretaria)} · {reais(i.valor)} · previsto para {data_br(i.data_prevista)}</p>{etiqueta_situacao(i.situacao)}</li>'
+                        for i in achados[:limite])
+        mais = f'<p class="sub">Mostrando os {limite} primeiros de {numero_br(len(achados))}. Refine a busca para ver o resto.</p>' if len(achados) > limite else ""
+        area = f'<p class="sub" aria-live="polite">{numero_br(len(achados))} resultado(s) em Plano anual.</p><ul class="resultados">{itens}</ul>{mais}'
+    corpo = f'<h1>Busca</h1>\n{area}'
+    return pagina_com_casca("Busca", corpo, base=base, cascata=cascata, busca=q, exemplo=True,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Busca", None)])
+
+
+def pagina_custo_ia(*, base: str, cascata: dict, p: dict, linhas: list, pagina_itens: list, total: dict) -> str:
+    """Relatório de custo de IA (só o perfil central): período, passo, tipo e modelo, total em R$ e US$ e a planilha."""
+    def opcoes(chave: str, valores: list[str]) -> list[tuple[str, str]]:
+        return [("", "Todos")] + [(v, v) for v in valores]
+    filtros = ('<form class="filtros" method="get" action="' + _e(base) + '/custo-ia" aria-label="Filtros">'
+               f'<div class="br-input"><label for="c-de">De</label><input id="c-de" name="de" type="date" value="{_e(p["de"])}"></div>'
+               f'<div class="br-input"><label for="c-ate">Até</label><input id="c-ate" name="ate" type="date" value="{_e(p["ate"])}"></div>'
+               + _campo_select("c-passo", "passo", "Passo", opcoes("passo", list(ex.CUSTO_PASSOS)), p["passo"])
+               + _campo_select("c-tipo", "tipo", "Tipo", opcoes("tipo", list(ex.CUSTO_TIPOS)), p["tipo"])
+               + _campo_select("c-modelo", "modelo", "Modelo", opcoes("modelo", list(ex.CUSTO_MODELOS)), p["modelo"])
+               + f'<div class="acoes"><button class="br-button primary" type="submit">Filtrar</button>'
+               f'<a class="br-button secondary" href="{_e(base)}/custo-ia">Limpar filtros</a></div></form>')
+    if not linhas:
+        area = estado_vazio("Nada encontrado com esses filtros.", "Afrouxe um filtro ou volte a ver tudo.",
+                            f'<a class="br-button secondary" href="{_e(base)}/custo-ia">Limpar filtros</a>')
+        exportar = ""
+    else:
+        corpo = "".join(f'<tr><td>{data_br(c.data)}</td><td>{_e(c.passo)}</td><td>{_e(c.tipo)}</td><td>{_e(c.modelo)}</td>'
+                        f'<td class="num">US$ {c.usd:,.2f}</td><td class="num">{reais(c.brl)}</td></tr>' for c in pagina_itens)
+        area = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela de custo de IA">'
+                '<table><caption>Chamadas de IA no período</caption><thead><tr><th scope="col">Data</th><th scope="col">Passo</th>'
+                '<th scope="col">Tipo</th><th scope="col">Modelo</th><th scope="col" class="num">Custo (US$)</th>'
+                f'<th scope="col" class="num">Custo (R$)</th></tr></thead><tbody>{corpo}</tbody>'
+                f'<tfoot><tr><th scope="row" colspan="4">Total do período ({numero_br(len(linhas))} chamadas)</th>'
+                f'<td class="num">US$ {total["usd"]:,.2f}</td><td class="num">{reais(total["brl"])}</td></tr></tfoot></table></div></div>')
+        area += paginacao_simples(len(linhas), p["pagina"], p, base, CUSTO_IA)
+        exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/{CUSTO_IA}/exportar{_e(consulta_custo(p))}" '
+                    f'data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas." download>{icone("download")}Exportar para planilha</a>')
+    corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
+             '<section class="resumos" aria-label="Total do período">'
+             f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais(total["brl"])}</p></div>'
+             f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">US$ {total["usd"]:,.2f}</p></div></section>\n'
+             f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
+    return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA, exemplo=True,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
+
+
+def consulta_custo(p: dict, **troca) -> str:
+    mistura = {**p, **troca}
+    pares = [(k, str(mistura[k])) for k in ("de", "ate", "passo", "tipo", "modelo", "pagina") if mistura.get(k) not in (None, "")]
+    return "?" + urlencode(pares) if pares else ""
+
+
+def paginacao_simples(total: int, pagina: int, p: dict, base: str, rota: str) -> str:
+    paginas = max(1, -(-total // ex.POR_PAGINA))
+    de, ate = (pagina - 1) * ex.POR_PAGINA + 1, min(total, pagina * ex.POR_PAGINA)
+    def alvo(n: int) -> str:
+        return f'{_e(base)}/{rota}{_e(consulta_custo(p, pagina=n if n > 1 else ""))}'
+    ant = (f'<li><a class="br-button circle" href="{alvo(pagina - 1)}" aria-label="Página anterior" data-carrega>{icone("back")}</a></li>'
+           if pagina > 1 else f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Página anterior">{icone("back")}</button></li>')
+    prox = (f'<li><a class="br-button circle" href="{alvo(pagina + 1)}" aria-label="Próxima página" data-carrega>{icone("chevron")}</a></li>'
+            if pagina < paginas else f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Próxima página">{icone("chevron")}</button></li>')
+    return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{numero_br(de)} a {numero_br(ate)} de {numero_br(total)}</p>'
+            f'<nav class="br-pagination" aria-label="Paginação"><ul>{ant}<li><span class="page active" aria-current="page">{pagina}</span></li>{prox}</ul></nav></div>')
