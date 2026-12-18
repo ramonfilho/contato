@@ -22,7 +22,9 @@ noturna (contato/compras_contratos.py).
 3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
    sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
    prefeitura (a operação 4). O campo modo (anual ou mensal) só diz qual relógio chamou.
-6- compras.noite (pacote 5 do item 9): a cadeia da noite. Confere a marca da cópia dos contratos, lê as compras, lê os documentos em lotes e só
+7- atas.ler (item 9, leitor das atas): lê, só dos CNPJs da lista do cliente, as atas de registro de preços (/v1/atas, por vigência, um ano-calendário
+   por janela, 3 s entre pedidos) e grava em ata_do_cliente. A nuvem não escreve ata em outro lugar, então esta é a única fonte da tabela.
+6- compras.noite (pacote 5 do item 9): a cadeia da noite. Confere a marca da cópia dos contratos, lê as compras, lê as atas de registro de preços dos CNPJs da lista, lê os documentos em lotes e só
    então chama, na função do banco, ligacao_pela_prova.ligar e ligacao_por_candidato.ligar de cada órgão. Marca cada passo em rodada_da_noite.
 5- compras.documentos (pacote 1 do item 9, contato/documentos_da_compra_leitor.py): lê, nas compras que o banco ainda não leu, a lista de
    arquivos e o edital, o termo, o projeto básico e o estudo, e grava a linha do plano anual que o texto cita. Retoma entre chamadas.
@@ -51,15 +53,18 @@ from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
-from contato import compras_do_orgao, config, documentos_da_compra_leitor, nuvem, plano_anual, plano_pdf, secretaria_do_plano
+from contato import atas_do_cliente, compras_do_orgao, config, documentos_da_compra_leitor, nuvem, plano_anual, plano_pdf, secretaria_do_plano
+from contato.fontes import atas_pncp
 
 OP_PLANO = "plano_anual.gravar"
 OP_CONFERIDOS = "plano_anual.conferidos"
 OP_ESTADO = "compras_do_orgao.estado"
 OP_PAGINA = "compras_do_orgao.gravar_pagina"
 OP_SECRETARIAS = "secretaria_do_plano.gravar"
+OP_ATAS = "atas_do_cliente.gravar"
 LIMITE_DO_PEDIDO_BYTES = 5 * 1024 * 1024  # o limite de uma Lambda é 6 MB
 MARGEM_DA_COMPRA_S = 150.0  # uma página de compras pode levar duas tentativas de 55 s mais as esperas
+MARGEM_DA_ATA_S = 150.0  # um órgão com uma página de atas: duas tentativas de 55 s, as esperas e a gravação
 MARGEM_DO_PLANO_S = 120.0  # as três janelas do plano de um órgão, de 3 s entre pedidos, cabem com folga
 TEMPO_PADRAO_S = 840.0
 FUSO_DE_BRASILIA = dt.timezone(dt.timedelta(hours=-3))
@@ -202,6 +207,44 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                             "total_na_fonte": gravado["total_na_fonte"], "no_banco": gravado["no_banco"]}
                         break
                     numero += 1
+    return r
+
+
+# ---------- as atas de registro de preços (leitor de atas do item 9) ----------
+
+def ler_atas(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
+             cnpj: str | None = None) -> dict:
+    """Lê, no portal, as atas de registro de preços de cada CNPJ da lista do cliente (só eles, 3 s entre pedidos) e grava em ata_do_cliente pela
+    função do banco do piloto. O período é o das compras (de [leitor].compras_desde até hoje, um ano-calendário por janela), porque a consulta
+    de atas filtra pela vigência da ata. A ata repetida entre janelas vale uma vez. Leitura que não bate com o total do portal sobe como
+    LeituraIncompleta, sem gravar aquele órgão. Quando o tempo acaba, os órgãos que faltam ficam em `pendentes` e a chamada seguinte recomeça
+    pela lista (cada órgão leva poucos pedidos e a gravação não duplica nada)."""
+    r: dict[str, Any] = {"completo": True, "pendentes": [], "orgaos_lidos": 0, "atas_lidas": 0, "atas_novas": 0, "atas_mudadas": 0, "atas_iguais": 0,
+                         "atas_de_outros_orgaos": 0, "atas_sem_chave": 0, "por_orgao": {}}
+    for orgao in ([cnpj] if cnpj else list(cliente["cnpjs"])):
+        if not prazo.cabe(MARGEM_DA_ATA_S):
+            r["completo"] = False
+            r["pendentes"].append(orgao)
+            continue
+        por_chave: dict[tuple[str, str], dict] = {}
+        for inicio, fim in janelas_de_compras(cliente["compras_desde"], hoje):
+            lidas = atas_pncp.ler_atas_do_orgao(cliente_pncp, orgao, inicio.strftime("%Y%m%d"), fim.strftime("%Y%m%d"))
+            r["atas_de_outros_orgaos"] += lidas.de_outros_orgaos
+            r["atas_sem_chave"] += lidas.sem_chave
+            for linha in lidas.linhas:
+                por_chave[(linha["fonte"], linha["chave_origem"])] = linha
+        linhas = list(por_chave.values())
+        lote = atas_do_cliente.MAXIMO_DE_LINHAS_POR_PEDIDO
+        for primeiro in range(0, len(linhas), lote):
+            pedido = {"cnpj": orgao, "linhas": linhas[primeiro:primeiro + lote]}
+            if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
+                raise LeitorFalhou(f"as atas de {orgao} nao cabem num pedido so a funcao do banco do piloto")
+            gravado = pedir(OP_ATAS, pedido)
+            for chave, soma in (("novas", "atas_novas"), ("mudadas", "atas_mudadas"), ("iguais", "atas_iguais")):
+                r[soma] += gravado[chave]
+        r["orgaos_lidos"] += 1
+        r["atas_lidas"] += len(linhas)
+        r["por_orgao"][orgao] = len(linhas)
     return r
 
 
@@ -462,11 +505,15 @@ def rodar_a_noite(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo
                     lambda r: {c: r[c] for c in ("modalidades_concluidas", "paginas_lidas", "compras_novas", "compras_mudadas") if c in r}
                     | {"pendentes": len(r["pendentes"])})
     passos["compras"] = {"completo": compras["completo"], "compras_novas": compras["compras_novas"], "pendentes": len(compras["pendentes"])}
+    atas = lendo("atas", lambda: ler_atas(pedir, cliente_de_compras or pncp.cliente_contratos(), cliente, hoje, prazo),
+                 lambda r: {c: r[c] for c in ("orgaos_lidos", "atas_lidas", "atas_novas", "atas_mudadas", "atas_de_outros_orgaos") if c in r}
+                 | {"pendentes": len(r["pendentes"])})
+    passos["atas"] = {"completo": atas["completo"], "atas_lidas": atas["atas_lidas"], "atas_novas": atas["atas_novas"], "pendentes": len(atas["pendentes"])}
     documentos = lendo("documentos", lambda: ler_todos_os_documentos(pedir, cliente, prazo, buscar=buscar_documento, dormir=dormir, relogio=relogio),
                        lambda r: {c: r.get(c, 0) for c in ("lotes", "compras_gravadas", "pedidos", "arquivos_baixados", "pendentes_no_fim")})
     passos["documentos"] = {"completo": documentos["completo"], "compras_gravadas": documentos["compras_gravadas"],
                             "pendentes_no_fim": documentos["pendentes_no_fim"]}
-    faltam = [nome for nome, pronto in (("copia", copia is not None), ("compras", compras["completo"]), ("documentos", documentos["completo"]))
+    faltam = [nome for nome, pronto in (("copia", copia is not None), ("compras", compras["completo"]), ("atas", atas["completo"]), ("documentos", documentos["completo"]))
               if not pronto]
     if faltam:
         passos["ligacao_pela_prova"] = passos["candidatos"] = {"estado": "esperando", "falta": faltam}
@@ -493,10 +540,10 @@ OP_MARCAR = "rodada_da_noite.marcar"
 OP_ESTADO_DA_NOITE = "rodada_da_noite.estado"
 OP_LIGAR_PELA_PROVA = "ligacao_pela_prova.ligar"
 OP_LIGAR_CANDIDATOS = "ligacao_por_candidato.ligar"
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "compras.noite")
+OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "compras.noite", "atas.ler")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
           "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "compras.noite": {"hoje"}}
+          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "compras.noite": {"hoje"}, "atas.ler": {"hoje", "cnpj"}}
 MODOS = ("anual", "mensal")
 
 
@@ -527,6 +574,8 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             raise ValueError("refazer tem de ser verdadeiro ou falso")
         return ler_compras(pedir, cliente_de_compras or pncp.cliente_contratos(), cliente, hoje, prazo,
                            cnpj=cnpj, modalidades=modalidades, refazer=refazer)
+    if op == "atas.ler":
+        return ler_atas(pedir, cliente_de_compras or pncp.cliente_contratos(), cliente, hoje, prazo, cnpj=cnpj)
     if op == "plano.ler":
         ano = argumentos.get("ano")
         if ano is not None and (isinstance(ano, bool) or not isinstance(ano, int) or not 2000 <= ano <= hoje.year + 1):
