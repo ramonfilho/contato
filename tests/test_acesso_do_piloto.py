@@ -71,6 +71,7 @@ def test_o_cadastro_de_contagem_e_dado_e_tem_a_cascata_na_ordem(con):
 def test_o_central_ve_todas_as_secretarias_e_todos_os_processos(com_processos, ids):
     c = acesso.cascata(com_processos, ids["central"])
     assert (c["prefeitura"]["slug"], c["setor"]["slug"]) == ("contagem", "compras")
+    assert c["usuario"] == {"nome": "Central de teste", "papel": "central"}
     assert [s["slug"] for s in c["sistemas"]] == ["edital-com-ia", "plano-anual", "gestao-de-contratos", "pesquisa-de-precos"]
     assert len(c["secretarias"]) == len(acesso.carregar_cadastro()["secretarias"])
     r = acesso.processos(com_processos, ids["central"], "plano-anual")

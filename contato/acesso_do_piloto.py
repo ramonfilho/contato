@@ -360,6 +360,9 @@ def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
 def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
     """O que o usuário alcança, na ordem da cascata: a prefeitura, o setor de compras, os sistemas (com quantos processos ele
     vê em cada um) e as secretarias que ele enxerga (todas para o central, só a dele para o de secretaria)."""
+    quem = usuario_por_id(con, usuario_id)
+    if quem is None:
+        raise AcessoNegado("usuario fora do cadastro")
     with visao_do_usuario(con, usuario_id) as v:
         prefeitura = v.execute("SELECT slug, nome FROM prefeitura").fetchone()
         setor = v.execute("SELECT slug, nome FROM setor ORDER BY id").fetchone()
@@ -371,7 +374,7 @@ def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
             "FROM sistema s ORDER BY s.ordem").fetchall()]
         secretarias = [dict(l) for l in v.execute(
             "SELECT slug, nome, administracao FROM secretaria ORDER BY nome").fetchall()]
-    return {"prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
+    return {"usuario": {"nome": quem.nome, "papel": quem.papel}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
 
 
 def processos(con: db.Conexao, usuario_id: int, sistema_slug: str) -> dict[str, Any] | None:
