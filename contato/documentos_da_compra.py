@@ -8,7 +8,8 @@ O que acontece:
    leitura a compra sem linha em leitura_de_documentos_da_compra, a que ficou em 'pendente' ou 'erro' e a que o portal
    atualizou depois da última lista lida. Junto vai, de cada uma, o que já foi lido (sequencial e situação de cada arquivo), para
    o leitor não baixar de novo um arquivo de situação final.
-2- gravar: uma compra por chamada, repetir não duplica. Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
+2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
+   (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
    situação da compra pelos arquivos que o banco tem.
 3- contar e citacoes: só leem. A contagem mostra as compras por situação e as citações, e a lista mostra as citações de um item
    ou de um plano, com o número e a modalidade da compra (a prova dos itens 208, 125 e 549 de Contagem).
@@ -16,6 +17,7 @@ Saída: dicionários simples, que a função do banco devolve como JSON. Do edit
 """
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 
 from contato import db
@@ -35,13 +37,26 @@ class EntradaInvalida(ValueError):
     """O pedido não segue o formato combinado."""
 
 
-def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None) -> dict:
+ESPERA_PADRAO_DA_LISTA_DIAS = 7   # só vale quando o leitor não manda a da configuração (instancias/compras.toml, [leitor])
+
+
+def _corte_da_espera(dias: int) -> str:
+    """O instante, no mesmo formato de db.agora_iso(), antes do qual uma lista que falhou pode ser tentada de novo."""
+    return (dt.datetime.now(db.FUSO) - dt.timedelta(days=dias)).isoformat(timespec="seconds")
+
+
+_PRECISA_DE_LEITURA = (
+    "(l.chave_compra IS NULL OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em "
+    "OR (l.situacao IN ('pendente', 'erro') AND (l.lista_motivo IS NULL OR l.lista_lida_em <= %s)))")
+
+
+def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias: int = ESPERA_PADRAO_DA_LISTA_DIAS) -> dict:
+    corte = _corte_da_espera(espera_dias)
     linhas = con.execute(
         "SELECT c.chave_origem, c.cnpj_orgao, c.atualizada_no_portal_em FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
-        "WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND (l.chave_compra IS NULL OR l.situacao IN ('pendente', 'erro') "
-        "OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em) "
-        "ORDER BY c.chave_origem LIMIT %s", (cnpj, cnpj, limite)).fetchall()
+        "WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA + " "
+        "ORDER BY c.chave_origem LIMIT %s", (cnpj, cnpj, corte, limite)).fetchall()
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
     for d in con.execute(
@@ -50,9 +65,8 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None) -> dict:
         lidos[d["chave_compra"]].append({"sequencial_documento": int(d["sequencial_documento"]), "situacao": d["situacao"]})
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
-        "ON l.chave_compra = c.chave_origem WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND (l.chave_compra IS NULL "
-        "OR l.situacao IN ('pendente', 'erro') OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em)",
-        (cnpj, cnpj)).fetchone()["n"]
+        "ON l.chave_compra = c.chave_origem WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA,
+        (cnpj, cnpj, corte)).fetchone()["n"]
     return {"total_pendentes": int(total), "compras": [
         {"chave_compra": l["chave_origem"], "atualizada_no_portal_em": l["atualizada_no_portal_em"], "arquivos_lidos": lidos[l["chave_origem"]]}
         for l in linhas]}
@@ -74,8 +88,10 @@ def _inteiro_ou_nulo(valor: Any) -> int | None:
     return valor
 
 
-def situacao_da_compra(situacoes: list[str], arquivos_na_lista: int, completa: bool) -> str:
+def situacao_da_compra(situacoes: list[str], arquivos_na_lista: int, completa: bool, lista_falhou: bool = False) -> str:
     """A situação da compra pelos arquivos que o banco tem. Erro vence citou, que vence escaneado, que vence nao_lido, que vence nao_citou."""
+    if lista_falhou:
+        return "erro"
     if not completa:
         return "pendente"
     if FALHOU in situacoes:
@@ -94,13 +110,15 @@ def situacao_da_compra(situacoes: list[str], arquivos_na_lista: int, completa: b
 
 
 def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str | None, arquivos_na_lista: int, completa: bool,
-           arquivos: list[dict]) -> dict:
+           arquivos: list[dict], lista_falhou: str | None = None) -> dict:
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
     if isinstance(arquivos_na_lista, bool) or not isinstance(arquivos_na_lista, int) or arquivos_na_lista < 0:
         raise EntradaInvalida("arquivos_na_lista tem de ser um inteiro a partir de 0")
     if not isinstance(arquivos, list) or len(arquivos) > MAXIMO_DE_ARQUIVOS:
         raise EntradaInvalida(f"arquivos tem de ser uma lista de ate {MAXIMO_DE_ARQUIVOS}")
+    if lista_falhou is not None and (not isinstance(lista_falhou, str) or not lista_falhou or arquivos):
+        raise EntradaInvalida("lista_falhou e um texto, e uma lista que falhou nao traz arquivos")
     limpos = []
     for a in arquivos:
         if not isinstance(a, dict) or a.get("situacao") not in SITUACOES_DO_ARQUIVO or isinstance(a.get("sequencial_documento"), bool) \
@@ -119,10 +137,11 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         if con.execute("SELECT 1 FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone() is None:
             raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
         con.execute(
-            "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, situacao) "
-            "VALUES (%s, %s, %s, %s, 'pendente') ON CONFLICT (chave_compra) DO UPDATE SET "
+            "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, "
+            "lista_motivo, situacao) VALUES (%s, %s, %s, %s, %s, 'pendente') ON CONFLICT (chave_compra) DO UPDATE SET "
             "atualizada_no_portal_em = EXCLUDED.atualizada_no_portal_em, arquivos_na_lista = EXCLUDED.arquivos_na_lista, "
-            "lista_lida_em = EXCLUDED.lista_lida_em", (chave_compra, atualizada_no_portal_em, arquivos_na_lista, agora))
+            "lista_lida_em = EXCLUDED.lista_lida_em, lista_motivo = EXCLUDED.lista_motivo",
+            (chave_compra, atualizada_no_portal_em, arquivos_na_lista, agora, _texto(lista_falhou, MAXIMO_DO_MOTIVO)))
         for a in limpos:
             con.execute(
                 "INSERT INTO documento_da_compra (chave_compra, sequencial_documento, tipo_id, tipo_nome, titulo, tamanho_bytes, "
@@ -133,17 +152,22 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
                 (chave_compra, a["sequencial_documento"], _inteiro_ou_nulo(a.get("tipo_id")), _texto(a.get("tipo_nome"), 80),
                  _texto(a.get("titulo"), MAXIMO_DO_TITULO), _inteiro_ou_nulo(a.get("tamanho_bytes")),
                  _texto(a.get("impressao_digital"), 64), a["situacao"], _texto(a.get("motivo"), MAXIMO_DO_MOTIVO), agora))
-            con.execute("DELETE FROM referencia_ao_plano_na_compra WHERE chave_compra = %s AND sequencial_documento = %s",
+            # o papel da função do banco não apaga linha (só SELECT, INSERT e UPDATE): a releitura marca todas as citações do arquivo
+            # como não vigentes e as que ela acha de novo voltam a valer, pela mesma chave
+            con.execute("UPDATE referencia_ao_plano_na_compra SET vigente = FALSE WHERE chave_compra = %s AND sequencial_documento = %s",
                         (chave_compra, a["sequencial_documento"]))
             for ordem, r in enumerate(a["referencias"], 1):
                 con.execute(
                     "INSERT INTO referencia_ao_plano_na_compra (chave_compra, sequencial_documento, ordem, id_pca, ano_do_plano, itens, "
-                    "grupo_codigo, classe_codigo, linha, lida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "grupo_codigo, classe_codigo, linha, lida_em, vigente) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE) "
+                    "ON CONFLICT (chave_compra, sequencial_documento, ordem) DO UPDATE SET id_pca = EXCLUDED.id_pca, "
+                    "ano_do_plano = EXCLUDED.ano_do_plano, itens = EXCLUDED.itens, grupo_codigo = EXCLUDED.grupo_codigo, "
+                    "classe_codigo = EXCLUDED.classe_codigo, linha = EXCLUDED.linha, lida_em = EXCLUDED.lida_em, vigente = TRUE",
                     (chave_compra, a["sequencial_documento"], ordem, _texto(r.get("id_pca"), 60), _inteiro_ou_nulo(r.get("ano_do_plano")),
                      list(r.get("itens", [])), _texto(r.get("grupo_codigo"), 40), _texto(r.get("classe_codigo"), 40), r["linha"][:400], agora))
         situacoes = [l["situacao"] for l in con.execute(
             "SELECT situacao FROM documento_da_compra WHERE chave_compra = %s", (chave_compra,)).fetchall()]
-        situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa)
+        situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa, lista_falhou is not None)
         con.execute("UPDATE leitura_de_documentos_da_compra SET situacao = %s WHERE chave_compra = %s", (situacao, chave_compra))
     return {"chave_compra": chave_compra, "situacao": situacao, "arquivos_gravados": len(limpos)}
 
@@ -154,7 +178,7 @@ def contar(con: db.Conexao) -> dict:
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem GROUP BY 1 ORDER BY 1").fetchall()
     arquivos = con.execute("SELECT situacao, COUNT(*) AS n FROM documento_da_compra GROUP BY 1 ORDER BY 1").fetchall()
-    c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra").fetchone()
+    c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra WHERE vigente").fetchone()
     return {"compras": sum(int(l["n"]) for l in compras), "compras_por_situacao": {l["situacao"]: int(l["n"]) for l in compras},
             "arquivos_por_situacao": {l["situacao"]: int(l["n"]) for l in arquivos},
             "citacoes": int(c["citacoes"]), "compras_que_citam": int(c["compras"])}
@@ -166,7 +190,7 @@ def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = N
         "SELECT r.chave_compra, c.numero_da_compra, c.modalidade_nome, c.ano_da_compra, left(c.objeto, 120) AS objeto, r.sequencial_documento, "
         "r.id_pca, r.ano_do_plano, r.itens, r.grupo_codigo, r.classe_codigo, r.linha FROM referencia_ao_plano_na_compra r "
         "JOIN compra_publicada_do_orgao c ON c.chave_origem = r.chave_compra "
-        "WHERE (%s::integer IS NULL OR %s = ANY(r.itens)) AND (%s::text IS NULL OR r.id_pca = %s) "
+        "WHERE r.vigente AND (%s::integer IS NULL OR %s = ANY(r.itens)) AND (%s::text IS NULL OR r.id_pca = %s) "
         "ORDER BY r.chave_compra, r.sequencial_documento, r.ordem LIMIT %s", (item, item, id_pca, id_pca, limite)).fetchall()
     return {"citacoes": [{**{k: l[k] for k in ("chave_compra", "numero_da_compra", "modalidade_nome", "ano_da_compra", "objeto",
                                                 "id_pca", "ano_do_plano", "grupo_codigo", "classe_codigo", "linha")},

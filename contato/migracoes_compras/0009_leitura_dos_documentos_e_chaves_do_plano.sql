@@ -18,6 +18,7 @@ CREATE TABLE leitura_de_documentos_da_compra (
     atualizada_no_portal_em TEXT,             -- a atualização da compra no portal quando a lista de arquivos foi lida
     arquivos_na_lista INTEGER NOT NULL,       -- quantos arquivos ativos de edital, termo, projeto e estudo a lista trazia
     lista_lida_em TEXT NOT NULL,
+    lista_motivo TEXT,                        -- por que a lista não foi lida (HTTP 404, por exemplo), nulo quando foi lida. A compra só volta depois da espera da configuração
     situacao TEXT NOT NULL CHECK (situacao IN ('citou', 'nao_citou', 'escaneado', 'sem_arquivo', 'nao_lido', 'erro', 'pendente'))
 );
 CREATE INDEX leitura_de_documentos_da_compra_situacao ON leitura_de_documentos_da_compra (situacao);
@@ -49,6 +50,7 @@ CREATE TABLE referencia_ao_plano_na_compra (
     grupo_codigo TEXT,
     classe_codigo TEXT,
     linha TEXT NOT NULL,                      -- só as frases da citação, até 400 caracteres
+    vigente BOOLEAN NOT NULL DEFAULT TRUE,    -- falso quando uma releitura do arquivo deixou de achar esta citação. O papel da função do banco não apaga linha, por isso a citação some por UPDATE
     lida_em TEXT NOT NULL,
     PRIMARY KEY (chave_compra, sequencial_documento, ordem),
     FOREIGN KEY (chave_compra, sequencial_documento) REFERENCES documento_da_compra (chave_compra, sequencial_documento) ON DELETE CASCADE

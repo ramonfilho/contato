@@ -36,9 +36,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
    Devolve as contagens e a lista de nomes que o cadastro não tem.
-11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500) e cnpj
-   (opcional) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. documentos_da_compra.gravar
-   recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa e arquivos, grava uma compra por chamada e devolve a
+11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
+   (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. documentos_da_compra.gravar
+   recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
@@ -209,23 +209,27 @@ def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
 
 
 def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
-    if not set(argumentos) <= {"limite", "cnpj"}:
-        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite e cnpj")
+    if not set(argumentos) <= {"limite", "cnpj", "espera_dias"}:
+        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj e espera_dias")
     cnpj = argumentos.get("cnpj")
     if cnpj is not None:
         _texto(argumentos, "cnpj")
-    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj)
+    espera = argumentos.get("espera_dias", documentos_da_compra.ESPERA_PADRAO_DA_LISTA_DIAS)
+    if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
+        raise EventoInvalido("espera_dias tem de ser um inteiro de 0 a 365")
+    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera)
 
 
 def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
-    if set(argumentos) != {"chave_compra", "atualizada_no_portal_em", "arquivos_na_lista", "completa", "arquivos"}:
-        raise EventoInvalido("documentos_da_compra.gravar recebe so chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa e arquivos")
+    obrigatorios = {"chave_compra", "atualizada_no_portal_em", "arquivos_na_lista", "completa", "arquivos"}
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"lista_falhou"}:
+        raise EventoInvalido("documentos_da_compra.gravar recebe so chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e, se a lista falhou, lista_falhou")
     if not isinstance(argumentos["completa"], bool):
         raise EventoInvalido("completa tem de ser verdadeiro ou falso")
     try:
         return documentos_da_compra.gravar(con, chave_compra=argumentos["chave_compra"], atualizada_no_portal_em=argumentos["atualizada_no_portal_em"],
                                            arquivos_na_lista=argumentos["arquivos_na_lista"], completa=argumentos["completa"],
-                                           arquivos=argumentos["arquivos"])
+                                           arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"))
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 

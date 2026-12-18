@@ -20,6 +20,14 @@ usa OCR. Escrito e testado no Mac, **não publicado**. Nenhum `.tf`, nenhuma per
   Teto por arquivo: 20 MiB (a função tem 256 MB, e o pico medido com PDF escaneado de 16,5 MB foi de 66 MB).
 - Robô honesto: User-Agent `carga-mapa/1.0` (sem e-mail nem contato), 3 s depois da resposta anterior antes de cada pedido, e
   parada no primeiro 401, 403, 429, 451 ou 5xx e na primeira página de verificação, sem tentar de novo.
+- Nada é apagado: o papel `compras_app` da nuvem só tem SELECT, INSERT e UPDATE. A releitura de um arquivo marca as citações dele como não vigentes
+  (`referencia_ao_plano_na_compra.vigente`, por UPDATE) e as que acha de novo voltam a valer pela mesma chave. Um teste roda a gravação com um papel
+  criado pela mesma `conceder` da função de migração, e outro confirma que o DELETE é recusado.
+- Lista de arquivos que dá 404, resposta que não é JSON ou erro de rede (nunca recusa) é gravada com a situação `erro` e o motivo
+  (`leitura_de_documentos_da_compra.lista_motivo`), e a compra só volta depois de `espera_da_lista_com_erro_dias` = 7, chave da seção
+  `[leitor]` de `instancias/compras.toml`. Ela não trava o resto do lote.
+- A busca do portal passa o caminho em ASCII (`endereco_seguro`), porque o http.client recusa acento cru. Um teste usa o urllib de verdade contra
+  um servidor local (200, 404, tamanho declarado acima do teto, corpo acima do teto sem tamanho e caminho com acento).
 - `contato/documentos_da_compra.py` e cinco operações novas da função do banco do piloto: `documentos_da_compra.pendentes`,
   `.gravar`, `.contar`, `.citacoes` e `plano_anual.contar`.
 
@@ -32,7 +40,7 @@ usa OCR. Escrito e testado no Mac, **não publicado**. Nenhum `.tf`, nenhuma per
 
 **O que a publicação muda na nuvem (lista completa).**
 1. Migração 0009 do banco do piloto (aplicada pela função de migração do piloto): 3 tabelas novas
-   (`leitura_de_documentos_da_compra`, `documento_da_compra`, `referencia_ao_plano_na_compra`), 2 colunas novas e vazias
+   (`leitura_de_documentos_da_compra`, `documento_da_compra`, `referencia_ao_plano_na_compra`), 2 colunas novas e vazias em tabelas que já existem
    (`item_do_plano_anual.grupo_contratacao_codigo` e `contrato_do_cliente.chave_da_compra`) e 2 índices. Nenhuma linha existente
    é reescrita pela migração. A visão `contrato_do_cliente_sem_duplicado` (criada com `SELECT c.*` na 0006) não mostra a coluna
    nova: a visão não foi recriada.

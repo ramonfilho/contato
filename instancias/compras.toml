@@ -20,6 +20,9 @@ cnpjs = ["18715508000131"]
 # do plano), em janelas de um ano-calendário. O plano anual lê o ano corrente e o seguinte, e não precisa de data.
 [leitor]
 compras_desde = "2026-01-01"
+# Os documentos das compras (compras.documentos): a compra cuja lista de arquivos deu erro que não é recusa (404, por exemplo) só é
+# tentada de novo depois destes dias, para ela não travar o lote.
+espera_da_lista_com_erro_dias = 7
 
 # A função do banco da captação, de onde a cópia noturna lê os contratos (operação contratos.ler_do_cliente).
 [captacao]

@@ -91,7 +91,11 @@ def cliente_da_config(cfg: config.Config) -> dict:
         data = dt.date.fromisoformat(desde)
     except ValueError:
         raise LeitorFalhou(f"[leitor].compras_desde tem de ser AAAA-MM-DD: {desde!r}") from None
+    espera = (cfg.dados.get("leitor") or {}).get(documentos_da_compra_leitor.CHAVE_DA_ESPERA, documentos_da_compra_leitor.ESPERA_PADRAO_DA_LISTA_DIAS)
+    if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
+        raise LeitorFalhou(f"[leitor].{documentos_da_compra_leitor.CHAVE_DA_ESPERA} tem de ser um inteiro de 0 a 365 dias")
     return {"cnpjs": list(cliente["cnpjs"]), "compras_desde": data, "funcao_do_banco": funcao,
+            documentos_da_compra_leitor.CHAVE_DA_ESPERA: espera,
             "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
 
 

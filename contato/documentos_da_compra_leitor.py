@@ -3,6 +3,8 @@
 Entrada: o evento `compras.documentos` da função carga-mapa-compras-leitor (contato/compras_leitor.py), com os campos opcionais
 cnpj e limite_de_compras (1 a 500, padrão 50), a lista de CNPJs do cliente e a função que chama o banco do piloto.
 O que acontece:
+0- A lista que dá erro que não é recusa (404, resposta que não é JSON) é gravada com a situação 'erro' e o motivo, e a compra só volta
+   depois de [leitor].espera_da_lista_com_erro_dias (7) de instancias/compras.toml. Não trava as compras seguintes do lote.
 1- Pergunta ao banco do piloto (documentos_da_compra.pendentes) quais compras ainda precisam de leitura. A compra que já foi lida e
    o portal não atualizou não volta, e o arquivo que já tem situação final nunca é baixado de novo (o portal não troca o conteúdo
    de um sequencial: a troca vira sequencial novo). Por isso a segunda rodada seguida não faz pedido nenhum ao portal.
@@ -23,6 +25,7 @@ import json
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -46,6 +49,8 @@ CODIGOS_DE_RECUSA = (401, 403, 429, 451)
 TIPOS_PRINCIPAIS = (2, 4, 6, 7)   # edital, termo de referência, projeto básico, estudo técnico preliminar
 TIPOS_DE_RESERVA = (1, 20)        # aviso de contratação direta, ato que autoriza a contratação direta
 SINAIS_DE_VERIFICACAO = (b"g-recaptcha", b"h-captcha", b"cf-challenge", b"challenge-platform", b"verify you are human")
+CHAVE_DA_ESPERA = "espera_da_lista_com_erro_dias"   # a chave de [leitor] em instancias/compras.toml
+ESPERA_PADRAO_DA_LISTA_DIAS = 7                     # só vale quando a configuração não traz a chave
 CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d+)/(\d{4})$")
 
 Pedir = Callable[[str, dict], Any]
@@ -56,9 +61,17 @@ class FonteRecusou(RuntimeError):
     """O portal recusou o robô ou pediu verificação. A leitura para, sem tentar de novo."""
 
 
+def endereco_seguro(url: str) -> str:
+    """O endereço com o caminho e a consulta em ASCII (letra com acento vira %C3%A7): o http.client recusa acento cru."""
+    partes = urllib.parse.urlsplit(url)
+    seguro = "/%:@!$&'()*+,;=-._~"
+    return urllib.parse.urlunsplit((partes.scheme, partes.netloc, urllib.parse.quote(partes.path, safe=seguro),
+                                    urllib.parse.quote(partes.query, safe=seguro + "?"), ""))
+
+
 def buscar_do_portal(url: str, maximo: int) -> tuple[int, bytes, bool]:
     """Um GET com o robô identificado. Erro HTTP vira código. Arquivo maior que o máximo volta sem corpo e com o aviso."""
-    pedido = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/pdf, */*"})
+    pedido = urllib.request.Request(endereco_seguro(url), headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/pdf, */*"})
     try:
         with urllib.request.urlopen(pedido, timeout=LIMITE_DO_PEDIDO_S) as resposta:
             declarado = resposta.headers.get("Content-Length")
@@ -121,16 +134,26 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     cnpj, sequencial, ano = achou.group(1), int(achou.group(2)), int(achou.group(3))
     ritmo.esperar()
     r["pedidos"] += 1
-    codigo, corpo, _ = buscar(URL_COMPRA.format(cnpj=cnpj, ano=ano, seq=sequencial) + "/arquivos", MAXIMO_DA_LISTA_BYTES)
+    motivo_da_lista = None
+    try:
+        codigo, corpo, _ = buscar(URL_COMPRA.format(cnpj=cnpj, ano=ano, seq=sequencial) + "/arquivos", MAXIMO_DA_LISTA_BYTES)
+    except (urllib.error.URLError, TimeoutError, OSError) as erro:
+        codigo, corpo, motivo_da_lista = 0, b"", f"o pedido falhou ({type(erro).__name__})"
     ritmo.respondeu()
     _conferir("a lista de arquivos", codigo, corpo)
-    if codigo != 200:
+    if motivo_da_lista is None and codigo != 200:
+        motivo_da_lista = f"HTTP {codigo}"
+    lista = None
+    if motivo_da_lista is None:
+        try:
+            lista = json.loads(corpo.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            motivo_da_lista = "a lista nao e um JSON"
+    if motivo_da_lista is not None:   # grava a falha: a compra só volta depois da espera da configuração, e não trava as seguintes
+        pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
+                          "arquivos_na_lista": 0, "completa": True, "arquivos": [], "lista_falhou": motivo_da_lista})
         r["listas_que_falharam"] += 1
-        return
-    try:
-        lista = json.loads(corpo.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        r["listas_que_falharam"] += 1
+        r["por_situacao"]["erro"] = r["por_situacao"].get("erro", 0) + 1
         return
     escolhidos = arquivos_da_lista(lista)
     ja_lidos = {a["sequencial_documento"] for a in compra["arquivos_lidos"]}
@@ -182,14 +205,15 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
 
 
 def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str | None = None,
-                   limite_de_compras: int = LIMITE_PADRAO_DE_COMPRAS, buscar: Buscar | None = None,
+                   limite_de_compras: int = LIMITE_PADRAO_DE_COMPRAS, espera_da_lista_dias: int | None = None, buscar: Buscar | None = None,
                    dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic) -> dict:
     buscar = buscar or buscar_do_portal
     ritmo = Ritmo(dormir, relogio)
     r: dict[str, Any] = {"completo": True, "pendentes": [], "total_pendentes_no_inicio": 0, "compras_gravadas": 0, "pedidos": 0,
                          "arquivos_baixados": 0, "bytes_baixados": 0, "por_situacao": {}, "listas_que_falharam": 0,
                          "chaves_fora_do_formato": 0}
-    lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, **({"cnpj": cnpj} if cnpj else {})})
+    espera = espera_da_lista_dias if espera_da_lista_dias is not None else cliente.get(CHAVE_DA_ESPERA, ESPERA_PADRAO_DA_LISTA_DIAS)
+    lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, "espera_dias": espera, **({"cnpj": cnpj} if cnpj else {})})
     r["total_pendentes_no_inicio"] = lote["total_pendentes"]
     compras = lote["compras"]
     for posicao, compra in enumerate(compras):
