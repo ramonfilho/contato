@@ -22,7 +22,7 @@ Processamento, em três regras, na ordem:
    leva as mesmas linhas da compra, com a mesma situação. A cópia de outra fonte que a deduplicação absorveu empresta a chave ao
    contrato principal quando ele não tem a dele.
 Saída: uma Prova por ligação, com a regra, o documento (compra, arquivo e ordem da citação), as frases do edital e o código
-conferido. Toda ligação desta peça guarda a prova na coluna `prova` da tabela ligacao_do_plano_anual (migração 0010), e o banco recusa a linha
+conferido. Toda ligação desta peça guarda a prova na coluna `prova` da tabela ligacao_do_plano_anual (migração 0012), e o banco recusa a linha
 de "edital" ou "grupo" sem ela (a de "identificador" leva a prova pelo código, e o teste confere). A gravação não usa DELETE (o papel da nuvem não tem): a ligação que a prova de hoje não sustenta mais
 fica com `vigente` = falso.
 """
@@ -66,7 +66,7 @@ class Contrato:
 
 @dataclass(frozen=True)
 class Ata:
-    """A ata de registro de preços assinada e publicada, que traz a chave da compra de onde nasceu (tabela ata_do_cliente, migração 0011)."""
+    """A ata de registro de preços assinada e publicada, que traz a chave da compra de onde nasceu (tabela ata_do_cliente, migração 0013)."""
     fonte: str
     chave: str
     cnpj_orgao: str | None
@@ -133,7 +133,9 @@ def _conferir_codigos(c: Citacao, linha: Mapping[str, Any]) -> tuple[str, dict]:
     if falham:
         return "duvida", {**conferido, "por_que_duvida": "um código que o edital cita não bate com o da linha do plano"}
     if not batem:
-        return "duvida", {**conferido, "por_que_duvida": "o edital cita o item sem classe nem grupo, e não há código para conferir"}
+        # 18/12/2026, critério do Ramon: "Certa só quando [...] o edital ou um documento cita a linha do plano". Plano e item citados fecham a linha
+        # sem código para conferir (compra 042 cita o item 334 do plano de 2026, e a linha 334 existe).
+        return "certa", {**conferido, "sem_codigo_para_conferir": "o edital cita o plano e o item, sem classe nem grupo"}
     return "certa", conferido
 
 

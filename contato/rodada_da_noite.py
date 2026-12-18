@@ -14,7 +14,7 @@ from typing import Any
 
 from contato import db
 
-PASSOS = ("copia", "compras", "documentos", "ligacao_pela_prova", "candidatos")
+PASSOS = ("copia", "compras", "documentos", "ligacao_pela_prova", "ligacao_conferida")
 ESTADOS = ("completo", "parcial", "parou")
 DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAXIMO_DO_DETALHE_BYTES = 8000

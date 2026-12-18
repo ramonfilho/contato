@@ -24,7 +24,7 @@ antigo) passou a ignorar a ligação não vigente.
 **Três operações novas da função do banco do piloto:** `ligacao_pela_prova.ligar` (recebe `cnpj`), `.contar` (recebe `cnpj`, só lê) e
 `.provas` (recebe `id_pca` e `numero_item`, só lê). Nenhum `.tf`, permissão, papel ou relógio muda.
 
-**O que a publicação muda na nuvem.** A migração 0010, depois da 0009 da PR 171, antes do código novo da função do banco. Nada mais.
+**O que a publicação muda na nuvem.** A migração 0012, depois da 0011 da PR 171, antes do código novo da função do banco. Nada mais.
 
 **A prova na nuvem, depois de publicado (nada disso foi rodado).** Com o pacote 1 já lido (`compras.documentos` até `completo`): o evento
 `{"op":"ligacao_pela_prova.ligar","cnpj":"18715508000131"}` à mão, e `ligacao_pela_prova.contar` mostra as linhas por estado. Os itens

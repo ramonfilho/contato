@@ -1,5 +1,5 @@
--- Migração 0011 do banco do piloto de compras de Contagem (18/12/2026): o estado "ata assinada", a tabela das atas e o registro da rodada
--- da noite (item 9 do sistema 1, pacotes 3b e 5). A 0009 é da PR 171 e a 0010 da PR 174: as duas precisam estar aplicadas antes.
+-- Migração 0013 do banco do piloto de compras de Contagem (18/12/2026): o estado "ata assinada", a tabela das atas e o registro da rodada
+-- da noite (item 9 do sistema 1, pacotes 3b e 5). A 0009 é da PR 171 e a 0012 da PR 174: as duas precisam estar aplicadas antes.
 --
 -- 1- ligacao_do_plano_anual.tipo_alvo ganha "ata": a ata de registro de preços que traz a chave da compra leva as linhas da compra, como o
 --    contrato (entrada 1101 do registro de decisões: a ata vira um estado próprio, "ata assinada").

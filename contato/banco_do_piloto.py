@@ -23,7 +23,7 @@ import datetime as dt
 import json
 from dataclasses import dataclass, field
 
-from contato import db
+from contato import db, orgaos_do_cliente
 from contato.compras_do_orgao import CompraLida
 from contato.plano_anual import PlanoLido
 
@@ -211,16 +211,23 @@ def estado_das_compras(con: db.Conexao, cnpj: str, ano: int, ciclo: str) -> dict
 
 def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim: dt.date, ciclo: str, modalidade: int,
                              pagina: int, total_paginas: int, total_na_fonte: int, recebidos_ate_aqui: int,
-                             linhas: list[dict], agora: str | None = None, cnpjs: list[str] | None = None) -> dict:
+                             linhas: list[dict], agora: str | None = None, cnpjs: list[str] | None = None,
+                             de_fora: list[dict] | None = None) -> dict:
     """Grava as compras de uma página e anota a página seguinte. Só escreve a linha que é nova ou mudou, então repetir a
     página não muda nada. Na última página confere o total que o portal disse ter e fecha a modalidade.
 
     `cnpj` é o escopo da leitura: o CNPJ de um órgão ou, na leitura do município inteiro (18/12/2026), a chave "ibge:<código>".
     Nesse segundo caso `cnpjs` traz os órgãos do cliente: o no_banco conta só as compras deles, e o total_na_fonte, que é o do
-    município inteiro (inclui órgão estadual e federal com unidade na cidade), fica maior que o gravado por construção."""
+    município inteiro (inclui órgão estadual e federal com unidade na cidade), fica maior que o gravado por construção.
+
+    `de_fora` (18/12/2026) são as compras da mesma página que são de órgão fora da lista do cliente. Elas vão para
+    compra_de_orgao_fora_da_lista na mesma transação do progresso, e é daí que a rotina da noite acha o órgão que faltava
+    (contato/orgaos_do_cliente.py)."""
     agora = agora or agora_iso()
     ano = inicio.year
     with db.escrever(con):
+        if de_fora:
+            orgaos_do_cliente.registrar_compras_de_fora(con, de_fora, ciclo)
         existentes = {
             l["chave_origem"]: {c: l[c] for c in COLUNAS_COMPRA}
             for l in con.execute(

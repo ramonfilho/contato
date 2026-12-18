@@ -1,4 +1,4 @@
--- Migração 0010 do banco do piloto de compras de Contagem (18/12/2026): a ligação da linha do plano à compra e ao contrato só pela
+-- Migração 0012 do banco do piloto de compras de Contagem (18/12/2026): a ligação da linha do plano à compra e ao contrato só pela
 -- prova escrita (item 9 do sistema 1, pacote 3, contato/ligacao_pela_prova.py). Mexe só na tabela ligacao_do_plano_anual (migração 0005),
 -- que na nuvem ainda está vazia. A 0009 é da PR 171 (leitor dos documentos das compras) e precisa estar aplicada antes.
 --
