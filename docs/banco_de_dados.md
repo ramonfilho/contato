@@ -621,6 +621,8 @@ VALUES ('pncp', '11111111000111-2-000321/2026', 'rpps', 'gestão previdenciária
 | `valor_pago` | REAL | O valor pago declarado | `0` | número sem sinal ou nulo |
 | `cnpj_do_fornecedor` | TEXT | O CNPJ do contratado, só quando o documento é CNPJ | `44420116000155` | 14 caracteres ou nulo |
 | `nome_do_fornecedor` | TEXT | O nome do contratado, só quando ele tem CNPJ | `FUTURE PRODUCOES ARTISTICAS LTDA` | texto ou nulo |
+| `unidade_codigo` | TEXT | O código da unidade (secretaria) que assinou o contrato (`cod_unidade`), com 5 dígitos como o cadastro de unidades escreve (migração 0027, 18/12/2026) | `02005` | texto ou nulo (nulo nas linhas gravadas antes da 0027, até a próxima carga) |
+| `unidade` | TEXT | O nome da unidade, no cadastro de unidades do mesmo órgão (`orgaoUnidade.csv`, `dsc_unidade`) | `SECRETARIA MUNICIPAL DE SAUDE` | texto, ou nulo quando o código não está no cadastro |
 | `data_do_arquivo` | TEXT | O dia do download (a pasta `dt=`) que escreveu a linha pela última vez. Desde 16/12/2026 a carga da nuvem não regrava o contrato que veio igual, e a linha dele fica com a data antiga | `2026-12-11` | obrigatório, data |
 | `publicacao_do_portal_que_corresponde` | TEXT | A `chave_origem` da `publicacao` (fonte `pncp`) que a comparação casou | `18188243000111-2-000022/2026` | texto ou nulo |
 | `resultado_da_comparacao_com_o_portal` | TEXT | O que a comparação achou | `portal_nao_tem` | `portal_tem`, `portal_nao_tem`, `orgao_sem_cnpj`, ou nulo no contrato ainda não comparado |

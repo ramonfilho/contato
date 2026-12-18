@@ -7,11 +7,12 @@ com um zip por cidade (853), e dentro dele os CSVs do SICOM, separados por ponto
 em AAAAMMDD. O CSV é lido sem tratar aspas (csv.QUOTE_NONE): a aspa dupla aparece dentro do objeto de alguns
 contratos, e a leitura com aspas emendava linhas (35 das 24.830 linhas de 2026 da amostra de 11/12/2026 sumiam).
 O que acontece:
-1- ler_orgaos lê, do pacote de órgãos, o nome e o tipo de cada órgão (orgao.csv). O arquivo orgaoResp.csv, que traz
-   pessoas, nunca é aberto.
+1- ler_orgaos lê, do pacote de órgãos, o nome e o tipo de cada órgão (orgao.csv) e as unidades de cada um, as
+   secretarias (orgaoUnidade.csv, desde 18/12/2026). O arquivo orgaoResp.csv, que traz pessoas, nunca é aberto.
 2- ler_contratos percorre o pacote de contratos cidade a cidade e monta, de cada contrato, a linha com os campos de
    CAMPOS: o contrato (contratos.csv), os aditivos (termoContrato.csv, o maior novo término e a contagem), a rescisão
-   (resContrato.csv) e o fornecedor (contContrato.csv, só quando o documento dele é um CNPJ). O signatário e o
+   (resContrato.csv), a unidade que assinou (o cod_unidade do contrato, completado com zeros até 5 dígitos e casado com o
+   cadastro de unidades do mesmo órgão: unidade_codigo e unidade) e o fornecedor (contContrato.csv, só quando o documento dele é um CNPJ). O signatário e o
    representante ficam de fora. O tipo do órgão vira prefeitura, camara ou outro, e o CNPJ do órgão é preenchido no
    banco, pela tabela orgao (cidade e tipo), na hora de gravar.
 3- a carga manda as linhas em lotes de LOTE à operação contratos_do_tribunal.gravar da Lambda banco
@@ -72,6 +73,9 @@ Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função)
                                    [--depois-de <chave>] [--tentativas 8] [--espera 30]
         A fatia acima do teto e a chamada que falha por tempo fazem o levar esperar e seguir, em vez de encerrar. Quando
         ele para, a última linha traz a posição e o comando inteiro de retomada, com --depois-de.
+    python -m contato.tce_mg preencher-unidade <pasta ou s3://...> --cidades 3118601 [--lote 500] [--pausa 2]
+        Preenche a unidade dos contratos que ja estavam na tabela do arquivo sem ela, so das cidades pedidas (--cidades e
+        obrigatorio). Para no lote lento (mais de 8 s) ou na falha. Rodar de novo recomeca sem perder nada.
     python -m contato.tce_mg contar [--perfil agentes]
     python -m contato.tce_mg carregar <origem> --so-termos [--anos 2022 ...] [--perfil agentes]
     python -m contato.tce_mg aditivos-sem-contrato <origem> [--cidades 3144409 ...] [--perfil agentes]
@@ -153,12 +157,14 @@ TIPOS_DO_ORGAO = ("prefeitura", "camara", "outro")
 # itens do contrato (itemContrato, o maior arquivo) ficam fora, e os itens do aditivo só são lidos para o contrato que
 # não está no arquivo, porque ali eles são o único texto que diz o que foi contratado.
 CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", "contContrato", "orgao")
+CSVS_DOS_ORGAOS = ("orgao", "orgaoUnidade")  # o nome do órgão e o cadastro das unidades dele (as secretarias)
+CODIGO_DA_UNIDADE = 5  # o cadastro escreve cod_unidade com 5 dígitos, e o contrato com 4 ou 5 (1131 e 01131)
 CSVS_DOS_TERMOS = ("contratos", "termoContrato", "resContrato")
 ITENS_DO_ADITIVO = "itemTrmContrato"
 
 CAMPOS_TEXTO = ("codigo_do_orgao_na_cidade", "nome_do_orgao", "tipo_do_orgao_no_tribunal", "numero_do_contrato",
                 "origem_do_contrato", "tipo_do_processo", "natureza_do_objeto", "tipo_do_instrumento",
-                "veiculo_de_publicacao", "cnpj_do_fornecedor", "nome_do_fornecedor")
+                "veiculo_de_publicacao", "cnpj_do_fornecedor", "nome_do_fornecedor", "unidade_codigo", "unidade")
 CAMPOS_DATA = ("assinado_em", "vigencia_inicio", "vigencia_fim", "fim_da_vigencia_pelos_aditivos", "rescindido_em",
                "publicado_em")
 CAMPOS_VALOR = ("valor_do_contrato", "valor_empenhado", "valor_pago")
@@ -304,15 +310,29 @@ def membros(caminho: Path) -> list[tuple[int, str, str]]:
 
 
 def ler_orgaos(caminho: Path) -> dict[tuple[str, str], dict[str, str]]:
-    """O nome e o tipo de cada órgão, pela cidade e pelo número sequencial do órgão, do pacote de órgãos de um ano."""
-    orgaos: dict[tuple[str, str], dict[str, str]] = {}
+    """O nome, o tipo e as unidades de cada órgão, pela cidade e pelo número sequencial do órgão, do pacote de órgãos de
+    um ano. As unidades (secretarias) vêm do orgaoUnidade.csv, em "unidades": {código de 5 dígitos: nome}. O cadastro
+    traz uma linha por unidade e subunidade em cada mês, e vale o nome da última linha do código."""
+    orgaos: dict[tuple[str, str], dict[str, Any]] = {}
     with zipfile.ZipFile(caminho) as z:
         for _, ibge, nome in membros(caminho):
-            for linha in _csvs_da_cidade(z.read(nome)).get("orgao", []):
+            csvs = _csvs_da_cidade(z.read(nome), CSVS_DOS_ORGAOS)
+            for linha in csvs.get("orgao", []):
                 orgaos[(ibge, linha.get("seq_orgao", ""))] = {
-                    "nome": linha.get("nom_orgao", ""), "tipo": linha.get("tipo_orgao", ""),
+                    "nome": linha.get("nom_orgao", ""), "tipo": linha.get("tipo_orgao", ""), "unidades": {},
                 }
+            for linha in csvs.get("orgaoUnidade", []):
+                orgao = orgaos.get((ibge, linha.get("seq_orgao", "")))
+                codigo, unidade = _codigo_da_unidade(linha.get("cod_unidade")), _texto(linha.get("dsc_unidade"))
+                if orgao is not None and codigo and unidade:
+                    orgao["unidades"][codigo] = unidade
     return orgaos
+
+
+def _codigo_da_unidade(texto: str | None) -> str | None:
+    """O código da unidade como o cadastro escreve: só dígitos, completado com zeros à esquerda até 5. None sem código."""
+    digitos = re.sub(r"\D", "", texto or "")
+    return digitos.zfill(CODIGO_DA_UNIDADE) if digitos else None
 
 
 def tipo_do_orgao(texto: str | None) -> str:
@@ -384,6 +404,7 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
         tipo_bruto = _texto(orgao.get("tipo"))
         aditivo = aditivos.get(chave, {"quantos": 0, "fim": None})
         fornecedor = fornecedores.get(chave, (None, None))
+        unidade_codigo = _codigo_da_unidade(c.get("cod_unidade"))
         linhas[chave] = {
             "numero_sequencial_no_tribunal": chave,
             "ano_do_exercicio": ano,
@@ -403,6 +424,8 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
             "veiculo_de_publicacao": _texto(c.get("dsc_veiculopublicacao")),
             "cnpj_do_fornecedor": fornecedor[0],
             "nome_do_fornecedor": fornecedor[1],
+            "unidade_codigo": unidade_codigo,
+            "unidade": (orgao.get("unidades") or {}).get(unidade_codigo) if unidade_codigo else None,
             "assinado_em": _data(c.get("dat_assinatura")),
             "vigencia_inicio": _data(c.get("dat_iniciovigencia")),
             "vigencia_fim": _data(c.get("dat_fimvigencia")),
@@ -875,8 +898,12 @@ def gravar(con: db.Conexao, contratos: Any, cidades_fechadas: Any = None) -> dic
             "cidades_fechadas": len(cidades)}
 
 
-# O que a comparação olha: todo campo do arquivo, menos a data do download, que muda a cada pasta.
-_CAMPOS_COMPARADOS = tuple(campo for campo in CAMPOS if campo != "data_do_arquivo")
+# O que a comparação olha: todo campo do arquivo, menos a data do download, que muda a cada pasta, e menos a unidade
+# (18/12/2026): se a unidade contasse, a primeira carga com ela regravaria todo contrato do Tribunal de uma vez. O contrato
+# novo e o que muda por outro motivo levam a unidade na gravação, e o antigo recebe a unidade pelo passo à parte
+# (preencher_unidades), em lotes pequenos e fora das horas da coleta.
+CAMPOS_FORA_DA_COMPARACAO = ("data_do_arquivo", "unidade_codigo", "unidade")
+_CAMPOS_COMPARADOS = tuple(campo for campo in CAMPOS if campo not in CAMPOS_FORA_DA_COMPARACAO)
 _DA_CIDADE = (f"SELECT cnpj_do_orgao, {', '.join(_CAMPOS_COMPARADOS)} FROM {TABELA} "
               "WHERE codigo_ibge_da_cidade = %s AND ano_do_exercicio = %s")
 _CNPJS_DO_MAPA = "SELECT ibge, tipo, cnpj FROM orgao WHERE tipo IN ('prefeitura', 'camara')"
@@ -908,6 +935,112 @@ def contratos_que_mudaram(con: db.Conexao, ibge: str, ano: int, contratos: Seque
             if conta is not None:
                 conta["contratos_novos" if gravado is None else "contratos_mudados"] += 1
     return saida
+
+
+_PREENCHER_UNIDADE = (
+    f"UPDATE {TABELA} t SET unidade_codigo = u.unidade_codigo, unidade = u.unidade "
+    "FROM unnest(%(chaves)s::text[], %(codigos)s::text[], %(nomes)s::text[]) AS u(chave, unidade_codigo, unidade) "
+    "WHERE t.numero_sequencial_no_tribunal = u.chave AND t.unidade_codigo IS NULL"
+)
+
+
+def preencher_unidade(con: db.Conexao, contratos: Any) -> dict:
+    """Preenche a unidade (a secretaria) dos contratos que já estavam na tabela do arquivo sem ela, até MAXIMO_POR_PEDIDO
+    por pedido, numa transação. Cada item é {numero_sequencial_no_tribunal, unidade_codigo, unidade}, com o código de 5
+    dígitos e o nome nulo quando o cadastro não o tem. Só escreve no contrato que ainda está sem código (repetir o pedido
+    não troca nada), nunca cria linha, não mexe em atualizado_em e não toca a publicacao. Devolve {"recebidos": n,
+    "preenchidos": m}."""
+    itens = _lista("contratos", contratos, MAXIMO_POR_PEDIDO)
+    chaves, codigos, nomes = [], [], []
+    for numero, item in enumerate(itens, start=1):
+        if not isinstance(item, Mapping) or set(item) != {"numero_sequencial_no_tribunal", "unidade_codigo", "unidade"}:
+            raise PedidoInvalido(f"contrato {numero}: tem de ter so numero_sequencial_no_tribunal, unidade_codigo e unidade")
+        chave, codigo, nome = item["numero_sequencial_no_tribunal"], item["unidade_codigo"], item["unidade"]
+        if not isinstance(chave, str) or not _NUMERO.match(chave):
+            raise PedidoInvalido(f"contrato {numero}: numero_sequencial_no_tribunal tem de ser texto so com digitos")
+        if not isinstance(codigo, str) or not re.fullmatch(r"\d{5}", codigo):
+            raise PedidoInvalido(f"contrato {numero}: unidade_codigo tem de ter 5 digitos")
+        if nome is not None and (not isinstance(nome, str) or not nome.strip()):
+            raise PedidoInvalido(f"contrato {numero}: unidade tem de ser texto ou nulo")
+        chaves.append(chave)
+        codigos.append(codigo)
+        nomes.append(nome)
+    if not chaves:
+        return {"recebidos": 0, "preenchidos": 0}
+    with db.escrever(con), con.cursor() as cursor:
+        cursor.execute(_PREENCHER_UNIDADE, {"chaves": chaves, "codigos": codigos, "nomes": nomes})
+        preenchidos = cursor.rowcount
+    return {"recebidos": len(chaves), "preenchidos": preenchidos}
+
+
+# O passo à parte que preenche a unidade dos contratos antigos (18/12/2026). Lê os pacotes de contrato e de órgão do
+# download, como a carga, e manda a unidade de cada contrato das cidades pedidas em lotes de LOTE_DA_UNIDADE. Não roda
+# sozinho: é comando à mão, para as cidades de quem precisa do dado (hoje Contagem, 3118601), e não tem janela de hora.
+LOTE_DA_UNIDADE = 500
+PAUSA_DA_UNIDADE_S = 2.0
+TETO_DO_LOTE_DA_UNIDADE_S = 8.0  # abaixo do corte de 12 s do comando no banco
+
+
+def preencher_unidades(origem: str, destino, cidades: Sequence[str], perfil: str = PERFIL,
+                       regiao: str = REGIAO, lote: int = LOTE_DA_UNIDADE, pausa: float = PAUSA_DA_UNIDADE_S,
+                       teto_do_lote: float = TETO_DO_LOTE_DA_UNIDADE_S, diz=print, cliente_s3: Any = None,
+                       dorme=time.sleep, relogio=time.monotonic) -> dict:
+    """Manda a unidade de cada contrato das cidades pedidas à operação contratos_do_tribunal.preencher_unidade, em lotes,
+    um de cada vez. Entrada: a pasta do download (como no carregar) e os IBGE das cidades, que são obrigatórios: o passo
+    nunca varre o estado inteiro. O que acontece: o lote que leva mais que teto_do_lote segundos ou que falha para o
+    comando, sem nova tentativa. Só o contrato sem unidade no banco é escrito, então rodar de novo é seguro e recomeça
+    sem perder nada. Saída: {"lotes", "enviados", "preenchidos", "parou_por"}, com parou_por nulo quando acabou."""
+    if not _inteiro(lote) or not 1 <= lote <= MAXIMO_POR_PEDIDO:
+        raise PedidoInvalido(f"lote tem de ser inteiro entre 1 e {MAXIMO_POR_PEDIDO}")
+    if not isinstance(cidades, Sequence) or isinstance(cidades, str) or not cidades or not all(
+            isinstance(c, str) and _IBGE.match(c) for c in cidades):
+        raise PedidoInvalido("cidades tem de ser uma lista de IBGE de 7 digitos, com pelo menos uma")
+    total: dict = {"lotes": 0, "enviados": 0, "preenchidos": 0, "parou_por": None}
+    quero = set(cidades)
+
+    def itens():
+        with tempfile.TemporaryDirectory(prefix="tce_mg_") as pasta:
+            _, de_todos_os_anos, orgaos_por_ano = _copiar_os_pacotes(origem, Path(pasta), perfil, regiao, cliente_s3)
+            for ano, caminho in sorted(de_todos_os_anos, key=lambda item: -item[0]):
+                orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
+                with zipfile.ZipFile(caminho) as z:
+                    for _, ibge, nome in membros(caminho):
+                        if ibge not in quero:
+                            continue
+                        csvs = _csvs_da_cidade(z.read(nome), ("contratos",))
+                        for linha in montar_contratos(csvs, ano, ibge, "2000-01-01", orgaos):
+                            if linha["unidade_codigo"]:
+                                yield {"numero_sequencial_no_tribunal": linha["numero_sequencial_no_tribunal"],
+                                       "unidade_codigo": linha["unidade_codigo"], "unidade": linha["unidade"]}
+
+    fatia: list[dict] = []
+
+    def manda() -> bool:
+        inicio = relogio()
+        try:
+            resultado = destino.pedir("contratos_do_tribunal.preencher_unidade", {"contratos": fatia})
+        except Exception as erro:  # noqa: BLE001 - toda falha encerra o comando, sem nova tentativa
+            total["parou_por"] = f"o lote {total['lotes'] + 1} falhou: {type(erro).__name__}"
+            return False
+        gasto = relogio() - inicio
+        total["lotes"] += 1
+        total["enviados"] += len(fatia)
+        total["preenchidos"] += int(resultado.get("preenchidos", 0))
+        fatia.clear()
+        if gasto > teto_do_lote:
+            total["parou_por"] = f"o lote {total['lotes']} levou {gasto:.1f} s, acima do teto de {teto_do_lote:.0f} s"
+            return False
+        diz(f"[tce_mg] unidade: {json.dumps(total, ensure_ascii=False)}")
+        dorme(pausa)
+        return True
+
+    for item in itens():
+        fatia.append(item)
+        if len(fatia) == lote and not manda():
+            return total
+    if fatia:
+        manda()
+    return total
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -1383,9 +1516,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="faz contar o contrato que so veio em aditivo, sem carregar o resto do arquivo de novo")
     p6.add_argument("origem", help="a pasta dt=AAAA-MM-DD no Mac, ou s3://balde/bruto/tce_mg/dt=AAAA-MM-DD")
     p6.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
+    p7 = sub.add_parser("preencher-unidade",
+                        help="preenche a unidade dos contratos antigos das cidades pedidas, em lotes")
+    p7.add_argument("origem", help="a pasta dt=AAAA-MM-DD no Mac, ou s3://balde/bruto/tce_mg/dt=AAAA-MM-DD")
+    p7.add_argument("--cidades", nargs="+", required=True, help="so estes IBGE de 7 digitos (Contagem: 3118601)")
+    p7.add_argument("--lote", type=int, default=LOTE_DA_UNIDADE, dest="lote_da_unidade", help="contratos por lote, de 1 a 500")
+    p7.add_argument("--pausa", type=float, default=PAUSA_DA_UNIDADE_S, help="segundos entre um lote e o seguinte")
     for p in (p4, p5):
         p.add_argument("--lote", type=int, default=None, help="linhas por leitura em cada fatia da contagem")
-    for p in (p1, p2, p3, p4, p5, p6):
+    for p in (p1, p2, p3, p4, p5, p6, p7):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
         p.add_argument("--funcao", default=FUNCAO)
@@ -1401,6 +1540,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.comando == "carregar":
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao,
                              so_termos=args.so_termos)
+        elif args.comando == "preencher-unidade":
+            total = preencher_unidades(args.origem, destino, args.cidades, args.perfil, args.regiao,
+                                       lote=args.lote_da_unidade, pausa=args.pausa)
         elif args.comando == "aditivos-sem-contrato":
             total = gravar_aditivos_sem_contrato(args.origem, destino, args.cidades, args.perfil, args.regiao)
         elif args.comando == "termos":

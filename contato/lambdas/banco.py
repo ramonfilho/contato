@@ -194,6 +194,11 @@ As vinte e quatro operações:
    resultado é {"recebidos": n, "gravados": g, "com_texto": t, "com_cnpj_do_orgao": c, "sem_termo": s,
    "ja_tinham_o_original": o, "sem_data_de_hoje_em_diante": d, "encerrados_pela_rescisao": r, "achados_da_busca": a,
    "erro_da_busca": null ou o erro}.
+49- contratos_do_tribunal.preencher_unidade: {"contratos": [{"numero_sequencial_no_tribunal", "unidade_codigo",
+   "unidade"}, ...]}, até 500. Preenche a unidade (a secretaria) dos contratos que já estavam na tabela do arquivo do
+   Tribunal sem ela, só onde o código ainda é nulo, sem criar linha e sem tocar a publicacao (contato/tce_mg.py,
+   preencher_unidade). Quem chama é o comando preencher-unidade, à mão, para as cidades pedidas. O resultado é
+   {"recebidos": n, "preenchidos": m}.
 """
 from __future__ import annotations
 
@@ -242,7 +247,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "classificacoes.lidas_pelo_modelo_forte", "contratos_do_tribunal.levar_para_a_tabela_comum",
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
-             "contratos_do_tribunal.contar_termos")
+             "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -476,6 +481,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         contagens = {campo: valor for campo, valor in resultado.items() if campo not in ("proxima", "por_par")}
         print(f"[contato-banco] {op}: {json.dumps(contagens)}", flush=True)  # a prova da rodada do relógio
         return resultado
+    if op == "contratos_do_tribunal.preencher_unidade":
+        if set(argumentos) != {"contratos"}:
+            raise EventoInvalido("contratos_do_tribunal.preencher_unidade recebe so o campo contratos")
+        return tce_mg.preencher_unidade(con, argumentos["contratos"])
     if op == "contratos_do_tribunal.levar_para_a_tabela_comum":
         if not set(argumentos) <= {"depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")
