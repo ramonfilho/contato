@@ -252,11 +252,55 @@ def test_sem_segredo_ou_funcao_a_tela_responde_503_sem_abrir_nada(monkeypatch):
     assert tela.handler(pedido("/"), None)["statusCode"] == 503
 
 
+REPASSE = "r" * 40
+
+
+def com_repasse(evento, valor=REPASSE, nome=tela.CABECALHO_DO_REPASSE):
+    return {**evento, "headers": {nome: valor}}
+
+
+@pytest.fixture
+def nuvem_configurada(monkeypatch):
+    monkeypatch.setenv(tela.VARIAVEL_SEGREDO, SEGREDO)
+    monkeypatch.setenv(tela.VARIAVEL_FUNCAO, "funcao")
+    monkeypatch.setenv(tela.VARIAVEL_REPASSE, REPASSE)
+    monkeypatch.setattr(tela.nuvem, "invocar", lambda *a, **k: pytest.fail("o pedido recusado nao pode chamar a funcao do banco"))
+
+
+@pytest.mark.parametrize("evento", [
+    pedido("/"),
+    pedido("/entrar", "POST", {"email": "a@b.invalid", "senha": "x"}),
+    pedido("/static/tela.css"),
+    {**pedido("/"), "headers": {}},
+    com_repasse(pedido("/"), "errado" * 8),
+    com_repasse(pedido("/"), ""),
+    com_repasse(pedido("/"), nome="x-outro-cabecalho"),
+    {**pedido("/"), "headers": None},
+])
+def test_pedido_sem_o_cabecalho_do_repasse_leva_403_e_nao_chama_o_banco(nuvem_configurada, evento):
+    r = tela.handler(evento, None)
+    assert r["statusCode"] == 403 and "Set-Cookie" not in r["headers"] and "cookies" not in r
+    assert REPASSE not in r["body"]
+
+
+def test_com_o_cabecalho_certo_a_tela_atende_mesmo_com_o_nome_em_maiusculas(nuvem_configurada):
+    assert tela.handler(com_repasse(pedido("/entrar")), None)["statusCode"] == 200
+    assert tela.handler(com_repasse(pedido("/static/tela.css"), nome="X-Repasse-Bring"), None)["statusCode"] == 200
+
+
+def test_sem_o_segredo_do_repasse_na_funcao_nem_o_cabecalho_certo_abre(nuvem_configurada, monkeypatch):
+    monkeypatch.delenv(tela.VARIAVEL_REPASSE)
+    assert tela.handler(com_repasse(pedido("/entrar"), ""), None)["statusCode"] == 403
+    monkeypatch.setenv(tela.VARIAVEL_REPASSE, "curto")
+    assert tela.handler(com_repasse(pedido("/entrar"), "curto"), None)["statusCode"] == 403
+
+
 def test_funcao_do_banco_fora_do_ar_vira_502_generico(monkeypatch):
     monkeypatch.setenv(tela.VARIAVEL_SEGREDO, SEGREDO)
     monkeypatch.setenv(tela.VARIAVEL_FUNCAO, "funcao")
+    monkeypatch.setenv(tela.VARIAVEL_REPASSE, REPASSE)
     monkeypatch.setattr(tela.nuvem, "invocar", lambda *a, **k: (_ for _ in ()).throw(tela.nuvem.NuvemErro("segredo-no-erro")))
-    r = tela.handler(pedido("/entrar", "POST", {"email": "a@b.invalid", "senha": "x"}), None)
+    r = tela.handler(com_repasse(pedido("/entrar", "POST", {"email": "a@b.invalid", "senha": "x"})), None)
     assert r["statusCode"] == 502 and "segredo-no-erro" not in r["body"]
 
 
