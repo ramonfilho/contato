@@ -226,6 +226,25 @@ locals {
         Sid      = "ChamaAMigracao", Effect = "Allow", Action = "lambda:InvokeFunction",
         Resource = "arn:aws:lambda:${local.rc}:function:${var.prefixo}-migracao"
       },
+      # O piloto de compras (18/12/2026, carga_mapa/terraform/compras_funcoes.tf): o workflow chama a migração do banco
+      # compras-piloto (com o dono) e a função do banco do piloto (a prova de uma gravação e uma leitura, com o usuário
+      # restrito). Só essas duas. O papel já troca o código delas pela regra FuncoesDaCarga, então chamar não dá a ele
+      # nada que a troca do código não desse.
+      {
+        Sid = "ChamaAsFuncoesDoBancoDoPiloto", Effect = "Allow", Action = "lambda:InvokeFunction",
+        Resource = [
+          "arn:aws:lambda:${local.rc}:function:${var.prefixo}-compras-migracao",
+          "arn:aws:lambda:${local.rc}:function:${var.prefixo}-compras-banco",
+        ]
+      },
+      # O endereço da tela do piloto (passo 5): a função carga-mapa-compras-tela ganha o endereço próprio da Lambda
+      # (function URL), e o site repassa para ele o caminho /prefeituras/compras/. Só essa função, e sem apagar o
+      # endereço. A permissão pública do endereço sai pela regra GatilhoDeFuncao da política cercado (lambda:AddPermission).
+      {
+        Sid      = "EnderecoDaTelaDoPiloto", Effect = "Allow",
+        Action   = ["lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig"],
+        Resource = "arn:aws:lambda:${local.rc}:function:${var.prefixo}-compras-tela"
+      },
       # A função do banco do contato fica fora do prefixo e fora do Terraform. O papel só troca o código dela e lê o
       # estado da troca. Ele não chama a função nem muda a configuração dela.
       {

@@ -208,7 +208,8 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
             papeis += 1
     # 7 até 12/12/2026, mais os dois do lote do modelo de linguagem (carga_mapa/terraform/lote_modelo.tf)
     # e o da leitura diária pelo modelo da nuvem (carga_mapa/terraform/leitura_do_modelo.tf, 13/12/2026)
-    assert papeis == 10
+    # e os dois do piloto de compras (carga_mapa/terraform/compras_funcoes.tf, 18/12/2026): o das funções e o do relógio
+    assert papeis == 12
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")
@@ -246,3 +247,30 @@ def test_o_teto_dos_servicos_pede_e_para_o_lote_do_modelo_e_nada_mais_do_bedrock
     bedrock = sorted(acao for acao in liberadas(teto("servicos")) if acao.startswith("bedrock:"))
     assert bedrock == ["bedrock:CreateModelInvocationJob", "bedrock:Get*", "bedrock:InvokeModel*", "bedrock:List*",
                        "bedrock:StopModelInvocationJob"]
+
+
+def test_a_publicacao_chama_as_funcoes_do_banco_do_piloto_e_cria_o_endereco_da_tela_sem_mudar_o_teto():
+    # 18/12/2026: o piloto de compras. O papel chama só a migração e o banco do piloto, e cria e muda o endereço só da
+    # função da tela. As quatro ações já cabem no teto de hoje nesses nomes, e por isso nenhum teto muda.
+    texto = (VINCULO / "main.tf").read_text(encoding="utf-8")
+    chama = re.search(r'Sid\s*=\s*"ChamaAsFuncoesDoBancoDoPiloto"(.*?)\n\s*\}', texto, re.DOTALL).group(1)
+    assert re.search(r'Action\s*=\s*"lambda:InvokeFunction"', chama)
+    assert re.findall(r'function:\$\{var\.prefixo\}-([a-z-]+)"', chama) == ["compras-migracao", "compras-banco"]
+    endereco = re.search(r'Sid\s*=\s*"EnderecoDaTelaDoPiloto"(.*?)\n\s*\}', texto, re.DOTALL).group(1)
+    assert re.search(r'Action\s*=\s*\["lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig"\]', endereco)
+    assert re.findall(r'function:\$\{var\.prefixo\}-([a-z-]+)"', endereco) == ["compras-tela"]
+    assert "DeleteFunctionUrlConfig" not in texto  # o papel não apaga o endereço
+    # A chamada de função continua presa a nomes exatos: nenhuma regra chama função por curinga.
+    for bloco in re.findall(r'Action\s*=\s*"lambda:InvokeFunction",\s*Resource\s*=\s*(\[.*?\]|"[^"]*")', texto, re.DOTALL):
+        assert "*" not in bloco, bloco
+    documento = teto("publicacao")
+    funcao = "arn:aws:lambda:us-east-1:111122223333:function:"
+    for acao, nome in (("lambda:InvokeFunction", "carga-mapa-compras-migracao"),
+                       ("lambda:InvokeFunction", "carga-mapa-compras-banco"),
+                       ("lambda:CreateFunctionUrlConfig", "carga-mapa-compras-tela"),
+                       ("lambda:UpdateFunctionUrlConfig", "carga-mapa-compras-tela"),
+                       ("lambda:AddPermission", "carga-mapa-compras-tela")):
+        assert cabe(acao, liberadas(documento)) and not negada_sem_condicao(documento, acao, funcao + nome), (acao, nome)
+    # Fora do projeto o teto continua negando a chamada, a permissão e a mudança do endereço.
+    for acao in ("lambda:InvokeFunction", "lambda:AddPermission", "lambda:UpdateFunctionUrlConfig"):
+        assert negada_sem_condicao(documento, acao, funcao + "outra-funcao"), acao

@@ -28,7 +28,9 @@ RAIZ = Path(__file__).resolve().parent.parent
 PASTA_INSTANCIAS = RAIZ / "instancias"
 CATALOGO_PRODUTOS = PASTA_INSTANCIAS / "produtos.toml"
 PADRAO_PRODUTO = re.compile(r"^[a-z0-9_]{2,}$")
-INSTANCIAS = ("venda", "partido")
+INSTANCIAS = ("venda", "partido", "compras")
+# A venda e o partido nunca se tocam (Lei 9.504, art. 57-E). O piloto de compras (compras) é um terceiro banco, só dele.
+PAR_ISOLADO = ("venda", "partido")
 PADRAO_NOME_VARIAVEL = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 PADRAO_CHAVE_SUSPEITA = re.compile(r"(^|_)(senha|password|secret|segredo|token|api_key|apikey)(_|$)")
 SERVICO_KEYCHAIN = segredos.SERVICO_KEYCHAIN

@@ -29,7 +29,8 @@ Desde 08/12/2026 a política `escrita` tem duas permissões fora dessa regra ger
 `carga-mapa-migracao`, que aplica a mudança de banco de dentro da rede privada com o usuário dono. E ele troca o
 código da função `contato-venda-banco`, que fica fora do prefixo, sem poder chamá-la nem mudar a configuração dela.
 Quem publica na branch principal roda, portanto, código com o usuário dono do banco, e é essa a decisão de pôr a
-migração na publicação.
+migração na publicação. Desde 18/12/2026 o papel chama também as duas funções do banco do piloto de compras e cria o
+endereço da tela do piloto (seção "As funções do piloto de compras", no fim).
 
 O papel não apaga recurso. As duas exceções são a revisão antiga da definição de tarefa do ECS e o objeto da trava
 do estado. Ele também não muda rede (grupo de segurança), configuração de bucket nem de repositório de imagem, e não
@@ -373,3 +374,36 @@ O teto só sobe pela mão do administrador. O `terraform apply` desta pasta roda
 partir do ramo `banco-compras-piloto-2026-12-18`, e o merge da PR vem logo depois, sem outra publicação no meio: uma
 publicação da linha principal nesse intervalo tentaria voltar o teto (acesso negado) e tirar a política nova (a trava
 de destruição para antes).
+
+## As funções do piloto de compras (18/12/2026)
+
+O piloto de compras de Contagem tem as funções `carga-mapa-compras-*`, declaradas em `carga_mapa/terraform/compras_funcoes.tf`
+(a migração do banco `compras-piloto` e a função do banco do piloto), e vai ter a função da tela, com endereço próprio. A
+política `escrita` ganhou duas regras:
+
+| Regra | Ação | Recurso |
+|---|---|---|
+| `ChamaAsFuncoesDoBancoDoPiloto` | `lambda:InvokeFunction` | `carga-mapa-compras-migracao` e `carga-mapa-compras-banco` |
+| `EnderecoDaTelaDoPiloto` | `lambda:CreateFunctionUrlConfig` e `lambda:UpdateFunctionUrlConfig` | `carga-mapa-compras-tela` |
+
+O resto do que o piloto cria já cabia nas regras de antes, sempre em nome `carga-mapa-*`: a função, o papel com o teto dos
+serviços, o grupo de log, o relógio, o alarme e a permissão pública do endereço (`lambda:AddPermission`, na regra
+`GatilhoDeFuncao` da política `cercado`). O papel continua sem apagar o endereço (`lambda:DeleteFunctionUrlConfig` ficou de
+fora).
+
+Nenhum teto muda. O teto da publicação libera `lambda:*` e só veda a chamada, a mudança de função e a permissão de função
+fora de `carga-mapa-*` e `contato-*`. Por isso esta mudança não pede o administrador: a publicação aplica a política
+`escrita` no passo do vínculo, antes do plano da carga, e o plano esperado desta pasta é
+`Plan: 0 to add, 1 to change, 0 to destroy.` A política `escrita` passou de 3.466 para 3.931 caracteres sem espaço (o
+limite da AWS é 6.144), e o teto da publicação continua em 5.826.
+
+O repasse do site até a tela: o endereço da Lambda abre sem login da AWS (autorização `NONE`), e a função do Cloudflare
+Pages que atende `/prefeituras/compras/` manda junto um cabeçalho com um segredo. A tela recusa com 403 o pedido sem o
+segredo certo, antes de chamar o banco. O segredo nasce uma vez, fora do repositório, e fica no segredo do repositório no
+GitHub (que a publicação passa ao Terraform como variável sensível) e no segredo do projeto do Cloudflare Pages. Assim
+nenhuma ação de segredo da AWS entra nas políticas.
+
+O que não foi conferido: o plano contra a conta real, que pede a credencial da publicação, e a primeira vez em que a
+publicação reescreve a própria política (as mudanças da `escrita` de 12/12/2026 e da `banco-do-piloto` de 18/12/2026
+foram aplicadas pelo administrador, porque mexiam num teto). O `terraform validate` passou, e
+`tests/test_teto_de_permissoes.py` confere as duas regras e que as cinco ações do piloto cabem no teto de hoje.
