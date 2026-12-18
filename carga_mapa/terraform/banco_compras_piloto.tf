@@ -5,8 +5,8 @@
 # Entrada: nada, o banco nasce vazio. As tabelas vêm no passo 2, pela migração.
 # O que acontece: o RDS cria uma instância PostgreSQL 16 só do piloto, separada do contato-venda (o banco da
 # captação), na mesma rede padrão, na mesma zona (us-east-1d) e no mesmo grupo de sub-redes. A senha do dono é
-# sorteada pelo Terraform (random_password) e fica no estado do carga_mapa, o mesmo arquivo que já guarda a URL do dono
-# do contato-venda pela variável de ambiente da função da migração. Assim a publicação não precisa criar nem ler
+# sorteada pelo Terraform (random_password) e fica no estado do carga_mapa. A URL do dono do contato-venda mora em outro
+# lugar (variável de ambiente da função da migração e SSM), não no estado. Assim a publicação não precisa criar nem ler
 # segredo no Secrets Manager.
 # Saída: a instância compras-piloto, sem acesso público, dentro do grupo de segurança contato-venda-db, que já aceita
 # na porta 5432 o grupo contato-venda-banco-lambda. Por isso nenhuma regra de rede muda aqui, o mesmo padrão da função
