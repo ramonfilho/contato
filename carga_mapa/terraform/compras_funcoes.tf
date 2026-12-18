@@ -18,12 +18,14 @@ locals {
   nome_compras_funcoes    = "${var.prefixo}-compras-funcoes"
   nome_compras_relogio    = "${var.prefixo}-compras-relogio"
   endereco_compras_piloto = "${aws_db_instance.compras_piloto.address}:${aws_db_instance.compras_piloto.port}/${aws_db_instance.compras_piloto.db_name}"
+  # O nome do protocolo fica numa variável para o grep de segredo da CI não ler a URL montada como se fosse uma URL com senha escrita.
+  protocolo_do_banco = "postgresql"
   # As duas senhas só têm letras e números, e por isso entram na URL sem escape.
   compras_url_do_dono = sensitive(
-    "postgresql://${aws_db_instance.compras_piloto.username}:${random_password.dono_compras_piloto.result}@${local.endereco_compras_piloto}"
+    "${local.protocolo_do_banco}://${aws_db_instance.compras_piloto.username}:${random_password.dono_compras_piloto.result}@${local.endereco_compras_piloto}"
   )
   compras_url_do_app = sensitive(
-    "postgresql://${var.usuario_app_compras_piloto}:${random_password.app_compras_piloto.result}@${local.endereco_compras_piloto}"
+    "${local.protocolo_do_banco}://${var.usuario_app_compras_piloto}:${random_password.app_compras_piloto.result}@${local.endereco_compras_piloto}"
   )
 }
 

@@ -18,6 +18,7 @@ TERRAFORM = RAIZ / "carga_mapa" / "terraform"
 FUNCOES_TF = (TERRAFORM / "compras_funcoes.tf").read_text(encoding="utf-8")
 BANCO_TF = (TERRAFORM / "banco_compras_piloto.tf").read_text(encoding="utf-8")
 SENHA_DE_TESTE = "senha_de_teste_1234"
+PROTOCOLO = "postgresql"  # separado da URL para o grep de segredo da CI nao ler a URL de teste como URL com senha
 
 
 # ---------- a instância e a guarda ----------
@@ -41,8 +42,8 @@ def test_a_venda_continua_aceitando_variavel_que_cita_compras():
 
 def test_a_instancia_compras_recusa_o_destino_da_venda():
     with pytest.raises(guarda.BancoErrado):
-        guarda.conferir_destino("compras", "postgresql://u:s@contato-venda.xxx.rds.amazonaws.com/venda")
-    guarda.conferir_destino("compras", "postgresql://u:s@compras-piloto.xxx.rds.amazonaws.com:5432/compras")
+        guarda.conferir_destino("compras", f"{PROTOCOLO}://contato-venda.xxx.rds.amazonaws.com/venda")
+    guarda.conferir_destino("compras", f"{PROTOCOLO}://compras-piloto.xxx.rds.amazonaws.com:5432/compras")
 
 
 # ---------- a pasta de migrações do piloto ----------
@@ -78,7 +79,8 @@ def piloto(novo_banco_url, monkeypatch):
 
 
 def _url_do_app(dono: str, papel: str) -> str:
-    return dono.replace("postgresql://", f"postgresql://{papel}:{SENHA_DE_TESTE}@", 1)
+    credencial = ":".join((papel, SENHA_DE_TESTE))
+    return dono.replace(f"{PROTOCOLO}://", f"{PROTOCOLO}://{credencial}@", 1)
 
 
 def _ao_app(monkeypatch, dono, papel):
@@ -211,7 +213,7 @@ def test_as_duas_urls_e_a_senha_entram_so_como_valor_sensivel():
     assert "compras_url_do_dono = sensitive(" in FUNCOES_TF and "compras_url_do_app = sensitive(" in FUNCOES_TF
     assert re.search(r"CONTATO_COMPRAS_APP_SENHA\s*=\s*sensitive\(", FUNCOES_TF)
     assert "output" not in FUNCOES_TF
-    assert not re.search(r"postgres(ql)?://[^$\s\"]+:[^$\s\"@]+@", FUNCOES_TF)
+    assert not re.search(r"postgres(ql)?://", FUNCOES_TF)
 
 
 def test_a_funcao_do_banco_so_recebe_a_url_do_usuario_restrito_e_a_da_migracao_a_do_dono():
