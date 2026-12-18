@@ -95,7 +95,7 @@ resource "aws_lambda_function" "compras_leitor" {
 
 resource "aws_scheduler_schedule" "compras_leitor_compras" {
   name                         = "${local.nome_compras_leitor}-compras"
-  description                  = "Lê as compras do órgão no portal federal todo dia. Disparo simulado: aws lambda invoke com {\"op\": \"compras.ler\"}"
+  description                  = "A cadeia da noite do piloto, todo dia: lê as compras, lê os documentos e liga o plano à compra e ao contrato (depois da cópia das 03:00). Disparo simulado: aws lambda invoke com {\"op\": \"compras.noite\"}"
   schedule_expression          = var.horario_leitor_compras
   schedule_expression_timezone = "America/Sao_Paulo"
   state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
@@ -107,7 +107,7 @@ resource "aws_scheduler_schedule" "compras_leitor_compras" {
   target {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "compras.ler" })
+    input    = jsonencode({ op = "compras.noite" })
 
     retry_policy {
       maximum_retry_attempts = 0
