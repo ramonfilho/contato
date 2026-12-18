@@ -109,6 +109,8 @@ As vinte e quatro operações:
    outra_fonte passa por todos os pares da lista (a chamada do relógio), e no lugar que sobra procura de novo os
    suspeitos que saíram como nao_tem há mais de um dia. Os contratos suspeitos de produto nosso (os de
    contrato_potencial) vêm na frente, e o resto da fonte só entra com so_suspeitos = false, a partir de depois_de. Com
+   cnpjs (e ibge, para o contrato sem CNPJ de órgão) a fatia passa só pelos contratos de um cliente, suspeitos ou não, por
+   posição, pegando só os que estão sem resultado (passo 7 do piloto de compras, 18/12/2026; pede o par). Com
    refazer_resultado (tem, nao_tem ou orgao_sem_cnpj) a fatia passa só pelos contratos que já saíram com aquele
    resultado e que são suspeitos ou têm a cópia suspeita, por posição. O resultado traz as contagens (comparadas, tem,
    nao_tem, orgao_sem_cnpj, mesmo_valor, mesmo_objeto), quantos lidos ficaram para a chamada seguinte,
@@ -194,6 +196,11 @@ As vinte e quatro operações:
    resultado é {"recebidos": n, "gravados": g, "com_texto": t, "com_cnpj_do_orgao": c, "sem_termo": s,
    "ja_tinham_o_original": o, "sem_data_de_hoje_em_diante": d, "encerrados_pela_rescisao": r, "achados_da_busca": a,
    "erro_da_busca": null ou o erro}.
+49- contratos.ler_do_cliente: {"cnpjs": [...], "ibge": "...", "depois_de": posição, "limite": n}, só cnpjs é obrigatório.
+   Só lê (contato/contratos_do_cliente.py, 18/12/2026): uma página dos contratos de qualquer fonte cujo órgão está na
+   lista de CNPJs (ou veio sem CNPJ e é da cidade do ibge), com a secretaria, o fim da vigência corrigido pelos aditivos
+   e o link da fonte, e depois as ligações entre cópias do mesmo contrato. É o que a cópia noturna do piloto de compras
+   chama. O resultado é {"contratos": [...], "ligacoes": [...], "proxima": ...}.
 """
 from __future__ import annotations
 
@@ -207,6 +214,7 @@ from contato import (
     cidades_do_consorcio,
     comparacao_entre_fontes,
     contrato_entre_fontes,
+    contratos_do_cliente,
     termo_do_contrato,
     classificacao_do_contrato,
     compra_aberta,
@@ -242,7 +250,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "classificacoes.lidas_pelo_modelo_forte", "contratos_do_tribunal.levar_para_a_tabela_comum",
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
-             "contratos_do_tribunal.contar_termos")
+             "contratos_do_tribunal.contar_termos", "contratos.ler_do_cliente")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -466,13 +474,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return duvidas_da_classificacao.resolver(con, argumentos["respostas"])
     if op == "contratos.comparar_entre_fontes":
         if not set(argumentos) <= {"fonte", "outra_fonte", "limite", "depois_de", "so_suspeitos", "refazer",
-                                   "refazer_resultado"}:
+                                   "refazer_resultado", "cnpjs", "ibge"}:
             raise EventoInvalido("contratos.comparar_entre_fontes recebe so fonte, outra_fonte, limite, depois_de, "
-                                 "so_suspeitos, refazer e refazer_resultado, todos opcionais")
+                                 "so_suspeitos, refazer, refazer_resultado, cnpjs e ibge, todos opcionais")
         resultado = comparacao_entre_fontes.comparar(
             con, argumentos.get("fonte"), argumentos.get("outra_fonte"), limite=argumentos.get("limite"),
             depois_de=argumentos.get("depois_de"), so_suspeitos=argumentos.get("so_suspeitos", True),
-            refazer=argumentos.get("refazer", False), refazer_resultado=argumentos.get("refazer_resultado"))
+            refazer=argumentos.get("refazer", False), refazer_resultado=argumentos.get("refazer_resultado"),
+            cnpjs=argumentos.get("cnpjs"), ibge=argumentos.get("ibge"))
         contagens = {campo: valor for campo, valor in resultado.items() if campo not in ("proxima", "por_par")}
         print(f"[contato-banco] {op}: {json.dumps(contagens)}", flush=True)  # a prova da rodada do relógio
         return resultado
@@ -500,6 +509,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
                                  "limite, os tres opcionais")
         return tce_mg.contar_termos(con, argumentos.get("data_nova_depois_de"), argumentos.get("depois_de"),
                                     argumentos.get("limite"))
+    if op == "contratos.ler_do_cliente":
+        # Só lê, uma página por pedido: quem pede repete com depois_de igual à proxima, até ela voltar nula.
+        if "cnpjs" not in argumentos or not set(argumentos) <= {"cnpjs", "ibge", "depois_de", "limite"}:
+            raise EventoInvalido("contratos.ler_do_cliente recebe cnpjs e, opcionais, ibge, depois_de e limite")
+        return contratos_do_cliente.ler(con, argumentos["cnpjs"], argumentos.get("ibge"), argumentos.get("depois_de"),
+                                        argumentos.get("limite"))
     if op == "contratos.contar_por_fonte":
         # Só lê, uma fatia da chave por pedido: quem pede repete com depois_de igual à proxima, até ela voltar nula.
         if not set(argumentos) <= {"fonte", "depois_de", "limite"}:
