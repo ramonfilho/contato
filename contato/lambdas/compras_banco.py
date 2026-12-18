@@ -26,7 +26,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
-8- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+8- as três da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
+   rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
+   (contato/banco_do_piloto.py, gravar_plano). compras_do_orgao.estado recebe cnpj, ano e ciclo e devolve onde a leitura parou em
+   cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
+9- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
@@ -35,13 +39,16 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from contato import acesso_do_piloto, chamadas_de_ia, compras_contratos, config, db
+import datetime as dt
+
+from contato import acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
-             "contratos_do_cliente.gravar", "rotinas")
+             "contratos_do_cliente.gravar", "plano_anual.gravar", "compras_do_orgao.estado", "compras_do_orgao.gravar_pagina",
+             "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -112,6 +119,63 @@ def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
     return compras_contratos.gravar_lidos(con, contratos, ligacoes)
 
 
+def _texto(argumentos: dict, campo: str) -> str:
+    valor = argumentos.get(campo)
+    if not isinstance(valor, str) or not valor:
+        raise EventoInvalido(f"{campo} tem de ser um texto")
+    return valor
+
+
+def _inteiro(argumentos: dict, campo: str, minimo: int = 0) -> int:
+    valor = argumentos.get(campo)
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < minimo:
+        raise EventoInvalido(f"{campo} tem de ser um inteiro a partir de {minimo}")
+    return valor
+
+
+def _dia(argumentos: dict, campo: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(_texto(argumentos, campo))
+    except ValueError:
+        raise EventoInvalido(f"{campo} tem de ser uma data AAAA-MM-DD") from None
+
+
+def plano_anual_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"plano"}:
+        raise EventoInvalido("plano_anual.gravar recebe so o campo plano")
+    try:
+        plano = banco_do_piloto.plano_de_dicionario(argumentos["plano"])
+    except ValueError as erro:
+        raise EventoInvalido(str(erro)) from None
+    r = banco_do_piloto.gravar_plano(con, plano)
+    return {"id_pca": r.id_pca, "ano": r.ano, "itens_lidos": r.itens_lidos, "valor_total": r.valor_total,
+            "novos": r.novos, "alterados": r.alterados, "retirados": r.retirados, "sem_mudanca": r.sem_mudanca}
+
+
+def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj", "ano", "ciclo"}:
+        raise EventoInvalido("compras_do_orgao.estado recebe so cnpj, ano e ciclo")
+    ciclo = _dia(argumentos, "ciclo").isoformat()
+    estado = banco_do_piloto.estado_das_compras(con, _texto(argumentos, "cnpj"), _inteiro(argumentos, "ano", 2000), ciclo)
+    return {"modalidades": {str(m): e for m, e in estado.items()}}
+
+
+def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
+    campos = {"cnpj", "inicio", "fim", "ciclo", "modalidade", "pagina", "total_paginas", "total_na_fonte", "recebidos_ate_aqui", "linhas"}
+    if set(argumentos) != campos:
+        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)))
+    linhas = argumentos["linhas"]
+    if not isinstance(linhas, list) or not all(
+            isinstance(l, dict) and set(banco_do_piloto.COLUNAS_COMPRA) <= set(l) and isinstance(l["chave_origem"], str) for l in linhas):
+        raise EventoInvalido("linhas tem de ser uma lista de compras com " + ", ".join(banco_do_piloto.COLUNAS_COMPRA))
+    return banco_do_piloto.gravar_pagina_de_compras(
+        con, cnpj=_texto(argumentos, "cnpj"), inicio=_dia(argumentos, "inicio"), fim=_dia(argumentos, "fim"),
+        ciclo=_dia(argumentos, "ciclo").isoformat(), modalidade=_inteiro(argumentos, "modalidade", 1),
+        pagina=_inteiro(argumentos, "pagina", 1), total_paginas=_inteiro(argumentos, "total_paginas"),
+        total_na_fonte=_inteiro(argumentos, "total_na_fonte"), recebidos_ate_aqui=_inteiro(argumentos, "recebidos_ate_aqui"),
+        linhas=linhas)
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -170,6 +234,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return acesso_do_piloto.processos(con, argumentos["usuario_id"], argumentos["sistema"])
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
+    if op == "plano_anual.gravar":
+        return plano_anual_gravar(con, argumentos)
+    if op == "compras_do_orgao.estado":
+        return compras_do_orgao_estado(con, argumentos)
+    if op == "compras_do_orgao.gravar_pagina":
+        return compras_do_orgao_gravar_pagina(con, argumentos)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)

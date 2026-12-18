@@ -261,10 +261,10 @@ def test_o_terraform_do_piloto_nao_toca_no_banco_nem_nas_funcoes_da_venda():
     assert 'default     = "contato-venda-banco-lambda"' in (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
 
 
-def test_o_relogio_chama_so_a_funcao_da_copia_noturna_com_papel_proprio():
+def test_o_relogio_chama_so_a_copia_noturna_e_os_leitores_com_papel_proprio():
     relogio = FUNCOES_TF.split('resource "aws_iam_role_policy" "compras_relogio"')[1].split('resource "aws_scheduler_schedule"')[0]
-    assert "aws_lambda_function.compras_copia.arn" in relogio
-    assert relogio.count(".arn") == 1 and "lambda:InvokeFunction" in relogio
+    assert "aws_lambda_function.compras_copia.arn" in relogio and "aws_lambda_function.compras_leitor.arn" in relogio
+    assert relogio.count(".arn") == 2 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(0 3 * * ? *)' in FUNCOES_TF
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda

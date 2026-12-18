@@ -78,9 +78,9 @@ def gravar_plano(con: db.Conexao, plano: PlanoLido, agora: str | None = None) ->
     resultado = ResultadoDoPlano(plano.id_pca, plano.ano, len(plano.itens), plano.valor_total)
     with db.escrever(con):
         existentes = {
-            linha["numero_item"]: dict(zip(("numero_item", *CAMPOS_QUE_MUDAM, "retirado_em"), tuple(linha)))
+            linha["numero_item"]: dict(zip((*COLUNAS_ITEM, "retirado_em"), tuple(linha)))
             for linha in con.execute(
-                f"SELECT {', '.join(('numero_item', *CAMPOS_QUE_MUDAM, 'retirado_em'))} FROM item_do_plano_anual WHERE id_pca = %s",
+                f"SELECT {', '.join((*COLUNAS_ITEM, 'retirado_em'))} FROM item_do_plano_anual WHERE id_pca = %s",
                 (plano.id_pca,)).fetchall()
         }
         con.execute(
@@ -103,7 +103,8 @@ def gravar_plano(con: db.Conexao, plano: PlanoLido, agora: str | None = None) ->
             elif antes["retirado_em"] is not None or _mudou(antes, item):
                 resultado.alterados += 1
                 _historico(con, plano.id_pca, numero, "alterado", antes, item, agora)
-            _gravar_item(con, plano, item, agora)
+            if antes is None or antes["retirado_em"] is not None or any(antes[c] != item[c] for c in COLUNAS_ITEM):
+                _gravar_item(con, plano, item, agora)  # item igual ao que o banco tem não é regravado (a segunda rodada não muda linha)
         for numero, antes in existentes.items():
             if numero not in vistos and antes["retirado_em"] is None:
                 resultado.retirados += 1
@@ -164,3 +165,90 @@ def gravar_compras(con: db.Conexao, cnpj: str, inicio: dt.date, fim: dt.date, li
                 (cnpj, inicio.year, str(lida.modalidade), lida.total_na_fonte, no_banco, agora))
         resultado.por_modalidade[lida.modalidade] = (lida.total_na_fonte, no_banco)
     return resultado
+
+
+# ---------- a leitura por páginas, que a função dos leitores (fora da rede privada) manda pela função do banco ----------
+
+def plano_de_dicionario(dados: dict) -> PlanoLido:
+    """O PlanoLido que a função dos leitores mandou como JSON (id_pca, cnpj_orgao, ano, cabecalho e itens). Campo que falta é recusado."""
+    if not isinstance(dados, dict) or not {"id_pca", "cnpj_orgao", "ano", "cabecalho", "itens"} <= set(dados):
+        raise ValueError("o plano tem de trazer id_pca, cnpj_orgao, ano, cabecalho e itens")
+    if not isinstance(dados["itens"], list) or not isinstance(dados["cabecalho"], dict):
+        raise ValueError("itens tem de ser lista e cabecalho um objeto")
+    for item in dados["itens"]:
+        if not isinstance(item, dict) or not set(COLUNAS_ITEM) <= set(item) or not isinstance(item["numero_item"], int):
+            raise ValueError("todo item do plano tem de trazer " + ", ".join(COLUNAS_ITEM))
+    for campo in ("unidade_codigo", "unidade", "publicado_em", "atualizado_no_portal_em"):
+        if campo not in dados["cabecalho"]:
+            raise ValueError(f"o cabecalho do plano tem de trazer {campo}")
+    if not isinstance(dados["ano"], int) or not isinstance(dados["id_pca"], str) or not isinstance(dados["cnpj_orgao"], str):
+        raise ValueError("id_pca e cnpj_orgao sao texto e ano e inteiro")
+    return PlanoLido(dados["id_pca"], dados["cnpj_orgao"], dados["ano"], dados["cabecalho"], dados["itens"])
+
+
+def estado_das_compras(con: db.Conexao, cnpj: str, ano: int, ciclo: str) -> dict[int, dict]:
+    """Onde a leitura das compras de um órgão e de um ano parou, por modalidade, só no ciclo pedido (o dia em que ela começou)."""
+    linhas = con.execute(
+        "SELECT modalidade, proxima_pagina, recebidos, total_na_fonte, concluida_em FROM progresso_da_leitura_de_compras "
+        "WHERE cnpj_orgao = %s AND ano = %s AND ciclo = %s", (cnpj, ano, ciclo)).fetchall()
+    return {int(l["modalidade"]): {"proxima_pagina": int(l["proxima_pagina"]), "recebidos": int(l["recebidos"]),
+                                    "total_na_fonte": int(l["total_na_fonte"]), "concluida": l["concluida_em"] is not None}
+            for l in linhas}
+
+
+def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim: dt.date, ciclo: str, modalidade: int,
+                             pagina: int, total_paginas: int, total_na_fonte: int, recebidos_ate_aqui: int,
+                             linhas: list[dict], agora: str | None = None) -> dict:
+    """Grava as compras de uma página e anota a página seguinte. Só escreve a linha que é nova ou mudou, então repetir a
+    página não muda nada. Na última página confere o total que o portal disse ter e fecha a modalidade."""
+    agora = agora or agora_iso()
+    ano = inicio.year
+    with db.escrever(con):
+        existentes = {
+            l["chave_origem"]: {c: l[c] for c in COLUNAS_COMPRA}
+            for l in con.execute(
+                f"SELECT {', '.join(COLUNAS_COMPRA)} FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)",
+                ([l["chave_origem"] for l in linhas],)).fetchall()
+        }
+        novas = mudadas = 0
+        colunas = (*COLUNAS_COMPRA, "lido_em", "atualizado_em")
+        atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_COMPRA[1:], "atualizado_em"))
+        for linha in linhas:
+            antes = existentes.get(linha["chave_origem"])
+            if antes is not None and all(antes[c] == linha[c] for c in COLUNAS_COMPRA):
+                continue
+            novas += antes is None
+            mudadas += antes is not None
+            con.execute(
+                f"INSERT INTO compra_publicada_do_orgao ({', '.join(colunas)}) VALUES ({', '.join(['%s'] * len(colunas))}) "
+                f"ON CONFLICT (chave_origem) DO UPDATE SET {atualiza}", (*(linha[c] for c in COLUNAS_COMPRA), agora, agora))
+        ultima = pagina >= total_paginas
+        conferiu = recebidos_ate_aqui == total_na_fonte
+        resposta = {"modalidade": modalidade, "pagina": pagina, "novas": novas, "mudadas": mudadas,
+                    "iguais": len(linhas) - novas - mudadas, "concluida": False, "conferiu": True}
+        if not ultima:
+            proxima, recebidos, concluida_em = pagina + 1, recebidos_ate_aqui, None
+        elif conferiu:
+            proxima, recebidos, concluida_em = pagina + 1, recebidos_ate_aqui, agora
+            no_banco = con.execute(
+                "SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = %s AND modalidade = %s "
+                "AND substr(publicada_em, 1, 10) BETWEEN %s AND %s", (cnpj, modalidade, inicio.isoformat(), fim.isoformat())).fetchone()[0]
+            con.execute(
+                "INSERT INTO leitura_do_portal_por_orgao (tipo, cnpj_orgao, ano, recorte, total_na_fonte, total_gravado, lido_em) "
+                "VALUES ('compra', %s, %s, %s, %s, %s, %s) ON CONFLICT (tipo, cnpj_orgao, ano, recorte) DO UPDATE SET "
+                "total_na_fonte = EXCLUDED.total_na_fonte, total_gravado = EXCLUDED.total_gravado, lido_em = EXCLUDED.lido_em "
+                "WHERE (leitura_do_portal_por_orgao.total_na_fonte, leitura_do_portal_por_orgao.total_gravado) "
+                "IS DISTINCT FROM (EXCLUDED.total_na_fonte, EXCLUDED.total_gravado)",
+                (cnpj, ano, str(modalidade), total_na_fonte, no_banco, agora))
+            resposta.update(concluida=True, total_na_fonte=total_na_fonte, no_banco=int(no_banco))
+        else:  # o portal disse ter outro número: a modalidade recomeça da página 1 na próxima chamada
+            proxima, recebidos, concluida_em = 1, 0, None
+            resposta.update(conferiu=False, total_na_fonte=total_na_fonte, recebidos=recebidos_ate_aqui)
+        con.execute(
+            "INSERT INTO progresso_da_leitura_de_compras (cnpj_orgao, ano, modalidade, ciclo, proxima_pagina, recebidos, "
+            "total_na_fonte, concluida_em, atualizada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (cnpj_orgao, ano, modalidade) DO UPDATE SET ciclo = EXCLUDED.ciclo, proxima_pagina = EXCLUDED.proxima_pagina, "
+            "recebidos = EXCLUDED.recebidos, total_na_fonte = EXCLUDED.total_na_fonte, concluida_em = EXCLUDED.concluida_em, "
+            "atualizada_em = EXCLUDED.atualizada_em",
+            (cnpj, ano, modalidade, ciclo, proxima, recebidos, total_na_fonte, concluida_em, agora))
+    return resposta

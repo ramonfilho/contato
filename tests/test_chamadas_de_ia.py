@@ -200,3 +200,30 @@ def test_o_registro_pela_lambda_manda_o_contexto_e_o_tipo(monkeypatch):
         reg.gravar(tarefa="classificar", modelo=HAIKU, uso={"entrada": 1, "saida": 1, "cache_lidos": 0, "cache_escritos": 0},
                    custo=0.1, lote=False, itens=1, inicio=db.agora_iso())
     assert len(enviados) == 1
+
+
+def _campos_de_prova(passo: str, custo: float) -> dict:
+    return dict(tarefa="ler_plano", modelo=HAIKU, uso={"entrada": 10, "saida": 5, "cache_lidos": 0, "cache_escritos": 0},
+                custo=custo, lote=False, itens=1, inicio=db.agora_iso(), passo=passo, documento="prova", tipo="leitura")
+
+
+def test_linha_de_simulacao_nao_entra_no_relatorio_nem_no_gasto_do_dia_e_volta_inteira_no_ler(con):
+    real = chamadas_de_ia.gravar(con, _campos_de_prova("ler_plano", 0.25))
+    simulada = chamadas_de_ia.gravar(con, _campos_de_prova("simulacao_de_prova", 9.0))
+    assert chamadas_de_ia.gasto_hoje(con) == pytest.approx(0.25)
+    rel = chamadas_de_ia.relatorio(con)
+    assert rel["total"]["chamadas"] == 1 and rel["total"]["custo_usd"] == pytest.approx(0.25)
+    assert [l["passo"] for l in rel["por_passo"]] == ["ler_plano"]
+    linha = chamadas_de_ia.ler(con, simulada)
+    assert linha["passo"] == "simulacao_de_prova" and linha["custo_usd"] == pytest.approx(9.0) and linha["documento"] == "prova"
+    assert chamadas_de_ia.ler(con, real)["passo"] == "ler_plano"
+    # as mesmas contas pela função do banco do piloto
+    assert compras_banco.executar(con, "chamadas_de_ia.gasto_hoje", {}) == pytest.approx(0.25)
+    assert compras_banco.executar(con, "chamadas_de_ia.relatorio", {})["total"]["chamadas"] == 1
+    assert compras_banco.executar(con, "chamadas_de_ia.ler", {"run_id": simulada})["custo_usd"] == pytest.approx(9.0)
+
+
+def test_passo_que_so_parece_simulacao_continua_contando(con):
+    chamadas_de_ia.gravar(con, _campos_de_prova("simulacao", 1.0))
+    chamadas_de_ia.gravar(con, _campos_de_prova("de_simulacao_", 2.0))
+    assert chamadas_de_ia.gasto_hoje(con) == pytest.approx(3.0)
