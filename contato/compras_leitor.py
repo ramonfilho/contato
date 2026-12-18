@@ -40,6 +40,7 @@ import re
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -267,11 +268,33 @@ class FonteRecusou(RuntimeError):
     """A prefeitura recusou o robô ou devolveu coisa que não é o PDF. A leitura para, sem tentar de novo."""
 
 
+def endereco_seguro(url: str) -> str:
+    """O endereço só com ASCII: letra acentuada e espaço viram %XX (UTF-8), e o que já vem com %XX fica como está.
+
+    O urllib recusa letra fora do ASCII na linha do pedido (foi o que derrubou a função na nuvem em 18/12/2026, no "ÇÕ" do
+    nome do PDF)."""
+    return urllib.parse.quote(url.strip(), safe="%/:?=&#+@,;~!$'()*[]")
+
+
+def _dominio(url: str) -> str:
+    return (urllib.parse.urlsplit(url).hostname or "").lower().removeprefix("www.")
+
+
+def conferir_dominio_do_pdf(endereco: str) -> None:
+    """O PDF tem de ser do mesmo domínio da página oficial da prefeitura, em https. Outro domínio para a leitura com erro claro."""
+    partes = urllib.parse.urlsplit(endereco)
+    if partes.scheme != "https" or _dominio(endereco) != _dominio(PAGINA_DO_PLANO):
+        raise FonteRecusou(f"o PDF do plano esta em {partes.hostname or 'endereco sem dominio'}, que nao e o dominio da pagina oficial "
+                           f"({_dominio(PAGINA_DO_PLANO)}): a leitura parou, sem baixar")
+
+
 def buscar_do_portal_da_prefeitura(url: str, limite_s: float = 60.0) -> tuple[int, bytes]:
     """Um GET com o robô identificado. O erro HTTP vira código, e o arquivo maior que o limite é cortado e recusado."""
-    pedido = urllib.request.Request(url, headers={"User-Agent": USER_AGENT_DO_PDF, "Accept": "text/html,application/pdf"})
+    pedido = urllib.request.Request(endereco_seguro(url), headers={"User-Agent": USER_AGENT_DO_PDF, "Accept": "text/html,application/pdf"})
     try:
         with urllib.request.urlopen(pedido, timeout=limite_s) as resposta:
+            if _dominio(resposta.geturl()) != _dominio(PAGINA_DO_PLANO):
+                raise FonteRecusou(f"a prefeitura redirecionou para {_dominio(resposta.geturl())}, fora do dominio da pagina oficial")
             corpo = resposta.read(LIMITE_DO_PDF_BYTES + 1)
             return resposta.status, corpo
     except urllib.error.HTTPError as erro:
@@ -288,7 +311,7 @@ def pdfs_publicados(pagina_html: str) -> list[dict]:
             continue  # o bloco de 2025 aponta para o relatório 2024-2025, que não é o plano
         mes_ano = ATUALIZACAO_NO_NOME.search(nome)
         atualizacao = (int(mes_ano.group(2)), int(mes_ano.group(1))) if mes_ano else (0, 0)
-        achados.append({"ano": int(ano), "endereco": endereco.replace(" ", "%20"), "nome": nome, "atualizacao": atualizacao})
+        achados.append({"ano": int(ano), "endereco": endereco_seguro(endereco), "nome": nome, "atualizacao": atualizacao})
     return sorted(achados, key=lambda a: (a["ano"], a["atualizacao"]), reverse=True)
 
 
@@ -341,6 +364,7 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
             r["pendentes"].append(str(plano["id_pca"]))
             continue
         if plano["ano"] not in lidos_do_ano:
+            conferir_dominio_do_pdf(pdf["endereco"])
             dormir(ESPERA_ENTRE_PEDIDOS_DO_PDF_S)
             r["pedidos"] += 1
             codigo, corpo = buscar(pdf["endereco"])
