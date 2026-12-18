@@ -419,7 +419,7 @@ def test_entre_um_pedido_e_outro_a_leitura_espera_e_o_robo_se_identifica(con, pe
     esperas = []
     compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=Prefeitura(tmp_path), dormir=esperas.append)
     assert esperas == [compras_leitor.ESPERA_ENTRE_PEDIDOS_DO_PDF_S]
-    assert "BringDataLeitor" in compras_leitor.USER_AGENT_DO_PDF and "contato:" in compras_leitor.USER_AGENT_DO_PDF
+    assert compras_leitor.USER_AGENT_DO_PDF == pncp.USER_AGENT == "carga-mapa/1.0"
 
 
 @pytest.mark.parametrize("pagina_resposta, erro", [

@@ -198,7 +198,7 @@ def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, An
 # ---------- a secretaria de cada linha do plano, no PDF da prefeitura ----------
 
 PAGINA_DO_PLANO = "https://portal.contagem.mg.gov.br/portal/transparencia/822/plano-de-contratacoes-anual/"
-USER_AGENT_DO_PDF = "BringDataLeitor/1.0 (leitor do plano anual de contratacoes, sem login e sem formulario; contato: sales@bring-data.com)"
+USER_AGENT_DO_PDF = pncp.USER_AGENT  # a mesma identificacao do leitor de compras (carga-mapa/1.0), sem contato
 ESPERA_ENTRE_PEDIDOS_DO_PDF_S = 3.0
 LIMITE_DO_PDF_BYTES = 40 * 1024 * 1024
 MARGEM_DO_PDF_S = 120.0  # baixar o PDF e tirar o texto de 167 paginas leva uns 10 s, e a funcao do banco responde em poucos segundos
