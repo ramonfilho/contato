@@ -1,6 +1,6 @@
 """Os pagamentos da prefeitura por credor e o órgão que só recebe dinheiro dela (18/12/2026, migração 0012 (0015 depois das PRs 174, 177 e 179)).
 
-O portal é um simulado do formulário Livewire, montado com o arquivo CSV gravado de verdade (tests/fixtures/pagamentos_2025-01.csv,
+O portal é um simulado do formulário Livewire, montado com o arquivo CSV gravado de verdade (tests/fixtures/pagamentos_2025-01.csv.txt,
 cortado em órgãos e em três credores fictícios). Nenhuma chamada à rede, e o banco é o Postgres de teste."""
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from contato import compras_leitor, db
 from contato import pagamentos_do_municipio as pm
 from contato.lambdas import EventoInvalido, compras_banco
 
-CSV = (Path(__file__).parent / "fixtures" / "pagamentos_2025-01.csv").read_text(encoding="utf-8")
+CSV = (Path(__file__).parent / "fixtures" / "pagamentos_2025-01.csv.txt").read_text(encoding="utf-8")
 HOJE = dt.date(2026, 12, 18)
 PMMG = "16695025000197"
 
