@@ -2,7 +2,7 @@
 
 O portal é simulado com respostas GRAVADAS de verdade em 18/12/2026 (tests/fixtures/portal_orgao/, em gzip): o plano de 2026
 da Prefeitura de Contagem (580 itens, R$ 1.643.502.889,79, em duas páginas de 500 itens) e 50 compras de pregão eletrônico
-dela. O banco é o Postgres de teste, com o esquema de contato/esquema_do_piloto/ aplicado.
+dela. O banco é o Postgres de teste, com as migrações de contato/migracoes_compras/ aplicadas.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import pytest
 
 from carga_mapa import pncp
 from contato import banco_do_piloto as banco, compras_do_orgao, db, plano_anual, rotina_do_piloto
+from contato.lambdas import compras_banco
 
 PASTA = Path(__file__).resolve().parent / "fixtures" / "portal_orgao"
 CNPJ = "18715508000131"
@@ -54,8 +55,7 @@ def cliente(portal) -> pncp.Cliente:
 
 @pytest.fixture
 def con(banco_url):
-    con = db.abrir(banco_url)
-    banco.aplicar_esquema(con)
+    con = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
     yield con
     con.close()
 

@@ -1,6 +1,6 @@
 """A gravação do plano anual e das compras de um órgão no banco do piloto de compras, 18/12/2026.
 
-Entrada: uma conexão aberta no banco do piloto (db.Conexao) com o esquema de contato/esquema_do_piloto/ aplicado, e os
+Entrada: uma conexão aberta no banco do piloto (db.Conexao) com a migração 0003 de contato/migracoes_compras/ aplicada, e os
 resultados dos leitores (contato/plano_anual.py e contato/compras_do_orgao.py).
 O que acontece:
 1- plano: cada plano lido é comparado com os itens que o banco já tem para o mesmo idPcaPncp. Item que não existia
@@ -14,21 +14,19 @@ O que acontece:
 Tudo roda dentro de db.escrever, uma transação por plano e por modalidade.
 Saída: ResultadoDoPlano e ResultadoDasCompras, com as contagens.
 
-Esta peça não abre o banco. Ligar o banco do piloto às funções da nuvem é o passo 2, que ainda não existe, e por isso nenhuma
-função daqui roda na nuvem hoje: a nuvem vai chamar estas funções por uma operação da função do banco do piloto.
+Esta peça não abre o banco. As tabelas nascem na migração 0003 do banco do piloto, e a função do banco do piloto
+(contato/lambdas/compras_banco.py) abre a conexão que estas funções recebem.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from contato import db
 from contato.compras_do_orgao import CompraLida
 from contato.plano_anual import PlanoLido
 
-ESQUEMA = Path(__file__).resolve().parent / "esquema_do_piloto" / "plano_anual_e_compras_do_orgao.sql"
 # O que, num item, conta como mudança. A hora de atualização do portal e a de inclusão ficam de fora.
 CAMPOS_QUE_MUDAM = ("unidade_requisitante", "descricao", "codigo_item", "categoria", "classe_codigo", "classe_nome",
                     "grupo_contratacao", "quantidade", "unidade_de_fornecimento", "valor_unitario", "valor_total",
@@ -63,12 +61,6 @@ class ResultadoDasCompras:
     @property
     def total_no_banco(self) -> int:
         return sum(banco for _, banco in self.por_modalidade.values())
-
-
-def aplicar_esquema(con: db.Conexao) -> None:
-    """Cria as tabelas no banco do piloto (usado pelo teste, e pela primeira migração do piloto quando ela existir)."""
-    for declaracao in db.declaracoes(ESQUEMA.read_text(encoding="utf-8")):
-        con.execute(declaracao)
 
 
 def agora_iso() -> str:

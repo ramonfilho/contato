@@ -1,6 +1,5 @@
--- O esquema do plano anual e das compras publicadas de um órgão, para o banco do piloto de compras (18/12/2026).
--- Este arquivo ainda não é uma migração: a pasta de migrações do piloto nasce no passo 2 (ligar o banco às funções),
--- e a primeira migração dela inclui o conteúdo deste arquivo. Até lá, os testes aplicam ele num esquema vazio.
+-- Migração 0003 do banco do piloto de compras de Contagem (18/12/2026): o plano anual e as compras publicadas de um
+-- órgão, com o histórico de mudança do plano e a conferência de cada leitura contra o total do Portal.
 -- O órgão é sempre uma coluna (cnpj_orgao), nunca uma tabela por cidade.
 
 CREATE TABLE plano_anual_de_contratacoes (
