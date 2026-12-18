@@ -23,7 +23,7 @@ resource "aws_iam_policy" "teto" {
   for_each    = local.tetos
   name        = each.value
   description = "Teto de permissoes (permissions boundary) da captacao: ${each.key}"
-  policy      = templatefile("${path.module}/tetos/${each.key}.json.tftpl", { conta = local.conta, rc = local.rc })
+  policy      = templatefile("${path.module}/tetos/${each.key}.json.tftpl", { conta = local.conta, rc = local.rc, regiao = var.regiao })
 
   lifecycle {
     prevent_destroy = true

@@ -361,6 +361,30 @@ locals {
       },
       { Sid = "JobNovoDoGlue", Effect = "Allow", Action = "glue:CreateJob", Resource = local.jobs_glue },
     ]
+
+    # O banco do piloto de compras de Contagem (18/12/2026, opção B do Ramon: a publicação cria e muda o banco). Entra
+    # o aws_db_instance compras-piloto do carga_mapa/terraform: a publicação lê a descrição das instâncias, cria e muda
+    # só a compras-piloto, e usa a chave padrão do RDS só pelo próprio RDS (disco cifrado). Fora daqui ficam apagar
+    # banco ou cópia, ler segredo, decifrar com a chave e mexer em grupo de segurança: o banco usa o grupo que já existe
+    # (contato-venda-db). As mesmas ações estão no teto da publicação (tetos/publicacao.json.tftpl).
+    "banco-do-piloto" = [
+      { Sid = "LeituraDoRDS", Effect = "Allow", Action = ["rds:Describe*", "rds:ListTagsForResource"], Resource = "*" },
+      {
+        Sid    = "CriaEMudaOBancoDoPiloto", Effect = "Allow",
+        Action = ["rds:CreateDBInstance", "rds:ModifyDBInstance", "rds:AddTagsToResource"],
+        Resource = [
+          "arn:aws:rds:${local.rc}:db:compras-piloto",
+          "arn:aws:rds:${local.rc}:subgrp:default",
+          "arn:aws:rds:${local.rc}:pg:default.postgres16",
+          "arn:aws:rds:${local.rc}:og:default:postgres-16",
+        ]
+      },
+      {
+        Sid       = "ChaveDoDiscoViaRDS", Effect = "Allow", Action = ["kms:DescribeKey", "kms:CreateGrant"],
+        Resource  = "arn:aws:kms:${local.rc}:key/*",
+        Condition = { StringEquals = { "kms:ViaService" = "rds.${var.regiao}.amazonaws.com" } }
+      },
+    ]
   }
 }
 

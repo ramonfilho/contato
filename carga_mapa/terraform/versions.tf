@@ -26,6 +26,12 @@ terraform {
       source  = "hashicorp/awscc"
       version = "~> 1.0"
     }
+    # O provedor random sorteia a senha do dono do banco do piloto de compras (banco_compras_piloto.tf), sem chamar a
+    # AWS e sem custo.
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 }
 
