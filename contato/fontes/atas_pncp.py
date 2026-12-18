@@ -28,8 +28,8 @@ from carga_mapa import publicacao as publicacao_pncp
 
 FONTE = "pncp"
 BASE_ATAS = "https://pncp.gov.br/api/consulta/v1/atas"
-TAMANHO_PAGINA_ATAS = 50
-MAXIMO_DE_PAGINAS = 200   # trava contra laço sem fim se o portal repetir páginas: 200 páginas de 50 são 10 mil atas de um só órgão
+TAMANHO_PAGINA_ATAS = 500   # medido em 18/12/2026: o portal devolveu as 402 atas da Prefeitura numa página só (o máximo não foi medido acima disso)
+MAXIMO_DE_PAGINAS = 200   # trava contra laço sem fim se o portal repetir páginas: 200 páginas de 500 são 100 mil atas de um só órgão
 
 
 class LeituraIncompleta(RuntimeError):
@@ -69,14 +69,14 @@ def linha_da_ata(item: dict) -> dict | None:
     }
 
 
-def ler_atas_do_orgao(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str) -> AtasLidas:
+def ler_atas_do_orgao(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, tamanho: int = TAMANHO_PAGINA_ATAS) -> AtasLidas:
     """Lê todas as páginas das atas de um órgão no período e confere o total. A ata repetida entre páginas vale uma vez, a última leitura."""
     lidas = AtasLidas(cnpj=cnpj, inicio=inicio, fim=fim)
     por_chave: dict[str, dict] = {}
     recebidos = 0
     numero = 1
     while True:
-        pagina = cliente.ler_url(montar_url_atas(cnpj, inicio, fim, numero), numero, f"atas {cnpj} {inicio} a {fim} pagina {numero}")
+        pagina = cliente.ler_url(montar_url_atas(cnpj, inicio, fim, numero, tamanho), numero, f"atas {cnpj} {inicio} a {fim} pagina {numero}")
         lidas.total_na_fonte = pagina.total_registros
         recebidos += len(pagina.itens)
         for item in pagina.itens:
