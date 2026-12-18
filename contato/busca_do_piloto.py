@@ -19,6 +19,7 @@ total real de cada um. Nada aqui chama modelo de IA, e nada conhece a cidade: o 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -32,6 +33,12 @@ NUMERO_E_ANO = "c.numero_da_compra || '/' || c.ano_da_compra::text"
 ROTULOS = {"plano": "Plano anual", "compra": "Compras publicadas", "contrato": "Contratos"}
 _COM_ACENTO = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç"
 _SEM_ACENTO = "aaaaaeeeeiiiiooooouuuuc" * 2
+
+
+def chave_do_item(id_pca: str, numero_item: int) -> str:
+    """O endereço curto de uma linha do plano no painel (/plano-anual/<chave>): oito caracteres do identificador do plano, que tem
+    barra e não cabe na URL, e o número do item. Quem a escreve é esta função e quem a lê é o painel (contato/painel_do_plano.py)."""
+    return f"{hashlib.sha1(id_pca.encode()).hexdigest()[:8]}-{int(numero_item)}"
 
 
 class TermoInvalido(ValueError):
@@ -55,7 +62,7 @@ def _padrao(termo: str) -> str:
     return "%" + re.sub(r"([\\%_])", r"\\\1", chao) + "%"
 
 
-def _secretarias_visiveis(con: db.Conexao, usuario_id: int) -> tuple[bool, list[dict]]:
+def secretarias_visiveis(con: db.Conexao, usuario_id: int) -> tuple[bool, list[dict]]:
     quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if quem is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
@@ -88,7 +95,7 @@ def _grupo(tipo: str, linhas: list[dict], itens: list[dict]) -> dict:
 
 def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO) -> dict:
     termo = limpar(texto)
-    central, secretarias = _secretarias_visiveis(con, usuario_id)
+    central, secretarias = secretarias_visiveis(con, usuario_id)
     por_id = {s["id"]: s for s in secretarias}
     ids = sorted(por_id)
     padrao = _padrao(termo)
@@ -141,7 +148,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
 
     itens_plano = [{"tipo": "plano", "titulo": l["descricao"] or "(sem descrição)", "secretaria": _nome_do_plano(l, por_id),
                     "valor": l["valor_total"], "numero": f"{l['id_pca']}, item {l['numero_item']}", "data": l["data_desejada"],
-                    "link": None} for l in plano]
+                    "link": None, "painel": chave_do_item(l["id_pca"], l["numero_item"])} for l in plano]
     itens_compra = [{"tipo": "compra", "titulo": l["objeto"] or "(sem objeto)",
                      "secretaria": _nome_no_cadastro(l["unidade"], secretarias),
                      "valor": l["valor_final"] if l["valor_final"] is not None else l["valor_estimado"],

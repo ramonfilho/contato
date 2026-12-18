@@ -13,13 +13,13 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from contato import tela_exemplo as ex
+from contato import painel_do_plano as pp
 
 VERSAO_ESTATICA = "1"
 SISTEMAS_PRONTOS = {"plano-anual": "Plano anual"}
 CUSTO_IA = "custo-ia"  # só para o perfil central; não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
 CORRENTE = ' aria-current="page"'
-SITUACAO_ROTULO = {k: v[0] for k, v in ex.SITUACOES.items()}
+SITUACAO_ROTULO = {k: v[0] for k, v in pp.SITUACOES.items()}
 
 _ICONES = {
     "check": '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 9.5"/>',
@@ -58,7 +58,7 @@ def reais(valor: Decimal) -> str:
 
 
 def data_br(d) -> str:
-    return d.strftime("%d/%m/%Y")
+    return d.strftime("%d/%m/%Y") if d else "Sem data"
 
 
 def numero_br(n: int) -> str:
@@ -193,7 +193,7 @@ def pagina_inicial(c: dict, base: str) -> str:
 # Painel do plano anual.
 
 def etiqueta_situacao(codigo: str) -> str:
-    rotulo, classe, ic = ex.SITUACOES[codigo]
+    rotulo, classe, ic = pp.SITUACOES[codigo]
     return f'<span class="br-tag sit {classe}">{icone(ic, "ic mini")}<span>{_e(rotulo)}</span></span>'
 
 
@@ -205,13 +205,30 @@ def _campo_select(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]
 
 
 def cartoes_de_resumo(r: dict, central: bool) -> str:
-    situ = "".join(f'<li>{etiqueta_situacao(k)}<span class="n">{numero_br(r["por_situacao"][k])}</span></li>' for k in ex.SITUACOES)
+    situ = "".join(f'<li>{etiqueta_situacao(k)}<span class="n">{numero_br(r["por_situacao"][k])}</span></li>' for k in pp.SITUACOES)
     sec = (f'<div class="resumo"><p class="rotulo">Secretarias</p><p class="grande" data-count="{r["secretarias"]}">{r["secretarias"]}</p></div>'
            if central else "")
     return ('<section class="resumos" aria-label="Resumo do que está filtrado">'
             f'<div class="resumo"><p class="rotulo">Itens</p><p class="grande" data-count="{r["itens"]}">{numero_br(r["itens"])}</p></div>'
             f'<div class="resumo"><p class="rotulo">Valor total</p><p class="grande valor" data-moeda="{int(r["valor"] * 100)}">{reais(r["valor"])}</p></div>'
-            f'<div class="resumo situacoes"><p class="rotulo">Itens por situação</p><ul>{situ}</ul></div>{sec}</section>')
+            f'<div class="resumo situacoes"><p class="rotulo">Itens por situação</p><ul>{situ}</ul>'
+            '<p class="nota">Atrasada é a linha que passou da data desejada sem compra provada. Ela já está contada numa das situações de cima.</p>'
+            f'</div>{sec}</section>')
+
+
+def tabela_por_secretaria(grupos: list[dict], p: dict, base: str) -> str:
+    """O total de cada secretaria (setor central): quantas linhas viraram contrato ou compra, quantas estão em dúvida, sem compra e atrasadas."""
+    cab = ('<tr><th scope="col">Secretaria</th><th scope="col" class="num">Itens</th><th scope="col" class="num">Valor (R$)</th>'
+           + "".join(f'<th scope="col" class="num">{_e(pp.SITUACOES[k][0])}</th>' for k in pp.SITUACOES) + "</tr>")
+    linhas = []
+    for g in grupos:
+        alvo = f'{_e(base)}/plano-anual{_e(consulta(p, secretaria=g["slug"], pagina="", ordem="", dir=""))}'
+        linhas.append(f'<tr><td class="objeto"><a href="{alvo}">{_e(g["nome"])}</a></td><td class="num">{numero_br(g["itens"])}</td>'
+                      f'<td class="num">{reais(g["valor"])}</td>'
+                      + "".join(f'<td class="num">{numero_br(g["por_situacao"][k])}</td>' for k in pp.SITUACOES) + "</tr>")
+    return ('<section class="area-tabela por-secretaria" aria-labelledby="h-sec"><div class="barra-tabela"><h2 id="h-sec">Por secretaria</h2></div>'
+            '<div class="br-table tabela-secretarias"><div class="responsive" tabindex="0" role="region" aria-label="Total por secretaria">'
+            f'<table><caption>Total do plano anual por secretaria</caption><thead>{cab}</thead><tbody>{"".join(linhas)}</tbody></table></div></div></section>')
 
 
 def _cabecalho_da_coluna(rotulo: str, chave: str, p: dict, base: str, classe: str = "") -> str:
@@ -224,24 +241,41 @@ def _cabecalho_da_coluna(rotulo: str, chave: str, p: dict, base: str, classe: st
             f' data-carrega>{_e(rotulo)}{seta}</a></th>')
 
 
+def _etiquetas_da_linha(i) -> str:
+    return etiqueta_situacao(i.situacao) + (" " + etiqueta_situacao("atrasada") if i.atrasada else "")
+
+
+def _celula_de_ligacoes(lista: tuple, vazio: str) -> str:
+    """A compra ou o contrato ligado: o número (com link para o portal quando há) e "+N" se há mais de um."""
+    if not lista:
+        return f'<span class="sem">{_e(vazio)}</span>'
+    primeiro = lista[0]
+    texto = _e(pp.texto_da_ligacao(primeiro))
+    corpo = (f'<a href="{_e(primeiro["link"])}" rel="noopener" target="_blank">{texto}{icone("external", "ic mini")}</a>'
+             if primeiro.get("link") else texto)
+    return corpo + (f' <span class="mais">+{len(lista) - 1}</span>' if len(lista) > 1 else "")
+
+
 def tabela(itens_da_pagina: list, p: dict, base: str, central: bool) -> str:
     cab = ("<tr>" + _cabecalho_da_coluna("Objeto", "objeto", p, base) +
            (_cabecalho_da_coluna("Secretaria", "secretaria", p, base) if central else "") +
            _cabecalho_da_coluna("Valor (R$)", "valor", p, base, "num") + _cabecalho_da_coluna("Situação", "situacao", p, base) +
-           _cabecalho_da_coluna("Data prevista", "data", p, base) + '<th scope="col">Fonte</th></tr>')
+           _cabecalho_da_coluna("Data desejada", "data", p, base) + '<th scope="col">Compra</th><th scope="col">Contrato</th></tr>')
     linhas, cartoes = [], []
     for k, i in enumerate(itens_da_pagina):
         voltar = quote(consulta(p, pagina=p.get("pagina") or ""), safe="")
-        detalhe = f'{_e(base)}/plano-anual/{i.id}?v={voltar}'
-        fonte = f'<a href="{_e(i.fonte_url)}" rel="noopener" target="_blank">Ver no portal federal{icone("external", "ic mini")}</a>'
+        detalhe = f'{_e(base)}/plano-anual/{_e(i.id)}?v={voltar}'
+        compra = _celula_de_ligacoes(i.compras, "Sem compra encontrada")
+        contrato = _celula_de_ligacoes(i.contratos, "Sem contrato")
         linhas.append(f'<tr data-i="{k}"><td class="objeto"><a href="{detalhe}">{_e(i.objeto)}</a></td>' +
                       (f"<td>{_e(i.secretaria)}</td>" if central else "") +
-                      f'<td class="num">{reais(i.valor)}</td><td>{etiqueta_situacao(i.situacao)}</td><td>{data_br(i.data_prevista)}</td>'
-                      f'<td>{fonte}</td></tr>')
+                      f'<td class="num">{reais(i.valor)}</td><td class="situacoes-da-linha">{_etiquetas_da_linha(i)}</td>'
+                      f'<td>{data_br(i.data_prevista)}</td><td>{compra}</td><td>{contrato}</td></tr>')
         cartoes.append(f'<li class="br-card item"><a class="titulo" href="{detalhe}">{_e(i.objeto)}</a>'
                        + (f'<p class="sec">{_e(i.secretaria)}</p>' if central else "") +
-                       f'<p class="valor">{reais(i.valor)}</p><p>{etiqueta_situacao(i.situacao)}</p>'
-                       f'<p class="data">Previsto para {data_br(i.data_prevista)}</p>{fonte}</li>')
+                       f'<p class="valor">{reais(i.valor)}</p><p>{_etiquetas_da_linha(i)}</p>'
+                       f'<p class="data">Data desejada: {data_br(i.data_prevista)}</p>'
+                       f'<p class="data">Compra: {compra}</p><p class="data">Contrato: {contrato}</p></li>')
     corpo_t = "".join(linhas)
     return ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela do plano anual">'
             f'<table><caption>Itens do plano anual de contratações</caption><thead>{cab}</thead><tbody>{corpo_t}</tbody></table></div></div>'
@@ -249,7 +283,7 @@ def tabela(itens_da_pagina: list, p: dict, base: str, central: bool) -> str:
 
 
 def paginacao(total: int, pagina: int, p: dict, base: str) -> str:
-    por = ex.POR_PAGINA
+    por = pp.POR_PAGINA
     paginas = max(1, -(-total // por))
     de, ate = (pagina - 1) * por + 1, min(total, pagina * por)
     def alvo(n: int) -> str:
@@ -289,15 +323,18 @@ def estado_de_erro(base: str, p: dict) -> str:
 
 
 def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: list, total_sem_filtro: int, total: int,
-           r: dict, ano_sem_dados: bool, erro: bool = False) -> str:
+           r: dict, ano_sem_dados: bool, erro: bool = False, anos: tuple | list = pp.ANOS, exemplo: bool = False,
+           por_secretaria: list | None = None) -> str:
     central = cascata["usuario"]["papel"] == "central"
     secs = [("", "Todas")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
+    if central:
+        secs.append((pp.SEM_SECRETARIA, pp.ROTULO_SEM_SECRETARIA))
     travado = not central
     sec_atual = cascata["secretarias"][0]["slug"] if travado and cascata["secretarias"] else p.get("secretaria", "")
     filtros = ('<form class="filtros" method="get" action="' + _e(base) + '/plano-anual" aria-label="Filtros" id="filtros">'
-               + _campo_select("f-ano", "ano", "Ano", [(str(a), str(a)) for a in ex.ANOS], str(p["ano"]))
+               + _campo_select("f-ano", "ano", "Ano", [(str(a), str(a)) for a in anos], str(p["ano"]))
                + _campo_select("f-sec", "secretaria", "Secretaria", secs if central else secs[1:], sec_atual, travado)
-               + _campo_select("f-sit", "situacao", "Situação", [("", "Todas")] + [(k, v[0]) for k, v in ex.SITUACOES.items()], p.get("situacao", ""))
+               + _campo_select("f-sit", "situacao", "Situação", [("", "Todas")] + [(k, v[0]) for k, v in pp.SITUACOES.items()], p.get("situacao", ""))
                + f'<div class="br-input"><label for="f-vmin">Valor de (R$)</label><input id="f-vmin" name="vmin" inputmode="decimal" value="{_e(p.get("vmin", ""))}" placeholder="0,00"></div>'
                + f'<div class="br-input"><label for="f-vmax">Valor até (R$)</label><input id="f-vmax" name="vmax" inputmode="decimal" value="{_e(p.get("vmax", ""))}" placeholder="sem limite"></div>'
                + f'<div class="br-input campo-texto"><label for="f-q">Buscar no objeto</label><input id="f-q" name="q" value="{_e(p.get("q", ""))}" maxlength="80" placeholder="Ex.: medicamentos"></div>'
@@ -319,32 +356,61 @@ def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: 
     corpo = ('<div class="titulo-pagina"><h1>Plano anual de contratações</h1>'
              f'<span class="ano-selo">{p["ano"]}</span></div>\n'
              + (cartoes_de_resumo(r, central) if not erro else "") + "\n"
+             + (tabela_por_secretaria(por_secretaria, p, base) if por_secretaria and not erro and not ano_sem_dados else "") + "\n"
              + filtros +
              f'\n<section class="area-tabela" id="area" aria-labelledby="h-tab" aria-busy="false"><div class="barra-tabela"><h2 id="h-tab">Itens do plano</h2>{exportar}</div>\n'
              f'{esqueleto()}<div class="conteudo-tabela">{area}</div></section>')
-    return pagina_com_casca("Plano anual de contratações", corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=True,
+    return pagina_com_casca("Plano anual de contratações", corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=exemplo,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras e licitações", f"{base}/"), ("Plano anual", None)])
 
 
-def detalhe(*, base: str, cascata: dict, item, voltar: str) -> str:
-    hist = "".join(f'<li><time datetime="{d.isoformat()}">{data_br(d)}</time><span>{_e(t)}</span></li>' for d, t in item.historico)
+def _bloco_de_ligacao(l: dict) -> str:
+    """Uma ligação do detalhe: a compra ou o contrato, a situação da prova, o jeito (como) e a frase que a sustenta."""
+    alvo = l["alvo"]
+    nome = alvo.get("numero") or alvo.get("chave") or ""
+    rotulo = ("Compra " if l["tipo"] == "compra" else "Contrato ") + str(nome)
+    titulo = (f'<a href="{_e(alvo["link"])}" rel="noopener" target="_blank">{_e(rotulo)}{icone("external", "ic mini")}</a>'
+              if alvo.get("link") else _e(rotulo))
+    partes = [x for x in (alvo.get("objeto"), alvo.get("fornecedor"), alvo.get("modalidade")) if x]
+    if alvo.get("valor") is not None:
+        partes.append(reais(Decimal(str(alvo["valor"]))))
+    situacao = "Ligação certa" if l["situacao"] == "certa" else "Ligação em dúvida"
+    prova = f'<p class="prova">“{_e(l["prova"])}”</p>' if l.get("prova") else ""
+    return (f'<li class="ligacao"><p class="titulo">{titulo}</p><p>{_e(" · ".join(partes))}</p>'
+            f'<p class="sub">{situacao}: {_e(l["como_texto"])}.</p>{prova}</li>')
+
+
+def detalhe(*, base: str, cascata: dict, item, voltar: str, exemplo: bool = False) -> str:
+    hist = "".join(f'<li><time datetime="{d.isoformat() if d else ""}">{data_br(d)}</time><span>{_e(t)}</span></li>' for d, t in item.historico)
+    if item.ligacoes:
+        ligadas = f'<ul class="ligacoes">{"".join(_bloco_de_ligacao(l) for l in item.ligacoes)}</ul>'
+    else:
+        ligadas = ('<p>Nenhuma prova ligou esta linha a uma compra ou a um contrato. Isso quer dizer que o banco não achou, '
+                   'e não que a linha não foi comprada.</p>')
+    ajuda = pp.AJUDA_DA_SITUACAO[item.situacao] + (" " + pp.AJUDA_DA_SITUACAO["atrasada"] if item.atrasada else "")
     corpo = (f'<h1>{_e(item.objeto)}</h1>\n<p><a class="br-button secondary small" href="{_e(base)}/plano-anual{_e(voltar)}">{icone("back")}Voltar ao painel</a></p>\n'
              '<div class="blocos"><section class="br-card bloco" aria-labelledby="b1"><h2 id="b1">Resumo</h2><dl>'
              f'<dt>Valor</dt><dd class="valor">{reais(item.valor)}</dd><dt>Secretaria</dt><dd>{_e(item.secretaria)}</dd>'
-             f'<dt>Situação</dt><dd>{etiqueta_situacao(item.situacao)}</dd><dt>Data prevista</dt><dd>{data_br(item.data_prevista)}</dd></dl></section>\n'
+             f'<dt>Situação</dt><dd>{_etiquetas_da_linha(item)}<p class="sub">{_e(ajuda)}</p></dd>'
+             f'<dt>Data desejada</dt><dd>{data_br(item.data_prevista)}</dd></dl></section>\n'
              '<section class="br-card bloco" aria-labelledby="b2"><h2 id="b2">Origem</h2><dl>'
-             f'<dt>Fonte</dt><dd>{_e(item.fonte_nome)}</dd><dt>Última leitura</dt><dd>{data_br(item.ultima_leitura)}</dd>'
-             f'<dt>Link</dt><dd><a href="{_e(item.fonte_url)}" rel="noopener" target="_blank">Ver no portal federal{icone("external", "ic mini")}</a></dd></dl></section>\n'
+             f'<dt>Fonte</dt><dd>{_e(item.fonte_nome)}</dd><dt>Plano</dt><dd>{_e(item.id_pca) or "Sem número"}, item {item.numero_item}</dd>'
+             f'<dt>Última leitura</dt><dd>{data_br(item.ultima_leitura)}</dd></dl></section>\n'
+             f'<section class="br-card bloco largo" aria-labelledby="b4"><h2 id="b4">Compras e contratos ligados</h2>{ligadas}</section>\n'
              f'<section class="br-card bloco largo" aria-labelledby="b3"><h2 id="b3">Histórico</h2><ol class="historico">{hist}</ol></section></div>')
-    return pagina_com_casca(item.objeto, corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=True,
+    return pagina_com_casca(item.objeto, corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=exemplo,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras e licitações", f"{base}/"),
                                       ("Plano anual", f"{base}/plano-anual{voltar}"), (item.objeto, None)])
 
 
-def _linha_do_resultado(i: dict) -> str:
+def _linha_do_resultado(i: dict, base: str) -> str:
     """Um resultado da busca: título (com link para a fonte quando há), e embaixo secretaria, valor, número e fornecedor."""
-    titulo = (f'<a class="titulo" href="{_e(i["link"])}" rel="noopener" target="_blank">{_e(i["titulo"])}{icone("external", "ic mini")}</a>'
-              if i.get("link") else f'<span class="titulo">{_e(i["titulo"])}</span>')
+    if i.get("painel"):
+        titulo = f'<a class="titulo" href="{_e(base)}/plano-anual/{_e(i["painel"])}">{_e(i["titulo"])}</a>'
+    elif i.get("link"):
+        titulo = f'<a class="titulo" href="{_e(i["link"])}" rel="noopener" target="_blank">{_e(i["titulo"])}{icone("external", "ic mini")}</a>'
+    else:
+        titulo = f'<span class="titulo">{_e(i["titulo"])}</span>'
     partes = [i["secretaria"] or "Sem secretaria identificada"]
     if i.get("valor") is not None:
         partes.append(reais(Decimal(str(i["valor"]))))
@@ -374,7 +440,7 @@ def pagina_de_busca(*, base: str, cascata: dict, q: str, resultado: dict | None,
             mais = (f'<p class="sub">Mostrando os {limite} primeiros de {numero_br(g["total"])}. Refine a busca para ver o resto.</p>'
                     if g["total"] > len(g["itens"]) else "")
             area += (f'<section aria-labelledby="g-{_e(g["tipo"])}"><h2 id="g-{_e(g["tipo"])}">{_e(g["rotulo"])} ({numero_br(g["total"])})</h2>'
-                     f'<ul class="resultados">{"".join(_linha_do_resultado(i) for i in g["itens"])}</ul>{mais}</section>')
+                     f'<ul class="resultados">{"".join(_linha_do_resultado(i, base) for i in g["itens"])}</ul>{mais}</section>')
     corpo = f'<h1>Busca</h1>\n{area}'
     return pagina_com_casca("Busca", corpo, base=base, cascata=cascata, busca=q,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Busca", None)])
@@ -459,8 +525,8 @@ def consulta_custo(p: dict, **troca) -> str:
 
 
 def paginacao_simples(total: int, pagina: int, p: dict, base: str, rota: str) -> str:
-    paginas = max(1, -(-total // ex.POR_PAGINA))
-    de, ate = (pagina - 1) * ex.POR_PAGINA + 1, min(total, pagina * ex.POR_PAGINA)
+    paginas = max(1, -(-total // pp.POR_PAGINA))
+    de, ate = (pagina - 1) * pp.POR_PAGINA + 1, min(total, pagina * pp.POR_PAGINA)
     def alvo(n: int) -> str:
         return f'{_e(base)}/{rota}{_e(consulta_custo(p, pagina=n if n > 1 else ""))}'
     ant = (f'<li><a class="br-button circle" href="{alvo(pagina - 1)}" aria-label="Página anterior" data-carrega>{icone("back")}</a></li>'

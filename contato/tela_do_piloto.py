@@ -8,17 +8,19 @@ secretaria (contato/acesso_do_piloto.py) devolve. A sessão é um cookie assinad
 validade, só HTTPS, sem acesso por JavaScript. O segredo da assinatura vem da variável CONTATO_TELA_SEGREDO e nunca tem
 valor padrão: sem ele a tela responde 503.
 Saída: páginas HTML com a aparência da Bring Data (contato/tela_visual.py, folhas e script em contato/tela_estatica/, servidos
-pela própria tela em /static/). O plano anual vem de uma fonte com `itens(secretarias)`: por enquanto os dados de exemplo
-(contato/tela_exemplo.py), porque o banco do piloto ainda não guarda o plano.
+pela própria tela em /static/). O plano anual vem do banco, pelas operações painel.plano e painel.detalhe (contato/painel_do_plano.py),
+que já devolvem só as linhas que o usuário pode ver. Quem monta a tela de ensaio, sem banco, passa uma fonte de exemplo com
+`itens(secretarias)` (contato/tela_exemplo.py), e só então a faixa "Dados de exemplo" aparece.
 
 Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /entrar            formulário de login
   POST /entrar            confere e-mail e senha, abre a sessão e leva à página inicial
   POST /sair              apaga o cookie da sessão
   GET  /                  a cascata do usuário: prefeitura, setor de compras e os quatro sistemas
-  GET  /plano-anual       o painel do plano anual (filtros, tabela, resumo), com ?ano, secretaria, situacao, vmin, vmax, q, ordem, dir, pagina
-  GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
-  GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
+  GET  /plano-anual       o painel do plano anual por secretaria (resumo, total por secretaria, filtros, tabela), com ?ano, secretaria, situacao,
+                          vmin, vmax, q, ordem, dir, pagina
+  GET  /plano-anual/<chave>  o detalhe de uma linha do plano, com as compras e contratos ligados (404 igual para o que não existe e para o que é de outra secretaria)
+  GET  /plano-anual/exportar  a tabela com o mesmo filtro e a mesma ordem da tela, em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
   GET  /custo-ia          o relatório de custo de IA do setor central (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
@@ -46,7 +48,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote
 
 from contato import chamadas_de_ia, nuvem
-from contato import tela_exemplo as exemplo
+from contato import painel_do_plano as pp
 from contato import tela_visual as visual
 
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
@@ -95,6 +97,14 @@ class Fonte:
 
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
+
+    def plano(self, usuario_id: int) -> dict:
+        """As linhas do plano anual que esse usuário pode ver, com situação, atraso e ligações (painel.plano)."""
+        return self._chamar("painel.plano", {"usuario_id": usuario_id})
+
+    def detalhe(self, usuario_id: int, chave: str) -> dict | None:
+        """Uma linha do plano com a prova de cada ligação (painel.detalhe), ou None quando não existe ou não é dessa pessoa."""
+        return self._chamar("painel.detalhe", {"usuario_id": usuario_id, "chave": chave})
 
     def busca(self, usuario_id: int, q: str) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
@@ -215,23 +225,23 @@ def _inteiro(texto: str, padrao: int, minimo: int = 1, maximo: int = 10_000) -> 
 
 def parametros_do_painel(consulta: dict[str, str], cascata: dict) -> dict:
     """Os filtros da URL, já limpos. A secretaria de quem é de secretaria vem sempre do acesso, nunca da URL."""
-    secretarias = {s["slug"] for s in cascata["secretarias"]}
+    secretarias = {s["slug"] for s in cascata["secretarias"]} | {pp.SEM_SECRETARIA}
     central = cascata["usuario"]["papel"] == "central"
     secretaria = consulta.get("secretaria", "") if central and consulta.get("secretaria", "") in secretarias else ""
-    situacao = consulta.get("situacao", "") if consulta.get("situacao", "") in exemplo.SITUACOES else ""
-    ordem = consulta.get("ordem", "") if consulta.get("ordem", "") in exemplo.COLUNAS_DE_ORDEM else ""
+    situacao = consulta.get("situacao", "") if consulta.get("situacao", "") in pp.SITUACOES else ""
+    ordem = consulta.get("ordem", "") if consulta.get("ordem", "") in pp.COLUNAS_DE_ORDEM else ""
     if not central and ordem == "secretaria":
         ordem = ""
-    return {"ano": _inteiro(consulta.get("ano", ""), exemplo.ANO_INICIAL, 1900, 2200), "secretaria": secretaria, "situacao": situacao,
+    return {"ano": _inteiro(consulta.get("ano", ""), pp.ANO_INICIAL, 1900, 2200), "secretaria": secretaria, "situacao": situacao,
             "vmin": consulta.get("vmin", "")[:20], "vmax": consulta.get("vmax", "")[:20], "q": consulta.get("q", "").strip()[:80],
             "ordem": ordem, "dir": "desc" if consulta.get("dir") == "desc" else ("asc" if ordem else ""),
             "pagina": _inteiro(consulta.get("pagina", ""), 1)}
 
 
 def _filtrar_do_painel(itens: list, p: dict) -> list:
-    achados = exemplo.filtrar(itens, ano=p["ano"], secretaria=p["secretaria"], situacao=p["situacao"], vmin=_valor(p["vmin"]),
+    achados = pp.filtrar(itens, ano=p["ano"], secretaria=p["secretaria"], situacao=p["situacao"], vmin=_valor(p["vmin"]),
                               vmax=_valor(p["vmax"]), texto=p["q"])
-    return exemplo.ordenar(achados, p["ordem"] or "data", p["dir"] == "desc")
+    return pp.ordenar(achados, p["ordem"] or "data", p["dir"] == "desc")
 
 
 def _csv_seguro(texto: Any) -> str:
@@ -241,12 +251,17 @@ def _csv_seguro(texto: Any) -> str:
 
 
 def exportar(itens: list, central: bool) -> str:
+    """A planilha do painel: as mesmas linhas, na mesma ordem e com as mesmas colunas da tela, mais o link da compra."""
     saida = io.StringIO()
     escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    escritor.writerow(["Objeto"] + (["Secretaria"] if central else []) + ["Valor (R$)", "Situação", "Data prevista", "Fonte", "Link da fonte"])
+    escritor.writerow(["Objeto"] + (["Secretaria"] if central else []) +
+                      ["Valor (R$)", "Situação", "Atrasada", "Data desejada", "Compra", "Contrato", "Link da compra"])
     for i in itens:
         escritor.writerow([_csv_seguro(i.objeto)] + ([_csv_seguro(i.secretaria)] if central else []) +
-                          [f"{i.valor:.2f}".replace(".", ","), i.situacao_rotulo, visual.data_br(i.data_prevista), i.fonte_nome, i.fonte_url])
+                          [f"{i.valor:.2f}".replace(".", ","), i.situacao_rotulo, "Sim" if i.atrasada else "Não", visual.data_br(i.data_prevista),
+                           _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.compras)),
+                           _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.contratos)),
+                           _csv_seguro(next((c["link"] for c in i.compras if c.get("link")), ""))])
     return "\ufeff" + saida.getvalue()
 
 
@@ -317,16 +332,8 @@ def _volta(consulta: dict[str, str]) -> str:
     return visual.consulta({k: v[0] for k, v in bruto.items() if v and k in ("ano", "secretaria", "situacao", "vmin", "vmax", "q", "ordem", "dir", "pagina")})
 
 
-class _Plano:
-    """Quem entrega os itens do plano anual: os de exemplo, até o banco guardar o plano."""
-
-    @staticmethod
-    def itens(secretarias: list[dict]) -> list:
-        return exemplo.itens_de_exemplo(secretarias)
-
-
 def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None) -> dict:
-    plano = plano or _Plano()
+    exemplo = plano is not None and getattr(plano, "exemplo", False)  # só a fonte de ensaio leva a faixa de dados inventados
     metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
     caminho_pedido = str(evento.get("rawPath") or "/")
     caminho_pedido = caminho_pedido.removeprefix(base)
@@ -357,7 +364,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
     partes = rota.strip("/").split("/") if rota != "/" else []
     if rota != "/" and not (PADRAO_SLUG.match(partes[0]) and len(partes) <= 2 and (len(partes) == 1 or partes[0] in ("plano-anual", "custo-ia"))
-                            and (len(partes) == 1 or re.fullmatch(r"[a-z0-9]{1,12}", partes[1]))):
+                            and (len(partes) == 1 or re.fullmatch(r"[a-z0-9-]{1,24}", partes[1]))):
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
@@ -384,22 +391,32 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         if len(partes) == 2:
             return _resposta(200, exportar_custo(linhas, total), extra={"content-type": "text/csv; charset=utf-8",
                              "content-disposition": 'attachment; filename="custo-de-ia.csv"'})
-        paginas = max(1, -(-len(linhas) // exemplo.POR_PAGINA))
+        paginas = max(1, -(-len(linhas) // pp.POR_PAGINA))
         p["pagina"] = min(p["pagina"], paginas)
-        inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
+        inicio = (p["pagina"] - 1) * pp.POR_PAGINA
         filtrado = any(p[k] for k in ("de", "ate", "passo", "tipo", "modelo"))
         return _resposta(200, visual.pagina_custo_ia(
-            base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA],
+            base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + pp.POR_PAGINA],
             total=total, por_tipo=por_tipo, cambio=CAMBIO_REAIS_POR_DOLAR, sem_registro=not linhas and not filtrado))
     if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
+    def todas_as_linhas() -> list:
+        if plano is not None:
+            return plano.itens(cascata["secretarias"])
+        return [pp.item_do_dicionario(d) for d in fonte.plano(usuario_id)["itens"]]
+
+    if len(partes) == 2 and partes[1] != "exportar" and plano is None:
+        achado = fonte.detalhe(usuario_id, partes[1])
+        if achado is None:
+            return nao_achou()
+        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=pp.item_do_dicionario(achado), voltar=_volta(consulta)))
     try:
-        todos = plano.itens(cascata["secretarias"])
+        todos = todas_as_linhas()
     except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra o aviso com "Tentar de novo" e nada do erro vaza
         print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
         p = parametros_do_painel(consulta, cascata)
         return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
-                                            r=exemplo.resumo([]), ano_sem_dados=False, erro=True))
+                                            r=pp.resumo([]), ano_sem_dados=False, erro=True, anos=pp.ANOS, exemplo=exemplo))
     if len(partes) == 2 and partes[1] == "exportar":
         p = parametros_do_painel(consulta, cascata)
         linhas = _filtrar_do_painel(todos, p)
@@ -409,16 +426,18 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         item = next((i for i in todos if str(i.id) == partes[1]), None)
         if item is None:
             return nao_achou()
-        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=item, voltar=_volta(consulta)))
+        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=item, voltar=_volta(consulta), exemplo=exemplo))
     p = parametros_do_painel(consulta, cascata)
     filtrados = _filtrar_do_painel(todos, p)
-    paginas = max(1, -(-len(filtrados) // exemplo.POR_PAGINA))
+    paginas = max(1, -(-len(filtrados) // pp.POR_PAGINA))
     p["pagina"] = min(p["pagina"], paginas)
-    inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
-    ano_sem_dados = not any(i.data_prevista.year == p["ano"] for i in todos)
+    inicio = (p["pagina"] - 1) * pp.POR_PAGINA
+    ano_sem_dados = not any(i.ano == p["ano"] for i in todos)
     return _resposta(200, visual.painel(base=base, cascata=cascata, p=p, filtrados=filtrados,
-                                        pagina_itens=filtrados[inicio:inicio + exemplo.POR_PAGINA], total_sem_filtro=len(todos),
-                                        total=len(filtrados), r=exemplo.resumo(filtrados), ano_sem_dados=ano_sem_dados))
+                                        pagina_itens=filtrados[inicio:inicio + pp.POR_PAGINA], total_sem_filtro=len(todos),
+                                        total=len(filtrados), r=pp.resumo(filtrados), ano_sem_dados=ano_sem_dados,
+                                        anos=sorted(set(pp.ANOS) | {i.ano for i in todos}), exemplo=exemplo,
+                                        por_secretaria=pp.por_secretaria(filtrados) if central else None))
 
 
 def repasse_confere(evento: dict, esperado: str) -> bool:
