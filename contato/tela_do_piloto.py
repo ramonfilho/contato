@@ -7,33 +7,44 @@ acesso.cascata e acesso.processos (contato/lambdas/banco.py), e por isso o que c
 secretaria (contato/acesso_do_piloto.py) devolve. A sessão é um cookie assinado (HMAC-SHA256) com o número do usuário e a
 validade, só HTTPS, sem acesso por JavaScript. O segredo da assinatura vem da variável CONTATO_TELA_SEGREDO e nunca tem
 valor padrão: sem ele a tela responde 503.
-Saída: páginas HTML só de estrutura (títulos, caminho de navegação, listas, formulário). A aparência (identidade visual,
-componentes e leiaute) é a camada seguinte e espera a especificação da interface.
+Saída: páginas HTML com a aparência da Bring Data (contato/tela_visual.py, folhas e script em contato/tela_estatica/, servidos
+pela própria tela em /static/). O plano anual vem de uma fonte com `itens(secretarias)`: por enquanto os dados de exemplo
+(contato/tela_exemplo.py), porque o banco do piloto ainda não guarda o plano.
 
 Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /entrar            formulário de login
   POST /entrar            confere e-mail e senha, abre a sessão e leva à página inicial
   POST /sair              apaga o cookie da sessão
   GET  /                  a cascata do usuário: prefeitura, setor de compras e os quatro sistemas
-  GET  /<sistema>         a página inicial de um sistema, com os processos que o usuário pode ver
-Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar.
+  GET  /plano-anual       o painel do plano anual (filtros, tabela, resumo), com ?ano, secretaria, situacao, vmin, vmax, q, ordem, dir, pagina
+  GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
+  GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
+  GET  /busca?q=          a busca geral, só no que o usuário pode ver
+  GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
+Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. Sistema que ainda não está pronto não aparece no menu.
 """
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import hmac
-import html
+import io
 import json
 import os
 import re
 import sys
 import time
 from collections.abc import Callable
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from contato import nuvem
+from contato import tela_exemplo as exemplo
+from contato import tela_visual as visual
 
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
@@ -49,8 +60,14 @@ CABECALHOS = {
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
-    "content-security-policy": "default-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'",
+    "content-security-policy": ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; "
+                                "form-action 'self'; frame-ancestors 'none'"),
 }
+PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
+ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css; charset=utf-8", "tela.css": "text/css; charset=utf-8",
+             "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
+             "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
+LIMITE_DA_BUSCA = 50
 
 
 class FonteIndisponivel(RuntimeError):
@@ -127,66 +144,6 @@ def _cookie(valor: str, base: str, segundos: int) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Páginas: só estrutura.
-
-def _e(texto: Any) -> str:
-    return html.escape(str(texto if texto is not None else ""), quote=True)
-
-
-def pagina(titulo: str, corpo: str, base: str, *, sair: bool = False) -> str:
-    saida = (f'<form method="post" action="{_e(base)}/sair"><button type="submit">Sair</button></form>' if sair else "")
-    return ('<!DOCTYPE html>\n<html lang="pt-BR">\n<head>\n<meta charset="utf-8">\n'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-            f'<title>{_e(titulo)}</title>\n</head>\n<body>\n<header>{saida}</header>\n<main>\n{corpo}\n</main>\n</body>\n</html>\n')
-
-
-def pagina_de_entrada(base: str, aviso: str | None = None) -> str:
-    erro = f'<p role="alert">{_e(aviso)}</p>' if aviso else ""
-    return pagina("Entrar", (
-        f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar">\n'
-        '<label for="email">E-mail</label>\n<input id="email" name="email" type="email" autocomplete="username" required>\n'
-        '<label for="senha">Senha</label>\n<input id="senha" name="senha" type="password" autocomplete="current-password" required>\n'
-        '<button type="submit">Entrar</button>\n</form>'), base)
-
-
-def caminho(c: dict, base: str, sistema: dict | None = None) -> str:
-    itens = [f'<li><a href="{_e(base)}/">{_e(c["prefeitura"]["nome"])}</a></li>', f'<li>{_e(c["setor"]["nome"])}</li>']
-    if sistema is not None:
-        itens[1] = f'<li><a href="{_e(base)}/">{_e(c["setor"]["nome"])}</a></li>'
-        itens.append(f'<li aria-current="page">{_e(sistema["nome"])}</li>')
-    return f'<nav aria-label="Caminho"><ol>{"".join(itens)}</ol></nav>'
-
-
-def pagina_inicial(c: dict, usuario_nome: str, base: str) -> str:
-    sistemas = "\n".join(
-        f'<li><a href="{_e(base)}/{_e(s["slug"])}">{_e(s["nome"])}</a> ({_e(s["processos"])} processos)'
-        f'<p>{_e(s["descricao"])}</p></li>' for s in c["sistemas"])
-    secretarias = "\n".join(f'<li>{_e(s["nome"])}</li>' for s in c["secretarias"])
-    rotulo = "Secretarias" if len(c["secretarias"]) != 1 else "Secretaria"
-    corpo = (f'{caminho(c, base)}\n<h1>{_e(c["setor"]["nome"])}</h1>\n<p>{_e(usuario_nome)}</p>\n'
-             f'<h2>Sistemas</h2>\n<ul>\n{sistemas}\n</ul>\n<h2>{rotulo}</h2>\n<ul>\n{secretarias}\n</ul>')
-    return pagina(c["setor"]["nome"], corpo, base, sair=True)
-
-
-def pagina_do_sistema(c: dict, r: dict, base: str) -> str:
-    s = r["sistema"]
-    if r["processos"]:
-        linhas = "\n".join(
-            f'<tr><td>{_e(p["referencia"])}</td><td>{_e(p["titulo"])}</td><td>{_e(p["secretaria"])}</td>'
-            f'<td>{_e(p["situacao"])}</td></tr>' for p in r["processos"])
-        lista = ('<table>\n<thead><tr><th>Referência</th><th>Título</th><th>Secretaria</th><th>Situação</th></tr></thead>\n'
-                 f'<tbody>\n{linhas}\n</tbody>\n</table>')
-    else:
-        lista = "<p>Sem processos neste sistema.</p>"
-    corpo = (f'{caminho(c, base, s)}\n<h1>{_e(s["nome"])}</h1>\n<p>{_e(s["descricao"])}</p>\n<h2>Processos</h2>\n{lista}')
-    return pagina(s["nome"], corpo, base, sair=True)
-
-
-def pagina_de_erro(titulo: str, texto: str, base: str) -> str:
-    return pagina(titulo, f'<h1>{_e(titulo)}</h1>\n<p>{_e(texto)}</p>\n<p><a href="{_e(base)}/">Voltar ao início</a></p>', base)
-
-
-# ---------------------------------------------------------------------------------------------------------
 # O pedido.
 
 def _resposta(codigo: int, corpo: str, cookies: list[str] | None = None, extra: dict | None = None) -> dict:
@@ -217,44 +174,215 @@ def _formulario(evento: dict) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(corpo, keep_blank_values=True).items() if v}
 
 
-def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None) -> dict:
+def _consulta(evento: dict) -> dict[str, str]:
+    bruto = evento.get("rawQueryString")
+    if bruto is None:
+        bruto = "&".join(f"{k}={v}" for k, v in (evento.get("queryStringParameters") or {}).items())
+    return {k: v[0] for k, v in parse_qs(str(bruto)[:600], keep_blank_values=False).items() if v}
+
+
+def _valor(texto: str) -> Decimal | None:
+    """Valor em reais digitado como 1.234,56 ou 1234.56. Vazio ou inválido vira None (o filtro some, a tela não quebra)."""
+    t = (texto or "").strip().replace("R$", "").replace(" ", "")
+    if not t:
+        return None
+    t = t.replace(".", "").replace(",", ".") if "," in t else t
+    try:
+        v = Decimal(t)
+    except InvalidOperation:
+        return None
+    return v if v.is_finite() and 0 <= v < Decimal(10) ** 13 else None
+
+
+def _inteiro(texto: str, padrao: int, minimo: int = 1, maximo: int = 10_000) -> int:
+    return int(texto) if texto and texto.isdigit() and minimo <= int(texto) <= maximo else padrao
+
+
+def parametros_do_painel(consulta: dict[str, str], cascata: dict) -> dict:
+    """Os filtros da URL, já limpos. A secretaria de quem é de secretaria vem sempre do acesso, nunca da URL."""
+    secretarias = {s["slug"] for s in cascata["secretarias"]}
+    central = cascata["usuario"]["papel"] == "central"
+    secretaria = consulta.get("secretaria", "") if central and consulta.get("secretaria", "") in secretarias else ""
+    situacao = consulta.get("situacao", "") if consulta.get("situacao", "") in exemplo.SITUACOES else ""
+    ordem = consulta.get("ordem", "") if consulta.get("ordem", "") in exemplo.COLUNAS_DE_ORDEM else ""
+    if not central and ordem == "secretaria":
+        ordem = ""
+    return {"ano": _inteiro(consulta.get("ano", ""), exemplo.ANO_INICIAL, 1900, 2200), "secretaria": secretaria, "situacao": situacao,
+            "vmin": consulta.get("vmin", "")[:20], "vmax": consulta.get("vmax", "")[:20], "q": consulta.get("q", "").strip()[:80],
+            "ordem": ordem, "dir": "desc" if consulta.get("dir") == "desc" else ("asc" if ordem else ""),
+            "pagina": _inteiro(consulta.get("pagina", ""), 1)}
+
+
+def _filtrar_do_painel(itens: list, p: dict) -> list:
+    achados = exemplo.filtrar(itens, ano=p["ano"], secretaria=p["secretaria"], situacao=p["situacao"], vmin=_valor(p["vmin"]),
+                              vmax=_valor(p["vmax"]), texto=p["q"])
+    return exemplo.ordenar(achados, p["ordem"] or "data", p["dir"] == "desc")
+
+
+def _csv_seguro(texto: Any) -> str:
+    """Célula de planilha sem fórmula: texto que começa com = + - @ ganha uma aspa antes, para o Excel não executar."""
+    t = str(texto)
+    return "'" + t if t[:1] in ("=", "+", "-", "@", "\t", "\r") else t
+
+
+def exportar(itens: list, central: bool) -> str:
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(["Objeto"] + (["Secretaria"] if central else []) + ["Valor (R$)", "Situação", "Data prevista", "Fonte", "Link da fonte"])
+    for i in itens:
+        escritor.writerow([_csv_seguro(i.objeto)] + ([_csv_seguro(i.secretaria)] if central else []) +
+                          [f"{i.valor:.2f}".replace(".", ","), i.situacao_rotulo, visual.data_br(i.data_prevista), i.fonte_nome, i.fonte_url])
+    return "\ufeff" + saida.getvalue()
+
+
+def _data(texto: str):
+    try:
+        return date.fromisoformat(texto)
+    except ValueError:
+        return None
+
+
+def parametros_do_custo(consulta: dict[str, str]) -> dict:
+    de, ate = _data(consulta.get("de", "")), _data(consulta.get("ate", ""))
+    return {"de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "", "_de": de, "_ate": ate,
+            "passo": consulta.get("passo", "") if consulta.get("passo", "") in exemplo.CUSTO_PASSOS else "",
+            "tipo": consulta.get("tipo", "") if consulta.get("tipo", "") in exemplo.CUSTO_TIPOS else "",
+            "modelo": consulta.get("modelo", "") if consulta.get("modelo", "") in exemplo.CUSTO_MODELOS else "",
+            "pagina": _inteiro(consulta.get("pagina", ""), 1)}
+
+
+def exportar_custo(linhas: list) -> str:
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(["Data", "Passo", "Tipo", "Modelo", "Custo (US$)", "Custo (R$)"])
+    for c in linhas:
+        escritor.writerow([visual.data_br(c.data), _csv_seguro(c.passo), c.tipo, _csv_seguro(c.modelo),
+                           f"{c.usd:.2f}".replace(".", ","), f"{c.brl:.2f}".replace(".", ",")])
+    total = exemplo.total_das_chamadas(linhas)
+    escritor.writerow(["Total", "", "", "", f"{total['usd']:.2f}".replace(".", ","), f"{total['brl']:.2f}".replace(".", ",")])
+    return "\ufeff" + saida.getvalue()
+
+
+def _estatico(nome: str) -> dict:
+    tipo = ESTATICOS.get(nome)
+    arquivo = PASTA_ESTATICA / nome
+    if tipo is None or not arquivo.is_file():
+        return _resposta(404, "", extra={"content-type": "text/plain; charset=utf-8"})
+    dados = arquivo.read_bytes()
+    cabecalhos = {"content-type": tipo, "cache-control": "public, max-age=3600"}
+    if tipo.startswith(("font/", "image/")):
+        return {"statusCode": 200, "headers": {**CABECALHOS, **cabecalhos}, "body": base64.b64encode(dados).decode(), "isBase64Encoded": True}
+    return _resposta(200, dados.decode("utf-8"), extra=cabecalhos)
+
+
+def _volta(consulta: dict[str, str]) -> str:
+    """O `?v=` do detalhe: a string de filtros do painel de onde a pessoa veio, refeita só com os nomes conhecidos."""
+    bruto = parse_qs(unquote(consulta.get("v", "")).lstrip("?")[:600])
+    return visual.consulta({k: v[0] for k, v in bruto.items() if v and k in ("ano", "secretaria", "situacao", "vmin", "vmax", "q", "ordem", "dir", "pagina")})
+
+
+class _Plano:
+    """Quem entrega os itens do plano anual: os de exemplo, até o banco guardar o plano."""
+
+    @staticmethod
+    def itens(secretarias: list[dict]) -> list:
+        return exemplo.itens_de_exemplo(secretarias)
+
+
+def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None) -> dict:
+    plano = plano or _Plano()
     metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
     caminho_pedido = str(evento.get("rawPath") or "/")
-    if caminho_pedido.startswith(base):
-        caminho_pedido = caminho_pedido[len(base):]
+    caminho_pedido = caminho_pedido.removeprefix(base)
     rota = "/" + caminho_pedido.strip("/")
     sessao = _cookie_do_pedido(evento)
     usuario_id = usuario_da_sessao(segredo, sessao, agora)
 
+    if rota.startswith("/static/"):
+        return _estatico(rota[len("/static/"):]) if metodo == "GET" else _resposta(405, "")
     if rota == "/entrar":
         if metodo == "GET":
-            return _resposta(200, pagina_de_entrada(base))
+            return _resposta(200, visual.pagina_de_entrada(base))
         if metodo != "POST":
-            return _resposta(405, pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
+            return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
         campos = _formulario(evento)
         retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
         if retorno.get("entrou") is True:
             return _redireciona(base, "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], agora), base, VALIDADE_SEGUNDOS)])
-        aviso = ("Acesso bloqueado por alguns minutos depois de erros seguidos de senha."
-                 if retorno.get("motivo") == "bloqueada" else "E-mail ou senha incorretos.")
-        return _resposta(401 if retorno.get("motivo") != "bloqueada" else 429, pagina_de_entrada(base, aviso))
+        aviso = ("Acesso bloqueado por 15 minutos." if retorno.get("motivo") == "bloqueada" else "E-mail ou senha incorretos.")
+        return _resposta(401 if retorno.get("motivo") != "bloqueada" else 429, visual.pagina_de_entrada(base, aviso))
+    if rota == "/esqueci-a-senha" and metodo == "GET":
+        return _resposta(200, visual.pagina_esqueci(base))
     if rota == "/sair":
         if metodo != "POST":
-            return _resposta(405, pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
+            return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
     if metodo != "GET":
-        return _resposta(405, pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
-    if rota != "/" and not PADRAO_SLUG.match(rota[1:]):
-        return _resposta(404, pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
+        return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
+    partes = rota.strip("/").split("/") if rota != "/" else []
+    if rota != "/" and not (PADRAO_SLUG.match(partes[0]) and len(partes) <= 2 and (len(partes) == 1 or partes[0] in ("plano-anual", "custo-ia"))
+                            and (len(partes) == 1 or re.fullmatch(r"[a-z0-9]{1,12}", partes[1]))):
+        return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
     cascata = fonte.cascata(usuario_id)
+    consulta = _consulta(evento)
+    central = cascata["usuario"]["papel"] == "central"
+
+    def nao_achou(texto: str = "O endereço não leva a nenhuma página.") -> dict:
+        return _resposta(404, visual.pagina_de_erro("Página não encontrada", texto, base, cascata))
+
     if rota == "/":
-        return _resposta(200, pagina_inicial(cascata, cascata["usuario"]["nome"], base))
-    r = fonte.processos(usuario_id, rota[1:])
-    if r is None:
-        return _resposta(404, pagina_de_erro("Página não encontrada", "O endereço não leva a nenhum sistema.", base))
-    return _resposta(200, pagina_do_sistema(cascata, r, base))
+        return _resposta(200, visual.pagina_inicial(cascata, base))
+    if rota == "/busca":
+        q = consulta.get("q", "").strip()[:80]
+        achados = []
+        if q:
+            t = q.lower()
+            achados = [i for i in plano.itens(cascata["secretarias"])
+                       if t in i.objeto.lower() or t in i.secretaria.lower() or t in i.situacao_rotulo.lower()]
+        return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, achados=achados, limite=LIMITE_DA_BUSCA))
+    if partes[0] == visual.CUSTO_IA:
+        if not central or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
+            return nao_achou()  # quem não é do setor central recebe o mesmo 404 de página que não existe
+        p = parametros_do_custo(consulta)
+        linhas = exemplo.filtrar_chamadas(exemplo.chamadas_de_exemplo(), de=p["_de"], ate=p["_ate"], passo=p["passo"], tipo=p["tipo"], modelo=p["modelo"])
+        if len(partes) == 2:
+            return _resposta(200, exportar_custo(linhas), extra={"content-type": "text/csv; charset=utf-8",
+                             "content-disposition": 'attachment; filename="custo-de-ia.csv"'})
+        paginas = max(1, -(-len(linhas) // exemplo.POR_PAGINA))
+        p["pagina"] = min(p["pagina"], paginas)
+        inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
+        return _resposta(200, visual.pagina_custo_ia(base=base, cascata=cascata, p=p, linhas=linhas,
+                         pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA], total=exemplo.total_das_chamadas(linhas)))
+    if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
+        return nao_achou("O endereço não leva a nenhum sistema.")
+    try:
+        todos = plano.itens(cascata["secretarias"])
+    except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra o aviso com "Tentar de novo" e nada do erro vaza
+        print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
+        p = parametros_do_painel(consulta, cascata)
+        return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
+                                            r=exemplo.resumo([]), ano_sem_dados=False, erro=True))
+    if len(partes) == 2 and partes[1] == "exportar":
+        p = parametros_do_painel(consulta, cascata)
+        linhas = _filtrar_do_painel(todos, p)
+        return _resposta(200, exportar(linhas, central), extra={"content-type": "text/csv; charset=utf-8",
+                         "content-disposition": f'attachment; filename="plano-anual-{p["ano"]}.csv"'})
+    if len(partes) == 2:
+        item = next((i for i in todos if str(i.id) == partes[1]), None)
+        if item is None:
+            return nao_achou()
+        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=item, voltar=_volta(consulta)))
+    p = parametros_do_painel(consulta, cascata)
+    filtrados = _filtrar_do_painel(todos, p)
+    paginas = max(1, -(-len(filtrados) // exemplo.POR_PAGINA))
+    p["pagina"] = min(p["pagina"], paginas)
+    inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
+    ano_sem_dados = not any(i.data_prevista.year == p["ano"] for i in todos)
+    return _resposta(200, visual.painel(base=base, cascata=cascata, p=p, filtrados=filtrados,
+                                        pagina_itens=filtrados[inicio:inicio + exemplo.POR_PAGINA], total_sem_filtro=len(todos),
+                                        total=len(filtrados), r=exemplo.resumo(filtrados), ano_sem_dados=ano_sem_dados))
 
 
 def handler(evento: object, contexto: object = None) -> dict:
@@ -263,9 +391,9 @@ def handler(evento: object, contexto: object = None) -> dict:
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")
     if len(segredo) < 32 or not funcao:
         print("[tela-do-piloto] configuracao incompleta", file=sys.stderr, flush=True)
-        return _resposta(503, pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
     try:
         return tratar(evento if isinstance(evento, dict) else {}, fonte_pela_lambda(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
-        return _resposta(502, pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
