@@ -40,12 +40,12 @@ from contato import config, db, nuvem
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
 OP_DE_COMPARACAO = "contratos.comparar_entre_fontes"
-TEMPO_MAXIMO_S = 120.0
+TEMPO_MAXIMO_S = 150.0  # as 51 paginas de 50 levaram 66 s em 18/12/2026, e a maior delas 5,5 s
 # O tempo que a comparação da noite pode gastar antes de a leitura começar. A função da cópia tem 300 s, e cada pedido à
 # captação espera no máximo 30 s (contato/nuvem.py): 90 + 30 de uma página em andamento + 120 + 30 de leitura + a gravação.
 TEMPO_DA_COMPARACAO_S = 90.0
 PAGINA_DA_COMPARACAO = 200
-PAGINA = 200
+PAGINA = 50  # com 100 ou 200 por pagina a leitura passa do tempo da consulta nas chaves altas do Tribunal (18/12/2026)
 LIMITE_DO_PEDIDO_BYTES = 5_000_000  # o pedido de uma Lambda vai até 6 MB, e fica margem para o envelope
 MAXIMO_DE_PAGINAS = 200
 
@@ -303,6 +303,23 @@ def gravar_lidos(con: db.Conexao, lidos: Sequence[Mapping[str, Any]], ligacoes: 
             for (fonte, chave), copia in com_mudanca_k.items():
                 _gravar_copia(con, fonte, chave, copia, agora)
     return contagem
+
+
+def contar(con: db.Conexao) -> dict:
+    """Só lê: as contagens do que a cópia noturna deixou no banco do piloto (a tabela é pequena, uns milhares de linhas).
+    contratos é o total de linhas de contrato_do_cliente, absorvidos os que viraram cópia de outro contrato (saem da visão
+    contrato_do_cliente_sem_duplicado), sem_duplicado os que a visão mostra, com_secretaria os que têm o nome da secretaria
+    preenchido (de todos e dos que a visão mostra) e copias as linhas de copia_do_contrato_do_cliente."""
+    linha = con.execute(
+        "SELECT COUNT(*) AS contratos, "
+        "COUNT(*) FILTER (WHERE absorvido_por_fonte IS NOT NULL) AS absorvidos, "
+        "COUNT(*) FILTER (WHERE absorvido_por_fonte IS NULL) AS sem_duplicado, "
+        "COUNT(*) FILTER (WHERE secretaria IS NOT NULL AND secretaria <> '') AS com_secretaria, "
+        "COUNT(*) FILTER (WHERE absorvido_por_fonte IS NULL AND secretaria IS NOT NULL AND secretaria <> '') "
+        "AS sem_duplicado_com_secretaria FROM contrato_do_cliente").fetchone()
+    copias = con.execute("SELECT COUNT(*) AS copias FROM copia_do_contrato_do_cliente").fetchone()
+    return {**{c: int(linha[c]) for c in ("contratos", "absorvidos", "sem_duplicado", "com_secretaria",
+                                          "sem_duplicado_com_secretaria")}, "copias": int(copias["copias"])}
 
 
 def _gravar_contrato(con: db.Conexao, fonte: str, chave: str, linha: Mapping[str, Any], agora: str) -> None:

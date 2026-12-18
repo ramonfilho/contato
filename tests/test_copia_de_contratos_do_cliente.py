@@ -383,6 +383,37 @@ def test_comparacao_que_estoura_o_tempo_para_a_copia_segue_e_o_resultado_diz_que
     assert total(piloto, "contrato_do_cliente_sem_duplicado") == 3  # nada é apagado, os absorvidos só saem da visão
 
 
+def test_a_leitura_da_rotina_anda_de_50_em_50(captacao, piloto):
+    contrato(captacao, A, "1")
+    limites = []
+
+    def pedir(op, argumentos):
+        if op == "contratos.ler_do_cliente":
+            limites.append(argumentos["limite"])
+        return banco.executar(captacao, op, argumentos)
+    compras_contratos.rotina("compras", pedir=pedir, par=(A, B),
+                             pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
+    assert compras_contratos.PAGINA == 50 and limites == [50]
+
+
+def test_a_contagem_do_piloto_diz_total_absorvidos_e_secretaria(captacao, piloto):
+    assert compras_banco.executar(piloto, "contratos_do_cliente.contar", {}) == {
+        "contratos": 0, "absorvidos": 0, "sem_duplicado": 0, "com_secretaria": 0, "sem_duplicado_com_secretaria": 0,
+        "copias": 0}
+    contrato(captacao, A, "1", unidade="Saude")
+    contrato(captacao, A, "2", unidade=None, codigo=None)
+    contrato(captacao, B, "x1", unidade=None, codigo=None)
+    ligar(captacao, A, "2", B, "x1")
+    lidos, ligacoes = compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE)
+    compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
+    # um segundo gravar com a ligação nova absorve o que era principal: 3 linhas de contrato, 1 absorvida
+    contagem = compras_banco.executar(piloto, "contratos_do_cliente.contar", {})
+    assert contagem["contratos"] == 2 and contagem["com_secretaria"] == 1 and contagem["copias"] == 3
+    assert contagem["absorvidos"] == 0 and contagem["sem_duplicado"] == 2
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(piloto, "contratos_do_cliente.contar", {"x": 1})
+
+
 def test_erro_na_comparacao_nao_derruba_a_copia(captacao, piloto):
     contrato(captacao, A, "1")
 
