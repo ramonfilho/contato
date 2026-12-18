@@ -572,6 +572,17 @@ piloto e a ligação dele às funções da nuvem (passo 2) ainda não existem.
 | A rotina | Lê o plano do ano corrente (conferência mensal) e o do ano seguinte (o plano novo, quando sair), e as compras de 1º de janeiro até hoje. Falha do Portal sobe como exceção. O relógio e a função da nuvem que a chamam dependem do passo 2 e não existem. | `contato/rotina_do_piloto.py` |
 | Os testes | Usam respostas gravadas do Portal em 18/12/2026 (580 itens do plano de 2026 em duas páginas, o plano de 2025 e 50 compras de pregão eletrônico, em gzip), o Postgres de teste e nenhuma rede. | `tests/test_plano_anual_e_compras_do_orgao.py` e `tests/fixtures/portal_orgao/` |
 
+### 1.12 A ligação do plano à compra e ao contrato, para o piloto de compras (18/12/2026)
+
+Passo 13 de `passos_base_e_sistema1_2026-12-18.md`. Sem modelo de IA, o órgão é dado, e o contrato de qualquer fonte entra
+pela conversão para `Alvo` (hoje há a do Tribunal de Contas de Minas). Não foi provado na nuvem.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| A ligação | Para cada linha viva do plano, procura compra e contrato do mesmo ano. Identificador primeiro (contrato que traz a chave da compra), comparação depois: secretaria (mesma, outra, parecida ou desconhecida), palavras do objeto, valor (até 110% da linha) e data. Só vira certa com a secretaria igual e o valor igual ao da linha, ou com texto forte de 3 palavras. Sinal mais fraco vira dúvida com o motivo escrito, e o resto não é gravado. Medido em 18/12/2026 nas 580 linhas de Contagem: 1 com contrato certo, 7 em dúvida, 572 sem ligação, 0 por identificador. | `contato/ligacao_do_plano.py` |
+| A tabela e a consulta do painel | `ligacao_do_plano_anual` (uma linha por linha do plano e candidato, com situação, caminho, pontos e motivo em JSON) e `situacao_das_linhas`, que devolve por linha a secretaria do plano, o estado (contrato, compra, em dúvida, sem ligação) e se a data desejada já passou. | `contato/esquema_do_piloto/plano_anual_e_compras_do_orgao.sql`, `contato/ligacao_do_plano.py` |
+| Os testes | As 580 linhas gravadas, as 50 compras gravadas e os 235 contratos de Contagem de 2026 do Tribunal (prefeitura e autarquias, com a unidade), mais casos pequenos de cada regra e a ida e volta no Postgres de teste. | `tests/test_ligacao_do_plano.py`, `tests/fixtures/portal_orgao/contratos_contagem_2026_tribunal.json.gz` |
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
