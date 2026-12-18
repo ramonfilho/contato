@@ -63,7 +63,7 @@ TAMANHO_DA_RAIZ = 5                  # a unidade compara pelas 5 primeiras letra
 
 TIPOS = ("compra", "contrato")
 SITUACOES = ("certa", "duvida")
-COMO = ("identificador", "comparacao")
+COMO = ("identificador", "comparacao", "modelo")
 ESTADOS = ("contrato", "compra", "em_duvida", "sem_ligacao")
 
 # Palavras de qualquer objeto, que não dizem o que se compra.
@@ -105,7 +105,7 @@ class Ligacao:
     chave_alvo: str
     fonte_do_alvo: str
     situacao: str                 # "certa" ou "duvida"
-    como: str                     # "identificador" ou "comparacao"
+    como: str                     # "identificador", "comparacao" ou "modelo" (a leitura por IA, contato/leitura_da_ligacao.py)
     pontos: int                   # secretaria, palavras, valor e data, de 0 a 4
     motivo: dict = field(default_factory=dict)
 
@@ -122,7 +122,7 @@ class ResultadoDaLigacao:
             saida[estado] += 1
         melhor = self._melhor_por_linha_e_tipo()
         for tipo in TIPOS:
-            for rotulo in ("identificador", "comparacao_certa", "duvida", "nenhuma"):
+            for rotulo in ("identificador", "comparacao_certa", "modelo_certa", "duvida", "nenhuma"):
                 saida[f"{tipo}_{rotulo}"] = 0
             for linha in self.estado_por_linha:
                 lig = melhor.get((linha, tipo))
@@ -132,6 +132,8 @@ class ResultadoDaLigacao:
                     saida[f"{tipo}_duvida"] += 1
                 elif lig.como == "identificador":
                     saida[f"{tipo}_identificador"] += 1
+                elif lig.como == "modelo":
+                    saida[f"{tipo}_modelo_certa"] += 1
                 else:
                     saida[f"{tipo}_comparacao_certa"] += 1
         return saida
@@ -245,6 +247,23 @@ def alvo_do_contrato_do_tribunal(linha: Mapping[str, Any]) -> Alvo:
                 linha.get("objeto"), linha.get("valor_do_contrato"), linha.get("assinado_em"))
 
 
+def alvo_do_contrato_do_portal(item: Mapping[str, Any]) -> Alvo:
+    """O contrato da consulta pública de contratos do portal federal (PNCP) como Alvo. Ele traz a chave da compra de onde
+    nasceu (numeroControlePncpCompra), e é por ela que o contrato liga à compra."""
+    valor = item.get("valorGlobal") or item.get("valorInicial")
+    unidade = (item.get("unidadeOrgao") or {}).get("nomeUnidade")
+    return Alvo("contrato", item["numeroControlePNCP"], "pncp", unidade, item.get("objetoContrato"),
+                valor if isinstance(valor, (int, float)) else None, item.get("dataAssinatura"),
+                item.get("numeroControlePncpCompra") or None)
+
+
+def contratos_por_identificador(compras: Iterable[Alvo], contratos: Iterable[Alvo]) -> list[tuple[str, str]]:
+    """Os pares (chave da compra, chave do contrato) que a fonte do contrato ligou pelo identificador, só quando a compra
+    está entre as dadas."""
+    chaves = {c.chave for c in compras}
+    return [(c.chave_da_compra, c.chave) for c in contratos if c.chave_da_compra in chaves]
+
+
 # ---------------------------------------------------------------------------------------------------------
 # A ligação.
 
@@ -323,12 +342,18 @@ def ligar(linhas: Sequence[Mapping[str, Any]], compras: Iterable[Alvo], contrato
                 lig = _comparar(linha, raizes, alvo)
                 if lig is not None:
                     da_linha.append(lig)
-        # O identificador: a compra certa leva junto o contrato que a fonte ligou a ela.
-        for lig in [l for l in da_linha if l.tipo_alvo == "compra" and l.situacao == "certa"]:
+        # O identificador: a compra leva junto o contrato que a fonte ligou a ela. Compra certa dá contrato certo, e compra
+        # em dúvida dá contrato em dúvida (a ligação do contrato à compra é certa, a da linha à compra não é).
+        for lig in [l for l in da_linha if l.tipo_alvo == "compra"]:
             for contrato in contratos_da_compra.get(lig.chave_alvo, []):
-                da_linha = [l for l in da_linha if not (l.tipo_alvo == "contrato" and l.chave_alvo == contrato.chave)]
+                da_linha = [l for l in da_linha if not (l.tipo_alvo == "contrato" and l.chave_alvo == contrato.chave
+                                                        and l.fonte_do_alvo == contrato.fonte and l.situacao == "duvida")]
+                if any(l.tipo_alvo == "contrato" and l.chave_alvo == contrato.chave and l.fonte_do_alvo == contrato.fonte
+                       and l.situacao == "certa" for l in da_linha):
+                    continue
                 da_linha.append(Ligacao(linha["id_pca"], linha["numero_item"], "contrato", contrato.chave, contrato.fonte,
-                                        "certa", "identificador", 4, {"pela_compra": lig.chave_alvo}))
+                                        lig.situacao, "identificador", 4 if lig.situacao == "certa" else 1,
+                                        {"pela_compra": lig.chave_alvo, "situacao_da_compra": lig.situacao}))
         for tipo in TIPOS:
             deste_tipo = sorted((l for l in da_linha if l.tipo_alvo == tipo), key=_ordem, reverse=True)
             todas.extend(deste_tipo[:MAXIMO_POR_TIPO])

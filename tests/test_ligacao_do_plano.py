@@ -156,7 +156,26 @@ def test_contrato_que_so_aponta_para_compra_em_duvida_nao_vira_certo():
     compra = alvo(unidade=None, valor=400_000.0)
     contrato = alvo("contrato", chave="4000999", objeto="OUTRO TEXTO", valor=399_000.0, chave_da_compra=compra.chave)
     r = lig.ligar([linha(valor_total=400_000.0)], [compra], [contrato])
-    assert [l.tipo_alvo for l in r.ligacoes] == ["compra"] and r.ligacoes[0].situacao == "duvida"
+    por_tipo = {l.tipo_alvo: l for l in r.ligacoes}
+    assert por_tipo["compra"].situacao == "duvida"
+    assert por_tipo["contrato"].situacao == "duvida" and por_tipo["contrato"].como == "identificador"
+    assert r.estado_por_linha[("P/2026", 1)] == "em_duvida"
+
+
+def contratos_do_portal() -> list[Alvo]:
+    return [lig.alvo_do_contrato_do_portal(x) for n in (1, 2) for x in gravado(f"contratos_portal_pagina{n}")["data"]]
+
+
+def test_contrato_do_portal_traz_a_chave_da_compra_e_a_unidade():
+    contratos = contratos_do_portal()
+    assert len(contratos) == 100 and all(c.fonte == "pncp" and c.tipo == "contrato" for c in contratos)
+    assert sum(1 for c in contratos if c.chave_da_compra) == 100
+
+
+def test_o_identificador_do_portal_acha_13_pares_com_as_50_compras_gravadas():
+    compras = [lig.alvo_da_compra(x) for x in (compras_gravadas().linhas)]
+    pares = lig.contratos_por_identificador(compras, contratos_do_portal())
+    assert len(pares) == 13 and len({c for c, _ in pares}) <= 13
 
 
 def test_cada_linha_guarda_no_maximo_cinco_candidatos_de_cada_tipo():

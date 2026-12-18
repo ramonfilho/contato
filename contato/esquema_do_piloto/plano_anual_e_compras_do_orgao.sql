@@ -103,7 +103,7 @@ CREATE TABLE ligacao_do_plano_anual (
     chave_alvo TEXT NOT NULL,                 -- numeroControlePNCP da compra, ou a chave do contrato na fonte dele
     fonte_do_alvo TEXT NOT NULL,              -- pncp (compra) ou tce_mg (contrato do Tribunal de Contas)
     situacao TEXT NOT NULL CHECK (situacao IN ('certa', 'duvida')),
-    como TEXT NOT NULL CHECK (como IN ('identificador', 'comparacao')),
+    como TEXT NOT NULL CHECK (como IN ('identificador', 'comparacao', 'modelo')),
     pontos INTEGER NOT NULL,                  -- 0 a 4: secretaria, palavras, valor e data
     motivo TEXT NOT NULL,                     -- JSON: o que a comparação achou, e por que ficou em dúvida
     calculada_em TEXT NOT NULL,
