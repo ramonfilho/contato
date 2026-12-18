@@ -2,29 +2,21 @@
 
 Entrada: a lista de secretarias que o usuário enxerga (a cascata já a devolve filtrada pela regra de acesso).
 Processamento: 580 itens fictícios, gerados sempre iguais (semente fixa), repartidos entre as seis secretarias do cadastro.
-Saída: os itens das secretarias pedidas, mais as funções que filtram, ordenam e resumem. O banco do piloto ainda não guarda o
-plano anual: quando guardar, outra fonte com a mesma forma (`itens(secretarias)`) entra no lugar desta, sem mexer na tela.
+Saída: os itens das secretarias pedidas, na forma de contato/painel_do_plano.py. A tela de verdade lê o banco, e esta fonte (`Plano`)
+só entra no ensaio sem banco (scripts/ensaio_da_tela.py) e em alguns testes, com a faixa "Dados de exemplo".
 Nada aqui é dado real: os objetos, valores e datas são inventados e o link de fonte aponta para a página inicial do portal.
 """
 from __future__ import annotations
 
 import random
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 
-# Situação: código, palavra na etiqueta, classe de cor e nome do ícone. A cor mora aqui e na folha tela.css, nunca na lógica.
-SITUACOES = {
-    "concluida": ("Concluída", "ok", "check"),
-    "andamento": ("Em andamento", "info", "clock"),
-    "atencao": ("Atenção", "warn", "alert"),
-    "atrasada": ("Atrasada", "err", "x"),
-    "planejada": ("Planejada", "mute", "calendar"),
-}
-ANO_INICIAL = 2026
-ANOS = (2025, 2026, 2027)
-FONTE_NOME = "Portal Nacional de Contratações Públicas"
+from contato import painel_do_plano as pp
+from contato.painel_do_plano import Item
+
 FONTE_URL = "https://pncp.gov.br/"
 TOTAL_POR_SECRETARIA = {"administracao": 90, "licitacao-e-contratos": 60, "tecnologia-da-informacao": 80, "educacao": 150,
                         "saude": 160, "transcon": 40}
@@ -46,44 +38,29 @@ HISTORICO = ["Item incluído no plano anual", "Valor estimado atualizado", "Data
              "Conferido com a fonte"]
 
 
-@dataclass(frozen=True)
-class Item:
-    id: int
-    objeto: str
-    secretaria_slug: str
-    secretaria: str
-    valor: Decimal
-    situacao: str
-    data_prevista: date
-    fonte_nome: str
-    fonte_url: str
-    ultima_leitura: date
-    historico: tuple = field(default_factory=tuple)
-
-    @property
-    def situacao_rotulo(self) -> str:
-        return SITUACOES[self.situacao][0]
-
-
 def _todos(nomes: dict[str, str]) -> list[Item]:
     sorteio = random.Random(18122026)
+    hoje = date(2026, 12, 18)
     itens: list[Item] = []
     for slug, total in TOTAL_POR_SECRETARIA.items():
         for n in range(total):
             valor = Decimal(int(sorteio.lognormvariate(11.2, 1.7) * 100)).quantize(Decimal(1)) / 100
             valor = min(max(valor, Decimal("3500.00")), Decimal("48000000.00"))
-            situacao = sorteio.choices(list(SITUACOES), weights=(22, 30, 12, 9, 27))[0]
-            prevista = date(ANO_INICIAL, 1, 5) + timedelta(days=sorteio.randrange(0, 360))
+            prevista = date(2026, 1, 5) + timedelta(days=sorteio.randrange(0, 360))
+            tipo = sorteio.choices(("contrato", "compra", "duvida", "nada"), weights=(10, 25, 8, 57))[0]
+            compra = ({"chave": f"EX-{slug}-{n}", "numero": f"{n + 1:03d}/2026", "link": FONTE_URL, "ligacao": "duvida" if tipo == "duvida" else "certa"},)
+            compras = compra if tipo != "nada" else ()
+            contratos = ({"chave": f"CT-{slug}-{n}", "numero": f"CT-{n + 1:03d}/2026", "link": None, "ligacao": "certa"},) if tipo == "contrato" else ()
+            situacao, atrasada = pp.situacao_da_linha([{"tipo_alvo": "compra", "situacao": c["ligacao"]} for c in compras] +
+                                                      [{"tipo_alvo": "contrato", "situacao": "certa"} for _ in contratos], prevista, hoje)
             base = OBJETOS[slug][n % len(OBJETOS[slug])]
             leitura = date(2026, 12, 14) - timedelta(days=sorteio.randrange(0, 6))
             historico = tuple((leitura - timedelta(days=sorteio.randrange(1, 90) * (k + 1)), HISTORICO[k % len(HISTORICO)])
                               for k in range(sorteio.randrange(2, 5)))
-            itens.append(Item(0, f"{base}, lote {n // len(OBJETOS[slug]) + 1}", slug, nomes.get(slug, slug), valor, situacao,
-                              prevista, FONTE_NOME, FONTE_URL, leitura, tuple(sorted(historico, reverse=True))))
+            itens.append(pp.Item("", f"{base}, lote {n // len(OBJETOS[slug]) + 1}", slug, nomes.get(slug, slug), valor, situacao, atrasada,
+                                 prevista, 2026, leitura, compras, contratos, (), tuple(sorted(historico, reverse=True)), "EXEMPLO/2026", n + 1))
     sorteio.shuffle(itens)
-    return [Item(i + 1, *(getattr(x, c) for c in ("objeto", "secretaria_slug", "secretaria", "valor", "situacao",
-                                                   "data_prevista", "fonte_nome", "fonte_url", "ultima_leitura", "historico")))
-            for i, x in enumerate(itens)]
+    return [replace(x, id=str(i + 1)) for i, x in enumerate(itens)]
 
 
 _CACHE: list[Item] | None = None
@@ -95,42 +72,13 @@ def itens_de_exemplo(secretarias: Iterable[dict]) -> list[Item]:
     visiveis = {s["slug"]: s["nome"] for s in secretarias}
     if _CACHE is None:
         _CACHE = _todos({})
-    return [Item(**{**i.__dict__, "secretaria": visiveis[i.secretaria_slug]}) for i in _CACHE if i.secretaria_slug in visiveis]
+    return [replace(i, secretaria=visiveis[i.secretaria_slug]) for i in _CACHE if i.secretaria_slug in visiveis]
 
 
-# ---------------------------------------------------------------------------------------------------------
-# Filtro, ordem e resumo.
+class Plano:
+    """A fonte de ensaio da tela, sem banco: a tela só mostra a faixa "Dados de exemplo" quando a fonte diz `exemplo`."""
+    exemplo = True
 
-COLUNAS_DE_ORDEM = {"objeto": lambda i: i.objeto.lower(), "secretaria": lambda i: i.secretaria.lower(), "valor": lambda i: i.valor,
-                    "situacao": lambda i: i.situacao_rotulo.lower(), "data": lambda i: i.data_prevista}
-POR_PAGINA = 25
-
-
-def filtrar(itens: list[Item], *, ano: int, secretaria: str = "", situacao: str = "", vmin: Decimal | None = None,
-            vmax: Decimal | None = None, texto: str = "") -> list[Item]:
-    achados = [i for i in itens if i.data_prevista.year == ano]
-    if secretaria:
-        achados = [i for i in achados if i.secretaria_slug == secretaria]
-    if situacao:
-        achados = [i for i in achados if i.situacao == situacao]
-    if vmin is not None:
-        achados = [i for i in achados if i.valor >= vmin]
-    if vmax is not None:
-        achados = [i for i in achados if i.valor <= vmax]
-    if texto:
-        t = texto.lower()
-        achados = [i for i in achados if t in i.objeto.lower()]
-    return achados
-
-
-def ordenar(itens: list[Item], ordem: str, decrescente: bool) -> list[Item]:
-    chave = COLUNAS_DE_ORDEM.get(ordem, COLUNAS_DE_ORDEM["data"])
-    return sorted(itens, key=lambda i: (chave(i), i.id), reverse=decrescente)
-
-
-def resumo(itens: list[Item]) -> dict:
-    por_situacao = {s: 0 for s in SITUACOES}
-    for i in itens:
-        por_situacao[i.situacao] += 1
-    return {"itens": len(itens), "valor": sum((i.valor for i in itens), Decimal(0)), "por_situacao": por_situacao,
-            "secretarias": len({i.secretaria_slug for i in itens})}
+    @staticmethod
+    def itens(secretarias: Iterable[dict]) -> list[Item]:
+        return itens_de_exemplo(secretarias)
