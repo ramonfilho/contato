@@ -1,0 +1,9 @@
+## Sem tag, 18/12/2026 (branch pagamentos-aos-orgaos-2026-12-18, a partir da PR 182)
+
+**A rotina passa a ver o órgão que só recebe dinheiro da prefeitura.** Critério do Ramon, 18/12/2026: "entra todo e qualquer dinheiro que tenha sido transitado na prefeitura." Nada foi aplicado nem gravado na nuvem.
+
+- Fonte: o relatório "Pagamento de despesa" do portal Contas Públicas de Contagem (formulário Livewire, robots.txt sem proibição, sem captcha), que a prefeitura atualiza todo dia. O CSV traz o nome do credor e não o CNPJ. O robô se identifica como `carga-mapa/1.0`, espera 3 s entre pedidos e para na primeira recusa ou página de desafio.
+- Código: `contato/pagamentos_do_municipio.py` lê o mês corrente e o anterior, guarda por mês e credor público (`pagamento_a_credor`) e liga o credor ao CNPJ que o banco já conhece pelo nome. Casou: o órgão de Estado ou da União entra como `incluido` com o pagamento como prova, e a decisão de pessoa nunca muda. Não casou: o credor fica em `credor_publico_sem_cnpj` e aparece na operação `pagamentos_do_municipio.sem_cnpj`.
+- Operações novas: `pagamentos_do_municipio.gravar`, `.ligar` e `.sem_cnpj` (função do banco) e `pagamentos.ler` (leitor), com relógio diário às 05:00 de Brasília em `carga_mapa/terraform/compras_leitor.tf`.
+- Migração `0012_pagamentos_da_prefeitura.sql` (número final 0015, depois das PRs 174, 177 e 179): as duas tabelas, a prova dos 7 CNPJs com dinheiro da prefeitura entre as 168 compras de 2026 (PMMG, SEF-MG, CEASA-MG, SEJUSP e três unidades do Ministério da Justiça), a lista de dúvida com os 3 sem prova (CBMMG, IMEQ e IMA) e o documento do repasse da Câmara (LOA 2025 e 2026).
+- Prova: `tests/test_pagamentos_do_municipio.py` (CSV gravado, portal simulado, nenhuma chamada à rede) e os testes de contagem ajustados em `tests/test_orgaos_do_cliente.py` e `tests/test_compras_leitor.py`.

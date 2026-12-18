@@ -49,7 +49,17 @@ from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
-from contato import compras_do_orgao, config, documentos_da_compra_leitor, nuvem, orgaos_do_cliente, plano_anual, plano_pdf, secretaria_do_plano
+from contato import (
+    compras_do_orgao,
+    config,
+    documentos_da_compra_leitor,
+    nuvem,
+    orgaos_do_cliente,
+    pagamentos_do_municipio,
+    plano_anual,
+    plano_pdf,
+    secretaria_do_plano,
+)
 
 OP_PLANO = "plano_anual.gravar"
 OP_CONFERIDOS = "plano_anual.conferidos"
@@ -425,10 +435,10 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
 
 # ---------- a porta das quatro operações ----------
 
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos")
+OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "pagamentos.ler")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
           "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}}
+          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "pagamentos.ler": {"hoje"}}
 MODOS = ("anual", "mensal")
 
 
@@ -436,7 +446,7 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
           cliente_de_compras: pncp.Cliente | None = None, cliente_do_plano: pncp.Cliente | None = None,
           buscar_pdf: Buscar | None = None, dormir: Callable[[float], None] = time.sleep,
           buscar_documento: documentos_da_compra_leitor.Buscar | None = None,
-          relogio: Callable[[], float] = time.monotonic) -> dict:
+          relogio: Callable[[], float] = time.monotonic, portal_de_pagamentos: pagamentos_do_municipio.Portal | None = None) -> dict:
     """Valida o evento e roda a operação. Evento com campo fora da lista, CNPJ que não é do cliente ou data mal escrita é recusado."""
     if op not in OPERACOES:
         raise ValueError(f"operacao {op!r} fora de {list(OPERACOES)}")
@@ -471,6 +481,9 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             raise ValueError(f"limite_de_compras tem de ser um inteiro de 1 a {documentos_da_compra_leitor.LIMITE_MAXIMO_DE_COMPRAS}")
         return documentos_da_compra_leitor.ler_documentos(pedir, cliente, prazo, cnpj=cnpj, limite_de_compras=limite,
                                                           buscar=buscar_documento, dormir=dormir, relogio=relogio)
+    if op == "pagamentos.ler":
+        portal = portal_de_pagamentos or pagamentos_do_municipio.Portal(pagamentos_do_municipio.PORTAL, pagamentos_do_municipio.GRUPO_UG, dormir=dormir)
+        return pagamentos_do_municipio.ler_e_gravar(portal, pedir, hoje)
     if op == "plano.secretarias":
         return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
                                     buscar=buscar_pdf, dormir=dormir, so_o_do_pdf=True)

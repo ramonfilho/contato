@@ -383,7 +383,7 @@ def test_o_cadastro_da_instancia_traz_data_inicial_e_funcao_do_banco_e_a_lista_v
     assert cliente_cfg["compras_desde"] == dt.date(2026, 1, 1) and cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
     assert cliente_cfg["cnpjs"] == []  # a lista dos órgãos não mora mais no cadastro
     com_lista = compras_leitor.com_orgaos_do_banco(cliente_cfg, pedir)
-    assert CNPJ in com_lista["cnpjs"] and len(com_lista["cnpjs"]) == 31
+    assert CNPJ in com_lista["cnpjs"] and len(com_lista["cnpjs"]) == 38  # 31 da semente e 7 com prova de dinheiro (migracao 0012)
 
 
 # ---------- a função do banco recusa o que não é da lista ----------
@@ -430,9 +430,10 @@ def test_os_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'jsonencode({ op = "plano.rotina", modo = "mensal" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
     assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
+    assert 'jsonencode({ op = "pagamentos.ler" })' in LEITOR_TF and 'cron(0 5 * * ? *)' in LEITOR_TF
     assert 'cron(15 4 * * ? *)' in LEITOR_TF and LEITOR_TF.count('jsonencode({ op = "compras.ler" })') == 2
-    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 4
-    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 4
+    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 5
+    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 5
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
 
 

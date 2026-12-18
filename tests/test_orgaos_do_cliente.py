@@ -80,10 +80,10 @@ def ler(pedir, portal=None, cliente_do_banco=None):
 
 def test_a_semente_traz_os_25_orgaos_incluidos_e_as_excecoes_com_motivo(con, pedir):
     r = pedir("orgaos_do_cliente.listar", {})
-    assert len(r["cnpjs"]) == 31 and CNPJ in r["cnpjs"] and CAMARA in r["cnpjs"] and IPREVICON in r["cnpjs"]
-    assert r["excecoes"] == 0 and r["em_duvida"] == 0
+    assert len(r["cnpjs"]) == 38 and CNPJ in r["cnpjs"] and CAMARA in r["cnpjs"] and IPREVICON in r["cnpjs"]
+    assert r["excecoes"] == 0 and r["em_duvida"] == 3  # CBMMG, IMEQ e IMA, sem prova (migracao 0012)
     linhas = con.execute("SELECT motivo, origem, decidido_em FROM orgao_do_cliente").fetchall()
-    assert len(linhas) == 31 and all(l["motivo"] and l["origem"] == "semente" and l["decidido_em"] for l in linhas)
+    assert len(linhas) == 41 and all(l["motivo"] and l["origem"] == "semente" and l["decidido_em"] for l in linhas)
     assert situacao(con, CAMARA) == "incluido" and situacao(con, IPREVICON) == "incluido"
     prova = con.execute("SELECT prova FROM orgao_do_cliente WHERE cnpj = %s", (IPREVICON,)).fetchone()["prova"]
     assert "tce_mg" in prova
@@ -97,7 +97,7 @@ def test_a_leitura_inclui_o_municipal_do_executivo_e_manda_o_resto_para_a_duvida
     r, _ = ler(pedir)
     assert [(i["cnpj"], i["compras"]) for i in r["orgaos"]["incluidos"]] == [(MUNICIPAL, 3)]
     assert situacao(con, MUNICIPAL) == "incluido" and situacao(con, ESTADUAL) == "duvida" and situacao(con, CONSORCIO) == "duvida"
-    assert r["orgaos"]["em_duvida"] == 2 and r["orgaos"]["orgaos_vistos"] == 3
+    assert r["orgaos"]["em_duvida"] == 5 and r["orgaos"]["orgaos_vistos"] == 3
     linha = con.execute("SELECT motivo, prova, origem FROM orgao_do_cliente WHERE cnpj = %s", (MUNICIPAL,)).fetchone()
     assert "municipal" in linha["motivo"] and linha["origem"] == "rotina" and MUNICIPAL in linha["prova"]
 
@@ -140,7 +140,7 @@ def test_a_rodada_seguinte_ja_le_o_orgao_novo_e_grava_as_compras_dele(con, pedir
     portal = PortalComOrgaos(ORGAOS)
     portal.outros = 8
     base = compras_leitor.com_orgaos_do_banco({**CLIENTE, "cnpjs": [], "cnpj_do_pdf": CNPJ}, pedir)
-    assert MUNICIPAL in base["cnpjs"] and len(base["cnpjs"]) == 32
+    assert MUNICIPAL in base["cnpjs"] and len(base["cnpjs"]) == 39
     r = compras_leitor.ler_compras(pedir, cliente(portal), base, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
     assert contar_do(con, MUNICIPAL) == 3 and r["compras_de_outros_orgaos"] == 5
 
@@ -153,10 +153,10 @@ def test_a_rodada_repetida_nao_inclui_nem_duplica_e_cada_rodada_deixa_uma_linha(
     ler(pedir)
     antes = con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista").fetchone()[0]
     r2, _ = ler(pedir)
-    assert r2["orgaos"]["incluidos"] == [] and r2["orgaos"]["novas_duvidas"] == [] and r2["orgaos"]["em_duvida"] == 2
+    assert r2["orgaos"]["incluidos"] == [] and r2["orgaos"]["novas_duvidas"] == [] and r2["orgaos"]["em_duvida"] == 5
     assert con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista").fetchone()[0] == antes
     rodadas = con.execute("SELECT orgaos_vistos, incluidos, em_duvida, detalhe FROM rodada_de_orgaos ORDER BY id").fetchall()
-    assert [(r["incluidos"], r["em_duvida"]) for r in rodadas] == [(1, 2), (0, 2)]
+    assert [(r["incluidos"], r["em_duvida"]) for r in rodadas] == [(1, 5), (0, 5)]
     assert json.loads(rodadas[0]["detalhe"])["incluidos"][0]["cnpj"] == MUNICIPAL
 
 

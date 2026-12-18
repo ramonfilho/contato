@@ -27,6 +27,12 @@ variable "horario_leitor_compras_continuacao" {
   default     = "cron(15 4 * * ? *)"
 }
 
+variable "horario_leitor_pagamentos" {
+  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois das compras (03:30 e 04:15) para as duas leituras não disputarem a trava do leitor."
+  type        = string
+  default     = "cron(0 5 * * ? *)"
+}
+
 variable "horario_leitor_plano_mensal" {
   description = "O relógio mensal da conferência do plano anual, na hora de Brasília, nos dias 1 a 3: o que não coube numa rodada é lido na seguinte, sem disparo à mão."
   type        = string
@@ -138,6 +144,30 @@ resource "aws_scheduler_schedule" "compras_leitor_compras_continuacao" {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
     input    = jsonencode({ op = "compras.ler" })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.compras_relogio]
+}
+
+resource "aws_scheduler_schedule" "compras_leitor_pagamentos" {
+  name                         = "${local.nome_compras_leitor}-pagamentos"
+  description                  = "Lê os pagamentos da prefeitura por credor no portal Contas Públicas todo dia e liga o credor público ao órgão. Disparo simulado: aws lambda invoke com {\"op\": \"pagamentos.ler\"}"
+  schedule_expression          = var.horario_leitor_pagamentos
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.compras_leitor.arn
+    role_arn = aws_iam_role.compras_relogio.arn
+    input    = jsonencode({ op = "pagamentos.ler" })
 
     retry_policy {
       maximum_retry_attempts = 0
