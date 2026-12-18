@@ -22,6 +22,19 @@ FORNECEDOR = "11222333000181"
 CLIENTE = {"cnpjs": [CNPJ], "ibge": "3118601"}
 
 
+def ao_piloto_de(piloto, gravar=None):
+    """A função do banco do piloto de mentira: a lista de órgãos (que mora no banco) e a gravação dos contratos."""
+    def ao_piloto(op, argumentos):
+        if op == "orgaos_do_cliente.listar":
+            return {"cnpjs": [CNPJ]}
+        if op == "rodada_da_noite.marcar":
+            return {"dia": argumentos["dia"], "passo": argumentos["passo"], "estado": argumentos["estado"]}
+        if gravar:
+            gravar()
+        return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
+    return ao_piloto
+
+
 @pytest.fixture()
 def captacao(banco_url, monkeypatch):
     monkeypatch.setattr(peca, "PARES", ((A, B),))
@@ -254,6 +267,82 @@ def test_leitura_que_passa_do_tempo_falha_sem_gravar_nada(captacao, piloto):
     assert total(piloto, "contrato_do_cliente") == 0 and total(piloto, "copia_do_contrato_do_cliente") == 0
 
 
+def _lida_em_conjunto(con, cnpjs, ibge, pagina):
+    """A leitura antiga: todos os CNPJs num pedido só, página a página."""
+    contratos, ligacoes, depois = [], [], None
+    while True:
+        argumentos = {"cnpjs": cnpjs, "ibge": ibge, "limite": pagina}
+        if depois is not None:
+            argumentos["depois_de"] = depois
+        resposta = banco.executar(con, "contratos.ler_do_cliente", argumentos)
+        contratos += resposta["contratos"]
+        ligacoes += resposta["ligacoes"]
+        depois = resposta["proxima"]
+        if depois is None:
+            return contratos, ligacoes
+
+
+def test_a_leitura_com_25_cnpjs_pede_um_cnpj_por_vez_e_devolve_o_mesmo_que_a_leitura_conjunta(captacao):
+    cnpjs = [f"{10000000000000 + n}" for n in range(25)]
+    cnpjs[0] = CNPJ
+    for n, cnpj in enumerate(cnpjs):
+        contrato(captacao, A, f"a{n}", cnpj=cnpj)
+        contrato(captacao, B, f"b{n}", cnpj=cnpj)
+        ligar(captacao, A, f"a{n}", B, f"b{n}")
+    contrato(captacao, A, "sem_cnpj", cnpj=None, ibge="3118601")  # o contrato sem CNPJ entra uma vez só
+    contrato(captacao, A, "de_fora", cnpj=OUTRO_CNPJ)
+    pedidos = []
+
+    def pedir(op, argumentos):
+        pedidos.append(argumentos)
+        return banco.executar(captacao, op, argumentos)
+
+    cliente = {"cnpjs": cnpjs, "ibge": "3118601"}
+    contratos, ligacoes = compras_contratos.ler_da_captacao(pedir, cliente, pagina=7)
+    assert all(len(p["cnpjs"]) == 1 for p in pedidos)
+    assert {p["cnpjs"][0] for p in pedidos} == set(cnpjs) and sum("ibge" in p for p in pedidos) >= 1
+    assert all(p["cnpjs"] == [cnpjs[0]] for p in pedidos if "ibge" in p)
+    esperados, ligacoes_esperadas = _lida_em_conjunto(captacao, cnpjs, "3118601", 7)
+    assert len(contratos) == 51 and len(ligacoes) == 25
+    assert contratos == sorted(esperados, key=lambda c: (c["fonte"], c["chave_origem"]))
+    assert ligacoes == sorted(ligacoes_esperadas, key=lambda x: (x["fonte"], x["chave_origem"], x["outra_fonte"]))
+
+
+def test_a_leitura_por_cnpj_nao_repete_o_cnpj_da_lista(captacao):
+    contrato(captacao, A, "1")
+    pedidos = []
+
+    def pedir(op, argumentos):
+        pedidos.append(argumentos)
+        return banco.executar(captacao, op, argumentos)
+
+    contratos, _ = compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ, CNPJ], "ibge": None})
+    assert len(contratos) == 1 and len(pedidos) == 2  # as duas partes (contratos e ligações) de um CNPJ só
+
+
+def test_pagina_cortada_pelo_tempo_do_banco_repete_com_metade_e_nao_perde_contrato(captacao):
+    for n in range(12):
+        contrato(captacao, A, f"c{n:02d}")
+    limites = []
+
+    def pedir(op, argumentos):
+        limites.append(argumentos["limite"])
+        if argumentos["limite"] > 10:  # o banco corta a consulta de página grande, como na página do Município no TCE-MG
+            raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente: QueryCanceled: canceling statement due to statement timeout")
+        return banco.executar(captacao, op, argumentos)
+
+    contratos, _ = compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ], "ibge": None}, pagina=40)
+    assert len(contratos) == 12 and limites[:3] == [40, 20, 10]
+
+
+def test_outro_erro_da_captacao_nao_vira_repeticao(captacao):
+    def pedir(op, argumentos):
+        raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente: EventoInvalido")
+
+    with pytest.raises(compras_contratos.CopiaFalhou):
+        compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ], "ibge": None})
+
+
 def test_a_captacao_que_recusa_o_pedido_vira_erro_sem_gravar(captacao, piloto):
     def pedir(op, argumentos):
         raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente")
@@ -268,9 +357,8 @@ def test_o_cliente_e_a_funcao_da_captacao_vem_da_configuracao():
     cfg = config.carregar("compras")
     cliente = compras_contratos.cliente_da_config(cfg)
     assert cliente["ibge"] == "3118601" and set(cliente) == {"cnpjs", "ibge"}
-    # a lista dos 25 órgãos que o Ramon decidiu em 18/12/2026: o Município primeiro, sem repetição, todos de 14 dígitos
-    assert cliente["cnpjs"][0] == "18715508000131" and len(cliente["cnpjs"]) == len(set(cliente["cnpjs"])) == 25
-    assert all(c.isdigit() and len(c) == 14 for c in cliente["cnpjs"])
+    # a lista dos órgãos saiu do cadastro e mora no banco do piloto (tabela orgao_do_cliente, migração 0011)
+    assert cliente["cnpjs"] == []
     assert cfg.dados["captacao"]["funcao_do_banco"] == "contato-venda-banco"
     assert compras_contratos.par_da_config(cfg) in peca.PARES
 
@@ -333,22 +421,15 @@ def test_enxugar_deixa_a_copia_igual_e_o_pedido_menor(captacao, piloto):
     assert len(outro) == len(depois)
 
 
-def grava_no_piloto(piloto, pedidos=None):
-    """O piloto de mentira da rotina: grava os contratos e aceita a marca do passo "copia" (rodada_da_noite.marcar), que a rotina manda no fim."""
-    def ao_piloto(op, argumentos):
-        if pedidos is not None:
-            pedidos.append(op)
-        if op == "rodada_da_noite.marcar":
-            return {"dia": argumentos["dia"], "passo": argumentos["passo"], "estado": argumentos["estado"]}
-        return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
-    return ao_piloto
-
-
 def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_piloto(captacao, piloto):
     contrato(captacao, A, "1")
     pedidos = []
-    resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=grava_no_piloto(piloto, pedidos), par=(A, B))
-    assert pedidos == ["contratos_do_cliente.gravar", "rodada_da_noite.marcar"] and resultado["contratos_novos"] == 1
+
+    def ao_piloto(op, argumentos):
+        pedidos.append(op)
+        return ao_piloto_de(piloto)(op, argumentos)
+    resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
+    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "rodada_da_noite.marcar"] and resultado["contratos_novos"] == 1
     assert total(piloto, "contrato_do_cliente") == 1
 
 
@@ -363,7 +444,7 @@ def test_a_rotina_compara_antes_de_ler_e_a_ligacao_entra_na_mesma_noite(captacao
         return banco.executar(captacao, op, argumentos)
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir, par=(A, B),
-        pedir_ao_piloto=grava_no_piloto(piloto))
+        pedir_ao_piloto=ao_piloto_de(piloto))
     assert ordem[0] == "contratos.comparar_entre_fontes" and "contratos.ler_do_cliente" in ordem
     assert ordem.index("contratos.comparar_entre_fontes") < ordem.index("contratos.ler_do_cliente")
     assert resultado["comparacao"]["completa"] is True and resultado["comparacao"]["comparadas"] == 1
@@ -378,10 +459,11 @@ def test_comparacao_que_estoura_o_tempo_para_a_copia_segue_e_o_resultado_diz_que
         contrato(captacao, B, f"x{numero}", valor=100.0 * numero)
     monkeypatch.setattr(compras_contratos, "PAGINA_DA_COMPARACAO", 1)
     monkeypatch.setattr(compras_contratos, "TEMPO_DA_COMPARACAO_S", 0.0)
-    tic = iter(range(0, 1000, 5))  # cada leitura do relógio avança 5 s, então a primeira página já passa do tempo
+    monkeypatch.setattr(compras_contratos, "TEMPO_MAXIMO_S", 10_000.0)  # a config real tem 25 CNPJs, cada um lido por vez
+    tic = iter(range(0, 100_000, 5))  # cada leitura do relógio avança 5 s, então a primeira página já passa do tempo
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir_de(captacao), par=(A, B), relogio=lambda: next(tic),
-        pedir_ao_piloto=grava_no_piloto(piloto))
+        pedir_ao_piloto=ao_piloto_de(piloto))
     assert resultado["comparacao"]["completa"] is False and "continua" in resultado["comparacao"]["motivo"]
     assert resultado["comparacao"]["comparadas"] == 1  # uma pagina de um contrato, e parou
     assert total(piloto, "contrato_do_cliente") == 5  # a cópia rodou com o que havia: 6 lidos, só um par ligado
@@ -390,7 +472,7 @@ def test_comparacao_que_estoura_o_tempo_para_a_copia_segue_e_o_resultado_diz_que
     monkeypatch.setattr(compras_contratos, "PAGINA_DA_COMPARACAO", 200)
     segunda = compras_contratos.rotina(
         "compras", pedir=pedir_de(captacao), par=(A, B),
-        pedir_ao_piloto=grava_no_piloto(piloto))
+        pedir_ao_piloto=ao_piloto_de(piloto))
     assert segunda["comparacao"]["completa"] is True and segunda["comparacao"]["comparadas"] == 2
     assert total(piloto, "contrato_do_cliente_sem_duplicado") == 3  # nada é apagado, os absorvidos só saem da visão
 
@@ -404,7 +486,7 @@ def test_a_leitura_da_rotina_anda_de_50_em_50(captacao, piloto):
             limites.append(argumentos["limite"])
         return banco.executar(captacao, op, argumentos)
     compras_contratos.rotina("compras", pedir=pedir, par=(A, B),
-                             pedir_ao_piloto=grava_no_piloto(piloto))
+                             pedir_ao_piloto=ao_piloto_de(piloto))
     assert compras_contratos.PAGINA == 50 and limites and set(limites) == {50}
 
 
@@ -434,7 +516,7 @@ def test_erro_na_comparacao_nao_derruba_a_copia(captacao, piloto):
         return banco.executar(captacao, op, argumentos)
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir, par=(A, B),
-        pedir_ao_piloto=grava_no_piloto(piloto))
+        pedir_ao_piloto=ao_piloto_de(piloto))
     assert resultado["comparacao"]["completa"] is False and "recusou" in resultado["comparacao"]["motivo"]
     assert resultado["contratos_novos"] == 1
 
@@ -443,7 +525,7 @@ def test_pedido_grande_demais_nao_grava_nada(captacao, monkeypatch):
     contrato(captacao, A, "1")
     monkeypatch.setattr(compras_contratos, "LIMITE_DO_PEDIDO_BYTES", 10)
     with pytest.raises(compras_contratos.CopiaFalhou, match="nao cabe"):
-        compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=lambda op, a: pytest.fail("gravou"), par=(A, B))
+        compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto_de(piloto, gravar=lambda: pytest.fail("gravou")), par=(A, B))
 
 
 def test_a_operacao_de_gravar_recusa_o_que_nao_e_contrato(piloto):

@@ -21,6 +21,12 @@ variable "horario_leitor_compras" {
   default     = "cron(30 3 * * ? *)"
 }
 
+variable "horario_leitor_compras_continuacao" {
+  description = "A segunda passada diária da leitura das compras, 45 minutos depois da primeira: a leitura do município inteiro (todas as modalidades, em janelas de um ano) pode não caber nos 900 s de uma chamada, e quem já terminou no dia só confere e sai."
+  type        = string
+  default     = "cron(15 4 * * ? *)"
+}
+
 variable "horario_leitor_plano_mensal" {
   description = "O relógio mensal da conferência do plano anual, na hora de Brasília, nos dias 1 a 3: o que não coube numa rodada é lido na seguinte, sem disparo à mão."
   type        = string
@@ -91,7 +97,7 @@ resource "aws_lambda_function" "compras_leitor" {
   depends_on = [aws_cloudwatch_log_group.compras_leitor, aws_iam_role_policy.compras_leitor]
 }
 
-# ---------- os três relógios ----------
+# ---------- os relógios (o das compras tem duas passadas por dia) ----------
 
 resource "aws_scheduler_schedule" "compras_leitor_compras" {
   name                         = "${local.nome_compras_leitor}-compras"
@@ -108,6 +114,30 @@ resource "aws_scheduler_schedule" "compras_leitor_compras" {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
     input    = jsonencode({ op = "compras.noite" })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.compras_relogio]
+}
+
+resource "aws_scheduler_schedule" "compras_leitor_compras_continuacao" {
+  name                         = "${local.nome_compras_leitor}-compras-continuacao"
+  description                  = "Segunda passada diária da leitura das compras (retoma de onde a primeira parou, e não faz nada se ela terminou). Disparo simulado: aws lambda invoke com {\"op\": \"compras.ler\"}"
+  schedule_expression          = var.horario_leitor_compras_continuacao
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.compras_leitor.arn
+    role_arn = aws_iam_role.compras_relogio.arn
+    input    = jsonencode({ op = "compras.ler" })
 
     retry_policy {
       maximum_retry_attempts = 0

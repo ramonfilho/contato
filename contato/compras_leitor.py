@@ -51,13 +51,15 @@ from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
-from contato import compras_do_orgao, config, documentos_da_compra_leitor, nuvem, plano_anual, plano_pdf, secretaria_do_plano
+from contato import compras_do_orgao, config, documentos_da_compra_leitor, nuvem, orgaos_do_cliente, plano_anual, plano_pdf, secretaria_do_plano
 
 OP_PLANO = "plano_anual.gravar"
 OP_CONFERIDOS = "plano_anual.conferidos"
 OP_ESTADO = "compras_do_orgao.estado"
 OP_PAGINA = "compras_do_orgao.gravar_pagina"
 OP_SECRETARIAS = "secretaria_do_plano.gravar"
+OP_ORGAOS = "orgaos_do_cliente.listar"
+OP_CLASSIFICAR = "orgaos_do_cliente.classificar"
 LIMITE_DO_PEDIDO_BYTES = 5 * 1024 * 1024  # o limite de uma Lambda é 6 MB
 MARGEM_DA_COMPRA_S = 150.0  # uma página de compras pode levar duas tentativas de 55 s mais as esperas
 MARGEM_DO_PLANO_S = 120.0  # as três janelas do plano de um órgão, de 3 s entre pedidos, cabem com folga
@@ -89,8 +91,8 @@ def hoje_em_brasilia() -> dt.date:
 def cliente_da_config(cfg: config.Config) -> dict:
     """Os CNPJs, a data inicial das compras e o nome da função do banco do piloto, todos lidos da configuração."""
     cliente = cfg.dados.get("cliente")
-    if not isinstance(cliente, dict) or not cliente.get("cnpjs"):
-        raise LeitorFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com cnpjs")
+    if not isinstance(cliente, dict):
+        raise LeitorFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com o codigo IBGE")
     desde = (cfg.dados.get("leitor") or {}).get("compras_desde")
     funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
     if not desde or not funcao:
@@ -105,12 +107,25 @@ def cliente_da_config(cfg: config.Config) -> dict:
     ibge = str(cliente.get("ibge") or "")
     if not (ibge.isdigit() and len(ibge) == 7):
         raise LeitorFalhou(f"[cliente].ibge tem de ser o codigo IBGE de 7 digitos: {ibge!r}")
-    cnpj_do_pdf = (cfg.dados.get("piloto") or {}).get("cnpj_do_pdf") or cliente["cnpjs"][0]
-    if cnpj_do_pdf not in cliente["cnpjs"]:
-        raise LeitorFalhou("[piloto].cnpj_do_pdf tem de ser um dos CNPJs de [cliente].cnpjs")
-    return {"cnpjs": list(cliente["cnpjs"]), "ibge": ibge, "cnpj_do_pdf": cnpj_do_pdf, "compras_desde": data, "funcao_do_banco": funcao,
+    cnpj_do_pdf = (cfg.dados.get("piloto") or {}).get("cnpj_do_pdf")
+    if not cnpj_do_pdf:
+        raise LeitorFalhou("[piloto].cnpj_do_pdf e obrigatorio (o orgao cujo PDF de plano anual a prefeitura publica)")
+    # Os CNPJs do cliente moram no banco do piloto (tabela orgao_do_cliente, migracao 0010) e entram em com_orgaos_do_banco.
+    return {"cnpjs": [], "nome": cliente.get("nome"), "ibge": ibge, "cnpj_do_pdf": cnpj_do_pdf, "compras_desde": data, "funcao_do_banco": funcao,
             documentos_da_compra_leitor.CHAVE_DA_ESPERA: espera,
             "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
+
+
+def com_orgaos_do_banco(cliente: Mapping[str, Any], pedir: Pedir) -> dict:
+    """O cliente da configuração com a lista de órgãos que o banco do piloto tem hoje (os de situação 'incluido'). Quem entrou na
+    rodada da noite já vale na rodada seguinte, porque a lista é lida no começo de cada chamada. Lista vazia, ou sem o órgão do
+    PDF do plano, para a leitura com erro claro: ler com a lista errada gravaria só uma parte do município."""
+    cnpjs = list(pedir(OP_ORGAOS, {})["cnpjs"])
+    if not cnpjs:
+        raise LeitorFalhou("o banco do piloto nao tem nenhum orgao incluido em orgao_do_cliente")
+    if cliente.get("cnpj_do_pdf") not in cnpjs:
+        raise LeitorFalhou("[piloto].cnpj_do_pdf tem de ser um dos orgaos incluidos em orgao_do_cliente")
+    return {**cliente, "cnpjs": cnpjs}
 
 
 def pedir_ao_piloto(funcao: str, api: Any = None) -> Pedir:
@@ -178,6 +193,8 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                         total_lido = len(linhas)
                         linhas = [l for l in linhas if l["cnpj_orgao"] in do_cliente]
                         r["compras_de_outros_orgaos"] += total_lido - len(linhas)
+                        # as compras de órgão fora da lista vão junto, para a rotina da noite achar o órgão que faltava
+                        de_fora = [c for c in map(orgaos_do_cliente.compra_de_fora, pagina.itens) if c and c["cnpj_orgao"] not in do_cliente]
                     else:
                         pagina, linhas = compras_do_orgao.ler_pagina(cliente_pncp, orgao, de, ate, modalidade, numero)
                     recebidos += len(pagina.itens)
@@ -186,6 +203,7 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                               "total_na_fonte": pagina.total_registros, "recebidos_ate_aqui": recebidos, "linhas": linhas}
                     if ibge:
                         pedido["cnpjs"] = do_cliente
+                        pedido["de_fora"] = de_fora
                     if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
                         raise LeitorFalhou(f"a pagina {numero} da modalidade {modalidade} nao cabe num pedido so a funcao do banco do piloto")
                     gravado = pedir(OP_PAGINA, pedido)
@@ -202,6 +220,9 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                             "total_na_fonte": gravado["total_na_fonte"], "no_banco": gravado["no_banco"]}
                         break
                     numero += 1
+    if ibge:
+        # O registro da rodada: quem entrou sozinho e quem ficou em dúvida. A rodada seguinte já lê o órgão novo.
+        r["orgaos"] = pedir(OP_CLASSIFICAR, {"ciclo": ciclo, **({"cidade": cliente["nome"]} if cliente.get("nome") else {})})
     return r
 
 

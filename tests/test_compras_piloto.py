@@ -345,3 +345,202 @@ def test_o_relogio_das_3_horas_chama_a_copia():
     assert 'default     = "cron(0 3 * * ? *)"' in FUNCOES_TF
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda
+
+
+# ---------- o cadastro do piloto entra sozinho na publicação (18/12/2026) ----------
+
+TABELAS_DO_CADASTRO = ("prefeitura", "setor", "sistema", "secretaria")
+
+
+def _foto_do_cadastro(con) -> dict:
+    return {t: [tuple(dict(l).values()) for l in con.execute(f"SELECT * FROM {t} ORDER BY id").fetchall()] for t in TABELAS_DO_CADASTRO}
+
+
+def test_a_migracao_grava_o_cadastro_do_piloto_e_nenhum_usuario(piloto):
+    from contato import acesso_do_piloto as acesso, secretaria_do_plano
+
+    dono, _ = piloto
+    resposta = compras_migracao.handler({"op": "migrar"})
+    assert resposta["ok"] is True, resposta
+    assert resposta["resultado"]["cadastro"] == {"prefeitura": "contagem", "sistemas": 4, "secretarias": 29}
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    try:
+        assert [l["slug"] for l in con.execute("SELECT slug FROM prefeitura").fetchall()] == ["contagem"]
+        assert len(secretaria_do_plano.cadastro_da_prefeitura(con, "contagem")) == 29
+        assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 0
+    finally:
+        con.close()
+    assert acesso.carregar_cadastro()["prefeitura"]["slug"] == "contagem"
+
+
+def test_a_segunda_migracao_deixa_o_cadastro_igual(piloto):
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    antes = _foto_do_cadastro(con)
+    con.close()
+    segunda = compras_migracao.handler({"op": "migrar"})
+    assert segunda["ok"] is True and segunda["resultado"]["aplicadas"] == []
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    try:
+        assert _foto_do_cadastro(con) == antes
+        assert len(antes["secretaria"]) == 29
+    finally:
+        con.close()
+
+
+def test_o_cadastro_grava_so_com_select_insert_e_update_e_o_compras_app_nao_grava_nele(piloto):
+    """Dois papéis, como na nuvem. 1) Um papel com as mesmas permissões do compras_app (SELECT, INSERT e UPDATE, sem DELETE) mais
+    a passagem pela regra de acesso por linha, que é o que o dono tem, refaz o cadastro sem mudar nada e não apaga linha: o
+    cadastro só precisa de INSERT e UPDATE. 2) O próprio compras_app (criado pela migração) é barrado pela regra de acesso por
+    linha das tabelas do cadastro, e por isso a carga mora na função da migração, que abre como dono, e não na do banco."""
+    from contato import acesso_do_piloto as acesso
+
+    dono, papel = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    admin = psycopg.connect(dono, autocommit=True)
+    esquema = str(admin.execute("SELECT current_schema()").fetchone()[0])
+    restrito = f"t_so_iu_{uuid.uuid4().hex[:8]}"
+    try:
+        admin.execute(sql.SQL("CREATE ROLE {} LOGIN BYPASSRLS PASSWORD {}").format(sql.Identifier(restrito), sql.Literal(SENHA_DE_TESTE)))
+        admin.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        admin.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        admin.execute(sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        con = db.conectar_restrito("compras", _url_do_app(dono, restrito).replace(papel, restrito))
+        try:
+            antes = _foto_do_cadastro(con)
+            acesso.semear_cadastro(con, acesso.carregar_cadastro())
+            assert _foto_do_cadastro(con) == antes
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                con.execute("DELETE FROM secretaria")
+        finally:
+            con.close()
+        app = db.conectar_restrito("compras", _url_do_app(dono, papel))
+        try:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                acesso.semear_cadastro(app, acesso.carregar_cadastro())
+        finally:
+            app.close()
+    finally:
+        admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(restrito)))
+        admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(restrito)))
+        admin.close()
+
+
+def test_o_cadastro_e_o_zip_nao_levam_senha_nem_endereco():
+    from contato import acesso_do_piloto as acesso
+
+    texto = acesso.CADASTRO_PADRAO.read_text(encoding="utf-8").lower()
+    assert "senha" not in texto and "@" not in texto and "cnpj" not in texto
+
+
+# ---------- o primeiro usuário da tela, criado pelo Ramon sem a senha passar por arquivo (18/12/2026) ----------
+
+SENHA_DO_USUARIO = "Senha-so-do-teste-9876"
+NOVO_USUARIO = {"op": "usuario.criar", "prefeitura": "contagem", "email": "novo@teste.invalid", "nome": "Novo", "papel": "central",
+                "senha": SENHA_DO_USUARIO}
+
+
+def _usuarios(dono) -> list:
+    con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
+    try:
+        return [dict(l) for l in con.execute("SELECT email, papel, senha_hash FROM usuario ORDER BY id").fetchall()]
+    finally:
+        con.close()
+
+
+def test_usuario_criar_grava_o_usuario_e_a_resposta_nao_traz_senha_nem_hash(piloto, capsys):
+    from contato import acesso_do_piloto as acesso
+
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    resposta = compras_migracao.handler(dict(NOVO_USUARIO))
+    assert resposta == {"ok": True, "op": "usuario.criar", "resultado": {"papel": "central", "redefinido": False, "ve_custo": False}}
+    [linha] = _usuarios(dono)
+    assert linha["email"] == "novo@teste.invalid" and acesso.senha_confere(SENHA_DO_USUARIO, linha["senha_hash"])
+    saida = capsys.readouterr()
+    for texto in (str(resposta), saida.out, saida.err):
+        assert SENHA_DO_USUARIO not in texto and linha["senha_hash"] not in texto and "scrypt$" not in texto
+
+
+def test_usuario_criar_de_secretaria_exige_a_secretaria_do_cadastro(piloto):
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    sem = compras_migracao.handler({**NOVO_USUARIO, "papel": "secretaria"})
+    assert sem["ok"] is False and SENHA_DO_USUARIO not in str(sem)
+    com = compras_migracao.handler({**NOVO_USUARIO, "papel": "secretaria", "secretaria": "saude"})
+    assert com["ok"] is True, com
+    assert [u["papel"] for u in _usuarios(dono)] == ["secretaria"]
+
+
+def test_usuario_criar_recusa_senha_curta_e_nao_grava(piloto, capsys):
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    resposta = compras_migracao.handler({**NOVO_USUARIO, "senha": "curta"})
+    assert resposta["ok"] is False and "10 caracteres" in resposta["erro"]
+    assert _usuarios(dono) == []
+    assert "senha\": \"curta" not in capsys.readouterr().err
+
+
+def test_usuario_criar_recusa_email_repetido_e_redefinir_troca_so_o_hash(piloto):
+    from contato import acesso_do_piloto as acesso
+
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    assert compras_migracao.handler(dict(NOVO_USUARIO))["ok"] is True
+    antes = _usuarios(dono)[0]["senha_hash"]
+    repetido = compras_migracao.handler({**NOVO_USUARIO, "senha": "Outra-senha-9999"})
+    assert repetido["ok"] is False and "redefinir" in repetido["erro"]
+    assert _usuarios(dono)[0]["senha_hash"] == antes
+    nova = "Outra-senha-9999"
+    red = compras_migracao.handler({**NOVO_USUARIO, "senha": nova, "redefinir": True})
+    assert red["resultado"] == {"papel": "central", "redefinido": True, "ve_custo": False}
+    [linha] = _usuarios(dono)
+    assert linha["senha_hash"] != antes and acesso.senha_confere(nova, linha["senha_hash"])
+
+
+def test_usuario_criar_recusa_campo_a_mais_ou_faltando_sem_ecoar_valores(piloto):
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    mais = compras_migracao.handler({**NOVO_USUARIO, "extra": SENHA_DO_USUARIO})
+    falta = compras_migracao.handler({k: v for k, v in NOVO_USUARIO.items() if k != "nome"})
+    assert mais["ok"] is False and falta["ok"] is False
+    assert SENHA_DO_USUARIO not in str(mais) + str(falta)
+
+
+def test_a_migracao_nunca_le_o_arquivo_de_usuarios_de_exemplo(piloto):
+    fonte = (RAIZ / "contato" / "lambdas" / "compras_migracao.py").read_text(encoding="utf-8")
+    assert "compras_piloto_usuarios_exemplo" not in fonte and "semear_usuarios" not in fonte
+    dono, _ = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    assert _usuarios(dono) == []
+
+
+def test_o_script_do_usuario_grava_o_evento_com_permissao_600_e_apaga_tudo(monkeypatch, capsys):
+    import importlib.util
+    import json
+    import os
+    import stat
+    import subprocess
+
+    espec = importlib.util.spec_from_file_location("compras_cria_usuario", RAIZ / "scripts" / "compras_cria_usuario.py")
+    script = importlib.util.module_from_spec(espec)
+    espec.loader.exec_module(script)
+    visto = {}
+
+    def falso(comando, **_):
+        arquivo = comando[comando.index("--payload") + 1].removeprefix("fileb://")
+        visto["modo"] = stat.S_IMODE(os.stat(arquivo).st_mode)
+        visto["evento"] = json.load(open(arquivo, encoding="utf-8"))
+        visto["pasta"] = os.path.dirname(arquivo)
+        visto["comando"] = comando
+        with open(comando[comando.index("--payload") + 2], "w", encoding="utf-8") as f:  # o arquivo de resposta, penúltimo argumento posicional
+            json.dump({"ok": True, "op": "usuario.criar", "resultado": {"papel": "central", "redefinido": False}}, f)
+        return subprocess.CompletedProcess(comando, 0, "", "")
+
+    monkeypatch.setattr(script.subprocess, "run", falso)
+    evento = script.montar_evento("contagem", "a@teste.invalid", "A", "central", None, SENHA_DO_USUARIO, False)
+    resposta = script.chamar(evento, "perfil-qualquer")
+    assert resposta["ok"] is True and visto["modo"] == 0o600 and visto["evento"]["senha"] == SENHA_DO_USUARIO
+    assert not os.path.exists(visto["pasta"])
+    assert SENHA_DO_USUARIO not in " ".join(visto["comando"]) and "--profile" in visto["comando"]
+    assert SENHA_DO_USUARIO not in capsys.readouterr().out

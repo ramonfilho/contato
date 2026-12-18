@@ -51,6 +51,7 @@ PAGINA_DA_COMPARACAO = 200
 PAGINA = 50  # com 100 ou 200 por pagina a leitura passa do tempo da consulta nas chaves altas do Tribunal (18/12/2026)
 LIMITE_DO_PEDIDO_BYTES = 5_000_000  # o pedido de uma Lambda vai até 6 MB, e fica margem para o envelope
 MAXIMO_DE_PAGINAS = 200
+PAGINA_MINIMA = 5  # a menor página a que a leitura desce quando o banco corta a consulta por tempo
 
 COLUNAS_DO_CONTRATO = (
     "cnpj_orgao", "orgao", "secretaria_codigo", "secretaria", "objeto", "valor", "fornecedor_cnpj", "fornecedor",
@@ -76,9 +77,10 @@ class CopiaFalhou(RuntimeError):
 def cliente_da_config(cfg: config.Config) -> dict:
     """A cidade e os CNPJs do cliente, lidos da configuração da instância."""
     cliente = cfg.dados.get("cliente")
-    if not isinstance(cliente, dict) or not cliente.get("cnpjs"):
-        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com cnpjs")
-    return {"cnpjs": list(cliente["cnpjs"]), "ibge": cliente.get("ibge")}
+    if not isinstance(cliente, dict) or not cliente.get("ibge"):
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com o codigo IBGE")
+    # Os CNPJs moram no banco do piloto (tabela orgao_do_cliente) e entram em rotina(), pela operacao orgaos_do_cliente.listar.
+    return {"cnpjs": [], "ibge": cliente.get("ibge")}
 
 
 def pedir_pela_nuvem(cfg: config.Config) -> Pedir:
@@ -143,26 +145,45 @@ def comparar_antes(pedir: Pedir, cliente: Mapping[str, Any], par: tuple[str, str
 
 def ler_da_captacao(pedir: Pedir, cliente: Mapping[str, Any], pagina: int = PAGINA,
                     relogio: Callable[[], float] = time.monotonic) -> tuple[list[dict], list[dict]]:
-    """Todas as páginas de contratos e de ligações do cliente. Falha, sem devolver nada, se passar do tempo."""
+    """Todas as páginas de contratos e de ligações do cliente, lidas um CNPJ por vez (18/12/2026: com 25 CNPJs numa
+    consulta só a captação estoura o tempo da consulta em 5,7 s, e com 1 CNPJ responde em 1,4 s). O resultado é o da leitura
+    conjunta: sem repetição e na ordem da chave. O ibge (contrato sem CNPJ de órgão) vai só no primeiro CNPJ, para não
+    voltar repetido. O tempo máximo vale para a leitura inteira. Falha, sem devolver nada, se passar do tempo."""
     comeco = relogio()
-    contratos: list[dict] = []
-    ligacoes: list[dict] = []
-    depois_de = None
-    for _ in range(MAXIMO_DE_PAGINAS):
-        argumentos = {"cnpjs": list(cliente["cnpjs"]), "limite": pagina}
-        if cliente.get("ibge"):
-            argumentos["ibge"] = cliente["ibge"]
-        if depois_de is not None:
-            argumentos["depois_de"] = depois_de
-        resposta = pedir(OP_DE_LEITURA, argumentos)
-        contratos += resposta["contratos"]
-        ligacoes += resposta["ligacoes"]
-        depois_de = resposta["proxima"]
-        if depois_de is None:
-            return contratos, ligacoes
+    contratos: dict[tuple, dict] = {}
+    ligacoes: dict[tuple, dict] = {}
+    for posicao, cnpj in enumerate(dict.fromkeys(cliente["cnpjs"])):
+        depois_de = None
+        tamanho = pagina
+        for _ in range(MAXIMO_DE_PAGINAS + 20):
+            argumentos: dict[str, Any] = {"cnpjs": [cnpj], "limite": tamanho}
+            if cliente.get("ibge") and posicao == 0:
+                argumentos["ibge"] = cliente["ibge"]
+            if depois_de is not None:
+                argumentos["depois_de"] = depois_de
+            try:
+                resposta = pedir(OP_DE_LEITURA, argumentos)
+            except CopiaFalhou as erro:
+                # A consulta passou dos 5 s do banco (a página dos contratos do Município no TCE-MG leva de 4,4 a 5,7 s):
+                # repete a mesma posição com metade da página, até 5 linhas, e segue com essa página nesse CNPJ.
+                if "statement timeout" not in str(erro) or tamanho <= PAGINA_MINIMA:
+                    raise
+                tamanho = max(PAGINA_MINIMA, tamanho // 2)
+                continue
+            for c in resposta["contratos"]:
+                contratos.setdefault((c["fonte"], c["chave_origem"]), c)
+            for lig in resposta["ligacoes"]:
+                ligacoes.setdefault((lig["fonte"], lig["chave_origem"], lig["outra_fonte"]), lig)
+            depois_de = resposta["proxima"]
+            if depois_de is None:
+                break
+            if relogio() - comeco > TEMPO_MAXIMO_S:
+                raise CopiaFalhou(f"a leitura da captacao passou de {TEMPO_MAXIMO_S:.0f} s e nada foi gravado")
+        else:
+            raise CopiaFalhou(f"a leitura da captacao passou de {MAXIMO_DE_PAGINAS} paginas e nada foi gravado")
         if relogio() - comeco > TEMPO_MAXIMO_S:
             raise CopiaFalhou(f"a leitura da captacao passou de {TEMPO_MAXIMO_S:.0f} s e nada foi gravado")
-    raise CopiaFalhou(f"a leitura da captacao passou de {MAXIMO_DE_PAGINAS} paginas e nada foi gravado")
+    return [contratos[k] for k in sorted(contratos)], [ligacoes[k] for k in sorted(ligacoes)]
 
 
 def _dia(texto: Any) -> str | None:
@@ -362,6 +383,10 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
     ao_piloto = pedir_ao_piloto or _pedir_a(funcao)
     pedir_a_captacao = pedir or pedir_pela_nuvem(cfg)
     cliente = cliente_da_config(cfg)
+    cnpjs = list(ao_piloto("orgaos_do_cliente.listar", {})["cnpjs"])
+    if not cnpjs:
+        raise CopiaFalhou("o banco do piloto nao tem nenhum orgao incluido em orgao_do_cliente")
+    cliente = {**cliente, "cnpjs": cnpjs}
     comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
     lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
     lidos, ligacoes = enxugar(lidos, ligacoes)
