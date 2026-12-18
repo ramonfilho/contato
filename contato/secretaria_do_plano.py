@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from contato import db, plano_pdf
 
 CAMPOS_DA_LINHA = ("dfd", "unidade", "descricao", "quantidade", "valor_unitario", "valor_total", "numero_pdf")
+CAMPOS_DO_TIPO = {"tipo_de_contratacao": ("nova", "prorrogacao", "renovacao", "nula"), "prioridade": ("alta", "media", "baixa")}  # opcionais
 LIMITE_DE_LINHAS = 5000
 
 
@@ -44,15 +45,19 @@ def linhas_de_dicionarios(dados: Sequence[Mapping]) -> list[plano_pdf.LinhaDoPdf
                 raise EntradaInvalida(f"{campo} e numero ou nulo")
         if l["numero_pdf"] is not None and (isinstance(l["numero_pdf"], bool) or not isinstance(l["numero_pdf"], int)):
             raise EntradaInvalida("numero_pdf e inteiro ou nulo")
+        for campo, aceitos in CAMPOS_DO_TIPO.items():
+            if l.get(campo) is not None and l[campo] not in aceitos:
+                raise EntradaInvalida(f"{campo} e nulo ou um de {list(aceitos)}")
         saida.append(plano_pdf.LinhaDoPdf(
             posicao=0, dfd=l["dfd"], unidade=l["unidade"], descricao=str(l["descricao"] or ""), quantidade=l["quantidade"],
-            valor_unitario=float(l["valor_unitario"]), valor_total=float(l["valor_total"]), numero_pdf=l["numero_pdf"]))
+            valor_unitario=float(l["valor_unitario"]), valor_total=float(l["valor_total"]), numero_pdf=l["numero_pdf"],
+            tipo_de_contratacao=l.get("tipo_de_contratacao"), prioridade=l.get("prioridade")))
     return saida
 
 
 def linhas_como_dicionarios(linhas: Sequence[plano_pdf.LinhaDoPdf]) -> list[dict]:
     """As linhas do PDF no formato que viaja pela função do banco do piloto."""
-    return [{c: getattr(l, c) for c in CAMPOS_DA_LINHA} for l in linhas]
+    return [{c: getattr(l, c) for c in (*CAMPOS_DA_LINHA, *CAMPOS_DO_TIPO)} for l in linhas]
 
 
 def cadastro_da_prefeitura(con: db.Conexao, prefeitura: str) -> list[dict]:
@@ -84,15 +89,17 @@ def gravar(con: db.Conexao, *, prefeitura: str, id_pca: str, linhas: Sequence[pl
             if c.secretaria and sec is None:
                 motivo = "o nome lido nao esta no cadastro de secretarias"
             linha = con.execute(
-                "INSERT INTO secretaria_do_item_do_plano AS t (id_pca, numero_item, secretaria_id, nome_lido, origem, como, motivo, calculada_em) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id_pca, numero_item) DO UPDATE SET "
+                "INSERT INTO secretaria_do_item_do_plano AS t (id_pca, numero_item, secretaria_id, nome_lido, origem, como, motivo, calculada_em, "
+                "tipo_de_contratacao, prioridade) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id_pca, numero_item) DO UPDATE SET "
                 "secretaria_id = EXCLUDED.secretaria_id, nome_lido = EXCLUDED.nome_lido, origem = EXCLUDED.origem, "
-                "como = EXCLUDED.como, motivo = EXCLUDED.motivo, calculada_em = EXCLUDED.calculada_em "
-                "WHERE (t.secretaria_id, t.nome_lido, t.origem, t.como, t.motivo) IS DISTINCT FROM "
-                "(EXCLUDED.secretaria_id, EXCLUDED.nome_lido, EXCLUDED.origem, EXCLUDED.como, EXCLUDED.motivo) "
+                "como = EXCLUDED.como, motivo = EXCLUDED.motivo, calculada_em = EXCLUDED.calculada_em, "
+                "tipo_de_contratacao = EXCLUDED.tipo_de_contratacao, prioridade = EXCLUDED.prioridade "
+                "WHERE (t.secretaria_id, t.nome_lido, t.origem, t.como, t.motivo, t.tipo_de_contratacao, t.prioridade) IS DISTINCT FROM "
+                "(EXCLUDED.secretaria_id, EXCLUDED.nome_lido, EXCLUDED.origem, EXCLUDED.como, EXCLUDED.motivo, "
+                "EXCLUDED.tipo_de_contratacao, EXCLUDED.prioridade) "
                 "RETURNING (xmax = 0) AS nova",
                 (id_pca, c.numero_item, None if sec is None else sec["id"], None if c.secretaria is None else c.secretaria.strip(),
-                 c.origem, c.como, motivo, agora)).fetchone()
+                 c.origem, c.como, motivo, agora, c.tipo_de_contratacao, c.prioridade)).fetchone()
             if linha is not None:
                 novas += bool(linha["nova"])
                 alteradas += not linha["nova"]
@@ -101,7 +108,7 @@ def gravar(con: db.Conexao, *, prefeitura: str, id_pca: str, linhas: Sequence[pl
         "id_pca": id_pca, "itens": len(itens), "linhas_do_pdf": resultado.linhas_do_pdf,
         "com_secretaria": resultado.com_secretaria(), "sem_secretaria": len(itens) - resultado.com_secretaria(),
         "no_cadastro": sum(1 for c in resultado.casamentos if plano_pdf.no_cadastro(c.secretaria, cadastro)),
-        "por_como": resultado.por_como(), "novas": novas, "alteradas": alteradas, "iguais": len(itens) - novas - alteradas,
+        "por_como": resultado.por_como(), "por_tipo_de_contratacao": resultado.por_tipo(), "novas": novas, "alteradas": alteradas, "iguais": len(itens) - novas - alteradas,
         "fora_do_cadastro": faltantes, "conflitos_com_o_portal": resultado.conflitos_com_o_portal,
         "sem_casar": [{"numero_item": c.numero_item, "motivo": c.motivo} for c in resultado.casamentos if c.como == "nao_casou"],
     }

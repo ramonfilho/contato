@@ -183,10 +183,11 @@ def ler_contratos(con: db.Conexao) -> list[Alvo]:
 
 
 def ler_ligadas_pela_prova(con: db.Conexao, cnpj: str) -> list[tuple[str, int, str, str, str, str]]:
+    """O que a comparação não volta a propor: o par com prova escrita e o par que a leitura por secretaria já julgou, aceito ou descartado."""
     return [(r[0], int(r[1]), r[2], r[3], r[4], r[5]) for r in (tuple(x) for x in con.execute(
         "SELECT l.id_pca, l.numero_item, l.tipo_alvo, l.chave_alvo, l.fonte_do_alvo, l.situacao FROM ligacao_do_plano_anual l "
-        "JOIN item_do_plano_anual i ON i.id_pca = l.id_pca AND i.numero_item = l.numero_item WHERE i.cnpj_orgao = %s AND l.vigente "
-        "AND l.como IN ('edital', 'grupo', 'identificador')", (cnpj,)).fetchall())]
+        "JOIN item_do_plano_anual i ON i.id_pca = l.id_pca AND i.numero_item = l.numero_item WHERE i.cnpj_orgao = %s AND "
+        "((l.vigente AND l.como IN ('edital', 'grupo', 'identificador')) OR l.como = 'modelo')", (cnpj,)).fetchall())]
 
 
 @dataclass

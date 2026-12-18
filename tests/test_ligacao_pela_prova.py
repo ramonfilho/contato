@@ -201,7 +201,7 @@ def test_nos_dados_gravados_ligam_3_das_580_linhas_pela_prova_e_so_uma_chega_ao_
     assert r["ligacoes"] == 4 and r["mudadas"] == 4 and r["aposentadas"] == 0
     assert r["citacoes_sem_ligacao_por_motivo"] == {"item_fora_do_plano_lido": 6}
     c = pedir("ligacao_pela_prova.contar", {"cnpj": CNPJ})
-    assert c["linhas_por_ano"] == {"2026": {"linhas": 580, "com_contrato": 1, "com_ata": 0, "so_com_compra": 2, "so_em_duvida": 0, "com_candidato": 0, "sem_ligacao": 577}}
+    assert c["linhas_por_ano"] == {"2026": {"linhas": 580, "com_contrato": 1, "com_ata": 0, "so_com_compra": 2, "so_em_duvida": 0, "com_candidato": 0, "com_leitura": 0, "sem_ligacao": 577}}
     assert c["ligacoes_por_regra"] == {"compra_edital_certa": 3, "contrato_identificador_certa": 1}
     # os 100 contratos reais do portal apontam para compras sem citação: nenhum deles ganhou linha
     chaves_de_contrato = {x[0] for x in com_dados.execute("SELECT chave_alvo FROM ligacao_do_plano_anual WHERE tipo_alvo = 'contrato'").fetchall()}

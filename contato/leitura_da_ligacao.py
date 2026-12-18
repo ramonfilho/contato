@@ -213,15 +213,16 @@ def _sem_repetir(ligacoes: Iterable[Ligacao]) -> list[Ligacao]:
     return list(por_chave.values())
 
 
-def chamada_pelo_gateway(cfg: Any, registro_de: Callable[[str], Any], gateway: Any = None) -> Callable[[str, str, str], Any]:
-    """A `chamar` de produção: a porta única do modelo (contato/modelo.py) com a tarefa TAREFA da instância, gravando cada
+def chamada_pelo_gateway(cfg: Any, registro_de: Callable[[str], Any], gateway: Any = None,
+                         tarefa: str = TAREFA) -> Callable[[str, str, str], Any]:
+    """A `chamar` de produção: a porta única do modelo (contato/modelo.py) com a tarefa `tarefa` da instância, gravando cada
     chamada no registro que `registro_de(documento)` devolve (um RegistroDoPiloto com passo PASSO e esse documento, do
     PR 153). `gateway` é o módulo de contato/modelo.py, trocado no teste."""
     def chamar(documento: str, entrada: str, bloco_fixo: str) -> Any:
         porta = gateway
         if porta is None:
             from contato import modelo as porta
-        return porta.chamar(cfg, TAREFA, entrada, bloco_fixo=bloco_fixo, registro=registro_de(documento))
+        return porta.chamar(cfg, tarefa, entrada, bloco_fixo=bloco_fixo, registro=registro_de(documento))
     return chamar
 
 

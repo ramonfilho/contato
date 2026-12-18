@@ -44,6 +44,8 @@ LINHA_DO_ITEM = re.compile(r"^\s+(\d{1,4})\s{2,}\S.*R\$\s*[\d.,]+\s*$")
 SECAO = re.compile(r"^\s*6\.\d")
 SO_NUMERO = re.compile(r"^[\d.,]+$")
 TOTAL_DO_RESUMO = re.compile(r"Total Geral\s+(\d+)\s")
+TIPO_E_PRIORIDADE = re.compile(r"\s(Nova|Prorroga\S+|Renova\S+|Nula)\s+(Alta|M.dia|Baixa)\s*$")
+TIPOS_DE_CONTRATACAO = {"nova": "nova", "prorr": "prorrogacao", "renov": "renovacao", "nula": "nula"}
 COLUNAS_DO_ITEM = ("numero_item", "descricao", "quantidade", "valor_unitario", "valor_total", "unidade_requisitante")
 
 
@@ -61,6 +63,8 @@ class LinhaDoPdf:
     valor_unitario: float
     valor_total: float
     numero_pdf: int | None = None  # o "Nº PNCP" do bloco: quase sempre igual ao numeroItem do portal, e só desempata
+    tipo_de_contratacao: str | None = None  # nova, prorrogacao, renovacao ou nula: a coluna "Tipo de Contrat." do PDF
+    prioridade: str | None = None  # alta, media ou baixa
 
 
 @dataclass
@@ -71,6 +75,8 @@ class Casamento:
     como: str                    # portal, pdf_unico, pdf_numero, pdf_descricao, pdf_unidade_unica ou nao_casou
     motivo: str | None = None
     dfd: str | None = None       # o DFD do PDF que casou (só quando a origem é o PDF)
+    tipo_de_contratacao: str | None = None  # o do PDF, também quando a secretaria veio do portal
+    prioridade: str | None = None
 
 
 @dataclass
@@ -81,6 +87,9 @@ class Resultado:
 
     def por_como(self) -> dict[str, int]:
         return dict(Counter(c.como for c in self.casamentos))
+
+    def por_tipo(self) -> dict[str, int]:
+        return dict(Counter(c.tipo_de_contratacao or "nao_lido" for c in self.casamentos))
 
     def com_secretaria(self) -> int:
         return sum(1 for c in self.casamentos if c.secretaria)
@@ -182,6 +191,15 @@ def _limpa_unidade(texto: str) -> str:
     return re.sub(r"-\s+(?=[A-ZÀ-Ú])", "-", texto)  # "Procuradoria- Geral" vem de uma quebra de linha depois do hífen
 
 
+def tipo_e_prioridade(linha_de_dfd: str) -> tuple[str | None, str | None]:
+    """As duas últimas colunas da linha de DFD. O portal não publica este dado, e ele separa a compra nova do contrato que já existe."""
+    m = TIPO_E_PRIORIDADE.search(linha_de_dfd)
+    if not m:
+        return None, None
+    tipo, prioridade = normalizar(m.group(1)), normalizar(m.group(2))
+    return TIPOS_DE_CONTRATACAO.get(tipo) or TIPOS_DE_CONTRATACAO[tipo[:5]], "media" if prioridade.startswith("m") else prioridade
+
+
 def ler_linhas(texto: str) -> list[LinhaDoPdf]:
     """As linhas de DFD do detalhamento do plano, com a unidade demandante inteira."""
     linhas = texto.replace("\f", "\n").split("\n")
@@ -263,11 +281,12 @@ def ler_linhas(texto: str) -> list[LinhaDoPdf]:
         quantidade = None
         if antes_do_valor and SO_NUMERO.match(antes_do_valor[-1]):
             quantidade = float(antes_do_valor[-1].replace(".", "").replace(",", "."))
+        tipo, prioridade = tipo_e_prioridade(linhas[i])
         achadas.append(LinhaDoPdf(
             posicao=i + 1, dfd=m.group(1), unidade=_limpa_unidade(" ".join(unidade)),
             descricao=re.sub(r"\s+", " ", " ".join(descricao)).strip(),
             quantidade=quantidade, valor_unitario=_dinheiro(dinheiro[0]), valor_total=_dinheiro(dinheiro[1]),
-            numero_pdf=numero_pdf))
+            numero_pdf=numero_pdf, tipo_de_contratacao=tipo, prioridade=prioridade))
     esperado = TOTAL_DO_RESUMO.search(texto)
     if esperado and len(achadas) != int(esperado.group(1)):
         raise PdfIlegivel(f"o resumo do PDF diz {esperado.group(1)} itens e achei {len(achadas)} linhas de DFD")
@@ -299,6 +318,15 @@ def _chave(valor_total, valor_unitario, quantidade) -> tuple:
     return (r(valor_total), r(valor_unitario), r(quantidade))
 
 
+def _do_tipo(candidatas: Sequence[LinhaDoPdf], numero_item: int) -> dict[str, str | None]:
+    """O tipo e a prioridade das linhas do PDF que podem ser a do item. Quando elas discordam, vale a que tem o mesmo número, e sem
+    ela o dado fica nulo."""
+    mesmo_numero = [l for l in candidatas if l.numero_pdf == numero_item]
+    pares = {(l.tipo_de_contratacao, l.prioridade) for l in (mesmo_numero if len(mesmo_numero) == 1 else candidatas)}
+    tipo, prioridade = next(iter(pares)) if len(pares) == 1 else (None, None)
+    return {"tipo_de_contratacao": tipo, "prioridade": prioridade}
+
+
 def casar(itens: Sequence[Mapping], linhas: Sequence[LinhaDoPdf], *, ignorar_portal: bool = False) -> Resultado:
     """Casa cada item do plano com a linha de DFD do PDF e devolve a secretaria de cada um. `ignorar_portal` esconde a unidade
     que o portal trouxe, para `medir` conferir o casamento contra ela."""
@@ -319,9 +347,12 @@ def casar(itens: Sequence[Mapping], linhas: Sequence[LinhaDoPdf], *, ignorar_por
                 nome = (it.get("unidade_requisitante") or "").strip()
                 if not nome:
                     continue
-                feitos[it["numero_item"]] = Casamento(it["numero_item"], nome, "portal", "portal")
+                da_secretaria = [l for l in grupos_de_linhas.get(chave, []) if normalizar(l.unidade) == normalizar(nome)]
+                feitos[it["numero_item"]] = Casamento(it["numero_item"], nome, "portal", "portal", **_do_tipo(da_secretaria, it["numero_item"]))
                 sobra.remove(it)
-                achada = next((l for l in ls if normalizar(l.unidade) == normalizar(nome)), None)
+                # tira da lista a linha de mesmo número, senão outro item do mesmo valor ficaria com o tipo de contratação deste
+                achada = next((l for l in sorted(ls, key=lambda l: l.numero_pdf != it["numero_item"])
+                               if normalizar(l.unidade) == normalizar(nome)), None)
                 if achada is not None:
                     ls.remove(achada)
                 else:
@@ -337,7 +368,7 @@ def casar(itens: Sequence[Mapping], linhas: Sequence[LinhaDoPdf], *, ignorar_por
             continue
         if len(sobra) == 1:
             feitos[sobra[0]["numero_item"]] = Casamento(
-                sobra[0]["numero_item"], ls[0].unidade, "pdf", "pdf_unico", dfd=ls[0].dfd)
+                sobra[0]["numero_item"], ls[0].unidade, "pdf", "pdf_unico", dfd=ls[0].dfd, **_do_tipo(ls, sobra[0]["numero_item"]))
             continue
         _casar_grupo(sobra, ls, feitos)
     for it in itens:
@@ -352,13 +383,15 @@ def _casar_grupo(sobra: list[Mapping], ls: list[LinhaDoPdf], feitos: dict[int, C
     for it in sobra:
         mesmo_numero = [l for l in restantes if l.numero_pdf == it["numero_item"]]
         if len(mesmo_numero) == 1 and sum(1 for o in sobra if o["numero_item"] == it["numero_item"]) == 1:
-            feitos[it["numero_item"]] = Casamento(it["numero_item"], mesmo_numero[0].unidade, "pdf", "pdf_numero", dfd=mesmo_numero[0].dfd)
+            feitos[it["numero_item"]] = Casamento(it["numero_item"], mesmo_numero[0].unidade, "pdf", "pdf_numero", dfd=mesmo_numero[0].dfd,
+                                                  **_do_tipo(mesmo_numero, it["numero_item"]))
             restantes.remove(mesmo_numero[0])
             continue
         candidatas = [l for l in restantes if _mesma_descricao(it.get("descricao"), l.descricao)]
         iguais = [it2 for it2 in sobra if _mesma_descricao(it.get("descricao"), it2.get("descricao"))]
         if len(candidatas) == 1 and len(iguais) == 1:
-            feitos[it["numero_item"]] = Casamento(it["numero_item"], candidatas[0].unidade, "pdf", "pdf_descricao", dfd=candidatas[0].dfd)
+            feitos[it["numero_item"]] = Casamento(it["numero_item"], candidatas[0].unidade, "pdf", "pdf_descricao", dfd=candidatas[0].dfd,
+                                                  **_do_tipo(candidatas, it["numero_item"]))
             restantes.remove(candidatas[0])
         else:
             pendentes.append(it)
@@ -366,7 +399,8 @@ def _casar_grupo(sobra: list[Mapping], ls: list[LinhaDoPdf], feitos: dict[int, C
         candidatas = [l for l in restantes if _mesma_descricao(it.get("descricao"), l.descricao)] or restantes
         unidades = {normalizar(l.unidade) for l in candidatas}
         if len(unidades) == 1:
-            feitos[it["numero_item"]] = Casamento(it["numero_item"], candidatas[0].unidade, "pdf", "pdf_unidade_unica", dfd=candidatas[0].dfd)
+            feitos[it["numero_item"]] = Casamento(it["numero_item"], candidatas[0].unidade, "pdf", "pdf_unidade_unica", dfd=candidatas[0].dfd,
+                                                  **_do_tipo(candidatas, it["numero_item"]))
         else:
             nomes = sorted({l.unidade for l in candidatas})
             feitos[it["numero_item"]] = Casamento(

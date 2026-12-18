@@ -331,31 +331,33 @@ def ligar_e_gravar(con: db.Conexao, cnpj: str, agora: str | None = None) -> tupl
 def contar(con: db.Conexao, cnpj: str) -> dict:
     """Só lê: as linhas vivas do plano por estado e as ligações por tipo, regra e situação. O estado de cada linha, do mais forte para o mais
     fraco: com_contrato (contrato certo), com_ata (ata assinada certa e nenhum contrato certo), so_com_compra (compra certa e nada acima),
-    so_em_duvida (só ligação não certa, e com_candidato diz quantas dessas têm candidato por palavras e valor) e sem_ligacao."""
+    so_em_duvida (só ligação não certa, com_candidato diz quantas dessas têm candidato por palavras e valor, e com_leitura quantas a leitura por secretaria ligou) e sem_ligacao."""
     linhas = con.execute(
         "SELECT i.ano, COUNT(*) AS linhas, "
         "COUNT(*) FILTER (WHERE e.contrato) AS com_contrato, "
         "COUNT(*) FILTER (WHERE e.ata AND NOT e.contrato) AS com_ata, "
         "COUNT(*) FILTER (WHERE e.compra AND NOT e.ata AND NOT e.contrato) AS so_com_compra, "
         "COUNT(*) FILTER (WHERE e.qualquer AND NOT e.certa) AS so_em_duvida, "
-        "COUNT(*) FILTER (WHERE e.qualquer AND NOT e.certa AND e.candidato) AS com_candidato "
+        "COUNT(*) FILTER (WHERE e.qualquer AND NOT e.certa AND e.candidato) AS com_candidato, "
+        "COUNT(*) FILTER (WHERE e.leitura AND NOT e.certa) AS com_leitura "
         "FROM item_do_plano_anual i LEFT JOIN LATERAL ("
         "SELECT COALESCE(bool_or(l.tipo_alvo = 'contrato' AND l.situacao = 'certa'), FALSE) AS contrato, "
         "COALESCE(bool_or(l.tipo_alvo = 'ata' AND l.situacao = 'certa'), FALSE) AS ata, "
         "COALESCE(bool_or(l.tipo_alvo = 'compra' AND l.situacao = 'certa'), FALSE) AS compra, "
         "COALESCE(bool_or(l.situacao = 'certa'), FALSE) AS certa, COUNT(l.id_pca) > 0 AS qualquer, "
-        "COALESCE(bool_or(l.como = 'comparacao'), FALSE) AS candidato "
+        "COALESCE(bool_or(l.como = 'comparacao'), FALSE) AS candidato, "
+        "COALESCE(bool_or(l.como = 'modelo'), FALSE) AS leitura "
         "FROM ligacao_do_plano_anual l WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item AND l.vigente) e ON TRUE "
         "WHERE i.cnpj_orgao = %s AND i.retirado_em IS NULL GROUP BY i.ano ORDER BY i.ano", (cnpj,)).fetchall()
     por_ano = {}
-    for ano, total, contrato, ata, compra, duvida, candidato in (tuple(r) for r in linhas):
+    for ano, total, contrato, ata, compra, duvida, candidato, leitura in (tuple(r) for r in linhas):
         por_ano[str(ano)] = {"linhas": int(total), "com_contrato": int(contrato), "com_ata": int(ata), "so_com_compra": int(compra),
-                             "so_em_duvida": int(duvida), "com_candidato": int(candidato),
+                             "so_em_duvida": int(duvida), "com_candidato": int(candidato), "com_leitura": int(leitura),
                              "sem_ligacao": int(total) - int(contrato) - int(ata) - int(compra) - int(duvida)}
     por_regra = {f"{r[0]}_{r[1]}_{r[2]}": int(r[3]) for r in (tuple(x) for x in con.execute(
         "SELECT l.tipo_alvo, l.como, l.situacao, COUNT(*) FROM ligacao_do_plano_anual l JOIN item_do_plano_anual i "
         "ON i.id_pca = l.id_pca AND i.numero_item = l.numero_item WHERE i.cnpj_orgao = %s AND l.vigente "
-        "AND l.como IN ('edital', 'grupo', 'identificador', 'comparacao') GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", (cnpj,)).fetchall())}
+        "AND l.como IN ('edital', 'grupo', 'identificador', 'comparacao', 'modelo') GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", (cnpj,)).fetchall())}
     return {"linhas_por_ano": por_ano, "ligacoes_por_regra": por_regra}
 
 

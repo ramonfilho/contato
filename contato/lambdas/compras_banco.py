@@ -57,7 +57,12 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 13.1- as duas do leitor de atas (migração 0012). atas_do_cliente.gravar recebe cnpj (14 dígitos) e linhas (até 500 atas de ata_do_cliente, todas
    daquele órgão) e grava só as que mudaram, sem DELETE (contato/atas_do_cliente.py). atas_do_cliente.contar não recebe campo, só lê, e conta as
    atas, as canceladas, as que trazem a chave da compra e os órgãos. Quem chama a primeira é o leitor da noite (carga-mapa-compras-leitor).
-14- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+14- as quatro da leitura por secretaria (migração 0013, contato/ligacao_por_secretaria.py). Esta função não chama modelo: ela monta o pedido e
+   grava a resposta de quem leu. ligacao_por_secretaria.pedidos recebe cnpj e ano, só lê, e lista os pedidos de hoje com o tamanho e se já
+   foram lidos. ligacao_por_secretaria.pedido recebe também impressao e devolve o texto fixo e o pedido. ligacao_por_secretaria.gravar recebe
+   cnpj, ano, impressao, leitor e resposta (o JSON de quem leu), confere a resposta contra o pedido e grava tudo como `duvida` com `como =
+   modelo`. ligacao_por_secretaria.da_linha recebe id_pca e numero_item, só lê, e mostra o que a leitura ligou.
+15- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
@@ -69,7 +74,7 @@ from collections.abc import Callable
 import datetime as dt
 
 from contato import (acesso_do_piloto, atas_do_cliente, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
-                     ligacao_pela_prova, ligacao_por_candidato, rodada_da_noite, secretaria_do_plano)
+                     ligacao_pela_prova, ligacao_por_candidato, ligacao_por_secretaria, rodada_da_noite, secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -79,7 +84,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "ligacao_pela_prova.ligar", "ligacao_pela_prova.contar", "ligacao_pela_prova.provas", "ligacao_por_candidato.ligar",
-             "ligacao_por_candidato.candidatos", "rodada_da_noite.marcar", "rodada_da_noite.estado", "atas_do_cliente.gravar",
+             "ligacao_por_candidato.candidatos", "rodada_da_noite.marcar", "rodada_da_noite.estado", "ligacao_por_secretaria.pedidos", "ligacao_por_secretaria.pedido",
+             "ligacao_por_secretaria.gravar", "ligacao_por_secretaria.da_linha", "atas_do_cliente.gravar",
              "atas_do_cliente.contar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -320,6 +326,47 @@ def ligacao_por_candidato_ligar(con: db.Conexao, argumentos: dict) -> dict:
     return {"candidatos": gravacao.gravadas, "mudadas": gravacao.mudadas, "aposentadas": gravacao.aposentadas, "por_grau": resultado.contar()}
 
 
+def _pedido_da_secretaria(con: db.Conexao, argumentos: dict) -> ligacao_por_secretaria.Lote:
+    try:
+        return ligacao_por_secretaria.pedido(con, _cnpj(argumentos), _inteiro(argumentos, "ano", 2000), _texto(argumentos, "impressao"))
+    except LookupError as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def por_secretaria_pedidos(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj", "ano"}:
+        raise EventoInvalido("ligacao_por_secretaria.pedidos recebe so cnpj e ano")
+    return ligacao_por_secretaria.pedidos(con, _cnpj(argumentos), _inteiro(argumentos, "ano", 2000))
+
+
+def por_secretaria_pedido(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj", "ano", "impressao"}:
+        raise EventoInvalido("ligacao_por_secretaria.pedido recebe so cnpj, ano e impressao")
+    lote = _pedido_da_secretaria(con, argumentos)
+    return {"documento": lote.documento, "impressao": lote.impressao, "bloco_fixo": ligacao_por_secretaria.BLOCO_FIXO, "pedido": lote.texto}
+
+
+def por_secretaria_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj", "ano", "impressao", "leitor", "resposta"}:
+        raise EventoInvalido("ligacao_por_secretaria.gravar recebe so cnpj, ano, impressao, leitor e resposta")
+    leitor = argumentos["leitor"]
+    if not isinstance(leitor, str) or not ligacao_por_secretaria.LEITOR.match(leitor):
+        raise EventoInvalido("leitor tem de ter de 2 a 60 letras minusculas, numeros, ponto, hifen ou sublinhado")
+    cnpj, ano = _cnpj(argumentos), _inteiro(argumentos, "ano", 2000)
+    lote = _pedido_da_secretaria(con, {c: argumentos[c] for c in ("cnpj", "ano", "impressao")})
+    try:
+        resposta = ligacao_por_secretaria.ler_resposta(_texto(argumentos, "resposta"), lote)
+    except ligacao_por_secretaria.RespostaInvalida as erro:
+        raise EventoInvalido(f"resposta recusada: {erro}") from None
+    return ligacao_por_secretaria.gravar(con, cnpj, ano, lote, resposta, leitor, ligacao_por_secretaria.lotes_do_banco(con, cnpj, ano))
+
+
+def por_secretaria_da_linha(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"id_pca", "numero_item"}:
+        raise EventoInvalido("ligacao_por_secretaria.da_linha recebe so id_pca e numero_item")
+    return ligacao_por_secretaria.ligacoes_da_linha(con, _texto(argumentos, "id_pca"), _inteiro(argumentos, "numero_item", 1))
+
+
 def ligacao_por_candidato_candidatos(con: db.Conexao, argumentos: dict) -> dict:
     if set(argumentos) != {"id_pca", "numero_item"}:
         raise EventoInvalido("ligacao_por_candidato.candidatos recebe so id_pca e numero_item")
@@ -440,6 +487,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return ligacao_por_candidato_ligar(con, argumentos)
     if op == "ligacao_por_candidato.candidatos":
         return ligacao_por_candidato_candidatos(con, argumentos)
+    if op == "ligacao_por_secretaria.pedidos":
+        return por_secretaria_pedidos(con, argumentos)
+    if op == "ligacao_por_secretaria.pedido":
+        return por_secretaria_pedido(con, argumentos)
+    if op == "ligacao_por_secretaria.gravar":
+        return por_secretaria_gravar(con, argumentos)
+    if op == "ligacao_por_secretaria.da_linha":
+        return por_secretaria_da_linha(con, argumentos)
     if op == "rodada_da_noite.marcar":
         return rodada_da_noite_marcar(con, argumentos)
     if op == "rodada_da_noite.estado":
