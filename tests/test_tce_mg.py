@@ -1253,3 +1253,81 @@ def test_a_chamada_cortada_pelo_limite_da_funcao_vira_falha_por_tempo_e_o_comand
     assert "segredo" not in " ".join(tce_mg._opcoes_do_destino(com_banco))
     outra = argparse.Namespace(banco=None, perfil="agentes", regiao="sa-east-1", funcao="outra-funcao")
     assert tce_mg._opcoes_do_destino(outra) == ["--perfil", "agentes", "--regiao", "sa-east-1", "--funcao", "outra-funcao"]
+
+
+CABECALHO_DAS_UNIDADES = "seq_unidade;seq_orgao;cod_orgao;num_ano_referencia;num_mes_referencia;cod_unidade;dsc_unidade;cod_subunidade;dsc_subunidade\n"
+
+
+def _orgaos_com_unidades(tmp_path):
+    """O pacote de órgãos da fixture com o orgaoUnidade.csv dentro do zip da cidade, na forma do arquivo de 17/12/2026:
+    uma linha por unidade e subunidade em cada mês, o código com 5 dígitos e o mesmo código repetido em outro mês."""
+    unidades = (CABECALHO_DAS_UNIDADES
+                + "1;1332;01;2026;1;02009;SECRETARIA ANTIGA;-9;NÃO INFORMADO\n"
+                + "2;1332;01;2026;2;02009;SECRETARIA MUNICIPAL DE OBRAS;-9;NÃO INFORMADO\n"
+                + "3;1332;01;2026;2;02005;SECRETARIA MUNICIPAL DE SAUDE;-9;NÃO INFORMADO\n"
+                + "4;1333;02;2026;2;01002;CAMARA MUNICIPAL;-9;NÃO INFORMADO\n"
+                + "5;9999;03;2026;2;02006;UNIDADE DE ORGAO QUE NAO EXISTE;-9;NÃO INFORMADO\n")
+    dentro = io.BytesIO()
+    with zipfile.ZipFile(ORGAOS) as origem, zipfile.ZipFile(dentro, "w") as novo:
+        membro = origem.namelist()[0]
+        cidade = zipfile.ZipFile(io.BytesIO(origem.read(membro)))
+        com_unidades = io.BytesIO()
+        with zipfile.ZipFile(com_unidades, "w") as z:
+            for nome in cidade.namelist():
+                z.writestr(nome, cidade.read(nome))
+            z.writestr(f"2026.{IBGE}.orgao.orgaoUnidade.csv", unidades)
+        novo.writestr(membro, com_unidades.getvalue())
+    caminho = tmp_path / ORGAOS.name
+    caminho.write_bytes(dentro.getvalue())
+    return caminho
+
+
+def _contratos_com_unidades(tmp_path):
+    orgaos = tce_mg.ler_orgaos(_orgaos_com_unidades(tmp_path))
+    (_, _, linhas, _), = tce_mg.ler_contratos(PACOTE, "2026-12-11", orgaos)
+    return {linha["numero_sequencial_no_tribunal"]: linha for linha in linhas}
+
+
+def test_o_contrato_traz_a_unidade_que_assinou_pelo_cadastro_de_unidades_do_orgao(tmp_path):
+    """18/12/2026: o cod_unidade do contrato (4 dígitos) casa com o cadastro (5 dígitos) do mesmo órgão, e vale o nome da
+    última linha do código. O código que o cadastro não tem fica sem nome, e o contrato fica com o código."""
+    por_chave = _contratos_com_unidades(tmp_path)
+    assert (por_chave["3979694"]["unidade_codigo"], por_chave["3979694"]["unidade"]) == ("02005", "SECRETARIA MUNICIPAL DE SAUDE")
+    assert (por_chave["4026477"]["unidade_codigo"], por_chave["4026477"]["unidade"]) == ("02009", "SECRETARIA MUNICIPAL DE OBRAS")
+    assert (por_chave["3822422"]["unidade_codigo"], por_chave["3822422"]["unidade"]) == ("01002", "CAMARA MUNICIPAL")
+    assert (por_chave["3980434"]["unidade_codigo"], por_chave["3980434"]["unidade"]) == ("02006", None)  # o 02006 é de outro órgão
+    assert tce_mg._codigo_da_unidade("1131") == "01131" and tce_mg._codigo_da_unidade("01131") == "01131"
+    assert tce_mg._codigo_da_unidade("") is None and tce_mg._codigo_da_unidade(None) is None
+
+
+def test_sem_o_cadastro_de_unidades_o_contrato_fica_com_o_codigo_e_sem_o_nome():
+    por_chave = _linhas()[2]  # o pacote de órgãos da fixture não tem orgaoUnidade.csv
+    assert {linha["unidade"] for linha in por_chave.values()} == {None}
+    assert por_chave["3979694"]["unidade_codigo"] == "02005"
+
+
+def test_a_unidade_vai_para_a_tabela_comum_com_a_fonte_na_linha_e_a_carga_repetida_nao_repete(banco_url, tmp_path):
+    """O contrato do Tribunal fica na mesma tabela dos outros, e unidade_codigo e unidade da publicacao (as mesmas colunas
+    que o Portal preenche) recebem a secretaria. A linha já gravada sem a unidade ganha ao gravar de novo."""
+    linhas = list(_contratos_com_unidades(tmp_path).values())
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        sem_unidade = [{**linha, "unidade_codigo": None, "unidade": None} for linha in linhas]
+        tce_mg.gravar(con, sem_unidade)
+        ler = "SELECT chave_origem, unidade_codigo, unidade FROM publicacao WHERE fonte = %s ORDER BY chave_origem"
+        assert {tuple(l) for l in con.execute(ler, (tce_mg.FONTE,))} == {(l["numero_sequencial_no_tribunal"], None, None) for l in linhas}
+        chaves = [l["numero_sequencial_no_tribunal"] for l in con.execute(f"SELECT * FROM {tce_mg.TABELA}")]
+        gravado = {l["numero_sequencial_no_tribunal"]: l for l in linhas}
+        assert len(tce_mg.contratos_que_mudaram(con, IBGE, 2026, linhas, tce_mg.cnpjs_do_mapa(con))) == len(chaves)  # a unidade conta como mudança
+        tce_mg.gravar(con, linhas)
+        tce_mg.gravar(con, linhas)
+        na_comum = {l["chave_origem"]: (l["unidade_codigo"], l["unidade"]) for l in con.execute(ler, (tce_mg.FONTE,))}
+        assert len(na_comum) == 5
+        assert na_comum == {chave: (l["unidade_codigo"], l["unidade"]) for chave, l in gravado.items()}
+        no_arquivo = {l["numero_sequencial_no_tribunal"]: (l["unidade_codigo"], l["unidade"])
+                      for l in con.execute(f"SELECT * FROM {tce_mg.TABELA}")}
+        assert no_arquivo == na_comum
+        assert tce_mg.contratos_que_mudaram(con, IBGE, 2026, linhas, tce_mg.cnpjs_do_mapa(con)) == []
+    finally:
+        con.close()

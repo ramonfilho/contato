@@ -7,11 +7,12 @@ com um zip por cidade (853), e dentro dele os CSVs do SICOM, separados por ponto
 em AAAAMMDD. O CSV é lido sem tratar aspas (csv.QUOTE_NONE): a aspa dupla aparece dentro do objeto de alguns
 contratos, e a leitura com aspas emendava linhas (35 das 24.830 linhas de 2026 da amostra de 11/12/2026 sumiam).
 O que acontece:
-1- ler_orgaos lê, do pacote de órgãos, o nome e o tipo de cada órgão (orgao.csv). O arquivo orgaoResp.csv, que traz
-   pessoas, nunca é aberto.
+1- ler_orgaos lê, do pacote de órgãos, o nome e o tipo de cada órgão (orgao.csv) e as unidades de cada um, as
+   secretarias (orgaoUnidade.csv, desde 18/12/2026). O arquivo orgaoResp.csv, que traz pessoas, nunca é aberto.
 2- ler_contratos percorre o pacote de contratos cidade a cidade e monta, de cada contrato, a linha com os campos de
    CAMPOS: o contrato (contratos.csv), os aditivos (termoContrato.csv, o maior novo término e a contagem), a rescisão
-   (resContrato.csv) e o fornecedor (contContrato.csv, só quando o documento dele é um CNPJ). O signatário e o
+   (resContrato.csv), a unidade que assinou (o cod_unidade do contrato, completado com zeros até 5 dígitos e casado com o
+   cadastro de unidades do mesmo órgão: unidade_codigo e unidade) e o fornecedor (contContrato.csv, só quando o documento dele é um CNPJ). O signatário e o
    representante ficam de fora. O tipo do órgão vira prefeitura, camara ou outro, e o CNPJ do órgão é preenchido no
    banco, pela tabela orgao (cidade e tipo), na hora de gravar.
 3- a carga manda as linhas em lotes de LOTE à operação contratos_do_tribunal.gravar da Lambda banco
@@ -153,12 +154,14 @@ TIPOS_DO_ORGAO = ("prefeitura", "camara", "outro")
 # itens do contrato (itemContrato, o maior arquivo) ficam fora, e os itens do aditivo só são lidos para o contrato que
 # não está no arquivo, porque ali eles são o único texto que diz o que foi contratado.
 CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", "contContrato", "orgao")
+CSVS_DOS_ORGAOS = ("orgao", "orgaoUnidade")  # o nome do órgão e o cadastro das unidades dele (as secretarias)
+CODIGO_DA_UNIDADE = 5  # o cadastro escreve cod_unidade com 5 dígitos, e o contrato com 4 ou 5 (1131 e 01131)
 CSVS_DOS_TERMOS = ("contratos", "termoContrato", "resContrato")
 ITENS_DO_ADITIVO = "itemTrmContrato"
 
 CAMPOS_TEXTO = ("codigo_do_orgao_na_cidade", "nome_do_orgao", "tipo_do_orgao_no_tribunal", "numero_do_contrato",
                 "origem_do_contrato", "tipo_do_processo", "natureza_do_objeto", "tipo_do_instrumento",
-                "veiculo_de_publicacao", "cnpj_do_fornecedor", "nome_do_fornecedor")
+                "veiculo_de_publicacao", "cnpj_do_fornecedor", "nome_do_fornecedor", "unidade_codigo", "unidade")
 CAMPOS_DATA = ("assinado_em", "vigencia_inicio", "vigencia_fim", "fim_da_vigencia_pelos_aditivos", "rescindido_em",
                "publicado_em")
 CAMPOS_VALOR = ("valor_do_contrato", "valor_empenhado", "valor_pago")
@@ -304,15 +307,29 @@ def membros(caminho: Path) -> list[tuple[int, str, str]]:
 
 
 def ler_orgaos(caminho: Path) -> dict[tuple[str, str], dict[str, str]]:
-    """O nome e o tipo de cada órgão, pela cidade e pelo número sequencial do órgão, do pacote de órgãos de um ano."""
-    orgaos: dict[tuple[str, str], dict[str, str]] = {}
+    """O nome, o tipo e as unidades de cada órgão, pela cidade e pelo número sequencial do órgão, do pacote de órgãos de
+    um ano. As unidades (secretarias) vêm do orgaoUnidade.csv, em "unidades": {código de 5 dígitos: nome}. O cadastro
+    traz uma linha por unidade e subunidade em cada mês, e vale o nome da última linha do código."""
+    orgaos: dict[tuple[str, str], dict[str, Any]] = {}
     with zipfile.ZipFile(caminho) as z:
         for _, ibge, nome in membros(caminho):
-            for linha in _csvs_da_cidade(z.read(nome)).get("orgao", []):
+            csvs = _csvs_da_cidade(z.read(nome), CSVS_DOS_ORGAOS)
+            for linha in csvs.get("orgao", []):
                 orgaos[(ibge, linha.get("seq_orgao", ""))] = {
-                    "nome": linha.get("nom_orgao", ""), "tipo": linha.get("tipo_orgao", ""),
+                    "nome": linha.get("nom_orgao", ""), "tipo": linha.get("tipo_orgao", ""), "unidades": {},
                 }
+            for linha in csvs.get("orgaoUnidade", []):
+                orgao = orgaos.get((ibge, linha.get("seq_orgao", "")))
+                codigo, unidade = _codigo_da_unidade(linha.get("cod_unidade")), _texto(linha.get("dsc_unidade"))
+                if orgao is not None and codigo and unidade:
+                    orgao["unidades"][codigo] = unidade
     return orgaos
+
+
+def _codigo_da_unidade(texto: str | None) -> str | None:
+    """O código da unidade como o cadastro escreve: só dígitos, completado com zeros à esquerda até 5. None sem código."""
+    digitos = re.sub(r"\D", "", texto or "")
+    return digitos.zfill(CODIGO_DA_UNIDADE) if digitos else None
 
 
 def tipo_do_orgao(texto: str | None) -> str:
@@ -384,6 +401,7 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
         tipo_bruto = _texto(orgao.get("tipo"))
         aditivo = aditivos.get(chave, {"quantos": 0, "fim": None})
         fornecedor = fornecedores.get(chave, (None, None))
+        unidade_codigo = _codigo_da_unidade(c.get("cod_unidade"))
         linhas[chave] = {
             "numero_sequencial_no_tribunal": chave,
             "ano_do_exercicio": ano,
@@ -403,6 +421,8 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
             "veiculo_de_publicacao": _texto(c.get("dsc_veiculopublicacao")),
             "cnpj_do_fornecedor": fornecedor[0],
             "nome_do_fornecedor": fornecedor[1],
+            "unidade_codigo": unidade_codigo,
+            "unidade": (orgao.get("unidades") or {}).get(unidade_codigo) if unidade_codigo else None,
             "assinado_em": _data(c.get("dat_assinatura")),
             "vigencia_inicio": _data(c.get("dat_iniciovigencia")),
             "vigencia_fim": _data(c.get("dat_fimvigencia")),
@@ -732,7 +752,8 @@ _PARA_A_TABELA_COMUM = (
     ("cnpj_orgao", "t.cnpj_do_orgao"), ("orgao", "t.nome_do_orgao"), ("uf", "m.uf"),
     ("ibge", "t.codigo_ibge_da_cidade"), ("municipio", "m.nome"), ("objeto", "t.objeto"),
     ("valor_final", "t.valor_do_contrato"), ("fornecedor_cnpj", "t.cnpj_do_fornecedor"),
-    ("fornecedor", "t.nome_do_fornecedor"), ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
+    ("fornecedor", "t.nome_do_fornecedor"), ("unidade_codigo", "t.unidade_codigo"), ("unidade", "t.unidade"),
+    ("assinada_em", "t.assinado_em"), ("vigencia_inicio", "t.vigencia_inicio"),
     ("publicada_em", db.dia_em_coluna_de_hora("t.publicado_em")),
     ("vigencia_fim", "t.vigencia_fim"), ("cancelada", "0"), ("tipo", "t.tipo_do_instrumento"),
     ("ano_do_exercicio", "t.ano_do_exercicio"), ("chave_do_orgao_na_fonte", "t.numero_sequencial_do_orgao"),
