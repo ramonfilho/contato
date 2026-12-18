@@ -1,6 +1,6 @@
 -- Migração 0008 do banco do piloto de compras de Contagem (18/12/2026): a secretaria de cada linha do plano anual, lida do
 -- PDF que o órgão publica (passo 12 do sistema 1, contato/plano_pdf.py e contato/secretaria_do_plano.py).
--- AVISO DE NÚMERO: o terceiro pacote (PR 169) usa até a 0007. Se outra PR em andamento também criar a 0008, a segunda a ser
+-- AVISO DE NÚMERO: o terceiro pacote (PR 167) usa até a 0007. Se outra PR em andamento também criar a 0008, a segunda a ser
 -- publicada precisa ser renumerada antes (o aplicador de migrações para quando dois arquivos têm o mesmo número).
 --
 -- Uma linha por linha do plano. A tabela do plano (item_do_plano_anual) não muda: a unidade requisitante dela continua sendo o
