@@ -166,6 +166,10 @@ jobs:
       - name: zip arm64 das funções do contato
         run: bash scripts/aws/montar_pacote_lambda.sh venda
 
+      # O zip da tela do piloto de compras (função carga-mapa-compras-tela). O Terraform o lê no plano.
+      - name: zip arm64 da tela do piloto de compras
+        run: bash scripts/aws/montar_pacote_lambda.sh tela
+
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.16.3"
@@ -206,6 +210,8 @@ jobs:
         shell: bash
         env:
           EMAIL_DAS_DUVIDAS: ${{ secrets.EMAIL_DAS_DUVIDAS }}
+          # O segredo que o site manda no cabeçalho x-repasse-bring. Sem ele a tela recusa tudo com 403. Entra por variável de ambiente, nunca por -var.
+          TF_VAR_tela_segredo_do_repasse: ${{ secrets.CONTATO_TELA_REPASSE }}
         run: |
           terraform plan -input=false -lock-timeout=120s -out=plano.tfplan \
             -var "imagem_laco_uri=${{ steps.conta.outputs.imagem_laco }}" \
