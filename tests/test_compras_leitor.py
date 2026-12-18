@@ -23,7 +23,9 @@ PASTA = RAIZ / "tests" / "fixtures" / "portal_orgao"
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
 CNPJ = "18715508000131"
 HOJE = dt.date(2026, 12, 18)
-CLIENTE = {"cnpjs": [CNPJ], "compras_desde": dt.date(2026, 1, 1), "funcao_do_banco": "carga-mapa-compras-banco"}
+IBGE = "3118601"
+OUTRO_CNPJ = "11111111000191"  # um órgão estadual fictício com unidade na cidade
+CLIENTE = {"cnpjs": [CNPJ], "ibge": IBGE, "compras_desde": dt.date(2026, 1, 1), "funcao_do_banco": "carga-mapa-compras-banco"}
 
 
 def gravado(nome: str) -> dict:
@@ -36,6 +38,8 @@ class Portal:
 
     def __init__(self, paginas: int = 1, total: int | None = None) -> None:
         self.urls: list[str] = []
+        self.outros = 0
+        self.recusa_o_municipio = False
         base = gravado("compras_pregao_eletronico_pagina1")["data"]
         self.paginas = []
         for n in range(paginas):
@@ -47,13 +51,34 @@ class Portal:
         self.total = total if total is not None else 50 * paginas
         self.plano = {n: gravado(f"pca_pagina{n}") for n in (1, 2)}
 
+    def do_municipio(self, q: dict) -> tuple[int, bytes]:
+        """A consulta por municipio: o pregao eletronico do Municipio mais as `outros` compras de um orgao estadual (CNPJ fictício)."""
+        outros = getattr(self, "outros", 0)
+        if self.recusa_o_municipio:
+            return 400, b""
+        if q["codigoModalidadeContratacao"] != "6":
+            return 204, b""
+        tudo = [i for pagina in self.paginas for i in pagina]
+        for k in range(outros):
+            extra = copy.deepcopy(tudo[0])
+            extra["orgaoEntidade"] = {**extra.get("orgaoEntidade", {}), "cnpj": OUTRO_CNPJ}
+            extra["numeroControlePNCP"] = f"{OUTRO_CNPJ}-1-{k + 1:06d}/2026"
+            tudo.append(extra)
+        n = int(q["pagina"])
+        fatia = tudo[(n - 1) * 50: n * 50]
+        if not fatia:
+            return 204, b""
+        return 200, json.dumps({"data": fatia, "totalPaginas": -(-len(tudo) // 50), "totalRegistros": self.total + outros, "numeroPagina": n}).encode()
+
     def __call__(self, url: str) -> tuple[int, bytes]:
         self.urls.append(url)
         partes = urllib.parse.urlsplit(url)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(partes.query).items()}
         if partes.path.endswith("/pca/atualizacao") and q["cnpj"] == CNPJ and q["dataInicio"] == "20260101":
             return 200, json.dumps(self.plano[int(q["pagina"])]).encode()
-        if partes.path.endswith("/contratacoes/publicacao") and q["cnpj"] == CNPJ and q["codigoModalidadeContratacao"] == "6" \
+        if partes.path.endswith("/contratacoes/publicacao") and q.get("codigoMunicipioIbge") == IBGE:
+            return self.do_municipio(q)
+        if partes.path.endswith("/contratacoes/publicacao") and q.get("cnpj") == CNPJ and q["codigoModalidadeContratacao"] == "6" \
                 and int(q["pagina"]) <= len(self.paginas):
             n = int(q["pagina"])
             return 200, json.dumps({"data": self.paginas[n - 1], "totalPaginas": len(self.paginas),
@@ -112,7 +137,7 @@ def test_as_compras_entram_e_a_segunda_rodada_nao_muda_linha_nenhuma(con, pedir)
     portal = Portal()
     primeira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
     assert primeira["completo"] and primeira["compras_novas"] == 50 and primeira["paginas_lidas"] == 1
-    assert primeira["por_modalidade"][f"{CNPJ}/2026/6"] == {"total_na_fonte": 50, "no_banco": 50}
+    assert primeira["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 50, "no_banco": 50}
     antes = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
     segunda = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
     assert segunda["completo"] and segunda["compras_novas"] == 0 and segunda["compras_mudadas"] == 0 and segunda["compras_iguais"] == 50
@@ -141,12 +166,12 @@ def test_sem_tempo_a_leitura_para_antes_da_pagina_e_a_chamada_seguinte_continua_
     portal = Portal(paginas=3, total=150)
     primeira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, PrazoDe(2), modalidades=[6])
     assert primeira["completo"] is False and primeira["paginas_lidas"] == 2 and contar(con, "compra_publicada_do_orgao") == 100
-    assert primeira["pendentes"] == [f"{CNPJ}/2026/modalidade 6/pagina 3"]
+    assert primeira["pendentes"] == [f"ibge:{IBGE}/2026/modalidade 6/pagina 3"]
     antes = len(portal.urls)
     segunda = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
     assert segunda["completo"] and segunda["paginas_lidas"] == 1 and segunda["compras_novas"] == 50
     assert len(portal.urls) == antes + 1  # só a página 3 foi ao portal
-    assert segunda["por_modalidade"][f"{CNPJ}/2026/6"] == {"total_na_fonte": 150, "no_banco": 150}
+    assert segunda["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 150, "no_banco": 150}
     assert contar(con, "compra_publicada_do_orgao") == 150
 
 
@@ -161,19 +186,102 @@ def test_portal_com_total_diferente_do_recebido_falha_e_a_modalidade_recomeca(co
     portal = Portal(paginas=2, total=130)
     with pytest.raises(compras_do_orgao.LeituraIncompleta):
         compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    estado = pedir("compras_do_orgao.estado", {"cnpj": CNPJ, "ano": 2026, "ciclo": HOJE.isoformat()})["modalidades"]["6"]
+    estado = pedir("compras_do_orgao.estado", {"cnpj": f"ibge:{IBGE}", "ano": 2026, "ciclo": HOJE.isoformat()})["modalidades"]["6"]
     assert estado["proxima_pagina"] == 1 and estado["recebidos"] == 0 and estado["concluida"] is False
 
 
 def test_modalidade_sem_compra_conclui_com_total_zero(con, pedir):
     r = compras_leitor.ler_compras(pedir, cliente(Portal()), CLIENTE, HOJE, SEM_LIMITE, modalidades=[8])
-    assert r["completo"] and r["modalidades_concluidas"] == 1 and r["por_modalidade"][f"{CNPJ}/2026/8"] == {"total_na_fonte": 0, "no_banco": 0}
+    assert r["completo"] and r["modalidades_concluidas"] == 1 and r["por_modalidade"][f"ibge:{IBGE}/2026/8"] == {"total_na_fonte": 0, "no_banco": 0}
 
 
 def test_as_janelas_de_compras_sao_de_um_ano_e_nao_passam_de_hoje():
     assert compras_leitor.janelas_de_compras(dt.date(2026, 1, 1), HOJE) == [(dt.date(2026, 1, 1), HOJE)]
     assert compras_leitor.janelas_de_compras(dt.date(2026, 1, 1), dt.date(2027, 2, 3)) == [
         (dt.date(2026, 1, 1), dt.date(2026, 12, 31)), (dt.date(2027, 1, 1), dt.date(2027, 2, 3))]
+
+
+# ---------- as compras do município inteiro (19/12/2026) ----------
+
+def test_a_consulta_por_municipio_leva_o_ibge_da_configuracao_e_nenhum_cnpj():
+    url = pncp.montar_url_compras_do_municipio(IBGE, "20260101", "20261218", 6, 2)
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+    assert q == {"dataInicial": "20260101", "dataFinal": "20261218", "codigoModalidadeContratacao": "6",
+                 "codigoMunicipioIbge": IBGE, "pagina": "2", "tamanhoPagina": "50"}
+
+
+def test_a_leitura_do_municipio_faz_uma_consulta_por_modalidade_e_nenhuma_por_cnpj(con, pedir):
+    portal = Portal()
+    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE)
+    pedidos = [{k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(u).query).items()} for u in portal.urls]
+    assert len(pedidos) == 13 and sorted(int(p["codigoModalidadeContratacao"]) for p in pedidos) == list(range(1, 14))
+    assert all(p["codigoMunicipioIbge"] == IBGE and "cnpj" not in p for p in pedidos)
+    assert r["completo"] and r["modalidades_concluidas"] == 13 and r["compras_novas"] == 50
+
+
+def test_so_entram_as_compras_dos_cnpjs_da_lista_e_a_conferencia_usa_o_total_do_municipio(con, pedir):
+    portal = Portal()
+    portal.outros = 7
+    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
+    assert r["compras_novas"] == 50 and r["compras_de_outros_orgaos"] == 7 and r["paginas_lidas"] == 2
+    assert r["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 57, "no_banco": 50}
+    assert contar(con, "compra_publicada_do_orgao") == 50
+    assert con.execute("SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = %s", (OUTRO_CNPJ,)).fetchone()[0] == 0
+
+
+def test_a_lista_pode_crescer_so_pela_configuracao_com_cnpjs_ficticios(con, pedir):
+    portal = Portal()
+    portal.outros = 7
+    cliente_de_dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ]}
+    r = compras_leitor.ler_compras(pedir, cliente(portal), cliente_de_dois, HOJE, SEM_LIMITE, modalidades=[6])
+    assert r["compras_novas"] == 57 and r["compras_de_outros_orgaos"] == 0
+    assert r["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 57, "no_banco": 57}
+
+
+def test_compras_ja_gravadas_pelo_cnpj_continuam_com_a_mesma_chave_e_o_municipio_nao_duplica(con, pedir):
+    portal = Portal()
+    compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, cnpj=CNPJ, modalidades=[6])
+    antes = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
+    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
+    assert r["compras_novas"] == 0 and r["compras_mudadas"] == 0 and r["compras_iguais"] == 50
+    depois = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
+    assert [tuple(l) for l in antes] == [tuple(l) for l in depois]
+
+
+def test_municipio_concluido_e_pulado_e_o_que_parou_continua_da_pagina_seguinte(con, pedir):
+    portal = Portal(paginas=3, total=150)
+    primeira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, PrazoDe(2), modalidades=[6])
+    assert primeira["completo"] is False and primeira["pendentes"] == [f"ibge:{IBGE}/2026/modalidade 6/pagina 3"]
+    segunda = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
+    assert segunda["completo"] and segunda["paginas_lidas"] == 1
+    pedidos = len(portal.urls)
+    terceira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
+    assert terceira["modalidades_puladas"] == 1 and len(portal.urls) == pedidos
+    refeita = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
+    assert refeita["paginas_lidas"] == 3 and refeita["compras_novas"] == 0
+
+
+def test_parametro_recusado_para_com_erro_claro_e_sem_tentar_de_novo(con, pedir):
+    portal = Portal()
+    portal.recusa_o_municipio = True
+    with pytest.raises(compras_leitor.LeitorFalhou, match="recusou a consulta por municipio"):
+        compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE)
+    assert len(portal.urls) == 1
+
+
+def test_sem_ibge_na_configuracao_a_leitura_do_municipio_nao_roda():
+    sem = {k: v for k, v in CLIENTE.items() if k != "ibge"}
+    with pytest.raises(compras_leitor.LeitorFalhou, match="ibge"):
+        compras_leitor.ler_compras(lambda *a: None, cliente(Portal()), sem, HOJE, SEM_LIMITE)
+
+
+def test_o_banco_recusa_linha_fora_da_lista_de_cnpjs(con):
+    base = {"cnpj": f"ibge:{IBGE}", "inicio": "2026-01-01", "fim": "2026-12-18", "ciclo": "2026-12-18", "modalidade": 6, "pagina": 1,
+            "total_paginas": 1, "total_na_fonte": 1, "recebidos_ate_aqui": 1}
+    linha = {c: None for c in compras_banco.banco_do_piloto.COLUNAS_COMPRA}
+    linha.update(chave_origem="x", cnpj_orgao=OUTRO_CNPJ)
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "compras_do_orgao.gravar_pagina", {**base, "cnpjs": [CNPJ], "linhas": [linha]})
 
 
 # ---------- o plano anual ----------

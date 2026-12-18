@@ -198,9 +198,13 @@ def estado_das_compras(con: db.Conexao, cnpj: str, ano: int, ciclo: str) -> dict
 
 def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim: dt.date, ciclo: str, modalidade: int,
                              pagina: int, total_paginas: int, total_na_fonte: int, recebidos_ate_aqui: int,
-                             linhas: list[dict], agora: str | None = None) -> dict:
+                             linhas: list[dict], agora: str | None = None, cnpjs: list[str] | None = None) -> dict:
     """Grava as compras de uma página e anota a página seguinte. Só escreve a linha que é nova ou mudou, então repetir a
-    página não muda nada. Na última página confere o total que o portal disse ter e fecha a modalidade."""
+    página não muda nada. Na última página confere o total que o portal disse ter e fecha a modalidade.
+
+    `cnpj` é o escopo da leitura: o CNPJ de um órgão ou, na leitura do município inteiro (18/12/2026), a chave "ibge:<código>".
+    Nesse segundo caso `cnpjs` traz os órgãos do cliente: o no_banco conta só as compras deles, e o total_na_fonte, que é o do
+    município inteiro (inclui órgão estadual e federal com unidade na cidade), fica maior que o gravado por construção."""
     agora = agora or agora_iso()
     ano = inicio.year
     with db.escrever(con):
@@ -231,8 +235,9 @@ def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim
         elif conferiu:
             proxima, recebidos, concluida_em = pagina + 1, recebidos_ate_aqui, agora
             no_banco = con.execute(
-                "SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = %s AND modalidade = %s "
-                "AND substr(publicada_em, 1, 10) BETWEEN %s AND %s", (cnpj, modalidade, inicio.isoformat(), fim.isoformat())).fetchone()[0]
+                "SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = ANY(%s) AND modalidade = %s "
+                "AND substr(publicada_em, 1, 10) BETWEEN %s AND %s",
+                (cnpjs if cnpjs is not None else [cnpj], modalidade, inicio.isoformat(), fim.isoformat())).fetchone()[0]
             con.execute(
                 "INSERT INTO leitura_do_portal_por_orgao (tipo, cnpj_orgao, ano, recorte, total_na_fonte, total_gravado, lido_em) "
                 "VALUES ('compra', %s, %s, %s, %s, %s, %s) ON CONFLICT (tipo, cnpj_orgao, ano, recorte) DO UPDATE SET "

@@ -8,8 +8,11 @@ O que acontece: a função do banco do piloto vive na rede privada e não alcan�
 banco. Esta peça lê o portal com os leitores de contato/plano_anual.py e contato/compras_do_orgao.py e grava pela função do
 banco do piloto (operações plano_anual.gravar, compras_do_orgao.estado e compras_do_orgao.gravar_pagina), igual à cópia
 noturna (contato/compras_contratos.py).
-1- compras.ler: para cada CNPJ do cliente, cada ano-calendário desde a data inicial e cada uma das 13 modalidades, lê o
-   portal de 50 em 50 compras e grava página por página. Pergunta antes à função do banco onde cada modalidade parou no ciclo de
+1- compras.ler: para o MUNICÍPIO do cliente (código IBGE em [cliente].ibge), cada ano-calendário desde a data inicial e cada
+   uma das 13 modalidades, lê o portal de 50 em 50 compras (uma consulta por modalidade para a cidade inteira, com o filtro
+   codigoMunicipioIbge) e grava página por página SÓ as compras cujo CNPJ de órgão está em [cliente].cnpjs. Com o campo `cnpj`
+   no evento, lê só aquele órgão pela consulta por CNPJ (o caminho de antes). O progresso da leitura do município fica sob a
+   chave "ibge:<código>" no lugar do CNPJ. O portal que recusar o parâmetro (HTTP 400 ou 422) para a leitura com erro claro. Pergunta antes à função do banco onde cada modalidade parou no ciclo de
    hoje: modalidade concluída é pulada, a que parou no meio continua da página seguinte, e `refazer` lê tudo de novo (a segunda
    leitura grava 0 linhas, porque só a compra nova ou mudada é escrita). Quando o tempo da função está acabando, ela para antes
    de abrir a página seguinte e devolve completo = false com a lista do que falta. A chamada seguinte continua dali.
@@ -89,7 +92,10 @@ def cliente_da_config(cfg: config.Config) -> dict:
         data = dt.date.fromisoformat(desde)
     except ValueError:
         raise LeitorFalhou(f"[leitor].compras_desde tem de ser AAAA-MM-DD: {desde!r}") from None
-    return {"cnpjs": list(cliente["cnpjs"]), "compras_desde": data, "funcao_do_banco": funcao,
+    ibge = str(cliente.get("ibge") or "")
+    if not (ibge.isdigit() and len(ibge) == 7):
+        raise LeitorFalhou(f"[cliente].ibge tem de ser o codigo IBGE de 7 digitos: {ibge!r}")
+    return {"cnpjs": list(cliente["cnpjs"]), "ibge": ibge, "compras_desde": data, "funcao_do_banco": funcao,
             "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
 
 
@@ -114,13 +120,25 @@ def janelas_de_compras(desde: dt.date, hoje: dt.date) -> list[tuple[dt.date, dt.
 
 # ---------- as compras ----------
 
+def chave_do_municipio(ibge: str) -> str:
+    """O que ocupa o lugar do CNPJ no progresso da leitura quando o escopo é o município inteiro."""
+    return f"ibge:{ibge}"
+
+
+def _recusa_do_filtro(erro: pncp.FonteFora) -> bool:
+    return any(f"HTTP {codigo}" in str(erro) for codigo in (400, 422))
+
 def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
                 cnpj: str | None = None, modalidades: Sequence[int] | None = None, refazer: bool = False) -> dict:
     ciclo = hoje.isoformat()
     todas = tuple(modalidades or compras_do_orgao.MODALIDADES)
     r: dict[str, Any] = {"ciclo": ciclo, "completo": True, "pendentes": [], "modalidades_concluidas": 0, "modalidades_puladas": 0,
-                         "paginas_lidas": 0, "compras_novas": 0, "compras_mudadas": 0, "compras_iguais": 0, "por_modalidade": {}}
-    for orgao in ([cnpj] if cnpj else cliente["cnpjs"]):
+                         "paginas_lidas": 0, "compras_novas": 0, "compras_mudadas": 0, "compras_iguais": 0, "compras_de_outros_orgaos": 0, "por_modalidade": {}}
+    ibge = None if cnpj else cliente.get("ibge")
+    if not cnpj and not ibge:
+        raise LeitorFalhou("a leitura do municipio precisa de [cliente].ibge")
+    do_cliente = list(cliente["cnpjs"])
+    for orgao in ([cnpj] if cnpj else [chave_do_municipio(ibge)]):
         for inicio, fim in janelas_de_compras(cliente["compras_desde"], hoje):
             estado = pedir(OP_ESTADO, {"cnpj": orgao, "ano": inicio.year, "ciclo": ciclo})["modalidades"]
             for modalidade in todas:
@@ -135,12 +153,25 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                         r["completo"] = False
                         r["pendentes"].append(f"{orgao}/{inicio.year}/modalidade {modalidade}/pagina {numero}")
                         break
-                    pagina, linhas = compras_do_orgao.ler_pagina(
-                        cliente_pncp, orgao, inicio.strftime("%Y%m%d"), fim.strftime("%Y%m%d"), modalidade, numero)
+                    de, ate = inicio.strftime("%Y%m%d"), fim.strftime("%Y%m%d")
+                    if ibge:
+                        try:
+                            pagina, linhas = compras_do_orgao.ler_pagina_do_municipio(cliente_pncp, ibge, de, ate, modalidade, numero)
+                        except pncp.FonteFora as erro:
+                            if _recusa_do_filtro(erro):
+                                raise LeitorFalhou(f"o portal recusou a consulta por municipio ({erro}): a leitura parou, sem tentar de novo") from None
+                            raise
+                        total_lido = len(linhas)
+                        linhas = [l for l in linhas if l["cnpj_orgao"] in do_cliente]
+                        r["compras_de_outros_orgaos"] += total_lido - len(linhas)
+                    else:
+                        pagina, linhas = compras_do_orgao.ler_pagina(cliente_pncp, orgao, de, ate, modalidade, numero)
                     recebidos += len(pagina.itens)
                     pedido = {"cnpj": orgao, "inicio": inicio.isoformat(), "fim": fim.isoformat(), "ciclo": ciclo,
                               "modalidade": modalidade, "pagina": numero, "total_paginas": pagina.total_paginas,
                               "total_na_fonte": pagina.total_registros, "recebidos_ate_aqui": recebidos, "linhas": linhas}
+                    if ibge:
+                        pedido["cnpjs"] = do_cliente
                     if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
                         raise LeitorFalhou(f"a pagina {numero} da modalidade {modalidade} nao cabe num pedido so a funcao do banco do piloto")
                     gravado = pedir(OP_PAGINA, pedido)

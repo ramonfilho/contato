@@ -168,14 +168,20 @@ def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
 
 def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
     campos = {"cnpj", "inicio", "fim", "ciclo", "modalidade", "pagina", "total_paginas", "total_na_fonte", "recebidos_ate_aqui", "linhas"}
-    if set(argumentos) != campos:
-        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)))
+    # cnpjs e opcional: na leitura do municipio inteiro, cnpj e a chave "ibge:<codigo>" e cnpjs sao os orgaos do cliente
+    if not campos <= set(argumentos) <= campos | {"cnpjs"}:
+        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)) + " e, se quiser, cnpjs")
+    cnpjs = argumentos.get("cnpjs")
+    if cnpjs is not None and (not isinstance(cnpjs, list) or not cnpjs or not all(isinstance(c, str) and c for c in cnpjs)):
+        raise EventoInvalido("cnpjs tem de ser uma lista de textos")
     linhas = argumentos["linhas"]
     if not isinstance(linhas, list) or not all(
             isinstance(l, dict) and set(banco_do_piloto.COLUNAS_COMPRA) <= set(l) and isinstance(l["chave_origem"], str) for l in linhas):
         raise EventoInvalido("linhas tem de ser uma lista de compras com " + ", ".join(banco_do_piloto.COLUNAS_COMPRA))
+    if cnpjs is not None and not all(l.get("cnpj_orgao") in cnpjs for l in linhas):
+        raise EventoInvalido("toda linha tem de ser de um dos cnpjs da lista")
     return banco_do_piloto.gravar_pagina_de_compras(
-        con, cnpj=_texto(argumentos, "cnpj"), inicio=_dia(argumentos, "inicio"), fim=_dia(argumentos, "fim"),
+        con, cnpjs=cnpjs, cnpj=_texto(argumentos, "cnpj"), inicio=_dia(argumentos, "inicio"), fim=_dia(argumentos, "fim"),
         ciclo=_dia(argumentos, "ciclo").isoformat(), modalidade=_inteiro(argumentos, "modalidade", 1),
         pagina=_inteiro(argumentos, "pagina", 1), total_paginas=_inteiro(argumentos, "total_paginas"),
         total_na_fonte=_inteiro(argumentos, "total_na_fonte"), recebidos_ate_aqui=_inteiro(argumentos, "recebidos_ate_aqui"),
