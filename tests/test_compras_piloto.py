@@ -19,6 +19,7 @@ TERRAFORM = RAIZ / "carga_mapa" / "terraform"
 FUNCOES_TF = (TERRAFORM / "compras_funcoes.tf").read_text(encoding="utf-8")
 BANCO_TF = (TERRAFORM / "banco_compras_piloto.tf").read_text(encoding="utf-8")
 SENHA_DE_TESTE = "senha_de_teste_1234"
+ULTIMA = len(db.listar_migracoes(compras_banco.PASTA))  # a numeração do piloto cresce a cada PR, e estes testes seguem
 PROTOCOLO = "postgresql"  # separado da URL para o grep de segredo da CI nao ler a URL de teste como URL com senha
 
 
@@ -95,11 +96,11 @@ def test_a_migracao_aplica_a_0001_e_o_estado_mostra_as_tabelas(piloto):
     resposta = compras_migracao.handler({"op": "migrar"})
     assert resposta["ok"] is True, resposta
     resultado = resposta["resultado"]
-    assert resultado["versao_antes"] == 0 and resultado["versao"] == 1 and resultado["aplicadas"] == [1]
+    assert resultado["versao_antes"] == 0 and resultado["versao"] == ULTIMA and resultado["aplicadas"] == list(range(1, ULTIMA + 1))
     assert "registro_de_prova_da_ligacao" in resultado["tabelas"]
     assert "identidade_do_banco_e_ponto_de_parada_de_cada_fonte" in resultado["tabelas"]
     estado = compras_migracao.handler({"op": "estado"})
-    assert estado["ok"] is True and estado["resultado"]["versao"] == 1
+    assert estado["ok"] is True and estado["resultado"]["versao"] == ULTIMA
     assert estado["resultado"]["linhas"]["registro_de_prova_da_ligacao"] == 0
 
 
@@ -107,7 +108,7 @@ def test_rodar_a_migracao_de_novo_nao_muda_o_esquema(piloto):
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     segunda = compras_migracao.handler({"op": "migrar"})
     assert segunda["ok"] is True
-    assert segunda["resultado"]["aplicadas"] == [] and segunda["resultado"]["versao"] == 1
+    assert segunda["resultado"]["aplicadas"] == [] and segunda["resultado"]["versao"] == ULTIMA
 
 
 def test_a_resposta_da_migracao_nao_traz_senha_nem_endereco(piloto):
@@ -126,7 +127,7 @@ def test_o_banco_grava_e_le_pelo_usuario_restrito(piloto, monkeypatch):
     assert leu["resultado"]["linhas"][0]["texto"] == "ligacao do piloto"
     assert leu["resultado"]["linhas"][0]["id"] == gravou["resultado"]["id"]
     catalogo = compras_banco.handler({"op": "catalogo"})["resultado"]
-    assert catalogo["versao_esquema"] == 1 and catalogo["migracoes_do_pacote"] == 1
+    assert catalogo["versao_esquema"] == ULTIMA and catalogo["migracoes_do_pacote"] == ULTIMA
     assert "registro_de_prova_da_ligacao" in catalogo["tabelas"]
     assert compras_banco.handler({"op": "ping"})["resultado"] == {"ping": 1}
 

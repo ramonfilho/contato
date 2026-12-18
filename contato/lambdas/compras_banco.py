@@ -14,7 +14,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 2- ping: SELECT 1.
 3- prova.gravar: {"texto": "..."}, uma linha em registro_de_prova_da_ligacao. O resultado é o id e a hora gravada.
 4- prova.ler: {"limite": n}, as últimas linhas da mesma tabela, de 1 a 20 (o padrão é 5).
-5- rotinas: o que o relógio do piloto chama (carga_mapa/terraform/compras_funcoes.tf). Roda cada rotina de ROTINAS, na
+5- as quatro de chamadas_de_ia (passo 3, migração 0002): gravar, gasto_hoje, ler e relatorio. Gravam e leem a tabela
+   chamada_de_ia (contato/chamadas_de_ia.py). gravar recebe os campos de registro.validar_gravacao mais passo, documento e
+   tipo e devolve o run_id. gasto_hoje não recebe campo. ler recebe run_id. relatorio recebe desde e ate (AAAA-MM-DD, os
+   dois opcionais), só lê, e devolve o custo por tipo, por modelo e por passo. Nenhuma aceita SQL.
+6- rotinas: o que o relógio do piloto chama (carga_mapa/terraform/compras_funcoes.tf). Roda cada rotina de ROTINAS, na
    ordem, e devolve o resultado de cada uma. Hoje ROTINAS está vazia: o leitor do plano anual, o das compras e a
    cópia dos contratos entram nela quando suas PRs chegarem.
 """
@@ -23,12 +27,12 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from contato import db
-from contato import config
+from contato import chamadas_de_ia, config, db
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
-OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "rotinas")
+OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -99,6 +103,19 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return prova_gravar(con, argumentos)
     if op == "prova.ler":
         return prova_ler(con, argumentos)
+    if op == "chamadas_de_ia.gravar":
+        return chamadas_de_ia.gravar(con, argumentos)
+    if op == "chamadas_de_ia.gasto_hoje":
+        _sem_argumentos(op, argumentos)
+        return chamadas_de_ia.gasto_hoje(con)
+    if op == "chamadas_de_ia.ler":
+        if set(argumentos) != {"run_id"}:
+            raise EventoInvalido("chamadas_de_ia.ler recebe so o campo run_id")
+        return chamadas_de_ia.ler(con, argumentos["run_id"])
+    if op == "chamadas_de_ia.relatorio":
+        if not set(argumentos) <= {"desde", "ate"}:
+            raise EventoInvalido("chamadas_de_ia.relatorio recebe so os campos desde e ate, os dois opcionais")
+        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"))
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)

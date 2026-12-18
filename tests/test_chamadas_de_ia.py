@@ -5,7 +5,7 @@ import psycopg
 import pytest
 
 from contato import chamadas_de_ia, config, db, limite, modelo
-from contato.lambdas import banco
+from contato.lambdas import compras_banco
 from contato.modelo import FABLE, HAIKU, OPUS, SONNET, Uso
 from contato.registro import PedidoInvalido
 from tests.test_modelo import CAMINHO_MENSAGENS, ApiFalsa, mensagem
@@ -31,9 +31,7 @@ def limite_livre(monkeypatch):
 
 @pytest.fixture
 def con(novo_banco_url):
-    conexao = db.conectar("venda", novo_banco_url())
-    with db.escrever(conexao):
-        conexao.execute(chamadas_de_ia.ESQUEMA_SQL)
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
     yield conexao
     conexao.close()
 
@@ -170,17 +168,17 @@ def test_o_banco_recusa_tipo_fora_da_lista_mesmo_gravando_a_mao(con):
             )
 
 
-def test_a_lambda_do_banco_executa_as_quatro_operacoes(con):
+def test_a_lambda_do_banco_do_piloto_executa_as_quatro_operacoes(con):
     for op in ("chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje", "chamadas_de_ia.ler", "chamadas_de_ia.relatorio"):
-        assert op in banco.OPERACOES
+        assert op in compras_banco.OPERACOES
     campos = dict(tarefa="redigir", modelo=OPUS, uso={"entrada": 10, "saida": 5, "cache_lidos": 0, "cache_escritos": 0},
                   custo=0.25, lote=False, itens=1, inicio=db.agora_iso(), passo="redator", documento="d1", tipo="redacao")
-    run_id = banco.executar(con, "chamadas_de_ia.gravar", campos)
-    assert banco.executar(con, "chamadas_de_ia.gasto_hoje", {}) == pytest.approx(0.25)
-    assert banco.executar(con, "chamadas_de_ia.ler", {"run_id": run_id})["tipo"] == "redacao"
-    assert banco.executar(con, "chamadas_de_ia.relatorio", {})["total"]["chamadas"] == 1
-    with pytest.raises(banco.EventoInvalido):
-        banco.executar(con, "chamadas_de_ia.relatorio", {"sql": "x"})
+    run_id = compras_banco.executar(con, "chamadas_de_ia.gravar", campos)
+    assert compras_banco.executar(con, "chamadas_de_ia.gasto_hoje", {}) == pytest.approx(0.25)
+    assert compras_banco.executar(con, "chamadas_de_ia.ler", {"run_id": run_id})["tipo"] == "redacao"
+    assert compras_banco.executar(con, "chamadas_de_ia.relatorio", {})["total"]["chamadas"] == 1
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "chamadas_de_ia.relatorio", {"sql": "x"})
 
 
 def test_o_registro_pela_lambda_manda_o_contexto_e_o_tipo(monkeypatch):

@@ -17,15 +17,14 @@ registro".
   seção, nada muda para a venda e o partido.
 - `contato/precos_modelo.json`: Opus 5.5 (US$ 4 entrada, 20 saída) e Fable 5.2 (US$ 8 e 40), com data e fonte
   (`custo_ia_redator_opcoes_2026-12-18.md`, seção 4).
-- `contato/lambdas/banco.py`: quatro operações novas, `chamadas_de_ia.gravar`, `.gasto_hoje`, `.ler` e `.relatorio`.
-  Nenhuma aceita SQL, e as quatro só têm efeito no banco que tiver a tabela.
+- `contato/lambdas/compras_banco.py` (a função do banco do piloto, do PR 159): quatro operações novas,
+  `chamadas_de_ia.gravar`, `.gasto_hoje`, `.ler` e `.relatorio`. Nenhuma aceita SQL. O `contato/lambdas/banco.py` da
+  captação fica como na main.
+- `contato/migracoes_compras/0002_chamada_de_ia.sql`: a tabela `chamada_de_ia`, como migração do banco do piloto.
 - Nenhuma cidade ou órgão no código: o documento é texto livre que o sistema escolhe, e a cidade é dado de cadastro.
 
 **O que não muda:** permissão, papel e agenda da AWS (nenhum arquivo do Terraform), a captação e o banco `venda`. Nenhuma
-migração entra em `contato/migrations/`, e por isso o `test_documentacao_banco` não pede ficha nova.
+migração entra em `contato/migrations/`. A base deste ramo é o ramo do PR 159, e a tabela é a migração 0002 da pasta do
+piloto. A prova na nuvem (uma chamada de teste gravada) e o valor do teto diário esperam a publicação.
 
-**O que espera o banco do piloto (passos 1 e 2):** a tabela só existe depois que `ESQUEMA_SQL` virar a migração 2 na pasta
-de migrações própria do piloto, que o passo 2 cria. A função da nuvem que abre o banco do piloto também é do passo 2. A
-prova na nuvem (uma chamada de teste gravada) e o valor do teto diário (dúvida 3 do arquivo de passos) esperam por eles.
-
-Testes: `tests/test_chamadas_de_ia.py` (13 casos, API simulada, nenhum token gasto).
+Testes: `tests/test_chamadas_de_ia.py` (13 casos, API simulada, nenhum token gasto, banco migrado pela pasta do piloto).
