@@ -3,12 +3,11 @@
 -- Palavras do Ramon, 18/12/2026: "O leitor do Tribunal de Contas, vamos com a opção A." (a opção A: "o leitor da
 -- captação passa a carregar a coluna da secretaria: fica um leitor só, e o dado serve a qualquer cidade depois").
 --
--- O que muda: a tabela do arquivo do Tribunal ganha duas colunas, vazias em toda linha que já existe. A tabela comum
--- publicacao já tem unidade_codigo e unidade (o Portal Nacional as preenche desde a migração 0006), então ela não muda:
--- o contrato do Tribunal passa a levar para elas o mesmo dado, e o contrato fica na mesma tabela dos outros, com a fonte
--- na linha. As duas colunas daqui não levam tribunal nem estado no nome, porque servem a qualquer fonte que traga a
--- unidade.
--- O que não muda: nenhuma linha é trocada nem apagada pela migração, e nenhuma regra de valor é criada.
+-- O que muda: a tabela do arquivo do Tribunal ganha duas colunas, vazias em toda linha que já existe. As duas não levam
+-- tribunal nem estado no nome, porque servem a qualquer fonte que traga a unidade.
+-- O que não muda: nenhuma linha é trocada nem apagada pela migração, nenhuma regra de valor é criada e a publicacao não
+-- é tocada. Ela já tem unidade_codigo e unidade (o Portal as preenche), mas o contrato do Tribunal não as leva para lá:
+-- quem lê essas colunas (situação do órgão, lista do contrato potencial, comparação entre fontes) continua vendo o mesmo.
 -- Quem escreve: contato/tce_mg.py, que lê o cadastro de unidades do pacote de órgãos (orgaoUnidade.csv) e casa cada
 -- contrato pelo órgão e pelo código da unidade.
 --
