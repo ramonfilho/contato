@@ -42,6 +42,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
+13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
+   guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
+   colunas escritas à mão e sem tabela de usuário, senha ou sessão. Serve para o Mac medir a ligação do plano sem ler o portal nem abrir o banco.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
@@ -54,7 +57,7 @@ from collections.abc import Callable
 import datetime as dt
 
 from contato import (acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
-                     secretaria_do_plano)
+                     leitura_do_piloto, secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -63,7 +66,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
-             "rotinas")
+             "leitura.pagina", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -341,6 +344,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "plano_anual.contar":
         _sem_argumentos(op, argumentos)
         return banco_do_piloto.contar_plano(con)
+    if op == "leitura.pagina":
+        if not {"conjunto"} <= set(argumentos) <= {"conjunto", "depois_de", "limite", "cnpj"}:
+            raise EventoInvalido("leitura.pagina recebe conjunto e, se quiser, depois_de, limite e cnpj")
+        try:
+            return leitura_do_piloto.pagina(con, argumentos["conjunto"], argumentos.get("depois_de"),
+                                            argumentos.get("limite", leitura_do_piloto.LIMITE_PADRAO), argumentos.get("cnpj"))
+        except leitura_do_piloto.PedidoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)
