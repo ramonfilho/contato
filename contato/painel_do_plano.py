@@ -17,6 +17,11 @@ Processamento, em quatro passos:
    Linha sem prova nunca é dita "não comprada": o banco só sabe que não achou.
 4- "Atrasada" é a definição do desenho do item 9: a linha passou da data desejada sem compra. Aqui quer dizer: a data desejada é
    anterior a hoje e nenhuma ligação certa leva a uma compra nem a um contrato. Vale para as linhas "sem_compra", e é uma marca à parte.
+5- A chave `avisa_atraso_do_plano` da seção [cliente] de instancias/compras.toml liga e desliga o passo 4 para a prefeitura (18/12/2026, Ramon: "se a
+   data do plano foi preenchida por formalidade, a gente já tira essa função de dizer se está atrasado [...] não precisa de apagar o código. A gente
+   pode deixar isso como funcionalidade para outras prefeituras que sigam o plano mais à risca. Mas para essa, fica em stand-by."). Sem a chave, vale
+   desligado. Desligada, nenhuma linha sai atrasada, a tela não mostra cartão, filtro nem etiqueta de atraso, e a planilha não leva a coluna. A data
+   desejada continua como dado da linha.
 Saída: `ler` devolve as linhas, `detalhe` devolve uma linha com cada ligação e a prova dela, e as funções de filtro, ordem, resumo e
 total por secretaria que a tela e a planilha usam.
 """
@@ -40,6 +45,18 @@ SITUACOES = {
     "atrasada": ("Atrasada", "err", "x"),
 }
 SITUACOES_DA_LINHA = ("contrato", "compra", "sem_compra")
+CHAVE_DO_ATRASO = "avisa_atraso_do_plano"   # a chave de [cliente] em instancias/compras.toml
+
+
+def avisa_atraso(cfg: Any) -> bool:
+    """A chave da prefeitura que liga o aviso de atraso. Ausente, ou qualquer valor que não seja true, vale desligado."""
+    cliente = cfg.dados.get("cliente") if cfg is not None else None
+    return isinstance(cliente, dict) and cliente.get(CHAVE_DO_ATRASO) is True
+
+
+def situacoes_da(avisa: bool) -> tuple[str, ...]:
+    """Os códigos de situação que a tela e a planilha mostram. Com o aviso desligado, "atrasada" não aparece em lugar nenhum."""
+    return tuple(SITUACOES) if avisa else SITUACOES_DA_LINHA
 AJUDA_DA_SITUACAO = {
     "contrato": "Alguma prova liga a linha a um contrato assinado.",
     "compra": "Alguma prova liga a linha a uma compra publicada, e nenhuma a um contrato.",
@@ -184,7 +201,7 @@ def _ligacoes_vigentes(con: db.Conexao, linhas: list[dict]) -> dict[tuple, list[
     return por_linha
 
 
-def ler(con: db.Conexao, usuario_id: int, hoje: Any = None) -> dict:
+def ler(con: db.Conexao, usuario_id: int, hoje: Any = None, avisa: bool = False) -> dict:
     """As linhas do plano que esse usuário pode ver, com a situação, a marca de atraso e as compras e contratos ligados."""
     dia = _hoje(hoje)
     _, linhas, _ = _linhas_visiveis(con, usuario_id)
@@ -197,13 +214,14 @@ def ler(con: db.Conexao, usuario_id: int, hoje: Any = None) -> dict:
         ligs = por_linha.get((l["id_pca"], l["numero_item"]), [])
         desejada = _dia(l["data_desejada"])
         situacao, atrasada = situacao_da_linha(ligs, desejada, dia)
+        atrasada = atrasada and avisa
         itens.append({
             "chave": l["chave"], "id_pca": l["id_pca"], "numero_item": l["numero_item"], "ano": l["ano"], "objeto": l["descricao"] or "(sem descrição)",
             "secretaria_slug": l["secretaria_slug"], "secretaria": l["secretaria"], "valor": l["valor_total"],
             "data_desejada": desejada.isoformat() if desejada else None, "lido_em": l["lido_em"], "situacao": situacao, "atrasada": atrasada,
             "compras": [_compra(x, compras.get(x["chave_alvo"])) for x in ligs if x["tipo_alvo"] == "compra"],
             "contratos": [_contrato(x, contratos.get((x["fonte_do_alvo"], x["chave_alvo"]))) for x in ligs if x["tipo_alvo"] == "contrato"]})
-    return {"hoje": dia.isoformat(), "itens": itens}
+    return {"hoje": dia.isoformat(), "avisa_atraso": avisa, "itens": itens}
 
 
 def _prova(texto: Any) -> dict:
@@ -223,7 +241,7 @@ def _frase_da_prova(prova: dict) -> str | None:
     return None
 
 
-def detalhe(con: db.Conexao, usuario_id: int, chave: str, hoje: Any = None) -> dict | None:
+def detalhe(con: db.Conexao, usuario_id: int, chave: str, hoje: Any = None, avisa: bool = False) -> dict | None:
     """Uma linha com cada ligação e a prova dela, ou None quando a chave não existe ou é de outra secretaria (o mesmo 404)."""
     if not isinstance(chave, str) or len(chave) > 40:
         return None
@@ -236,6 +254,7 @@ def detalhe(con: db.Conexao, usuario_id: int, chave: str, hoje: Any = None) -> d
     compras, contratos = _compras_e_contratos(con, ligs)
     desejada = _dia(linha["data_desejada"])
     situacao, atrasada = situacao_da_linha(ligs, desejada, dia)
+    atrasada = atrasada and avisa
     ligacoes = []
     for x in ligs:
         prova = _prova(x["prova"])
@@ -256,17 +275,17 @@ def detalhe(con: db.Conexao, usuario_id: int, chave: str, hoje: Any = None) -> d
             "objeto": linha["descricao"] or "(sem descrição)", "secretaria_slug": linha["secretaria_slug"], "secretaria": linha["secretaria"],
             "nome_lido": linha["nome_lido"], "valor": linha["valor_total"], "data_desejada": desejada.isoformat() if desejada else None,
             "lido_em": linha["lido_em"], "situacao": situacao, "atrasada": atrasada, "ligacoes": ligacoes, "historico": historico,
-            "hoje": dia.isoformat()}
+            "hoje": dia.isoformat(), "avisa_atraso": avisa}
 
 
 # ---------------------------------------------------------------------------------------------------------
 # Da resposta da função do banco ao que a tela usa.
 
-def item_do_dicionario(d: dict) -> Item:
+def item_do_dicionario(d: dict, avisa: bool = False) -> Item:
     ligs = tuple(d.get("ligacoes") or ())
     historico = tuple((_dia(h["quando"]), h["texto"]) for h in d.get("historico") or ())
     return Item(id=d["chave"], objeto=d["objeto"], secretaria_slug=d["secretaria_slug"], secretaria=d["secretaria"],
-                valor=Decimal(str(d["valor"] if d["valor"] is not None else 0)), situacao=d["situacao"], atrasada=bool(d["atrasada"]),
+                valor=Decimal(str(d["valor"] if d["valor"] is not None else 0)), situacao=d["situacao"], atrasada=bool(d["atrasada"]) and avisa,
                 data_prevista=_dia(d.get("data_desejada")), ano=int(d["ano"]), ultima_leitura=_dia(d.get("lido_em")),
                 compras=tuple(d.get("compras") or ()), contratos=tuple(d.get("contratos") or ()), ligacoes=ligs, historico=historico,
                 id_pca=d.get("id_pca", ""), numero_item=int(d.get("numero_item") or 0))

@@ -18,6 +18,12 @@ BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
 CHAVE_CENTRAL = "central-teste-0001"
 CHAVE_SAUDE = "saude-teste-0002"
+class _PlanoComAtraso(exemplo.Plano):
+    """A fonte de ensaio de uma prefeitura que liga a chave avisa_atraso_do_plano."""
+    avisa_atraso = True
+
+
+EX_COM_ATRASO = _PlanoComAtraso()
 EX = exemplo.Plano()  # a fonte de ensaio, sem banco: os testes de layout e de acesso usam ela, e tests/test_painel_do_plano.py usa o banco
 CASCATA_TODAS = [{"slug": c["slug"], "nome": c["nome"]} for c in acesso.carregar_cadastro()["secretarias"]]
 
@@ -112,19 +118,19 @@ def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(f
 
 def test_painel_filtra_ordena_pagina_e_exporta(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    pagina2 = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=2&ordem=valor&dir=desc"}, fonte, SEGREDO, BASE, plano=EX)["body"]
+    pagina2 = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=2&ordem=valor&dir=desc"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "26 a 50 de 580" in pagina2 and 'aria-sort="descending"' in pagina2
-    atrasadas = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "situacao=atrasada&vmin=1.000,00"}, fonte, SEGREDO, BASE, plano=EX)["body"]
+    atrasadas = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "situacao=atrasada&vmin=1.000,00"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "Atrasada" in atrasadas and 'situacoes-da-linha"><span class="br-tag sit ok' not in atrasadas
-    vazio = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "q=zzzz"}, fonte, SEGREDO, BASE, plano=EX)["body"]
+    vazio = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "q=zzzz"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "Nada encontrado com esses filtros." in vazio and "Limpar filtros" in vazio
-    sem_ano = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "ano=2027"}, fonte, SEGREDO, BASE, plano=EX)["body"]
+    sem_ano = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "ano=2027"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "Nenhum item neste ano ainda." in sem_ano
-    lixo = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=abc&ano=x&vmin=%3Cb%3E&ordem=drop"}, fonte, SEGREDO, BASE, plano=EX)
+    lixo = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=abc&ano=x&vmin=%3Cb%3E&ordem=drop"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)
     assert lixo["statusCode"] == 200 and "1 a 25 de 580" in lixo["body"]
-    csv_r = tela.tratar({**pedido("/plano-anual/exportar", sessao=central), "rawQueryString": "situacao=atrasada"}, fonte, SEGREDO, BASE, plano=EX)
+    csv_r = tela.tratar({**pedido("/plano-anual/exportar", sessao=central), "rawQueryString": "situacao=atrasada"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)
     assert csv_r["headers"]["content-type"].startswith("text/csv") and "attachment" in csv_r["headers"]["content-disposition"]
-    assert len(csv_r["body"].split("\r\n\r\n")[0].split("\r\n")) == 1 + pp.resumo(pp.filtrar(EX.itens(CASCATA_TODAS), ano=2026, situacao="atrasada"))["itens"]
+    assert len(csv_r["body"].split("\r\n\r\n")[0].split("\r\n")) == 1 + pp.resumo(pp.filtrar(EX_COM_ATRASO.itens(CASCATA_TODAS), ano=2026, situacao="atrasada"))["itens"]
 
 
 def test_detalhe_traz_a_fonte_e_a_busca_acha_pelo_objeto(fonte):

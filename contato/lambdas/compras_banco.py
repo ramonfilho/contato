@@ -45,7 +45,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 9.2- painel.plano e painel.detalhe (itens 10 e 11 do cartão do sistema 1): recebem usuario_id (e, em teste, hoje) e devolvem as linhas do plano
-   anual que esse usuário pode ver, com a situação (contrato, compra, dúvida ou sem compra encontrada), a marca de atraso e as compras e
+   anual que esse usuário pode ver, com a situação (contrato, compra, dúvida ou sem compra encontrada), a marca de atraso (só quando [cliente] avisa_atraso_do_plano de instancias/compras.toml é true, e Contagem fica com false) e as compras e
    contratos ligados, ou uma linha com cada ligação e a prova dela (contato/painel_do_plano.py). Só leitura, e o mesmo corte por secretaria da busca.
 12- as três da ligação pela prova (pacote 3 do item 9, migração 0010). ligacao_pela_prova.ligar recebe cnpj (14 dígitos) e liga as linhas
    do plano do órgão às compras que o edital cita e aos contratos que trazem a chave da compra, só com prova escrita
@@ -365,11 +365,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "painel.plano":
         if not set(argumentos) <= {"usuario_id", "hoje"} or "usuario_id" not in argumentos:
             raise EventoInvalido("painel.plano recebe usuario_id e, se quiser, hoje")
-        return painel_do_plano.ler(con, argumentos["usuario_id"], argumentos.get("hoje"))
+        return painel_do_plano.ler(con, argumentos["usuario_id"], argumentos.get("hoje"), _avisa_atraso())
     if op == "painel.detalhe":
         if not set(argumentos) <= {"usuario_id", "chave", "hoje"} or not {"usuario_id", "chave"} <= set(argumentos):
             raise EventoInvalido("painel.detalhe recebe usuario_id, chave e, se quiser, hoje")
-        return painel_do_plano.detalhe(con, argumentos["usuario_id"], argumentos["chave"], argumentos.get("hoje"))
+        return painel_do_plano.detalhe(con, argumentos["usuario_id"], argumentos["chave"], argumentos.get("hoje"), _avisa_atraso())
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
@@ -407,6 +407,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         _sem_argumentos(op, argumentos)
         return rotinas(con)
     raise EventoInvalido(f"operacao sem executor: {op}")
+
+
+def _avisa_atraso() -> bool:
+    """A chave avisa_atraso_do_plano de [cliente] em instancias/compras.toml (contato/painel_do_plano.py). Ausente, vale desligado."""
+    return painel_do_plano.avisa_atraso(config.carregar(INSTANCIA))
 
 
 def _abrir(instancia: str) -> db.Conexao:

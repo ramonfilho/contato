@@ -67,6 +67,14 @@ def con(novo_banco_url):
 
 @pytest.fixture
 def fonte(con):
+    """A fonte como Contagem a tem: avisa_atraso_do_plano = false em instancias/compras.toml."""
+    return tela.fonte_direta(con)
+
+
+@pytest.fixture
+def fonte_com_atraso(con, monkeypatch):
+    """A fonte de uma prefeitura que segue o plano à risca: a chave avisa_atraso_do_plano ligada."""
+    monkeypatch.setattr(compras_banco, "_avisa_atraso", lambda: True)
     return tela.fonte_direta(con)
 
 
@@ -74,8 +82,8 @@ def _uid(con, email):
     return con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"]
 
 
-def _linhas(con, email):
-    return {i["numero_item"]: i for i in pp.ler(con, _uid(con, email), HOJE)["itens"]}
+def _linhas(con, email, avisa=True):
+    return {i["numero_item"]: i for i in pp.ler(con, _uid(con, email), HOJE, avisa)["itens"]}
 
 
 def test_a_situacao_vem_so_da_prova_e_linha_sem_ligacao_e_sem_compra_encontrada(con):
@@ -120,15 +128,15 @@ def test_operacoes_da_funcao_do_banco_recusam_campo_de_mais(con):
         compras_banco.executar(con, "painel.detalhe", {"usuario_id": uid})
 
 
-def test_a_tela_mostra_o_painel_por_secretaria_sem_dizer_nao_comprada(fonte):
-    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    c = consultar(fonte, "/plano-anual", "ano=2026", central)["body"]
+def test_a_tela_mostra_o_painel_por_secretaria_sem_dizer_nao_comprada(fonte_com_atraso):
+    _, central = entrar(fonte_com_atraso, "central@teste.invalid", CHAVE_CENTRAL)
+    _, saude = entrar(fonte_com_atraso, "saude@teste.invalid", CHAVE_SAUDE)
+    c = consultar(fonte_com_atraso, "/plano-anual", "ano=2026", central)["body"]
     assert "Por secretaria" in c and "Sem compra encontrada" in c and "Sem secretaria" in c and "Atrasada" in c
     assert "não comprada" not in c.lower() and "nao comprada" not in c.lower()
-    s = consultar(fonte, "/plano-anual", "ano=2026&secretaria=educacao", saude)["body"]
+    s = consultar(fonte_com_atraso, "/plano-anual", "ano=2026&secretaria=educacao", saude)["body"]
     assert "Merenda" not in s and "Por secretaria" not in s and "Medicamentos da atenção básica" in s
-    assert "Merenda" in consultar(fonte, "/plano-anual", "ano=2026&secretaria=educacao", central)["body"]
+    assert "Merenda" in consultar(fonte_com_atraso, "/plano-anual", "ano=2026&secretaria=educacao", central)["body"]
 
 
 def test_detalhe_pela_tela_usa_o_banco_e_o_404_de_outra_secretaria_e_igual(fonte):
@@ -166,37 +174,37 @@ def _totais_do_csv(fonte, sessao, consulta=""):
     return [l.split(";") for l in bloco[2:]]
 
 
-def test_planilha_respeita_o_filtro_da_tela_e_a_regra_de_secretaria(fonte):
-    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    todas = _csv(fonte, central, "ano=2026")
+def test_planilha_respeita_o_filtro_da_tela_e_a_regra_de_secretaria(fonte_com_atraso):
+    _, central = entrar(fonte_com_atraso, "central@teste.invalid", CHAVE_CENTRAL)
+    _, saude = entrar(fonte_com_atraso, "saude@teste.invalid", CHAVE_SAUDE)
+    todas = _csv(fonte_com_atraso, central, "ano=2026")
     assert todas[0] == "Objeto;Secretaria;Valor (R$);Situação;Atrasada;Data desejada;Compra;Contrato;Link da compra" and len(todas) == 1 + 7
-    atrasadas = _csv(fonte, central, "ano=2026&situacao=atrasada")
+    atrasadas = _csv(fonte_com_atraso, central, "ano=2026&situacao=atrasada")
     assert len(atrasadas) == 1 + 3 and all(";Sim;" in l for l in atrasadas[1:])
-    assert len(_csv(fonte, central, "ano=2026&secretaria=educacao")) == 2
-    assert len(_csv(fonte, central, "ano=2026&q=luvas&vmin=1.000,00")) == 2
-    da_saude = _csv(fonte, saude, "ano=2026&secretaria=educacao")
+    assert len(_csv(fonte_com_atraso, central, "ano=2026&secretaria=educacao")) == 2
+    assert len(_csv(fonte_com_atraso, central, "ano=2026&q=luvas&vmin=1.000,00")) == 2
+    da_saude = _csv(fonte_com_atraso, saude, "ano=2026&secretaria=educacao")
     assert da_saude[0].startswith("Objeto;Valor (R$)") and len(da_saude) == 1 + 5 and not any("Merenda" in l for l in da_saude)
-    ordenada = _csv(fonte, central, "ano=2026&ordem=valor&dir=desc")
+    ordenada = _csv(fonte_com_atraso, central, "ano=2026&ordem=valor&dir=desc")
     assert ordenada[1].startswith("Medicamentos") and "90012/2026" in ordenada[1] and "CT-1" in ordenada[1]
 
 
-def test_candidato_em_duvida_nao_conta_e_a_linha_so_com_ele_e_sem_compra_encontrada(con, fonte):
+def test_candidato_em_duvida_nao_conta_e_a_linha_so_com_ele_e_sem_compra_encontrada(con, fonte_com_atraso):
     central_id = _uid(con, "central@teste.invalid")
     linha = _linhas(con, "central@teste.invalid")[3]
     assert (linha["situacao"], linha["atrasada"], linha["compras"], linha["contratos"]) == ("sem_compra", True, [], [])
-    r = pp.resumo([pp.item_do_dicionario(i) for i in pp.ler(con, central_id, HOJE)["itens"]])
+    r = pp.resumo([pp.item_do_dicionario(i, True) for i in pp.ler(con, central_id, HOJE, True)["itens"]])
     assert r["por_situacao"]["compra"] == 2 and r["por_situacao"]["contrato"] == 1 and r["por_situacao"]["sem_compra"] == 4
     assert "duvida" not in r["por_situacao"]
     d = pp.detalhe(con, central_id, busca_do_piloto.chave_do_item(PCA, 3), HOJE)
     assert d["situacao"] == "sem_compra" and d["ligacoes"] == [] and not any("dúvida" in h["texto"] for h in d["historico"])
-    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    corpo = consultar(fonte, "/plano-anual", "ano=2026", central)["body"]
+    _, central = entrar(fonte_com_atraso, "central@teste.invalid", CHAVE_CENTRAL)
+    corpo = consultar(fonte_com_atraso, "/plano-anual", "ano=2026", central)["body"]
     assert "em dúvida" not in corpo.lower() and "CTRL-3" not in corpo and "90014" not in corpo
-    assert "Material odontológico" not in consultar(fonte, "/plano-anual", "ano=2026&situacao=compra", central)["body"]
-    planilha = [l for l in _csv(fonte, central, "ano=2026") if l.startswith("Material odontológico")]
+    assert "Material odontológico" not in consultar(fonte_com_atraso, "/plano-anual", "ano=2026&situacao=compra", central)["body"]
+    planilha = [l for l in _csv(fonte_com_atraso, central, "ano=2026") if l.startswith("Material odontológico")]
     assert len(planilha) == 1 and "Sem compra encontrada" in planilha[0] and "90014" not in planilha[0] and "dúvida" not in planilha[0]
-    assert not any(l.startswith("Material odontológico") for l in _csv(fonte, central, "ano=2026&situacao=compra"))
+    assert not any(l.startswith("Material odontológico") for l in _csv(fonte_com_atraso, central, "ano=2026&situacao=compra"))
 
 
 def test_planilha_neutraliza_formula_nas_quatro_formas_e_abre_com_acento_no_excel(con, fonte):
@@ -234,16 +242,16 @@ def test_o_custo_de_ia_diz_uma_chamada_no_singular(con, fonte):
     assert "1 chamada<" in corpo and "1 chamadas" not in corpo
 
 
-def test_csv_traz_o_total_por_secretaria_do_filtro_e_so_o_que_a_secretaria_ve(fonte):
-    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    c = _totais_do_csv(fonte, central, "ano=2026")
+def test_csv_traz_o_total_por_secretaria_do_filtro_e_so_o_que_a_secretaria_ve(fonte_com_atraso):
+    _, central = entrar(fonte_com_atraso, "central@teste.invalid", CHAVE_CENTRAL)
+    _, saude = entrar(fonte_com_atraso, "saude@teste.invalid", CHAVE_SAUDE)
+    c = _totais_do_csv(fonte_com_atraso, central, "ano=2026")
     assert [l[0] for l in c] == ["Secretaria Municipal de Educação", "Secretaria Municipal de Saúde", "Sem secretaria", "Total geral"]
     assert c[-1][1:3] == ["7", "1548000,00"] and c[0][1:] == ["1", "500000,00", "0", "1", "0", "0"]
     assert c[1][1:] == ["5", "1038000,00", "1", "1", "3", "2"]  # contrato, compra, sem compra, atrasada
-    filtrado = _totais_do_csv(fonte, central, "ano=2026&situacao=atrasada")
+    filtrado = _totais_do_csv(fonte_com_atraso, central, "ano=2026&situacao=atrasada")
     assert filtrado[-1][1] == "3" and [l[0] for l in filtrado] == ["Secretaria Municipal de Saúde", "Sem secretaria", "Total geral"]
-    da_saude = _totais_do_csv(fonte, saude, "ano=2026&secretaria=educacao")
+    da_saude = _totais_do_csv(fonte_com_atraso, saude, "ano=2026&secretaria=educacao")
     assert [l[0] for l in da_saude] == ["Secretaria Municipal de Saúde", "Total geral"] and da_saude[-1][1] == "5"
 
 

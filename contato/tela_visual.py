@@ -204,28 +204,30 @@ def _campo_select(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]
             f'<select id="{id_}" name="{nome}"{" disabled" if travado else ""}>{itens}</select>{extra}</div>')
 
 
-def cartoes_de_resumo(r: dict, central: bool) -> str:
-    situ = "".join(f'<li>{etiqueta_situacao(k)}<span class="n">{numero_br(r["por_situacao"][k])}</span></li>' for k in pp.SITUACOES)
+def cartoes_de_resumo(r: dict, central: bool, avisa_atraso: bool = False) -> str:
+    situ = "".join(f'<li>{etiqueta_situacao(k)}<span class="n">{numero_br(r["por_situacao"][k])}</span></li>' for k in pp.situacoes_da(avisa_atraso))
+    nota = ('<p class="nota">Atrasada é a linha que passou da data desejada sem compra provada. Ela já está contada numa das situações de cima.</p>'
+            if avisa_atraso else "")
     sec = (f'<div class="resumo"><p class="rotulo">Secretarias</p><p class="grande" data-count="{r["secretarias"]}">{r["secretarias"]}</p></div>'
            if central else "")
     return ('<section class="resumos" aria-label="Resumo do que está filtrado">'
             f'<div class="resumo"><p class="rotulo">Itens</p><p class="grande" data-count="{r["itens"]}">{numero_br(r["itens"])}</p></div>'
             f'<div class="resumo"><p class="rotulo">Valor total</p><p class="grande valor" data-moeda="{int(r["valor"] * 100)}">{reais(r["valor"])}</p></div>'
             f'<div class="resumo situacoes"><p class="rotulo">Itens por situação</p><ul>{situ}</ul>'
-            '<p class="nota">Atrasada é a linha que passou da data desejada sem compra provada. Ela já está contada numa das situações de cima.</p>'
-            f'</div>{sec}</section>')
+            f'{nota}</div>{sec}</section>')
 
 
-def tabela_por_secretaria(grupos: list[dict], p: dict, base: str) -> str:
-    """O total de cada secretaria (setor central): quantas linhas viraram contrato ou compra, quantas estão sem compra encontrada e quantas atrasadas."""
+def tabela_por_secretaria(grupos: list[dict], p: dict, base: str, avisa_atraso: bool = False) -> str:
+    """O total de cada secretaria (setor central): quantas linhas viraram contrato ou compra, quantas estão sem compra encontrada e, só com o aviso de atraso ligado, quantas atrasadas."""
+    chaves = pp.situacoes_da(avisa_atraso)
     cab = ('<tr><th scope="col">Secretaria</th><th scope="col" class="num">Itens</th><th scope="col" class="num">Valor (R$)</th>'
-           + "".join(f'<th scope="col" class="num">{_e(pp.SITUACOES[k][0])}</th>' for k in pp.SITUACOES) + "</tr>")
+           + "".join(f'<th scope="col" class="num">{_e(pp.SITUACOES[k][0])}</th>' for k in chaves) + "</tr>")
     linhas = []
     for g in grupos:
         alvo = f'{_e(base)}/plano-anual{_e(consulta(p, secretaria=g["slug"], pagina="", ordem="", dir=""))}'
         linhas.append(f'<tr><td class="objeto"><a href="{alvo}">{_e(g["nome"])}</a></td><td class="num" data-rotulo="Itens">{numero_br(g["itens"])}</td>'
                       f'<td class="num" data-rotulo="Valor (R$)">{reais(g["valor"])}</td>'
-                      + "".join(f'<td class="num" data-rotulo="{_e(pp.SITUACOES[k][0])}">{numero_br(g["por_situacao"][k])}</td>' for k in pp.SITUACOES) + "</tr>")
+                      + "".join(f'<td class="num" data-rotulo="{_e(pp.SITUACOES[k][0])}">{numero_br(g["por_situacao"][k])}</td>' for k in chaves) + "</tr>")
     return ('<section class="area-tabela por-secretaria" aria-labelledby="h-sec"><div class="barra-tabela"><h2 id="h-sec">Por secretaria</h2></div>'
             '<div class="br-table tabela-secretarias"><div class="responsive" tabindex="0" role="region" aria-label="Total por secretaria">'
             f'<table><caption>Total do plano anual por secretaria</caption><thead>{cab}</thead><tbody>{"".join(linhas)}</tbody></table></div></div></section>')
@@ -324,7 +326,7 @@ def estado_de_erro(base: str, p: dict) -> str:
 
 def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: list, total_sem_filtro: int, total: int,
            r: dict, ano_sem_dados: bool, erro: bool = False, anos: tuple | list = pp.ANOS, exemplo: bool = False,
-           por_secretaria: list | None = None) -> str:
+           por_secretaria: list | None = None, avisa_atraso: bool = False) -> str:
     central = cascata["usuario"]["papel"] == "central"
     secs = [("", "Todas")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
     if central:
@@ -334,7 +336,7 @@ def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: 
     filtros = ('<form class="filtros" method="get" action="' + _e(base) + '/plano-anual" aria-label="Filtros" id="filtros">'
                + _campo_select("f-ano", "ano", "Ano", [(str(a), str(a)) for a in anos], str(p["ano"]))
                + _campo_select("f-sec", "secretaria", "Secretaria", secs if central else secs[1:], sec_atual, travado)
-               + _campo_select("f-sit", "situacao", "Situação", [("", "Todas")] + [(k, v[0]) for k, v in pp.SITUACOES.items()], p.get("situacao", ""))
+               + _campo_select("f-sit", "situacao", "Situação", [("", "Todas")] + [(k, pp.SITUACOES[k][0]) for k in pp.situacoes_da(avisa_atraso)], p.get("situacao", ""))
                + f'<div class="br-input"><label for="f-vmin">Valor de (R$)</label><input id="f-vmin" name="vmin" inputmode="decimal" value="{_e(p.get("vmin", ""))}" placeholder="0,00"></div>'
                + f'<div class="br-input"><label for="f-vmax">Valor até (R$)</label><input id="f-vmax" name="vmax" inputmode="decimal" value="{_e(p.get("vmax", ""))}" placeholder="sem limite"></div>'
                + f'<div class="br-input campo-texto"><label for="f-q">Buscar no objeto</label><input id="f-q" name="q" value="{_e(p.get("q", ""))}" maxlength="80" placeholder="Ex.: medicamentos"></div>'
@@ -359,8 +361,8 @@ def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: 
                     f' data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas." download>{icone("download")}Exportar em XLSX</a></span>')
     corpo = ('<div class="titulo-pagina"><h1>Plano anual de contratações</h1>'
              f'<span class="ano-selo">{p["ano"]}</span></div>\n'
-             + (cartoes_de_resumo(r, central) if not erro else "") + "\n"
-             + (tabela_por_secretaria(por_secretaria, p, base) if por_secretaria and not erro and not ano_sem_dados else "") + "\n"
+             + (cartoes_de_resumo(r, central, avisa_atraso) if not erro else "") + "\n"
+             + (tabela_por_secretaria(por_secretaria, p, base, avisa_atraso) if por_secretaria and not erro and not ano_sem_dados else "") + "\n"
              + filtros +
              f'\n<section class="area-tabela" id="area" aria-labelledby="h-tab" aria-busy="false"><div class="barra-tabela"><h2 id="h-tab">Itens do plano</h2>{exportar}</div>\n'
              f'{esqueleto()}<div class="conteudo-tabela">{area}</div></section>')

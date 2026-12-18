@@ -1,6 +1,8 @@
 """Sobe a tela do piloto com o banco local de teste cheio de dados gravados e tira as imagens com o Chromium sem janela.
 
-Uso: ~/.venvs/contato/bin/python scripts/imagens_do_painel.py <pasta de saída>   (de dentro da pasta do repositório)
+Uso: ~/.venvs/contato/bin/python scripts/imagens_do_painel.py <pasta de saída> [ligado]   (de dentro da pasta do repositório)
+Sem o segundo argumento vale a chave de Contagem (avisa_atraso_do_plano desligada em instancias/compras.toml): nenhuma palavra de atraso na tela nem na
+planilha, e o script confere 580 linhas e R$ 1.643.502.889,79. Com "ligado", a chave é ligada só no processo do ensaio e as telas de atraso saem como antes.
 Entrada: o Postgres de teste (scripts/postgres_teste.sh iniciar) e as respostas gravadas do portal em tests/fixtures/portal_orgao
 (as 580 linhas do plano de 2026 de Contagem, 50 compras e 100 contratos).
 Processamento: cria um esquema novo, grava os dados, roda a ligação pela prova (a regra do item 9) e acrescenta, SÓ PARA O ENSAIO, uma
@@ -130,8 +132,10 @@ def entrar(pagina, email: str) -> None:
     pagina.wait_for_url(f"{RAIZ}/")
 
 
-def main(saida: Path) -> None:
+def main(saida: Path, ligado: bool = False) -> None:
     saida.mkdir(parents=True, exist_ok=True)
+    if ligado:
+        compras_banco._avisa_atraso = lambda: True   # só neste processo: o arquivo instancias/compras.toml não muda
     admin = psycopg.connect(url_admin_teste(), autocommit=True)
     esquema = f"ensaio_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE SCHEMA {esquema}")
@@ -139,6 +143,10 @@ def main(saida: Path) -> None:
     achados: dict = {}
     try:
         achados["dados"] = montar(con)
+        total = con.execute("SELECT count(*) AS n, sum(valor_total) AS v FROM item_do_plano_anual WHERE ano = 2026 AND retirado_em IS NULL").fetchone()
+        achados["banco_2026_linhas_e_valor"] = (int(total["n"]), str(total["v"]))
+        achados["totais_conferem_580_e_1643502889.79"] = int(total["n"]) == 580 and round(float(total["v"]), 2) == 1643502889.79
+        achados["chave_avisa_atraso_do_plano"] = compras_banco._avisa_atraso()
         http = servidor(con)
         threading.Thread(target=http.serve_forever, daemon=True).start()
         # o detalhe do café (item 208), o do papel (item 125, compra e contrato) e uma linha sem ligação
@@ -169,7 +177,8 @@ def main(saida: Path) -> None:
                                                      ("celular320", (320, 640), "central@exemplo.invalid")):
                 ctx, pg, erros = nova(largura, altura)
                 entrar(pg, email)
-                paginas = [("painel", "/plano-anual?ano=2026"), ("painel_atrasadas", "/plano-anual?ano=2026&situacao=atrasada&ordem=valor&dir=desc"),
+                paginas = [("painel", "/plano-anual?ano=2026")] + (
+                    [("painel_atrasadas", "/plano-anual?ano=2026&situacao=atrasada&ordem=valor&dir=desc")] if ligado else []) + [
                            ("detalhe_cafe", f"/plano-anual/{chave(208)}"), ("detalhe_papel", f"/plano-anual/{chave(125)}"),
                            ("detalhe_sem_ligacao", f"/plano-anual/{chave(2)}"), ("busca", "/busca?q=papel"), ("custo", "/custo-ia")]
                 if rotulo != "celular320":
@@ -177,12 +186,14 @@ def main(saida: Path) -> None:
                         pg.goto(f"{RAIZ}{rota}")
                         foto(pg, f"{rotulo}_{nome}.png", cheia=(rotulo == "celular" or nome in ("painel", "detalhe_papel")))
                         sem_rolagem(pg, f"{rotulo}:{nome}")
+                        if not ligado:
+                            achados[f"sem_palavra_de_atraso:{rotulo}:{nome}"] = "atras" not in pg.content().lower()
                 else:
                     for nome, rota in paginas:
                         pg.goto(f"{RAIZ}{rota}")
                         sem_rolagem(pg, f"{rotulo}:{nome}")
                 achados[f"erros_de_console:{rotulo}"] = erros
-                if rotulo == "pc":
+                if rotulo == "pc" and ligado:
                     pg.goto(f"{RAIZ}/plano-anual?ano=2026&situacao=atrasada")
                     with pg.expect_download() as d:
                         pg.click("a.exportar")
@@ -191,12 +202,22 @@ def main(saida: Path) -> None:
                     with pg.expect_download() as d:
                         pg.click("a.exportar >> nth=1")
                     (saida / "planilha_atrasadas.xlsx").write_bytes(Path(d.value.path()).read_bytes())
+                    achados["itens_na_tela_atrasadas"] = pg.inner_text(".contagem").strip()
+                if rotulo == "pc":
                     pg.goto(f"{RAIZ}/plano-anual?ano=2026")
+                    achados["tela_contagem_e_valor_total"] = (pg.inner_text(".contagem").strip(), pg.inner_text(".resumo .grande.valor").strip())
+                    with pg.expect_download() as d:
+                        pg.click("a.exportar")
+                    csv_2026 = Path(d.value.path()).read_text(encoding="utf-8-sig")
+                    (saida / "planilha_2026.csv").write_text(csv_2026, encoding="utf-8-sig")
+                    achados["csv_2026_linhas"] = len(csv_2026.split("\n\n")[0].splitlines()) - 1
+                    achados["csv_2026_cabecalho"] = csv_2026.splitlines()[0]
                     with pg.expect_download() as d:
                         pg.click("a.exportar >> nth=1")
                     (saida / "planilha_2026.xlsx").write_bytes(Path(d.value.path()).read_bytes())
-                    pg.goto(f"{RAIZ}/plano-anual?ano=2026&situacao=atrasada")
-                    achados["itens_na_tela_atrasadas"] = pg.inner_text(".contagem").strip()
+                    if not ligado:
+                        pacote = __import__("zipfile").ZipFile(saida / "planilha_2026.xlsx")
+                        achados["xlsx_sem_palavra_de_atraso"] = not any("atras" in pacote.read(n).decode("utf-8", "replace").lower() for n in pacote.namelist())
                 ctx.close()
             ctx, pg, erros = nova(1440, 900)
             entrar(pg, "saude@exemplo.invalid")
@@ -224,4 +245,4 @@ def main(saida: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), ligado=len(sys.argv) > 2 and sys.argv[2] == "ligado")

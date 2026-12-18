@@ -41,6 +41,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -224,12 +225,12 @@ def _inteiro(texto: str, padrao: int, minimo: int = 1, maximo: int = 10_000) -> 
     return int(texto) if texto and texto.isdigit() and minimo <= int(texto) <= maximo else padrao
 
 
-def parametros_do_painel(consulta: dict[str, str], cascata: dict) -> dict:
+def parametros_do_painel(consulta: dict[str, str], cascata: dict, avisa_atraso: bool = False) -> dict:
     """Os filtros da URL, já limpos. A secretaria de quem é de secretaria vem sempre do acesso, nunca da URL."""
     secretarias = {s["slug"] for s in cascata["secretarias"]} | {pp.SEM_SECRETARIA}
     central = cascata["usuario"]["papel"] == "central"
     secretaria = consulta.get("secretaria", "") if central and consulta.get("secretaria", "") in secretarias else ""
-    situacao = consulta.get("situacao", "") if consulta.get("situacao", "") in pp.SITUACOES else ""
+    situacao = consulta.get("situacao", "") if consulta.get("situacao", "") in pp.situacoes_da(avisa_atraso) else ""
     ordem = consulta.get("ordem", "") if consulta.get("ordem", "") in pp.COLUNAS_DE_ORDEM else ""
     if not central and ordem == "secretaria":
         ordem = ""
@@ -252,10 +253,19 @@ def _csv_seguro(texto: Any) -> str:
 
 
 COLUNAS_DA_PLANILHA = ["Objeto", "Secretaria", "Valor (R$)", "Situação", "Atrasada", "Data desejada", "Compra", "Contrato", "Link da compra"]
-COLUNAS_DOS_TOTAIS = ["Secretaria", "Itens", "Valor (R$)"] + [pp.SITUACOES[k][0] for k in pp.SITUACOES]
+COLUNA_DO_ATRASO = COLUNAS_DA_PLANILHA.index("Atrasada")
 
 
-def _linhas_do_painel(itens: list, central: bool) -> list[list]:
+def _colunas_dos_totais(avisa_atraso: bool) -> list[str]:
+    return ["Secretaria", "Itens", "Valor (R$)"] + [pp.SITUACOES[k][0] for k in pp.situacoes_da(avisa_atraso)]
+
+
+def _sem_atraso(colunas: list, avisa_atraso: bool) -> list:
+    """Tira a coluna "Atrasada" (cabeçalho, formato, largura ou valor) quando o aviso de atraso da prefeitura está desligado."""
+    return colunas if avisa_atraso else colunas[:COLUNA_DO_ATRASO] + colunas[COLUNA_DO_ATRASO + 1:]
+
+
+def _linhas_do_painel(itens: list, central: bool, avisa_atraso: bool = False) -> list[list]:
     """As linhas da planilha: as mesmas da tela, na mesma ordem e com as mesmas colunas (a secretaria só para o setor central), mais o link da compra."""
     saida = []
     for i in itens:
@@ -263,16 +273,18 @@ def _linhas_do_painel(itens: list, central: bool) -> list[list]:
                  _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.compras)),
                  _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.contratos)),
                  _csv_seguro(next((c["link"] for c in i.compras if c.get("link")), ""))]
+        linha = _sem_atraso(linha, avisa_atraso)
         saida.append(linha if central else linha[:1] + linha[2:])
     return saida
 
 
-def _totais_do_painel(itens: list) -> list[list]:
+def _totais_do_painel(itens: list, avisa_atraso: bool = False) -> list[list]:
     """O total por secretaria das linhas dadas (as que passaram pelo filtro e pela regra de acesso) e, no fim, o total geral."""
     grupos = pp.por_secretaria(itens)
-    saida = [[_csv_seguro(g["nome"]), g["itens"], g["valor"]] + [g["por_situacao"][k] for k in pp.SITUACOES] for g in grupos]
+    chaves = pp.situacoes_da(avisa_atraso)
+    saida = [[_csv_seguro(g["nome"]), g["itens"], g["valor"]] + [g["por_situacao"][k] for k in chaves] for g in grupos]
     geral = pp.resumo(itens)
-    saida.append(["Total geral", geral["itens"], geral["valor"]] + [geral["por_situacao"][k] for k in pp.SITUACOES])
+    saida.append(["Total geral", geral["itens"], geral["valor"]] + [geral["por_situacao"][k] for k in chaves])
     return saida
 
 
@@ -280,32 +292,34 @@ def _br(n: Any) -> str:
     return f"{Decimal(n):.2f}".replace(".", ",") if isinstance(n, Decimal) else str(n)
 
 
-def exportar(itens: list, central: bool) -> str:
+def exportar(itens: list, central: bool, avisa_atraso: bool = False) -> str:
     """A planilha do painel em CSV: as linhas, uma linha em branco e o total por secretaria."""
     saida = io.StringIO()
     escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    cabecalho = COLUNAS_DA_PLANILHA if central else COLUNAS_DA_PLANILHA[:1] + COLUNAS_DA_PLANILHA[2:]
+    colunas = _sem_atraso(COLUNAS_DA_PLANILHA, avisa_atraso)
+    cabecalho = colunas if central else colunas[:1] + colunas[2:]
     escritor.writerow(cabecalho)
-    for linha in _linhas_do_painel(itens, central):
+    for linha in _linhas_do_painel(itens, central, avisa_atraso):
         escritor.writerow([visual.data_br(c) if isinstance(c, date) else _br(c) for c in linha])
     escritor.writerow([])
     escritor.writerow(["Total por secretaria"])
-    escritor.writerow(COLUNAS_DOS_TOTAIS)
-    for linha in _totais_do_painel(itens):
+    escritor.writerow(_colunas_dos_totais(avisa_atraso))
+    for linha in _totais_do_painel(itens, avisa_atraso):
         escritor.writerow([_br(c) for c in linha])
     return "\ufeff" + saida.getvalue()
 
 
-def exportar_xlsx(itens: list, central: bool) -> bytes:
+def exportar_xlsx(itens: list, central: bool, avisa_atraso: bool = False) -> bytes:
     """A mesma planilha em XLSX: a aba "Itens" com data e valor em formato de data e de número, e a aba "Totais" com o total por secretaria."""
     formatos = [None, None, xlsx.MOEDA, None, None, xlsx.DATA, None, None, None]
     larguras = [60, 38, 18, 24, 11, 15, 22, 22, 50]
-    cabecalho = COLUNAS_DA_PLANILHA
+    formatos, larguras, cabecalho = (_sem_atraso(x, avisa_atraso) for x in (formatos, larguras, COLUNAS_DA_PLANILHA))
     if not central:
         formatos, larguras, cabecalho = formatos[:1] + formatos[2:], larguras[:1] + larguras[2:], cabecalho[:1] + cabecalho[2:]
-    itens_aba = {"nome": "Itens", "cabecalho": cabecalho, "linhas": _linhas_do_painel(itens, central), "formatos": formatos, "larguras": larguras}
-    totais_aba = {"nome": "Totais", "cabecalho": COLUNAS_DOS_TOTAIS, "linhas": _totais_do_painel(itens), "larguras": [44, 10, 20, 14, 22, 24, 12],
-                  "formatos": [None, xlsx.INTEIRO, xlsx.MOEDA] + [xlsx.INTEIRO] * len(pp.SITUACOES)}
+    chaves = pp.situacoes_da(avisa_atraso)
+    itens_aba = {"nome": "Itens", "cabecalho": cabecalho, "linhas": _linhas_do_painel(itens, central, avisa_atraso), "formatos": formatos, "larguras": larguras}
+    totais_aba = {"nome": "Totais", "cabecalho": _colunas_dos_totais(avisa_atraso), "linhas": _totais_do_painel(itens, avisa_atraso),
+                  "larguras": [44, 10, 20, 14, 22, 24, 12][:3 + len(chaves)], "formatos": [None, xlsx.INTEIRO, xlsx.MOEDA] + [xlsx.INTEIRO] * len(chaves)}
     return xlsx.escrever([itens_aba, totais_aba])
 
 
@@ -444,37 +458,42 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
             total=total, por_tipo=por_tipo, cambio=CAMBIO_REAIS_POR_DOLAR, sem_registro=not linhas and not filtrado))
     if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
+    avisa = bool(getattr(plano, "avisa_atraso", False)) if plano is not None else False  # a chave da prefeitura (painel_do_plano.avisa_atraso)
+
     def todas_as_linhas() -> list:
+        nonlocal avisa
         if plano is not None:
-            return plano.itens(cascata["secretarias"])
-        return [pp.item_do_dicionario(d) for d in fonte.plano(usuario_id)["itens"]]
+            return [replace(i, atrasada=i.atrasada and avisa) for i in plano.itens(cascata["secretarias"])]
+        resposta = fonte.plano(usuario_id)
+        avisa = resposta.get("avisa_atraso") is True
+        return [pp.item_do_dicionario(d, avisa) for d in resposta["itens"]]
 
     if len(partes) == 2 and partes[1] != "exportar" and plano is None:
         achado = fonte.detalhe(usuario_id, partes[1])
         if achado is None:
             return nao_achou()
-        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=pp.item_do_dicionario(achado), voltar=_volta(consulta)))
+        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=pp.item_do_dicionario(achado, achado.get("avisa_atraso") is True), voltar=_volta(consulta)))
     try:
         todos = todas_as_linhas()
     except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra o aviso com "Tentar de novo" e nada do erro vaza
         print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
-        p = parametros_do_painel(consulta, cascata)
+        p = parametros_do_painel(consulta, cascata, avisa)
         return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
-                                            r=pp.resumo([]), ano_sem_dados=False, erro=True, anos=pp.ANOS, exemplo=exemplo))
+                                            r=pp.resumo([]), ano_sem_dados=False, erro=True, anos=pp.ANOS, exemplo=exemplo, avisa_atraso=avisa))
     if len(partes) == 2 and partes[1] == "exportar":
-        p = parametros_do_painel(consulta, cascata)
+        p = parametros_do_painel(consulta, cascata, avisa)
         linhas = _filtrar_do_painel(todos, p)
         if consulta.get("formato") == "xlsx":
-            return {"statusCode": 200, "isBase64Encoded": True, "body": base64.b64encode(exportar_xlsx(linhas, central)).decode(),
+            return {"statusCode": 200, "isBase64Encoded": True, "body": base64.b64encode(exportar_xlsx(linhas, central, avisa)).decode(),
                     "headers": {**CABECALHOS, "content-type": xlsx.TIPO, "content-disposition": f'attachment; filename="plano-anual-{p["ano"]}.xlsx"'}}
-        return _resposta(200, exportar(linhas, central), extra={"content-type": "text/csv; charset=utf-8",
+        return _resposta(200, exportar(linhas, central, avisa), extra={"content-type": "text/csv; charset=utf-8",
                          "content-disposition": f'attachment; filename="plano-anual-{p["ano"]}.csv"'})
     if len(partes) == 2:
         item = next((i for i in todos if str(i.id) == partes[1]), None)
         if item is None:
             return nao_achou()
         return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=item, voltar=_volta(consulta), exemplo=exemplo))
-    p = parametros_do_painel(consulta, cascata)
+    p = parametros_do_painel(consulta, cascata, avisa)
     filtrados = _filtrar_do_painel(todos, p)
     paginas = max(1, -(-len(filtrados) // pp.POR_PAGINA))
     p["pagina"] = min(p["pagina"], paginas)
@@ -484,7 +503,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
                                         pagina_itens=filtrados[inicio:inicio + pp.POR_PAGINA], total_sem_filtro=len(todos),
                                         total=len(filtrados), r=pp.resumo(filtrados), ano_sem_dados=ano_sem_dados,
                                         anos=sorted(set(pp.ANOS) | {i.ano for i in todos}), exemplo=exemplo,
-                                        por_secretaria=pp.por_secretaria(filtrados) if central else None))
+                                        por_secretaria=pp.por_secretaria(filtrados) if central else None, avisa_atraso=avisa))
 
 
 def repasse_confere(evento: dict, esperado: str) -> bool:

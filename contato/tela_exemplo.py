@@ -78,6 +78,7 @@ def itens_de_exemplo(secretarias: Iterable[dict]) -> list[Item]:
 class Plano:
     """A fonte de ensaio da tela, sem banco: a tela só mostra a faixa "Dados de exemplo" quando a fonte diz `exemplo`."""
     exemplo = True
+    avisa_atraso = False   # o mesmo padrão da chave de Contagem; scripts/imagens_do_painel.py liga para mostrar a funcionalidade
 
     @staticmethod
     def itens(secretarias: Iterable[dict]) -> list[Item]:
