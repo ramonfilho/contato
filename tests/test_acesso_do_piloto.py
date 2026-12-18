@@ -10,7 +10,7 @@ import pytest
 
 from contato import acesso_do_piloto as acesso
 from contato import db
-from contato.lambdas import EventoInvalido, banco
+from contato.lambdas import EventoInvalido, compras_banco
 
 RAIZ = Path(__file__).resolve().parents[1]
 CHAVE_CENTRAL = "central-teste-0001"
@@ -20,9 +20,7 @@ CHAVE_EDUCACAO = "educacao-teste-0003"
 
 @pytest.fixture
 def con(novo_banco_url):
-    conexao = db.conectar("venda", novo_banco_url())
-    with db.escrever(conexao):
-        conexao.execute(acesso.ESQUEMA_SQL)
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
     acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
     yield conexao
     conexao.close()
@@ -215,17 +213,17 @@ def test_o_arquivo_de_usuarios_de_exemplo_carrega(con):
 
 def test_as_operacoes_da_lambda_do_banco_entram_pelo_login_e_leem_em_nome_do_usuario(com_processos, ids):
     for op in ("acesso.entrar", "acesso.cascata", "acesso.processos"):
-        assert op in banco.OPERACOES
-    entrou = banco.executar(com_processos, "acesso.entrar", {"email": "saude@teste.invalid", "chave": CHAVE_SAUDE})
+        assert op in compras_banco.OPERACOES
+    entrou = compras_banco.executar(com_processos, "acesso.entrar", {"email": "saude@teste.invalid", "chave": CHAVE_SAUDE})
     assert entrou["entrou"] is True and entrou["usuario"]["id"] == ids["saude"]
     json.dumps(entrou)
-    recusada = banco.executar(com_processos, "acesso.entrar", {"email": "saude@teste.invalid", "chave": "errada-teste-999"})
+    recusada = compras_banco.executar(com_processos, "acesso.entrar", {"email": "saude@teste.invalid", "chave": "errada-teste-999"})
     assert recusada == {"entrou": False, "motivo": "recusada"}
-    r = banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"], "sistema": "plano-anual"})
+    r = compras_banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"], "sistema": "plano-anual"})
     assert referencias(r) == ["saude-0", "saude-1", "saude-2"]
-    json.dumps(banco.executar(com_processos, "acesso.cascata", {"usuario_id": ids["saude"]}))
-    assert banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"], "sistema": "nao-existe"}) is None
+    json.dumps(compras_banco.executar(com_processos, "acesso.cascata", {"usuario_id": ids["saude"]}))
+    assert compras_banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"], "sistema": "nao-existe"}) is None
     with pytest.raises(EventoInvalido):
-        banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"]})
+        compras_banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"]})
     with pytest.raises(EventoInvalido):
-        banco.executar(com_processos, "acesso.entrar", {"email": "x", "chave": "y", "a_mais": 1})
+        compras_banco.executar(com_processos, "acesso.entrar", {"email": "x", "chave": "y", "a_mais": 1})

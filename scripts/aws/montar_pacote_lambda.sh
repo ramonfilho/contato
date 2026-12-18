@@ -1,5 +1,5 @@
 #!/bin/bash
-# montar_pacote_lambda.sh [venda|partido] [pasta de saída]: monta o zip único das duas Lambdas da instância
+# montar_pacote_lambda.sh [venda|partido|compras] [pasta de saída]: monta o zip único das duas Lambdas da instância
 # (contato-<instancia>-banco e contato-<instancia>-porta) para Linux arm64 e python3.13, sem tocar na AWS.
 # Tarefa 3 da captação, plano de 06/11/2026: um zip só para as duas Lambdas, sem bucket no S3, com o boto3 dentro.
 #
@@ -17,15 +17,17 @@
 #   <saída>/contato_lambda_<instancia>_arm64.versoes.txt e um JSON no stdout com os tamanhos. Sai 1 quando o zip passa
 #   dos 50 MB compactados ou dos 250 MB descompactados (os limites do envio direto, sem S3), ou quando falta peça.
 #
-# O handler de cada Lambda: contato.lambdas.banco.handler e contato.lambdas.porta.handler.
+# O handler de cada Lambda: contato.lambdas.banco.handler e contato.lambdas.porta.handler. No pacote da instância compras
+# (o piloto de compras, 18/12/2026) as funções são contato.lambdas.compras_banco.handler e
+# contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/.
 # Variáveis para teste: CONTATO_PIP (um executável no lugar de "python3 -m pip") e CONTATO_PYTHON (o python que
 # monta o zip). Nenhum segredo entra no zip: o TOML só tem nomes de variável, e o config recusa um TOML com valor.
 set -euo pipefail
 
 INSTANCIA="${1:-venda}"
 case "$INSTANCIA" in
-  venda|partido) ;;
-  *) echo "uso: scripts/aws/montar_pacote_lambda.sh [venda|partido] [pasta de saida]" >&2; exit 2 ;;
+  venda|partido|compras) ;;
+  *) echo "uso: scripts/aws/montar_pacote_lambda.sh [venda|partido|compras] [pasta de saida]" >&2; exit 2 ;;
 esac
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
 SAIDA="${2:-$RAIZ/dist}"
@@ -104,6 +106,9 @@ obrigatorios = [
     "contato/lambdas/banco.py",
     "contato/lambdas/porta.py",
     "contato/lambdas/migracao.py",
+    "contato/lambdas/compras_banco.py",
+    "contato/lambdas/compras_migracao.py",
+    "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
     "carga_mapa/permissoes.py",
     "contato/migrations/0001_init.sql",
     "contato/precos_modelo.json",
@@ -138,7 +143,11 @@ resumo = {
     "mb_compactado": round(tamanho / 1024 / 1024, 2),
     "mb_descompactado": round(aberto / 1024 / 1024, 2),
     "dentro_do_limite": tamanho <= LIMITE_ZIP and aberto <= LIMITE_ABERTO,
-    "handlers": ["contato.lambdas.banco.handler", "contato.lambdas.porta.handler"],
+    "handlers": (
+        ["contato.lambdas.compras_banco.handler", "contato.lambdas.compras_migracao.handler"]
+        if instancia == "compras"
+        else ["contato.lambdas.banco.handler", "contato.lambdas.porta.handler"]
+    ),
     "runtime": "python3.13",
     "arquitetura": "arm64",
 }

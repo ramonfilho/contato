@@ -2,17 +2,30 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ServicosDoProjeto",
       "Effect": "Allow",
       "Action": [
         "lambda:*", "scheduler:*", "events:*", "sns:*", "s3:*", "logs:*", "cloudwatch:*", "ecs:*", "ecr:*", "glue:*",
         "airflow-serverless:*", "cloudformation:*", "iam:*", "ec2:Describe*",
-        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*", "sts:GetCallerIdentity"
+        "bedrock:InvokeModel*", "bedrock:Get*", "bedrock:List*", "sts:GetCallerIdentity",
+        "rds:Describe*", "rds:ListTagsForResource"
       ],
       "Resource": "*"
     },
     {
-      "Sid": "NuncaUsuarioNemChave",
+      "Effect": "Allow",
+      "Action": ["rds:CreateDBInstance", "rds:ModifyDBInstance", "rds:AddTagsToResource"],
+      "Resource": [
+        "arn:aws:rds:${rc}:db:compras-piloto", "arn:aws:rds:${rc}:subgrp:default",
+        "arn:aws:rds:${rc}:pg:default.postgres16", "arn:aws:rds:${rc}:og:default:postgres-16"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["kms:DescribeKey", "kms:CreateGrant"],
+      "Resource": "arn:aws:kms:${rc}:key/*",
+      "Condition": {"StringEquals": {"kms:ViaService": "rds.${regiao}.amazonaws.com"}}
+    },
+    {
       "Effect": "Deny",
       "Action": [
         "iam:CreateUser", "iam:DeleteUser", "iam:UpdateUser", "iam:*AccessKey*", "iam:*LoginProfile*",
@@ -27,33 +40,23 @@
       "Resource": "*"
     },
     {
-      "Sid": "SoOUsuarioDosAgentes",
       "Effect": "Deny",
       "Action": ["iam:AttachUserPolicy", "iam:DetachUserPolicy", "iam:PutUserPolicy", "iam:DeleteUserPolicy", "iam:TagUser", "iam:UntagUser"],
       "NotResource": "arn:aws:iam::${conta}:user/agentes-captacao"
     },
     {
-      "Sid": "UsuarioComTeto",
       "Effect": "Deny",
       "Action": ["iam:AttachUserPolicy", "iam:DetachUserPolicy", "iam:PutUserPolicy", "iam:DeleteUserPolicy"],
       "Resource": "*",
       "Condition": {"ArnNotEquals": {"iam:PermissionsBoundary": "arn:aws:iam::${conta}:policy/captacao-teto-dos-agentes"}}
     },
     {
-      "Sid": "UsuarioSoPoliticaAgentes",
       "Effect": "Deny",
       "Action": "iam:AttachUserPolicy",
       "Resource": "*",
       "Condition": {"ArnNotLike": {"iam:PolicyARN": "arn:aws:iam::${conta}:policy/agentes-*"}}
     },
     {
-      "Sid": "NuncaMexeNosTetos",
-      "Effect": "Deny",
-      "Action": ["iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"],
-      "Resource": "arn:aws:iam::${conta}:policy/captacao-teto-*"
-    },
-    {
-      "Sid": "PoliticaDoProjeto",
       "Effect": "Deny",
       "Action": ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"],
       "NotResource": [
@@ -62,7 +65,6 @@
       ]
     },
     {
-      "Sid": "PapelDoProjeto",
       "Effect": "Deny",
       "Action": [
         "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole*", "iam:UpdateAssumeRolePolicy",
@@ -75,7 +77,6 @@
       ]
     },
     {
-      "Sid": "PapelComTeto",
       "Effect": "Deny",
       "Action": [
         "iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
@@ -85,7 +86,6 @@
       "Condition": {"ArnNotEquals": {"iam:PermissionsBoundary": "arn:aws:iam::${conta}:policy/captacao-teto-dos-servicos"}}
     },
     {
-      "Sid": "OProprioPapel",
       "Effect": "Deny",
       "Action": [
         "iam:DeleteRole", "iam:UpdateRole*", "iam:UpdateAssumeRolePolicy",
@@ -94,14 +94,12 @@
       "Resource": "arn:aws:iam::${conta}:role/github-publica-captacao"
     },
     {
-      "Sid": "OProprioPapelSoPoliticaDele",
       "Effect": "Deny",
       "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
       "Resource": "arn:aws:iam::${conta}:role/github-publica-captacao",
       "Condition": {"ArnNotLike": {"iam:PolicyARN": "arn:aws:iam::${conta}:policy/github-publica-captacao-*"}}
     },
     {
-      "Sid": "FuncaoDoProjeto",
       "Effect": "Deny",
       "Action": [
         "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:UpdateFunction*", "lambda:PutFunction*",
@@ -111,13 +109,11 @@
       "NotResource": ["arn:aws:lambda:${rc}:function:carga-mapa-*", "arn:aws:lambda:${rc}:function:contato-*"]
     },
     {
-      "Sid": "BaldeDoProjeto",
       "Effect": "Deny",
       "Action": ["s3:Create*", "s3:Put*", "s3:Delete*", "s3:Abort*", "s3:Restore*", "s3:Replicate*", "s3:Bypass*"],
       "NotResource": ["arn:aws:s3:::carga-mapa-*", "arn:aws:s3:::captacao-*", "arn:aws:s3:::contato-*"]
     },
     {
-      "Sid": "PecasDoProjeto",
       "Effect": "Deny",
       "Action": [
         "scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule",

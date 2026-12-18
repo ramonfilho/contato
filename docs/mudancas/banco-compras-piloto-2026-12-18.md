@@ -1,0 +1,7 @@
+## Sem tag, 2026-12-18 (branch banco-compras-piloto-2026-12-18)
+
+- Banco novo e vazio do piloto de compras de Contagem pela publicação (opção B do Ramon, 18/12/2026: "pacote do banco, opção B de bola."). O `carga_mapa/terraform/banco_compras_piloto.tf` cria a instância RDS `compras-piloto` (PostgreSQL 16.15, db.t4g.micro, 20 GB gp3, zona us-east-1d, sem acesso público, cópia de segurança de 7 dias, proteção contra exclusão), separada do `contato-venda`. Custo de US$ 13,98 por mês.
+- A senha do dono sai de um `random_password` (provedor hashicorp/random, novo no `versions.tf` e na trava de versões) e fica no estado do carga_mapa, como a URL do dono do contato-venda já fica. A publicação não cria nem lê segredo no Secrets Manager.
+- O banco usa o grupo de segurança `contato-venda-db`, que já aceita na porta 5432 o grupo `contato-venda-banco-lambda`. Nenhuma regra de rede muda, e as funções do piloto (passo 2) usam esse grupo com a URL na variável de ambiente, o padrão da função da migração.
+- `infra/github`: política `banco-do-piloto` (leitura do RDS, criação e mudança só da `compras-piloto`, chave do RDS só pelo RDS) e três entradas no teto da publicação. O teto perdeu os rótulos `Sid` e o veto repetido aos tetos para caber: 5.826 caracteres renderizados, contra 5.803 da linha principal e 7.172 da primeira versão do ramo. O `templatefile` do teto recebe a região.
+- Sai a pasta `infra/banco_piloto` (pacote só do administrador), que o commit 54432ab tinha criado.
