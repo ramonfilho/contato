@@ -13,6 +13,6 @@
     {"slug": "tecnologia-da-informacao", "nome": "Secretaria Municipal de Tecnologia da Informação", "administracao": "direta"},
     {"slug": "educacao", "nome": "Secretaria Municipal de Educação", "administracao": "direta"},
     {"slug": "saude", "nome": "Secretaria Municipal de Saúde", "administracao": "direta"},
-    {"slug": "transcon", "nome": "Transcon", "administracao": "indireta"}
+    {"slug": "transcon", "nome": "Transcon", "administracao": "indireta", "apelidos": ["Autarquia Municipal de Trânsito e Transportes"]}
   ]
 }
