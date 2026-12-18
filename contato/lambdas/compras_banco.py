@@ -32,7 +32,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
    (contato/banco_do_piloto.py, gravar_plano). compras_do_orgao.estado recebe cnpj, ano e ciclo e devolve onde a leitura parou em
    cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
-10- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
+   (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
+   com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
+   Devolve as contagens e a lista de nomes que o cadastro não tem.
+11- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
@@ -43,14 +47,14 @@ from collections.abc import Callable
 
 import datetime as dt
 
-from contato import acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db
+from contato import acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, secretaria_do_plano
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "compras_do_orgao.estado",
-             "compras_do_orgao.gravar_pagina", "rotinas")
+             "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -178,6 +182,16 @@ def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
         linhas=linhas)
 
 
+def secretaria_do_plano_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"prefeitura", "id_pca", "linhas"}:
+        raise EventoInvalido("secretaria_do_plano.gravar recebe so prefeitura, id_pca e linhas")
+    try:
+        return secretaria_do_plano.gravar(con, prefeitura=_texto(argumentos, "prefeitura"), id_pca=_texto(argumentos, "id_pca"),
+                                          linhas=secretaria_do_plano.linhas_de_dicionarios(argumentos["linhas"]))
+    except secretaria_do_plano.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -239,6 +253,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "contratos_do_cliente.contar":
         _sem_argumentos(op, argumentos)
         return compras_contratos.contar(con)
+    if op == "secretaria_do_plano.gravar":
+        return secretaria_do_plano_gravar(con, argumentos)
     if op == "plano_anual.gravar":
         return plano_anual_gravar(con, argumentos)
     if op == "compras_do_orgao.estado":

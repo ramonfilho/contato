@@ -55,3 +55,11 @@ PyYAML==6.0.3
 # wheel dos dois para qualquer plataforma (py3-none-any).
 execnet==2.1.2
 pytest-xdist==3.9.0
+# O pdfminer.six entrou em 18/12/2026 para ler o PDF do plano anual em Python puro (contato/plano_pdf.py), sem o poppler,
+# dentro da funcao Lambda do leitor. Licenca MIT, registro oficial PyPI, medido no PDF real: 580 de 580 linhas e prova cega
+# de 153 certas e 0 erradas. As tres seguintes sao o que ele puxa (versoes do pip show no venv do Mac no mesmo dia).
+pdfminer.six==20260107
+charset-normalizer==3.5.3
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12

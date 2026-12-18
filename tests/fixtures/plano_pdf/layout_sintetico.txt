@@ -1,0 +1,107 @@
+       2   Dados por Area Requisitante
+       3   Resumo do Plano
+                 Total Geral           8            100                  R$ 1.000,00                      100
+
+       6   Detalhamento do Plano
+       6.1. MATERIAL                                                                     (8 itens)
+
+           1              CADEIRAS                          CADEIRAS                         1              Unidade                              R$ 100,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Secretaria
+            Municipal de
+                            11/2026 CADEIRAS                      1         R$ 100,00              R$ 100,00 Nova      Média
+            Educação
+
+
+           2              MESAS                             MESAS                            1              Unidade                              R$ 50,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Secretaria
+            Municipal de    12/2026 MESAS                         1         R$ 50,00               R$ 50,00 Nova      Média
+            Saúde
+
+
+           3              ARMARIOS                          ARMARIOS                         1              Unidade                              R$ 50,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Autarquia
+            Municipal de
+                            13/2026 ARMARIOS                      1         R$ 50,00               R$ 50,00 Nova      Média
+            Trânsito e
+            Transportes
+
+
+           4              PAPEL                             PAPEL                            1              Unidade                              R$ 10,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Secretaria Geral14/2026 PAPEL                         1         R$ 10,00               R$ 10,00 Nova      Média
+
+
+           5              PAPEL                             PAPEL                            1              Unidade                              R$ 10,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Secretaria
+            Municipal de
+                            15/2026 PAPEL                         1         R$ 10,00               R$ 10,00 Nova      Média
+            Cultura
+
+
+           6              CANETAS                           CANETAS                          2              Unidade                              R$ 40,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Procuradoria-
+                            16/2026 CANETAS                       2         R$ 20,00               R$ 40,00 Nova      Média
+            Geral do Município
+
+
+           7              LAPIS                             LAPIS                            1              Unidade                              R$ 30,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Secretaria
+            Municipal de
+                            17/2026 LAPIS                         1         R$ 30,00               R$ 30,00 Nova      Média
+
+
+null
+       Nº PNCP        Produto                           Descrição                    Quantidade     Unidade de Medida      Valor Total Estimado
+
+            Unidade       Nº                                                                         Tipo de Grau de
+            Demandante DFD   Descrição                          Quantidade Valor Unitário          Valor Total Estimado   Contrat. Prioridade
+
+            Obras Públicas
+
+
+           8              TINTA                             TINTA                            1              Unidade                              R$ 20,00
+
+            Unidade       Nº                                                                         Tipo de Grau de
+                                  Descrição                          Quantidade Valor Unitário          Valor Total Estimado
+            Demandante DFD                                                                          Contrat. Prioridade
+
+            Secretaria
+            Municipal de
+                            18/2026 TINTA                         1         R$ 20,00               R$ 20,00 Nova      Média
+            Esportes
+
+

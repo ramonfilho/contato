@@ -26,3 +26,8 @@ typing-inspection==0.4.5
 typing_extensions==4.16.0
 boto3==1.43.127
 botocore==1.43.127
+pdfminer.six==20260107
+charset-normalizer==3.5.3
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
