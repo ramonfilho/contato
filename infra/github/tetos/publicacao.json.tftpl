@@ -12,43 +12,6 @@
       "Resource": "*"
     },
     {
-      "Sid": "BancoDoPiloto",
-      "Effect": "Allow",
-      "Action": ["rds:Describe*", "rds:ListTagsForResource"],
-      "Resource": "*"
-    },
-    {
-      "Sid": "CriaEMudaOBancoDoPiloto",
-      "Effect": "Allow",
-      "Action": ["rds:CreateDBInstance", "rds:ModifyDBInstance", "rds:AddTagsToResource"],
-      "Resource": [
-        "arn:aws:rds:${rc}:db:compras-piloto", "arn:aws:rds:${rc}:subgrp:default",
-        "arn:aws:rds:${rc}:pg:default.postgres16", "arn:aws:rds:${rc}:og:default:postgres-16"
-      ]
-    },
-    {
-      "Sid": "GrupoDeSegurancaDoBanco",
-      "Effect": "Allow",
-      "Action": [
-        "ec2:CreateSecurityGroup", "ec2:CreateTags", "ec2:AuthorizeSecurityGroupIngress",
-        "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress"
-      ],
-      "Resource": ["arn:aws:ec2:${rc}:security-group/*", "arn:aws:ec2:${rc}:vpc/*"]
-    },
-    {
-      "Sid": "SegredoDaSenhaGeridoPeloRDS",
-      "Effect": "Allow",
-      "Action": ["secretsmanager:CreateSecret", "secretsmanager:TagResource", "secretsmanager:DescribeSecret"],
-      "Resource": "arn:aws:secretsmanager:${rc}:secret:rds!db-*"
-    },
-    {
-      "Sid": "ChaveDoSegredoViaRDS",
-      "Effect": "Allow",
-      "Action": ["kms:DescribeKey", "kms:CreateGrant", "kms:GenerateDataKey", "kms:Decrypt"],
-      "Resource": "arn:aws:kms:${rc}:key/*",
-      "Condition": {"StringEquals": {"kms:ViaService": ["rds.us-east-1.amazonaws.com", "secretsmanager.us-east-1.amazonaws.com"]}}
-    },
-    {
       "Sid": "NuncaUsuarioNemChave",
       "Effect": "Deny",
       "Action": [

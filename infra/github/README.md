@@ -354,10 +354,3 @@ Duas coisas das seções de 12/12/2026 mudaram de estado. A variável `fluxo_tce
 Airflow (`CriaFluxoDoAirflow`) está aplicada: em 15/12/2026 a publicação do commit 4fa52f7 comparou a conta com esta
 pasta e o plano respondeu "No changes". Ligar a carga das 21:00 é uma PR que troca o padrão da variável para `true`,
 depois da prova descrita em `docs/runbook.md`, na seção "A fonte fechada".
-
-## O banco do piloto de compras (18/12/2026)
-
-A política `banco-do-piloto` e as cinco entradas novas do teto da publicação deixam a publicação criar e mudar uma
-instância RDS só, a `compras-piloto`, e o grupo de segurança dela, com a senha mestra gerida pelo RDS. Antes disso o teto
-vedava banco e rede por omissão. Como o teto só sobe pela mão do administrador, o `terraform apply` desta pasta roda
-no Mac, com o perfil `ramon-admin`, antes do merge da PR que cria o banco. Nada aqui deixa apagar a instância.
