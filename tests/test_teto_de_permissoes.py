@@ -21,12 +21,14 @@ CARGA = RAIZ / "carga_mapa" / "terraform"
 LIMITE_DA_AWS = 6144
 # Nomes entre aspas com dois-pontos que são chave de condição ou ação de confiança, e não ação de política.
 NAO_SAO_ACAO = {"iam:PolicyARN", "iam:PassedToService", "iam:PermissionsBoundary", "bedrock:InferenceProfileArn",
-                "servicequotas:service", "s3:prefix", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"}
+                "servicequotas:service", "s3:prefix", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity",
+                "kms:ViaService"}
 
 
 def teto(nome: str) -> dict:
     texto = (VINCULO / "tetos" / f"{nome}.json.tftpl").read_text(encoding="utf-8")
-    return json.loads(texto.replace("${conta}", "111122223333").replace("${rc}", "us-east-1:111122223333"))
+    texto = texto.replace("${conta}", "111122223333").replace("${rc}", "us-east-1:111122223333")
+    return json.loads(texto.replace("${regiao}", "us-east-1"))
 
 
 def lista(valor) -> list[str]:
@@ -54,12 +56,37 @@ def cabe(acao: str, padroes: list[str]) -> bool:
     return any(fnmatchcase(acao, padrao) for padrao in padroes)
 
 
+def negada_sem_condicao(documento: dict, acao: str, recurso: str) -> bool:
+    """Algum bloco Deny sem condição pega a ação nesse recurso (pelo Resource, ou por ficar fora do NotResource)."""
+    for bloco in documento["Statement"]:
+        if bloco["Effect"] != "Deny" or "Condition" in bloco or not cabe(acao, lista(bloco["Action"])):
+            continue
+        if "Resource" in bloco and cabe(recurso, lista(bloco["Resource"])):
+            return True
+        if "NotResource" in bloco and not cabe(recurso, lista(bloco["NotResource"])):
+            return True
+    return False
+
+
+def bloco_de_deny(documento: dict, chave: str, sufixo: str) -> dict:
+    """O bloco Deny cuja condição (chave) ou cujo NotResource termina com o sufixo dado."""
+    for bloco in documento["Statement"]:
+        if bloco["Effect"] != "Deny":
+            continue
+        condicao = bloco.get("Condition", {}).get("ArnNotEquals", {}).get(chave, "")
+        fora = bloco.get("NotResource", "")
+        if (chave and condicao.endswith(sufixo)) or (not chave and isinstance(fora, str) and fora.endswith(sufixo)):
+            return bloco
+    raise AssertionError(f"nenhum bloco Deny com {chave or 'NotResource'} terminando em {sufixo}")
+
+
 @pytest.mark.parametrize("nome", ["publicacao", "servicos", "agentes"])
 def test_cada_teto_e_json_valido_e_cabe_no_limite_da_aws(nome):
     documento = teto(nome)
     assert documento["Version"] == "2012-10-17"
     assert len(json.dumps(documento, separators=(",", ":"))) < LIMITE_DA_AWS - 200
-    nomes = [bloco["Sid"] for bloco in documento["Statement"]]
+    # O Sid é só um rótulo. O teto da publicação ficou sem ele em 18/12/2026, para caber o banco do piloto de compras.
+    nomes = [bloco["Sid"] for bloco in documento["Statement"] if "Sid" in bloco]
     assert len(nomes) == len(set(nomes)) and all(re.fullmatch(r"[A-Za-z0-9]+", sid) for sid in nomes)
 
 
@@ -87,23 +114,51 @@ def test_o_teto_da_publicacao_veda_usuario_chave_e_os_proprios_tetos():
     for acao in ("iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:DeleteRolePermissionsBoundary",
                  "iam:PutUserPermissionsBoundary", "iam:CreateOpenIDConnectProvider"):
         assert cabe(acao, negadas), acao
-    tetos = [bloco for bloco in documento["Statement"]
-             if bloco["Effect"] == "Deny" and bloco.get("Resource") == "arn:aws:iam::111122223333:policy/captacao-teto-*"]
-    assert tetos and "iam:CreatePolicyVersion" in tetos[0]["Action"]
-    # Faturamento, banco (RDS) e rede não estão na lista do que o teto libera, e por isso ficam vedados.
-    for acao in ("billing:GetBillingData", "ce:GetCostAndUsage", "rds:ModifyDBInstance",
-                 "ec2:AuthorizeSecurityGroupIngress", "organizations:LeaveOrganization"):
+    # Os tetos ficam fora da lista de políticas que o papel escreve (o NotResource do bloco das políticas do projeto),
+    # e por isso nenhuma escrita neles passa. Até 18/12/2026 um bloco a mais repetia esse veto só para captacao-teto-*.
+    for nome in ("da-publicacao", "dos-servicos", "dos-agentes"):
+        politica = f"arn:aws:iam::111122223333:policy/captacao-teto-{nome}"
+        for acao in ("iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicy",
+                     "iam:DeletePolicyVersion"):
+            assert negada_sem_condicao(documento, acao, politica), (acao, nome)
+    # O próprio papel não troca o teto, não ganha política escrita dentro dele nem política de fora do projeto.
+    proprio = "arn:aws:iam::111122223333:role/github-publica-captacao"
+    for acao in ("iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:PutRolePolicy",
+                 "iam:UpdateAssumeRolePolicy"):
+        assert negada_sem_condicao(documento, acao, proprio), acao
+    so_dele = [bloco for bloco in documento["Statement"] if bloco["Effect"] == "Deny" and bloco.get("Resource") == proprio
+               and "iam:AttachRolePolicy" in lista(bloco["Action"])]
+    assert so_dele and so_dele[0]["Condition"]["ArnNotLike"]["iam:PolicyARN"].endswith("policy/github-publica-captacao-*")
+    # Faturamento, rede, segredo, apagar banco e decifrar não estão na lista do que o teto libera, e ficam vedados.
+    for acao in ("billing:GetBillingData", "ce:GetCostAndUsage", "rds:DeleteDBInstance", "rds:DeleteDBSnapshot",
+                 "rds:ModifyDBCluster", "rds:RebootDBInstance", "ec2:AuthorizeSecurityGroupIngress",
+                 "secretsmanager:GetSecretValue", "kms:Decrypt", "organizations:LeaveOrganization"):
         assert not cabe(acao, liberadas(documento)), acao
 
 
+def test_o_teto_da_publicacao_so_cria_e_muda_o_banco_do_piloto():
+    """18/12/2026, opção B do Ramon: a publicação cria e muda a instância compras-piloto, e nenhuma outra."""
+    documento = teto("publicacao")
+    escrita = [bloco for bloco in documento["Statement"] if bloco["Effect"] == "Allow"
+               and any(acao.startswith("rds:") and not acao.startswith(("rds:Describe", "rds:List"))
+                       for acao in lista(bloco["Action"]))]
+    assert len(escrita) == 1
+    assert sorted(escrita[0]["Action"]) == ["rds:AddTagsToResource", "rds:CreateDBInstance", "rds:ModifyDBInstance"]
+    instancias = [recurso for recurso in lista(escrita[0]["Resource"]) if ":db:" in recurso]
+    assert instancias == ["arn:aws:rds:us-east-1:111122223333:db:compras-piloto"]
+    chave = [bloco for bloco in documento["Statement"]
+             if bloco["Effect"] == "Allow" and any(acao.startswith("kms:") for acao in lista(bloco["Action"]))]
+    assert len(chave) == 1 and sorted(chave[0]["Action"]) == ["kms:CreateGrant", "kms:DescribeKey"]
+    assert chave[0]["Condition"] == {"StringEquals": {"kms:ViaService": "rds.us-east-1.amazonaws.com"}}
+
+
 def test_politica_em_papel_e_em_usuario_so_passa_com_o_teto():
-    blocos = {bloco["Sid"]: bloco for bloco in teto("publicacao")["Statement"]}
-    papel = blocos["PapelComTeto"]
-    assert papel["Condition"]["ArnNotEquals"]["iam:PermissionsBoundary"].endswith("policy/captacao-teto-dos-servicos")
+    documento = teto("publicacao")
+    papel = bloco_de_deny(documento, "iam:PermissionsBoundary", "policy/captacao-teto-dos-servicos")
     assert {"iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"} <= set(papel["Action"])
-    usuario = blocos["UsuarioComTeto"]
-    assert usuario["Condition"]["ArnNotEquals"]["iam:PermissionsBoundary"].endswith("policy/captacao-teto-dos-agentes")
-    assert blocos["SoOUsuarioDosAgentes"]["NotResource"].endswith("user/agentes-captacao")
+    usuario = bloco_de_deny(documento, "iam:PermissionsBoundary", "policy/captacao-teto-dos-agentes")
+    assert {"iam:AttachUserPolicy", "iam:PutUserPolicy"} <= set(usuario["Action"])
+    assert {"iam:AttachUserPolicy", "iam:PutUserPolicy"} <= set(bloco_de_deny(documento, "", "user/agentes-captacao")["Action"])
 
 
 def test_o_teto_dos_servicos_e_o_dos_agentes_nao_escrevem_no_iam():
