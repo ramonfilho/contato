@@ -20,7 +20,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual       o painel do plano anual por secretaria (resumo, total por secretaria, filtros, tabela), com ?ano, secretaria, situacao,
                           vmin, vmax, q, ordem, dir, pagina
   GET  /plano-anual/<chave>  o detalhe de uma linha do plano, com as compras e contratos ligados (404 igual para o que não existe e para o que é de outra secretaria)
-  GET  /plano-anual/exportar  a tabela com o mesmo filtro e a mesma ordem da tela, em planilha (CSV)
+  GET  /plano-anual/exportar  a tabela com o mesmo filtro e a mesma ordem da tela, em planilha (CSV, ou XLSX com ?formato=xlsx), com o total por secretaria
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
   GET  /custo-ia          o relatório de custo de IA do setor central (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
@@ -49,6 +49,7 @@ from urllib.parse import parse_qs, unquote
 
 from contato import chamadas_de_ia, nuvem
 from contato import painel_do_plano as pp
+from contato import planilha_xlsx as xlsx
 from contato import tela_visual as visual
 
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
@@ -250,19 +251,62 @@ def _csv_seguro(texto: Any) -> str:
     return "'" + t if t[:1] in ("=", "+", "-", "@", "\t", "\r") else t
 
 
+COLUNAS_DA_PLANILHA = ["Objeto", "Secretaria", "Valor (R$)", "Situação", "Atrasada", "Data desejada", "Compra", "Contrato", "Link da compra"]
+COLUNAS_DOS_TOTAIS = ["Secretaria", "Itens", "Valor (R$)"] + [pp.SITUACOES[k][0] for k in pp.SITUACOES]
+
+
+def _linhas_do_painel(itens: list, central: bool) -> list[list]:
+    """As linhas da planilha: as mesmas da tela, na mesma ordem e com as mesmas colunas (a secretaria só para o setor central), mais o link da compra."""
+    saida = []
+    for i in itens:
+        linha = [_csv_seguro(i.objeto), _csv_seguro(i.secretaria), i.valor, i.situacao_rotulo, "Sim" if i.atrasada else "Não", i.data_prevista,
+                 _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.compras)),
+                 _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.contratos)),
+                 _csv_seguro(next((c["link"] for c in i.compras if c.get("link")), ""))]
+        saida.append(linha if central else linha[:1] + linha[2:])
+    return saida
+
+
+def _totais_do_painel(itens: list) -> list[list]:
+    """O total por secretaria das linhas dadas (as que passaram pelo filtro e pela regra de acesso) e, no fim, o total geral."""
+    grupos = pp.por_secretaria(itens)
+    saida = [[_csv_seguro(g["nome"]), g["itens"], g["valor"]] + [g["por_situacao"][k] for k in pp.SITUACOES] for g in grupos]
+    geral = pp.resumo(itens)
+    saida.append(["Total geral", geral["itens"], geral["valor"]] + [geral["por_situacao"][k] for k in pp.SITUACOES])
+    return saida
+
+
+def _br(n: Any) -> str:
+    return f"{Decimal(n):.2f}".replace(".", ",") if isinstance(n, Decimal) else str(n)
+
+
 def exportar(itens: list, central: bool) -> str:
-    """A planilha do painel: as mesmas linhas, na mesma ordem e com as mesmas colunas da tela, mais o link da compra."""
+    """A planilha do painel em CSV: as linhas, uma linha em branco e o total por secretaria."""
     saida = io.StringIO()
     escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    escritor.writerow(["Objeto"] + (["Secretaria"] if central else []) +
-                      ["Valor (R$)", "Situação", "Atrasada", "Data desejada", "Compra", "Contrato", "Link da compra"])
-    for i in itens:
-        escritor.writerow([_csv_seguro(i.objeto)] + ([_csv_seguro(i.secretaria)] if central else []) +
-                          [f"{i.valor:.2f}".replace(".", ","), i.situacao_rotulo, "Sim" if i.atrasada else "Não", visual.data_br(i.data_prevista),
-                           _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.compras)),
-                           _csv_seguro(" | ".join(pp.texto_da_ligacao(c) for c in i.contratos)),
-                           _csv_seguro(next((c["link"] for c in i.compras if c.get("link")), ""))])
+    cabecalho = COLUNAS_DA_PLANILHA if central else COLUNAS_DA_PLANILHA[:1] + COLUNAS_DA_PLANILHA[2:]
+    escritor.writerow(cabecalho)
+    for linha in _linhas_do_painel(itens, central):
+        escritor.writerow([visual.data_br(c) if isinstance(c, date) else _br(c) for c in linha])
+    escritor.writerow([])
+    escritor.writerow(["Total por secretaria"])
+    escritor.writerow(COLUNAS_DOS_TOTAIS)
+    for linha in _totais_do_painel(itens):
+        escritor.writerow([_br(c) for c in linha])
     return "\ufeff" + saida.getvalue()
+
+
+def exportar_xlsx(itens: list, central: bool) -> bytes:
+    """A mesma planilha em XLSX: a aba "Itens" com data e valor em formato de data e de número, e a aba "Totais" com o total por secretaria."""
+    formatos = [None, None, xlsx.MOEDA, None, None, xlsx.DATA, None, None, None]
+    larguras = [60, 38, 18, 24, 11, 15, 22, 22, 50]
+    cabecalho = COLUNAS_DA_PLANILHA
+    if not central:
+        formatos, larguras, cabecalho = formatos[:1] + formatos[2:], larguras[:1] + larguras[2:], cabecalho[:1] + cabecalho[2:]
+    itens_aba = {"nome": "Itens", "cabecalho": cabecalho, "linhas": _linhas_do_painel(itens, central), "formatos": formatos, "larguras": larguras}
+    totais_aba = {"nome": "Totais", "cabecalho": COLUNAS_DOS_TOTAIS, "linhas": _totais_do_painel(itens), "larguras": [44, 10, 20, 14, 22, 24, 12],
+                  "formatos": [None, xlsx.INTEIRO, xlsx.MOEDA] + [xlsx.INTEIRO] * len(pp.SITUACOES)}
+    return xlsx.escrever([itens_aba, totais_aba])
 
 
 def _data(texto: str):
@@ -420,6 +464,9 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     if len(partes) == 2 and partes[1] == "exportar":
         p = parametros_do_painel(consulta, cascata)
         linhas = _filtrar_do_painel(todos, p)
+        if consulta.get("formato") == "xlsx":
+            return {"statusCode": 200, "isBase64Encoded": True, "body": base64.b64encode(exportar_xlsx(linhas, central)).decode(),
+                    "headers": {**CABECALHOS, "content-type": xlsx.TIPO, "content-disposition": f'attachment; filename="plano-anual-{p["ano"]}.xlsx"'}}
         return _resposta(200, exportar(linhas, central), extra={"content-type": "text/csv; charset=utf-8",
                          "content-disposition": f'attachment; filename="plano-anual-{p["ano"]}.csv"'})
     if len(partes) == 2:

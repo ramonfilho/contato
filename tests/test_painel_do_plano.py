@@ -1,12 +1,16 @@
 """O painel do plano por secretaria e a planilha dele (itens 10 e 11 do cartão do sistema 1), sobre um banco de teste com dados
 inventados: três secretarias (Saúde, Educação e uma linha sem secretaria), ligações certas e em dúvida de regras diferentes, e dois
 usuários (o setor central e a Saúde). Nenhuma chamada de modelo, de internet nem de relógio: o dia de hoje é um argumento."""
+import base64
+import io
 import json
+import zipfile
+from datetime import date
 
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import busca_do_piloto, db, painel_do_plano as pp
+from contato import busca_do_piloto, db, painel_do_plano as pp, planilha_xlsx
 from contato import tela_do_piloto as tela
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_busca_e_custo_do_piloto import AGORA, ORGAO, SAUDE, EDUCACAO, _compra, _contrato, _plano
@@ -151,7 +155,15 @@ def test_a_busca_leva_ao_detalhe_do_plano(fonte):
 def _csv(fonte, sessao, consulta=""):
     r = consultar(fonte, "/plano-anual/exportar", consulta, sessao)
     assert r["statusCode"] == 200 and r["headers"]["content-type"].startswith("text/csv")
-    return r["body"].lstrip("\ufeff").strip().split("\r\n")
+    return r["body"].lstrip("\ufeff").split("\r\n\r\n")[0].split("\r\n")
+
+
+def _totais_do_csv(fonte, sessao, consulta=""):
+    """O bloco "Total por secretaria" do fim do CSV: o cabeçalho, uma linha por secretaria e o total geral."""
+    corpo = consultar(fonte, "/plano-anual/exportar", consulta, sessao)["body"]
+    bloco = corpo.split("\r\n\r\n")[1].strip().split("\r\n")
+    assert bloco[0] == "Total por secretaria"
+    return [l.split(";") for l in bloco[2:]]
 
 
 def test_planilha_respeita_o_filtro_da_tela_e_a_regra_de_secretaria(fonte):
@@ -220,3 +232,48 @@ def test_o_custo_de_ia_diz_uma_chamada_no_singular(con, fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     corpo = consultar(fonte, "/custo-ia", "", central)["body"]
     assert "1 chamada<" in corpo and "1 chamadas" not in corpo
+
+
+def test_csv_traz_o_total_por_secretaria_do_filtro_e_so_o_que_a_secretaria_ve(fonte):
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
+    c = _totais_do_csv(fonte, central, "ano=2026")
+    assert [l[0] for l in c] == ["Secretaria Municipal de Educação", "Secretaria Municipal de Saúde", "Sem secretaria", "Total geral"]
+    assert c[-1][1:3] == ["7", "1548000,00"] and c[0][1:] == ["1", "500000,00", "0", "1", "0", "0"]
+    assert c[1][1:] == ["5", "1038000,00", "1", "1", "3", "2"]  # contrato, compra, sem compra, atrasada
+    filtrado = _totais_do_csv(fonte, central, "ano=2026&situacao=atrasada")
+    assert filtrado[-1][1] == "3" and [l[0] for l in filtrado] == ["Secretaria Municipal de Saúde", "Sem secretaria", "Total geral"]
+    da_saude = _totais_do_csv(fonte, saude, "ano=2026&secretaria=educacao")
+    assert [l[0] for l in da_saude] == ["Secretaria Municipal de Saúde", "Total geral"] and da_saude[-1][1] == "5"
+
+
+def _xlsx(fonte, sessao, consulta=""):
+    r = consultar(fonte, "/plano-anual/exportar", (consulta + "&" if consulta else "") + "formato=xlsx", sessao)
+    assert r["statusCode"] == 200 and r["isBase64Encoded"] and r["headers"]["content-type"] == planilha_xlsx.TIPO
+    assert r["headers"]["content-disposition"].endswith('.xlsx"')
+    return zipfile.ZipFile(io.BytesIO(base64.b64decode(r["body"])))
+
+
+def test_xlsx_tem_cabecalho_fixo_datas_e_valores_em_formato_proprio_e_totais_em_aba_propria(con, fonte):
+    with db.escrever(con):
+        _linha(con, 30, "=HYPERLINK(\"http://x.invalid\")", 1000, "saude", SAUDE, "2026-08-01")
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    z = _xlsx(fonte, central, "ano=2026")
+    assert z.testzip() is None
+    assert 'name="Itens"' in z.read("xl/workbook.xml").decode() and 'name="Totais"' in z.read("xl/workbook.xml").decode()
+    itens = z.read("xl/worksheets/sheet1.xml").decode()
+    assert 'state="frozen"' in itens and 'ySplit="1"' in itens
+    assert "<f>" not in itens and "'=HYPERLINK" in itens and ">=HYPERLINK" not in itens   # texto em linha, com a mesma aspa do CSV
+    assert "Medicamentos da atenção básica" in itens and "Situação" in itens
+    assert 'formatCode="dd/mm/yyyy"' in z.read("xl/styles.xml").decode()
+    assert f'<v>{(date(2026, 3, 10) - date(1899, 12, 30)).days}</v>' in itens   # a data é número de série, não texto
+    assert "<v>900000.00</v>" in itens
+    totais = z.read("xl/worksheets/sheet2.xml").decode()
+    assert "Total geral" in totais and "Secretaria Municipal de Saúde" in totais and 'state="frozen"' in totais
+    da_saude = _xlsx(fonte, _entrar_saude(fonte)).read("xl/worksheets/sheet1.xml").decode()
+    assert "Secretaria Municipal de Educação" not in da_saude and "Merenda" not in da_saude
+    assert "Merenda" not in _xlsx(fonte, _entrar_saude(fonte)).read("xl/worksheets/sheet2.xml").decode()
+
+
+def _entrar_saude(fonte):
+    return entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)[1]

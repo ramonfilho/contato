@@ -242,3 +242,18 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 .ligacao .prova{font-size:14px;font-style:italic;overflow-wrap:anywhere}
 .ligacao a,.bloco a{color:var(--bring-primary)}
 @media(max-width:640px){.item .data a{overflow-wrap:anywhere}}
+.exportacoes{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:640px){
+  .tabela-secretarias .responsive{overflow:visible;border:0}
+  .tabela-secretarias thead{position:absolute;width:1px;height:1px;overflow:hidden}
+  .tabela-secretarias table,.tabela-secretarias tbody{display:block}
+  .tabela-secretarias tr{display:block;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+  .tabela-secretarias td{display:flex;justify-content:space-between;gap:12px;border-top:0;padding:4px 0;text-align:right}
+  .tabela-secretarias td.objeto{display:block;min-width:0;text-align:left;font-size:15px;padding-bottom:6px}
+  .tabela-secretarias td[data-rotulo]::before{content:attr(data-rotulo);color:var(--bring-muted);text-align:left}
+}
+@media(max-width:640px){
+  .barra-tabela{flex-wrap:wrap;gap:10px}
+  .exportacoes{width:100%}
+  .exportacoes .exportar{flex:1 1 auto;justify-content:center;white-space:normal;text-align:center}
+}

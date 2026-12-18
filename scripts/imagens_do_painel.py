@@ -160,6 +160,10 @@ def main(saida: Path) -> None:
 
             def sem_rolagem(pg, rotulo):
                 achados[f"sem_rolagem_lateral:{rotulo}"] = pg.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+                if not achados[f"sem_rolagem_lateral:{rotulo}"]:   # diz quem passa da borda
+                    achados[f"passa_da_borda:{rotulo}"] = pg.evaluate(
+                        "[...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1)"
+                        ".slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right))")
 
             for rotulo, (largura, altura), email in (("pc", (1440, 900), "central@exemplo.invalid"), ("celular", (390, 844), "central@exemplo.invalid"),
                                                      ("celular320", (320, 640), "central@exemplo.invalid")):
@@ -183,7 +187,15 @@ def main(saida: Path) -> None:
                     with pg.expect_download() as d:
                         pg.click("a.exportar")
                     (saida / "planilha_atrasadas.csv").write_bytes(Path(d.value.path()).read_bytes())
-                    achados["linhas_da_planilha_atrasadas"] = len((saida / "planilha_atrasadas.csv").read_text(encoding="utf-8-sig").strip().splitlines()) - 1
+                    achados["linhas_da_planilha_atrasadas"] = len((saida / "planilha_atrasadas.csv").read_text(encoding="utf-8-sig").split("\n\n")[0].splitlines()) - 1
+                    with pg.expect_download() as d:
+                        pg.click("a.exportar >> nth=1")
+                    (saida / "planilha_atrasadas.xlsx").write_bytes(Path(d.value.path()).read_bytes())
+                    pg.goto(f"{RAIZ}/plano-anual?ano=2026")
+                    with pg.expect_download() as d:
+                        pg.click("a.exportar >> nth=1")
+                    (saida / "planilha_2026.xlsx").write_bytes(Path(d.value.path()).read_bytes())
+                    pg.goto(f"{RAIZ}/plano-anual?ano=2026&situacao=atrasada")
                     achados["itens_na_tela_atrasadas"] = pg.inner_text(".contagem").strip()
                 ctx.close()
             ctx, pg, erros = nova(1440, 900)
@@ -192,6 +204,9 @@ def main(saida: Path) -> None:
             with pg.expect_download() as d:
                 pg.click("a.exportar")
             texto = Path(d.value.path()).read_text(encoding="utf-8-sig")
+            with pg.expect_download() as d:
+                pg.click("a.exportar >> nth=1")
+            (saida / "planilha_saude.xlsx").write_bytes(Path(d.value.path()).read_bytes())
             achados["planilha_da_saude_sem_coluna_secretaria"] = texto.splitlines()[0].startswith("Objeto;Valor")
             ctx.close()
             ctx, pg, erros = nova(390, 844)

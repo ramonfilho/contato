@@ -223,9 +223,9 @@ def tabela_por_secretaria(grupos: list[dict], p: dict, base: str) -> str:
     linhas = []
     for g in grupos:
         alvo = f'{_e(base)}/plano-anual{_e(consulta(p, secretaria=g["slug"], pagina="", ordem="", dir=""))}'
-        linhas.append(f'<tr><td class="objeto"><a href="{alvo}">{_e(g["nome"])}</a></td><td class="num">{numero_br(g["itens"])}</td>'
-                      f'<td class="num">{reais(g["valor"])}</td>'
-                      + "".join(f'<td class="num">{numero_br(g["por_situacao"][k])}</td>' for k in pp.SITUACOES) + "</tr>")
+        linhas.append(f'<tr><td class="objeto"><a href="{alvo}">{_e(g["nome"])}</a></td><td class="num" data-rotulo="Itens">{numero_br(g["itens"])}</td>'
+                      f'<td class="num" data-rotulo="Valor (R$)">{reais(g["valor"])}</td>'
+                      + "".join(f'<td class="num" data-rotulo="{_e(pp.SITUACOES[k][0])}">{numero_br(g["por_situacao"][k])}</td>' for k in pp.SITUACOES) + "</tr>")
     return ('<section class="area-tabela por-secretaria" aria-labelledby="h-sec"><div class="barra-tabela"><h2 id="h-sec">Por secretaria</h2></div>'
             '<div class="br-table tabela-secretarias"><div class="responsive" tabindex="0" role="region" aria-label="Total por secretaria">'
             f'<table><caption>Total do plano anual por secretaria</caption><thead>{cab}</thead><tbody>{"".join(linhas)}</tbody></table></div></div></section>')
@@ -351,8 +351,12 @@ def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: 
         area = tabela(pagina_itens, p, base, central) + paginacao(total, p["pagina"], p, base)
     exportar = ""
     if filtrados and not erro:
-        exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/plano-anual/exportar{_e(consulta(p, pagina="", ordem=p.get("ordem", ""), dir=p.get("dir", "")))}"'
-                    f' data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas." download>{icone("download")}Exportar para planilha</a>')
+        filtro = consulta(p, pagina="", ordem=p.get("ordem", ""), dir=p.get("dir", ""))
+        xlsx = filtro + ("&" if filtro else "?") + "formato=xlsx"
+        exportar = (f'<span class="exportacoes"><a class="br-button secondary small exportar" href="{_e(base)}/plano-anual/exportar{_e(filtro)}"'
+                    f' data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas." download>{icone("download")}Exportar para planilha (CSV)</a>'
+                    f'<a class="br-button secondary small exportar" href="{_e(base)}/plano-anual/exportar{_e(xlsx)}"'
+                    f' data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas." download>{icone("download")}Exportar em XLSX</a></span>')
     corpo = ('<div class="titulo-pagina"><h1>Plano anual de contratações</h1>'
              f'<span class="ano-selo">{p["ano"]}</span></div>\n'
              + (cartoes_de_resumo(r, central) if not erro else "") + "\n"

@@ -124,7 +124,7 @@ def test_painel_filtra_ordena_pagina_e_exporta(fonte):
     assert lixo["statusCode"] == 200 and "1 a 25 de 580" in lixo["body"]
     csv_r = tela.tratar({**pedido("/plano-anual/exportar", sessao=central), "rawQueryString": "situacao=atrasada"}, fonte, SEGREDO, BASE, plano=EX)
     assert csv_r["headers"]["content-type"].startswith("text/csv") and "attachment" in csv_r["headers"]["content-disposition"]
-    assert len(csv_r["body"].strip().split("\r\n")) == 1 + pp.resumo(pp.filtrar(EX.itens(CASCATA_TODAS), ano=2026, situacao="atrasada"))["itens"]
+    assert len(csv_r["body"].split("\r\n\r\n")[0].split("\r\n")) == 1 + pp.resumo(pp.filtrar(EX.itens(CASCATA_TODAS), ano=2026, situacao="atrasada"))["itens"]
 
 
 def test_detalhe_traz_a_fonte_e_a_busca_acha_pelo_objeto(fonte):
