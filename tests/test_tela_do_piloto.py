@@ -1,6 +1,7 @@
 """A tela do piloto (contato/tela_do_piloto.py) sobre um banco de teste: login, sessão, cascata e o que cada usuário vê.
 Os usuários e as senhas são fictícios."""
 import base64
+import dataclasses
 import re
 from urllib.parse import urlencode
 
@@ -9,6 +10,7 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import db
 from contato import tela_do_piloto as tela
+from contato import painel_do_plano as pp
 from contato import tela_exemplo as exemplo
 from contato.lambdas import compras_banco
 
@@ -16,6 +18,13 @@ BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
 CHAVE_CENTRAL = "central-teste-0001"
 CHAVE_SAUDE = "saude-teste-0002"
+class _PlanoComAtraso(exemplo.Plano):
+    """A fonte de ensaio de uma prefeitura que liga a chave avisa_atraso_do_plano."""
+    avisa_atraso = True
+
+
+EX_COM_ATRASO = _PlanoComAtraso()
+EX = exemplo.Plano()  # a fonte de ensaio, sem banco: os testes de layout e de acesso usam ela, e tests/test_painel_do_plano.py usa o banco
 CASCATA_TODAS = [{"slug": c["slug"], "nome": c["nome"]} for c in acesso.carregar_cadastro()["secretarias"]]
 
 
@@ -50,8 +59,8 @@ def pedido(rota, metodo="GET", corpo=None, sessao=None, base64_=False):
     return evento
 
 
-def tratar(fonte, *args, **kw):
-    return tela.tratar(pedido(*args, **kw), fonte, SEGREDO, BASE)
+def tratar(fonte, *args, plano=None, **kw):
+    return tela.tratar(pedido(*args, **kw), fonte, SEGREDO, BASE, plano=plano)
 
 
 def consultar(fonte, rota, consulta, sessao=None):
@@ -89,49 +98,49 @@ def test_login_certo_abre_sessao_so_https_e_mostra_a_cascata(fonte):
 def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    do_central = tratar(fonte, "/plano-anual", sessao=central)["body"]
+    do_central = tratar(fonte, "/plano-anual", sessao=central, plano=EX)["body"]
     assert "580</p>" in do_central and "Secretaria Municipal de Educação" in do_central and "Transcon" in do_central
     assert "Secretaria Municipal de Educação" in tratar(fonte, "/", sessao=central)["body"]
-    da_saude = tratar(fonte, "/plano-anual", sessao=saude)["body"]
+    da_saude = tratar(fonte, "/plano-anual", sessao=saude, plano=EX)["body"]
     assert "160</p>" in da_saude and "Educação" not in da_saude and "Transcon" not in da_saude
     assert "<select id=\"f-sec\" name=\"secretaria\" disabled>" in da_saude  # filtro travado
     # nenhum parametro da URL escolhe a secretaria de quem é de secretaria
-    r = tela.tratar({**pedido("/plano-anual", sessao=saude), "rawQueryString": "secretaria=educacao"}, fonte, SEGREDO, BASE)
+    r = tela.tratar({**pedido("/plano-anual", sessao=saude), "rawQueryString": "secretaria=educacao"}, fonte, SEGREDO, BASE, plano=EX)
     assert "Educação" not in r["body"] and "160</p>" in r["body"]
     # o item de outra secretaria dá o mesmo 404 do item que não existe, no detalhe, na busca e na exportação
     do_educacao = next(i for i in exemplo.itens_de_exemplo(CASCATA_TODAS) if i.secretaria_slug == "educacao")
-    r404 = tratar(fonte, f"/plano-anual/{do_educacao.id}", sessao=saude)
-    inexistente = tratar(fonte, "/plano-anual/99999", sessao=saude)
+    r404 = tratar(fonte, f"/plano-anual/{do_educacao.id}", sessao=saude, plano=EX)
+    inexistente = tratar(fonte, "/plano-anual/99999", sessao=saude, plano=EX)
     assert r404["statusCode"] == inexistente["statusCode"] == 404 and r404["body"] == inexistente["body"]
     assert "Educação" not in consultar(fonte, "/busca", "q=" + do_educacao.objeto.split(",")[0].replace(" ", "+"), saude)["body"]
-    assert "Educação" not in tratar(fonte, "/plano-anual/exportar", sessao=saude)["body"]
+    assert "Educação" not in tratar(fonte, "/plano-anual/exportar", sessao=saude, plano=EX)["body"]
 
 
 def test_painel_filtra_ordena_pagina_e_exporta(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    pagina2 = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=2&ordem=valor&dir=desc"}, fonte, SEGREDO, BASE)["body"]
+    pagina2 = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=2&ordem=valor&dir=desc"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "26 a 50 de 580" in pagina2 and 'aria-sort="descending"' in pagina2
-    atrasadas = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "situacao=atrasada&vmin=1.000,00"}, fonte, SEGREDO, BASE)["body"]
-    assert "Atrasada" in atrasadas and "Concluída</span></span></td>" not in atrasadas
-    vazio = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "q=zzzz"}, fonte, SEGREDO, BASE)["body"]
+    atrasadas = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "situacao=atrasada&vmin=1.000,00"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
+    assert "Atrasada" in atrasadas and 'situacoes-da-linha"><span class="br-tag sit ok' not in atrasadas
+    vazio = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "q=zzzz"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "Nada encontrado com esses filtros." in vazio and "Limpar filtros" in vazio
-    sem_ano = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "ano=2027"}, fonte, SEGREDO, BASE)["body"]
+    sem_ano = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "ano=2027"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)["body"]
     assert "Nenhum item neste ano ainda." in sem_ano
-    lixo = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=abc&ano=x&vmin=%3Cb%3E&ordem=drop"}, fonte, SEGREDO, BASE)
+    lixo = tela.tratar({**pedido("/plano-anual", sessao=central), "rawQueryString": "pagina=abc&ano=x&vmin=%3Cb%3E&ordem=drop"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)
     assert lixo["statusCode"] == 200 and "1 a 25 de 580" in lixo["body"]
-    csv_r = tela.tratar({**pedido("/plano-anual/exportar", sessao=central), "rawQueryString": "situacao=atrasada"}, fonte, SEGREDO, BASE)
+    csv_r = tela.tratar({**pedido("/plano-anual/exportar", sessao=central), "rawQueryString": "situacao=atrasada"}, fonte, SEGREDO, BASE, plano=EX_COM_ATRASO)
     assert csv_r["headers"]["content-type"].startswith("text/csv") and "attachment" in csv_r["headers"]["content-disposition"]
-    assert len(csv_r["body"].strip().split("\r\n")) == 1 + exemplo.resumo(exemplo.filtrar(exemplo.itens_de_exemplo(CASCATA_TODAS), ano=2026, situacao="atrasada"))["itens"]
+    assert len(csv_r["body"].split("\r\n\r\n")[0].split("\r\n")) == 1 + pp.resumo(pp.filtrar(EX_COM_ATRASO.itens(CASCATA_TODAS), ano=2026, situacao="atrasada"))["itens"]
 
 
 def test_detalhe_traz_a_fonte_e_a_busca_acha_pelo_objeto(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    d = tratar(fonte, "/plano-anual/1", sessao=central)["body"]
-    assert "Resumo" in d and "Origem" in d and "Histórico" in d and 'rel="noopener"' in d and "Voltar ao painel" in d
-    b = consultar(fonte, "/busca", "q=medicamentos", central)["body"]
-    assert "resultado(s) em Plano anual" in b
+    d = tratar(fonte, "/plano-anual/1", sessao=central, plano=EX)["body"]
+    assert "Resumo" in d and "Origem" in d and "Histórico" in d and "Compras e contratos ligados" in d and "Voltar ao painel" in d
+    # a busca lê o banco do piloto (tests/test_busca_e_custo_do_piloto.py cobre o conteúdo): num banco sem dados não acha nada
+    assert "Nada encontrado." in consultar(fonte, "/busca", "q=medicamentos", central)["body"]
     assert "Nada encontrado." in consultar(fonte, "/busca", "q=zzzz", central)["body"]
-    assert tratar(fonte, "/plano-anual/abc-1", sessao=central)["statusCode"] == 404
+    assert tratar(fonte, "/plano-anual/abc-1", sessao=central, plano=EX)["statusCode"] == 404
 
 
 def test_estaticos_saem_sem_login_e_so_os_da_lista(fonte):
@@ -155,24 +164,16 @@ def test_fonte_do_plano_fora_do_ar_mostra_o_aviso_com_tentar_de_novo(fonte):
     assert r["statusCode"] == 502 and "Tentar de novo" in r["body"] and "segredo-no-erro" not in r["body"]
 
 
-def test_custo_de_ia_so_para_o_central_com_total_igual_a_soma_e_planilha(fonte):
+def test_custo_de_ia_so_para_o_central_e_sem_chamadas_diz_que_nao_ha_registro(fonte):
+    # o relatório lê chamada_de_ia: o conteúdo, o total e a planilha estão em tests/test_busca_e_custo_do_piloto.py
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
     r = tratar(fonte, "/custo-ia", sessao=central)
-    assert r["statusCode"] == 200 and "Total do período" in r["body"] and "Exportar para planilha" in r["body"]
-    assert 'href="/prefeituras/compras/custo-ia"' in r["body"] and "graficos" not in r["body"]
+    assert r["statusCode"] == 200 and "Ainda não há chamadas de IA registradas." in r["body"] and "graficos" not in r["body"]
+    assert 'href="/prefeituras/compras/custo-ia"' in r["body"]
     for rota in ("/custo-ia", "/custo-ia/exportar"):
         assert tratar(fonte, rota, sessao=saude)["statusCode"] == 404
     assert 'href="/prefeituras/compras/custo-ia"' not in tratar(fonte, "/plano-anual", sessao=saude)["body"]
-    planilha = tratar(fonte, "/custo-ia/exportar", sessao=central)
-    assert planilha["headers"]["content-type"].startswith("text/csv")
-    linhas = planilha["body"].strip().split("\r\n")
-    chamadas = exemplo.chamadas_de_exemplo()
-    assert len(linhas) == len(chamadas) + 2
-    assert linhas[-1].split(";")[4] == f"{sum(c.usd for c in chamadas):.2f}".replace(".", ",")
-    assert linhas[-1].split(";")[5] == f"{sum(c.brl for c in chamadas):.2f}".replace(".", ",")
-    vazio = consultar(fonte, "/custo-ia", "de=2030-01-01", central)["body"]
-    assert "Nada encontrado com esses filtros." in vazio
 
 
 def test_celula_de_planilha_nao_vira_formula():
@@ -222,17 +223,17 @@ def test_corpo_em_base64_e_metodo_nao_aceito(fonte):
 
 def test_texto_da_tela_escapa_html_e_nao_traz_palavra_proibida(fonte, con):
     _, sessao = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    item = exemplo.itens_de_exemplo(CASCATA_TODAS)[0]
+    item = EX.itens(CASCATA_TODAS)[0]
 
     class Hostil:
         def itens(self, secretarias):
-            return [exemplo.Item(**{**item.__dict__, "objeto": "<script>alert(1)</script>", "secretaria": secretarias[0]["nome"],
-                                    "secretaria_slug": secretarias[0]["slug"]})]
+            return [dataclasses.replace(item, objeto="<script>alert(1)</script>", secretaria=secretarias[0]["nome"],
+                                        secretaria_slug=secretarias[0]["slug"])]
 
     corpo = tela.tratar(pedido("/plano-anual", sessao=sessao), fonte, SEGREDO, BASE, plano=Hostil())["body"]
     assert "<script>" not in corpo and "&lt;script&gt;" in corpo
     paginas = [tratar(fonte, "/entrar")["body"], tratar(fonte, "/", sessao=sessao)["body"], corpo,
-               tratar(fonte, "/nada", sessao=sessao)["body"], tratar(fonte, "/plano-anual/1", sessao=sessao)["body"]]
+               tratar(fonte, "/nada", sessao=sessao)["body"], tratar(fonte, "/plano-anual/1", sessao=sessao, plano=EX)["body"]]
     for texto in paginas:
         baixo = texto.lower()
         for proibida in ("chatbot", "ainda não", "ainda nao", "não existe", "não garant", "em breve"):

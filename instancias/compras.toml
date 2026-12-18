@@ -14,6 +14,10 @@ palavras_barradas = []
 [cliente]
 nome = "Contagem"
 ibge = "3118601"
+# O aviso de atraso do plano anual (a marca "Atrasada", o cartão, o filtro e a coluna da planilha). Contagem fica desligado: a data
+# do plano foi preenchida por formalidade (Ramon, 18/12/2026). O código fica pronto para a prefeitura que segue o plano à risca,
+# e o cliente sem esta chave vale desligado.
+avisa_atraso_do_plano = false
 cnpjs = [
     "18715508000131",  # MUNICIPIO DE CONTAGEM
     "18715508000212",  # MUNICIPIO DE CONTAGEM

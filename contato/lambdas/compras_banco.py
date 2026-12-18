@@ -32,6 +32,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
    (contato/banco_do_piloto.py, gravar_plano). compras_do_orgao.estado recebe cnpj, ano e ciclo e devolve onde a leitura parou em
    cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
+9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q, e devolve o que bate com o texto no plano anual, nas compras
+   publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -42,6 +44,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
+9.2- painel.plano e painel.detalhe (itens 10 e 11 do cartão do sistema 1): recebem usuario_id (e, em teste, hoje) e devolvem as linhas do plano
+   anual que esse usuário pode ver, com a situação (contrato, compra, dúvida ou sem compra encontrada), a marca de atraso (só quando [cliente] avisa_atraso_do_plano de instancias/compras.toml é true, e Contagem fica com false) e as compras e
+   contratos ligados, ou uma linha com cada ligação e a prova dela (contato/painel_do_plano.py). Só leitura, e o mesmo corte por secretaria da busca.
 12- as três da ligação pela prova (pacote 3 do item 9, migração 0010). ligacao_pela_prova.ligar recebe cnpj (14 dígitos) e liga as linhas
    do plano do órgão às compras que o edital cita e aos contratos que trazem a chave da compra, só com prova escrita
    (contato/ligacao_pela_prova.py). Lê o banco, grava sem DELETE (a ligação que a prova não sustenta mais fica com vigente = falso)
@@ -60,13 +65,14 @@ from collections.abc import Callable
 
 import datetime as dt
 
-from contato import (acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
-                     ligacao_pela_prova, secretaria_do_plano)
+from contato import (acesso_do_piloto, banco_do_piloto, busca_do_piloto, chamadas_de_ia, compras_contratos, config, db,
+                     documentos_da_compra, ligacao_pela_prova, painel_do_plano, secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar",
+             "painel.plano", "painel.detalhe",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -327,9 +333,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("chamadas_de_ia.ler recebe so o campo run_id")
         return chamadas_de_ia.ler(con, argumentos["run_id"])
     if op == "chamadas_de_ia.relatorio":
-        if not set(argumentos) <= {"desde", "ate"}:
-            raise EventoInvalido("chamadas_de_ia.relatorio recebe so os campos desde e ate, os dois opcionais")
-        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"))
+        if not set(argumentos) <= {"desde", "ate", "passo", "tipo", "modelo"}:
+            raise EventoInvalido("chamadas_de_ia.relatorio recebe so desde, ate, passo, tipo e modelo, todos opcionais")
+        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"),
+                                        argumentos.get("tipo"), argumentos.get("modelo"))
     if op == "acesso.entrar":
         if set(argumentos) != {"email", "chave"}:
             raise EventoInvalido("acesso.entrar recebe so email e chave")
@@ -348,6 +355,21 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")
         return acesso_do_piloto.processos(con, argumentos["usuario_id"], argumentos["sistema"])
+    if op == "busca.buscar":
+        if set(argumentos) != {"usuario_id", "q"}:
+            raise EventoInvalido("busca.buscar recebe so usuario_id e q")
+        try:
+            return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"])
+        except busca_do_piloto.TermoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "painel.plano":
+        if not set(argumentos) <= {"usuario_id", "hoje"} or "usuario_id" not in argumentos:
+            raise EventoInvalido("painel.plano recebe usuario_id e, se quiser, hoje")
+        return painel_do_plano.ler(con, argumentos["usuario_id"], argumentos.get("hoje"), _avisa_atraso())
+    if op == "painel.detalhe":
+        if not set(argumentos) <= {"usuario_id", "chave", "hoje"} or not {"usuario_id", "chave"} <= set(argumentos):
+            raise EventoInvalido("painel.detalhe recebe usuario_id, chave e, se quiser, hoje")
+        return painel_do_plano.detalhe(con, argumentos["usuario_id"], argumentos["chave"], argumentos.get("hoje"), _avisa_atraso())
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
@@ -385,6 +407,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         _sem_argumentos(op, argumentos)
         return rotinas(con)
     raise EventoInvalido(f"operacao sem executor: {op}")
+
+
+def _avisa_atraso() -> bool:
+    """A chave avisa_atraso_do_plano de [cliente] em instancias/compras.toml (contato/painel_do_plano.py). Ausente, vale desligado."""
+    return painel_do_plano.avisa_atraso(config.carregar(INSTANCIA))
 
 
 def _abrir(instancia: str) -> db.Conexao:
