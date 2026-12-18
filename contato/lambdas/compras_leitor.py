@@ -5,7 +5,9 @@ Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.l
 mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
 lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é
 {"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. A leitura dos documentos das compras (pacote 1 do item 9) é {"op": "compras.documentos"}.
-O que acontece: esta função não tem rede privada, banco nem segredo. Lê o portal (contato/compras_leitor.py) e grava
+O que acontece: esta função não tem rede privada, banco nem segredo. Pede ao banco do piloto a lista de órgãos do cliente (tabela
+orgao_do_cliente) no começo de cada chamada, e na leitura do município grava também as compras de órgão fora da lista e, no
+fim, pede a classificação (inclui sozinha o órgão municipal do Poder Executivo, manda o resto à lista de dúvida). Lê o portal (contato/compras_leitor.py) e grava
 chamando a carga-mapa-compras-banco, a única que abre o banco do piloto. O papel dela só pode chamar essa função.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
@@ -30,6 +32,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
         prazo = compras_leitor.Prazo(restante() / 1000 if callable(restante) else compras_leitor.TEMPO_PADRAO_S)
         pedir = compras_leitor.pedir_ao_piloto(cliente["funcao_do_banco"])
+        cliente = compras_leitor.com_orgaos_do_banco(cliente, pedir)  # a lista de órgãos mora no banco do piloto
         try:
             resultado = compras_leitor.rodar(op, argumentos, cliente, pedir, prazo=prazo)
         except ValueError as erro:

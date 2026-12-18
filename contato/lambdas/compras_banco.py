@@ -42,19 +42,26 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
+13- os quatro dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
+   devolve os CNPJs que a leitura das compras, a dos planos e a cópia dos contratos usam. classificar recebe ciclo (AAAA-MM-DD), olha
+   as compras de órgão fora da lista que a leitura guardou, inclui o municipal do Poder Executivo e põe o resto em dúvida. duvidas
+   (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
+   situacao (incluido ou excecao), motivo e dia, e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
+   também de_fora: as compras da página que são de órgão fora da lista.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Callable
 
 import datetime as dt
 
 from contato import (acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
-                     secretaria_do_plano)
+                     orgaos_do_cliente, secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -63,6 +70,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -183,9 +191,15 @@ def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
 
 def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
     campos = {"cnpj", "inicio", "fim", "ciclo", "modalidade", "pagina", "total_paginas", "total_na_fonte", "recebidos_ate_aqui", "linhas"}
-    # cnpjs e opcional: na leitura do municipio inteiro, cnpj e a chave "ibge:<codigo>" e cnpjs sao os orgaos do cliente
-    if not campos <= set(argumentos) <= campos | {"cnpjs"}:
-        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)) + " e, se quiser, cnpjs")
+    # cnpjs e opcional: na leitura do municipio inteiro, cnpj e a chave "ibge:<codigo>" e cnpjs sao os orgaos do cliente.
+    # de_fora tambem: as compras da pagina que sao de orgao fora da lista, para a rotina da noite achar o orgao que faltava.
+    if not campos <= set(argumentos) <= campos | {"cnpjs", "de_fora"}:
+        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)) + " e, se quiser, cnpjs e de_fora")
+    de_fora = argumentos.get("de_fora")
+    if de_fora is not None and (not isinstance(de_fora, list) or not all(
+            isinstance(c, dict) and set(c) == set(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA) and isinstance(c["chave_origem"], str)
+            and isinstance(c["cnpj_orgao"], str) and re.fullmatch(r"[0-9]{14}", c["cnpj_orgao"]) for c in de_fora)):
+        raise EventoInvalido("de_fora tem de ser uma lista de compras com " + ", ".join(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA))
     cnpjs = argumentos.get("cnpjs")
     if cnpjs is not None and (not isinstance(cnpjs, list) or not cnpjs or not all(isinstance(c, str) and c for c in cnpjs)):
         raise EventoInvalido("cnpjs tem de ser uma lista de textos")
@@ -200,7 +214,7 @@ def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
         ciclo=_dia(argumentos, "ciclo").isoformat(), modalidade=_inteiro(argumentos, "modalidade", 1),
         pagina=_inteiro(argumentos, "pagina", 1), total_paginas=_inteiro(argumentos, "total_paginas"),
         total_na_fonte=_inteiro(argumentos, "total_na_fonte"), recebidos_ate_aqui=_inteiro(argumentos, "recebidos_ate_aqui"),
-        linhas=linhas)
+        linhas=linhas, de_fora=de_fora)
 
 
 def secretaria_do_plano_gravar(con: db.Conexao, argumentos: dict) -> dict:
@@ -256,6 +270,28 @@ def documentos_citacoes(con: db.Conexao, argumentos: dict) -> dict:
     if id_pca is not None:
         _texto(argumentos, "id_pca")
     return documentos_da_compra.citacoes(con, item=item, id_pca=id_pca, limite=_limite(argumentos, documentos_da_compra.LIMITE_DAS_CITACOES, 20))
+
+
+def orgaos_do_cliente_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    try:
+        if op == "orgaos_do_cliente.listar":
+            _sem_argumentos(op, argumentos)
+            return orgaos_do_cliente.listar(con)
+        if op == "orgaos_do_cliente.classificar":
+            if set(argumentos) != {"ciclo"}:
+                raise EventoInvalido("orgaos_do_cliente.classificar recebe so o campo ciclo")
+            return orgaos_do_cliente.classificar(con, _dia(argumentos, "ciclo").isoformat())
+        if op == "orgaos_do_cliente.duvidas":
+            if not set(argumentos) <= {"limite"}:
+                raise EventoInvalido("orgaos_do_cliente.duvidas recebe so o campo limite, opcional")
+            limite = _inteiro(argumentos, "limite", 1) if "limite" in argumentos else orgaos_do_cliente.LIMITE_DA_LISTA_DE_DUVIDAS
+            return orgaos_do_cliente.duvidas(con, min(limite, orgaos_do_cliente.LIMITE_DA_LISTA_DE_DUVIDAS))
+        if set(argumentos) - {"cnpj", "situacao", "motivo", "dia", "nome"} or not {"cnpj", "situacao", "motivo", "dia"} <= set(argumentos):
+            raise EventoInvalido("orgaos_do_cliente.decidir recebe cnpj, situacao, motivo e dia, e nome se quiser")
+        return orgaos_do_cliente.decidir(con, _texto(argumentos, "cnpj"), _texto(argumentos, "situacao"), _texto(argumentos, "motivo"),
+                                         _dia(argumentos, "dia").isoformat(), argumentos.get("nome"))
+    except orgaos_do_cliente.OrgaoInvalido as erro:
+        raise EventoInvalido(str(erro)) from None
 
 
 def rotinas(con: db.Conexao) -> dict:
@@ -341,6 +377,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "plano_anual.contar":
         _sem_argumentos(op, argumentos)
         return banco_do_piloto.contar_plano(con)
+    if op.startswith("orgaos_do_cliente."):
+        return orgaos_do_cliente_executar(con, op, argumentos)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)
