@@ -361,6 +361,42 @@ locals {
       },
       { Sid = "JobNovoDoGlue", Effect = "Allow", Action = "glue:CreateJob", Resource = local.jobs_glue },
     ]
+
+    # O banco do piloto de compras de Contagem (18/12/2026): o aws_db_instance compras-piloto, com a senha mestra gerida
+    # pelo RDS, e o grupo de segurança dele. Cria e muda só essa instância, e não apaga nada. A leitura do RDS vale
+    # para o plano da publicação conferir a instância. O mesmo texto fica no teto da publicação (tetos/publicacao).
+    "banco-do-piloto" = [
+      { Sid = "LeituraDoRDS", Effect = "Allow", Action = ["rds:Describe*", "rds:ListTagsForResource"], Resource = "*" },
+      {
+        Sid    = "CriaEMudaOBancoDoPiloto", Effect = "Allow",
+        Action = ["rds:CreateDBInstance", "rds:ModifyDBInstance", "rds:AddTagsToResource"],
+        Resource = [
+          "arn:aws:rds:${local.rc}:db:compras-piloto",
+          "arn:aws:rds:${local.rc}:subgrp:default",
+          "arn:aws:rds:${local.rc}:pg:default.postgres16",
+          "arn:aws:rds:${local.rc}:og:default:postgres-16",
+        ]
+      },
+      {
+        Sid    = "GrupoDeSegurancaDoBanco", Effect = "Allow",
+        Action = [
+          "ec2:CreateSecurityGroup", "ec2:CreateTags", "ec2:AuthorizeSecurityGroupIngress",
+          "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress",
+        ]
+        Resource = ["arn:aws:ec2:${local.rc}:security-group/*", "arn:aws:ec2:${local.rc}:vpc/*"]
+      },
+      {
+        Sid      = "SegredoDaSenhaGeridoPeloRDS", Effect = "Allow",
+        Action   = ["secretsmanager:CreateSecret", "secretsmanager:TagResource", "secretsmanager:DescribeSecret"],
+        Resource = "arn:aws:secretsmanager:${local.rc}:secret:rds!db-*"
+      },
+      {
+        Sid      = "ChaveDoSegredoViaRDS", Effect = "Allow",
+        Action   = ["kms:DescribeKey", "kms:CreateGrant", "kms:GenerateDataKey", "kms:Decrypt"],
+        Resource = "arn:aws:kms:${local.rc}:key/*",
+        Condition = { StringEquals = { "kms:ViaService" = ["rds.${var.regiao}.amazonaws.com", "secretsmanager.${var.regiao}.amazonaws.com"] } }
+      },
+    ]
   }
 }
 
