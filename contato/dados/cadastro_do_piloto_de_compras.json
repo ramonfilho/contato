@@ -1,0 +1,18 @@
+{
+  "prefeitura": {"slug": "contagem", "nome": "Prefeitura de Contagem"},
+  "setor": {"slug": "compras", "nome": "Setor de compras"},
+  "sistemas": [
+    {"slug": "edital-com-ia", "nome": "Edital com IA", "descricao": "Escreve a primeira versão dos documentos da licitação e confere o edital e o contrato."},
+    {"slug": "plano-anual", "nome": "Compras e licitações", "descricao": "O plano anual de contratações de cada secretaria, ligado à compra e ao contrato."},
+    {"slug": "gestao-de-contratos", "nome": "Gestão de contratos", "descricao": "Avisa o fiscal antes de o contrato vencer."},
+    {"slug": "pesquisa-de-precos", "nome": "Pesquisa de preços", "descricao": "Mostra quanto outros órgãos pagaram pelo mesmo item."}
+  ],
+  "secretarias": [
+    {"slug": "administracao", "nome": "Secretaria Municipal de Administração", "administracao": "direta"},
+    {"slug": "licitacao-e-contratos", "nome": "Secretaria Municipal de Licitação e Contratos", "administracao": "direta"},
+    {"slug": "tecnologia-da-informacao", "nome": "Secretaria Municipal de Tecnologia da Informação", "administracao": "direta"},
+    {"slug": "educacao", "nome": "Secretaria Municipal de Educação", "administracao": "direta"},
+    {"slug": "saude", "nome": "Secretaria Municipal de Saúde", "administracao": "direta"},
+    {"slug": "transcon", "nome": "Transcon", "administracao": "indireta"}
+  ]
+}
