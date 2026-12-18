@@ -158,6 +158,12 @@ As vinte e quatro operações:
    consulta da situação (contato/situacao.py, ainda_nao_tem e orgaos_com_potencial). A página lê até 2.000 órgãos do
    mapa, e proxima entra como depois_de. Quem chama é a rodada que escreve a aba "Órgãos com potencial" da planilha
    (carga_mapa/orgaos_com_potencial.py).
+As quatro de chamadas_de_ia (gravar, gasto_hoje, ler e relatorio, 18/12/2026,
+   passo 3 do piloto de compras): o registro de cada chamada de IA do piloto na tabela chamada_de_ia, que só o banco do
+   piloto tem (contato/chamadas_de_ia.py). gravar recebe os campos de registro.validar_gravacao mais passo, documento e
+   tipo, e devolve o run_id. gasto_hoje não recebe campo. ler recebe run_id. relatorio recebe desde e ate (AAAA-MM-DD, os
+   dois opcionais), só lê, e devolve o custo por tipo, por modelo e por passo. No banco da captação essas operações falham
+   por falta da tabela, e nada as chama lá.
 42- contratos_do_tribunal.levar_para_a_tabela_comum: {"depois_de": chave, "limite": n}, os dois opcionais, até 500.
    Leva uma fatia dos contratos da tabela do arquivo do Tribunal para a tabela comum publicacao, com a fonte na
    linha, e o resultado da comparação deles para comparacao_do_contrato_com_outra_fonte (migração 0023), sem reler
@@ -204,6 +210,7 @@ import uuid
 
 from contato import (
     __version__,
+    chamadas_de_ia,
     cidades_do_consorcio,
     comparacao_entre_fontes,
     contrato_entre_fontes,
@@ -227,6 +234,7 @@ from contato import (
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "batimento",
+             "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje", "chamadas_de_ia.ler", "chamadas_de_ia.relatorio",
              "publicacoes.gravar", "leituras.gravar", "leituras.ler", "contratos_potenciais.listar",
              "contratos_potenciais.contar", "situacao_do_orgao.consultar",
              "situacao_do_orgao.contar", "situacao_do_orgao.contratos_por_fonte",
@@ -314,6 +322,19 @@ def _sem_argumentos(op: str, argumentos: dict) -> None:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
+    if op == "chamadas_de_ia.gravar":
+        return chamadas_de_ia.gravar(con, argumentos)
+    if op == "chamadas_de_ia.gasto_hoje":
+        _sem_argumentos(op, argumentos)
+        return chamadas_de_ia.gasto_hoje(con)
+    if op == "chamadas_de_ia.ler":
+        if set(argumentos) != {"run_id"}:
+            raise EventoInvalido("chamadas_de_ia.ler recebe so o campo run_id")
+        return chamadas_de_ia.ler(con, argumentos["run_id"])
+    if op == "chamadas_de_ia.relatorio":
+        if not set(argumentos) <= {"desde", "ate"}:
+            raise EventoInvalido("chamadas_de_ia.relatorio recebe so os campos desde e ate, os dois opcionais")
+        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"))
     if op == "runs.gravar":
         return registro.gravar(con, argumentos)
     if op == "runs.ler":
