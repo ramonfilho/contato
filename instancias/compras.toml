@@ -19,6 +19,10 @@ cnpjs = ["18715508000131"]
 # A função do banco da captação, de onde a cópia noturna lê os contratos (operação contratos.ler_do_cliente).
 [captacao]
 funcao_do_banco = "contato-venda-banco"
+# O par de fontes que a cópia noturna manda a captação comparar antes de ler (contratos.comparar_entre_fontes): a fonte
+# dos contratos do cliente e a fonte em que a captação procura a cópia deles. Tem de ser um par de comparacao_entre_fontes.PARES.
+comparar_fonte = "tce_mg"
+comparar_com = "pncp"
 
 # A função do banco do piloto, onde a cópia noturna grava. Quem lê e quem grava são duas funções, porque os dois bancos
 # ficam na rede privada e uma não alcança a outra (a função da cópia fica fora dela).

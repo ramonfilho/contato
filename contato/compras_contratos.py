@@ -39,7 +39,12 @@ from contato import config, db, nuvem
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
+OP_DE_COMPARACAO = "contratos.comparar_entre_fontes"
 TEMPO_MAXIMO_S = 120.0
+# O tempo que a comparação da noite pode gastar antes de a leitura começar. A função da cópia tem 300 s, e cada pedido à
+# captação espera no máximo 30 s (contato/nuvem.py): 90 + 30 de uma página em andamento + 120 + 30 de leitura + a gravação.
+TEMPO_DA_COMPARACAO_S = 90.0
+PAGINA_DA_COMPARACAO = 200
 PAGINA = 200
 LIMITE_DO_PEDIDO_BYTES = 5_000_000  # o pedido de uma Lambda vai até 6 MB, e fica margem para o envelope
 MAXIMO_DE_PAGINAS = 200
@@ -86,6 +91,51 @@ def pedir_pela_nuvem(cfg: config.Config) -> Pedir:
             raise CopiaFalhou(f"a captacao recusou {op}: {str(erro)[:300]}")
         return resposta["resultado"]
     return pedir
+
+
+def par_da_config(cfg: config.Config) -> tuple[str, str]:
+    """As duas fontes que a captação compara para este cliente (seção [captacao], comparar_fonte e comparar_com)."""
+    captacao = cfg.dados.get("captacao") or {}
+    fonte, com = captacao.get("comparar_fonte"), captacao.get("comparar_com")
+    if not fonte or not com:
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [captacao] com comparar_fonte e comparar_com")
+    return str(fonte), str(com)
+
+
+def comparar_antes(pedir: Pedir, cliente: Mapping[str, Any], par: tuple[str, str], pagina: int | None = None,
+                   tempo_maximo: float | None = None,
+                   relogio: Callable[[], float] = time.monotonic) -> dict:
+    """A comparação entre fontes dos contratos do cliente (a da captação, sem refazer o que já tem resultado), página
+    a página até proxima vir nula. Passando de tempo_maximo, ou com erro numa página, para e devolve completa = False
+    com o motivo: a cópia segue com as ligações que já existem, e a rodada seguinte continua de onde a fila parou
+    (o que já tem resultado não entra de novo). Nunca levanta: a cópia não depende de a comparação acabar."""
+    pagina = pagina or PAGINA_DA_COMPARACAO
+    tempo_maximo = TEMPO_DA_COMPARACAO_S if tempo_maximo is None else tempo_maximo
+    comeco = relogio()
+    resultado: dict[str, Any] = {"completa": False, "paginas": 0, "comparadas": 0, "motivo": None}
+    depois_de = None
+    for _ in range(MAXIMO_DE_PAGINAS):
+        argumentos: dict[str, Any] = {"fonte": par[0], "outra_fonte": par[1], "cnpjs": list(cliente["cnpjs"]), "limite": pagina}
+        if cliente.get("ibge"):
+            argumentos["ibge"] = cliente["ibge"]
+        if depois_de is not None:
+            argumentos["depois_de"] = depois_de
+        try:
+            resposta = pedir(OP_DE_COMPARACAO, argumentos)
+        except Exception as erro:  # noqa: BLE001 - a cópia segue com o que há
+            resultado["motivo"] = f"erro na pagina {resultado['paginas'] + 1}: {str(erro)[:200]}"
+            return resultado
+        resultado["paginas"] += 1
+        resultado["comparadas"] += int(resposta.get("comparadas") or 0)
+        depois_de = resposta.get("proxima")
+        if depois_de is None:
+            resultado["completa"] = True
+            return resultado
+        if relogio() - comeco > tempo_maximo:
+            resultado["motivo"] = f"passou de {tempo_maximo:.0f} s: a rodada seguinte continua"
+            return resultado
+    resultado["motivo"] = f"passou de {MAXIMO_DE_PAGINAS} paginas: a rodada seguinte continua"
+    return resultado
 
 
 def ler_da_captacao(pedir: Pedir, cliente: Mapping[str, Any], pagina: int = PAGINA,
@@ -274,20 +324,25 @@ def _gravar_copia(con: db.Conexao, fonte: str, chave: str, copia: Mapping[str, A
 
 
 def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_piloto: Pedir | None = None,
-           relogio: Callable[[], float] = time.monotonic) -> dict:
-    """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: lê da captação e manda
-    o que leu para a função do banco do piloto gravar. O cliente e os nomes das duas funções vêm da configuração."""
+           relogio: Callable[[], float] = time.monotonic, par: tuple[str, str] | None = None) -> dict:
+    """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
+    comparação entre fontes dos contratos do cliente (comparar_antes, com limite de tempo), depois lê o que a captação
+    tem e manda para a função do banco do piloto gravar. O resultado traz a chave "comparacao", que diz se ela ficou
+    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração."""
     cfg = config.carregar(instancia)
     funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
     if not funcao:
         raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [piloto].funcao_do_banco")
     ao_piloto = pedir_ao_piloto or _pedir_a(funcao)
-    lidos, ligacoes = ler_da_captacao(pedir or pedir_pela_nuvem(cfg), cliente_da_config(cfg), relogio=relogio)
+    pedir_a_captacao = pedir or pedir_pela_nuvem(cfg)
+    cliente = cliente_da_config(cfg)
+    comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
+    lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
     lidos, ligacoes = enxugar(lidos, ligacoes)
     tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
     if tamanho > LIMITE_DO_PEDIDO_BYTES:
         raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
-    return ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes})
+    return {**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao}
 
 
 def _pedir_a(funcao: str) -> Pedir:

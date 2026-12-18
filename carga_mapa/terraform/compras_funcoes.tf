@@ -165,8 +165,10 @@ resource "aws_iam_role" "compras_relogio" {
   permissions_boundary = local.teto_dos_servicos
 }
 
+# O nome da política ficou o de antes (chama-a-funcao-do-banco-do-piloto): trocar o nome de uma política embutida apaga e
+# recria, e a trava da publicação não deixa. Desde 18/12/2026 ela chama a função da cópia noturna, e só o Resource mudou.
 resource "aws_iam_role_policy" "compras_relogio" {
-  name = "chama-a-funcao-da-copia-noturna"
+  name = "chama-a-funcao-do-banco-do-piloto"
   role = aws_iam_role.compras_relogio.id
   policy = jsonencode({
     Version = "2012-10-17"
