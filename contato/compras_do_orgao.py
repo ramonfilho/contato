@@ -92,6 +92,14 @@ def ler_pagina(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, modalida
     return pagina, [linha_da_compra(i) for i in pagina.itens if i.get("numeroControlePNCP")]
 
 
+def ler_pagina_do_municipio(cliente: pncp.Cliente, ibge: str, inicio: str, fim: str, modalidade: int,
+                            numero: int) -> tuple[pncp.Pagina, list[dict]]:
+    """Uma página de compras de uma modalidade para o município inteiro (todos os órgãos com unidade nele), em linhas."""
+    url = pncp.montar_url_compras_do_municipio(ibge, inicio, fim, modalidade, numero)
+    pagina = cliente.ler_url(url, numero, f"compras do municipio {ibge} {inicio}-{fim} modalidade {modalidade} pagina {numero}")
+    return pagina, [linha_da_compra(i) for i in pagina.itens if i.get("numeroControlePNCP")]
+
+
 def ler_modalidade(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, modalidade: int) -> CompraLida:
     """Todas as páginas de uma modalidade, sem repetir número de controle."""
     por_chave: dict[str, dict] = {}
