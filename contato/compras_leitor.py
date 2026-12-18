@@ -109,7 +109,7 @@ def cliente_da_config(cfg: config.Config) -> dict:
     if not cnpj_do_pdf:
         raise LeitorFalhou("[piloto].cnpj_do_pdf e obrigatorio (o orgao cujo PDF de plano anual a prefeitura publica)")
     # Os CNPJs do cliente moram no banco do piloto (tabela orgao_do_cliente, migracao 0010) e entram em com_orgaos_do_banco.
-    return {"cnpjs": [], "ibge": ibge, "cnpj_do_pdf": cnpj_do_pdf, "compras_desde": data, "funcao_do_banco": funcao,
+    return {"cnpjs": [], "nome": cliente.get("nome"), "ibge": ibge, "cnpj_do_pdf": cnpj_do_pdf, "compras_desde": data, "funcao_do_banco": funcao,
             documentos_da_compra_leitor.CHAVE_DA_ESPERA: espera,
             "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
 
@@ -220,7 +220,7 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                     numero += 1
     if ibge:
         # O registro da rodada: quem entrou sozinho e quem ficou em dúvida. A rodada seguinte já lê o órgão novo.
-        r["orgaos"] = pedir(OP_CLASSIFICAR, {"ciclo": ciclo})
+        r["orgaos"] = pedir(OP_CLASSIFICAR, {"ciclo": ciclo, **({"cidade": cliente["nome"]} if cliente.get("nome") else {})})
     return r
 
 

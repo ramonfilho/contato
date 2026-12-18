@@ -42,15 +42,15 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
-13- os quatro dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
-   devolve os CNPJs que a leitura das compras, a dos planos e a cópia dos contratos usam. classificar recebe ciclo (AAAA-MM-DD), olha
-   as compras de órgão fora da lista que a leitura guardou, inclui o municipal do Poder Executivo e põe o resto em dúvida. duvidas
-   (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
-   situacao (incluido ou excecao), motivo e dia, e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
-   também de_fora: as compras da página que são de órgão fora da lista.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
+13- os quatro dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
+   devolve os CNPJs que a leitura das compras, a dos planos e a cópia dos contratos usam. classificar recebe ciclo (AAAA-MM-DD) e, se quiser, cidade, olha
+   as compras de órgão fora da lista que a leitura guardou, inclui o municipal e o de Estado ou União que tenha prova de dinheiro da prefeitura, e põe o resto em dúvida. duvidas
+   (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
+   situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
+   também de_fora: as compras da página que são de órgão fora da lista.
 """
 from __future__ import annotations
 
@@ -278,18 +278,19 @@ def orgaos_do_cliente_executar(con: db.Conexao, op: str, argumentos: dict) -> di
             _sem_argumentos(op, argumentos)
             return orgaos_do_cliente.listar(con)
         if op == "orgaos_do_cliente.classificar":
-            if set(argumentos) != {"ciclo"}:
-                raise EventoInvalido("orgaos_do_cliente.classificar recebe so o campo ciclo")
-            return orgaos_do_cliente.classificar(con, _dia(argumentos, "ciclo").isoformat())
+            if not {"ciclo"} <= set(argumentos) <= {"ciclo", "cidade"}:
+                raise EventoInvalido("orgaos_do_cliente.classificar recebe ciclo e, se quiser, cidade")
+            cidade = _texto(argumentos, "cidade") if "cidade" in argumentos else None
+            return orgaos_do_cliente.classificar(con, _dia(argumentos, "ciclo").isoformat(), cidade=cidade)
         if op == "orgaos_do_cliente.duvidas":
             if not set(argumentos) <= {"limite"}:
                 raise EventoInvalido("orgaos_do_cliente.duvidas recebe so o campo limite, opcional")
             limite = _inteiro(argumentos, "limite", 1) if "limite" in argumentos else orgaos_do_cliente.LIMITE_DA_LISTA_DE_DUVIDAS
             return orgaos_do_cliente.duvidas(con, min(limite, orgaos_do_cliente.LIMITE_DA_LISTA_DE_DUVIDAS))
-        if set(argumentos) - {"cnpj", "situacao", "motivo", "dia", "nome"} or not {"cnpj", "situacao", "motivo", "dia"} <= set(argumentos):
+        if set(argumentos) - {"cnpj", "situacao", "motivo", "dia", "nome", "prova"} or not {"cnpj", "situacao", "motivo", "dia"} <= set(argumentos):
             raise EventoInvalido("orgaos_do_cliente.decidir recebe cnpj, situacao, motivo e dia, e nome se quiser")
         return orgaos_do_cliente.decidir(con, _texto(argumentos, "cnpj"), _texto(argumentos, "situacao"), _texto(argumentos, "motivo"),
-                                         _dia(argumentos, "dia").isoformat(), argumentos.get("nome"))
+                                         _dia(argumentos, "dia").isoformat(), argumentos.get("nome"), argumentos.get("prova"))
     except orgaos_do_cliente.OrgaoInvalido as erro:
         raise EventoInvalido(str(erro)) from None
 

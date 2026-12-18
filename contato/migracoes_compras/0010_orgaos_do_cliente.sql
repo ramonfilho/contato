@@ -3,19 +3,25 @@
 -- AVISO DE NÚMERO: as PRs 174 (0010), 177 (0011) e 179 (0012) também criam migração. A segunda a ser publicada precisa ser
 -- renumerada antes (o aplicador de migrações para quando dois arquivos têm o mesmo número).
 --
--- Entrada: a lista de 25 órgãos que o Ramon decidiu em 18/12/2026 ("23- ok.", registro de decisões, entrada 1091), que morava em
--- instancias/compras.toml, e a lista de exceções que a mesma decisão deixou de fora (a Câmara e a previdência).
+-- Critério do Ramon, 18/12/2026, que substitui o "23- ok." para Câmara, previdência e órgãos de fora: "se existe alguma relação do setor
+-- de compras com o órgão, seja qual for, ou seja, se o dinheiro sai da prefeitura para um órgão e existe qualquer arquivo, processo ou
+-- contrato que mencione isso, deve estar no sistema. Sem falta." E: "Tem que ter mecanismo que atualiza a lista automaticamente."
+-- Entrada: a lista de 25 órgãos do "23- ok." (que morava em instancias/compras.toml), mais a Câmara, o IPREVICON e os quatro fundos de
+-- previdência, que o critério novo põe dentro.
 -- O que acontece: o leitor das compras (a leitura do município inteiro, todo dia às 03:30) grava, para cada compra de órgão que
--- não está na lista, a linha em compra_de_orgao_fora_da_lista. No fim da leitura a função do banco lê essas linhas e decide por
--- órgão: municipal do Poder Executivo (esfera M e poder E no próprio portal) com compra no município entra como 'incluido', o
--- que está em 'excecao' continua fora, e o resto (estado, União, outro poder) fica em 'duvida' para uma pessoa ler o texto da compra.
--- Saída: orgao_do_cliente (a lista, com a data e o motivo de cada entrada) e rodada_de_orgaos (o registro de cada rodada).
+-- não está na lista, a linha em compra_de_orgao_fora_da_lista. No fim da leitura a função do banco decide por órgão: o que o portal
+-- declara como municipal entra como 'incluido' (a relação de compras é a própria compra no município), o de Estado ou da União só
+-- entra com PROVA guardada na própria linha (contrato do cliente que paga o órgão, ou compra do órgão que cita a prefeitura), e sem
+-- prova fica em 'duvida' com o texto das compras. A rotina também registra, a cada rodada, os órgãos que só existem no arquivo do
+-- Tribunal de Contas (sem CNPJ), que a cópia dos contratos já lê pela cidade.
+-- Saída: orgao_do_cliente (a lista, com data, motivo e prova de cada entrada) e rodada_de_orgaos (o registro de cada rodada).
 -- Nada é apagado: o usuário do piloto não tem DELETE, e o órgão que sai da lista muda de situação, com motivo.
 CREATE TABLE orgao_do_cliente (
     cnpj TEXT PRIMARY KEY CHECK (cnpj ~ '^[0-9]{14}$'),
     nome TEXT,                                   -- o nome que o portal ou o cadastro traz
     situacao TEXT NOT NULL CHECK (situacao IN ('incluido', 'excecao', 'duvida')),
     motivo TEXT NOT NULL,                        -- por que está nesta situação (a frase da decisão, ou a regra que a rotina aplicou)
+    prova TEXT,                                  -- o documento ou a linha que mostra o dinheiro da prefeitura indo para o órgão
     origem TEXT NOT NULL CHECK (origem IN ('semente', 'rotina', 'pessoa')),
     esfera TEXT,                                 -- como o portal classifica: M municipal, E estadual, F federal, D distrital
     poder TEXT,                                  -- como o portal classifica: E executivo, L legislativo, J judiciário, N não se aplica
@@ -79,16 +85,19 @@ INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, decidido_em)
     ('39747213000117', 'FUNDO MUNICIPAL DE TURISMO DE CONTAGEM - FUNTURC', 'incluido', 'decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091): a Prefeitura, os fundos, as secretarias e as duas autarquias entram', 'semente', '2026-12-18'),
     ('18965790000105', 'FUNDO MUNICIPAL DO IDOSO', 'incluido', 'decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091): a Prefeitura, os fundos, as secretarias e as duas autarquias entram', 'semente', '2026-12-18');
 
-INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, esfera, poder, decidido_em) VALUES
-    ('18561209000190', 'CAMARA MUNICIPAL DE CONTAGEM', 'excecao',
-     'Câmara fica fora: decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091)', 'semente', 'M', 'L', '2026-12-18'),
-    ('66108837000167', 'IPREVICON (autarquia municipal de previdência)', 'excecao',
-     'previdência fica fora: decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091)', 'semente', 'M', 'E', '2026-12-18'),
-    ('14425687000111', NULL, 'excecao',
-     'fundo de previdência do município: previdência fica fora, decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091)', 'semente', NULL, NULL, '2026-12-18'),
-    ('14425666000104', NULL, 'excecao',
-     'fundo de previdência do município: previdência fica fora, decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091)', 'semente', NULL, NULL, '2026-12-18'),
-    ('10584543000157', NULL, 'excecao',
-     'fundo de previdência do município: previdência fica fora, decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091)', 'semente', NULL, NULL, '2026-12-18'),
-    ('21120498000104', NULL, 'excecao',
-     'fundo de previdência do município: previdência fica fora, decisão do Ramon em 18/12/2026, "23- ok." (registro de decisões, entrada 1091)', 'semente', NULL, NULL, '2026-12-18');
+INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, esfera, poder, decidido_em, prova) VALUES
+    ('18561209000190', 'CAMARA MUNICIPAL DE CONTAGEM', 'incluido',
+     'entra pelo critério do Ramon de 18/12/2026: o dinheiro sai da prefeitura para a Câmara e existe contrato dela (17 no portal federal e 140 no arquivo do Tribunal de Contas)', 'semente', 'M', 'L', '2026-12-18',
+     'contratos da Câmara nas duas fontes (pncp e tce_mg). O documento do repasse da prefeitura ainda precisa ser anexado a esta linha.'),
+    ('66108837000167', 'IPREVICON (autarquia municipal de previdência)', 'incluido',
+     'entra pelo critério do Ramon de 18/12/2026: previdência municipal, com contrato só no arquivo do Tribunal de Contas (fonte tce_mg, sem CNPJ)', 'semente', 'M', 'E', '2026-12-18',
+     '5 contratos do IPREVICON no arquivo do Tribunal de Contas de Minas (fonte tce_mg), lidos pela cidade porque vêm sem CNPJ'),
+    ('14425687000111', NULL, 'incluido',
+     'entra pelo critério do Ramon de 18/12/2026: fundo de previdência do município', 'semente', NULL, NULL, '2026-12-18',
+     '9 contratos do Fundo de Previdência de Contagem no arquivo do Tribunal de Contas (fonte tce_mg), sem CNPJ, para os quatro fundos juntos'),
+    ('14425666000104', NULL, 'incluido',
+     'entra pelo critério do Ramon de 18/12/2026: fundo de previdência do município', 'semente', NULL, NULL, '2026-12-18', NULL),
+    ('10584543000157', NULL, 'incluido',
+     'entra pelo critério do Ramon de 18/12/2026: fundo de previdência do município', 'semente', NULL, NULL, '2026-12-18', NULL),
+    ('21120498000104', NULL, 'incluido',
+     'entra pelo critério do Ramon de 18/12/2026: fundo de previdência do município', 'semente', NULL, NULL, '2026-12-18', NULL);
