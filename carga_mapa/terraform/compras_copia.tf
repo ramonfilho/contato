@@ -61,7 +61,7 @@ resource "aws_lambda_function" "compras_copia" {
   handler       = "contato.lambdas.compras_copia.handler"
   architectures = ["arm64"]
   memory_size   = 256
-  timeout       = 300
+  timeout       = 420 # a comparação (até 90 s), a leitura (até 150 s) e a gravação (até 30 s), cada pedido com até 30 s a mais
 
   filename         = var.pacote_compras_zip
   source_code_hash = filebase64sha256(var.pacote_compras_zip)
