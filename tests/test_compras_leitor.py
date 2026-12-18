@@ -371,7 +371,7 @@ class Prefeitura:
 def test_a_pagina_gravada_lista_o_plano_de_2026_e_deixa_o_relatorio_de_2025_de_fora():
     achados = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)
     assert [(a["ano"], a["nome"], a["atualizacao"]) for a in achados] == [(2026, NOME_DO_PDF, (2026, 11))]
-    assert achados[0]["endereco"].endswith("2026_%20Atualização%2011_2026(1).pdf")
+    assert achados[0]["endereco"].endswith("2026_%20Atualiza%C3%A7%C3%A3o%2011_2026(1).pdf")
 
 
 def test_a_atualizacao_mais_nova_do_ano_e_o_ano_mais_novo_vencem():
@@ -513,3 +513,64 @@ def test_com_o_pdf_real_o_cadastro_do_piloto_e_o_plano_gravado_as_580_linhas_fic
     antes = secretarias(con)
     de_novo = compras_leitor.ler_secretarias(pedir, cliente_real, [{"id_pca": id_pca, "ano": 2026}], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
     assert de_novo["pdfs"][0]["novas"] == 0 and de_novo["pdfs"][0]["alteradas"] == 0 and secretarias(con) == antes
+
+
+# ---------- o endereço do PDF com acento, espaço e % (conserto de 18/12/2026) e o domínio ----------
+
+BASE = "https://portal.contagem.mg.gov.br/imgeditor/"
+BUSCAR_DE_VERDADE = compras_leitor.buscar_do_portal_da_prefeitura  # antes de o autouse trocar pelo que proibe a internet
+
+
+@pytest.mark.parametrize("entrada, esperado", [
+    (BASE + "PLANO DE CONTRAÇÕES ANUAL - PCA 2026_ Atualização 11_2026(1).pdf",
+     BASE + "PLANO%20DE%20CONTRA%C3%87%C3%95ES%20ANUAL%20-%20PCA%202026_%20Atualiza%C3%A7%C3%A3o%2011_2026(1).pdf"),
+    (BASE + "PCA%202026%20Atualiza%C3%A7%C3%A3o.pdf", BASE + "PCA%202026%20Atualiza%C3%A7%C3%A3o.pdf"),  # nao codifica duas vezes
+    (BASE + "PCA 2026%20nova ção.pdf", BASE + "PCA%202026%20nova%20%C3%A7%C3%A3o.pdf"),  # misturado
+    (BASE + "plano.pdf?v=1&x=2", BASE + "plano.pdf?v=1&x=2")])
+def test_o_endereco_do_pdf_sai_so_com_ascii_e_sem_codificar_duas_vezes(entrada, esperado):
+    assert compras_leitor.endereco_seguro(entrada) == esperado
+    assert compras_leitor.endereco_seguro(esperado) == esperado  # idempotente
+    compras_leitor.endereco_seguro(entrada).encode("ascii")
+
+
+def test_o_urllib_de_verdade_baixa_pelo_endereco_com_acento_espaco_e_porcento(monkeypatch):
+    """Servidor local do proprio teste (127.0.0.1, sem internet): o urllib real monta e envia o pedido, o que os testes com
+    buscar falso nunca faziam. A pagina oficial de mentira e o servidor, entao o dominio confere."""
+    import http.server
+    import threading
+    caminhos: list[str] = []
+
+    class Servidor(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            caminhos.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.end_headers()
+            self.wfile.write(b"%PDF-1.4 teste")
+
+        def log_message(self, *a):
+            pass
+
+    servidor = http.server.HTTPServer(("127.0.0.1", 0), Servidor)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{servidor.server_port}/imgeditor/"
+    monkeypatch.setattr(compras_leitor, "PAGINA_DO_PLANO", base + "pagina/")
+    try:
+        for nome in ("PLANO DE CONTRAÇÕES - Atualização 11_2026(1).pdf", "com espaco.pdf", "ja%20codificado%C3%A7.pdf"):
+            codigo, corpo = BUSCAR_DE_VERDADE(base + nome)
+            assert (codigo, corpo) == (200, b"%PDF-1.4 teste")
+    finally:
+        servidor.shutdown()
+    assert caminhos == ["/imgeditor/PLANO%20DE%20CONTRA%C3%87%C3%95ES%20-%20Atualiza%C3%A7%C3%A3o%2011_2026(1).pdf",
+                        "/imgeditor/com%20espaco.pdf", "/imgeditor/ja%20codificado%C3%A7.pdf"]
+
+
+def test_pdf_de_outro_dominio_para_a_leitura_antes_de_baixar(con, pedir, plano_de_teste, tmp_path):
+    pagina = PAGINA_DA_PREFEITURA.replace("https://portal.contagem.mg.gov.br/imgeditor/PLANO", "https://outro.exemplo.invalido/imgeditor/PLANO")
+    prefeitura = Prefeitura(tmp_path, pagina=pagina)
+    with pytest.raises(compras_leitor.FonteRecusou, match="outro.exemplo.invalido.*dominio da pagina oficial"):
+        compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
+    assert prefeitura.urls == [compras_leitor.PAGINA_DO_PLANO]  # so a pagina foi pedida
+    compras_leitor.conferir_dominio_do_pdf("https://www.portal.contagem.mg.gov.br/imgeditor/x.pdf")
+    with pytest.raises(compras_leitor.FonteRecusou):
+        compras_leitor.conferir_dominio_do_pdf("http://portal.contagem.mg.gov.br/imgeditor/x.pdf")
