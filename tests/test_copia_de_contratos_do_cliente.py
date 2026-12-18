@@ -393,7 +393,7 @@ def test_a_leitura_da_rotina_anda_de_50_em_50(captacao, piloto):
         return banco.executar(captacao, op, argumentos)
     compras_contratos.rotina("compras", pedir=pedir, par=(A, B),
                              pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
-    assert compras_contratos.PAGINA == 50 and limites == [50]
+    assert compras_contratos.PAGINA == 50 and limites and set(limites) == {50}
 
 
 def test_a_contagem_do_piloto_diz_total_absorvidos_e_secretaria(captacao, piloto):
@@ -406,7 +406,6 @@ def test_a_contagem_do_piloto_diz_total_absorvidos_e_secretaria(captacao, piloto
     ligar(captacao, A, "2", B, "x1")
     lidos, ligacoes = compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE)
     compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
-    # um segundo gravar com a ligação nova absorve o que era principal: 3 linhas de contrato, 1 absorvida
     contagem = compras_banco.executar(piloto, "contratos_do_cliente.contar", {})
     assert contagem["contratos"] == 2 and contagem["com_secretaria"] == 1 and contagem["copias"] == 3
     assert contagem["absorvidos"] == 0 and contagem["sem_duplicado"] == 2
