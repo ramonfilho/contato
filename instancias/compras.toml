@@ -9,12 +9,37 @@ palavras_barradas = []
 
 # O cliente do piloto é dado, não código: a cópia noturna dos contratos lê só esta seção, e uma cidade nova entra aqui
 # (e no cadastro do banco), sem programa novo. cnpjs são os CNPJs dos órgãos do cliente (a Prefeitura de Contagem
-# aparece com 1.760 contratos do Tribunal, e os outros sete órgãos da cidade entram quando o Ramon confirmar a lista),
+# aparece com 1.760 contratos do Tribunal, e a lista de 24 órgãos foi decidida pelo Ramon em 18/12/2026, "23- ok.": entram a Prefeitura, os fundos, as secretarias e as duas autarquias, e ficam fora a Câmara, o consórcio, a previdência e os órgãos do Estado e da União),
 # e ibge é a cidade, que pega o contrato de órgão que veio sem CNPJ.
 [cliente]
 nome = "Contagem"
 ibge = "3118601"
-cnpjs = ["18715508000131"]
+cnpjs = [
+    "18715508000131",  # MUNICIPIO DE CONTAGEM
+    "18715508000212",  # MUNICIPIO DE CONTAGEM
+    "55645676000124",  # AUTARQUIA MUNICIPAL DE PARQUES E PRACAS DE CONTAGEM -PARC
+    "08435854000102",  # AUTARQUIA MUNICIPAL DE TRANSITO E TRANSPORTE DE CONTAGEM - TRANSCON
+    "16937362000143",  # FUNDO DA PROCURADORIA GERAL DO MUNICIPIO DE CONTAGEM
+    "34623198000181",  # FUNDO DO TRABALHO DE CONTAGEM
+    "19105716000181",  # FUNDO MUNICIPAL DA CRIANCA E DO ADOLESCENTE DE CONTAGEM
+    "15022337000177",  # FUNDO MUNICIPAL DE ASSISTENCIA SOCIAL
+    "28939667000173",  # FUNDO MUNICIPAL DE AUXILIO DE TRANSPORTE ESTUDANTIL
+    "28707309000135",  # FUNDO MUNICIPAL DE CONTROLE INTERNO - FMCI
+    "52675877000186",  # FUNDO MUNICIPAL DE DEFESA SOCIAL DE CONTAGEM - FMDS CONTAGEM
+    "31846404000124",  # FUNDO MUNICIPAL DE DESENVOLVIMENTO ECONOMICO - FDC
+    "58339062000102",  # FUNDO MUNICIPAL DE DESENVOLVIMENTO URBANO - FMDU
+    "34937886000116",  # FUNDO MUNICIPAL DE EDUCACAO - FME
+    "43718115000129",  # FUNDO MUNICIPAL DE ESPORTES - FME
+    "19180316000130",  # FUNDO MUNICIPAL DE HABITACAO DE INTERESSE SOCIAL - FUMHIS
+    "18767094000194",  # FUNDO MUNICIPAL DE MEIO AMBIENTE
+    "44165203000103",  # FUNDO MUNICIPAL DE PROTECAO E DEFESA DO CONSUMIDOR - FMPDC
+    "31747151000131",  # FUNDO MUNICIPAL DE SANEAMENTO BASICO - FMSA
+    "14237130000157",  # FUNDO MUNICIPAL DE SAUDE
+    "41839487000188",  # FUNDO MUNICIPAL DE SEGURANCA ALIMENTAR E NUTRICIONAL
+    "18465249000138",  # FUNDO MUNICIPAL DE TRABALHO E RENDA SOLIDARIA
+    "39747213000117",  # FUNDO MUNICIPAL DE TURISMO DE CONTAGEM - FUNTURC
+    "18965790000105",  # FUNDO MUNICIPAL DO IDOSO
+]
 
 # Os leitores do portal federal (função carga-mapa-compras-leitor): as compras entram desde esta data (1º de janeiro do ano
 # do plano), em janelas de um ano-calendário. O plano anual lê o ano corrente e o seguinte, e não precisa de data.
