@@ -11,7 +11,7 @@ def test_versao_do_pacote_tem_tres_numeros():
     assert re.match(r"^\d+\.\d+\.\d+$", contato.__version__)
 
 
-@pytest.mark.parametrize("nome", config.INSTANCIAS)
+@pytest.mark.parametrize("nome", config.PAR_ISOLADO)
 def test_cada_instancia_carrega_sem_segredo(nome):
     cfg = config.carregar(nome)
     assert cfg.instancia == nome

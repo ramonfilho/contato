@@ -166,6 +166,10 @@ jobs:
       - name: zip arm64 das funções do contato
         run: bash scripts/aws/montar_pacote_lambda.sh venda
 
+      # O zip do piloto de compras (funções carga-mapa-compras-*), com o TOML só da instância compras. O Terraform o lê no plano.
+      - name: zip arm64 das funções do piloto de compras
+        run: bash scripts/aws/montar_pacote_lambda.sh compras
+
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.16.3"
