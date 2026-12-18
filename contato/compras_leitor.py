@@ -203,15 +203,22 @@ def _plano_como_json(plano: plano_anual.PlanoLido) -> dict:
 
 
 def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
-              anos: Sequence[int], cnpj: str | None = None) -> dict:
-    r: dict[str, Any] = {"anos": list(anos), "completo": True, "pendentes": [], "planos": []}
+              anos: Sequence[int], cnpj: str | None = None, pular_conferidos_no_mes: bool = False) -> dict:
+    """`pular_conferidos_no_mes` é a rodada dos dias 2 e 3 (e 2 a 4 de janeiro) da rotina: o órgão que já tem plano conferido no mês
+    de `hoje` não vai ao portal de novo (a rodada do dia 1 leu tudo o que coube), e o que ficou pendente é lido agora. O órgão do PDF
+    nunca é pulado, porque a secretaria é gravada na mesma rodada. Órgão sem plano publicado não deixa registro e é lido de novo."""
+    r: dict[str, Any] = {"anos": list(anos), "completo": True, "pendentes": [], "planos": [], "ja_conferidos_no_mes": 0}
     orgaos = [cnpj] if cnpj else list(cliente["cnpjs"])
     # Quem nunca foi lido ou foi lido há mais tempo vai primeiro: se o tempo acabar, a chamada seguinte (o relógio seguinte ou o
     # mesmo evento mandado à mão) começa por quem ficou para trás, sem guardar estado novo.
     conferidos = {ano: pedir(OP_CONFERIDOS, {"ano": ano})["conferidos"] for ano in anos}
     fila = sorted(((o, a) for o in orgaos for a in anos),
                   key=lambda oa: (conferidos[oa[1]].get(oa[0], ""), orgaos.index(oa[0]), oa[1]))
+    do_pdf = cliente.get("cnpj_do_pdf")
     for orgao, ano in fila:
+        if pular_conferidos_no_mes and orgao != do_pdf and conferidos[ano].get(orgao, "").startswith(hoje.strftime("%Y-%m")):
+            r["ja_conferidos_no_mes"] += 1
+            continue
         if not prazo.cabe(MARGEM_DO_PLANO_S):
             r["completo"] = False
             r["pendentes"].append(f"{orgao}/{ano}")
@@ -356,9 +363,10 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
 
 def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *, cnpj: str | None,
                          cliente_do_plano: pncp.Cliente | None, buscar: Buscar | None, dormir: Callable[[float], None],
-                         so_o_do_pdf: bool = False) -> dict:
+                         so_o_do_pdf: bool = False, pular_conferidos_no_mes: bool = False) -> dict:
     portal = ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=plano_anual.anos_da_rotina(hoje),
-                       cnpj=cnpj or (cliente.get("cnpj_do_pdf") if so_o_do_pdf else None))
+                       cnpj=cnpj or (cliente.get("cnpj_do_pdf") if so_o_do_pdf else None),
+                       pular_conferidos_no_mes=pular_conferidos_no_mes)
     pdf = ler_secretarias(pedir, cliente, portal["planos"], prazo, buscar=buscar, dormir=dormir)
     return {**portal, "secretarias": pdf, "completo": portal["completo"] and pdf["completo"],
             "pendentes": portal["pendentes"] + pdf["pendentes"]}
@@ -409,5 +417,7 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
     modo = argumentos.get("modo", "mensal")
     if modo not in MODOS:
         raise ValueError(f"modo tem de ser um de {list(MODOS)}")
+    # Os relógios do plano rodam em 3 dias seguidos (1 a 3, e 2 a 4 de janeiro): só a rodada do primeiro dia lê tudo, as outras só
+    # leem o que ficou pendente no mês.
     return {"modo": modo, **_plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
-                                                 buscar=buscar_pdf, dormir=dormir)}
+                                                 buscar=buscar_pdf, dormir=dormir, pular_conferidos_no_mes=hoje.day > 1)}

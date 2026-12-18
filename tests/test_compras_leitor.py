@@ -336,9 +336,9 @@ def chamar_porta(op, argumentos, pedir, portal=None, prazo=SEM_LIMITE):
 
 
 def test_a_rotina_do_plano_le_o_ano_corrente_e_o_seguinte_e_aceita_hoje_simulado(con, pedir):
-    r = chamar_porta("plano.rotina", {"modo": "mensal", "hoje": "2026-12-18"}, pedir)
+    r = chamar_porta("plano.rotina", {"modo": "mensal", "hoje": "2026-12-01"}, pedir)
     assert r["modo"] == "mensal" and r["anos"] == [2026, 2027] and r["completo"] and r["planos"][0]["itens_lidos"] == 580
-    de_novo = chamar_porta("plano.rotina", {"modo": "anual", "hoje": "2026-12-18"}, pedir)
+    de_novo = chamar_porta("plano.rotina", {"modo": "anual", "hoje": "2026-12-01"}, pedir)
     assert de_novo["modo"] == "anual" and de_novo["resumo"] == "sem mudança"
 
 
@@ -427,7 +427,7 @@ def test_os_tres_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'jsonencode({ op = "compras.ler" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "mensal" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
-    assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1 * ? *)' in LEITOR_TF and 'cron(30 4 2 1 ? *)' in LEITOR_TF
+    assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
     assert LEITOR_TF.count("maximum_retry_attempts = 0") == 3
     assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 3
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
@@ -575,7 +575,7 @@ def test_a_rotina_mensal_le_o_portal_e_depois_a_secretaria_no_pdf_e_a_segunda_ve
     acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
     prefeitura = Prefeitura(tmp_path)
     portal = Portal()
-    evento = {"modo": "mensal", "hoje": "2026-12-18"}
+    evento = {"modo": "mensal", "hoje": "2026-12-01"}
     kw = dict(prazo=SEM_LIMITE, cliente_do_plano=cliente(portal), buscar_pdf=prefeitura, dormir=lambda s: None)
     cliente_da_prefeitura = {**CLIENTE, "prefeitura": "teste"}
     r = compras_leitor.rodar("plano.rotina", evento, cliente_da_prefeitura, pedir, **kw)
@@ -658,3 +658,22 @@ def test_o_cadastro_traz_o_cnpj_do_pdf_e_ele_tem_de_estar_na_lista():
     cfg.dados["piloto"] = {**cfg.dados["piloto"], "cnpj_do_pdf": "00000000000000"}
     with pytest.raises(compras_leitor.LeitorFalhou):
         compras_leitor.cliente_da_config(cfg)
+
+
+def test_a_rodada_dos_dias_2_e_3_so_le_o_que_ficou_pendente_no_mes(con, pedir, tmp_path):
+    from contato import acesso_do_piloto
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
+    portal = Portal()
+    dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ], "cnpj_do_pdf": OUTRO_CNPJ, "prefeitura": "teste"}
+    kw = dict(prazo=SEM_LIMITE, cliente_do_plano=cliente(portal), buscar_pdf=Prefeitura(tmp_path), dormir=lambda s: None)
+    compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2026-12-01"}, dois, pedir, **kw)  # o dia 1 leu o Município
+    con.execute("UPDATE plano_anual_de_contratacoes SET conferido_em = '2026-12-01T04:00:00-03:00'")
+    do_dia_1 = sum(f"cnpj={CNPJ}" in u for u in portal.urls)
+    portal.urls.clear()
+    r = compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2026-12-02"}, dois, pedir, **kw)
+    assert r["ja_conferidos_no_mes"] == 1
+    assert 0 < sum(f"cnpj={CNPJ}" in u for u in portal.urls) < do_dia_1  # só o plano de 2027, que ainda não existe, é procurado de novo
+    assert any(f"cnpj={OUTRO_CNPJ}" in u for u in portal.urls)  # o órgão do PDF e o sem plano seguem sendo lidos
+    portal.urls.clear()
+    mes_novo = compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2027-01-01"}, dois, pedir, **kw)
+    assert mes_novo["ja_conferidos_no_mes"] == 0 and any(f"cnpj={CNPJ}" in u for u in portal.urls)
