@@ -2,7 +2,9 @@
 
 Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.ler"} todo dia, {"op": "plano.rotina", "modo":
 "mensal"} no dia 1 de cada mês e {"op": "plano.rotina", "modo": "anual"} em 2 de janeiro. O disparo simulado é o mesmo evento
-mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia.
+mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
+lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é
+{"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}.
 O que acontece: esta função não tem rede privada, banco nem segredo. Lê o portal (contato/compras_leitor.py) e grava
 chamando a carga-mapa-compras-banco, a única que abre o banco do piloto. O papel dela só pode chamar essa função.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a

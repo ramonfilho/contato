@@ -33,7 +33,7 @@ for pacote in {pacotes!r}:
 """
 
 
-def pip_falso(tmp_path, pacotes=("psycopg", "anthropic", "boto3")):
+def pip_falso(tmp_path, pacotes=("psycopg", "anthropic", "boto3", "pdfminer")):
     anotacoes = tmp_path / "pip_args.jsonl"
     caminho = tmp_path / "pip"
     caminho.write_text(
@@ -117,7 +117,7 @@ def test_o_mesmo_codigo_da_o_mesmo_zip(tmp_path):
 
 
 def test_falta_dependencia_e_o_script_sai_com_erro(tmp_path):
-    pip, _ = pip_falso(tmp_path, pacotes=("psycopg", "anthropic"))
+    pip, _ = pip_falso(tmp_path, pacotes=("psycopg", "anthropic", "pdfminer"))
     r = montar(tmp_path, pip, "venda", str(tmp_path / "dist"))
     assert r.returncode == 1
     assert "boto3/__init__.py" in r.stderr
@@ -165,3 +165,6 @@ def test_o_zip_do_piloto_de_compras_leva_so_o_toml_dele_e_as_duas_funcoes_dele(t
                  "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql"):
         assert nome in nomes
     assert {n for n in nomes if n.startswith("instancias/")} == {"instancias/compras.toml"}
+    assert "pdfminer/__init__.py" in nomes and "contato/plano_pdf.py" in nomes  # a leitura do PDF do plano roda na funcao dos leitores
+    pinadas = (RAIZ / "scripts" / "aws" / "requisitos_lambda.txt").read_text(encoding="utf-8")
+    assert all(f"{p}==" in pinadas for p in ("pdfminer.six", "charset-normalizer", "cryptography", "cffi", "pycparser"))

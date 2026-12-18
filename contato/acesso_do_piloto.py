@@ -145,10 +145,15 @@ def semear_cadastro(con: db.Conexao, cadastro: Mapping[str, Any]) -> dict[str, i
         for s in cadastro["secretarias"]:
             if s.get("administracao") not in ("direta", "indireta"):
                 raise CadastroInvalido("secretaria.administracao tem de ser direta ou indireta")
+            apelidos = s.get("apelidos", [])
+            if not isinstance(apelidos, list) or not all(isinstance(a, str) and a.strip() for a in apelidos):
+                raise CadastroInvalido("secretaria.apelidos tem de ser uma lista de nomes")
             con.execute(
-                "INSERT INTO secretaria (prefeitura_id, slug, nome, administracao) VALUES (%s, %s, %s, %s) "
-                "ON CONFLICT (prefeitura_id, slug) DO UPDATE SET nome = EXCLUDED.nome, administracao = EXCLUDED.administracao",
-                (prefeitura_id, _slug("secretaria.slug", s["slug"]), _nome("secretaria.nome", s["nome"]), s["administracao"]))
+                "INSERT INTO secretaria (prefeitura_id, slug, nome, administracao, apelidos) VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (prefeitura_id, slug) DO UPDATE SET nome = EXCLUDED.nome, administracao = EXCLUDED.administracao, "
+                "apelidos = EXCLUDED.apelidos",
+                (prefeitura_id, _slug("secretaria.slug", s["slug"]), _nome("secretaria.nome", s["nome"]), s["administracao"],
+                 json.dumps([a.strip() for a in apelidos], ensure_ascii=False)))
     return {"sistemas": len(cadastro["sistemas"]), "secretarias": len(cadastro["secretarias"])}
 
 

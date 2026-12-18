@@ -131,6 +131,7 @@ obrigatorios = [
     *da_venda,
     "contato/marca.py",
     "psycopg/__init__.py",
+    "pdfminer/__init__.py",
     "anthropic/__init__.py",
     "boto3/__init__.py",
 ]
