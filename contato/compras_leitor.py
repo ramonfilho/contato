@@ -8,12 +8,16 @@ O que acontece: a função do banco do piloto vive na rede privada e não alcan�
 banco. Esta peça lê o portal com os leitores de contato/plano_anual.py e contato/compras_do_orgao.py e grava pela função do
 banco do piloto (operações plano_anual.gravar, compras_do_orgao.estado e compras_do_orgao.gravar_pagina), igual à cópia
 noturna (contato/compras_contratos.py).
-1- compras.ler: para cada CNPJ do cliente, cada ano-calendário desde a data inicial e cada uma das 13 modalidades, lê o
-   portal de 50 em 50 compras e grava página por página. Pergunta antes à função do banco onde cada modalidade parou no ciclo de
+1- compras.ler: para o MUNICÍPIO do cliente (código IBGE em [cliente].ibge), cada ano-calendário desde a data inicial e cada
+   uma das 13 modalidades, lê o portal de 50 em 50 compras (uma consulta por modalidade para a cidade inteira, com o filtro
+   codigoMunicipioIbge) e grava página por página SÓ as compras cujo CNPJ de órgão está em [cliente].cnpjs. Com o campo `cnpj`
+   no evento, lê só aquele órgão pela consulta por CNPJ (o caminho de antes). O progresso da leitura do município fica sob a
+   chave "ibge:<código>" no lugar do CNPJ. O portal que recusar o parâmetro (HTTP 400 ou 422) para a leitura com erro claro. Pergunta antes à função do banco onde cada modalidade parou no ciclo de
    hoje: modalidade concluída é pulada, a que parou no meio continua da página seguinte, e `refazer` lê tudo de novo (a segunda
    leitura grava 0 linhas, porque só a compra nova ou mudada é escrita). Quando o tempo da função está acabando, ela para antes
    de abrir a página seguinte e devolve completo = false com a lista do que falta. A chamada seguinte continua dali.
-2- plano.ler: lê o plano anual de cada CNPJ para um ano (ou o ano corrente e o seguinte) e grava cada plano inteiro. Plano
+2- plano.ler: lê o plano anual de cada CNPJ (quem nunca foi lido, ou foi há mais tempo, vai primeiro, e o que não coube no tempo
+   fica em `pendentes`: a chamada seguinte começa por ele) para um ano (ou o ano corrente e o seguinte) e grava cada plano inteiro. Plano
    é gravado de uma vez, porque o item que o portal deixou de trazer só se sabe olhando o plano todo.
 3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
    sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
@@ -48,6 +52,7 @@ from carga_mapa import pncp
 from contato import compras_do_orgao, config, documentos_da_compra_leitor, nuvem, plano_anual, plano_pdf, secretaria_do_plano
 
 OP_PLANO = "plano_anual.gravar"
+OP_CONFERIDOS = "plano_anual.conferidos"
 OP_ESTADO = "compras_do_orgao.estado"
 OP_PAGINA = "compras_do_orgao.gravar_pagina"
 OP_SECRETARIAS = "secretaria_do_plano.gravar"
@@ -95,7 +100,13 @@ def cliente_da_config(cfg: config.Config) -> dict:
     espera = (cfg.dados.get("leitor") or {}).get(documentos_da_compra_leitor.CHAVE_DA_ESPERA, documentos_da_compra_leitor.ESPERA_PADRAO_DA_LISTA_DIAS)
     if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
         raise LeitorFalhou(f"[leitor].{documentos_da_compra_leitor.CHAVE_DA_ESPERA} tem de ser um inteiro de 0 a 365 dias")
-    return {"cnpjs": list(cliente["cnpjs"]), "compras_desde": data, "funcao_do_banco": funcao,
+    ibge = str(cliente.get("ibge") or "")
+    if not (ibge.isdigit() and len(ibge) == 7):
+        raise LeitorFalhou(f"[cliente].ibge tem de ser o codigo IBGE de 7 digitos: {ibge!r}")
+    cnpj_do_pdf = (cfg.dados.get("piloto") or {}).get("cnpj_do_pdf") or cliente["cnpjs"][0]
+    if cnpj_do_pdf not in cliente["cnpjs"]:
+        raise LeitorFalhou("[piloto].cnpj_do_pdf tem de ser um dos CNPJs de [cliente].cnpjs")
+    return {"cnpjs": list(cliente["cnpjs"]), "ibge": ibge, "cnpj_do_pdf": cnpj_do_pdf, "compras_desde": data, "funcao_do_banco": funcao,
             documentos_da_compra_leitor.CHAVE_DA_ESPERA: espera,
             "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
 
@@ -121,13 +132,25 @@ def janelas_de_compras(desde: dt.date, hoje: dt.date) -> list[tuple[dt.date, dt.
 
 # ---------- as compras ----------
 
+def chave_do_municipio(ibge: str) -> str:
+    """O que ocupa o lugar do CNPJ no progresso da leitura quando o escopo é o município inteiro."""
+    return f"ibge:{ibge}"
+
+
+def _recusa_do_filtro(erro: pncp.FonteFora) -> bool:
+    return any(f"HTTP {codigo}" in str(erro) for codigo in (400, 422))
+
 def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
                 cnpj: str | None = None, modalidades: Sequence[int] | None = None, refazer: bool = False) -> dict:
     ciclo = hoje.isoformat()
     todas = tuple(modalidades or compras_do_orgao.MODALIDADES)
     r: dict[str, Any] = {"ciclo": ciclo, "completo": True, "pendentes": [], "modalidades_concluidas": 0, "modalidades_puladas": 0,
-                         "paginas_lidas": 0, "compras_novas": 0, "compras_mudadas": 0, "compras_iguais": 0, "por_modalidade": {}}
-    for orgao in ([cnpj] if cnpj else cliente["cnpjs"]):
+                         "paginas_lidas": 0, "compras_novas": 0, "compras_mudadas": 0, "compras_iguais": 0, "compras_de_outros_orgaos": 0, "por_modalidade": {}}
+    ibge = None if cnpj else cliente.get("ibge")
+    if not cnpj and not ibge:
+        raise LeitorFalhou("a leitura do municipio precisa de [cliente].ibge")
+    do_cliente = list(cliente["cnpjs"])
+    for orgao in ([cnpj] if cnpj else [chave_do_municipio(ibge)]):
         for inicio, fim in janelas_de_compras(cliente["compras_desde"], hoje):
             estado = pedir(OP_ESTADO, {"cnpj": orgao, "ano": inicio.year, "ciclo": ciclo})["modalidades"]
             for modalidade in todas:
@@ -142,12 +165,25 @@ def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, 
                         r["completo"] = False
                         r["pendentes"].append(f"{orgao}/{inicio.year}/modalidade {modalidade}/pagina {numero}")
                         break
-                    pagina, linhas = compras_do_orgao.ler_pagina(
-                        cliente_pncp, orgao, inicio.strftime("%Y%m%d"), fim.strftime("%Y%m%d"), modalidade, numero)
+                    de, ate = inicio.strftime("%Y%m%d"), fim.strftime("%Y%m%d")
+                    if ibge:
+                        try:
+                            pagina, linhas = compras_do_orgao.ler_pagina_do_municipio(cliente_pncp, ibge, de, ate, modalidade, numero)
+                        except pncp.FonteFora as erro:
+                            if _recusa_do_filtro(erro):
+                                raise LeitorFalhou(f"o portal recusou a consulta por municipio ({erro}): a leitura parou, sem tentar de novo") from None
+                            raise
+                        total_lido = len(linhas)
+                        linhas = [l for l in linhas if l["cnpj_orgao"] in do_cliente]
+                        r["compras_de_outros_orgaos"] += total_lido - len(linhas)
+                    else:
+                        pagina, linhas = compras_do_orgao.ler_pagina(cliente_pncp, orgao, de, ate, modalidade, numero)
                     recebidos += len(pagina.itens)
                     pedido = {"cnpj": orgao, "inicio": inicio.isoformat(), "fim": fim.isoformat(), "ciclo": ciclo,
                               "modalidade": modalidade, "pagina": numero, "total_paginas": pagina.total_paginas,
                               "total_na_fonte": pagina.total_registros, "recebidos_ate_aqui": recebidos, "linhas": linhas}
+                    if ibge:
+                        pedido["cnpjs"] = do_cliente
                     if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
                         raise LeitorFalhou(f"a pagina {numero} da modalidade {modalidade} nao cabe num pedido so a funcao do banco do piloto")
                     gravado = pedir(OP_PAGINA, pedido)
@@ -174,23 +210,35 @@ def _plano_como_json(plano: plano_anual.PlanoLido) -> dict:
 
 
 def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
-              anos: Sequence[int], cnpj: str | None = None) -> dict:
-    r: dict[str, Any] = {"anos": list(anos), "completo": True, "pendentes": [], "planos": []}
-    for orgao in ([cnpj] if cnpj else cliente["cnpjs"]):
-        for ano in anos:
-            if not prazo.cabe(MARGEM_DO_PLANO_S):
-                r["completo"] = False
-                r["pendentes"].append(f"{orgao}/{ano}")
-                continue
-            lidos = plano_anual.ler_plano(cliente_pncp, orgao, ano, hoje)
-            if not lidos:
-                r["planos"].append({"cnpj": orgao, "ano": ano, "id_pca": None, "situacao": "nenhum plano publicado"})
-            for plano in lidos:
-                pedido = {"plano": _plano_como_json(plano)}
-                if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
-                    raise LeitorFalhou(f"o plano {plano.id_pca} nao cabe num pedido so a funcao do banco do piloto")
-                g = pedir(OP_PLANO, pedido)
-                r["planos"].append({"cnpj": orgao, "ano": ano, **g, "situacao": "sem mudança" if g["sem_mudanca"] else "mudou"})
+              anos: Sequence[int], cnpj: str | None = None, pular_conferidos_no_mes: bool = False) -> dict:
+    """`pular_conferidos_no_mes` é a rodada dos dias 2 e 3 (e 2 a 4 de janeiro) da rotina: o órgão que já tem plano conferido no mês
+    de `hoje` não vai ao portal de novo (a rodada do dia 1 leu tudo o que coube), e o que ficou pendente é lido agora. O órgão do PDF
+    nunca é pulado, porque a secretaria é gravada na mesma rodada. Órgão sem plano publicado não deixa registro e é lido de novo."""
+    r: dict[str, Any] = {"anos": list(anos), "completo": True, "pendentes": [], "planos": [], "ja_conferidos_no_mes": 0}
+    orgaos = [cnpj] if cnpj else list(cliente["cnpjs"])
+    # Quem nunca foi lido ou foi lido há mais tempo vai primeiro: se o tempo acabar, a chamada seguinte (o relógio seguinte ou o
+    # mesmo evento mandado à mão) começa por quem ficou para trás, sem guardar estado novo.
+    conferidos = {ano: pedir(OP_CONFERIDOS, {"ano": ano})["conferidos"] for ano in anos}
+    fila = sorted(((o, a) for o in orgaos for a in anos),
+                  key=lambda oa: (conferidos[oa[1]].get(oa[0], ""), orgaos.index(oa[0]), oa[1]))
+    do_pdf = cliente.get("cnpj_do_pdf")
+    for orgao, ano in fila:
+        if pular_conferidos_no_mes and orgao != do_pdf and conferidos[ano].get(orgao, "").startswith(hoje.strftime("%Y-%m")):
+            r["ja_conferidos_no_mes"] += 1
+            continue
+        if not prazo.cabe(MARGEM_DO_PLANO_S):
+            r["completo"] = False
+            r["pendentes"].append(f"{orgao}/{ano}")
+            continue
+        lidos = plano_anual.ler_plano(cliente_pncp, orgao, ano, hoje)
+        if not lidos:
+            r["planos"].append({"cnpj": orgao, "ano": ano, "id_pca": None, "situacao": "nenhum plano publicado"})
+        for plano in lidos:
+            pedido = {"plano": _plano_como_json(plano)}
+            if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
+                raise LeitorFalhou(f"o plano {plano.id_pca} nao cabe num pedido so a funcao do banco do piloto")
+            g = pedir(OP_PLANO, pedido)
+            r["planos"].append({"cnpj": orgao, "ano": ano, **g, "situacao": "sem mudança" if g["sem_mudanca"] else "mudou"})
     gravados = [p for p in r["planos"] if p["id_pca"]]
     if not gravados:
         r["resumo"] = "nenhum plano publicado"
@@ -287,7 +335,10 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
     """Para cada plano gravado (id_pca e ano), lê a secretaria de cada linha no PDF mais recente do mesmo ano e grava."""
     buscar = buscar or buscar_do_portal_da_prefeitura
     r: dict[str, Any] = {"completo": True, "pendentes": [], "pedidos": 0, "pdfs": []}
-    gravados = [p for p in planos if p.get("id_pca") and p.get("ano")]
+    # O PDF da página de transparência é o plano de UM órgão (o Município): os planos dos outros órgãos não se casam com ele, e o
+    # PDF de um ano é baixado uma vez, mesmo que o órgão tenha mais de um plano naquele ano.
+    do_pdf = cliente.get("cnpj_do_pdf")
+    gravados = [p for p in planos if p.get("id_pca") and p.get("ano") and (not do_pdf or p.get("cnpj", do_pdf) == do_pdf)]
     if not gravados:
         r["resumo"] = "nenhum plano gravado para ligar ao PDF"
         return r
@@ -308,6 +359,7 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
     por_ano: dict[int, dict] = {}
     for a in achados:
         por_ano.setdefault(a["ano"], a)  # a lista vem do mais recente ao mais antigo: fica a atualizacao mais nova do ano
+    lidos_do_ano: dict[int, tuple[dict, list]] = {}
     for plano in sorted(gravados, key=lambda p: p["ano"]):
         pdf = por_ano.get(plano["ano"])
         if pdf is None:
@@ -317,17 +369,19 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
             r["completo"] = False
             r["pendentes"].append(str(plano["id_pca"]))
             continue
-        conferir_dominio_do_pdf(pdf["endereco"])
-        dormir(ESPERA_ENTRE_PEDIDOS_DO_PDF_S)
-        r["pedidos"] += 1
-        codigo, corpo = buscar(pdf["endereco"])
-        _conferir_resposta(f"o PDF do plano {plano['ano']}", codigo, corpo)
-        if not corpo.startswith(b"%PDF"):
-            raise FonteRecusou(f"o endereco do PDF do plano {plano['ano']} devolveu outra coisa que nao um PDF (pagina de verificacao ou redirecionamento)")
-        with tempfile.TemporaryDirectory() as pasta:
-            arquivo = Path(pasta) / "plano.pdf"
-            arquivo.write_bytes(corpo)
-            linhas = plano_pdf.ler_linhas(plano_pdf.texto_do_pdf(arquivo))
+        if plano["ano"] not in lidos_do_ano:
+            conferir_dominio_do_pdf(pdf["endereco"])
+            dormir(ESPERA_ENTRE_PEDIDOS_DO_PDF_S)
+            r["pedidos"] += 1
+            codigo, corpo = buscar(pdf["endereco"])
+            _conferir_resposta(f"o PDF do plano {plano['ano']}", codigo, corpo)
+            if not corpo.startswith(b"%PDF"):
+                raise FonteRecusou(f"o endereco do PDF do plano {plano['ano']} devolveu outra coisa que nao um PDF (pagina de verificacao ou redirecionamento)")
+            with tempfile.TemporaryDirectory() as pasta:
+                arquivo = Path(pasta) / "plano.pdf"
+                arquivo.write_bytes(corpo)
+                lidos_do_ano[plano["ano"]] = (pdf, plano_pdf.ler_linhas(plano_pdf.texto_do_pdf(arquivo)))
+        linhas = lidos_do_ano[plano["ano"]][1]
         pedido = {"prefeitura": cliente.get("prefeitura", PREFEITURA_PADRAO), "id_pca": plano["id_pca"],
                   "linhas": secretaria_do_plano.linhas_como_dicionarios(linhas)}
         if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
@@ -338,8 +392,11 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
 
 
 def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *, cnpj: str | None,
-                         cliente_do_plano: pncp.Cliente | None, buscar: Buscar | None, dormir: Callable[[float], None]) -> dict:
-    portal = ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=plano_anual.anos_da_rotina(hoje), cnpj=cnpj)
+                         cliente_do_plano: pncp.Cliente | None, buscar: Buscar | None, dormir: Callable[[float], None],
+                         so_o_do_pdf: bool = False, pular_conferidos_no_mes: bool = False) -> dict:
+    portal = ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=plano_anual.anos_da_rotina(hoje),
+                       cnpj=cnpj or (cliente.get("cnpj_do_pdf") if so_o_do_pdf else None),
+                       pular_conferidos_no_mes=pular_conferidos_no_mes)
     pdf = ler_secretarias(pedir, cliente, portal["planos"], prazo, buscar=buscar, dormir=dormir)
     return {**portal, "secretarias": pdf, "completo": portal["completo"] and pdf["completo"],
             "pendentes": portal["pendentes"] + pdf["pendentes"]}
@@ -395,9 +452,11 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
                                                           buscar=buscar_documento, dormir=dormir, relogio=relogio)
     if op == "plano.secretarias":
         return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
-                                    buscar=buscar_pdf, dormir=dormir)
+                                    buscar=buscar_pdf, dormir=dormir, so_o_do_pdf=True)
     modo = argumentos.get("modo", "mensal")
     if modo not in MODOS:
         raise ValueError(f"modo tem de ser um de {list(MODOS)}")
+    # Os relógios do plano rodam em 3 dias seguidos (1 a 3, e 2 a 4 de janeiro): só a rodada do primeiro dia lê tudo, as outras só
+    # leem o que ficou pendente no mês.
     return {"modo": modo, **_plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
-                                                 buscar=buscar_pdf, dormir=dormir)}
+                                                 buscar=buscar_pdf, dormir=dormir, pular_conferidos_no_mes=hoje.day > 1)}
