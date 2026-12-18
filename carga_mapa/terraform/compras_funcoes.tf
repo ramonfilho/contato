@@ -166,7 +166,7 @@ resource "aws_iam_role" "compras_relogio" {
 }
 
 # O nome da política ficou o de antes (chama-a-funcao-do-banco-do-piloto): trocar o nome de uma política embutida apaga e
-# recria, e a trava da publicação não deixa. Desde 18/12/2026 ela chama a função da cópia noturna, e só o Resource mudou.
+# recria, e a trava da publicação não deixa. Desde 18/12/2026 ela chama a função da cópia noturna e (terceiro pacote) a dos leitores do portal, e só o Resource mudou.
 resource "aws_iam_role_policy" "compras_relogio" {
   name = "chama-a-funcao-do-banco-do-piloto"
   role = aws_iam_role.compras_relogio.id
@@ -175,7 +175,7 @@ resource "aws_iam_role_policy" "compras_relogio" {
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = [aws_lambda_function.compras_copia.arn]
+      Resource = [aws_lambda_function.compras_copia.arn, aws_lambda_function.compras_leitor.arn]
     }]
   })
 }

@@ -93,7 +93,10 @@ shutil.copytree(raiz / "contato", pacote, ignore=shutil.ignore_patterns("__pycac
 # Do carga_mapa só entram as permissões do usuário restrito, que a função da migração concede depois de migrar
 # (contato/lambdas/migracao.py). O resto do carga_mapa roda na imagem do leitor e na da varredura.
 (montagem / "carga_mapa").mkdir()
-for nome in ("__init__.py", "permissoes.py"):
+# No pacote do piloto de compras entram também o cliente do portal federal e os campos de compra que a função dos leitores
+# (contato/lambdas/compras_leitor.py) usa.
+leitores = ("pncp.py", "compra.py", "publicacao.py") if instancia == "compras" else ()
+for nome in ("__init__.py", "permissoes.py", *leitores):
     shutil.copy2(raiz / "carga_mapa" / nome, montagem / "carga_mapa" / nome)
 if instancia != "tela":
     (montagem / "instancias").mkdir()
@@ -117,8 +120,11 @@ obrigatorios = [
     "contato/lambdas/compras_migracao.py",
     "contato/lambdas/compras_copia.py",
     "contato/compras_contratos.py",
+    "contato/lambdas/compras_leitor.py",
+    "contato/compras_leitor.py",
     "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
     "carga_mapa/permissoes.py",
+    *(f"carga_mapa/{n}" for n in leitores),
     "contato/migrations/0001_init.sql",
     "contato/precos_modelo.json",
     f"instancias/{instancia}.toml",

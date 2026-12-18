@@ -36,6 +36,10 @@ COLUNAS_LIDAS = (
     "tokens_cache_lidos", "tokens_cache_escritos", "custo_usd", "estado", "inicio", "fim", "erro",
 )
 PADRAO_DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Linha de prova: a prova na nuvem grava uma chamada simulada (passo "simulacao_...") para provar a gravação, e não existe
+# operação para apagar linha. O gasto do dia e o relatório de custo, que o cliente vê, não somam essas linhas. O ler as devolve.
+PREFIXO_DE_SIMULACAO = "simulacao_"
+SEM_SIMULACAO = f"substr(passo, 1, {len(PREFIXO_DE_SIMULACAO)}) <> '{PREFIXO_DE_SIMULACAO}'"
 
 
 def validar_contexto(passo: Any, documento: Any, tipo: Any) -> tuple[str, str | None, str]:
@@ -81,7 +85,7 @@ def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
 def gasto_hoje(con: db.Conexao) -> float:
     """O que chamada_de_ia já registrou no dia de hoje em Brasília, em dólares. É a conta do teto diário do piloto."""
     linha = con.execute(
-        "SELECT COALESCE(SUM(custo_usd), 0) AS total FROM chamada_de_ia WHERE substr(inicio, 1, 10) = %s",
+        "SELECT COALESCE(SUM(custo_usd), 0) AS total FROM chamada_de_ia WHERE substr(inicio, 1, 10) = %s AND " + SEM_SIMULACAO,
         (db.agora_iso()[:10],),
     ).fetchone()
     return float(linha["total"])
@@ -111,7 +115,7 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None)
     Saída: {"total": {...}, "por_tipo": [...], "por_modelo": [...], "por_passo": [...]}, cada linha com chamadas, as que
     falharam, os tokens e o custo em dólares, da mais cara para a mais barata. Chamada que falhou entra com custo zero."""
     desde, ate = _dia("desde", desde), _dia("ate", ate)
-    filtro, parametros = "WHERE TRUE", []
+    filtro, parametros = "WHERE " + SEM_SIMULACAO, []
     if desde is not None:
         filtro += " AND substr(inicio, 1, 10) >= %s"
         parametros.append(desde)

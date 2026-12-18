@@ -85,6 +85,13 @@ def linha_da_compra(item: dict) -> dict:
     }
 
 
+def ler_pagina(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, modalidade: int, numero: int) -> tuple[pncp.Pagina, list[dict]]:
+    """Uma página de compras de uma modalidade: a página do portal e as linhas das compras que têm número de controle."""
+    url = pncp.montar_url_compras_do_orgao(cnpj, inicio, fim, modalidade, numero)
+    pagina = cliente.ler_url(url, numero, f"compras {cnpj} {inicio}-{fim} modalidade {modalidade} pagina {numero}")
+    return pagina, [linha_da_compra(i) for i in pagina.itens if i.get("numeroControlePNCP")]
+
+
 def ler_modalidade(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, modalidade: int) -> CompraLida:
     """Todas as páginas de uma modalidade, sem repetir número de controle."""
     por_chave: dict[str, dict] = {}
@@ -92,14 +99,11 @@ def ler_modalidade(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, moda
     total = 0
     numero = 1
     while True:
-        url = pncp.montar_url_compras_do_orgao(cnpj, inicio, fim, modalidade, numero)
-        pagina = cliente.ler_url(url, numero, f"compras {cnpj} {inicio}-{fim} modalidade {modalidade} pagina {numero}")
+        pagina, linhas = ler_pagina(cliente, cnpj, inicio, fim, modalidade, numero)
         total = total or pagina.total_registros
-        for item in pagina.itens:
-            recebidos += 1
-            if item.get("numeroControlePNCP"):
-                nova = linha_da_compra(item)
-                por_chave[nova["chave_origem"]] = nova
+        recebidos += len(pagina.itens)
+        for nova in linhas:
+            por_chave[nova["chave_origem"]] = nova
         if numero >= pagina.total_paginas:
             break
         numero += 1

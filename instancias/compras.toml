@@ -16,6 +16,11 @@ nome = "Contagem"
 ibge = "3118601"
 cnpjs = ["18715508000131"]
 
+# Os leitores do portal federal (função carga-mapa-compras-leitor): as compras entram desde esta data (1º de janeiro do ano
+# do plano), em janelas de um ano-calendário. O plano anual lê o ano corrente e o seguinte, e não precisa de data.
+[leitor]
+compras_desde = "2026-01-01"
+
 # A função do banco da captação, de onde a cópia noturna lê os contratos (operação contratos.ler_do_cliente).
 [captacao]
 funcao_do_banco = "contato-venda-banco"
