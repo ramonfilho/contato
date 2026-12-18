@@ -136,10 +136,10 @@ def test_o_usuario_nao_se_promove_trocando_a_variavel_dentro_da_transacao_de_out
 
 def test_central_de_uma_prefeitura_nao_ve_a_de_outra(com_processos, ids):
     outro = {**acesso.carregar_cadastro(), "prefeitura": {"slug": "outra-cidade", "nome": "Prefeitura de Teste"},
-             "secretarias": [{"slug": "obras", "nome": "Secretaria de Obras", "administracao": "direta"}]}
+             "secretarias": [{"slug": "sec-da-outra", "nome": "Secretaria de Obras", "administracao": "direta"}]}
     # outro cadastro na mesma tabela: o setor e os sistemas tambem sao da outra prefeitura
     acesso.semear_cadastro(com_processos, outro)
-    acesso.registrar_processo(com_processos, sistema="plano-anual", secretaria="obras", referencia="o-1", titulo="Obra")
+    acesso.registrar_processo(com_processos, sistema="plano-anual", secretaria="sec-da-outra", referencia="o-1", titulo="Obra")
     assert com_processos.execute(
         "SELECT count(*) AS n FROM processo p JOIN sistema si ON si.id = p.sistema_id JOIN setor st ON st.id = si.setor_id "
         "JOIN secretaria se ON se.id = p.secretaria_id WHERE st.prefeitura_id <> se.prefeitura_id").fetchone()["n"] == 0
@@ -147,11 +147,11 @@ def test_central_de_uma_prefeitura_nao_ve_a_de_outra(com_processos, ids):
                                        nome="Central da outra", papel="central", senha_clara="outra-teste-0004")
     c = acesso.cascata(com_processos, chave_outra)
     assert c["prefeitura"]["slug"] == "outra-cidade"
-    assert [s["slug"] for s in c["secretarias"]] == ["obras"]
+    assert [s["slug"] for s in c["secretarias"]] == ["sec-da-outra"]
     assert referencias(acesso.processos(com_processos, chave_outra, "plano-anual")) == ["o-1"]
     assert len(acesso.processos(com_processos, ids["central"], "plano-anual")["processos"]) == 6
     sec_central_contagem = acesso.cascata(com_processos, ids["central"])
-    assert "obras" not in {s["slug"] for s in sec_central_contagem["secretarias"]}
+    assert "sec-da-outra" not in {s["slug"] for s in sec_central_contagem["secretarias"]}
 
 
 def test_secretaria_de_outra_prefeitura_e_recusada_no_cadastro_do_usuario(con):

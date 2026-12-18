@@ -13,6 +13,7 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import banco_do_piloto, db, plano_anual, plano_pdf, secretaria_do_plano
 from contato.lambdas import EventoInvalido, compras_banco
+from tests.pdf_apoio import pdf_de_teste
 
 RAIZ = Path(__file__).resolve().parents[1]
 TEXTO = (RAIZ / "tests" / "fixtures" / "plano_pdf" / "layout_sintetico.txt").read_text(encoding="utf-8")
@@ -239,3 +240,25 @@ def test_o_pdf_real_de_580_linhas_casa_todas_e_acerta_as_153_que_o_portal_ja_tra
     assert (m["itens"], m["linhas_do_pdf"], m["do_portal"], m["com_secretaria"]) == (580, 580, 153, 580)
     assert m["prova_contra_o_portal"]["certas"] == 153 and m["prova_contra_o_portal"]["erradas"] == 0
     assert m["conflitos_com_o_portal"] == []
+
+
+# ---------- a leitura do PDF em Python puro (pdfminer.six, sem poppler) ----------
+
+def campos(linhas):
+    return [(l.unidade, l.dfd, l.descricao, l.quantidade, l.valor_unitario, l.valor_total, l.numero_pdf) for l in linhas]
+
+
+def test_o_texto_tirado_de_um_pdf_com_a_pdfminer_da_as_mesmas_linhas_que_o_texto_de_layout(tmp_path):
+    pdf = pdf_de_teste(TEXTO, tmp_path / "plano.pdf")
+    lidas = plano_pdf.ler_linhas(plano_pdf.texto_do_pdf(pdf))
+    assert len(lidas) == 8 and campos(lidas) == campos(plano_pdf.ler_linhas(TEXTO))
+
+
+def test_arquivo_que_nao_e_pdf_ou_pdf_sem_texto_e_recusado_com_a_causa(tmp_path):
+    ruim = tmp_path / "ruim.pdf"
+    ruim.write_bytes(b"isto nao e um PDF")
+    with pytest.raises(plano_pdf.PdfIlegivel, match="pdfminer"):
+        plano_pdf.texto_do_pdf(ruim)
+    vazio = pdf_de_teste("so uma linha sem tabela", tmp_path / "vazio.pdf")
+    with pytest.raises(plano_pdf.PdfIlegivel, match="Detalhamento"):
+        plano_pdf.ler_linhas(plano_pdf.texto_do_pdf(vazio))

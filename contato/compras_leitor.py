@@ -16,24 +16,38 @@ noturna (contato/compras_contratos.py).
 2- plano.ler: lê o plano anual de cada CNPJ para um ano (ou o ano corrente e o seguinte) e grava cada plano inteiro. Plano
    é gravado de uma vez, porque o item que o portal deixou de trazer só se sabe olhando o plano todo.
 3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
-   sozinho na primeira rodada depois de publicado). O campo modo (anual ou mensal) só diz qual relógio chamou.
+   sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
+   prefeitura (a operação 4). O campo modo (anual ou mensal) só diz qual relógio chamou.
+4- plano.secretarias (item 8 do cartão do sistema 1): lê o plano do portal federal e, depois, a página de transparência da
+   prefeitura (portal.contagem.mg.gov.br/portal/transparencia/822/plano-de-contratacoes-anual/), acha o PDF mais recente de cada
+   plano, baixa, tira o texto em Python puro (contato/plano_pdf.py, pdfminer.six) e manda as linhas à operação
+   secretaria_do_plano.gravar da função do banco. Só 2 pedidos por PDF, com 3 s entre eles, o robô se identifica no User-Agent,
+   e a leitura PARA no primeiro HTTP 401, 403, 429 ou 5xx, na primeira resposta que não seja um PDF e na primeira página de
+   verificação (captcha): nada é tentado de novo e a invocação fica marcada como falha. Rodar duas vezes não muda nenhuma linha.
 Saída: um dicionário com `completo` (false quando ficou pela metade), `pendentes`, as contagens e o resumo. Falha do portal
 ou leitura que não bate com o total do portal sobe como exceção, para a invocação ficar marcada como falha.
 """
 from __future__ import annotations
 
 import datetime as dt
+import html
 import json
+import re
+import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
-from contato import compras_do_orgao, config, nuvem, plano_anual
+from contato import compras_do_orgao, config, nuvem, plano_anual, plano_pdf, secretaria_do_plano
 
 OP_PLANO = "plano_anual.gravar"
 OP_ESTADO = "compras_do_orgao.estado"
 OP_PAGINA = "compras_do_orgao.gravar_pagina"
+OP_SECRETARIAS = "secretaria_do_plano.gravar"
 LIMITE_DO_PEDIDO_BYTES = 5 * 1024 * 1024  # o limite de uma Lambda é 6 MB
 MARGEM_DA_COMPRA_S = 150.0  # uma página de compras pode levar duas tentativas de 55 s mais as esperas
 MARGEM_DO_PLANO_S = 120.0  # as três janelas do plano de um órgão, de 3 s entre pedidos, cabem com folga
@@ -75,7 +89,8 @@ def cliente_da_config(cfg: config.Config) -> dict:
         data = dt.date.fromisoformat(desde)
     except ValueError:
         raise LeitorFalhou(f"[leitor].compras_desde tem de ser AAAA-MM-DD: {desde!r}") from None
-    return {"cnpjs": list(cliente["cnpjs"]), "compras_desde": data, "funcao_do_banco": funcao}
+    return {"cnpjs": list(cliente["cnpjs"]), "compras_desde": data, "funcao_do_banco": funcao,
+            "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
 
 
 def pedir_ao_piloto(funcao: str, api: Any = None) -> Pedir:
@@ -180,16 +195,137 @@ def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, An
     return r
 
 
-# ---------- a porta das três operações ----------
+# ---------- a secretaria de cada linha do plano, no PDF da prefeitura ----------
 
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina")
+PAGINA_DO_PLANO = "https://portal.contagem.mg.gov.br/portal/transparencia/822/plano-de-contratacoes-anual/"
+USER_AGENT_DO_PDF = "BringDataLeitor/1.0 (leitor do plano anual de contratacoes, sem login e sem formulario; contato: sales@bring-data.com)"
+ESPERA_ENTRE_PEDIDOS_DO_PDF_S = 3.0
+LIMITE_DO_PDF_BYTES = 40 * 1024 * 1024
+MARGEM_DO_PDF_S = 120.0  # baixar o PDF e tirar o texto de 167 paginas leva uns 10 s, e a funcao do banco responde em poucos segundos
+PREFEITURA_PADRAO = "contagem"
+CODIGOS_DE_RECUSA = (401, 403, 429, 451)
+SINAIS_DE_VERIFICACAO = ("g-recaptcha", "h-captcha", "cf-challenge", "challenge-platform", "verifique que voce e humano",
+                         "verify you are human", "acesso negado")
+
+# O título de cada bloco da página ("Plano de Contratações Anual - 2026") e, logo depois, o endereço do arquivo.
+BLOCO_DO_PLANO = re.compile(
+    r'ptrans_titulo_nivel_transparencia[^>]*>\s*Plano de Contrata\S+ Anual\s*-\s*(\d{4})\s*</div>\s*<a\s+href="([^"]+)"', re.I)
+ATUALIZACAO_NO_NOME = re.compile(r"Atualiza\S+\s+(\d{1,2})_(\d{4})", re.I)
+
+Buscar = Callable[[str], tuple[int, bytes]]
+
+
+class FonteRecusou(RuntimeError):
+    """A prefeitura recusou o robô ou devolveu coisa que não é o PDF. A leitura para, sem tentar de novo."""
+
+
+def buscar_do_portal_da_prefeitura(url: str, limite_s: float = 60.0) -> tuple[int, bytes]:
+    """Um GET com o robô identificado. O erro HTTP vira código, e o arquivo maior que o limite é cortado e recusado."""
+    pedido = urllib.request.Request(url, headers={"User-Agent": USER_AGENT_DO_PDF, "Accept": "text/html,application/pdf"})
+    try:
+        with urllib.request.urlopen(pedido, timeout=limite_s) as resposta:
+            corpo = resposta.read(LIMITE_DO_PDF_BYTES + 1)
+            return resposta.status, corpo
+    except urllib.error.HTTPError as erro:
+        return erro.code, b""
+
+
+def pdfs_publicados(pagina_html: str) -> list[dict]:
+    """Os PDFs de plano que a página lista, do mais recente ao mais antigo: ano do título e depois a atualização do nome do arquivo."""
+    achados = []
+    for ano, endereco in BLOCO_DO_PLANO.findall(pagina_html):
+        endereco = html.unescape(endereco).strip()
+        nome = endereco.rsplit("/", 1)[-1]
+        if not endereco.lower().endswith(".pdf") or nome.lower().startswith("relat"):
+            continue  # o bloco de 2025 aponta para o relatório 2024-2025, que não é o plano
+        mes_ano = ATUALIZACAO_NO_NOME.search(nome)
+        atualizacao = (int(mes_ano.group(2)), int(mes_ano.group(1))) if mes_ano else (0, 0)
+        achados.append({"ano": int(ano), "endereco": endereco.replace(" ", "%20"), "nome": nome, "atualizacao": atualizacao})
+    return sorted(achados, key=lambda a: (a["ano"], a["atualizacao"]), reverse=True)
+
+
+def _conferir_resposta(rotulo: str, codigo: int, corpo: bytes) -> None:
+    if codigo in CODIGOS_DE_RECUSA or codigo >= 500:
+        raise FonteRecusou(f"a prefeitura respondeu HTTP {codigo} em {rotulo}: a leitura parou, sem tentar de novo")
+    if codigo != 200:
+        raise FonteRecusou(f"a prefeitura respondeu HTTP {codigo} em {rotulo}")
+    if len(corpo) > LIMITE_DO_PDF_BYTES:
+        raise FonteRecusou(f"{rotulo} passa de {LIMITE_DO_PDF_BYTES // (1024 * 1024)} MB")
+
+
+def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[Mapping[str, Any]], prazo: Prazo, *,
+                    buscar: Buscar | None = None, dormir: Callable[[float], None] = time.sleep) -> dict:
+    """Para cada plano gravado (id_pca e ano), lê a secretaria de cada linha no PDF mais recente do mesmo ano e grava."""
+    buscar = buscar or buscar_do_portal_da_prefeitura
+    r: dict[str, Any] = {"completo": True, "pendentes": [], "pedidos": 0, "pdfs": []}
+    gravados = [p for p in planos if p.get("id_pca") and p.get("ano")]
+    if not gravados:
+        r["resumo"] = "nenhum plano gravado para ligar ao PDF"
+        return r
+    if not prazo.cabe(MARGEM_DO_PDF_S):
+        r["completo"] = False
+        r["pendentes"] = [str(p["id_pca"]) for p in gravados]
+        return r
+    r["pedidos"] += 1
+    codigo, corpo = buscar(PAGINA_DO_PLANO)
+    _conferir_resposta("a pagina do plano de contratacoes", codigo, corpo)
+    texto = corpo.decode("utf-8", errors="replace")
+    achados = pdfs_publicados(texto)
+    if not achados:
+        baixo = texto.lower()
+        if any(sinal in baixo for sinal in SINAIS_DE_VERIFICACAO) and "ptrans_titulo_nivel_transparencia" not in baixo:
+            raise FonteRecusou("a pagina do plano pediu verificacao de robo (captcha): a leitura parou, sem tentar de novo")
+        raise FonteRecusou("a pagina do plano de contratacoes nao lista nenhum PDF de plano: o endereco ou o desenho da pagina mudou")
+    por_ano: dict[int, dict] = {}
+    for a in achados:
+        por_ano.setdefault(a["ano"], a)  # a lista vem do mais recente ao mais antigo: fica a atualizacao mais nova do ano
+    for plano in sorted(gravados, key=lambda p: p["ano"]):
+        pdf = por_ano.get(plano["ano"])
+        if pdf is None:
+            r["pdfs"].append({"id_pca": plano["id_pca"], "ano": plano["ano"], "situacao": "a pagina nao tem PDF deste ano"})
+            continue
+        if not prazo.cabe(MARGEM_DO_PDF_S):
+            r["completo"] = False
+            r["pendentes"].append(str(plano["id_pca"]))
+            continue
+        dormir(ESPERA_ENTRE_PEDIDOS_DO_PDF_S)
+        r["pedidos"] += 1
+        codigo, corpo = buscar(pdf["endereco"])
+        _conferir_resposta(f"o PDF do plano {plano['ano']}", codigo, corpo)
+        if not corpo.startswith(b"%PDF"):
+            raise FonteRecusou(f"o endereco do PDF do plano {plano['ano']} devolveu outra coisa que nao um PDF (pagina de verificacao ou redirecionamento)")
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = Path(pasta) / "plano.pdf"
+            arquivo.write_bytes(corpo)
+            linhas = plano_pdf.ler_linhas(plano_pdf.texto_do_pdf(arquivo))
+        pedido = {"prefeitura": cliente.get("prefeitura", PREFEITURA_PADRAO), "id_pca": plano["id_pca"],
+                  "linhas": secretaria_do_plano.linhas_como_dicionarios(linhas)}
+        if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
+            raise LeitorFalhou(f"as linhas do PDF do plano {plano['ano']} nao cabem num pedido so a funcao do banco do piloto")
+        g = pedir(OP_SECRETARIAS, pedido)
+        r["pdfs"].append({"id_pca": plano["id_pca"], "ano": plano["ano"], "arquivo": pdf["nome"], "linhas_do_pdf": len(linhas), **g})
+    return r
+
+
+def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *, cnpj: str | None,
+                         cliente_do_plano: pncp.Cliente | None, buscar: Buscar | None, dormir: Callable[[float], None]) -> dict:
+    portal = ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=plano_anual.anos_da_rotina(hoje), cnpj=cnpj)
+    pdf = ler_secretarias(pedir, cliente, portal["planos"], prazo, buscar=buscar, dormir=dormir)
+    return {**portal, "secretarias": pdf, "completo": portal["completo"] and pdf["completo"],
+            "pendentes": portal["pendentes"] + pdf["pendentes"]}
+
+
+# ---------- a porta das quatro operações ----------
+
+OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
-          "plano.rotina": {"hoje", "modo"}}
+          "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"}}
 MODOS = ("anual", "mensal")
 
 
 def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pedir: Pedir, *, prazo: Prazo,
-          cliente_de_compras: pncp.Cliente | None = None, cliente_do_plano: pncp.Cliente | None = None) -> dict:
+          cliente_de_compras: pncp.Cliente | None = None, cliente_do_plano: pncp.Cliente | None = None,
+          buscar_pdf: Buscar | None = None, dormir: Callable[[float], None] = time.sleep) -> dict:
     """Valida o evento e roda a operação. Evento com campo fora da lista, CNPJ que não é do cliente ou data mal escrita é recusado."""
     if op not in OPERACOES:
         raise ValueError(f"operacao {op!r} fora de {list(OPERACOES)}")
@@ -218,8 +354,11 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             raise ValueError("ano tem de ser um inteiro entre 2000 e o ano seguinte")
         anos = [ano] if ano is not None else plano_anual.anos_da_rotina(hoje)
         return ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=anos, cnpj=cnpj)
+    if op == "plano.secretarias":
+        return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
+                                    buscar=buscar_pdf, dormir=dormir)
     modo = argumentos.get("modo", "mensal")
     if modo not in MODOS:
         raise ValueError(f"modo tem de ser um de {list(MODOS)}")
-    return {"modo": modo, **ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo,
-                                      anos=plano_anual.anos_da_rotina(hoje), cnpj=cnpj)}
+    return {"modo": modo, **_plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
+                                                 buscar=buscar_pdf, dormir=dormir)}

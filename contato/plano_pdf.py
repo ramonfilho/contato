@@ -88,15 +88,77 @@ class Resultado:
 
 # ---------- o texto do PDF ----------
 
+LARGURA_DA_COLUNA = 4.0  # pontos do PDF por coluna de texto (o espaco medio de uma letra pequena)
+LACUNA_DE_COLUNA = 8.0  # pontos de vazio entre trechos a partir dos quais sao colunas diferentes da tabela
+SALTO_DE_BLOCO = 14.0  # pontos de distancia entre duas linhas a partir dos quais ha uma linha em branco
+TOLERANCIA_DA_LINHA = 2.0  # pontos de diferenca em y que ainda contam como a mesma linha
+
+
+def _letras(pagina) -> list[tuple[float, float, float, str]]:
+    from pdfminer.layout import LTChar  # biblioteca em Python puro, fixada em requirements.txt
+
+    achadas: list[tuple[float, float, float, str]] = []
+
+    def andar(obj):
+        for filho in obj:
+            if isinstance(filho, LTChar):
+                achadas.append((filho.y0, filho.x0, filho.x1, filho.get_text()))
+            elif hasattr(filho, "__iter__"):
+                andar(filho)
+
+    andar(pagina)
+    return achadas
+
+
+def _texto_da_pagina(pagina) -> str:
+    """As letras de uma pagina em linhas, com cada trecho na coluna da sua posicao (como o `pdftotext -layout`)."""
+    letras = sorted(_letras(pagina), key=lambda x: (-x[0], x[1]))
+    linhas: list[list[tuple[float, float, float, str]]] = []
+    for letra in letras:
+        if linhas and abs(linhas[-1][0][0] - letra[0]) <= TOLERANCIA_DA_LINHA:
+            linhas[-1].append(letra)
+        else:
+            linhas.append([letra])
+    saida = []
+    anterior = None
+    for linha in linhas:
+        if anterior is not None and anterior - linha[0][0] > SALTO_DE_BLOCO:
+            saida.append("")  # linha em branco onde a pagina da um salto, como o pdftotext
+        anterior = linha[0][0]
+        linha.sort(key=lambda x: x[1])
+        texto = ""
+        fim = 0.0
+        for _y, x0, x1, c in linha:
+            coluna = int(round(x0 / LARGURA_DA_COLUNA))
+            if c.isspace():
+                continue
+            if texto and x0 - fim <= max(1.5, 0.35 * (x1 - x0)):
+                coluna = len(texto)  # letra colada na anterior: mesma palavra
+            elif texto and x0 - fim < LACUNA_DE_COLUNA:
+                coluna = len(texto) + 1  # espaco entre palavras da mesma celula
+            else:
+                coluna = max(coluna, len(texto) + 2 if texto else 0)  # outra coluna: duas ou mais colunas de espaco
+            if coluna > len(texto):
+                texto += " " * (coluna - len(texto))
+            texto += c
+            fim = x1
+        saida.append(texto.rstrip())
+    return "\n".join(saida)
+
+
 def texto_do_pdf(caminho: Path | str) -> str:
-    """O texto do PDF com as colunas no lugar (`pdftotext -layout`, do pacote poppler). Falha com PdfIlegivel se o comando falta."""
+    """O texto do PDF com as colunas no lugar, lido em Python puro com a pdfminer.six (sem poppler, roda na funcao Lambda)."""
     try:
-        r = subprocess.run(["pdftotext", "-layout", str(caminho), "-"], capture_output=True, check=True, timeout=120)
-    except FileNotFoundError:
-        raise PdfIlegivel("o comando pdftotext (poppler) nao esta instalado") from None
-    except subprocess.CalledProcessError as erro:
-        raise PdfIlegivel(f"pdftotext recusou o arquivo: {erro.stderr[:200]!r}") from None
-    return r.stdout.decode("utf-8", errors="replace")
+        from pdfminer.high_level import extract_pages
+        from pdfminer.layout import LAParams
+        from pdfminer.pdfparser import PDFSyntaxError
+    except ImportError:
+        raise PdfIlegivel("a biblioteca pdfminer.six nao esta instalada") from None
+    try:
+        paginas = [_texto_da_pagina(p) for p in extract_pages(str(caminho), laparams=LAParams())]
+    except (PDFSyntaxError, ValueError, OSError) as erro:
+        raise PdfIlegivel(f"a pdfminer recusou o arquivo: {str(erro)[:200]!r}") from None
+    return "\f".join(paginas)
 
 
 def _dinheiro(texto: str) -> float:
