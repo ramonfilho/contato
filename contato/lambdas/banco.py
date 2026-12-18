@@ -206,6 +206,12 @@ As vinte e quatro operações:
    lista de CNPJs (ou veio sem CNPJ e é da cidade do ibge), com a secretaria, o fim da vigência corrigido pelos aditivos
    e o link da fonte, e depois as ligações entre cópias do mesmo contrato. É o que a cópia noturna do piloto de compras
    chama. O resultado é {"contratos": [...], "ligacoes": [...], "proxima": ...}.
+51- contratos_do_tribunal.preencher_a_unidade: {"ibge": "7 dígitos", "depois_de": chave, "limite": n}, só ibge é
+   obrigatório, limite até 500. Leva unidade_codigo e unidade da tabela do arquivo do Tribunal para a publicacao, nas
+   linhas da fonte tce_mg daquela cidade e só onde o valor difere (contato/tce_mg.py, preencher_a_unidade). Só essas
+   duas colunas mudam: nada passa pela marca de produto nem pelos termos, atualizado_em não muda, nenhuma linha é criada
+   ou apagada e arquivo sem código de unidade não apaga a que a publicacao tem. O resultado é {"mudadas": n, "lidas": k,
+   "proxima": chave ou null, "completo": bool, "sem_par_no_arquivo": n quando completo}. Repetir o pedido muda 0.
 """
 from __future__ import annotations
 
@@ -255,7 +261,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "classificacoes.lidas_pelo_modelo_forte", "contratos_do_tribunal.levar_para_a_tabela_comum",
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
-             "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente")
+             "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
+             "contratos_do_tribunal.preencher_a_unidade")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -494,6 +501,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"contratos"}:
             raise EventoInvalido("contratos_do_tribunal.preencher_unidade recebe so o campo contratos")
         return tce_mg.preencher_unidade(con, argumentos["contratos"])
+    if op == "contratos_do_tribunal.preencher_a_unidade":
+        if not set(argumentos) <= {"ibge", "depois_de", "limite"}:
+            raise EventoInvalido("contratos_do_tribunal.preencher_a_unidade recebe so ibge, depois_de e limite")
+        return tce_mg.preencher_a_unidade(con, argumentos.get("ibge"), argumentos.get("depois_de"), argumentos.get("limite"))
     if op == "contratos_do_tribunal.levar_para_a_tabela_comum":
         if not set(argumentos) <= {"depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")

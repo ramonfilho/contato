@@ -1306,9 +1306,8 @@ def test_sem_o_cadastro_de_unidades_o_contrato_fica_com_o_codigo_e_sem_o_nome():
     assert por_chave["3979694"]["unidade_codigo"] == "02005"
 
 
-def test_a_unidade_fica_na_tabela_do_arquivo_e_a_publicacao_do_tribunal_continua_sem_ela(banco_url, tmp_path):
-    """A unidade só entra na tabela do arquivo. A publicacao do contrato do Tribunal fica com unidade_codigo e unidade
-    vazios, e por isso a situação do órgão, a lista do contrato potencial e a comparação leem o mesmo que antes."""
+def test_a_unidade_chega_pelo_leitor_na_tabela_do_arquivo_e_na_publicacao(banco_url, tmp_path):
+    """A unidade entra na tabela do arquivo e, na mesma gravação, na publicacao do contrato (18/12/2026)."""
     linhas = list(_contratos_com_unidades(tmp_path).values())
     con = db.conectar("venda", banco_url)
     try:
@@ -1318,8 +1317,9 @@ def test_a_unidade_fica_na_tabela_do_arquivo_e_a_publicacao_do_tribunal_continua
                       for l in con.execute(f"SELECT * FROM {tce_mg.TABELA}")}
         assert no_arquivo == {l["numero_sequencial_no_tribunal"]: (l["unidade_codigo"], l["unidade"]) for l in linhas}
         assert ("02005", "SECRETARIA MUNICIPAL DE SAUDE") in no_arquivo.values()
-        na_comum = list(con.execute("SELECT unidade_codigo, unidade FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,)))
-        assert len(na_comum) == 5 and {tuple(l) for l in na_comum} == {(None, None)}
+        na_comum = {l["chave_origem"]: (l["unidade_codigo"], l["unidade"]) for l in con.execute(
+            "SELECT chave_origem, unidade_codigo, unidade FROM publicacao WHERE fonte = %s", (tce_mg.FONTE,))}
+        assert na_comum == no_arquivo  # desde 18/12/2026 o leitor leva a unidade para a publicacao junto com o contrato
     finally:
         con.close()
 
@@ -1422,5 +1422,87 @@ def test_a_operacao_da_unidade_recusa_pedido_fora_da_regra(banco_url):
         assert tce_mg.preencher_unidade(con, []) == {"recebidos": 0, "preenchidos": 0}
         with pytest.raises(banco.EventoInvalido):
             banco.executar(con, "contratos_do_tribunal.preencher_unidade", {"contratos": [], "x": 1})
+    finally:
+        con.close()
+
+
+def _fotos_das_outras_colunas(con):
+    colunas = [c["column_name"] for c in con.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'publicacao' "
+        "AND column_name NOT IN ('unidade_codigo', 'unidade') ORDER BY ordinal_position")]
+    return [tuple(l) for l in con.execute(f"SELECT {', '.join(colunas)} FROM publicacao ORDER BY fonte, chave_origem")]
+
+
+def test_a_operacao_da_unidade_muda_so_as_duas_colunas_da_cidade_pedida_e_repetir_muda_zero(banco_url, tmp_path):
+    linhas = list(_contratos_com_unidades(tmp_path).values())
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        tce_mg.gravar(con, linhas)
+        # a publicacao de antes da mudança: sem unidade, e a classificação feita por modelo ou pessoa já gravada
+        con.execute("UPDATE publicacao SET unidade_codigo = NULL, unidade = NULL")
+        con.execute("UPDATE publicacao SET unidade = 'NOME ANTIGO', unidade_codigo = '02005' WHERE chave_origem = '3979694'")
+        # uma linha sem par no arquivo, da mesma cidade, e uma de outra cidade e outra fonte
+        con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, ibge, objeto, lido_em, atualizado_em) "
+                    "VALUES ('tce_mg', '999999999', 'contrato', %s, 'sem par', %s, %s)", (IBGE, db.agora_iso(), db.agora_iso()))
+        con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, ibge, objeto, lido_em, atualizado_em) "
+                    "VALUES ('pncp', 'P1', 'contrato', %s, 'outra fonte', %s, %s)", (IBGE, db.agora_iso(), db.agora_iso()))
+        con.execute(f"UPDATE {tce_mg.TABELA} SET codigo_ibge_da_cidade = '3106200' WHERE numero_sequencial_no_tribunal = '3822422'")
+        con.execute("UPDATE publicacao SET ibge = '3106200' WHERE chave_origem = '3822422' AND fonte = 'tce_mg'")
+        con.commit() if con.in_transaction else None
+        foto = _fotos_das_outras_colunas(con)
+        tabelas = ("classificacao_do_contrato_potencial", "contrato_potencial", "termo_do_contrato")
+        antes_das_tabelas = {t: [tuple(l) for l in con.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] for t in tabelas}
+
+        primeira = banco.executar(con, "contratos_do_tribunal.preencher_a_unidade", {"ibge": IBGE, "limite": 2})
+        assert (primeira["lidas"], primeira["completo"], primeira["sem_par_no_arquivo"]) == (2, False, None)
+        resto = banco.executar(con, "contratos_do_tribunal.preencher_a_unidade", {"ibge": IBGE, "depois_de": primeira["proxima"]})
+        assert resto["completo"] is True and resto["sem_par_no_arquivo"] == 1  # a 999999999 fica como está e é contada
+        assert primeira["mudadas"] + resto["mudadas"] == 4  # 4 contratos da cidade, o 3979694 só tinha o nome antigo
+        na_comum = {l["chave_origem"]: (l["unidade_codigo"], l["unidade"]) for l in con.execute(
+            "SELECT chave_origem, unidade_codigo, unidade FROM publicacao WHERE fonte = 'tce_mg'")}
+        assert na_comum["3979694"] == ("02005", "SECRETARIA MUNICIPAL DE SAUDE")
+        assert na_comum["4026477"] == ("02009", "SECRETARIA MUNICIPAL DE OBRAS")
+        assert na_comum["3822422"] == (None, None)  # a cidade é outra: o IBGE pedido não alcança
+        assert na_comum["999999999"] == (None, None)
+        assert con.execute("SELECT unidade FROM publicacao WHERE fonte = 'pncp'").fetchone()[0] is None
+        assert _fotos_das_outras_colunas(con) == foto  # nenhuma outra coluna mudou, nem o atualizado_em
+        for t in tabelas:
+            assert [tuple(l) for l in con.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] == antes_das_tabelas[t]
+
+        de_novo = banco.executar(con, "contratos_do_tribunal.preencher_a_unidade", {"ibge": IBGE})
+        assert de_novo["mudadas"] == 0 and de_novo["completo"] is True
+        # o arquivo sem unidade não apaga a que a publicacao já tem
+        con.execute(f"UPDATE {tce_mg.TABELA} SET unidade_codigo = NULL, unidade = NULL WHERE codigo_ibge_da_cidade = %s", (IBGE,))
+        assert banco.executar(con, "contratos_do_tribunal.preencher_a_unidade", {"ibge": IBGE})["mudadas"] == 0
+        assert na_comum["3979694"] == tuple(con.execute(
+            "SELECT unidade_codigo, unidade FROM publicacao WHERE chave_origem = '3979694' AND fonte = 'tce_mg'").fetchone())
+    finally:
+        con.close()
+
+
+def test_levar_de_novo_com_a_unidade_vazia_no_arquivo_nao_apaga_a_da_publicacao(banco_url, tmp_path):
+    linhas = list(_contratos_com_unidades(tmp_path).values())
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        tce_mg.gravar(con, linhas)
+        con.execute(f"UPDATE {tce_mg.TABELA} SET unidade_codigo = NULL, unidade = NULL")
+        tce_mg.levar_para_a_tabela_comum(con)
+        assert con.execute("SELECT COUNT(*) FROM publicacao WHERE fonte = 'tce_mg' AND unidade_codigo IS NOT NULL").fetchone()[0] == 5
+    finally:
+        con.close()
+
+
+def test_a_operacao_nova_da_unidade_recusa_pedido_fora_da_regra(banco_url):
+    con = db.conectar("venda", banco_url)
+    try:
+        for ruim in ({}, {"ibge": "311860"}, {"ibge": 3118601}, {"ibge": "3118601", "limite": 501}, {"ibge": "3118601", "depois_de": 1}):
+            with pytest.raises(tce_mg.PedidoInvalido):
+                tce_mg.preencher_a_unidade(con, ruim.get("ibge"), ruim.get("depois_de"), ruim.get("limite"))
+        with pytest.raises(banco.EventoInvalido):
+            banco.executar(con, "contratos_do_tribunal.preencher_a_unidade", {"ibge": "3118601", "x": 1})
+        assert tce_mg.preencher_a_unidade(con, "3118601") == {"mudadas": 0, "lidas": 0, "proxima": None, "completo": True,
+                                                            "sem_par_no_arquivo": 0}
     finally:
         con.close()
