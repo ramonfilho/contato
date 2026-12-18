@@ -23,22 +23,25 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ou {"entrou": false, "motivo": "recusada" ou "bloqueada"}. cascata recebe usuario_id e devolve a prefeitura, o setor, os
    sistemas e as secretarias que esse usuário alcança. processos recebe usuario_id e sistema (o slug) e devolve os processos
    do sistema que a regra de acesso por linha deixa esse usuário ver. As leituras trocam para o papel compras_acesso.
-7- rotinas: o que o relógio do piloto chama (carga_mapa/terraform/compras_funcoes.tf). Roda cada rotina de ROTINAS, na
-   ordem, e devolve o resultado de cada uma. Hoje ROTINAS está vazia: o leitor do plano anual, o das compras e a
-   cópia dos contratos entram nela quando suas PRs chegarem.
+7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
+   (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
+   e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
+8- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+   ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
+   o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable
 
-from contato import acesso_do_piloto, chamadas_de_ia, config, db
+from contato import acesso_do_piloto, chamadas_de_ia, compras_contratos, config, db
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos",
-             "rotinas")
+             "contratos_do_cliente.gravar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -94,8 +97,33 @@ def prova_ler(con: db.Conexao, argumentos: dict) -> dict:
     return {"linhas": [{"id": int(l["id"]), "texto": l["texto"], "gravado_em": l["gravado_em"]} for l in linhas]}
 
 
+def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"contratos", "ligacoes"}:
+        raise EventoInvalido("contratos_do_cliente.gravar recebe so contratos e ligacoes")
+    contratos, ligacoes = argumentos["contratos"], argumentos["ligacoes"]
+    if not isinstance(contratos, list) or not isinstance(ligacoes, list):
+        raise EventoInvalido("contratos e ligacoes tem de ser listas")
+    for contrato in contratos:
+        if not isinstance(contrato, dict) or not all(isinstance(contrato.get(c), str) and contrato[c] for c in ("fonte", "chave_origem")):
+            raise EventoInvalido("todo contrato tem de trazer fonte e chave_origem")
+    for ligacao in ligacoes:
+        if not isinstance(ligacao, dict) or not all(isinstance(ligacao.get(c), str) and ligacao[c] for c in compras_contratos.CAMPOS_DA_LIGACAO[:4]):
+            raise EventoInvalido("toda ligacao tem de trazer fonte, chave_origem, outra_fonte e chave_origem_na_outra_fonte")
+    return compras_contratos.gravar_lidos(con, contratos, ligacoes)
+
+
 def rotinas(con: db.Conexao) -> dict:
-    return {"rotinas": {nome: funcao(con) for nome, funcao in ROTINAS.items()}}
+    resultados: dict[str, dict] = {}
+    falhas: list[str] = []
+    for nome, funcao in ROTINAS.items():
+        try:
+            resultados[nome] = funcao(con)
+        except Exception as erro:  # noqa: BLE001 - uma rotina que falha não para as outras
+            falhas.append(nome)
+            print(f"[compras-banco] rotina {nome} falhou: {falha(None, erro)['erro']}", file=sys.stderr, flush=True)
+    if falhas:
+        raise RuntimeError(f"rotinas que falharam: {', '.join(falhas)} (o motivo de cada uma esta no log da funcao)")
+    return {"rotinas": resultados}
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -140,6 +168,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")
         return acesso_do_piloto.processos(con, argumentos["usuario_id"], argumentos["sistema"])
+    if op == "contratos_do_cliente.gravar":
+        return contratos_do_cliente_gravar(con, argumentos)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)

@@ -1,0 +1,355 @@
+"""A cópia noturna dos contratos do cliente para o banco do piloto de compras (passo 8, 18/12/2026).
+
+Palavras do Ramon, 12/12/2026: "Se é contrato, tem que ficar na mesma tabela dos outros contratos, diferenciando por
+fonte." E de 18/12/2026, 10:09:57: "A deduplicação de contratos já existe na base de dados do sistema de captação.
+Vamos trazer para cá." A comparação entre fontes é a da captação (contato/comparacao_entre_fontes.py), e esta peça só
+lê o resultado dela: não compara de novo.
+
+Entrada: a conexão do banco do piloto, a configuração da instância (a seção [cliente] com a cidade e os CNPJs, e a
+seção [captacao] com o nome da função do banco da captação) e `pedir`, a função que faz um pedido à captação
+(operação, argumentos) e devolve o resultado. Na nuvem `pedir` invoca a função; no teste é uma função de mentira.
+O que acontece:
+1- Lê as páginas de contratos.ler_do_cliente até a captação devolver proxima nula, antes de gravar qualquer coisa. Se
+   passar de TEMPO_MAXIMO_S, a rotina falha sem gravar nada, e a noite seguinte tenta de novo.
+2- Junta as cópias do mesmo contrato num grupo (as ligações da captação, e os grupos que o banco do piloto já tem). O
+   contrato principal do grupo é o que já era principal (o menor, se vários), e na primeira vez o menor por fonte e
+   chave. Cada cópia fica anotada com a fonte, a chave e o link dela.
+3- O fim da vigência corrigido é a data de rescisão quando alguma cópia foi rescindida, e senão a maior data entre o
+   fim do contrato, o fim pelos aditivos e o fim lido na conferência, de todas as cópias do grupo.
+4- Grava só o que mudou: linha nova, linha com algum campo diferente, cópia nova ou cópia que trocou de contrato. Nada
+   é apagado. O contrato principal que passa a ser cópia de outro ganha absorvido_por_fonte e absorvido_por_chave, e sai
+   da visão contrato_do_cliente_sem_duplicado.
+Saída: as contagens da rodada. A segunda rodada seguida, sem mudança na captação, grava 0 linhas.
+
+Onde roda (decisão de 18/12/2026): a função do banco do piloto e a da captação ficam as duas na rede privada e uma não
+alcança a outra, e endpoint de VPC e NAT são recurso pago. Por isso a leitura (`ler_da_captacao`, passos 1) roda numa função
+pequena FORA da rede privada (contato/lambdas/compras_copia.py, carga-mapa-compras-copia), que manda o que leu para a função
+do banco do piloto pela operação contratos_do_cliente.gravar, e esta grava (`gravar_lidos`, passos 2 a 4).
+
+Nenhum nome de cidade, de fonte ou de CNPJ está neste código: tudo vem da configuração e dos dados.
+"""
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from contato import config, db, nuvem
+
+OP_DE_LEITURA = "contratos.ler_do_cliente"
+OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
+OP_DE_COMPARACAO = "contratos.comparar_entre_fontes"
+TEMPO_MAXIMO_S = 120.0
+# O tempo que a comparação da noite pode gastar antes de a leitura começar. A função da cópia tem 300 s, e cada pedido à
+# captação espera no máximo 30 s (contato/nuvem.py): 90 + 30 de uma página em andamento + 120 + 30 de leitura + a gravação.
+TEMPO_DA_COMPARACAO_S = 90.0
+PAGINA_DA_COMPARACAO = 200
+PAGINA = 200
+LIMITE_DO_PEDIDO_BYTES = 5_000_000  # o pedido de uma Lambda vai até 6 MB, e fica margem para o envelope
+MAXIMO_DE_PAGINAS = 200
+
+COLUNAS_DO_CONTRATO = (
+    "cnpj_orgao", "orgao", "secretaria_codigo", "secretaria", "objeto", "valor", "fornecedor_cnpj", "fornecedor",
+    "assinada_em", "vigencia_inicio", "vigencia_fim", "fim_da_vigencia_corrigido", "aditivos", "rescindido",
+    "rescindido_em", "tipo", "situacao", "cancelada", "absorvido_por_fonte", "absorvido_por_chave",
+)
+# Os campos de um contrato lido que a gravação usa. O resto não vai à função do banco do piloto (cabe mais num pedido só).
+CAMPOS_LIDOS = (
+    "fonte", "chave_origem", "link_fonte", "link_origem", "unidade", "unidade_codigo", "cnpj_orgao", "orgao", "objeto",
+    "valor_final", "fornecedor_cnpj", "fornecedor", "assinada_em", "vigencia_inicio", "vigencia_fim",
+    "fim_da_vigencia_nos_aditivos", "fim_da_vigencia_no_contrato", "aditivos", "rescindido", "rescindido_em", "tipo",
+    "situacao", "cancelada",
+)
+CAMPOS_DA_LIGACAO = ("fonte", "chave_origem", "outra_fonte", "chave_origem_na_outra_fonte", "link_da_outra_fonte")
+Chave = tuple[str, str]  # (fonte, chave_origem)
+Pedir = Callable[[str, dict], Any]
+
+
+class CopiaFalhou(RuntimeError):
+    """A cópia não terminou, e nada foi gravado."""
+
+
+def cliente_da_config(cfg: config.Config) -> dict:
+    """A cidade e os CNPJs do cliente, lidos da configuração da instância."""
+    cliente = cfg.dados.get("cliente")
+    if not isinstance(cliente, dict) or not cliente.get("cnpjs"):
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com cnpjs")
+    return {"cnpjs": list(cliente["cnpjs"]), "ibge": cliente.get("ibge")}
+
+
+def pedir_pela_nuvem(cfg: config.Config) -> Pedir:
+    """O `pedir` da nuvem: invoca a função do banco da captação (a seção [captacao] da configuração)."""
+    funcao = (cfg.dados.get("captacao") or {}).get("funcao_do_banco")
+    if not funcao:
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [captacao].funcao_do_banco")
+
+    def pedir(op: str, argumentos: dict) -> Any:
+        resposta = nuvem.invocar(funcao, {"op": op, **argumentos})
+        if not isinstance(resposta, Mapping) or not resposta.get("ok"):
+            erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
+            raise CopiaFalhou(f"a captacao recusou {op}: {str(erro)[:300]}")
+        return resposta["resultado"]
+    return pedir
+
+
+def par_da_config(cfg: config.Config) -> tuple[str, str]:
+    """As duas fontes que a captação compara para este cliente (seção [captacao], comparar_fonte e comparar_com)."""
+    captacao = cfg.dados.get("captacao") or {}
+    fonte, com = captacao.get("comparar_fonte"), captacao.get("comparar_com")
+    if not fonte or not com:
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [captacao] com comparar_fonte e comparar_com")
+    return str(fonte), str(com)
+
+
+def comparar_antes(pedir: Pedir, cliente: Mapping[str, Any], par: tuple[str, str], pagina: int | None = None,
+                   tempo_maximo: float | None = None,
+                   relogio: Callable[[], float] = time.monotonic) -> dict:
+    """A comparação entre fontes dos contratos do cliente (a da captação, sem refazer o que já tem resultado), página
+    a página até proxima vir nula. Passando de tempo_maximo, ou com erro numa página, para e devolve completa = False
+    com o motivo: a cópia segue com as ligações que já existem, e a rodada seguinte continua de onde a fila parou
+    (o que já tem resultado não entra de novo). Nunca levanta: a cópia não depende de a comparação acabar."""
+    pagina = pagina or PAGINA_DA_COMPARACAO
+    tempo_maximo = TEMPO_DA_COMPARACAO_S if tempo_maximo is None else tempo_maximo
+    comeco = relogio()
+    resultado: dict[str, Any] = {"completa": False, "paginas": 0, "comparadas": 0, "motivo": None}
+    depois_de = None
+    for _ in range(MAXIMO_DE_PAGINAS):
+        argumentos: dict[str, Any] = {"fonte": par[0], "outra_fonte": par[1], "cnpjs": list(cliente["cnpjs"]), "limite": pagina}
+        if cliente.get("ibge"):
+            argumentos["ibge"] = cliente["ibge"]
+        if depois_de is not None:
+            argumentos["depois_de"] = depois_de
+        try:
+            resposta = pedir(OP_DE_COMPARACAO, argumentos)
+        except Exception as erro:  # noqa: BLE001 - a cópia segue com o que há
+            resultado["motivo"] = f"erro na pagina {resultado['paginas'] + 1}: {str(erro)[:200]}"
+            return resultado
+        resultado["paginas"] += 1
+        resultado["comparadas"] += int(resposta.get("comparadas") or 0)
+        depois_de = resposta.get("proxima")
+        if depois_de is None:
+            resultado["completa"] = True
+            return resultado
+        if relogio() - comeco > tempo_maximo:
+            resultado["motivo"] = f"passou de {tempo_maximo:.0f} s: a rodada seguinte continua"
+            return resultado
+    resultado["motivo"] = f"passou de {MAXIMO_DE_PAGINAS} paginas: a rodada seguinte continua"
+    return resultado
+
+
+def ler_da_captacao(pedir: Pedir, cliente: Mapping[str, Any], pagina: int = PAGINA,
+                    relogio: Callable[[], float] = time.monotonic) -> tuple[list[dict], list[dict]]:
+    """Todas as páginas de contratos e de ligações do cliente. Falha, sem devolver nada, se passar do tempo."""
+    comeco = relogio()
+    contratos: list[dict] = []
+    ligacoes: list[dict] = []
+    depois_de = None
+    for _ in range(MAXIMO_DE_PAGINAS):
+        argumentos = {"cnpjs": list(cliente["cnpjs"]), "limite": pagina}
+        if cliente.get("ibge"):
+            argumentos["ibge"] = cliente["ibge"]
+        if depois_de is not None:
+            argumentos["depois_de"] = depois_de
+        resposta = pedir(OP_DE_LEITURA, argumentos)
+        contratos += resposta["contratos"]
+        ligacoes += resposta["ligacoes"]
+        depois_de = resposta["proxima"]
+        if depois_de is None:
+            return contratos, ligacoes
+        if relogio() - comeco > TEMPO_MAXIMO_S:
+            raise CopiaFalhou(f"a leitura da captacao passou de {TEMPO_MAXIMO_S:.0f} s e nada foi gravado")
+    raise CopiaFalhou(f"a leitura da captacao passou de {MAXIMO_DE_PAGINAS} paginas e nada foi gravado")
+
+
+def _dia(texto: Any) -> str | None:
+    """Os 10 primeiros caracteres de uma data AAAA-MM-DD, ou nada quando o texto não parece data."""
+    if isinstance(texto, str) and len(texto) >= 10 and texto[4] == "-" and texto[7] == "-":
+        return texto[:10]
+    return None
+
+
+def fim_corrigido(copias: Sequence[Mapping[str, Any]]) -> str | None:
+    """A data de fim do contrato olhando todas as cópias: a rescisão vale como o fim, e sem rescisão vale a maior data."""
+    rescisoes = [d for d in (_dia(c.get("rescindido_em")) for c in copias if c.get("rescindido")) if d]
+    if rescisoes:
+        return min(rescisoes)
+    datas = [d for c in copias for d in (_dia(c.get("vigencia_fim")), _dia(c.get("fim_da_vigencia_nos_aditivos")),
+                                         _dia(c.get("fim_da_vigencia_no_contrato"))) if d]
+    return max(datas) if datas else None
+
+
+def _grupos(nos: set[Chave], pares: Sequence[tuple[Chave, Chave]]) -> dict[Chave, list[Chave]]:
+    """Os grupos de cópias do mesmo contrato (união dos pares), cada um com os nós em ordem."""
+    pai = {no: no for no in nos}
+
+    def raiz(no: Chave) -> Chave:
+        while pai[no] != no:
+            pai[no] = pai[pai[no]]
+            no = pai[no]
+        return no
+
+    for a, b in pares:
+        pai.setdefault(a, a)
+        pai.setdefault(b, b)
+        ra, rb = raiz(a), raiz(b)
+        if ra != rb:
+            pai[max(ra, rb)] = min(ra, rb)
+    grupos: dict[Chave, list[Chave]] = {}
+    for no in sorted(pai):
+        grupos.setdefault(raiz(no), []).append(no)
+    return grupos
+
+
+def _linha_do_contrato(principal: Mapping[str, Any], copias: Sequence[Mapping[str, Any]]) -> dict:
+    """A linha de contrato_do_cliente: os campos da cópia principal, a secretaria de qualquer cópia que a tenha e as
+    datas e os aditivos olhando o grupo todo."""
+    com_secretaria = next((c for c in [principal, *copias] if c.get("unidade") or c.get("unidade_codigo")), principal)
+    rescindidas = [c for c in copias if c.get("rescindido")]
+    aditivos = [c["aditivos"] for c in copias if c.get("aditivos") is not None]
+    return {
+        "cnpj_orgao": principal.get("cnpj_orgao"), "orgao": principal.get("orgao"),
+        "secretaria_codigo": com_secretaria.get("unidade_codigo"), "secretaria": com_secretaria.get("unidade"),
+        "objeto": principal.get("objeto"), "valor": principal.get("valor_final"),
+        "fornecedor_cnpj": principal.get("fornecedor_cnpj"), "fornecedor": principal.get("fornecedor"),
+        "assinada_em": principal.get("assinada_em"), "vigencia_inicio": principal.get("vigencia_inicio"),
+        "vigencia_fim": principal.get("vigencia_fim"), "fim_da_vigencia_corrigido": fim_corrigido(copias),
+        "aditivos": max(aditivos) if aditivos else None,
+        "rescindido": 1 if rescindidas else (0 if any(c.get("rescindido") == 0 for c in copias) else None),
+        "rescindido_em": min((d for d in (_dia(c.get("rescindido_em")) for c in rescindidas) if d), default=None),
+        "tipo": principal.get("tipo"), "situacao": principal.get("situacao"),
+        "cancelada": 1 if all(c.get("cancelada") for c in copias) else 0,
+        "absorvido_por_fonte": None, "absorvido_por_chave": None,
+    }
+
+
+def _existentes(con: db.Conexao) -> tuple[dict[Chave, dict], dict[Chave, dict]]:
+    contratos = {(l["fonte"], l["chave_origem"]): {c: l[c] for c in COLUNAS_DO_CONTRATO}
+                 for l in con.execute("SELECT fonte, chave_origem, " + ", ".join(COLUNAS_DO_CONTRATO)
+                                      + " FROM contrato_do_cliente").fetchall()}
+    copias = {(l["fonte"], l["chave_origem"]): {"contrato_fonte": l["contrato_fonte"],
+                                                 "contrato_chave": l["contrato_chave"], "link": l["link"]}
+              for l in con.execute("SELECT fonte, chave_origem, contrato_fonte, contrato_chave, link "
+                                   "FROM copia_do_contrato_do_cliente").fetchall()}
+    return contratos, copias
+
+
+def enxugar(lidos: Sequence[Mapping[str, Any]], ligacoes: Sequence[Mapping[str, Any]]) -> tuple[list[dict], list[dict]]:
+    """Só os campos que a gravação usa, para o pedido à função do banco do piloto caber no limite de uma Lambda."""
+    return ([{c: x.get(c) for c in CAMPOS_LIDOS} for x in lidos],
+            [{c: x.get(c) for c in CAMPOS_DA_LIGACAO} for x in ligacoes])
+
+
+def copiar(con: db.Conexao, pedir: Pedir, cliente: Mapping[str, Any], pagina: int = PAGINA,
+           relogio: Callable[[], float] = time.monotonic) -> dict:
+    """Uma rodada da cópia. Lê tudo da captação antes de gravar, e grava só o que mudou, numa transação só."""
+    lidos, ligacoes = ler_da_captacao(pedir, cliente, pagina, relogio)
+    return gravar_lidos(con, lidos, ligacoes)
+
+
+def gravar_lidos(con: db.Conexao, lidos: Sequence[Mapping[str, Any]], ligacoes: Sequence[Mapping[str, Any]]) -> dict:
+    """A parte da cópia que grava no banco do piloto, com o que a leitura trouxe. Grava só o que mudou, numa transação só."""
+    dados: dict[Chave, dict] = {(c["fonte"], c["chave_origem"]): c for c in lidos}
+    links = {no: c.get("link_fonte") or c.get("link_origem") for no, c in dados.items()}
+    pares: list[tuple[Chave, Chave]] = []
+    for ligacao in ligacoes:
+        a = (ligacao["fonte"], ligacao["chave_origem"])
+        b = (ligacao["outra_fonte"], ligacao["chave_origem_na_outra_fonte"])
+        pares.append((a, b))
+        if b not in links:  # a cópia que a captação achou fora da lista de CNPJs: só o link dela entra
+            links[b] = ligacao.get("link_da_outra_fonte")
+    antes_contratos, antes_copias = _existentes(con)
+    for no, copia in antes_copias.items():  # o grupo que o piloto já tem continua junto
+        pares.append((no, (copia["contrato_fonte"], copia["contrato_chave"])))
+    grupos = _grupos(set(dados) | set(antes_contratos) | set(antes_copias), pares)
+    agora = db.agora_iso()
+    novos_contratos: dict[Chave, dict] = {}
+    novas_copias: dict[Chave, dict] = {}
+    contagem = {"contratos_lidos": len(lidos), "grupos": len(grupos), "contratos_novos": 0, "contratos_mudados": 0,
+                "copias_novas": 0, "copias_mudadas": 0, "absorvidos": 0, "sem_mudanca": 0}
+    for membros in grupos.values():
+        com_dado = [no for no in membros if no in dados]
+        ja_principais = [no for no in membros if no in antes_contratos and antes_contratos[no]["absorvido_por_fonte"] is None]
+        candidatos = ja_principais or com_dado
+        if not candidatos:
+            continue  # grupo que a captação deixou de devolver: fica como está, nada é apagado
+        principal = min(candidatos)
+        copias_com_dado = [dados[no] for no in membros if no in dados]
+        if principal in dados:
+            linha = _linha_do_contrato(dados[principal], copias_com_dado)
+        else:  # o principal não veio hoje: ele só muda se ficar sabendo que é cópia de outro
+            linha = dict(antes_contratos[principal])
+        novos_contratos[principal] = linha
+        for no in membros:
+            if no != principal and no in antes_contratos and antes_contratos[no]["absorvido_por_fonte"] is None:
+                absorvido = dict(antes_contratos[no])
+                absorvido["absorvido_por_fonte"], absorvido["absorvido_por_chave"] = principal
+                novos_contratos[no] = absorvido
+            if no in links or no in antes_copias:
+                novas_copias[no] = {"contrato_fonte": principal[0], "contrato_chave": principal[1],
+                                    "link": links.get(no) or antes_copias.get(no, {}).get("link")}
+    com_mudanca_c = {no: l for no, l in novos_contratos.items() if antes_contratos.get(no) != l}
+    com_mudanca_k = {no: k for no, k in novas_copias.items() if antes_copias.get(no) != k}
+    contagem["contratos_novos"] = sum(1 for no in com_mudanca_c if no not in antes_contratos)
+    contagem["contratos_mudados"] = len(com_mudanca_c) - contagem["contratos_novos"]
+    contagem["absorvidos"] = sum(1 for l in com_mudanca_c.values() if l["absorvido_por_fonte"] is not None)
+    contagem["copias_novas"] = sum(1 for no in com_mudanca_k if no not in antes_copias)
+    contagem["copias_mudadas"] = len(com_mudanca_k) - contagem["copias_novas"]
+    contagem["sem_mudanca"] = len(novos_contratos) - len(com_mudanca_c)
+    if com_mudanca_c or com_mudanca_k:
+        with db.escrever(con):
+            for (fonte, chave), linha in com_mudanca_c.items():
+                _gravar_contrato(con, fonte, chave, linha, agora)
+            for (fonte, chave), copia in com_mudanca_k.items():
+                _gravar_copia(con, fonte, chave, copia, agora)
+    return contagem
+
+
+def _gravar_contrato(con: db.Conexao, fonte: str, chave: str, linha: Mapping[str, Any], agora: str) -> None:
+    colunas = ("fonte", "chave_origem", *COLUNAS_DO_CONTRATO, "copiado_em", "atualizado_em")
+    atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_DO_CONTRATO, "atualizado_em"))
+    con.execute(
+        f"INSERT INTO contrato_do_cliente ({', '.join(colunas)}) VALUES ({', '.join(['%s'] * len(colunas))}) "
+        f"ON CONFLICT (fonte, chave_origem) DO UPDATE SET {atualiza}",
+        (fonte, chave, *(linha[c] for c in COLUNAS_DO_CONTRATO), agora, agora))
+
+
+def _gravar_copia(con: db.Conexao, fonte: str, chave: str, copia: Mapping[str, Any], agora: str) -> None:
+    con.execute(
+        "INSERT INTO copia_do_contrato_do_cliente (fonte, chave_origem, contrato_fonte, contrato_chave, link, "
+        "copiado_em, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (fonte, chave_origem) DO UPDATE SET "
+        "contrato_fonte = EXCLUDED.contrato_fonte, contrato_chave = EXCLUDED.contrato_chave, link = EXCLUDED.link, "
+        "atualizado_em = EXCLUDED.atualizado_em",
+        (fonte, chave, copia["contrato_fonte"], copia["contrato_chave"], copia["link"], agora, agora))
+
+
+def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_piloto: Pedir | None = None,
+           relogio: Callable[[], float] = time.monotonic, par: tuple[str, str] | None = None) -> dict:
+    """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
+    comparação entre fontes dos contratos do cliente (comparar_antes, com limite de tempo), depois lê o que a captação
+    tem e manda para a função do banco do piloto gravar. O resultado traz a chave "comparacao", que diz se ela ficou
+    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração."""
+    cfg = config.carregar(instancia)
+    funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
+    if not funcao:
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [piloto].funcao_do_banco")
+    ao_piloto = pedir_ao_piloto or _pedir_a(funcao)
+    pedir_a_captacao = pedir or pedir_pela_nuvem(cfg)
+    cliente = cliente_da_config(cfg)
+    comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
+    lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
+    lidos, ligacoes = enxugar(lidos, ligacoes)
+    tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
+    if tamanho > LIMITE_DO_PEDIDO_BYTES:
+        raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
+    return {**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao}
+
+
+def _pedir_a(funcao: str) -> Pedir:
+    def pedir(op: str, argumentos: dict) -> Any:
+        resposta = nuvem.invocar(funcao, {"op": op, **argumentos})
+        if not isinstance(resposta, Mapping) or not resposta.get("ok"):
+            erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
+            raise CopiaFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
+        return resposta["resultado"]
+    return pedir

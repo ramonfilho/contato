@@ -1,0 +1,416 @@
+"""A tela do piloto de compras: login e senha, e a navegação em cascata prefeitura, setor de compras e sistema (passo 5).
+
+Entrada: um pedido HTTP no formato do endereço de função da AWS (rawPath, método, cookies, corpo), vindo do site das
+prefeituras, que repassa o caminho /prefeituras/compras/ a esta função.
+Processamento: a tela não abre o banco. Ela pede tudo à função do banco do piloto, pelas operações acesso.entrar,
+acesso.cascata e acesso.processos (contato/lambdas/banco.py), e por isso o que cada pessoa vê é o que a regra de acesso por
+secretaria (contato/acesso_do_piloto.py) devolve. A sessão é um cookie assinado (HMAC-SHA256) com o número do usuário e a
+validade, só HTTPS, sem acesso por JavaScript. O segredo da assinatura vem da variável CONTATO_TELA_SEGREDO e nunca tem
+valor padrão: sem ele a tela responde 503.
+Saída: páginas HTML com a aparência da Bring Data (contato/tela_visual.py, folhas e script em contato/tela_estatica/, servidos
+pela própria tela em /static/). O plano anual vem de uma fonte com `itens(secretarias)`: por enquanto os dados de exemplo
+(contato/tela_exemplo.py), porque o banco do piloto ainda não guarda o plano.
+
+Rotas, a partir do caminho base (padrão /prefeituras/compras):
+  GET  /entrar            formulário de login
+  POST /entrar            confere e-mail e senha, abre a sessão e leva à página inicial
+  POST /sair              apaga o cookie da sessão
+  GET  /                  a cascata do usuário: prefeitura, setor de compras e os quatro sistemas
+  GET  /plano-anual       o painel do plano anual (filtros, tabela, resumo), com ?ano, secretaria, situacao, vmin, vmax, q, ordem, dir, pagina
+  GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
+  GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
+  GET  /busca?q=          a busca geral, só no que o usuário pode ver
+  GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
+O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
+das prefeituras acrescenta ao repassar o caminho. Sem o cabeçalho, ou com a variável vazia, responde 403.
+Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. Sistema que ainda não está pronto não aparece no menu.
+"""
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import sys
+import time
+from collections.abc import Callable
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote
+
+from contato import nuvem
+from contato import tela_exemplo as exemplo
+from contato import tela_visual as visual
+
+VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
+VARIAVEL_BASE = "CONTATO_TELA_BASE"
+VARIAVEL_FUNCAO = "CONTATO_TELA_FUNCAO_BANCO"
+VARIAVEL_REPASSE = "CONTATO_TELA_REPASSE"
+CABECALHO_DO_REPASSE = "x-repasse-bring"
+BASE_PADRAO = "/prefeituras/compras"
+COOKIE = "sessao_compras"
+VALIDADE_SEGUNDOS = 8 * 3600
+TAMANHO_MAXIMO_DO_CORPO = 4096
+PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
+CABECALHOS = {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+    "content-security-policy": ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; "
+                                "form-action 'self'; frame-ancestors 'none'"),
+}
+PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
+ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css; charset=utf-8", "tela.css": "text/css; charset=utf-8",
+             "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
+             "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
+LIMITE_DA_BUSCA = 50
+
+
+class FonteIndisponivel(RuntimeError):
+    """A função do banco do piloto não respondeu, ou respondeu recusando."""
+
+
+class Fonte:
+    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco."""
+
+    def __init__(self, chamar: Callable[[str, dict], Any]):
+        self._chamar = chamar
+
+    def entrar(self, email: str, chave: str) -> dict:
+        return self._chamar("acesso.entrar", {"email": email, "chave": chave})
+
+    def cascata(self, usuario_id: int) -> dict:
+        return self._chamar("acesso.cascata", {"usuario_id": usuario_id})
+
+    def processos(self, usuario_id: int, sistema: str) -> dict | None:
+        return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
+
+
+def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
+    def chamar(op: str, argumentos: dict) -> Any:
+        try:
+            dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api)
+        except nuvem.NuvemErro as erro:
+            raise FonteIndisponivel(str(erro)) from None
+        if not isinstance(dados, dict) or dados.get("ok") is not True:
+            motivo = dados.get("erro") if isinstance(dados, dict) else dados
+            raise FonteIndisponivel(f"{op} recusado: {str(motivo)[:200]}")
+        return dados.get("resultado")
+    return Fonte(chamar)
+
+
+def fonte_direta(con: Any) -> Fonte:
+    """A mesma fonte, chamando a operação no banco de uma conexão aberta (para teste e para o ensaio local)."""
+    from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
+
+    return Fonte(lambda op, argumentos: compras_banco.executar(con, op, argumentos))
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Sessão: cookie assinado.
+
+def _assinar(segredo: str, corpo: str) -> str:
+    return hmac.new(segredo.encode(), corpo.encode(), hashlib.sha256).hexdigest()
+
+
+def abrir_sessao(segredo: str, usuario_id: int, agora: float | None = None) -> str:
+    corpo = base64.urlsafe_b64encode(json.dumps({"u": usuario_id, "ate": int((agora or time.time()) + VALIDADE_SEGUNDOS)},
+                                               separators=(",", ":")).encode()).decode()
+    return f"{corpo}.{_assinar(segredo, corpo)}"
+
+def usuario_da_sessao(segredo: str, valor: str | None, agora: float | None = None) -> int | None:
+    """O número do usuário do cookie, ou None quando a assinatura não confere, o cookie venceu ou está malformado."""
+    if not valor or valor.count(".") != 1:
+        return None
+    corpo, assinatura = valor.split(".")
+    if not hmac.compare_digest(assinatura, _assinar(segredo, corpo)):
+        return None
+    try:
+        dados = json.loads(base64.urlsafe_b64decode(corpo.encode()))
+        usuario, ate = dados["u"], dados["ate"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(usuario, int) or isinstance(usuario, bool) or not isinstance(ate, int) or ate < (agora or time.time()):
+        return None
+    return usuario
+
+
+def _cookie(valor: str, base: str, segundos: int) -> str:
+    return f"{COOKIE}={valor}; Max-Age={segundos}; Path={base}; HttpOnly; Secure; SameSite=Lax"
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O pedido.
+
+def _resposta(codigo: int, corpo: str, cookies: list[str] | None = None, extra: dict | None = None) -> dict:
+    r: dict[str, Any] = {"statusCode": codigo, "headers": {**CABECALHOS, **(extra or {})}, "body": corpo}
+    if cookies:
+        r["cookies"] = cookies
+    return r
+
+
+def _redireciona(base: str, destino: str, cookies: list[str] | None = None) -> dict:
+    return _resposta(303, "", cookies, {"location": f"{base}{destino}"})
+
+
+def _cookie_do_pedido(evento: dict) -> str | None:
+    for item in evento.get("cookies") or []:
+        nome, _, valor = str(item).partition("=")
+        if nome.strip() == COOKIE:
+            return valor.strip()
+    return None
+
+
+def _formulario(evento: dict) -> dict[str, str]:
+    corpo = evento.get("body") or ""
+    if evento.get("isBase64Encoded"):
+        corpo = base64.b64decode(corpo).decode("utf-8", errors="replace")
+    if len(corpo) > TAMANHO_MAXIMO_DO_CORPO:
+        return {}
+    return {k: v[0] for k, v in parse_qs(corpo, keep_blank_values=True).items() if v}
+
+
+def _consulta(evento: dict) -> dict[str, str]:
+    bruto = evento.get("rawQueryString")
+    if bruto is None:
+        bruto = "&".join(f"{k}={v}" for k, v in (evento.get("queryStringParameters") or {}).items())
+    return {k: v[0] for k, v in parse_qs(str(bruto)[:600], keep_blank_values=False).items() if v}
+
+
+def _valor(texto: str) -> Decimal | None:
+    """Valor em reais digitado como 1.234,56 ou 1234.56. Vazio ou inválido vira None (o filtro some, a tela não quebra)."""
+    t = (texto or "").strip().replace("R$", "").replace(" ", "")
+    if not t:
+        return None
+    t = t.replace(".", "").replace(",", ".") if "," in t else t
+    try:
+        v = Decimal(t)
+    except InvalidOperation:
+        return None
+    return v if v.is_finite() and 0 <= v < Decimal(10) ** 13 else None
+
+
+def _inteiro(texto: str, padrao: int, minimo: int = 1, maximo: int = 10_000) -> int:
+    return int(texto) if texto and texto.isdigit() and minimo <= int(texto) <= maximo else padrao
+
+
+def parametros_do_painel(consulta: dict[str, str], cascata: dict) -> dict:
+    """Os filtros da URL, já limpos. A secretaria de quem é de secretaria vem sempre do acesso, nunca da URL."""
+    secretarias = {s["slug"] for s in cascata["secretarias"]}
+    central = cascata["usuario"]["papel"] == "central"
+    secretaria = consulta.get("secretaria", "") if central and consulta.get("secretaria", "") in secretarias else ""
+    situacao = consulta.get("situacao", "") if consulta.get("situacao", "") in exemplo.SITUACOES else ""
+    ordem = consulta.get("ordem", "") if consulta.get("ordem", "") in exemplo.COLUNAS_DE_ORDEM else ""
+    if not central and ordem == "secretaria":
+        ordem = ""
+    return {"ano": _inteiro(consulta.get("ano", ""), exemplo.ANO_INICIAL, 1900, 2200), "secretaria": secretaria, "situacao": situacao,
+            "vmin": consulta.get("vmin", "")[:20], "vmax": consulta.get("vmax", "")[:20], "q": consulta.get("q", "").strip()[:80],
+            "ordem": ordem, "dir": "desc" if consulta.get("dir") == "desc" else ("asc" if ordem else ""),
+            "pagina": _inteiro(consulta.get("pagina", ""), 1)}
+
+
+def _filtrar_do_painel(itens: list, p: dict) -> list:
+    achados = exemplo.filtrar(itens, ano=p["ano"], secretaria=p["secretaria"], situacao=p["situacao"], vmin=_valor(p["vmin"]),
+                              vmax=_valor(p["vmax"]), texto=p["q"])
+    return exemplo.ordenar(achados, p["ordem"] or "data", p["dir"] == "desc")
+
+
+def _csv_seguro(texto: Any) -> str:
+    """Célula de planilha sem fórmula: texto que começa com = + - @ ganha uma aspa antes, para o Excel não executar."""
+    t = str(texto)
+    return "'" + t if t[:1] in ("=", "+", "-", "@", "\t", "\r") else t
+
+
+def exportar(itens: list, central: bool) -> str:
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(["Objeto"] + (["Secretaria"] if central else []) + ["Valor (R$)", "Situação", "Data prevista", "Fonte", "Link da fonte"])
+    for i in itens:
+        escritor.writerow([_csv_seguro(i.objeto)] + ([_csv_seguro(i.secretaria)] if central else []) +
+                          [f"{i.valor:.2f}".replace(".", ","), i.situacao_rotulo, visual.data_br(i.data_prevista), i.fonte_nome, i.fonte_url])
+    return "\ufeff" + saida.getvalue()
+
+
+def _data(texto: str):
+    try:
+        return date.fromisoformat(texto)
+    except ValueError:
+        return None
+
+
+def parametros_do_custo(consulta: dict[str, str]) -> dict:
+    de, ate = _data(consulta.get("de", "")), _data(consulta.get("ate", ""))
+    return {"de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "", "_de": de, "_ate": ate,
+            "passo": consulta.get("passo", "") if consulta.get("passo", "") in exemplo.CUSTO_PASSOS else "",
+            "tipo": consulta.get("tipo", "") if consulta.get("tipo", "") in exemplo.CUSTO_TIPOS else "",
+            "modelo": consulta.get("modelo", "") if consulta.get("modelo", "") in exemplo.CUSTO_MODELOS else "",
+            "pagina": _inteiro(consulta.get("pagina", ""), 1)}
+
+
+def exportar_custo(linhas: list) -> str:
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(["Data", "Passo", "Tipo", "Modelo", "Custo (US$)", "Custo (R$)"])
+    for c in linhas:
+        escritor.writerow([visual.data_br(c.data), _csv_seguro(c.passo), c.tipo, _csv_seguro(c.modelo),
+                           f"{c.usd:.2f}".replace(".", ","), f"{c.brl:.2f}".replace(".", ",")])
+    total = exemplo.total_das_chamadas(linhas)
+    escritor.writerow(["Total", "", "", "", f"{total['usd']:.2f}".replace(".", ","), f"{total['brl']:.2f}".replace(".", ",")])
+    return "\ufeff" + saida.getvalue()
+
+
+def _estatico(nome: str) -> dict:
+    tipo = ESTATICOS.get(nome)
+    arquivo = PASTA_ESTATICA / nome
+    if tipo is None or not arquivo.is_file():
+        return _resposta(404, "", extra={"content-type": "text/plain; charset=utf-8"})
+    dados = arquivo.read_bytes()
+    cabecalhos = {"content-type": tipo, "cache-control": "public, max-age=3600"}
+    if tipo.startswith(("font/", "image/")):
+        return {"statusCode": 200, "headers": {**CABECALHOS, **cabecalhos}, "body": base64.b64encode(dados).decode(), "isBase64Encoded": True}
+    return _resposta(200, dados.decode("utf-8"), extra=cabecalhos)
+
+
+def _volta(consulta: dict[str, str]) -> str:
+    """O `?v=` do detalhe: a string de filtros do painel de onde a pessoa veio, refeita só com os nomes conhecidos."""
+    bruto = parse_qs(unquote(consulta.get("v", "")).lstrip("?")[:600])
+    return visual.consulta({k: v[0] for k, v in bruto.items() if v and k in ("ano", "secretaria", "situacao", "vmin", "vmax", "q", "ordem", "dir", "pagina")})
+
+
+class _Plano:
+    """Quem entrega os itens do plano anual: os de exemplo, até o banco guardar o plano."""
+
+    @staticmethod
+    def itens(secretarias: list[dict]) -> list:
+        return exemplo.itens_de_exemplo(secretarias)
+
+
+def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None) -> dict:
+    plano = plano or _Plano()
+    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
+    caminho_pedido = str(evento.get("rawPath") or "/")
+    caminho_pedido = caminho_pedido.removeprefix(base)
+    rota = "/" + caminho_pedido.strip("/")
+    sessao = _cookie_do_pedido(evento)
+    usuario_id = usuario_da_sessao(segredo, sessao, agora)
+
+    if rota.startswith("/static/"):
+        return _estatico(rota[len("/static/"):]) if metodo == "GET" else _resposta(405, "")
+    if rota == "/entrar":
+        if metodo == "GET":
+            return _resposta(200, visual.pagina_de_entrada(base))
+        if metodo != "POST":
+            return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
+        campos = _formulario(evento)
+        retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
+        if retorno.get("entrou") is True:
+            return _redireciona(base, "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], agora), base, VALIDADE_SEGUNDOS)])
+        aviso = ("Acesso bloqueado por 15 minutos." if retorno.get("motivo") == "bloqueada" else "E-mail ou senha incorretos.")
+        return _resposta(401 if retorno.get("motivo") != "bloqueada" else 429, visual.pagina_de_entrada(base, aviso))
+    if rota == "/esqueci-a-senha" and metodo == "GET":
+        return _resposta(200, visual.pagina_esqueci(base))
+    if rota == "/sair":
+        if metodo != "POST":
+            return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)])
+    if metodo != "GET":
+        return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
+    partes = rota.strip("/").split("/") if rota != "/" else []
+    if rota != "/" and not (PADRAO_SLUG.match(partes[0]) and len(partes) <= 2 and (len(partes) == 1 or partes[0] in ("plano-anual", "custo-ia"))
+                            and (len(partes) == 1 or re.fullmatch(r"[a-z0-9]{1,12}", partes[1]))):
+        return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
+    if usuario_id is None:
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
+    cascata = fonte.cascata(usuario_id)
+    consulta = _consulta(evento)
+    central = cascata["usuario"]["papel"] == "central"
+
+    def nao_achou(texto: str = "O endereço não leva a nenhuma página.") -> dict:
+        return _resposta(404, visual.pagina_de_erro("Página não encontrada", texto, base, cascata))
+
+    if rota == "/":
+        return _resposta(200, visual.pagina_inicial(cascata, base))
+    if rota == "/busca":
+        q = consulta.get("q", "").strip()[:80]
+        achados = []
+        if q:
+            t = q.lower()
+            achados = [i for i in plano.itens(cascata["secretarias"])
+                       if t in i.objeto.lower() or t in i.secretaria.lower() or t in i.situacao_rotulo.lower()]
+        return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, achados=achados, limite=LIMITE_DA_BUSCA))
+    if partes[0] == visual.CUSTO_IA:
+        if not central or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
+            return nao_achou()  # quem não é do setor central recebe o mesmo 404 de página que não existe
+        p = parametros_do_custo(consulta)
+        linhas = exemplo.filtrar_chamadas(exemplo.chamadas_de_exemplo(), de=p["_de"], ate=p["_ate"], passo=p["passo"], tipo=p["tipo"], modelo=p["modelo"])
+        if len(partes) == 2:
+            return _resposta(200, exportar_custo(linhas), extra={"content-type": "text/csv; charset=utf-8",
+                             "content-disposition": 'attachment; filename="custo-de-ia.csv"'})
+        paginas = max(1, -(-len(linhas) // exemplo.POR_PAGINA))
+        p["pagina"] = min(p["pagina"], paginas)
+        inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
+        return _resposta(200, visual.pagina_custo_ia(base=base, cascata=cascata, p=p, linhas=linhas,
+                         pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA], total=exemplo.total_das_chamadas(linhas)))
+    if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
+        return nao_achou("O endereço não leva a nenhum sistema.")
+    try:
+        todos = plano.itens(cascata["secretarias"])
+    except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra o aviso com "Tentar de novo" e nada do erro vaza
+        print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
+        p = parametros_do_painel(consulta, cascata)
+        return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
+                                            r=exemplo.resumo([]), ano_sem_dados=False, erro=True))
+    if len(partes) == 2 and partes[1] == "exportar":
+        p = parametros_do_painel(consulta, cascata)
+        linhas = _filtrar_do_painel(todos, p)
+        return _resposta(200, exportar(linhas, central), extra={"content-type": "text/csv; charset=utf-8",
+                         "content-disposition": f'attachment; filename="plano-anual-{p["ano"]}.csv"'})
+    if len(partes) == 2:
+        item = next((i for i in todos if str(i.id) == partes[1]), None)
+        if item is None:
+            return nao_achou()
+        return _resposta(200, visual.detalhe(base=base, cascata=cascata, item=item, voltar=_volta(consulta)))
+    p = parametros_do_painel(consulta, cascata)
+    filtrados = _filtrar_do_painel(todos, p)
+    paginas = max(1, -(-len(filtrados) // exemplo.POR_PAGINA))
+    p["pagina"] = min(p["pagina"], paginas)
+    inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
+    ano_sem_dados = not any(i.data_prevista.year == p["ano"] for i in todos)
+    return _resposta(200, visual.painel(base=base, cascata=cascata, p=p, filtrados=filtrados,
+                                        pagina_itens=filtrados[inicio:inicio + exemplo.POR_PAGINA], total_sem_filtro=len(todos),
+                                        total=len(filtrados), r=exemplo.resumo(filtrados), ano_sem_dados=ano_sem_dados))
+
+
+def repasse_confere(evento: dict, esperado: str) -> bool:
+    """O pedido veio do site, que carrega o segredo do repasse no cabeçalho x-repasse-bring. Sem segredo configurado, nada confere."""
+    if len(esperado) < 32:
+        return False
+    cabecalhos = evento.get("headers")
+    recebido = next((str(v) for k, v in cabecalhos.items() if str(k).lower() == CABECALHO_DO_REPASSE), "") if isinstance(cabecalhos, dict) else ""
+    return hmac.compare_digest(recebido.encode(), esperado.encode())
+
+
+def handler(evento: object, contexto: object = None) -> dict:
+    base = os.environ.get(VARIAVEL_BASE, BASE_PADRAO)
+    segredo = os.environ.get(VARIAVEL_SEGREDO, "")
+    funcao = os.environ.get(VARIAVEL_FUNCAO, "")
+    if len(segredo) < 32 or not funcao:
+        print("[tela-do-piloto] configuracao incompleta", file=sys.stderr, flush=True)
+        return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+    # O endereço da função abre sem login da AWS. Quem não vem pelo site (sem o cabeçalho combinado) leva 403 antes de qualquer outra coisa.
+    if not repasse_confere(evento if isinstance(evento, dict) else {}, os.environ.get(VARIAVEL_REPASSE, "")):
+        print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
+        return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
+    try:
+        return tratar(evento if isinstance(evento, dict) else {}, fonte_pela_lambda(funcao), segredo, base)
+    except FonteIndisponivel as erro:
+        print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
+        return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))

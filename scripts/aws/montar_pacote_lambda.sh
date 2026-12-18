@@ -1,5 +1,5 @@
 #!/bin/bash
-# montar_pacote_lambda.sh [venda|partido|compras] [pasta de saída]: monta o zip único das duas Lambdas da instância
+# montar_pacote_lambda.sh [venda|partido|compras|tela] [pasta de saída]: monta o zip único das duas Lambdas da instância
 # (contato-<instancia>-banco e contato-<instancia>-porta) para Linux arm64 e python3.13, sem tocar na AWS.
 # Tarefa 3 da captação, plano de 06/11/2026: um zip só para as duas Lambdas, sem bucket no S3, com o boto3 dentro.
 #
@@ -19,15 +19,17 @@
 #
 # O handler de cada Lambda: contato.lambdas.banco.handler e contato.lambdas.porta.handler. No pacote da instância compras
 # (o piloto de compras, 18/12/2026) as funções são contato.lambdas.compras_banco.handler e
-# contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/.
+# contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/. No pacote "tela" (a tela do piloto
+# de compras) a função é só uma, contato.tela_do_piloto.handler. Ele não tem TOML (a tela não abre o banco, só chama
+# a função do banco do piloto) e leva as folhas, o script, a fonte e os logos de contato/tela_estatica/ junto do pacote contato/.
 # Variáveis para teste: CONTATO_PIP (um executável no lugar de "python3 -m pip") e CONTATO_PYTHON (o python que
 # monta o zip). Nenhum segredo entra no zip: o TOML só tem nomes de variável, e o config recusa um TOML com valor.
 set -euo pipefail
 
 INSTANCIA="${1:-venda}"
 case "$INSTANCIA" in
-  venda|partido|compras) ;;
-  *) echo "uso: scripts/aws/montar_pacote_lambda.sh [venda|partido|compras] [pasta de saida]" >&2; exit 2 ;;
+  venda|partido|compras|tela) ;;
+  *) echo "uso: scripts/aws/montar_pacote_lambda.sh [venda|partido|compras|tela] [pasta de saida]" >&2; exit 2 ;;
 esac
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
 SAIDA="${2:-$RAIZ/dist}"
@@ -41,7 +43,11 @@ REQUISITOS="$RAIZ/scripts/aws/requisitos_lambda.txt"
 TOML="$RAIZ/instancias/$INSTANCIA.toml"
 NOME="contato_lambda_${INSTANCIA}_arm64"
 
-for arquivo in "$REQUISITOS" "$TOML" "$RAIZ/contato/lambdas/banco.py" "$RAIZ/contato/lambdas/porta.py"; do
+ARQUIVOS_DA_INSTANCIA=("$TOML" "$RAIZ/contato/lambdas/banco.py" "$RAIZ/contato/lambdas/porta.py")
+if [ "$INSTANCIA" = "tela" ]; then
+  ARQUIVOS_DA_INSTANCIA=("$RAIZ/contato/tela_do_piloto.py")
+fi
+for arquivo in "$REQUISITOS" "${ARQUIVOS_DA_INSTANCIA[@]}"; do
   if [ ! -f "$arquivo" ]; then
     echo "falta $arquivo" >&2
     exit 1
@@ -89,8 +95,9 @@ shutil.copytree(raiz / "contato", pacote, ignore=shutil.ignore_patterns("__pycac
 (montagem / "carga_mapa").mkdir()
 for nome in ("__init__.py", "permissoes.py"):
     shutil.copy2(raiz / "carga_mapa" / nome, montagem / "carga_mapa" / nome)
-(montagem / "instancias").mkdir()
-shutil.copy2(raiz / "instancias" / f"{instancia}.toml", montagem / "instancias" / f"{instancia}.toml")
+if instancia != "tela":
+    (montagem / "instancias").mkdir()
+    shutil.copy2(raiz / "instancias" / f"{instancia}.toml", montagem / "instancias" / f"{instancia}.toml")
 # O catálogo de produtos é da venda e só entra no pacote dela: a Lambda banco lê os termos dele para marcar a
 # publicação (contato/marca.py). No pacote do partido ele não entra, e lá a marca não grava nada.
 da_venda = ["instancias/produtos.toml"] if instancia == "venda" else []
@@ -108,6 +115,8 @@ obrigatorios = [
     "contato/lambdas/migracao.py",
     "contato/lambdas/compras_banco.py",
     "contato/lambdas/compras_migracao.py",
+    "contato/lambdas/compras_copia.py",
+    "contato/compras_contratos.py",
     "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
     "carga_mapa/permissoes.py",
     "contato/migrations/0001_init.sql",
@@ -119,8 +128,16 @@ obrigatorios = [
     "anthropic/__init__.py",
     "boto3/__init__.py",
 ]
+if instancia == "tela":
+    obrigatorios = [
+        "contato/tela_do_piloto.py", "contato/tela_visual.py", "contato/tela_exemplo.py", "contato/nuvem.py",
+        "contato/tela_estatica/govbr.css", "contato/tela_estatica/tema-bring.css", "contato/tela_estatica/tela.css",
+        "contato/tela_estatica/tela.js", "contato/tela_estatica/sora-400-latin.woff2", "contato/tela_estatica/sora-400-latin-ext.woff2",
+        "contato/tela_estatica/logo-branca-bring.svg", "contato/tela_estatica/logo-azul-escura-bring.svg",
+        "boto3/__init__.py",
+    ]
 faltam = [nome for nome in obrigatorios if nome not in nomes]
-outra = [n for n in nomes if n.startswith("instancias/") and n not in (f"instancias/{instancia}.toml", *da_venda)]
+outra = [n for n in nomes if n.startswith("instancias/") and (instancia == "tela" or n not in (f"instancias/{instancia}.toml", *da_venda))]
 if faltam or outra:
     print(json.dumps({"faltam": faltam, "de_outra_instancia": outra}, ensure_ascii=False), file=sys.stderr)
     sys.exit(1)
@@ -146,6 +163,7 @@ resumo = {
     "handlers": (
         ["contato.lambdas.compras_banco.handler", "contato.lambdas.compras_migracao.handler"]
         if instancia == "compras"
+        else ["contato.tela_do_piloto.handler"] if instancia == "tela"
         else ["contato.lambdas.banco.handler", "contato.lambdas.porta.handler"]
     ),
     "runtime": "python3.13",

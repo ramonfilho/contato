@@ -170,6 +170,10 @@ jobs:
       - name: zip arm64 das funções do piloto de compras
         run: bash scripts/aws/montar_pacote_lambda.sh compras
 
+      # O zip da tela do piloto de compras (função carga-mapa-compras-tela). O Terraform o lê no plano.
+      - name: zip arm64 da tela do piloto de compras
+        run: bash scripts/aws/montar_pacote_lambda.sh tela
+
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.16.3"
@@ -210,6 +214,8 @@ jobs:
         shell: bash
         env:
           EMAIL_DAS_DUVIDAS: ${{ secrets.EMAIL_DAS_DUVIDAS }}
+          # O segredo que o site manda no cabeçalho x-repasse-bring. Sem ele a tela recusa tudo com 403. Entra por variável de ambiente, nunca por -var.
+          TF_VAR_tela_segredo_do_repasse: ${{ secrets.CONTATO_TELA_REPASSE }}
         run: |
           terraform plan -input=false -lock-timeout=120s -out=plano.tfplan \
             -var "imagem_laco_uri=${{ steps.conta.outputs.imagem_laco }}" \
@@ -323,6 +329,47 @@ jobs:
               print("::error::a versão do esquema do piloto não é a do pacote")
               sys.exit(1)
           PY
+
+      # A tela do piloto de compras (passo 5) e a cópia noturna dos contratos (passo 8), segunda publicação do piloto
+      # (18/12/2026). A prova da tela chama o endereço da função e mostra SÓ o código de resposta: sem o cabeçalho
+      # x-repasse-bring tem de ser 403 (recusa da própria tela, e não a da AWS), e com o cabeçalho tem de ser 200. O
+      # segredo do repositório CONTATO_TELA_REPASSE pode ainda não existir: sem ele a função responde 403 a tudo e só a
+      # primeira parte da prova roda, sem quebrar a publicação. O endereço vem da saída do Terraform (compras_tela_endereco),
+      # então nenhuma ação nova da AWS entra neste passo. O corpo de uma resposta nunca vai para o log.
+      - name: prova da tela do piloto de compras (só o código de resposta)
+        shell: bash
+        env:
+          TELA_REPASSE: ${{ secrets.CONTATO_TELA_REPASSE }}
+        run: |
+          endereco="$(cd carga_mapa/terraform && terraform output -raw compras_tela_endereco)"
+          sem_cabecalho="$(curl -s -o corpo_tela.txt -w '%{http_code}' --max-time 30 "${endereco%/}/prefeituras/compras/entrar" || true)"
+          echo "tela sem o cabeçalho do repasse: código ${sem_cabecalho} (esperado 403)"
+          if [ "${sem_cabecalho}" != "403" ] || ! grep -q "Acesso negado." corpo_tela.txt; then
+            echo "::error::a tela sem o cabeçalho do repasse não respondeu 403 da própria tela"
+            exit 1
+          fi
+          if [ -n "${TELA_REPASSE}" ]; then
+            com_cabecalho="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -H "x-repasse-bring: ${TELA_REPASSE}" "${endereco%/}/prefeituras/compras/entrar" || true)"
+            echo "tela com o cabeçalho do repasse: código ${com_cabecalho} (esperado 200)"
+            if [ "${com_cabecalho}" != "200" ]; then
+              echo "::error::a tela com o cabeçalho do repasse não respondeu 200"
+              exit 1
+            fi
+          else
+            echo "o segredo CONTATO_TELA_REPASSE ainda não existe no repositório: a prova com o cabeçalho foi pulada, e a tela recusa tudo com 403"
+          fi
+          rm -f corpo_tela.txt
+
+      # A prova da cópia noturna só lê a configuração das duas peças (lambda:Get* e scheduler:Get*, que o papel já tem) e
+      # mostra o estado e o resumo do código. Ela NÃO chama a função da cópia: o papel desta publicação não tem
+      # lambda:InvokeFunction nela, e a primeira rodada é a das 03:00 de Brasília.
+      - name: prova da cópia noturna dos contratos (só estado e versão)
+        shell: bash
+        run: |
+          aws lambda get-function-configuration --function-name "${PREFIXO}-compras-copia" \
+            --query '{funcao: FunctionName, estado: State, troca: LastUpdateStatus, codigo: CodeSha256 }' --output json
+          aws scheduler get-schedule --name "${PREFIXO}-compras-rotinas" \
+            --query '{relogio: Name, estado: State, horario: ScheduleExpression, fuso: ScheduleExpressionTimezone}' --output json
 
       # A função do banco fica fora do Terraform e fora do prefixo. A consulta só devolve o nome, o resumo do código e
       # o estado da troca, porque a resposta inteira traz as variáveis de ambiente da função.
