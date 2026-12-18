@@ -496,7 +496,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
                f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'
                f'<p class="ajuda">{numero_br(total["falharam"])} falharam, com custo zero.</p></div>'
                + "".join(f'<div class="resumo"><p class="rotulo">{_e(rotulo_do_tipo(t["tipo"]))}</p><p class="grande valor">{reais_com_casas(t["brl"])}</p>'
-                         f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
+                         f'<p class="ajuda">{numero_br(t["chamadas"])} {"chamada" if t["chamadas"] == 1 else "chamadas"}</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
              f'<section class="resumos" aria-label="Total do período">{cartoes}</section>\n'
              f'<p class="sub">Dólar a R$ {_e(f"{cambio:.2f}".replace(".", ","))}. Chamada que falhou entra com custo zero.</p>\n'

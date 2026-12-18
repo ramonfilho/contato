@@ -9,6 +9,7 @@ Itens 10 e 11 do cartão do sistema 1, 18/12/2026: "Mostrar o painel do plano po
 - Lê toda ligação vigente, de qualquer regra, então ligação nova de outro pacote aparece sem mudar a tela.
 - Cada secretaria vê só as linhas dela e o setor central vê tudo, inclusive as linhas sem secretaria. A planilha (CSV com ponto e vírgula, `/plano-anual/exportar`) segue a mesma regra e o mesmo filtro da tela.
 - O resultado do plano na busca tem link para o detalhe, que mostra as compras e contratos ligados com a prova.
+- No custo de IA, um cartão com uma chamada diz "1 chamada" (dizia "1 chamadas").
 - Na tela de celular, os campos de data dos filtros deixam de passar da borda.
 
 `scripts/imagens_do_painel.py` sobe a tela num banco local de teste e tira as imagens. A secretaria e as ligações extras dele são inventadas só para o ensaio.

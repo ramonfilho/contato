@@ -185,3 +185,38 @@ def test_candidato_em_duvida_nao_conta_e_a_linha_so_com_ele_e_sem_compra_encontr
     planilha = [l for l in _csv(fonte, central, "ano=2026") if l.startswith("Material odontológico")]
     assert len(planilha) == 1 and "Sem compra encontrada" in planilha[0] and "90014" not in planilha[0] and "dúvida" not in planilha[0]
     assert not any(l.startswith("Material odontológico") for l in _csv(fonte, central, "ano=2026&situacao=compra"))
+
+
+def test_planilha_neutraliza_formula_nas_quatro_formas_e_abre_com_acento_no_excel(con, fonte):
+    """Objeto que começa com = + - ou @ sai com aspa antes. O arquivo leva o BOM do UTF-8 e o cabeçalho diz o charset, para o Excel ler os acentos."""
+    with db.escrever(con):
+        for n, texto in enumerate(("=HYPERLINK(\"http://x.invalid\";\"clique\")", "+1+1", "-2+3", "@SUM(1;1)"), start=20):
+            _linha(con, n, texto, 1000, "saude", SAUDE, "2026-08-01")
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    r = consultar(fonte, "/plano-anual/exportar", "ano=2026", central)
+    assert r["body"].startswith("\ufeff") and "charset=utf-8" in r["headers"]["content-type"]
+    linhas = _csv(fonte, central, "ano=2026")
+    for texto in ("=HYPERLINK", "+1+1", "-2+3", "@SUM"):
+        assert any(l.startswith(f"'{texto}") or l.startswith(f"\"'{texto}") for l in linhas), texto
+    assert not any(l[:1] in "=+-@" for l in linhas[1:])
+    assert any(l.startswith("Medicamentos da atenção básica") for l in linhas)
+
+
+def test_secretaria_nao_baixa_nem_abre_linha_de_outra_por_nenhum_caminho(fonte):
+    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
+    for consulta in ("ano=2026", "ano=2026&secretaria=educacao", "ano=2026&secretaria=sem-secretaria", "ano=2026&q=merenda",
+                     "ano=2026&q=pdf&situacao=atrasada", "ano=2026&ordem=secretaria", "ano=2026&vmin=1&vmax=9999999"):
+        for rota in ("/plano-anual/exportar", "/plano-anual"):
+            corpo = consultar(fonte, rota, consulta, saude)["body"]
+            assert "Merenda" not in corpo and "Item que o PDF" not in corpo and "90013" not in corpo, (rota, consulta)
+    assert tratar(fonte, "/plano-anual/exportar/x", sessao=saude)["statusCode"] == 404
+
+
+def test_o_custo_de_ia_diz_uma_chamada_no_singular(con, fonte):
+    from contato import chamadas_de_ia
+    with db.escrever(con):
+        chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="m", uso={"entrada": 1, "saida": 1, "cache_lidos": 0, "cache_escritos": 0},
+                                        custo=0.1, lote=False, itens=1, inicio=db.agora_iso(), passo="ler_plano", documento="d.pdf", tipo="leitura"))
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    corpo = consultar(fonte, "/custo-ia", "", central)["body"]
+    assert "1 chamada<" in corpo and "1 chamadas" not in corpo
