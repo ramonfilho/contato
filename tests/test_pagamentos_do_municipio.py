@@ -1,4 +1,4 @@
-"""Os pagamentos da prefeitura por credor e o órgão que só recebe dinheiro dela (18/12/2026, migração 0012 (0015 depois das PRs 174, 177 e 179)).
+"""Os pagamentos da prefeitura por credor e o órgão que só recebe dinheiro dela (18/12/2026, migração 0012).
 
 O portal é um simulado do formulário Livewire, montado com o arquivo CSV gravado de verdade (tests/fixtures/pagamentos_2025-01.csv.txt,
 cortado em órgãos e em três credores fictícios). Nenhuma chamada à rede, e o banco é o Postgres de teste."""
@@ -94,6 +94,10 @@ def test_csv_que_mudou_de_colunas_para_a_leitura():
     ("POLÍCIA MILITAR DE MINAS GERAIS", "POLICIA MILITAR DO ESTADO DE MINAS GERAIS", True),
     ("Secretaria de Estado de Fazenda de Minas Gerais", "SECRETARIA DE ESTADO DE FAZENDA DE MINAS GERAIS", True),
     ("SECRETARIA DE ESTADO DA SAUDE", "SECRETARIA DE ESTADO DE FAZENDA DE MINAS GERAIS", False),
+    ("SECRETARIA DE ESTADO DE SAUDE", "SECRETARIA MUNICIPAL DE SAUDE DE CONTAGEM", False),
+    ("ESTADO DE MINAS GERAIS", "Secretaria de Estado de Fazenda de Minas Gerais", False),
+    ("SECRETARIA DE ESTADO DA FAZENDA", "Secretaria de Estado de Fazenda de Minas Gerais", False),
+    ("POLICIA MILITAR DO ESTADO DE SAO PAULO", "POLICIA MILITAR DE MINAS GERAIS", False),
     ("PADARIA", "PADARIA FICTICIA", False)])
 def test_o_nome_do_credor_casa_so_com_o_mesmo_orgao(credor, orgao, casa):
     assert pm.nomes_casam(credor, orgao) is casa
@@ -195,3 +199,33 @@ def test_recusa_do_portal_volta_incompleta_com_o_motivo(pedir):
     p, _, _ = portal(recusa_na_pagina=403)
     r = compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18"}, CLIENTE, pedir, prazo=SEM_LIMITE, portal_de_pagamentos=p)
     assert r["completo"] is False and "403" in r["pendentes"][0]
+
+
+def test_nome_parecido_ou_de_outra_esfera_nunca_entra_sozinho_e_empresa_privada_nao_vira_orgao(con, pedir):
+    """O relatório só traz o nome do credor. Os três casos que enganariam um casamento frouxo: Estado contra Município, nome contido em outro
+    (outro estado) e empresa privada com palavra de órgão no nome."""
+    for cnpj, nome in (("11111111000111", "Secretaria Municipal de Saúde de Contagem"), ("22222222000122", "Secretaria de Estado de Fazenda de Minas Gerais")):
+        con.execute("INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, decidido_em) VALUES (%s, %s, 'duvida', 'teste', 'rotina', '2026-12-18')",
+                    (cnpj, nome))
+    antes = con.execute("SELECT cnpj, situacao FROM orgao_do_cliente ORDER BY cnpj").fetchall()
+    csv = (CSV.splitlines()[0] + "\n" + "\n".join(f'"{n}",{i},2,"Restos a Pagar","10/01/2025","1","15/01/2025","R$100,00","R$0,00","15/01/2025"' for i, n in enumerate(
+        ["SECRETARIA DE ESTADO DE SAUDE", "ESTADO DE MINAS GERAIS", "SECRETARIA DE ESTADO DA FAZENDA", "ESTADO MAIOR SERVICOS DE ENGENHARIA", "UNIAO COMERCIO DE ALIMENTOS LTDA"], 1)))
+    r = pm.ler_e_gravar(portal(csv_do_mes=csv)[0], pedir, HOJE, meses=[(2025, 1)])
+    assert r["ligacao"]["ligados"] == []
+    assert con.execute("SELECT cnpj, situacao FROM orgao_do_cliente ORDER BY cnpj").fetchall() == antes
+    sem = {c["credor"]: c["motivo"] for c in pedir("pagamentos_do_municipio.sem_cnpj", {})["credores"]}
+    assert "22222222000122" in sem["SECRETARIA DE ESTADO DA FAZENDA"] and "parecido" in sem["SECRETARIA DE ESTADO DA FAZENDA"]
+    assert "nenhum CNPJ" in sem["SECRETARIA DE ESTADO DE SAUDE"] and "UNIAO COMERCIO DE ALIMENTOS LTDA" not in sem
+    assert con.execute("SELECT count(*) FROM orgao_do_cliente WHERE origem = 'rotina' AND prova IS NOT NULL").fetchone()[0] == 0
+
+
+def test_desde_le_o_passado_uma_vez_e_o_prazo_curto_para_dizendo_de_onde_continuar(pedir):
+    p, _, _ = portal()
+    r = compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", "desde": "2025-01"}, CLIENTE, pedir, prazo=SEM_LIMITE, portal_de_pagamentos=p)
+    assert r["completo"] and len(r["meses"]) == 24 and r["meses"][0]["mes"] == "2025-01" and r["meses"][-1]["mes"] == "2026-12"
+    for ruim in ("2020-01", "2027-01", "2025-13", "x"):
+        with pytest.raises(ValueError, match="desde"):
+            compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", "desde": ruim}, CLIENTE, pedir, prazo=SEM_LIMITE)
+    curto = compras_leitor.Prazo(30)  # menos que a folga de um mes: nao comeca nenhum e diz de onde continuar
+    r = compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", "desde": "2025-01"}, CLIENTE, pedir, prazo=curto, portal_de_pagamentos=p)
+    assert r["completo"] is False and "desde=2025-01" in r["pendentes"][0] and r["meses"] == []

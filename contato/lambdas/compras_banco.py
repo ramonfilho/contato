@@ -317,7 +317,7 @@ def orgaos_do_cliente_executar(con: db.Conexao, op: str, argumentos: dict) -> di
 
 
 def pagamentos_do_municipio_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
-    """18/12/2026, migração 0015: os pagamentos da prefeitura por credor (contato/pagamentos_do_municipio.py)."""
+    """18/12/2026, migração 0012: os pagamentos da prefeitura por credor (contato/pagamentos_do_municipio.py)."""
     try:
         if op == "pagamentos_do_municipio.sem_cnpj":
             if not set(argumentos) <= {"limite"}:

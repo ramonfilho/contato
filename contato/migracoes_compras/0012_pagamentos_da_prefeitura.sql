@@ -1,8 +1,6 @@
 -- Migração 0012 (neste ramo) do banco do piloto de compras de Contagem (18/12/2026): os pagamentos da prefeitura por credor, e a prova
 -- de dinheiro dos órgãos de fora que compram em Contagem.
--- AVISO DE NÚMERO: o carregador de migrações recusa salto de número, então neste ramo (a partir da PR 182, que tem a 0011) o único número
--- possível é 0012. Mas a 0012, a 0013 e a 0014 já são das PRs 174, 177 e 179, que renumeram depois da 182. O número final desta é 0015:
--- quem fundir por último renomeia o arquivo para 0015_pagamentos_da_prefeitura.sql e mais nada (o conteúdo não depende do número).
+-- NÚMERO: 0012 é o próximo livre da main depois da 0011 (PR 182). As PRs 174, 177 e 179 renumeram para 0013, 0014 e 0015 e vêm depois desta.
 --
 -- Critério do Ramon, 18/12/2026: "entra todo e qualquer dinheiro que tenha sido transitado na prefeitura." E: "se o dinheiro sai da
 -- prefeitura para um órgão e existe qualquer arquivo, processo ou contrato que mencione isso, deve estar no sistema. Sem falta."

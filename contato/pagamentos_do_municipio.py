@@ -1,4 +1,4 @@
-"""Os pagamentos da prefeitura por credor, e o órgão público que só recebe dinheiro dela (18/12/2026, migração 0012 (0015 depois das PRs 174, 177 e 179)).
+"""Os pagamentos da prefeitura por credor, e o órgão público que só recebe dinheiro dela (18/12/2026, migração 0012).
 
 Critério do Ramon, 18/12/2026: "entra todo e qualquer dinheiro que tenha sido transitado na prefeitura." E antes: "se o dinheiro sai da
 prefeitura para um órgão e existe qualquer arquivo, processo ou contrato que mencione isso, deve estar no sistema. Sem falta."
@@ -16,8 +16,9 @@ O que acontece:
    (e_orgao_publico). Empresa privada e pessoa física ficam fora, como o critério pede.
 3- gravar escreve uma linha por (ano, mês, credor) em pagamento_a_credor. Repetir o mês não duplica.
 4- ligar tenta casar cada credor público com um CNPJ que o banco já conhece pelo nome (orgao_do_cliente e as compras de fora da
-   lista). Casou e o órgão é de Estado, da União ou estava em dúvida: entra como 'incluido' com o pagamento como prova. Não casou: o
-   credor fica em credor_publico_sem_cnpj, aparece na lista de dúvidas com nome, quantidade e valor, e nunca some.
+   lista). Só o nome IGUAL (mesmas palavras, mesma esfera Estado, Município ou União, um CNPJ só) entra como 'incluido' com o pagamento
+   como prova. Nome parecido, nome sem CNPJ e nome com dois CNPJs ficam em credor_publico_sem_cnpj, com o CNPJ candidato escrito, na lista
+   de dúvidas com nome, quantidade e valor, e nunca somem nem entram sozinhos.
 Saída: contagens e a lista dos órgãos ligados e dos credores sem CNPJ."""
 from __future__ import annotations
 
@@ -58,8 +59,9 @@ _PUBLICO = re.compile(
     r"CONSELHO (NACIONAL|REGIONAL|REG)|RECEITA FEDERAL|SERPRO|CODEMIG|CODEMGE|MGS|DETRAN|DNIT|FNDE|FNAS|FEAS|ICISMEP|CIAS|"
     r"AGENCIA (NACIONAL|DE DESENVOLVIMENTO)|TRANSCON|PARC-AUTARQUIA)\b")
 _NAO_PUBLICO = re.compile(r"\b(FUNDO DE INVESTIMENTO|FII|ADMINISTRADORA|ADMINISTRACAO DE IMOVEIS|ADVOGADOS|LTDA|EIRELI|EPP|S/A LTDA)\b")
-_PALAVRAS_VAZIAS = frozenset({"DE", "DO", "DA", "DOS", "DAS", "E", "ESTADO", "S", "A", "SA", "S/A", "-"})
-
+_PALAVRAS_VAZIAS = frozenset({"DE", "DO", "DA", "DOS", "DAS", "E", "S", "A", "SA", "S/A", "-"})
+# A esfera do nome: "Secretaria de Estado de Saúde" (E) não é "Secretaria Municipal de Saúde de Contagem" (M), mesmo com as outras palavras iguais.
+_ESFERAS = {"ESTADO": "E", "ESTADUAL": "E", "MUNICIPAL": "M", "MUNICIPIO": "M", "FEDERAL": "F", "NACIONAL": "F", "UNIAO": "F"}
 
 class PagamentosInvalidos(ValueError):
     """O CSV ou o pedido não tem o formato combinado."""
@@ -83,20 +85,30 @@ def e_orgao_publico(nome: str) -> bool:
     return bool(_PUBLICO.search(n)) and not _NAO_PUBLICO.search(n)
 
 
-def _palavras(nome: str) -> frozenset[str]:
-    return frozenset(p for p in normalizar(nome).split() if p not in _PALAVRAS_VAZIAS and len(p) > 1)
+def _palavras(nome: str) -> tuple[frozenset[str], frozenset[str]]:
+    """O nome em duas partes: as palavras que dizem qual órgão é (o núcleo) e a esfera (E, M ou F) que o nome declara."""
+    todas = [p for p in normalizar(nome).split() if p not in _PALAVRAS_VAZIAS and len(p) > 1]
+    return frozenset(p for p in todas if p not in _ESFERAS), frozenset(_ESFERAS[p] for p in todas if p in _ESFERAS)
+
+
+def comparar_nomes(credor: str, orgao: str) -> str | None:
+    """'igual': o mesmo núcleo de palavras e nenhuma esfera contra a outra. Só 'igual' entra sozinho. 'parecido' (um nome dentro do outro,
+    ou 70% das palavras) vai para a dúvida com o CNPJ candidato escrito, porque "SECRETARIA DE ESTADO DA FAZENDA" dentro de "Secretaria de
+    Estado de Fazenda de Minas Gerais" pode ser outro estado. Esfera contra esfera (Estado contra Município) nunca casa, nem parecido."""
+    (a, ea), (b, eb) = _palavras(credor), _palavras(orgao)
+    if len(a) + len(ea) < 2 or len(b) + len(eb) < 2 or not a or not b or (ea and eb and not (ea & eb)):
+        return None
+    if a == b:
+        return "igual"
+    if a <= b or b <= a or len(a & b) / len(a | b) >= 0.7:
+        return "parecido"
+    return None
 
 
 def nomes_casam(credor: str, orgao: str) -> bool:
-    """O mesmo órgão escrito de dois jeitos: as palavras de um estão todas no outro (com pelo menos duas), ou 70% das palavras batem.
-    "POLÍCIA MILITAR DE MINAS GERAIS" casa com "POLICIA MILITAR DO ESTADO DE MINAS GERAIS". "SECRETARIA DE ESTADO DA FAZENDA" casa com a
-    de Fazenda de Minas, e "SECRETARIA DE ESTADO DA SAUDE" não casa com a de Fazenda."""
-    a, b = _palavras(credor), _palavras(orgao)
-    if len(a) < 2 or len(b) < 2:
-        return False
-    if a <= b or b <= a:
-        return True
-    return len(a & b) / len(a | b) >= 0.7
+    """O mesmo órgão escrito de dois jeitos (só o casamento 'igual', o único que entra sozinho).
+    "POLÍCIA MILITAR DE MINAS GERAIS" casa com "POLICIA MILITAR DO ESTADO DE MINAS GERAIS"."""
+    return comparar_nomes(credor, orgao) == "igual"
 
 
 def _centavos(texto: str) -> int:
@@ -201,10 +213,25 @@ def meses_da_rodada(hoje: dt.date) -> list[tuple[int, int]]:
     return [(anterior.year, anterior.month), (hoje.year, hoje.month)]
 
 
-def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.date, meses: Sequence[tuple[int, int]] | None = None) -> dict:
+def meses_desde(ano: int, mes: int, hoje: dt.date) -> list[tuple[int, int]]:
+    """Do mês dito até o mês de `hoje`, para ler o passado uma vez. Mês fora de 1 a 12, no futuro ou a mais de 36 meses é recusado."""
+    inicio, fim = ano * 12 + mes - 1, hoje.year * 12 + hoje.month - 1
+    if not 1 <= mes <= 12 or not 0 <= fim - inicio < 36:
+        raise ValueError("mes fora da janela de 36 meses")
+    return [(n // 12, n % 12 + 1) for n in range(inicio, fim + 1)]
+
+
+MARGEM_DO_MES_S = 60  # um mês leva uns 15 s com as três pausas. Sem esta folga no prazo da função, a rodada para e diz o que faltou
+
+
+def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.date, meses: Sequence[tuple[int, int]] | None = None, *,
+                 prazo: Any = None) -> dict:
     """A rodada diária: lê os meses, grava o que é de órgão público e pede a ligação. Recusa do portal para tudo e volta com o motivo."""
     r: dict[str, Any] = {"meses": [], "credores_publicos": 0, "linhas_lidas": 0, "recusa": None}
     for ano, mes in (meses or meses_da_rodada(hoje)):
+        if prazo is not None and not prazo.cabe(MARGEM_DO_MES_S):
+            r["recusa"] = f"{ano}-{mes:02d}: o prazo da funcao acabou, a proxima rodada continua daqui (passe desde={ano}-{mes:02d})"
+            break
         try:
             texto = portal.ler_mes(ano, mes)
         except PortalRecusou as erro:
@@ -268,6 +295,7 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
             soma = {"pagamentos": int(s["pagamentos"]), "centavos": int(s["centavos"]), "naps": ",".join(str(s["naps"]).split(",")[:MAXIMO_DE_NAPS]),
                     "de": f"{str(s['de'])[:4]}-{str(s['de'])[4:]}", "ate": f"{str(s['ate'])[:4]}-{str(s['ate'])[4:]}"}
             candidatos = sorted({c for c, n in conhecidos if nomes_casam(s["credor"], n)})
+            parecidos = sorted({c for c, n in conhecidos if comparar_nomes(s["credor"], n) == "parecido"} - set(candidatos))
             if len(candidatos) == 1:
                 cnpj = candidatos[0]
                 prova = _prova(s["credor"], soma, fonte)
@@ -289,8 +317,13 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
                 con.execute("UPDATE credor_publico_sem_cnpj SET cnpj_ligado = %s WHERE credor = %s", (cnpj, s["credor"]))
                 ligados.append({"cnpj": cnpj, "credor": s["credor"], **soma})
             else:
-                motivo = ("o nome casa com mais de um CNPJ conhecido: " + ", ".join(candidatos)) if candidatos else \
-                    "nenhum CNPJ conhecido tem este nome: uma pessoa liga ao CNPJ ou decide que fica de fora"
+                if candidatos:
+                    motivo = "o nome casa com mais de um CNPJ conhecido: " + ", ".join(candidatos)
+                elif parecidos:
+                    motivo = ("nome parecido, mas não igual, com o CNPJ " + ", ".join(parecidos[:5]) +
+                              ": nome parecido não basta, uma pessoa confere e liga ao CNPJ ou decide que fica de fora")
+                else:
+                    motivo = "nenhum CNPJ conhecido tem este nome: uma pessoa liga ao CNPJ ou decide que fica de fora"
                 con.execute(
                     "INSERT INTO credor_publico_sem_cnpj (credor, motivo, pagamentos, valor_centavos, de_mes, ate_mes, naps, visto_em) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (credor) DO UPDATE SET motivo = EXCLUDED.motivo, "

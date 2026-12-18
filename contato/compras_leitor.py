@@ -438,7 +438,7 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
 OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "pagamentos.ler")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
           "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "pagamentos.ler": {"hoje"}}
+          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "pagamentos.ler": {"hoje", "desde"}}
 MODOS = ("anual", "mensal")
 
 
@@ -483,7 +483,14 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
                                                           buscar=buscar_documento, dormir=dormir, relogio=relogio)
     if op == "pagamentos.ler":
         portal = portal_de_pagamentos or pagamentos_do_municipio.Portal(pagamentos_do_municipio.PORTAL, pagamentos_do_municipio.GRUPO_UG, dormir=dormir)
-        return pagamentos_do_municipio.ler_e_gravar(portal, pedir, hoje)
+        meses = None
+        if "desde" in argumentos:  # a leitura do passado, uma vez: do mês dito até o de `hoje`, no máximo 36 meses
+            try:
+                ano, mes = (int(x) for x in str(argumentos["desde"]).split("-"))
+                meses = pagamentos_do_municipio.meses_desde(ano, mes, hoje)
+            except ValueError:
+                raise ValueError("desde tem de ser um mes AAAA-MM, no maximo 36 meses antes de hoje") from None
+        return pagamentos_do_municipio.ler_e_gravar(portal, pedir, hoje, meses, prazo=prazo)
     if op == "plano.secretarias":
         return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
                                     buscar=buscar_pdf, dormir=dormir, so_o_do_pdf=True)
