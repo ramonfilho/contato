@@ -333,15 +333,22 @@ def test_enxugar_deixa_a_copia_igual_e_o_pedido_menor(captacao, piloto):
     assert len(outro) == len(depois)
 
 
+def grava_no_piloto(piloto, pedidos=None):
+    """O piloto de mentira da rotina: grava os contratos e aceita a marca do passo "copia" (rodada_da_noite.marcar), que a rotina manda no fim."""
+    def ao_piloto(op, argumentos):
+        if pedidos is not None:
+            pedidos.append(op)
+        if op == "rodada_da_noite.marcar":
+            return {"dia": argumentos["dia"], "passo": argumentos["passo"], "estado": argumentos["estado"]}
+        return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
+    return ao_piloto
+
+
 def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_piloto(captacao, piloto):
     contrato(captacao, A, "1")
     pedidos = []
-
-    def ao_piloto(op, argumentos):
-        pedidos.append(op)
-        return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
-    resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
-    assert pedidos == ["contratos_do_cliente.gravar"] and resultado["contratos_novos"] == 1
+    resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=grava_no_piloto(piloto, pedidos), par=(A, B))
+    assert pedidos == ["contratos_do_cliente.gravar", "rodada_da_noite.marcar"] and resultado["contratos_novos"] == 1
     assert total(piloto, "contrato_do_cliente") == 1
 
 
@@ -356,7 +363,7 @@ def test_a_rotina_compara_antes_de_ler_e_a_ligacao_entra_na_mesma_noite(captacao
         return banco.executar(captacao, op, argumentos)
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir, par=(A, B),
-        pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
+        pedir_ao_piloto=grava_no_piloto(piloto))
     assert ordem[0] == "contratos.comparar_entre_fontes" and "contratos.ler_do_cliente" in ordem
     assert ordem.index("contratos.comparar_entre_fontes") < ordem.index("contratos.ler_do_cliente")
     assert resultado["comparacao"]["completa"] is True and resultado["comparacao"]["comparadas"] == 1
@@ -374,7 +381,7 @@ def test_comparacao_que_estoura_o_tempo_para_a_copia_segue_e_o_resultado_diz_que
     tic = iter(range(0, 1000, 5))  # cada leitura do relógio avança 5 s, então a primeira página já passa do tempo
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir_de(captacao), par=(A, B), relogio=lambda: next(tic),
-        pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
+        pedir_ao_piloto=grava_no_piloto(piloto))
     assert resultado["comparacao"]["completa"] is False and "continua" in resultado["comparacao"]["motivo"]
     assert resultado["comparacao"]["comparadas"] == 1  # uma pagina de um contrato, e parou
     assert total(piloto, "contrato_do_cliente") == 5  # a cópia rodou com o que havia: 6 lidos, só um par ligado
@@ -383,7 +390,7 @@ def test_comparacao_que_estoura_o_tempo_para_a_copia_segue_e_o_resultado_diz_que
     monkeypatch.setattr(compras_contratos, "PAGINA_DA_COMPARACAO", 200)
     segunda = compras_contratos.rotina(
         "compras", pedir=pedir_de(captacao), par=(A, B),
-        pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
+        pedir_ao_piloto=grava_no_piloto(piloto))
     assert segunda["comparacao"]["completa"] is True and segunda["comparacao"]["comparadas"] == 2
     assert total(piloto, "contrato_do_cliente_sem_duplicado") == 3  # nada é apagado, os absorvidos só saem da visão
 
@@ -397,7 +404,7 @@ def test_a_leitura_da_rotina_anda_de_50_em_50(captacao, piloto):
             limites.append(argumentos["limite"])
         return banco.executar(captacao, op, argumentos)
     compras_contratos.rotina("compras", pedir=pedir, par=(A, B),
-                             pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
+                             pedir_ao_piloto=grava_no_piloto(piloto))
     assert compras_contratos.PAGINA == 50 and limites and set(limites) == {50}
 
 
@@ -427,7 +434,7 @@ def test_erro_na_comparacao_nao_derruba_a_copia(captacao, piloto):
         return banco.executar(captacao, op, argumentos)
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir, par=(A, B),
-        pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
+        pedir_ao_piloto=grava_no_piloto(piloto))
     assert resultado["comparacao"]["completa"] is False and "recusou" in resultado["comparacao"]["motivo"]
     assert resultado["contratos_novos"] == 1
 

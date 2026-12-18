@@ -424,7 +424,7 @@ def test_o_papel_dos_leitores_so_chama_a_funcao_do_banco_do_piloto():
 
 
 def test_os_tres_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
-    assert 'jsonencode({ op = "compras.ler" })' in LEITOR_TF
+    assert 'jsonencode({ op = "compras.noite" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "mensal" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
     assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF

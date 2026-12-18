@@ -1,6 +1,7 @@
 """A Lambda carga-mapa-compras-leitor: os leitores do portal federal de compras, FORA da rede privada (18/12/2026).
 
-Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.ler"} todo dia, {"op": "plano.rotina", "modo":
+Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.noite"} todo dia às 03:30 (a cadeia da noite: lê as compras, lê os
+documentos e liga o plano à compra e ao contrato, depois da cópia das 03:00; {"op": "compras.ler"} segue valendo à mão para ler só as compras), {"op": "plano.rotina", "modo":
 "mensal"} no dia 1 de cada mês e {"op": "plano.rotina", "modo": "anual"} em 2 de janeiro. O disparo simulado é o mesmo evento
 mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
 lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é

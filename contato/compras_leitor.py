@@ -22,6 +22,8 @@ noturna (contato/compras_contratos.py).
 3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
    sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
    prefeitura (a operação 4). O campo modo (anual ou mensal) só diz qual relógio chamou.
+6- compras.noite (pacote 5 do item 9): a cadeia da noite. Confere a marca da cópia dos contratos, lê as compras, lê os documentos em lotes e só
+   então chama, na função do banco, ligacao_pela_prova.ligar e ligacao_por_candidato.ligar de cada órgão. Marca cada passo em rodada_da_noite.
 5- compras.documentos (pacote 1 do item 9, contato/documentos_da_compra_leitor.py): lê, nas compras que o banco ainda não leu, a lista de
    arquivos e o edital, o termo, o projeto básico e o estudo, e grava a linha do plano anual que o texto cita. Retoma entre chamadas.
 4- plano.secretarias (item 8 do cartão do sistema 1): lê o plano do portal federal e, depois, a página de transparência da
@@ -402,12 +404,99 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
             "pendentes": portal["pendentes"] + pdf["pendentes"]}
 
 
-# ---------- a porta das quatro operações ----------
+# ---------- a cadeia da noite (pacote 5 do item 9) ----------
 
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos")
+MAXIMO_DE_LOTES_DE_DOCUMENTOS = 40   # 40 lotes de 50 compras por chamada: a conta fecha muito antes dos 900 s, e o laço não gira sem fim
+
+
+def _somar(total: dict, parte: Mapping[str, Any]) -> None:
+    for chave in ("compras_gravadas", "pedidos", "arquivos_baixados", "bytes_baixados", "listas_que_falharam"):
+        total[chave] = total.get(chave, 0) + parte.get(chave, 0)
+    for situacao, n in parte.get("por_situacao", {}).items():
+        total.setdefault("por_situacao", {})[situacao] = total.get("por_situacao", {}).get(situacao, 0) + n
+
+
+def ler_todos_os_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, **opcoes: Any) -> dict:
+    """Chama compras.documentos em lotes até não faltar compra, o tempo acabar ou um lote não gravar nada (para o laço não girar sem fim)."""
+    total: dict[str, Any] = {"completo": False, "lotes": 0, "pendentes_no_fim": 0}
+    for _ in range(MAXIMO_DE_LOTES_DE_DOCUMENTOS):
+        lote = documentos_da_compra_leitor.ler_documentos(pedir, cliente, prazo, **opcoes)
+        total["lotes"] += 1
+        _somar(total, lote)
+        total["pendentes_no_fim"] = max(0, lote["total_pendentes_no_inicio"] - lote["compras_gravadas"])
+        if lote["completo"]:
+            total["completo"] = True
+            break
+        if lote["compras_gravadas"] == 0 or not prazo.cabe(documentos_da_compra_leitor.MARGEM_DA_COMPRA_S):
+            break
+    return total
+
+
+def rodar_a_noite(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *, cliente_de_compras: pncp.Cliente | None = None,
+                  buscar_documento: documentos_da_compra_leitor.Buscar | None = None,
+                  dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic) -> dict:
+    """A cadeia da noite do piloto, na ordem: (1) confere que a cópia dos contratos rodou hoje (ela marca o passo dela, às 03:00), (2) lê as
+    compras, (3) lê os documentos das compras e só então (4) liga as linhas do plano pela prova escrita e (5) acha os candidatos por palavras e
+    valor. A ligação só roda quando a cópia, as compras e os documentos estão completos no dia: com um deles pela metade, a cadeia diz qual
+    foi, não liga e devolve completo = false, e a chamada seguinte (o mesmo evento, à mão ou no outro dia) continua de onde parou, porque
+    cada passo é regravável e só lê o que falta. Cada passo marca o resultado em rodada_da_noite. Falha do portal sobe como exceção depois de
+    marcar o passo como "parou". Nenhum modelo é chamado."""
+    dia = hoje.isoformat()
+
+    def marcar(passo: str, estado: str, detalhe: Mapping[str, Any]) -> None:
+        pedir(OP_MARCAR, {"dia": dia, "passo": passo, "estado": estado, "detalhe": dict(detalhe)})
+
+    def lendo(passo: str, funcao: Callable[[], dict], resumir: Callable[[dict], dict]) -> dict:
+        try:
+            r = funcao()
+        except Exception as erro:  # noqa: BLE001 - marca o passo como parado e deixa a falha subir para o alarme
+            marcar(passo, "parou", {"erro": f"{type(erro).__name__}: {str(erro)[:300]}"})
+            raise
+        marcar(passo, "completo" if r["completo"] else "parcial", resumir(r))
+        return r
+
+    passos: dict[str, Any] = {}
+    copia = pedir(OP_ESTADO_DA_NOITE, {"dia": dia})["passos"]["copia"]
+    passos["copia"] = {"estado": copia["estado"] if copia else "nao_rodou_hoje"}
+    compras = lendo("compras", lambda: ler_compras(pedir, cliente_de_compras or pncp.cliente_contratos(), cliente, hoje, prazo),
+                    lambda r: {c: r[c] for c in ("modalidades_concluidas", "paginas_lidas", "compras_novas", "compras_mudadas") if c in r}
+                    | {"pendentes": len(r["pendentes"])})
+    passos["compras"] = {"completo": compras["completo"], "compras_novas": compras["compras_novas"], "pendentes": len(compras["pendentes"])}
+    documentos = lendo("documentos", lambda: ler_todos_os_documentos(pedir, cliente, prazo, buscar=buscar_documento, dormir=dormir, relogio=relogio),
+                       lambda r: {c: r.get(c, 0) for c in ("lotes", "compras_gravadas", "pedidos", "arquivos_baixados", "pendentes_no_fim")})
+    passos["documentos"] = {"completo": documentos["completo"], "compras_gravadas": documentos["compras_gravadas"],
+                            "pendentes_no_fim": documentos["pendentes_no_fim"]}
+    faltam = [nome for nome, pronto in (("copia", copia is not None), ("compras", compras["completo"]), ("documentos", documentos["completo"]))
+              if not pronto]
+    if faltam:
+        passos["ligacao_pela_prova"] = passos["candidatos"] = {"estado": "esperando", "falta": faltam}
+        return {"dia": dia, "completo": False, "pendentes": [f"passo {nome}" for nome in faltam], "parou_antes_de_ligar": True, "passos": passos}
+    for passo, op, contagem in (("ligacao_pela_prova", OP_LIGAR_PELA_PROVA, "ligacoes"), ("candidatos", OP_LIGAR_CANDIDATOS, "candidatos")):
+        soma = {"ligadas_ou_candidatas": 0, "mudadas": 0, "aposentadas": 0}
+        try:
+            for cnpj in cliente["cnpjs"]:
+                r = pedir(op, {"cnpj": cnpj})
+                soma["ligadas_ou_candidatas"] += r[contagem]
+                soma["mudadas"] += r["mudadas"]
+                soma["aposentadas"] += r["aposentadas"]
+        except Exception as erro:  # noqa: BLE001
+            marcar(passo, "parou", {**soma, "erro": f"{type(erro).__name__}: {str(erro)[:300]}"})
+            raise
+        marcar(passo, "completo", soma)
+        passos[passo] = {"estado": "completo", **soma}
+    return {"dia": dia, "completo": True, "pendentes": [], "parou_antes_de_ligar": False, "passos": passos}
+
+
+# ---------- a porta das cinco operações ----------
+
+OP_MARCAR = "rodada_da_noite.marcar"
+OP_ESTADO_DA_NOITE = "rodada_da_noite.estado"
+OP_LIGAR_PELA_PROVA = "ligacao_pela_prova.ligar"
+OP_LIGAR_CANDIDATOS = "ligacao_por_candidato.ligar"
+OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "compras.noite")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
           "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}}
+          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "compras.noite": {"hoje"}}
 MODOS = ("anual", "mensal")
 
 
@@ -450,6 +539,9 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             raise ValueError(f"limite_de_compras tem de ser um inteiro de 1 a {documentos_da_compra_leitor.LIMITE_MAXIMO_DE_COMPRAS}")
         return documentos_da_compra_leitor.ler_documentos(pedir, cliente, prazo, cnpj=cnpj, limite_de_compras=limite,
                                                           buscar=buscar_documento, dormir=dormir, relogio=relogio)
+    if op == "compras.noite":
+        return rodar_a_noite(pedir, cliente, hoje, prazo, cliente_de_compras=cliente_de_compras, buscar_documento=buscar_documento,
+                             dormir=dormir, relogio=relogio)
     if op == "plano.secretarias":
         return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano,
                                     buscar=buscar_pdf, dormir=dormir, so_o_do_pdf=True)

@@ -30,6 +30,7 @@ Nenhum nome de cidade, de fonte ou de CNPJ está neste código: tudo vem da conf
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -40,6 +41,8 @@ from contato import config, db, nuvem
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
 OP_DE_COMPARACAO = "contratos.comparar_entre_fontes"
+OP_DE_MARCA = "rodada_da_noite.marcar"
+FUSO_DE_BRASILIA = dt.timezone(dt.timedelta(hours=-3))
 TEMPO_MAXIMO_S = 150.0  # as 51 paginas de 50 levaram 66 s em 18/12/2026, e a maior delas 5,5 s
 # O tempo que a comparação da noite pode gastar antes de a leitura começar. A função da cópia tem 300 s, e cada pedido à
 # captação espera no máximo 30 s (contato/nuvem.py): 90 + 30 de uma página em andamento + 120 + 30 de leitura + a gravação.
@@ -345,11 +348,13 @@ def _gravar_copia(con: db.Conexao, fonte: str, chave: str, copia: Mapping[str, A
 
 
 def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_piloto: Pedir | None = None,
-           relogio: Callable[[], float] = time.monotonic, par: tuple[str, str] | None = None) -> dict:
+           relogio: Callable[[], float] = time.monotonic, par: tuple[str, str] | None = None, hoje: dt.date | None = None) -> dict:
     """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
     comparação entre fontes dos contratos do cliente (comparar_antes, com limite de tempo), depois lê o que a captação
     tem e manda para a função do banco do piloto gravar. O resultado traz a chave "comparacao", que diz se ela ficou
-    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração."""
+    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração. No fim marca o passo "copia" do dia em
+    rodada_da_noite (a cadeia da noite, contato/compras_leitor.py, só liga as linhas do plano depois de ver essa marca): "completo" quando
+    a comparação entre fontes acabou e "parcial" quando ficou para a noite seguinte (a cópia em si gravou tudo o que leu)."""
     cfg = config.carregar(instancia)
     funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
     if not funcao:
@@ -363,7 +368,11 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
     tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
     if tamanho > LIMITE_DO_PEDIDO_BYTES:
         raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
-    return {**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao}
+    gravado = ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes})
+    dia = (hoje or dt.datetime.now(FUSO_DE_BRASILIA).date()).isoformat()
+    ao_piloto(OP_DE_MARCA, {"dia": dia, "passo": "copia", "estado": "completo" if comparacao["completa"] else "parcial",
+                            "detalhe": {"contratos_lidos": len(lidos), "comparacao_completa": comparacao["completa"]}})
+    return {**gravado, "comparacao": comparacao}
 
 
 def _pedir_a(funcao: str) -> Pedir:

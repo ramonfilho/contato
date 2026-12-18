@@ -64,11 +64,20 @@ class Contrato:
     chave_da_compra: str | None
 
 
+@dataclass(frozen=True)
+class Ata:
+    """A ata de registro de preços assinada e publicada, que traz a chave da compra de onde nasceu (tabela ata_do_cliente, migração 0011)."""
+    fonte: str
+    chave: str
+    cnpj_orgao: str | None
+    chave_da_compra: str | None
+
+
 @dataclass
 class Prova:
     id_pca: str
     numero_item: int
-    tipo_alvo: str            # "compra" ou "contrato"
+    tipo_alvo: str            # "compra", "contrato" ou "ata"
     chave_alvo: str
     fonte_do_alvo: str        # "pncp" na compra, a fonte do contrato no contrato
     situacao: str             # "certa" ou "duvida"
@@ -133,9 +142,10 @@ def _pior(a: str, b: str) -> str:
 
 
 def ligar_pela_prova(linhas: Sequence[Mapping[str, Any]], citacoes: Iterable[Citacao], compras: Mapping[str, str],
-                     contratos: Iterable[Contrato]) -> ResultadoDaProva:
+                     contratos: Iterable[Contrato], atas: Iterable[Ata] = ()) -> ResultadoDaProva:
     """Liga cada linha do plano que a prova sustenta. `compras` é chave da compra -> CNPJ do órgão, só das compras não canceladas.
-    Cada linha traz id_pca, numero_item, ano, cnpj_orgao, classe_codigo e grupo_contratacao_codigo."""
+    Cada linha traz id_pca, numero_item, ano, cnpj_orgao, classe_codigo e grupo_contratacao_codigo. A ata que traz a chave da compra leva as
+    linhas da compra como o contrato leva (tipo_alvo "ata", estado "ata assinada" no painel)."""
     por_item = {(l["id_pca"], l["numero_item"]): l for l in linhas}
     por_grupo: dict[tuple[str, int, str], list[Mapping[str, Any]]] = defaultdict(list)
     for l in linhas:
@@ -199,6 +209,22 @@ def ligar_pela_prova(linhas: Sequence[Mapping[str, Any]], citacoes: Iterable[Cit
                 {"regra": "identificador", "chave_da_compra": contrato.chave_da_compra, "compra_ligada_por": p.como,
                  "prova_da_compra": p.prova}))
     resultado.ligacoes.extend(sorted(do_contrato, key=lambda p: (p.id_pca, p.numero_item, p.chave_alvo)))
+
+    # a ata assinada leva as linhas da compra que a chave dela aponta, com a mesma situação (a ata não é contrato: é o estado "ata assinada")
+    atas_da_compra: dict[str, list[Ata]] = defaultdict(list)
+    for ata in atas:
+        if ata.chave_da_compra:
+            atas_da_compra[ata.chave_da_compra].append(ata)
+    da_ata: list[Prova] = []
+    for p in resultado.ligacoes:
+        if p.tipo_alvo != "compra":
+            continue
+        for ata in atas_da_compra.get(p.chave_alvo, []):
+            da_ata.append(Prova(
+                p.id_pca, p.numero_item, "ata", ata.chave, ata.fonte, p.situacao, "identificador",
+                {"regra": "identificador", "chave_da_compra": ata.chave_da_compra, "compra_ligada_por": p.como,
+                 "prova_da_compra": p.prova}))
+    resultado.ligacoes.extend(sorted(da_ata, key=lambda p: (p.id_pca, p.numero_item, p.chave_alvo)))
     return resultado
 
 
@@ -242,6 +268,13 @@ def ler_contratos(con: db.Conexao, cnpj: str) -> list[Contrato]:
     return saida
 
 
+def ler_atas(con: db.Conexao, cnpj: str) -> list[Ata]:
+    """As atas assinadas e não canceladas do órgão (a tabela fica vazia até o leitor de atas existir)."""
+    return [Ata(r[0], r[1], cnpj, r[2]) for r in (tuple(x) for x in con.execute(
+        "SELECT fonte, chave_origem, chave_da_compra FROM ata_do_cliente WHERE cnpj_orgao = %s AND cancelada = 0 "
+        "ORDER BY fonte, chave_origem", (cnpj,)).fetchall())]
+
+
 @dataclass
 class ResultadoDaGravacao:
     gravadas: int
@@ -281,7 +314,8 @@ def gravar(con: db.Conexao, cnpj: str, resultado: ResultadoDaProva, agora: str |
             if chave not in mantidas and vigente:
                 aposentadas += con.execute(
                     "UPDATE ligacao_do_plano_anual SET vigente = FALSE, calculada_em = %s WHERE id_pca = %s AND numero_item = %s "
-                    "AND tipo_alvo = %s AND chave_alvo = %s AND fonte_do_alvo = %s", (agora, *chave)).rowcount
+                    "AND tipo_alvo = %s AND chave_alvo = %s AND fonte_do_alvo = %s AND como IN ('edital', 'grupo', 'identificador')",
+                    (agora, *chave)).rowcount
     sem: dict[str, int] = defaultdict(int)
     for s in resultado.sem_ligacao:
         sem[s.motivo] += 1
@@ -289,32 +323,39 @@ def gravar(con: db.Conexao, cnpj: str, resultado: ResultadoDaProva, agora: str |
 
 
 def ligar_e_gravar(con: db.Conexao, cnpj: str, agora: str | None = None) -> tuple[ResultadoDaProva, ResultadoDaGravacao]:
-    resultado = ligar_pela_prova(ler_linhas(con, cnpj), ler_citacoes(con, cnpj), ler_compras(con, cnpj), ler_contratos(con, cnpj))
+    resultado = ligar_pela_prova(ler_linhas(con, cnpj), ler_citacoes(con, cnpj), ler_compras(con, cnpj), ler_contratos(con, cnpj),
+                                 ler_atas(con, cnpj))
     return resultado, gravar(con, cnpj, resultado, agora)
 
 
 def contar(con: db.Conexao, cnpj: str) -> dict:
-    """Só lê: as linhas vivas do plano por estado (contrato, compra, em dúvida, sem ligação) e as ligações por regra e situação."""
+    """Só lê: as linhas vivas do plano por estado e as ligações por tipo, regra e situação. O estado de cada linha, do mais forte para o mais
+    fraco: com_contrato (contrato certo), com_ata (ata assinada certa e nenhum contrato certo), so_com_compra (compra certa e nada acima),
+    so_em_duvida (só ligação não certa, e com_candidato diz quantas dessas têm candidato por palavras e valor) e sem_ligacao."""
     linhas = con.execute(
         "SELECT i.ano, COUNT(*) AS linhas, "
-        "COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ligacao_do_plano_anual l WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item "
-        "AND l.vigente AND l.tipo_alvo = 'contrato' AND l.situacao = 'certa')) AS com_contrato, "
-        "COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ligacao_do_plano_anual l WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item "
-        "AND l.vigente AND l.tipo_alvo = 'compra' AND l.situacao = 'certa') AND NOT EXISTS (SELECT 1 FROM ligacao_do_plano_anual l "
-        "WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item AND l.vigente AND l.tipo_alvo = 'contrato' AND l.situacao = 'certa')) "
-        "AS so_com_compra, "
-        "COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ligacao_do_plano_anual l WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item "
-        "AND l.vigente) AND NOT EXISTS (SELECT 1 FROM ligacao_do_plano_anual l WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item "
-        "AND l.vigente AND l.situacao = 'certa')) AS so_em_duvida "
-        "FROM item_do_plano_anual i WHERE i.cnpj_orgao = %s AND i.retirado_em IS NULL GROUP BY i.ano ORDER BY i.ano", (cnpj,)).fetchall()
+        "COUNT(*) FILTER (WHERE e.contrato) AS com_contrato, "
+        "COUNT(*) FILTER (WHERE e.ata AND NOT e.contrato) AS com_ata, "
+        "COUNT(*) FILTER (WHERE e.compra AND NOT e.ata AND NOT e.contrato) AS so_com_compra, "
+        "COUNT(*) FILTER (WHERE e.qualquer AND NOT e.certa) AS so_em_duvida, "
+        "COUNT(*) FILTER (WHERE e.qualquer AND NOT e.certa AND e.candidato) AS com_candidato "
+        "FROM item_do_plano_anual i LEFT JOIN LATERAL ("
+        "SELECT COALESCE(bool_or(l.tipo_alvo = 'contrato' AND l.situacao = 'certa'), FALSE) AS contrato, "
+        "COALESCE(bool_or(l.tipo_alvo = 'ata' AND l.situacao = 'certa'), FALSE) AS ata, "
+        "COALESCE(bool_or(l.tipo_alvo = 'compra' AND l.situacao = 'certa'), FALSE) AS compra, "
+        "COALESCE(bool_or(l.situacao = 'certa'), FALSE) AS certa, COUNT(l.id_pca) > 0 AS qualquer, "
+        "COALESCE(bool_or(l.como = 'comparacao'), FALSE) AS candidato "
+        "FROM ligacao_do_plano_anual l WHERE l.id_pca = i.id_pca AND l.numero_item = i.numero_item AND l.vigente) e ON TRUE "
+        "WHERE i.cnpj_orgao = %s AND i.retirado_em IS NULL GROUP BY i.ano ORDER BY i.ano", (cnpj,)).fetchall()
     por_ano = {}
-    for ano, total, contrato, compra, duvida in (tuple(r) for r in linhas):
-        por_ano[str(ano)] = {"linhas": int(total), "com_contrato": int(contrato), "so_com_compra": int(compra), "so_em_duvida": int(duvida),
-                             "sem_ligacao": int(total) - int(contrato) - int(compra) - int(duvida)}
+    for ano, total, contrato, ata, compra, duvida, candidato in (tuple(r) for r in linhas):
+        por_ano[str(ano)] = {"linhas": int(total), "com_contrato": int(contrato), "com_ata": int(ata), "so_com_compra": int(compra),
+                             "so_em_duvida": int(duvida), "com_candidato": int(candidato),
+                             "sem_ligacao": int(total) - int(contrato) - int(ata) - int(compra) - int(duvida)}
     por_regra = {f"{r[0]}_{r[1]}_{r[2]}": int(r[3]) for r in (tuple(x) for x in con.execute(
         "SELECT l.tipo_alvo, l.como, l.situacao, COUNT(*) FROM ligacao_do_plano_anual l JOIN item_do_plano_anual i "
         "ON i.id_pca = l.id_pca AND i.numero_item = l.numero_item WHERE i.cnpj_orgao = %s AND l.vigente "
-        "AND l.como IN ('edital', 'grupo', 'identificador') GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", (cnpj,)).fetchall())}
+        "AND l.como IN ('edital', 'grupo', 'identificador', 'comparacao') GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", (cnpj,)).fetchall())}
     return {"linhas_por_ano": por_ano, "ligacoes_por_regra": por_regra}
 
 
