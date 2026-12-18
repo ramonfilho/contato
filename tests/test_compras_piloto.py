@@ -261,12 +261,12 @@ def test_o_terraform_do_piloto_nao_toca_no_banco_nem_nas_funcoes_da_venda():
     assert 'default     = "contato-venda-banco-lambda"' in (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
 
 
-def test_o_relogio_chama_so_a_funcao_do_banco_do_piloto_com_papel_proprio():
+def test_o_relogio_chama_so_a_funcao_da_copia_noturna_com_papel_proprio():
     relogio = FUNCOES_TF.split('resource "aws_iam_role_policy" "compras_relogio"')[1].split('resource "aws_scheduler_schedule"')[0]
-    assert "aws_lambda_function.compras_banco.arn" in relogio
+    assert "aws_lambda_function.compras_copia.arn" in relogio
     assert relogio.count(".arn") == 1 and "lambda:InvokeFunction" in relogio
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
-    assert 'jsonencode({ op = "rotinas" })' in agenda
+    assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(0 3 * * ? *)' in FUNCOES_TF
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda
     assert "maximum_retry_attempts = 0" in agenda
 
@@ -293,3 +293,55 @@ def test_o_fluxo_migra_e_prova_o_banco_do_piloto_depois_do_apply_e_antes_do_paco
     assert "AccessDenied" in fluxo and "ChamaAsFuncoesDoBancoDoPiloto" in fluxo
     trecho = fluxo[migra:prova + 1500]
     assert "CONTATO_COMPRAS" not in trecho and "postgresql://" not in trecho
+
+
+# ---------- a cópia noturna fora da rede privada e a prova da tela na publicação (segundo pacote, 18/12/2026) ----------
+
+COPIA_TF = (TERRAFORM / "compras_copia.tf").read_text(encoding="utf-8")
+TELA_TF = (TERRAFORM / "compras_tela.tf").read_text(encoding="utf-8")
+
+
+def test_a_funcao_da_copia_fica_fora_da_rede_privada_e_sem_segredo():
+    funcao = COPIA_TF.split('resource "aws_lambda_function" "compras_copia"')[1]
+    assert "vpc_config" not in funcao and "CONTATO_COMPRAS_BANCO_URL" not in funcao and "sensitive(" not in funcao
+    assert 'handler       = "contato.lambdas.compras_copia.handler"' in funcao
+    assert 'nome_compras_copia = "${var.prefixo}-compras-copia"' in COPIA_TF  # carga-mapa-compras-copia
+
+
+def test_o_papel_da_copia_so_chama_a_captacao_e_o_banco_do_piloto():
+    politica = COPIA_TF.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
+    assert politica.count('"lambda:InvokeFunction"') == 2
+    assert "function:${local.nome_compras_banco}" in politica and "function:${statement.value}" in politica
+    assert "lambda:*" not in politica and '"*"' not in politica.replace('"ec2:', "")
+    assert "permissions_boundary = local.teto_dos_servicos" in COPIA_TF
+
+
+def test_nenhum_recurso_pago_de_rede_entra_no_terraform_do_piloto():
+    for arquivo in ("compras_copia.tf", "compras_funcoes.tf", "compras_tela.tf", "banco_compras_piloto.tf"):
+        texto = (TERRAFORM / arquivo).read_text(encoding="utf-8")
+        for recurso in ("aws_vpc_endpoint", "aws_nat_gateway", "aws_eip"):
+            assert f'resource "{recurso}"' not in texto, (arquivo, recurso)
+
+
+def test_a_publicacao_prova_a_tela_com_403_sem_o_cabecalho_e_200_so_se_o_segredo_existir():
+    fluxo = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    passo = fluxo.split("- name: prova da tela do piloto de compras")[1].split("- name: prova da cópia noturna")[0]
+    assert "terraform output -raw compras_tela_endereco" in passo
+    assert '!= "403"' in passo and '!= "200"' in passo
+    assert 'if [ -n "${TELA_REPASSE}" ]' in passo  # sem o segredo, só a parte do 403 roda e a publicação não quebra
+    assert "TELA_REPASSE: ${{ secrets.CONTATO_TELA_REPASSE }}" in passo
+    assert "echo \"${TELA_REPASSE}\"" not in passo and "set -x" not in passo
+    assert "corpo_tela.txt" in passo and "cat corpo_tela" not in passo  # o corpo da resposta nunca vai para o log
+
+
+def test_a_prova_da_copia_so_le_configuracao_e_nao_chama_a_funcao():
+    fluxo = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    passo = fluxo.split("- name: prova da cópia noturna dos contratos")[1].split("- name:")[0]
+    assert "get-function-configuration" in passo and "get-schedule" in passo and "invoke" not in passo
+    assert "PREFIXO}-compras-copia" in passo
+
+
+def test_o_relogio_das_3_horas_chama_a_copia():
+    assert 'default     = "cron(0 3 * * ? *)"' in FUNCOES_TF
+    agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
+    assert "aws_lambda_function.compras_copia.arn" in agenda

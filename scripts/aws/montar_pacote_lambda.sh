@@ -115,6 +115,8 @@ obrigatorios = [
     "contato/lambdas/migracao.py",
     "contato/lambdas/compras_banco.py",
     "contato/lambdas/compras_migracao.py",
+    "contato/lambdas/compras_copia.py",
+    "contato/compras_contratos.py",
     "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
     "carga_mapa/permissoes.py",
     "contato/migrations/0001_init.sql",

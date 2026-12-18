@@ -21,10 +21,16 @@ O que acontece:
    da visão contrato_do_cliente_sem_duplicado.
 Saída: as contagens da rodada. A segunda rodada seguida, sem mudança na captação, grava 0 linhas.
 
+Onde roda (decisão de 18/12/2026): a função do banco do piloto e a da captação ficam as duas na rede privada e uma não
+alcança a outra, e endpoint de VPC e NAT são recurso pago. Por isso a leitura (`ler_da_captacao`, passos 1) roda numa função
+pequena FORA da rede privada (contato/lambdas/compras_copia.py, carga-mapa-compras-copia), que manda o que leu para a função
+do banco do piloto pela operação contratos_do_cliente.gravar, e esta grava (`gravar_lidos`, passos 2 a 4).
+
 Nenhum nome de cidade, de fonte ou de CNPJ está neste código: tudo vem da configuração e dos dados.
 """
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -32,8 +38,10 @@ from typing import Any
 from contato import config, db, nuvem
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
-TEMPO_MAXIMO_S = 20.0
-PAGINA = 500
+OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
+TEMPO_MAXIMO_S = 120.0
+PAGINA = 200
+LIMITE_DO_PEDIDO_BYTES = 5_000_000  # o pedido de uma Lambda vai até 6 MB, e fica margem para o envelope
 MAXIMO_DE_PAGINAS = 200
 
 COLUNAS_DO_CONTRATO = (
@@ -41,6 +49,14 @@ COLUNAS_DO_CONTRATO = (
     "assinada_em", "vigencia_inicio", "vigencia_fim", "fim_da_vigencia_corrigido", "aditivos", "rescindido",
     "rescindido_em", "tipo", "situacao", "cancelada", "absorvido_por_fonte", "absorvido_por_chave",
 )
+# Os campos de um contrato lido que a gravação usa. O resto não vai à função do banco do piloto (cabe mais num pedido só).
+CAMPOS_LIDOS = (
+    "fonte", "chave_origem", "link_fonte", "link_origem", "unidade", "unidade_codigo", "cnpj_orgao", "orgao", "objeto",
+    "valor_final", "fornecedor_cnpj", "fornecedor", "assinada_em", "vigencia_inicio", "vigencia_fim",
+    "fim_da_vigencia_nos_aditivos", "fim_da_vigencia_no_contrato", "aditivos", "rescindido", "rescindido_em", "tipo",
+    "situacao", "cancelada",
+)
+CAMPOS_DA_LIGACAO = ("fonte", "chave_origem", "outra_fonte", "chave_origem_na_outra_fonte", "link_da_outra_fonte")
 Chave = tuple[str, str]  # (fonte, chave_origem)
 Pedir = Callable[[str, dict], Any]
 
@@ -168,10 +184,21 @@ def _existentes(con: db.Conexao) -> tuple[dict[Chave, dict], dict[Chave, dict]]:
     return contratos, copias
 
 
+def enxugar(lidos: Sequence[Mapping[str, Any]], ligacoes: Sequence[Mapping[str, Any]]) -> tuple[list[dict], list[dict]]:
+    """Só os campos que a gravação usa, para o pedido à função do banco do piloto caber no limite de uma Lambda."""
+    return ([{c: x.get(c) for c in CAMPOS_LIDOS} for x in lidos],
+            [{c: x.get(c) for c in CAMPOS_DA_LIGACAO} for x in ligacoes])
+
+
 def copiar(con: db.Conexao, pedir: Pedir, cliente: Mapping[str, Any], pagina: int = PAGINA,
            relogio: Callable[[], float] = time.monotonic) -> dict:
     """Uma rodada da cópia. Lê tudo da captação antes de gravar, e grava só o que mudou, numa transação só."""
     lidos, ligacoes = ler_da_captacao(pedir, cliente, pagina, relogio)
+    return gravar_lidos(con, lidos, ligacoes)
+
+
+def gravar_lidos(con: db.Conexao, lidos: Sequence[Mapping[str, Any]], ligacoes: Sequence[Mapping[str, Any]]) -> dict:
+    """A parte da cópia que grava no banco do piloto, com o que a leitura trouxe. Grava só o que mudou, numa transação só."""
     dados: dict[Chave, dict] = {(c["fonte"], c["chave_origem"]): c for c in lidos}
     links = {no: c.get("link_fonte") or c.get("link_origem") for no, c in dados.items()}
     pares: list[tuple[Chave, Chave]] = []
@@ -246,8 +273,28 @@ def _gravar_copia(con: db.Conexao, fonte: str, chave: str, copia: Mapping[str, A
         (fonte, chave, copia["contrato_fonte"], copia["contrato_chave"], copia["link"], agora, agora))
 
 
-def rotina(con: db.Conexao, instancia: str = "compras", pedir: Pedir | None = None) -> dict:
-    """A rotina do relógio diário do piloto (operação rotinas, 03:00): o cliente e a função da captação vêm da
-    configuração da instância."""
+def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_piloto: Pedir | None = None,
+           relogio: Callable[[], float] = time.monotonic) -> dict:
+    """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: lê da captação e manda
+    o que leu para a função do banco do piloto gravar. O cliente e os nomes das duas funções vêm da configuração."""
     cfg = config.carregar(instancia)
-    return copiar(con, pedir or pedir_pela_nuvem(cfg), cliente_da_config(cfg))
+    funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
+    if not funcao:
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [piloto].funcao_do_banco")
+    ao_piloto = pedir_ao_piloto or _pedir_a(funcao)
+    lidos, ligacoes = ler_da_captacao(pedir or pedir_pela_nuvem(cfg), cliente_da_config(cfg), relogio=relogio)
+    lidos, ligacoes = enxugar(lidos, ligacoes)
+    tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
+    if tamanho > LIMITE_DO_PEDIDO_BYTES:
+        raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
+    return ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes})
+
+
+def _pedir_a(funcao: str) -> Pedir:
+    def pedir(op: str, argumentos: dict) -> Any:
+        resposta = nuvem.invocar(funcao, {"op": op, **argumentos})
+        if not isinstance(resposta, Mapping) or not resposta.get("ok"):
+            erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
+            raise CopiaFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
+        return resposta["resultado"]
+    return pedir

@@ -4,7 +4,8 @@
 # cada função, na rede privada, no mesmo grupo de segurança que a função da migração do contato-venda usa. Saída:
 #   carga-mapa-compras-migracao  abre o banco com o dono e aplica contato/migracoes_compras/ (operações estado e migrar)
 #   carga-mapa-compras-banco     a única que abre o banco do piloto com o usuário restrito (contato/lambdas/compras_banco.py)
-#   carga-mapa-compras-rotinas   o relógio do piloto, que chama a função do banco todo dia às 03:00 de Brasília
+#   carga-mapa-compras-rotinas   o relógio do piloto, que chama todo dia às 03:00 de Brasília a função da cópia noturna dos
+#                                contratos (carga-mapa-compras-copia, em compras_copia.tf), e não mais a do banco
 # Nenhum recurso do contato-venda muda. Nenhuma regra de rede muda. Nenhuma URL nem senha aparece no plano nem no log: o
 # valor entra em sensitive(), e o Terraform só o guarda no estado do bucket privado, como já guarda a URL do dono do
 # contato-venda.
@@ -48,7 +49,7 @@ variable "horario_rotinas_compras" {
 }
 
 variable "rotinas_compras_ligadas" {
-  description = "Liga o relógio das rotinas do piloto. Enquanto a lista de rotinas da função estiver vazia, cada chamada só devolve uma lista vazia."
+  description = "Liga o relógio da cópia noturna dos contratos do piloto (carga-mapa-compras-copia)."
   type        = bool
   default     = true
 }
@@ -165,21 +166,21 @@ resource "aws_iam_role" "compras_relogio" {
 }
 
 resource "aws_iam_role_policy" "compras_relogio" {
-  name = "chama-a-funcao-do-banco-do-piloto"
+  name = "chama-a-funcao-da-copia-noturna"
   role = aws_iam_role.compras_relogio.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = [aws_lambda_function.compras_banco.arn]
+      Resource = [aws_lambda_function.compras_copia.arn]
     }]
   })
 }
 
 resource "aws_scheduler_schedule" "compras_rotinas" {
   name                         = local.nome_compras_rotinas
-  description                  = "Chama as rotinas do piloto de compras todo dia (a lista de rotinas mora em contato/lambdas/compras_banco.py)"
+  description                  = "Chama a cópia noturna dos contratos do piloto de compras todo dia (contato/lambdas/compras_copia.py)"
   schedule_expression          = var.horario_rotinas_compras
   schedule_expression_timezone = "America/Sao_Paulo"
   state                        = var.rotinas_compras_ligadas ? "ENABLED" : "DISABLED"
@@ -189,9 +190,9 @@ resource "aws_scheduler_schedule" "compras_rotinas" {
   }
 
   target {
-    arn      = aws_lambda_function.compras_banco.arn
+    arn      = aws_lambda_function.compras_copia.arn
     role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "rotinas" })
+    input    = jsonencode({ op = "copiar" })
 
     retry_policy {
       maximum_retry_attempts = 0

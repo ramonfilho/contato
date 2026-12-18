@@ -1,0 +1,76 @@
+# A cópia noturna dos contratos do cliente para o banco do piloto de compras (passo 8, 18/12/2026).
+# Entrada: o zip do piloto (o mesmo das funções do banco, scripts/aws/montar_pacote_lambda.sh compras) e os nomes das duas
+# funções que ela chama. O que acontece: a função do banco do piloto e a da captação (contato-venda-banco) ficam as duas na
+# rede privada, e uma não alcança a outra. Endpoint de VPC e NAT são recursos pagos e não entram. Por isso esta função
+# pequena fica FORA da rede privada, sem banco e sem segredo: lê da contato-venda-banco (operação contratos.ler_do_cliente, só
+# leitura, em páginas) e grava pela carga-mapa-compras-banco (operação contratos_do_cliente.gravar). O relógio das 03:00 de
+# Brasília (compras_funcoes.tf, aws_scheduler_schedule.compras_rotinas) chama esta função. Saída: a função carga-mapa-compras-copia,
+# o papel dela e o grupo de log. O papel só tem InvokeFunction nessas duas funções, mais o log. Nada muda no banco contato-venda
+# nem nos recursos de Terraform dele: a função da captação só é nomeada aqui.
+
+locals {
+  nome_compras_copia = "${var.prefixo}-compras-copia"
+}
+
+data "aws_iam_policy_document" "compras_copia" {
+  statement {
+    sid       = "Log"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.compras_copia.arn}:*"]
+  }
+
+  # Os ARNs saem dos nomes fixos, sem depender dos recursos de outras peças (a da captação nem é desta pasta).
+  statement {
+    sid       = "ChamaOBancoDoPiloto"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"]
+  }
+
+  # A leitura da captação: a mesma variável que o laço do PNCP usa (vazia, a função não tem de onde ler).
+  dynamic "statement" {
+    for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]
+    content {
+      sid       = "ChamaACaptacao"
+      actions   = ["lambda:InvokeFunction"]
+      resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${statement.value}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "compras_copia" {
+  name                 = local.nome_compras_copia
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = local.teto_dos_servicos
+}
+
+resource "aws_iam_role_policy" "compras_copia" {
+  name   = "chama-a-captacao-e-o-banco-do-piloto"
+  role   = aws_iam_role.compras_copia.id
+  policy = data.aws_iam_policy_document.compras_copia.json
+}
+
+resource "aws_cloudwatch_log_group" "compras_copia" {
+  name              = "/aws/lambda/${local.nome_compras_copia}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_lambda_function" "compras_copia" {
+  function_name = local.nome_compras_copia
+  role          = aws_iam_role.compras_copia.arn
+  runtime       = "python3.13"
+  handler       = "contato.lambdas.compras_copia.handler"
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = 300
+
+  filename         = var.pacote_compras_zip
+  source_code_hash = filebase64sha256(var.pacote_compras_zip)
+
+  environment {
+    variables = {
+      CONTATO_INSTANCIA = "compras"
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.compras_copia, aws_iam_role_policy.compras_copia]
+}

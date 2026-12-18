@@ -20,6 +20,11 @@ cnpjs = ["18715508000131"]
 [captacao]
 funcao_do_banco = "contato-venda-banco"
 
+# A função do banco do piloto, onde a cópia noturna grava. Quem lê e quem grava são duas funções, porque os dois bancos
+# ficam na rede privada e uma não alcança a outra (a função da cópia fica fora dela).
+[piloto]
+funcao_do_banco = "carga-mapa-compras-banco"
+
 [caminhos]
 logs = "~/sistemas/compras/logs"
 backup = "~/sistemas/backup/compras"

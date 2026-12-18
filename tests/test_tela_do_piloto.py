@@ -10,6 +10,7 @@ from contato import acesso_do_piloto as acesso
 from contato import db
 from contato import tela_do_piloto as tela
 from contato import tela_exemplo as exemplo
+from contato.lambdas import compras_banco
 
 BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
@@ -20,9 +21,7 @@ CASCATA_TODAS = [{"slug": c["slug"], "nome": c["nome"]} for c in acesso.carregar
 
 @pytest.fixture
 def con(novo_banco_url):
-    conexao = db.conectar("venda", novo_banco_url())
-    with db.escrever(conexao):
-        conexao.execute(acesso.ESQUEMA_SQL)
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)  # a migração 0004 traz o cadastro
     acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
     acesso.criar_usuario(conexao, prefeitura="contagem", email="central@teste.invalid", nome="Central de teste",
                          papel="central", senha_clara=CHAVE_CENTRAL)

@@ -109,9 +109,9 @@ def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
 
 def fonte_direta(con: Any) -> Fonte:
     """A mesma fonte, chamando a operação no banco de uma conexão aberta (para teste e para o ensaio local)."""
-    from contato.lambdas import banco
+    from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
 
-    return Fonte(lambda op, argumentos: banco.executar(con, op, argumentos))
+    return Fonte(lambda op, argumentos: compras_banco.executar(con, op, argumentos))
 
 
 # ---------------------------------------------------------------------------------------------------------

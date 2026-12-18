@@ -4,6 +4,7 @@ Dois bancos de teste: um faz o papel da captação (instância venda, com a tabe
 fontes) e outro o do piloto (instância compras, com a migração 0006). As duas fontes têm nome inventado."""
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -285,8 +286,9 @@ def test_nenhum_programa_novo_traz_o_nome_da_cidade_nem_de_uma_fonte():
     assert not any(p in codigo.lower() for p in ("contagem", "tce_mg", "pncp"))
 
 
-def test_a_copia_e_rotina_do_relogio_diario_do_piloto():
-    assert compras_banco.ROTINAS["contratos_do_cliente"] is compras_contratos.rotina
+def test_a_copia_nao_e_mais_rotina_da_funcao_do_banco_e_roda_na_funcao_de_fora_da_rede():
+    assert "contratos_do_cliente" not in compras_banco.ROTINAS
+    assert "contratos_do_cliente.gravar" in compras_banco.OPERACOES
 
 
 def test_a_rotina_que_falha_nao_para_as_outras_e_a_operacao_diz_qual(monkeypatch):
@@ -297,10 +299,71 @@ def test_a_rotina_que_falha_nao_para_as_outras_e_a_operacao_diz_qual(monkeypatch
     assert chamadas == [1]
 
 
-def test_a_pasta_do_piloto_tem_a_0006_e_o_executor_exige_numeracao_sem_buraco():
+def test_a_pasta_do_piloto_tem_a_0006_e_a_numeracao_fecha_sem_buraco():
     nomes = sorted(p.name for p in (RAIZ / "contato" / "migracoes_compras").glob("*.sql"))
-    assert any(n.startswith("0006_") for n in nomes)
-    numeros = [int(n[:4]) for n in nomes]
-    if numeros != list(range(1, len(numeros) + 1)):  # enquanto 0002 a 0005 não chegam, o executor recusa a pasta
-        with pytest.raises(db.MigracaoInvalida):
-            db.listar_migracoes(RAIZ / "contato" / "migracoes_compras")
+    assert any(n.startswith("0006_") for n in nomes) and any(n.startswith("0005_ligacao") for n in nomes)
+    assert [int(n[:4]) for n in nomes] == list(range(1, len(nomes) + 1))
+    assert len(db.listar_migracoes(RAIZ / "contato" / "migracoes_compras")) == len(nomes)
+
+
+# ---------- a função de fora da rede: ler de uma, gravar na outra ----------
+
+def test_enxugar_deixa_a_copia_igual_e_o_pedido_menor(captacao, piloto):
+    contrato(captacao, A, "1", link="https://fonte_a/1")
+    contrato(captacao, B, "x1", link="https://fonte_b/1")
+    ligar(captacao, A, "1", B, "x1")
+    lidos, ligacoes = compras_contratos.ler_da_captacao(pedir_de(captacao), CLIENTE)
+    magros, ligacoes_magras = compras_contratos.enxugar(lidos, ligacoes)
+    assert all(set(c) == set(compras_contratos.CAMPOS_LIDOS) for c in magros)
+    assert len(json.dumps(magros)) < len(json.dumps(lidos))
+    com_tudo = compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
+    outro = json.dumps(sorted(tuple(l) for l in piloto.execute("SELECT * FROM contrato_do_cliente ORDER BY fonte").fetchall()), default=str)
+    piloto.execute("DELETE FROM copia_do_contrato_do_cliente")
+    piloto.execute("DELETE FROM contrato_do_cliente")
+    magro = compras_contratos.gravar_lidos(piloto, magros, ligacoes_magras)
+    assert magro == com_tudo
+    depois = json.dumps(sorted(tuple(l) for l in piloto.execute("SELECT * FROM contrato_do_cliente ORDER BY fonte").fetchall()), default=str)
+    # só os carimbos de hora mudam entre as duas gravações
+    assert len(outro) == len(depois)
+
+
+def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_piloto(captacao, piloto):
+    contrato(captacao, A, "1")
+    pedidos = []
+
+    def ao_piloto(op, argumentos):
+        pedidos.append(op)
+        return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
+    resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto)
+    assert pedidos == ["contratos_do_cliente.gravar"] and resultado["contratos_novos"] == 1
+    assert total(piloto, "contrato_do_cliente") == 1
+
+
+def test_pedido_grande_demais_nao_grava_nada(captacao, monkeypatch):
+    contrato(captacao, A, "1")
+    monkeypatch.setattr(compras_contratos, "LIMITE_DO_PEDIDO_BYTES", 10)
+    with pytest.raises(compras_contratos.CopiaFalhou, match="nao cabe"):
+        compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=lambda op, a: pytest.fail("gravou"))
+
+
+def test_a_operacao_de_gravar_recusa_o_que_nao_e_contrato(piloto):
+    for argumentos in ({}, {"contratos": [], "ligacoes": [], "x": 1}, {"contratos": [{"fonte": "a"}], "ligacoes": []},
+                       {"contratos": [], "ligacoes": [{"fonte": "a"}]}, {"contratos": "x", "ligacoes": []}):
+        with pytest.raises(EventoInvalido):
+            compras_banco.executar(piloto, "contratos_do_cliente.gravar", argumentos)
+    assert compras_banco.executar(piloto, "contratos_do_cliente.gravar", {"contratos": [], "ligacoes": []})["contratos_lidos"] == 0
+
+
+def test_a_funcao_de_fora_devolve_o_resultado_ou_levanta_o_erro(monkeypatch):
+    from contato.lambdas import compras_copia
+    monkeypatch.setattr(compras_contratos, "rotina", lambda instancia: {"contratos_novos": 3})
+    assert compras_copia.handler({}) == {"ok": True, "op": "copiar", "resultado": {"contratos_novos": 3}}
+    def quebra(instancia):
+        raise compras_contratos.CopiaFalhou("a captacao recusou")
+    monkeypatch.setattr(compras_contratos, "rotina", quebra)
+    with pytest.raises(RuntimeError, match="a captacao recusou"):
+        compras_copia.handler({})
+
+
+def test_a_configuracao_diz_qual_e_a_funcao_do_banco_do_piloto():
+    assert config.carregar("compras").dados["piloto"]["funcao_do_banco"] == "carga-mapa-compras-banco"
