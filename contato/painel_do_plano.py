@@ -11,12 +11,12 @@ Processamento, em quatro passos:
    lista e vê tudo. Quem é de secretaria só recebe linha da secretaria dele, e a linha de outra nem sai do banco.
 2- Cada linha junta as ligações vigentes que existem para ela, de qualquer regra (`como`): o painel não conhece as regras. Uma regra
    nova que grave em ligacao_do_plano_anual aparece sozinha, sem mudança na tela.
-3- A situação da linha vem só da prova: "contrato" quando alguma ligação certa leva a um contrato, "compra" quando alguma ligação
-   certa leva a uma compra, "duvida" quando só há ligação em dúvida, e "sem_compra" (escrita "sem compra encontrada") quando nenhuma
-   prova ligou a linha. Linha sem ligação nunca é dita "não comprada": o banco só sabe que não achou.
+3- Só a ligação com prova escrita conta (situacao "certa"). A situação da linha é "contrato" quando alguma ligação certa leva a um
+   contrato, "compra" quando alguma leva a uma compra, e "sem_compra" (escrita "sem compra encontrada") quando nenhuma prova ligou a
+   linha. Candidato em dúvida (palavras e valor, por exemplo) nem sai do banco: não entra em contagem, total, filtro, planilha nem tela.
+   Linha sem prova nunca é dita "não comprada": o banco só sabe que não achou.
 4- "Atrasada" é a definição do desenho do item 9: a linha passou da data desejada sem compra. Aqui quer dizer: a data desejada é
-   anterior a hoje e nenhuma ligação certa leva a uma compra nem a um contrato. Ela vale para as linhas "duvida" e "sem_compra", e é
-   uma marca à parte, porque quem tem só uma ligação em dúvida continua mostrando a dúvida.
+   anterior a hoje e nenhuma ligação certa leva a uma compra nem a um contrato. Vale para as linhas "sem_compra", e é uma marca à parte.
 Saída: `ler` devolve as linhas, `detalhe` devolve uma linha com cada ligação e a prova dela, e as funções de filtro, ordem, resumo e
 total por secretaria que a tela e a planilha usam.
 """
@@ -36,15 +36,13 @@ from contato import busca_do_piloto, db
 SITUACOES = {
     "contrato": ("Com contrato", "ok", "check"),
     "compra": ("Com compra publicada", "info", "clock"),
-    "duvida": ("Ligação em dúvida", "warn", "alert"),
     "sem_compra": ("Sem compra encontrada", "mute", "calendar"),
     "atrasada": ("Atrasada", "err", "x"),
 }
-SITUACOES_DA_LINHA = ("contrato", "compra", "duvida", "sem_compra")
+SITUACOES_DA_LINHA = ("contrato", "compra", "sem_compra")
 AJUDA_DA_SITUACAO = {
     "contrato": "Alguma prova liga a linha a um contrato assinado.",
     "compra": "Alguma prova liga a linha a uma compra publicada, e nenhuma a um contrato.",
-    "duvida": "Há uma ligação, mas a prova não fecha (um código não bate ou falta código para conferir).",
     "sem_compra": "Nenhuma prova ligou a linha a uma compra. Isso não quer dizer que ela não foi comprada.",
     "atrasada": "A data desejada já passou e nenhuma prova liga a linha a uma compra ou a um contrato.",
 }
@@ -107,11 +105,9 @@ def situacao_da_linha(ligacoes: Iterable[dict], data_desejada: date | None, hoje
         situacao = "contrato"
     elif "compra" in certas:
         situacao = "compra"
-    elif ligacoes:
-        situacao = "duvida"
     else:
         situacao = "sem_compra"
-    atrasada = situacao in ("duvida", "sem_compra") and data_desejada is not None and data_desejada < hoje
+    atrasada = situacao == "sem_compra" and data_desejada is not None and data_desejada < hoje
     return situacao, atrasada
 
 
@@ -182,7 +178,7 @@ def _ligacoes_vigentes(con: db.Conexao, linhas: list[dict]) -> dict[tuple, list[
     por_linha: dict[tuple, list[dict]] = {}
     for l in con.execute(
             "SELECT id_pca, numero_item, tipo_alvo, chave_alvo, fonte_do_alvo, situacao, como, pontos, prova, motivo, calculada_em "
-            "FROM ligacao_do_plano_anual WHERE vigente AND id_pca = ANY(%s::text[]) "
+            "FROM ligacao_do_plano_anual WHERE vigente AND situacao = 'certa' AND id_pca = ANY(%s::text[]) "
             "ORDER BY id_pca, numero_item, tipo_alvo, situacao, chave_alvo", (planos,)).fetchall():
         por_linha.setdefault((l["id_pca"], l["numero_item"]), []).append(dict(l))
     return por_linha
@@ -277,9 +273,9 @@ def item_do_dicionario(d: dict) -> Item:
 
 
 def texto_da_ligacao(ligacao: dict) -> str:
-    """Uma compra ou um contrato ligado, em uma frase curta: o número, e "em dúvida" quando a prova não fecha."""
+    """Uma compra ou um contrato ligado, em uma frase curta: o número."""
     nome = ligacao.get("numero") or ligacao.get("chave") or ""
-    return f"{nome} (em dúvida)" if ligacao.get("ligacao") == "duvida" else str(nome)
+    return str(nome)
 
 
 # ---------------------------------------------------------------------------------------------------------

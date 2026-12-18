@@ -47,8 +47,8 @@ def _todos(nomes: dict[str, str]) -> list[Item]:
             valor = Decimal(int(sorteio.lognormvariate(11.2, 1.7) * 100)).quantize(Decimal(1)) / 100
             valor = min(max(valor, Decimal("3500.00")), Decimal("48000000.00"))
             prevista = date(2026, 1, 5) + timedelta(days=sorteio.randrange(0, 360))
-            tipo = sorteio.choices(("contrato", "compra", "duvida", "nada"), weights=(10, 25, 8, 57))[0]
-            compra = ({"chave": f"EX-{slug}-{n}", "numero": f"{n + 1:03d}/2026", "link": FONTE_URL, "ligacao": "duvida" if tipo == "duvida" else "certa"},)
+            tipo = sorteio.choices(("contrato", "compra", "nada"), weights=(10, 25, 65))[0]
+            compra = ({"chave": f"EX-{slug}-{n}", "numero": f"{n + 1:03d}/2026", "link": FONTE_URL, "ligacao": "certa"},)
             compras = compra if tipo != "nada" else ()
             contratos = ({"chave": f"CT-{slug}-{n}", "numero": f"CT-{n + 1:03d}/2026", "link": None, "ligacao": "certa"},) if tipo == "contrato" else ()
             situacao, atrasada = pp.situacao_da_linha([{"tipo_alvo": "compra", "situacao": c["ligacao"]} for c in compras] +

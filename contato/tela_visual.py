@@ -217,7 +217,7 @@ def cartoes_de_resumo(r: dict, central: bool) -> str:
 
 
 def tabela_por_secretaria(grupos: list[dict], p: dict, base: str) -> str:
-    """O total de cada secretaria (setor central): quantas linhas viraram contrato ou compra, quantas estão em dúvida, sem compra e atrasadas."""
+    """O total de cada secretaria (setor central): quantas linhas viraram contrato ou compra, quantas estão sem compra encontrada e quantas atrasadas."""
     cab = ('<tr><th scope="col">Secretaria</th><th scope="col" class="num">Itens</th><th scope="col" class="num">Valor (R$)</th>'
            + "".join(f'<th scope="col" class="num">{_e(pp.SITUACOES[k][0])}</th>' for k in pp.SITUACOES) + "</tr>")
     linhas = []

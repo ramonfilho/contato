@@ -956,3 +956,4 @@ O fim de semana foi medido na lista de dispensas, pelo registro de leitura da nu
 o fim de semana foi medido em 6 dias, pelo mesmo registro, em 08/12/2026: cada dia teve de 59 a 610 contratos, o que
 dá 1 ou 2 páginas de 500. Os 104 dias de fim de semana de 12 meses dão perto de 120 páginas, em vez das 350 que a
 conta anterior supunha. O registro de leitura da lista `contrato` mede cada dia que a leitura de contratos fecha.
+- 18/12/2026: o painel do plano por secretaria e a planilha do painel (itens 10 e 11 do cartão do sistema 1): `contato/painel_do_plano.py` lê as ligações vigentes do banco (`painel.plano`, `painel.detalhe` em `contato/lambdas/compras_banco.py`), define a situação (contrato, compra, dúvida ou "Sem compra encontrada") e a marca "atrasada", e `contato/tela_do_piloto.py` e `contato/tela_visual.py` mostram o resumo por secretaria, o detalhe e a exportação em `/plano-anual/exportar`. Nenhuma tabela, migração ou permissão da AWS muda.

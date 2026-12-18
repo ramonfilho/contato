@@ -42,7 +42,7 @@ def con(novo_banco_url):
                         "VALUES (%s, %s, 2026, 7, 0, %s, %s)", (PCA, ORGAO, AGORA, AGORA))
         _linha(conexao, 1, "Medicamentos da atenção básica", 900000, "saude", SAUDE, "2026-03-10")        # contrato e compra
         _linha(conexao, 2, "Merenda escolar", 500000, "educacao", EDUCACAO, "2026-04-01")                 # só compra
-        _linha(conexao, 3, "Material odontológico", 70000, "saude", SAUDE, "2026-05-01")                  # em dúvida e passou da data
+        _linha(conexao, 3, "Material odontológico", 70000, "saude", SAUDE, "2026-05-01")                  # só candidato em dúvida (por palavras e valor), passou da data
         _linha(conexao, 4, "Oxigênio medicinal", 40000, "saude", SAUDE, "2026-06-01")                     # sem ligação e passou da data
         _linha(conexao, 5, "Seringas descartáveis", 20000, "saude", SAUDE, "2027-02-01")                  # sem ligação, data no futuro
         _linha(conexao, 6, "Item que o PDF não casou", 10000, None, None, "2026-02-01")                   # sem secretaria
@@ -77,7 +77,7 @@ def _linhas(con, email):
 def test_a_situacao_vem_so_da_prova_e_linha_sem_ligacao_e_sem_compra_encontrada(con):
     c = _linhas(con, "central@teste.invalid")
     assert {n: (i["situacao"], i["atrasada"]) for n, i in c.items()} == {
-        1: ("contrato", False), 2: ("compra", False), 3: ("duvida", True), 4: ("sem_compra", True), 5: ("sem_compra", False),
+        1: ("contrato", False), 2: ("compra", False), 3: ("sem_compra", True), 4: ("sem_compra", True), 5: ("sem_compra", False),
         6: ("sem_compra", True), 7: ("compra", False)}
     assert pp.SITUACOES["sem_compra"][0] == "Sem compra encontrada"
     assert not any("não comprad" in r[0].lower() for r in pp.SITUACOES.values())
@@ -167,4 +167,21 @@ def test_planilha_respeita_o_filtro_da_tela_e_a_regra_de_secretaria(fonte):
     assert da_saude[0].startswith("Objeto;Valor (R$)") and len(da_saude) == 1 + 5 and not any("Merenda" in l for l in da_saude)
     ordenada = _csv(fonte, central, "ano=2026&ordem=valor&dir=desc")
     assert ordenada[1].startswith("Medicamentos") and "90012/2026" in ordenada[1] and "CT-1" in ordenada[1]
-    assert any("(em dúvida)" in l for l in _csv(fonte, central, "ano=2026&situacao=duvida"))
+
+
+def test_candidato_em_duvida_nao_conta_e_a_linha_so_com_ele_e_sem_compra_encontrada(con, fonte):
+    central_id = _uid(con, "central@teste.invalid")
+    linha = _linhas(con, "central@teste.invalid")[3]
+    assert (linha["situacao"], linha["atrasada"], linha["compras"], linha["contratos"]) == ("sem_compra", True, [], [])
+    r = pp.resumo([pp.item_do_dicionario(i) for i in pp.ler(con, central_id, HOJE)["itens"]])
+    assert r["por_situacao"]["compra"] == 2 and r["por_situacao"]["contrato"] == 1 and r["por_situacao"]["sem_compra"] == 4
+    assert "duvida" not in r["por_situacao"]
+    d = pp.detalhe(con, central_id, busca_do_piloto.chave_do_item(PCA, 3), HOJE)
+    assert d["situacao"] == "sem_compra" and d["ligacoes"] == [] and not any("dúvida" in h["texto"] for h in d["historico"])
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    corpo = consultar(fonte, "/plano-anual", "ano=2026", central)["body"]
+    assert "em dúvida" not in corpo.lower() and "CTRL-3" not in corpo and "90014" not in corpo
+    assert "Material odontológico" not in consultar(fonte, "/plano-anual", "ano=2026&situacao=compra", central)["body"]
+    planilha = [l for l in _csv(fonte, central, "ano=2026") if l.startswith("Material odontológico")]
+    assert len(planilha) == 1 and "Sem compra encontrada" in planilha[0] and "90014" not in planilha[0] and "dúvida" not in planilha[0]
+    assert not any(l.startswith("Material odontológico") for l in _csv(fonte, central, "ano=2026&situacao=compra"))
