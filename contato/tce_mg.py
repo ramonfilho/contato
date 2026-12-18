@@ -761,15 +761,19 @@ _PARA_A_TABELA_COMUM = (
     ("ano_do_exercicio", "t.ano_do_exercicio"), ("chave_do_orgao_na_fonte", "t.numero_sequencial_do_orgao"),
     ("natureza_do_objeto", "t.natureza_do_objeto"), ("veiculo_de_publicacao", "t.veiculo_de_publicacao"),
     ("valor_empenhado", "t.valor_empenhado"), ("valor_pago", "t.valor_pago"),
+    ("unidade_codigo", "t.unidade_codigo"), ("unidade", "t.unidade"),
     ("lido_em", "%(agora)s::text"), ("atualizado_em", "%(agora)s::text"),
 )
+# A unidade (a secretaria, 18/12/2026) vazia no arquivo não apaga a que a linha da publicacao já tem.
+_SO_PREENCHE = ("unidade_codigo", "unidade")
 _LEVAR = (
     f"INSERT INTO publicacao ({', '.join(coluna for coluna, _ in _PARA_A_TABELA_COMUM)}) "
     f"SELECT {', '.join(origem for _, origem in _PARA_A_TABELA_COMUM)} "
     f"FROM {TABELA} t LEFT JOIN municipio m ON m.ibge = t.codigo_ibge_da_cidade "
     "WHERE t.numero_sequencial_no_tribunal = ANY(%(chaves)s) "
     "ON CONFLICT (fonte, chave_origem) DO UPDATE SET "
-    + ", ".join(f"{coluna} = EXCLUDED.{coluna}" for coluna, _ in _PARA_A_TABELA_COMUM
+    + ", ".join(f"{coluna} = COALESCE(EXCLUDED.{coluna}, publicacao.{coluna})" if coluna in _SO_PREENCHE
+                else f"{coluna} = EXCLUDED.{coluna}" for coluna, _ in _PARA_A_TABELA_COMUM
                 if coluna not in ("fonte", "chave_origem", "lido_em"))
 )
 # O resultado antigo da comparação com o Portal (o de 12 e 13/12/2026, gravado na linha do arquivo), levado para a
@@ -831,6 +835,53 @@ def levar_para_a_tabela_comum(con: db.Conexao, depois_de: Any = None, limite: An
         levados, comparacoes, da_marca = _levar(con, cursor, chaves, db.agora_iso(), com_a_comparacao_antiga=True)
     return {"levados": levados, "comparacoes": comparacoes, **da_marca,
             "proxima": chaves[-1] if len(chaves) == limite else None}
+
+
+# A unidade nos contratos que já estavam na publicacao (18/12/2026). Mexe só em unidade_codigo e unidade das linhas da
+# fonte tce_mg de UMA cidade, com o valor da tabela do arquivo, e só onde o valor difere. Não passa pela marca de produto,
+# nem pela ligação dos termos, nem toca atualizado_em: a cópia noturna do piloto compara o conteúdo da linha, e a coluna
+# que mudou já a faz regravar. Arquivo sem código de unidade não apaga a unidade que a publicacao tem.
+_CHAVES_DA_CIDADE = (f"SELECT numero_sequencial_no_tribunal FROM {TABELA} WHERE codigo_ibge_da_cidade = %s "
+                     "AND numero_sequencial_no_tribunal > %s ORDER BY numero_sequencial_no_tribunal LIMIT %s")
+_PREENCHER_A_UNIDADE = (
+    "UPDATE publicacao p SET unidade_codigo = t.unidade_codigo, unidade = t.unidade "
+    f"FROM {TABELA} t WHERE p.fonte = %(fonte)s AND p.chave_origem = t.numero_sequencial_no_tribunal "
+    "AND p.chave_origem = ANY(%(chaves)s) AND t.unidade_codigo IS NOT NULL "
+    "AND (p.unidade_codigo IS DISTINCT FROM t.unidade_codigo OR p.unidade IS DISTINCT FROM t.unidade)"
+)
+_SEM_PAR_NO_ARQUIVO = (
+    f"SELECT COUNT(*) AS total FROM publicacao p WHERE p.fonte = %s AND p.ibge = %s AND NOT EXISTS "
+    f"(SELECT 1 FROM {TABELA} t WHERE t.numero_sequencial_no_tribunal = p.chave_origem)"
+)
+
+
+def preencher_a_unidade(con: db.Conexao, ibge: Any, depois_de: Any = None, limite: Any = None) -> dict:
+    """Leva a unidade (unidade_codigo e unidade) da tabela do arquivo para a publicacao, nas linhas da fonte tce_mg de uma
+    cidade, uma fatia por pedido. ibge é o código de 7 dígitos (obrigatório), depois_de a chave da última linha da fatia
+    anterior e limite quantos contratos do arquivo (até MAXIMO_A_LEVAR). Só as duas colunas mudam, e só onde o valor
+    difere, e por isso repetir o pedido muda 0. Devolve {"mudadas": n, "lidas": k, "proxima": chave ou null,
+    "completo": bool, "sem_par_no_arquivo": linhas da publicacao da cidade que o arquivo não tem (só quando completo,
+    senão null)}. Nenhuma linha é criada nem apagada."""
+    if not isinstance(ibge, str) or not _IBGE.match(ibge):
+        raise PedidoInvalido("ibge tem de ser o codigo de 7 digitos, em texto")
+    if depois_de is not None and not isinstance(depois_de, str):
+        raise PedidoInvalido("depois_de tem de ser a chave em texto, ou nulo")
+    if limite is not None and (not _inteiro(limite) or not 1 <= limite <= MAXIMO_A_LEVAR):
+        raise PedidoInvalido(f"limite tem de ser inteiro entre 1 e {MAXIMO_A_LEVAR}")
+    limite = limite or MAXIMO_A_LEVAR
+    chaves = [linha["numero_sequencial_no_tribunal"]
+              for linha in con.execute(_CHAVES_DA_CIDADE, (ibge, depois_de or "", limite)).fetchall()]
+    mudadas = 0
+    if chaves:
+        with db.escrever(con), con.cursor() as cursor:
+            cursor.execute(_PREENCHER_A_UNIDADE, {"fonte": FONTE, "chaves": chaves})
+            mudadas = cursor.rowcount
+    proxima = chaves[-1] if len(chaves) == limite else None
+    sem_par = None
+    if proxima is None:
+        sem_par = int(con.execute(_SEM_PAR_NO_ARQUIVO, (FONTE, ibge)).fetchone()["total"])
+    return {"mudadas": mudadas, "lidas": len(chaves), "proxima": proxima, "completo": proxima is None,
+            "sem_par_no_arquivo": sem_par}
 
 
 # Os aditivos deste leitor que acham o contrato no pacote do mesmo ano e os que só acham em pacote de outro ano. O ano do
