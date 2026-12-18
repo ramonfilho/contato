@@ -258,6 +258,72 @@ jobs:
               sys.exit(1)
           PY
 
+      # O banco do piloto de compras (compras-piloto, 18/12/2026). A função carga-mapa-compras-migracao aplica as
+      # migrações de contato/migracoes_compras/ com o usuário dono e cria o usuário restrito compras_app, e a prova abaixo
+      # confere que a função do banco do piloto abre o banco com esse usuário. O papel desta publicação chama as duas pela
+      # regra ChamaAsFuncoesDoBancoDoPiloto de infra/github, aplicada antes, no passo do vínculo e das permissões. Acesso
+      # negado para a publicação com a mensagem da ação e do recurso, sem outro caminho. A resposta não traz senha nem
+      # endereço do banco, e o log só leva o estado e a versão.
+      - name: migração do banco do piloto de compras (usuário dono, mais o usuário restrito)
+        shell: bash
+        run: |
+          if ! aws lambda invoke --function-name "${PREFIXO}-compras-migracao" --cli-binary-format raw-in-base64-out \
+              --cli-read-timeout 330 --payload '{"op": "migrar"}' resposta_compras_migracao.json \
+              --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json 2> erro_compras_migracao.txt; then
+            if grep -q "AccessDenied" erro_compras_migracao.txt; then
+              echo "::error::acesso negado: o papel da publicação precisa de lambda:InvokeFunction em ${PREFIXO}-compras-migracao (regra ChamaAsFuncoesDoBancoDoPiloto de infra/github)"
+            else
+              echo "::error::a chamada à função ${PREFIXO}-compras-migracao falhou: $(head -c 300 erro_compras_migracao.txt)"
+            fi
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          import sys
+
+          resposta = json.load(open("resposta_compras_migracao.json", encoding="utf-8"))
+          if not (isinstance(resposta, dict) and resposta.get("ok") is True):
+              print("::error::a migração do banco do piloto não terminou com ok, e a publicação para aqui:", str(resposta)[:300])
+              sys.exit(1)
+          r = resposta["resultado"]
+          print(json.dumps({c: r[c] for c in ("versao_antes", "versao", "aplicadas", "papel")}, ensure_ascii=False))
+          if r["versao"] != len(r["pacote"]):
+              print("::error::o banco do piloto não ficou na versão do pacote:", r["versao"], "de", len(r["pacote"]))
+              sys.exit(1)
+          PY
+
+      - name: prova da função do banco do piloto de compras (ping e catálogo, só leitura)
+        shell: bash
+        run: |
+          for op in ping catalogo; do
+            if ! aws lambda invoke --function-name "${PREFIXO}-compras-banco" --cli-binary-format raw-in-base64-out \
+                --cli-read-timeout 60 --payload "{\"op\": \"${op}\"}" "resposta_compras_${op}.json" \
+                --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json 2> "erro_compras_${op}.txt"; then
+              if grep -q "AccessDenied" "erro_compras_${op}.txt"; then
+                echo "::error::acesso negado: o papel da publicação precisa de lambda:InvokeFunction em ${PREFIXO}-compras-banco (regra ChamaAsFuncoesDoBancoDoPiloto de infra/github)"
+              else
+                echo "::error::a chamada à função ${PREFIXO}-compras-banco (${op}) falhou: $(head -c 300 "erro_compras_${op}.txt")"
+              fi
+              exit 1
+            fi
+          done
+          python3 - <<'PY'
+          import json
+          import sys
+
+          ping = json.load(open("resposta_compras_ping.json", encoding="utf-8"))
+          cat = json.load(open("resposta_compras_catalogo.json", encoding="utf-8"))
+          if not (ping.get("ok") is True and ping["resultado"] == {"ping": 1} and cat.get("ok") is True):
+              print("::error::a função do banco do piloto não respondeu ao ping e ao catálogo:", str(ping)[:200], str(cat)[:200])
+              sys.exit(1)
+          r = cat["resultado"]
+          print(json.dumps({"ping": "ok", "versao_esquema": r["versao_esquema"], "migracoes_do_pacote": r["migracoes_do_pacote"],
+                            "tabelas": len(r["tabelas"])}, ensure_ascii=False))
+          if r["versao_esquema"] != r["migracoes_do_pacote"]:
+              print("::error::a versão do esquema do piloto não é a do pacote")
+              sys.exit(1)
+          PY
+
       # A função do banco fica fora do Terraform e fora do prefixo. A consulta só devolve o nome, o resumo do código e
       # o estado da troca, porque a resposta inteira traz as variáveis de ambiente da função.
       - name: pacote novo na função do banco (depois da migração)

@@ -281,3 +281,14 @@ def test_o_workflow_monta_o_zip_do_piloto_antes_do_init_e_do_plano():
     montagem = fluxo.index("montar_pacote_lambda.sh compras")
     assert montagem < fluxo.index("terraform plan", montagem) and montagem < fluxo.index("terraform init", montagem)
     assert 'default     = "../../dist/contato_lambda_compras_arm64.zip"' in FUNCOES_TF
+
+
+def test_o_fluxo_migra_e_prova_o_banco_do_piloto_depois_do_apply_e_antes_do_pacote_da_venda():
+    fluxo = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    apply = fluxo.index("terraform apply (o mesmo plano que a trava leu)")
+    migra = fluxo.index('"${PREFIXO}-compras-migracao"')
+    prova = fluxo.index('--function-name "${PREFIXO}-compras-banco"')
+    assert apply < migra < prova < fluxo.index("pacote novo na função do banco (depois da migração)")
+    assert "AccessDenied" in fluxo and "ChamaAsFuncoesDoBancoDoPiloto" in fluxo
+    trecho = fluxo[migra:prova + 1500]
+    assert "CONTATO_COMPRAS" not in trecho and "postgresql://" not in trecho
