@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -79,8 +80,10 @@ def piloto(novo_banco_url, monkeypatch):
 
 
 def _url_do_app(dono: str, papel: str) -> str:
-    credencial = ":".join((papel, SENHA_DE_TESTE))
-    return dono.replace(f"{PROTOCOLO}://", f"{PROTOCOLO}://{credencial}@", 1)
+    """A URL do dono com o usuário e a senha trocados pelos do usuário restrito (a da CI já traz usuário)."""
+    partes = urlsplit(dono)
+    destino = f"{papel}:{SENHA_DE_TESTE}@{partes.hostname}" + (f":{partes.port}" if partes.port else "")
+    return urlunsplit(partes._replace(netloc=destino))
 
 
 def _ao_app(monkeypatch, dono, papel):
