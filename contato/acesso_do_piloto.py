@@ -69,10 +69,12 @@ class Usuario:
     papel: str
     prefeitura_id: int
     secretaria_id: int | None
+    ve_custo: bool = False
 
     def como_dict(self) -> dict[str, Any]:
         return {"id": self.id, "email": self.email, "nome": self.nome, "papel": self.papel,
-                "prefeitura_id": self.prefeitura_id, "secretaria_id": self.secretaria_id}
+                "prefeitura_id": self.prefeitura_id, "secretaria_id": self.secretaria_id,
+                "ve_custo": self.ve_custo}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -158,7 +160,7 @@ def semear_cadastro(con: db.Conexao, cadastro: Mapping[str, Any]) -> dict[str, i
 
 
 def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, papel: str, senha_clara: str,
-                  secretaria: str | None = None) -> int:
+                  secretaria: str | None = None, ve_custo: bool = False) -> int:
     """Cria o usuário, ou troca a senha, o nome e o papel dele quando o e-mail já existe. Usuário de secretaria exige a
     secretaria, e a secretaria tem de ser da mesma prefeitura dele (a chave estrangeira composta do esquema também confere)."""
     email = email.strip().lower() if isinstance(email, str) else email
@@ -168,6 +170,10 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
         raise CadastroInvalido(f"papel fora de {list(PAPEIS)}")
     if (papel == "secretaria") != (secretaria is not None):
         raise CadastroInvalido("usuario de secretaria leva a secretaria, e usuario central nao leva")
+    if ve_custo is not False and ve_custo is not True:
+        raise CadastroInvalido("ve_custo tem de ser verdadeiro ou falso")
+    if ve_custo and papel != "central":
+        raise CadastroInvalido("so o usuario central pode ver o custo de IA")
     senha_guardada = hash_da_senha(senha_clara)
     with db.escrever(con):
         linha_p = con.execute("SELECT id FROM prefeitura WHERE slug = %s", (prefeitura,)).fetchone()
@@ -181,11 +187,11 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
                 raise CadastroInvalido(f"secretaria {secretaria!r} fora do cadastro desta prefeitura")
             secretaria_id = linha_s["id"]
         return con.execute(
-            "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id) "
-            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO UPDATE SET nome = EXCLUDED.nome, "
+            "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id, ve_custo) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO UPDATE SET nome = EXCLUDED.nome, "
             "senha_hash = EXCLUDED.senha_hash, papel = EXCLUDED.papel, secretaria_id = EXCLUDED.secretaria_id, "
-            "prefeitura_id = EXCLUDED.prefeitura_id, erros_seguidos = 0, bloqueado_ate = NULL RETURNING id",
-            (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id)).fetchone()["id"]
+            "prefeitura_id = EXCLUDED.prefeitura_id, ve_custo = EXCLUDED.ve_custo, erros_seguidos = 0, bloqueado_ate = NULL RETURNING id",
+            (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id, ve_custo)).fetchone()["id"]
 
 
 def semear_usuarios(con: db.Conexao, usuarios: list[Mapping[str, Any]], prefeitura: str) -> int:
@@ -205,12 +211,13 @@ def _agora() -> dt.datetime:
 
 def _usuario(linha: Mapping[str, Any]) -> Usuario:
     return Usuario(id=linha["id"], email=linha["email"], nome=linha["nome"], papel=linha["papel"],
-                   prefeitura_id=linha["prefeitura_id"], secretaria_id=linha["secretaria_id"])
+                   prefeitura_id=linha["prefeitura_id"], secretaria_id=linha["secretaria_id"],
+                   ve_custo=bool(linha["ve_custo"]))
 
 
 def usuario_por_id(con: db.Conexao, usuario_id: int) -> Usuario | None:
     linha = con.execute(
-        "SELECT id, email, nome, papel, prefeitura_id, secretaria_id FROM usuario WHERE id = %s", (usuario_id,)).fetchone()
+        "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo FROM usuario WHERE id = %s", (usuario_id,)).fetchone()
     return None if linha is None else _usuario(linha)
 
 
@@ -224,7 +231,7 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
     texto = senha_digitada if isinstance(senha_digitada, str) else ""
     with db.escrever(con):
         linha = con.execute(
-            "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, senha_hash, erros_seguidos, bloqueado_ate "
+            "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, senha_hash, erros_seguidos, bloqueado_ate "
             "FROM usuario WHERE email = %s FOR UPDATE", (chave,)).fetchone()
         if linha is None:
             senha_confere(texto, _HASH_FALSO)
@@ -284,7 +291,7 @@ def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
             "FROM sistema s ORDER BY s.ordem").fetchall()]
         secretarias = [dict(l) for l in v.execute(
             "SELECT slug, nome, administracao FROM secretaria ORDER BY nome").fetchall()]
-    return {"usuario": {"nome": quem.nome, "papel": quem.papel}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
+    return {"usuario": {"nome": quem.nome, "papel": quem.papel, "ve_custo": quem.ve_custo}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
 
 
 def processos(con: db.Conexao, usuario_id: int, sistema_slug: str) -> dict[str, Any] | None:

@@ -355,7 +355,7 @@ def test_o_cliente_e_a_funcao_da_captacao_vem_da_configuracao():
     cfg = config.carregar("compras")
     cliente = compras_contratos.cliente_da_config(cfg)
     assert cliente["ibge"] == "3118601" and set(cliente) == {"cnpjs", "ibge"}
-    # a lista dos órgãos saiu do cadastro e mora no banco do piloto (tabela orgao_do_cliente, migração 0010)
+    # a lista dos órgãos saiu do cadastro e mora no banco do piloto (tabela orgao_do_cliente, migração 0011)
     assert cliente["cnpjs"] == []
     assert cfg.dados["captacao"]["funcao_do_banco"] == "contato-venda-banco"
     assert compras_contratos.par_da_config(cfg) in peca.PARES

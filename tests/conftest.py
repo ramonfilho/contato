@@ -29,6 +29,17 @@ def url_com_esquema(url: str, esquema: str) -> str:
     return f"{url}{separador}options=-c%20search_path%3D{esquema}"
 
 
+@pytest.fixture(autouse=True)
+def sem_rede_para_a_ptax(monkeypatch):
+    """Nenhum teste consulta o Banco Central: a consulta falha, e o relatório usa o dólar de reserva (R$ 5,40) até o teste dar a sua."""
+    from contato import cotacao_dolar
+
+    def falha(_dia):
+        raise OSError("sem rede nos testes")
+
+    monkeypatch.setattr(cotacao_dolar, "buscar_ptax", falha)
+
+
 @pytest.fixture
 def novo_banco_url():
     """novo() devolve a URL de um esquema novo e vazio no Postgres de teste. Cada chamada é um banco à parte,
