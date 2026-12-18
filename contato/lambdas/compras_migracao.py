@@ -4,6 +4,10 @@ Entrada: o evento {"op": "estado"} ou {"op": "migrar"}. A URL do usuário dono (
 CONTATO_COMPRAS_BANCO_URL desta função, e a senha do usuário restrito vem de CONTATO_COMPRAS_APP_SENHA. As duas são
 montadas pelo Terraform (carga_mapa/terraform/compras_funcoes.tf) com senhas sorteadas, e nenhuma entra no repositório.
 O que acontece:
+  usuario.criar  cria um usuário da tela de login (contato/acesso_do_piloto.py, senha em scrypt). Campos: prefeitura, email,
+          nome, papel, secretaria (só para papel secretaria), senha e, opcional, redefinir. E-mail que já existe é recusado,
+          salvo com redefinir verdadeiro, que troca nome, papel, secretaria e senha por UPDATE. Nenhum DELETE. O evento, a senha
+          e o hash nunca vão para o log nem para a resposta, que traz só ok, o papel e se foi criação ou redefinição.
   estado  abre o banco só para leitura e devolve a versão do esquema, as migrações que o pacote traz e quantas linhas
           cada tabela tem. Não muda nada.
   migrar  abre o banco com o dono, aplica uma a uma as migrações de contato/migracoes_compras/ acima da versão do banco
@@ -27,7 +31,8 @@ from contato import acesso_do_piloto, config, db
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
-OPERACOES = ("estado", "migrar")
+OPERACOES = ("estado", "migrar", "usuario.criar")
+CAMPOS_DO_USUARIO = {"prefeitura", "email", "nome", "papel", "secretaria", "senha", "redefinir"}
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 PAPEL_RESTRITO = "compras_app"
 PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado pela migracao 0004
@@ -94,6 +99,32 @@ def carregar_cadastro(con: db.Conexao, caminho: Path = acesso_do_piloto.CADASTRO
     return {"prefeitura": cadastro["prefeitura"]["slug"], **contagens}
 
 
+def criar_usuario(instancia: str, argumentos: dict) -> dict:
+    """A operação usuario.criar. A senha só passa por aqui na memória: nada dela é gravado em log nem devolvido."""
+    faltam = {"prefeitura", "email", "nome", "papel", "senha"} - set(argumentos)
+    sobram = set(argumentos) - CAMPOS_DO_USUARIO
+    if faltam or sobram:
+        raise EventoInvalido(f"usuario.criar: faltam {sorted(faltam)}, sobram {sorted(sobram)}")
+    redefinir = argumentos.get("redefinir", False)
+    if not isinstance(redefinir, bool):
+        raise EventoInvalido("redefinir tem de ser verdadeiro ou falso")
+    textos = {c: argumentos.get(c) for c in ("prefeitura", "email", "nome", "papel", "senha", "secretaria")}
+    if not all(isinstance(v, str) for c, v in textos.items() if c != "secretaria") or not (
+            textos["secretaria"] is None or isinstance(textos["secretaria"], str)):
+        raise EventoInvalido("os campos do usuario tem de ser texto")
+    con = db.conectar(config.carregar(instancia), migrar_ao_abrir=False, pasta_migracoes=PASTA)
+    try:
+        email = textos["email"].strip().lower()
+        existe = con.execute("SELECT 1 FROM usuario WHERE email = %s", (email,)).fetchone() is not None
+        if existe and not redefinir:
+            raise acesso_do_piloto.CadastroInvalido("e-mail ja cadastrado (use redefinir para trocar a senha)")
+        acesso_do_piloto.criar_usuario(con, prefeitura=textos["prefeitura"], email=email, nome=textos["nome"],
+                                       papel=textos["papel"], senha_clara=textos["senha"], secretaria=textos["secretaria"])
+        return {"papel": textos["papel"], "redefinido": existe}
+    finally:
+        con.close()
+
+
 def migrar(instancia: str) -> dict:
     cfg = config.carregar(instancia)
     senha = config.segredo(cfg, "app_senha")
@@ -126,6 +157,10 @@ def handler(evento: object, contexto: object = None) -> dict:
         if instancia != INSTANCIA:
             raise EventoInvalido(f"esta funcao e so da instancia {INSTANCIA}, e o ambiente diz {instancia!r}")
         op, argumentos = operacao(evento, OPERACOES)
+        if op == "usuario.criar":
+            resultado = criar_usuario(instancia, argumentos)
+            print(f"[compras-migracao] usuario.criar: papel {resultado['papel']}, redefinido {resultado['redefinido']}", flush=True)
+            return ok(op, resultado)
         if argumentos:
             raise EventoInvalido(f"a operacao {op} nao aceita {sorted(argumentos)}")
         if op == "estado":
@@ -136,5 +171,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
+        if op == "usuario.criar" and not isinstance(erro, (EventoInvalido, acesso_do_piloto.CadastroInvalido)):
+            resposta["erro"] = f"{type(erro).__name__}: falha ao gravar o usuario"  # nada do evento volta, nem por erro do banco
         print(f"[compras-migracao] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
         return resposta

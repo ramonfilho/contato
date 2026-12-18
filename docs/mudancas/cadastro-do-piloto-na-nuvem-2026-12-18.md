@@ -8,3 +8,9 @@
 - **Ordem na publicação:** a função de migração roda antes de qualquer gatilho dos leitores, e o `plano.secretarias` já encontra o cadastro. Quem publicar não precisa chamar nada à mão: depois do deploy, `{"op":"plano.secretarias","hoje":"2026-12-18"}` deve gravar 580 de 580 e a segunda rodada mudar 0.
 
 Testes novos em `tests/test_compras_piloto.py`: a migração grava 1 prefeitura, 29 secretarias e 0 usuários, a segunda migração deixa o cadastro idêntico, um papel só com SELECT, INSERT e UPDATE refaz o cadastro sem mudar nada e não apaga, o `compras_app` é barrado pela regra de acesso por linha, e o arquivo do cadastro não tem senha, e-mail nem CNPJ.
+
+**Acréscimo: o primeiro usuário da tela, criado pelo Ramon sem a senha passar por arquivo, agente ou chat.**
+
+- A função de migração ganhou a operação `usuario.criar` (campos `prefeitura`, `email`, `nome`, `papel`, `secretaria` quando o papel pede, `senha` e `redefinir` opcional). Usa `acesso_do_piloto.criar_usuario` (senha em scrypt, mínimo de 10 caracteres). E-mail que já existe é recusado, salvo com `redefinir: true`, que troca o hash por UPDATE. Nenhum DELETE. A resposta traz só `ok`, o papel e se foi redefinição. O evento, a senha e o hash não vão para o log nem para a resposta, e erro do banco volta sem texto do evento.
+- `scripts/compras_cria_usuario.py --perfil PERFIL_AWS [--redefinir] [--prefeitura contagem]` pergunta e-mail, nome, papel e secretaria por `input` e a senha duas vezes por `getpass`, grava o evento num arquivo de permissão 600, chama `carga-mapa-compras-migracao` por `aws lambda invoke` (us-east-1) e apaga os arquivos no `finally`. Nada é impresso do evento.
+- O arquivo `instancias/compras_piloto_usuarios_exemplo.json` nunca é carregado na nuvem (as senhas dele estão no repositório), e um teste garante que a migração não o lê. Nenhum `.tf`, permissão ou variável novos.
