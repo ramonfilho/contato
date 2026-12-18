@@ -5,8 +5,8 @@ CONTATO_COMPRAS_BANCO_URL desta função, e a senha do usuário restrito vem de 
 montadas pelo Terraform (carga_mapa/terraform/compras_funcoes.tf) com senhas sorteadas, e nenhuma entra no repositório.
 O que acontece:
   usuario.criar  cria um usuário da tela de login (contato/acesso_do_piloto.py, senha em scrypt). Campos: prefeitura, email,
-          nome, papel, secretaria (só para papel secretaria), senha e, opcional, redefinir. E-mail que já existe é recusado,
-          salvo com redefinir verdadeiro, que troca nome, papel, secretaria e senha por UPDATE. Nenhum DELETE. O evento, a senha
+          nome, ve_custo (opcional, só para o central, liga a página de custo de IA), papel, secretaria (só para papel secretaria), senha e, opcional, redefinir. E-mail que já existe é recusado,
+          salvo com redefinir verdadeiro, que troca nome, papel, secretaria, ve_custo e senha por UPDATE. Nenhum DELETE. O evento, a senha
           e o hash nunca vão para o log nem para a resposta, que traz só ok, o papel e se foi criação ou redefinição.
   estado  abre o banco só para leitura e devolve a versão do esquema, as migrações que o pacote traz e quantas linhas
           cada tabela tem. Não muda nada.
@@ -32,7 +32,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("estado", "migrar", "usuario.criar")
-CAMPOS_DO_USUARIO = {"prefeitura", "email", "nome", "papel", "secretaria", "senha", "redefinir"}
+CAMPOS_DO_USUARIO = {"prefeitura", "email", "nome", "papel", "secretaria", "senha", "redefinir", "ve_custo"}
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 PAPEL_RESTRITO = "compras_app"
 PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado pela migracao 0004
@@ -108,6 +108,9 @@ def criar_usuario(instancia: str, argumentos: dict) -> dict:
     redefinir = argumentos.get("redefinir", False)
     if not isinstance(redefinir, bool):
         raise EventoInvalido("redefinir tem de ser verdadeiro ou falso")
+    ve_custo = argumentos.get("ve_custo", False)
+    if not isinstance(ve_custo, bool):
+        raise EventoInvalido("ve_custo tem de ser verdadeiro ou falso")
     textos = {c: argumentos.get(c) for c in ("prefeitura", "email", "nome", "papel", "senha", "secretaria")}
     if not all(isinstance(v, str) for c, v in textos.items() if c != "secretaria") or not (
             textos["secretaria"] is None or isinstance(textos["secretaria"], str)):
@@ -119,8 +122,9 @@ def criar_usuario(instancia: str, argumentos: dict) -> dict:
         if existe and not redefinir:
             raise acesso_do_piloto.CadastroInvalido("e-mail ja cadastrado (use redefinir para trocar a senha)")
         acesso_do_piloto.criar_usuario(con, prefeitura=textos["prefeitura"], email=email, nome=textos["nome"],
-                                       papel=textos["papel"], senha_clara=textos["senha"], secretaria=textos["secretaria"])
-        return {"papel": textos["papel"], "redefinido": existe}
+                                       papel=textos["papel"], senha_clara=textos["senha"], secretaria=textos["secretaria"],
+                                       ve_custo=ve_custo)
+        return {"papel": textos["papel"], "redefinido": existe, "ve_custo": ve_custo}
     finally:
         con.close()
 

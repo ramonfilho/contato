@@ -455,7 +455,7 @@ def test_usuario_criar_grava_o_usuario_e_a_resposta_nao_traz_senha_nem_hash(pilo
     dono, _ = piloto
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     resposta = compras_migracao.handler(dict(NOVO_USUARIO))
-    assert resposta == {"ok": True, "op": "usuario.criar", "resultado": {"papel": "central", "redefinido": False}}
+    assert resposta == {"ok": True, "op": "usuario.criar", "resultado": {"papel": "central", "redefinido": False, "ve_custo": False}}
     [linha] = _usuarios(dono)
     assert linha["email"] == "novo@teste.invalid" and acesso.senha_confere(SENHA_DO_USUARIO, linha["senha_hash"])
     saida = capsys.readouterr()
@@ -494,7 +494,7 @@ def test_usuario_criar_recusa_email_repetido_e_redefinir_troca_so_o_hash(piloto)
     assert _usuarios(dono)[0]["senha_hash"] == antes
     nova = "Outra-senha-9999"
     red = compras_migracao.handler({**NOVO_USUARIO, "senha": nova, "redefinir": True})
-    assert red["resultado"] == {"papel": "central", "redefinido": True}
+    assert red["resultado"] == {"papel": "central", "redefinido": True, "ve_custo": False}
     [linha] = _usuarios(dono)
     assert linha["senha_hash"] != antes and acesso.senha_confere(nova, linha["senha_hash"])
 
