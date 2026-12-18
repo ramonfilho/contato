@@ -1428,8 +1428,8 @@ def test_a_operacao_da_unidade_recusa_pedido_fora_da_regra(banco_url):
 
 def _fotos_das_outras_colunas(con):
     colunas = [c["column_name"] for c in con.execute(
-        "SELECT column_name FROM information_schema.columns WHERE table_name = 'publicacao' "
-        "AND column_name NOT IN ('unidade_codigo', 'unidade') ORDER BY ordinal_position")]
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+        "AND table_name = 'publicacao' AND column_name NOT IN ('unidade_codigo', 'unidade') ORDER BY ordinal_position")]
     return [tuple(l) for l in con.execute(f"SELECT {', '.join(colunas)} FROM publicacao ORDER BY fonte, chave_origem")]
 
 

@@ -254,6 +254,82 @@ def test_leitura_que_passa_do_tempo_falha_sem_gravar_nada(captacao, piloto):
     assert total(piloto, "contrato_do_cliente") == 0 and total(piloto, "copia_do_contrato_do_cliente") == 0
 
 
+def _lida_em_conjunto(con, cnpjs, ibge, pagina):
+    """A leitura antiga: todos os CNPJs num pedido só, página a página."""
+    contratos, ligacoes, depois = [], [], None
+    while True:
+        argumentos = {"cnpjs": cnpjs, "ibge": ibge, "limite": pagina}
+        if depois is not None:
+            argumentos["depois_de"] = depois
+        resposta = banco.executar(con, "contratos.ler_do_cliente", argumentos)
+        contratos += resposta["contratos"]
+        ligacoes += resposta["ligacoes"]
+        depois = resposta["proxima"]
+        if depois is None:
+            return contratos, ligacoes
+
+
+def test_a_leitura_com_25_cnpjs_pede_um_cnpj_por_vez_e_devolve_o_mesmo_que_a_leitura_conjunta(captacao):
+    cnpjs = [f"{10000000000000 + n}" for n in range(25)]
+    cnpjs[0] = CNPJ
+    for n, cnpj in enumerate(cnpjs):
+        contrato(captacao, A, f"a{n}", cnpj=cnpj)
+        contrato(captacao, B, f"b{n}", cnpj=cnpj)
+        ligar(captacao, A, f"a{n}", B, f"b{n}")
+    contrato(captacao, A, "sem_cnpj", cnpj=None, ibge="3118601")  # o contrato sem CNPJ entra uma vez só
+    contrato(captacao, A, "de_fora", cnpj=OUTRO_CNPJ)
+    pedidos = []
+
+    def pedir(op, argumentos):
+        pedidos.append(argumentos)
+        return banco.executar(captacao, op, argumentos)
+
+    cliente = {"cnpjs": cnpjs, "ibge": "3118601"}
+    contratos, ligacoes = compras_contratos.ler_da_captacao(pedir, cliente, pagina=7)
+    assert all(len(p["cnpjs"]) == 1 for p in pedidos)
+    assert {p["cnpjs"][0] for p in pedidos} == set(cnpjs) and sum("ibge" in p for p in pedidos) >= 1
+    assert all(p["cnpjs"] == [cnpjs[0]] for p in pedidos if "ibge" in p)
+    esperados, ligacoes_esperadas = _lida_em_conjunto(captacao, cnpjs, "3118601", 7)
+    assert len(contratos) == 51 and len(ligacoes) == 25
+    assert contratos == sorted(esperados, key=lambda c: (c["fonte"], c["chave_origem"]))
+    assert ligacoes == sorted(ligacoes_esperadas, key=lambda x: (x["fonte"], x["chave_origem"], x["outra_fonte"]))
+
+
+def test_a_leitura_por_cnpj_nao_repete_o_cnpj_da_lista(captacao):
+    contrato(captacao, A, "1")
+    pedidos = []
+
+    def pedir(op, argumentos):
+        pedidos.append(argumentos)
+        return banco.executar(captacao, op, argumentos)
+
+    contratos, _ = compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ, CNPJ], "ibge": None})
+    assert len(contratos) == 1 and len(pedidos) == 2  # as duas partes (contratos e ligações) de um CNPJ só
+
+
+def test_pagina_cortada_pelo_tempo_do_banco_repete_com_metade_e_nao_perde_contrato(captacao):
+    for n in range(12):
+        contrato(captacao, A, f"c{n:02d}")
+    limites = []
+
+    def pedir(op, argumentos):
+        limites.append(argumentos["limite"])
+        if argumentos["limite"] > 10:  # o banco corta a consulta de página grande, como na página do Município no TCE-MG
+            raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente: QueryCanceled: canceling statement due to statement timeout")
+        return banco.executar(captacao, op, argumentos)
+
+    contratos, _ = compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ], "ibge": None}, pagina=40)
+    assert len(contratos) == 12 and limites[:3] == [40, 20, 10]
+
+
+def test_outro_erro_da_captacao_nao_vira_repeticao(captacao):
+    def pedir(op, argumentos):
+        raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente: EventoInvalido")
+
+    with pytest.raises(compras_contratos.CopiaFalhou):
+        compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ], "ibge": None})
+
+
 def test_a_captacao_que_recusa_o_pedido_vira_erro_sem_gravar(captacao, piloto):
     def pedir(op, argumentos):
         raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente")
@@ -371,7 +447,8 @@ def test_comparacao_que_estoura_o_tempo_para_a_copia_segue_e_o_resultado_diz_que
         contrato(captacao, B, f"x{numero}", valor=100.0 * numero)
     monkeypatch.setattr(compras_contratos, "PAGINA_DA_COMPARACAO", 1)
     monkeypatch.setattr(compras_contratos, "TEMPO_DA_COMPARACAO_S", 0.0)
-    tic = iter(range(0, 1000, 5))  # cada leitura do relógio avança 5 s, então a primeira página já passa do tempo
+    monkeypatch.setattr(compras_contratos, "TEMPO_MAXIMO_S", 10_000.0)  # a config real tem 25 CNPJs, cada um lido por vez
+    tic = iter(range(0, 100_000, 5))  # cada leitura do relógio avança 5 s, então a primeira página já passa do tempo
     resultado = compras_contratos.rotina(
         "compras", pedir=pedir_de(captacao), par=(A, B), relogio=lambda: next(tic),
         pedir_ao_piloto=lambda op, a: compras_contratos.gravar_lidos(piloto, a["contratos"], a["ligacoes"]))
