@@ -149,7 +149,7 @@ permissão passa por PR, CI e publicação.
 
 | Teto | Em quem fica | O que deixa | O que veda |
 |---|---|---|---|
-| `captacao-teto-da-publicacao` | O papel `github-publica-captacao` | Os serviços que a captação usa (funções, relógio, regras de evento, tópico de aviso, bucket, registro, alarme, contêiner, imagem, Glue, Airflow, chamada ao modelo de linguagem e papéis e políticas do projeto), em recurso com nome `carga-mapa-*`, `contato-*` ou `captacao-*`. | Criar ou mudar usuário, chave de acesso, senha, grupo e provedor de login. Faturamento, banco (RDS) e rede, que nem entram na lista. Mudar a própria confiança, tirar um teto ou escrever nos tetos. Escrever política em papel ou em usuário que não tenha teto. |
+| `captacao-teto-da-publicacao` | O papel `github-publica-captacao` | Os serviços que a captação usa (funções, relógio, regras de evento, tópico de aviso, bucket, registro, alarme, contêiner, imagem, Glue, Airflow, chamada ao modelo de linguagem e papéis e políticas do projeto), em recurso com nome `carga-mapa-*`, `contato-*` ou `captacao-*`. | Criar ou mudar usuário, chave de acesso, senha, grupo e provedor de login. Faturamento, rede, segredo e todo banco (RDS) que não seja o `compras-piloto`, que nem entram na lista, e apagar qualquer banco. Mudar a própria confiança, tirar um teto ou escrever nos tetos. Escrever política em papel ou em usuário que não tenha teto. |
 | `captacao-teto-dos-servicos` | Os 9 papéis `carga-mapa-*` (no `carga_mapa/terraform`) | O que uma peça da carga faz quando roda: registro, bucket, chamar função, ler parâmetro, rodar tarefa e job, publicar aviso, interface de rede da função, chamada ao modelo de linguagem e, desde 12/12/2026, o pedido e a parada do trabalho em lote do modelo (seção "O lote do modelo de linguagem"). | Qualquer escrita no IAM. Entregar a um serviço um papel de fora do projeto. |
 | `captacao-teto-dos-agentes` | O usuário `agentes-captacao` | O que o perfil já fazia em 11/12/2026, mais a leitura das peças da carga, a chamada ao modelo de linguagem, o disparo da carga (tarefa, job e fluxo) e, desde 12/12/2026, a assinatura de modelo na loja da AWS, só quando o pedido chega pelo Bedrock, e a leitura e o pedido de aumento da cota do Bedrock no Service Quotas (o pedido preso ao Bedrock, e as leituras de qualquer serviço). | Usuário, chave, senha, faturamento e envio de e-mail, como a política antiga dele já vedava. Qualquer escrita no IAM. |
 
@@ -354,3 +354,22 @@ Duas coisas das seções de 12/12/2026 mudaram de estado. A variável `fluxo_tce
 Airflow (`CriaFluxoDoAirflow`) está aplicada: em 15/12/2026 a publicação do commit 4fa52f7 comparou a conta com esta
 pasta e o plano respondeu "No changes". Ligar a carga das 21:00 é uma PR que troca o padrão da variável para `true`,
 depois da prova descrita em `docs/runbook.md`, na seção "A fonte fechada".
+
+## O banco do piloto de compras (18/12/2026)
+
+O Ramon escolheu, em 18/12/2026, a opção B para o banco do piloto: "pacote do banco, opção B de bola." A publicação
+passa a criar e mudar uma instância RDS só, a `compras-piloto` (`carga_mapa/terraform/banco_compras_piloto.tf`), pela
+política `banco-do-piloto` e por três entradas no teto da publicação: a leitura da descrição das instâncias, a criação e
+a mudança da `compras-piloto`, e o uso da chave padrão do RDS só pelo próprio RDS (o disco cifrado). Apagar banco ou
+cópia, ler segredo, decifrar com a chave e mexer em grupo de segurança continuam fora.
+
+Para caber no limite da AWS (6.144 caracteres sem espaço, e o teste pede menos de 5.944), o teto da publicação perdeu
+os rótulos `Sid` de cada bloco e o bloco que repetia o veto aos tetos (`captacao-teto-*`), porque o bloco das políticas
+do projeto já veda a escrita em toda política fora de `github-publica-captacao-*`, `agentes-*`, `carga-mapa-*` e
+`contato-*`. A leitura do RDS entrou na lista do primeiro bloco. O texto renderizado passou de 5.803 para 5.826
+caracteres, e `tests/test_teto_de_permissoes.py` confere o veto aos três tetos pelo recurso, sem depender do rótulo.
+
+O teto só sobe pela mão do administrador. O `terraform apply` desta pasta roda no Mac, com o perfil `ramon-admin`, a
+partir do ramo `banco-compras-piloto-2026-12-18`, e o merge da PR vem logo depois, sem outra publicação no meio: uma
+publicação da linha principal nesse intervalo tentaria voltar o teto (acesso negado) e tirar a política nova (a trava
+de destruição para antes).
