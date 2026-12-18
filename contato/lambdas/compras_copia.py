@@ -4,8 +4,8 @@ Entrada: o relógio das 03:00 de Brasília chama com qualquer evento (o conteúd
 O que acontece: a função do banco do piloto e a da captação ficam as duas na rede privada e uma não alcança a outra
 (endpoint de VPC e NAT são recurso pago). Esta função não tem rede privada e não abre banco nenhum. Ela lê da
 contato-venda-banco, em páginas pequenas, a operação contratos.ler_do_cliente (só leitura), e manda tudo o que leu à
-carga-mapa-compras-banco, na operação contratos_do_cliente.gravar, que grava só o que mudou. O cliente (a cidade e os CNPJs)
-e o nome das duas funções vêm de instancias/compras.toml ([cliente], [captacao] e [piloto]). O papel dela só pode chamar
+carga-mapa-compras-banco, na operação contratos_do_cliente.gravar, que grava só o que mudou. A cidade e o nome das duas funções vêm de
+instancias/compras.toml ([cliente], [captacao] e [piloto]), e os CNPJs dos órgãos vêm do banco do piloto (orgaos_do_cliente.listar). O papel dela só pode chamar
 essas duas funções. Se a leitura passar do tempo ou o pedido não couber no limite de uma Lambda, nada é gravado e a noite
 seguinte tenta de novo.
 Saída: {"ok": true, "op": "copiar", "resultado": {as contagens da rodada}}. Quando falha, a função levanta o erro (a invocação

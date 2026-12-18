@@ -5,7 +5,9 @@ Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.l
 mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
 lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é
 {"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. A leitura dos documentos das compras (pacote 1 do item 9) é {"op": "compras.documentos"}.
-O que acontece: esta função não tem rede privada, banco nem segredo. Lê o portal (contato/compras_leitor.py) e grava
+O que acontece: esta função não tem rede privada, banco nem segredo. Pede ao banco do piloto a lista de órgãos do cliente (tabela
+orgao_do_cliente) no começo de cada chamada, e na leitura do município grava também as compras de órgão fora da lista e, no
+fim, pede a classificação (inclui sozinha o órgão municipal do Poder Executivo, manda o resto à lista de dúvida). Lê o portal (contato/compras_leitor.py) e grava
 chamando a carga-mapa-compras-banco, a única que abre o banco do piloto. O papel dela só pode chamar essa função.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
@@ -14,11 +16,13 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 from contato import compras_leitor, config
 from contato.lambdas import EventoInvalido, falha, ok, operacao
 
 INSTANCIA = "compras"
+NOME_DA_TRAVA = "leitor"
 
 
 def handler(evento: object, contexto: object = None) -> dict:
@@ -28,12 +32,26 @@ def handler(evento: object, contexto: object = None) -> dict:
         op, argumentos = operacao(evento, compras_leitor.OPERACOES)
         cliente = compras_leitor.cliente_da_config(config.carregar(INSTANCIA))
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
-        prazo = compras_leitor.Prazo(restante() / 1000 if callable(restante) else compras_leitor.TEMPO_PADRAO_S)
+        vale_s = restante() / 1000 if callable(restante) else compras_leitor.TEMPO_PADRAO_S
+        prazo = compras_leitor.Prazo(vale_s)
         pedir = compras_leitor.pedir_ao_piloto(cliente["funcao_do_banco"])
+        dono = str(getattr(contexto, "aws_request_id", None) or f"local-{os.getpid()}-{time.time_ns()}")
+        # Uma rodada por vez (18/12/2026): o aws cli repetiu uma chamada longa e a leitura rodou três vezes juntas.
+        trava = pedir("trava_do_leitor.pegar", {"nome": NOME_DA_TRAVA, "dono": dono,
+                                                 "segundos": max(30, min(1200, int(vale_s) + 15))})
+        if not trava["pegou"]:
+            raise RuntimeError(f"ja ha uma rodada do leitor em andamento ({trava['dono']}): esta foi recusada e nada foi lido")
         try:
-            resultado = compras_leitor.rodar(op, argumentos, cliente, pedir, prazo=prazo)
-        except ValueError as erro:
-            raise EventoInvalido(str(erro)) from None
+            cliente = compras_leitor.com_orgaos_do_banco(cliente, pedir)  # a lista de órgãos mora no banco do piloto
+            try:
+                resultado = compras_leitor.rodar(op, argumentos, cliente, pedir, prazo=prazo)
+            except ValueError as erro:
+                raise EventoInvalido(str(erro)) from None
+        finally:
+            try:
+                pedir("trava_do_leitor.soltar", {"nome": NOME_DA_TRAVA, "dono": dono})
+            except Exception as erro:  # noqa: BLE001 - a trava vence sozinha, e soltar não pode esconder o resultado
+                print(f"[compras-leitor] a trava nao foi solta ({type(erro).__name__}): vence sozinha", file=sys.stderr, flush=True)
         if not resultado["completo"]:
             print(f"[compras-leitor] {op} ficou pela metade, faltam {len(resultado['pendentes'])}: a proxima chamada continua", file=sys.stderr, flush=True)
         return ok(op, resultado)

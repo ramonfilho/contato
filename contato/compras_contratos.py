@@ -74,9 +74,10 @@ class CopiaFalhou(RuntimeError):
 def cliente_da_config(cfg: config.Config) -> dict:
     """A cidade e os CNPJs do cliente, lidos da configuração da instância."""
     cliente = cfg.dados.get("cliente")
-    if not isinstance(cliente, dict) or not cliente.get("cnpjs"):
-        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com cnpjs")
-    return {"cnpjs": list(cliente["cnpjs"]), "ibge": cliente.get("ibge")}
+    if not isinstance(cliente, dict) or not cliente.get("ibge"):
+        raise CopiaFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com o codigo IBGE")
+    # Os CNPJs moram no banco do piloto (tabela orgao_do_cliente) e entram em rotina(), pela operacao orgaos_do_cliente.listar.
+    return {"cnpjs": [], "ibge": cliente.get("ibge")}
 
 
 def pedir_pela_nuvem(cfg: config.Config) -> Pedir:
@@ -377,6 +378,10 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
     ao_piloto = pedir_ao_piloto or _pedir_a(funcao)
     pedir_a_captacao = pedir or pedir_pela_nuvem(cfg)
     cliente = cliente_da_config(cfg)
+    cnpjs = list(ao_piloto("orgaos_do_cliente.listar", {})["cnpjs"])
+    if not cnpjs:
+        raise CopiaFalhou("o banco do piloto nao tem nenhum orgao incluido em orgao_do_cliente")
+    cliente = {**cliente, "cnpjs": cnpjs}
     comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
     lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
     lidos, ligacoes = enxugar(lidos, ligacoes)

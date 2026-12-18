@@ -378,10 +378,12 @@ def test_a_funcao_levanta_erro_em_evento_ruim_e_devolve_ok_em_evento_bom(con, pe
             lambda_leitor.handler(evento)
 
 
-def test_o_cadastro_da_instancia_traz_cnpjs_data_inicial_e_funcao_do_banco():
+def test_o_cadastro_da_instancia_traz_data_inicial_e_funcao_do_banco_e_a_lista_vem_do_banco(pedir):
     cliente_cfg = compras_leitor.cliente_da_config(config.carregar("compras"))
     assert cliente_cfg["compras_desde"] == dt.date(2026, 1, 1) and cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
-    assert CNPJ in cliente_cfg["cnpjs"]
+    assert cliente_cfg["cnpjs"] == []  # a lista dos órgãos não mora mais no cadastro
+    com_lista = compras_leitor.com_orgaos_do_banco(cliente_cfg, pedir)
+    assert CNPJ in com_lista["cnpjs"] and len(com_lista["cnpjs"]) == 31
 
 
 # ---------- a função do banco recusa o que não é da lista ----------
@@ -423,13 +425,14 @@ def test_o_papel_dos_leitores_so_chama_a_funcao_do_banco_do_piloto():
     assert 'name   = "chama-o-banco-do-piloto"' in LEITOR_TF
 
 
-def test_os_tres_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
+def test_os_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'jsonencode({ op = "compras.ler" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "mensal" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
     assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
-    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 3
-    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 3
+    assert 'cron(15 4 * * ? *)' in LEITOR_TF and LEITOR_TF.count('jsonencode({ op = "compras.ler" })') == 2
+    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 4
+    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 4
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
 
 
@@ -652,12 +655,12 @@ def test_o_pdf_da_prefeitura_e_pedido_uma_vez_e_so_para_o_plano_do_orgao_do_pdf(
     assert r["completo"] and len(r["pdfs"]) == 1 and r["pedidos"] == 2 and len(prefeitura.urls) == 2
 
 
-def test_o_cadastro_traz_o_cnpj_do_pdf_e_ele_tem_de_estar_na_lista():
+def test_o_cadastro_traz_o_cnpj_do_pdf_e_ele_tem_de_estar_na_lista_do_banco(pedir):
     assert compras_leitor.cliente_da_config(config.carregar("compras"))["cnpj_do_pdf"] == CNPJ
     cfg = config.carregar("compras")
     cfg.dados["piloto"] = {**cfg.dados["piloto"], "cnpj_do_pdf": "00000000000000"}
     with pytest.raises(compras_leitor.LeitorFalhou):
-        compras_leitor.cliente_da_config(cfg)
+        compras_leitor.com_orgaos_do_banco(compras_leitor.cliente_da_config(cfg), pedir)
 
 
 def test_a_rodada_dos_dias_2_e_3_so_le_o_que_ficou_pendente_no_mes(con, pedir, tmp_path):
