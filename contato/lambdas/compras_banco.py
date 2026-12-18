@@ -53,7 +53,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ligação certa, até 5 compras e 5 contratos candidatos por palavras e valor (contato/ligacao_por_candidato.py). Todo candidato é
    `duvida` com `como = comparacao`: nunca vira ligação confirmada, e a prova escrita tem a vez antes. ligacao_por_candidato.candidatos recebe
    id_pca e numero_item, só lê, e mostra os candidatos do melhor para o pior. rodada_da_noite.marcar recebe dia, passo, estado e detalhe (a cópia
-   dos contratos e a cadeia noturna usam) e rodada_da_noite.estado recebe dia e devolve os cinco passos do dia, só lê.
+   dos contratos e a cadeia noturna usam) e rodada_da_noite.estado recebe dia e devolve os passos do dia, só lê.
+13.1- as duas do leitor de atas (migração 0012). atas_do_cliente.gravar recebe cnpj (14 dígitos) e linhas (até 500 atas de ata_do_cliente, todas
+   daquele órgão) e grava só as que mudaram, sem DELETE (contato/atas_do_cliente.py). atas_do_cliente.contar não recebe campo, só lê, e conta as
+   atas, as canceladas, as que trazem a chave da compra e os órgãos. Quem chama a primeira é o leitor da noite (carga-mapa-compras-leitor).
 14- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
@@ -65,7 +68,7 @@ from collections.abc import Callable
 
 import datetime as dt
 
-from contato import (acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
+from contato import (acesso_do_piloto, atas_do_cliente, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
                      ligacao_pela_prova, ligacao_por_candidato, rodada_da_noite, secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
@@ -76,7 +79,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "ligacao_pela_prova.ligar", "ligacao_pela_prova.contar", "ligacao_pela_prova.provas", "ligacao_por_candidato.ligar",
-             "ligacao_por_candidato.candidatos", "rodada_da_noite.marcar", "rodada_da_noite.estado", "rotinas")
+             "ligacao_por_candidato.candidatos", "rodada_da_noite.marcar", "rodada_da_noite.estado", "atas_do_cliente.gravar",
+             "atas_do_cliente.contar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -145,6 +149,17 @@ def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
         if not isinstance(ligacao, dict) or not all(isinstance(ligacao.get(c), str) and ligacao[c] for c in compras_contratos.CAMPOS_DA_LIGACAO[:4]):
             raise EventoInvalido("toda ligacao tem de trazer fonte, chave_origem, outra_fonte e chave_origem_na_outra_fonte")
     return compras_contratos.gravar_lidos(con, contratos, ligacoes)
+
+
+def atas_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj", "linhas"}:
+        raise EventoInvalido("atas_do_cliente.gravar recebe so cnpj e linhas")
+    if not isinstance(argumentos["linhas"], list):
+        raise EventoInvalido("linhas tem de ser uma lista")
+    try:
+        return atas_do_cliente.gravar(con, argumentos["cnpj"], argumentos["linhas"])
+    except atas_do_cliente.AtaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
 
 
 def _texto(argumentos: dict, campo: str) -> str:
@@ -429,6 +444,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return rodada_da_noite_marcar(con, argumentos)
     if op == "rodada_da_noite.estado":
         return rodada_da_noite_estado(con, argumentos)
+    if op == "atas_do_cliente.gravar":
+        return atas_do_cliente_gravar(con, argumentos)
+    if op == "atas_do_cliente.contar":
+        _sem_argumentos(op, argumentos)
+        return atas_do_cliente.contar(con)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)
