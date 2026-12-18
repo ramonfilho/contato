@@ -350,20 +350,28 @@ def _linha_do_resultado(i: dict) -> str:
     if i.get("valor") is not None:
         partes.append(reais(Decimal(str(i["valor"]))))
     if i.get("numero"):
-        partes.append(("Compra " if i["tipo"] == "compra" else "Contrato " if i["tipo"] == "contrato" else "Plano ") + str(i["numero"]))
+        partes.append(("Compra " if i["tipo"] in ("compra", "documento") else "Contrato " if i["tipo"] == "contrato" else "Plano ") + str(i["numero"]))
     if i.get("fornecedor"):
         partes.append("Fornecedor: " + i["fornecedor"])
-    extra = " · ".join(x for x in (i.get("modalidade"), i.get("situacao")) if x)
+    extra = " · ".join(x for x in (i.get("modalidade"), i.get("situacao"), ("achou em: " + i["campo"]) if i.get("campo") else None,
+                                   "parecido com o que você digitou" if i.get("acerto") == "aproximado" else None) if x)
+    mais = ""
+    if i.get("compra"):   # resultado do texto de um documento: a compra e o trecho, com a palavra em destaque
+        mais += f'<p>Compra: {_e(i["compra"])}</p>'
+    if i.get("trecho"):
+        t, d = i["trecho"], i.get("destaque")
+        corpo = f'{_e(t[:d[0]])}<mark>{_e(t[d[0]:d[1]])}</mark>{_e(t[d[1]:])}' if d else _e(t)
+        mais += f'<p class="trecho">{corpo}</p>'
     return (f'<li class="br-card resultado">{titulo}<p>{_e(" · ".join(partes))}</p>'
-            + (f'<p>{_e(extra)}</p>' if extra else "") + '</li>')
+            + (f'<p>{_e(extra)}</p>' if extra else "") + mais + '</li>')
 
 
 def pagina_de_busca(*, base: str, cascata: dict, q: str, resultado: dict | None, limite: int, curto: bool = False) -> str:
-    """A busca geral: o que bate com o texto no plano anual, nas compras e nos contratos, em grupos, só do que a pessoa pode ver."""
+    """A busca geral: o que bate com o texto no plano anual, nas compras, nos contratos e nos documentos das compras, em grupos, só do que a pessoa pode ver."""
     if curto:
-        area = estado_vazio("Digite ao menos 2 letras.", "A busca olha o objeto, a secretaria, o fornecedor e o número da compra.")
+        area = estado_vazio("Digite ao menos 2 letras.", "A busca olha o objeto, a secretaria, o fornecedor, o número da compra e o texto dos editais.")
     elif resultado is None:
-        area = estado_vazio("Digite o que procura.", "A busca olha o objeto, a secretaria, o fornecedor e o número da compra de tudo que você pode ver.")
+        area = estado_vazio("Digite o que procura.", "A busca olha o objeto, a secretaria, o fornecedor, o número da compra e o texto dos editais de tudo que você pode ver.")
     elif not any(g["total"] for g in resultado["grupos"]):
         area = estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.")
     else:

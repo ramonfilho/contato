@@ -11,13 +11,20 @@ O que acontece:
 2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
    (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
    situação da compra pelos arquivos que o banco tem.
+2.1- gravar_texto (migração 0012, 18/12/2026): uma chamada por arquivo, logo depois do gravar da compra, com o texto inteiro que o
+   leitor tirou do arquivo (até MAXIMO_DO_TEXTO caracteres). O texto vai para texto_do_documento_da_compra, de onde a busca da tela
+   o lê, e as palavras dele entram em palavra_dos_documentos (a lista que a busca usa para tolerar erro de digitação). O arquivo
+   de situação final que ainda não tem o texto guardado (leitura anterior à migração) conta como pendente e é lido de novo.
 3- contar e citacoes: só leem. A contagem mostra as compras por situação e as citações, e a lista mostra as citações de um item
    ou de um plano, com o número e a modalidade da compra (a prova dos itens 208, 125 e 549 de Contagem).
-Saída: dicionários simples, que a função do banco devolve como JSON. Do edital fica só a citação e as frases dela.
+Saída: dicionários simples, que a função do banco devolve como JSON. Do edital ficam as citações e, desde a migração 0012, o texto
+(só para a busca da tela, em texto_do_documento_da_compra). Nada de assinatura, nome de servidor nem PDF.
 """
 from __future__ import annotations
 
 import datetime as dt
+import re
+import string
 from typing import Any
 
 from contato import db
@@ -30,7 +37,14 @@ MAXIMO_DO_TITULO = 120
 MAXIMO_DO_MOTIVO = 300
 MAXIMO_DE_ARQUIVOS = 200
 MAXIMO_DE_CITACOES_POR_ARQUIVO = 50
+MAXIMO_DO_TEXTO = 1_500_000        # caracteres: o maior edital de Contagem lido até hoje tem 1,7 milhão, e o tsvector do Postgres aguenta 1 MB
+MAXIMO_DE_PALAVRAS_NOVAS = 120_000
+COM_TEXTO = "EXISTS (SELECT 1 FROM texto_do_documento_da_compra t WHERE t.chave_compra = d.chave_compra AND t.sequencial_documento = d.sequencial_documento)"
 SITUACOES_DA_COMPRA = ("citou", "nao_citou", "escaneado", "sem_arquivo", "nao_lido", "erro", "pendente")
+
+
+_DOBRA = str.maketrans("ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç" + string.ascii_uppercase,
+                       "aaaaaeeeeiiiiooooouuuuc" * 2 + string.ascii_lowercase)
 
 
 class EntradaInvalida(ValueError):
@@ -47,7 +61,9 @@ def _corte_da_espera(dias: int) -> str:
 
 _PRECISA_DE_LEITURA = (
     "(l.chave_compra IS NULL OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em "
-    "OR (l.situacao IN ('pendente', 'erro') AND (l.lista_motivo IS NULL OR l.lista_lida_em <= %s)))")
+    "OR (l.situacao IN ('pendente', 'erro') AND (l.lista_motivo IS NULL OR l.lista_lida_em <= %s)) "
+    "OR EXISTS (SELECT 1 FROM documento_da_compra d WHERE d.chave_compra = c.chave_origem AND d.situacao IN ('citou', 'nao_citou') AND NOT "
+    "EXISTS (SELECT 1 FROM texto_do_documento_da_compra t WHERE t.chave_compra = d.chave_compra AND t.sequencial_documento = d.sequencial_documento)))")
 
 
 def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias: int = ESPERA_PADRAO_DA_LISTA_DIAS) -> dict:
@@ -60,8 +76,9 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
     for d in con.execute(
-            "SELECT chave_compra, sequencial_documento, situacao FROM documento_da_compra WHERE chave_compra = ANY(%s) "
-            "AND situacao <> %s ORDER BY chave_compra, sequencial_documento", (chaves, FALHOU)).fetchall():
+            "SELECT d.chave_compra, d.sequencial_documento, d.situacao FROM documento_da_compra d WHERE d.chave_compra = ANY(%s) "
+            f"AND d.situacao <> %s AND (d.situacao NOT IN ('citou', 'nao_citou') OR {COM_TEXTO}) "
+            "ORDER BY d.chave_compra, d.sequencial_documento", (chaves, FALHOU)).fetchall():
         lidos[d["chave_compra"]].append({"sequencial_documento": int(d["sequencial_documento"]), "situacao": d["situacao"]})
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
@@ -170,6 +187,33 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa, lista_falhou is not None)
         con.execute("UPDATE leitura_de_documentos_da_compra SET situacao = %s WHERE chave_compra = %s", (situacao, chave_compra))
     return {"chave_compra": chave_compra, "situacao": situacao, "arquivos_gravados": len(limpos)}
+
+
+def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str) -> dict:
+    """Guarda o texto de um arquivo que o `gravar` já registrou, para a busca da tela. Repetir atualiza a mesma linha."""
+    if not isinstance(chave_compra, str) or not chave_compra:
+        raise EntradaInvalida("chave_compra tem de ser um texto")
+    if isinstance(sequencial_documento, bool) or not isinstance(sequencial_documento, int):
+        raise EntradaInvalida("sequencial_documento tem de ser um inteiro")
+    if not isinstance(texto, str):
+        raise EntradaInvalida("texto tem de ser um texto")
+    limpo = texto.replace("\x00", "")
+    if not limpo.strip():
+        raise EntradaInvalida("o arquivo nao tem texto para guardar")
+    guardado = limpo[:MAXIMO_DO_TEXTO]
+    palavras = sorted(set(re.findall(r"[a-z]{4,40}", guardado.translate(_DOBRA))))[:MAXIMO_DE_PALAVRAS_NOVAS]
+    with db.escrever(con):
+        if con.execute("SELECT 1 FROM documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
+                       (chave_compra, sequencial_documento)).fetchone() is None:
+            raise EntradaInvalida("o arquivo nao esta em documento_da_compra: grave a compra antes do texto")
+        con.execute(
+            "INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, truncado, gravado_em) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET texto = EXCLUDED.texto, "
+            "caracteres = EXCLUDED.caracteres, truncado = EXCLUDED.truncado, gravado_em = EXCLUDED.gravado_em",
+            (chave_compra, sequencial_documento, guardado, len(limpo), len(limpo) > len(guardado), db.agora_iso()))
+        con.execute("INSERT INTO palavra_dos_documentos (palavra) SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING", (palavras,))
+    return {"chave_compra": chave_compra, "sequencial_documento": sequencial_documento, "caracteres": len(guardado),
+            "truncado": len(limpo) > len(guardado), "palavras": len(palavras)}
 
 
 def contar(con: db.Conexao) -> dict:

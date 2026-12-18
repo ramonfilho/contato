@@ -113,18 +113,18 @@ def _itens(resultado):
 def test_o_setor_central_acha_tudo_inclusive_o_que_nao_tem_secretaria(con):
     r = busca_do_piloto.buscar(con, _id(con, "central@teste.invalid"), "medicamentos")
     assert _itens(r) == {"plano": ["PCA-TESTE/2026, item 1", "PCA-TESTE/2026, item 3"], "compra": ["90012/2026"],
-                         "contrato": ["CT-SAUDE-1", "CT-SEM-1"]}
+                         "contrato": ["CT-SAUDE-1", "CT-SEM-1"], "documento": []}
     assert r["central"] is True
-    assert [g["total"] for g in r["grupos"]] == [2, 1, 2]
+    assert [g["total"] for g in r["grupos"]] == [2, 1, 2, 0]
 
 
 def test_a_secretaria_acha_so_o_que_e_dela_em_cada_um_dos_tres_lugares(con):
     r = busca_do_piloto.buscar(con, _id(con, "saude@teste.invalid"), "medicamentos")
-    assert _itens(r) == {"plano": ["PCA-TESTE/2026, item 1"], "compra": ["90012/2026"], "contrato": ["CT-SAUDE-1"]}
+    assert _itens(r) == {"plano": ["PCA-TESTE/2026, item 1"], "compra": ["90012/2026"], "contrato": ["CT-SAUDE-1"], "documento": []}
     assert r["central"] is False
     for texto in ("merenda", "escolar", "Cantina", "90013", "44.555", "oxigenio", "Distribuidora Gama", "Educação"):
         achados = [g["total"] for g in busca_do_piloto.buscar(con, _id(con, "saude@teste.invalid"), texto)["grupos"]]
-        assert achados == [0, 0, 0], texto  # o que é da Educação, ou de ninguém, a Saúde não acha nem pelo nome do fornecedor
+        assert achados == [0, 0, 0, 0], texto  # o que é da Educação, ou de ninguém, a Saúde não acha nem pelo nome do fornecedor
 
 
 def test_compra_ligada_a_uma_linha_do_plano_da_secretaria_aparece_para_ela_e_so_para_ela(con):
@@ -155,12 +155,12 @@ def test_acha_por_objeto_secretaria_fornecedor_e_numero_da_compra(con, texto, ti
 
 def test_curinga_e_texto_curto_nao_viram_busca_ampla(con):
     central = _id(con, "central@teste.invalid")
-    assert [g["total"] for g in busca_do_piloto.buscar(con, central, "%%")["grupos"]] == [0, 0, 0]
-    assert [g["total"] for g in busca_do_piloto.buscar(con, central, "__")["grupos"]] == [0, 0, 0]
+    assert [g["total"] for g in busca_do_piloto.buscar(con, central, "%%")["grupos"]] == [0, 0, 0, 0]
+    assert [g["total"] for g in busca_do_piloto.buscar(con, central, "__")["grupos"]] == [0, 0, 0, 0]
     for ruim in ("", " ", "a", "x" * 81, None, 7):
         with pytest.raises(busca_do_piloto.TermoInvalido):
             busca_do_piloto.buscar(con, central, ruim)
-    assert [g["total"] for g in busca_do_piloto.buscar(con, central, "'; DROP TABLE usuario; --")["grupos"]] == [0, 0, 0]
+    assert [g["total"] for g in busca_do_piloto.buscar(con, central, "'; DROP TABLE usuario; --")["grupos"]] == [0, 0, 0, 0]
     assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 3
 
 

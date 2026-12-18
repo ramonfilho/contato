@@ -41,7 +41,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
-   situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
+   situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0012) recebe chave_compra,
+   sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
+   do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
@@ -76,7 +78,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
-             "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
@@ -267,6 +269,16 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"chave_compra", "sequencial_documento", "texto"}:
+        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento e texto")
+    try:
+        return documentos_da_compra.gravar_texto(con, chave_compra=argumentos["chave_compra"],
+                                                 sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"])
+    except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def documentos_citacoes(con: db.Conexao, argumentos: dict) -> dict:
     if not set(argumentos) <= {"item", "id_pca", "limite"}:
         raise EventoInvalido("documentos_da_compra.citacoes recebe so item, id_pca e limite")
@@ -395,6 +407,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_pendentes(con, argumentos)
     if op == "documentos_da_compra.gravar":
         return documentos_gravar(con, argumentos)
+    if op == "documentos_da_compra.gravar_texto":
+        return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":
         _sem_argumentos(op, argumentos)
         return documentos_da_compra.contar(con)

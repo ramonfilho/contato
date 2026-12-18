@@ -15,7 +15,7 @@ O que acontece:
    `completo` = false com as compras que faltam. Arquivo maior que 20 MiB vira "grande_demais" sem ser lido (a função tem 256 MB).
 Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
 resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação
-(captcha), sem tentar de novo e deixando a invocação marcada como falha. Nada é guardado do edital além das citações.
+(captcha), sem tentar de novo e deixando a invocação marcada como falha. Do edital ficam as citações e, desde a migração 0012, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
 Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados e as compras por situação.
 """
 from __future__ import annotations
@@ -36,6 +36,7 @@ from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 
 OP_PENDENTES = "documentos_da_compra.pendentes"
 OP_GRAVAR = "documentos_da_compra.gravar"
+OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
 LIMITE_PADRAO_DE_COMPRAS = 50
 LIMITE_MAXIMO_DE_COMPRAS = 500
 MAXIMO_DO_ARQUIVO_BYTES = 20 * 1024 * 1024
@@ -118,12 +119,12 @@ def arquivos_da_lista(lista: Any) -> list[dict]:
     return sorted(escolhidos, key=lambda a: a["sequencialDocumento"])
 
 
-def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None]:
+def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None, str]:
     try:
-        situacao, achadas = regra.situacao_e_referencias(corpo)
+        situacao, achadas, texto = regra.situacao_referencias_e_texto(corpo)
     except regra.ArquivoIlegivel as erro:
-        return regra.FORMATO_NAO_LIDO, [], f"arquivo que a biblioteca nao abre ({erro})"[:300]
-    return situacao, [a.como_dicionario() for a in achadas], None
+        return regra.FORMATO_NAO_LIDO, [], f"arquivo que a biblioteca nao abre ({erro})"[:300], ""
+    return situacao, [a.como_dicionario() for a in achadas], None, texto
 
 
 def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Buscar, ritmo: Ritmo, prazo, r: dict) -> None:
@@ -158,6 +159,7 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     escolhidos = arquivos_da_lista(lista)
     ja_lidos = {a["sequencial_documento"] for a in compra["arquivos_lidos"]}
     gravados: list[dict] = []
+    textos: dict[int, str] = {}   # o texto de cada arquivo lido, para a busca da tela (vai depois da compra, um pedido por arquivo)
     completa = True
     recusa: FonteRecusou | None = None
     for arquivo in escolhidos:
@@ -190,11 +192,16 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         else:
             r["arquivos_baixados"] += 1
             r["bytes_baixados"] += len(corpo)
-            situacao, referencias, motivo = _ler_arquivo(corpo)
+            situacao, referencias, motivo, texto = _ler_arquivo(corpo)
             gravados.append({**base, "situacao": situacao, "motivo": motivo, "tamanho_bytes": len(corpo),
                              "impressao_digital": hashlib.sha256(corpo).hexdigest(), "referencias": referencias})
+            if texto.strip():
+                textos[numero] = texto
     g = pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
                           "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados})
+    for numero, texto in textos.items():
+        pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": texto})
+        r["textos_gravados"] += 1
     r["compras_gravadas"] += 1
     r["por_situacao"][g["situacao"]] = r["por_situacao"].get(g["situacao"], 0) + 1
     if not completa:
@@ -210,7 +217,7 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
     buscar = buscar or buscar_do_portal
     ritmo = Ritmo(dormir, relogio)
     r: dict[str, Any] = {"completo": True, "pendentes": [], "total_pendentes_no_inicio": 0, "compras_gravadas": 0, "pedidos": 0,
-                         "arquivos_baixados": 0, "bytes_baixados": 0, "por_situacao": {}, "listas_que_falharam": 0,
+                         "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0, "por_situacao": {}, "listas_que_falharam": 0,
                          "chaves_fora_do_formato": 0}
     espera = espera_da_lista_dias if espera_da_lista_dias is not None else cliente.get(CHAVE_DA_ESPERA, ESPERA_PADRAO_DA_LISTA_DIAS)
     lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, "espera_dias": espera, **({"cnpj": cnpj} if cnpj else {})})
