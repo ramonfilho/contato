@@ -133,3 +133,18 @@ def test_os_requisitos_da_lambda_tem_versao_fixa_e_ficam_sem_o_que_so_o_mac_usa(
         nome, versao = linha.split("==")
         if nome.lower() in fixadas:
             assert fixadas[nome.lower()] == versao, nome
+
+
+def test_o_zip_do_piloto_de_compras_leva_so_o_toml_dele_e_as_duas_funcoes_dele(tmp_path):
+    pip, _ = pip_falso(tmp_path)
+    saida = tmp_path / "dist"
+    r = montar(tmp_path, pip, "compras", str(saida))
+    assert r.returncode == 0, r.stderr
+    resumo = json.loads(r.stdout)
+    assert resumo["handlers"] == ["contato.lambdas.compras_banco.handler", "contato.lambdas.compras_migracao.handler"]
+    with zipfile.ZipFile(saida / "contato_lambda_compras_arm64.zip") as z:
+        nomes = set(z.namelist())
+    for nome in ("contato/lambdas/compras_banco.py", "contato/lambdas/compras_migracao.py", "instancias/compras.toml",
+                 "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql"):
+        assert nome in nomes
+    assert {n for n in nomes if n.startswith("instancias/")} == {"instancias/compras.toml"}

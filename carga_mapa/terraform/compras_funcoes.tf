@@ -1,0 +1,200 @@
+# As funções do piloto de compras de Contagem (passo 2, 18/12/2026): a ligação do banco compras-piloto
+# (banco_compras_piloto.tf) à nuvem. Entrada: o banco do piloto e as duas senhas sorteadas aqui (a do dono e a do usuário
+# restrito compras_app). O que acontece: o Terraform monta as duas URLs e as grava como variável de ambiente sensível de
+# cada função, na rede privada, no mesmo grupo de segurança que a função da migração do contato-venda usa. Saída:
+#   carga-mapa-compras-migracao  abre o banco com o dono e aplica contato/migracoes_compras/ (operações estado e migrar)
+#   carga-mapa-compras-banco     a única que abre o banco do piloto com o usuário restrito (contato/lambdas/compras_banco.py)
+#   carga-mapa-compras-rotinas   o relógio do piloto, que chama a função do banco todo dia às 03:00 de Brasília
+# Nenhum recurso do contato-venda muda. Nenhuma regra de rede muda. Nenhuma URL nem senha aparece no plano nem no log: o
+# valor entra em sensitive(), e o Terraform só o guarda no estado do bucket privado, como já guarda a URL do dono do
+# contato-venda.
+#
+# O zip é o do pacote da instância compras (scripts/aws/montar_pacote_lambda.sh compras), que leva só instancias/compras.toml.
+
+locals {
+  nome_compras_banco      = "${var.prefixo}-compras-banco"
+  nome_compras_migracao   = "${var.prefixo}-compras-migracao"
+  nome_compras_rotinas    = "${var.prefixo}-compras-rotinas"
+  nome_compras_funcoes    = "${var.prefixo}-compras-funcoes"
+  nome_compras_relogio    = "${var.prefixo}-compras-relogio"
+  endereco_compras_piloto = "${aws_db_instance.compras_piloto.address}:${aws_db_instance.compras_piloto.port}/${aws_db_instance.compras_piloto.db_name}"
+  # As duas senhas só têm letras e números, e por isso entram na URL sem escape.
+  compras_url_do_dono = sensitive(
+    "postgresql://${aws_db_instance.compras_piloto.username}:${random_password.dono_compras_piloto.result}@${local.endereco_compras_piloto}"
+  )
+  compras_url_do_app = sensitive(
+    "postgresql://${var.usuario_app_compras_piloto}:${random_password.app_compras_piloto.result}@${local.endereco_compras_piloto}"
+  )
+}
+
+variable "pacote_compras_zip" {
+  description = "O caminho do zip do piloto de compras (scripts/aws/montar_pacote_lambda.sh compras), visto da pasta em que o terraform roda. O zip precisa existir antes do plano."
+  type        = string
+  default     = "../../dist/contato_lambda_compras_arm64.zip"
+}
+
+variable "usuario_app_compras_piloto" {
+  description = "O usuário restrito do banco do piloto, que a função carga-mapa-compras-migracao cria e a carga-mapa-compras-banco usa."
+  type        = string
+  default     = "compras_app"
+}
+
+variable "horario_rotinas_compras" {
+  description = "O horário do relógio das rotinas do piloto, na hora de Brasília."
+  type        = string
+  default     = "cron(0 3 * * ? *)"
+}
+
+variable "rotinas_compras_ligadas" {
+  description = "Liga o relógio das rotinas do piloto. Enquanto a lista de rotinas da função estiver vazia, cada chamada só devolve uma lista vazia."
+  type        = bool
+  default     = true
+}
+
+resource "random_password" "app_compras_piloto" {
+  length  = 32
+  special = false
+}
+
+data "aws_iam_policy_document" "compras_funcoes" {
+  statement {
+    sid     = "Log"
+    actions = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = [
+      "${aws_cloudwatch_log_group.compras_banco.arn}:*",
+      "${aws_cloudwatch_log_group.compras_migracao.arn}:*",
+    ]
+  }
+
+  # A Lambda dentro da VPC cria e solta a própria interface de rede. A AWS não aceita restrição por recurso aqui.
+  statement {
+    sid = "InterfaceDeRede"
+    actions = [
+      "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface",
+      "ec2:DescribeSubnets", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role" "compras_funcoes" {
+  name                 = local.nome_compras_funcoes
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = local.teto_dos_servicos
+}
+
+resource "aws_iam_role_policy" "compras_funcoes" {
+  name   = "compras-funcoes"
+  role   = aws_iam_role.compras_funcoes.id
+  policy = data.aws_iam_policy_document.compras_funcoes.json
+}
+
+resource "aws_cloudwatch_log_group" "compras_banco" {
+  name              = "/aws/lambda/${local.nome_compras_banco}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_cloudwatch_log_group" "compras_migracao" {
+  name              = "/aws/lambda/${local.nome_compras_migracao}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_lambda_function" "compras_migracao" {
+  function_name = local.nome_compras_migracao
+  role          = aws_iam_role.compras_funcoes.arn
+  runtime       = "python3.13"
+  handler       = "contato.lambdas.compras_migracao.handler"
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = 300
+
+  filename         = var.pacote_compras_zip
+  source_code_hash = filebase64sha256(var.pacote_compras_zip)
+
+  vpc_config {
+    subnet_ids         = data.aws_subnets.banco.ids
+    security_group_ids = [data.aws_security_group.lambda_banco.id]
+  }
+
+  environment {
+    variables = {
+      CONTATO_INSTANCIA         = "compras"
+      CONTATO_COMPRAS_BANCO_URL = local.compras_url_do_dono
+      CONTATO_COMPRAS_APP_SENHA = sensitive(random_password.app_compras_piloto.result)
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.compras_migracao, aws_iam_role_policy.compras_funcoes]
+}
+
+resource "aws_lambda_function" "compras_banco" {
+  function_name = local.nome_compras_banco
+  role          = aws_iam_role.compras_funcoes.arn
+  runtime       = "python3.13"
+  handler       = "contato.lambdas.compras_banco.handler"
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = 30
+
+  filename         = var.pacote_compras_zip
+  source_code_hash = filebase64sha256(var.pacote_compras_zip)
+
+  vpc_config {
+    subnet_ids         = data.aws_subnets.banco.ids
+    security_group_ids = [data.aws_security_group.lambda_banco.id]
+  }
+
+  environment {
+    variables = {
+      CONTATO_INSTANCIA         = "compras"
+      CONTATO_COMPRAS_BANCO_URL = local.compras_url_do_app
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.compras_banco, aws_iam_role_policy.compras_funcoes]
+}
+
+# ---------- o relógio das rotinas do piloto ----------
+
+resource "aws_iam_role" "compras_relogio" {
+  name                 = local.nome_compras_relogio
+  assume_role_policy   = data.aws_iam_policy_document.relogio_assume.json
+  permissions_boundary = local.teto_dos_servicos
+}
+
+resource "aws_iam_role_policy" "compras_relogio" {
+  name = "chama-a-funcao-do-banco-do-piloto"
+  role = aws_iam_role.compras_relogio.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = [aws_lambda_function.compras_banco.arn]
+    }]
+  })
+}
+
+resource "aws_scheduler_schedule" "compras_rotinas" {
+  name                         = local.nome_compras_rotinas
+  description                  = "Chama as rotinas do piloto de compras todo dia (a lista de rotinas mora em contato/lambdas/compras_banco.py)"
+  schedule_expression          = var.horario_rotinas_compras
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.rotinas_compras_ligadas ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.compras_banco.arn
+    role_arn = aws_iam_role.compras_relogio.arn
+    input    = jsonencode({ op = "rotinas" })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.compras_relogio]
+}

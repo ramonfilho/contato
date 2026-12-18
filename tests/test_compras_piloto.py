@@ -1,0 +1,257 @@
+"""A ligação do banco do piloto de compras às funções da nuvem (passo 2, 18/12/2026): a instância compras, a pasta de
+migrações própria, a função que migra, a função que abre o banco e o Terraform que as liga, sem rede e sem AWS."""
+from __future__ import annotations
+
+import re
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from contato import config, db, guarda
+from contato.lambdas import compras_banco, compras_migracao
+
+RAIZ = Path(__file__).resolve().parent.parent
+TERRAFORM = RAIZ / "carga_mapa" / "terraform"
+FUNCOES_TF = (TERRAFORM / "compras_funcoes.tf").read_text(encoding="utf-8")
+BANCO_TF = (TERRAFORM / "banco_compras_piloto.tf").read_text(encoding="utf-8")
+SENHA_DE_TESTE = "senha_de_teste_1234"
+
+
+# ---------- a instância e a guarda ----------
+
+def test_a_instancia_compras_existe_e_nao_tem_valor_de_segredo():
+    cfg = config.carregar("compras")
+    assert cfg.dados["segredos"] == {"banco_url": "CONTATO_COMPRAS_BANCO_URL", "app_senha": "CONTATO_COMPRAS_APP_SENHA"}
+
+
+def test_a_venda_e_o_partido_recusam_so_um_ao_outro_como_antes():
+    assert guarda.outras("venda") == ["partido"]
+    assert guarda.outras("partido") == ["venda"]
+    assert guarda.outras("compras") == ["venda", "partido"]
+
+
+def test_a_venda_continua_aceitando_variavel_que_cita_compras():
+    guarda.conferir_ambiente("venda", {"CONTATO_ALGUMA_COISA": "compras_abertas"})
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_ambiente("compras", {"CONTATO_VENDA_BANCO_URL": "x"})
+
+
+def test_a_instancia_compras_recusa_o_destino_da_venda():
+    with pytest.raises(guarda.BancoErrado):
+        guarda.conferir_destino("compras", "postgresql://u:s@contato-venda.xxx.rds.amazonaws.com/venda")
+    guarda.conferir_destino("compras", "postgresql://u:s@compras-piloto.xxx.rds.amazonaws.com:5432/compras")
+
+
+# ---------- a pasta de migrações do piloto ----------
+
+def test_a_pasta_do_piloto_e_a_da_captacao_sao_separadas_e_a_numeracao_fecha():
+    piloto = db.listar_migracoes(compras_banco.PASTA)
+    assert [numero for numero, _, _ in piloto] == list(range(1, len(piloto) + 1))
+    assert compras_banco.PASTA == compras_migracao.PASTA
+    assert compras_banco.PASTA != db.PASTA_MIGRACOES
+    assert compras_banco.PASTA.name == "migracoes_compras"
+
+
+# ---------- as duas funções, com o Postgres de teste ----------
+
+@pytest.fixture
+def piloto(novo_banco_url, monkeypatch):
+    """Um esquema novo como se fosse o banco do piloto: a URL do dono, a senha do usuário restrito e o ambiente."""
+    dono = novo_banco_url()
+    papel = f"t_compras_{uuid.uuid4().hex[:10]}"
+    admin = psycopg.connect(dono, autocommit=True)
+    monkeypatch.setattr(compras_migracao, "PAPEL_RESTRITO", papel)
+    monkeypatch.setenv("CONTATO_INSTANCIA", "compras")
+    monkeypatch.setenv("CONTATO_COMPRAS_BANCO_URL", dono)
+    monkeypatch.setenv("CONTATO_COMPRAS_APP_SENHA", SENHA_DE_TESTE)
+    monkeypatch.setattr(compras_banco, "_conexao", None)
+    yield dono, papel
+    if compras_banco._conexao is not None:
+        compras_banco._conexao.close()
+    if admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (papel,)).fetchone():
+        admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(papel)))
+        admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(papel)))
+    admin.close()
+
+
+def _url_do_app(dono: str, papel: str) -> str:
+    return dono.replace("postgresql://", f"postgresql://{papel}:{SENHA_DE_TESTE}@", 1)
+
+
+def _ao_app(monkeypatch, dono, papel):
+    monkeypatch.setenv("CONTATO_COMPRAS_BANCO_URL", _url_do_app(dono, papel))
+    monkeypatch.setattr(compras_banco, "_conexao", None)
+
+
+def test_a_migracao_aplica_a_0001_e_o_estado_mostra_as_tabelas(piloto):
+    resposta = compras_migracao.handler({"op": "migrar"})
+    assert resposta["ok"] is True, resposta
+    resultado = resposta["resultado"]
+    assert resultado["versao_antes"] == 0 and resultado["versao"] == 1 and resultado["aplicadas"] == [1]
+    assert "registro_de_prova_da_ligacao" in resultado["tabelas"]
+    assert "identidade_do_banco_e_ponto_de_parada_de_cada_fonte" in resultado["tabelas"]
+    estado = compras_migracao.handler({"op": "estado"})
+    assert estado["ok"] is True and estado["resultado"]["versao"] == 1
+    assert estado["resultado"]["linhas"]["registro_de_prova_da_ligacao"] == 0
+
+
+def test_rodar_a_migracao_de_novo_nao_muda_o_esquema(piloto):
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    segunda = compras_migracao.handler({"op": "migrar"})
+    assert segunda["ok"] is True
+    assert segunda["resultado"]["aplicadas"] == [] and segunda["resultado"]["versao"] == 1
+
+
+def test_a_resposta_da_migracao_nao_traz_senha_nem_endereco(piloto):
+    texto = str(compras_migracao.handler({"op": "migrar"}))
+    assert SENHA_DE_TESTE not in texto and "postgresql://" not in texto and "127.0.0.1" not in texto
+
+
+def test_o_banco_grava_e_le_pelo_usuario_restrito(piloto, monkeypatch):
+    dono, papel = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    _ao_app(monkeypatch, dono, papel)
+    gravou = compras_banco.handler({"op": "prova.gravar", "texto": "ligacao do piloto"})
+    assert gravou["ok"] is True, gravou
+    leu = compras_banco.handler({"op": "prova.ler", "limite": 3})
+    assert leu["ok"] is True
+    assert leu["resultado"]["linhas"][0]["texto"] == "ligacao do piloto"
+    assert leu["resultado"]["linhas"][0]["id"] == gravou["resultado"]["id"]
+    catalogo = compras_banco.handler({"op": "catalogo"})["resultado"]
+    assert catalogo["versao_esquema"] == 1 and catalogo["migracoes_do_pacote"] == 1
+    assert "registro_de_prova_da_ligacao" in catalogo["tabelas"]
+    assert compras_banco.handler({"op": "ping"})["resultado"] == {"ping": 1}
+
+
+def test_o_usuario_restrito_nao_apaga_linha_nem_cria_tabela(piloto):
+    dono, papel = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    con = psycopg.connect(_url_do_app(dono, papel), autocommit=True)
+    try:
+        for comando in ("DELETE FROM registro_de_prova_da_ligacao", "CREATE TABLE intrusa (x int)",
+                        "DROP TABLE registro_de_prova_da_ligacao"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                con.execute(comando)
+    finally:
+        con.close()
+
+
+def test_tabela_criada_depois_ja_nasce_com_a_permissao_do_usuario_restrito(piloto):
+    dono, papel = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    admin = psycopg.connect(dono, autocommit=True)
+    admin.execute("CREATE TABLE tabela_nova_do_piloto (id int)")
+    admin.close()
+    con = psycopg.connect(_url_do_app(dono, papel), autocommit=True)
+    try:
+        con.execute("INSERT INTO tabela_nova_do_piloto VALUES (1)")
+    finally:
+        con.close()
+
+
+def test_a_funcao_do_banco_recusa_banco_de_outra_instancia(novo_banco_url, monkeypatch):
+    url = novo_banco_url()
+    db.conectar("venda", url).close()
+    monkeypatch.setenv("CONTATO_INSTANCIA", "compras")
+    monkeypatch.setenv("CONTATO_COMPRAS_BANCO_URL", url)
+    monkeypatch.setattr(compras_banco, "_conexao", None)
+    resposta = compras_banco.handler({"op": "ping"})
+    assert resposta["ok"] is False and "pertence a venda" in resposta["erro"]
+
+
+@pytest.mark.parametrize("evento", [
+    {"op": "runs.gravar"}, {"op": "consulta.ler", "sql": "SELECT 1"}, {"op": "ping", "extra": 1}, "ping", {},
+    {"op": "prova.gravar"}, {"op": "prova.gravar", "texto": ""}, {"op": "prova.gravar", "texto": "x" * 201},
+    {"op": "prova.ler", "limite": 0}, {"op": "prova.ler", "limite": True}, {"op": "prova.ler", "outro": 1},
+])
+def test_evento_fora_da_lista_fechada_e_recusado_antes_de_tocar_no_banco(evento, monkeypatch):
+    class ConexaoQueNaoPodeSerUsada:
+        def execute(self, *args, **kwargs):
+            pytest.fail("o evento invalido chegou ao banco")
+
+    monkeypatch.setenv("CONTATO_INSTANCIA", "compras")
+    monkeypatch.setattr(compras_banco, "_abrir", lambda instancia: ConexaoQueNaoPodeSerUsada())
+    resposta = compras_banco.handler(evento)
+    assert resposta["ok"] is False
+
+
+def test_as_funcoes_do_piloto_recusam_o_ambiente_de_outra_instancia(monkeypatch):
+    monkeypatch.setenv("CONTATO_INSTANCIA", "venda")
+    assert "so da instancia compras" in compras_banco.handler({"op": "ping"})["erro"]
+    assert "so da instancia compras" in compras_migracao.handler({"op": "estado"})["erro"]
+
+
+def test_a_migracao_sem_a_senha_do_usuario_restrito_diz_o_que_falta(piloto, monkeypatch):
+    monkeypatch.delenv("CONTATO_COMPRAS_APP_SENHA")
+    resposta = compras_migracao.handler({"op": "migrar"})
+    assert resposta["ok"] is False and "CONTATO_COMPRAS_APP_SENHA" in resposta["erro"]
+
+
+def test_o_relogio_roda_cada_rotina_registrada(piloto, monkeypatch):
+    dono, papel = piloto
+    assert compras_migracao.handler({"op": "migrar"})["ok"] is True
+    _ao_app(monkeypatch, dono, papel)
+    assert compras_banco.handler({"op": "rotinas"})["resultado"] == {"rotinas": {}}
+    monkeypatch.setitem(compras_banco.ROTINAS, "contagem", lambda con: {"linhas": 0})
+    assert compras_banco.handler({"op": "rotinas"})["resultado"] == {"rotinas": {"contagem": {"linhas": 0}}}
+
+
+# ---------- o Terraform ----------
+
+def test_toda_peca_nova_tem_nome_que_o_teto_da_publicacao_aceita():
+    nomes = re.findall(r'nome_compras_\w+\s*=\s*"([^"]+)"', FUNCOES_TF)
+    assert len(nomes) == 5
+    assert all(n.startswith("${var.prefixo}-compras-") for n in nomes)
+
+
+def test_as_duas_urls_e_a_senha_entram_so_como_valor_sensivel():
+    assert "compras_url_do_dono = sensitive(" in FUNCOES_TF and "compras_url_do_app = sensitive(" in FUNCOES_TF
+    assert re.search(r"CONTATO_COMPRAS_APP_SENHA\s*=\s*sensitive\(", FUNCOES_TF)
+    assert "output" not in FUNCOES_TF
+    assert not re.search(r"postgres(ql)?://[^$\s\"]+:[^$\s\"@]+@", FUNCOES_TF)
+
+
+def test_a_funcao_do_banco_so_recebe_a_url_do_usuario_restrito_e_a_da_migracao_a_do_dono():
+    banco = FUNCOES_TF.split('resource "aws_lambda_function" "compras_banco"')[1].split("\n}\n")[0]
+    migracao = FUNCOES_TF.split('resource "aws_lambda_function" "compras_migracao"')[1].split("\n}\n")[0]
+    assert "compras_url_do_app" in banco and "compras_url_do_dono" not in banco and "APP_SENHA" not in banco
+    assert "compras_url_do_dono" in migracao
+
+
+def test_as_funcoes_ficam_na_rede_do_banco_com_o_grupo_que_ja_chega_nele():
+    assert FUNCOES_TF.count("data.aws_subnets.banco.ids") == 2
+    assert FUNCOES_TF.count("data.aws_security_group.lambda_banco.id") == 2
+    assert 'resource "aws_security_group' not in FUNCOES_TF
+    assert "aws_db_instance.compras_piloto" in FUNCOES_TF
+
+
+def test_o_terraform_do_piloto_nao_toca_no_banco_nem_nas_funcoes_da_venda():
+    assert "aws_db_instance.venda" not in FUNCOES_TF and "aws_lambda_function.migracao" not in FUNCOES_TF
+    assert "contato-venda-banco" not in FUNCOES_TF
+    assert 'default     = "contato-venda-banco-lambda"' in (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
+
+
+def test_o_relogio_chama_so_a_funcao_do_banco_do_piloto_com_papel_proprio():
+    relogio = FUNCOES_TF.split('resource "aws_iam_role_policy" "compras_relogio"')[1].split('resource "aws_scheduler_schedule"')[0]
+    assert "aws_lambda_function.compras_banco.arn" in relogio
+    assert relogio.count(".arn") == 1 and "lambda:InvokeFunction" in relogio
+    agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
+    assert 'jsonencode({ op = "rotinas" })' in agenda
+    assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda
+    assert "maximum_retry_attempts = 0" in agenda
+
+
+def test_a_senha_do_dono_e_a_do_usuario_restrito_sao_sorteadas_e_sem_caractere_especial():
+    assert 'resource "random_password" "dono_compras_piloto"' in BANCO_TF
+    bloco = FUNCOES_TF.split('resource "random_password" "app_compras_piloto"')[1].split("}")[0]
+    assert "special = false" in bloco and "length  = 32" in bloco
+
+
+def test_o_workflow_monta_o_zip_do_piloto_antes_do_init_e_do_plano():
+    fluxo = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    montagem = fluxo.index("montar_pacote_lambda.sh compras")
+    assert montagem < fluxo.index("terraform plan", montagem) and montagem < fluxo.index("terraform init", montagem)
+    assert 'default     = "../../dist/contato_lambda_compras_arm64.zip"' in FUNCOES_TF
