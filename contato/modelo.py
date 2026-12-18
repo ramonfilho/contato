@@ -68,6 +68,8 @@ URL_API = "https://api.anthropic.com"
 TEMPO_MAXIMO_S = 60
 HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-5-5"
+OPUS = "claude-opus-5-5"
+FABLE = "claude-fable-5-2"
 TETO_PROVA_USD = 0.01
 TETO_PROVA_SONNET_USD = 0.10  # por chamada, no --sonnet e no --lote (a rodada de 16/11/2026 gastou US$ 0,0015 e 0,0010)
 ESPERA_LOTE_MIN = 30.0
@@ -82,6 +84,7 @@ class Tarefa:
     max_tokens: int  # o pensamento do modelo conta aqui dentro, então o limite tem folga para ele
     esforco: str  # output_config.effort: low gasta menos, e o padrão do Sonnet (high) gastaria mais que o escopo mediu
     formato: dict | None = None  # output_config.format: o esquema JSON que a resposta segue, quando a tarefa tem um
+    tipo: str | None = None  # leitura, redacao ou conferencia: o piloto grava em chamada_de_ia e separa o custo por ele
 
 
 # O veredito do juiz (tarefa julgar). Os critérios que o modelo confere são os da decisão de 05/11/2026 (escopo da tarefa
@@ -271,11 +274,50 @@ def _config(instancia: config.Config | str) -> config.Config:
     return instancia if isinstance(instancia, config.Config) else config.carregar(instancia)
 
 
-def _tarefa(nome: str) -> Tarefa:
+TIPOS_DE_TAREFA = ("leitura", "redacao", "conferencia")
+CAMPOS_DA_TAREFA_NA_CONFIG = {"modelo", "lote", "max_tokens", "esforco", "tipo"}
+
+
+def tarefas_da_instancia(cfg: config.Config) -> dict[str, Tarefa]:
+    """As tarefas do código mais as da configuração da instância, na seção [modelo.tarefas.<nome>].
+
+    Entrada: o TOML da instância, por exemplo [modelo.tarefas.ler_plano] com modelo, max_tokens, esforco, tipo e lote.
+    Processamento: a tarefa que já existe no código recebe só os campos escritos (troca o modelo e mantém o resto), e a
+    tarefa nova precisa de modelo, max_tokens, esforco e tipo. O modelo precisa ter preço em precos_modelo.json.
+    Saída: o dicionário nome -> Tarefa que chamar e coletar_lote usam. Sem a seção, é o TAREFAS do código."""
+    escritas = cfg.dados.get("modelo", {}).get("tarefas", {})
+    tarefas = dict(TAREFAS)
+    precos = carregar_precos()["modelos"]
+    for nome, campos in escritas.items():
+        fora = set(campos) - CAMPOS_DA_TAREFA_NA_CONFIG
+        if fora:
+            raise ModeloErro(f"{cfg.instancia}: tarefa {nome}: campos fora da regra {sorted(fora)}")
+        if nome in tarefas:
+            nova = dataclasses.replace(tarefas[nome], **campos)
+        else:
+            falta = {"modelo", "max_tokens", "esforco", "tipo"} - set(campos)
+            if falta:
+                raise ModeloErro(f"{cfg.instancia}: tarefa nova {nome}: faltam {sorted(falta)}")
+            nova = Tarefa(campos["modelo"], bool(campos.get("lote", False)), campos["max_tokens"], campos["esforco"], tipo=campos["tipo"])
+        if nova.modelo not in precos:
+            raise ModeloSemPreco(f"{cfg.instancia}: tarefa {nome}: o modelo {nova.modelo} nao esta em precos_modelo.json")
+        if nova.tipo is not None and nova.tipo not in TIPOS_DE_TAREFA:
+            raise ModeloErro(f"{cfg.instancia}: tarefa {nome}: tipo fora de {list(TIPOS_DE_TAREFA)}")
+        tarefas[nome] = nova
+    return tarefas
+
+
+def tipos_das_tarefas(cfg: config.Config) -> dict[str, str]:
+    """O tipo (leitura, redacao ou conferencia) de cada tarefa que tem um, para contato/chamadas_de_ia.RegistroDoPiloto."""
+    return {nome: t.tipo for nome, t in tarefas_da_instancia(cfg).items() if t.tipo is not None}
+
+
+def _tarefa(nome: str, cfg: config.Config | None = None) -> Tarefa:
+    tarefas = TAREFAS if cfg is None else tarefas_da_instancia(cfg)
     try:
-        return TAREFAS[nome]
+        return tarefas[nome]
     except KeyError as erro:
-        raise TarefaDesconhecida(f"tarefa {nome!r} fora de {sorted(TAREFAS)}") from erro
+        raise TarefaDesconhecida(f"tarefa {nome!r} fora de {sorted(tarefas)}") from erro
 
 
 def _cliente(cfg: config.Config, *, chave: str | None = None, **opcoes: Any) -> anthropic.Anthropic:
@@ -331,10 +373,10 @@ def _conferir_portoes(cfg: config.Config, tarefa: str, reg: registro_runs.Regist
         raise LimiteBarrou(motivo)
 
 
-def _parametros(tarefa: str, entrada: str, bloco_fixo: str | None) -> dict:
+def _parametros(tarefa: str, entrada: str, bloco_fixo: str | None, definicao: Tarefa | None = None) -> dict:
     """O pedido à Messages API. O lote pede o cache de 1 hora, porque a documentação avisa que ele pode passar de
     5 minutos."""
-    definicao = _tarefa(tarefa)
+    definicao = definicao or _tarefa(tarefa)
     saida: dict[str, Any] = {"effort": definicao.esforco}
     if definicao.formato is not None:
         saida["format"] = {"type": "json_schema", "schema": definicao.formato}
@@ -400,7 +442,7 @@ def chamar(
     devolve LoteSubmetido, e o custo só existe depois, em coletar_lote. Dentro de um job, passe o run_id dele. Na
     Lambda porta, passe o registro pela Lambda banco."""
     cfg = _config(instancia)
-    definicao = _tarefa(tarefa)
+    definicao = _tarefa(tarefa, cfg)
     if definicao.lote != isinstance(entrada, dict):
         raise TypeError(f"a tarefa {tarefa} recebe {'{custom_id: texto}' if definicao.lote else 'um texto'}")
     with _registro(cfg, con, registro) as conexao:
@@ -409,7 +451,7 @@ def chamar(
         api = cliente if cliente is not None else _cliente(cfg)
         if definicao.lote:
             pedidos = [
-                {"custom_id": chave, "params": _parametros(tarefa, texto, bloco_fixo)} for chave, texto in entrada.items()
+                {"custom_id": chave, "params": _parametros(tarefa, texto, bloco_fixo, definicao)} for chave, texto in entrada.items()
             ]
             lote = api.messages.batches.create(requests=pedidos)
             return LoteSubmetido(lote.id, tarefa, definicao.modelo, len(pedidos))
@@ -428,7 +470,7 @@ def _chamada_normal(
     inicio = db.agora_iso()
     novo = None if run_id is not None else registro_runs.novo_run_id()
     try:
-        mensagem = api.messages.create(**_parametros(tarefa, entrada, bloco_fixo))
+        mensagem = api.messages.create(**_parametros(tarefa, entrada, bloco_fixo, definicao))
     except anthropic.APIError as erro:
         if run_id is None:  # dentro de um job, o molde grava o traceback na linha dele
             try:
@@ -481,7 +523,7 @@ def coletar_lote(
     """None enquanto o lote roda. Quando ele termina, soma os tokens de cada resposta com o desconto do lote e grava
     uma linha em historico_de_execucao_dos_programas_com_custo_e_erro. Chame uma vez por lote terminado, porque cada coleta grava o custo de novo."""
     cfg = _config(instancia)
-    definicao = _tarefa(tarefa)
+    definicao = _tarefa(tarefa, cfg)
     with _registro(cfg, con, registro) as conexao:
         conexao.ping()
         api = cliente if cliente is not None else _cliente(cfg)
