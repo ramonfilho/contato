@@ -8,6 +8,7 @@ Saída: texto HTML. Tudo o que vem de fora passa por `_e`.
 """
 from __future__ import annotations
 
+import datetime as dt_
 import html
 from decimal import Decimal
 from typing import Any
@@ -17,7 +18,7 @@ from contato import tela_exemplo as ex
 
 VERSAO_ESTATICA = "1"
 SISTEMAS_PRONTOS = {"plano-anual": "Plano anual"}
-CUSTO_IA = "custo-ia"  # só para o perfil central; não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
+CUSTO_IA = "custo-ia"  # só para o usuário com ve_custo (a Bring Data); não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
 CORRENTE = ' aria-current="page"'
 SITUACAO_ROTULO = {k: v[0] for k, v in ex.SITUACOES.items()}
 
@@ -100,7 +101,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         f'<li><a href="{_e(base)}/{_e(s["slug"])}"{CORRENTE if s["slug"] == ativo else ""}>{icone("list")}'
         f'<span>{_e(SISTEMAS_PRONTOS[s["slug"]])}</span></a></li>'
         for s in c["sistemas"] if s["slug"] in SISTEMAS_PRONTOS)
-    if central:
+    if u.get("ve_custo") is True:
         itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
     trilha = ""
     if migalhas:
@@ -391,7 +392,7 @@ def reais_com_casas(valor: Decimal, casas: int = 2) -> str:
 
 
 def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: list, pagina_itens: list, total: dict,
-                    por_tipo: list, cambio: Decimal, sem_registro: bool) -> str:
+                    por_tipo: list, cotacoes: dict, sem_registro: bool) -> str:
     """Relatório de custo de IA (só o perfil central): por passo, documento, tipo (leitura ou redação) e modelo.
     `linhas` já vêm somadas por passo, documento, tipo e modelo, e o total é a soma delas."""
     def op(valores: list[str], rotulo=lambda v: v) -> list[tuple[str, str]]:
@@ -433,7 +434,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
                          f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
              f'<section class="resumos" aria-label="Total do período">{cartoes}</section>\n'
-             f'<p class="sub">Dólar a R$ {_e(f"{cambio:.2f}".replace(".", ","))}. Chamada que falhou entra com custo zero.</p>\n'
+             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} Chamada que falhou entra com custo zero.</p>\n'
              f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
     return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
@@ -450,6 +451,20 @@ def rotulo_do_passo(passo: str) -> str:
     """O nome do passo como gente lê: ler_plano vira "Ler plano"."""
     texto = passo.replace("_", " ")
     return texto[:1].upper() + texto[1:]
+
+
+def nota_do_dolar(cotacoes: dict) -> str:
+    """Diz de onde vem o dólar: a PTAX de venda do Banco Central do dia de cada chamada, e os dias em que valeu outra data."""
+    texto = "Dólar pela cotação de venda (PTAX) do Banco Central no dia de cada chamada."
+    diferentes = [(d, c) for d, c in sorted(cotacoes.items()) if c["publicada"] is not None and c["publicada"] != d]
+    if diferentes:
+        texto += " Sem cotação publicada em " + ", ".join(
+            f"{data_br(dt_.date.fromisoformat(d))} (valeu a de {data_br(dt_.date.fromisoformat(c['publicada']))})" for d, c in diferentes[:6]) + (
+            " e outros dias." if len(diferentes) > 6 else ".")
+    sem = [d for d, c in sorted(cotacoes.items()) if c["publicada"] is None]
+    if sem:
+        texto += f" Sem nenhuma cotação disponível em {len(sem)} dia(s): valeu o dólar fixo de R$ 5,40."
+    return texto
 
 
 def consulta_custo(p: dict, **troca) -> str:

@@ -160,6 +160,10 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
         f"SELECT passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, {soma} FROM chamada_de_ia {filtro} "
         f"GROUP BY passo, COALESCE(documento, '{SEM_DOCUMENTO}'), tipo, modelo "
         f"ORDER BY SUM(custo_usd) DESC, passo, 2, tipo, modelo", filtrados)
+    saida["por_linha_dia"] = linhas(  # o custo de cada linha em cada dia: a tela multiplica pelo dólar do dia (contato/cotacao_dolar.py)
+        f"SELECT substr(inicio, 1, 10) AS dia, passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, "
+        f"COALESCE(SUM(custo_usd), 0) AS custo_usd FROM chamada_de_ia {filtro} "
+        f"GROUP BY substr(inicio, 1, 10), passo, COALESCE(documento, '{SEM_DOCUMENTO}'), tipo, modelo ORDER BY 1, passo, 3, tipo, modelo", filtrados)
     saida["opcoes"] = {
         "passos": [l["passo"] for l in linhas(f"SELECT DISTINCT passo FROM chamada_de_ia {base} ORDER BY passo", parametros)],
         "tipos": [l["tipo"] for l in linhas(f"SELECT DISTINCT tipo FROM chamada_de_ia {base} ORDER BY tipo", parametros)],

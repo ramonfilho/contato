@@ -24,9 +24,11 @@ def con(novo_banco_url):
     conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)  # a migração 0004 traz o cadastro
     acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
     acesso.criar_usuario(conexao, prefeitura="contagem", email="central@teste.invalid", nome="Central de teste",
-                         papel="central", senha_clara=CHAVE_CENTRAL)
+                         papel="central", senha_clara=CHAVE_CENTRAL, ve_custo=True)
     acesso.criar_usuario(conexao, prefeitura="contagem", email="saude@teste.invalid", nome="Saude de teste",
                          papel="secretaria", secretaria="saude", senha_clara=CHAVE_SAUDE)
+    acesso.criar_usuario(conexao, prefeitura="contagem", email="prefeitura@teste.invalid", nome="Central da prefeitura",
+                         papel="central", senha_clara=CHAVE_CENTRAL)
     for secretaria in ("saude", "educacao"):
         acesso.registrar_processo(conexao, sistema="plano-anual", secretaria=secretaria, referencia=f"{secretaria}-1",
                                   titulo=f"Item da {secretaria}")

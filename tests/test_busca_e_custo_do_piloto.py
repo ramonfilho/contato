@@ -12,6 +12,8 @@ from contato import busca_do_piloto, chamadas_de_ia, db
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 
+PTAX_REAL = tela.cotacao_dolar.buscar_ptax  # o conftest troca a função do módulo por uma que falha, e este teste precisa da verdadeira
+
 BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
 CHAVE_CENTRAL = "central-teste-0001"
@@ -60,9 +62,11 @@ def con(novo_banco_url):
     conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
     acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
     acesso.criar_usuario(conexao, prefeitura="contagem", email="central@teste.invalid", nome="Central de teste", papel="central",
-                         senha_clara=CHAVE_CENTRAL)
+                         senha_clara=CHAVE_CENTRAL, ve_custo=True)
     acesso.criar_usuario(conexao, prefeitura="contagem", email="saude@teste.invalid", nome="Saude de teste", papel="secretaria",
                          secretaria="saude", senha_clara=CHAVE_SAUDE)
+    acesso.criar_usuario(conexao, prefeitura="contagem", email="prefeitura@teste.invalid", nome="Central da prefeitura",
+                         papel="central", senha_clara=CHAVE_CENTRAL)
     with db.escrever(conexao):
         conexao.execute(
             "INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) "
@@ -157,7 +161,7 @@ def test_curinga_e_texto_curto_nao_viram_busca_ampla(con):
         with pytest.raises(busca_do_piloto.TermoInvalido):
             busca_do_piloto.buscar(con, central, ruim)
     assert [g["total"] for g in busca_do_piloto.buscar(con, central, "'; DROP TABLE usuario; --")["grupos"]] == [0, 0, 0]
-    assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 2
+    assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 3
 
 
 def test_o_limite_por_grupo_mostra_o_total_real(con):
@@ -280,3 +284,111 @@ def test_celula_do_relatorio_nao_vira_formula(con, fonte):
     _chamada(con, "redator", "=1+1", "redacao", "modelo-caro", 0.01)
     central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     assert "'=1+1" in tela.tratar(_pedido("/custo-ia/exportar", central), fonte, SEGREDO, BASE)["body"]
+
+
+# Custo só da Bring Data (18/12/2026): a permissão ve_custo, e só ela, abre a página.
+
+def test_central_da_prefeitura_sem_a_permissao_nao_ve_o_link_nem_abre_o_endereco(fonte):
+    sem_permissao = {"central da prefeitura": _sessao(fonte, "prefeitura@teste.invalid", CHAVE_CENTRAL),
+                     "secretaria": _sessao(fonte, "saude@teste.invalid", CHAVE_SAUDE)}
+    for quem, sessao in sem_permissao.items():
+        for rota in ("/custo-ia", "/custo-ia/exportar", "/custo-ia/outra"):
+            assert tela.tratar(_pedido(rota, sessao), fonte, SEGREDO, BASE)["statusCode"] == 404, (quem, rota)
+        for pagina in ("/", "/plano-anual", "/busca"):
+            corpo = tela.tratar(_pedido(pagina, sessao), fonte, SEGREDO, BASE)["body"]
+            assert "custo-ia" not in corpo and "Custo de IA" not in corpo, (quem, pagina)
+    com_permissao = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    assert "custo-ia" in tela.tratar(_pedido("/", com_permissao), fonte, SEGREDO, BASE)["body"]
+
+
+def test_a_permissao_do_custo_so_existe_para_o_central_e_o_banco_tambem_recusa(con):
+    with pytest.raises(acesso.CadastroInvalido, match="central"):
+        acesso.criar_usuario(con, prefeitura="contagem", email="x@teste.invalid", nome="X", papel="secretaria", secretaria="saude",
+                             senha_clara=CHAVE_SAUDE, ve_custo=True)
+    import psycopg
+    with pytest.raises(psycopg.errors.CheckViolation), db.escrever(con):
+        con.execute("UPDATE usuario SET ve_custo = true WHERE email = 'saude@teste.invalid'")
+    assert acesso.cascata(con, _id(con, "prefeitura@teste.invalid"))["usuario"]["ve_custo"] is False
+    assert acesso.cascata(con, _id(con, "central@teste.invalid"))["usuario"]["ve_custo"] is True
+
+
+def test_redefinir_sem_a_permissao_desliga_o_custo(con):
+    acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara=CHAVE_CENTRAL)
+    assert acesso.cascata(con, _id(con, "central@teste.invalid"))["usuario"]["ve_custo"] is False
+
+
+# O dólar do relatório: PTAX de venda do Banco Central do dia da chamada.
+
+def _cotacoes(valores):
+    """Um buscador de teste: {data: valor}. Data fora do mapa é dia sem publicação. Guarda quais datas foram pedidas."""
+    pedidos = []
+
+    def buscar(dia):
+        pedidos.append(dia.isoformat())
+        v = valores.get(dia.isoformat())
+        return None if v is None else Decimal(v)
+    buscar.pedidos = pedidos
+    return buscar
+
+
+def test_o_relatorio_converte_cada_dia_pela_ptax_do_proprio_dia_e_grava_a_cotacao(con, fonte):
+    _chamada(con, "redator", "doc-sabado", "redacao", "modelo-caro", 2.0)
+    with db.escrever(con):
+        con.execute("UPDATE chamada_de_ia SET inicio = '2026-12-11T10:00:00-03:00' WHERE documento IS NOT DISTINCT FROM 'plano-2026'")
+        con.execute("UPDATE chamada_de_ia SET inicio = '2026-12-12T10:00:00-03:00' WHERE documento = 'doc-sabado'")  # sábado
+        con.execute("UPDATE chamada_de_ia SET inicio = '2026-12-14T10:00:00-03:00' WHERE documento IS DISTINCT FROM 'plano-2026' AND documento "
+                    "IS DISTINCT FROM 'doc-sabado' AND passo <> 'simulacao_de_prova'")
+    buscar = _cotacoes({"2026-12-11": "5.00", "2026-12-14": "6.00"})
+    relatorio = fonte.custo({})
+    cotacoes = tela.cotacoes_do_relatorio(fonte, relatorio, buscar, hoje=tela.date(2026, 12, 18))
+    assert cotacoes["2026-12-11"]["venda"] == Decimal("5.00") and cotacoes["2026-12-14"]["venda"] == Decimal("6.00")
+    assert cotacoes["2026-12-12"] == {"venda": Decimal("5.00"), "publicada": "2026-12-11", "origem": "banco_central"}  # sábado: vale a sexta
+    linhas, total, _ = tela.linhas_do_custo(relatorio, cotacoes)
+    assert total["usd"] == Decimal("3.7700")  # 0,02 + 2,0 + 1,5 + 0,25
+    assert total["brl"] == Decimal("0.0200") * 5 + Decimal("2.0") * 5 + Decimal("1.75") * 6  # = 20,6000
+    gravadas = {g["data_pedida"]: g for g in fonte.cotacoes_gravadas()}
+    assert gravadas["2026-12-12"]["data_publicada"] == "2026-12-11" and Decimal(gravadas["2026-12-14"]["venda"]) == Decimal("6.0000")
+    # segunda visita: tudo gravado, nada é buscado de novo
+    de_novo = _cotacoes({})
+    assert tela.cotacoes_do_relatorio(fonte, relatorio, de_novo, hoje=tela.date(2026, 12, 18))["2026-12-12"]["venda"] == Decimal("5.00")
+    assert de_novo.pedidos == []
+
+
+def test_falha_da_consulta_usa_a_ultima_cotacao_gravada_e_diz_a_data_dela(con, fonte):
+    fonte.gravar_cotacoes([{"data_pedida": "2026-12-10", "data_publicada": "2026-12-10", "venda": "5.1234"}])
+    with db.escrever(con):
+        con.execute("UPDATE chamada_de_ia SET inicio = '2026-12-16T09:00:00-03:00'")
+    relatorio = fonte.custo({})
+    cotacoes = tela.cotacoes_do_relatorio(fonte, relatorio, tela.cotacao_dolar.buscar_ptax, hoje=tela.date(2026, 12, 18))  # a do conftest falha
+    assert cotacoes["2026-12-16"] == {"venda": Decimal("5.1234"), "publicada": "2026-12-10", "origem": "ultima_gravada"}
+    assert fonte.cotacoes_gravadas()[-1]["data_pedida"] == "2026-12-10"  # a falha não grava nada
+    central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    corpo = tela.tratar(_pedido("/custo-ia", central), fonte, SEGREDO, BASE, buscar_cotacao=tela.cotacao_dolar.buscar_ptax)["body"]
+    assert "PTAX" in corpo and "10/12/2026" in corpo
+
+
+def test_hoje_util_sem_cotacao_publicada_ainda_nao_e_gravado_e_sem_nada_vale_o_dolar_de_reserva():
+    quinta = "2026-12-17"
+    cotacoes, novas = tela.cotacao_dolar.cotacoes_dos_dias([quinta], [], tela.date(2026, 12, 17), _cotacoes({"2026-12-16": "5.50"}))
+    assert cotacoes[quinta]["publicada"] == "2026-12-16" and novas == []  # as 13h ainda não saiu a de hoje: busca de novo depois
+    cotacoes, novas = tela.cotacao_dolar.cotacoes_dos_dias([quinta], [], tela.date(2026, 12, 18), _cotacoes({"2026-12-16": "5.50"}))
+    assert novas == [{"data_pedida": quinta, "data_publicada": "2026-12-16", "venda": "5.50"}]
+    cotacoes, novas = tela.cotacao_dolar.cotacoes_dos_dias([quinta], [], tela.date(2026, 12, 18), _cotacoes({}))
+    assert cotacoes[quinta]["origem"] == "reserva" and cotacoes[quinta]["venda"] == Decimal("5.40") and novas == []
+
+
+def test_a_resposta_do_banco_central_e_lida_do_json_oficial(monkeypatch):
+    import datetime as dt
+    import io
+    import json
+    pedidos = []
+
+    def abrir(url, timeout):
+        pedidos.append((url, timeout))
+        return io.BytesIO(json.dumps({"value": [{"cotacaoVenda": 5.4321, "dataHoraCotacao": "2026-12-17 13:11:00.0"}]}).encode())
+
+    monkeypatch.setattr(tela.cotacao_dolar.urllib.request, "urlopen", abrir)
+    assert PTAX_REAL(dt.date(2026, 12, 17)) == Decimal("5.4321")
+    assert pedidos[0][0].startswith("https://olinda.bcb.gov.br/") and "12-17-2026" in pedidos[0][0] and pedidos[0][1] == 6
+    monkeypatch.setattr(tela.cotacao_dolar.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b'{"value": []}'))
+    assert PTAX_REAL(dt.date(2026, 12, 12)) is None  # sábado: o Banco Central não publica

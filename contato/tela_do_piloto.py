@@ -20,7 +20,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
-  GET  /custo-ia          o relatório de custo de IA do setor central (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
+  GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
 O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
 das prefeituras acrescenta ao repassar o caminho. Sem o cabeçalho, ou com a variável vazia, responde 403.
@@ -39,13 +39,13 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
-from contato import chamadas_de_ia, nuvem
+from contato import chamadas_de_ia, cotacao_dolar, nuvem
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 
@@ -73,7 +73,7 @@ ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css
              "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
 LIMITE_DA_BUSCA = 25
-CAMBIO_REAIS_POR_DOLAR = Decimal("5.40")  # o mesmo dólar das contas do repositório (O_QUE_EXISTE.md, custo de uma dúvida)
+FUSO_DO_BRASIL = timezone(timedelta(hours=-3))
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
 
@@ -103,6 +103,13 @@ class Fonte:
     def custo(self, filtros: dict) -> dict:
         """O relatório de custo de IA (chamadas_de_ia.relatorio) com os filtros que têm valor."""
         return self._chamar("chamadas_de_ia.relatorio", {k: v for k, v in filtros.items() if v})
+
+    def cotacoes_gravadas(self) -> list[dict]:
+        return self._chamar("cotacao_dolar.ler", {})
+
+    def gravar_cotacoes(self, linhas: list[dict]) -> None:
+        if linhas:
+            self._chamar("cotacao_dolar.gravar", {"linhas": linhas})
 
 
 def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
@@ -272,12 +279,14 @@ def _quatro_casas(valor: Any) -> Decimal:
     return Decimal(str(valor)).quantize(Decimal("0.0001"), ROUND_HALF_UP)
 
 
-def linhas_do_custo(relatorio: dict) -> tuple[list[dict], dict, list[dict]]:
+def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[dict], dict, list[dict]]:
     """As linhas do relatório com o custo em US$ e em R$ (quatro casas, porque uma chamada barata custa frações de centavo), o
-    total e o custo por tipo. O total é a SOMA das linhas já arredondadas, e por isso o que está no rodapé fecha com a tabela."""
+    total e o custo por tipo. O reais de cada linha é a soma, dia a dia, do dólar do dia vezes a PTAX do dia (cotacao_dolar.py).
+    O total é a SOMA das linhas já arredondadas, e por isso o que está no rodapé fecha com a tabela."""
+    em_reais = cotacao_dolar.reais_das_linhas(relatorio["por_linha_dia"], cotacoes)
     linhas = [{"passo": l["passo"], "documento": l["documento"], "tipo": l["tipo"], "modelo": l["modelo"], "chamadas": int(l["chamadas"]),
                "falharam": int(l["falharam"]), "usd": _quatro_casas(l["custo_usd"]),
-               "brl": _quatro_casas(Decimal(str(l["custo_usd"])) * CAMBIO_REAIS_POR_DOLAR)} for l in relatorio["por_linha"]]
+               "brl": _quatro_casas(em_reais.get((l["passo"], l["documento"], l["tipo"], l["modelo"]), Decimal(0)))} for l in relatorio["por_linha"]]
     total = {"chamadas": sum(l["chamadas"] for l in linhas), "falharam": sum(l["falharam"] for l in linhas),
              "usd": sum((l["usd"] for l in linhas), Decimal(0)), "brl": sum((l["brl"] for l in linhas), Decimal(0))}
     por_tipo = []
@@ -286,6 +295,21 @@ def linhas_do_custo(relatorio: dict) -> tuple[list[dict], dict, list[dict]]:
         por_tipo.append({"tipo": t, "chamadas": sum(l["chamadas"] for l in do_tipo),
                          "usd": sum((l["usd"] for l in do_tipo), Decimal(0)), "brl": sum((l["brl"] for l in do_tipo), Decimal(0))})
     return linhas, total, por_tipo
+
+
+def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoje: date | None = None) -> dict[str, dict]:
+    """A PTAX de cada dia com chamada no relatório. Busca no Banco Central só o dia que ainda não está gravado, e grava o que achou."""
+    dias = [l["dia"] for l in relatorio["por_linha_dia"]]
+    if not dias:
+        return {}
+    gravadas = fonte.cotacoes_gravadas()
+    cotacoes, novas = cotacao_dolar.cotacoes_dos_dias(dias, gravadas, hoje or datetime.now(FUSO_DO_BRASIL).date(),
+                                                      buscar or cotacao_dolar.buscar_ptax)
+    try:
+        fonte.gravar_cotacoes(novas)
+    except FonteIndisponivel:
+        pass  # a cotação já está na mão e vale para esta página. Ficou sem gravar, e a próxima visita busca de novo
+    return cotacoes
 
 
 def exportar_custo(linhas: list[dict], total: dict) -> str:
@@ -325,7 +349,8 @@ class _Plano:
         return exemplo.itens_de_exemplo(secretarias)
 
 
-def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None) -> dict:
+def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None,
+           buscar_cotacao: Any = None) -> dict:
     plano = plano or _Plano()
     metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
     caminho_pedido = str(evento.get("rawPath") or "/")
@@ -376,11 +401,12 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
             return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=None, limite=LIMITE_DA_BUSCA, curto=bool(q)))
         return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=fonte.busca(usuario_id, q), limite=LIMITE_DA_BUSCA))
     if partes[0] == visual.CUSTO_IA:
-        if not central or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
-            return nao_achou()  # quem não é do setor central recebe o mesmo 404 de página que não existe
+        if not (central and cascata["usuario"].get("ve_custo") is True) or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
+            return nao_achou()  # quem não tem a permissão ve_custo (só a Bring Data) recebe o mesmo 404 de página que não existe
         p = parametros_do_custo(consulta)
         relatorio = fonte.custo({"desde": p["de"], "ate": p["ate"], "passo": p["passo"], "tipo": p["tipo"], "modelo": p["modelo"]})
-        linhas, total, por_tipo = linhas_do_custo(relatorio)
+        cotacoes = cotacoes_do_relatorio(fonte, relatorio, buscar_cotacao)
+        linhas, total, por_tipo = linhas_do_custo(relatorio, cotacoes)
         if len(partes) == 2:
             return _resposta(200, exportar_custo(linhas, total), extra={"content-type": "text/csv; charset=utf-8",
                              "content-disposition": 'attachment; filename="custo-de-ia.csv"'})
@@ -390,7 +416,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         filtrado = any(p[k] for k in ("de", "ate", "passo", "tipo", "modelo"))
         return _resposta(200, visual.pagina_custo_ia(
             base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA],
-            total=total, por_tipo=por_tipo, cambio=CAMBIO_REAIS_POR_DOLAR, sem_registro=not linhas and not filtrado))
+            total=total, por_tipo=por_tipo, cotacoes=cotacoes, sem_registro=not linhas and not filtrado))
     if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:

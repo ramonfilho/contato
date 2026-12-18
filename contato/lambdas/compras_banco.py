@@ -49,12 +49,12 @@ from collections.abc import Callable
 
 import datetime as dt
 
-from contato import acesso_do_piloto, banco_do_piloto, busca_do_piloto, chamadas_de_ia, compras_contratos, config, db, secretaria_do_plano
+from contato import acesso_do_piloto, banco_do_piloto, busca_do_piloto, chamadas_de_ia, compras_contratos, config, cotacao_dolar, db, secretaria_do_plano
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
@@ -245,6 +245,16 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("chamadas_de_ia.relatorio recebe so desde, ate, passo, tipo e modelo, todos opcionais")
         return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"),
                                         argumentos.get("tipo"), argumentos.get("modelo"))
+    if op == "cotacao_dolar.ler":
+        _sem_argumentos(op, argumentos)
+        return cotacao_dolar.ler_gravadas(con)
+    if op == "cotacao_dolar.gravar":
+        if set(argumentos) != {"linhas"} or not isinstance(argumentos["linhas"], list) or len(argumentos["linhas"]) > 400:
+            raise EventoInvalido("cotacao_dolar.gravar recebe so linhas, uma lista de ate 400")
+        try:
+            return {"entraram": cotacao_dolar.gravar(con, argumentos["linhas"])}
+        except (ValueError, TypeError, KeyError, ArithmeticError) as erro:
+            raise EventoInvalido(f"cotacao_dolar.gravar: linha fora do formato ({type(erro).__name__})") from None
     if op == "acesso.entrar":
         if set(argumentos) != {"email", "chave"}:
             raise EventoInvalido("acesso.entrar recebe so email e chave")
