@@ -73,6 +73,26 @@ def montar_url(rota: str, dia: str, modalidade: int, pagina: int, uf: str | None
     return BASE + rota + "?" + urllib.parse.urlencode(parametros)
 
 
+BASE_PCA = "https://pncp.gov.br/api/consulta/v1/pca/atualizacao"
+TAMANHO_PAGINA_PCA = 500
+# A consulta do plano anual recusa janela de mais de 365 dias (HTTP 422, medido em 18/12/2026).
+JANELA_MAXIMA_DIAS = 365
+
+
+def montar_url_pca(cnpj: str, inicio: str, fim: str, pagina: int, tamanho: int = TAMANHO_PAGINA_PCA) -> str:
+    """O endereço do plano anual de um órgão pela data de atualização (AAAAMMDD), em itens por página."""
+    return BASE_PCA + "?" + urllib.parse.urlencode(
+        {"dataInicio": inicio, "dataFim": fim, "cnpj": cnpj, "pagina": pagina, "tamanhoPagina": tamanho})
+
+
+def montar_url_compras_do_orgao(cnpj: str, inicio: str, fim: str, modalidade: int, pagina: int,
+                                tamanho: int = TAMANHO_PAGINA) -> str:
+    """O endereço das compras que um órgão publicou entre duas datas (AAAAMMDD), de uma modalidade."""
+    return BASE + "publicacao?" + urllib.parse.urlencode(
+        {"dataInicial": inicio, "dataFinal": fim, "codigoModalidadeContratacao": modalidade, "cnpj": cnpj,
+         "pagina": pagina, "tamanhoPagina": tamanho})
+
+
 def buscar_http(url: str, limite_s: float = 30.0) -> tuple[int, bytes]:
     """Um GET. Devolve o código HTTP e o corpo, e o erro HTTP vira código em vez de exceção."""
     pedido = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
@@ -120,6 +140,12 @@ class Cliente:
 
     def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None) -> Pagina:
         url = montar_url(rota, dia, modalidade, numero, uf)
+        return self.ler_url(url, numero, f"{rota} dia {dia} modalidade {modalidade} pagina {numero}")
+
+    def ler_url(self, url: str, numero: int, rotulo: str) -> Pagina:
+        """O mesmo GET com intervalo, novas tentativas e página vazia em 204, para qualquer endereço de consulta do PNCP.
+
+        O rotulo diz o que se lia e entra na mensagem do FonteFora, sem a URL."""
         motivo = "sem tentativa"
         for tentativa in range(self._tentativas):
             if tentativa:
@@ -145,4 +171,4 @@ class Cliente:
             motivo = f"HTTP {codigo}"
             if codigo != 429 and codigo < 500:
                 break  # 400, 404 e 422 não mudam com outra tentativa
-        raise FonteFora(f"PNCP {rota} dia {dia} modalidade {modalidade} pagina {numero}: {motivo}")
+        raise FonteFora(f"PNCP {rotulo}: {motivo}")

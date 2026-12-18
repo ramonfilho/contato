@@ -558,6 +558,20 @@ na seção "A fonte fechada".
 | A prova | Segue um contrato do arquivo do Mac até a lista alvo, em cinco elos, sem gravar nada: o arquivo no S3 com o tamanho e o hash do Mac, a rodada da nuvem que terminou aquela data no histórico de execução, o contrato na `publicacao` igual ao do arquivo, o contrato explicando a situação do órgão, e o órgão na lista alvo com o produto. Ela para no primeiro elo que falta e diz qual é. | `python -m contato.prova_de_fonte_fechada --fonte <fonte> --pasta <pasta>`, em `contato/prova_de_fonte_fechada.py` |
 | Os testes | Nenhum fala com a nuvem. Eles cobrem o envio interrompido, o envio repetido, o arquivo que muda no caminho, o manifesto incompleto, a carga que grava só o contrato novo ou diferente, a que parou no meio e continua, duas rodadas ao mesmo tempo, a visita atrasada com um e-mail só, o `carga.json` de cada pasta, o e-mail da carga que falhou ou atrasou, um por pasta e por caso, o passo dos aditivos na noite sem pasta nova, a fonte que falha sem parar a outra, a prova parando em cada elo, e uma segunda fonte fechada inventada que percorre o mesmo caminho. | `tests/test_fonte_fechada.py`, `tests/test_envio_de_fonte_fechada.py`, `tests/test_carga_fonte_fechada.py`, `tests/test_prova_de_fonte_fechada.py` e `tests/fonte_fechada_apoio.py` |
 
+### 1.11 O plano anual e as compras de um órgão, para o piloto de compras (18/12/2026)
+
+Passos 9, 10 e 11 de `passos_base_e_sistema1_2026-12-18.md` (arquivo do escritório). O órgão é dado: o leitor recebe o CNPJ,
+e nenhum programa traz o nome de uma cidade. Nada daqui foi publicado nem provado na nuvem em 18/12/2026, porque o banco do
+piloto e a ligação dele às funções da nuvem (passo 2) ainda não existem.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O leitor do plano anual | Lê o plano anual de contratações de um órgão pela consulta `pca/atualizacao` do Portal, uma janela por ano-calendário (a consulta recusa mais de 365 dias), junta os itens que passam de uma página para a outra pelo par plano e número do item, e recusa a leitura quando a soma dos itens não é o total que o Portal disse ter. Medido em 18/12/2026: o plano de 2026 de Contagem tem 580 itens e R$ 1.643.502.889,79, e 427 deles vêm sem a secretaria que pediu. Não lê PDF: o caminho do Haiku depende da gravação das chamadas de IA (passo 3). | `contato/plano_anual.py`, `carga_mapa/pncp.py` (`montar_url_pca` e `Cliente.ler_url`) |
+| O leitor das compras de um órgão | Lê as compras que um órgão publicou entre duas datas (no máximo 365 dias), uma modalidade por vez (as 13), com a mesma linha da captação mais ano, número e endereço da compra no Portal. A resposta por CNPJ levou 55 s numa página de 50, então o cliente é o da lista de contratos. | `contato/compras_do_orgao.py`, `carga_mapa/pncp.py` (`montar_url_compras_do_orgao`) |
+| O esquema e a gravação | Cinco tabelas para o banco do piloto (plano, item, histórico de mudança, compra e conferência da leitura). A gravação compara cada plano com o que o banco tinha e escreve cada item novo, alterado ou retirado no histórico, e a segunda leitura sem mudança grava 0 linhas. O arquivo SQL ainda não é migração: a pasta de migrações do piloto nasce no passo 2. | `contato/esquema_do_piloto/plano_anual_e_compras_do_orgao.sql`, `contato/banco_do_piloto.py` |
+| A rotina | Lê o plano do ano corrente (conferência mensal) e o do ano seguinte (o plano novo, quando sair), e as compras de 1º de janeiro até hoje. Falha do Portal sobe como exceção. O relógio e a função da nuvem que a chamam dependem do passo 2 e não existem. | `contato/rotina_do_piloto.py` |
+| Os testes | Usam respostas gravadas do Portal em 18/12/2026 (580 itens do plano de 2026 em duas páginas, o plano de 2025 e 50 compras de pregão eletrônico, em gzip), o Postgres de teste e nenhuma rede. | `tests/test_plano_anual_e_compras_do_orgao.py` e `tests/fixtures/portal_orgao/` |
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
