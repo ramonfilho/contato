@@ -106,22 +106,41 @@ def _dia(campo: str, valor: Any) -> str | None:
 
 
 AGRUPAMENTOS = {"tipo": "tipo", "modelo": "modelo", "passo": "passo"}
+SEM_DOCUMENTO = "(sem documento)"
 
 
-def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None) -> dict:
+def _filtro_de_texto(campo: str, valor: Any, permitidos: tuple[str, ...] | None = None) -> str | None:
+    if valor is None or valor == "":
+        return None
+    if not isinstance(valor, str) or len(valor) > 100 or (permitidos is not None and valor not in permitidos):
+        raise PedidoInvalido(f"{campo} fora da lista" if permitidos is not None else f"{campo} tem de ser um texto de ate 100 caracteres")
+    return valor
+
+
+def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None, passo: str | None = None,
+              tipo: str | None = None, modelo: str | None = None) -> dict:
     """O relatório de custo: quanto custou a leitura e a redação, quantas chamadas foram feitas e em que modelo.
 
-    Entrada: um intervalo de dias opcional (AAAA-MM-DD, os dois extremos incluídos).
-    Saída: {"total": {...}, "por_tipo": [...], "por_modelo": [...], "por_passo": [...]}, cada linha com chamadas, as que
-    falharam, os tokens e o custo em dólares, da mais cara para a mais barata. Chamada que falhou entra com custo zero."""
+    Entrada: um intervalo de dias opcional (AAAA-MM-DD, os dois extremos incluídos) e, também opcionais, o passo, o tipo
+    (leitura, redacao ou conferencia) e o modelo. Linha de simulação (passo "simulacao_...") nunca entra.
+    Saída: {"total": {...}, "por_tipo": [...], "por_modelo": [...], "por_passo": [...], "por_linha": [...]}, cada linha com
+    chamadas, as que falharam, os tokens e o custo em dólares, da mais cara para a mais barata. "por_linha" tem uma linha por
+    passo, documento, tipo e modelo (documento vazio vira "(sem documento)"), e a soma das linhas é o total. Chamada que
+    falhou entra com custo zero. "opcoes" traz os passos, tipos e modelos que existem no período, para os filtros da tela."""
     desde, ate = _dia("desde", desde), _dia("ate", ate)
-    filtro, parametros = "WHERE " + SEM_SIMULACAO, []
+    passo, tipo, modelo = (_filtro_de_texto("passo", passo), _filtro_de_texto("tipo", tipo, TIPOS), _filtro_de_texto("modelo", modelo))
+    base, parametros = "WHERE " + SEM_SIMULACAO, []
     if desde is not None:
-        filtro += " AND substr(inicio, 1, 10) >= %s"
+        base += " AND substr(inicio, 1, 10) >= %s"
         parametros.append(desde)
     if ate is not None:
-        filtro += " AND substr(inicio, 1, 10) <= %s"
+        base += " AND substr(inicio, 1, 10) <= %s"
         parametros.append(ate)
+    filtro, filtrados = base, list(parametros)
+    for coluna, valor in (("passo", passo), ("tipo", tipo), ("modelo", modelo)):
+        if valor is not None:
+            filtro += f" AND {coluna} = %s"
+            filtrados.append(valor)
     soma = (
         "COUNT(*) AS chamadas, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, "
         "COALESCE(SUM(tokens_entrada), 0) AS tokens_entrada, COALESCE(SUM(tokens_saida), 0) AS tokens_saida, "
@@ -129,15 +148,23 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None)
         "COALESCE(SUM(custo_usd), 0) AS custo_usd"
     )
 
-    def linhas(sql: str) -> list[dict]:
-        return [dict(l) for l in con.execute(sql, parametros).fetchall()]
+    def linhas(sql: str, valores: list) -> list[dict]:
+        return [dict(l) for l in con.execute(sql, valores).fetchall()]
 
-    saida: dict[str, Any] = {"desde": desde, "ate": ate}
-    saida["total"] = linhas(f"SELECT {soma} FROM chamada_de_ia {filtro}")[0]
+    saida: dict[str, Any] = {"desde": desde, "ate": ate, "passo": passo, "tipo": tipo, "modelo": modelo}
+    saida["total"] = linhas(f"SELECT {soma} FROM chamada_de_ia {filtro}", filtrados)[0]
     for nome, coluna in AGRUPAMENTOS.items():
         saida[f"por_{nome}"] = linhas(
-            f"SELECT {coluna}, {soma} FROM chamada_de_ia {filtro} GROUP BY {coluna} ORDER BY SUM(custo_usd) DESC, {coluna}"
-        )
+            f"SELECT {coluna}, {soma} FROM chamada_de_ia {filtro} GROUP BY {coluna} ORDER BY SUM(custo_usd) DESC, {coluna}", filtrados)
+    saida["por_linha"] = linhas(
+        f"SELECT passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, {soma} FROM chamada_de_ia {filtro} "
+        f"GROUP BY passo, COALESCE(documento, '{SEM_DOCUMENTO}'), tipo, modelo "
+        f"ORDER BY SUM(custo_usd) DESC, passo, 2, tipo, modelo", filtrados)
+    saida["opcoes"] = {
+        "passos": [l["passo"] for l in linhas(f"SELECT DISTINCT passo FROM chamada_de_ia {base} ORDER BY passo", parametros)],
+        "tipos": [l["tipo"] for l in linhas(f"SELECT DISTINCT tipo FROM chamada_de_ia {base} ORDER BY tipo", parametros)],
+        "modelos": [l["modelo"] for l in linhas(f"SELECT DISTINCT modelo FROM chamada_de_ia {base} ORDER BY modelo", parametros)],
+    }
     return saida
 
 

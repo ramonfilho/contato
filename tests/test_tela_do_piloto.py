@@ -128,8 +128,8 @@ def test_detalhe_traz_a_fonte_e_a_busca_acha_pelo_objeto(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     d = tratar(fonte, "/plano-anual/1", sessao=central)["body"]
     assert "Resumo" in d and "Origem" in d and "Histórico" in d and 'rel="noopener"' in d and "Voltar ao painel" in d
-    b = consultar(fonte, "/busca", "q=medicamentos", central)["body"]
-    assert "resultado(s) em Plano anual" in b
+    # a busca lê o banco do piloto (tests/test_busca_e_custo_do_piloto.py cobre o conteúdo): num banco sem dados não acha nada
+    assert "Nada encontrado." in consultar(fonte, "/busca", "q=medicamentos", central)["body"]
     assert "Nada encontrado." in consultar(fonte, "/busca", "q=zzzz", central)["body"]
     assert tratar(fonte, "/plano-anual/abc-1", sessao=central)["statusCode"] == 404
 
@@ -155,24 +155,16 @@ def test_fonte_do_plano_fora_do_ar_mostra_o_aviso_com_tentar_de_novo(fonte):
     assert r["statusCode"] == 502 and "Tentar de novo" in r["body"] and "segredo-no-erro" not in r["body"]
 
 
-def test_custo_de_ia_so_para_o_central_com_total_igual_a_soma_e_planilha(fonte):
+def test_custo_de_ia_so_para_o_central_e_sem_chamadas_diz_que_nao_ha_registro(fonte):
+    # o relatório lê chamada_de_ia: o conteúdo, o total e a planilha estão em tests/test_busca_e_custo_do_piloto.py
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
     r = tratar(fonte, "/custo-ia", sessao=central)
-    assert r["statusCode"] == 200 and "Total do período" in r["body"] and "Exportar para planilha" in r["body"]
-    assert 'href="/prefeituras/compras/custo-ia"' in r["body"] and "graficos" not in r["body"]
+    assert r["statusCode"] == 200 and "Ainda não há chamadas de IA registradas." in r["body"] and "graficos" not in r["body"]
+    assert 'href="/prefeituras/compras/custo-ia"' in r["body"]
     for rota in ("/custo-ia", "/custo-ia/exportar"):
         assert tratar(fonte, rota, sessao=saude)["statusCode"] == 404
     assert 'href="/prefeituras/compras/custo-ia"' not in tratar(fonte, "/plano-anual", sessao=saude)["body"]
-    planilha = tratar(fonte, "/custo-ia/exportar", sessao=central)
-    assert planilha["headers"]["content-type"].startswith("text/csv")
-    linhas = planilha["body"].strip().split("\r\n")
-    chamadas = exemplo.chamadas_de_exemplo()
-    assert len(linhas) == len(chamadas) + 2
-    assert linhas[-1].split(";")[4] == f"{sum(c.usd for c in chamadas):.2f}".replace(".", ",")
-    assert linhas[-1].split(";")[5] == f"{sum(c.brl for c in chamadas):.2f}".replace(".", ",")
-    vazio = consultar(fonte, "/custo-ia", "de=2030-01-01", central)["body"]
-    assert "Nada encontrado com esses filtros." in vazio
 
 
 def test_celula_de_planilha_nao_vira_formula():

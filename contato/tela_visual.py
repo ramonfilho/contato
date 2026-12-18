@@ -341,57 +341,115 @@ def detalhe(*, base: str, cascata: dict, item, voltar: str) -> str:
                                       ("Plano anual", f"{base}/plano-anual{voltar}"), (item.objeto, None)])
 
 
-def pagina_de_busca(*, base: str, cascata: dict, q: str, achados: list, limite: int) -> str:
-    if not q:
-        area = estado_vazio("Digite o que procura.", "A busca olha o objeto, a secretaria e a situação de tudo que você pode ver.")
-    elif not achados:
-        area = estado_vazio("Nada encontrado.", f"Nenhum item bate com “{q}”.")
+def _linha_do_resultado(i: dict) -> str:
+    """Um resultado da busca: título (com link para a fonte quando há), e embaixo secretaria, valor, número e fornecedor."""
+    titulo = (f'<a class="titulo" href="{_e(i["link"])}" rel="noopener" target="_blank">{_e(i["titulo"])}{icone("external", "ic mini")}</a>'
+              if i.get("link") else f'<span class="titulo">{_e(i["titulo"])}</span>')
+    partes = [i["secretaria"] or "Sem secretaria identificada"]
+    if i.get("valor") is not None:
+        partes.append(reais(Decimal(str(i["valor"]))))
+    if i.get("numero"):
+        partes.append(("Compra " if i["tipo"] == "compra" else "Contrato " if i["tipo"] == "contrato" else "Plano ") + str(i["numero"]))
+    if i.get("fornecedor"):
+        partes.append("Fornecedor: " + i["fornecedor"])
+    extra = " · ".join(x for x in (i.get("modalidade"), i.get("situacao")) if x)
+    return (f'<li class="br-card resultado">{titulo}<p>{_e(" · ".join(partes))}</p>'
+            + (f'<p>{_e(extra)}</p>' if extra else "") + '</li>')
+
+
+def pagina_de_busca(*, base: str, cascata: dict, q: str, resultado: dict | None, limite: int, curto: bool = False) -> str:
+    """A busca geral: o que bate com o texto no plano anual, nas compras e nos contratos, em grupos, só do que a pessoa pode ver."""
+    if curto:
+        area = estado_vazio("Digite ao menos 2 letras.", "A busca olha o objeto, a secretaria, o fornecedor e o número da compra.")
+    elif resultado is None:
+        area = estado_vazio("Digite o que procura.", "A busca olha o objeto, a secretaria, o fornecedor e o número da compra de tudo que você pode ver.")
+    elif not any(g["total"] for g in resultado["grupos"]):
+        area = estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.")
     else:
-        itens = "".join(f'<li class="br-card resultado"><a class="titulo" href="{_e(base)}/plano-anual/{i.id}">{_e(i.objeto)}</a>'
-                        f'<p>{_e(i.secretaria)} · {reais(i.valor)} · previsto para {data_br(i.data_prevista)}</p>{etiqueta_situacao(i.situacao)}</li>'
-                        for i in achados[:limite])
-        mais = f'<p class="sub">Mostrando os {limite} primeiros de {numero_br(len(achados))}. Refine a busca para ver o resto.</p>' if len(achados) > limite else ""
-        area = f'<p class="sub" aria-live="polite">{numero_br(len(achados))} resultado(s) em Plano anual.</p><ul class="resultados">{itens}</ul>{mais}'
+        total = sum(g["total"] for g in resultado["grupos"])
+        area = f'<p class="sub" aria-live="polite">{numero_br(total)} resultado(s) para “{_e(q)}”.</p>'
+        for g in resultado["grupos"]:
+            if not g["total"]:
+                continue
+            mais = (f'<p class="sub">Mostrando os {limite} primeiros de {numero_br(g["total"])}. Refine a busca para ver o resto.</p>'
+                    if g["total"] > len(g["itens"]) else "")
+            area += (f'<section aria-labelledby="g-{_e(g["tipo"])}"><h2 id="g-{_e(g["tipo"])}">{_e(g["rotulo"])} ({numero_br(g["total"])})</h2>'
+                     f'<ul class="resultados">{"".join(_linha_do_resultado(i) for i in g["itens"])}</ul>{mais}</section>')
     corpo = f'<h1>Busca</h1>\n{area}'
-    return pagina_com_casca("Busca", corpo, base=base, cascata=cascata, busca=q, exemplo=True,
+    return pagina_com_casca("Busca", corpo, base=base, cascata=cascata, busca=q,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Busca", None)])
 
 
-def pagina_custo_ia(*, base: str, cascata: dict, p: dict, linhas: list, pagina_itens: list, total: dict) -> str:
-    """Relatório de custo de IA (só o perfil central): período, passo, tipo e modelo, total em R$ e US$ e a planilha."""
-    def opcoes(chave: str, valores: list[str]) -> list[tuple[str, str]]:
-        return [("", "Todos")] + [(v, v) for v in valores]
+def dolares(valor: Decimal, casas: int = 2) -> str:
+    inteiro, _, resto = f"{valor:,.{casas}f}".partition(".")
+    return f"US$ {inteiro.replace(',', '.')},{resto}" if casas else f"US$ {inteiro.replace(',', '.')}"
+
+
+def reais_com_casas(valor: Decimal, casas: int = 2) -> str:
+    inteiro, _, resto = f"{valor:,.{casas}f}".partition(".")
+    return f"R$ {inteiro.replace(',', '.')},{resto}"
+
+
+def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: list, pagina_itens: list, total: dict,
+                    por_tipo: list, cambio: Decimal, sem_registro: bool) -> str:
+    """Relatório de custo de IA (só o perfil central): por passo, documento, tipo (leitura ou redação) e modelo.
+    `linhas` já vêm somadas por passo, documento, tipo e modelo, e o total é a soma delas."""
+    def op(valores: list[str], rotulo=lambda v: v) -> list[tuple[str, str]]:
+        return [("", "Todos")] + [(v, rotulo(v)) for v in valores]
     filtros = ('<form class="filtros" method="get" action="' + _e(base) + '/custo-ia" aria-label="Filtros">'
                f'<div class="br-input"><label for="c-de">De</label><input id="c-de" name="de" type="date" value="{_e(p["de"])}"></div>'
                f'<div class="br-input"><label for="c-ate">Até</label><input id="c-ate" name="ate" type="date" value="{_e(p["ate"])}"></div>'
-               + _campo_select("c-passo", "passo", "Passo", opcoes("passo", list(ex.CUSTO_PASSOS)), p["passo"])
-               + _campo_select("c-tipo", "tipo", "Tipo", opcoes("tipo", list(ex.CUSTO_TIPOS)), p["tipo"])
-               + _campo_select("c-modelo", "modelo", "Modelo", opcoes("modelo", list(ex.CUSTO_MODELOS)), p["modelo"])
+               + _campo_select("c-passo", "passo", "Passo", op(opcoes["passos"], rotulo_do_passo), p["passo"])
+               + _campo_select("c-tipo", "tipo", "Tipo", op(opcoes["tipos"], rotulo_do_tipo), p["tipo"])
+               + _campo_select("c-modelo", "modelo", "Modelo", op(opcoes["modelos"]), p["modelo"])
                + f'<div class="acoes"><button class="br-button primary" type="submit">Filtrar</button>'
                f'<a class="br-button secondary" href="{_e(base)}/custo-ia">Limpar filtros</a></div></form>')
-    if not linhas:
+    if sem_registro:
+        area = estado_vazio("Ainda não há chamadas de IA registradas.", "Quando o sistema usar o modelo de IA, cada chamada aparece aqui.")
+        exportar = ""
+    elif not linhas:
         area = estado_vazio("Nada encontrado com esses filtros.", "Afrouxe um filtro ou volte a ver tudo.",
                             f'<a class="br-button secondary" href="{_e(base)}/custo-ia">Limpar filtros</a>')
         exportar = ""
     else:
-        corpo = "".join(f'<tr><td>{data_br(c.data)}</td><td>{_e(c.passo)}</td><td>{_e(c.tipo)}</td><td>{_e(c.modelo)}</td>'
-                        f'<td class="num">US$ {c.usd:,.2f}</td><td class="num">{reais(c.brl)}</td></tr>' for c in pagina_itens)
+        corpo = "".join(f'<tr><td>{_e(rotulo_do_passo(l["passo"]))}</td><td>{_e(l["documento"])}</td><td>{_e(rotulo_do_tipo(l["tipo"]))}</td>'
+                        f'<td>{_e(l["modelo"])}</td><td class="num">{numero_br(l["chamadas"])}</td>'
+                        f'<td class="num">{dolares(l["usd"], 4)}</td><td class="num">{reais_com_casas(l["brl"], 4)}</td></tr>' for l in pagina_itens)
         area = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela de custo de IA">'
-                '<table><caption>Chamadas de IA no período</caption><thead><tr><th scope="col">Data</th><th scope="col">Passo</th>'
-                '<th scope="col">Tipo</th><th scope="col">Modelo</th><th scope="col" class="num">Custo (US$)</th>'
+                '<table><caption>Custo de IA por passo, documento, tipo e modelo</caption><thead><tr><th scope="col">Passo</th>'
+                '<th scope="col">Documento</th><th scope="col">Tipo</th><th scope="col">Modelo</th><th scope="col" class="num">Chamadas</th>'
+                '<th scope="col" class="num">Custo (US$)</th>'
                 f'<th scope="col" class="num">Custo (R$)</th></tr></thead><tbody>{corpo}</tbody>'
-                f'<tfoot><tr><th scope="row" colspan="4">Total do período ({numero_br(len(linhas))} chamadas)</th>'
-                f'<td class="num">US$ {total["usd"]:,.2f}</td><td class="num">{reais(total["brl"])}</td></tr></tfoot></table></div></div>')
+                f'<tfoot><tr><th scope="row" colspan="4">Total do período</th><td class="num">{numero_br(total["chamadas"])}</td>'
+                f'<td class="num">{dolares(total["usd"], 4)}</td><td class="num">{reais_com_casas(total["brl"], 4)}</td></tr></tfoot></table></div></div>')
         area += paginacao_simples(len(linhas), p["pagina"], p, base, CUSTO_IA)
         exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/{CUSTO_IA}/exportar{_e(consulta_custo(p))}" '
                     f'data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas." download>{icone("download")}Exportar para planilha</a>')
+    cartoes = (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
+               f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">{dolares(total["usd"])}</p></div>'
+               f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'
+               f'<p class="ajuda">{numero_br(total["falharam"])} falharam, com custo zero.</p></div>'
+               + "".join(f'<div class="resumo"><p class="rotulo">{_e(rotulo_do_tipo(t["tipo"]))}</p><p class="grande valor">{reais_com_casas(t["brl"])}</p>'
+                         f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
-             '<section class="resumos" aria-label="Total do período">'
-             f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais(total["brl"])}</p></div>'
-             f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">US$ {total["usd"]:,.2f}</p></div></section>\n'
+             f'<section class="resumos" aria-label="Total do período">{cartoes}</section>\n'
+             f'<p class="sub">Dólar a R$ {_e(f"{cambio:.2f}".replace(".", ","))}. Chamada que falhou entra com custo zero.</p>\n'
              f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
-    return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA, exemplo=True,
+    return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
+
+
+TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}
+
+
+def rotulo_do_tipo(tipo: str) -> str:
+    return TIPO_ROTULO.get(tipo, tipo)
+
+
+def rotulo_do_passo(passo: str) -> str:
+    """O nome do passo como gente lê: ler_plano vira "Ler plano"."""
+    texto = passo.replace("_", " ")
+    return texto[:1].upper() + texto[1:]
 
 
 def consulta_custo(p: dict, **troca) -> str:

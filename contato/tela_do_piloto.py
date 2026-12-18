@@ -19,7 +19,8 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual       o painel do plano anual (filtros, tabela, resumo), com ?ano, secretaria, situacao, vmin, vmax, q, ordem, dir, pagina
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
-  GET  /busca?q=          a busca geral, só no que o usuário pode ver
+  GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
+  GET  /custo-ia          o relatório de custo de IA do setor central (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
 O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
 das prefeituras acrescenta ao repassar o caminho. Sem o cabeçalho, ou com a variável vazia, responde 403.
@@ -39,12 +40,12 @@ import sys
 import time
 from collections.abc import Callable
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
-from contato import nuvem
+from contato import chamadas_de_ia, nuvem
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 
@@ -71,7 +72,9 @@ PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css; charset=utf-8", "tela.css": "text/css; charset=utf-8",
              "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
-LIMITE_DA_BUSCA = 50
+LIMITE_DA_BUSCA = 25
+CAMBIO_REAIS_POR_DOLAR = Decimal("5.40")  # o mesmo dólar das contas do repositório (O_QUE_EXISTE.md, custo de uma dúvida)
+PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
 
 class FonteIndisponivel(RuntimeError):
@@ -92,6 +95,14 @@ class Fonte:
 
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
+
+    def busca(self, usuario_id: int, q: str) -> dict:
+        """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
+        return self._chamar("busca.buscar", {"usuario_id": usuario_id, "q": q})
+
+    def custo(self, filtros: dict) -> dict:
+        """O relatório de custo de IA (chamadas_de_ia.relatorio) com os filtros que têm valor."""
+        return self._chamar("chamadas_de_ia.relatorio", {k: v for k, v in filtros.items() if v})
 
 
 def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
@@ -247,23 +258,44 @@ def _data(texto: str):
 
 
 def parametros_do_custo(consulta: dict[str, str]) -> dict:
+    """Os filtros da URL do relatório de custo, já limpos. O que não é um dia, um passo, um tipo ou um modelo possível some."""
     de, ate = _data(consulta.get("de", "")), _data(consulta.get("ate", ""))
-    return {"de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "", "_de": de, "_ate": ate,
-            "passo": consulta.get("passo", "") if consulta.get("passo", "") in exemplo.CUSTO_PASSOS else "",
-            "tipo": consulta.get("tipo", "") if consulta.get("tipo", "") in exemplo.CUSTO_TIPOS else "",
-            "modelo": consulta.get("modelo", "") if consulta.get("modelo", "") in exemplo.CUSTO_MODELOS else "",
+    passo, modelo = consulta.get("passo", ""), consulta.get("modelo", "")
+    return {"de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "",
+            "passo": passo if PADRAO_PASSO.match(passo) else "",
+            "tipo": consulta.get("tipo", "") if consulta.get("tipo", "") in chamadas_de_ia.TIPOS else "",
+            "modelo": modelo if 0 < len(modelo) <= 100 and modelo.isprintable() else "",
             "pagina": _inteiro(consulta.get("pagina", ""), 1)}
 
 
-def exportar_custo(linhas: list) -> str:
+def _quatro_casas(valor: Any) -> Decimal:
+    return Decimal(str(valor)).quantize(Decimal("0.0001"), ROUND_HALF_UP)
+
+
+def linhas_do_custo(relatorio: dict) -> tuple[list[dict], dict, list[dict]]:
+    """As linhas do relatório com o custo em US$ e em R$ (quatro casas, porque uma chamada barata custa frações de centavo), o
+    total e o custo por tipo. O total é a SOMA das linhas já arredondadas, e por isso o que está no rodapé fecha com a tabela."""
+    linhas = [{"passo": l["passo"], "documento": l["documento"], "tipo": l["tipo"], "modelo": l["modelo"], "chamadas": int(l["chamadas"]),
+               "falharam": int(l["falharam"]), "usd": _quatro_casas(l["custo_usd"]),
+               "brl": _quatro_casas(Decimal(str(l["custo_usd"])) * CAMBIO_REAIS_POR_DOLAR)} for l in relatorio["por_linha"]]
+    total = {"chamadas": sum(l["chamadas"] for l in linhas), "falharam": sum(l["falharam"] for l in linhas),
+             "usd": sum((l["usd"] for l in linhas), Decimal(0)), "brl": sum((l["brl"] for l in linhas), Decimal(0))}
+    por_tipo = []
+    for t in sorted({l["tipo"] for l in linhas}, key=lambda t: chamadas_de_ia.TIPOS.index(t)):
+        do_tipo = [l for l in linhas if l["tipo"] == t]
+        por_tipo.append({"tipo": t, "chamadas": sum(l["chamadas"] for l in do_tipo),
+                         "usd": sum((l["usd"] for l in do_tipo), Decimal(0)), "brl": sum((l["brl"] for l in do_tipo), Decimal(0))})
+    return linhas, total, por_tipo
+
+
+def exportar_custo(linhas: list[dict], total: dict) -> str:
     saida = io.StringIO()
     escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    escritor.writerow(["Data", "Passo", "Tipo", "Modelo", "Custo (US$)", "Custo (R$)"])
-    for c in linhas:
-        escritor.writerow([visual.data_br(c.data), _csv_seguro(c.passo), c.tipo, _csv_seguro(c.modelo),
-                           f"{c.usd:.2f}".replace(".", ","), f"{c.brl:.2f}".replace(".", ",")])
-    total = exemplo.total_das_chamadas(linhas)
-    escritor.writerow(["Total", "", "", "", f"{total['usd']:.2f}".replace(".", ","), f"{total['brl']:.2f}".replace(".", ",")])
+    escritor.writerow(["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Custo (US$)", "Custo (R$)"])
+    for l in linhas:
+        escritor.writerow([_csv_seguro(l["passo"]), _csv_seguro(l["documento"]), visual.rotulo_do_tipo(l["tipo"]), _csv_seguro(l["modelo"]),
+                           l["chamadas"], f"{l['usd']:.4f}".replace(".", ","), f"{l['brl']:.4f}".replace(".", ",")])
+    escritor.writerow(["Total", "", "", "", total["chamadas"], f"{total['usd']:.4f}".replace(".", ","), f"{total['brl']:.4f}".replace(".", ",")])
     return "\ufeff" + saida.getvalue()
 
 
@@ -339,26 +371,26 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     if rota == "/":
         return _resposta(200, visual.pagina_inicial(cascata, base))
     if rota == "/busca":
-        q = consulta.get("q", "").strip()[:80]
-        achados = []
-        if q:
-            t = q.lower()
-            achados = [i for i in plano.itens(cascata["secretarias"])
-                       if t in i.objeto.lower() or t in i.secretaria.lower() or t in i.situacao_rotulo.lower()]
-        return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, achados=achados, limite=LIMITE_DA_BUSCA))
+        q = " ".join(consulta.get("q", "").split())[:80]
+        if len(q) < 2:
+            return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=None, limite=LIMITE_DA_BUSCA, curto=bool(q)))
+        return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=fonte.busca(usuario_id, q), limite=LIMITE_DA_BUSCA))
     if partes[0] == visual.CUSTO_IA:
         if not central or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
             return nao_achou()  # quem não é do setor central recebe o mesmo 404 de página que não existe
         p = parametros_do_custo(consulta)
-        linhas = exemplo.filtrar_chamadas(exemplo.chamadas_de_exemplo(), de=p["_de"], ate=p["_ate"], passo=p["passo"], tipo=p["tipo"], modelo=p["modelo"])
+        relatorio = fonte.custo({"desde": p["de"], "ate": p["ate"], "passo": p["passo"], "tipo": p["tipo"], "modelo": p["modelo"]})
+        linhas, total, por_tipo = linhas_do_custo(relatorio)
         if len(partes) == 2:
-            return _resposta(200, exportar_custo(linhas), extra={"content-type": "text/csv; charset=utf-8",
+            return _resposta(200, exportar_custo(linhas, total), extra={"content-type": "text/csv; charset=utf-8",
                              "content-disposition": 'attachment; filename="custo-de-ia.csv"'})
         paginas = max(1, -(-len(linhas) // exemplo.POR_PAGINA))
         p["pagina"] = min(p["pagina"], paginas)
         inicio = (p["pagina"] - 1) * exemplo.POR_PAGINA
-        return _resposta(200, visual.pagina_custo_ia(base=base, cascata=cascata, p=p, linhas=linhas,
-                         pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA], total=exemplo.total_das_chamadas(linhas)))
+        filtrado = any(p[k] for k in ("de", "ate", "passo", "tipo", "modelo"))
+        return _resposta(200, visual.pagina_custo_ia(
+            base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA],
+            total=total, por_tipo=por_tipo, cambio=CAMBIO_REAIS_POR_DOLAR, sem_registro=not linhas and not filtrado))
     if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:
