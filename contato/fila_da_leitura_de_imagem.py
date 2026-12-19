@@ -1,4 +1,4 @@
-"""O lado do banco da fila da leitura de imagem dos documentos das compras (19/12/2026, migração 0018).
+"""O lado do banco da fila da leitura de imagem dos documentos das compras (19/12/2026, migração 0023).
 
 Entrada: a conexão do banco do piloto (a função carga-mapa-compras-banco abre) e, conforme a operação, o arquivo que entra na fila ou o
 resultado da leitura de imagem (contato/leitura_de_imagem.py, que roda no Fargate e chama esta função pela carga-mapa-compras-banco).

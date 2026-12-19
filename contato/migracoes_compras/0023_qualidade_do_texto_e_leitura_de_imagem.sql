@@ -1,7 +1,7 @@
--- Migração 0018 do banco do piloto de compras de Contagem (19/12/2026): a medida de cada texto dos documentos das compras, guardada na
+-- Migração 0023 do banco do piloto de compras de Contagem (19/12/2026): a medida de cada texto dos documentos das compras, guardada na
 -- própria linha do texto, e a fila da leitura de imagem (o PDF escaneado, o PDF grande e o texto de fonte quebrada), para a
 -- atualização diária na nuvem.
--- NÚMERO: o próximo livre da main em 19/12/2026, depois da 0017 da carga do catálogo federal em lotes. Outra PR aberta com o mesmo número é
+-- NÚMERO: nasceu como 0018 e passou a 0023 em 19/12/2026, o próximo livre da main depois da 0022 das partes dos documentos. Outra PR aberta com o mesmo número é
 -- renumerada na publicação.
 --
 -- Entrada: os textos que já estão no banco (vieram do Mac em 19/12/2026, por pdftotext e tesseract) e os documentos que a leitura

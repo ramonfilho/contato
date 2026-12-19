@@ -4,17 +4,24 @@ Entrada: o usuário que age (o id que o login devolveu), o processo e o que ele 
 Processamento: o processo nasce na etapa do pedido e anda por movimentos. O avanço leva a uma etapa posterior, que quem
 chama diz qual é, porque a compra direta não passa por todas. A devolução leva a uma etapa anterior e só existe com motivo. A
 assinatura fecha a última etapa, e depois dela o processo não anda mais. Nenhum movimento é apagado nem corrigido. O setor
-central liga ao processo a compra que saiu no portal (compra_publicada_do_orgao).
+central liga ao processo a compra que saiu no portal (compra_publicada_do_orgao), e só a compra de órgão da prefeitura do
+processo (migração 0018: o CNPJ na lista orgao_do_cliente, e a prefeitura dona dessa lista).
 Saída: o processo com a etapa em que está, o histórico com a data de cada movimento e o motivo de cada devolução, e as compras
 publicadas que saíram dele.
 
 Toda leitura e toda escrita acontecem em nome do usuário, com a regra de acesso por linha do banco (acesso_do_piloto.py): o
-processo de outra secretaria responde igual ao processo que não existe. As tabelas são da migração 0014 do banco do piloto, e as
-operações processo.* ficam na função do banco (contato/lambdas/compras_banco.py). Qual papel pode mover em cada etapa ainda não
-está decidido (passos 6.2 e 9.1.1): hoje quem vê o processo pode mover, e o movimento guarda quem foi.
+processo de outra secretaria responde igual ao processo que não existe. As tabelas são das migrações 0014 e 0018 do banco do
+piloto, e as operações processo.* e prova.processo ficam na função do banco (contato/lambdas/compras_banco.py). Qual papel pode
+mover em cada etapa ainda não está decidido (passos 6.2 e 9.1.1): hoje quem vê o processo pode mover, e o movimento guarda quem foi.
+
+`prova` é a prova no banco do ar sem deixar resto: grava, lê e tenta o acesso cruzado numa transação só, que termina sempre em
+ROLLBACK, e devolve o que viu em cada passo.
 """
 from __future__ import annotations
 
+import dataclasses
+import secrets
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -25,6 +32,7 @@ TAMANHO_DA_REFERENCIA = 80
 TAMANHO_DO_TITULO = 300
 TAMANHO_DO_MOTIVO = 2000
 FORA_DO_ALCANCE = "processo fora do alcance do usuario"  # a mesma frase para o de outra secretaria e o que não existe
+COMPRA_DE_FORA = "compra publicada fora das compras da prefeitura do processo"
 COLUNAS_DA_COMPRA = ("chave_origem", "unidade", "ano_da_compra", "numero_da_compra", "processo", "modalidade_nome", "objeto",
                      "valor_estimado", "valor_final", "situacao", "cancelada", "publicada_em", "link_do_portal")
 
@@ -39,48 +47,88 @@ def _campo(nome: str, valor: Any, maximo: int) -> str:
     return valor.strip()
 
 
+# ---------------------------------------------------------------------------------------------------------
+# O que cada operação faz, numa conexão que já diz ao banco quem é o usuário (acao_do_usuario, visao_do_usuario ou a prova).
+
+def _abrir_em(a: db.Conexao, *, sistema: str, secretaria: str, referencia: str, titulo: str) -> int:
+    onde = a.execute("SELECT si.id AS sistema_id, se.id AS secretaria_id FROM sistema si, secretaria se "
+                     "WHERE si.slug = %s AND se.slug = %s", (sistema, secretaria)).fetchone()
+    if onde is None:
+        raise ProcessoInvalido("sistema ou secretaria fora do alcance do usuario")
+    novo = a.execute(
+        "INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, criado_em) VALUES (%s, %s, %s, %s, %s) "
+        "ON CONFLICT (sistema_id, secretaria_id, referencia) DO NOTHING RETURNING id",
+        (onde["sistema_id"], onde["secretaria_id"], referencia, titulo, db.agora_iso())).fetchone()
+    if novo is None:
+        raise ProcessoInvalido("a secretaria ja tem um processo com essa referencia")
+    return novo["id"]
+
+
+def _mover_em(a: db.Conexao, usuario_id: int, processo_id: int, tipo: str, para_etapa: str | None, motivo: str | None) -> dict[str, Any]:
+    atual = a.execute(f"SELECT m.tipo, e.slug, e.passo FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} WHERE p.id = %s",
+                      (processo_id,)).fetchone()
+    if atual is None:
+        raise ProcessoInvalido(FORA_DO_ALCANCE)
+    if atual["tipo"] == "assinatura":
+        raise ProcessoInvalido("o processo ja foi assinado e nao anda mais")
+    passos = {l["slug"]: l["passo"] for l in a.execute("SELECT slug, passo FROM etapa_do_processo").fetchall()}
+    if tipo == "assinatura":
+        para_etapa = atual["slug"]
+        if atual["passo"] != max(passos.values()):
+            raise ProcessoInvalido("so a ultima etapa recebe a assinatura")
+    elif para_etapa not in passos:
+        raise ProcessoInvalido(f"etapa fora da lista: {sorted(passos, key=passos.__getitem__)}")
+    elif tipo == "avanco" and passos[para_etapa] <= atual["passo"]:
+        raise ProcessoInvalido(f"o processo esta em {atual['slug']}, e o avanco so leva a uma etapa posterior")
+    elif tipo == "devolucao" and passos[para_etapa] >= atual["passo"]:
+        raise ProcessoInvalido(f"o processo esta em {atual['slug']}, e a devolucao so leva a uma etapa anterior")
+    feito_em = db.agora_iso()
+    a.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em) "
+              "VALUES (%s, %s, %s, %s, %s, %s, %s)", (processo_id, tipo, atual["slug"], para_etapa, motivo, usuario_id, feito_em))
+    return {"id": processo_id, "etapa": para_etapa, "feito_em": feito_em}
+
+
+def _ligar_em(a: db.Conexao, usuario_id: int, processo_id: int, chave_compra: str) -> bool:
+    if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
+        raise ProcessoInvalido(FORA_DO_ALCANCE)
+    if not a.execute("SELECT compra_e_da_prefeitura_do_processo(%s, %s) AS cabe", (chave_compra, processo_id)).fetchone()["cabe"]:
+        raise ProcessoInvalido(COMPRA_DE_FORA)
+    entrou = a.execute(
+        "INSERT INTO compra_publicada_do_processo (processo_id, chave_compra, usuario_id, ligada_em) VALUES (%s, %s, %s, %s) "
+        "ON CONFLICT (processo_id, chave_compra) DO NOTHING RETURNING processo_id",
+        (processo_id, chave_compra, usuario_id, db.agora_iso())).fetchone()
+    return entrou is not None
+
+
+def _ler_em(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
+    processo = v.execute(
+        f"SELECT {acesso_do_piloto.COLUNAS_DO_PROCESSO}, si.slug AS sistema FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} "
+        "JOIN sistema si ON si.id = p.sistema_id WHERE p.id = %s", (processo_id,)).fetchone()
+    if processo is None:
+        return None
+    historico = [dict(l) for l in v.execute(
+        "SELECT tipo, de_etapa, para_etapa, motivo, feito_em FROM movimento_do_processo WHERE processo_id = %s ORDER BY id",
+        (processo_id,)).fetchall()]
+    ligadas = {l["chave_compra"]: l["ligada_em"] for l in v.execute(
+        "SELECT chave_compra, ligada_em FROM compra_publicada_do_processo WHERE processo_id = %s", (processo_id,)).fetchall()}
+    return {"processo": dict(processo), "historico": historico, "ligadas": ligadas}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# As operações, cada uma na própria transação em nome do usuário.
+
 def abrir(con: db.Conexao, usuario_id: int, *, sistema: str, secretaria: str, referencia: str, titulo: str) -> dict[str, Any]:
     """Abre o processo de uma secretaria, na etapa do pedido. A secretaria abre o dela, e o setor central abre por qualquer uma."""
     referencia = _campo("referencia", referencia, TAMANHO_DA_REFERENCIA)
     titulo = _campo("titulo", titulo, TAMANHO_DO_TITULO)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        onde = a.execute("SELECT si.id AS sistema_id, se.id AS secretaria_id FROM sistema si, secretaria se "
-                         "WHERE si.slug = %s AND se.slug = %s", (sistema, secretaria)).fetchone()
-        if onde is None:
-            raise ProcessoInvalido("sistema ou secretaria fora do alcance do usuario")
-        novo = a.execute(
-            "INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, criado_em) VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (sistema_id, secretaria_id, referencia) DO NOTHING RETURNING id",
-            (onde["sistema_id"], onde["secretaria_id"], referencia, titulo, db.agora_iso())).fetchone()
-        if novo is None:
-            raise ProcessoInvalido("a secretaria ja tem um processo com essa referencia")
-    return {"id": novo["id"], "etapa": acesso_do_piloto.ETAPA_INICIAL}
+        novo = _abrir_em(a, sistema=sistema, secretaria=secretaria, referencia=referencia, titulo=titulo)
+    return {"id": novo, "etapa": acesso_do_piloto.ETAPA_INICIAL}
 
 
 def _mover(con: db.Conexao, usuario_id: int, processo_id: int, tipo: str, para_etapa: str | None, motivo: str | None) -> dict[str, Any]:
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        atual = a.execute(f"SELECT m.tipo, e.slug, e.passo FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} WHERE p.id = %s",
-                          (processo_id,)).fetchone()
-        if atual is None:
-            raise ProcessoInvalido(FORA_DO_ALCANCE)
-        if atual["tipo"] == "assinatura":
-            raise ProcessoInvalido("o processo ja foi assinado e nao anda mais")
-        passos = {l["slug"]: l["passo"] for l in a.execute("SELECT slug, passo FROM etapa_do_processo").fetchall()}
-        if tipo == "assinatura":
-            para_etapa = atual["slug"]
-            if atual["passo"] != max(passos.values()):
-                raise ProcessoInvalido("so a ultima etapa recebe a assinatura")
-        elif para_etapa not in passos:
-            raise ProcessoInvalido(f"etapa fora da lista: {sorted(passos, key=passos.__getitem__)}")
-        elif tipo == "avanco" and passos[para_etapa] <= atual["passo"]:
-            raise ProcessoInvalido(f"o processo esta em {atual['slug']}, e o avanco so leva a uma etapa posterior")
-        elif tipo == "devolucao" and passos[para_etapa] >= atual["passo"]:
-            raise ProcessoInvalido(f"o processo esta em {atual['slug']}, e a devolucao so leva a uma etapa anterior")
-        feito_em = db.agora_iso()
-        a.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em) "
-                  "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                  (processo_id, tipo, atual["slug"], para_etapa, motivo, usuario_id, feito_em))
-    return {"id": processo_id, "etapa": para_etapa, "feito_em": feito_em}
+        return _mover_em(a, usuario_id, processo_id, tipo, para_etapa, motivo)
 
 
 def avancar(con: db.Conexao, usuario_id: int, processo_id: int, para_etapa: str) -> dict[str, Any]:
@@ -96,37 +144,133 @@ def assinar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any
 
 
 def ligar_compra(con: db.Conexao, usuario_id: int, processo_id: int, chave_compra: str) -> dict[str, Any]:
-    """Liga ao processo a compra que saiu no portal, pela chave dela. Só o setor central liga. Repetir a ligação não muda nada."""
+    """Liga ao processo a compra que saiu no portal, pela chave dela. Só o setor central liga, e só compra de órgão da prefeitura
+    do processo. Repetir a ligação não muda nada."""
     try:
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-            if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
-                raise ProcessoInvalido(FORA_DO_ALCANCE)
-            entrou = a.execute(
-                "INSERT INTO compra_publicada_do_processo (processo_id, chave_compra, usuario_id, ligada_em) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (processo_id, chave_compra) DO NOTHING RETURNING processo_id",
-                (processo_id, chave_compra, usuario_id, db.agora_iso())).fetchone()
+            nova = _ligar_em(a, usuario_id, processo_id, chave_compra)
     except psycopg.errors.InsufficientPrivilege:
         raise ProcessoInvalido("so o setor central liga a compra publicada ao processo") from None
-    except psycopg.errors.ForeignKeyViolation:
-        raise ProcessoInvalido("compra publicada fora do banco") from None
-    return {"id": processo_id, "chave_compra": chave_compra, "nova": entrou is not None}
+    return {"id": processo_id, "chave_compra": chave_compra, "nova": nova}
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
     """O processo que o usuário pode ver, com a etapa, o histórico e as compras publicadas. Fora do alcance dele devolve None.
     As compras são lidas depois, pelas chaves que a regra de acesso deixou passar, como na busca do piloto."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        processo = v.execute(
-            f"SELECT {acesso_do_piloto.COLUNAS_DO_PROCESSO}, si.slug AS sistema FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} "
-            "JOIN sistema si ON si.id = p.sistema_id WHERE p.id = %s", (processo_id,)).fetchone()
-        if processo is None:
-            return None
-        historico = [dict(l) for l in v.execute(
-            "SELECT tipo, de_etapa, para_etapa, motivo, feito_em FROM movimento_do_processo WHERE processo_id = %s ORDER BY id",
-            (processo_id,)).fetchall()]
-        ligadas = {l["chave_compra"]: l["ligada_em"] for l in v.execute(
-            "SELECT chave_compra, ligada_em FROM compra_publicada_do_processo WHERE processo_id = %s", (processo_id,)).fetchall()}
+        lido = _ler_em(v, processo_id)
+    if lido is None:
+        return None
+    ligadas = lido.pop("ligadas")
     compras = con.execute(f"SELECT {', '.join(COLUNAS_DA_COMPRA)} FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s) "
                           "ORDER BY publicada_em, chave_origem", (list(ligadas),)).fetchall()
-    return {"processo": dict(processo), "historico": historico,
-            "compras_publicadas": [{**dict(c), "ligada_em": ligadas[c["chave_origem"]]} for c in compras]}
+    return {**lido, "compras_publicadas": [{**dict(c), "ligada_em": ligadas[c["chave_origem"]]} for c in compras]}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A prova no banco do ar, sem resto.
+
+MOTIVO_DA_PROVA = "Prova de gravacao: a cotacao passou de 6 meses."
+COMPRA_DO_CLIENTE = ("SELECT c.chave_origem FROM compra_publicada_do_orgao c "
+                     "JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao AND o.situacao = 'incluido' "
+                     "ORDER BY c.publicada_em DESC NULLS LAST, c.chave_origem LIMIT 1")
+
+
+def _tentar(con: db.Conexao, acao: Callable[[], Any]) -> str:
+    """Roda a ação dentro de um SAVEPOINT e diz quem recusou: o programa, o banco, ou ninguém. Outro erro sobe."""
+    con.execute("SAVEPOINT tentativa_da_prova")
+    try:
+        acao()
+    except ProcessoInvalido as erro:
+        con.execute("ROLLBACK TO SAVEPOINT tentativa_da_prova")
+        return f"o programa recusou: {erro}"
+    except psycopg.errors.InsufficientPrivilege as erro:
+        con.execute("ROLLBACK TO SAVEPOINT tentativa_da_prova")
+        return f"o banco recusou: {str(erro).splitlines()[0]}"
+    con.execute("RELEASE SAVEPOINT tentativa_da_prova")
+    return "aceitou"
+
+
+def prova(con: db.Conexao, usuario_id: int, *, sistema: str, secretaria: str, outra: str) -> dict[str, Any]:
+    """Prova no banco do ar que o processo grava e que outra secretaria não lê nem altera, sem deixar linha nenhuma.
+
+    Numa transação só, com a trava de escrita: o usuário central abre um processo da `secretaria`, avança, devolve com motivo, liga
+    a compra mais recente do cliente (se houver uma no banco) e lê tudo de volta. Depois as variáveis do banco passam a dizer
+    "secretaria `outra`", com o mesmo usuário (assim ninguém cria usuário), e a prova tenta ler, avançar, devolver, ligar compra,
+    mudar o título e apagar o histórico, pelo programa e por SQL direto. A transação termina em ROLLBACK em todo caminho, também no
+    erro, e no fim uma leitura nova confere que o processo da prova não ficou. Devolve cada passo com o esperado, o visto e se bateu."""
+    if con.in_transaction:
+        raise RuntimeError("a prova abre a propria transacao")
+    if secretaria == outra:
+        raise ProcessoInvalido("a prova precisa de duas secretarias diferentes")
+    referencia = f"prova-{secrets.token_hex(6)}"
+    passos: list[dict[str, Any]] = []
+
+    def anotar(passo: str, esperado: Any, visto: Any) -> None:
+        passos.append({"passo": passo, "esperado": esperado, "visto": visto, "certo": esperado == visto})
+
+    con.execute("BEGIN")
+    try:
+        con.execute(db.SQL_TRAVA)
+        usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+        if usuario is None:
+            raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+        if usuario.papel != "central":
+            raise ProcessoInvalido("a prova roda com um usuario central")
+        compra = con.execute(COMPRA_DO_CLIENTE).fetchone()  # antes de trocar o papel, que não lê as compras
+        acesso_do_piloto.dizer_ao_banco_quem_e(con, usuario)
+        alvo = con.execute("SELECT id FROM secretaria WHERE slug = %s", (outra,)).fetchone()
+        if alvo is None:
+            raise ProcessoInvalido(f"secretaria {outra!r} fora do alcance do usuario")
+
+        # 1- Como o setor central: grava e lê de volta.
+        pid = _abrir_em(con, sistema=sistema, secretaria=secretaria, referencia=referencia, titulo="Prova de gravacao, desfeita no fim")
+        _mover_em(con, usuario.id, pid, "avanco", "conferencia", None)
+        _mover_em(con, usuario.id, pid, "devolucao", "pesquisa-de-precos", MOTIVO_DA_PROVA)
+        if compra is not None:
+            anotar("central liga a compra mais recente do cliente", True, _ligar_em(con, usuario.id, pid, compra["chave_origem"]))
+        lido = _ler_em(con, pid)
+        anotar("central le a etapa", "pesquisa-de-precos", lido and lido["processo"]["etapa"])
+        anotar("central le o historico", [("avanco", "pedido", "conferencia", None),
+                                          ("devolucao", "conferencia", "pesquisa-de-precos", MOTIVO_DA_PROVA)],
+               [(m["tipo"], m["de_etapa"], m["para_etapa"], m["motivo"]) for m in (lido or {}).get("historico", [])])
+        anotar("central le a compra ligada", [] if compra is None else [compra["chave_origem"]], sorted((lido or {}).get("ligadas", {})))
+        retrato = (lido or {}).get("historico"), (lido or {}).get("ligadas")
+
+        # 2- Como a outra secretaria: nada aparece e nada entra.
+        acesso_do_piloto.dizer_ao_banco_quem_e(con, dataclasses.replace(usuario, papel="secretaria", secretaria_id=alvo["id"]))
+        anotar(f"{outra} le o processo pelo programa", None, _ler_em(con, pid))
+        for tabela, coluna in (("processo", "id"), ("movimento_do_processo", "processo_id"), ("compra_publicada_do_processo", "processo_id")):
+            anotar(f"{outra} conta as linhas de {tabela} por SQL direto", 0,
+                   con.execute(f"SELECT count(*) AS n FROM {tabela} WHERE {coluna} = %s", (pid,)).fetchone()["n"])
+        recusa = f"o programa recusou: {FORA_DO_ALCANCE}"
+        chave = compra["chave_origem"] if compra is not None else "compra-inexistente"
+        for passo, acao in (("avanca", lambda: _mover_em(con, usuario.id, pid, "avanco", "edital", None)),
+                            ("devolve", lambda: _mover_em(con, usuario.id, pid, "devolucao", "pedido", "Tentativa de outra secretaria.")),
+                            ("liga compra", lambda: _ligar_em(con, usuario.id, pid, chave))):
+            anotar(f"{outra} {passo} pelo programa", recusa, _tentar(con, acao))
+        agora = db.agora_iso()
+        for passo, sql, valores in (
+                ("grava movimento", "INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) "
+                                    "VALUES (%s, 'avanco', 'pesquisa-de-precos', 'edital', %s, %s)", (pid, usuario.id, agora)),
+                ("liga compra", "INSERT INTO compra_publicada_do_processo (processo_id, chave_compra, usuario_id, ligada_em) "
+                                "VALUES (%s, %s, %s, %s)", (pid, chave, usuario.id, agora))):
+            visto = _tentar(con, lambda sql=sql, valores=valores: con.execute(sql, valores))
+            anotar(f"{outra} {passo} por SQL direto", True, visto.startswith("o banco recusou") and "row-level security" in visto)
+        for passo, sql in (("muda o titulo", "UPDATE processo SET titulo = 'x' WHERE id = %s"),
+                           ("apaga o historico", "DELETE FROM movimento_do_processo WHERE processo_id = %s")):
+            anotar(f"{outra} {passo} por SQL direto", True, _tentar(con, lambda sql=sql: con.execute(sql, (pid,))).startswith("o banco recusou"))
+
+        # 3- De volta ao setor central: as tentativas não deixaram nada.
+        acesso_do_piloto.dizer_ao_banco_quem_e(con, usuario)
+        depois = _ler_em(con, pid)
+        anotar("central le o mesmo historico e as mesmas compras depois das tentativas", True,
+               depois is not None and (depois["historico"], depois["ligadas"]) == retrato)
+    finally:
+        con.execute("ROLLBACK")
+
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        sobrou = v.execute("SELECT count(*) AS n FROM processo WHERE referencia = %s", (referencia,)).fetchone()["n"]
+    anotar("depois do ROLLBACK, processos da prova que ficaram no banco", 0, sobrou)
+    return {"ok": all(p["certo"] for p in passos), "desfeita": True, "referencia": referencia,
+            "compra_usada": None if compra is None else compra["chave_origem"], "passos": passos}

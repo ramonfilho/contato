@@ -1,4 +1,4 @@
-"""Carga da medida e do método dos textos que o Mac subiu para a nuvem em 19/12/2026 (passo da publicação da migração 0018).
+"""Carga da medida e do método dos textos que o Mac subiu para a nuvem em 19/12/2026 (passo da publicação da migração 0023).
 
 Entrada: o arquivo do Mac com uma linha JSON por texto (chave_compra, sequencial_documento, metodo, texto e a medida da época), hoje
 ~/Desktop/bring_data/leitura_do_piloto_2026-12-18/textos_dos_documentos_com_legibilidade_2026-12-19.jsonl (376 linhas).

@@ -1,6 +1,6 @@
 # A leitura de imagem dos documentos das compras do piloto (19/12/2026): o PDF escaneado, o maior que 20 MiB e o de fonte
 # quebrada, que a função dos leitores (compras_leitor.tf, 900 s e 256 MB, sem OCR) põe na fila do banco do piloto.
-# Entrada: a fila leitura_de_imagem_do_documento (migração 0018), lida pela carga-mapa-compras-banco. O que acontece: um contêiner
+# Entrada: a fila leitura_de_imagem_do_documento (migração 0023), lida pela carga-mapa-compras-banco. O que acontece: um contêiner
 # no Fargate, com a mesma imagem da varredura (carga_mapa/Dockerfile, alvo fontes, que ganhou o tesseract com o idioma por), roda
 # python -m contato.leitura_de_imagem uma vez por dia às 06:30, depois da leitura dos documentos (05:30). Ele baixa cada arquivo do
 # portal, tira o texto pelo pdftotext e pelo OCR e manda ao banco, que só guarda o texto bom. Saída: o texto na busca da tela e o

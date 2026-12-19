@@ -1,4 +1,4 @@
-"""A atualização diária, na nuvem, dos documentos e do texto das compras novas (19/12/2026, migração 0018).
+"""A atualização diária, na nuvem, dos documentos e do texto das compras novas (19/12/2026, migração 0023).
 
 Seis partes. 1- A guarda do texto no banco: o texto ruim nunca entra nem apaga o bom, e a medida fica na linha do texto. 2- A carga
 das medidas que o Mac mediu (scripts/carga_das_medidas_do_texto.py). 3- O leitor da função (a pdfminer) mandando o método, recusando o
@@ -224,7 +224,7 @@ def test_a_migracao_poe_na_fila_os_escaneados_sem_texto_que_ja_estavam_no_banco(
     pasta = tmp_path / "migracoes"
     pasta.mkdir()
     for sql in sorted(compras_banco.PASTA.glob("*.sql")):
-        if sql.name < "0018":
+        if sql.name < "0023":
             shutil.copy2(sql, pasta / sql.name)
     conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=pasta)
     try:

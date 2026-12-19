@@ -25,8 +25,16 @@ O que acontece, nesta ordem:
      Quando ela termina verde, o programa escreve quantos segundos se passaram do comando até o código novo no ar.
   4. Lê no log da publicação quantos recursos o Terraform criou, mudou e destruiu. Destruição acima do esperado falha.
   5. Espera a primeira rodada do leitor carga-mapa-laco-pncp que começou depois da publicação e confere o resumo dela:
-     0 falhas, nenhum erro, tempo abaixo de 600 s e o campo marca sem erro.
-  6. Lê as contagens das tabelas de novo e mostra o antes e o depois.
+     0 falhas, nenhum erro, tempo abaixo de 600 s e o campo marca sem erro. Desde 19/12/2026 essa espera só acontece
+     na PR que entra no caminho do leitor (scripts/caminho_do_leitor.py): a que muda a pasta carga_mapa/,
+     contato/migrations/, scripts/aws/, infra/, o workflow da publicação, instancias/venda.toml,
+     instancias/produtos.toml, um dos módulos de contato/ que a função do banco e a da migração carregam ou um arquivo
+     de dados que esses módulos podem ler. A rodada começa a cada 15 minutos, e a espera somava de 0 a 15 minutos em
+     toda publicação, mesmo na PR que não mexia em nada do leitor. Na dúvida (lista de arquivos ausente, git que não lê
+     o commit) ela espera como antes, e o --espera-o-leitor obriga a esperar sempre. A saída diz em uma linha qual dos
+     caminhos a PR tomou e por quê.
+  6. Lê as contagens das tabelas de novo e mostra o antes e o depois. Este passo roda em toda publicação, com ou sem a
+     espera do passo 5.
 
 Saída: 0 com tudo conferido, 1 com qualquer falha (com o link da rodada e o caminho para desligar a chave), e 2 quando
 nenhum perfil da AWS responde: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer.
@@ -40,7 +48,7 @@ contagens, e o texto de erro passa por sem_segredo antes de sair.
 
 Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
           [--teto-ci 1800] [--teto-publicacao 900] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
-          [--sem-porteiro] [--teto-porteiro 900]
+          [--sem-porteiro] [--teto-porteiro 900] [--espera-o-leitor]
 """
 import argparse
 import json
@@ -52,6 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import caminho_do_leitor as caminho  # noqa: E402
 import porteiro_leitores as porteiro  # noqa: E402
 
 CERTO, FALHOU, SEM_NUVEM = 0, 1, 2
@@ -67,6 +76,9 @@ LIMITE_DA_RODADA_MS = 600_000
 # A espera pela rodada de publicação consulta o gh de 5 em 5 s. Com os 20 s do --intervalo, o programa demorava até
 # 20 s para ver que a publicação tinha terminado. O --intervalo continua valendo para a espera da rodada do leitor.
 INTERVALO_DA_PUBLICACAO_S = 5
+# O log da rodada que acabou de terminar pode demorar a ficar pronto no GitHub. A leitura tenta 6 vezes, de 10 em 10 s.
+TENTATIVAS_DO_LOG = 6
+ESPERA_DO_LOG_S = 10
 # A tabela antiga compra saiu daqui em 10/12/2026, com a migração 0011, que a apaga.
 TABELAS = ("publicacao", "contrato_potencial", "progresso_da_leitura_por_data_e_fonte")
 NAO_ENCOLHEM = ("publicacao",)
@@ -75,6 +87,8 @@ NAO_ENCOLHEM = ("publicacao",)
 NOME_ANTIGO = {"contrato_potencial": "publicacao_produto", "progresso_da_leitura_por_data_e_fonte": "leitura_fonte"}
 FILTRO = '?"START RequestId" ?"REPORT RequestId" ?"laco" ?"timed out"'
 ESPERA_CI = Path(__file__).resolve().parent / "espera_ci.py"
+# A cópia do repositório onde o programa mora: é no git dela que o caminho_do_leitor lê os módulos do commit.
+RAIZ = Path(__file__).resolve().parent.parent
 COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o padrão da variável para false em "
                  "carga_mapa/terraform/variables.tf (grava_marca, grava_contratos ou grava_publicacao).")
 
@@ -191,13 +205,36 @@ def espera_publicacao(commit, repo, teto, intervalo, roda, agora, dorme, escreve
         dorme(intervalo)
 
 
-def le_plano(rodada, repo, roda):
-    """O que o Terraform fez, lido do log da rodada: {"cria", "muda", "destroi", "aplicou", "sem_mudanca"}."""
-    r = roda(["gh", "run", "view", rodada, "--repo", repo, "--log"])
-    texto = _ANSI.sub("", r.stdout or "")
-    planos, applies = _PLANO.findall(texto), _APPLY.findall(texto)
-    if not planos and not _SEM_MUDANCA.search(texto):
-        raise Falha("Não achei o plano do Terraform no log da publicação, então não dá para dizer o que mudou.")
+def _como_veio_o_log(r, texto):
+    """A frase que diz por que a leitura do log não trouxe o plano."""
+    if r.returncode != 0:
+        return f"o gh saiu com {r.returncode}: {sem_segredo(r.stderr)[:200] or 'sem mensagem'}"
+    if not texto.strip():
+        return "o log veio vazio"
+    return f"o log veio com {len(texto.splitlines())} linhas e sem a linha do plano"
+
+
+def le_plano(rodada, repo, roda, dorme=time.sleep, tentativas=None, espera_s=None):
+    """O que o Terraform fez, lido do log da rodada: {"cria", "muda", "destroi", "aplicou", "sem_mudanca"}.
+
+    O log de uma rodada que acabou de terminar pode não estar pronto no GitHub: o gh sai com erro, ou devolve o log
+    vazio ou sem o trabalho que roda o Terraform. Em 19/12/2026 a publicação da PR 195 parou aqui, com a linha do
+    plano no log da rodada 50531405108, porque a leitura não conferia o código de saída do gh nem lia de novo. Agora
+    a leitura confere o código de saída e tenta de novo, com espera curta, antes de falhar."""
+    tentativas = TENTATIVAS_DO_LOG if tentativas is None else tentativas
+    espera_s = ESPERA_DO_LOG_S if espera_s is None else espera_s
+    for tentativa in range(1, tentativas + 1):
+        r = roda(["gh", "run", "view", rodada, "--repo", repo, "--log"])
+        texto = _ANSI.sub("", r.stdout or "") if r.returncode == 0 else ""
+        planos, applies = _PLANO.findall(texto), _APPLY.findall(texto)
+        if planos or _SEM_MUDANCA.search(texto):
+            break
+        motivo = _como_veio_o_log(r, texto)
+        if tentativa < tentativas:
+            dorme(espera_s)
+    else:
+        raise Falha(f"Não achei o plano do Terraform no log da publicação em {tentativas} leituras, "
+                    f"{int(espera_s)} s uma da outra ({motivo}), então não dá para dizer o que mudou.")
     cria, muda, destroi = (int(n) for n in planos[-1]) if planos else (0, 0, 0)
     if applies:
         destroi = max(destroi, int(applies[-1][2]))
@@ -381,6 +418,8 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("--sem-porteiro", action="store_true",
                    help="faz o merge sem conferir os leitores do Portal: a janela fica por conta de quem roda")
     p.add_argument("--teto-porteiro", type=float, default=900)
+    p.add_argument("--espera-o-leitor", action="store_true",
+                   help="espera a rodada do leitor mesmo na PR que não entra no caminho dele")
     a = p.parse_args(argv)
     escreve = escreve or (lambda s: print(s, flush=True))
     link = None
@@ -449,7 +488,7 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         if fez_o_merge:
             escreve(f"O código novo está no ar: do comando ao fim da publicação foram {agora() - comeco:.0f} s, dos "
                     f"quais {tempos['ci']:.0f} s de espera da CI e {tempos['porteiro']:.0f} s de espera do porteiro.")
-        plano = le_plano(rodada.get("databaseId"), a.repo, roda)
+        plano = le_plano(rodada.get("databaseId"), a.repo, roda, dorme)
         if plano["sem_mudanca"]:
             escreve("O Terraform não achou nada para mudar.")
         else:
@@ -466,9 +505,19 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
                     f"python3 scripts/publica.py {a.pr} --sem-merge.")
             return SEM_NUVEM
 
-        do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
-                                  roda, agora, dorme, escreve)
-        problemas = confere_rodada(do_leitor)
+        if a.espera_o_leitor:
+            espera_o_leitor = True
+            escreve(f"A conferência espera a rodada do leitor {FUNCAO_LEITOR}, porque o --espera-o-leitor pediu.")
+        else:
+            # A lista de arquivos é a da PR já fundida: a leitura feita depois do merge, ou a única, na PR que já
+            # tinha entrado.
+            espera_o_leitor, caminho_tomado = caminho.mexe_no_leitor(pr.get("files"), commit, RAIZ, roda)
+            escreve(caminho_tomado)
+        do_leitor, problemas = None, []
+        if espera_o_leitor:
+            do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
+                                      roda, agora, dorme, escreve)
+            problemas = confere_rodada(do_leitor)
         depois = le_estado(perfil, a.regiao, roda)
         frases, encolheram = compara_tabelas(antes, depois)
         for frase in frases:
@@ -476,10 +525,11 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         problemas.extend(f"A tabela {t} perdeu linhas depois da publicação." for t in encolheram)
         if problemas:
             raise Falha(" ".join(problemas))
-        conta = conta_da_rodada(do_leitor)
-        escreve(f"A primeira rodada do leitor depois da publicação terminou em {do_leitor['duracao_ms'] / 1000:.0f} s, "
-                f"sem falha e sem erro na marca. Ela gravou {conta['compras']} compras, {conta['contratos']} "
-                f"contratos e {conta['marcas']} marcas.")
+        if do_leitor:
+            conta = conta_da_rodada(do_leitor)
+            escreve(f"A primeira rodada do leitor depois da publicação terminou em "
+                    f"{do_leitor['duracao_ms'] / 1000:.0f} s, sem falha e sem erro na marca. Ela gravou "
+                    f"{conta['compras']} compras, {conta['contratos']} contratos e {conta['marcas']} marcas.")
         escreve(f"O banco está na versão {depois['versao']}. A publicação do commit {commit[:7]} foi conferida: {link}")
         return CERTO
     except Falha as e:

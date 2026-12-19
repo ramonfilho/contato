@@ -73,8 +73,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ja_carregada quando a última carga fechada é da mesma versão da fonte. catalogo.gravar recebe carga_id, lote e itens (até 20.000, cada um uma lista na
    ordem codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao): repetir o mesmo lote não grava nem conta
    duas vezes. catalogo.fechar recebe carga_id, lotes, linhas_no_arquivo e sha256 (e, se a fonte realmente encolheu, aceita_queda): só ele marca o item que a
-   fonte deixou de trazer. catalogo.estado não recebe campo e só lê. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
-17- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0018). documentos_da_compra.gravar_texto aceita também metodo
+   fonte deixou de trazer. catalogo.estado não recebe campo e só lê (mostra a última conferência de cada tipo: hora, relogio ou manual). catalogo.conferir recebe tipo, origem e situacao e
+   registra uma conferência (migração 0021). catalogo.buscar recebe texto e, se quiser, tipo (material, servico ou ambos) e limite, e devolve código, descrição, unidade (vazia), grupo, classe, pdm, situação e nota. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
+18- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0023). documentos_da_compra.gravar_texto aceita também metodo
    (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...), só grava o texto bom e não pior que o guardado
    (contato/qualidade_do_texto.py, o mesmo código do script do Mac), guarda a medida na linha do texto e devolve gravado, a medida e o
    motivo. documentos_da_compra.medir_textos recebe limite (1 a 200) e mede os textos que ainda não têm medida.
@@ -87,6 +88,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
    processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
+   ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
+16- as duas das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
+   chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
+   substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
+   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
+17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
+   do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
 """
 from __future__ import annotations
 
@@ -99,6 +107,7 @@ from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     busca_do_piloto,
+    catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
     compras_contratos,
@@ -111,6 +120,7 @@ from contato import (
     normas_por_artigo,
     orgaos_do_cliente,
     pagamentos_do_municipio,
+    partes_no_banco,
     processo_da_compra,
     secretaria_do_plano,
     trava_do_leitor,
@@ -126,9 +136,10 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
-             "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado",
+             "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "rotinas")
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "partes_do_documento_da_compra.buscar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -481,6 +492,41 @@ def processo_executar(con: db.Conexao, op: str, argumentos: dict) -> dict | None
         raise EventoInvalido(str(erro)) from None
 
 
+def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    try:
+        if op == "partes_do_documento_da_compra.gravar":
+            if set(argumentos) != {"chave_compra", "documentos"}:
+                raise EventoInvalido("partes_do_documento_da_compra.gravar recebe so chave_compra e documentos")
+            return partes_no_banco.gravar(con, chave_compra=argumentos["chave_compra"], documentos=argumentos["documentos"])
+        if not {"usuario_id", "chave_compra"} <= set(argumentos) or set(argumentos) - {"usuario_id", "chave_compra", "tipo", "sequencial_documento", "com_texto"}:
+            raise EventoInvalido("partes_do_documento_da_compra.buscar recebe usuario_id, chave_compra e, se quiser, tipo, sequencial_documento e com_texto")
+        if not isinstance(argumentos.get("com_texto", True), bool):
+            raise EventoInvalido("com_texto tem de ser verdadeiro ou falso")
+        return partes_no_banco.buscar(con, _inteiro(argumentos, "usuario_id", 1), chave_compra=argumentos["chave_compra"], tipo=argumentos.get("tipo"),
+                                      sequencial_documento=argumentos.get("sequencial_documento"), com_texto=argumentos.get("com_texto", True))
+    except partes_no_banco.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def catalogo_federal_buscar(con: db.Conexao, argumentos: dict) -> dict:
+    """19/12/2026: a busca no catálogo federal pela nuvem. Entrada: texto, tipo (material, servico ou ambos) e limite (até 100, padrão 20).
+    Saída: itens com tipo, codigo, descricao, unidade (sempre vazia, o catálogo federal não traz), grupo, classe, pdm, situacao e nota
+    (o ts_rank da busca: maior é mais parecido, 1.0 quando o texto era o código exato). Palavras sem acento e fora de ordem, todas obrigatórias."""
+    if not {"texto"} <= set(argumentos) <= {"texto", "tipo", "limite"}:
+        raise EventoInvalido("catalogo.buscar recebe texto e, se quiser, tipo (material, servico ou ambos) e limite")
+    tipo = argumentos.get("tipo", "ambos")
+    if tipo not in ("material", "servico", "ambos"):
+        raise EventoInvalido("catalogo.buscar: tipo tem de ser material, servico ou ambos")
+    limite = argumentos.get("limite", catalogo_federal.LIMITE_PADRAO)
+    if isinstance(limite, bool) or not isinstance(limite, int):
+        raise EventoInvalido("catalogo.buscar: limite tem de ser um inteiro")
+    texto = argumentos["texto"]
+    if not isinstance(texto, str) or not texto.strip() or len(texto) > 300:
+        raise EventoInvalido("catalogo.buscar: texto tem de ter de 1 a 300 caracteres")
+    itens = catalogo_federal.buscar(con, texto, None if tipo == "ambos" else tipo, limite, com_nota=True)
+    return {"texto": texto, "tipo": tipo, "itens": [{k: v for k, v in i.items() if k != "fora_do_arquivo_em"} for i in itens]}
+
+
 def catalogo_federal_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     """19/12/2026, migração 0017: a carga do catálogo federal em lotes (contato/catalogo_federal_em_lotes.py)."""
     lotes = catalogo_federal_em_lotes
@@ -488,6 +534,12 @@ def catalogo_federal_executar(con: db.Conexao, op: str, argumentos: dict) -> dic
         if op == "catalogo.estado":
             _sem_argumentos(op, argumentos)
             return lotes.estado(con)
+        if op == "catalogo.buscar":
+            return catalogo_federal_buscar(con, argumentos)
+        if op == "catalogo.conferir":
+            if set(argumentos) != {"tipo", "origem", "situacao"}:
+                raise EventoInvalido("catalogo.conferir recebe so tipo, origem e situacao")
+            return lotes.registrar_conferencia(con, argumentos["tipo"], argumentos["origem"], argumentos["situacao"])
         if op == "catalogo.abrir":
             if not {"tipo", "arquivo", "dia"} <= set(argumentos) <= {"tipo", "arquivo", "dia", "fonte_etag", "fonte_modificada_em"}:
                 raise EventoInvalido("catalogo.abrir recebe tipo, arquivo, dia e, se quiser, fonte_etag e fonte_modificada_em")
@@ -620,8 +672,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return orgaos_do_cliente_executar(con, op, argumentos)
     if op.startswith("pagamentos_do_municipio."):
         return pagamentos_do_municipio_executar(con, op, argumentos)
+    if op.startswith("partes_do_documento_da_compra."):
+        return partes_executar(con, op, argumentos)
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
+    if op == "prova.processo":
+        if set(argumentos) != {"usuario_id", "sistema", "secretaria", "outra"}:
+            raise EventoInvalido("prova.processo recebe so usuario_id, sistema, secretaria e outra")
+        try:
+            return processo_da_compra.prova(con, _inteiro(argumentos, "usuario_id", 1), sistema=_texto(argumentos, "sistema"),
+                                            secretaria=_texto(argumentos, "secretaria"), outra=_texto(argumentos, "outra"))
+        except processo_da_compra.ProcessoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "leitura.pagina":
         if not {"conjunto"} <= set(argumentos) <= {"conjunto", "depois_de", "limite", "cnpj"}:
             raise EventoInvalido("leitura.pagina recebe conjunto e, se quiser, depois_de, limite e cnpj")

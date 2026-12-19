@@ -1,6 +1,6 @@
 """A leitura de imagem dos documentos das compras, no Fargate, com a chave desligada até o Ramon ver o custo (19/12/2026).
 
-Entrada: a fila da leitura de imagem no banco do piloto (contato/fila_da_leitura_de_imagem.py, migração 0018), pela operação
+Entrada: a fila da leitura de imagem no banco do piloto (contato/fila_da_leitura_de_imagem.py, migração 0023), pela operação
 leitura_de_imagem.pendentes da carga-mapa-compras-banco. Na fila está o arquivo que a função dos leitores não lê: o PDF escaneado,
 o maior que 20 MiB, o que a pdfminer recusa e o de texto com fonte quebrada ou ilegível.
 O que acontece, um arquivo por vez, do mais antigo para o mais novo:

@@ -15,7 +15,7 @@ O que acontece:
    leitor tirou do arquivo (até MAXIMO_DO_TEXTO caracteres). O texto vai para texto_do_documento_da_compra, de onde a busca da tela
    o lê, e as palavras dele entram em palavra_dos_documentos (a lista que a busca usa para tolerar erro de digitação). O arquivo
    de situação final que ainda não tem o texto guardado (leitura anterior à migração) conta como pendente e é lido de novo.
-2.2- a guarda do texto (migração 0018, 19/12/2026): gravar_texto recebe também o método que tirou o texto (pdfminer, pdftotext,
+2.2- a guarda do texto (migração 0023, 19/12/2026): gravar_texto recebe também o método que tirou o texto (pdfminer, pdftotext,
    tesseract_por_0_90_180_270...) e mede o texto com contato/qualidade_do_texto.py, o mesmo código do script do Mac (PR 194). O
    texto só entra se for bom e, quando já existe texto bom, só se não for pior que ele (qualidade_do_texto.deve_trocar). O texto de
    fonte quebrada, ilegível ou vazio não entra e põe o arquivo na fila da leitura de imagem (contato/fila_da_leitura_de_imagem.py), e
@@ -301,7 +301,7 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
 
 
 def medir_textos(con: db.Conexao, limite: int = LIMITE_DA_MEDIDA) -> dict:
-    """Mede os textos guardados que ainda não têm medida (os de antes da migração 0018) e põe na fila os que não são bons.
+    """Mede os textos guardados que ainda não têm medida (os de antes da migração 0023) e põe na fila os que não são bons.
 
     Um lote por chamada, até `limite` textos e CARACTERES_POR_MEDIDA caracteres, para caber nos 30 s da função do banco. Repetir não
     refaz: o texto medido sai da conta. O método fica como estava (nulo, quando ninguém o mandou)."""

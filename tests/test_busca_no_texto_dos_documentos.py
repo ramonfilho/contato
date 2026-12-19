@@ -237,7 +237,7 @@ def test_gravar_texto_exige_o_documento_ja_gravado_e_repetir_atualiza_a_mesma_li
         documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=99, texto="texto")
     with pytest.raises(documentos_da_compra.EntradaInvalida):
         documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=1, texto="   \x00  ")
-    # desde a guarda do texto (migração 0018) o texto novo só entra se não for pior que o guardado: aqui ele é maior e tão legível
+    # desde a guarda do texto (migração 0023) o texto novo só entra se não for pior que o guardado: aqui ele é maior e tão legível
     novo = "Texto novo com a palavra marmelada para a compra de material de limpeza da rede. " * 10 + "\x00"
     assert documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=1, texto=novo)["gravado"] is True
     assert con.execute("SELECT count(*) AS n FROM texto_do_documento_da_compra WHERE chave_compra = 'C-SAUDE'").fetchone()["n"] == 1

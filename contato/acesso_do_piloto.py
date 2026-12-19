@@ -45,7 +45,7 @@ CADASTRO_PADRAO = Path(__file__).parent / "dados" / "cadastro_do_piloto_de_compr
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 PADRAO_EMAIL = re.compile(r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
-# As variáveis da transação que a regra de acesso por linha lê. Quem as escreve é _dizer_ao_banco_quem_e, e mais ninguém.
+# As variáveis da transação que a regra de acesso por linha lê. Quem as escreve é dizer_ao_banco_quem_e, e mais ninguém.
 VARIAVEIS = ("app.prefeitura_id", "app.papel", "app.secretaria_id", "app.usuario_id")
 
 # A etapa do processo é a do último movimento dele, e processo sem movimento está na primeira (migração 0014).
@@ -140,11 +140,16 @@ def semear_cadastro(con: db.Conexao, cadastro: Mapping[str, Any]) -> dict[str, i
     """Grava a prefeitura, o setor, os sistemas e as secretarias de um arquivo de cadastro. Rodar de novo atualiza o nome e
     não duplica linha. Devolve as contagens gravadas."""
     pref = _slug("prefeitura.slug", cadastro["prefeitura"]["slug"])
+    # A prefeitura dona da lista orgao_do_cliente (migração 0018): a que liga compra publicada a processo. Uma só por banco.
+    dona = cadastro["prefeitura"].get("dona_da_lista_de_orgaos", False)
+    if dona is not True and dona is not False:
+        raise CadastroInvalido("prefeitura.dona_da_lista_de_orgaos tem de ser verdadeiro ou falso")
     setor = cadastro["setor"]
     with db.escrever(con):
         prefeitura_id = con.execute(
-            "INSERT INTO prefeitura (slug, nome) VALUES (%s, %s) ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome "
-            "RETURNING id", (pref, _nome("prefeitura.nome", cadastro["prefeitura"]["nome"]))).fetchone()["id"]
+            "INSERT INTO prefeitura (slug, nome, dona_da_lista_de_orgaos) VALUES (%s, %s, %s) ON CONFLICT (slug) DO UPDATE SET "
+            "nome = EXCLUDED.nome, dona_da_lista_de_orgaos = EXCLUDED.dona_da_lista_de_orgaos RETURNING id",
+            (pref, _nome("prefeitura.nome", cadastro["prefeitura"]["nome"]), dona)).fetchone()["id"]
         setor_id = con.execute(
             "INSERT INTO setor (prefeitura_id, slug, nome) VALUES (%s, %s, %s) "
             "ON CONFLICT (prefeitura_id, slug) DO UPDATE SET nome = EXCLUDED.nome RETURNING id",
@@ -264,7 +269,7 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
 # ---------------------------------------------------------------------------------------------------------
 # Leitura e escrita em nome do usuário.
 
-def _dizer_ao_banco_quem_e(con: db.Conexao, usuario: Usuario) -> None:
+def dizer_ao_banco_quem_e(con: db.Conexao, usuario: Usuario) -> None:
     """Troca para o papel compras_acesso e escreve as variáveis que a regra de acesso lê, só até o fim da transação aberta."""
     con.execute("SET LOCAL ROLE compras_acesso")
     valores = (usuario.prefeitura_id, usuario.papel, usuario.secretaria_id, usuario.id)
@@ -284,7 +289,7 @@ def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
         raise AcessoNegado("usuario fora do cadastro")
     con.execute("BEGIN READ ONLY")
     try:
-        _dizer_ao_banco_quem_e(con, usuario)
+        dizer_ao_banco_quem_e(con, usuario)
         yield con
     finally:
         con.execute("ROLLBACK")
@@ -301,7 +306,7 @@ def acao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
         usuario = usuario_por_id(con, usuario_id)
         if usuario is None:
             raise AcessoNegado("usuario fora do cadastro")
-        _dizer_ao_banco_quem_e(con, usuario)
+        dizer_ao_banco_quem_e(con, usuario)
         yield con
 
 
