@@ -47,7 +47,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
    Devolve as contagens e a lista de nomes que o cadastro não tem.
 11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
-   (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. documentos_da_compra.gravar
+   (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
+   'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo

@@ -259,6 +259,9 @@ def test_a_operacao_gravar_texto_recusa_campo_a_mais_e_a_lista_fechada_a_conhece
 
 
 def test_arquivo_lido_antes_da_migracao_sem_texto_volta_para_leitura_e_o_com_texto_nao(con):
+    # A fila só traz compra de órgão incluído na lista do cliente (19/12/2026): o órgão fictício entra como decisão de pessoa.
+    con.execute("INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, decidido_em) VALUES (%s, 'ORGAO DE TESTE', 'incluido', "
+                "'órgão fictício do teste da busca', 'pessoa', '2026-12-19')", (ORGAO,))
     # C-SAUDE, C-EDU e C-LIGADA já têm arquivo com situação final e texto: nenhuma volta
     pendentes = documentos_da_compra.pendentes(con, 50)
     assert pendentes["total_pendentes"] == 0 or all(c["chave_compra"] not in ("C-SAUDE", "C-EDU", "C-LIGADA") for c in pendentes["compras"])
