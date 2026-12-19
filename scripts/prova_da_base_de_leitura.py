@@ -1,0 +1,363 @@
+"""Calibra o sinal e roda a prova da base de leitura do redator (item 0.1.4) com o material real de Contagem que está no Mac (19/12/2026).
+
+Entrada (tudo local, nada vai para a nuvem e nenhum modelo é chamado):
+- a pasta da cópia local da leitura (~/Desktop/bring_data/leitura_do_piloto_2026-12-18): compras.json (as 270 compras),
+  carga_documentos_para_a_nuvem.jsonl (os 352 arquivos das 264 compras com documento) e os textos dos arquivos que não são PDF ou que
+  chegaram completos depois (textos_para_a_nuvem_2026-12-19_resto.jsonl e os dois _completos_);
+- o lote de partes que scripts/separa_partes_dos_pdfs.py --lote grava (as partes de cada PDF, com o texto de cada uma);
+- os 11 arquivos de compras antigas de Contagem que só estão no Mac (nove editais, um estudo técnico e um contrato, na pasta do
+  portfólio de prefeituras), com os dados de cada compra tirados do arquivo de conferência do banco contra o portal;
+- o Postgres de teste (scripts/postgres_teste.sh iniciar).
+O que acontece:
+1- Carrega tudo num esquema novo do banco de teste pelo mesmo caminho do sistema: compra em compra_publicada_do_orgao, documento por
+   documentos_da_compra.gravar (que agora grava a esfera), partes por partes_no_banco.gravar. Texto que não veio no lote é separado em
+   partes por contato/partes_do_documento_da_compra.py. O texto lido por imagem do arquivo inteiro chega sem quebra de página, e aqui a
+   página é cortada no carimbo "Página N de M" que o próprio documento traz (o texto sem carimbo fica como uma página só).
+2- Conta o texto repetido entre todos os documentos carregados (igual ou quase igual, pela mesma conta de contato/base_de_leitura.py).
+3- --etapa calibrar: para as 33 compras da calibração (scripts/gabarito_da_base_de_leitura.py), calcula a semelhança da compra de
+   Contagem mais parecida por duas medidas, A (só o objeto da compra) e B (o maior entre o objeto e a melhor página das partes seguras),
+   e acha, para cada uma, o limiar que acerta mais rótulos. Imprime as duas e a recomendada.
+4- --etapa provar: roda base_de_leitura.buscar, com o limiar congelado no módulo, para os 13 objetos da prova, nos três tipos de
+   documento, e compara com o gabarito escrito antes.
+Saída: o relatório no terminal. O esquema é apagado no fim (use --manter, e --esquema para reaproveitar um esquema já carregado). O
+usuário que a busca exige é um usuário fictício do esquema de teste, como no scripts/medir_busca_no_texto.py, e some com o esquema.
+
+Uso: ~/.venvs/contato/bin/python scripts/prova_da_base_de_leitura.py --lote LOTE.jsonl --etapa calibrar|provar [--cache-ocr DIR]
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import gabarito_da_base_de_leitura as gabarito  # noqa: E402
+import separa_partes_dos_pdfs as separa  # noqa: E402
+
+from contato import acesso_do_piloto as acesso  # noqa: E402
+from contato import base_de_leitura, db, documentos_da_compra, partes_no_banco  # noqa: E402
+from contato import partes_do_documento_da_compra as partes  # noqa: E402
+from contato.lambdas import compras_banco  # noqa: E402
+
+PASTA_PADRAO = Path.home() / "Desktop/bring_data/leitura_do_piloto_2026-12-18"
+PORTFOLIO = Path.home() / "Desktop/empregabilidade/estrategia/escritorio_2026-10/portfolio/prefeituras_2026-12-03"
+URL_TESTE = "postgresql://127.0.0.1:5499/contato_teste"
+TEXTOS_FORA_DO_LOTE = ("textos_para_a_nuvem_2026-12-19_resto.jsonl", "textos_para_a_nuvem_2026-12-19_completos_pdftotext.jsonl",
+                       "textos_para_a_nuvem_2026-12-19_completos_ocr.jsonl")
+# Os 11 arquivos que só estão no Mac: o arquivo, a compra no portal e o tipo do documento no portal (o que o arquivo é).
+EXTRAS = [
+    ("editais_medida_custo/edital_pe_016_2024_material_esportivo.pdf", "18715508000131-1-000047/2024", "Edital"),
+    ("editais_medida_custo/edital_pe_027_2024_acucar.pdf", "18715508000131-1-000143/2024", "Edital"),
+    ("editais_medida_custo/edital_pe_012_2024_servico_gestao_atuarial.pdf", "18715508000131-1-000109/2024", "Edital"),
+    ("editais_medida_custo/edital_ce_003_2024_obra_quadra.pdf", "18715508000131-1-000056/2024", "Edital"),
+    ("editais_medida_custo/edital_pe_019_2025_livros.pdf", "18715508000131-1-000067/2025", "Edital"),
+    ("editais_medida_custo/edital_pe_017_2025_brinquedoteca.pdf", "18715508000131-1-000099/2025", "Edital"),
+    ("editais_medida_custo/edital_pe_048_2025_locacao_veiculos.pdf", "18715508000131-1-000086/2025", "Edital"),
+    ("editais_medida_custo/edital_pe_003_2025_saude_papel.pdf", "18715508000131-1-000059/2025", "Edital"),
+    ("editais_medida_custo/edital_ce_020_2025_obra_ubs.pdf", "18715508000131-1-000043/2025", "Edital"),
+    ("estudos_tecnicos_contagem/etp_contagem_2025_142.pdf", "18715508000131-1-000142/2025", "Estudo Técnico Preliminar"),
+    ("modelos_contagem/contagem/contrato_114_2024_govplan_pncp.pdf", "18715508000131-1-000023/2024", "Contrato"),
+]
+CARIMBO_DE_PAGINA = re.compile(r"P[áa]gina\s+(\d+)\s+de\s+(\d+)")
+
+
+def _paginas_pelo_carimbo(texto: str) -> str:
+    """Põe \\f antes de cada carimbo "Página N de M" em sequência (N = 2, 3, ...). Sem carimbo, o texto volta igual."""
+    if "\f" in texto:
+        return texto
+    cortes, esperado = [], 2
+    for achado in CARIMBO_DE_PAGINA.finditer(texto):
+        if int(achado.group(1)) == esperado:
+            inicio = texto.rfind("\n", 0, achado.start()) + 1
+            cortes.append(inicio)
+            esperado += 1
+    if not cortes:
+        return texto
+    pedacos, anterior = [], 0
+    for corte in cortes:
+        pedacos.append(texto[anterior:corte])
+        anterior = corte
+    pedacos.append(texto[anterior:])
+    return "\f".join(pedacos)
+
+
+def _gravar_partes(con: db.Conexao, chave: str, documentos: list[dict]) -> int:
+    total = 0
+    for i in range(0, len(documentos), partes_no_banco.MAXIMO_DE_DOCUMENTOS_POR_LOTE):
+        total += partes_no_banco.gravar(con, chave_compra=chave, documentos=documentos[i:i + partes_no_banco.MAXIMO_DE_DOCUMENTOS_POR_LOTE])["partes"]
+    return total
+
+
+def _documento_com_partes(sequencial: int, texto: str) -> dict:
+    achadas = partes.separar_em_partes(texto)
+    return {"sequencial_documento": sequencial, "versao_da_regra": partes.VERSAO_DA_REGRA,
+            "partes": [{**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in achadas]}
+
+
+def carregar(con: db.Conexao, pasta: Path, lote: Path, cache_ocr: Path | None) -> dict:
+    agora = db.agora_iso()
+    compras = json.loads((pasta / "compras.json").read_text())
+    colunas = [r["column_name"] for r in con.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'compra_publicada_do_orgao'").fetchall()]
+    conferencia = {r["numero_de_controle"]: r for r in csv.DictReader(open(PORTFOLIO / "conferencia_banco_contra_portal_2026-12-18.csv", encoding="utf-8"))
+                   if r["tipo"] == "compra"}
+    no_mac = {c["chave_origem"] for c in compras}
+    for _, chave, _ in EXTRAS:
+        if chave in no_mac:
+            raise SystemExit(f"{chave} já está nas compras lidas: o extra não pode repetir compra")
+        r = conferencia[chave]
+        numero, ano = re.search(r"-(\d{6})/(\d{4})$", chave).groups()
+        compras.append({"chave_origem": chave, "cnpj_orgao": r["cnpj"], "orgao": r["orgao"], "ano_da_compra": int(ano),
+                        "numero_da_compra": str(int(numero)), "objeto": re.sub(r"\s+", " ", r["objeto"]).strip(),
+                        "valor_estimado": float(r["valor"]) if r["valor"] else None, "publicada_em": r["publicado_em"] or None,
+                        "link_do_portal": r["endereco"] or None, "lido_em": agora, "atualizado_em": agora})
+    with db.escrever(con):
+        for c in compras:
+            usadas = [k for k in c if k in colunas]
+            con.execute(f"INSERT INTO compra_publicada_do_orgao ({', '.join(usadas)}) VALUES ({', '.join(['%s'] * len(usadas))})", [c[k] for k in usadas])
+    carga = [json.loads(linha) for linha in (pasta / "carga_documentos_para_a_nuvem.jsonl").open()]
+    for linha in carga:
+        documentos_da_compra.gravar(con, **linha)
+    for arquivo, chave, tipo_nome in EXTRAS:
+        documentos_da_compra.gravar(con, chave_compra=chave, atualizada_no_portal_em=None, arquivos_na_lista=1, completa=True, arquivos=[
+            {"sequencial_documento": 1, "tipo_nome": tipo_nome, "titulo": Path(arquivo).name, "situacao": "nao_citou",
+             "motivo": "arquivo que só estava no Mac (prova da base de leitura)"}])
+
+    por_compra: dict[str, list[dict]] = {}
+    origem: dict[tuple[str, int], str] = {}
+    for linha in lote.open():
+        d = json.loads(linha)
+        por_compra.setdefault(d["chave_compra"], []).append(
+            {"sequencial_documento": d["sequencial_documento"], "versao_da_regra": d["versao_da_regra"], "partes": d["partes"]})
+        origem[(d["chave_compra"], d["sequencial_documento"])] = "lote de partes dos PDFs"
+    sem_quebra = []
+    for nome in TEXTOS_FORA_DO_LOTE:
+        for linha in (pasta / nome).open():
+            t = json.loads(linha)
+            chave, seq = t["chave_compra"], t["sequencial_documento"]
+            texto = _paginas_pelo_carimbo(t["texto"])
+            if "\f" not in texto:
+                sem_quebra.append(f"{chave} doc {seq} ({t['metodo']}, {len(texto)} caracteres)")
+            lista = [d for d in por_compra.get(chave, []) if d["sequencial_documento"] != seq]
+            por_compra[chave] = lista + [_documento_com_partes(seq, texto)]
+            origem[(chave, seq)] = nome
+    textos_extras = {}
+    for arquivo, chave, _ in EXTRAS:
+        texto = separa.texto_do_arquivo(PORTFOLIO / arquivo, ocr=cache_ocr is not None, cache=cache_ocr) or ""
+        textos_extras[chave] = texto
+        por_compra.setdefault(chave, []).append(_documento_com_partes(1, texto))
+        origem[(chave, 1)] = "arquivo só do Mac"
+    # documento com texto que a carga não listou (a compra 184/2026 tem arquivo e texto, mas não tem linha na carga): entra com o tipo do
+    # portal que o arquivo de textos guarda, para as partes terem onde se pendurar
+    com_linha = {(r["chave_compra"], r["sequencial_documento"]) for r in con.execute(
+        "SELECT chave_compra, sequencial_documento FROM documento_da_compra").fetchall()}
+    tipo_no_portal = {}
+    for nome in ("textos_para_a_nuvem_2026-12-19.jsonl", *TEXTOS_FORA_DO_LOTE):
+        for linha in (pasta / nome).open():
+            t = json.loads(linha)
+            tipo_no_portal[(t["chave_compra"], t["sequencial_documento"])] = t.get("tipo_nome")
+    sem_linha = sorted({(chave, d["sequencial_documento"]) for chave, ds in por_compra.items() for d in ds
+                        if d["partes"] and (chave, d["sequencial_documento"]) not in com_linha})
+    for chave, seq in sem_linha:
+        documentos_da_compra.gravar(con, chave_compra=chave, atualizada_no_portal_em=None, arquivos_na_lista=1, completa=False, arquivos=[
+            {"sequencial_documento": seq, "tipo_nome": tipo_no_portal.get((chave, seq)), "situacao": "nao_citou",
+             "motivo": "documento com texto que a carga nao listou (prova da base de leitura)"}])
+    total = 0
+    for chave, documentos in por_compra.items():
+        documentos = [d for d in documentos if d["partes"]]
+        if documentos:
+            total += _gravar_partes(con, chave, documentos)
+    con.execute("ANALYZE")
+    return {"compras": len(compras), "documentos_com_parte": sum(1 for ds in por_compra.values() for d in ds if d["partes"]),
+            "partes": total, "sem_quebra_de_pagina": sem_quebra, "documentos_fora_da_carga": [f"{c} doc {q}" for c, q in sem_linha],
+            "extras_sem_texto": [c for c, t in textos_extras.items() if not t.strip()]}
+
+
+def repetidos_na_base(con: db.Conexao) -> dict:
+    """Os documentos com texto igual ou quase igual a outro, pela conta de base_de_leitura (a parte inteira de cada documento junta)."""
+    linhas = con.execute(
+        "SELECT p.chave_compra, p.sequencial_documento, string_agg(p.texto, E'\\f' ORDER BY p.ordem) AS texto "
+        "FROM parte_do_documento_da_compra p WHERE p.vigente GROUP BY p.chave_compra, p.sequencial_documento").fetchall()
+    impressoes = [((l["chave_compra"], l["sequencial_documento"]), base_de_leitura.impressao_do_texto(l["texto"])) for l in linhas]
+    grupos: list[list[tuple[str, int]]] = []
+    donos: list[tuple[int, object]] = []
+    for chave, imp in sorted(impressoes, key=lambda x: -x[1][0]):
+        for i, (_, outra) in enumerate(donos):
+            if base_de_leitura.mesmo_texto(outra, imp):
+                grupos[i].append(chave)
+                break
+        else:
+            donos.append((len(grupos), imp))
+            grupos.append([chave])
+    repetidos = [g for g in grupos if len(g) > 1]
+    entre_compras = [g for g in repetidos if len({c for c, _ in g}) > 1]
+    return {"documentos": len(impressoes), "grupos": len(repetidos), "documentos_a_mais": sum(len(g) - 1 for g in repetidos),
+            "grupos_entre_compras": len(entre_compras), "grupos_na_mesma_compra": len(repetidos) - len(entre_compras), "lista": repetidos}
+
+
+def _melhor_limiar(t: list[float], n: list[float]) -> tuple[float, int]:
+    """O limiar que acerta mais rótulos (semelhança >= limiar diz "tem parecida"). Empate: o meio do maior intervalo sem nota."""
+    notas = sorted(set(t + n))
+    candidatos = [0.0] + [(a + b) / 2 for a, b in zip(notas, notas[1:], strict=False)] + [notas[-1] + 1e-6]
+    def acertos(limiar: float) -> int:
+        return sum(x >= limiar for x in t) + sum(x < limiar for x in n)
+    melhor = max(acertos(c) for c in candidatos)
+    empatados = [c for c in candidatos if acertos(c) == melhor]
+    def folga(c: float) -> float:
+        return min(abs(c - x) for x in notas)
+    return max(empatados, key=folga), melhor
+
+
+def calibrar(con: db.Conexao) -> None:
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    peso = base_de_leitura.pesos(c["palavras"] for c in compras)
+    paginas = con.execute(
+        "SELECT p.chave_compra, x.pagina FROM parte_do_documento_da_compra p, regexp_split_to_table(p.texto, E'\\f') AS x(pagina) "
+        "WHERE p.vigente AND p.separacao = 'segura' AND p.tipo = ANY(%s) AND btrim(x.pagina) <> ''",
+        (list(base_de_leitura.TIPOS_DA_REDACAO),)).fetchall()
+    de_contagem = {c["chave_compra"] for c in compras}
+    paginas = [p for p in paginas if p["chave_compra"] in de_contagem]
+    print(f"calibração: {len(compras)} compras de Contagem na base, {len(paginas)} páginas de estudo técnico, termo de referência e edital", flush=True)
+    t0 = time.time()
+    conjuntos = []
+    for i in range(0, len(paginas), 500):
+        conjuntos += base_de_leitura.palavras(con, [p["pagina"] for p in paginas[i:i + 500]])
+    print(f"palavras das páginas em {time.time() - t0:.0f} s", flush=True)
+    paginas_por_compra: dict[str, list[frozenset[str]]] = {}
+    for p, conjunto in zip(paginas, conjuntos, strict=True):
+        paginas_por_compra.setdefault(p["chave_compra"], []).append(conjunto)
+    rotulos = [(k, o, True) for k, o in gabarito.CALIBRACAO_TEM_PARECIDA] + [(k, o, False) for k, o in gabarito.CALIBRACAO_SEM_PARECIDA]
+    notas = {"A": {True: [], False: []}, "B": {True: [], False: []}}
+    linhas = []
+    for chave, objeto, tem in rotulos:
+        (pedido,) = base_de_leitura.palavras(con, [objeto])
+        a = max(compras, key=lambda c: base_de_leitura.cobertura(pedido, c["palavras"], peso))
+        nota_a = base_de_leitura.cobertura(pedido, a["palavras"], peso)
+        nota_b, compra_b = 0.0, None
+        for c in compras:
+            nota = max([base_de_leitura.cobertura(pedido, c["palavras"], peso)]
+                       + [base_de_leitura.cobertura(pedido, s, peso) for s in paginas_por_compra.get(c["chave_compra"], [])])
+            if nota > nota_b:
+                nota_b, compra_b = nota, c
+        notas["A"][tem].append(nota_a)
+        notas["B"][tem].append(nota_b)
+        linhas.append((tem, chave, nota_a, a["chave_compra"], nota_b, compra_b["chave_compra"] if compra_b else None, objeto))
+    print(f"\n{'rótulo':8} {'compra da calibração':30} {'A':>6} {'mais parecida por A':30} {'B':>6} {'mais parecida por B':30} objeto")
+    for tem, chave, na, ca, nb, cb, objeto in sorted(linhas, key=lambda x: (not x[0], -x[2])):
+        print(f"{'tem' if tem else 'não tem':8} {chave:30} {na:6.3f} {ca:30} {nb:6.3f} {cb or '-':30} {objeto[:70]}")
+    resultado = {}
+    for medida in ("A", "B"):
+        limiar, acertos = _melhor_limiar(notas[medida][True], notas[medida][False])
+        resultado[medida] = (limiar, acertos)
+        erros_t = sum(x < limiar for x in notas[medida][True])
+        erros_n = sum(x >= limiar for x in notas[medida][False])
+        print(f"\nmedida {medida}: limiar {limiar:.4f} acerta {acertos} de {len(rotulos)} "
+              f"(diz 'não tem' para {erros_t} de {len(notas[medida][True])} que têm, e 'tem' para {erros_n} de {len(notas[medida][False])} que não têm)")
+    escolhida = "A" if resultado["A"][1] >= resultado["B"][1] else "B"
+    print(f"\nrecomendada: medida {escolhida} (empate fica com a A, que é mais simples e não lê página), limiar {resultado[escolhida][0]:.4f}")
+
+
+def provar(con: db.Conexao, usuario: int) -> None:
+    print(f"\nprova com o limiar congelado em {base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA}")
+    acertos_compra = acertos_sinal = casos_trecho = acertos_trecho = 0
+    for caso in gabarito.PROVA:
+        resultados = {tipo: base_de_leitura.buscar(con, usuario, tipo=tipo, objeto=caso["objeto"], limite=12)
+                      for tipo in base_de_leitura.TIPOS_DA_REDACAO}
+        r = resultados[base_de_leitura.TERMO_DE_REFERENCIA]
+        sinal = r["sinal"]["contagem_tem_compra_parecida"]
+        acertou_sinal = sinal == caso["tem_parecida"]
+        acertos_sinal += acertou_sinal
+        primeira = r["compras_parecidas"][0]["chave_compra"] if r["compras_parecidas"] else None
+        juntadas = [m["chave_compra"] for m in r["compras_parecidas"][0]["mesmo_texto_em"]] if r["compras_parecidas"] else []
+        if caso["tem_parecida"]:
+            # a compra aceita conta também quando o texto dela saiu juntado na primeira (mesmo texto, origem guardada)
+            acertou_compra = primeira in caso["aceitas"] or any(j in caso["aceitas"] for j in juntadas)
+        else:
+            acertou_compra = primeira is None
+        acertos_compra += acertou_compra
+        mais = r["sinal"]["compra_mais_parecida"]
+        print(f"\n[{'ok' if acertou_compra and acertou_sinal else 'ERRO'}] {caso['nome']} (de {caso['de']})")
+        print(f"   sinal: tem parecida = {sinal} (esperado {caso['tem_parecida']}), semelhança da mais parecida "
+              f"{r['sinal']['semelhanca_da_mais_parecida']} ({mais['chave_compra'] if mais else '-'})")
+        print(f"   primeira compra parecida: {primeira} ({'aceita' if primeira in caso['aceitas'] else 'fora do gabarito'})")
+        for c in r["compras_parecidas"][:3]:
+            extra = f", mesmo texto em {[m['chave_compra'] for m in c['mesmo_texto_em']]}" if c["mesmo_texto_em"] else ""
+            print(f"      {c['chave_compra']} {c['semelhanca']:.3f} tipos {c['tipos_seguros']} fora por dúvida {c['partes_fora_por_duvida']}{extra}")
+        for tipo, rr in resultados.items():
+            aceita_com_tipo = [c for c in rr["compras_parecidas"] if c["chave_compra"] in caso["aceitas"] and c["tem_documento_do_tipo"]]
+            primeiro = rr["trechos"][0] if rr["trechos"] else None
+            if aceita_com_tipo:
+                casos_trecho += 1
+                certo = primeiro is not None and primeiro["chave_compra"] in caso["aceitas"]
+                acertos_trecho += certo
+                marca = "ok" if certo else "ERRO"
+            else:
+                marca = "sem compra aceita com este tipo"
+            if primeiro:
+                print(f"   {tipo:20} [{marca}] 1º trecho: {primeiro['chave_compra']} doc {primeiro['sequencial_documento']} parte "
+                      f"{primeiro['ordem_da_parte']} ({primeiro['titulo_da_parte'] or '-'}) pág. {primeiro['pagina']}, "
+                      f"página {primeiro['semelhanca_da_pagina']:.3f}, {len(rr['trechos'])} trechos, repetidos juntados {rr['repetidos']}")
+            else:
+                print(f"   {tipo:20} [{marca}] nenhum trecho (tem documento do tipo: {rr['sinal']['tem_documento_do_tipo']})")
+    n = len(gabarito.PROVA)
+    print(f"\nRESULTADO: compra certa no topo em {acertos_compra} de {n}, sinal certo em {acertos_sinal} de {n}, "
+          f"primeiro trecho de compra aceita em {acertos_trecho} de {casos_trecho} pedidos em que uma compra aceita tem o tipo")
+
+
+def main() -> None:
+    uso = argparse.ArgumentParser()
+    uso.add_argument("--pasta", type=Path, default=PASTA_PADRAO)
+    uso.add_argument("--lote", type=Path, required=True)
+    uso.add_argument("--cache-ocr", type=Path, default=None)
+    uso.add_argument("--etapa", choices=("calibrar", "provar", "carregar"), required=True)
+    uso.add_argument("--esquema", default=None, help="reaproveita um esquema já carregado (não carrega de novo)")
+    uso.add_argument("--manter", action="store_true")
+    a = uso.parse_args()
+    import psycopg
+    esquema = a.esquema or f"base_leitura_{int(time.time())}"
+    if a.esquema is None:
+        with psycopg.connect(URL_TESTE, autocommit=True) as c:
+            c.execute(f"CREATE SCHEMA {esquema}")
+    con = db.conectar("compras", f"{URL_TESTE}?options=-c%20search_path%3D{esquema}", pasta_migracoes=compras_banco.PASTA)
+    try:
+        if a.esquema is None:
+            acesso.semear_cadastro(con, acesso.carregar_cadastro())
+            acesso.criar_usuario(con, prefeitura="contagem", email="central@prova.invalid", nome="Central", papel="central",
+                                 senha_clara="x" * 40)
+            t0 = time.time()
+            print("carregado:", json.dumps(carregar(con, a.pasta, a.lote, a.cache_ocr), ensure_ascii=False, indent=1), flush=True)
+            print(f"carga em {time.time() - t0:.0f} s", flush=True)
+        usuario = con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"]
+        esferas = con.execute("SELECT coalesce(esfera, 'nula') AS esfera, count(*) AS n FROM documento_da_compra GROUP BY 1 ORDER BY 1").fetchall()
+        print("documentos por esfera:", {e["esfera"]: e["n"] for e in esferas})
+        tipos = con.execute("SELECT tipo, separacao, count(*) AS n FROM parte_do_documento_da_compra WHERE vigente GROUP BY 1, 2 ORDER BY 1, 2").fetchall()
+        print("partes vigentes:", {f"{t['tipo']} {t['separacao']}": t["n"] for t in tipos})
+        rep = repetidos_na_base(con)
+        print(f"texto repetido: {rep['grupos']} grupos, {rep['documentos_a_mais']} documentos a mais em {rep['documentos']} "
+              f"({rep['grupos_entre_compras']} grupos entre compras diferentes, {rep['grupos_na_mesma_compra']} dentro da mesma compra)")
+        for g in rep["lista"]:
+            print("   ", " = ".join(f"{c} doc {s}" for c, s in g))
+        if a.etapa == "calibrar":
+            calibrar(con)
+        elif a.etapa == "provar":
+            provar(con, usuario)
+    finally:
+        con.close()
+        if not a.manter:
+            with psycopg.connect(URL_TESTE, autocommit=True) as c:
+                c.execute(f"DROP SCHEMA {esquema} CASCADE")
+        else:
+            print(f"esquema mantido: {esquema}")
+
+
+if __name__ == "__main__":
+    print(f"início {dt.datetime.now():%H:%M:%S}", flush=True)
+    main()
+    print(f"fim {dt.datetime.now():%H:%M:%S}", flush=True)
