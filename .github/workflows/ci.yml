@@ -74,6 +74,7 @@ jobs:
           --health-retries 10
     env:
       CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
+      CONTATO_TESTE_MIGRA_SEMPRE: "1"  # medição do antes: sem a cópia do banco migrado
     steps:
       # O histórico inteiro (fetch-depth: 0) traz a origin/main, que o tests/test_o_que_existe.py compara com o ramo
       # para reprovar a PR que muda código sem atualizar o O_QUE_EXISTE.md. Na cópia rasa esse teste reprova.
@@ -98,7 +99,7 @@ jobs:
       - name: pytest (em paralelo, com cobertura, piso 60%)
         shell: bash
         run: |
-          python -m pytest -n auto --dist loadfile -m "not em_serie" --cov=contato --cov-report= | tee pytest.out
+          python -m pytest -n auto --dist loadfile -m "not em_serie" --cov=contato --cov-report= --durations=0 --durations-min=0.05 | tee pytest.out
           python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term --cov-report=xml --cov-fail-under=60 | tee -a pytest.out
       - name: cobertura no resumo do job
         if: always()

@@ -67,6 +67,25 @@ def novo_banco_url():
     admin.close()
 
 
+@pytest.fixture(scope="session")
+def modelos_do_banco():
+    """A fotografia do banco migrado de cada instância, uma por trabalhador do pytest (tests/banco_modelo.py)."""
+    from contato import db
+    from tests.banco_modelo import Modelos
+
+    return Modelos(db.migrar)
+
+
+@pytest.fixture(autouse=True)
+def migracoes_copiadas(monkeypatch, modelos_do_banco):
+    """O db.migrar copia o banco já migrado para o esquema novo, em vez de aplicar as migrações uma por uma
+    (19/12/2026). A cópia é conferida contra a migração de verdade em tests/test_banco_modelo.py, e a variável
+    CONTATO_TESTE_MIGRA_SEMPRE=1 desliga a cópia."""
+    from contato import db
+
+    monkeypatch.setattr(db, "migrar", modelos_do_banco.migrar)
+
+
 @pytest.fixture
 def banco_url(novo_banco_url) -> str:
     """A URL de um esquema novo e vazio no Postgres de teste, para db.conectar(instancia, banco_url)."""

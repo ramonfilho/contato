@@ -136,7 +136,9 @@ class Mundo:
         if args[:2] == ["aws", "logs"] and publica.porteiro.FILTRO in args:
             return Resposta(json.dumps(self._proxima(self.leitores)))
         if args[:3] == ["gh", "run", "view"]:
-            return Resposta(self.texto_do_log)
+            # Uma lista de logs anda uma casa por leitura: cada item é o texto do log ou a Resposta inteira do gh.
+            log_lido = self._proxima(self.texto_do_log) if isinstance(self.texto_do_log, list) else self.texto_do_log
+            return log_lido if isinstance(log_lido, Resposta) else Resposta(log_lido)
         if args[:2] == ["aws", "sts"]:
             vale = self.sessoes.get(args[args.index("--profile") + 1], self.sessao)
             return Resposta("123456789012\n") if vale else Resposta("", 255, "Your session has expired.")
@@ -244,6 +246,72 @@ def test_log_sem_plano_falha():
     mundo = Mundo(texto_do_log="publica\tetiqueta\t2026-12-09T09:03:00Z etiqueta da publicação: 0.5.10-9270a1c")
     assert mundo.roda_o_programa() == publica.FALHOU
     assert "Não achei o plano do Terraform" in mundo.texto
+    assert len(mundo.chamou("gh", "run", "view")) == publica.TENTATIVAS_DO_LOG
+
+
+# O log da rodada que acabou de terminar pode não estar pronto no GitHub (publicação da PR 195, 19/12/2026).
+LOG_CORTADO = "pacote\tmonta\t2026-12-09T09:03:00Z zip montado\npublica\tetiqueta\t2026-12-09T09:03:01Z etiqueta 0.5.10"
+GH_SEM_LOG = Resposta("", 1, "failed to get run log: log not found")
+
+
+class LeituraDoLog:
+    """O gh run view --log de mentira: cada leitura devolve o próximo item da lista, e a última se repete."""
+
+    def __init__(self, *respostas):
+        self.respostas, self.leituras, self.esperas = list(respostas), 0, []
+
+    def __call__(self, args):
+        assert args[:3] == ["gh", "run", "view"] and "--log" in args
+        self.leituras += 1
+        item = self.respostas.pop(0) if len(self.respostas) > 1 else self.respostas[0]
+        return item if isinstance(item, Resposta) else Resposta(item)
+
+
+@pytest.mark.parametrize("primeira", ["", LOG_CORTADO, GH_SEM_LOG], ids=["vazio", "cortado", "gh com erro"])
+def test_log_que_ainda_nao_esta_pronto_e_lido_de_novo(primeira):
+    gh = LeituraDoLog(primeira, primeira, log(cria=6, muda=15, destroi=0))
+    plano = publica.le_plano(1, "dono/nome", gh, gh.esperas.append)
+    assert (plano["cria"], plano["muda"], plano["destroi"], plano["aplicou"]) == (6, 15, 0, True)
+    assert gh.leituras == 3
+    assert gh.esperas == [publica.ESPERA_DO_LOG_S] * 2
+
+
+def test_log_completo_e_lido_uma_vez_so():
+    gh = LeituraDoLog(log(cria=1, muda=2, destroi=0))
+    publica.le_plano(1, "dono/nome", gh, gh.esperas.append)
+    assert gh.leituras == 1 and gh.esperas == []
+
+
+@pytest.mark.parametrize("resposta, motivo", [
+    ("", "o log veio vazio"),
+    ("   \n", "o log veio vazio"),
+    (LOG_CORTADO, "o log veio com 2 linhas e sem a linha do plano"),
+    (GH_SEM_LOG, "o gh saiu com 1: failed to get run log: log not found"),
+    (Resposta(log(), 1, ""), "o gh saiu com 1: sem mensagem"),
+], ids=["vazio", "só espaço", "cortado", "gh com erro", "gh com erro e log"])
+def test_log_sem_plano_em_todas_as_leituras_falha_dizendo_como_veio(resposta, motivo):
+    gh = LeituraDoLog(resposta)
+    with pytest.raises(publica.Falha) as falha:
+        publica.le_plano(1, "dono/nome", gh, gh.esperas.append)
+    assert str(falha.value) == (f"Não achei o plano do Terraform no log da publicação em {publica.TENTATIVAS_DO_LOG} "
+                                f"leituras, {publica.ESPERA_DO_LOG_S} s uma da outra ({motivo}), então não dá para "
+                                "dizer o que mudou.")
+    assert gh.leituras == publica.TENTATIVAS_DO_LOG
+    assert len(gh.esperas) == publica.TENTATIVAS_DO_LOG - 1
+
+
+def test_publicacao_com_log_atrasado_segue_ate_as_tabelas():
+    mundo = Mundo(texto_do_log=[GH_SEM_LOG, "", log(cria=6, muda=15, destroi=0)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert len(mundo.chamou("gh", "run", "view")) == 3
+    assert "O Terraform criou 6 recursos, mudou 15 e destruiu 0." in mundo.texto
+    assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
+
+
+def test_log_atrasado_com_destruicao_continua_falhando():
+    mundo = Mundo(texto_do_log=["", log(cria=1, muda=2, destroi=1)])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
 
 
 def test_plano_sem_mudanca_e_lido():

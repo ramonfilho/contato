@@ -67,6 +67,9 @@ LIMITE_DA_RODADA_MS = 600_000
 # A espera pela rodada de publicação consulta o gh de 5 em 5 s. Com os 20 s do --intervalo, o programa demorava até
 # 20 s para ver que a publicação tinha terminado. O --intervalo continua valendo para a espera da rodada do leitor.
 INTERVALO_DA_PUBLICACAO_S = 5
+# O log da rodada que acabou de terminar pode demorar a ficar pronto no GitHub. A leitura tenta 6 vezes, de 10 em 10 s.
+TENTATIVAS_DO_LOG = 6
+ESPERA_DO_LOG_S = 10
 # A tabela antiga compra saiu daqui em 10/12/2026, com a migração 0011, que a apaga.
 TABELAS = ("publicacao", "contrato_potencial", "progresso_da_leitura_por_data_e_fonte")
 NAO_ENCOLHEM = ("publicacao",)
@@ -191,13 +194,36 @@ def espera_publicacao(commit, repo, teto, intervalo, roda, agora, dorme, escreve
         dorme(intervalo)
 
 
-def le_plano(rodada, repo, roda):
-    """O que o Terraform fez, lido do log da rodada: {"cria", "muda", "destroi", "aplicou", "sem_mudanca"}."""
-    r = roda(["gh", "run", "view", rodada, "--repo", repo, "--log"])
-    texto = _ANSI.sub("", r.stdout or "")
-    planos, applies = _PLANO.findall(texto), _APPLY.findall(texto)
-    if not planos and not _SEM_MUDANCA.search(texto):
-        raise Falha("Não achei o plano do Terraform no log da publicação, então não dá para dizer o que mudou.")
+def _como_veio_o_log(r, texto):
+    """A frase que diz por que a leitura do log não trouxe o plano."""
+    if r.returncode != 0:
+        return f"o gh saiu com {r.returncode}: {sem_segredo(r.stderr)[:200] or 'sem mensagem'}"
+    if not texto.strip():
+        return "o log veio vazio"
+    return f"o log veio com {len(texto.splitlines())} linhas e sem a linha do plano"
+
+
+def le_plano(rodada, repo, roda, dorme=time.sleep, tentativas=None, espera_s=None):
+    """O que o Terraform fez, lido do log da rodada: {"cria", "muda", "destroi", "aplicou", "sem_mudanca"}.
+
+    O log de uma rodada que acabou de terminar pode não estar pronto no GitHub: o gh sai com erro, ou devolve o log
+    vazio ou sem o trabalho que roda o Terraform. Em 19/12/2026 a publicação da PR 195 parou aqui, com a linha do
+    plano no log da rodada 50531405108, porque a leitura não conferia o código de saída do gh nem lia de novo. Agora
+    a leitura confere o código de saída e tenta de novo, com espera curta, antes de falhar."""
+    tentativas = TENTATIVAS_DO_LOG if tentativas is None else tentativas
+    espera_s = ESPERA_DO_LOG_S if espera_s is None else espera_s
+    for tentativa in range(1, tentativas + 1):
+        r = roda(["gh", "run", "view", rodada, "--repo", repo, "--log"])
+        texto = _ANSI.sub("", r.stdout or "") if r.returncode == 0 else ""
+        planos, applies = _PLANO.findall(texto), _APPLY.findall(texto)
+        if planos or _SEM_MUDANCA.search(texto):
+            break
+        motivo = _como_veio_o_log(r, texto)
+        if tentativa < tentativas:
+            dorme(espera_s)
+    else:
+        raise Falha(f"Não achei o plano do Terraform no log da publicação em {tentativas} leituras, "
+                    f"{int(espera_s)} s uma da outra ({motivo}), então não dá para dizer o que mudou.")
     cria, muda, destroi = (int(n) for n in planos[-1]) if planos else (0, 0, 0)
     if applies:
         destroi = max(destroi, int(applies[-1][2]))
@@ -449,7 +475,7 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         if fez_o_merge:
             escreve(f"O código novo está no ar: do comando ao fim da publicação foram {agora() - comeco:.0f} s, dos "
                     f"quais {tempos['ci']:.0f} s de espera da CI e {tempos['porteiro']:.0f} s de espera do porteiro.")
-        plano = le_plano(rodada.get("databaseId"), a.repo, roda)
+        plano = le_plano(rodada.get("databaseId"), a.repo, roda, dorme)
         if plano["sem_mudanca"]:
             escreve("O Terraform não achou nada para mudar.")
         else:
