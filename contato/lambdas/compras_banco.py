@@ -80,6 +80,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
    processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
    ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
+16- as duas das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
+   chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
+   substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
+   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
 """
@@ -106,6 +110,7 @@ from contato import (
     normas_por_artigo,
     orgaos_do_cliente,
     pagamentos_do_municipio,
+    partes_no_banco,
     processo_da_compra,
     secretaria_do_plano,
     trava_do_leitor,
@@ -122,7 +127,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "prova.processo", "rotinas")
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "partes_do_documento_da_compra.buscar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -441,6 +447,22 @@ def processo_executar(con: db.Conexao, op: str, argumentos: dict) -> dict | None
         raise EventoInvalido(str(erro)) from None
 
 
+def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    try:
+        if op == "partes_do_documento_da_compra.gravar":
+            if set(argumentos) != {"chave_compra", "documentos"}:
+                raise EventoInvalido("partes_do_documento_da_compra.gravar recebe so chave_compra e documentos")
+            return partes_no_banco.gravar(con, chave_compra=argumentos["chave_compra"], documentos=argumentos["documentos"])
+        if not {"usuario_id", "chave_compra"} <= set(argumentos) or set(argumentos) - {"usuario_id", "chave_compra", "tipo", "sequencial_documento", "com_texto"}:
+            raise EventoInvalido("partes_do_documento_da_compra.buscar recebe usuario_id, chave_compra e, se quiser, tipo, sequencial_documento e com_texto")
+        if not isinstance(argumentos.get("com_texto", True), bool):
+            raise EventoInvalido("com_texto tem de ser verdadeiro ou falso")
+        return partes_no_banco.buscar(con, _inteiro(argumentos, "usuario_id", 1), chave_compra=argumentos["chave_compra"], tipo=argumentos.get("tipo"),
+                                      sequencial_documento=argumentos.get("sequencial_documento"), com_texto=argumentos.get("com_texto", True))
+    except partes_no_banco.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def catalogo_federal_buscar(con: db.Conexao, argumentos: dict) -> dict:
     """19/12/2026: a busca no catálogo federal pela nuvem. Entrada: texto, tipo (material, servico ou ambos) e limite (até 100, padrão 20).
     Saída: itens com tipo, codigo, descricao, unidade (sempre vazia, o catálogo federal não traz), grupo, classe, pdm, situacao e nota
@@ -603,6 +625,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return orgaos_do_cliente_executar(con, op, argumentos)
     if op.startswith("pagamentos_do_municipio."):
         return pagamentos_do_municipio_executar(con, op, argumentos)
+    if op.startswith("partes_do_documento_da_compra."):
+        return partes_executar(con, op, argumentos)
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
     if op == "prova.processo":
