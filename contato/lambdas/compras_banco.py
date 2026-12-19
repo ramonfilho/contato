@@ -68,6 +68,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
    substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
+17- a da base de leitura do redator (19/12/2026, migração 0016, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
+   (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
+   o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
+   o sinal de quando Contagem não tem compra parecida e, separado e com aviso, o material de órgão de outra esfera. Texto repetido sai uma vez.
 """
 from __future__ import annotations
 
@@ -79,6 +83,7 @@ from collections.abc import Callable
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
+    base_de_leitura,
     busca_do_piloto,
     chamadas_de_ia,
     compras_contratos,
@@ -106,7 +111,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -403,6 +408,16 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
+    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - {"usuario_id", "tipo", "objeto", "limite"}:
+        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite")
+    try:
+        return base_de_leitura.buscar(con, _inteiro(argumentos, "usuario_id", 1), tipo=argumentos["tipo"], objeto=argumentos["objeto"],
+                                      limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS))
+    except base_de_leitura.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -512,6 +527,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return pagamentos_do_municipio_executar(con, op, argumentos)
     if op.startswith("partes_do_documento_da_compra."):
         return partes_executar(con, op, argumentos)
+    if op == "base_de_leitura.buscar":
+        return base_de_leitura_buscar(con, argumentos)
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
     if op == "leitura.pagina":
