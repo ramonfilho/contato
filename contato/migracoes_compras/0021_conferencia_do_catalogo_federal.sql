@@ -1,5 +1,5 @@
--- Migração 0018 do banco do piloto de compras de Contagem (19/12/2026): o registro de cada conferência do catálogo federal.
--- NÚMERO: 0018, o próximo livre na main depois da 0017. Se outra PR já usou, a fila de publicação renumera.
+-- Migração 0021 do banco do piloto de compras de Contagem (19/12/2026): o registro de cada conferência do catálogo federal.
+-- NÚMERO: 0021, o próximo livre na main depois da 0020 (exigências da requisição, do aviso e das atas, PR 192).
 --
 -- Entrada: a função carga-mapa-compras-catalogo avisa, no fim da rotina de cada catálogo, quando conferiu, de onde veio o disparo
 -- (relogio: o evento da agenda semanal, com origem "relogio" no corpo. manual: qualquer outra chamada) e como terminou.

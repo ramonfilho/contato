@@ -214,7 +214,7 @@ SITUACOES_DA_CONFERENCIA = ("carregada", "ja_carregada", "parcial", "falhou")
 
 
 def registrar_conferencia(con: db.Conexao, tipo: object, origem: object, situacao: object, agora: dt.datetime | None = None) -> dict:
-    """Uma linha por conferência do catálogo (migração 0018): quando, de onde veio o disparo e como terminou."""
+    """Uma linha por conferência do catálogo (migração 0021): quando, de onde veio o disparo e como terminou."""
     tipo = _tipo(tipo)
     if origem not in ORIGENS:
         raise EntradaInvalida(f"origem tem de ser uma de {list(ORIGENS)}")

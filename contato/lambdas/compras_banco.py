@@ -74,11 +74,14 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ordem codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao): repetir o mesmo lote não grava nem conta
    duas vezes. catalogo.fechar recebe carga_id, lotes, linhas_no_arquivo e sha256 (e, se a fonte realmente encolheu, aceita_queda): só ele marca o item que a
    fonte deixou de trazer. catalogo.estado não recebe campo e só lê (mostra a última conferência de cada tipo: hora, relogio ou manual). catalogo.conferir recebe tipo, origem e situacao e
-   registra uma conferência (migração 0018). catalogo.buscar recebe texto e, se quiser, tipo (material, servico ou ambos) e limite, e devolve código, descrição, unidade (vazia), grupo, classe, pdm, situação e nota. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
+   registra uma conferência (migração 0021). catalogo.buscar recebe texto e, se quiser, tipo (material, servico ou ambos) e limite, e devolve código, descrição, unidade (vazia), grupo, classe, pdm, situação e nota. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
 15- as seis do processo da compra (19/12/2026, migração 0014, contato/processo_da_compra.py), todas com usuario_id, o usuário que o login devolveu. O banco
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
    processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
+   ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
+17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
+   do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
 """
 from __future__ import annotations
 
@@ -119,7 +122,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "rotinas")
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "prova.processo", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -602,6 +605,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return pagamentos_do_municipio_executar(con, op, argumentos)
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
+    if op == "prova.processo":
+        if set(argumentos) != {"usuario_id", "sistema", "secretaria", "outra"}:
+            raise EventoInvalido("prova.processo recebe so usuario_id, sistema, secretaria e outra")
+        try:
+            return processo_da_compra.prova(con, _inteiro(argumentos, "usuario_id", 1), sistema=_texto(argumentos, "sistema"),
+                                            secretaria=_texto(argumentos, "secretaria"), outra=_texto(argumentos, "outra"))
+        except processo_da_compra.ProcessoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "leitura.pagina":
         if not {"conjunto"} <= set(argumentos) <= {"conjunto", "depois_de", "limite", "cnpj"}:
             raise EventoInvalido("leitura.pagina recebe conjunto e, se quiser, depois_de, limite e cnpj")

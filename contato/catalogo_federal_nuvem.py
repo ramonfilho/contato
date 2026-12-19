@@ -176,7 +176,7 @@ def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: C
             resultados[tipo] = {"situacao": "falhou", "erro": f"{type(erro).__name__}: {erro}"[:400]}
             falhas.append(tipo)
             print(f"[compras-catalogo] {tipo}: {resultados[tipo]['erro']}", file=sys.stderr, flush=True)
-        try:   # a conferência fica no banco (migração 0018) para o catalogo.estado mostrar quando e de onde veio o disparo
+        try:   # a conferência fica no banco (migração 0021) para o catalogo.estado mostrar quando e de onde veio o disparo
             pedir("catalogo.conferir", {"tipo": tipo, "origem": origem, "situacao": resultados[tipo]["situacao"]})
         except Exception as erro:  # noqa: BLE001 - não conseguir anotar não pode derrubar a carga
             print(f"[compras-catalogo] {tipo}: nao anotei a conferencia: {type(erro).__name__}: {str(erro)[:200]}", file=sys.stderr, flush=True)
