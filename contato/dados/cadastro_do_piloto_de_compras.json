@@ -1,5 +1,5 @@
 {
-  "prefeitura": {"slug": "contagem", "nome": "Prefeitura de Contagem"},
+  "prefeitura": {"slug": "contagem", "nome": "Prefeitura de Contagem", "dona_da_lista_de_orgaos": true},
   "setor": {"slug": "compras", "nome": "Setor de compras"},
   "sistemas": [
     {"slug": "edital-com-ia", "nome": "Edital com IA", "descricao": "Escreve a primeira versão dos documentos da licitação e confere o edital e o contrato."},

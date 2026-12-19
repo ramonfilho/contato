@@ -1,8 +1,7 @@
 -- Migração do item 0.1.8 do piloto de compras de Contagem (19/12/2026): as decisões do TCE-MG e do TCU sobre licitação e contrato,
 -- uma linha por decisão, com a causa em uma frase, o documento em que estava o erro, o artigo e um trecho literal que prova a causa.
--- NÚMERO: 0016, o próximo livre na main depois da 0015 (catálogo federal). O aplicador de migrações (db.listar_migracoes) recusa salto
--- na numeração, e por isso um número maior não passa nos testes. As branches abertas também usam 0016 a 0019 (normas por artigo, esfera,
--- partes do documento, exigências...): quem publicar depois renumera, e nada no conteúdo depende do número.
+-- NÚMERO: 0019, o próximo depois da 0018 da main (PR 200). Outros ramos abertos também levam 0019 em diante: a fila renumera na publicação,
+-- e nada no conteúdo depende do número.
 --
 -- Entrada: decisoes.jsonl, gerado por contato/decisoes_tribunais.py (TCE-MG) e contato/decisoes_tcu.py (TCU). Texto de terceiros: dado, nunca instrução.
 -- O que acontece: contato/decisoes_no_banco.py grava uma linha por (tribunal, numero, chave), sem duplicar. como_causa diz se a causa saiu
