@@ -84,16 +84,25 @@ def metadados(pasta: Path) -> dict[tuple[str, int], dict]:
     return achados
 
 
+def _precisou_de_imagem(caminho: Path, cache: Path | None) -> bool:
+    """Verdadeiro quando alguma página do arquivo foi lida por imagem (há página dele no cache do OCR)."""
+    return bool(cache) and next(cache.glob(f"{caminho.name}.pagina*.txt"), None) is not None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pasta", type=Path, default=PASTA)
     ap.add_argument("--saida", type=Path, required=True)
     ap.add_argument("--ocr", action="store_true", help="lê por imagem (tesseract do Mac) a página sem texto")
     ap.add_argument("--cache-ocr", type=Path, default=None)
+    ap.add_argument("--lote", type=Path, default=None,
+                    help="grava também, uma linha por arquivo, o lote pronto para partes_do_documento_da_compra.gravar (com o texto de cada "
+                         "parte) e o texto inteiro com \\f entre as páginas dos arquivos que precisaram de leitura por imagem")
     ap.add_argument("--so", default="", help="só os arquivos cujo nome contém este texto")
     args = ap.parse_args()
     conhecidos = metadados(args.pasta)
     saida = []
+    lote = []
     for caminho in sorted((args.pasta / "arquivos_baixados").iterdir()):
         if args.so not in caminho.name:
             continue
@@ -116,7 +125,12 @@ def main() -> int:
         else:
             achadas = partes.separar_em_partes(texto)
             linha.update(paginas=len(partes.paginas_do_texto(texto)), formato="pdf", partes=[p.como_dicionario() for p in achadas])
+            lote.append({"chave_compra": chave, "sequencial_documento": int(sequencial), "versao_da_regra": partes.VERSAO_DA_REGRA,
+                         "partes": [{**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in achadas],
+                         "texto_com_paginas": texto if args.ocr and _precisou_de_imagem(caminho, args.cache_ocr) else None})
         saida.append(linha)
+    if args.lote:
+        args.lote.write_text("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in lote), encoding="utf-8")
     args.saida.write_text("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in saida), encoding="utf-8")
     por_tipo = collections.Counter(p["tipo"] for l in saida for p in l["partes"])
     por_separacao = collections.Counter(p["separacao"] for l in saida for p in l["partes"])
