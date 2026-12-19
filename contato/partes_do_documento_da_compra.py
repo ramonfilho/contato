@@ -12,7 +12,8 @@ O que acontece:
    primeira página não tem título, a parte do começo fica "nao_identificada" (nunca é adivinhada pelo conteúdo).
 4- Não abre parte: a página que lista vários anexos (índice ou sumário), o título do mesmo tipo da parte já aberta (o cabeçalho
    "ESTUDO TÉCNICO PRELIMINAR" que se repete numa página do meio), e o anexo cujo numeral já abriu uma parte (o "ANEXO I" que a
-   minuta de contrato traz dentro dela).
+   minuta de contrato traz dentro dela), a entrada da lista de anexos que o edital traz no fim ("26. ANEXOS" e as linhas abaixo).
+   Versão 3: a minuta de contrato abre parte mesmo com numeral de anexo já usado, e o anexo "DO TERMO DE REFERÊNCIA" abre dentro do termo.
 Saída: lista de Parte (tipo, pagina_inicial, pagina_final contadas de 1, título como está no documento, separacao "segura" ou
 "duvidosa" e o motivo da dúvida). É "segura" só quando o título aparece entre as 3 primeiras linhas da página e nada no trecho é
 estranho. É "duvidosa" quando a parte é não identificada, quando o título está mais abaixo na página, quando o tipo veio de uma frase
@@ -35,7 +36,7 @@ ANEXO = "anexo"
 NAO_IDENTIFICADA = "nao_identificada"
 TIPOS = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ATA_DE_REGISTRO_DE_PRECOS, ANEXO, NAO_IDENTIFICADA)
 
-VERSAO_DA_REGRA = "2"            # sobe quando uma regra de separação muda: o banco guarda a versão que separou cada documento
+VERSAO_DA_REGRA = "3"            # sobe quando uma regra de separação muda: o banco guarda a versão que separou cada documento
 
 SEGURA = "segura"
 DUVIDOSA = "duvidosa"
@@ -55,8 +56,8 @@ _ANEXO = re.compile(rf"^anexo\s*(?P<num>{_NUMERAL})(?![a-z\d])\s*[-–—:.)]*\s
 _PREFIXO_DE_PAGINA = re.compile(r"^p[aá]gina\s*\d+\s*(?:de\s*\d+)?\s*", re.IGNORECASE)
 _TERMO = re.compile(r"^(?:termo de referencia|projeto basico)\b")
 _ESTUDO = re.compile(r"^estudo tecnico preliminar\b")
-_MINUTA = re.compile(r"^(?:minuta\s+(?:d[eoa]s?\s+)?(?:termo\s+de\s+)?contrat\w*|minuta\s+contrato|contrato administrativo\s*n)")
-_ATA = re.compile(r"^(?:minuta d[ea]s? )?ata de registro de precos?\b")
+_MINUTA = re.compile(r"^(?:minuta\s+(?:d[eoa]s?\s+)?(?:termo\s+de\s+)?(?:contrat|credenciament)\w*|minuta\s+contrato|contrato administrativo\s*n)")
+_ATA = re.compile(r"^(?:minuta (?:d[ea]s? )?)?ata de registro de precos?\b")
 _FRASE_DE_ABERTURA = re.compile(r"^(?:o )?presente (?P<quem>estudo tecnico preliminar|termo de referencia|projeto basico)\b")
 _EDITAL = re.compile(r"^(?:edital\b|minuta do edital\b|aviso (?:de )?(?:dispensa|contratacao direta|licitacao|edital)\b|processo licitatorio\b|processo de dispensa\b|"
                      r"(?:pregao|concorrencia|dispensa|inexigibilidade|credenciamento|leilao)\b.*\b(?:n[uo]mero|n[o°º.]|\d))")
@@ -118,7 +119,16 @@ def _cabecalhos(linhas_por_pagina: list[list[str]]) -> set[str]:
     if total < MINIMO_DE_PAGINAS_PARA_CABECALHO:
         return set()
     contagem = Counter(chave for linhas in linhas_por_pagina for chave in {_chave_de_cabecalho(l) for l in linhas})
-    return {chave for chave, vezes in contagem.items() if vezes >= max(3, FRACAO_DO_CABECALHO * total)}
+    candidatos = {chave for chave, vezes in contagem.items() if vezes >= max(3, FRACAO_DO_CABECALHO * total)}
+    # O título de tipo ("ESTUDO TÉCNICO PRELIMINAR") que repete nas páginas de um documento só é cabeçalho se o documento inteiro o traz, da
+    # primeira à última página. Num arquivo com duas partes (estudo nas páginas 1 a 5 e termo nas 7 a 14) ele é título e abre a parte.
+    for chave in list(candidatos):
+        paginas_com_a_linha = [i for i, linhas in enumerate(linhas_por_pagina) if any(_chave_de_cabecalho(l) == chave for l in linhas)]
+        exemplo = next(l for l in linhas_por_pagina[paginas_com_a_linha[0]] if _chave_de_cabecalho(l) == chave)
+        achado = _titulo_da_linha([exemplo], 0)
+        if achado and achado.numeral is None and not (paginas_com_a_linha[0] == 0 and paginas_com_a_linha[-1] == total - 1):
+            candidatos.discard(chave)
+    return candidatos
 
 
 def _tipo_do_titulo_do_anexo(resto: str) -> str:
@@ -139,6 +149,10 @@ MAXIMO_DE_PALAVRAS_COM_PONTO_FINAL = 5
 TERMINAIS_DE_ITEM_DE_LISTA = (";", ",")
 
 
+_CABECALHO_DE_LISTA_DE_ANEXOS = re.compile(r"^(?:\d+(?:\.\d+)*[.)]?\s*)?(?:(?:d[oa]s?|lista de|relacao de)\s+)?anexos\s*:?$")
+MINIMO_DE_PALAVRAS_DA_FRASE_QUE_ANUNCIA_LISTA = 4
+
+
 def _e_titulo_de_tipo(linha_dobrada: str) -> bool:
     """O título curto que fica sozinho na linha. A frase do corpo que a quebra de linha deixou começando por "Termo de Referência," não é."""
     palavras = len(linha_dobrada.split())
@@ -154,12 +168,17 @@ def _titulo_da_linha(linhas: list[str], posicao: int) -> _Titulo | None:
         return None
     linha = dobra(original)
     casou = _ANEXO.match(linha)
+    if casou and posicao > 0 and _CABECALHO_DE_LISTA_DE_ANEXOS.match(dobra(linhas[posicao - 1])):
+        return None   # entrada da lista de anexos que o edital traz no fim ("26. ANEXOS" e as linhas abaixo): cita o anexo, não abre parte
     if casou and not casou["resto"].startswith(",") and not original.endswith(TERMINAIS_DE_ITEM_DE_LISTA):   # "ANEXO III, integrante deste Edital," e o item de lista "ANEXO II - X;" são frase
         resto = casou["resto"].strip()
         titulo = original
         if not resto and posicao + 1 < len(linhas) and len(linhas[posicao + 1]) <= 100:
             resto = dobra(linhas[posicao + 1]).strip()
             titulo = f"{original} {linhas[posicao + 1]}"
+            if len(resto.split()) <= 2 and posicao + 2 < len(linhas) and len(linhas[posicao + 2]) <= 100:   # "ANEXO VIII" / "MINUTA" / "ATA DE REGISTRO DE PREÇO"
+                resto = dobra(f"{linhas[posicao + 1]} {linhas[posicao + 2]}").strip()
+                titulo = f"{titulo} {linhas[posicao + 2]}"
         return _Titulo(_tipo_do_titulo_do_anexo(resto), titulo[:MAXIMO_DO_TITULO], casou["num"], posicao + 1)
     if len(original) <= 100 and _e_titulo_de_tipo(linha):
         if _TERMO.match(linha):
@@ -186,7 +205,7 @@ def _titulo_no_corpo(linhas: list[str], posicao: int) -> _Titulo | None:
     original = linhas[posicao]
     if len(original) > MAXIMO_DO_TITULO or original.endswith((",", ";", ".")):
         return None
-    if posicao > 0 and linhas[posicao - 1].endswith(":"):
+    if posicao > 0 and linhas[posicao - 1].endswith(":") and len(linhas[posicao - 1].split()) >= MINIMO_DE_PALAVRAS_DA_FRASE_QUE_ANUNCIA_LISTA:
         return None   # item de lista ("Integram este Edital os seguintes anexos:"), a lista pode continuar na página seguinte
     linha = dobra(original)
     if "," in linha or len(linha.split()) > MAXIMO_DE_PALAVRAS_DO_TITULO_NO_CORPO:
@@ -244,6 +263,23 @@ def _e_pagina_de_indice(linhas: list[str]) -> bool:
             or any(_INDICE.match(dobra(l)) for l in topo[:3]))
 
 
+_ANEXO_DA_PARTE = {TERMO_DE_REFERENCIA: r"(?:termo de referencia|projeto basico)", MINUTA_DE_CONTRATO: r"(?:contrato|termo de credenciamento)",
+                   ESTUDO_TECNICO: r"estudo tecnico", ATA_DE_REGISTRO_DE_PRECOS: r"ata\b"}
+
+
+def _chave_do_anexo(titulo: _Titulo, aberta: str | None = None) -> str | None:
+    """A identidade do anexo, para o numeral que se repete. Em geral é só o numeral: o "ANEXO I" solto que a minuta ou o termo trazem dentro de
+    si é o mesmo "ANEXO I" que já abriu parte. Quando o título diz que o anexo é DA parte aberta ("ANEXO I DO TERMO DE REFERÊNCIA - ESPECIFICAÇÃO"
+    dentro do termo, "ANEXO I DO CONTRATO ADMINISTRATIVO" dentro da minuta), o numeral mais as três primeiras palavras do título o identificam."""
+    if titulo.numeral is None:
+        return None
+    casou = _ANEXO.match(dobra(titulo.texto))
+    modelo = _ANEXO_DA_PARTE.get(aberta or "")
+    if casou and modelo and re.match(rf"^d[oa]s? {modelo}", casou["resto"].strip()):
+        return f"{titulo.numeral}|{' '.join(casou['resto'].split()[:3])}"
+    return titulo.numeral
+
+
 def _titulo_da_pagina(linhas: list[str], primeira_pagina: bool) -> _Titulo | None:
     """O título que abre uma parte nesta página. Primeiro o das linhas do topo (na primeira página, título explícito de tipo vale mais que
     o de edital), depois o que fica no meio ou no pé da página (a parte começa na página dele, e a separação sai duvidosa)."""
@@ -293,6 +329,14 @@ def _pagina_sem_texto(pagina: str) -> bool:
     return len(re.sub(r"\s", "", pagina)) < CARACTERES_DE_PAGINA_SEM_TEXTO or pagina_ilegivel(pagina)
 
 
+LINHAS_DO_PE_DA_PAGINA = 2
+
+
+def _no_pe_da_pagina(linhas: list[str], titulo: _Titulo) -> bool:
+    """O título que abriu a parte está nas últimas linhas da página, sem o texto da parte depois dele."""
+    return titulo.linha > LINHAS_QUE_VALEM_SEGURO and titulo.linha > len(linhas) - LINHAS_DO_PE_DA_PAGINA - 1
+
+
 def separar_em_partes(texto: str) -> list[Parte]:
     """As partes do texto de um arquivo da compra. Texto vazio devolve lista vazia."""
     paginas = paginas_do_texto(texto)
@@ -305,7 +349,9 @@ def separar_em_partes(texto: str) -> list[Parte]:
     no_corpo = [_titulos_no_corpo(linhas) for linhas in sem_cabecalho]
     inicios: list[tuple[int, _Titulo | None]] = []   # (índice da página, título) de cada parte
     aberta: str | None = None
-    numerais: set[str] = set()
+    numerais: dict[str, str] = {}   # chave do anexo -> tipo que ela abriu
+    ultimo_tipo_de_parte_principal: str | None = None
+    repetidos: set[int] = set()     # posições de `inicios` cujo numeral de anexo já tinha aberto outra parte
     for indice, linhas in enumerate(sem_cabecalho):
         titulo = _titulo_da_pagina(linhas, indice == 0)
         if indice == 0 and titulo is None and cabecalhos:
@@ -315,17 +361,29 @@ def separar_em_partes(texto: str) -> list[Parte]:
                 inicios.append((0, None))
                 aberta = NAO_IDENTIFICADA
             continue
-        if indice > 0 and titulo.numeral is not None and titulo.numeral in numerais:
-            continue   # anexo com numeral que já abriu parte: é anexo da parte aberta (o da minuta, por exemplo)
-        if titulo.numeral is not None:
-            numerais.add(titulo.numeral)
-        if indice > 0 and titulo.tipo == aberta and titulo.tipo != ANEXO:
+        chave = _chave_do_anexo(titulo, aberta)
+        numeral_repetido = chave is not None and any(k.split("|")[0] == titulo.numeral for k in numerais)
+        if indice > 0 and chave is not None and titulo.tipo != MINUTA_DE_CONTRATO and (
+                chave in numerais or ('|' not in chave and numeral_repetido)):
+            continue   # o mesmo anexo, com o mesmo título, que já abriu parte: é a citação dele dentro da parte aberta (a minuta traz um)
+        if chave is not None:
+            numerais[chave] = titulo.tipo
+        if indice > 0 and titulo.tipo == aberta and titulo.tipo != ANEXO and titulo.numeral is None:
+            if inicios[-1][0] == indice - 1 and inicios[-1][1] is not None and _no_pe_da_pagina(sem_cabecalho[indice - 1], inicios[-1][1]):
+                inicios[-1] = (indice, titulo)   # o título ficou sozinho no pé da página anterior e a capa do mesmo tipo está nesta: a parte começa aqui
             continue   # o mesmo tipo da parte aberta: cabeçalho repetido, não parte nova
+        if titulo.tipo != ANEXO:
+            if titulo.tipo == ultimo_tipo_de_parte_principal:
+                for velha in [k for k, tipo in numerais.items() if tipo == ANEXO]:
+                    del numerais[velha]   # a segunda minuta do arquivo traz de novo os anexos dela, com os mesmos numerais da primeira
+            ultimo_tipo_de_parte_principal = titulo.tipo
+        if numeral_repetido:
+            repetidos.add(len(inicios))
         inicios.append((indice, titulo))
         aberta = titulo.tipo
         for outro in no_corpo[indice]:   # anexo novo na mesma página (o ANEXO VII abre a página e o VIII fecha): outra parte, que divide a página
-            if outro.tipo == ANEXO and outro.numeral is not None and outro.numeral not in numerais:
-                numerais.add(outro.numeral)
+            if outro.tipo == ANEXO and outro.numeral is not None and _chave_do_anexo(outro, aberta) not in numerais:
+                numerais[_chave_do_anexo(outro, aberta)] = ANEXO
                 inicios.append((indice, outro))
                 aberta = ANEXO
     if not inicios or inicios[0][0] != 0:
@@ -337,7 +395,7 @@ def separar_em_partes(texto: str) -> list[Parte]:
         proximo = inicios[ordem + 1][0] if ordem + 1 < len(inicios) else len(paginas)
         fim = max(inicio, proximo - 1)
         divide = proximo == inicio or (ordem > 0 and inicios[ordem - 1][0] == inicio)
-        partes.append(_montar(paginas, inicio, fim, titulo, _titulo_estranho_dentro(no_corpo, inicio, fim, titulo, abridores), divide))
+        partes.append(_montar(paginas, inicio, fim, titulo, _titulo_estranho_dentro(no_corpo, inicio, fim, titulo, abridores), divide, ordem in repetidos, ordem + 1 in repetidos))
     return partes
 
 
@@ -357,8 +415,12 @@ def _titulo_estranho_dentro(no_corpo: list[list[_Titulo]], inicio: int, fim: int
     return None
 
 
-def _montar(paginas: list[str], inicio: int, fim: int, titulo: _Titulo | None, titulo_dentro: str | None = None, divide_pagina: bool = False) -> Parte:
+def _montar(paginas: list[str], inicio: int, fim: int, titulo: _Titulo | None, titulo_dentro: str | None = None, divide_pagina: bool = False, numeral_repetido: bool = False, fim_incerto: bool = False) -> Parte:
     motivos = []
+    if fim_incerto:
+        motivos.append("a parte seguinte abriu com um numeral de anexo que já tinha aberto outra parte, então o fim desta é incerto")
+    if numeral_repetido:
+        motivos.append("o numeral do anexo já tinha aberto outra parte")
     if divide_pagina:
         motivos.append("a página de abertura é dividida com outra parte (dois títulos na mesma página)")
     if titulo_dentro:

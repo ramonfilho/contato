@@ -192,7 +192,7 @@ def test_frase_em_maiusculas_antes_do_titulo_nao_e_ruido_de_logotipo():
 def test_ata_de_registro_de_precos_tem_tipo_proprio():
     texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO IX – MINUTA DA ATA DE REGISTRO DE PREÇOS", "1. texto"), _pagina("ATA DE REGISTRO DE PREÇOS Nº 3/2026"))
     assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 1), (p.ATA_DE_REGISTRO_DE_PRECOS, 2, 3)]
-    assert p.ATA_DE_REGISTRO_DE_PRECOS in p.TIPOS and p.VERSAO_DA_REGRA == "2"
+    assert p.ATA_DE_REGISTRO_DE_PRECOS in p.TIPOS and p.VERSAO_DA_REGRA == "3"
 
 
 def test_texto_longo_sem_paginas_e_duvidoso():
@@ -297,3 +297,70 @@ def test_104_1_titulo_no_meio_da_pagina_e_so_parte_segura_certa():
     assert ("termo_de_referencia", 33) in {(x.tipo, x.pagina_inicial) for x in partes}
     assert all((x.tipo, x.pagina_inicial, x.pagina_final) in gabarito for x in partes if x.separacao == p.SEGURA)
     assert all(x.separacao == p.DUVIDOSA for x in partes if x.pagina_inicial in (30, 33, 63, 66))
+
+
+# Regra versão 3 (19/12/2026): os erros "segura" que a medição às cegas da versão 2 achou em 15 PDFs.
+def _crua(*linhas: str) -> str:
+    return CAB + "\n" + "\n".join(linhas)
+
+
+def test_v3_lista_de_anexos_no_fim_do_edital_nao_abre_parte():
+    lista = _crua(_corpo(), "26. ANEXOS", "ANEXO I - TERMO DE REFERÊNCIA E MEMORIAL DESCRITIVO")
+    continuacao = _crua("ANEXO II – PLANILHA ORÇAMENTO", "ANEXO III - PROPOSTA DE DESCONTO", "ANEXO IV – MINUTA DO CONTRATO", "Contagem, 08 de outubro de 2026.")
+    termo = _crua("ANEXO I", "TERMO DE REFERÊNCIA E MEMORIAL DESCRITIVO", _corpo())
+    partes = p.separar_em_partes(_texto(_pagina("CONCORRÊNCIA ELETRÔNICA N. 020/2026"), lista, continuacao, termo))
+    assert _resumo(partes) == [(p.EDITAL, 1, 3), (p.TERMO_DE_REFERENCIA, 4, 4)]
+    assert partes[0].separacao == p.SEGURA
+
+
+def test_v3_titulo_na_ultima_linha_depois_de_rotulo_de_uma_palavra_e_visto():
+    pe = _crua(_corpo(), "TESTEMUNHAS:", "ANEXO V – DECLARAÇÕES")
+    partes = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026"), pe, _pagina("texto da declaração")))
+    assert _resumo(partes) == [(p.EDITAL, 1, 1), (p.ANEXO, 2, 3)] and partes[1].separacao == p.DUVIDOSA
+
+
+def test_v3_frase_que_anuncia_lista_continua_sem_abrir_parte():
+    pe = _crua(_corpo(), "Integram este Edital os seguintes anexos:", "ANEXO V – DECLARAÇÕES")
+    partes = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026"), pe))
+    assert _resumo(partes) == [(p.EDITAL, 1, 2)]
+
+
+def test_v3_anexo_do_termo_abre_depois_do_termo_e_a_segunda_minuta_abre_com_numeral_repetido():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA"), _pagina("2. JUSTIFICATIVA"),
+                   _pagina("ANEXO I DO TERMO DE REFERÊNCIA - ESPECIFICAÇÃO DO GÊNERO"),
+                   _pagina("ANEXO II – MINUTA DE CONTRATO – SECRETARIA A"), _pagina("ANEXO I DO CONTRATO ADMINISTRATIVO - TERMO DE GESTOR"),
+                   _pagina("ANEXO III – MINUTA DE CONTRATO – FUNDAÇÃO B"), _pagina("ANEXO I DO CONTRATO ADMINISTRATIVO - TERMO DE GESTOR"))
+    partes = p.separar_em_partes(texto)
+    assert _resumo(partes) == [(p.EDITAL, 1, 1), (p.TERMO_DE_REFERENCIA, 2, 3), (p.ANEXO, 4, 4), (p.MINUTA_DE_CONTRATO, 5, 5), (p.ANEXO, 6, 6),
+                               (p.MINUTA_DE_CONTRATO, 7, 7), (p.ANEXO, 8, 8)]
+    assert partes[2].separacao == p.DUVIDOSA and "numeral" in partes[2].motivo and partes[1].separacao == p.DUVIDOSA
+
+
+def test_v3_anexo_solto_com_numeral_repetido_continua_dentro_da_minuta():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA"), _pagina("ANEXO IX – MINUTA DE CONTRATO"),
+                   _pagina("ANEXO I", "UNIDADES COM HORÁRIO ESTENDIDO"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 1), (p.TERMO_DE_REFERENCIA, 2, 2), (p.MINUTA_DE_CONTRATO, 3, 4)]
+
+
+def test_v3_minuta_do_termo_de_credenciamento_e_minuta():
+    partes = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO V – MINUTA DO TERMO DE CREDENCIAMENTO", "TERMO DE CREDENCIAMENTO Nº 1/2026")))
+    assert _resumo(partes) == [(p.EDITAL, 1, 1), (p.MINUTA_DE_CONTRATO, 2, 2)]
+
+
+def test_v3_titulo_sozinho_no_pe_da_pagina_cede_a_parte_a_capa_da_pagina_seguinte():
+    pe = _crua(_corpo(10), "ANEXO I - TERMO DE REFERÊNCIA")
+    capa = _crua("TERMO DE REFERÊNCIA", _corpo())
+    partes = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026"), pe, capa, _pagina("2. JUSTIFICATIVA")))
+    assert _resumo(partes) == [(p.EDITAL, 1, 2), (p.TERMO_DE_REFERENCIA, 3, 4)]
+
+
+def test_v3_titulo_do_anexo_quebrado_em_tres_linhas_tem_o_tipo_da_ata():
+    partes = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026"), _crua("ANEXO VIII", "MINUTA", "ATA DE REGISTRO DE PREÇO", _corpo())))
+    assert _resumo(partes) == [(p.EDITAL, 1, 1), (p.ATA_DE_REGISTRO_DE_PRECOS, 2, 2)]
+
+
+def test_v3_titulo_que_repete_so_em_parte_das_paginas_abre_a_parte_e_nao_e_cabecalho():
+    etp = [_crua("ESTUDO TÉCNICO PRELIMINAR", _corpo(3)) for _ in range(3)]
+    termo = [_crua("TERMO DE REFERÊNCIA", _corpo(3)) for _ in range(3)]
+    partes = p.separar_em_partes(_texto(*etp, _crua(_corpo(3)), *termo, _crua(_corpo(3)), _crua(_corpo(3)), _crua(_corpo(3))))
+    assert [(x.tipo, x.pagina_inicial) for x in partes] == [(p.ESTUDO_TECNICO, 1), (p.TERMO_DE_REFERENCIA, 5)]
