@@ -18,6 +18,8 @@ ESTADUAL = "33333333000102"    # um órgão do Estado
 CONSORCIO = "44444444000103"  # municipal, mas o nome é de consórcio de municípios
 CAMARA = "18561209000190"      # a Câmara: entra pela semente, pelo critério de 18/12/2026
 IPREVICON = "66108837000167"
+TRANSCON = "08435854000102"    # sai da lista em 19/12/2026 (migração 0019): processo com setor de licitações próprio
+FUNEC = "16694465000120"       # idem, a Fundação de Ensino de Contagem
 
 
 class PortalComOrgaos(Portal):
@@ -80,10 +82,11 @@ def ler(pedir, portal=None, cliente_do_banco=None):
 
 def test_a_semente_traz_os_25_orgaos_incluidos_e_as_excecoes_com_motivo(con, pedir):
     r = pedir("orgaos_do_cliente.listar", {})
-    assert len(r["cnpjs"]) == 38 and CNPJ in r["cnpjs"] and CAMARA in r["cnpjs"] and IPREVICON in r["cnpjs"]
-    assert r["excecoes"] == 0 and r["em_duvida"] == 3  # CBMMG, IMEQ e IMA, sem prova (migracao 0012)
-    linhas = con.execute("SELECT motivo, origem, decidido_em FROM orgao_do_cliente").fetchall()
-    assert len(linhas) == 41 and all(l["motivo"] and l["origem"] == "semente" and l["decidido_em"] for l in linhas)
+    assert len(r["cnpjs"]) == 36 and CNPJ in r["cnpjs"] and CAMARA in r["cnpjs"] and IPREVICON in r["cnpjs"]
+    assert r["excecoes"] == 2 and r["em_duvida"] == 3  # TransCon e FUNEC (migração 0019). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
+    linhas = con.execute("SELECT cnpj, motivo, origem, decidido_em FROM orgao_do_cliente").fetchall()
+    assert len(linhas) == 41 and all(l["motivo"] and l["decidido_em"] for l in linhas)
+    assert {l["cnpj"] for l in linhas if l["origem"] != "semente"} == {TRANSCON, FUNEC}
     assert situacao(con, CAMARA) == "incluido" and situacao(con, IPREVICON) == "incluido"
     prova = con.execute("SELECT prova FROM orgao_do_cliente WHERE cnpj = %s", (IPREVICON,)).fetchone()["prova"]
     assert "tce_mg" in prova
@@ -140,7 +143,7 @@ def test_a_rodada_seguinte_ja_le_o_orgao_novo_e_grava_as_compras_dele(con, pedir
     portal = PortalComOrgaos(ORGAOS)
     portal.outros = 8
     base = compras_leitor.com_orgaos_do_banco({**CLIENTE, "cnpjs": [], "cnpj_do_pdf": CNPJ}, pedir)
-    assert MUNICIPAL in base["cnpjs"] and len(base["cnpjs"]) == 39
+    assert MUNICIPAL in base["cnpjs"] and len(base["cnpjs"]) == 37
     r = compras_leitor.ler_compras(pedir, cliente(portal), base, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
     assert contar_do(con, MUNICIPAL) == 3 and r["compras_de_outros_orgaos"] == 5
 
@@ -209,3 +212,45 @@ def test_o_nome_de_consorcio_nunca_entra_sozinho_mas_camara_e_previdencia_entram
         o.registrar_compras_de_fora(con, [compra], "2026-12-18")
         o.classificar(con, "2026-12-18")
         assert situacao(con, "55555555000104") == depois, nome
+
+
+def test_transcon_e_funec_saem_da_lista_como_decisao_de_pessoa_com_a_frase_do_ramon(con, pedir):
+    lista = pedir("orgaos_do_cliente.listar", {})["cnpjs"]
+    assert TRANSCON not in lista and FUNEC not in lista and CNPJ in lista
+    for cnpj in (TRANSCON, FUNEC):
+        linha = con.execute("SELECT situacao, origem, decidido_em, motivo FROM orgao_do_cliente WHERE cnpj = %s", (cnpj,)).fetchone()
+        assert (linha["situacao"], linha["origem"], linha["decidido_em"]) == ("excecao", "pessoa", "2026-12-19")
+        assert "2.6- oK, então separa." in linha["motivo"] and "tem que ficar dentro. Se não, fica fora." in linha["motivo"]
+
+
+def test_a_compra_nova_da_transcon_vai_para_fora_da_lista_e_a_rotina_nao_a_poe_de_volta(con, pedir):
+    portal = PortalComOrgaos({**ORGAOS, TRANSCON: ("AUTARQUIA MUNICIPAL DE TRANSITO E TRANSPORTE DE CONTAGEM - TRANSCON", "M", "E")})
+    r, base = ler(pedir, portal)
+    assert TRANSCON not in base["cnpjs"] and contar_do(con, TRANSCON) == 0
+    assert con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s", (TRANSCON,)).fetchone()[0] > 0
+    assert TRANSCON not in [i["cnpj"] for i in r["orgaos"]["incluidos"]]  # municipal, mas a rotina não muda decisão de pessoa
+    assert situacao(con, TRANSCON) == "excecao" and situacao(con, MUNICIPAL) == "incluido"
+    ler(pedir, portal)
+    assert situacao(con, TRANSCON) == "excecao"
+
+
+def test_o_que_ja_estava_guardado_da_funec_fica_e_a_busca_continua_achando_o_texto(con, pedir):
+    from contato import acesso_do_piloto
+    agora, chave = "2026-12-19T10:00:00-03:00", "16694465000120-1-000001/2026"
+    con.execute(
+        "INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, orgao, unidade, ano_da_compra, numero_da_compra, objeto, situacao, "
+        "publicada_em, link_do_portal, lido_em, atualizado_em) VALUES (%s, %s, 'FUNDACAO DE ENSINO DE CONTAGEM', 'FUNEC', 2026, '1', "
+        "'Aquisição de material didático', 'Divulgada', '2026-12-01', 'https://portal.invalid/funec', %s, %s)", (chave, FUNEC, agora, agora))
+    pedir("documentos_da_compra.gravar", {"chave_compra": chave, "atualizada_no_portal_em": None, "arquivos_na_lista": 1, "completa": True,
+                                         "arquivos": [{"sequencial_documento": 1, "tipo_id": 2, "tipo_nome": "Edital", "titulo": "Edital",
+                                                       "situacao": "nao_citou", "referencias": []}]})
+    pedir("documentos_da_compra.gravar_texto", {"chave_compra": chave, "sequencial_documento": 1,
+                                               "texto": "Edital de pregão para material pedagógico da fundação"})
+    acesso_do_piloto.semear_cadastro(con, acesso_do_piloto.carregar_cadastro())
+    central = acesso_do_piloto.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central",
+                                             papel="central", senha_clara="c" * 20)
+    achados = pedir("busca.buscar", {"usuario_id": central, "q": "pedagógico"})
+    documentos = next(g for g in achados["grupos"] if g["tipo"] == "documento")
+    assert len(documentos["itens"]) == 1 and situacao(con, FUNEC) == "excecao"
+    assert con.execute("SELECT cnpj_orgao FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave,)).fetchone()[0] == FUNEC
+    assert con.execute("SELECT count(*) FROM texto_do_documento_da_compra WHERE chave_compra = %s", (chave,)).fetchone()[0] == 1
