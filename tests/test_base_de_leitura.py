@@ -148,6 +148,31 @@ def test_palavra_comum_nos_documentos_nao_faz_compra_parecida(con, usuario):
         0.30, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA)
 
 
+def test_palavra_com_algarismo_fica_fora(con):
+    """O número do processo, o CEP e a medida colada no número escapavam da regra do número solto por terem barra, ponto ou letra."""
+    (com_numeros,) = base_de_leitura.palavras(con, ["Processo 243/2025, café torrado 500g, CEP 32.115-240, item 12"])
+    (sem_numeros,) = base_de_leitura.palavras(con, ["Processo, café torrado, CEP, item"])
+    assert com_numeros == sem_numeros and not any(ch.isdigit() for p in com_numeros for ch in p)
+
+
+def test_endereco_sai_do_pedido_e_o_pedido_so_de_endereco_fica_inteiro(con):
+    pedido = "Aquisição de café torrado, entrega na Rua Zarife de Oliveira Dias nº 10, bairro Novo Progresso, CEP 32.115-240."
+    assert "Zarife" not in base_de_leitura.sem_endereco(pedido) and "Progresso" not in base_de_leitura.sem_endereco(pedido)
+    assert base_de_leitura.palavras_do_pedido(con, pedido) == base_de_leitura.palavras(con, ["Aquisição de café torrado, entrega na"])[0]
+    so_endereco = "Avenida Maria da Glória"
+    assert base_de_leitura.palavras_do_pedido(con, so_endereco) == base_de_leitura.palavras(con, [so_endereco])[0] != frozenset()
+
+
+def test_nome_de_rua_do_pedido_nao_faz_compra_parecida(con, usuario, base):
+    """A rua é rara nos objetos e pesa muito. Com ela no pedido, a reforma da praça da mesma rua ganharia do açúcar."""
+    _compra_com_partes(con, MUNICIPIO, 13, "Reforma da praça da Rua Zarife de Oliveira Dias", _parte(TR, 1, [_texto(8)]))
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="Aquisição de açúcar, entrega na Rua Zarife de Oliveira Dias")
+    assert r["sinal"]["compra_mais_parecida"]["chave_compra"] == base["acucar"]
+    _peso, medida = base_de_leitura.peso_do_pedido(con, base_de_leitura.palavras(con, ["açúcar"])[0],
+                                                   [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]])
+    assert medida == base_de_leitura.MEDIDA_PELOS_DOCUMENTOS == r["sinal"]["medida"]
+
+
 def test_sem_texto_dos_documentos_o_peso_volta_aos_objetos(con, usuario):
     chave = _compra_com_partes(con, MUNICIPIO, 70, "Aquisição de café torrado e moído", _parte(TR, 1, [_texto(80)]), com_texto=False)
     _compra_com_partes(con, MUNICIPIO, 71, "Locação de ambulância", _parte(TR, 1, [_texto(81)]), com_texto=False)
@@ -214,6 +239,18 @@ def test_material_de_outra_esfera_sai_separado_e_nao_conta_para_o_sinal(con, usu
     assert "Nao conta como compra de Contagem" in outra["aviso"]
     assert {(c["cnpj_orgao"], c["esfera"]) for c in outra["compras_parecidas"]} == {(PM, "estadual"), (FORA, None)}
     assert {t["esfera"] for t in outra["trechos"]} == {"estadual", None}
+
+
+def test_compra_de_outra_esfera_sem_parte_segura_do_tipo_fica_fora(con, usuario):
+    """O caso do PR 197: o contrato federal e a compra só com edital não têm termo e não entram num pedido de termo."""
+    so_edital = _compra_com_partes(con, PM, 33, "Aquisição de café torrado e moído", _parte(EDITAL, 1, [_texto(23)]),
+                                   _parte(TR, 2, [_texto(24)], separacao="duvidosa"))
+    com_termo = _compra_com_partes(con, MJ, 34, "Aquisição de café torrado e moído", _parte(TR, 1, [_texto(25)]))
+    _compra_com_partes(con, MUNICIPIO, 35, "Locação de ambulância", _parte(TR, 1, [_texto(26)]))
+    termo = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído")
+    assert [c["chave_compra"] for c in termo["outra_esfera"]["compras_parecidas"]] == [com_termo]
+    edital = base_de_leitura.buscar(con, usuario, tipo=EDITAL, objeto="café torrado e moído")
+    assert [c["chave_compra"] for c in edital["outra_esfera"]["compras_parecidas"]] == [so_edital]
 
 
 def test_texto_repetido_entre_compras_sai_uma_vez_com_as_duas_origens(con, usuario):

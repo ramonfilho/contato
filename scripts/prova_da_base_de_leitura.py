@@ -380,15 +380,16 @@ def provar(con: db.Conexao, usuario: int) -> None:
 
 
 def _buscar_como_no_pr_193(con: db.Conexao, usuario: int, objeto: str) -> dict:
-    """O "antes" do gabarito do sinal: a mesma operação, com o peso pelos objetos (sem documento com texto a operação volta a ele) e o
-    limiar 0,30 do PR 193. Devolve o módulo como estava, mesmo com erro."""
-    guardado = (base_de_leitura.pesos_pelos_documentos, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA)
+    """O "antes" do gabarito do sinal: a mesma operação, com o peso pelos objetos (sem documento com texto a operação volta a ele), o
+    limiar 0,30 e as palavras do pedido do PR 193 (a palavra com algarismo e o endereço ficavam). Devolve o módulo como estava, mesmo
+    com erro."""
+    guardado = base_de_leitura.pesos_pelos_documentos
     base_de_leitura.pesos_pelos_documentos = lambda *_a, **_k: None
-    base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = 0.30
     try:
-        return base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=objeto)
+        with _Regra("antes", 0.30):
+            return base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=objeto)
     finally:
-        base_de_leitura.pesos_pelos_documentos, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = guardado
+        base_de_leitura.pesos_pelos_documentos = guardado
 
 
 def _nota_do_sinal(r: dict, tem: bool, aceitas: set[str]) -> tuple[bool, bool | None, bool | None]:
@@ -455,12 +456,129 @@ def provar_sinal(con: db.Conexao, usuario: int) -> None:
                   f"{', '.join(f'{p} {peso(p):.2f}' for p in comuns)}, soma de todas {sum(peso(p) for p in pedido):.2f}")
 
 
+
+# --------------------------------------------------------------------------------------------- regra do algarismo e do endereço
+
+REGRAS_DO_PEDIDO = ("antes", "R1", "R2")
+
+
+def _palavras_como_antes(con: db.Conexao, textos: list[str]) -> list[frozenset[str]]:
+    """base_de_leitura.palavras como era até o commit e6178b6: só o número solto saía, e a palavra com barra ou ponto ficava."""
+    if not textos:
+        return []
+    linhas = con.execute(
+        "SELECT x.n, coalesce(tsvector_to_array(to_tsvector('portuguese', normaliza_busca(x.t))), '{}') AS l "
+        "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
+    return [frozenset(p for p in linha["l"] if len(p) >= base_de_leitura.TAMANHO_MINIMO_DA_PALAVRA and not p.isdigit())
+            for linha in linhas]
+
+
+class _Regra:
+    """Põe a regra no módulo enquanto dura o bloco e devolve o módulo como estava, mesmo com erro. "R2" é o módulo como está (sem
+    palavra com algarismo e sem o endereço do pedido), "R1" é o módulo sem tirar o endereço, e "antes" é o módulo do commit e6178b6
+    (só o número solto saía)."""
+
+    def __init__(self, nome: str, limiar: float) -> None:
+        self.nome, self.limiar = nome, limiar
+
+    def __enter__(self):
+        self.guardado = (base_de_leitura.palavras, base_de_leitura.palavras_do_pedido, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA)
+        if self.nome == "antes":
+            base_de_leitura.palavras = _palavras_como_antes
+        if self.nome in ("antes", "R1"):
+            base_de_leitura.palavras_do_pedido = lambda con, objeto: base_de_leitura.palavras(con, [objeto])[0]
+        base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = self.limiar
+        return self
+
+    def __exit__(self, *_erro) -> None:
+        base_de_leitura.palavras, base_de_leitura.palavras_do_pedido, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = self.guardado
+
+
+def _limiar_da_regra(con: db.Conexao) -> tuple[float, int, int, int]:
+    """O limiar da regra nas 66 formas da calibração, pela regra de sempre, e os erros dos dois lados."""
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    rotulos = [(k, o, True) for k, o in gabarito.CALIBRACAO_TEM_PARECIDA] + [(k, o, False) for k, o in gabarito.CALIBRACAO_SEM_PARECIDA]
+    formas = [(t, tem) for k, o, tem in rotulos for t in (o, sinal.PARAFRASES_DA_CALIBRACAO[k])]
+    pedidos = [base_de_leitura.palavras_do_pedido(con, t) for t, _ in formas]
+    peso = base_de_leitura.pesos_pelos_documentos(con, set().union(*pedidos), [c["chave_compra"] for c in compras])
+    notas = {True: [], False: []}
+    for (_, tem), pedido in zip(formas, pedidos, strict=True):
+        notas[tem].append(max(base_de_leitura.cobertura(pedido, c["palavras"], peso) for c in compras))
+    limiar, acertos = _melhor_limiar(notas[True], notas[False])
+    return limiar, acertos, sum(x < limiar for x in notas[True]), sum(x >= limiar for x in notas[False])
+
+
+def _tres_mais_pesadas(con: db.Conexao, texto: str, peso) -> list[tuple[str, str, float]]:
+    """As três palavras do pedido de maior peso, como a busca fora (PR 197) escolhe as palavras que manda ao portal."""
+    superficie = list(dict.fromkeys(m.lower() for m in re.findall(r"[^\W\d_]{4,}", texto)))
+    ranque = sorted((-max(peso(r) for r in radicais), ordem, p, min(radicais))
+                    for ordem, (p, radicais) in enumerate(zip(superficie, base_de_leitura.palavras(con, superficie), strict=True)) if radicais)
+    return [(p, r, -n) for n, _, p, r in ranque[:3]]
+
+
+def provar_algarismo(con: db.Conexao, usuario: int) -> None:
+    """A prova do gabarito novo (regras no fim de scripts/gabarito_do_sinal_da_base_de_leitura.py): o módulo de antes, R1 e R2, cada
+    um com o limiar refeito nas 66 formas da calibração (o de antes fica no 0,331), nos 52 pedidos da prova do sinal, nas 46 formas
+    do gabarito novo e nos dois casos do assunto da busca fora. Rodada pela primeira vez em 19/12/2026 às 17:34, com o módulo do
+    commit e6178b6, antes de a R2 entrar nele."""
+    limiares = {}
+    for nome in REGRAS_DO_PEDIDO:
+        with _Regra(nome, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA):
+            limiar, acertos, erros_t, erros_n = _limiar_da_regra(con)
+        limiares[nome] = 0.331 if nome == "antes" else round(limiar, 3)
+        print(f"calibração, regra {nome}: melhor limiar {limiar:.4f}, acerta {acertos} de 66 ('não tem' para {erros_t} que têm, 'tem' "
+              f"para {erros_n} que não têm). Limiar usado: {limiares[nome]}", flush=True)
+    listas = {"prova de 52": [(c, True) for c in sinal.PROVA_COMPROU] + [(c, False) for c in sinal.PROVA_NUNCA_COMPROU],
+              "gabarito novo": [(c, True) for c in sinal.GABARITO_NOVO_COMPROU] + [(c, False) for c in sinal.GABARITO_NOVO_NUNCA_COMPROU],
+              "assunto do PR 197": [(c, True) for c in sinal.CASOS_DO_ASSUNTO_DO_PR_197]}
+    total = {(lista, nome): {"tem": 0, "nao_tem": 0, "topo": 0, "n_tem": 0, "n_nao": 0} for lista in listas for nome in REGRAS_DO_PEDIDO}
+    marca = lambda x: "-" if x is None else ("ok" if x else "ERRO")
+    for lista, casos in listas.items():
+        print(f"\n{lista}:\n{'rótulo':8} {'compra':30} {'forma':9} " + " ".join(f"{n:>6} {'sinal':5} {'topo':5}" for n in REGRAS_DO_PEDIDO)
+              + " topo da última regra")
+        for caso, tem in casos:
+            for forma in ("portal", "parafrase"):
+                partes_da_linha = []
+                for nome in REGRAS_DO_PEDIDO:
+                    with _Regra(nome, limiares[nome]):
+                        r = base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=caso[forma])
+                    ok_sinal, ok_topo, _ = _nota_do_sinal(r, tem, caso.get("aceitas", set()))
+                    t = total[(lista, nome)]
+                    t["n_tem" if tem else "n_nao"] += 1
+                    t["tem" if tem else "nao_tem"] += ok_sinal
+                    t["topo"] += bool(ok_topo)
+                    mais = r["sinal"]["compra_mais_parecida"]
+                    partes_da_linha.append(f"{r['sinal']['semelhanca_da_mais_parecida']:6.3f} {marca(ok_sinal):5} {marca(ok_topo):5}")
+                print(f"{'tem' if tem else 'não tem':8} {caso['de']:30} {forma:9} " + " ".join(partes_da_linha)
+                      + f" {mais['chave_compra'][-11:] if mais else '-'}  {caso['nome']}", flush=True)
+    print(f"\n{'lista':20} {'regra':6} {'limiar':>6} {'sinal certo':>12} {'tem/comprou':>12} {'não tem/nunca':>14} {'topo':>8}")
+    for lista in listas:
+        for nome in REGRAS_DO_PEDIDO:
+            t = total[(lista, nome)]
+            print(f"{lista:20} {nome:6} {limiares[nome]:6.3f} {t['tem'] + t['nao_tem']:>5} de {t['n_tem'] + t['n_nao']:<4} "
+                  f"{t['tem']:>5} de {t['n_tem']:<4} {t['nao_tem']:>6} de {t['n_nao']:<5} {t['topo']:>3} de {t['n_tem']}")
+    print("\nas três palavras de maior peso nos casos do assunto (a busca fora manda essas ao portal):")
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    peso_objetos = base_de_leitura.pesos(c["palavras"] for c in compras)
+    for caso in sinal.CASOS_DO_ASSUNTO_DO_PR_197:
+        (radical_do_assunto,) = base_de_leitura.palavras(con, [caso["assunto"]])
+        for forma in ("portal", "parafrase"):
+            (pedido,) = base_de_leitura.palavras(con, [caso[forma]])
+            peso_documentos = base_de_leitura.pesos_pelos_documentos(con, pedido.union(radical_do_assunto), [c["chave_compra"] for c in compras])
+            for medida, peso in (("objetos", peso_objetos), ("documentos", peso_documentos)):
+                tres = _tres_mais_pesadas(con, caso[forma], peso)
+                dentro = bool(radical_do_assunto.intersection(r for _, r, _ in tres))
+                assunto = max(peso(r) for r in radical_do_assunto)
+                print(f"   {caso['assunto']:8} {forma:9} peso pelos {medida:10}: {', '.join(f'{p} {n:.2f}' for p, _, n in tres)}, "
+                      f"'{caso['assunto']}' pesa {assunto:.2f} e {'fica' if dentro else 'fica fora'}")
+
+
 def main() -> None:
     uso = argparse.ArgumentParser()
     uso.add_argument("--pasta", type=Path, default=PASTA_PADRAO)
     uso.add_argument("--lote", type=Path, required=True)
     uso.add_argument("--cache-ocr", type=Path, default=None)
-    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "carregar"), required=True)
+    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "provar_algarismo", "carregar"), required=True)
     uso.add_argument("--esquema", default=None, help="reaproveita um esquema já carregado (não carrega de novo)")
     uso.add_argument("--manter", action="store_true")
     a = uso.parse_args()
@@ -496,6 +614,8 @@ def main() -> None:
             provar(con, usuario)
         elif a.etapa == "provar_sinal":
             provar_sinal(con, usuario)
+        elif a.etapa == "provar_algarismo":
+            provar_algarismo(con, usuario)
     finally:
         con.close()
         if not a.manter:
