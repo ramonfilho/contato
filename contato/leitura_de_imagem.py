@@ -2,7 +2,7 @@
 
 Entrada: a fila da leitura de imagem no banco do piloto (contato/fila_da_leitura_de_imagem.py, migração 0023), pela operação
 leitura_de_imagem.pendentes da carga-mapa-compras-banco. Na fila está o arquivo que a função dos leitores não lê: o PDF escaneado,
-o maior que 20 MiB, o que a pdfminer recusa e o de texto com fonte quebrada ou ilegível.
+o maior que 20 MiB, o que a pdfminer recusa, o de texto com fonte quebrada ou ilegível, o Word antigo (.doc) e o .rar.
 O que acontece, um arquivo por vez, do mais antigo para o mais novo:
 1- Baixa o arquivo inteiro do portal federal (até 100 MiB), com o mesmo robô honesto da função dos leitores: User-Agent
    carga-mapa/1.0, 3 s entre pedidos e parada no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação.
@@ -12,6 +12,8 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
    versão mais legível (a página girada do documento 1 da compra 184/2026 saía ilegível sem isso). O giro é feito aqui, em Python,
    na imagem PGM que o pdftoppm escreve. A página quase vazia de um PDF com texto também vai ao OCR (o anexo escaneado no fim de
    um edital digitado), o que o Mac não faz.
+   O Word antigo (.doc de 97 a 2003) vai pelo catdoc, que dá o mesmo texto do textutil do Mac. O .rar é aberto pelo bsdtar, que o
+   copia para um .tar, e os PDFs, DOCX e DOC de dentro são lidos como os do ZIP (19/12/2026).
 3- Manda o texto ao banco (documentos_da_compra.gravar_texto, com o método), e o banco só guarda se o texto for bom e não for pior
    que o guardado. O texto guardado passa por contato/depois_do_texto_novo.py. A fila recebe o resultado (lido, ilegivel,
    sem_leitor ou falhou), as páginas, as páginas que passaram pelo OCR e os segundos.
@@ -28,9 +30,12 @@ import io
 import json
 import os
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -58,16 +63,21 @@ MAXIMO_DE_PAGINAS_POR_ARQUIVO = 600
 MAXIMO_DO_ARQUIVO_BYTES = 100 * 1024 * 1024   # o maior arquivo de 2026 de Contagem tem 27,7 MiB
 MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra.py (o teste confere), para o pedido caber na função
 MAXIMO_NO_ZIP = regra.MAXIMO_NO_ZIP
+LIMITE_DE_ESCRITA_BYTES = 3 * MAXIMO_DO_ARQUIVO_BYTES   # nenhum programa escreve arquivo maior: o .rar que abre demais para no meio
+DE_DENTRO = (".pdf", ".docx", ".doc")   # o que é lido dentro do ZIP e do RAR
+OLE2 = b"\xd0\xcf\x11\xe0"              # o começo do Word antigo (.doc)
 LOTE = 20
 MARGEM_DO_ARQUIVO_S = 120.0       # baixar e começar a ler um arquivo
 SEGUNDOS_POR_COMANDO = 300
 RESOLUCAO = "150"
 PAGINA_QUASE_VAZIA = 40           # caracteres sem espaço: abaixo disso a página do PDF com texto vai ao OCR
-PROGRAMAS = ("pdfinfo", "pdftotext", "pdftoppm", "tesseract")
+PROGRAMAS_DO_OCR = ("pdfinfo", "pdftotext", "pdftoppm", "tesseract")
+PROGRAMAS = (*PROGRAMAS_DO_OCR, "catdoc", "bsdtar")
 # os nomes dos métodos são os do script do Mac (scripts/texto_do_portal.py), para a coluna metodo do banco ter um nome por caminho
 METODO_PDFTOTEXT_COM_OCR = "pdftotext+ocr_das_paginas_ilegiveis"
 METODO_OCR = "tesseract_por_0_90_180_270"
 METODO_ZIP = "arquivo_compactado"
+METODO_DOC = "catdoc_doc"   # o Mac lê o .doc pelo textutil ("textutil_doc"), que só existe no macOS
 OP_PENDENTES = "leitura_de_imagem.pendentes"
 OP_CONCLUIR = "leitura_de_imagem.concluir"
 OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
@@ -77,7 +87,7 @@ Roda = Callable[[list[str]], subprocess.CompletedProcess]
 
 
 class SemLeitor(RuntimeError):
-    """O arquivo é de um formato que a nuvem não lê (.doc, .rar) ou passa dos tetos de um arquivo."""
+    """O arquivo é de um formato que a nuvem não lê (imagem solta, planilha) ou passa dos tetos de um arquivo."""
 
 
 class TempoAcabou(RuntimeError):
@@ -88,10 +98,18 @@ class TetoDePaginas(RuntimeError):
     """O arquivo não cabe no que sobra do teto de páginas da rodada. Fica na fila para a rodada seguinte."""
 
 
+def _limita_a_escrita() -> None:
+    """Roda no processo novo, antes do programa: o sistema para o programa que escreve arquivo maior que LIMITE_DE_ESCRITA_BYTES."""
+    _, duro = resource.getrlimit(resource.RLIMIT_FSIZE)
+    teto = LIMITE_DE_ESCRITA_BYTES if duro == resource.RLIM_INFINITY else min(LIMITE_DE_ESCRITA_BYTES, duro)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (teto, teto))
+
+
 def roda_de_verdade(comando: list[str]) -> subprocess.CompletedProcess:
-    """Roda um programa do sistema com um núcleo só para o OCR (o Fargate tem 1 vCPU) e com tempo máximo."""
-    return subprocess.run(comando, capture_output=True, text=True, env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-                          timeout=SEGUNDOS_POR_COMANDO, check=False)
+    """Roda um programa do sistema com um núcleo só para o OCR (o Fargate tem 1 vCPU), com tempo máximo e com teto de escrita."""
+    return subprocess.run(comando, capture_output=True, encoding="utf-8", errors="replace", env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+                          timeout=SEGUNDOS_POR_COMANDO, check=False,
+                          preexec_fn=_limita_a_escrita)   # o preexec_fn é seguro aqui: a leitura de imagem roda numa linha de execução só
 
 
 # ---------- a imagem da página, girada em Python ----------
@@ -200,9 +218,94 @@ def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia
     return Leitura("\f".join(lidas), METODO_OCR, n, n, giros)
 
 
+# um arquivo de dentro do ZIP ou do RAR: o nome de dentro, o tamanho aberto e como ler os bytes
+Membro = tuple[str, int, Callable[[], bytes]]
+
+
+def _formato_bate(nome: str, corpo: bytes) -> bool:
+    """O arquivo de dentro só é lido quando o começo dele confirma a extensão. O arquivo de trava do Word ("~$nome.docx", de 162
+    bytes, que veio no RAR da compra 117/2026) fica de fora em vez de derrubar o arquivo inteiro."""
+    nome = nome.lower()
+    return ((nome.endswith(".pdf") and corpo[:4] == b"%PDF") or (nome.endswith(".docx") and corpo[:4] == b"PK\x03\x04")
+            or (nome.endswith(".doc") and corpo[:4] == OLE2))
+
+
+def _escolhidos(nomes: list[str]) -> list[str]:
+    """Os nomes de dentro que são lidos: PDF, DOCX e DOC, em ordem, até MAXIMO_NO_ZIP. O Word com um PDF de mesmo nome ao lado
+    fica de fora, porque é o mesmo documento (o RAR da compra 117/2026 traz o .doc, os .docx e os PDFs assinados de cada um)."""
+    lidos = [n for n in nomes if n.lower().endswith(DE_DENTRO)]
+    pdfs = {n.lower().removesuffix(".pdf") for n in lidos if n.lower().endswith(".pdf")}
+    return sorted(n for n in lidos if n.lower().endswith(".pdf") or n.lower().rsplit(".", 1)[0] not in pdfs)[:MAXIMO_NO_ZIP]
+
+
+def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Roda, teto_de_paginas: int,
+                         vigia: Callable[[], None]) -> Leitura:
+    """Junta o texto dos PDFs, DOCX e DOC de dentro do ZIP ou do RAR. O nome de dentro nunca vira caminho no disco."""
+    por_nome = {nome: (tamanho, ler) for nome, tamanho, ler in membros}
+    nomes = _escolhidos(list(por_nome))
+    if not nomes:
+        raise SemLeitor(f"o {tipo} nao tem PDF, DOCX nem DOC")
+    if sum(por_nome[n][0] for n in nomes) > 3 * MAXIMO_DO_ARQUIVO_BYTES:
+        raise SemLeitor(f"o {tipo} aberto passa do teto")
+    partes: list[Leitura] = []
+    sobra = teto_de_paginas
+    for numero, nome in enumerate(nomes):
+        tamanho, ler = por_nome[nome]
+        if tamanho > MAXIMO_DO_ARQUIVO_BYTES:
+            continue
+        dentro = ler()
+        if not _formato_bate(nome, dentro):
+            continue
+        pasta_de_dentro = pasta / f"z{numero}"
+        pasta_de_dentro.mkdir()
+        parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia)
+        sobra -= parte.paginas_com_ocr
+        partes.append(parte)
+    com_texto = [p for p in partes if p.texto.strip()]
+    return Leitura("\f".join(p.texto for p in com_texto), METODO_ZIP,
+                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes))
+
+
+def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
+    """O Word antigo pelo catdoc: o texto de 8 bits do Word vem em cp1252 (o padrão do Windows em português) e sai em UTF-8, um
+    parágrafo por linha (-w), como o textutil do Mac. O Word com senha sai com o código 69 e fica sem leitor."""
+    doc = pasta / "arquivo.doc"
+    doc.write_bytes(corpo)
+    try:
+        lido = roda(["catdoc", "-s", "cp1252", "-d", "utf-8", "-w", str(doc)])
+    finally:
+        doc.unlink(missing_ok=True)
+    if lido.returncode != 0:
+        raise SemLeitor(f"o catdoc nao leu o .doc (codigo {lido.returncode}: {lido.stderr.strip()[:120]})")
+    return Leitura(lido.stdout, METODO_DOC, 1, 0)
+
+
+def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None]) -> Leitura:
+    """O .rar pelo bsdtar: ele copia o RAR inteiro para um .tar (nada é extraído com o nome de dentro), o Python lê o .tar e os
+    arquivos de dentro seguem como os do ZIP. O teto de escrita da roda_de_verdade para o RAR que abre demais."""
+    rar, tar = pasta / "arquivo.rar", pasta / "arquivo.tar"
+    rar.write_bytes(corpo)
+    try:
+        feito = roda(["bsdtar", "--format", "pax", "-cf", str(tar), f"@{rar}"])
+        rar.unlink()
+        if feito.returncode == -signal.SIGXFSZ:
+            raise SemLeitor("o RAR aberto passa do teto")
+        if feito.returncode != 0:
+            raise SemLeitor(f"o RAR nao abre (codigo {feito.returncode}: {feito.stderr.strip()[:120]})")
+        try:
+            with tarfile.open(tar) as arquivo:
+                membros = [(m.name, m.size, lambda m=m: arquivo.extractfile(m).read()) for m in arquivo.getmembers() if m.isfile()]
+                return _texto_dos_de_dentro("RAR", membros, pasta, roda, teto_de_paginas, vigia)
+        except tarfile.TarError:
+            raise SemLeitor("o RAR nao abre") from None
+    finally:
+        rar.unlink(missing_ok=True)
+        tar.unlink(missing_ok=True)
+
+
 def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None]) -> Leitura:
-    """PDF, DOCX e ZIP com PDF ou DOCX dentro. O arquivo é dado de terceiro: só é lido, nunca executado, e o nome de dentro do
-    ZIP nunca vira caminho no disco."""
+    """PDF, DOCX, DOC antigo, e ZIP ou RAR com PDF, DOCX ou DOC dentro. O arquivo é dado de terceiro: só é lido, nunca executado,
+    e o nome de dentro do ZIP e do RAR nunca vira caminho no disco."""
     if corpo[:4] == b"%PDF":
         pdf = pasta / "arquivo.pdf"
         pdf.write_bytes(corpo)
@@ -222,32 +325,12 @@ def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int
                 except regra.ArquivoIlegivel as erro:
                     raise SemLeitor(str(erro)) from None
                 return Leitura(lido.texto, "docx", 1, 0)
-            infos = sorted((i for i in arquivo.infolist() if not i.is_dir() and i.filename.lower().endswith((".pdf", ".docx"))),
-                           key=lambda i: i.filename)[:MAXIMO_NO_ZIP]
-            if not infos:
-                raise SemLeitor("o ZIP nao tem PDF nem DOCX")
-            if sum(i.file_size for i in infos) > 3 * MAXIMO_DO_ARQUIVO_BYTES:
-                raise SemLeitor("o ZIP aberto passa do teto")
-            partes: list[Leitura] = []
-            sobra = teto_de_paginas
-            for numero, info in enumerate(infos):
-                if info.file_size > MAXIMO_DO_ARQUIVO_BYTES:
-                    continue
-                dentro = arquivo.read(info)
-                if dentro[:4] != b"%PDF" and not info.filename.lower().endswith(".docx"):
-                    continue
-                pasta_de_dentro = pasta / f"z{numero}"
-                pasta_de_dentro.mkdir()
-                parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia)
-                sobra -= parte.paginas_com_ocr
-                partes.append(parte)
-        com_texto = [p for p in partes if p.texto.strip()]
-        return Leitura("\f".join(p.texto for p in com_texto), METODO_ZIP,
-                       sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes))
-    if corpo[:4] == b"\xd0\xcf\x11\xe0":
-        raise SemLeitor("documento .doc antigo: a nuvem nao tem leitor para ele")
+            membros = [(i.filename, i.file_size, lambda i=i: arquivo.read(i)) for i in arquivo.infolist() if not i.is_dir()]
+            return _texto_dos_de_dentro("ZIP", membros, pasta, roda, teto_de_paginas, vigia)
+    if corpo[:4] == OLE2:
+        return texto_do_doc(corpo, pasta, roda)
     if corpo[:4] == b"Rar!":
-        raise SemLeitor("arquivo .rar: a nuvem nao tem leitor para ele")
+        return texto_do_rar(corpo, pasta, roda, teto_de_paginas, vigia)
     raise SemLeitor("formato que a nuvem nao le")
 
 
