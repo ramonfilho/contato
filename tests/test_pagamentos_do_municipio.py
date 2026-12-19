@@ -199,7 +199,7 @@ def test_a_prova_da_camara_fica_e_a_decisao_de_pessoa_nao_muda(con, pedir):
     pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
     assert con.execute("SELECT situacao FROM orgao_do_cliente WHERE cnpj = %s", (PMMG,)).fetchone()[0] == "excecao"
     camara = con.execute("SELECT situacao, prova FROM orgao_do_cliente WHERE cnpj = '18561209000190'").fetchone()
-    # A Câmara saiu da lista por decisão de pessoa (migração 0020): o pagamento não a põe de volta, e a prova do repasse continua na linha.
+    # A Câmara saiu da lista por decisão de pessoa (migração 0021): o pagamento não a põe de volta, e a prova do repasse continua na linha.
     assert camara["situacao"] == "excecao" and "lei_5539" in camara["prova"] and "lei_e_anexo_n_5679" in camara["prova"]
 
 

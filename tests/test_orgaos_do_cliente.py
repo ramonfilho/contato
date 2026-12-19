@@ -16,9 +16,9 @@ from test_compras_leitor import CLIENTE, CNPJ, HOJE, IBGE, SEM_LIMITE, Portal, c
 MUNICIPAL = "22222222000101"   # um fundo municipal do Executivo que a lista não tem
 ESTADUAL = "33333333000102"    # um órgão do Estado
 CONSORCIO = "44444444000103"  # municipal, mas o nome é de consórcio de municípios
-CAMARA = "18561209000190"      # a Câmara: entrou pela semente (critério de 18/12/2026) e sai em 19/12/2026 (migração 0020)
+CAMARA = "18561209000190"      # a Câmara: entrou pela semente (critério de 18/12/2026) e sai em 19/12/2026 (migração 0021)
 IPREVICON = "66108837000167"
-TRANSCON = "08435854000102"    # sai da lista em 19/12/2026 (migração 0020): processo com setor de licitações próprio
+TRANSCON = "08435854000102"    # sai da lista em 19/12/2026 (migração 0021): processo com setor de licitações próprio
 FUNEC = "16694465000120"       # idem, a Fundação de Ensino de Contagem
 
 
@@ -83,7 +83,7 @@ def ler(pedir, portal=None, cliente_do_banco=None):
 def test_a_semente_traz_os_25_orgaos_incluidos_e_as_excecoes_com_motivo(con, pedir):
     r = pedir("orgaos_do_cliente.listar", {})
     assert len(r["cnpjs"]) == 35 and CNPJ in r["cnpjs"] and CAMARA not in r["cnpjs"] and IPREVICON in r["cnpjs"]
-    assert r["excecoes"] == 3 and r["em_duvida"] == 3  # TransCon, FUNEC e Câmara (migração 0020). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
+    assert r["excecoes"] == 3 and r["em_duvida"] == 3  # TransCon, FUNEC e Câmara (migração 0021). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
     linhas = con.execute("SELECT cnpj, motivo, origem, decidido_em FROM orgao_do_cliente").fetchall()
     assert len(linhas) == 41 and all(l["motivo"] and l["decidido_em"] for l in linhas)
     assert {l["cnpj"] for l in linhas if l["origem"] != "semente"} == {TRANSCON, FUNEC, CAMARA}
