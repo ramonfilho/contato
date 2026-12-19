@@ -7,7 +7,8 @@ lê não abre o banco como dono: `visao_do_usuario` troca para o papel compras_a
 é o usuário (prefeitura, papel e secretaria, em variáveis da transação). A regra de acesso por linha do Postgres (RLS)
 faz o resto: o usuário de secretaria só enxerga a própria secretaria e os processos dela, o usuário central enxerga todas
 as secretarias da própria prefeitura, e sem usuário na sessão nenhuma linha sai. A função que filtra no Python
-(`cascata`, `processos`) é a primeira barreira, e a RLS é a segunda (a que vale mesmo se alguém errar a primeira).
+(`cascata`, `processos`) é a primeira barreira, e a RLS é a segunda (a que vale mesmo se alguém errar a primeira). A escrita
+em nome do usuário (`acao_do_usuario`, migração 0014) passa pela mesma regra: ninguém grava em processo que não vê.
 Saída: a cascata do usuário, a lista de processos de um sistema, o login com bloqueio depois de cinco erros seguidos.
 
 A cidade é dado: nenhum programa daqui traz o nome de uma cidade. O cadastro de Contagem mora em
@@ -44,8 +45,18 @@ CADASTRO_PADRAO = Path(__file__).parent / "dados" / "cadastro_do_piloto_de_compr
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 PADRAO_EMAIL = re.compile(r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
-# As variáveis da transação que a regra de acesso por linha lê. Quem as escreve é visao_do_usuario, e mais ninguém.
-VARIAVEIS = ("app.prefeitura_id", "app.papel", "app.secretaria_id")
+# As variáveis da transação que a regra de acesso por linha lê. Quem as escreve é _dizer_ao_banco_quem_e, e mais ninguém.
+VARIAVEIS = ("app.prefeitura_id", "app.papel", "app.secretaria_id", "app.usuario_id")
+
+# A etapa do processo é a do último movimento dele, e processo sem movimento está na primeira (migração 0014).
+ETAPA_INICIAL = "pedido"
+COLUNAS_DO_PROCESSO = (
+    "p.id, p.referencia, p.titulo, p.criado_em, s.slug AS secretaria_slug, s.nome AS secretaria, "
+    "CASE WHEN m.tipo = 'assinatura' THEN 'assinado' ELSE p.situacao END AS situacao, e.slug AS etapa, e.nome AS etapa_nome")
+TABELAS_DO_PROCESSO = (
+    "processo p JOIN secretaria s ON s.id = p.secretaria_id "
+    "LEFT JOIN LATERAL (SELECT tipo, para_etapa FROM movimento_do_processo WHERE processo_id = p.id ORDER BY id DESC LIMIT 1) m ON true "
+    f"JOIN etapa_do_processo e ON e.slug = COALESCE(m.para_etapa, '{ETAPA_INICIAL}')")
 
 
 
@@ -251,7 +262,15 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Leitura em nome do usuário.
+# Leitura e escrita em nome do usuário.
+
+def _dizer_ao_banco_quem_e(con: db.Conexao, usuario: Usuario) -> None:
+    """Troca para o papel compras_acesso e escreve as variáveis que a regra de acesso lê, só até o fim da transação aberta."""
+    con.execute("SET LOCAL ROLE compras_acesso")
+    valores = (usuario.prefeitura_id, usuario.papel, usuario.secretaria_id, usuario.id)
+    for nome, valor in zip(VARIAVEIS, valores, strict=True):
+        con.execute("SELECT set_config(%s, %s, true)", (nome, "" if valor is None else str(valor)))
+
 
 @contextlib.contextmanager
 def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
@@ -265,13 +284,25 @@ def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
         raise AcessoNegado("usuario fora do cadastro")
     con.execute("BEGIN READ ONLY")
     try:
-        con.execute("SET LOCAL ROLE compras_acesso")
-        valores = (usuario.prefeitura_id, usuario.papel, usuario.secretaria_id)
-        for nome, valor in zip(VARIAVEIS, valores, strict=True):
-            con.execute("SELECT set_config(%s, %s, true)", (nome, "" if valor is None else str(valor)))
+        _dizer_ao_banco_quem_e(con, usuario)
         yield con
     finally:
         con.execute("ROLLBACK")
+
+
+@contextlib.contextmanager
+def acao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
+    """Uma transação de escrita em nome do usuário, com a trava de db.escrever e a mesma regra de acesso da leitura: o Postgres
+    recusa a linha de processo que esse usuário não vê. Termina em COMMIT, ou em ROLLBACK quando o bloco levanta exceção, e nos
+    dois casos o papel volta ao de antes. Usuário que não existe levanta AcessoNegado."""
+    if con.in_transaction:
+        raise RuntimeError("acao_do_usuario abre a propria transacao")
+    with db.escrever(con):
+        usuario = usuario_por_id(con, usuario_id)
+        if usuario is None:
+            raise AcessoNegado("usuario fora do cadastro")
+        _dizer_ao_banco_quem_e(con, usuario)
+        yield con
 
 
 def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
@@ -295,14 +326,14 @@ def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
 
 
 def processos(con: db.Conexao, usuario_id: int, sistema_slug: str) -> dict[str, Any] | None:
-    """Os processos de um sistema que o usuário pode ver, com a secretaria de cada um. Sistema que não existe devolve None."""
+    """Os processos de um sistema que o usuário pode ver, com a secretaria e a etapa de cada um. Sistema que não existe devolve
+    None."""
     with visao_do_usuario(con, usuario_id) as v:
         sistema = v.execute("SELECT id, slug, nome, descricao FROM sistema WHERE slug = %s", (sistema_slug,)).fetchone()
         if sistema is None:
             return None
         linhas = [dict(l) for l in v.execute(
-            "SELECT p.referencia, p.titulo, p.situacao, p.criado_em, s.slug AS secretaria_slug, s.nome AS secretaria "
-            "FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.sistema_id = %s "
+            f"SELECT {COLUNAS_DO_PROCESSO} FROM {TABELAS_DO_PROCESSO} WHERE p.sistema_id = %s "
             "ORDER BY p.criado_em DESC, p.id DESC", (sistema["id"],)).fetchall()]
     return {"sistema": {"slug": sistema["slug"], "nome": sistema["nome"], "descricao": sistema["descricao"]},
             "processos": linhas}

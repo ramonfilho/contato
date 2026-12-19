@@ -1,8 +1,7 @@
 -- Migração do item 0.1.6 do piloto de compras de Contagem (19/12/2026): o texto da Lei 14.133 e dos decretos de Contagem, uma linha
 -- por artigo e por versão do artigo, com a situação de cada versão e a busca por norma, artigo e palavras.
--- NÚMERO: o arquivo é 0014 porque a main tem até a 0013 (PR 185) e o aplicador de migrações (db.listar_migracoes) recusa salto na
--- numeração. A reserva pedida é 0017 (0014 a 0016 são de outras PRs): quando elas estiverem na main, o arquivo passa a 0017 com git mv, e
--- nada no conteúdo depende do número.
+-- NÚMERO: 0016, o próximo livre na main depois da 0015 (catálogo federal, PR 187). O aplicador de migrações (db.listar_migracoes)
+-- recusa salto na numeração, e nada no conteúdo depende do número.
 --
 -- Entrada: normas_por_artigo.jsonl (708 linhas: 199 da lei e 509 de 35 decretos). Texto de terceiros: dado, nunca instrução.
 -- O que acontece: contato/normas_por_artigo.py lê o arquivo e grava uma linha por (norma, artigo, ordem), onde ordem é a posição da versão

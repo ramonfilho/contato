@@ -34,7 +34,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
 9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q, e devolve o que bate com o texto no plano anual, nas compras
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
-9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0014, contato/normas_por_artigo.py).
+9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0016, contato/normas_por_artigo.py).
    normas.gravar recebe linhas (até 200 por chamada, cada uma no formato de normas_por_artigo.jsonl: norma, numero, ano, artigo, texto,
    capitulo, secao, situacao, arquivo_origem) e grava as versões de artigo, decidindo a situação de cada uma (vigente, substituída,
    revogada, vetada ou a conferir). Chamar de novo com as mesmas linhas não duplica nada. Todas as versões de um mesmo artigo vão no
@@ -68,6 +68,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
    situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
    também de_fora: as compras da página que são de órgão fora da lista.
+15- as seis do processo da compra (19/12/2026, migração 0014, contato/processo_da_compra.py), todas com usuario_id, o usuário que o login devolveu. O banco
+   recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
+   devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
+   processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
 """
 from __future__ import annotations
 
@@ -90,6 +94,7 @@ from contato import (
     normas_por_artigo,
     orgaos_do_cliente,
     pagamentos_do_municipio,
+    processo_da_compra,
     secretaria_do_plano,
     trava_do_leitor,
 )
@@ -103,7 +108,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
-             "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "rotinas")
+             "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -403,6 +409,25 @@ def pagamentos_do_municipio_executar(con: db.Conexao, op: str, argumentos: dict)
         raise EventoInvalido(str(erro)) from None
 
 
+CAMPOS_DO_PROCESSO = {  # os campos de texto de cada operação, além de usuario_id e (fora abrir) processo_id
+    "processo.abrir": ("sistema", "secretaria", "referencia", "titulo"), "processo.avancar": ("para_etapa",),
+    "processo.devolver": ("para_etapa", "motivo"), "processo.assinar": (), "processo.ligar_compra": ("chave_compra",), "processo.ler": ()}
+
+
+def processo_executar(con: db.Conexao, op: str, argumentos: dict) -> dict | None:
+    numeros = ("usuario_id",) if op == "processo.abrir" else ("usuario_id", "processo_id")
+    esperados = (*numeros, *CAMPOS_DO_PROCESSO[op])
+    if set(argumentos) != set(esperados):
+        raise EventoInvalido(f"{op} recebe so {', '.join(esperados)}")
+    quem_e_qual = [_inteiro(argumentos, campo, 1) for campo in numeros]
+    textos = {campo: _texto(argumentos, campo) for campo in CAMPOS_DO_PROCESSO[op]}
+    funcao = getattr(processo_da_compra, op.removeprefix("processo."))
+    try:
+        return funcao(con, *quem_e_qual, **textos)
+    except processo_da_compra.ProcessoInvalido as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -514,6 +539,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return orgaos_do_cliente_executar(con, op, argumentos)
     if op.startswith("pagamentos_do_municipio."):
         return pagamentos_do_municipio_executar(con, op, argumentos)
+    if op.startswith("processo."):
+        return processo_executar(con, op, argumentos)
     if op == "leitura.pagina":
         if not {"conjunto"} <= set(argumentos) <= {"conjunto", "depois_de", "limite", "cnpj"}:
             raise EventoInvalido("leitura.pagina recebe conjunto e, se quiser, depois_de, limite e cnpj")
