@@ -1,4 +1,4 @@
-"""Prova real da busca fora de Contagem (item 0.1.4, 19/12/2026): os 8 casos de scripts/gabarito_da_busca_fora_de_contagem.py contra o portal.
+"""Prova real da busca fora de Contagem (item 0.1.4, 19/12/2026): os 9 casos de scripts/gabarito_da_busca_fora_de_contagem.py contra o portal.
 
 Entrada: um esquema do Postgres de teste já carregado com o material de Contagem (scripts/prova_da_base_de_leitura.py --etapa carregar --manter),
 o gabarito (escrito antes) e a rede do portal nacional. O texto dos arquivos baixados é lido por scripts/texto_do_portal.py (pdftotext e OCR
@@ -8,6 +8,12 @@ o `esperado` do gabarito. Para no primeiro bloqueio do portal. Nada é gravado f
 Saída: o relatório por caso no terminal, com o número de pedidos ao portal e o que foi gravado.
 
 Uso: ~/.venvs/contato/bin/python scripts/prova_da_busca_fora_de_contagem.py --esquema NOME [--texto-do-portal CAMINHO] [--so N]
+
+Prova no ar (depois da publicação): ~/.venvs/contato/bin/python scripts/prova_da_busca_fora_de_contagem.py --no-ar --usuario-id ID --so 1
+e de novo com --so 7. As operações (base_de_leitura.buscar e compra_de_fora.*) vão pela função carga-mapa-compras-banco, com o perfil
+`agentes` da AWS, e a busca roda aqui no Mac, fora da rede privada. A compra baixada fica gravada no banco do ar com origem busca_fora.
+
+Caso 8, ressalva do coordenador (19/12/2026): conta como acerto, porque a compra achada é transporte de alunos para programa pedagógico, vizinha da rota diária de transporte escolar, mesmo sem a palavra "escolar" no objeto.
 """
 from __future__ import annotations
 
@@ -53,6 +59,46 @@ def contexto_real(con, texto_do_portal) -> busca.Contexto:
     return busca.Contexto(banco=lambda op, args: compras_banco.executar(con, op, args), baixar=leitor.buscar_do_portal,
                           ritmo=leitor.Ritmo(time.sleep, time.monotonic), ler_texto=ler,
                           aceita_texto=lambda t: bool(t.strip()) and not texto_do_portal.medida(t)["ilegivel"])
+
+
+def banco_no_ar(perfil: str):
+    """As operações do banco pela função da nuvem (mesmo caminho de scripts/texto_do_portal.py envia): o payload é {"op": ..., **argumentos}."""
+    import json
+    import subprocess
+
+    def chamar(op: str, args: dict):
+        with tempfile.TemporaryDirectory() as tmp:
+            entrada, saida = Path(tmp) / "in.json", Path(tmp) / "out.json"
+            entrada.write_text(json.dumps({"op": op, **args}))
+            subprocess.run(["aws", "lambda", "invoke", "--profile", perfil, "--region", "us-east-1", "--function-name", "carga-mapa-compras-banco",
+                            "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "120", "--payload", f"fileb://{entrada}", str(saida)],
+                           check=True, capture_output=True)
+            resposta = json.loads(saida.read_text())
+        if not resposta.get("ok"):
+            raise RuntimeError(f"{op}: {resposta.get('erro')}")
+        return resposta["resultado"]
+
+    return chamar
+
+
+def confere_no_ar(caso: dict, r: dict) -> list[str]:
+    """O que se vê só pela resposta (sem ler o banco): a busca rodou, achou no grupo certo, e o material de fora vem separado, com origem."""
+    e, erros = caso["esperado"], []
+    if not r["busca_fora"]["rodou"]:
+        return [f"a busca fora nao rodou: {r['busca_fora']['aviso']}"]
+    if "contagem_tem_parecida" in e and r["sinal"]["contagem_tem_compra_parecida"] != e["contagem_tem_parecida"]:
+        erros.append(f"sinal de Contagem {r['sinal']['contagem_tem_compra_parecida']}, esperado {e['contagem_tem_parecida']}")
+    grupo = next((g for g in r["busca_fora"]["grupos"] if g["grupo"] == "municipal"), None)
+    if grupo is None or not grupo["achou"]:
+        return erros + ["a busca nao achou compra com o documento pedido"]
+    fora = [c for c in r["outra_esfera"]["compras_parecidas"] if c["chave_compra"] == grupo["chave_compra"]]
+    if not fora or fora[0]["origem"] != "busca_fora" or fora[0]["esfera"] != "municipal":
+        erros.append("a compra achada nao vem em outra_esfera com origem busca_fora e esfera municipal")
+    if not any(t["origem"] == "busca_fora" and t["tipo_da_parte"] == caso["tipo"] for t in r["outra_esfera"]["trechos"]):
+        erros.append("nenhum trecho do tipo pedido vindo de fora")
+    if any(c["origem"] != "contagem" for c in r["compras_parecidas"]):
+        erros.append("material de fora misturado na lista de Contagem")
+    return erros
 
 
 def dobra(t: str) -> str:
@@ -102,11 +148,33 @@ def main() -> None:
     ap.add_argument("--so", type=int, default=None, help="roda só o caso de número N (1 a 9)")
     ap.add_argument("--teto", type=int, default=None, help="MAXIMO_DE_COMPRAS_TENTADAS desta rodada (padrão: o do código)")
     ap.add_argument("--limpar-fora", action="store_true", help="antes de cada caso apaga a compra de fora que as rodadas anteriores guardaram (esquema de teste), para medir o tempo da busca inteira")
+    ap.add_argument("--no-ar", action="store_true", help="roda contra o banco do ar pela função da nuvem (só depois da publicação)")
+    ap.add_argument("--usuario-id", type=int, default=None, help="com --no-ar: o id de um usuario do cadastro do ar")
+    ap.add_argument("--perfil", default="agentes", help="com --no-ar: o perfil da AWS")
     ap.add_argument("--diagnostico", action="store_true", help="mostra, de cada compra tentada, os arquivos e as partes que ficaram")
     a = ap.parse_args()
     texto = carregar_texto_do_portal(a.texto_do_portal)
     if a.teto:
         busca.MAXIMO_DE_COMPRAS_TENTADAS = a.teto
+    if a.no_ar:
+        if not a.usuario_id:
+            sys.exit("--no-ar pede --usuario-id")
+        banco = banco_no_ar(a.perfil)
+        for n, caso in enumerate(gabarito.CASOS, 1):
+            if a.so and n != a.so:
+                continue
+            ctx = contexto_real(None, texto)
+            ctx.banco = banco
+            inicio = time.time()
+            r = busca.buscar(ctx, a.usuario_id, tipo=caso["tipo"], objeto=caso["objeto"], limite=6,
+                             incluir_federal=bool(caso["esperado"].get("federal")), incluir_municipal=not caso["esperado"].get("federal"))
+            erros = confere_no_ar(caso, r)
+            print(f"{n}- {caso['nome']}  [{'ACERTOU' if not erros else 'DIFERENTE'}]  ({time.time() - inicio:.0f} s, {ctx.pedidos} pedidos)")
+            for g in r["busca_fora"]["grupos"]:
+                print(f"   {g['grupo']}/{g['etapa']}: achou={g['achou']} compra={g['chave_compra']} tentadas={len(g['tentadas'])}")
+            for e in erros:
+                print(f"   DIFERENTE: {e}")
+        return
     con = db.conectar("compras", f"{URL_TESTE}?options=-c%20search_path%3D{a.esquema}", pasta_migracoes=compras_banco.PASTA)
     usuario = con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"]
     for n, caso in enumerate(gabarito.CASOS, 1):
