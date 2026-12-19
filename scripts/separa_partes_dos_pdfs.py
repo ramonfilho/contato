@@ -70,7 +70,7 @@ def texto_do_arquivo(caminho: Path, ocr: bool, cache: Path | None) -> str | None
     paginas = partes.paginas_do_texto(texto if texto is not None else leitura.texto_do_pdf(corpo))
     if ocr:
         for i, pagina in enumerate(paginas):
-            if len("".join(pagina.split())) < partes.CARACTERES_DE_PAGINA_SEM_TEXTO:
+            if len("".join(pagina.split())) < partes.CARACTERES_DE_PAGINA_SEM_TEXTO or partes.pagina_ilegivel(pagina):
                 paginas[i] = ler_por_imagem(caminho, i + 1, cache)
     return "\f".join(paginas)
 

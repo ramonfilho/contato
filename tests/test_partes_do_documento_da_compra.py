@@ -136,6 +136,63 @@ def test_pagina_sem_texto_dentro_da_parte_deixa_a_separacao_duvidosa():
     assert parte.separacao == p.DUVIDOSA and "sem texto" in parte.motivo
 
 
+# Regra versão 2 (19/12/2026): os cinco tipos de erro que a medição em 15 PDFs novos achou.
+def _corpo(n: int = 6) -> str:
+    return "\n".join(f"{i}. cláusula com texto de corpo da página para não ficar vazia" for i in range(n))
+
+
+def test_titulo_de_anexo_no_meio_da_pagina_abre_parte_duvidosa():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("2. DA PARTICIPAÇÃO"),
+                   f"{CAB}\n{_corpo()}\nANEXO I - TERMO DE REFERÊNCIA\n1. OBJETO do termo com texto bastante\n", _pagina("2. JUSTIFICATIVA"))
+    edital, termo = p.separar_em_partes(texto)
+    assert (edital.tipo, edital.pagina_final, termo.tipo, termo.pagina_inicial) == (p.EDITAL, 2, p.TERMO_DE_REFERENCIA, 3)
+    assert termo.separacao == p.DUVIDOSA and "linha" in termo.motivo
+
+
+def test_titulo_no_pe_da_pagina_nao_deixa_a_parte_anterior_segura():
+    # dois títulos na mesma página: o segundo não abre parte, mas a parte que o contém não pode sair segura
+    texto = _texto(_pagina("EDITAL 1/2026"), f"{CAB}\nANEXO IV - DECLARAÇÃO A\n{_corpo()}\nANEXO V - DECLARAÇÃO B\n")
+    partes = p.separar_em_partes(texto)
+    assert [x.tipo for x in partes] == [p.EDITAL, p.ANEXO]
+    assert partes[1].separacao == p.DUVIDOSA and "ANEXO V" in partes[1].motivo
+
+
+def test_referencia_a_anexo_no_corpo_nao_abre_nem_estraga_parte():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("2. conforme o Anexo I deste Edital."), _pagina("Anexo II - Termo de Referência, deste edital;"))
+    (edital,) = p.separar_em_partes(texto)
+    assert (edital.separacao, edital.pagina_final) == (p.SEGURA, 3)
+
+
+def test_frase_do_corpo_que_comeca_com_termo_de_referencia_nao_abre_parte():
+    texto = _texto(_pagina("TERMO DE REFERÊNCIA"), _pagina("9.7.1 nas condições estabelecidas neste", "Termo de Referência e no Contrato Administrativo.", "9.7.2 Exercer"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.TERMO_DE_REFERENCIA, 1, 2)]
+
+
+def test_texto_ilegivel_do_pdf_e_pagina_sem_texto_e_deixa_a_parte_duvidosa():
+    lixo = "\x01\x02ab\x03\x04 \x05\x06cd\x0e\x0f " * 10
+    assert p.pagina_ilegivel(lixo) and p.pagina_ilegivel("texto (cid:12)(cid:13)(cid:14)(cid:15)(cid:16)(cid:17)(cid:18)(cid:19) " * 3)
+    assert not p.pagina_ilegivel(_pagina("TERMO DE REFERÊNCIA", "1. OBJETO: aquisição de materiais conforme o edital."))
+    (parte,) = p.separar_em_partes(_texto(lixo, lixo))
+    assert (parte.tipo, parte.separacao) == (p.NAO_IDENTIFICADA, p.DUVIDOSA) and "sem texto legível" in parte.motivo
+
+
+def test_titulo_de_tipo_colado_ao_logotipo_na_primeira_linha():
+    texto = _texto("és CONTAGEM Sus TERMO DE REFERÊNCIA / PROJETO BÁSICO\nSIMPLIFICADO\n" + _corpo(), "és CONTAGEM Sus TERMO DE REFERÊNCIA / PROJETO BÁSICO\n" + _corpo())
+    (parte,) = p.separar_em_partes(texto)
+    assert (parte.tipo, parte.pagina_final, parte.separacao) == (p.TERMO_DE_REFERENCIA, 2, p.DUVIDOSA)
+
+
+def test_frase_em_maiusculas_antes_do_titulo_nao_e_ruido_de_logotipo():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("CONFORME ESTABELECIDO NO TERMO DE REFERÊNCIA"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 2)]
+
+
+def test_ata_de_registro_de_precos_tem_tipo_proprio():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO IX – MINUTA DA ATA DE REGISTRO DE PREÇOS", "1. texto"), _pagina("ATA DE REGISTRO DE PREÇOS Nº 3/2026"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 1), (p.ATA_DE_REGISTRO_DE_PRECOS, 2, 3)]
+    assert p.ATA_DE_REGISTRO_DE_PRECOS in p.TIPOS and p.VERSAO_DA_REGRA == "2"
+
+
 def test_texto_longo_sem_paginas_e_duvidoso():
     (parte,) = p.separar_em_partes("EDITAL 1/2026\n" + "palavra " * 2000)
     assert parte.separacao == p.DUVIDOSA and "sem separação de páginas" in parte.motivo
