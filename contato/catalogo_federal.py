@@ -75,6 +75,29 @@ def _codigo_e_nome(valor: str, campo: str, linha: int) -> tuple[int | None, str 
     return int(casou.group(1)), casou.group(2).strip()
 
 
+def item_da_linha(tipo: str, linha: dict, numero: int, nome: str, vistos: set[int]) -> tuple:
+    """Uma linha do arquivo (colunas da carga) vira o item na ordem de _COLUNAS_DO_ITEM. Recusa código ruim ou repetido (vistos acumula)."""
+    codigo = (linha["codigo"] or "").strip()
+    if not codigo.isdigit():
+        raise ArquivoInvalido(f"{nome} linha {numero}: código que não é número: {codigo[:30]!r}")
+    codigo_n = int(codigo)
+    if codigo_n in vistos:
+        raise ArquivoInvalido(f"{nome} linha {numero}: código repetido {codigo_n}")
+    vistos.add(codigo_n)
+    descricao = " ".join((linha["descricao"] or "").split())
+    if not descricao:
+        raise ArquivoInvalido(f"{nome} linha {numero}: descrição vazia no código {codigo_n}")
+    situacao = (linha["status"] or "").strip()
+    if situacao not in SITUACOES:
+        raise ArquivoInvalido(f"{nome} linha {numero}: situação {situacao!r} (esperado ativo ou inativo)")
+    grupo = _codigo_e_nome(linha["grupo"], "grupo", numero)
+    if grupo[0] is None:
+        raise ArquivoInvalido(f"{nome} linha {numero}: grupo vazio no código {codigo_n}")
+    classe = _codigo_e_nome(linha["classe"], "classe", numero)
+    pdm = _codigo_e_nome(linha.get("pdm", ""), "pdm", numero) if tipo == "material" else (None, None)
+    return (tipo, codigo_n, descricao, grupo[0], grupo[1], classe[0], classe[1], pdm[0], pdm[1], situacao)
+
+
 def ler_arquivo(caminho: str | Path, tipo: str) -> tuple[list[tuple], str]:
     """As linhas do arquivo já separadas nas colunas do item (na ordem de _COLUNAS_DO_ITEM) e a impressão sha256 dele."""
     if tipo not in TIPOS:
@@ -89,25 +112,8 @@ def ler_arquivo(caminho: str | Path, tipo: str) -> tuple[list[tuple], str]:
     linhas: list[tuple] = []
     vistos: set[int] = set()
     for numero, linha in enumerate(leitor, start=2):
-        codigo = (linha["codigo"] or "").strip()
-        if not codigo.isdigit():
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: código que não é número: {codigo[:30]!r}")
-        codigo_n = int(codigo)
-        if codigo_n in vistos:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: código repetido {codigo_n}")
-        vistos.add(codigo_n)
-        descricao = " ".join((linha["descricao"] or "").split())
-        if not descricao:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: descrição vazia no código {codigo_n}")
-        situacao = (linha["status"] or "").strip()
-        if situacao not in SITUACOES:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: situação {situacao!r} (esperado ativo ou inativo)")
-        grupo = _codigo_e_nome(linha["grupo"], "grupo", numero)
-        if grupo[0] is None:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: grupo vazio no código {codigo_n}")
-        classe = _codigo_e_nome(linha["classe"], "classe", numero)
-        pdm = _codigo_e_nome(linha.get("pdm", ""), "pdm", numero) if tipo == "material" else (None, None)
-        linhas.append((tipo, codigo_n, descricao, grupo[0], grupo[1], classe[0], classe[1], pdm[0], pdm[1], situacao))
+        item = item_da_linha(tipo, linha, numero, caminho.name, vistos)
+        linhas.append(item)
     if not linhas:
         raise ArquivoInvalido(f"{caminho.name}: arquivo sem nenhum item")
     return linhas, sha
