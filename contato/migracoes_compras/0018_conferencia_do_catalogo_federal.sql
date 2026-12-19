@@ -14,3 +14,11 @@ CREATE TABLE conferencia_do_catalogo_federal (
     situacao TEXT NOT NULL CHECK (situacao IN ('carregada', 'ja_carregada', 'parcial', 'falhou'))
 );
 CREATE INDEX conferencia_do_catalogo_federal_tipo ON conferencia_do_catalogo_federal (tipo, id DESC);
+
+-- A busca ponderada pelo nome do item (19/12/2026): o nome do item (o PDM do material, ou a classe do serviço, que não tem PDM) vira uma coluna
+-- própria, sem acento e em palavras do português, como a busca. Sem ela a consulta teria de montar o texto do nome de cada item achado, e
+-- "toner" (uns 20 mil itens) passava de 60 ms. Gerada, então a carga em lotes não precisa saber dela. Esta migração reescreve a tabela uma vez
+-- (uns 350 mil itens).
+ALTER TABLE item_do_catalogo_federal ADD COLUMN busca_do_nome TSVECTOR GENERATED ALWAYS AS (
+    to_tsvector('portuguese', translate(lower(coalesce(pdm_nome, classe_nome, '')), 'áàâãäéèêëíìîïóòôõöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'))
+) STORED;

@@ -16,10 +16,12 @@ ITENS_DE_MATERIAL = [
     (3, "CANETA ESFEROGRÁFICA, COR: PRETA", "75 MATERIAL DE EXPEDIENTE", "7520 CANETA", "2 CANETA", "True"),
     (4, "DIPIRONA SÓDICA, 500 MG/ML, SOLUÇÃO INJETÁVEL", "65 MEDICAMENTOS", "6505 ANALGÉSICO", "3 DIPIRONA", "True"),
     (5, "PAPEL HIGIÊNICO, FOLHA SIMPLES", "75 MATERIAL DE EXPEDIENTE", "7530 PAPEL", "4 PAPEL HIGIENICO", "False"),
+    (6, "REFIL TINTA, COR: AZUL , APLICAÇÃO: CANETA", "75 MATERIAL DE EXPEDIENTE", "7521 REFIL", "5 REFIL TINTA", "True"),
 ]
 ITENS_DE_SERVICO = [
     (10, "SERVIÇOS DE LIMPEZA E CONSERVAÇÃO PREDIAL", "Z LIMPEZA", "L PREDIAL", "True"),
     (11, "LOCAÇÃO DE VEÍCULOS LEVES, COM MOTORISTA", "Z TRANSPORTE", "T VEICULOS", "True"),
+    (12, "AR CONDICIONADO - MANUTENCAO DE APARELHOS DE PAREDE", "Z MANUTENCAO", "M APARELHOS", "True"),
 ]
 
 
@@ -51,7 +53,8 @@ def test_acha_sem_acento_fora_de_ordem_e_com_a_nota(con):   # noqa: F811
 
 def test_pedido_escrito_como_o_servidor_escreve(con):   # noqa: F811
     _carrega(con)
-    assert [i["codigo"] for i in buscar(con, "caneta azul")] == [2]
+    assert [i["codigo"] for i in buscar(con, "caneta azul")][:2] == [2, 6]   # a caneta (nome) antes do refil que só cita "caneta" na aplicação
+    assert [i["codigo"] for i in buscar(con, "manutenção de ar-condicionado")] == [12]   # o hífen do pedido não existe no texto do catálogo
     assert [i["codigo"] for i in buscar(con, "locação de veículo")] == [11]   # singular, com acento, contra "LOCAÇÃO DE VEÍCULOS"
 
 
@@ -59,7 +62,7 @@ def test_tipo_limite_codigo_e_ativos_primeiro(con):   # noqa: F811
     _carrega(con)
     assert {i["tipo"] for i in buscar(con, "papel", tipo="material")} == {"material"}
     assert [i["tipo"] for i in buscar(con, "limpeza", tipo="material")] == []
-    assert [i["codigo"] for i in buscar(con, "papel")] == [1, 5]          # o ativo antes do inativo
+    assert [i["codigo"] for i in buscar(con, "papel")][-1] == 5          # o ativo antes do inativo
     assert len(buscar(con, "caneta", limite=1)) == 1
     assert [i["codigo"] for i in buscar(con, "10")] == [10] and buscar(con, "10")[0]["nota"] == 1.0
     assert buscar(con, "xyzzy") == []

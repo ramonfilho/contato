@@ -180,11 +180,17 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
         ).fetchall()
         if achados:
             return [_como_dicionario(linha, 1.0 if com_nota else None) for linha in achados]
-    consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}', '{SEM_ACENTOS}'))"
+    # O hífen do pedido ("ar-condicionado") vira espaço, porque a descrição do catálogo escreve "AR CONDICIONADO" e o pedido com hífen
+    # geraria uma palavra composta que não existe no texto indexado.
+    consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} '))"
+    # O nome do item (o PDM do material, ou a classe quando não há PDM) entra com o peso A e a descrição com o B (pesos do próprio Postgres,
+    # 1,0 contra 0,4). Depois do ativo, ordena a nota, que soma a palavra achada no nome (peso A, 1,0) e na descrição (peso B, 0,4): em "caneta azul",
+    # o item de nome CANETA HIDROGRÁFICA vem antes do de nome TINTA em que "caneta" é só a aplicação.
+    campos_com_nota = f"{campos}, ts_rank(setweight(busca_do_nome, 'A') || setweight(busca, 'B'), q, 1) AS nota"
     achados = con.execute(
-        f"SELECT {campos}, ts_rank(busca, q, 1) AS nota FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
+        f"SELECT {campos_com_nota} FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
         f"WHERE q::text <> '' AND busca @@ q {filtro_tipo} "
-        f"ORDER BY (situacao = 'ativo') DESC, ts_rank(busca, q, 1) DESC, tipo, codigo LIMIT %s",
+        f"ORDER BY (situacao = 'ativo') DESC, nota DESC, tipo, codigo LIMIT %s",
         [consulta, *parametro_tipo, limite],
     ).fetchall()
     return [_como_dicionario(linha, float(linha["nota"]) if com_nota else None) for linha in achados]
