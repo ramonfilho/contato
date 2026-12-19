@@ -145,7 +145,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
     linhas = con.execute(
         "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
-        "e.esfera, e.esferas, coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
+        "c.origem, c.municipio, c.uf, e.esfera, e.esferas, coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
         "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
         "      WHERE EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = d.chave_compra "
@@ -189,7 +189,8 @@ def _resumo_das_partes(con: db.Conexao, chaves: list[str], tipo: str) -> dict[st
 
 def _origem(compra: dict[str, Any], parte: dict[str, Any], pagina: int | None) -> dict[str, Any]:
     return {"chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
-            "esfera": parte["esfera"], "sequencial_documento": parte["sequencial_documento"], "ordem_da_parte": parte["ordem"],
+            "esfera": parte["esfera"], "origem": compra["origem"], "municipio": compra["municipio"], "uf": compra["uf"],
+            "sequencial_documento": parte["sequencial_documento"], "ordem_da_parte": parte["ordem"],
             "pagina": pagina}
 
 
@@ -237,7 +238,8 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
             repete = {"chave_compra": dona["chave_compra"], "numero_da_compra": _numero(dona), "orgao": dona["orgao"]}
         compras_da_resposta.append({
             "chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
-            "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "objeto": compra["objeto"],
+            "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "origem": compra["origem"],
+            "municipio": compra["municipio"], "uf": compra["uf"], "objeto": compra["objeto"],
             "semelhanca": round(compra["semelhanca"], CASAS), "tem_documento_do_tipo": bool(partes), "partes_do_tipo": len(partes),
             **resumo.get(compra["chave_compra"], {"tipos_seguros": [], "partes_duvidosas_do_tipo": 0, "partes_fora_por_duvida": 0}),
             "mesmo_texto_em": [], "repete_o_texto_de": repete})

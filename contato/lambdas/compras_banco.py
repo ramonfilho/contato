@@ -72,6 +72,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
    o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
    o sinal de quando Contagem não tem compra parecida e, separado e com aviso, o material de órgão de outra esfera. Texto repetido sai uma vez.
+18- as três da busca fora de Contagem (19/12/2026, migração 0017, contato/compra_de_fora.py), que o leitor de fora da rede privada chama.
+   compra_de_fora.gravar recebe compra (chave_origem, cnpj_orgao, esfera, uf e o resto do que o portal diz) e a grava com origem 'busca_fora',
+   sem duplicar e recusando órgão da lista do cliente. compra_de_fora.semelhanca recebe objeto e candidatas (chave_compra, objeto, cnpj_orgao) e
+   devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
+   os tipos de parte seguros das compras que o banco já tem.
 """
 from __future__ import annotations
 
@@ -84,6 +89,7 @@ from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
+    compra_de_fora,
     busca_do_piloto,
     chamadas_de_ia,
     compras_contratos,
@@ -111,7 +117,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -418,6 +424,20 @@ def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+def compra_de_fora_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    campos = {"compra_de_fora.gravar": {"compra"}, "compra_de_fora.semelhanca": {"objeto", "candidatas"}, "compra_de_fora.guardadas": {"chaves"}}[op]
+    if set(argumentos) != campos:
+        raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos))}")
+    try:
+        if op == "compra_de_fora.gravar":
+            return compra_de_fora.gravar(con, compra=argumentos["compra"])
+        if op == "compra_de_fora.semelhanca":
+            return compra_de_fora.semelhanca(con, objeto=argumentos["objeto"], candidatas=argumentos["candidatas"])
+        return compra_de_fora.guardadas(con, chaves=argumentos["chaves"])
+    except compra_de_fora.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -527,6 +547,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return pagamentos_do_municipio_executar(con, op, argumentos)
     if op.startswith("partes_do_documento_da_compra."):
         return partes_executar(con, op, argumentos)
+    if op.startswith("compra_de_fora."):
+        return compra_de_fora_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
     if op.startswith("processo."):

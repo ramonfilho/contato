@@ -71,7 +71,7 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
     linhas = con.execute(
         "SELECT c.chave_origem, c.cnpj_orgao, c.atualizada_no_portal_em FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
-        "WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA + " "
+        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA + " "
         "ORDER BY c.chave_origem LIMIT %s", (cnpj, cnpj, corte, limite)).fetchall()
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
@@ -82,7 +82,7 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
         lidos[d["chave_compra"]].append({"sequencial_documento": int(d["sequencial_documento"]), "situacao": d["situacao"]})
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
-        "ON l.chave_compra = c.chave_origem WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA,
+        "ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA,
         (cnpj, cnpj, corte)).fetchone()["n"]
     return {"total_pendentes": int(total), "compras": [
         {"chave_compra": l["chave_origem"], "atualizada_no_portal_em": l["atualizada_no_portal_em"], "arquivos_lidos": lidos[l["chave_origem"]]}
@@ -152,7 +152,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
     agora = db.agora_iso()
     with db.escrever(con):
         compra = con.execute(
-            "SELECT esfera_por_extenso(o.esfera) AS esfera FROM compra_publicada_do_orgao c LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
+            "SELECT coalesce(esfera_por_extenso(o.esfera), c.esfera) AS esfera FROM compra_publicada_do_orgao c LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
             "WHERE c.chave_origem = %s", (chave_compra,)).fetchone()
         if compra is None:
             raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
@@ -226,8 +226,8 @@ def contar(con: db.Conexao) -> dict:
     """Só lê: as compras por situação (as que ainda não têm linha contam como sem_leitura), os arquivos por situação e as citações."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
-        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem GROUP BY 1 ORDER BY 1").fetchall()
-    arquivos = con.execute("SELECT situacao, COUNT(*) AS n FROM documento_da_compra GROUP BY 1 ORDER BY 1").fetchall()
+        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
+    arquivos = con.execute("SELECT d.situacao, COUNT(*) AS n FROM documento_da_compra d JOIN compra_publicada_do_orgao c ON c.chave_origem = d.chave_compra WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
     c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra WHERE vigente").fetchone()
     return {"compras": sum(int(l["n"]) for l in compras), "compras_por_situacao": {l["situacao"]: int(l["n"]) for l in compras},
             "arquivos_por_situacao": {l["situacao"]: int(l["n"]) for l in arquivos},
