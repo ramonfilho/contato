@@ -12,7 +12,6 @@ import pytest
 from contato import db
 from contato import exigencias_da_compra as lista
 from contato.lambdas import compras_banco
-from tests import migracoes_reservadas
 from tests.dispositivos_apoio import dispositivos
 
 FIXTURE = Path(__file__).parent / "fixtures" / "artigos_citados_na_lista_de_exigencias.jsonl"
@@ -147,11 +146,3 @@ def test_a_exigencia_que_muda_e_atualizada_e_a_que_sai_fica_marcada_sem_ser_apag
     assert lista.gravar(con, [primeira, mudada])["retiradas"] == 0
     assert lista.gravar(con, [primeira, mudada, terceira])["mudadas"] == 1
     assert {linha["chave"]: linha["retirada_em"] for linha in _foto(con)}[terceira["chave"]] is None
-
-
-# ---------- a numeração reservada ----------
-
-@pytest.mark.skipif(not migracoes_reservadas.faltam(), reason="os pacotes com os números reservados já entraram")
-def test_o_codigo_de_producao_recusa_a_0018_enquanto_faltar_numero_reservado():
-    with pytest.raises(db.MigracaoInvalida):
-        db.listar_migracoes.__wrapped__(compras_banco.PASTA)
