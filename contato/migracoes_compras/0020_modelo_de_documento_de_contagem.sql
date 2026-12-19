@@ -1,7 +1,6 @@
--- Migração 0019 do banco do piloto de compras de Contagem (19/12/2026): o modelo de documento de Contagem, com as seções na ordem, o
+-- Migração 0020 do banco do piloto de compras de Contagem (19/12/2026): o modelo de documento de Contagem, com as seções na ordem, o
 -- título que a prefeitura mais usa, em quantos documentos cada seção aparece, as frases fixas e os campos que mudam (item 5.3).
--- NÚMERO: a 0015, a 0016, a 0017 e a 0018 estão reservadas para pacotes em andamento, e a publicação só passa quando elas entrarem,
--- porque contato.db.listar_migracoes recusa numeração com salto.
+-- NÚMERO: era 0019 e passou a 0020 quando a lista de exigências da lei entrou na main com a 0019 (19/12/2026).
 --
 -- Para que serve: a redação do termo de referência (item 5.1), e depois a do estudo técnico (3.1) e a do edital (8.1), escrevem no
 -- formato que Contagem já usa.

@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from contato import config, db, guarda, modelo_de_documento
+from contato import config, db, exigencias_da_compra, guarda, modelo_de_documento
 from contato.lambdas import compras_banco, compras_migracao
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -109,6 +109,14 @@ def test_rodar_a_migracao_de_novo_nao_muda_o_esquema(piloto):
     segunda = compras_migracao.handler({"op": "migrar"})
     assert segunda["ok"] is True
     assert segunda["resultado"]["aplicadas"] == [] and segunda["resultado"]["versao"] == ULTIMA
+
+
+def test_a_migracao_grava_a_lista_de_exigencias_e_a_segunda_vez_nao_muda_nada(piloto):
+    total = len(exigencias_da_compra.carregar())
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]["exigencias"]
+    assert primeira == {"exigencias": total, "novas": total, "mudadas": 0, "retiradas": 0}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]["exigencias"]
+    assert segunda == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
 
 
 def test_a_migracao_grava_o_modelo_de_documento_e_a_segunda_vez_nao_muda_nada(piloto):
@@ -275,7 +283,8 @@ def test_o_terraform_do_piloto_nao_toca_no_banco_nem_nas_funcoes_da_venda():
 def test_o_relogio_chama_so_a_copia_noturna_e_os_leitores_com_papel_proprio():
     relogio = FUNCOES_TF.split('resource "aws_iam_role_policy" "compras_relogio"')[1].split('resource "aws_scheduler_schedule"')[0]
     assert "aws_lambda_function.compras_copia.arn" in relogio and "aws_lambda_function.compras_leitor.arn" in relogio
-    assert relogio.count(".arn") == 2 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
+    assert "aws_lambda_function.compras_catalogo.arn" in relogio  # a recarga semanal do catálogo federal (19/12/2026)
+    assert relogio.count(".arn") == 3 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(0 3 * * ? *)' in FUNCOES_TF
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda

@@ -11,7 +11,6 @@ import pytest
 from contato import db
 from contato import modelo_de_documento as modelo
 from contato.lambdas import compras_banco
-from tests import migracoes_reservadas
 
 ARQUIVO = modelo.carregar()
 TERMO = next(m for m in ARQUIVO["modelos"] if m["id"] == "termo_saude")
@@ -175,10 +174,3 @@ def test_o_que_muda_e_atualizado_e_o_que_sai_fica_marcado_sem_ser_apagado(con):
     assert volta["modelos"]["mudadas"] == 1 and volta["secoes"]["mudadas"] == secoes - termo + 1
     assert not any(l["retirada_em"] for l in _foto(con).values())
 
-
-# ---------- a numeração reservada ----------
-
-@pytest.mark.skipif(not migracoes_reservadas.faltam(), reason="os pacotes com os números reservados já entraram")
-def test_o_codigo_de_producao_recusa_a_0019_enquanto_faltar_numero_reservado():
-    with pytest.raises(db.MigracaoInvalida):
-        db.listar_migracoes.__wrapped__(compras_banco.PASTA)
