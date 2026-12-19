@@ -143,7 +143,7 @@ def confere(caso: dict, r: dict, con) -> list[str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--esquema", required=True)
+    ap.add_argument("--esquema", default=None, help="o esquema de teste carregado (obrigatório sem --no-ar)")
     ap.add_argument("--texto-do-portal", type=Path, default=None)
     ap.add_argument("--so", type=int, default=None, help="roda só o caso de número N (1 a 9)")
     ap.add_argument("--teto", type=int, default=None, help="MAXIMO_DE_COMPRAS_TENTADAS desta rodada (padrão: o do código)")
@@ -156,6 +156,8 @@ def main() -> None:
     texto = carregar_texto_do_portal(a.texto_do_portal)
     if a.teto:
         busca.MAXIMO_DE_COMPRAS_TENTADAS = a.teto
+    if not a.no_ar and not a.esquema:
+        sys.exit("pede --esquema (ou --no-ar com --usuario-id)")
     if a.no_ar:
         if not a.usuario_id:
             sys.exit("--no-ar pede --usuario-id")
