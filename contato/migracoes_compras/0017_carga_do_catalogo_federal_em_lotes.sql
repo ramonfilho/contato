@@ -1,6 +1,5 @@
--- Migração 0016 do banco do piloto de compras de Contagem (19/12/2026): a carga do catálogo federal em lotes, para a Lambda semanal.
--- NÚMERO: 0016, o próximo livre na main depois da 0015 (catálogo federal, PR 187). As PRs abertas 186, 189, 190, 191 e 192 usam 0014, 0015,
--- 0018 e 0019 e vão renumerar quando a main chegar até elas.
+-- Migração 0017 do banco do piloto de compras de Contagem (19/12/2026): a carga do catálogo federal em lotes, para a Lambda semanal.
+-- NÚMERO: 0017, o próximo livre na main depois da 0016 (normas por artigo, PR 186).
 --
 -- Entrada: contato/catalogo_federal_em_lotes.py, chamado pela função do banco do piloto (30 s e pedidos de até uns 5 MB por chamada).
 -- O que acontece: a carga que antes lia o arquivo inteiro de uma vez passa a ter três tempos: abrir (uma linha em carga_do_catalogo_federal

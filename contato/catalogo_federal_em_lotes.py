@@ -1,4 +1,4 @@
-"""A carga do catálogo federal em lotes, a porta da Lambda semanal (19/12/2026, migração 0016).
+"""A carga do catálogo federal em lotes, a porta da Lambda semanal (19/12/2026, migração 0017).
 
 Critério do Ramon, 19/12/2026 ("15- sim"): o catálogo se recarrega sozinho toda semana na nuvem. A única porta do carregador era a linha de
 comando com --banco, e o banco do piloto fica em rede privada: a ponte é a função carga-mapa-compras-banco (30 s por chamada, pedidos de até

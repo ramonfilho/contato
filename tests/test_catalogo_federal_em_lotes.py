@@ -1,4 +1,4 @@
-"""A carga do catálogo federal em lotes (19/12/2026, migração 0016): os mesmos itens inventados do teste da carga inteira, repartidos em
+"""A carga do catálogo federal em lotes (19/12/2026, migração 0017): os mesmos itens inventados do teste da carga inteira, repartidos em
 lotes, no Postgres de teste com as migrações do piloto. A medida com os 347.425 materiais reais está na descrição da PR."""
 from __future__ import annotations
 
