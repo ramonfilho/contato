@@ -34,6 +34,8 @@ ANEXO = "anexo"
 NAO_IDENTIFICADA = "nao_identificada"
 TIPOS = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ANEXO, NAO_IDENTIFICADA)
 
+VERSAO_DA_REGRA = "1"            # sobe quando uma regra de separação muda: o banco guarda a versão que separou cada documento
+
 SEGURA = "segura"
 DUVIDOSA = "duvidosa"
 
