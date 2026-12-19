@@ -383,7 +383,7 @@ def test_o_cadastro_da_instancia_traz_data_inicial_e_funcao_do_banco_e_a_lista_v
     assert cliente_cfg["compras_desde"] == dt.date(2026, 1, 1) and cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
     assert cliente_cfg["cnpjs"] == []  # a lista dos órgãos não mora mais no cadastro
     com_lista = compras_leitor.com_orgaos_do_banco(cliente_cfg, pedir)
-    assert CNPJ in com_lista["cnpjs"] and len(com_lista["cnpjs"]) == 35  # 31 da semente e 7 com prova de dinheiro (migracao 0012), menos a TransCon, a FUNEC e a Câmara (migracao 0019)
+    assert CNPJ in com_lista["cnpjs"] and len(com_lista["cnpjs"]) == 35  # 31 da semente e 7 com prova de dinheiro (migracao 0012), menos a TransCon, a FUNEC e a Câmara (migracao 0020)
 
 
 # ---------- a função do banco recusa o que não é da lista ----------
