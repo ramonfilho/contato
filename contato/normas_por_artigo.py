@@ -1,0 +1,465 @@
+"""O texto da Lei 14.133 e dos decretos de Contagem por artigo, no banco do piloto de compras (item 0.1.6, 19/12/2026).
+
+Quem usa: o redator dos passos 3, 5 e 8 e a conferência do passo 6, que recebem os trechos desta busca antes de escrever e de conferir.
+Depende da lista de exigências (item 0.1.5), que aponta o artigo de cada regra.
+
+Entrada: normas_por_artigo.jsonl, uma linha por artigo (norma, numero, ano, artigo, texto, capitulo, secao, situacao, arquivo_origem).
+É texto de terceiros: lido como dado, nunca como instrução. A conexão do banco do piloto com a migração norma_artigo aplicada.
+O que acontece:
+1- carregar: lê o arquivo inteiro, recusa arquivo vazio ou linha fora do formato e grava uma linha por (norma, artigo, ordem). A fonte traz
+   a redação original e a alterada do mesmo artigo lado a lado, sem campo que diga qual vale, e a ordem é a posição da versão entre as do
+   artigo. A situação de cada versão sai da tabela DECISOES, feita lendo o arquivo original e a norma que alterou. Versão que a tabela não
+   cobre (ou cujo texto não bate com a marca esperada) fica 'a_conferir', nunca adivinhada. Numa transação só, insere a linha nova,
+   atualiza a que mudou e deixa como está a que não mudou: a mesma carga repetida grava 0 linhas. Nada é apagado.
+2- buscar: por norma ("lei 14133", "decreto 855/2023"), por artigo ("87", "art. 4º-A") e por palavras (todas, sem acento e sem caixa, com a
+   raiz da palavra). Volta a redação vigente e o artigo 'a conferir' (com o campo aviso), e a substituída, a revogada e a vetada só com incluir_antigas.
+Saída: ResultadoDaCarga (as contagens) e a lista de artigos da busca, cada um com a norma, a situação, a norma que substituiu e o texto.
+
+Linha de comando (o banco vem por --banco, nunca por padrão):
+    python -m contato.normas_por_artigo carregar --banco URL normas_por_artigo.jsonl
+    python -m contato.normas_por_artigo buscar --banco URL --norma "decreto 855/2023" --artigo 3 [--antigas]
+    python -m contato.normas_por_artigo buscar --banco URL --palavras "credenciamento mercado fluido"
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from contato import db
+
+TIPOS = ("lei", "decreto")
+SITUACOES = ("vigente", "substituida", "revogada", "vetada", "a_conferir")
+CAMPOS_DO_ARQUIVO = ("norma", "numero", "ano", "artigo", "texto", "capitulo", "secao", "situacao", "arquivo_origem")
+# As mesmas listas da coluna busca da migração: a consulta passa pelo mesmo translate, e por isso acha o que a coluna guardou.
+ACENTOS = "áàâãäéèêëíìîïóòôõöúùûüçñ"
+SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
+LIMITE_PADRAO = 20
+LIMITE_MAXIMO = 100
+_ARTIGO = re.compile(r"^\s*(?:art(?:igo)?\.?\s*)?(\d+)\s*[º°o]?\s*(?:-\s*([A-Za-z]))?\s*\.?\s*$", re.IGNORECASE)
+_NORMA = re.compile(r"^\s*(lei|decreto)?\s*(?:n[º°o.]*\s*)?(\d[\d.]*)\s*(?:(?:/|,?\s*de\s+)\s*(\d{4}))?\s*$", re.IGNORECASE)
+
+
+class ArquivoInvalido(ValueError):
+    """O arquivo das normas não está no formato esperado."""
+
+
+class BuscaInvalida(ValueError):
+    """A busca pediu algo que não dá para procurar (sem filtro, norma ou artigo que não se lê, palavras vazias)."""
+
+
+@dataclass(frozen=True)
+class Decisao:
+    """O que se sabe de uma versão de artigo e como se soube. marca tem de estar no texto e sem não pode estar, senão a decisão não vale."""
+    situacao: str
+    como: str
+    por_norma: str | None = None
+    marca: str = ""
+    sem: str = ""
+
+
+@dataclass
+class ResultadoDaCarga:
+    arquivo: str
+    lidas: int = 0
+    novas: int = 0
+    mudadas: int = 0
+    iguais: int = 0
+    por_situacao: dict[str, int] = field(default_factory=dict)
+
+    def __str__(self) -> str:
+        situacoes = ", ".join(f"{k} {v}" for k, v in sorted(self.por_situacao.items()))
+        return (f"{self.arquivo}: {self.lidas} linhas lidas, {self.novas} novas, {self.mudadas} mudadas, {self.iguais} iguais ({situacoes})")
+
+
+# ---------- a situação de cada versão ----------
+
+_PLANALTO = "No l14133.htm do Planalto"
+_MP = "Medida Provisória 1.167/2023 (vigência encerrada)"
+_REVOGA_1014 = "Decreto 2.056/2026, art. 7º"
+
+
+def _par(tipo: str, numero: int, ano: int, artigo: str, alterador: str, antiga: str, nova: str, como_antiga: str, como_nova: str,
+         sem_antiga: str = "") -> dict[tuple, Decisao]:
+    chave = (tipo, numero, ano, artigo)
+    return {
+        (*chave, 1): Decisao("substituida", como_antiga, alterador, marca=antiga, sem=sem_antiga),
+        (*chave, 2): Decisao("vigente", como_nova, None, marca=nova),
+    }
+
+
+DECISOES: dict[tuple, Decisao] = {}
+
+# Lei 14.133/2021, lida no l14133.htm do Planalto: texto riscado (tag strike ou line-through) é o que saiu.
+DECISOES.update(_par(
+    "lei", 14133, 2021, "87", "Lei 15.266/2025", "cadastro unificado de licitantes, na forma disposta em regulamento.",
+    "Incluído pela Lei nº 15.266, de 2025",
+    f"{_PLANALTO} o art. 87 aparece riscado (strike) e logo abaixo vem a nova redação, com a marca 'Incluído pela Lei nº 15.266, de 2025'.",
+    f"{_PLANALTO} é o art. 87 sem risco, com a marca 'Incluído pela Lei nº 15.266, de 2025', e traz os §§ 1º a 4º."))
+DECISOES.update({
+    ("lei", 14133, 2021, "191", 1): Decisao(
+        "substituida", f"{_PLANALTO} o caput do art. 191 está riscado e o parágrafo único traz 'Revogado pela Medida Provisória nº 1.167, de "
+        "2023 / Vigência encerrada'. O mesmo texto, sem risco e sem a marca de revogação, volta logo abaixo (ordem 3).", _MP,
+        marca="Revogado pela Medida Provisória nº 1.167"),
+    ("lei", 14133, 2021, "191", 2): Decisao(
+        "substituida", f"{_PLANALTO} a redação da Medida Provisória nº 1.167/2023 (caput com 'desde que', incisos I e II, §§ 1º e 2º) tem "
+        "'Vigência encerrada' em cada linha e está riscada. Valeu até a MP perder a vigência, e o texto da ordem 3 voltou.", _MP,
+        marca="Redação dada pela Medida Provisória nº 1.167"),
+    ("lei", 14133, 2021, "191", 3): Decisao(
+        "vigente", f"{_PLANALTO} é o único art. 191 sem risco e sem a marca 'Vigência encerrada', o último do arquivo e o que vale com o fim "
+        "da Medida Provisória nº 1.167/2023.", None, marca="vedada a aplicação combinada desta Lei", sem="Revogado pela"),
+})
+
+# Decretos de Contagem. Decisão pelo texto do decreto que altera: a primeira linha da versão nova está nele, a da antiga não está.
+DECISOES.update({
+    ("decreto", 1014, 2023, "3", 1): Decisao(
+        "substituida", "O art. 2º do Decreto 1.577/2025 manda o caput do art. 3º passar a 'Secretaria Municipal de Licitação e Contratos', e esta "
+        "linha traz 'Secretaria Municipal de Administração', que não está no 1.577. O 1.014 foi depois revogado inteiro (ordem 2).",
+        "Decreto 1.577/2025, art. 2º", marca="Secretaria Municipal de Administração será a responsável"),
+    ("decreto", 1014, 2023, "3", 2): Decisao(
+        "revogada", "A linha é a redação do Decreto 1.577/2025, com a marca 'Alterado pela Decreto Nº 1577'. O campo Observações do 1.014 diz "
+        "'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056 revoga os decretos 1.014 e 1.577.",
+        _REVOGA_1014, marca="Secretaria Municipal de Licitação e Contratos será a responsável"),
+})
+DECISOES.update(_par(
+    "decreto", 299, 2006, "1", "Decreto 1.936/2020, art. 1º", "IGP-M/FGV no Município", "Redação dada pelo Decreto 1936/2020",
+    "A linha traz o IGP-M/FGV e não está no Decreto 1.936/2020, que no art. 1º dá nova redação ao art. 1º do 299/2006 com o IPCA.",
+    "A linha traz o IPCA, com a marca 'Redação dada pelo Decreto 1936/2020', e está no texto do Decreto 1.936/2020."))
+DECISOES.update(_par(
+    "decreto", 299, 2006, "2", "Decreto 1.936/2020, art. 1º", "o Índice Geral de Preços de Mercado - IGP-M/FGV, poderá",
+    "o Índice Nacional de Preços ao Consumidor (IPCA), poderá",
+    "A linha traz o IGP-M/FGV e não está no Decreto 1.936/2020, que dá nova redação ao art. 2º do 299/2006 com o IPCA.",
+    "A linha traz o IPCA, com a marca 'Redação dada pelo Decreto 1936/2020', e está no texto do Decreto 1.936/2020."))
+DECISOES.update(_par(
+    "decreto", 846, 2023, "7", "Decreto 1.799/2025, art. 2º", "Secretaria Municipal de Administração - Sead",
+    "Alterado pelo Decreto nº 1799/2025",
+    "A linha traz a Sead e a Comissão de Contratação para Registro de Preços e não está no Decreto 1.799/2025, que no art. 2º dá nova "
+    "redação ao art. 7º do 846/2023.",
+    "A linha traz a SLC e a Comissão de Gerenciamento do Registro de Preços, com a marca 'Alterado pelo Decreto nº 1799/2025', e está no "
+    "texto do Decreto 1.799/2025."))
+_ALTERA_855 = "Decreto 1.727/2025"
+DECISOES.update(_par(
+    "decreto", 855, 2023, "1", f"{_ALTERA_855}, art. 1º", "regulamentando o inciso I do art. 78", "regulamenta o art. 79 da Lei Federal",
+    "A linha regulamenta o inciso I do art. 78 e não está no Decreto 1.727/2025, cujo art. 1º dá ao art. 1º do 855/2023 a redação do art. 79.",
+    "A linha regulamenta o art. 79 da Lei 14.133, com a marca 'Redação dada pelo Decreto Nº 1727/2025', e está no texto do 1.727/2025."))
+DECISOES.update(_par(
+    "decreto", 855, 2023, "3", f"{_ALTERA_855}, art. 5º", "ou comissão especial de credenciamento designada", "pela Comissão de Contratação designada",
+    "A linha diz 'comissão especial de credenciamento' e não está no Decreto 1.727/2025. A marca '(Redação dada pelo Decreto Nº 1727/2025)' "
+    "aparece também nesta linha, mas o art. 5º do 1.727 traz a redação com 'Comissão de Contratação', que é a da ordem 2. A marca está no lugar errado.",
+    "A linha diz 'Comissão de Contratação' e é igual ao art. 3º que o art. 5º do Decreto 1.727/2025 escreve."))
+DECISOES.update(_par(
+    "decreto", 855, 2023, "7", f"{_ALTERA_855}, art. 5º", "da comissão especial de credenciamento designada",
+    "da Comissão de Contratação designada",
+    "A linha diz 'comissão especial de credenciamento' e não está no Decreto 1.727/2025.",
+    "A linha diz 'Comissão de Contratação', com a marca 'Redação dada pelo Decreto Nº 1727/2025', e é igual ao art. 7º que o art. 5º do Decreto 1.727/2025 escreve."))
+DECISOES.update(_par(
+    "decreto", 855, 2023, "36", f"{_ALTERA_855}, art. 6º", "deverá prever descontos mínimos", "poderá, quando couber, prever descontos mínimos",
+    "A linha obriga ('deverá prever') e não está no Decreto 1.727/2025, cujo art. 6º dá ao art. 36 a redação com 'poderá, quando couber'.",
+    "A linha diz 'poderá, quando couber', com a marca 'Redação dada pelo Decreto Nº 1727/2025', e é igual ao art. 36 que o art. 6º do Decreto 1.727/2025 escreve."))
+DECISOES.update(_par(
+    "decreto", 855, 2023, "41", f"{_ALTERA_855}, art. 5º", "à comissão especial designada", "à Comissão de Contratação designada",
+    "A linha diz 'comissão especial' e não está no Decreto 1.727/2025.",
+    "A linha diz 'Comissão de Contratação' e é igual ao art. 41 que o art. 5º do Decreto 1.727/2025 escreve."))
+DECISOES.update(_par(
+    "decreto", 861, 2023, "1", "Decreto 976/2023, art. 1º", "até 15 de setembro de 2023", "até 02 de outubro de 2023",
+    "A linha dá prazo até 15 de setembro de 2023 e não está no Decreto 976/2023, cujo art. 1º dá ao caput do art. 1º o prazo de 02 de outubro.",
+    "A linha dá prazo até 02 de outubro de 2023, com a marca 'Alterado pelo Decreto nº 976/2023', e é igual ao caput do art. 1º do 976/2023."))
+DECISOES.update(_par(
+    "decreto", 861, 2023, "6", "Decreto 976/2023, art. 2º", "A partir de 15 de setembro de 2023", "A partir dos prazos estabelecidos",
+    "A linha começa em 'A partir de 15 de setembro de 2023' e não está no Decreto 976/2023, cujo art. 2º reescreve o art. 6º.",
+    "A linha começa em 'A partir dos prazos estabelecidos' e é igual ao art. 6º que o art. 2º do Decreto 976/2023 escreve."))
+_1091 = "Decreto 1.091/2023, art. 1º"
+for _art in ("2", "3"):
+    DECISOES[("decreto", 861, 2023, _art, 1)] = Decisao(
+        "substituida", "O texto guardado tem 'até 28 de dezembro de 2023' e o art. 1º do Decreto 1.091/2023 manda os arts. 2º e 3º do 861/2023 "
+        "passarem a 'até 29 de dezembro de 2023'. A redação nova está na ordem 2.", _1091, marca="28 de dezembro de 2023")
+DECISOES[("decreto", 861, 2023, "2", 2)] = Decisao(
+    "vigente", "Caput copiado literalmente do art. 1º do Decreto 1.091/2023, com 'até 29 de dezembro de 2023'. O Decreto 1.091 traz '(...)' no "
+    "parágrafo único, e por isso o parágrafo único é o do 861/2023 guardado, que o 1.091 não muda.", marca="29 de dezembro de 2023")
+DECISOES[("decreto", 861, 2023, "3", 2)] = Decisao(
+    "vigente", "Artigo copiado literalmente do art. 1º do Decreto 1.091/2023, com 'até 29 de dezembro de 2023'.", marca="29 de dezembro de 2023")
+# O art. 2º do Decreto 1.039/2023 manda mudar o "§ 4º do art. 2º" do 861, mas o texto que cita é "Art. 1º (...) § 4º" com um inciso II novo
+# (Obras e Educação, 11 de dezembro de 2023). O inciso novo não está no art. 1º guardado. Fica a conferir, sem texto adivinhado.
+DECISOES[("decreto", 861, 2023, "1", 2)] = Decisao(
+    "a_conferir", "O art. 2º do Decreto 1.039/2023 altera o § 4º do 861/2023 e acrescenta um inciso II (Obras e Educação, 11 de dezembro de 2023), "
+    "mas cita o § 4º do art. 1º e também o do art. 2º. O inciso não está neste texto, e a redação em vigor não foi reescrita à mão.",
+    "Decreto 1.039/2023, art. 2º", marca="até 02 de outubro de 2023")
+
+# Versões que o arquivo não traz e que o texto de outra norma, lido inteiro, escreve palavra por palavra. Entram logo depois da última
+# versão do mesmo artigo, só quando o lote tem o artigo, e a decisão de cada uma está em DECISOES.
+ACRESCIMOS = (
+    {"norma": "decreto", "numero": 861, "ano": 2023, "artigo": "2", "capitulo": None, "secao": None, "situacao": None,
+     "arquivo_origem": "decretos_contagem/decreto_1091_2023.md",
+     "texto": "Art. 2º Nos processos licitatórios ou de contratação direta nos quais a Administração Pública Municipal optar pelo regime jurídico das "
+              "Leis Federais nº 8.666, de 1993, e nº 10.520, de 2002, e dos arts. 1º ao 47-A da Lei Federal nº 12.462, de 2011, a publicação do edital "
+              "ou do ato autorizativo da contratação direta deverá ocorrer até 29 de dezembro de 2023.\nParágrafo único. No caso de necessidade de "
+              "republicação do edital, será considerada a data de publicação da primeira versão para fins de definição da fundamentação legal."},
+    {"norma": "decreto", "numero": 861, "ano": 2023, "artigo": "3", "capitulo": None, "secao": None, "situacao": None,
+     "arquivo_origem": "decretos_contagem/decreto_1091_2023.md",
+     "texto": "Art. 3º Os processos licitatórios e de contratação direta de que trata o art. 2º deste Decreto que não tiverem a publicação do edital "
+              "ou do ato de ratificação da contratação direta realizada até 29 de dezembro de 2023 deverão ser cancelados e, uma vez reabertos, "
+              "deverão obedecer às regras definidas pela Lei Federal nº 14.133, de 2021."},
+)
+
+# Decretos revogados inteiros: o campo situacao do arquivo diz 'revogado', e a norma que revoga foi lida.
+REVOGADOS_INTEIROS = {
+    844: ("Decreto 861/2023, art. 7º", "O campo Observações do 844/2023 diz 'Revogado pelo Decreto nº 861, de 2023', e o art. 7º do 861/2023 diz 'Fica revogado o Decreto nº 844, de 24 de março de 2023'."),
+    1014: (_REVOGA_1014, "O campo Observações do 1.014/2023 diz 'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056/2026 revoga os decretos 1.014 e 1.577."),
+    1577: (_REVOGA_1014, "O campo Observações do 1.577/2025 diz 'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056/2026 revoga os decretos 1.014 e 1.577."),
+}
+
+
+def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
+    """A situação de uma versão: a decisão da tabela quando o texto bate com a marca, a do arquivo quando o artigo tem uma só versão."""
+    chave = (linha["norma"], linha["numero"], linha["ano"], linha["artigo"], ordem)
+    decisao = DECISOES.get(chave)
+    if decisao is not None:
+        if decisao.marca in linha["texto"] and (not decisao.sem or decisao.sem not in linha["texto"]):
+            return decisao
+        return Decisao("a_conferir", f"A tabela de decisões esperava '{decisao.marca}' neste texto e o arquivo mudou: conferir no original.",
+                       decisao.por_norma)
+    if versoes > 1:
+        return Decisao("a_conferir", f"O arquivo traz {versoes} versões deste artigo e nenhuma decisão cobre a ordem {ordem}: conferir no original.")
+    no_arquivo = linha["situacao"]
+    if no_arquivo == "revogado" and linha["norma"] == "decreto" and linha["numero"] in REVOGADOS_INTEIROS:
+        por, como = REVOGADOS_INTEIROS[linha["numero"]]
+        return Decisao("revogada", como, por)
+    if no_arquivo == "revogado":
+        return Decisao("a_conferir", "O arquivo diz 'revogado' e nenhuma norma revogadora foi lida: conferir no original.")
+    if no_arquivo == "vetado":
+        return Decisao("vetada", "O texto do artigo no Planalto é '(VETADO)'.")
+    if no_arquivo is None:
+        return Decisao("vigente", "Uma só versão no arquivo, sem marca de revogação, de veto ou de substituição.")
+    return Decisao("a_conferir", f"Situação '{no_arquivo}' no arquivo não é conhecida: conferir no original.")
+
+
+# ---------- a carga ----------
+
+def conferir_linha(linha: Any, rotulo: str) -> dict:
+    """Confere uma linha no formato do arquivo e devolve só os campos dele. Fora do formato, ArquivoInvalido com o rótulo da linha."""
+    if not isinstance(linha, dict) or not set(CAMPOS_DO_ARQUIVO) <= set(linha):
+        raise ArquivoInvalido(f"{rotulo}: faltam campos entre {', '.join(CAMPOS_DO_ARQUIVO)}")
+    if linha["norma"] not in TIPOS:
+        raise ArquivoInvalido(f"{rotulo}: norma '{linha['norma']}' não é lei nem decreto")
+    if not (all(isinstance(linha[c], int) and not isinstance(linha[c], bool) for c in ("numero", "ano")) and linha["numero"] > 0 and linha["ano"] > 0):
+        raise ArquivoInvalido(f"{rotulo}: numero e ano têm de ser inteiros")
+    if not (isinstance(linha["artigo"], str) and linha["artigo"].strip() and isinstance(linha["texto"], str) and linha["texto"].strip()):
+        raise ArquivoInvalido(f"{rotulo}: artigo e texto têm de ser texto não vazio")
+    if linha["situacao"] not in (None, "revogado", "vetado"):
+        raise ArquivoInvalido(f"{rotulo}: situacao '{linha['situacao']}' desconhecida")
+    for campo in ("capitulo", "secao", "arquivo_origem"):
+        if linha[campo] is not None and not isinstance(linha[campo], str):
+            raise ArquivoInvalido(f"{rotulo}: {campo} tem de ser texto ou vazio")
+    return {c: linha[c] for c in CAMPOS_DO_ARQUIVO}
+
+
+def ler_arquivo(caminho: str | Path) -> list[dict]:
+    """As linhas do jsonl, conferidas. Arquivo vazio, linha que não é JSON ou fora do formato e artigo vazio recusam a carga inteira."""
+    linhas: list[dict] = []
+    with open(caminho, encoding="utf-8") as arquivo:
+        for numero, bruto in enumerate(arquivo, 1):
+            if not bruto.strip():
+                continue
+            try:
+                linha = json.loads(bruto)
+            except ValueError:
+                raise ArquivoInvalido(f"linha {numero}: não é JSON") from None
+            linhas.append(conferir_linha(linha, f"linha {numero}"))
+    if not linhas:
+        raise ArquivoInvalido("o arquivo não tem linha nenhuma")
+    return linhas
+
+
+def _com_acrescimos(linhas: list[dict]) -> list[dict]:
+    """Põe cada acréscimo logo depois da última versão do mesmo artigo, uma vez só e só quando o lote tem o artigo."""
+    saida = list(linhas)
+    for extra in ACRESCIMOS:
+        chave = (extra["norma"], extra["numero"], extra["ano"], extra["artigo"])
+        posicoes = [i for i, x in enumerate(saida) if (x["norma"], x["numero"], x["ano"], x["artigo"]) == chave]
+        if posicoes and not any(saida[i]["texto"] == extra["texto"] for i in posicoes):
+            saida.insert(posicoes[-1] + 1, dict(extra))
+    return saida
+
+
+def classificar(linhas: list[dict]) -> list[dict]:
+    """Põe em cada linha a ordem da versão e a decisão. A ordem é a posição entre as linhas do mesmo artigo, na ordem do arquivo."""
+    linhas = _com_acrescimos(linhas)
+    por_artigo = Counter((x["norma"], x["numero"], x["ano"], x["artigo"]) for x in linhas)
+    visto: Counter = Counter()
+    saida = []
+    for x in linhas:
+        chave = (x["norma"], x["numero"], x["ano"], x["artigo"])
+        visto[chave] += 1
+        decisao = decidir(x, visto[chave], por_artigo[chave])
+        saida.append({**x, "ordem": visto[chave], "decisao": decisao})
+    return saida
+
+
+_UPSERT = (
+    "INSERT INTO norma_artigo (tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, por_norma, "
+    "como_soube, arquivo_origem, carregado_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "ON CONFLICT (tipo, numero, ano, artigo, ordem) DO UPDATE SET texto = EXCLUDED.texto, capitulo = EXCLUDED.capitulo, "
+    "secao = EXCLUDED.secao, situacao = EXCLUDED.situacao, situacao_no_arquivo = EXCLUDED.situacao_no_arquivo, "
+    "por_norma = EXCLUDED.por_norma, como_soube = EXCLUDED.como_soube, arquivo_origem = EXCLUDED.arquivo_origem, "
+    "carregado_em = EXCLUDED.carregado_em "
+    "WHERE (norma_artigo.texto, norma_artigo.capitulo, norma_artigo.secao, norma_artigo.situacao, norma_artigo.situacao_no_arquivo, "
+    "norma_artigo.por_norma, norma_artigo.como_soube, norma_artigo.arquivo_origem) IS DISTINCT FROM "
+    "(EXCLUDED.texto, EXCLUDED.capitulo, EXCLUDED.secao, EXCLUDED.situacao, EXCLUDED.situacao_no_arquivo, EXCLUDED.por_norma, "
+    "EXCLUDED.como_soube, EXCLUDED.arquivo_origem) RETURNING (xmax = 0) AS nova"
+)
+
+
+def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rotulo: str = "lote") -> ResultadoDaCarga:
+    """Grava as linhas (no formato do arquivo, já conferidas) numa transação só. Repetir não duplica nem muda nada.
+    Todas as versões de um mesmo artigo têm de ir no mesmo lote, porque a ordem da versão é a posição dentro do lote."""
+    classificadas = classificar(linhas)
+    dia = hoje.isoformat() if hoje else db.agora_iso()[:10]
+    resultado = ResultadoDaCarga(arquivo=rotulo, lidas=len(classificadas),
+                                 por_situacao=dict(Counter(x["decisao"].situacao for x in classificadas)))
+    # A versão vigente entra por último: o índice que garante uma só vigente por artigo não vê duas ao mesmo tempo.
+    with db.escrever(con):
+        for x in sorted(classificadas, key=lambda y: y["decisao"].situacao == "vigente"):
+            d = x["decisao"]
+            cursor = con.execute(_UPSERT, (x["norma"], x["numero"], x["ano"], x["artigo"].strip(), x["ordem"], x["texto"], x["capitulo"],
+                                           x["secao"], d.situacao, x["situacao"], d.por_norma, d.como, x["arquivo_origem"], dia))
+            linha = cursor.fetchone()
+            if linha is None:
+                resultado.iguais += 1
+            elif linha["nova"]:
+                resultado.novas += 1
+            else:
+                resultado.mudadas += 1
+    return resultado
+
+
+def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) -> ResultadoDaCarga:
+    """Grava o arquivo inteiro numa transação só. Repetir a carga não duplica nem muda nada."""
+    return gravar(con, ler_arquivo(caminho), hoje, Path(caminho).name)
+
+
+# ---------- a busca ----------
+
+def ler_norma(texto: str) -> tuple[str | None, int, int | None]:
+    """'lei 14133', 'Lei 14.133/2021', 'decreto nº 855, de 2023' viram (tipo, numero, ano). Tipo e ano são opcionais."""
+    casou = _NORMA.match(texto or "")
+    if not casou:
+        raise BuscaInvalida(f"não entendi a norma '{texto}': use por exemplo 'lei 14133', 'decreto 855/2023' ou '855'")
+    numero = int(casou.group(2).replace(".", "") or 0)
+    return (casou.group(1).lower() if casou.group(1) else None, numero, int(casou.group(3)) if casou.group(3) else None)
+
+
+def ler_artigo(texto: str) -> str:
+    """'87', 'art. 87', 'Art 4º-A' viram '87' e '4-A', como o arquivo escreve."""
+    casou = _ARTIGO.match(str(texto))
+    if not casou:
+        raise BuscaInvalida(f"não entendi o artigo '{texto}': use por exemplo '87', 'art. 36' ou '4-A'")
+    return casou.group(1) + (f"-{casou.group(2).upper()}" if casou.group(2) else "")
+
+
+def nome_da_norma(tipo: str, numero: int, ano: int) -> str:
+    return f"{'Lei' if tipo == 'lei' else 'Decreto'} {numero:,}/{ano}".replace(",", ".")
+
+
+_COLUNAS = ("tipo", "numero", "ano", "artigo", "ordem", "situacao", "por_norma", "como_soube", "capitulo", "secao", "texto")
+
+
+def aviso_de(item: dict) -> str:
+    """A frase curta de quem redige: este artigo existe, está em dúvida e por quê (o detalhe está em como_soube)."""
+    quem = f"{item['por_norma']} mexeu neste artigo e a" if item.get("por_norma") else "A"
+    return f"Em dúvida (a conferir): {quem} redação em vigor não está confirmada na pasta. Conferir no original antes de citar."
+
+
+def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = None, palavras: str | None = None,
+           incluir_antigas: bool = False, limite: int = LIMITE_PADRAO) -> list[dict]:
+    """Os artigos que casam com todos os filtros dados. Só a redação vigente e a que está 'a conferir' (esta com o campo aviso), salvo
+    incluir_antigas, que traz também a substituída, a revogada e a vetada."""
+    if not (norma or artigo or palavras):
+        raise BuscaInvalida("dê pelo menos a norma, o artigo ou as palavras")
+    if not isinstance(limite, int) or isinstance(limite, bool) or not 1 <= limite <= LIMITE_MAXIMO:
+        raise BuscaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO}")
+    onde: list[str] = []
+    valores: list[Any] = []
+    if norma:
+        tipo, numero, ano = ler_norma(norma)
+        onde.append("numero = %s")
+        valores.append(numero)
+        if tipo:
+            onde.append("tipo = %s")
+            valores.append(tipo)
+        if ano:
+            onde.append("ano = %s")
+            valores.append(ano)
+    if artigo:
+        onde.append("artigo = %s")
+        valores.append(ler_artigo(artigo))
+    rank = "0"
+    valores_do_rank: list[Any] = []
+    if palavras:
+        if not re.search(r"\w", palavras):
+            raise BuscaInvalida("as palavras da busca estão vazias")
+        consulta = f"plainto_tsquery('portuguese'::regconfig, translate(lower(%s), '{ACENTOS}', '{SEM_ACENTOS}'))"
+        onde.append(f"busca @@ {consulta}")
+        valores.append(palavras)
+        rank = f"ts_rank(busca, {consulta})"
+        valores_do_rank.append(palavras)
+    if not incluir_antigas:
+        onde.append("situacao IN ('vigente', 'a_conferir')")
+    sql = (f"SELECT {', '.join(_COLUNAS)}, {rank} AS pontos FROM norma_artigo WHERE {' AND '.join(onde)} "
+           "ORDER BY pontos DESC, tipo, ano, numero, NULLIF(regexp_replace(artigo, '\\D.*$', ''), '')::int, artigo, ordem LIMIT %s")
+    # o rank vem antes do WHERE no SQL e por isso seus valores vêm primeiro
+    achados = con.execute(sql, (*valores_do_rank, *valores, limite)).fetchall()
+    saida = []
+    for linha in achados:
+        item = {c: linha[c] for c in _COLUNAS}
+        item["norma"] = nome_da_norma(item["tipo"], item["numero"], item["ano"])
+        item["aviso"] = aviso_de(item) if item["situacao"] == "a_conferir" else None
+        saida.append(item)
+    return saida
+
+
+# ---------- a linha de comando ----------
+
+def _abrir(url: str) -> db.Conexao:
+    pasta = db.PASTA_MIGRACOES.parent / "migracoes_compras"
+    return db.conectar("compras", url, migrar_ao_abrir=False, pasta_migracoes=pasta)
+
+
+def main(argv: list[str] | None = None) -> int:
+    pai = argparse.ArgumentParser(prog="python -m contato.normas_por_artigo")
+    sub = pai.add_subparsers(dest="comando", required=True)
+    c = sub.add_parser("carregar", help="carrega o normas_por_artigo.jsonl")
+    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração norma_artigo aplicada")
+    c.add_argument("arquivo")
+    b = sub.add_parser("buscar", help="busca por norma, artigo e palavras")
+    b.add_argument("--banco", required=True)
+    b.add_argument("--norma")
+    b.add_argument("--artigo")
+    b.add_argument("--palavras")
+    b.add_argument("--antigas", action="store_true", help="devolve também a redação substituída, revogada, vetada ou a conferir")
+    b.add_argument("--limite", type=int, default=LIMITE_PADRAO)
+    args = pai.parse_args(argv)
+    con = _abrir(args.banco)
+    try:
+        if args.comando == "carregar":
+            print(carregar(con, args.arquivo))
+        else:
+            for item in buscar(con, norma=args.norma, artigo=args.artigo, palavras=args.palavras, incluir_antigas=args.antigas,
+                               limite=args.limite):
+                por = f" (por {item['por_norma']})" if item["por_norma"] else ""
+                print(f"{item['norma']} art. {item['artigo']} [{item['situacao']}{por}]\n{item['texto']}\n" + (f"AVISO: {item['aviso']}\n" if item["aviso"] else ""))
+    except (ArquivoInvalido, BuscaInvalida) as erro:
+        print(f"erro: {erro}", file=sys.stderr)
+        return 2
+    finally:
+        con.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

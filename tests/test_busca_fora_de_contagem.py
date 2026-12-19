@@ -1,4 +1,4 @@
-"""A busca fora de Contagem (contato/busca_fora_de_contagem.py e contato/compra_de_fora.py, migração 0017), com respostas gravadas do portal
+"""A busca fora de Contagem (contato/busca_fora_de_contagem.py e contato/compra_de_fora.py, migração 0019), com respostas gravadas do portal
 no formato que ele devolve (campos conferidos em 19/12/2026 contra https://www.pncp.gov.br/api/search/) e sem rede. O banco é o Postgres de
 teste, pelas mesmas operações que o leitor de fora da rede chama.
 

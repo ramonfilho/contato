@@ -3,31 +3,42 @@
 Para que serve: antes de escrever o estudo técnico (passo 3), o termo de referência (passo 5) ou o edital (passo 8) de uma compra nova,
 a IA da redação lê os trechos dos documentos das compras parecidas que Contagem já fez. Esta é a operação que escolhe esses trechos e diz
 quando Contagem não tem compra parecida (o único caso em que outro município pode ser buscado, numa etapa que ainda não existe).
-O que consome: compra_publicada_do_orgao (o objeto de cada compra), documento_da_compra (com a esfera do órgão, migração 0016),
-parte_do_documento_da_compra (as partes de cada documento, migração 0015) e orgao_do_cliente (a lista de órgãos do cliente).
+O que consome: compra_publicada_do_orgao (o objeto de cada compra), documento_da_compra (com a esfera do órgão, migração 0018),
+parte_do_documento_da_compra (as partes de cada documento, migração 0019), texto_do_documento_da_compra (o texto inteiro de cada
+documento, migração 0013, só para o peso das palavras) e orgao_do_cliente (a lista de órgãos do cliente).
 Quem usa: a redação dos passos 3, 5 e 8, pela operação base_de_leitura.buscar da função do banco (contato/lambdas/compras_banco.py).
-Como se prova: tests/test_base_de_leitura.py, e a prova com objetos reais em scripts/prova_da_base_de_leitura.py, com o gabarito escrito
-antes em scripts/gabarito_da_base_de_leitura.py.
+Como se prova: tests/test_base_de_leitura.py, e a prova com objetos reais em scripts/prova_da_base_de_leitura.py, com os gabaritos escritos
+antes em scripts/gabarito_da_base_de_leitura.py e scripts/gabarito_do_sinal_da_base_de_leitura.py.
 
 Entrada: o usuário que o login devolveu, o tipo do documento que vai ser escrito (estudo_tecnico, termo_de_referencia ou edital), o objeto
 da compra nova e, se quiser, o limite de trechos.
 Processamento:
 1- Recusa o usuário que não está no cadastro, como as outras operações.
 2- As palavras do objeto passam pela mesma normalização da busca da tela (normaliza_busca, da migração 0013, e o dicionário português do
-   Postgres), e o mesmo vale para o objeto de cada compra e para o texto de cada página. Número solto e palavra de menos de três letras
-   ficam de fora.
-3- Cada palavra ganha um peso pela raridade entre os objetos das compras de Contagem que estão na base (o IDF): ln((N + 1) / (df + 0,5)),
-   onde N é o número dessas compras e df quantas delas têm a palavra no objeto. Com as 281 compras da cópia local, a palavra que está em
-   quase todas ("aquisição", "contratação") pesa perto de 0, a que está em uma pesa 5,2, e a que nenhuma tem pesa 6,3.
+   Postgres), e o mesmo vale para o objeto de cada compra e para o texto de cada página. Palavra com algarismo (número solto, número de
+   processo como 243/2025, CEP como 32.115-240, medida como 500g) e palavra de menos de três letras ficam de fora. Do objeto novo sai
+   também o endereço: o que vem depois de rua, avenida, av, alameda, travessa, rodovia, bairro, cep ou endereço, até a primeira
+   pontuação (MARCADOR_DE_ENDERECO, 9 marcadores e nenhum nome de rua). Nome de rua e de bairro pesava como palavra rara de assunto
+   ("zarife" 6,65, "amendoeiras" 5,56) e escondia a compra parecida. Objeto novo que é só endereço fica com as palavras inteiras.
+3- Cada palavra do objeto novo ganha um peso pela raridade entre os documentos inteiros das compras de Contagem que estão na base (o
+   IDF): ln((N + 1) / (df + 0,5)), onde N é o número desses documentos com texto e df quantos deles têm a palavra. Com os 387 documentos
+   da cópia local, "contratação" (em 369) pesa 0,05, "limpeza" (em 143) pesa 0,99, "esgoto" (em 51) pesa 2,02 e "chafariz" (em 1)
+   pesa 5,56. Até 19/12/2026 o peso vinha da raridade entre os objetos das compras, e aí "limpeza", "preventiva" e "fonte", que são
+   raras nos objetos e comuns nos documentos, pesavam como palavra de assunto: o pedido de desentupimento em paráfrase deu 0,35 com o
+   transporte escolar, cujo objeto de 68 palavras fala de limpeza e manutenção preventiva. Sem nenhum documento de Contagem com texto,
+   o peso volta a ser o dos objetos.
 4- A semelhança de uma compra é a cobertura ponderada: a soma dos pesos das palavras do objeto novo que o objeto da compra também tem,
    dividida pela soma dos pesos de todas as palavras do objeto novo. Vai de 0 (nenhuma palavra em comum) a 1 (todas as palavras do objeto
    novo estão no objeto da compra). A semelhança de uma página é a mesma conta, com as palavras da página no lugar do objeto da compra.
 5- Material de Contagem é o documento de compra de órgão que está na lista do cliente (orgao_do_cliente, situação incluido) e cuja esfera
    é municipal. O resto (estadual, federal, distrital ou sem esfera conhecida) sai em outra lista, com a esfera de cada trecho escrita, e
-   nunca conta para o sinal.
+   nunca conta para o sinal. Na lista de outra esfera só entra a compra que tem parte segura do tipo pedido: o contrato de outro órgão
+   (chave com -2-) e a compra de fora sem o documento que vai ser escrito não aparecem.
 6- O sinal: Contagem tem compra parecida quando a compra de Contagem mais parecida tem semelhança igual ou maior que
-   LIMIAR_DE_COMPRA_PARECIDA (0,30). O limiar foi calibrado em 33 compras reais rotuladas à mão (acertou 27), e congelado antes da
-   prova (scripts/prova_da_base_de_leitura.py, etapa calibrar).
+   LIMIAR_DE_COMPRA_PARECIDA (0,331). O limiar foi calibrado nas 33 compras reais rotuladas à mão, cada uma no texto do portal e numa
+   paráfrase de servidor (66 pedidos, acertou 50), e congelado antes da prova (scripts/prova_da_base_de_leitura.py, etapa
+   calibrar_sinal). Com a regra do algarismo e do endereço do passo 2, a mesma calibração dá o mesmo limiar e acerta 52 (etapa
+   provar_algarismo).
 7- Os trechos vêm só das compras parecidas (as de Contagem com semelhança no limiar ou acima), em ordem de semelhança da compra, e só das
    partes vigentes, de separação segura e do tipo pedido. Cada página dessas partes é um trecho, e dentro da compra as páginas vão pela
    semelhança com o objeto e depois pela ordem do documento. Parte duvidosa ou não identificada nunca entra, e cada compra diz quantas
@@ -56,11 +67,14 @@ from contato import acesso_do_piloto, db
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
 TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
-# Calibrado em 19/12/2026 com 33 compras reais rotuladas antes (20 com parecida em Contagem, 13 sem), pela medida do objeto: o
-# limiar 0,30 acerta 27 das 33 (3 compras com parecida ficam abaixo e 3 sem parecida ficam acima). A medida que soma a melhor página
-# acertou 28 com limiar 0,46, mas lê 9.432 páginas a cada busca (17 s no banco de teste) e errou só para o lado de dizer "tem
-# parecida" (5 das 13 que Contagem nunca comprou), que é o erro que impede a busca em outro município. Congelado antes da prova.
-LIMIAR_DE_COMPRA_PARECIDA = 0.30
+# Calibrado em 19/12/2026 com as 33 compras reais rotuladas antes (20 com parecida em Contagem, 13 sem), cada uma no texto do portal e
+# numa paráfrase de servidor (scripts/gabarito_do_sinal_da_base_de_leitura.py), sobre as partes da regra 3 da separação: com o peso
+# pelos documentos, o limiar 0,331 acerta 50 dos 66 pedidos (12 com parecida ficam abaixo e 4 sem parecida ficam acima). O peso pelos
+# objetos com o limiar 0,30, que valia antes, acerta 49 (7 abaixo e 10 acima), e a conta simétrica (que pune objeto comprido) acerta 49.
+# A curva é plana: de 0,26 a 0,29 e de 0,32 a 0,34 o peso pelos documentos acerta 50, e o empate fica com o limiar mais longe da nota
+# mais próxima (0,319 sem parecida e 0,344 com parecida). Congelado antes da prova. Com a regra do algarismo e do endereço (19/12/2026,
+# gabarito novo), a calibração refeita dá o mesmo 0,331 e acerta 52 dos 66 (10 abaixo e 4 acima).
+LIMIAR_DE_COMPRA_PARECIDA = 0.331
 LIMITE_PADRAO_DE_TRECHOS = 12
 LIMITE_MAXIMO_DE_TRECHOS = 40
 COMPRAS_NA_RESPOSTA = 5                  # quantas compras parecidas (sem contar as repetidas) a resposta lista e lê
@@ -75,6 +89,12 @@ PROPORCAO_DE_TAMANHO_PARA_REPETIDO = 0.8  # só compara duas partes quando a men
 TAMANHO_MINIMO_DA_PALAVRA = 3
 CASAS = 4
 ESFERA_DE_CONTAGEM = "municipal"
+MEDIDA_PELOS_DOCUMENTOS = "cobertura das palavras do objeto, ponderada pela raridade nos documentos das compras de Contagem (0 a 1)"
+MEDIDA_PELOS_OBJETOS = ("cobertura das palavras do objeto, ponderada pela raridade nos objetos das compras de Contagem (0 a 1), porque "
+                        "nenhum documento de Contagem tem texto")
+# O endereço sai do objeto novo: o marcador e o que vem depois dele, até a primeira vírgula, ponto, ponto e vírgula, parêntese, hífen
+# ou quebra de linha. Escolhido antes da prova do gabarito novo (scripts/gabarito_do_sinal_da_base_de_leitura.py, regra R2).
+MARCADOR_DE_ENDERECO = re.compile(r"\b(?:rua|avenida|av|alameda|travessa|rodovia|bairro|cep|endere[cç]o)\b[^,.;()\n\-\u2013]*", re.IGNORECASE)
 AVISO_DE_OUTRA_ESFERA = ("material de orgao que nao e da prefeitura nem de orgao municipal da lista do cliente (estadual, federal, "
                          "distrital ou sem esfera conhecida). Nao conta como compra de Contagem.")
 
@@ -87,13 +107,25 @@ class EntradaInvalida(ValueError):
 
 def palavras(con: db.Conexao, textos: list[str]) -> list[frozenset[str]]:
     """As palavras de cada texto pela normalização da busca da tela (sem acento, plural no singular, radical do dicionário português),
-    sem número solto e sem palavra de menos de três letras. Uma chamada ao banco para a lista inteira."""
+    sem palavra com algarismo e sem palavra de menos de três letras. Uma chamada ao banco para a lista inteira."""
     if not textos:
         return []
     linhas = con.execute(
         "SELECT x.n, coalesce(tsvector_to_array(to_tsvector('portuguese', normaliza_busca(x.t))), '{}') AS l "
         "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
-    return [frozenset(p for p in linha["l"] if len(p) >= TAMANHO_MINIMO_DA_PALAVRA and not p.isdigit()) for linha in linhas]
+    return [frozenset(p for p in linha["l"] if len(p) >= TAMANHO_MINIMO_DA_PALAVRA and not any(ch.isdigit() for ch in p))
+            for linha in linhas]
+
+
+def sem_endereco(texto: str) -> str:
+    """O texto sem o endereço (MARCADOR_DE_ENDERECO e o que vem depois dele, até a primeira pontuação)."""
+    return MARCADOR_DE_ENDERECO.sub(" ", texto)
+
+
+def palavras_do_pedido(con: db.Conexao, objeto: str) -> frozenset[str]:
+    """As palavras do objeto novo sem o endereço. O objeto que é só endereço fica com as palavras inteiras."""
+    sem, inteiro = palavras(con, [sem_endereco(objeto), objeto])
+    return sem or inteiro
 
 
 def pesos(conjuntos: Iterable[frozenset[str]]) -> Callable[[str], float]:
@@ -102,6 +134,31 @@ def pesos(conjuntos: Iterable[frozenset[str]]) -> Callable[[str], float]:
     n = len(conjuntos)
     df = Counter(p for c in conjuntos for p in c)
     return lambda p: math.log((n + 1) / (df.get(p, 0) + 0.5))
+
+
+def pesos_pelos_documentos(con: db.Conexao, palavras_buscadas: Iterable[str], chaves: list[str]) -> Callable[[str], float] | None:
+    """O peso de cada palavra pela raridade entre os documentos inteiros das compras dadas (texto_do_documento_da_compra, migração
+    0013): ln((N + 1) / (df + 0,5)), com N = documentos dessas compras com texto e df = quantos deles têm a palavra. Só as palavras
+    buscadas têm o df contado (uma chamada ao banco, pelo índice da busca), e a palavra fora delas pesa como a que nenhum documento tem.
+    Sem nenhum documento com texto, devolve None."""
+    lista = sorted(set(palavras_buscadas))
+    n = con.execute("SELECT count(*) AS n FROM texto_do_documento_da_compra WHERE chave_compra = ANY(%s)", (chaves,)).fetchone()["n"]
+    if not n:
+        return None
+    df = {linha["palavra"]: linha["df"] for linha in con.execute(
+        "SELECT x.l AS palavra, (SELECT count(*) FROM texto_do_documento_da_compra t WHERE t.chave_compra = ANY(%s) "
+        "AND t.busca @@ quote_literal(x.l)::tsquery) AS df FROM unnest(%s::text[]) AS x(l)", (chaves, lista)).fetchall()}
+    return lambda p: math.log((n + 1) / (df.get(p, 0) + 0.5))
+
+
+def peso_do_pedido(con: db.Conexao, palavras_buscadas: Iterable[str],
+                   de_contagem: list[dict[str, Any]]) -> tuple[Callable[[str], float], str]:
+    """O peso das palavras e o nome da medida: pela raridade nos documentos das compras de Contagem quando algum tem texto, e pela
+    raridade nos objetos quando nenhum tem. A busca fora de Contagem usa este mesmo peso para escolher as palavras que manda ao portal."""
+    peso = pesos_pelos_documentos(con, palavras_buscadas, [c["chave_compra"] for c in de_contagem])
+    if peso is not None:
+        return peso, MEDIDA_PELOS_DOCUMENTOS
+    return pesos(c["palavras"] for c in de_contagem), MEDIDA_PELOS_OBJETOS
 
 
 def cobertura(pedido: frozenset[str], outro: frozenset[str], peso: Callable[[str], float]) -> float:
@@ -174,6 +231,16 @@ def _partes_do_tipo(con: db.Conexao, chaves: list[str], tipo: str) -> list[dict[
         "WHERE p.chave_compra = ANY(%s) AND p.vigente AND p.separacao = %s AND p.tipo = %s "
         "ORDER BY p.chave_compra, p.sequencial_documento, p.ordem", (chaves, SEGURA, tipo)).fetchall()
     return [dict(linha) for linha in linhas]
+
+
+def _com_parte_segura_do_tipo(con: db.Conexao, compras: list[dict[str, Any]], tipo: str) -> list[dict[str, Any]]:
+    """Só as compras que têm parte vigente, segura e do tipo pedido, na mesma ordem."""
+    if not compras:
+        return []
+    com_o_tipo = {linha["chave_compra"] for linha in con.execute(
+        "SELECT DISTINCT chave_compra FROM parte_do_documento_da_compra WHERE vigente AND separacao = %s AND tipo = %s "
+        "AND chave_compra = ANY(%s)", (SEGURA, tipo, [c["chave_compra"] for c in compras])).fetchall()}
+    return [c for c in compras if c["chave_compra"] in com_o_tipo]
 
 
 def _resumo_das_partes(con: db.Conexao, chaves: list[str], tipo: str) -> dict[str, dict[str, Any]]:
@@ -286,19 +353,19 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= LIMITE_MAXIMO_DE_TRECHOS:
         raise EntradaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO_DE_TRECHOS}")
     objeto = objeto.strip()
-    (pedido,) = palavras(con, [objeto])
+    pedido = palavras_do_pedido(con, objeto)
     if not pedido:
         raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
     compras = compras_da_base(con)
     de_contagem = [c for c in compras if c["de_contagem"]]
-    peso = pesos(c["palavras"] for c in de_contagem)
+    peso, medida = peso_do_pedido(con, pedido, de_contagem)
     for compra in compras:
         compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso)
-    ordem = lambda c: (-c["semelhanca"], c["chave_compra"])  # noqa: E731
+    ordem = lambda c: (-c["semelhanca"], c["chave_compra"])
     de_contagem.sort(key=ordem)
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)
     parecidas = [c for c in de_contagem if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
-    outras_parecidas = [c for c in de_outra if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
+    outras_parecidas = _com_parte_segura_do_tipo(con, [c for c in de_outra if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA], tipo)
     compras_da_resposta, partes, repetidas, vistas = _escolher(con, parecidas, tipo, [])
     outras_da_resposta, partes_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, vistas)
     trechos = _trechos(con, partes, pedido, peso, limite)
@@ -312,7 +379,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
                   "limiar": LIMIAR_DE_COMPRA_PARECIDA,
                   "tem_documento_do_tipo": any(c["tem_documento_do_tipo"] for c in compras_da_resposta),
                   "compras_de_contagem_na_base": len(de_contagem),
-                  "medida": "cobertura das palavras do objeto, ponderada pela raridade nos objetos das compras de Contagem (0 a 1)"},
+                  "medida": medida},
         "compras_parecidas": compras_da_resposta,
         "trechos": trechos,
         "outra_esfera": {"aviso": AVISO_DE_OUTRA_ESFERA, "compras_parecidas": outras_da_resposta, "trechos": trechos_de_outra},

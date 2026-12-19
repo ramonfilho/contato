@@ -1,4 +1,4 @@
-"""As partes do documento da compra guardadas no banco do piloto (contato/partes_no_banco.py, migração 0015), num esquema vazio
+"""As partes do documento da compra guardadas no banco do piloto (contato/partes_no_banco.py, migração 0019), num esquema vazio
 do Postgres de teste: gravar em lote, rodar de novo sem duplicar, regra nova substituindo a antiga, a parte duvidosa com a situação
 escrita e a recusa do usuário fora do cadastro."""
 from __future__ import annotations
@@ -86,6 +86,11 @@ def test_a_parte_duvidosa_vem_com_a_situacao_escrita(con, usuario):
     assert segura["situacao"] == "separacao segura"
     assert duvidosa["situacao"] == "separacao duvidosa: titulo abaixo da linha 3"
     assert "texto" in duvidosa and duvidosa["texto"] is None
+
+
+def test_a_ata_de_registro_de_precos_e_um_tipo_da_tabela(con, usuario):
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, partes=[_parte("ata_de_registro_de_precos", 1, 3)])])
+    assert [p["tipo"] for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE, tipo="ata_de_registro_de_precos")["partes"]] == ["ata_de_registro_de_precos"]
 
 
 def test_filtro_por_tipo(con, usuario):

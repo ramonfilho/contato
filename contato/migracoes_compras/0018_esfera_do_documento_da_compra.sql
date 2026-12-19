@@ -1,6 +1,6 @@
--- Migração 0016 do banco do piloto de compras (19/12/2026): a esfera do órgão (municipal, estadual, federal ou distrital) guardada em
+-- Migração 0018 do banco do piloto de compras (19/12/2026): a esfera do órgão (municipal, estadual, federal ou distrital) guardada em
 -- cada documento da compra, para a base de leitura do redator (item 0.1.4) nunca misturar o material da prefeitura com o de outro órgão.
--- NÚMERO: é o próximo livre depois da 0015 (partes do documento, PR 190, que este ramo usa). Outros PRs estão na frente da fila, e o
+-- NÚMERO: é o próximo livre depois da 0017 (partes do documento, PR 190, que este ramo usa). Outros PRs estão na frente da fila, e o
 -- agente de publicação renumera.
 -- Entrada: a esfera de cada órgão em orgao_do_cliente (M, E, F ou D, como o portal classifica), achada pelo CNPJ da compra do documento
 -- (compra_publicada_do_orgao.cnpj_orgao). A Polícia Militar, a SEF-MG, a CEASA e a SEJUSP já estão lá como E, e o Ministério da

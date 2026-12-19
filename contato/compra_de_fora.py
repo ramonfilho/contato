@@ -1,9 +1,9 @@
-"""O lado do banco da busca fora de Contagem (item 0.1.4 do fluxo da compra, 19/12/2026, migração 0017).
+"""O lado do banco da busca fora de Contagem (item 0.1.4 do fluxo da compra, 19/12/2026, migração 0019).
 
 Para que serve: a busca no portal nacional (contato/busca_fora_de_contagem.py) roda FORA da rede privada, e o banco só fala por estas
 operações. Elas guardam a compra de fora com a esfera e o município de origem, medem a semelhança do objeto das candidatas com o
 pedido pela mesma conta da base de leitura, e dizem quais compras o banco já tem, para a busca não baixar de novo.
-O que consome: compra_publicada_do_orgao (migração 0017: origem, esfera, município, UF e código do IBGE), orgao_do_cliente (a lista de
+O que consome: compra_publicada_do_orgao (migração 0019: origem, esfera, município, UF e código do IBGE), orgao_do_cliente (a lista de
 órgãos do cliente) e as tabelas de partes (migração 0015) pela base de leitura.
 Quem usa: a busca fora de Contagem, pelas operações compra_de_fora.gravar, compra_de_fora.semelhanca e compra_de_fora.guardadas.
 Como se prova: tests/test_compra_de_fora.py e tests/test_busca_fora_de_contagem.py.

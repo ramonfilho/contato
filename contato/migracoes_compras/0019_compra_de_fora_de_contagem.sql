@@ -1,6 +1,6 @@
--- Migração 0017 do banco do piloto de compras (19/12/2026): a compra que a busca fora de Contagem baixou do portal nacional entra nas
+-- Migração 0019 do banco do piloto de compras (19/12/2026): a compra que a busca fora de Contagem baixou do portal nacional entra nas
 -- mesmas tabelas da compra de Contagem, com a origem, a esfera e o município escritos (item 0.1.4 do fluxo da compra).
--- NÚMERO: é o próximo livre depois da 0016 (esfera do documento, PR 193, que este ramo usa). Outros PRs estão na frente da fila, e o
+-- NÚMERO: é o próximo livre depois da 0018 (esfera do documento, PR 193, que este ramo usa). Outros PRs estão na frente da fila, e o
 -- agente de publicação renumera.
 -- Entrada: a compra que a busca por objeto do portal (contato/busca_fora_de_contagem.py) escolheu, com o órgão, a esfera, o município,
 -- a UF e o código do IBGE que o próprio portal traz.
@@ -23,4 +23,4 @@ CREATE INDEX compra_publicada_do_orgao_origem ON compra_publicada_do_orgao (orig
 -- entra na mesma tabela da compra, com a chave CNPJ-2-SEQUENCIAL/ANO do portal, e o texto dele é uma parte só do tipo 'contrato'.
 ALTER TABLE parte_do_documento_da_compra DROP CONSTRAINT parte_do_documento_da_compra_tipo_check;
 ALTER TABLE parte_do_documento_da_compra ADD CONSTRAINT parte_do_documento_da_compra_tipo_check
-    CHECK (tipo IN ('edital', 'termo_de_referencia', 'estudo_tecnico', 'minuta_de_contrato', 'contrato', 'anexo', 'nao_identificada'));
+    CHECK (tipo IN ('edital', 'termo_de_referencia', 'estudo_tecnico', 'minuta_de_contrato', 'ata_de_registro_de_precos', 'contrato', 'anexo', 'nao_identificada'));

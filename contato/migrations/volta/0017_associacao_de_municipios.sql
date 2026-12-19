@@ -1,4 +1,4 @@
--- O caminho de volta da migração 0017 (12/12/2026): a coluna orgao.tipo volta à lista fechada da versão 16, sem o
+-- O caminho de volta da migração 0019 (12/12/2026): a coluna orgao.tipo volta à lista fechada da versão 16, sem o
 -- valor associacao_de_municipios.
 --
 -- Este arquivo não é uma migração e o db.py não o aplica (ele fica numa pasta abaixo de contato/migrations, que o
