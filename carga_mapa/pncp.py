@@ -1,7 +1,7 @@
 """Cliente de leitura da API de consulta do PNCP (o portal nacional das compras públicas), só com a biblioteca padrão.
 
 Entrada: a rota (publicacao ou atualizacao), o dia AAAAMMDD, o código da modalidade (8 é dispensa) e o número da página.
-O que acontece: um GET em https://pncp.gov.br/api/consulta/v1/contratacoes/<rota>, com 50 itens por página (o máximo
+O que acontece: um GET em https://www.pncp.gov.br/api/consulta/v1/contratacoes/<rota>, com 50 itens por página (o máximo
 da rota). O cliente espera 3 segundos entre um pedido e o seguinte, porque a medição do projeto em 17/10/2026 passou
 com 1 pedido a cada 3 segundos e levou HTTP 429 em rajada, e tenta de novo com espera crescente em 429, em erro 5xx e
 em queda de conexão. A API não tem webhook, fila nem assinatura (as 12 rotas da especificação lida em 13/11/2026 são
@@ -21,11 +21,11 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-BASE = "https://pncp.gov.br/api/consulta/v1/contratacoes/"
+BASE = "https://www.pncp.gov.br/api/consulta/v1/contratacoes/"
 # A lista de contratos por data de publicação (medida em 08/12/2026). Ela não separa por modalidade nem por UF, aceita
 # até 500 itens por página (501 devolve HTTP 400) e vem em ordem crescente de dataPublicacaoPncp, como a de compras.
 # Um pedido levou de 17 a 43 s, com 10 ou com 500 itens, então a página é a maior e o pedido espera 55 s em vez de 30.
-BASE_CONTRATOS = "https://pncp.gov.br/api/consulta/v1/contratos"
+BASE_CONTRATOS = "https://www.pncp.gov.br/api/consulta/v1/contratos"
 ROTA_CONTRATOS = "contratos"
 CAMPO_HORA = {"publicacao": "dataPublicacaoPncp", "atualizacao": "dataAtualizacaoGlobal",
               ROTA_CONTRATOS: "dataPublicacaoPncp"}
@@ -73,7 +73,7 @@ def montar_url(rota: str, dia: str, modalidade: int, pagina: int, uf: str | None
     return BASE + rota + "?" + urllib.parse.urlencode(parametros)
 
 
-BASE_PCA = "https://pncp.gov.br/api/consulta/v1/pca/atualizacao"
+BASE_PCA = "https://www.pncp.gov.br/api/consulta/v1/pca/atualizacao"
 TAMANHO_PAGINA_PCA = 500
 # A consulta do plano anual recusa janela de mais de 365 dias (HTTP 422, medido em 18/12/2026).
 JANELA_MAXIMA_DIAS = 365

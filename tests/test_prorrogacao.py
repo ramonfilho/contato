@@ -187,8 +187,8 @@ def fila_de_mentira(numeros: tuple[int, ...] = (1, 2, 3)):
 
     return pedir, gravadas
 
-URL_1 = "https://pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/1"
-URL_2 = "https://pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/2"
+URL_1 = "https://www.pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/1"
+URL_2 = "https://www.pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/2"
 
 
 def test_o_endereco_sai_da_chave_do_contrato():

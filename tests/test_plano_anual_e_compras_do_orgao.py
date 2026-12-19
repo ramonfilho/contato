@@ -65,7 +65,7 @@ def con(banco_url):
 def test_endereco_do_plano_leva_cnpj_janela_e_pagina():
     url = pncp.montar_url_pca(CNPJ, "20260101", "20261231", 2)
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
-    assert url.startswith("https://pncp.gov.br/api/consulta/v1/pca/atualizacao?")
+    assert url.startswith("https://www.pncp.gov.br/api/consulta/v1/pca/atualizacao?")
     assert q == {"dataInicio": ["20260101"], "dataFim": ["20261231"], "cnpj": [CNPJ], "pagina": ["2"], "tamanhoPagina": ["500"]}
 
 
