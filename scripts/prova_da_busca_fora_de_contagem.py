@@ -75,7 +75,7 @@ def confere(caso: dict, r: dict, con) -> list[str]:
         return erros + ["a busca nao achou compra com o documento pedido (resultado nao_achou)"]
     linha = con.execute("SELECT objeto, esfera, uf, municipio, ano_da_compra, origem FROM compra_publicada_do_orgao WHERE chave_origem = %s",
                         (grupo["chave_compra"],)).fetchone()
-    if linha["esfera"] != e["esfera"] or linha["origem"] != "busca_fora":
+    if linha["esfera"] != e.get("esfera", "municipal") or linha["origem"] != "busca_fora":
         erros.append(f"esfera/origem {linha['esfera']}/{linha['origem']}")
     if (linha["ano_da_compra"] or 0) < gabarito.PRIMEIRO_ANO:
         erros.append(f"ano {linha['ano_da_compra']} antes de 2024")
