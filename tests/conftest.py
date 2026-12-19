@@ -67,12 +67,13 @@ def novo_banco_url():
     admin.close()
 
 
-# Os arquivos de teste mais demorados da CI, do mais longo para o mais curto (medidos em 19/12/2026 na PR 202, com o
-# --durations: 115 a 147 s, 40 a 52 s, 45 a 54 s, 36 a 65 s, 35 a 39 s, 24 a 27 s e 23 a 25 s). Com --dist loadfile cada
-# arquivo roda inteiro num trabalhador, e os trabalhadores pegam os arquivos na ordem da coleta. O arquivo longo que era
-# coletado no meio começava tarde e segurava o fim da rodada sozinho, com os outros trabalhadores parados. Na rodada em
-# paralelo esses arquivos vão para o começo da coleta, nesta ordem. A ordem dos testes dentro de cada arquivo não muda,
-# e um nome que saia da lista só volta para o lugar dele. CONTATO_TESTE_ORDEM_DA_COLETA=1 desliga a troca.
+# Os arquivos de teste mais demorados da CI, do mais longo para o mais curto, pelo --durations de quatro rodadas da PR
+# 202 (19/12/2026). O primeiro, tests/test_ligacao_do_plano.py, levou de 75 a 147 s conforme o runner, com só 17 testes.
+# Com --dist loadfile cada arquivo roda inteiro num trabalhador. O xdist ordenava os arquivos pelo número de testes, e o
+# arquivo longo com poucos testes começava no fim e segurava a rodada sozinho, com os outros trabalhadores parados. Com
+# --no-loadscope-reorder (no .github/workflows/ci.yml) os trabalhadores pegam os arquivos na ordem da coleta, e na
+# rodada em paralelo estes arquivos vão para o começo dela, nesta ordem. A ordem dos testes dentro de cada arquivo não
+# muda. CONTATO_TESTE_ORDEM_DA_COLETA=1 desliga a troca.
 ARQUIVOS_LENTOS = ("test_ligacao_do_plano.py", "test_login_por_secretaria.py", "test_leitura_da_ligacao.py",
                    "test_modelo.py", "test_compras_leitor.py", "test_situacao_mesma_resposta.py",
                    "test_receita_spark.py")

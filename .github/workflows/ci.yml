@@ -94,11 +94,13 @@ jobs:
       # mesmo arquivo no mesmo trabalhador (--dist loadfile). Cada teste já cria o esquema dele no Postgres. Os testes
       # com a marca em_serie rodam depois, sozinhos, porque o resultado deles depende do servidor inteiro (a transação
       # aberta mais antiga), e um teste de outro trabalhador muda a conta. A segunda rodada soma a cobertura da
-      # primeira (--cov-append) e confere o piso na soma.
+      # primeira (--cov-append) e confere o piso na soma. Desde 19/12/2026 (PR 202) os trabalhadores pegam os arquivos na
+      # ordem da coleta (--no-loadscope-reorder), e o tests/conftest.py põe os arquivos mais lentos no começo. O
+      # --durations=15 deixa no log os testes mais demorados, para a próxima medição.
       - name: pytest (em paralelo, com cobertura, piso 60%)
         shell: bash
         run: |
-          python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= --durations=0 --durations-min=0.05 | tee pytest.out
+          python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= --durations=15 | tee pytest.out
           python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term --cov-report=xml --cov-fail-under=60 | tee -a pytest.out
       - name: cobertura no resumo do job
         if: always()
@@ -110,66 +112,3 @@ jobs:
           name: coverage-xml
           path: coverage.xml
           retention-days: 14
-
-  # TEMPORÁRIO (PR 202, sai antes do merge): mede o antes e o depois no mesmo runner e no mesmo código.
-  medicao:
-    name: medição temporária da PR 202 (antes e depois no mesmo runner)
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: contato_teste
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements.txt
-      - run: pip install -r requirements.txt
-      - run: pip install -e .
-      - name: Java 17 para o pyspark
-        run: echo "JAVA_HOME=${JAVA_HOME_17_X64}" >> "$GITHUB_ENV"
-      - name: passadas
-        shell: bash
-        run: |
-          set +e  # cada passada guarda o próprio código de saída, e o passo sai com 1 no fim se alguma falhou
-          echo "nproc: $(nproc)"; pg_dump --version
-          ANTES="CONTATO_TESTE_MIGRA_SEMPRE=1 CONTATO_TESTE_ORDEM_DA_COLETA=1"
-          DEPOIS="CONTATO_TESTE_NADA=1"
-          falhou=0
-          mede() {  # nome, variáveis, opções do xdist, roda os em_serie (sim ou nao)
-            local nome="$1" vars="$2" xdist="$3" serie="$4" t0 t1 t2 rc1 rc2=0
-            t0=$(date +%s)
-            env $vars python -m pytest $xdist -m "not em_serie" --cov=contato --cov-report= -q -p no:cacheprovider > "p_${nome}.txt" 2>&1; rc1=$?
-            t1=$(date +%s)
-            if [ "$serie" = sim ]; then
-              env $vars python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term -q -p no:cacheprovider > "s_${nome}.txt" 2>&1; rc2=$?
-            fi
-            t2=$(date +%s)
-            echo "MEDIDA ${nome}: paralelo $((t1 - t0)) s, em série $((t2 - t1)) s, soma $((t2 - t0)) s | $(tail -1 "p_${nome}.txt") | $([ "$serie" = sim ] && tail -1 "s_${nome}.txt") | $([ "$serie" = sim ] && grep -E '^TOTAL' "s_${nome}.txt")"
-            if [ "$rc1" -ne 0 ] || [ "$rc2" -ne 0 ]; then falhou=1; grep -E "^(FAILED|ERROR)" "p_${nome}.txt" "s_${nome}.txt" 2>/dev/null | head -20; fi
-          }
-          mede depois_1 "$DEPOIS" "-n auto --dist loadfile --no-loadscope-reorder" sim
-          mede antes_1 "$ANTES" "-n auto --dist loadfile" sim
-          mede antes_2 "$ANTES" "-n auto --dist loadfile" sim
-          mede depois_2 "$DEPOIS" "-n auto --dist loadfile --no-loadscope-reorder" sim
-          mede so_a_copia "CONTATO_TESTE_ORDEM_DA_COLETA=1" "-n auto --dist loadfile" nao
-          mede depois_n6 "$DEPOIS" "-n 6 --dist loadfile --no-loadscope-reorder" nao
-          antes_do_load=$falhou  # a passada com --dist load só informa: a falha dela não reprova o passo
-          mede depois_dist_load "$DEPOIS" "-n auto --dist load" nao
-          falhou=$antes_do_load
-          exit "$falhou"
