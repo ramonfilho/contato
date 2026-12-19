@@ -16,7 +16,7 @@ from test_compras_leitor import CLIENTE, CNPJ, HOJE, IBGE, SEM_LIMITE, Portal, c
 MUNICIPAL = "22222222000101"   # um fundo municipal do Executivo que a lista não tem
 ESTADUAL = "33333333000102"    # um órgão do Estado
 CONSORCIO = "44444444000103"  # municipal, mas o nome é de consórcio de municípios
-CAMARA = "18561209000190"      # a Câmara: entra pela semente, pelo critério de 18/12/2026
+CAMARA = "18561209000190"      # a Câmara: entrou pela semente (critério de 18/12/2026) e sai em 19/12/2026 (migração 0019)
 IPREVICON = "66108837000167"
 TRANSCON = "08435854000102"    # sai da lista em 19/12/2026 (migração 0019): processo com setor de licitações próprio
 FUNEC = "16694465000120"       # idem, a Fundação de Ensino de Contagem
@@ -82,12 +82,12 @@ def ler(pedir, portal=None, cliente_do_banco=None):
 
 def test_a_semente_traz_os_25_orgaos_incluidos_e_as_excecoes_com_motivo(con, pedir):
     r = pedir("orgaos_do_cliente.listar", {})
-    assert len(r["cnpjs"]) == 36 and CNPJ in r["cnpjs"] and CAMARA in r["cnpjs"] and IPREVICON in r["cnpjs"]
-    assert r["excecoes"] == 2 and r["em_duvida"] == 3  # TransCon e FUNEC (migração 0019). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
+    assert len(r["cnpjs"]) == 35 and CNPJ in r["cnpjs"] and CAMARA not in r["cnpjs"] and IPREVICON in r["cnpjs"]
+    assert r["excecoes"] == 3 and r["em_duvida"] == 3  # TransCon, FUNEC e Câmara (migração 0019). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
     linhas = con.execute("SELECT cnpj, motivo, origem, decidido_em FROM orgao_do_cliente").fetchall()
     assert len(linhas) == 41 and all(l["motivo"] and l["decidido_em"] for l in linhas)
-    assert {l["cnpj"] for l in linhas if l["origem"] != "semente"} == {TRANSCON, FUNEC}
-    assert situacao(con, CAMARA) == "incluido" and situacao(con, IPREVICON) == "incluido"
+    assert {l["cnpj"] for l in linhas if l["origem"] != "semente"} == {TRANSCON, FUNEC, CAMARA}
+    assert situacao(con, CAMARA) == "excecao" and situacao(con, IPREVICON) == "incluido"
     prova = con.execute("SELECT prova FROM orgao_do_cliente WHERE cnpj = %s", (IPREVICON,)).fetchone()["prova"]
     assert "tce_mg" in prova
 
@@ -105,10 +105,10 @@ def test_a_leitura_inclui_o_municipal_do_executivo_e_manda_o_resto_para_a_duvida
     assert "municipal" in linha["motivo"] and linha["origem"] == "rotina" and MUNICIPAL in linha["prova"]
 
 
-def test_camara_e_previdencia_ficam_na_lista_depois_da_rodada(con, pedir):
+def test_a_previdencia_fica_na_lista_e_a_camara_continua_fora_depois_da_rodada(con, pedir):
     ler(pedir)
     lista = pedir("orgaos_do_cliente.listar", {})["cnpjs"]
-    assert CAMARA in lista and IPREVICON in lista
+    assert CAMARA not in lista and IPREVICON in lista and situacao(con, CAMARA) == "excecao"
 
 
 def test_estado_com_contrato_que_paga_o_orgao_entra_com_a_prova_guardada(con, pedir):
@@ -143,7 +143,7 @@ def test_a_rodada_seguinte_ja_le_o_orgao_novo_e_grava_as_compras_dele(con, pedir
     portal = PortalComOrgaos(ORGAOS)
     portal.outros = 8
     base = compras_leitor.com_orgaos_do_banco({**CLIENTE, "cnpjs": [], "cnpj_do_pdf": CNPJ}, pedir)
-    assert MUNICIPAL in base["cnpjs"] and len(base["cnpjs"]) == 37
+    assert MUNICIPAL in base["cnpjs"] and len(base["cnpjs"]) == 36
     r = compras_leitor.ler_compras(pedir, cliente(portal), base, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
     assert contar_do(con, MUNICIPAL) == 3 and r["compras_de_outros_orgaos"] == 5
 
@@ -214,24 +214,34 @@ def test_o_nome_de_consorcio_nunca_entra_sozinho_mas_camara_e_previdencia_entram
         assert situacao(con, "55555555000104") == depois, nome
 
 
-def test_transcon_e_funec_saem_da_lista_como_decisao_de_pessoa_com_a_frase_do_ramon(con, pedir):
+@pytest.mark.parametrize("cnpj, trecho", [
+    (TRANSCON, "2.6- oK, então separa."),
+    (FUNEC, "2.6- oK, então separa."),
+    (CAMARA, "a compra é conduzida por agentes nomeados por portaria da própria Câmara"),
+])
+def test_transcon_funec_e_camara_saem_da_lista_como_decisao_de_pessoa_com_a_frase_do_ramon(con, pedir, cnpj, trecho):
     lista = pedir("orgaos_do_cliente.listar", {})["cnpjs"]
-    assert TRANSCON not in lista and FUNEC not in lista and CNPJ in lista
-    for cnpj in (TRANSCON, FUNEC):
-        linha = con.execute("SELECT situacao, origem, decidido_em, motivo FROM orgao_do_cliente WHERE cnpj = %s", (cnpj,)).fetchone()
-        assert (linha["situacao"], linha["origem"], linha["decidido_em"]) == ("excecao", "pessoa", "2026-12-19")
-        assert "2.6- oK, então separa." in linha["motivo"] and "tem que ficar dentro. Se não, fica fora." in linha["motivo"]
+    assert cnpj not in lista and CNPJ in lista
+    linha = con.execute("SELECT situacao, origem, decidido_em, motivo, prova FROM orgao_do_cliente WHERE cnpj = %s", (cnpj,)).fetchone()
+    assert (linha["situacao"], linha["origem"], linha["decidido_em"]) == ("excecao", "pessoa", "2026-12-19")
+    assert trecho in linha["motivo"] and "tem que ficar dentro. Se não, fica fora." in linha["motivo"]
+    if cnpj == CAMARA:  # a regra inteira, literal, e a prova do repasse (migração 0012) continua na linha
+        assert "(tipo esse: termo de referência, estudo técnico, pedido, etc.)" in linha["motivo"] and "lei_5539" in linha["prova"]
 
 
-def test_a_compra_nova_da_transcon_vai_para_fora_da_lista_e_a_rotina_nao_a_poe_de_volta(con, pedir):
-    portal = PortalComOrgaos({**ORGAOS, TRANSCON: ("AUTARQUIA MUNICIPAL DE TRANSITO E TRANSPORTE DE CONTAGEM - TRANSCON", "M", "E")})
+@pytest.mark.parametrize("cnpj, nome, poder", [
+    (TRANSCON, "AUTARQUIA MUNICIPAL DE TRANSITO E TRANSPORTE DE CONTAGEM - TRANSCON", "E"),
+    (CAMARA, "CONTAGEM CAMARA MUNICIPAL", "L"),
+])
+def test_a_compra_nova_de_quem_saiu_vai_para_fora_da_lista_e_a_rotina_nao_a_poe_de_volta(con, pedir, cnpj, nome, poder):
+    portal = PortalComOrgaos({**ORGAOS, cnpj: (nome, "M", poder)})
     r, base = ler(pedir, portal)
-    assert TRANSCON not in base["cnpjs"] and contar_do(con, TRANSCON) == 0
-    assert con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s", (TRANSCON,)).fetchone()[0] > 0
-    assert TRANSCON not in [i["cnpj"] for i in r["orgaos"]["incluidos"]]  # municipal, mas a rotina não muda decisão de pessoa
-    assert situacao(con, TRANSCON) == "excecao" and situacao(con, MUNICIPAL) == "incluido"
+    assert cnpj not in base["cnpjs"] and contar_do(con, cnpj) == 0
+    assert con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s", (cnpj,)).fetchone()[0] > 0
+    assert cnpj not in [i["cnpj"] for i in r["orgaos"]["incluidos"]]  # municipal, mas a rotina não muda decisão de pessoa
+    assert situacao(con, cnpj) == "excecao" and situacao(con, MUNICIPAL) == "incluido"
     ler(pedir, portal)
-    assert situacao(con, TRANSCON) == "excecao"
+    assert situacao(con, cnpj) == "excecao"
 
 
 def test_o_que_ja_estava_guardado_da_funec_fica_e_a_busca_continua_achando_o_texto(con, pedir):

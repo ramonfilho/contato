@@ -160,12 +160,13 @@ def test_credor_publico_sem_cnpj_fica_na_lista_e_nao_some(con, pedir):
     assert "POLÍCIA MILITAR DE MINAS GERAIS" not in sem
 
 
-def test_a_camara_e_o_pmmg_da_semente_ganham_a_prova_e_a_decisao_de_pessoa_nao_muda(con, pedir):
+def test_a_prova_da_camara_fica_e_a_decisao_de_pessoa_nao_muda(con, pedir):
     con.execute("UPDATE orgao_do_cliente SET situacao = 'excecao', origem = 'pessoa', motivo = 'decidido por uma pessoa' WHERE cnpj = %s", (PMMG,))
     pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
     assert con.execute("SELECT situacao FROM orgao_do_cliente WHERE cnpj = %s", (PMMG,)).fetchone()[0] == "excecao"
     camara = con.execute("SELECT situacao, prova FROM orgao_do_cliente WHERE cnpj = '18561209000190'").fetchone()
-    assert camara["situacao"] == "incluido" and "lei_5539" in camara["prova"] and "lei_e_anexo_n_5679" in camara["prova"]
+    # A Câmara saiu da lista por decisão de pessoa (migração 0019): o pagamento não a põe de volta, e a prova do repasse continua na linha.
+    assert camara["situacao"] == "excecao" and "lei_5539" in camara["prova"] and "lei_e_anexo_n_5679" in camara["prova"]
 
 
 def test_a_migracao_traz_a_prova_dos_nove_cnpjs_das_168_compras(con):
