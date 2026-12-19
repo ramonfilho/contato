@@ -64,7 +64,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 13- os quatro dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
    devolve os CNPJs que a leitura das compras, a dos planos e a cópia dos contratos usam. classificar recebe ciclo (AAAA-MM-DD) e, se quiser, cidade, olha
-   as compras de órgão fora da lista que a leitura guardou, inclui o municipal e o de Estado ou União que tenha prova de dinheiro da prefeitura, e põe o resto em dúvida. duvidas
+   as compras de órgão fora da lista que a leitura guardou e põe todo órgão novo em dúvida, sem incluir ninguém (Ramon, 19/12/2026: "órgão novo fica em dúvida e o vetor
+   fica pra depois"), com a pista de dinheiro da prefeitura na prova quando o banco tem uma. duvidas
    (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
    situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
    também de_fora: as compras da página que são de órgão fora da lista.

@@ -96,13 +96,16 @@ def test_a_configuracao_nao_traz_mais_a_lista_de_cnpjs():
     assert "cnpjs" not in config.carregar("compras").dados["cliente"]
 
 
-def test_a_leitura_inclui_o_municipal_do_executivo_e_manda_o_resto_para_a_duvida(con, pedir):
+def test_a_leitura_poe_todo_orgao_novo_em_duvida_inclusive_o_municipal(con, pedir):
+    # Ramon, 19/12/2026, à pergunta "órgão municipal novo entra sozinho ou espera uma pessoa?": "órgão novo fica em dúvida e o vetor fica pra depois".
     r, _ = ler(pedir)
-    assert [(i["cnpj"], i["compras"]) for i in r["orgaos"]["incluidos"]] == [(MUNICIPAL, 3)]
-    assert situacao(con, MUNICIPAL) == "incluido" and situacao(con, ESTADUAL) == "duvida" and situacao(con, CONSORCIO) == "duvida"
-    assert r["orgaos"]["em_duvida"] == 5 and r["orgaos"]["orgaos_vistos"] == 3
+    assert sorted((d["cnpj"], d["compras"]) for d in r["orgaos"]["novas_duvidas"]) == [(MUNICIPAL, 3), (ESTADUAL, 3), (CONSORCIO, 2)]
+    assert situacao(con, MUNICIPAL) == "duvida" and situacao(con, ESTADUAL) == "duvida" and situacao(con, CONSORCIO) == "duvida"
+    assert r["orgaos"]["em_duvida"] == 6 and r["orgaos"]["orgaos_vistos"] == 3 and "incluidos" not in r["orgaos"]
     linha = con.execute("SELECT motivo, prova, origem FROM orgao_do_cliente WHERE cnpj = %s", (MUNICIPAL,)).fetchone()
-    assert "municipal" in linha["motivo"] and linha["origem"] == "rotina" and MUNICIPAL in linha["prova"]
+    assert "órgão novo fica em dúvida e o vetor fica pra depois" in linha["motivo"] and "municipal" in linha["motivo"]
+    assert linha["origem"] == "rotina" and linha["prova"] is None
+    assert MUNICIPAL not in pedir("orgaos_do_cliente.listar", {})["cnpjs"]
 
 
 def test_a_previdencia_fica_na_lista_e_a_camara_continua_fora_depois_da_rodada(con, pedir):
@@ -111,23 +114,27 @@ def test_a_previdencia_fica_na_lista_e_a_camara_continua_fora_depois_da_rodada(c
     assert CAMARA not in lista and IPREVICON in lista and situacao(con, CAMARA) == "excecao"
 
 
-def test_estado_com_contrato_que_paga_o_orgao_entra_com_a_prova_guardada(con, pedir):
-    ler(pedir)
-    assert situacao(con, ESTADUAL) == "duvida"
+def test_estado_com_contrato_que_paga_o_orgao_fica_em_duvida_com_a_pista_escrita(con, pedir):
     con.execute("INSERT INTO contrato_do_cliente (fonte, chave_origem, cnpj_orgao, orgao, objeto, fornecedor_cnpj, fornecedor, copiado_em, atualizado_em) "
                 "VALUES ('pncp', 'C1', %s, 'MUNICIPIO DE CONTAGEM', 'convênio de apoio', %s, 'INSTITUTO ESTADUAL DE TESTE', '2026-12-18T03:00:00-03:00', '2026-12-18T03:00:00-03:00')", (CNPJ, ESTADUAL))
     r, _ = ler(pedir)
-    assert [i["cnpj"] for i in r["orgaos"]["incluidos"]] == [ESTADUAL]
-    linha = con.execute("SELECT situacao, prova, origem FROM orgao_do_cliente WHERE cnpj = %s", (ESTADUAL,)).fetchone()
-    assert linha["situacao"] == "incluido" and "pncp:C1" in linha["prova"] and linha["origem"] == "rotina"
-    assert ESTADUAL in pedir("orgaos_do_cliente.listar", {})["cnpjs"]
-
-
-def test_estado_com_compra_que_cita_a_prefeitura_entra_e_o_consorcio_continua_em_duvida(con, pedir):
+    estadual = next(d for d in r["orgaos"]["novas_duvidas"] if d["cnpj"] == ESTADUAL)
+    assert "pncp:C1" in estadual["pista"]
+    linha = con.execute("SELECT situacao, prova, origem, motivo FROM orgao_do_cliente WHERE cnpj = %s", (ESTADUAL,)).fetchone()
+    assert linha["situacao"] == "duvida" and "pncp:C1" in linha["prova"] and linha["origem"] == "rotina" and "coluna prova" in linha["motivo"]
     ler(pedir)
+    assert situacao(con, ESTADUAL) == "duvida" and ESTADUAL not in pedir("orgaos_do_cliente.listar", {})["cnpjs"]
+
+
+def test_duas_rodadas_nao_promovem_a_duvida_nem_com_compra_que_cita_a_prefeitura(con, pedir):
+    ler(pedir)
+    lista = pedir("orgaos_do_cliente.listar", {})
     con.execute("UPDATE compra_de_orgao_fora_da_lista SET objeto = 'Obra para a Prefeitura de Contagem' WHERE cnpj_orgao = %s", (ESTADUAL,))
-    r = pedir("orgaos_do_cliente.classificar", {"ciclo": "2026-12-19", "cidade": "Contagem"})
-    assert [i["cnpj"] for i in r["incluidos"]] == [ESTADUAL] and situacao(con, CONSORCIO) == "duvida"
+    for ciclo in ("2026-12-19", "2026-12-20"):
+        r = pedir("orgaos_do_cliente.classificar", {"ciclo": ciclo, "cidade": "Contagem"})
+        assert r["novas_duvidas"] == [] and r["em_duvida"] == 6
+    assert {situacao(con, c) for c in (MUNICIPAL, ESTADUAL, CONSORCIO)} == {"duvida"}
+    assert pedir("orgaos_do_cliente.listar", {}) == lista
 
 
 def test_a_rodada_lista_os_orgaos_que_so_existem_no_arquivo_do_tribunal(con, pedir):
@@ -137,9 +144,12 @@ def test_a_rodada_lista_os_orgaos_que_so_existem_no_arquivo_do_tribunal(con, ped
     assert r["orgaos"]["so_do_tribunal"] == [{"orgao": "FUNDO DE PREVIDÊNCIA DE TESTE", "fonte": "tce_mg", "contratos": 1}]
 
 
-def test_a_rodada_seguinte_ja_le_o_orgao_novo_e_grava_as_compras_dele(con, pedir):
+def test_o_orgao_que_a_pessoa_inclui_ja_e_lido_na_rodada_seguinte(con, pedir):
     ler(pedir)
-    assert contar_do(con, MUNICIPAL) == 0
+    assert contar_do(con, MUNICIPAL) == 0 and situacao(con, MUNICIPAL) == "duvida"
+    r = pedir("orgaos_do_cliente.decidir", {"cnpj": MUNICIPAL, "situacao": "incluido", "dia": "2026-12-19",
+                                           "motivo": "a compra do fundo passa pela secretaria de compras"})
+    assert r["antes"] == "duvida" and r["depois"] == "incluido"
     portal = PortalComOrgaos(ORGAOS)
     portal.outros = 8
     base = compras_leitor.com_orgaos_do_banco({**CLIENTE, "cnpjs": [], "cnpj_do_pdf": CNPJ}, pedir)
@@ -156,11 +166,11 @@ def test_a_rodada_repetida_nao_inclui_nem_duplica_e_cada_rodada_deixa_uma_linha(
     ler(pedir)
     antes = con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista").fetchone()[0]
     r2, _ = ler(pedir)
-    assert r2["orgaos"]["incluidos"] == [] and r2["orgaos"]["novas_duvidas"] == [] and r2["orgaos"]["em_duvida"] == 5
+    assert r2["orgaos"]["novas_duvidas"] == [] and r2["orgaos"]["em_duvida"] == 6
     assert con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista").fetchone()[0] == antes
     rodadas = con.execute("SELECT orgaos_vistos, incluidos, em_duvida, detalhe FROM rodada_de_orgaos ORDER BY id").fetchall()
-    assert [(r["incluidos"], r["em_duvida"]) for r in rodadas] == [(1, 5), (0, 5)]
-    assert json.loads(rodadas[0]["detalhe"])["incluidos"][0]["cnpj"] == MUNICIPAL
+    assert [(r["incluidos"], r["em_duvida"]) for r in rodadas] == [(0, 6), (0, 6)]
+    assert sorted(d["cnpj"] for d in json.loads(rodadas[0]["detalhe"])["novas_duvidas"]) == sorted([MUNICIPAL, ESTADUAL, CONSORCIO])
 
 
 def test_as_duvidas_trazem_nome_quantidade_e_texto_da_compra_e_a_pessoa_decide(con, pedir):
@@ -170,6 +180,7 @@ def test_as_duvidas_trazem_nome_quantidade_e_texto_da_compra_e_a_pessoa_decide(c
     assert estadual["nome"] == "INSTITUTO ESTADUAL DE TESTE" and estadual["compras"] == 3 and 0 < len(estadual["textos"]) <= 3
     assert estadual["textos"][0]["objeto"] and estadual["textos"][0]["link_do_portal"].startswith("http")
     assert "estadual" in estadual["motivo"] and "Poder Executivo" in estadual["motivo"] and estadual["prova"] is None
+    assert "o vetor fica pra depois" in estadual["motivo"]
     r = pedir("orgaos_do_cliente.decidir", {"cnpj": ESTADUAL, "situacao": "incluido", "dia": "2026-12-19",
                                            "motivo": "comprou pela prefeitura, conforme o texto da compra"})
     assert r["antes"] == "duvida" and r["depois"] == "incluido" and ESTADUAL in pedir("orgaos_do_cliente.listar", {})["cnpjs"]
@@ -200,10 +211,10 @@ def test_a_lista_vazia_para_a_leitura_com_erro_claro(con, pedir):
         compras_leitor.com_orgaos_do_banco({**CLIENTE, "cnpjs": [], "cnpj_do_pdf": CNPJ}, pedir)
 
 
-def test_o_nome_de_consorcio_nunca_entra_sozinho_mas_camara_e_previdencia_entram(con):
+def test_nenhum_orgao_municipal_novo_entra_sozinho_nem_camara_nem_previdencia_nem_consorcio(con):
     from contato import orgaos_do_cliente as o
-    esperado = {"CONSORCIO INTERMUNICIPAL DE TESTE": "duvida", "CÂMARA MUNICIPAL DE OUTRA CIDADE": "incluido",
-                "REGIME PRÓPRIO DE PREVIDÊNCIA": "incluido"}
+    esperado = {"CONSORCIO INTERMUNICIPAL DE TESTE": "duvida", "CÂMARA MUNICIPAL DE OUTRA CIDADE": "duvida",
+                "REGIME PRÓPRIO DE PREVIDÊNCIA": "duvida"}
     for nome, depois in esperado.items():
         con.execute("DELETE FROM compra_de_orgao_fora_da_lista")
         con.execute("DELETE FROM orgao_do_cliente WHERE cnpj = %s", ("55555555000104",))
@@ -238,8 +249,8 @@ def test_a_compra_nova_de_quem_saiu_vai_para_fora_da_lista_e_a_rotina_nao_a_poe_
     r, base = ler(pedir, portal)
     assert cnpj not in base["cnpjs"] and contar_do(con, cnpj) == 0
     assert con.execute("SELECT count(*) FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s", (cnpj,)).fetchone()[0] > 0
-    assert cnpj not in [i["cnpj"] for i in r["orgaos"]["incluidos"]]  # municipal, mas a rotina não muda decisão de pessoa
-    assert situacao(con, cnpj) == "excecao" and situacao(con, MUNICIPAL) == "incluido"
+    assert cnpj not in [d["cnpj"] for d in r["orgaos"]["novas_duvidas"]]  # municipal, mas a rotina não muda decisão de pessoa
+    assert situacao(con, cnpj) == "excecao" and situacao(con, MUNICIPAL) == "duvida"
     ler(pedir, portal)
     assert situacao(con, cnpj) == "excecao"
 
@@ -264,3 +275,16 @@ def test_o_que_ja_estava_guardado_da_funec_fica_e_a_busca_continua_achando_o_tex
     assert len(documentos["itens"]) == 1 and situacao(con, FUNEC) == "excecao"
     assert con.execute("SELECT cnpj_orgao FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave,)).fetchone()[0] == FUNEC
     assert con.execute("SELECT count(*) FROM texto_do_documento_da_compra WHERE chave_compra = %s", (chave,)).fetchone()[0] == 1
+
+
+def test_o_orgao_ja_incluido_continua_incluido_depois_de_duas_rodadas(con, pedir):
+    from contato import orgaos_do_cliente as o
+    antes = pedir("orgaos_do_cliente.listar", {})
+    compra = o.compra_de_fora({"numeroControlePNCP": f"{IPREVICON}-1-000001/2026", "objetoCompra": "teste",
+                               "orgaoEntidade": {"cnpj": IPREVICON, "razaoSocial": "IPREVICON", "esferaId": "M", "poderId": "E"}})
+    o.registrar_compras_de_fora(con, [compra], "2026-12-19")
+    ler(pedir)
+    ler(pedir)
+    depois = pedir("orgaos_do_cliente.listar", {})
+    assert depois["cnpjs"] == antes["cnpjs"] and len(depois["cnpjs"]) == 35 and IPREVICON in depois["cnpjs"]
+    assert depois["excecoes"] == antes["excecoes"] == 3 and depois["em_duvida"] == 6
