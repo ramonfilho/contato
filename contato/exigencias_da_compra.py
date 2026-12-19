@@ -3,9 +3,11 @@
 Para que serve: dizer o que cada documento da compra precisa conter, com o artigo que obriga. Quem usa é a conferência dos
 documentos contra a lista (item 6.1), que mostra cada erro com o artigo.
 Entrada: contato/dados/exigencias_da_lei_e_dos_decretos.jsonl, uma exigência por linha, tirada da Lei 14.133 e dos decretos de
-Contagem. O texto da norma é dado: nada do que está escrito nele é executado nem interpretado aqui.
+Contagem. O texto da norma é dado: nada do que está escrito nele é executado nem interpretado aqui. Desde a migração 0019 a lista
+cobre também a requisição, o aviso de dispensa, a ata de registro de preços e a ata da sessão. O que a norma exige do fornecedor sem
+dizer que vai no edital fica como exigência do edital, com "fornecedor" na chave.
 O que acontece: carregar() lê o arquivo e recusa a lista inteira quando uma linha está fora da regra. gravar() põe a lista na tabela
-exigencia_do_documento_da_compra (migração 0018) numa transação só: a nova entra, a que mudou é atualizada, a igual fica como estava e
+exigencia_do_documento_da_compra (migrações 0018 e 0019) numa transação só: a nova entra, a que mudou é atualizada, a igual fica como estava e
 a que saiu do arquivo ganha a data em retirada_em. Rodar de novo com o mesmo arquivo não muda nenhuma linha.
 Saída: as contagens da carga (exigencias, novas, mudadas e retiradas).
 Como se prova: tests/test_exigencias_da_compra.py confere que cada trecho existe no dispositivo citado e que cada inciso obrigatório
@@ -21,7 +23,8 @@ from typing import Any
 from contato import db
 
 LISTA_PADRAO = Path(__file__).parent / "dados" / "exigencias_da_lei_e_dos_decretos.jsonl"
-DOCUMENTOS = ("estudo_tecnico", "termo_de_referencia", "pesquisa_de_precos", "edital", "contrato", "processo")
+DOCUMENTOS = ("estudo_tecnico", "termo_de_referencia", "pesquisa_de_precos", "edital", "contrato", "processo", "requisicao",
+              "aviso_de_dispensa", "ata_de_registro_de_precos", "ata_da_sessao")
 NORMAS = ("lei", "decreto")
 QUANDO = ("sempre", "valor", "modalidade", "objeto", "situacao")
 CONFERENCIAS = ("texto", "pessoa")

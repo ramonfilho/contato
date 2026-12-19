@@ -1,5 +1,6 @@
 """A lista de exigências da lei e dos decretos (item 0.1.5, 19/12/2026): cada trecho contra o artigo citado, a cobertura dos cinco
-artigos centrais da Lei 14.133 e a carga no Postgres de teste.
+artigos centrais da Lei 14.133 e a carga no Postgres de teste. Desde a migração 0019 a lista cobre também a requisição, o aviso de
+dispensa, as duas atas e o que a lei exige do fornecedor, guardado como exigência do edital.
 
 tests/fixtures/artigos_citados_na_lista_de_exigencias.jsonl guarda o texto vigente só dos artigos que a lista cita."""
 from __future__ import annotations
@@ -25,8 +26,7 @@ ABRE_A_LISTA = "só abre a lista dos itens que vêm depois, e cada item tem a su
 SEM_EXIGENCIA = {
     "6": {"XXIII": ABRE_A_LISTA},
     "18": {},
-    "23": {"§ 3º": "faculdade: poderá usar outros sistemas de custos",
-           "§ 6º": "obriga a proposta do licitante, e não um documento da Administração"},
+    "23": {"§ 3º": "faculdade: poderá usar outros sistemas de custos"},
     "25": {"§ 1º": "manda adotar minuta padronizada e não diz o que o edital contém",
            "§ 3º": "manda publicar os anexos na mesma data e não diz o que o edital contém",
            "§ 5º": "faculdade: o edital poderá prever",
@@ -82,6 +82,31 @@ def test_os_treze_incisos_do_estudo_tecnico_estao_na_lei_e_no_decreto_do_estudo(
 def test_so_o_art_18_usa_processo_no_lugar_do_documento():
     assert {e["documento"] for e in EXIGENCIAS} == set(lista.DOCUMENTOS)
     assert {(e["numero"], e["artigo"]) for e in EXIGENCIAS if e["documento"] == "processo"} == {(14133, "18")}
+
+
+def _citados(documento: str, numero: int, artigo: str) -> set[str]:
+    return {e["dispositivo"] for e in EXIGENCIAS if (e["documento"], e["numero"], e["artigo"]) == (documento, numero, artigo)}
+
+
+def test_o_que_a_lei_exige_do_fornecedor_fica_no_edital():
+    do_fornecedor = {(e["artigo"], e["dispositivo"]) for e in EXIGENCIAS
+                     if e["documento"] == "edital" and e["numero"] == 14133 and "-fornecedor-" in e["chave"]}
+    pedidos = {("63", "IV"), ("23", "§ 6º"), ("59", "§ 5º")} | {("68", inciso) for inciso in ("I", "II", "III", "IV", "V", "VI")}
+    assert pedidos <= do_fornecedor
+
+
+def test_o_aviso_de_dispensa_tem_os_sete_incisos_do_decreto_da_dispensa():
+    assert {"I", "II", "III", "IV", "V", "VI", "VII"} <= _citados("aviso_de_dispensa", 875, "5")
+
+
+def test_a_ata_da_sessao_tem_as_dez_alineas_do_decreto_do_pregao():
+    assert {"VII, " + alinea for alinea in "abcdefghij"} <= _citados("ata_da_sessao", 973, "11")
+
+
+def test_as_duas_atas_ficam_separadas():
+    assert _citados("ata_de_registro_de_precos", 14133, "6") == {"XLVI"}
+    assert _citados("ata_de_registro_de_precos", 846, "3") == {"II"}
+    assert not _citados("ata_da_sessao", 14133, "6") and not _citados("ata_da_sessao", 846, "3")
 
 
 def test_o_reajuste_usa_a_redacao_que_vale():
