@@ -15,7 +15,7 @@ O que acontece:
    `completo` = false com as compras que faltam. Arquivo maior que 20 MiB vira "grande_demais" sem ser lido (a função tem 256 MB).
 Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
 resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação
-(captcha), sem tentar de novo e deixando a invocação marcada como falha. Do edital ficam as citações e, desde a migração 0012, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
+(captcha), sem tentar de novo e deixando a invocação marcada como falha. Do edital ficam as citações e, desde a migração 0013, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
 Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados e as compras por situação.
 """
 from __future__ import annotations

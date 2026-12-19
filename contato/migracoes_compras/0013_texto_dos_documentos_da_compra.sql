@@ -1,9 +1,7 @@
--- Migração 0012 do banco do piloto de compras de Contagem (18/12/2026): a busca da tela passa a procurar também dentro do texto dos
+-- Migração 0013 do banco do piloto de compras de Contagem (18/12/2026): a busca da tela passa a procurar também dentro do texto dos
 -- documentos das compras (edital, termo de referência, projeto básico e estudo técnico), a entender singular e plural e a tolerar
 -- erro de digitação pequeno.
--- AVISO DE NÚMERO: esta migração nasceu como 0012 só porque o aplicador (contato/db.py, listar_migracoes) recusa numeração com salto e
--- a main termina na 0011. Os números 0012, 0013 e 0014 estão reservados para os PRs 174, 177 e 179, e a 0015 para a ligação. Quem
--- publica renumera este arquivo (a sugestão é 0016) com `git mv` e confere que o teste test_busca_no_texto_dos_documentos passa.
+-- NÚMERO: nasceu como 0012 e passou a 0013 em 19/12/2026, porque a main recebeu a 0012 dos pagamentos da prefeitura (PR 183).
 --
 -- Palavras do Ramon, 18/12/2026: "esse mesmo leitor pode fornecer texto também para busca, para as pessoas poderem buscar não só
 -- título, mas também conteúdo do documento?" e "Vamos fazer a unificação do leitor e da busca. Superando esses limites de busca."

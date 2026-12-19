@@ -14,7 +14,7 @@ Processamento, em três passos:
    a compra usa a unidade que a publicou ou a ligação certa a uma linha do plano daquela secretaria, e o contrato usa o nome de
    secretaria da cópia noturna. Nome que o cadastro não reconhece (nem pelos apelidos) não pertence a nenhuma secretaria, e por
    isso só o setor central o vê.
-4- (18/12/2026, migração 0012) O quarto grupo, "Documentos das compras", procura no texto que o leitor guardou de cada edital, termo
+4- (18/12/2026, migração 0013) O quarto grupo, "Documentos das compras", procura no texto que o leitor guardou de cada edital, termo
    de referência, projeto básico e estudo técnico (tabela texto_do_documento_da_compra). Cada resultado traz a compra, o nome do
    documento e o trecho onde a palavra aparece. O documento herda a permissão da compra dele: a mesma condição `visivel` das compras
    (unidade da secretaria ou ligação certa a uma linha do plano dela) vai dentro do WHERE, então documento de compra de outra
@@ -51,7 +51,7 @@ TAMANHO_MINIMO_DO_ERRO = 5      # palavra com menos letras que isto não ganha t
 VIZINHAS_POR_PALAVRA = 5        # quantas palavras parecidas, no máximo, entram na busca de cada palavra digitada
 TRECHO_ANTES = 110
 TRECHO_TOTAL = 280
-PG_TRGM = "public"                # o esquema onde a migração 0012 instala a extensão pg_trgm
+PG_TRGM = "public"                # o esquema onde a migração 0013 instala a extensão pg_trgm
 _COM_ACENTO = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç"
 _SEM_ACENTO = "aaaaaeeeeiiiiooooouuuuc" * 2
 

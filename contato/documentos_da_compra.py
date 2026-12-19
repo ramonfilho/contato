@@ -11,13 +11,13 @@ O que acontece:
 2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
    (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
    situação da compra pelos arquivos que o banco tem.
-2.1- gravar_texto (migração 0012, 18/12/2026): uma chamada por arquivo, logo depois do gravar da compra, com o texto inteiro que o
+2.1- gravar_texto (migração 0013, 18/12/2026): uma chamada por arquivo, logo depois do gravar da compra, com o texto inteiro que o
    leitor tirou do arquivo (até MAXIMO_DO_TEXTO caracteres). O texto vai para texto_do_documento_da_compra, de onde a busca da tela
    o lê, e as palavras dele entram em palavra_dos_documentos (a lista que a busca usa para tolerar erro de digitação). O arquivo
    de situação final que ainda não tem o texto guardado (leitura anterior à migração) conta como pendente e é lido de novo.
 3- contar e citacoes: só leem. A contagem mostra as compras por situação e as citações, e a lista mostra as citações de um item
    ou de um plano, com o número e a modalidade da compra (a prova dos itens 208, 125 e 549 de Contagem).
-Saída: dicionários simples, que a função do banco devolve como JSON. Do edital ficam as citações e, desde a migração 0012, o texto
+Saída: dicionários simples, que a função do banco devolve como JSON. Do edital ficam as citações e, desde a migração 0013, o texto
 (só para a busca da tela, em texto_do_documento_da_compra). Nada de assinatura, nome de servidor nem PDF.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Mede a busca no texto dos documentos com o volume real do piloto de Contagem (18/12/2026, migração 0012).
+"""Mede a busca no texto dos documentos com o volume real do piloto de Contagem (18/12/2026, migração 0013).
 
 Entrada: a pasta da cópia local da leitura (compras.json e arquivos_baixados/, de ~/Desktop/bring_data/leitura_do_piloto_2026-12-18),
 e o Postgres de teste (scripts/postgres_teste.sh iniciar). Nenhum dado vai para a nuvem e nenhum modelo é chamado.

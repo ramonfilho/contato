@@ -1,5 +1,5 @@
 """A busca no texto dos documentos das compras, com singular e plural, erro de digitação e permissão por secretaria (18/12/2026,
-migração 0012). Palavras do Ramon: "esse mesmo leitor pode fornecer texto também para busca, para as pessoas poderem buscar não só
+migração 0013). Palavras do Ramon: "esse mesmo leitor pode fornecer texto também para busca, para as pessoas poderem buscar não só
 título, mas também conteúdo do documento?" e "Vamos fazer a unificação do leitor e da busca. Superando esses limites de busca."
 
 Duas partes. A primeira usa documentos inventados e prova cada regra (o que acha, em que ordem, e o que cada secretaria vê). A segunda
