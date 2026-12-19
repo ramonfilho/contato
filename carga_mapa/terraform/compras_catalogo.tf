@@ -78,7 +78,7 @@ resource "aws_lambda_function" "compras_catalogo" {
 
 resource "aws_scheduler_schedule" "compras_catalogo" {
   name                         = local.nome_compras_catalogo
-  description                  = "Recarrega o catálogo federal (CATMAT e CATSER) depois da troca de sábado 06:00 da fonte. Disparo simulado: aws lambda invoke com {\"op\": \"catalogo.carregar\"}"
+  description                  = "Recarrega o catálogo federal (CATMAT e CATSER) depois da troca de sábado 06:00 da fonte. Disparo simulado: aws lambda invoke com {\"op\": \"catalogo.carregar\"} (sem origem, o catalogo.estado mostra manual)"
   schedule_expression          = var.horario_catalogo_federal
   schedule_expression_timezone = "America/Sao_Paulo"
   state                        = var.catalogo_federal_ligado ? "ENABLED" : "DISABLED"
@@ -90,7 +90,7 @@ resource "aws_scheduler_schedule" "compras_catalogo" {
   target {
     arn      = aws_lambda_function.compras_catalogo.arn
     role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "catalogo.carregar" })
+    input    = jsonencode({ op = "catalogo.carregar", origem = "relogio" })
 
     retry_policy {
       maximum_retry_attempts = 0
