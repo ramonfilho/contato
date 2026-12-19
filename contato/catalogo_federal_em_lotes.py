@@ -209,8 +209,36 @@ def fechar(con: db.Conexao, carga_id: int, lotes: int, linhas_no_arquivo: int, s
     return _resultado(linha)
 
 
+ORIGENS = ("relogio", "manual")
+SITUACOES_DA_CONFERENCIA = ("carregada", "ja_carregada", "parcial", "falhou")
+
+
+def registrar_conferencia(con: db.Conexao, tipo: object, origem: object, situacao: object, agora: dt.datetime | None = None) -> dict:
+    """Uma linha por conferência do catálogo (migração 0021): quando, de onde veio o disparo e como terminou."""
+    tipo = _tipo(tipo)
+    if origem not in ORIGENS:
+        raise EntradaInvalida(f"origem tem de ser uma de {list(ORIGENS)}")
+    if situacao not in SITUACOES_DA_CONFERENCIA:
+        raise EntradaInvalida(f"situacao tem de ser uma de {list(SITUACOES_DA_CONFERENCIA)}")
+    quando = (agora or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    con.execute("INSERT INTO conferencia_do_catalogo_federal (tipo, conferida_em, origem, situacao) VALUES (%s, %s, %s, %s)", (tipo, quando, origem, situacao))
+    return {"tipo": tipo, "conferida_em": quando, "origem": origem, "situacao": situacao}
+
+
+def _ultima_conferencia(con: db.Conexao, tipo: str) -> dict | None:
+    linha = con.execute("SELECT conferida_em, origem, situacao FROM conferencia_do_catalogo_federal WHERE tipo = %s ORDER BY id DESC LIMIT 1",
+                        (tipo,)).fetchone()
+    if linha is None:
+        return None
+    utc = dt.datetime.strptime(linha["conferida_em"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    brasilia = utc.astimezone(dt.timezone(dt.timedelta(hours=-3)))
+    return {"conferida_em_utc": linha["conferida_em"], "conferida_em_brasilia": brasilia.strftime("%Y-%m-%d %H:%M:%S"),
+            "dia_da_semana": ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")[brasilia.weekday()],
+            "origem": linha["origem"], "situacao": linha["situacao"]}
+
+
 def estado(con: db.Conexao) -> dict:
-    """Só leitura: a última carga fechada de cada tipo, a carga aberta (se houver) e os itens que o banco tem."""
+    """Só leitura: a última conferência (hora, relógio ou mão), a última carga fechada de cada tipo, a carga aberta (se houver) e os itens que o banco tem."""
     resposta: dict = {}
     for tipo in TIPOS:
         fechada = con.execute("SELECT id, arquivo, feita_em, fechada_em, linhas_no_arquivo, novos, alterados, sem_mudanca, fora_do_arquivo, fonte_etag, "
@@ -221,7 +249,7 @@ def estado(con: db.Conexao) -> dict:
                              "GROUP BY c.id", (tipo,)).fetchone()
         itens = con.execute("SELECT count(*) AS total, count(*) FILTER (WHERE fora_do_arquivo_em IS NULL) AS no_arquivo "
                             "FROM item_do_catalogo_federal WHERE tipo = %s", (tipo,)).fetchone()
-        resposta[tipo] = {"ultima_carga_fechada": None if fechada is None else dict(fechada),
+        resposta[tipo] = {"ultima_conferencia": _ultima_conferencia(con, tipo), "ultima_carga_fechada": None if fechada is None else dict(fechada),
                           "carga_aberta": None if aberta is None else {"carga_id": int(aberta["id"]), "fonte_etag": aberta["fonte_etag"],
                                                                       "lotes_gravados": int(aberta["lotes"])},
                           "itens": int(itens["total"]), "itens_no_arquivo": int(itens["no_arquivo"])}
