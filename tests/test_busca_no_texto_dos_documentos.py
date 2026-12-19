@@ -237,7 +237,9 @@ def test_gravar_texto_exige_o_documento_ja_gravado_e_repetir_atualiza_a_mesma_li
         documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=99, texto="texto")
     with pytest.raises(documentos_da_compra.EntradaInvalida):
         documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=1, texto="   \x00  ")
-    documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=1, texto="Texto novo com a palavra marmelada.\x00")
+    # desde a guarda do texto (migração 0018) o texto novo só entra se não for pior que o guardado: aqui ele é maior e tão legível
+    novo = "Texto novo com a palavra marmelada para a compra de material de limpeza da rede. " * 10 + "\x00"
+    assert documentos_da_compra.gravar_texto(con, chave_compra="C-SAUDE", sequencial_documento=1, texto=novo)["gravado"] is True
     assert con.execute("SELECT count(*) AS n FROM texto_do_documento_da_compra WHERE chave_compra = 'C-SAUDE'").fetchone()["n"] == 1
     assert _docs(con, "central@teste.invalid", "marmelada")[0] == 1
     assert _docs(con, "central@teste.invalid", "fotopolimerizável")[0] == 0   # o texto antigo saiu da busca
@@ -245,7 +247,8 @@ def test_gravar_texto_exige_o_documento_ja_gravado_e_repetir_atualiza_a_mesma_li
 
 def test_texto_acima_do_teto_e_cortado_e_diz_que_foi(con, monkeypatch):
     monkeypatch.setattr(documentos_da_compra, "MAXIMO_DO_TEXTO", 50)
-    r = documentos_da_compra.gravar_texto(con, chave_compra="C-EDU", sequencial_documento=1, texto="abacate " * 20 + "caramujo")
+    _documento(con, "C-EDU", 9, "Anexo sem texto ainda.pdf", None)   # arquivo sem texto: a guarda não compara com um texto maior
+    r = documentos_da_compra.gravar_texto(con, chave_compra="C-EDU", sequencial_documento=9, texto="abacate " * 20 + "caramujo")
     assert r["truncado"] is True and r["caracteres"] == 50
     assert _docs(con, "central@teste.invalid", "abacate")[0] == 1 and _docs(con, "central@teste.invalid", "caramujo")[0] == 0
 

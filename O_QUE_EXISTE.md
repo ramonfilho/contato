@@ -611,6 +611,22 @@ local de teste e ainda não publicado. Quem usa são o pedido da secretaria (pas
 | A busca | Só dígitos procura o código nos dois catálogos. Palavras acham os itens que têm todas elas na descrição, sem acento e sem caixa, ativos primeiro. Função `buscar` e comando `buscar`. Não está ligada a nenhuma função da nuvem. | `contato/catalogo_federal.py` |
 | Os testes | Arquivos pequenos e inventados no formato da fonte, no Postgres de teste: carga, repetição, item novo, mudado, ausente e de volta, arquivo recusado e busca. | `tests/test_catalogo_federal.py` |
 
+### 1.14 A atualização diária dos documentos e do texto das compras novas, na nuvem (19/12/2026)
+
+Critério do Ramon, 19/12/2026: "não adiante subirmos uma vez arquivos do meu mac que serão necessários de forma continuamente
+atualizada para que o sistema funcione". Escrito e testado no Mac, ainda não publicado. A leitura de imagem nasce desligada e só
+liga depois que o Ramon vê o custo.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| O relógio dos documentos | Chama a operação `compras.documentos` da função dos leitores todo dia às 05:30 de Brasília, depois dos pagamentos (05:00). Ela lê a lista e os arquivos das compras novas pela pdfminer, manda o texto com o método `pdfminer` e, com o tempo que sobra, mede até 20 textos antigos que ainda não têm medida. Repetir não duplica, e a compra que não coube fica para o dia seguinte. | `carga_mapa/terraform/compras_leitor.tf`, `contato/documentos_da_compra_leitor.py` |
+| A medida e a guarda | A medida do Mac (legibilidade, lixo, páginas ruins e ilegível) e o comparador do PR 194 moram num módulo só, que o script do Mac importa. A nuvem soma a fonte quebrada ("(cid:N)" da pdfminer acima de 2% das palavras, ou caractere de controle do pdftotext acima de 1% dos caracteres) e o piso de legibilidade de 0,05. Nos 376 textos que o Mac mediu em 19/12/2026, a nota e a medida do Mac concordam em todos. | `contato/qualidade_do_texto.py`, `scripts/texto_do_portal.py` |
+| O texto no banco | `gravar_texto` só grava o texto bom e não pior que o guardado, guarda o método e a medida na linha do texto e põe na fila da leitura de imagem o arquivo cujo texto não é bom. `medir_textos` mede os textos antigos sem medida, e `gravar_medidas` grava a medida do arquivo do Mac quando o md5 do texto confere. A migração 0018 acrescenta oito colunas à `texto_do_documento_da_compra` e cria `leitura_de_imagem_do_documento`, já com os escaneados, os grandes e os de formato não lido que estavam sem texto. | `contato/documentos_da_compra.py`, `contato/fila_da_leitura_de_imagem.py`, `contato/lambdas/compras_banco.py`, `contato/migracoes_compras/0018_qualidade_do_texto_e_leitura_de_imagem.sql` |
+| A leitura de imagem | Um contêiner no Fargate (1 vCPU, 2 GB, ARM), com a imagem das fontes mais o tesseract em português, roda às 06:30 com teto de 55 minutos e de 1.500 páginas. Ele baixa cada arquivo da fila, tira o texto pelo pdftotext e faz OCR só nas páginas ruins ou quase vazias, ou no PDF inteiro quando ele não tem texto. A página abaixo de 0,25 de legibilidade é lida de novo girada em 180, 90 e 270 graus. Lê também ZIP e DOCX. A chave `leitura_de_imagem_ligada` nasce false: o relógio fica DISABLED, e o contêiner rodado à mão sai sem baixar nada. | `contato/leitura_de_imagem.py`, `carga_mapa/terraform/compras_leitura_de_imagem.tf`, `carga_mapa/Dockerfile` |
+| O passo depois do texto novo | A lista dos passos que rodam com cada texto que o banco grava. Hoje está vazia, e a separação em partes do PR 190 entra nela depois do merge. | `contato/depois_do_texto_novo.py` |
+| A carga das medidas do Mac | Passo da publicação: mede de novo os 376 textos do arquivo do Mac e manda à função do banco só a medida, o método e o md5, em lotes de 100. | `scripts/carga_das_medidas_do_texto.py` |
+| Os testes | A guarda, a fila, a migração aplicada sobre um banco com dados, a carga das medidas, o leitor, o contêiner com programas de mentira (giro, ZIP, recusa, tempo e chave desligada), o Terraform e a prova com o PDF escaneado de verdade da compra 69/2026 e com a página de cabeça para baixo da compra 184/2026. | `tests/test_documentos_diarios_na_nuvem.py`, `tests/test_qualidade_do_texto.py` |
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
@@ -854,6 +870,11 @@ local de teste e ainda não publicado. Quem usa são o pedido da secretaria (pas
 30. **A atualização da tabela de municípios e do CNPJ das prefeituras.** Desde 14/12/2026 nenhum programa baixa o
    IBGE nem o Siconfi. Cidade nova, mudança de nome, população nova e troca de CNPJ de prefeitura só entram por
    mudança feita no banco, e um banco novo e vazio não tem comando que encha a tabela `municipio`.
+
+35. **A leitura de .doc e de .rar na nuvem, e as partes do texto novo.** A leitura de imagem marca o .doc antigo e o .rar
+   como sem leitor (o Mac lê o .doc pelo textutil, que a nuvem não tem). O texto que entra todo dia ainda não é separado em
+   partes: o passo entra em `contato/depois_do_texto_novo.py` depois do merge do PR 190. A citação do plano anual também não é
+   procurada no texto que sai do OCR.
 
 ## 3. Como o teste segura este documento
 

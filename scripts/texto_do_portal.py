@@ -14,6 +14,7 @@ Etapas e o que cada uma devolve:
   que o pdftotext devolve como lixo (fonte Type 3, "(cid:N)", caracteres de controle) também vai para o OCR, só ela. Zip abre e junta os
   PDFs de dentro. .doc e .docx vão por textutil. As páginas ficam separadas por "\\f" (quebra de página), que é o que
   a separação em partes usa.
+- legibilidade, lixo, medida e deve_enviar vêm de contato/qualidade_do_texto.py (o mesmo código da guarda da nuvem).
 - legibilidade(texto): a parte das palavras que são palavras comuns do português. Texto bom de edital fica entre 0,25
   e 0,35. Tabela de números dá 0,10 a 0,15 e continua legível, por isso o lixo (parte dos caracteres que não são letra,
   número nem pontuação, de 0 a 1) é medido à parte: acima de 0,3 o texto é lixo.
@@ -35,65 +36,30 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+# A medida e o comparador moram em contato/qualidade_do_texto.py desde 19/12/2026, para a nuvem usar o mesmo código ao gravar.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from contato.qualidade_do_texto import (  # noqa: F401
+    ENCOLHIMENTO_ACEITO,
+    GIROS,
+    LEGIBILIDADE_MINIMA,
+    LIXO_MAXIMO,
+    PALAVRAS_COMUNS,
+    QUEDA_ACEITA,
+    deve_enviar,
+    legibilidade,
+    lixo,
+    medida,
+    pagina_ruim,
+)
+
 HOST = "https://www.pncp.gov.br"
 ROBO = "carga-mapa/1.0"  # o mesmo nome do leitor da nuvem, sem contato no User-Agent
 PAUSA = 3.0
 BLOQUEIOS = (401, 403, 429, 451)
-PALAVRAS_COMUNS = frozenset("de da do e a o que para em os as dos das com por uma um na no ao à ser se".split())
-LIXO_MAXIMO = 0.3               # acima disso a página ou o texto é lixo (o texto de fonte Type 3 dá 0,5 a 0,6)
-GIROS = (180, 90, 270)          # as rotações tentadas depois de 0 grau
-LEGIBILIDADE_MINIMA = 0.15      # abaixo disso o texto novo não entra no lugar de um texto que existe
-QUEDA_ACEITA = 0.05             # o novo pode ser um pouco menos legível se for bem maior (leu páginas que faltavam)
-ENCOLHIMENTO_ACEITO = 0.9       # o novo precisa ter pelo menos 90% dos caracteres do antigo
 
 
 class Bloqueio(RuntimeError):
     """O portal respondeu 429 ou negou o acesso: a carga para e não tenta de novo."""
-
-
-def legibilidade(texto: str) -> float:
-    palavras = re.findall(r"[a-zà-ú]+", texto.lower())
-    return sum(p in PALAVRAS_COMUNS for p in palavras) / (len(palavras) + 5)
-
-
-def lixo(texto: str) -> float:
-    """Parte dos caracteres (sem espaço nem quebra) que não é letra, número nem pontuação comum."""
-    c = re.sub(r"\s", "", texto)
-    if not c:
-        return 1.0
-    return 1 - sum(ch.isalnum() or ch in ".,;:-/()%º°ªçãõáéíóúâêôà" for ch in c) / len(c)
-
-
-def pagina_ruim(pagina: str) -> bool:
-    p = pagina.strip()
-    return "(cid:" in p or (len(p) >= 150 and (legibilidade(p) < 0.12 or lixo(p) > LIXO_MAXIMO))
-
-
-def medida(texto: str) -> dict:
-    paginas = texto.split("\f")
-    ruins = sum(pagina_ruim(p) for p in paginas)
-    ilegivel = lixo(texto) > LIXO_MAXIMO or (ruins >= 0.5 * len(paginas) and lixo(texto) > 0.05)
-    return {"legibilidade": round(legibilidade(texto), 3), "lixo": round(lixo(texto), 3), "paginas": len(paginas),
-            "paginas_ruins": ruins, "ilegivel": ilegivel}
-
-
-def deve_enviar(antigo: str | None, novo: str) -> tuple[bool, str]:
-    """Compara antes de gravar, porque gravar_texto sobrescreve. Sem texto antigo, entra o novo se tem letra."""
-    if not novo.strip():
-        return False, "texto novo vazio"
-    ln = legibilidade(novo)
-    if not antigo or not antigo.strip():
-        return True, "sem texto antigo"
-    la = legibilidade(antigo)
-    if medida(antigo)["ilegivel"] and not medida(novo)["ilegivel"]:
-        return True, "o texto antigo é ilegível e o novo não"
-    if len(novo) < ENCOLHIMENTO_ACEITO * len(antigo):
-        return False, f"novo menor ({len(novo)} contra {len(antigo)} caracteres)"
-    if ln < LEGIBILIDADE_MINIMA and ln < la:
-        return False, f"novo ilegível ({ln:.3f} contra {la:.3f})"
-    if ln < la - QUEDA_ACEITA and len(novo) <= len(antigo):
-        return False, f"novo menos legível ({ln:.3f} contra {la:.3f}) sem ser maior"
-    return True, f"novo melhor ou maior ({ln:.3f} contra {la:.3f}, {len(novo)} contra {len(antigo)} caracteres)"
 
 
 def chave_da_compra(cnpj: str, ano: int, seq: int) -> str:
@@ -211,19 +177,25 @@ def texto_do_arquivo(arquivo: Path, roda=_roda, processos: int = 8) -> tuple[str
     return roda(["textutil", "-convert", "txt", "-stdout", str(arquivo)]).stdout, "textutil"
 
 
-def envia(chave_compra: str, sequencial: int, texto: str, antigo: str | None = None, perfil: str = "agentes", roda=_roda) -> dict:
-    """gravar_texto pela função da carga, depois de deve_enviar. O texto vai em arquivo (fileb) por causa do limite de argumento."""
+def envia(chave_compra: str, sequencial: int, texto: str, antigo: str | None = None, perfil: str = "agentes", roda=_roda,
+          metodo: str | None = None) -> dict:
+    """gravar_texto pela função da carga, depois de deve_enviar. O texto vai em arquivo (fileb) por causa do limite de argumento.
+    O método vai junto (desde 19/12/2026) e a nuvem o guarda ao lado da medida. A nuvem mede de novo e recusa o texto pior:
+    enviado diz que a função respondeu, e gravado diz que o texto entrou."""
     ok, motivo = deve_enviar(antigo, texto)
     if not ok:
         return {"enviado": False, "motivo": motivo}
     with tempfile.TemporaryDirectory() as tmp:
         entrada, saida = Path(tmp) / "in.json", Path(tmp) / "out.json"
         entrada.write_text(json.dumps({"op": "documentos_da_compra.gravar_texto", "chave_compra": chave_compra,
-                                       "sequencial_documento": int(sequencial), "texto": texto}))
+                                       "sequencial_documento": int(sequencial), "texto": texto,
+                                       **({"metodo": metodo} if metodo else {})}))
         roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", "us-east-1", "--function-name", "carga-mapa-compras-banco",
               "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "120", "--payload", f"fileb://{entrada}", str(saida)])
         resposta = json.loads(saida.read_text()) if saida.exists() else {"ok": False, "erro": "sem resposta"}
-    return {"enviado": bool(resposta.get("ok")), "motivo": motivo, "medida": medida(texto), "resposta": resposta.get("resultado") or resposta.get("erro")}
+    resultado = resposta.get("resultado") if isinstance(resposta.get("resultado"), dict) else {}
+    return {"enviado": bool(resposta.get("ok")), "gravado": bool(resultado.get("gravado")), "motivo": motivo, "medida": medida(texto),
+            "resposta": resposta.get("resultado") or resposta.get("erro")}
 
 
 def principal(argv: list[str] | None = None) -> int:
@@ -250,7 +222,7 @@ def principal(argv: list[str] | None = None) -> int:
             if args.cmd == "texto":
                 print(json.dumps({"metodo": metodo, "caracteres": len(texto), **medida(texto)}))
             else:
-                print(json.dumps(envia(args.chave_compra, args.sequencial, texto), ensure_ascii=False))
+                print(json.dumps(envia(args.chave_compra, args.sequencial, texto, metodo=metodo), ensure_ascii=False))
     except Bloqueio as e:
         print(f"PAROU: {e}", file=sys.stderr)
         return 2

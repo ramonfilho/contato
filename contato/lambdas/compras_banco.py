@@ -74,6 +74,15 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ordem codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao): repetir o mesmo lote não grava nem conta
    duas vezes. catalogo.fechar recebe carga_id, lotes, linhas_no_arquivo e sha256 (e, se a fonte realmente encolheu, aceita_queda): só ele marca o item que a
    fonte deixou de trazer. catalogo.estado não recebe campo e só lê. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
+17- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0018). documentos_da_compra.gravar_texto aceita também metodo
+   (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...), só grava o texto bom e não pior que o guardado
+   (contato/qualidade_do_texto.py, o mesmo código do script do Mac), guarda a medida na linha do texto e devolve gravado, a medida e o
+   motivo. documentos_da_compra.medir_textos recebe limite (1 a 200) e mede os textos que ainda não têm medida.
+   documentos_da_compra.gravar_medidas recebe medidas (lista de 1 a 500, cada uma com chave_compra, sequencial_documento, metodo, md5,
+   a medida e o motivo) e grava a medida do texto cujo md5 confere (a carga do arquivo do Mac, scripts/carga_das_medidas_do_texto.py).
+   leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
+   chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
+   paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
 15- as seis do processo da compra (19/12/2026, migração 0014, contato/processo_da_compra.py), todas com usuario_id, o usuário que o login devolveu. O banco
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
@@ -97,6 +106,7 @@ from contato import (
     cotacao_dolar,
     db,
     documentos_da_compra,
+    fila_da_leitura_de_imagem,
     leitura_do_piloto,
     normas_por_artigo,
     orgaos_do_cliente,
@@ -113,6 +123,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado",
@@ -345,12 +356,46 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 
 def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
-    if set(argumentos) != {"chave_compra", "sequencial_documento", "texto"}:
-        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento e texto")
+    obrigatorios = {"chave_compra", "sequencial_documento", "texto"}
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo"}:
+        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo")
     try:
         return documentos_da_compra.gravar_texto(con, chave_compra=argumentos["chave_compra"],
-                                                 sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"])
+                                                 sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"],
+                                                 metodo=argumentos.get("metodo"))
     except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+CAMPOS_DA_CONCLUSAO = {"chave_compra", "sequencial_documento", "situacao", "resultado", "metodo", "legibilidade", "paginas",
+                       "paginas_com_ocr", "segundos"}
+
+
+def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A fila da leitura de imagem (contato/fila_da_leitura_de_imagem.py) e a medida dos textos antigos."""
+    try:
+        if op == "documentos_da_compra.medir_textos":
+            if not set(argumentos) <= {"limite"}:
+                raise EventoInvalido("documentos_da_compra.medir_textos recebe so o campo limite, opcional")
+            return documentos_da_compra.medir_textos(con, _limite(argumentos, documentos_da_compra.MAXIMO_DA_MEDIDA,
+                                                                  documentos_da_compra.LIMITE_DA_MEDIDA))
+        if op == "documentos_da_compra.gravar_medidas":
+            if set(argumentos) != {"medidas"}:
+                raise EventoInvalido("documentos_da_compra.gravar_medidas recebe so o campo medidas")
+            return documentos_da_compra.gravar_medidas(con, medidas=argumentos["medidas"])
+        if op == "leitura_de_imagem.pendentes":
+            if not set(argumentos) <= {"limite"}:
+                raise EventoInvalido("leitura_de_imagem.pendentes recebe so o campo limite, opcional")
+            return fila_da_leitura_de_imagem.pendentes(con, _limite(argumentos, fila_da_leitura_de_imagem.LIMITE_MAXIMO,
+                                                                    fila_da_leitura_de_imagem.LIMITE_PADRAO))
+        if op == "leitura_de_imagem.concluir":
+            if not {"chave_compra", "sequencial_documento", "situacao"} <= set(argumentos) <= CAMPOS_DA_CONCLUSAO:
+                raise EventoInvalido("leitura_de_imagem.concluir recebe chave_compra, sequencial_documento e situacao e, se quiser, "
+                                     + ", ".join(sorted(CAMPOS_DA_CONCLUSAO - {"chave_compra", "sequencial_documento", "situacao"})))
+            return fila_da_leitura_de_imagem.concluir(con, **argumentos)
+        _sem_argumentos(op, argumentos)
+        return fila_da_leitura_de_imagem.contar(con)
+    except (documentos_da_compra.EntradaInvalida, fila_da_leitura_de_imagem.EntradaInvalida) as erro:
         raise EventoInvalido(str(erro)) from None
 
 
@@ -569,6 +614,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return banco_do_piloto.contar_plano(con)
     if op.startswith("catalogo."):
         return catalogo_federal_executar(con, op, argumentos)
+    if op in ("documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas") or op.startswith("leitura_de_imagem."):
+        return leitura_de_imagem_executar(con, op, argumentos)
     if op.startswith("orgaos_do_cliente."):
         return orgaos_do_cliente_executar(con, op, argumentos)
     if op.startswith("pagamentos_do_municipio."):
