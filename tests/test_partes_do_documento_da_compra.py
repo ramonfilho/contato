@@ -253,6 +253,16 @@ A_MAO = {
     (CNPJ_PREFEITURA, 2026, 16, 1): [("edital", 1, 13), ("anexo", 14, 16), ("termo_de_referencia", 17, 38), ("anexo", 39, 40), ("anexo", 41, 41),
                                      ("anexo", 42, 42), ("minuta_de_contrato", 43, 52)],
     (CNPJ_PREFEITURA, 2026, 166, 1): [("nao_identificada", 1, 1)],
+    # os 15 PDFs da medição de 19/12/2026 (separados à mão antes de rodar o código) viraram caso de teste na regra versão 2. Os escaneados e o
+    # de fonte Type 3 dependem do tesseract e ficam fora, e o 2026_104_1 tem teste próprio, porque dois anexos dividem página
+    (CNPJ_PREFEITURA, 2026, 62, 1): [("edital", 1, 33), ("termo_de_referencia", 34, 34), ("anexo", 35, 35), ("anexo", 36, 36),
+                                     ("minuta_de_contrato", 37, 48), ("anexo", 49, 49), ("anexo", 50, 50), ("anexo", 51, 51)],
+    (CNPJ_PREFEITURA, 2026, 160, 2): [("termo_de_referencia", 1, 29)],
+    (CNPJ_PREFEITURA, 2026, 64, 3): [("termo_de_referencia", 1, 71)],
+    (CNPJ_TRANSCON, 2026, 3, 9): [("estudo_tecnico", 1, 53)],
+    (CNPJ_TRANSCON, 2026, 3, 1): [("edital", 1, 29), ("termo_de_referencia", 30, 30), ("anexo", 31, 31), ("anexo", 32, 37), ("minuta_de_contrato", 38, 52)],
+    (CNPJ_PREFEITURA, 2026, 44, 1): [("edital", 1, 13), ("anexo", 14, 15), ("termo_de_referencia", 16, 35), ("anexo", 36, 36), ("minuta_de_contrato", 37, 47)],
+    (CNPJ_PREFEITURA, 2026, 79, 1): [("edital", 1, 13 + 4), ("anexo", 18, 19), ("termo_de_referencia", 20, 20), ("anexo", 21, 22), ("minuta_de_contrato", 23, 33)],
 }
 
 
@@ -272,3 +282,16 @@ def test_no_edital_com_verificacao_de_assinaturas_a_folha_final_fica_na_ultima_p
     """Limite conhecido: a folha "VERIFICAÇÃO DAS ASSINATURAS" não tem título de parte, e o código a mantém na parte anterior (a mão separa)."""
     texto = script.texto_do_arquivo(_arquivo(CNPJ_PREFEITURA, 2026, 100, 1), False, None)
     assert _resumo(p.separar_em_partes(texto))[-1] == (p.ANEXO, 38, 39)
+
+
+@COPIA_REAL
+def test_104_1_titulo_no_meio_da_pagina_e_so_parte_segura_certa():
+    """O edital termina na página 32 e o termo de referência começa no meio da página 33. Os anexos III e IV dividem a página 63 e os VI e VII
+    a 66, e nesses casos a parte sai duvidosa. Nenhuma parte segura pode estar errada."""
+    gabarito = {("edital", 1, 32), ("termo_de_referencia", 33, 44), ("anexo", 45, 60), ("anexo", 61, 62), ("anexo", 63, 63), ("anexo", 64, 64),
+                ("anexo", 65, 65), ("anexo", 66, 66), ("anexo", 67, 67), ("anexo", 68, 68), ("minuta_de_contrato", 69, 83),
+                ("termo_de_referencia", 33, 60)}
+    partes = p.separar_em_partes(script.texto_do_arquivo(_arquivo(CNPJ_PREFEITURA, 2026, 104, 1), False, None))
+    assert ("termo_de_referencia", 33) in {(x.tipo, x.pagina_inicial) for x in partes}
+    assert all((x.tipo, x.pagina_inicial, x.pagina_final) in gabarito for x in partes if x.separacao == p.SEGURA)
+    assert all(x.separacao == p.DUVIDOSA for x in partes if x.pagina_inicial in (30, 33, 63, 66))

@@ -72,7 +72,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
    processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
-16- as duas das partes do documento da compra (19/12/2026, migração 0015, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
+16- as duas das partes do documento da compra (19/12/2026, migração 0017, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
    substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
