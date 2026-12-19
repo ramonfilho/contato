@@ -40,8 +40,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    revogada, vetada ou a conferir). Chamar de novo com as mesmas linhas não duplica nada. Todas as versões de um mesmo artigo vão no
    mesmo lote. Devolve linhas, novas, mudadas, iguais e por_situacao.
    normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023"), artigo ("37",
-   "4-A") e palavras, mais incluir_antigas (padrão falso) e limite (1 a 100, padrão 20). Devolve {"artigos": [...]} só com a redação
-   vigente, e com as outras só quando incluir_antigas é verdadeiro. Só leitura.
+   "4-A") e palavras, mais incluir_antigas (padrão falso) e limite (1 a 100, padrão 20). Devolve {"artigos": [...]} com a redação vigente e o artigo a conferir (campo aviso), e
+   as outras (substituída, revogada, vetada) só quando incluir_antigas é verdadeiro. Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).

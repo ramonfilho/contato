@@ -12,7 +12,7 @@ O que acontece:
    cobre (ou cujo texto não bate com a marca esperada) fica 'a_conferir', nunca adivinhada. Numa transação só, insere a linha nova,
    atualiza a que mudou e deixa como está a que não mudou: a mesma carga repetida grava 0 linhas. Nada é apagado.
 2- buscar: por norma ("lei 14133", "decreto 855/2023"), por artigo ("87", "art. 4º-A") e por palavras (todas, sem acento e sem caixa, com a
-   raiz da palavra). Só a redação vigente volta, e a substituída, a revogada, a vetada e a 'a conferir' só com incluir_antigas.
+   raiz da palavra). Volta a redação vigente e o artigo 'a conferir' (com o campo aviso), e a substituída, a revogada e a vetada só com incluir_antigas.
 Saída: ResultadoDaCarga (as contagens) e a lista de artigos da busca, cada um com a norma, a situação, a norma que substituiu e o texto.
 
 Linha de comando (o banco vem por --banco, nunca por padrão):
@@ -369,9 +369,16 @@ def nome_da_norma(tipo: str, numero: int, ano: int) -> str:
 _COLUNAS = ("tipo", "numero", "ano", "artigo", "ordem", "situacao", "por_norma", "como_soube", "capitulo", "secao", "texto")
 
 
+def aviso_de(item: dict) -> str:
+    """A frase curta de quem redige: este artigo existe, está em dúvida e por quê (o detalhe está em como_soube)."""
+    quem = f"{item['por_norma']} mexeu neste artigo e a" if item.get("por_norma") else "A"
+    return f"Em dúvida (a conferir): {quem} redação em vigor não está confirmada na pasta. Conferir no original antes de citar."
+
+
 def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = None, palavras: str | None = None,
            incluir_antigas: bool = False, limite: int = LIMITE_PADRAO) -> list[dict]:
-    """Os artigos que casam com todos os filtros dados. Só a redação vigente, salvo incluir_antigas (substituída, revogada, vetada e 'a conferir')."""
+    """Os artigos que casam com todos os filtros dados. Só a redação vigente e a que está 'a conferir' (esta com o campo aviso), salvo
+    incluir_antigas, que traz também a substituída, a revogada e a vetada."""
     if not (norma or artigo or palavras):
         raise BuscaInvalida("dê pelo menos a norma, o artigo ou as palavras")
     if not isinstance(limite, int) or isinstance(limite, bool) or not 1 <= limite <= LIMITE_MAXIMO:
@@ -402,7 +409,7 @@ def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = No
         rank = f"ts_rank(busca, {consulta})"
         valores_do_rank.append(palavras)
     if not incluir_antigas:
-        onde.append("situacao = 'vigente'")
+        onde.append("situacao IN ('vigente', 'a_conferir')")
     sql = (f"SELECT {', '.join(_COLUNAS)}, {rank} AS pontos FROM norma_artigo WHERE {' AND '.join(onde)} "
            "ORDER BY pontos DESC, tipo, ano, numero, NULLIF(regexp_replace(artigo, '\\D.*$', ''), '')::int, artigo, ordem LIMIT %s")
     # o rank vem antes do WHERE no SQL e por isso seus valores vêm primeiro
@@ -411,6 +418,7 @@ def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = No
     for linha in achados:
         item = {c: linha[c] for c in _COLUNAS}
         item["norma"] = nome_da_norma(item["tipo"], item["numero"], item["ano"])
+        item["aviso"] = aviso_de(item) if item["situacao"] == "a_conferir" else None
         saida.append(item)
     return saida
 
@@ -444,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
             for item in buscar(con, norma=args.norma, artigo=args.artigo, palavras=args.palavras, incluir_antigas=args.antigas,
                                limite=args.limite):
                 por = f" (por {item['por_norma']})" if item["por_norma"] else ""
-                print(f"{item['norma']} art. {item['artigo']} [{item['situacao']}{por}]\n{item['texto']}\n")
+                print(f"{item['norma']} art. {item['artigo']} [{item['situacao']}{por}]\n{item['texto']}\n" + (f"AVISO: {item['aviso']}\n" if item["aviso"] else ""))
     except (ArquivoInvalido, BuscaInvalida) as erro:
         print(f"erro: {erro}", file=sys.stderr)
         return 2

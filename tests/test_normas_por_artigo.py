@@ -213,13 +213,29 @@ def test_a_busca_padrao_devolve_so_a_redacao_vigente_e_a_antiga_vem_quando_pedid
     ("decreto 844/2023", "1", "revogada"),          # decreto revogado inteiro
     ("decreto 1014", "3", "revogada"),               # versão do 1.577, dentro do decreto revogado
     ("lei 14133", "172", "vetada"),                  # artigo vetado
-    ("decreto 861", "1", "a_conferir"),              # a mudança do 1.039 não está no texto
 ])
-def test_artigo_revogado_vetado_ou_a_conferir_nao_sai_na_busca_padrao(con, norma, artigo, situacao):
+def test_artigo_revogado_ou_vetado_nao_sai_na_busca_padrao(con, norma, artigo, situacao):
     npa.carregar(con, AMOSTRA)
     assert npa.buscar(con, norma=norma, artigo=artigo) == []
     achados = npa.buscar(con, norma=norma, artigo=artigo, incluir_antigas=True)
     assert achados and situacao in {x["situacao"] for x in achados}
+
+
+def test_artigo_a_conferir_nao_some_da_busca_padrao(con):
+    npa.carregar(con, AMOSTRA)
+    achados = npa.buscar(con, norma="decreto 861/2023", artigo="1")
+    assert [(x["ordem"], x["situacao"]) for x in achados] == [(2, "a_conferir")], "o artigo em dúvida sumiu da busca padrão"
+    por_palavras = npa.buscar(con, palavras="02 de outubro de 2023 facultado", norma="decreto 861")
+    assert ("1", "a_conferir") in {(x["artigo"], x["situacao"]) for x in por_palavras}
+
+
+def test_artigo_a_conferir_vem_com_a_situacao_e_o_aviso_do_porque(con):
+    npa.carregar(con, AMOSTRA)
+    item = npa.buscar(con, norma="decreto 861/2023", artigo="1")[0]
+    assert item["situacao"] == "a_conferir", "o artigo em dúvida veio sem a situação"
+    assert "Decreto 1.039/2023, art. 2º" in item["aviso"] and "Em dúvida" in item["aviso"]
+    vigente = npa.buscar(con, norma="decreto 861/2023", artigo="6")[0]
+    assert vigente["situacao"] == "vigente" and vigente["aviso"] is None
 
 
 def test_artigo_substituido_nao_sai_na_busca_por_palavras_mas_sai_quando_a_antiga_e_pedida(con):
@@ -355,7 +371,7 @@ def test_normas_gravar_e_normas_buscar_estao_na_lista_fechada_de_operacoes():
     assert "normas.gravar" in compras_banco.OPERACOES and "normas.buscar" in compras_banco.OPERACOES
 
 
-def test_normas_gravar_em_lotes_repetido_nao_duplica_e_busca_so_traz_a_vigente(con):
+def test_normas_gravar_em_lotes_repetido_nao_duplica_e_busca_traz_vigente_e_a_conferir(con):
     linhas = _linhas(AMOSTRA)
     # as versões de um mesmo artigo vão no mesmo lote: o teste confere que nenhum corte separa um artigo
     cortes = [0, 10, 21, 31, len(linhas)]
@@ -374,6 +390,8 @@ def test_normas_gravar_em_lotes_repetido_nao_duplica_e_busca_so_traz_a_vigente(c
     assert [x["situacao"] for x in antigas["artigos"]] == ["substituida", "vigente"]
     por_palavras = compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "palavras": "Índice Geral de Preços de Mercado IGP-M"})
     assert all(x["situacao"] == "vigente" for x in por_palavras["artigos"])
+    em_duvida = compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "decreto 861", "artigo": "1"})["artigos"]
+    assert [x["situacao"] for x in em_duvida] == ["a_conferir"] and em_duvida[0]["aviso"]
     assert compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "decreto 844", "artigo": "1"}) == {"artigos": []}
 
 
