@@ -19,7 +19,9 @@ WORKDIR /app
 # O leitor do PNCP (contato/fontes/pncp_assinatura.py) tira o texto do edital em PDF pelo pdftotext, que no Debian vem
 # do pacote poppler-utils. Sem o programa o leitor não quebra: ele lê o PDF como texto vazio, conta o órgão como
 # "sem_edital" e não grava pessoa nem porta. O pacote entra antes das cópias para a camada valer entre as versões.
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+# O tesseract com o idioma por (19/12/2026) é o OCR da leitura de imagem dos documentos das compras (contato/leitura_de_imagem.py),
+# que lê o PDF escaneado da fila do piloto. O pdftoppm, que desenha a página para o OCR, vem no mesmo poppler-utils.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-por && rm -rf /var/lib/apt/lists/*
 # Desde 19/12/2026 o pip entra antes das cópias do pacote contato. Quando a publicação muda só contato/ ou instancias/,
 # a montagem refaz só as duas cópias, e a camada do pip vem pronta do cache do GitHub (cache-from type=gha no
 # .github/workflows/publica.yml). Na publicação 50538799015 o pip levou 14,9 s, e a compressão e o envio das camadas
