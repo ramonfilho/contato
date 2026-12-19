@@ -232,3 +232,13 @@ def test_a_escrita_em_nome_de_um_usuario_nao_deixa_o_papel_nem_as_variaveis_para
         assert dict(app.execute(dentro_e_fora).fetchone()) == antes and not app.in_transaction
     finally:
         app.close()
+
+
+def test_a_prova_desfeita_roda_pelo_usuario_restrito_como_no_ar_e_nao_deixa_linha(duas):
+    """O mesmo caminho que a fila roda no ar depois de publicar: a função do banco, o usuário restrito e o usuário central."""
+    antes = duas.retrato()
+    resposta = chamar("prova.processo", usuario_id=duas.central, sistema=SISTEMA, secretaria="saude", outra="educacao")
+    assert resposta["ok"] is True, resposta
+    r = resposta["resultado"]
+    assert r["ok"] is True and r["compra_usada"] == "COMPRA-1", [p for p in r["passos"] if not p["certo"]]
+    assert duas.retrato() == antes
