@@ -56,6 +56,18 @@ def test_envio_nao_troca_texto_bom_por_pior():
     assert tp.deve_enviar(BOM, "  ")[0] is False
 
 
+def test_texto_antigo_ilegivel_e_trocado_mesmo_sendo_maior():
+    lixo = "6\n 789 401\x02 464 6\x11\x02\x12\x13\x14\x15\x16\x15\x17\x16\x13 " * 40  # fonte Type 3, texto longo e sem sentido
+    assert tp.medida(lixo)["ilegivel"] is True and tp.medida(BOM)["ilegivel"] is False
+    assert len(lixo) > len(BOM)
+    assert tp.deve_enviar(lixo, BOM)[0] is True
+
+
+def test_medida_conta_paginas_e_paginas_ruins():
+    m = tp.medida("\f".join([BOM, BOM, "(cid:12)(cid:40) " * 20]))
+    assert m["paginas"] == 3 and m["paginas_ruins"] == 1 and m["ilegivel"] is False
+
+
 def test_envio_aceita_texto_maior_mesmo_um_pouco_menos_legivel():
     maior = BOM + (LIXO * 3)
     assert tp.deve_enviar(BOM, maior)[0] is True
@@ -128,9 +140,35 @@ def test_ocr_gira_so_a_pagina_ruim_e_separa_por_quebra_de_pagina(tmp_path):
     assert tp.legibilidade(texto.split("\f")[0]) > 0.25
 
 
+def test_ocr_tenta_90_e_270_quando_180_nao_resolve(tmp_path):
+    imagens = []
+
+    def roda(comando, **kw):
+        saida = ""
+        if comando[0] == "sips":
+            imagens.append(comando[5])
+        if comando[0] == "tesseract":
+            saida = BOM if comando[1].endswith("_270.png") else LIXO
+        return subprocess.CompletedProcess(comando, 0, saida, "")
+    texto = tp.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, roda)
+    assert [Path(i).name for i in imagens] == ["p1_180.png", "p1_90.png", "p1_270.png"] and tp.legibilidade(texto) > 0.25
+
+
+def test_pagina_de_lixo_do_pdftotext_vai_para_o_ocr_e_as_boas_ficam(tmp_path):
+    ruim = "\x02\x11\x12\x13 6 789 401\x02 464 " * 15
+
+    def roda(comando, **kw):
+        if comando[0] == "pdftotext":
+            return subprocess.CompletedProcess(comando, 0, "\f".join([BOM, ruim, BOM]) + "\f", "")
+        return subprocess.CompletedProcess(comando, 0, BOM if comando[0] == "tesseract" else "", "")
+    texto, metodo = tp.texto_do_pdf(tmp_path / "a.pdf", roda, 1)
+    assert metodo == "pdftotext+ocr_das_paginas_ilegiveis" and texto.count("\f") == 2
+    assert all(tp.legibilidade(p) > 0.25 for p in texto.split("\f"))
+
+
 def test_pdf_sem_texto_vai_para_ocr_e_pdf_com_texto_fica_no_pdftotext(tmp_path):
     roda, _ = processo_de_mentira()
-    assert tp.texto_do_pdf(tmp_path / "a.pdf", roda, 1)[1] == "tesseract_por_0_180"
+    assert tp.texto_do_pdf(tmp_path / "a.pdf", roda, 1)[1] == "tesseract_por_0_90_180_270"
 
     def com_texto(comando, **kw):
         return subprocess.CompletedProcess(comando, 0, "\f".join([BOM] * 3) + "\f", "")

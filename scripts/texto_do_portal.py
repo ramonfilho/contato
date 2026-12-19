@@ -10,12 +10,15 @@ Etapas e o que cada uma devolve:
   401, 403 ou 451 (Bloqueio) e nunca desliga a conferência do certificado. O pncp.gov.br sem www serve um certificado
   só para o www.pncp.gov.br, então o host com www é o que passa com a conferência ligada.
 - texto_do_arquivo(...): PDF por pdftotext e, quando sai vazio ou sem palavra de português, OCR página a página com a
-  tentativa em 0 e em 180 graus (escaneado de máquina de escritório vem de cabeça para baixo). Zip abre e junta os
+  tentativa em 0, 180, 90 e 270 graus (escaneado de máquina de escritório vem de cabeça para baixo ou de lado). Página
+  que o pdftotext devolve como lixo (fonte Type 3, "(cid:N)", caracteres de controle) também vai para o OCR, só ela. Zip abre e junta os
   PDFs de dentro. .doc e .docx vão por textutil. As páginas ficam separadas por "\\f" (quebra de página), que é o que
   a separação em partes usa.
 - legibilidade(texto): a parte das palavras que são palavras comuns do português. Texto bom de edital fica entre 0,25
-  e 0,35. Abaixo de 0,15 é lixo de OCR ou tabela de números.
-- deve_enviar(antigo, novo): o envio não troca um texto bom por um pior.
+  e 0,35. Tabela de números dá 0,10 a 0,15 e continua legível, por isso o lixo (parte dos caracteres que não são letra,
+  número nem pontuação, de 0 a 1) é medido à parte: acima de 0,3 o texto é lixo.
+- medida(texto): legibilidade, lixo, páginas, páginas ruins e se o texto é ilegível, para gravar junto do texto.
+- deve_enviar(antigo, novo): o envio não troca um texto bom por um pior, e troca sempre um texto antigo ilegível.
 """
 import argparse
 import json
@@ -37,6 +40,8 @@ ROBO = "carga-mapa/1.0"  # o mesmo nome do leitor da nuvem, sem contato no User-
 PAUSA = 3.0
 BLOQUEIOS = (401, 403, 429, 451)
 PALAVRAS_COMUNS = frozenset("de da do e a o que para em os as dos das com por uma um na no ao à ser se".split())
+LIXO_MAXIMO = 0.3               # acima disso a página ou o texto é lixo (o texto de fonte Type 3 dá 0,5 a 0,6)
+GIROS = (180, 90, 270)          # as rotações tentadas depois de 0 grau
 LEGIBILIDADE_MINIMA = 0.15      # abaixo disso o texto novo não entra no lugar de um texto que existe
 QUEDA_ACEITA = 0.05             # o novo pode ser um pouco menos legível se for bem maior (leu páginas que faltavam)
 ENCOLHIMENTO_ACEITO = 0.9       # o novo precisa ter pelo menos 90% dos caracteres do antigo
@@ -51,6 +56,27 @@ def legibilidade(texto: str) -> float:
     return sum(p in PALAVRAS_COMUNS for p in palavras) / (len(palavras) + 5)
 
 
+def lixo(texto: str) -> float:
+    """Parte dos caracteres (sem espaço nem quebra) que não é letra, número nem pontuação comum."""
+    c = re.sub(r"\s", "", texto)
+    if not c:
+        return 1.0
+    return 1 - sum(ch.isalnum() or ch in ".,;:-/()%º°ªçãõáéíóúâêôà" for ch in c) / len(c)
+
+
+def pagina_ruim(pagina: str) -> bool:
+    p = pagina.strip()
+    return "(cid:" in p or (len(p) >= 150 and (legibilidade(p) < 0.12 or lixo(p) > LIXO_MAXIMO))
+
+
+def medida(texto: str) -> dict:
+    paginas = texto.split("\f")
+    ruins = sum(pagina_ruim(p) for p in paginas)
+    ilegivel = lixo(texto) > LIXO_MAXIMO or (ruins >= 0.5 * len(paginas) and lixo(texto) > 0.05)
+    return {"legibilidade": round(legibilidade(texto), 3), "lixo": round(lixo(texto), 3), "paginas": len(paginas),
+            "paginas_ruins": ruins, "ilegivel": ilegivel}
+
+
 def deve_enviar(antigo: str | None, novo: str) -> tuple[bool, str]:
     """Compara antes de gravar, porque gravar_texto sobrescreve. Sem texto antigo, entra o novo se tem letra."""
     if not novo.strip():
@@ -59,6 +85,8 @@ def deve_enviar(antigo: str | None, novo: str) -> tuple[bool, str]:
     if not antigo or not antigo.strip():
         return True, "sem texto antigo"
     la = legibilidade(antigo)
+    if medida(antigo)["ilegivel"] and not medida(novo)["ilegivel"]:
+        return True, "o texto antigo é ilegível e o novo não"
     if len(novo) < ENCOLHIMENTO_ACEITO * len(antigo):
         return False, f"novo menor ({len(novo)} contra {len(antigo)} caracteres)"
     if ln < LEGIBILIDADE_MINIMA and ln < la:
@@ -125,7 +153,7 @@ def paginas_do_pdf(pdf: Path, roda=_roda) -> int:
 
 
 def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda=_roda) -> str:
-    """OCR de uma página em 150 dpi. Se menos de 25% das palavras são comuns, tenta de cabeça para baixo e fica com a melhor."""
+    """OCR de uma página em 150 dpi. Se menos de 25% das palavras são comuns, tenta 180, 90 e 270 graus e fica com a melhor."""
     base = str(Path(pasta) / f"p{p}")
     roda(["pdftoppm", "-r", "150", "-gray", "-f", str(p), "-l", str(p), "-png", "-singlefile", str(pdf), base])
 
@@ -133,9 +161,11 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda=_roda) -> str:
         return roda(["tesseract", img, "-", "-l", "por", "--psm", "3"]).stdout
 
     melhor = le(base + ".png")
-    if legibilidade(melhor) < 0.25:
-        roda(["sips", "-r", "180", base + ".png", "--out", base + "r.png"])
-        girada = le(base + "r.png")
+    for giro in GIROS:
+        if legibilidade(melhor) >= 0.25:
+            break
+        roda(["sips", "-r", str(giro), base + ".png", "--out", f"{base}_{giro}.png"])
+        girada = le(f"{base}_{giro}.png")
         if legibilidade(girada) > legibilidade(melhor):
             melhor = girada
     return melhor.strip()
@@ -154,8 +184,17 @@ def texto_do_pdf(pdf: Path, roda=_roda, processos: int = 8) -> tuple[str, str]:
     n = max(1, t.count("\f"))
     corpo = t.replace("\f", "").strip()
     if len(corpo) >= 150 * n or (len(corpo) >= 3000 and legibilidade(t) > 0.15):
-        return t.rstrip("\f"), "pdftotext"
-    return ocr_do_pdf(pdf, processos, roda)[0], "tesseract_por_0_180"
+        paginas = t.rstrip("\f").split("\f")
+        ruins = [i for i, p in enumerate(paginas) if lixo(p) > LIXO_MAXIMO and len(p.strip()) >= 150 or "(cid:" in p]
+        if not ruins:
+            return t.rstrip("\f"), "pdftotext"
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(processos) as ex:
+            novas = list(ex.map(lambda i: ocr_da_pagina(pdf, i + 1, Path(tmp), roda), ruins))
+        for i, nova in zip(ruins, novas):
+            if legibilidade(nova) > legibilidade(paginas[i]) + 0.02 or lixo(nova) < lixo(paginas[i]) - 0.1:
+                paginas[i] = nova
+        return "\f".join(paginas), "pdftotext+ocr_das_paginas_ilegiveis"
+    return ocr_do_pdf(pdf, processos, roda)[0], "tesseract_por_0_90_180_270"
 
 
 def texto_do_arquivo(arquivo: Path, roda=_roda, processos: int = 8) -> tuple[str, str]:
@@ -184,7 +223,7 @@ def envia(chave_compra: str, sequencial: int, texto: str, antigo: str | None = N
         roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", "us-east-1", "--function-name", "carga-mapa-compras-banco",
               "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "120", "--payload", f"fileb://{entrada}", str(saida)])
         resposta = json.loads(saida.read_text()) if saida.exists() else {"ok": False, "erro": "sem resposta"}
-    return {"enviado": bool(resposta.get("ok")), "motivo": motivo, "resposta": resposta.get("resultado") or resposta.get("erro")}
+    return {"enviado": bool(resposta.get("ok")), "motivo": motivo, "medida": medida(texto), "resposta": resposta.get("resultado") or resposta.get("erro")}
 
 
 def principal(argv: list[str] | None = None) -> int:
@@ -209,8 +248,7 @@ def principal(argv: list[str] | None = None) -> int:
         else:
             texto, metodo = texto_do_arquivo(args.arquivo)
             if args.cmd == "texto":
-                print(json.dumps({"metodo": metodo, "paginas": texto.count("\f") + 1, "caracteres": len(texto),
-                                  "legibilidade": round(legibilidade(texto), 3)}))
+                print(json.dumps({"metodo": metodo, "caracteres": len(texto), **medida(texto)}))
             else:
                 print(json.dumps(envia(args.chave_compra, args.sequencial, texto), ensure_ascii=False))
     except Bloqueio as e:
