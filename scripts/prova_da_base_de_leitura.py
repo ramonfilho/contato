@@ -379,6 +379,82 @@ def provar(con: db.Conexao, usuario: int) -> None:
           f"primeiro trecho de compra aceita em {acertos_trecho} de {casos_trecho} pedidos em que uma compra aceita tem o tipo")
 
 
+def _buscar_como_no_pr_193(con: db.Conexao, usuario: int, objeto: str) -> dict:
+    """O "antes" do gabarito do sinal: a mesma operação, com o peso pelos objetos (sem documento com texto a operação volta a ele) e o
+    limiar 0,30 do PR 193. Devolve o módulo como estava, mesmo com erro."""
+    guardado = (base_de_leitura.pesos_pelos_documentos, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA)
+    base_de_leitura.pesos_pelos_documentos = lambda *_a, **_k: None
+    base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = 0.30
+    try:
+        return base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=objeto)
+    finally:
+        base_de_leitura.pesos_pelos_documentos, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = guardado
+
+
+def _nota_do_sinal(r: dict, tem: bool, aceitas: set[str]) -> tuple[bool, bool | None, bool | None]:
+    """Acerto do sinal, acerto da compra no topo (a primeira compra parecida, ou uma aceita juntada nela como texto repetido) e, só
+    para leitura, se a compra mais parecida sem olhar o limiar está entre as aceitas. Os dois últimos só contam quando Contagem comprou."""
+    acertou_sinal = r["sinal"]["contagem_tem_compra_parecida"] == tem
+    if not tem:
+        return acertou_sinal, None, None
+    lista = r["compras_parecidas"]
+    primeira = lista[0]["chave_compra"] if lista else None
+    juntadas = [m["chave_compra"] for m in lista[0]["mesmo_texto_em"]] if lista else []
+    mais = r["sinal"]["compra_mais_parecida"]
+    return acertou_sinal, primeira in aceitas or any(j in aceitas for j in juntadas), bool(mais) and mais["chave_compra"] in aceitas
+
+
+def provar_sinal(con: db.Conexao, usuario: int) -> None:
+    """A prova do gabarito do sinal: as 52 formas de PROVA_COMPROU e PROVA_NUNCA_COMPROU, antes (peso pelos objetos e limiar 0,30, como
+    no PR 193) e depois (a medida e o limiar do módulo), e os três pedidos do PR 197 com as palavras que pesaram."""
+    print(f"\nprova do sinal: depois = {base_de_leitura.MEDIDA_PELOS_DOCUMENTOS[:60]}..., limiar {base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA}")
+    casos = [(c, True) for c in sinal.PROVA_COMPROU] + [(c, False) for c in sinal.PROVA_NUNCA_COMPROU]
+    total = {m: {"sinal_tem": 0, "sinal_nao_tem": 0, "topo": 0, "mais_parecida": 0,
+                 "por_forma": {"portal": 0, "parafrase": 0}} for m in ("antes", "depois")}
+    print(f"\n{'rótulo':8} {'compra':30} {'forma':9} {'antes':>6} {'sinal':5} {'topo':5} {'depois':>6} {'sinal':5} {'topo':5} 1ª depois")
+    for caso, tem in casos:
+        aceitas = caso.get("aceitas", set())
+        for forma in ("portal", "parafrase"):
+            linha = []
+            for momento, r in (("antes", _buscar_como_no_pr_193(con, usuario, caso[forma])),
+                               ("depois", base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=caso[forma]))):
+                ok_sinal, ok_topo, ok_mais = _nota_do_sinal(r, tem, aceitas)
+                t = total[momento]
+                t["sinal_tem" if tem else "sinal_nao_tem"] += ok_sinal
+                t["por_forma"][forma] += ok_sinal
+                t["topo"] += bool(ok_topo)
+                t["mais_parecida"] += bool(ok_mais)
+                mais = r["sinal"]["compra_mais_parecida"]
+                linha.append((r["sinal"]["semelhanca_da_mais_parecida"], ok_sinal, ok_topo, mais["chave_compra"][-11:] if mais else "-"))
+            (na, sa, ta, _), (nd, sd, td, md) = linha
+            marca = lambda x: "-" if x is None else ("ok" if x else "ERRO")
+            print(f"{'tem' if tem else 'não tem':8} {caso['de']:30} {forma:9} {na:6.3f} {marca(sa):5} {marca(ta):5} "
+                  f"{nd:6.3f} {marca(sd):5} {marca(td):5} {md}  {caso['nome']}")
+    n_tem, n_nao = 2 * len(sinal.PROVA_COMPROU), 2 * len(sinal.PROVA_NUNCA_COMPROU)
+    for momento in ("antes", "depois"):
+        t = total[momento]
+        print(f"\n{momento.upper()}: sinal certo em {t['sinal_tem'] + t['sinal_nao_tem']} de {n_tem + n_nao} "
+              f"('tem' em {t['sinal_tem']} de {n_tem} que Contagem comprou, 'não tem' em {t['sinal_nao_tem']} de {n_nao} que nunca comprou), "
+              f"por forma: portal {t['por_forma']['portal']} de {(n_tem + n_nao) // 2}, paráfrase {t['por_forma']['parafrase']} de "
+              f"{(n_tem + n_nao) // 2}. Compra certa no topo em {t['topo']} de {n_tem} (a mais parecida, sem olhar o limiar, é aceita em "
+              f"{t['mais_parecida']} de {n_tem})")
+    print("\nos três pedidos do PR 197 (nenhum foi comprado por Contagem):")
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    por_chave = {c["chave_compra"]: c for c in compras}
+    peso_a = base_de_leitura.pesos(c["palavras"] for c in compras)
+    for nome, texto in sinal.CASOS_DO_PR_197:
+        (pedido,) = base_de_leitura.palavras(con, [texto])
+        peso_c = base_de_leitura.pesos_pelos_documentos(con, pedido, list(por_chave))
+        for momento, r, peso in (("antes", _buscar_como_no_pr_193(con, usuario, texto), peso_a),
+                                 ("depois", base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=texto),
+                                  peso_c)):
+            mais = r["sinal"]["compra_mais_parecida"]
+            comuns = sorted(pedido.intersection(por_chave[mais["chave_compra"]]["palavras"])) if mais else []
+            print(f"   {nome:20} {momento:6} semelhança {r['sinal']['semelhanca_da_mais_parecida']:.4f} com {mais['chave_compra'] if mais else '-'}, "
+                  f"tem parecida = {r['sinal']['contagem_tem_compra_parecida']}, palavras em comum: "
+                  f"{', '.join(f'{p} {peso(p):.2f}' for p in comuns)}, soma de todas {sum(peso(p) for p in pedido):.2f}")
+
+
 def main() -> None:
     uso = argparse.ArgumentParser()
     uso.add_argument("--pasta", type=Path, default=PASTA_PADRAO)
@@ -418,6 +494,8 @@ def main() -> None:
             calibrar_sinal(con)
         elif a.etapa == "provar":
             provar(con, usuario)
+        elif a.etapa == "provar_sinal":
+            provar_sinal(con, usuario)
     finally:
         con.close()
         if not a.manter:

@@ -1,6 +1,6 @@
 """A base de leitura do redator (contato/base_de_leitura.py e a migração 0018), num esquema vazio do Postgres de teste: os trechos das
 compras parecidas em ordem e com a página certa, a parte duvidosa e a não identificada fora, o sinal de quando Contagem não tem compra
-parecida, a esfera guardada em cada documento (na gravação e nos documentos que já existiam), o material de outra esfera separado, o
+parecida (com o peso das palavras pelos documentos, e pelos objetos quando não há texto), a esfera guardada em cada documento (na gravação e nos documentos que já existiam), o material de outra esfera separado, o
 texto repetido juntado com as duas origens, e a recusa do usuário fora do cadastro e da entrada fora do formato.
 
 Os órgãos vêm da lista do cliente que as migrações semeiam: o Município (18715508000131, municipal), a TRANSCON (08435854000102,
@@ -54,10 +54,14 @@ def _partes(con, chave: str, *partes: dict, sequencial: int = 1) -> None:
                                                                  "partes": list(partes)}])
 
 
-def _compra_com_partes(con, cnpj: str, numero: int, objeto: str, *partes: dict) -> str:
+def _compra_com_partes(con, cnpj: str, numero: int, objeto: str, *partes: dict, com_texto: bool = True) -> str:
+    """A compra com um documento cortado nas partes dadas. O texto inteiro do documento (a soma das partes) vai também para
+    texto_do_documento_da_compra, como a leitura do portal grava, e é dele que sai o peso das palavras."""
     chave = _compra(con, cnpj, numero, objeto)
     _documentos(con, chave)
     _partes(con, chave, *partes)
+    if com_texto:
+        documentos_da_compra.gravar_texto(con, chave_compra=chave, sequencial_documento=1, texto="\f".join(p["texto"] for p in partes))
     return chave
 
 
@@ -87,7 +91,7 @@ def base(con):
 
 def test_trechos_da_compra_parecida_em_ordem_com_a_pagina_certa(con, usuario, base):
     r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído")
-    assert r["sinal"]["contagem_tem_compra_parecida"] is True
+    assert r["sinal"]["contagem_tem_compra_parecida"] is True and r["sinal"]["medida"] == base_de_leitura.MEDIDA_PELOS_DOCUMENTOS
     assert r["sinal"]["compra_mais_parecida"]["chave_compra"] == base["cafe"]
     assert r["sinal"]["semelhanca_da_mais_parecida"] == 1.0
     assert [c["chave_compra"] for c in r["compras_parecidas"]] == [base["cafe"]]
@@ -120,6 +124,36 @@ def test_sinal_quando_contagem_nao_tem_compra_parecida(con, usuario, base):
     assert r["sinal"]["compra_mais_parecida"] is not None
     assert r["sinal"]["limiar"] == base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA and r["sinal"]["compras_de_contagem_na_base"] == 3
     assert r["compras_parecidas"] == [] and r["trechos"] == []
+
+
+def test_palavra_comum_nos_documentos_nao_faz_compra_parecida(con, usuario):
+    """O caso do desentupimento (PR 197): limpeza, preventiva e rede são raras nos objetos e comuns nos documentos. Pesadas pelos
+    objetos, elas fariam o transporte escolar passar do limiar. Pesadas pelos documentos, quase não contam."""
+    comum = "limpeza preventiva da rede de atendimento"
+    _compra_com_partes(con, MUNICIPIO, 60, "Transporte escolar com limpeza preventiva dos veículos e rede de rotas",
+                       _parte(TR, 1, [_texto(70, com=comum)]))
+    for numero, objeto in enumerate(("Aquisição de café torrado", "Aquisição de açúcar cristal", "Locação de ambulância",
+                                     "Aquisição de papel A4", "Serviço de vigilância"), start=61):
+        _compra_com_partes(con, MUNICIPIO, numero, objeto, _parte(TR, 1, [_texto(numero, com=comum)]))
+    pedido = "desentupimento e limpeza preventiva da rede de esgoto"
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto=pedido)
+    assert r["sinal"]["medida"] == base_de_leitura.MEDIDA_PELOS_DOCUMENTOS
+    assert r["sinal"]["contagem_tem_compra_parecida"] is False
+    assert r["sinal"]["semelhanca_da_mais_parecida"] < 0.1
+    # a mesma conta com o peso pelos objetos, que valia até 19/12/2026, passava do limiar antigo (0,30) e do novo
+    (palavras_do_pedido,) = base_de_leitura.palavras(con, [pedido])
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    pelos_objetos = base_de_leitura.pesos(c["palavras"] for c in compras)
+    assert max(base_de_leitura.cobertura(palavras_do_pedido, c["palavras"], pelos_objetos) for c in compras) > max(
+        0.30, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA)
+
+
+def test_sem_texto_dos_documentos_o_peso_volta_aos_objetos(con, usuario):
+    chave = _compra_com_partes(con, MUNICIPIO, 70, "Aquisição de café torrado e moído", _parte(TR, 1, [_texto(80)]), com_texto=False)
+    _compra_com_partes(con, MUNICIPIO, 71, "Locação de ambulância", _parte(TR, 1, [_texto(81)]), com_texto=False)
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado")
+    assert r["sinal"]["medida"] == base_de_leitura.MEDIDA_PELOS_OBJETOS
+    assert r["sinal"]["contagem_tem_compra_parecida"] is True and r["compras_parecidas"][0]["chave_compra"] == chave
 
 
 def test_parte_duvidosa_e_nao_identificada_nao_entram(con, usuario):

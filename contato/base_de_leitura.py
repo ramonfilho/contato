@@ -319,7 +319,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     peso = peso_dos_documentos or pesos(c["palavras"] for c in de_contagem)
     for compra in compras:
         compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso)
-    ordem = lambda c: (-c["semelhanca"], c["chave_compra"])  # noqa: E731
+    ordem = lambda c: (-c["semelhanca"], c["chave_compra"])
     de_contagem.sort(key=ordem)
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)
     parecidas = [c for c in de_contagem if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
