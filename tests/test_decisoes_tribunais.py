@@ -1,0 +1,196 @@
+"""Testes da leitura das decisoes do TCE-MG: blocos do DOC, resultado, causa, grupo, ranking, atas e noticias do MP."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from contato import decisoes_tribunais as dt
+
+AMOSTRA = (Path(__file__).parent / "fixtures" / "doc_tce_mg_amostra.txt").read_text(encoding="utf-8")
+
+
+def decisoes():
+    return {d["processo"]: d for d in dt.decisoes_da_edicao(AMOSTRA, 28000, "01/12/2026")}
+
+
+def test_separa_um_bloco_por_processo_e_corta_o_edital_de_intimacao():
+    blocos = dt.separa_blocos(AMOSTRA)
+    assert [b["processo"] for b in blocos] == ["1000001", "1000002", "1000003", "986763"]
+    assert blocos[0]["campos"]["Natureza"] == "DENÚNCIA"
+    assert blocos[0]["campos"]["Denunciado"] == "Prefeitura Municipal de Contagem"
+    assert blocos[3]["ementa"] == ""  # intimacao sem ementa: nao e decisao
+
+
+def test_rodape_e_cabecalho_de_pagina_nao_entram_na_ementa():
+    ementa = decisoes()["1000001"]["ementa"]
+    assert "Documento assinado" not in ementa and "verificador" not in ementa
+    assert "Belo Horizonte, segunda" not in decisoes()["1000002"]["ementa"]
+
+
+def test_edital_de_intimacao_nao_vira_decisao():
+    assert "986763" not in decisoes()
+
+
+def test_veredito_confirma_a_frase_que_vem_antes_e_rejeita_a_improcedente():
+    r = dt.resultado_e_causas(decisoes()["1000001"]["ementa"])
+    assert r["resultado"] == "parcialmente procedente"
+    assert any("IBAMA" in f for f in r["frases_confirmadas"])
+    assert any("COORDENADA" in f for f in r["frases_rejeitadas"])
+    assert not any("COORDENADA" in f for f in r["frases_confirmadas"])
+
+
+def test_causa_por_regra_com_trecho_literal_artigo_e_documento():
+    d = decisoes()["1000001"]
+    assert d["grupo"] == "com_causa"
+    assert d["causa_id"] == "documentos_de_habilitacao"
+    assert d["documento"].startswith("edital")
+    assert d["trecho"] in d["ementa"]
+    assert "IBAMA" in d["trecho"]
+    assert d["artigo"] == "art. 9º, I, da Lei n. 14.133/2021"
+    assert d["como_causa"] == "regra"
+    assert d["contagem"] is True and d["municipio"] == "Contagem"
+
+
+def test_licitacao_desfeita_vai_para_o_grupo_sem_causa_escrita():
+    d = decisoes()["1000002"]
+    assert d["resultado"].startswith("extinto sem mérito")
+    assert d["grupo"] == "sem_causa_escrita"
+    assert d["causa_id"] == "" and d["municipio"] == "Cidade Exemplo"
+
+
+def test_aposentadoria_fica_fora_de_compra():
+    d = decisoes()["1000003"]
+    assert d["grupo"] == "fora_de_compra" and d["e_compra"] is False
+
+
+def test_improcedencia_nao_entra_no_ranking():
+    ementa = "DENÚNCIA. PREGÃO ELETRÔNICO. EXIGÊNCIA DE ATESTADO DE CAPACIDADE TÉCNICA. IMPROCEDÊNCIA. ARQUIVAMENTO. Não há irregularidade."
+    r = dt.resultado_e_causas(ementa)
+    assert r["resultado"] == "improcedente" and r["frases_confirmadas"] == []
+    assert dt.causa_da_decisao(r, ementa)["causa_id"] == ""
+
+
+def test_regularidade_do_ibama_nao_vira_improcedencia():
+    r = dt.resultado_e_causas("DENÚNCIA. EXIGÊNCIA DE CERTIFICADO DE REGULARIDADE DO IBAMA. RESTRIÇÃO INJUSTIFICADA. PROCEDÊNCIA. MULTA AFASTADA.")
+    assert r["resultado"] == "procedente"
+
+
+def test_cautelar_conta_como_irregularidade_apontada():
+    ementa = ("DENÚNCIA. MEDIDA CAUTELAR. PREGÃO ELETRÔNICO. REGISTRO DE PREÇOS. AUSÊNCIA DE ESTUDO TÉCNICO PRELIMINAR. "
+              "SUSPENSÃO DO CERTAME. DECISÃO MONOCRÁTICA REFERENDADA. 1. Presentes os requisitos.")
+    r = dt.resultado_e_causas(ementa)
+    assert r["resultado"].startswith("cautelar")
+    assert dt.causa_da_decisao(r, ementa)["causa_id"] == "planejamento_termo_de_referencia"
+
+
+def test_frase_sem_palavra_de_defeito_nao_e_causa():
+    assert dt.acha_causa("CREDENCIAMENTO.") is None
+    assert dt.acha_causa("EXIGÊNCIA DE ATESTADO DE CAPACIDADE TÉCNICA SEM JUSTIFICATIVA.")[0] == "qualificacao_tecnica"
+
+
+def test_artigo_de_rito_nao_e_o_artigo_citado():
+    texto = "nos termos do art. 258, III, do Regimento Interno, e do art. 37, XXI, da Constituição da República"
+    assert dt.acha_artigo(texto) == "art. 37, XXI, da Constituição da República"
+    assert dt.acha_artigo("nada citado aqui") == ""
+
+
+def test_tipo_do_processo():
+    assert dt.tipo_do_processo("DENÚNCIA") == "denuncia"
+    assert dt.tipo_do_processo("Representação") == "representacao"
+    assert dt.tipo_do_processo("RECURSO ORDINÁRIO") == "recurso"
+    assert dt.tipo_do_processo("APOSENTADORIA") == "outro"
+
+
+def test_junta_sem_repetir_fica_com_a_primeira_edicao():
+    a = dict(decisoes()["1000001"])
+    b = dict(a, edicao=29000)
+    assert len(dt.junta_sem_repetir([b, a])) == 1
+    assert dt.junta_sem_repetir([b, a])[0]["edicao"] == 28000
+
+
+def test_ranking_conta_so_o_grupo_com_causa_e_traz_um_exemplo():
+    ds = list(decisoes().values())
+    r = dt.ranking(ds)
+    assert [x["causa_id"] for x in r] == ["documentos_de_habilitacao"]
+    assert r[0]["decisoes_com_esta_causa_principal"] == 1
+    assert r[0]["exemplo_link"] == "https://doc.tce.mg.gov.br/Busca/ViewDiario/28000"
+
+
+ATA = """Processo referente: 1188194, Representação, Instituto
+1203985, Recurso Ordinário
+Recorrentes: Fulano
+Processo referente: 1188194, Representação, Instituto
+de Previdência de Buritis
+Procurador: Beltrano - OAB/MG 139385.
+DECISÃO: Negado provimento ao recurso ordinário,
+mantendo-se inalterada a decisão proferida na
+Representação n. 1188194, por unanimidade.
+CONSELHEIRO ALENCAR
+Millena Cristina - OAB/MG
+220098, Pedro Henrique Costa - OAB/MG 224174
+1204155, Denúncia, Consórcio Intermunicipal
+Denunciantes: Alfa
+DECISÃO: Reconhecida a perda superveniente do
+objeto da denúncia e determinada a extinção do processo.
+"""
+
+
+def test_item_de_ata_com_decisao_e_sem_nome_de_advogado_virando_item():
+    itens = dt.separa_itens_de_ata(ATA)
+    assert [i["processo"] for i in itens] == ["1203985", "1204155"]
+    assert itens[0]["natureza"] == "Recurso Ordinário"
+    assert "Negado provimento" in itens[0]["decisao"]
+    assert itens[1]["natureza"] == "Denúncia" and itens[1]["orgao"].startswith("Consórcio")
+
+
+MP = """Notícia de Irregularidade nº 349.2026.206
+Jurisdicionado: Prefeitura Municipal de Contagem
+Decisão nº 38/2026
+NOTÍCIA DE IRREGULARIDADE. CONTAGEM. LICITAÇÃO.
+EXIGÊNCIA DE CENTRO DE DISTRIBUIÇÃO NO MUNICÍPIO LICITANTE.
+ARQUIVAMENTO.
+1. Texto da tese.
+Belo Horizonte, 4 de novembro de 2026.
+FULANO
+"""
+
+
+def test_noticia_de_irregularidade_do_mpc():
+    n = dt.separa_noticias_mp(MP)
+    assert len(n) == 1 and n[0]["noticia"] == "349.2026.206"
+    assert n[0]["jurisdicionado"] == "Prefeitura Municipal de Contagem"
+    assert n[0]["ementa"].startswith("NOTÍCIA DE IRREGULARIDADE. CONTAGEM.")
+    assert "Belo Horizonte" not in n[0]["ementa"]
+
+
+# --- itens da rodada de 19/12/2026: seção EDITAL, "licitude", sanada, causa sem classe, leituras e linha de comando ---
+def test_edital_solto_nao_corta_a_ementa():
+    from contato import decisoes_tribunais as d
+    assert d._CABECALHO_DE_SECAO.search("EDITAL DE CONCURSO") and d._CABECALHO_DE_SECAO.search("EDITAL DE LICITAÇÃO")
+    assert not d._CABECALHO_DE_SECAO.search("EDITAL IRREGULAR. EXIGÊNCIA INDEVIDA.")
+
+
+def test_licitude_nao_e_licitacao():
+    from contato import decisoes_tribunais as d
+    assert not d.e_compra("ACUMULAÇÃO DE CARGOS. LICITUDE DA ACUMULAÇÃO.", "Consulta")
+    assert not d.e_compra("Edital de licitação para obra.", "Aposentadoria")
+    assert d.e_compra("DENÚNCIA. LICITAÇÃO. EDITAL. EXIGÊNCIA INDEVIDA.", "Denúncia")
+
+
+def test_aplica_leituras_exige_trecho_literal():
+    from contato import decisoes_tribunais as d
+    dec = [{"processo": "1", "numero": "1", "edicao": 5, "ementa": "DENÚNCIA. EXIGÊNCIA INDEVIDA. PROCEDENTE.", "grupo": "a_ler", "causa": "", "causa_id": "",
+            "causas": [], "documento": "", "artigo": "", "trecho": "", "como_causa": "", "resultado": "a ler", "decisao": "", "contagem": True}]
+    ok, n = d.aplica_leituras(dec, [{"processo": "1", "edicao": 5, "grupo": "com_causa", "causa": "c", "causa_id": "x", "documento": "edital", "trecho": "EXIGÊNCIA INDEVIDA."}])
+    assert n == 1 and ok[0]["como_causa"] == "leitura" and ok[0]["grupo"] == "com_causa"
+    with pytest.raises(Exception):
+        d.aplica_leituras(dec, [{"processo": "1", "edicao": 5, "grupo": "com_causa", "causa": "c", "causa_id": "x", "documento": "edital", "trecho": "frase inventada"}])
+
+
+def test_ranking_conta_so_com_causa():
+    from contato import decisoes_tribunais as d
+    base = {"grupo": "com_causa", "causa_id": "a", "causas": ["a", "b"], "numero": "1", "data": "2026-01-01", "link": "l", "orgao": "o", "municipio": "m",
+            "decisao": "d", "causa": "c", "documento": "doc", "artigo": "art", "trecho": "t", "como_causa": "regra"}
+    r = d.ranking_das_linhas([base, dict(base, numero="2"), dict(base, grupo="improcedente")])
+    assert r[0]["causa_id"] == "a" and r[0]["decisoes_com_esta_causa_principal"] == 2 and r[0]["decisoes_que_citam_esta_causa"] == 2

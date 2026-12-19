@@ -34,6 +34,12 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
 9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q, e devolve o que bate com o texto no plano anual, nas compras
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
+9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0016, contato/decisoes_no_banco.py).
+   decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
+   municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
+   uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
+   decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
+   so_contagem e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -81,6 +87,7 @@ from contato import (
     config,
     cotacao_dolar,
     db,
+    decisoes_no_banco,
     documentos_da_compra,
     leitura_do_piloto,
     orgaos_do_cliente,
@@ -93,7 +100,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "decisoes.gravar", "decisoes.buscar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -169,6 +176,45 @@ def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
         if not isinstance(ligacao, dict) or not all(isinstance(ligacao.get(c), str) and ligacao[c] for c in compras_contratos.CAMPOS_DA_LIGACAO[:4]):
             raise EventoInvalido("toda ligacao tem de trazer fonte, chave_origem, outra_fonte e chave_origem_na_outra_fonte")
     return compras_contratos.gravar_lidos(con, contratos, ligacoes)
+
+
+LIMITE_DE_LINHAS_DE_DECISOES = 200
+
+
+def decisoes_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"linhas"}:
+        raise EventoInvalido("decisoes.gravar recebe so o campo linhas")
+    linhas = argumentos["linhas"]
+    if not isinstance(linhas, list) or not 1 <= len(linhas) <= LIMITE_DE_LINHAS_DE_DECISOES:
+        raise EventoInvalido(f"linhas tem de ser uma lista de 1 a {LIMITE_DE_LINHAS_DE_DECISOES} itens")
+    try:
+        conferidas = [decisoes_no_banco.conferir_linha(x, f"linha {i}") for i, x in enumerate(linhas, 1)]
+    except decisoes_no_banco.ArquivoInvalido as erro:
+        raise EventoInvalido(f"decisoes.gravar: {erro}") from None
+    r = decisoes_no_banco.gravar(con, conferidas)
+    return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_grupo": r.por_grupo}
+
+
+def decisoes_buscar(con: db.Conexao, argumentos: dict) -> dict:
+    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "palavras", "limite"}
+    if extras or "usuario_id" not in argumentos:
+        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, palavras e limite")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    for campo in ("causa", "tribunal", "municipio", "documento", "artigo", "palavras"):
+        if campo in argumentos and not isinstance(argumentos[campo], str):
+            raise EventoInvalido(f"{campo} tem de ser um texto")
+    so_contagem = argumentos.get("so_contagem", False)
+    if not isinstance(so_contagem, bool):
+        raise EventoInvalido("so_contagem tem de ser verdadeiro ou falso")
+    try:
+        achadas = decisoes_no_banco.buscar(
+            con, causa=argumentos.get("causa"), tribunal=argumentos.get("tribunal"), municipio=argumentos.get("municipio"),
+            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem,
+            palavras=argumentos.get("palavras"), limite=argumentos.get("limite", decisoes_no_banco.LIMITE_PADRAO))
+    except decisoes_no_banco.BuscaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+    return {"decisoes": achadas}
 
 
 def _texto(argumentos: dict, campo: str) -> str:
@@ -455,6 +501,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"])
         except busca_do_piloto.TermoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op == "decisoes.gravar":
+        return decisoes_gravar(con, argumentos)
+    if op == "decisoes.buscar":
+        return decisoes_buscar(con, argumentos)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":

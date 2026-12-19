@@ -1,0 +1,152 @@
+"""As decisões dos tribunais de contas no banco do piloto (item 0.1.8, 19/12/2026). Banco: o Postgres de teste."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from contato import acesso_do_piloto as acesso
+from contato import db
+from contato import decisoes_no_banco as dnb
+from contato.lambdas import compras_banco
+
+
+def linha(**mudar) -> dict:
+    base = {"tribunal": "TCE-MG", "numero": "Denúncia 1156932", "chave": "28483", "data": "2026-03-10",
+            "link": "https://doc.tce.mg.gov.br/Busca/ViewDiario/28483", "orgao": "Prefeitura Municipal de Contagem", "municipio": "Contagem",
+            "de_contagem": True, "natureza": "Denúncia", "grupo": "com_causa", "resultado": "procedente",
+            "decisao": "Denúncia procedente, com multa ao pregoeiro.", "causa": "O edital exigiu qualificação técnica sem pertinência com o objeto.",
+            "causa_id": "qualificacao_tecnica", "causas": ["qualificacao_tecnica"], "documento": "edital", "artigo": "art. 67 da Lei 14.133/2021",
+            "trecho": "EXIGÊNCIA DE QUALIFICAÇÃO TÉCNICA SEM PERTINÊNCIA", "como_causa": "regra"}
+    base.update(mudar)
+    return base
+
+
+def varias() -> list[dict]:
+    return [
+        linha(),
+        linha(numero="Representação 1200001", chave="28600", tribunal="TCE-MG", orgao="Prefeitura de Uberaba", municipio="Uberaba",
+              de_contagem=False, causa="Exigiu usina de asfalto a até 50 km da sede.", causa_id="restricao_geografica",
+              causas=["restricao_geografica", "restricao_de_competitividade_generica"], documento="edital", artigo="art. 9º da Lei 14.133/2021",
+              trecho="EXIGÊNCIA DE USINA DE ASFALTO A DISTÂNCIA MÁXIMA"),
+        linha(numero="Denúncia 1196067", chave="28555", grupo="sem_causa_escrita", resultado="extinto sem mérito", causa="", causa_id="",
+              causas=[], documento="", artigo="", trecho="", como_causa="", decisao="Processo extinto por perda de objeto."),
+        linha(tribunal="TCU", numero="Acórdão 100/2025-Plenário", chave="info-123-2", data="2025-02-05", link="https://pesquisa.apps.tcu.gov.br/x",
+              orgao="Ministério X", municipio="", de_contagem=False, causa="Pesquisa de preços com um só fornecedor.",
+              causa_id="pesquisa_de_precos_e_orcamento", causas=["pesquisa_de_precos_e_orcamento"], documento="orçamento estimativo",
+              artigo="art. 23 da Lei 14.133/2021", trecho="pesquisa de preços restrita a uma cotação", como_causa="leitura"),
+    ]
+
+
+@pytest.fixture
+def con(banco_url):
+    con = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+    yield con
+    con.close()
+
+
+def _contar(con) -> int:
+    return con.execute("SELECT count(*) AS n FROM decisao_do_tribunal").fetchone()["n"]
+
+
+def _arquivo(tmp_path, linhas) -> str:
+    caminho = tmp_path / "decisoes.jsonl"
+    caminho.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in linhas), encoding="utf-8")
+    return str(caminho)
+
+
+def _usuario(con) -> int:
+    acesso.semear_cadastro(con, acesso.carregar_cadastro())
+    acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central de teste", papel="central",
+                         senha_clara="chave-de-teste-12345")
+    return con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
+
+
+def test_a_carga_grava_uma_linha_por_decisao_e_a_segunda_nao_duplica(con, tmp_path):
+    arq = _arquivo(tmp_path, varias())
+    primeira = dnb.carregar(con, arq)
+    assert (primeira.lidas, primeira.novas, primeira.mudadas, primeira.iguais) == (4, 4, 0, 0)
+    assert primeira.por_grupo == {"com_causa": 3, "sem_causa_escrita": 1}
+    segunda = dnb.carregar(con, arq)
+    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 4)
+    assert _contar(con) == 4
+
+
+def test_decisao_que_mudou_e_atualizada_sem_criar_linha_nova(con, tmp_path):
+    dnb.carregar(con, _arquivo(tmp_path, varias()))
+    lote = varias()
+    lote[2] = {**lote[2], "grupo": "com_causa", "causa": "Licitação sem publicação do edital.", "causa_id": "publicidade_e_prazos",
+               "causas": ["publicidade_e_prazos"], "trecho": "AUSÊNCIA DE PUBLICAÇÃO DO EDITAL", "como_causa": "leitura"}
+    r = dnb.carregar(con, _arquivo(tmp_path, lote))
+    assert (r.novas, r.mudadas, r.iguais) == (0, 1, 3)
+    assert _contar(con) == 4
+
+
+def test_o_arquivo_fora_do_formato_recusa_a_carga_inteira(con, tmp_path):
+    for ruim in (linha(tribunal="TCM"), linha(grupo="outro"), linha(como_causa="chute"), linha(data="10/03/2026"), linha(de_contagem="sim"),
+                 linha(trecho=""), linha(link=""), linha(causas="x"), {"numero": "x"}):
+        with pytest.raises(dnb.ArquivoInvalido):
+            dnb.carregar(con, _arquivo(tmp_path, [linha(), ruim]))
+    (tmp_path / "vazio.jsonl").write_text("\n", encoding="utf-8")
+    with pytest.raises(dnb.ArquivoInvalido):
+        dnb.carregar(con, tmp_path / "vazio.jsonl")
+    assert _contar(con) == 0
+
+
+def test_buscar_por_causa_municipio_documento_artigo_e_palavras(con, tmp_path):
+    dnb.carregar(con, _arquivo(tmp_path, varias()))
+    assert [d["numero"] for d in dnb.buscar(con, causa="restricao_geografica")] == ["Representação 1200001"]
+    assert [d["numero"] for d in dnb.buscar(con, causa="restricao_de_competitividade_generica")] == ["Representação 1200001"]
+    assert [d["numero"] for d in dnb.buscar(con, so_contagem=True)] == ["Denúncia 1156932", "Denúncia 1196067"]
+    assert [d["numero"] for d in dnb.buscar(con, tribunal="TCU")] == ["Acórdão 100/2025-Plenário"]
+    assert len(dnb.buscar(con, municipio="uberaba")) == 1
+    assert len(dnb.buscar(con, documento="ORÇAMENTO")) == 1
+    assert len(dnb.buscar(con, artigo="art. 9º")) == 1
+    achadas = dnb.buscar(con, palavras="usina de asfalto")
+    assert [d["numero"] for d in achadas] == ["Representação 1200001"]
+    assert achadas[0]["trecho"] == "EXIGÊNCIA DE USINA DE ASFALTO A DISTÂNCIA MÁXIMA" and achadas[0]["link"].startswith("https://")
+    assert len(dnb.buscar(con, palavras="qualificacao tecnica pertinencia")) == 1
+
+
+def test_buscar_recusa_pedido_sem_filtro_limite_ruim_e_tribunal_desconhecido(con):
+    for ruim in ({}, {"palavras": "..."}, {"causa": "x", "limite": 0}, {"causa": "x", "limite": 101}, {"tribunal": "TCM"}):
+        with pytest.raises(dnb.BuscaInvalida):
+            dnb.buscar(con, **ruim)
+
+
+def test_a_consulta_com_caractere_de_busca_nao_vira_comando(con, tmp_path):
+    dnb.carregar(con, _arquivo(tmp_path, varias()))
+    assert dnb.buscar(con, municipio="x'; DROP TABLE decisao_do_tribunal; --") == []
+    with pytest.raises(dnb.BuscaInvalida):
+        dnb.buscar(con, municipio="%")
+    assert _contar(con) == 4
+
+
+def test_operacoes_da_funcao_do_banco(con):
+    assert "decisoes.gravar" in compras_banco.OPERACOES and "decisoes.buscar" in compras_banco.OPERACOES
+    uid = _usuario(con)
+    lote = varias()
+    primeira = compras_banco.executar(con, "decisoes.gravar", {"linhas": lote})
+    assert (primeira["linhas"], primeira["novas"]) == (4, 4)
+    assert compras_banco.executar(con, "decisoes.gravar", {"linhas": lote})["iguais"] == 4
+    achadas = compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "causa": "qualificacao_tecnica", "so_contagem": True})["decisoes"]
+    assert [d["numero"] for d in achadas] == ["Denúncia 1156932"]
+    assert compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "tribunal": "TCE-MG", "limite": 2})["decisoes"].__len__() == 2
+
+
+def test_operacoes_recusam_lote_ruim_usuario_desconhecido_e_campo_a_mais(con):
+    uid = _usuario(con)
+    boa = linha()
+    for ruim in ({}, {"linhas": []}, {"linhas": "x"}, {"linhas": [boa], "extra": 1}, {"linhas": [boa, {"tribunal": "TCU"}]},
+                 {"linhas": [boa, {**boa, "grupo": "x"}]}, {"linhas": [boa] * 201}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            compras_banco.executar(con, "decisoes.gravar", ruim)
+    assert _contar(con) == 0
+    compras_banco.executar(con, "decisoes.gravar", {"linhas": [boa]})
+    with pytest.raises(acesso.AcessoNegado):
+        compras_banco.executar(con, "decisoes.buscar", {"usuario_id": 99999, "causa": "x"})
+    for ruim in ({}, {"causa": "x"}, {"usuario_id": uid}, {"usuario_id": uid, "causa": "x", "sql": "x"}, {"usuario_id": uid, "causa": 3},
+                 {"usuario_id": uid, "causa": "x", "so_contagem": "sim"}, {"usuario_id": uid, "causa": "x", "limite": 0},
+                 {"usuario_id": uid, "tribunal": "TCM"}):
+        with pytest.raises((compras_banco.EventoInvalido, acesso.AcessoNegado)):
+            compras_banco.executar(con, "decisoes.buscar", ruim)
