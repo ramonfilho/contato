@@ -1,0 +1,217 @@
+"""A separação do PDF de uma compra em partes (passo 0, item 0.1.3 do fluxo da compra, 19/12/2026).
+
+Duas partes. A primeira usa trechos pequenos e inventados e prova cada regra. A segunda compara o código com a separação feita à mão,
+lendo cada documento, de 9 PDFs com texto da cópia local da leitura de Contagem (os 6 escaneados da mesma comparação dependem do
+tesseract e ficam fora do teste), e é pulada na máquina que não tem a pasta. Nenhum teste abre a internet, chama modelo ou toca a nuvem."""
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from contato import partes_do_documento_da_compra as p
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import separa_partes_dos_pdfs as script
+
+CAB = "PREFEITURA MUNICIPAL DE EXEMPLO\nSECRETARIA DE TESTE"
+
+
+def _pagina(*linhas: str) -> str:
+    return CAB + "\n" + "\n".join(linhas) + "\ntexto do corpo da página com palavras suficientes para não ser página vazia"
+
+
+def _texto(*paginas: str) -> str:
+    return "\f".join(paginas)
+
+
+def _resumo(partes):
+    return [(x.tipo, x.pagina_inicial, x.pagina_final) for x in partes]
+
+
+def test_edital_termo_anexos_e_minuta_cada_um_na_sua_pagina():
+    texto = _texto(
+        _pagina("PREGÃO ELETRÔNICO NÚMERO 008/2026"), _pagina("1. DO OBJETO"), _pagina("2. DA PARTICIPAÇÃO"),
+        _pagina("ANEXO I – TERMO DE REFERÊNCIA", "1. OBJETO"), _pagina("2. JUSTIFICATIVA"),
+        _pagina("ANEXO II – MODELO DE PROPOSTA COMERCIAL"),
+        _pagina("ANEXO III – MINUTA DE CONTRATO", "CLÁUSULA PRIMEIRA"), _pagina("CLÁUSULA SEGUNDA"))
+    partes = p.separar_em_partes(texto)
+    assert _resumo(partes) == [(p.EDITAL, 1, 3), (p.TERMO_DE_REFERENCIA, 4, 5), (p.ANEXO, 6, 6), (p.MINUTA_DE_CONTRATO, 7, 8)]
+    assert [x.separacao for x in partes] == [p.SEGURA] * 4
+    assert partes[1].titulo == "ANEXO I – TERMO DE REFERÊNCIA"
+    assert partes[0].titulo == "PREGÃO ELETRÔNICO NÚMERO 008/2026"
+
+
+def test_pagina_que_lista_os_anexos_nao_abre_parte():
+    lista = _pagina("ANEXO I – TERMO DE REFERÊNCIA;", "ANEXO II – MODELO DE PROPOSTA;", "ANEXO III – MINUTA DO CONTRATO;")
+    texto = _texto(_pagina("EDITAL 015/2026"), lista, _pagina("ANEXO I – TERMO DE REFERÊNCIA"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 2), (p.TERMO_DE_REFERENCIA, 3, 3)]
+
+
+def test_sumario_nao_abre_parte():
+    texto = _texto(_pagina("EDITAL 015/2026"), _pagina("SUMÁRIO", "ANEXO I – TERMO DE REFERÊNCIA"), _pagina("1. OBJETO"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 3)]
+
+
+def test_frase_do_corpo_que_comeca_por_termo_de_referencia_nao_e_titulo():
+    texto = _texto(_pagina("EDITAL 015/2026"), _pagina("Termo de Referência, que não possuam registro de sanção que impeça a", "contratação."))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 2)]
+
+
+def test_anexo_com_virgula_depois_do_numeral_e_frase():
+    texto = _texto(_pagina("EDITAL 015/2026"), _pagina("ANEXO III, integrante deste Edital, observadas as condições"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 2)]
+
+
+def test_anexo_da_minuta_com_numeral_que_ja_abriu_parte_fica_dentro_da_minuta():
+    texto = _texto(_pagina("EDITAL 015/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA"), _pagina("ANEXO IX – MINUTA DE CONTRATO"),
+                   _pagina("CLÁUSULA PRIMEIRA"), _pagina("ANEXO I", "UNIDADES COM HORÁRIO ESTENDIDO"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 1), (p.TERMO_DE_REFERENCIA, 2, 2), (p.MINUTA_DE_CONTRATO, 3, 5)]
+
+
+def test_titulo_do_mesmo_tipo_da_parte_aberta_nao_divide_estudo_tecnico():
+    paginas = [_pagina("ESTUDO TÉCNICO PRELIMINAR", "1. INTRODUÇÃO")] + [_pagina(f"{n}. SEÇÃO") for n in range(2, 6)]
+    paginas[3] = _pagina("ESTUDO TÉCNICO PRELIMINAR", "UNIDADE SOLICITANTE")
+    partes = p.separar_em_partes(_texto(*paginas))
+    assert _resumo(partes) == [(p.ESTUDO_TECNICO, 1, 5)]
+
+
+def test_anexo_chamado_termo_de_referencia_ou_estudo_tem_o_tipo_do_titulo():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO II - TERMO DE REFERÊNCIA"), _pagina("ANEXO III – ESTUDO TÉCNICO PRELIMINAR"),
+                   _pagina("ANEXO IV", "MINUTA DO CONTRATO"))
+    assert [x.tipo for x in p.separar_em_partes(texto)] == [p.EDITAL, p.TERMO_DE_REFERENCIA, p.ESTUDO_TECNICO, p.MINUTA_DE_CONTRATO]
+
+
+def test_titulo_do_anexo_na_linha_de_baixo_vira_titulo_inteiro():
+    partes = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO I", "TERMO DE REFERÊNCIA")))
+    assert partes[1].tipo == p.TERMO_DE_REFERENCIA and partes[1].titulo == "ANEXO I TERMO DE REFERÊNCIA"
+
+
+def test_primeira_pagina_sem_titulo_fica_nao_identificada_e_duvidosa_sem_adivinhar_pelo_conteudo():
+    texto = _texto(_pagina("1. OBJETO", "Contratação de empresa para fornecer uniformes, conforme edital e termo de referência"), _pagina("2. VALOR"))
+    (parte,) = p.separar_em_partes(texto)
+    assert (parte.tipo, parte.separacao, parte.titulo) == (p.NAO_IDENTIFICADA, p.DUVIDOSA, None)
+    assert "primeira página" in parte.motivo
+
+
+def test_titulo_que_se_repete_em_todas_as_paginas_e_o_titulo_do_documento():
+    paginas = [_pagina("TERMO DE REFERÊNCIA", f"{n}. SEÇÃO") for n in range(1, 6)]
+    assert _resumo(p.separar_em_partes(_texto(*paginas))) == [(p.TERMO_DE_REFERENCIA, 1, 5)]
+
+
+def test_cabecalho_com_anexo_repetido_nao_abre_uma_parte_por_pagina():
+    paginas = [_pagina("ANEXO I – PROJETO BÁSICO", f"{n}. SEÇÃO") for n in range(1, 6)]
+    paginas[3] = _pagina("ANEXO I – PROJETO BÁSICO", "15.1 ANEXO I.I - MAPA DO MUNICÍPIO")
+    assert _resumo(p.separar_em_partes(_texto(*paginas))) == [(p.TERMO_DE_REFERENCIA, 1, 5)]
+
+
+def test_titulo_abaixo_das_tres_primeiras_linhas_e_duvidoso():
+    texto = _texto(_pagina("EDITAL 1/2026"), "linha a\nlinha b\nlinha c\nlinha d\nANEXO V – DECLARAÇÃO DO PORTE\ncorpo da página com bastante texto aqui")
+    segunda = p.separar_em_partes(texto)[1]
+    assert (segunda.tipo, segunda.separacao) == (p.ANEXO, p.DUVIDOSA) and "linha 5" in segunda.motivo
+
+
+def test_tipo_que_vem_de_frase_e_duvidoso():
+    texto = _texto(_pagina("1. INTRODUÇÃO", "O presente Estudo Técnico Preliminar foi elaborado em conformidade com a Lei"), _pagina("2. NECESSIDADE"))
+    (parte,) = p.separar_em_partes(texto)
+    assert (parte.tipo, parte.separacao) == (p.ESTUDO_TECNICO, p.DUVIDOSA) and "frase" in parte.motivo
+
+
+def test_titulo_colado_ao_logotipo_pela_leitura_por_imagem_e_duvidoso():
+    texto = _texto(_pagina("EDITAL 1/2026"), "REFEITURA DE (()Transcon coNTAGEM ANEXO | - QUALIFICAÇÃO DO VISTORIADOR\n1. CONDIÇÕES com texto bastante para a página não ficar vazia")
+    segunda = p.separar_em_partes(texto)[1]
+    assert (segunda.tipo, segunda.separacao) == (p.ANEXO, p.DUVIDOSA)
+
+
+def test_numero_de_secao_antes_de_anexo_nao_e_ruido_de_leitura():
+    texto = _texto(_pagina("TERMO DE REFERÊNCIA"), _pagina("15.1 ANEXO I.I - MAPA DO MUNICÍPIO"))
+    assert _resumo(p.separar_em_partes(texto)) == [(p.TERMO_DE_REFERENCIA, 1, 2)]
+
+
+def test_pagina_sem_texto_dentro_da_parte_deixa_a_separacao_duvidosa():
+    texto = _texto(_pagina("EDITAL 1/2026"), "   ", _pagina("2. DO OBJETO"))
+    (parte,) = p.separar_em_partes(texto)
+    assert parte.separacao == p.DUVIDOSA and "sem texto" in parte.motivo
+
+
+def test_texto_longo_sem_paginas_e_duvidoso():
+    (parte,) = p.separar_em_partes("EDITAL 1/2026\n" + "palavra " * 2000)
+    assert parte.separacao == p.DUVIDOSA and "sem separação de páginas" in parte.motivo
+
+
+def test_aviso_de_dispensa_sem_o_de_e_minuta_do_edital_sao_edital_e_minuta_de_termo_de_coleta_e_anexo():
+    assert p.separar_em_partes(_texto(_pagina("AVISO DISPENSA ELETRÔNICA N.º 038/2025")))[0].tipo == p.EDITAL
+    assert p.separar_em_partes(_texto(_pagina("MINUTA DO EDITAL DE LICITAÇÃO NÚMERO 147/2025")))[0].tipo == p.EDITAL
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO XI Minuta De Termo De Coleta"))
+    assert p.separar_em_partes(texto)[1].tipo == p.ANEXO
+
+
+def test_titulo_sem_acento_e_em_minuscula_tambem_vale():
+    texto = _texto(_pagina("edital 1/2026"), _pagina("Anexo II - Termo de Referencia"))
+    assert [x.tipo for x in p.separar_em_partes(texto)] == [p.EDITAL, p.TERMO_DE_REFERENCIA]
+
+
+def test_texto_vazio_nao_tem_partes_e_o_ff_final_nao_vira_pagina():
+    assert p.separar_em_partes("") == [] and p.separar_em_partes("  \f ") == []
+    assert len(p.paginas_do_texto("a\fb\f")) == 2
+
+
+def test_texto_da_parte_devolve_so_as_paginas_dela_separadas_por_ff():
+    texto = _texto(_pagina("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA", "AAA"), _pagina("BBB"), _pagina("ANEXO II – PROPOSTA"))
+    termo = p.separar_em_partes(texto)[1]
+    recorte = p.texto_da_parte(texto, termo)
+    assert recorte.count("\f") == 1 and "AAA" in recorte and "BBB" in recorte and "PROPOSTA" not in recorte
+
+
+def test_parte_vira_dicionario_com_os_campos_do_pedido():
+    parte = p.separar_em_partes(_texto(_pagina("EDITAL 1/2026")))[0].como_dicionario()
+    assert set(parte) == {"tipo", "pagina_inicial", "pagina_final", "titulo", "separacao", "motivo"} and parte["tipo"] in p.TIPOS
+
+
+def test_script_le_o_nome_do_arquivo_do_portal_e_recusa_o_que_nao_e_pdf(tmp_path):
+    achou = script.NOME.search("https:__pncp.gov.br_api_pncp_v1_orgaos_08435854000102_compras_2025_11_arquivos_5.bin")
+    assert achou.groups() == ("08435854000102", "2025", "11", "5")
+    zip_ = tmp_path / "a.bin"
+    zip_.write_bytes(b"PK\x03\x04qualquer coisa")
+    assert script.texto_do_arquivo(zip_, False, None) is None
+
+
+# ---------- a comparação com a separação feita à mão (cópia local de Contagem) ----------
+
+PASTA_REAL = Path.home() / "Desktop/bring_data/leitura_do_piloto_2026-12-18/arquivos_baixados"
+COPIA_REAL = pytest.mark.skipif(not PASTA_REAL.exists() or not shutil.which("pdftotext"), reason="a cópia local da leitura de Contagem, ou o pdftotext, não está nesta máquina")
+CNPJ_PREFEITURA, CNPJ_TRANSCON = "18715508000131", "08435854000102"
+# (cnpj, ano, número da compra, sequencial do arquivo) -> partes lidas à mão ANTES de rodar o código: (tipo, página inicial, página final)
+A_MAO = {
+    (CNPJ_PREFEITURA, 2026, 37, 1): [("edital", 1, 30), ("termo_de_referencia", 31, 57), ("anexo", 58, 59), ("anexo", 60, 60), ("anexo", 61, 61),
+                                     ("anexo", 62, 62), ("anexo", 63, 63), ("anexo", 64, 64), ("anexo", 65, 65), ("minuta_de_contrato", 66, 83)],
+    (CNPJ_PREFEITURA, 2026, 99, 1): [("edital", 1, 34), ("termo_de_referencia", 35, 35), ("anexo", 36, 36), ("minuta_de_contrato", 37, 46),
+                                     ("anexo", 47, 47), ("anexo", 48, 48), ("anexo", 49, 49)],
+    (CNPJ_TRANSCON, 2025, 11, 5): [("edital", 1, 18), ("anexo", 19, 20), ("termo_de_referencia", 21, 21), ("anexo", 22, 22), ("minuta_de_contrato", 23, 33)],
+    (CNPJ_PREFEITURA, 2026, 149, 2): [("termo_de_referencia", 1, 117)],
+    (CNPJ_PREFEITURA, 2026, 54, 7): [("termo_de_referencia", 1, 18)],
+    (CNPJ_PREFEITURA, 2026, 132, 8): [("estudo_tecnico", 1, 33)],
+    (CNPJ_PREFEITURA, 2026, 16, 1): [("edital", 1, 13), ("anexo", 14, 16), ("termo_de_referencia", 17, 38), ("anexo", 39, 40), ("anexo", 41, 41),
+                                     ("anexo", 42, 42), ("minuta_de_contrato", 43, 52)],
+    (CNPJ_PREFEITURA, 2026, 166, 1): [("nao_identificada", 1, 1)],
+}
+
+
+def _arquivo(cnpj, ano, numero, sequencial):
+    return PASTA_REAL / f"https:__pncp.gov.br_api_pncp_v1_orgaos_{cnpj}_compras_{ano}_{numero}_arquivos_{sequencial}.bin"
+
+
+@COPIA_REAL
+@pytest.mark.parametrize("chave", sorted(A_MAO))
+def test_separacao_igual_a_feita_a_mao_nos_pdfs_com_texto(chave):
+    texto = script.texto_do_arquivo(_arquivo(*chave), False, None)
+    assert _resumo(p.separar_em_partes(texto)) == [tuple(x) for x in A_MAO[chave]]
+
+
+@COPIA_REAL
+def test_no_edital_com_verificacao_de_assinaturas_a_folha_final_fica_na_ultima_parte():
+    """Limite conhecido: a folha "VERIFICAÇÃO DAS ASSINATURAS" não tem título de parte, e o código a mantém na parte anterior (a mão separa)."""
+    texto = script.texto_do_arquivo(_arquivo(CNPJ_PREFEITURA, 2026, 100, 1), False, None)
+    assert _resumo(p.separar_em_partes(texto))[-1] == (p.ANEXO, 38, 39)

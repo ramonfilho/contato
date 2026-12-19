@@ -1,0 +1,133 @@
+"""Separa em partes os PDFs baixados das compras de Contagem e conta o resultado (item 0.1.3 do fluxo da compra, 19/12/2026).
+
+Entrada: a pasta da cópia local da leitura (arquivos_baixados/ e carga_documentos_para_a_nuvem.jsonl, de
+~/Desktop/bring_data/leitura_do_piloto_2026-12-18). A pasta só é lida, nunca gravada. Nenhum dado vai para a nuvem e nenhum modelo é chamado.
+O que acontece: cada PDF vira texto página a página, pelo pdftotext do Mac (a pdfminer do leitor, contato/referencia_ao_plano.py, devolve
+"(cid:12)" no lugar das letras em 7 dos 327 PDFs de Contagem e recusa outros 6, medido em 19/12/2026, e é só o plano B quando o pdftotext não existe). A página sem texto
+é lida por imagem com o tesseract e o pdftoppm do próprio Mac (--ocr), e o resultado fica na pasta --cache-ocr, para não ler de novo.
+Depois o texto passa por contato/partes_do_documento_da_compra.py. Arquivo que não é PDF (zip, rar, doc) sai sem partes, com o formato.
+Saída: um JSON por linha em --saida (arquivo, compra, tipo no portal, páginas e as partes) e, no terminal, a contagem por tipo.
+
+Uso: ~/.venvs/contato/bin/python scripts/separa_partes_dos_pdfs.py --saida partes.jsonl [--ocr --cache-ocr DIR] [--so TEXTO]
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from contato import partes_do_documento_da_compra as partes
+from contato import referencia_ao_plano as leitura
+
+PASTA = Path.home() / "Desktop/bring_data/leitura_do_piloto_2026-12-18"
+NOME = re.compile(r"orgaos_(\d+)_compras_(\d+)_(\d+)_arquivos_(\d+)\.bin$")
+
+
+def ler_por_imagem(pdf: Path, pagina: int, cache: Path | None) -> str:
+    """O texto de uma página pelo tesseract (português, páginas inteiras). Vazio se o programa não existe ou falha."""
+    guardado = cache / f"{pdf.name}.pagina{pagina}.txt" if cache else None
+    if guardado and guardado.exists():
+        return guardado.read_text(encoding="utf-8", errors="replace")
+    if not (shutil.which("pdftoppm") and shutil.which("tesseract")):
+        return ""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "p"
+        subprocess.run(["pdftoppm", "-r", "200", "-gray", "-f", str(pagina), "-l", str(pagina), "-png", str(pdf), str(base)],
+                       capture_output=True, timeout=120, check=False)
+        imagens = sorted(Path(tmp).glob("p*.png"))
+        if not imagens:
+            return ""
+        feito = subprocess.run(["tesseract", str(imagens[0]), "-", "-l", "por", "--psm", "3"], capture_output=True, timeout=300,
+                               check=False, env={"OMP_THREAD_LIMIT": "1", "PATH": "/usr/bin:/bin:/opt/homebrew/bin"})
+    texto = feito.stdout.decode("utf-8", errors="replace")
+    if guardado:
+        guardado.parent.mkdir(parents=True, exist_ok=True)
+        guardado.write_text(texto, encoding="utf-8")
+    return texto
+
+
+def _texto_pelo_pdftotext(caminho: Path) -> str | None:
+    if not shutil.which("pdftotext"):
+        return None
+    feito = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", str(caminho), "-"], capture_output=True, timeout=300, check=False)
+    return feito.stdout.decode("utf-8", errors="replace") if feito.returncode == 0 else None
+
+
+def texto_do_arquivo(caminho: Path, ocr: bool, cache: Path | None) -> str | None:
+    """O texto do PDF com \\f entre as páginas, ou None quando o arquivo não é PDF."""
+    corpo = caminho.read_bytes()
+    if corpo[:4] != b"%PDF":
+        return None
+    texto = _texto_pelo_pdftotext(caminho)
+    paginas = partes.paginas_do_texto(texto if texto is not None else leitura.texto_do_pdf(corpo))
+    if ocr:
+        for i, pagina in enumerate(paginas):
+            if len("".join(pagina.split())) < partes.CARACTERES_DE_PAGINA_SEM_TEXTO:
+                paginas[i] = ler_por_imagem(caminho, i + 1, cache)
+    return "\f".join(paginas)
+
+
+def metadados(pasta: Path) -> dict[tuple[str, int], dict]:
+    achados = {}
+    for linha in (pasta / "carga_documentos_para_a_nuvem.jsonl").read_text(encoding="utf-8").splitlines():
+        compra = json.loads(linha)
+        for arquivo in compra["arquivos"]:
+            achados[(compra["chave_compra"], arquivo["sequencial_documento"])] = arquivo
+    return achados
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--pasta", type=Path, default=PASTA)
+    ap.add_argument("--saida", type=Path, required=True)
+    ap.add_argument("--ocr", action="store_true", help="lê por imagem (tesseract do Mac) a página sem texto")
+    ap.add_argument("--cache-ocr", type=Path, default=None)
+    ap.add_argument("--so", default="", help="só os arquivos cujo nome contém este texto")
+    args = ap.parse_args()
+    conhecidos = metadados(args.pasta)
+    saida = []
+    for caminho in sorted((args.pasta / "arquivos_baixados").iterdir()):
+        if args.so not in caminho.name:
+            continue
+        achou = NOME.search(caminho.name)
+        if not achou:
+            continue
+        cnpj, ano, numero, sequencial = achou.groups()
+        chave = f"{cnpj}-1-{int(numero):06d}/{ano}"
+        portal = conhecidos.get((chave, int(sequencial)), {})
+        linha = {"arquivo": caminho.name, "chave_compra": chave, "sequencial_documento": int(sequencial),
+                 "tipo_no_portal": portal.get("tipo_nome"), "titulo_no_portal": portal.get("titulo")}
+        try:
+            texto = texto_do_arquivo(caminho, args.ocr, args.cache_ocr)
+        except leitura.ArquivoIlegivel as erro:
+            linha.update(paginas=None, partes=[], formato="pdf_ilegivel", motivo=str(erro))
+            saida.append(linha)
+            continue
+        if texto is None:
+            linha.update(paginas=None, partes=[], formato="nao_e_pdf")
+        else:
+            achadas = partes.separar_em_partes(texto)
+            linha.update(paginas=len(partes.paginas_do_texto(texto)), formato="pdf", partes=[p.como_dicionario() for p in achadas])
+        saida.append(linha)
+    args.saida.write_text("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in saida), encoding="utf-8")
+    por_tipo = collections.Counter(p["tipo"] for l in saida for p in l["partes"])
+    por_separacao = collections.Counter(p["separacao"] for l in saida for p in l["partes"])
+    print(f"{len(saida)} arquivos, {sum(1 for l in saida if l['formato'] == 'pdf')} PDFs, {sum(len(l['partes']) for l in saida)} partes")
+    for tipo in partes.TIPOS:
+        print(f"  {tipo}: {por_tipo.get(tipo, 0)}")
+    print(f"  segura: {por_separacao.get('segura', 0)}, duvidosa: {por_separacao.get('duvidosa', 0)}")
+    print(f"  sem partes porque não é PDF: {sum(1 for l in saida if l['formato'] == 'nao_e_pdf')}, "
+          f"porque o PDF não abriu: {sum(1 for l in saida if l['formato'] == 'pdf_ilegivel')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
