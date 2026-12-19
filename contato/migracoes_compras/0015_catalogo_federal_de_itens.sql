@@ -1,7 +1,6 @@
--- Migração 0016 do banco do piloto de compras de Contagem (19/12/2026): o catálogo federal de materiais (CATMAT) e de serviços (CATSER)
+-- Migração 0015 do banco do piloto de compras de Contagem (19/12/2026): o catálogo federal de materiais (CATMAT) e de serviços (CATSER)
 -- dentro do sistema (item 0.1.1 do passo 0, etapa 1).
--- NÚMERO: 0016 por ordem de quem coordena. As 0013, 0014 e 0015 estão reservadas a outras PRs e ainda não estão na main, então a numeração
--- da pasta só fecha (o db.listar_migracoes recusa salto) depois que as três entrarem.
+-- NÚMERO: 0015, o próximo livre na main depois da 0014 (processo da compra, PR 188).
 --
 -- Critério do Ramon, 19/12/2026 às 09:53:56: "começar pela lista do governo federal e manter como pendência na implementação do teste os
 -- códigos do Sigma". Os códigos do Sigma (o sistema da prefeitura) não entram aqui.

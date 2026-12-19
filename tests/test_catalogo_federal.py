@@ -5,7 +5,6 @@ status). O banco é o Postgres de teste, com as migrações da pasta do piloto. 
 serviços) foi medida à parte, e a medida está na descrição da PR."""
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -33,17 +32,9 @@ SERVICOS = (
 
 
 @pytest.fixture
-def migracoes(tmp_path):
-    """A pasta do piloto com um arquivo vazio em cada número que ainda não está na main (as migrações reservadas a outras PRs)."""
-    pasta = tmp_path / "migracoes_compras"
-    pasta.mkdir()
-    numeros = {int(arquivo.name[:4]): arquivo for arquivo in PASTA_PILOTO.glob("*.sql")}
-    for n in range(1, max(numeros) + 1):
-        if n in numeros:
-            shutil.copy(numeros[n], pasta / numeros[n].name)
-        else:
-            (pasta / f"{n:04d}_reservada.sql").write_text("SELECT 1;\n", encoding="utf-8")
-    return pasta
+def migracoes():
+    """A pasta do piloto como está: a numeração é seguida (0001 a 0015), sem arquivo reservado."""
+    return PASTA_PILOTO
 
 
 @pytest.fixture

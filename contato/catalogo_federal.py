@@ -5,7 +5,7 @@ códigos do Sigma". Quem usa: o pedido da secretaria (passo 2.1) e a pesquisa de
 
 Entrada: o materiais.csv e o servicos.csv dos dados abertos do Compras.gov.br (colunas codigo, descricao, grupo, classe, status, e pdm só
 nos materiais; grupo, classe e pdm vêm como "59 COMPONENTES ..." e o código é o número antes do primeiro espaço). Dado de terceiros: é lido
-como texto, nunca como instrução. A conexão do banco do piloto com a migração 0016 aplicada.
+como texto, nunca como instrução. A conexão do banco do piloto com a migração 0015 aplicada.
 O que acontece:
 1- carregar: lê o arquivo inteiro, recusa arquivo sem as colunas, vazio, com código repetido ou com código que não é número, grava o
    arquivo numa tabela temporária e, numa transação só, insere o item novo, atualiza o item cujo conteúdo mudou e deixa como está o que
@@ -40,7 +40,7 @@ COLUNAS_DO_ARQUIVO = {
     "material": ("codigo", "descricao", "grupo", "classe", "pdm", "status"),
     "servico": ("codigo", "descricao", "grupo", "classe", "status"),
 }
-# As mesmas listas da coluna busca da migração 0016: a consulta passa pelo mesmo translate, e por isso acha o que a coluna guardou.
+# As mesmas listas da coluna busca da migração 0015: a consulta passa pelo mesmo translate, e por isso acha o que a coluna guardou.
 ACENTOS = "áàâãäéèêëíìîïóòôõöúùûüçñ"
 SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
 LIMITE_PADRAO = 20
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     pai = argparse.ArgumentParser(prog="python -m contato.catalogo_federal")
     sub = pai.add_subparsers(dest="comando", required=True)
     c = sub.add_parser("carregar", help="carrega os dois arquivos do catálogo")
-    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0016 aplicada")
+    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0015 aplicada")
     c.add_argument("materiais")
     c.add_argument("servicos")
     b = sub.add_parser("buscar", help="busca por código ou por palavras")
