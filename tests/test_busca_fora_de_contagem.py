@@ -147,8 +147,11 @@ def test_semelhanca_e_as_palavras_da_mais_rara_para_a_mais_comum(con):
     r = compras_banco.executar(con, "compra_de_fora.semelhanca", {"objeto": "Aquisição de café torrado e piscina", "candidatas": [
         {"chave_compra": "a", "objeto": "compra de piscina e cafe torrado", "cnpj_orgao": OUTRO},
         {"chave_compra": "b", "objeto": "limpeza", "cnpj_orgao": MUNICIPIO}]})
-    palavras = [p["palavra"] for p in r["palavras_do_pedido"]]
-    assert palavras.index("piscina") < palavras.index("aquisição")
+    pesos = {p["palavra"]: p["peso"] for p in r["palavras_do_pedido"]}
+    assert pesos["piscina"] > 0 and pesos["piscina"] >= max(pesos.values()) - 1e-9    # a palavra que nenhum documento de Contagem tem pesa o máximo
+    ordem = [p["palavra"] for p in r["palavras_do_pedido"]]
+    assert ordem[0] == "piscina" or pesos[ordem[0]] == pesos["piscina"]
+    assert all(pesos[a] >= pesos[b] for a, b in zip(ordem, ordem[1:]))
     a, b = r["candidatas"]
     assert a["semelhanca"] > b["semelhanca"] and a["de_contagem"] is False and b["de_contagem"] is True
 

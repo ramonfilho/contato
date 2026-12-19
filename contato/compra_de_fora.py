@@ -23,7 +23,7 @@ import re
 from typing import Any
 
 from contato import base_de_leitura, db
-from contato.base_de_leitura import cobertura, palavras, pesos
+from contato.base_de_leitura import cobertura, palavras
 
 ESFERAS = ("municipal", "estadual", "federal", "distrital")
 MAXIMO_DE_CANDIDATAS = 200
@@ -107,13 +107,16 @@ def semelhanca(con: db.Conexao, *, objeto: str, candidatas: list[dict[str, Any]]
     if not isinstance(candidatas, list) or len(candidatas) > MAXIMO_DE_CANDIDATAS or not all(
             isinstance(c, dict) and set(c) == {"chave_compra", "objeto", "cnpj_orgao"} and isinstance(c["objeto"], str) for c in candidatas):
         raise EntradaInvalida(f"candidatas tem de ser uma lista de ate {MAXIMO_DE_CANDIDATAS} com chave_compra, objeto e cnpj_orgao")
+    # O mesmo pedido e o mesmo peso da base de leitura (palavras do objeto sem endereço e sem algarismo, peso pela raridade nos documentos
+    # de Contagem), para escolher as palavras mandadas ao portal e para medir a semelhança das candidatas.
+    pedido = base_de_leitura.palavras_do_pedido(con, objeto)
     de_contagem = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
-    peso = pesos(c["palavras"] for c in de_contagem)
-    surface = list(dict.fromkeys(m.lower() for m in PALAVRA_DA_BUSCA.findall(objeto)))
-    (pedido,) = palavras(con, [objeto])
+    peso, _ = base_de_leitura.peso_do_pedido(con, pedido, de_contagem)
+    surface = list(dict.fromkeys(m.lower() for m in PALAVRA_DA_BUSCA.findall(base_de_leitura.sem_endereco(objeto))))
     por_palavra = palavras(con, surface)
     ranque = []
     for ordem, (p, radicais) in enumerate(zip(surface, por_palavra, strict=True)):
+        radicais = radicais.intersection(pedido)
         if radicais:
             ranque.append((-max(peso(r) for r in radicais), ordem, p))
     ranque.sort()
