@@ -1,4 +1,5 @@
-"""Junta termos avulsos, termos embutidos em edital, estudos, editais e avisos numa lista só, com as seções de cada um.
+"""Junta termos avulsos, termos embutidos em edital, estudos, editais, avisos, termos de ratificação e autorizações de
+contratação direta numa lista só, com as seções de cada um.
 
 O termo embutido entra quando a parte do edital tem 8 seções ou mais, começa na seção 1, 2 ou 3, e não é da mesma
 compra de um termo de reserva.
@@ -7,7 +8,7 @@ compra de um termo de reserva.
 from pathlib import Path
 
 from scripts.modelo_de_documento.partes import partes
-from scripts.modelo_de_documento.segmenta import secoes, secs
+from scripts.modelo_de_documento.segmenta import rotulos, secoes, secs
 
 
 def monta(docs, txt):
@@ -51,6 +52,9 @@ def monta(docs, txt):
         t = Path(txt) / f"{d['id']}.txt"
         if d["tipo"] in ("tr", "etp"):
             L, s = secoes(t.read_text())
+            por(d, d["tipo"], "avulso", L, s)
+        elif d["tipo"] in ("ratificacao", "autorizacao"):
+            L, s = rotulos(t.read_text())
             por(d, d["tipo"], "avulso", L, s)
         elif d["tipo"] in ("edital", "aviso"):
             L, P = partes(t.read_text())

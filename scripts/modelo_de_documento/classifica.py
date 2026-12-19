@@ -14,10 +14,12 @@ def tipo(t):
     ini = "\n".join(L[:25])
     if len(L) < 3:
         cab = ini = sa(t)[:1500]
-    if (
-        re.search(r"ATO DE AUTORIZACAO|AUTORIZACAO DA AUTORIDADE COMPETENTE|RATIFICA|PARECER TECNICO|EXTRATO D", ini)
-        and len(t) < 12000
-    ):
+    m = re.search(r"ATO DE AUTORIZACAO|AUTORIZACAO DA AUTORIDADE COMPETENTE|RATIFICA|PARECER TECNICO|EXTRATO D", ini)
+    if m and len(t) < 12000:
+        if m[0] == "RATIFICA":
+            return "ratificacao"
+        if m[0].startswith(("ATO DE", "AUTORIZACAO DA")):
+            return "autorizacao"
         return "outro"
     if re.search(r"^ERRATA|\nERRATA (N|AO|EDITAL)", ini):
         return "errata"

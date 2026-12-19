@@ -16,7 +16,8 @@ CREATE TABLE modelo_de_documento (
     prefeitura TEXT NOT NULL CHECK (prefeitura ~ '^[a-z][a-z0-9-]{1,59}$'),  -- o slug da tabela prefeitura
     modelo TEXT NOT NULL CHECK (modelo ~ '^[a-z][a-z0-9_]{2,79}$'),
     tipo TEXT NOT NULL CHECK (tipo IN ('termo_de_referencia', 'estudo_tecnico_preliminar', 'edital',
-                                       'aviso_de_dispensa_eletronica')),
+                                       'aviso_de_dispensa_eletronica', 'termo_de_ratificacao',
+                                       'autorizacao_de_contratacao_direta')),
     nome TEXT NOT NULL,                          -- como a estrutura é chamada, em uma frase
     documentos INTEGER NOT NULL CHECK (documentos >= 2),  -- quantos documentos publicados seguem a estrutura
     conteudo JSONB NOT NULL,                     -- secretarias, modalidades, abertura, títulos raros e os documentos de origem

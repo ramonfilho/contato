@@ -1,20 +1,17 @@
-"""Junta as estruturas, tira dado pessoal e frase que coincide com a AGU, e grava o arquivo de dados.
+"""Junta as estruturas, tira dado pessoal e grava o arquivo de dados.
 
-O texto dos modelos da AGU é lido só para saber quais frases de Contagem coincidem com ele, e nenhuma palavra da AGU
-entra no arquivo. A lista de nomes de servidor vem de um arquivo fora do git (argumento --nomes do montar.py).
+A lista de nomes de servidor vem de um arquivo fora do git (argumento --nomes do montar.py). Até 19/12/2026 a frase de
+Contagem que coincidia com os modelos da AGU ficava fora, e desde a decisão do Ramon desse dia ("Decisão 19- SIM") ela
+fica no modelo, porque o texto é da prefeitura.
 """
 
-import glob
-import html
 import json
 import re
-import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from scripts.modelo_de_documento import modelo as M
 from scripts.modelo_de_documento.estruturas import _R as REVISADO, estruturas
-from scripts.modelo_de_documento.itens import fichas, chave
 from scripts.modelo_de_documento.segmenta import sa
 
 CAMPOS = [
@@ -77,32 +74,6 @@ SO_ASSINA = {"data_da_assinatura", "cargo_do_servidor", "nome_e_matricula_do_ser
 EXATO = REVISADO["erro_de_digitacao_no_titulo"]["trocas"]
 
 
-def agu(pasta):
-    """Sequências de 5 palavras dos modelos da AGU (os .docx da pasta), só para comparar."""
-    G = set()
-    for f in sorted(glob.glob(str(Path(pasta) / "*.docx"))):
-        x = zipfile.ZipFile(f).read("word/document.xml").decode("utf8")
-        for p in re.findall(r"<w:p[ >].*?</w:p>", x, re.S):
-            t = html.unescape("".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", p)))
-            k = chave(fichas(t))
-            G.update(zip(*[k[i:] for i in range(5)]))
-            if 3 < len(k) < 5:
-                G.add(k)
-    return G
-
-
-def lei(arquivo):
-    t = open(arquivo, encoding="latin-1").read()
-    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
-    k = chave(fichas(re.sub(r"\s+", " ", t)))
-    return set(zip(*[k[i:] for i in range(5)]))
-
-
-def parte(k, G):
-    g = list(zip(*[k[i:] for i in range(5)])) if len(k) >= 5 else [k]
-    return sum(x in G for x in g) / max(1, len(g))
-
-
 class Nomes:
     """Lista de nomes de servidor, lida de um arquivo JSON fora do git: nomes (expressões que viram {nome}, sem
     diferença de maiúscula), nome_entre_campos (expressões que viram {nome} como estão) e bloco_de_assinatura
@@ -135,7 +106,7 @@ def limpo(t, campos, nomes):
     if q:
         c.append({"tipo": "telefone"})
     t, q = re.subn(
-        r"(?i)(matr[ií]cula:?\s*(?:n[º°o.]*\s*)?)(\d[\d.\-]{3,}|\{numero\}|\{texto\}°?\s*\{numero\})",
+        r"(?i)(matr[ií]cula\s*[:\-–]?\s*(?:n[º°o.]*\s*)?)(\d[\d.\-]{3,}|\{numero\}|\{texto\}°?\s*\{numero\})",
         r"\1{matricula}",
         t,
     )
@@ -156,9 +127,18 @@ TIPO = {
     "etp": "estudo_tecnico_preliminar",
     "edital": "edital",
     "aviso": "aviso_de_dispensa_eletronica",
+    "ratificacao": "termo_de_ratificacao",
+    "autorizacao": "autorizacao_de_contratacao_direta",
 }
 NOME = REVISADO["nome_do_modelo"]["nomes"]
-ORDEM = ["termo_de_referencia", "estudo_tecnico_preliminar", "edital", "aviso_de_dispensa_eletronica"]
+ORDEM = [
+    "termo_de_referencia",
+    "estudo_tecnico_preliminar",
+    "edital",
+    "aviso_de_dispensa_eletronica",
+    "termo_de_ratificacao",
+    "autorizacao_de_contratacao_direta",
+]
 
 
 def acerta(t):
@@ -247,26 +227,20 @@ def campos_da(textos):
     return R
 
 
-def frases_de(F, A, L, cont, nomes):
+def frases_de(F, cont, nomes):
     R = []
-    fora = 0
     for f in F:
         z = limpo(f["texto"], f["campos"], nomes)
         if z is None:
             cont["bloco de assinatura"] += 1
             continue
         t, c = z
-        k = chave(fichas(re.sub(r"\{\w+\}", "", t)))
         cont["frases"] += 1
-        if len(k) >= 5 and parte(k, A) >= 0.6 and parte(k, L) < 0.6:
-            fora += 1
-            cont["agu"] += 1
-            continue
         e = {"texto": t, "documentos": f["documentos"]}
         if c:
             e["campos"] = c
         R.append(e)
-    return R, fora
+    return R
 
 
 def por(D, tem, chv):
@@ -295,15 +269,13 @@ REGRAS = {
     "secao": "A seção entra no modelo quando aparece em 10% ou mais dos documentos da estrutura, e em pelo menos 2. O resto fica em titulos_raros.",
     "frase": "A frase entra quando aparece em metade ou mais dos documentos que têm a seção, e em pelo menos 3. O que muda de um documento para outro vira campo entre chaves.",
     "campo": "O campo entra quando aparece em metade ou mais dos documentos que têm a seção, em pelo menos 2, e muda de um documento para outro. O critério de julgamento, o índice de reajuste e a plataforma entram sempre, com os valores vistos.",
-    "fora": "Nome, matrícula, CPF, e-mail e telefone viram campo. Frase que coincide com os modelos da AGU e não é texto da Lei 14.133 fica fora, e a seção guarda só a quantidade.",
+    "fora": "Nome, matrícula, CPF, e-mail e telefone viram campo, e a frase de bloco de assinatura fica fora.",
 }
 
 
-def escreve(R, todos, DOC, pasta_agu, arquivo_lei, nomes, versao):
+def escreve(R, todos, DOC, nomes, versao):
     """R: {estrutura: resultado de modelo.monta}. todos: a lista do secoes.json. DOC: {id: documento do docs.json}.
     Devolve o dicionário do arquivo de dados e a contagem de frases."""
-    A = agu(pasta_agu)
-    L = lei(arquivo_lei)
     cont = Counter()
     mod = []
     for e in sorted(R, key=lambda e: (ORDEM.index(TIPO[R[e]["tipo"]]), -R[e]["documentos"], e)):
@@ -316,7 +288,7 @@ def escreve(R, todos, DOC, pasta_agu, arquivo_lei, nomes, versao):
                 lit[l[0]][l[1]] += 1
         secs = []
         for o, s in enumerate(r["secoes"], 1):
-            F, fora = frases_de([] if s["chave"] in ASSINA else s["frases"], A, L, cont, nomes)
+            F = frases_de([] if s["chave"] in ASSINA else s["frases"], cont, nomes)
             g = defaultdict(Counter)
             for t, q in lit[s["chave"]].items():
                 g[M.norma(t)][t] += q
@@ -337,13 +309,8 @@ def escreve(R, todos, DOC, pasta_agu, arquivo_lei, nomes, versao):
                     x[nome] = z
             x["frases"] = F
             x["campos"] = cs
-            if fora:
-                x["frases_fora_por_coincidir_com_a_agu"] = fora
             secs.append(x)
-        AF, af = frases_de(r["abertura"]["frases"], A, L, cont, nomes)
-        ab = {"documentos": r["abertura"]["documentos"], "frases": AF}
-        if af:
-            ab["frases_fora_por_coincidir_com_a_agu"] = af
+        ab = {"documentos": r["abertura"]["documentos"], "frases": frases_de(r["abertura"]["frases"], cont, nomes)}
         mod.append(
             {
                 "id": e,

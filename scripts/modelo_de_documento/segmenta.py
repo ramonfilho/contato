@@ -169,3 +169,33 @@ def secs(L, a=0, b=None):
 def secoes(txt):
     L = limpa(txt)
     return L, secs(L)
+
+
+ROTULO = re.compile(r"^\s*([A-ZÀ-Ý][A-Za-zÀ-ÿ ºª./]{1,40}?)\s*:\s*(.*)$")
+CARIMBO = re.compile(r"^\s*(\d{6,}|\d{4,}(\s|$)|\d{4}\.\d{2}\.\d{2})")
+
+
+def rotulos(txt):
+    """Seções do termo de ratificação e da autorização de contratação direta, que não são numeradas: cada uma começa
+    num rótulo no começo da linha, seguido de dois-pontos (Objeto:, Dotação Orçamentária:, Despacho:). O rótulo tem até
+    5 palavras, sem número. O carimbo da assinatura digital (o nome seguido do CPF, inteiro ou partido em pedaços de 4
+    ou mais algarismos, e Dados: seguido da data) não é rótulo. O texto que veio numa linha só é quebrado antes de cada
+    rótulo em maiúsculas."""
+    if txt.count("\n") < 3:
+        txt = re.sub(r"\s+(?=[A-ZÀ-Ý][A-ZÀ-Ý ]{2,40}:)", "\n", txt)
+    M = []
+    for p, l in limpa(txt):
+        m = ROTULO.match(l)
+        if m and len(m[1].split()) <= 5 and not re.search(r"\d|\s{3,}", m[1]) and not CARIMBO.match(m[2]):
+            M.append((p, m[1].strip() + ":", True))
+            if m[2].strip():
+                M.append((p, m[2].rstrip(), False))
+        else:
+            M.append((p, l, False))
+    L = [(p, l) for p, l, _ in M]
+    ini = [i for i, x in enumerate(M) if x[2]]
+    out = []
+    for k, i in enumerate(ini):
+        f = ini[k + 1] if k + 1 < len(ini) else len(M)
+        out.append(dict(n=k + 1, titulo=M[i][1], pagina=M[i][0], ini=i, fim=f, corpo_ini=i + 1, nota=0))
+    return L, out

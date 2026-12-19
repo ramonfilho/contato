@@ -25,12 +25,28 @@
   }
  },
  "tipo_corrigido": {
-  "motivo": "A regra de tipo errou nestes três. O 73 é termo de autorização de adesão a uma ata do ICISMEP, o 24 é edital do próprio ICISMEP (consórcio de municípios, fora de Contagem), e o mapa de riscos de obra não é estudo técnico.",
+  "motivo": "A regra de tipo errou nestes. O 73 é termo de autorização de adesão a uma ata do ICISMEP, o 24 é edital do próprio ICISMEP (consórcio de municípios, fora de Contagem), e o mapa de riscos de obra não é estudo técnico. Na partida de 376 textos: o 139-1 é termo de referência (o PNCP o publicou como edital e a regra o leu como estudo), o 260-2025-2 é parecer da Procuradoria, o 261-2025-3 é ordem de serviço, o 2-2026-10 é decisão de recurso e o 91-2026-4 e o 91-2026-5 são atas da sessão da dispensa.",
   "documentos": {
    "mod-MAPA_DE_RISCOS_INFRA_pdf_": "riscos",
    "pncp-187-73-2026-1": "outro",
-   "pncp-187-24-2026-1": "fora"
+   "pncp-187-24-2026-1": "fora",
+   "pncp-187-139-2026-1": "tr",
+   "pncp-187-260-2025-2": "outro",
+   "pncp-187-261-2025-3": "outro",
+   "pncp-187-2-2026-10": "outro",
+   "pncp-187-91-2026-4": "ata",
+   "pncp-187-91-2026-5": "ata"
   }
+ },
+ "reserva_da_prova": {
+  "motivo": "Os 5 termos guardados para a prova. Foram sorteados em 19/12/2026 com a semente 20261219 entre os termos únicos da primeira partida (os 320 textos do piloto) que o leitura_modelos.json não trazia. A lista fica escrita aqui para a prova continuar com os mesmos 5 quando a partida muda, como pediu a coordenação em 19/12/2026.",
+  "documentos": [
+   "pncp-187-148-2026-1",
+   "pncp-187-214-2026-10",
+   "pncp-187-223-2025-1",
+   "pncp-187-39-2026-1",
+   "pncp-187-94-2026-2"
+  ]
  },
  "secretaria_corrigida": {
   "motivo": "A regra não achou a secretaria no começo destes documentos. A leitura deles mostrou a TransCon no primeiro e a Saúde nos outros dez.",
@@ -426,7 +442,7 @@
   ]
  },
  "estrutura_por_documento": {
-  "motivo": "Estrutura de cada documento, na ordem em que o modelo os lê (a ordem muda o desempate das frases). O agrupamento por títulos parecidos (grupos.py, corte 0,45) propôs os grupos, e o nome de cada grupo foi dado olhando os documentos dele. Estrutura nula é estrutura própria, que fica fora dos modelos. A chave é tipo/id/origem.",
+  "motivo": "Estrutura de cada documento, na ordem em que o modelo os lê (a ordem muda o desempate das frases). O agrupamento por títulos parecidos (grupos.py, corte 0,45) propôs os grupos, e o nome de cada grupo foi dado olhando os documentos dele. Estrutura nula é estrutura própria, que fica fora dos modelos. A chave é tipo/id/origem. Os documentos que a partida de 376 textos trouxe (19/12/2026) entram no fim da lista, na mesma regra: o grupo proposto com documento já revisado dá a estrutura dele, e o documento da FUNEC, da TransCon e das secretarias segue a estrutura do órgão, como antes.",
   "documentos": [
    [
     "tr/pncp-187-222-2025-1/embutido",
@@ -1515,6 +1531,414 @@
    [
     "aviso/pncp-187-53-2026-1/avulso",
     "aviso_licitacao_dispensa_eletronica"
+   ],
+   [
+    "tr/pncp-084-10-2026-2/avulso",
+    "termo_transcon"
+   ],
+   [
+    "tr/pncp-084-6-2026-3/avulso",
+    null
+   ],
+   [
+    "tr/pncp-166-1-2026-1/avulso",
+    null
+   ],
+   [
+    "tr/pncp-166-11-2026-1/embutido",
+    "termo_formato_da_lei"
+   ],
+   [
+    "tr/pncp-166-3-2026-1/embutido",
+    "termo_funec"
+   ],
+   [
+    "tr/pncp-166-4-2026-1/embutido",
+    "termo_funec"
+   ],
+   [
+    "tr/pncp-166-5-2026-1/embutido",
+    "termo_funec"
+   ],
+   [
+    "tr/pncp-166-6-2026-1/embutido",
+    "termo_funec"
+   ],
+   [
+    "tr/pncp-166-7-2026-1/embutido",
+    "termo_funec"
+   ],
+   [
+    "tr/pncp-166-9-2026-1/embutido",
+    "termo_funec"
+   ],
+   [
+    "tr/pncp-187-139-2026-1/avulso",
+    "termo_saude"
+   ],
+   [
+    "tr/pncp-187-260-2025-1/avulso",
+    "termo_saude_simplificado"
+   ],
+   [
+    "tr/pncp-187-261-2025-1/avulso",
+    null
+   ],
+   [
+    "tr/pncp-187-262-2025-2/avulso",
+    null
+   ],
+   [
+    "tr/pncp-187-292-2024-1/avulso",
+    "termo_saude"
+   ],
+   [
+    "tr/pncp-187-43-2026-2/avulso",
+    "termo_obras_e_engenharia"
+   ],
+   [
+    "etp/pncp-187-139-2026-2/avulso",
+    "estudo_saude"
+   ],
+   [
+    "etp/pncp-187-149-2026-6/avulso",
+    null
+   ],
+   [
+    "etp/pncp-187-164-2026-3/avulso",
+    "estudo_obras_e_engenharia"
+   ],
+   [
+    "etp/pncp-187-236-2025-5/avulso",
+    "estudo_saude"
+   ],
+   [
+    "etp/pncp-187-250-2025-4/avulso",
+    "estudo_saude"
+   ],
+   [
+    "edital/pncp-084-6-2026-1/avulso",
+    "edital_transcon_pregao_e_concorrencia"
+   ],
+   [
+    "edital/pncp-166-2-2026-1/avulso",
+    "edital_funec_pregao"
+   ],
+   [
+    "edital/pncp-166-6-2026-1/avulso",
+    null
+   ],
+   [
+    "edital/pncp-166-7-2026-1/avulso",
+    "edital_funec_pregao"
+   ],
+   [
+    "edital/pncp-166-9-2026-1/avulso",
+    "edital_funec_pregao"
+   ],
+   [
+    "edital/pncp-187-110-2026-1/avulso",
+    "edital_transcon_chamamento"
+   ],
+   [
+    "aviso/pncp-084-1-2026-1/avulso",
+    "aviso_transcon_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-084-10-2025-1/avulso",
+    "aviso_transcon_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-084-8-2026-1/avulso",
+    "aviso_transcon_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-084-9-2026-1/avulso",
+    "aviso_transcon_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-187-205-2026-1/avulso",
+    "aviso_transcon_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-166-11-2026-1/avulso",
+    "aviso_funec_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-166-3-2026-1/avulso",
+    "aviso_funec_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-166-4-2026-1/avulso",
+    "aviso_funec_dispensa_eletronica"
+   ],
+   [
+    "aviso/pncp-166-5-2026-1/avulso",
+    null
+   ],
+   [
+    "ratificacao/pncp-187-1-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-10-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-101-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-106-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-107-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-114-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-122-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-131-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-145-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-146-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-158-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-162-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-166-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-169-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-174-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-175-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-179-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-18-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-182-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-189-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-191-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-193-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-194-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-196-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-200-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-201-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-203-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-209-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-22-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-23-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-25-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-26-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-3-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-30-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-32-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-34-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-40-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-45-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-47-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-48-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-51-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-61-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-63-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-66-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-68-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-7-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-72-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-8-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-80-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-82-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-85-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-187-9-2026-1/avulso",
+    "ratificacao_licitacao"
+   ],
+   [
+    "ratificacao/pncp-166-10-2026-1/avulso",
+    null
+   ],
+   [
+    "autorizacao/pncp-187-108-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-109-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-130-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-137-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-190-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-206-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-213-2026-1/avulso",
+    "autorizacao_transcon"
+   ],
+   [
+    "autorizacao/pncp-187-19-2026-1/avulso",
+    "autorizacao_com_despacho"
+   ],
+   [
+    "autorizacao/pncp-187-20-2026-1/avulso",
+    "autorizacao_com_despacho"
+   ],
+   [
+    "autorizacao/pncp-187-69-2026-1/avulso",
+    "autorizacao_com_despacho"
+   ],
+   [
+    "autorizacao/pncp-187-261-2025-6/avulso",
+    "autorizacao_com_despacho"
+   ],
+   [
+    "autorizacao/pncp-187-262-2025-4/avulso",
+    "autorizacao_com_despacho"
+   ],
+   [
+    "autorizacao/pncp-187-262-2025-5/avulso",
+    "autorizacao_com_despacho"
    ]
   ]
  },
@@ -1542,7 +1966,13 @@
    "edital_transcon_chamamento": "Edital de chamamento da TransCon",
    "aviso_saude_dispensa_eletronica": "Aviso de dispensa eletrônica da Saúde",
    "aviso_licitacao_dispensa_eletronica": "Aviso de dispensa eletrônica da Secretaria de Licitação e Contratos",
-   "aviso_transcon_dispensa_eletronica": "Aviso de dispensa eletrônica da TransCon"
+   "aviso_transcon_dispensa_eletronica": "Aviso de dispensa eletrônica da TransCon",
+   "termo_funec": "Termo de referência da FUNEC",
+   "edital_funec_pregao": "Edital de pregão da FUNEC",
+   "aviso_funec_dispensa_eletronica": "Aviso de dispensa eletrônica da FUNEC",
+   "ratificacao_licitacao": "Termo de ratificação da Secretaria de Licitação e Contratos",
+   "autorizacao_transcon": "Ato de autorização de contratação direta da TransCon",
+   "autorizacao_com_despacho": "Autorização de contratação direta com despacho do secretário (Obras e Saúde)"
   }
  },
  "erro_de_digitacao_no_titulo": {

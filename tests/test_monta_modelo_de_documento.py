@@ -103,11 +103,12 @@ def test_o_dado_revisado_bate_com_o_arquivo_de_dados_versionado():
     lista = estruturas._R["estrutura_por_documento"]["documentos"]
     J = json.loads(DADOS.read_text())
     tipo = {"termo_de_referencia": "tr", "estudo_tecnico_preliminar": "etp", "edital": "edital",
-            "aviso_de_dispensa_eletronica": "aviso"}
+            "aviso_de_dispensa_eletronica": "aviso", "termo_de_ratificacao": "ratificacao",
+            "autorizacao_de_contratacao_direta": "autorizacao"}
     do_arquivo = [(f"{tipo[m['tipo']]}/{f['id']}/{f['origem']}", m["id"]) for m in J["modelos"] for f in m["fontes"]]
     do_arquivo += [(f"{tipo[d['tipo']]}/{d['id']}/{d['origem']}", None) for d in J["estrutura_propria"]]
     assert sorted(map(tuple, lista), key=str) == sorted(do_arquivo, key=str)
-    assert len(lista) == len({k for k, _ in lista}) == sum(J["documentos_por_tipo"].values()) == 272
+    assert len(lista) == len({k for k, _ in lista}) == sum(J["documentos_por_tipo"].values()) == 374
     assert Counter(e for _, e in lista if e) == {m["id"]: m["documentos"] for m in J["modelos"]}
     assert set(estruturas._R["nome_do_modelo"]["nomes"]) == {m["id"] for m in J["modelos"]}
 

@@ -21,16 +21,17 @@ TERMO = next(m for m in ARQUIVO["modelos"] if m["id"] == "termo_saude")
 
 def test_cada_documento_entra_uma_vez_e_a_conta_por_tipo_e_a_da_leitura():
     assert ARQUIVO["orgao"] == "contagem"
-    assert ARQUIVO["documentos_por_tipo"] == {"termo_de_referencia": 130, "estudo_tecnico_preliminar": 21, "edital": 96,
-                                              "aviso_de_dispensa_eletronica": 25}
+    assert ARQUIVO["documentos_por_tipo"] == {"termo_de_referencia": 146, "estudo_tecnico_preliminar": 26, "edital": 102,
+                                              "aviso_de_dispensa_eletronica": 34, "termo_de_ratificacao": 53,
+                                              "autorizacao_de_contratacao_direta": 13}
     assert {m["tipo"] for m in ARQUIVO["modelos"]} == set(modelo.TIPOS)
 
 
 def test_o_termo_da_saude_traz_as_secoes_na_ordem_com_a_contagem():
-    assert TERMO["documentos"] == 48
+    assert TERMO["documentos"] == 50
     secoes = [(s["chave"], s["documentos"]) for s in TERMO["secoes"]]
-    assert secoes[0] == ("objeto", 47) and secoes[-1] == ("aprovacao_do_ordenador", 48)
-    assert all(1 <= q <= 48 for _, q in secoes)
+    assert secoes[0] == ("objeto", 49) and secoes[-1] == ("aprovacao_do_ordenador", 50)
+    assert all(1 <= q <= 50 for _, q in secoes)
 
 
 def test_a_frase_fixa_guarda_o_texto_literal_e_o_campo_que_muda_fica_entre_chaves():
@@ -151,7 +152,7 @@ def test_a_segunda_carga_nao_duplica_nem_muda_linha(con):
     antes = _foto(con)
     assert len(antes) == modelos + secoes
     saude = antes["contagem/termo_saude/objeto"]
-    assert saude["modelo"] == "contagem/termo_saude" and saude["ordem"] == 1 and saude["documentos"] == 47
+    assert saude["modelo"] == "contagem/termo_saude" and saude["ordem"] == 1 and saude["documentos"] == 49
     assert saude["conteudo"]["titulos_vistos"] == TERMO["secoes"][0]["titulos_vistos"]
     assert modelo.gravar(con, ARQUIVO) == _contas(modelos, secoes)
     assert _foto(con) == antes

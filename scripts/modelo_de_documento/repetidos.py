@@ -5,22 +5,20 @@
 3- unicos: dois documentos são o mesmo quando a semelhança passa de 0,97 sem número de processo diferente, quando têm o
    mesmo número na mesma secretaria, ou quando são da mesma compra com semelhança de 0,7 ou mais. O grupo fica
    representado pela versão mais nova do piloto.
-4- reserva: 5 termos sorteados com a semente 20261219, fora dos que o leitura_modelos.json já trazia, ficam fora da
-   conta para a prova.
+4- reserva: os 5 termos guardados para a prova ficam fora da conta. Eles foram sorteados em 19/12/2026 com a semente
+   20261219, entre os termos únicos da primeira partida (320 textos do piloto) que o leitura_modelos.json não trazia, e
+   a lista ficou fixa no revisado_a_mao.json para a prova continuar a mesma quando a partida muda.
 As correções de tipo e de secretaria vêm do revisado_a_mao.json, na mesma ordem em que foram feitas: o tipo depois do
-agrupamento e antes do sorteio, a secretaria depois do sorteio.
+agrupamento e antes da reserva, a secretaria depois da reserva.
 """
 
 import itertools
-import random
 import re
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
 from scripts.modelo_de_documento.classifica import sa
-
-SEMENTE_DA_RESERVA = 20261219
 
 
 def _sh(t, k=6):
@@ -30,7 +28,7 @@ def _sh(t, k=6):
 
 
 def pares(docs, txt):
-    D = [d for d in docs if d["tipo"] in ("tr", "etp", "edital", "aviso")]
+    D = [d for d in docs if d["tipo"] in ("tr", "etp", "edital", "aviso", "ratificacao", "autorizacao")]
     H = {d["id"]: _sh((Path(txt) / f"{d['id']}.txt").read_text()) for d in D}
     out = []
     for a, b in itertools.combinations(D, 2):
@@ -122,16 +120,14 @@ def unicos(docs, lista_de_pares):
 
 
 def reserva(docs, revisado):
-    """Aplica o tipo corrigido à mão, sorteia os 5 termos de reserva e aplica a secretaria corrigida à mão."""
+    """Aplica o tipo corrigido à mão, separa os 5 termos de reserva e aplica a secretaria corrigida à mão."""
     por_id = {d["id"]: d for d in docs}
     for i, t in revisado["tipo_corrigido"]["documentos"].items():
         por_id[i]["tipo"] = t
-    u = [d for d in docs if not d["repetido_de"]]
-    lidos = {d["grupo"] for d in docs if d["id"].startswith("mod-")}  # termos que o leitura_modelos.json já trazia
-    cand = sorted(d["id"] for d in u if d["tipo"] == "tr" and d["id"] not in lidos)
-    res = sorted(random.Random(SEMENTE_DA_RESERVA).sample(cand, 5))
+    res = sorted(revisado["reserva_da_prova"]["documentos"])
+    grupos = {por_id[i]["grupo"] for i in res}
     for d in docs:
-        d["reserva"] = d["grupo"] in res
+        d["reserva"] = d["grupo"] in grupos
     for i, s in revisado["secretaria_corrigida"]["documentos"].items():
         por_id[i]["secretaria"] = s
     return res

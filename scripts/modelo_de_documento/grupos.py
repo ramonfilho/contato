@@ -21,7 +21,7 @@ def representantes(docs):
 def agrupa(docs, corte, mapa):
     cj = [frozenset(mapa[norma(y["titulo"])] for y in x["secoes"]) for x in docs]
     g = [[i] for i in range(len(docs))]
-    sim = lambda a, b: sum(len(cj[i] & cj[j]) / len(cj[i] | cj[j]) for i in a for j in b) / (len(a) * len(b))
+    sim = lambda a, b: sum(len(cj[i] & cj[j]) / max(1, len(cj[i] | cj[j])) for i in a for j in b) / (len(a) * len(b))
     while True:
         m, a, b = max(((sim(g[a], g[b]), a, b) for a in range(len(g)) for b in range(a + 1, len(g))), default=(0, 0, 0))
         if m < corte:

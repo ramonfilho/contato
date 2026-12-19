@@ -1,8 +1,10 @@
 """Texto por página de cada documento das duas fontes, sem IA: pdftotext no PDF com texto e tesseract local no
 escaneado e no de fonte quebrada.
 
-Entrada: o JSONL dos textos do piloto (com a pasta arquivos_baixados ao lado) e a pasta do portfólio, que tem
-modelos_contagem/leitura_modelos.json e estudos_tecnicos_contagem/.
+Entrada: o JSONL dos textos do piloto e a pasta do portfólio, que tem modelos_contagem/leitura_modelos.json e
+estudos_tecnicos_contagem/. Ao lado do JSONL ficam as pastas arquivos_baixados e arquivos_baixados_completos (os
+originais) e os textos_para_a_nuvem_*.jsonl, que dão o tipo do portal e o arquivo de origem de cada documento quando o
+JSONL de partida não os traz. O documento cujo original não está nessas pastas fica com o texto do JSONL de partida.
 Saída, na pasta de trabalho: docs.json (um registro por documento), txt/<id>.txt (o texto, páginas separadas por
 \\f) e ocr/<id>/<página>.txt (a leitura do tesseract, página por página, que a segunda rodada reaproveita).
 """
@@ -32,22 +34,46 @@ def _paginas(p):
     return int(m.group(1)) if m else None
 
 
+def _metadados(textos):
+    """Tipo do portal e arquivo de origem de cada documento, pelos textos_para_a_nuvem_*.jsonl da mesma pasta."""
+    M = {}
+    for f in sorted(Path(textos).parent.glob("textos_para_a_nuvem_*.jsonl")):
+        for linha in open(f):
+            r = json.loads(linha)
+            M.setdefault((r["chave_compra"], r["sequencial_documento"]), []).append(r)
+    return M
+
+
+def _original(r, M, pasta):
+    """O arquivo original do documento. O texto lido do arquivo completo só vale com o original completo, porque o da
+    pasta arquivos_baixados parou no limite de tamanho do download."""
+    completo = "arquivo_completo" in r["metodo"]
+    nomes = [r["arquivo_de_origem"]] if r.get("arquivo_de_origem") else []
+    nomes += [x["arquivo_de_origem"] for x in M.get((r["chave_compra"], r["sequencial_documento"]), [])]
+    for nome in nomes:
+        arq = pasta / ("arquivos_baixados_completos" if completo else "arquivos_baixados") / nome
+        if arq.exists():
+            return arq
+    return None
+
+
 def manifesto(textos, portfolio):
     """Lista única dos documentos das duas fontes, com o arquivo original de cada um."""
-    baixados = Path(textos).parent / "arquivos_baixados"
+    M = _metadados(textos)
     docs = []
     for linha in open(textos):
         r = json.loads(linha)
         i, cnpj = _id_do_piloto(r)
-        arq = baixados / r["arquivo_de_origem"]
+        rotulos = [x.get("tipo_nome") for x in M.get((r["chave_compra"], r["sequencial_documento"]), [])]
+        arq = _original(r, M, Path(textos).parent)
         docs.append(
             dict(
                 id=i,
                 fonte="piloto",
-                rotulo=r["tipo_nome"],
+                rotulo=r["tipo_nome"] if "tipo_nome" in r else next((x for x in rotulos if x), None),
                 metodo=r["metodo"],
-                arquivo=str(arq),
-                existe=arq.exists(),
+                arquivo=str(arq) if arq else None,
+                existe=arq is not None,
                 orgao=cnpj,
             )
         )
@@ -64,10 +90,9 @@ def manifesto(textos, portfolio):
             )
         )
     for d in docs:
-        p = Path(d["arquivo"])
         d["paginas"] = None
-        if p.is_absolute() and p.exists():
-            d["paginas"] = _paginas(p)
+        if d["arquivo"] and Path(d["arquivo"]).is_absolute() and Path(d["arquivo"]).exists():
+            d["paginas"] = _paginas(Path(d["arquivo"]))
     return docs
 
 
@@ -114,6 +139,9 @@ def extrai(docs, portfolio, trabalho, revisado, prazo=None, processos=9):
 
     feitos, tarefas = {}, []
     for d in docs:
+        if d["fonte"] == "piloto" and not d["existe"]:
+            d["caminho"], d["sha"], d["extracao"] = None, None, "partida"
+            continue
         p = acha(d["arquivo"])
         d["caminho"] = str(p)
         d["sha"] = hashlib.sha256(p.read_bytes()).hexdigest()
@@ -122,7 +150,7 @@ def extrai(docs, portfolio, trabalho, revisado, prazo=None, processos=9):
             continue
         if not d["paginas"]:
             d["paginas"] = _paginas(p)
-        if "ocr" in d["metodo"].lower() or d["id"] in quebrada:
+        if re.search(r"ocr|tesseract", d["metodo"].lower()) or d["id"] in quebrada:
             d["extracao"] = "ocr"
             if d["paginas"] < 3 or d["sha"] in feitos:
                 d["igual_a"] = feitos.get(d["sha"])
@@ -193,13 +221,14 @@ def _nota(t):
 
 
 def gira(docs, trabalho, revisado, processos=9):
-    """Relê nas outras três posições cada página dos documentos de paginas_giradas e fica com a melhor leitura."""
+    """Relê nas outras três posições cada página dos documentos de paginas_giradas e fica com a melhor leitura. O
+    documento sem original na pasta usa o texto da partida e não tem página para girar."""
     trabalho = Path(trabalho)
     por_id = {d["id"]: d for d in docs}
     for i in revisado["paginas_giradas"]["documentos"]:
         d, o = por_id[i], trabalho / "ocr" / i
         marca = o / "girado"
-        if marca.exists():
+        if marca.exists() or d.get("extracao") == "partida":
             continue
 
         def faz(n):
@@ -236,7 +265,8 @@ def gira(docs, trabalho, revisado, processos=9):
 
 
 def junta(docs, textos, trabalho):
-    """Monta txt/<id>.txt do OCR página por página, e usa o texto do JSONL no docx e no escaneado curto."""
+    """Monta txt/<id>.txt do OCR página por página, e usa o texto do JSONL no docx, no escaneado curto e no documento
+    sem original na pasta."""
     trabalho = Path(trabalho)
     J = {}
     for linha in open(textos):
@@ -248,7 +278,7 @@ def junta(docs, textos, trabalho):
             src = d.get("igual_a") or d["id"]
             ps = sorted((trabalho / "ocr" / src).glob("????.txt"))
             f.write_text("\f".join(p.read_text() for p in ps) if ps else J.get(d["id"], ""))
-        elif d.get("extracao") == "docx" and d["id"] in J:
+        elif d.get("extracao") in ("docx", "partida") and d["id"] in J:
             f.write_text(J[d["id"]])
         elif not f.exists():
             f.write_text("")

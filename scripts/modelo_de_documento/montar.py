@@ -1,16 +1,18 @@
 """Refaz o modelo de documento de Contagem a partir dos documentos, num comando só, sem IA.
 
     ~/.venvs/contato/bin/python -m scripts.modelo_de_documento.montar \\
-        --textos <pasta da leitura do piloto>/textos_para_a_nuvem_2026-12-19.jsonl \\
+        --textos <pasta da leitura do piloto>/textos_dos_documentos_com_legibilidade_2026-12-19.jsonl \\
         --portfolio <pasta do portfólio de prefeituras> \\
         --nomes <arquivo de nomes de servidor, fora do git> \\
         --trabalho <pasta de trabalho> \\
         --saida contato/dados/modelo_de_documento_de_contagem.json
 
 Entrada (tudo fora do repositório, menos o revisado_a_mao.json):
-- o JSONL dos textos do piloto, com a pasta arquivos_baixados ao lado (os PDFs que o piloto baixou do portal federal);
-- a pasta do portfólio, com modelos_contagem/leitura_modelos.json (os 19 documentos já lidos), estudos_tecnicos_contagem/,
-  modelos_contagem/agu/ (os modelos da AGU, lidos só para comparar) e modelos_contagem/lei/l14133.htm;
+- o JSONL dos textos do piloto (os 376 textos de 19/12/2026), com as pastas arquivos_baixados e
+  arquivos_baixados_completos ao lado (os originais que o piloto baixou do portal federal) e os textos_para_a_nuvem_*.jsonl
+  (o tipo do portal e o arquivo de origem de cada documento). O documento sem original nessas pastas fica com o texto
+  do JSONL;
+- a pasta do portfólio, com modelos_contagem/leitura_modelos.json (os 19 documentos já lidos) e estudos_tecnicos_contagem/;
 - o arquivo de nomes de servidor, um JSON fora do git, porque o repositório não guarda nome de servidor;
 - revisado_a_mao.json, ao lado deste programa: o que foi decidido lendo os documentos, separado da regra.
 O que acontece, na ordem:
@@ -19,7 +21,7 @@ O que acontece, na ordem:
 3- repetidos: o mesmo documento nas duas fontes conta uma vez, e 5 termos sorteados ficam de reserva para a prova;
 4- secoes: seções de nível 1 de cada documento, e o termo embutido no edital vira termo à parte;
 5- modelo: por estrutura, a ordem das seções, as frases fixas e os campos que mudam;
-6- final: tira dado pessoal e frase que coincide com a AGU, e grava o arquivo de dados.
+6- final: tira dado pessoal e grava o arquivo de dados.
 Saída: o arquivo de dados em --saida, e na pasta de trabalho docs.json, pares.json, secoes.json, txt/ e ocr/. A leitura
 do OCR fica na pasta de trabalho, e a segunda rodada só lê a página que faltou. Com --prazo-da-leitura o OCR para no
 prazo, o programa sai com código 3 e a mesma linha de comando continua de onde parou.
@@ -61,8 +63,6 @@ def main(argv=None):
     a.add_argument("--nomes", required=True, type=Path)
     a.add_argument("--trabalho", required=True, type=Path)
     a.add_argument("--saida", type=Path)
-    a.add_argument("--agu", type=Path, help="padrão: <portfolio>/modelos_contagem/agu")
-    a.add_argument("--lei", type=Path, help="padrão: <portfolio>/modelos_contagem/lei/l14133.htm")
     a.add_argument("--versao", default="2026-12-19")
     a.add_argument("--prazo-da-leitura", type=float, help="segundos de OCR nesta rodada")
     a.add_argument("--processos", type=int, default=9)
@@ -109,8 +109,6 @@ def main(argv=None):
         R,
         todos,
         {d["id"]: d for d in docs},
-        x.agu or x.portfolio / "modelos_contagem" / "agu",
-        x.lei or x.portfolio / "modelos_contagem" / "lei" / "l14133.htm",
         final.Nomes(x.nomes),
         x.versao,
     )

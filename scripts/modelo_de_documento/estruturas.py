@@ -16,7 +16,7 @@ _R = json.loads(REVISADO.read_text())
 TR = [tuple(x) for x in _R["assunto_do_titulo"]["termo_de_referencia"]]
 ETP = [tuple(x) for x in _R["assunto_do_titulo"]["estudo_tecnico_preliminar"]]
 ED = [tuple(x) for x in _R["assunto_do_titulo"]["edital_e_aviso"]]
-TIPOS = ("tr", "etp", "edital", "aviso")
+TIPOS = ("tr", "etp", "edital", "aviso", "ratificacao", "autorizacao")
 
 
 class EstruturaNaoRevisada(ValueError):

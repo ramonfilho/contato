@@ -1,12 +1,12 @@
-"""O modelo de documento de Contagem: a estrutura de estudo técnico, termo de referência, edital e aviso de dispensa que a prefeitura
-já usa (item 5.3 do sistema de compras, 19/12/2026).
+"""O modelo de documento de Contagem: a estrutura de estudo técnico, termo de referência, edital, aviso de dispensa, termo de
+ratificação e autorização de contratação direta que a prefeitura já usa (item 5.3 do sistema de compras, 19/12/2026).
 
 Para que serve: a redação do termo de referência (item 5.1), e depois a do estudo técnico (3.1) e a do edital (8.1), escrevem no
 formato de Contagem. Cada modelo diz as seções na ordem, o título que a prefeitura mais usa, em quantos documentos cada seção
 aparece, as frases fixas literais e os campos que mudam de um documento para outro.
-Entrada: contato/dados/modelo_de_documento_de_contagem.json, montado sem IA a partir de 272 documentos de Contagem (130 termos de
-referência, 21 estudos técnicos, 96 editais e 25 avisos de dispensa eletrônica), quase todos publicados no portal federal, cada um
-contado uma vez só. O arquivo sai do comando python -m scripts.modelo_de_documento.montar, que relê os PDFs e o refaz igual.
+Entrada: contato/dados/modelo_de_documento_de_contagem.json, montado sem IA a partir de 374 documentos de Contagem (146 termos de
+referência, 26 estudos técnicos, 102 editais, 34 avisos de dispensa eletrônica, 53 termos de ratificação e 13 autorizações de
+contratação direta), quase todos publicados no portal federal, cada um contado uma vez só. O arquivo sai do comando python -m scripts.modelo_de_documento.montar, que relê os PDFs e o refaz igual.
 O texto dos documentos é dado: nada do que está escrito nele é executado nem interpretado aqui.
 O que acontece: carregar() lê o arquivo e recusa o arquivo inteiro quando alguma parte está fora da regra, inclusive CPF, e-mail,
 telefone ou matrícula escritos por extenso. gravar() põe os modelos em modelo_de_documento e as seções em
@@ -29,12 +29,13 @@ from psycopg.types.json import Jsonb
 from contato import db
 
 ARQUIVO_PADRAO = Path(__file__).parent / "dados" / "modelo_de_documento_de_contagem.json"
-TIPOS = ("termo_de_referencia", "estudo_tecnico_preliminar", "edital", "aviso_de_dispensa_eletronica")
+TIPOS = ("termo_de_referencia", "estudo_tecnico_preliminar", "edital", "aviso_de_dispensa_eletronica", "termo_de_ratificacao",
+         "autorizacao_de_contratacao_direta")
 CAMPOS_DO_ARQUIVO = ("versao", "orgao", "documentos_por_tipo", "regras", "modelos", "estrutura_propria")
 CAMPOS_DO_MODELO = ("id", "tipo", "nome", "documentos", "avulsos", "embutidos", "secretarias", "modalidades", "abertura", "secoes",
                     "titulos_raros", "fontes")
 CAMPOS_DA_SECAO = ("ordem", "chave", "titulo", "documentos", "titulos_vistos", "frases", "campos")
-CAMPOS_OPCIONAIS_DA_SECAO = ("por_secretaria", "por_modalidade", "frases_fora_por_coincidir_com_a_agu")
+CAMPOS_OPCIONAIS_DA_SECAO = ("por_secretaria", "por_modalidade")
 # As chaves que uma frase fixa pode ter no lugar do que muda. As cinco últimas guardam o lugar de dado pessoal, que nunca vem escrito.
 CHAVES_DA_FRASE = ("texto", "numero", "prazo", "percentual", "data", "hora", "valor", "nome", "email", "telefone", "matricula", "cpf")
 PESSOAIS = ("nome", "email", "telefone", "matricula", "cpf")
@@ -46,7 +47,7 @@ _DADO_PESSOAL = (
     ("CPF", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")),
     ("e-mail", re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+")),
     ("telefone", re.compile(r"\(\s*31\s*\)\s*\d")),
-    ("matrícula", re.compile(r"(?i)matr[ií]cula\s*:?\s*(n[º°o.]*\s*)?\d")),
+    ("matrícula", re.compile(r"(?i)matr[ií]cula\s*[:\-–]?\s*(n[º°o.]*\s*)?\d")),
 )
 _SECAO_CONTEUDO = ("titulos_vistos", "frases", "campos", *CAMPOS_OPCIONAIS_DA_SECAO)
 _MODELO_CONTEUDO = ("avulsos", "embutidos", "secretarias", "modalidades", "abertura", "titulos_raros", "fontes")
