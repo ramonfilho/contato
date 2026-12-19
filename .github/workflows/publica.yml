@@ -151,7 +151,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN || "")
+            if (process.env.ACTIONS_RUNTIME_TOKEN) core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN)
             core.setOutput("token", process.env.ACTIONS_RUNTIME_TOKEN || "")
             core.setOutput("url", process.env.ACTIONS_RESULTS_URL || "")
             core.setOutput("servico_v2", process.env.ACTIONS_CACHE_SERVICE_V2 || "")
