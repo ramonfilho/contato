@@ -47,7 +47,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
-   so_contagem e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   so_contagem, so_lidas_por_pessoa (só as decisões cuja causa uma pessoa leu, como_causa = leitura) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -254,21 +254,22 @@ def decisoes_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 
 def decisoes_buscar(con: db.Conexao, argumentos: dict) -> dict:
-    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "palavras", "limite"}
+    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "so_lidas_por_pessoa", "palavras", "limite"}
     if extras or "usuario_id" not in argumentos:
-        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, palavras e limite")
+        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, so_lidas_por_pessoa, palavras e limite")
     if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
     for campo in ("causa", "tribunal", "municipio", "documento", "artigo", "palavras"):
         if campo in argumentos and not isinstance(argumentos[campo], str):
             raise EventoInvalido(f"{campo} tem de ser um texto")
     so_contagem = argumentos.get("so_contagem", False)
-    if not isinstance(so_contagem, bool):
-        raise EventoInvalido("so_contagem tem de ser verdadeiro ou falso")
+    so_lidas = argumentos.get("so_lidas_por_pessoa", False)
+    if not isinstance(so_contagem, bool) or not isinstance(so_lidas, bool):
+        raise EventoInvalido("so_contagem e so_lidas_por_pessoa têm de ser verdadeiro ou falso")
     try:
         achadas = decisoes_no_banco.buscar(
             con, causa=argumentos.get("causa"), tribunal=argumentos.get("tribunal"), municipio=argumentos.get("municipio"),
-            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem,
+            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem, so_lidas_por_pessoa=so_lidas,
             palavras=argumentos.get("palavras"), limite=argumentos.get("limite", decisoes_no_banco.LIMITE_PADRAO))
     except decisoes_no_banco.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None

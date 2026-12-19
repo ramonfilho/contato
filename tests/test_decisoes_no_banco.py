@@ -150,3 +150,24 @@ def test_operacoes_recusam_lote_ruim_usuario_desconhecido_e_campo_a_mais(con):
                  {"usuario_id": uid, "tribunal": "TCM"}):
         with pytest.raises((compras_banco.EventoInvalido, acesso.AcessoNegado)):
             compras_banco.executar(con, "decisoes.buscar", ruim)
+
+
+def test_buscar_so_as_decisoes_com_causa_lida_por_pessoa(con, tmp_path):
+    dnb.carregar(con, _arquivo(tmp_path, varias()))
+    lidas = dnb.buscar(con, tribunal="TCU", so_lidas_por_pessoa=True)
+    assert [d["numero"] for d in lidas] == ["Acórdão 100/2025-Plenário"] and lidas[0]["como_causa"] == "leitura"
+    assert dnb.buscar(con, tribunal="TCE-MG", so_lidas_por_pessoa=True) == []
+    assert len(dnb.buscar(con, tribunal="TCE-MG")) == 3
+    assert {d["como_causa"] for d in dnb.buscar(con, tribunal="TCE-MG", limite=10)} == {"regra", ""}
+    assert len(dnb.buscar(con, so_lidas_por_pessoa=True)) == 1
+
+
+def test_operacao_buscar_aceita_so_lidas_por_pessoa_e_recusa_valor_que_nao_e_booleano(con):
+    uid = _usuario(con)
+    compras_banco.executar(con, "decisoes.gravar", {"linhas": varias()})
+    achadas = compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "so_lidas_por_pessoa": True})["decisoes"]
+    assert [d["tribunal"] for d in achadas] == ["TCU"] and achadas[0]["como_causa"] == "leitura"
+    sem = compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "tribunal": "TCE-MG"})["decisoes"]
+    assert any(d["como_causa"] == "regra" for d in sem)
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "causa": "x", "so_lidas_por_pessoa": "sim"})

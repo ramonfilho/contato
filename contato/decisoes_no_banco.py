@@ -155,9 +155,9 @@ _COLUNAS = ("tribunal", "numero", "data", "link", "orgao", "municipio", "de_cont
 
 def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = None, municipio: str | None = None,
            documento: str | None = None, artigo: str | None = None, so_contagem: bool = False, palavras: str | None = None,
-           limite: int = LIMITE_PADRAO) -> list[dict]:
-    """As decisões que casam com todos os filtros dados (causa_id, tribunal, município, documento, artigo, só Contagem, palavras)."""
-    if not (causa or tribunal or municipio or documento or artigo or so_contagem or palavras):
+           so_lidas_por_pessoa: bool = False, limite: int = LIMITE_PADRAO) -> list[dict]:
+    """As decisões que casam com todos os filtros dados (causa_id, tribunal, município, documento, artigo, só Contagem, palavras, só lidas por pessoa)."""
+    if not (causa or tribunal or municipio or documento or artigo or so_contagem or palavras or so_lidas_por_pessoa):
         raise BuscaInvalida("dê pelo menos um filtro: causa, tribunal, município, documento, artigo, contagem ou palavras")
     if not isinstance(limite, int) or isinstance(limite, bool) or not 1 <= limite <= LIMITE_MAXIMO:
         raise BuscaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO}")
@@ -180,6 +180,8 @@ def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = 
             valores.append("%" + limpo + "%")
     if so_contagem:
         onde.append("de_contagem")
+    if so_lidas_por_pessoa:
+        onde.append("como_causa = 'leitura'")  # como_causa 'leitura' = a causa foi lida por pessoa. As outras origens começam com 'regra'.
     rank = "0"
     valores_do_rank: list[Any] = []
     if palavras:
