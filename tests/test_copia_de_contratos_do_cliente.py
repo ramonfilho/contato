@@ -13,6 +13,7 @@ import pytest
 from contato import comparacao_entre_fontes as peca
 from contato import compras_contratos, config, contratos_do_cliente, db
 from contato.lambdas import EventoInvalido, banco, compras_banco
+from tests import migracoes_reservadas
 
 RAIZ = Path(__file__).resolve().parent.parent
 A, B = "fonte_a", "fonte_b"
@@ -394,8 +395,9 @@ def test_a_rotina_que_falha_nao_para_as_outras_e_a_operacao_diz_qual(monkeypatch
 def test_a_pasta_do_piloto_tem_a_0006_e_a_numeracao_fecha_sem_buraco():
     nomes = sorted(p.name for p in (RAIZ / "contato" / "migracoes_compras").glob("*.sql"))
     assert any(n.startswith("0006_") for n in nomes) and any(n.startswith("0005_ligacao") for n in nomes)
-    assert [int(n[:4]) for n in nomes] == list(range(1, len(nomes) + 1))
-    assert len(db.listar_migracoes(RAIZ / "contato" / "migracoes_compras")) == len(nomes)
+    numeros = sorted([int(n[:4]) for n in nomes] + migracoes_reservadas.faltam())  # os reservados entram com os pacotes deles
+    assert numeros == list(range(1, len(numeros) + 1))
+    assert len(db.listar_migracoes(RAIZ / "contato" / "migracoes_compras")) == len(numeros)
 
 
 # ---------- a função de fora da rede: ler de uma, gravar na outra ----------

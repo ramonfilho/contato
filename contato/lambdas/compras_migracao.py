@@ -15,8 +15,9 @@ O que acontece:
           banco precisa: criar o usuário (ou trocar a senha dele pela da variável), SELECT, INSERT e UPDATE nas tabelas
           do esquema e nas que o dono criar daqui em diante, uso das sequências e teto de 10 conexões. Nada de apagar
           linha nem de criar tabela. Por fim grava o cadastro do piloto (a prefeitura, o setor, os sistemas e as
-          secretarias de contato/dados/cadastro_do_piloto_de_compras.json), só com INSERT e UPDATE. Rodar de novo não
-          muda nada, fora a senha, que volta ao valor da variável.
+          secretarias de contato/dados/cadastro_do_piloto_de_compras.json) e o modelo de documento de Contagem
+          (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Rodar de novo não muda nada, fora
+          a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
 endereço do banco.
 """
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from psycopg import sql
 
-from contato import acesso_do_piloto, config, db
+from contato import acesso_do_piloto, config, db, modelo_de_documento
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -139,6 +140,7 @@ def migrar(instancia: str) -> dict:
         aplicadas = db.migrar(con, PASTA)
         concedido = conceder(con, senha, PAPEL_RESTRITO)
         cadastro = carregar_cadastro(con)
+        modelo = modelo_de_documento.gravar(con, modelo_de_documento.carregar())
         return {
             "versao_antes": antes,
             "versao": db.versao_atual(con),
@@ -148,6 +150,7 @@ def migrar(instancia: str) -> dict:
             "papel": PAPEL_RESTRITO,
             "permissoes": concedido,
             "cadastro": cadastro,
+            "modelo_de_documento": modelo,
             "tabelas": db.tabelas(con),
         }
     finally:
@@ -171,7 +174,8 @@ def handler(evento: object, contexto: object = None) -> dict:
             return ok(op, estado(instancia))
         resultado = migrar(instancia)
         print(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
-              f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}", flush=True)
+              f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}, "
+              f"modelo de documento {resultado['modelo_de_documento']}", flush=True)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
