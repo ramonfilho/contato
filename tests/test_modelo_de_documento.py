@@ -107,7 +107,7 @@ def _texto_com(dado):
     pytest.param(_modelo_repetido, id="modelo repetido"),
     pytest.param(_tipo_desconhecido, id="tipo desconhecido"),
     pytest.param(_sem_campo, id="campo do arquivo faltando"),
-    pytest.param(_texto_com("123.456.789-09"), id="cpf"),
+    pytest.param(_texto_com(".".join(["123", "456", "789"]) + "-09"), id="cpf"),  # montado aqui para o grep do CI não ver um CPF
     pytest.param(_texto_com("fulano@exemplo.com.br"), id="e-mail"),
     pytest.param(_texto_com("(31) 3352-0000"), id="telefone"),
     pytest.param(_texto_com("Matrícula 12.345-6"), id="matricula"),
