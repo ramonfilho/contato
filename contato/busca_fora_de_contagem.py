@@ -31,7 +31,7 @@ Processamento:
    LIMIAR_DE_COMPRA_PARECIDA, de órgão que não é da lista do cliente, não cancelada e de 2024 em diante, em ordem de semelhança e, a igual,
    da publicação mais recente (ORDEM_DA_ESCOLHA, pergunta aberta na devolução do PR).
 5- Para cada candidata, em ordem, até MAXIMO_DE_COMPRAS_TENTADAS: se o banco já a tem, usa o que ele tem (nenhum pedido ao portal). Senão
-   pede a lista de arquivos e baixa os do tipo pedido no portal (estudo técnico: 7 e 30, termo de referência: 4, 31, 6 e 32, edital: 2),
+   pede a lista de arquivos e baixa os do tipo pedido no portal (estudo técnico: 7 e 30, termo de referência: 4, 31, 6 e 32, edital: 2) e, depois deles, o arquivo do edital (o termo e o estudo costumam ir dentro dele),
    no máximo MAXIMO_DE_ARQUIVOS_POR_COMPRA. Lê o texto (quem chama diz como, e a guarda de qualidade pode recusar), separa em partes pela
    mesma regra do banco e grava a compra com a origem, a esfera, o município e a UF, o documento, o texto e as partes, mesmo quando o tipo
    não aparece, para a próxima busca não baixar de novo. A compra serve quando tem parte SEGURA do tipo pedido. A primeira que serve fecha
@@ -191,10 +191,13 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
     if contrato:   # a lista de arquivos do contrato não traz o id do tipo nem statusAtivo: o tipo é o nome "Contrato"
         do_tipo = lambda a: partes.dobra(str(a.get("tipoDocumentoNome") or "")).strip() == "contrato"  # noqa: E731
     else:
-        ids = TIPOS_NO_PORTAL[tipo]
+        # O termo de referência e o estudo técnico quase sempre vão dentro do PDF do edital (medido em 19/12/2026: 14 de 15 compras federais
+        # de computadores só listavam um arquivo "Edital"), então o arquivo do edital também é lido, depois dos arquivos do tipo pedido.
+        ids = TIPOS_NO_PORTAL[tipo] + (() if tipo == partes.EDITAL else TIPOS_NO_PORTAL[partes.EDITAL])
         do_tipo = lambda a: a.get("statusAtivo", True) is not False and a.get("tipoDocumentoId") in ids  # noqa: E731
     escolhidos = sorted((a for a in lista if isinstance(a, dict) and do_tipo(a) and isinstance(a.get("sequencialDocumento"), int)),
-                        key=lambda a: a["sequencialDocumento"])[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
+                        key=lambda a: (ids.index(a["tipoDocumentoId"]) if not contrato and a["tipoDocumentoId"] in ids else 0,
+                                       a["sequencialDocumento"]))[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
     lidos: list[tuple[dict, bytes, str]] = []
     for arquivo in escolhidos:
         codigo, corpo, grande = ctx.pedir(f"{base}/arquivos/{arquivo['sequencialDocumento']}", MAXIMO_DO_ARQUIVO_BYTES)

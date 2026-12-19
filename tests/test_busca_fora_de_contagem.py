@@ -214,7 +214,16 @@ def test_compra_sem_o_tipo_pedido_passa_para_a_proxima(con, usuario):
     r = busca.buscar(montar(con, p), usuario, tipo=TR, objeto="Limpeza de piscina", incluir_federal=False)
     g = r["busca_fora"]["grupos"][0]
     assert g["chave_compra"] == com["numero_controle_pncp"] and g["tentadas"] == [sem["numero_controle_pncp"], com["numero_controle_pncp"]]
-    assert not any(f"orgaos/{OUTRO}/compras/2025/113/arquivos/" in u for u in p.pedidos)     # o arquivo de um Edital nao e baixado para pedido de termo
+    assert any(f"orgaos/{OUTRO}/compras/2025/113/arquivos/1" in u for u in p.pedidos)     # o edital tambem e lido (o termo costuma ir dentro dele), e nao tem parte de termo
+
+
+def test_termo_dentro_do_pdf_do_edital_serve(con, usuario):
+    p = Portal()
+    dentro = item(OUTRO, 2025, 120, "Aquisicao de computadores desktop")
+    prepara(p, ("M", "MG"), dentro, 2, "Edital", "EDITAL DE PREGAO\nobjeto computadores\f" + texto_tr("computadores desktop"))
+    r = busca.buscar(montar(con, p), usuario, tipo=TR, objeto="Aquisicao de computadores desktop", incluir_federal=False)
+    assert r["busca_fora"]["grupos"][0]["chave_compra"] == dentro["numero_controle_pncp"]
+    assert {t["tipo_da_parte"] for t in r["outra_esfera"]["trechos"]} == {TR}
 
 
 def test_nao_baixa_de_novo_o_que_ja_esta_guardado(con, usuario):

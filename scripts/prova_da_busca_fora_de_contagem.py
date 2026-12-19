@@ -85,6 +85,11 @@ def confere(caso: dict, r: dict, con) -> list[str]:
         erros.append("etapa MG com UF diferente")
     if e.get("so_do_tipo_que_falta") and {t["tipo_da_parte"] for t in r["outra_esfera"]["trechos"] if t["origem"] == "busca_fora"} - {caso["tipo"]}:
         erros.append("veio de fora um tipo que nao e o que falta")
+    if e.get("contrato"):
+        if "-2-" not in grupo["chave_compra"]:
+            erros.append("a chave nao e de contrato (CNPJ-2-SEQ/ANO)")
+        if not con.execute("SELECT 1 FROM parte_do_documento_da_compra WHERE chave_compra = %s AND tipo = 'contrato' AND separacao = 'segura'", (grupo["chave_compra"],)).fetchone():
+            erros.append("nenhuma parte segura do tipo contrato")
     if any(c["origem"] != "contagem" for c in r["compras_parecidas"]):
         erros.append("material de fora misturado na lista de Contagem")
     return erros
@@ -94,14 +99,24 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--esquema", required=True)
     ap.add_argument("--texto-do-portal", type=Path, default=None)
-    ap.add_argument("--so", type=int, default=None, help="roda só o caso de número N (1 a 8)")
+    ap.add_argument("--so", type=int, default=None, help="roda só o caso de número N (1 a 9)")
+    ap.add_argument("--teto", type=int, default=None, help="MAXIMO_DE_COMPRAS_TENTADAS desta rodada (padrão: o do código)")
+    ap.add_argument("--limpar-fora", action="store_true", help="antes de cada caso apaga a compra de fora que as rodadas anteriores guardaram (esquema de teste), para medir o tempo da busca inteira")
+    ap.add_argument("--diagnostico", action="store_true", help="mostra, de cada compra tentada, os arquivos e as partes que ficaram")
     a = ap.parse_args()
     texto = carregar_texto_do_portal(a.texto_do_portal)
+    if a.teto:
+        busca.MAXIMO_DE_COMPRAS_TENTADAS = a.teto
     con = db.conectar("compras", f"{URL_TESTE}?options=-c%20search_path%3D{a.esquema}", pasta_migracoes=compras_banco.PASTA)
     usuario = con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"]
     for n, caso in enumerate(gabarito.CASOS, 1):
         if a.so and n != a.so:
             continue
+        if a.limpar_fora:
+            fora = "(SELECT chave_origem FROM compra_publicada_do_orgao WHERE origem = 'busca_fora')"
+            for tabela in ("parte_do_documento_da_compra", "texto_do_documento_da_compra", "documento_da_compra", "leitura_de_documentos_da_compra"):
+                con.execute(f"DELETE FROM {tabela} WHERE chave_compra IN {fora}")
+            con.execute("DELETE FROM compra_publicada_do_orgao WHERE origem = 'busca_fora'")
         ctx = contexto_real(con, texto)
         inicio = time.time()
         federal = bool(caso["esperado"].get("federal"))
@@ -116,6 +131,13 @@ def main() -> None:
                 print(f"      {c['orgao']} | {c['municipio']}/{c['uf']} | {c['esfera']} | {c['ano_da_compra']} | {c['objeto']}")
         for t in [t for t in r["outra_esfera"]["trechos"] if t["origem"] == "busca_fora"][:2]:
             print(f"      trecho {t['tipo_da_parte']} p.{t['pagina']}: {t['texto'][:100]!r}")
+        if a.diagnostico:
+            for g in r["busca_fora"]["grupos"]:
+                for chave in g["tentadas"]:
+                    docs = con.execute("SELECT sequencial_documento, tipo_nome, titulo FROM documento_da_compra WHERE chave_compra = %s", (chave,)).fetchall()
+                    ps = con.execute("SELECT tipo, separacao, motivo, pagina_inicial, pagina_final FROM parte_do_documento_da_compra WHERE chave_compra = %s ORDER BY ordem", (chave,)).fetchall()
+                    print(f"      tentada {chave}: {len(docs)} arquivo(s) lidos {[d['tipo_nome'] for d in docs]}, partes {[(p['tipo'], p['separacao'], p['pagina_inicial'], p['pagina_final']) for p in ps]}")
+        print(f"   TEMPO {time.time() - inicio:.1f} s")
         for e in erros:
             print(f"   DIFERENTE: {e}")
         if not r["busca_fora"]["rodou"]:
