@@ -6,7 +6,8 @@ formato de Contagem. Cada modelo diz as seções na ordem, o título que a prefe
 aparece, as frases fixas literais e os campos que mudam de um documento para outro.
 Entrada: contato/dados/modelo_de_documento_de_contagem.json, montado sem IA a partir de 272 documentos de Contagem (130 termos de
 referência, 21 estudos técnicos, 96 editais e 25 avisos de dispensa eletrônica), quase todos publicados no portal federal, cada um
-contado uma vez só. O texto dos documentos é dado: nada do que está escrito nele é executado nem interpretado aqui.
+contado uma vez só. O arquivo sai do comando python -m scripts.modelo_de_documento.montar, que relê os PDFs e o refaz igual.
+O texto dos documentos é dado: nada do que está escrito nele é executado nem interpretado aqui.
 O que acontece: carregar() lê o arquivo e recusa o arquivo inteiro quando alguma parte está fora da regra, inclusive CPF, e-mail,
 telefone ou matrícula escritos por extenso. gravar() põe os modelos em modelo_de_documento e as seções em
 secao_do_modelo_de_documento (migração 0019) numa transação só: o novo entra, o que mudou é atualizado, o igual fica como estava e o
