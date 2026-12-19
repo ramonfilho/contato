@@ -450,7 +450,7 @@ def situacao_das_linhas(con: db.Conexao, cnpj: str, ano: int, hoje: dt.date) -> 
         "COALESCE(SUM(CASE WHEN l.tipo_alvo = 'contrato' AND l.situacao = 'certa' THEN 1 ELSE 0 END), 0), "
         "COALESCE(SUM(CASE WHEN l.tipo_alvo = 'compra' AND l.situacao = 'certa' THEN 1 ELSE 0 END), 0), "
         "COALESCE(SUM(CASE WHEN l.situacao = 'duvida' THEN 1 ELSE 0 END), 0) "
-        "FROM item_do_plano_anual i LEFT JOIN ligacao_do_plano_anual l ON l.id_pca = i.id_pca AND l.numero_item = i.numero_item "
+        "FROM item_do_plano_anual i LEFT JOIN ligacao_do_plano_anual l ON l.id_pca = i.id_pca AND l.numero_item = i.numero_item AND l.vigente "
         "WHERE i.cnpj_orgao = %s AND i.ano = %s AND i.retirado_em IS NULL "
         "GROUP BY i.id_pca, i.numero_item, i.unidade_requisitante, i.descricao, i.valor_total, i.data_desejada "
         "ORDER BY i.id_pca, i.numero_item")

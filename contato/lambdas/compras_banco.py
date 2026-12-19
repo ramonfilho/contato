@@ -42,7 +42,14 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
-12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
+12- as três da ligação pela prova (pacote 3 do item 9, migração 0010). ligacao_pela_prova.ligar recebe cnpj (14 dígitos) e liga as linhas
+   do plano do órgão às compras que o edital cita e aos contratos que trazem a chave da compra, só com prova escrita
+   (contato/ligacao_pela_prova.py). Lê o banco, grava sem DELETE (a ligação que a prova não sustenta mais fica com vigente = falso)
+   e devolve as contagens e quantas citações não ligaram nada, por motivo. Repetir muda 0 linhas. Não chama modelo nem rede.
+   ligacao_pela_prova.contar recebe cnpj, só lê, e conta as linhas do plano por ano (com contrato, só com compra, só em dúvida e sem
+   ligação) e as ligações por tipo, regra e situação. ligacao_pela_prova.provas recebe id_pca e numero_item e mostra cada
+   ligação vigente da linha com a prova que a sustenta (o documento e as frases do edital, ou a chave da compra).
+13- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
 """
@@ -54,7 +61,7 @@ from collections.abc import Callable
 import datetime as dt
 
 from contato import (acesso_do_piloto, banco_do_piloto, chamadas_de_ia, compras_contratos, config, db, documentos_da_compra,
-                     secretaria_do_plano)
+                     ligacao_pela_prova, secretaria_do_plano)
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -63,7 +70,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
-             "rotinas")
+             "ligacao_pela_prova.ligar", "ligacao_pela_prova.contar", "ligacao_pela_prova.provas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -258,6 +265,33 @@ def documentos_citacoes(con: db.Conexao, argumentos: dict) -> dict:
     return documentos_da_compra.citacoes(con, item=item, id_pca=id_pca, limite=_limite(argumentos, documentos_da_compra.LIMITE_DAS_CITACOES, 20))
 
 
+def _cnpj(argumentos: dict) -> str:
+    cnpj = _texto(argumentos, "cnpj")
+    if not (cnpj.isdigit() and len(cnpj) == 14):
+        raise EventoInvalido("cnpj tem de ter 14 digitos")
+    return cnpj
+
+
+def ligacao_pela_prova_ligar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj"}:
+        raise EventoInvalido("ligacao_pela_prova.ligar recebe so o campo cnpj")
+    resultado, gravacao = ligacao_pela_prova.ligar_e_gravar(con, _cnpj(argumentos))
+    return {"ligacoes": gravacao.gravadas, "mudadas": gravacao.mudadas, "aposentadas": gravacao.aposentadas,
+            "por_regra": resultado.contar(), "citacoes_sem_ligacao_por_motivo": gravacao.sem_ligacao}
+
+
+def ligacao_pela_prova_contar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"cnpj"}:
+        raise EventoInvalido("ligacao_pela_prova.contar recebe so o campo cnpj")
+    return ligacao_pela_prova.contar(con, _cnpj(argumentos))
+
+
+def ligacao_pela_prova_provas(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"id_pca", "numero_item"}:
+        raise EventoInvalido("ligacao_pela_prova.provas recebe so id_pca e numero_item")
+    return ligacao_pela_prova.provas_da_linha(con, _texto(argumentos, "id_pca"), _inteiro(argumentos, "numero_item", 1))
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -341,6 +375,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "plano_anual.contar":
         _sem_argumentos(op, argumentos)
         return banco_do_piloto.contar_plano(con)
+    if op == "ligacao_pela_prova.ligar":
+        return ligacao_pela_prova_ligar(con, argumentos)
+    if op == "ligacao_pela_prova.contar":
+        return ligacao_pela_prova_contar(con, argumentos)
+    if op == "ligacao_pela_prova.provas":
+        return ligacao_pela_prova_provas(con, argumentos)
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)
