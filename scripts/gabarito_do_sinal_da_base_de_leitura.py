@@ -12,7 +12,7 @@ pasta do portfólio de prefeituras), que traz o objeto cortado em uns 200 caract
 2- `parafrase`: o mesmo pedido escrito como um servidor escreveria ao abrir a compra, em palavras comuns, sem número de processo, sem
    endereço e sem nome de unidade. Escrita só a partir do texto do portal, sem rodar nenhuma busca.
 
-Quatro listas:
+Quatro listas (e, no fim do arquivo, o gabarito novo de 19/12/2026 para a regra do algarismo e para a medida por vetor):
 1- PARAFRASES_DA_CALIBRACAO: a paráfrase de cada uma das 33 compras da calibração do gabarito_da_base_de_leitura.py (rótulos de lá,
    sem mudança). A calibração nova usa as 66 formas (33 do portal e 33 em paráfrase).
 2- PROVA_COMPROU: 14 compras antigas da prefeitura que não estão na base (de 2024 e 2025, que o leitor do portal não leu), cujo assunto
@@ -202,4 +202,149 @@ CASOS_DO_PR_197 = [
     ("limpeza de piscina", "Aquisição de materiais para limpeza e manutenção da piscina do 18º Batalhão"),
     ("desentupimento", "Contratação de serviço de desentupimento e limpeza preventiva dos banheiros e da rede de esgoto"),
     ("chafariz", "Contratação de empresa para manutenção e conservação de chafarizes e fontes ornamentais"),
+]
+
+
+# ------------------------------------------------------------------------------------------------------------------------------------
+# Gabarito novo, escrito em 19/12/2026 depois da prova acima e antes de rodar qualquer busca nele. Pedido da coordenação do mesmo dia:
+# tirar do pedido o número de processo, o CEP e os outros termos com algarismo (hoje escapam da regra "número solto fica fora" por
+# terem barra ou ponto), dizer se dá para baixar o peso de nome de rua e de bairro sem lista feita à mão, e medir a busca por vetor
+# contra a de palavras, nos 52 pedidos de cima e neste gabarito. Nenhum destes pedidos aparece na calibração nem nas provas de cima.
+#
+# De onde vêm: do mesmo arquivo de conferência. As compras de GABARITO_NOVO_COMPROU são da prefeitura (2024 e 2025, fora da base), com
+# algarismo, rua ou bairro no objeto. As de GABARITO_NOVO_NUNCA_COMPROU são contratos do Ministério da Justiça, da SEJUSP e da Polícia
+# Militar com algarismo no objeto, cujo assunto não aparece em nenhum objeto de compra ou contrato de órgão municipal, nem na base nem
+# no arquivo de conferência (expressão regular sem acento: tenda, torquimetro, radar|fotossensor|lombada eletronica|fiscalizacao
+# eletronica, estabilizador, avaliacao d[eo] imove|laudo de avaliacao, algema, purificador|bebedouro, lavadora, colchao, ventilador,
+# motosserra|rocadeira, tatame). Ficaram fora, por casar com objeto municipal ou por assunto vizinho de compra da base: coturno (botas
+# 213/2026), armário (mobiliário), refrigerador (freezers 049/2026), cortina, rádio, toner, micro-ondas, bicicleta, gerador, maca.
+# Ficou fora também a locação de freezers 114/2024, porque a paráfrase sairia quase igual à da calibração (062/2025).
+#
+# CASOS_DO_ASSUNTO_DO_PR_197: os dois pedidos de estudo técnico em que a busca fora (PR 197) mandou ao portal as três palavras mais
+# raras sem a palavra do assunto (transporte escolar e café). O texto do portal é o do gabarito da busca fora (commit 4f6b235), e a
+# paráfrase é minha. `assunto` é a palavra que define o assunto.
+#
+# As regras, escritas antes de rodar:
+# 1- Regra do algarismo (R1): sai do pedido toda palavra que tem algarismo (243/2025, 32.115, -240, 500g, 1.675), além do número
+#    solto que já saía. Vale para o pedido, para os objetos e para as páginas, porque passa por base_de_leitura.palavras.
+# 2- Regra do endereço (R2, medida junto, para responder a pergunta da rua e do bairro): R1 e mais, só no texto do pedido, sai o que vem
+#    depois de rua, avenida, av, alameda, travessa, rodovia, bairro, cep ou endereço, até a primeira vírgula, ponto, ponto e vírgula,
+#    parêntese, hífen ou quebra de linha. É uma lista de 9 marcadores de endereço, sem nenhum nome de rua ou de bairro.
+# 3- Para cada regra, o limiar é refeito nas 66 formas da calibração com a regra de sempre (mais acertos, e no empate o de maior folga).
+# 4- A regra entra no módulo só se, neste gabarito novo (as 46 formas das duas listas, de 11 compras e 12 contratos), o sinal certo e
+#    a compra certa no topo não ficarem abaixo dos da regra de hoje (peso pelos documentos, limiar 0,331), e se nos 52 pedidos de
+#    cima o sinal certo não cair de 47 nem o topo de 22. Se R1 e R2 passarem, entra a que acertar mais sinais aqui, e no empate a
+#    R1, que não tem lista nenhuma. Se nenhuma passar, nada entra e os números vão na devolução.
+# 5- Medida por vetor, só medida, fora do módulo e fora do PR: o modelo intfloat/multilingual-e5-small, gratuito, rodando no Mac sem
+#    rede (já estava no cache local), com o prefixo "query: " nos dois lados, média dos vetores das palavras pela máscara de atenção e
+#    vetor de tamanho 1. Os dois lados são o texto do pedido e o objeto de cada compra de Contagem da base, os dois sem o prefixo
+#    "[Portal de Compras Públicas] - ". A nota do pedido é o maior cosseno, e a compra do topo é a dona dessa nota.
+# 6- Três jeitos, todos com a nota igual à maior semelhança entre as compras de Contagem e o topo igual à compra dessa nota:
+#    "palavras" (a medida de hoje do módulo), "vetor" (a do item 5) e "juntos" (a média das duas notas padronizadas: de cada semelhança
+#    sai a média e se divide pelo desvio das notas do jeito nas 66 formas da calibração). O limiar do vetor e o dos juntos saem das 66
+#    formas pela regra do item 3. Sinal certo, "tem" quando comprou, "não tem" quando nunca comprou e compra certa no topo contam como
+#    na prova de cima: o topo só conta com a nota no limiar ou acima, e vale a compra aceita ou a compra que tem documento no mesmo grupo
+#    de texto repetido de uma aceita.
+# 7- Nos casos do assunto, além do sinal e do topo: a palavra do assunto fica ou não entre as três de maior peso do pedido, pelo peso dos
+#    objetos (o que a busca fora usa hoje) e pelo peso dos documentos (o do sinal deste ramo).
+
+_DRENAGEM = {_m("000033/2026"), _m("000177/2026"), _m("000117/2026"), _m("000123/2026"), _m("000126/2026")}
+_REDE_ELETRICA = {_m(n) for n in ("000021/2026", "000039/2026", "000060/2026", "000069/2026", "000070/2026", "000084/2026", "000119/2026",
+                                  "000129/2026", "000187/2026", "000188/2026", "000223/2025")}
+
+GABARITO_NOVO_COMPROU = [
+    {"nome": "ampliação da drenagem de um bairro", "de": _m("000012/2024"),
+     "portal": "[Portal de Compras Públicas] - AMPLIAÇÃO DO SISTEMA DE DRENAGEM DO BAIRRO NOVO PROGRESSO, MUNÍCIPÍO DE CONTAGEM/MG.",
+     "parafrase": "Obra para ampliar a rede que escoa a água da chuva num bairro da cidade",
+     "aceitas": _DRENAGEM},
+    {"nome": "relocação de poste numa rua", "de": _m("000195/2024"),
+     "portal": "\xa0\n DISPENSA DE LICITAÇÃO 022/2024 - MODIFICAÇÃO DE REDE, COMPREENDENDO RELOCAÇÃO DE POSTE EQUIPADO COM REDE DE BAIXA TENSÃO, PARA ATENDER SOLICITAÇÃO NA RUA ATALAIA, NO MUNICÍPIO DE CONTAGEM/MG.\n \xa0",
+     "parafrase": "Mudar um poste de lugar, com a rede de baixa tensão, a pedido dos moradores de uma rua",
+     "aceitas": _REDE_ELETRICA},
+    {"nome": "realocação de sete postes", "de": _m("000239/2024"),
+     "portal": "Dispensa de Licitação N° 050/2024 - REALOCAÇÃO DE 7 POSTES EQUIPADOS COM REDE DE MÉDIA E BAIXA TENSÃO PARA ATENDER A RUA CLÓVIS ANTONIO DE FREITAS, BAIRRO TUPÃ, NO MUNICÍPIO DE CONTAGEM/MG.",
+     "parafrase": "Mudar sete postes de lugar, com a rede de média e de baixa tensão, numa rua da cidade",
+     "aceitas": _REDE_ELETRICA},
+    {"nome": "locação de imóvel para uma administração regional", "de": _m("000030/2024"),
+     "portal": "LOCAÇÃO DE IMÓVEL PARA ABRIGAR A ADMINISTRAÇÃO REGIONAL NACIONAL NA RUA RUA QUINTINO BOCAIUVA, Nº 450, BAIRRO PEDRA AZUL - CONTAGEM/MG",
+     "parafrase": "Aluguel de um prédio para funcionar uma administração regional da prefeitura",
+     "aceitas": _LOCACOES_DE_IMOVEL},
+    {"nome": "locação de imóvel por 24 meses", "de": _m("000033/2025"),
+     "portal": "Locação do imóvel situado à Avenida Maria da Glória, nº 275 e 285, em Contagem/MG – CEP: 32010-375 para instalação da Subsecretaria Municipal de Recursos Humanos, pelo período \n de 24 meses, podendo o",
+     "parafrase": "Aluguel de um imóvel por dois anos para instalar um setor da prefeitura",
+     "aceitas": _LOCACOES_DE_IMOVEL},
+    {"nome": "corridas de rua", "de": _m("000009/2024"),
+     "portal": "[Portal de Compras Públicas] - Contratação de empresa especializada em gestão e organização de corrida de rua, para a realização de 3 (três) corridas e serviços de cronometragem no Município de Contag",
+     "parafrase": "Empresa para organizar três corridas de rua, com a cronometragem",
+     "aceitas": {_m("000015/2026"), _m("000089/2026")}},
+    {"nome": "coffee break para eventos", "de": _m("000181/2024"),
+     "portal": "[Portal de Compras Públicas] - Contratação por dispensa de licitação de empresa especializada para o fornecimento sob demanda de alimentação tipo Coffee Break para 1.675 pessoas, incluindo materiais d",
+     "parafrase": "Fornecimento de coffee break para os participantes dos eventos da prefeitura",
+     "aceitas": {_m("000150/2026"), f"{CNPJ_TRANSCON}-1-000001/2026"}},
+    {"nome": "reforma de quadra esportiva de escola", "de": _m("000231/2024"),
+     "portal": "[Portal de Compras Públicas] - EXECUÇÃO DE REFORMA DA QUADRA ESPORTIVA DA ESCOLA MUNICIPAL SANDRA ROCHA, LOCALIZADA NO BAIRRO PARQUE SÃO JOÃO, CONTAGEM/MG.",
+     "parafrase": "Reforma da quadra de esportes de uma escola municipal",
+     "aceitas": {_m("000056/2024")}},
+    {"nome": "locação emergencial de ambulâncias", "de": _m("000020/2025"),
+     "portal": "O presente termo tem como objetivo fundamentar a necessidade de contratação emergencial para a Locação de 11 (onze) ambulâncias tipo “A” sendo 10 brancas e 01 para consultório de rua, 02 (duas) Tipo A",
+     "parafrase": "Aluguel de ambulâncias em caráter de emergência",
+     "aceitas": {_m("000029/2026"), _m("000222/2025")}},
+    {"nome": "seguro de vida de estagiários", "de": _m("000001/2024"),
+     "portal": "[Portal de Compras Públicas] - CONTRATAÇÃO DE EMPRESA PARA PRESTAÇÃO DE SERVIÇOS DE COBERTURA SECURITÁRIA PARA 1.125 VIDAS DE ESTAGIÁRIOS EM ATIVIDADE NO MUNICÍPIO DE CONTAGEM/MG",
+     "parafrase": "Seguro de vida para os estagiários da prefeitura",
+     "aceitas": {"16694465000120-1-000005/2026"}},
+    {"nome": "bicicletas elétricas", "de": _m("000208/2024"),
+     "portal": "[Portal de Compras Públicas] - Aquisição de 06 (seis) bicicletas elétricas personalizadas para a Guarda Civil de Contagem, conforme condições, quantidades e exigências estabelecidas no Edital e seus a",
+     "parafrase": "Compra de bicicletas elétricas para o patrulhamento da guarda municipal",
+     "aceitas": {_m("000040/2026")}},
+]
+
+GABARITO_NOVO_NUNCA_COMPROU = [
+    {"nome": "locação de tendas", "de": "00394494011928-2-000114/2026",
+     "portal": "LOCAÇÃO DE 2 TENDAS COM DIMENSÕES DE 10 M × 10 M, TIPO PIRÂMIDE, SEM FECHAMENTO LATERAL, PELO PERÍODO DE 30 (TRINTA) DIAS. DISPENSA ELETRÔNICA 37/2026 DA UASG 200229",
+     "parafrase": "Aluguel de duas tendas grandes, sem fechamento nas laterais, por um mês"},
+    {"nome": "torquímetro", "de": "00394494011928-2-000132/2026",
+     "portal": "AQUISIÇÃO DO ITEM 6 (TORQUIMETRO ESTALO)  CONFORME DESCRIÇÃO FEITA NO DO PREGRAO 30/2026 E TERMO DE REFERÊNCIA ANEXO. PROCESSO SEI 08666.007243/2026-02.",
+     "parafrase": "Compra de torquímetro para a oficina"},
+    {"nome": "manutenção de radar fotográfico", "de": "00394494011928-2-000082/2026",
+     "portal": "ATENDER DESPESAS COM SERVIÇOS DE MANUTENÇÃO CORRETIVA DO EQUIPAMENTO RADAR FOTOGRÁFICO LT TRUCAM, TOMBAMENTO 2017003185, Nº DE SÉRIE TC002797. PROC 08670.002530/2026-59.",
+     "parafrase": "Conserto do radar portátil de velocidade"},
+    {"nome": "estabilizadores de tensão", "de": f"{MJ}-2-001568/2025",
+     "portal": "VALOR QUE SE EMPENHA A FAVOR DA EMPRESA SUPER LICITE LICITACOES LTDA, CNPJ 33.275.120/0001 50, VISANDO A AQUISICAO DE 5 ESTABILIZADORES DETENSAO 1.8 KVA PARA A SPRF-CE, PROCESSO 08653.001568/2025-31, ",
+     "parafrase": "Compra de estabilizadores de tensão para os computadores"},
+    {"nome": "avaliação de imóvel", "de": "00394494011928-2-000026/2026",
+     "portal": "CONTRATACAO DE SERVICOS DE CONTRATACAO DE SERVICO DE AVALIACAO DO IMOVEL OCUPADO PELA UNIVERSIDADE CORPORATIVA DA POLICIA RODOVIARIA FEDERAL, LOCALIZADO NA RODOVIA SC 401, KM 2,3 - BAIRRO VARGEM PEQUE",
+     "parafrase": "Contratar a avaliação do valor de um imóvel ocupado pelo órgão"},
+    {"nome": "algemas", "de": f"{SEJUSP}-2-000059/2026",
+     "portal": "\"Compra de ALGEMAS DE PULSO, sob a forma de entrega integral, conforme condições e exigências estabelecidas no Anexo I - Termo de Referência\".",
+     "parafrase": "Compra de algemas para os agentes"},
+    {"nome": "bebedouros", "de": f"{SEJUSP}-2-000359/2026",
+     "portal": "ADITIVO 15 UNIDADES - BEBEDOUROS\n Registro de Preços N° 248/2025 (Planejamento 376/2024)\n A ENTREGA DEVERÁ SER AGENDADA COM GUSTAVO NA SEÇÃO DE PATRIMÔNIO A TRAVÉS DOS TELEFONES (31) 3257-7707, (31) 3",
+     "parafrase": "Compra de bebedouros de água para os prédios"},
+    {"nome": "lavadora de alta pressão", "de": f"{PM}-2-000877/2026",
+     "portal": "LAVADORA DE PRESSÃO PROFISSIONAL PARA O CAE/APM - PROCESSO SEI Nº 1250.01.0009253/2026-70.",
+     "parafrase": "Compra de uma lavadora de alta pressão profissional"},
+    {"nome": "colchões", "de": f"{MJ}-2-001569/2025",
+     "portal": "AQUISICAO DE COLCHAO 0,88 X 1,88 PARA ATENDER A NECESSIDADE DA SPRF-RO. ARP 11/2025 (PREGAO 90023/2024 / UASG 200109). PROC 08671.003256/2025-44.",
+     "parafrase": "Compra de colchões de solteiro"},
+    {"nome": "ventiladores", "de": f"{PM}-2-000150/2026",
+     "portal": "AQUISIÇÃO DE MATERIAIS PERMANENTES (VENTILADORES) PARA ATENDER A DEMANDA DA EFSD/APM, CONFORME PROCESSO DE COMPRA NR 01/2026. PROCESSO SEI Nº 1250.01.0017557/2025-32. EMENDA PARLAMENTAR FEDERAL DEPUTA",
+     "parafrase": "Compra de ventiladores para as salas"},
+    {"nome": "motosserras", "de": f"{MJ}-2-000978/2025",
+     "portal": "AQUISIÇÃO DE 21 (VINTE E UM) MINI MOTOSSERRAS ELÉTRICAS PARA A SPRF-SC, CONFORME DECISÃO ADMINISTRATIVA 40/2025/NUCONT-SC, SEI 66766020, REFERENTE PROCESSO DE DISPENSA DE LICITAÇÃO 90006/2025 DA UG 20",
+     "parafrase": "Compra de motosserras elétricas pequenas"},
+    {"nome": "tatame", "de": f"{MJ}-2-001545/2025",
+     "portal": "EMPENHO PARA AQUISIÇÃO DE TATAME PARA PISO DO DOJO CONFORME PROCESSO 08663.004792/2023-02",
+     "parafrase": "Compra de tatame para forrar o chão da sala de lutas"},
+]
+
+CASOS_DO_ASSUNTO_DO_PR_197 = [
+    {"nome": "transporte escolar (pedido de estudo técnico na busca fora)", "de": _m("000233/2024"), "assunto": "escolar",
+     "portal": "Contratação de pessoa jurídica especializada, de forma continua, para transporte escolar, com utilização de veículo tipo ônibus com capacidade mínima de 43 passageiros",
+     "parafrase": "Serviço de transporte escolar de ônibus para levar os alunos da rede municipal",
+     "aceitas": {_m("000046/2026")}},
+    {"nome": "café gourmet (pedido de estudo técnico na busca fora)", "de": _m("000173/2024"), "assunto": "café",
+     "portal": "Registro de Preços para futura e eventual aquisição de Café Tipo Gourmet, pacote de 500g, com a finalidade de atender as demandas da Secretaria de Educação do Município",
+     "parafrase": "Compra de café em pacote para as escolas e os setores da educação",
+     "aceitas": {_m("000208/2026")}},
 ]
