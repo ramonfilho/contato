@@ -3,6 +3,8 @@ aqui abre um banco pela migração de verdade e outro pela cópia, e compara o c
 dos dois."""
 import json
 import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -107,6 +109,9 @@ def test_o_texto_da_copia_tira_so_o_que_o_esquema_novo_nao_aceita():
             "\\ linha que começa com barra dentro de uma função\n\\unrestrict abc\n")
     assert sql_da_copia(dump, "t_um") == ("SET x = 1;\nCREATE TABLE t_um.a (x text CHECK (x = btrim(x, ' \\t\r')));\n"
                                           "\\ linha que começa com barra dentro de uma função\n")
+    # o SET de uma configuração que o servidor não conhece sai (o pg_dump 17 escreve transaction_timeout)
+    assert sql_da_copia(dump, "t_um", {"y"}).startswith("CREATE TABLE t_um.a")
+    assert sql_da_copia(dump, "t_um", {"x"}).startswith("SET x = 1;\nCREATE TABLE")
 
 
 def test_o_pg_dump_esta_instalado():
@@ -220,6 +225,35 @@ def test_pg_dump_que_falha_deixa_a_instancia_migrando_de_verdade(novo_banco_url,
     assert list(modelos.recusadas.values()) == ["o pg_dump saiu com 1: pg_dump: erro de teste"]
 
 
+def test_dump_do_pg_dump_17_com_configuracao_que_o_servidor_16_nao_conhece_copia(novo_banco_url, tmp_path,
+                                                                                    modelos_do_banco):
+    # O caso da CI de 19/12/2026: o pg_dump 17 do runner escreve SET transaction_timeout = 0, e o Postgres 16 recusava a
+    # cópia inteira. O pg_dump de mentira acrescenta uma linha assim à saída do pg_dump de verdade.
+    falso = tmp_path / "pg_dump"
+    falso.write_text(f"""#!{sys.executable}
+import subprocess, sys
+r = subprocess.run([{shutil.which("pg_dump")!r}, *sys.argv[1:]], capture_output=True)
+sys.stderr.buffer.write(r.stderr)
+sys.stdout.buffer.write(r.stdout.replace(b"SET lock_timeout = 0;\\n",
+                                         b"SET lock_timeout = 0;\\nSET parametro_que_o_servidor_nao_conhece = 0;\\n", 1))
+sys.exit(r.returncode)
+""")
+    falso.chmod(0o755)
+    con = db.conectar("venda", novo_banco_url(), migrar_ao_abrir=False)
+    bruto = subprocess.run([str(falso), "--schema-only", "--schema", "public", con.info.dsn], capture_output=True)
+    con.close()
+    assert b"SET lock_timeout = 0;\nSET parametro_que_o_servidor_nao_conhece = 0;\n" in bruto.stdout
+    modelos = Modelos(modelos_do_banco.migrar_de_verdade, pg_dump=str(falso))
+    for _ in range(2):
+        con = db.conectar("venda", novo_banco_url(), migrar_ao_abrir=False)
+        modelos.migrar(con)
+        assert db.versao_atual(con) == len(db.listar_migracoes())
+        con.close()
+    (_, sql), = modelos.fotografias.values()
+    assert "SET lock_timeout = 0;" in sql and "parametro_que_o_servidor_nao_conhece" not in sql
+    assert modelos.recusadas == {} and modelos.copias == 1
+
+
 def test_copia_que_falha_desfaz_tudo_e_migra_de_verdade(novo_banco_url, modelos):
     con = db.conectar("venda", novo_banco_url(), migrar_ao_abrir=False)
     modelos.migrar(con)
@@ -230,4 +264,10 @@ def test_copia_que_falha_desfaz_tudo_e_migra_de_verdade(novo_banco_url, modelos)
     assert modelos.migrar(con) == [numero for numero, _, _ in db.listar_migracoes()]
     assert modelos.copias == 0
     assert con.execute("SELECT to_regclass('antes_do_erro')").fetchone()[0] is None
+    con.close()
+    # depois da falha a instância migra de verdade, sem tentar a cópia outra vez
+    assert modelos.fotografias == {} and list(modelos.recusadas.values())[0].startswith("a cópia falhou: ")
+    con = db.conectar("venda", novo_banco_url(), migrar_ao_abrir=False)
+    modelos.migrar(con)
+    assert modelos.copias == 0 and db.versao_atual(con) == len(db.listar_migracoes())
     con.close()

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,6 +47,7 @@ VARIAVEL_DESLIGA = "CONTATO_TESTE_MIGRA_SEMPRE"
 # O que o db.conectar deixa no esquema novo antes da primeira migração: as duas tabelas do começo e as chaves delas.
 RELACOES_DO_COMECO = {("meta", "r"), ("meta_pkey", "i"), ("schema_version", "r"), ("schema_version_pkey", "i")}
 CHAVES_DO_COMECO = {"instancia", "criado_em", "criado_por"}
+FORA_DO_COMECO = "o esquema já tinha migração quando a cópia pegou a trava"
 
 _RELACOES = ("SELECT c.relname::text, c.relkind::text FROM pg_catalog.pg_class c "
              "WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind::text <> 't'")
@@ -61,14 +63,27 @@ def assinatura(pasta: Path) -> str:
     return resumo.hexdigest()
 
 
-def sql_da_copia(texto_do_dump: str, esquema: str) -> str:
+_SET = re.compile(r"SET (\w+) = .*;")
+
+
+def sql_da_copia(texto_do_dump: str, esquema: str, configuracoes_do_servidor: set[str] | None = None) -> str:
     """O texto do pg_dump pronto para rodar em outro esquema: sem os comandos do psql (\\restrict e \\unrestrict), sem o
     CREATE SCHEMA, que já existe, e sem a troca do search_path para vazio. Com o search_path do esquema, as funções SQL
-    que chamam outras sem o nome do esquema funcionam como na migração de verdade, que roda com esse search_path."""
+    que chamam outras sem o nome do esquema funcionam como na migração de verdade, que roda com esse search_path.
+
+    Com a lista das configurações do servidor, sai também o SET de uma configuração que o servidor não conhece. O pg_dump
+    17 da máquina da CI escreve SET transaction_timeout = 0, e o Postgres 16 da CI recusa essa linha."""
     fora = (f"CREATE SCHEMA {esquema};", "SELECT pg_catalog.set_config('search_path', '', false);")
+
+    def fica(linha: str) -> bool:
+        if linha.startswith(("\\restrict ", "\\unrestrict ")) or linha in fora:
+            return False
+        configuracao = _SET.fullmatch(linha)
+        return not (configuracao and configuracoes_do_servidor is not None
+                    and configuracao.group(1) not in configuracoes_do_servidor)
+
     # Só o \n separa as linhas: um \r dentro de um texto da migração (o btrim da forma_de_contato tem um) fica como está.
-    return "\n".join(linha for linha in texto_do_dump.split("\n")
-                      if not linha.startswith(("\\restrict ", "\\unrestrict ")) and linha not in fora)
+    return "\n".join(linha for linha in texto_do_dump.split("\n") if fica(linha))
 
 
 class Modelos:
@@ -104,9 +119,14 @@ class Modelos:
             if chave not in self.recusadas and aplicadas == todas:
                 self.fotografar(con, chave)
             return aplicadas
-        if self.copiar(con, fotografia, identidade):
+        motivo = self.copiar(con, fotografia, identidade)
+        if motivo is None:
             self.copias += 1
             return todas
+        if motivo != FORA_DO_COMECO:
+            # A cópia falhou: a instância migra de verdade daqui em diante, e o motivo fica para o teste mostrar.
+            self.recusadas[chave] = motivo
+            del self.fotografias[chave]
         return self.migrar_de_verdade(con, pasta)
 
     @staticmethod
@@ -137,12 +157,13 @@ class Modelos:
             erro = r.stderr.decode("utf-8", "replace").strip()[:300]
             self.recusadas[chave] = f"o pg_dump saiu com {r.returncode}: {erro}"
             return
-        self.fotografias[chave] = (esquema, sql_da_copia(saida, esquema))
+        configuracoes = {nome for (nome,) in con.execute("SELECT name FROM pg_catalog.pg_settings").fetchall()}
+        self.fotografias[chave] = (esquema, sql_da_copia(saida, esquema, configuracoes))
 
     @staticmethod
-    def copiar(con, fotografia, identidade) -> bool:
-        """Troca as duas tabelas do começo pela fotografia, numa transação com a trava do db.migrar. Devolve False,
-        sem mudar nada, quando o esquema deixou de estar no começo ou a cópia falhou."""
+    def copiar(con, fotografia, identidade) -> str | None:
+        """Troca as duas tabelas do começo pela fotografia, numa transação com a trava do db.migrar. Devolve None quando
+        copiou. Sem mudar nada, devolve FORA_DO_COMECO quando outra conexão migrou o esquema antes, ou o erro da cópia."""
         origem, sql = fotografia
         with psycopg.connect(con.info.dsn, autocommit=True) as outra:
             esquema = outra.execute("SELECT current_schema()").fetchone()[0]
@@ -151,14 +172,14 @@ class Modelos:
                 outra.execute(db.SQL_TRAVA)
                 if outra.execute("SELECT count(*) FROM schema_version").fetchone()[0] != 0:
                     outra.execute("ROLLBACK")
-                    return False
+                    return FORA_DO_COMECO
                 outra.execute("DROP TABLE schema_version, meta")
                 outra.execute(sql.replace(origem, esquema))
                 for chave_da_meta, valor in identidade.items():
                     outra.execute(f"INSERT INTO {guarda.TABELA_DA_IDENTIDADE} (chave, valor) VALUES (%s, %s) "
                                   "ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor", (chave_da_meta, valor))
-            except psycopg.Error:
+            except psycopg.Error as erro:
                 outra.execute("ROLLBACK")
-                return False
+                return f"a cópia falhou: {str(erro).strip()[:300]}"
             outra.execute("COMMIT")
-        return True
+        return None
