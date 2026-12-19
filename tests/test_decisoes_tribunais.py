@@ -194,3 +194,22 @@ def test_ranking_conta_so_com_causa():
             "decisao": "d", "causa": "c", "documento": "doc", "artigo": "art", "trecho": "t", "como_causa": "regra"}
     r = d.ranking_das_linhas([base, dict(base, numero="2"), dict(base, grupo="improcedente")])
     assert r[0]["causa_id"] == "a" and r[0]["decisoes_com_esta_causa_principal"] == 2 and r[0]["decisoes_que_citam_esta_causa"] == 2
+
+
+def test_classe_achada_so_no_texto_da_tese_nao_vale():
+    """Em 40 decisoes lidas a mao, 9 de 11 com a classe vinda so da tese estavam erradas: a decisao vai para sem_causa_escrita."""
+    ementa = ("DENÚNCIA. PREGÃO ELETRÔNICO. REGISTRO DE PREÇOS. PROCEDÊNCIA PARCIAL. RECOMENDAÇÃO. ARQUIVAMENTO. "
+              "1. É irregular a exigência de atestado de capacidade técnica sem justificativa.")
+    r = dt.resultado_e_causas(ementa)
+    c = dt.causa_da_decisao(r, ementa)
+    assert c["causa_id"] == "" and c["como_causa"] == "regra (texto da tese)"
+    d = {"e_compra": True, "natureza": "Denúncia", "resultado": r["resultado"], **c}
+    assert dt.grupo_da_decisao(d) == "sem_causa_escrita"
+
+
+def test_item_de_ata_referendado_ou_procedente_nao_fica_para_ler():
+    base = {"natureza": "Denúncia", "processo": "1", "edicao": 28285, "data": "2025-10-08", "orgao": "Prefeitura", "processo_referente": "", "texto": ""}
+    cautelar = dt.linha_da_ata({**base, "decisao": "Referendada a decisão monocrática do Relator, pela suspensão do edital."})
+    procedente = dt.linha_da_ata({**base, "decisao": "No mérito, pela procedência parcial da denúncia, sem aplicação de multa."})
+    assert cautelar["grupo"] == "sem_causa_escrita" and "cautelar referendada" in cautelar["resultado"]
+    assert procedente["grupo"] == "sem_causa_escrita" and procedente["resultado"].startswith("procedente")

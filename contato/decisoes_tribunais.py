@@ -406,13 +406,15 @@ def causa_da_decisao(r: dict, ementa: str) -> dict:
         if a:
             achadas.append((a[0], a[1], a[2], frase))
     como = "regra"
+    so_na_tese = False
     if not achadas and r["tese"]:
+        # A classe achada so no texto da tese nao vale: numa amostra de 40 decisoes lidas a mao, 9 de 11 desse tipo estavam erradas.
         for frase in re.split(r"(?<=\.)\s+", r["tese"]):
-            a = acha_causa(frase)
-            if a:
-                achadas.append((a[0], a[1], a[2], frase))
-                como = "regra (texto da tese)"
+            if acha_causa(frase):
+                so_na_tese = True
                 break
+    if not achadas and so_na_tese:
+        return {**base, "como_causa": "regra (texto da tese)"}
     if not achadas:
         # Sem classe na tabela: a primeira frase que o tribunal confirmou e que traz palavra de defeito vira a causa, com a frase como trecho.
         for frase in (r["frases_sanadas"] if sanada else r["frases_confirmadas"]):
@@ -449,6 +451,8 @@ def grupo_da_decisao(d: dict) -> str:
         return "improcedente"
     if d["causa_id"]:
         return "com_causa"
+    if d["como_causa"] == "regra (texto da tese)":
+        return "sem_causa_escrita"
     return "a_ler"
 
 
@@ -466,12 +470,15 @@ def decisoes_da_edicao(texto: str, edicao: int, data_edicao: str) -> list[dict]:
 # Corrida sobre as edicoes baixadas
 # ---------------------------------------------------------------------------
 def junta_sem_repetir(decisoes: list[dict]) -> list[dict]:
-    """A mesma decisao sai em mais de uma edicao (republicacao). Fica a primeira, pela data da edicao."""
+    """A mesma decisao sai em mais de uma edicao (republicacao) e, as vezes, duas vezes na mesma edicao (duas sessoes).
+    Fica a primeira, pela data da edicao."""
     vistos: dict[tuple, dict] = {}
     for d in sorted(decisoes, key=lambda x: (x["edicao"], x["processo"])):
-        k = (d["processo"], d["tipo"], d["sessao"], d["ementa"][:200])
-        vistos.setdefault(k, d)
-    return list(vistos.values())
+        vistos.setdefault((d["processo"], d["tipo"], d["sessao"], d["ementa"][:200]), d)
+    na_edicao: dict[tuple, dict] = {}
+    for d in vistos.values():
+        na_edicao.setdefault((d["processo"], d["tipo"], d["edicao"], d["ementa"][:200]), d)
+    return list(na_edicao.values())
 
 
 def ranking(decisoes: list[dict]) -> list[dict]:
@@ -608,6 +615,12 @@ def linha_da_ata(a: dict) -> dict | None:
         grupo, resultado = "improcedente", "improcedente"
     elif re.search(r"extincao|arquivamento|prejudicial|prescricao|perda d|desistencia", k):
         grupo, resultado = "sem_causa_escrita", "extinto sem mérito (ata, sem ementa publicada)"
+    elif "referendad" in k:
+        grupo, resultado = "sem_causa_escrita", "medida cautelar referendada (ata, sem ementa publicada)"
+    elif re.search(r"procedencia|procedente", k):
+        grupo, resultado = "sem_causa_escrita", "procedente, causa nas razões do voto (ata, sem ementa publicada)"
+    elif re.search(r"aplicacao de multa|aplicada multa", k):
+        grupo, resultado = "sem_causa_escrita", "multa ao responsável, causa nas razões do voto (ata, sem ementa publicada)"
     else:
         grupo, resultado = "a_ler", "a ler (ata sem ementa)"
     return {"tribunal": "TCE-MG", "numero": f"{a['natureza'].title()} {a['processo']}", "chave": _chave_da_publicacao(a["edicao"], a["texto"]),
