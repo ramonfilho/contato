@@ -74,7 +74,6 @@ jobs:
           --health-retries 10
     env:
       CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
-      CONTATO_TESTE_MIGRA_SEMPRE: "1"  # medição do antes: sem a cópia do banco migrado
     steps:
       # O histórico inteiro (fetch-depth: 0) traz a origin/main, que o tests/test_o_que_existe.py compara com o ramo
       # para reprovar a PR que muda código sem atualizar o O_QUE_EXISTE.md. Na cópia rasa esse teste reprova.
