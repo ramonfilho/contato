@@ -193,11 +193,11 @@ def _origem(compra: dict[str, Any], parte: dict[str, Any], pagina: int | None) -
             "pagina": pagina}
 
 
-def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str, pedido: frozenset[str], peso: Callable[[str], float],
-              limite: int, ja_vistas: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, list[dict[str, Any]]]:
-    """As compras da resposta, os trechos, quantas partes repetidas foram juntadas e as partes que ficaram. `ja_vistas` são as partes
-    que já ficaram na chamada anterior (as de Contagem, quando esta é a de outra esfera), para o texto repetido entre as duas listas
-    também sair uma vez só."""
+def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
+              ja_vistas: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, list[dict[str, Any]]]:
+    """As compras da resposta, as partes novas que viram trechos, quantas partes repetidas foram juntadas e todas as partes que ficaram.
+    `ja_vistas` são as partes que já ficaram na chamada anterior (as de Contagem, quando esta é a de outra esfera), para o texto repetido
+    entre as duas listas também sair uma vez só, com a origem de fora guardada na parte de Contagem."""
     lidas = candidatas[:COMPRAS_LIDAS_PARA_REPETIDOS]
     por_compra: dict[str, list[dict[str, Any]]] = {}
     for parte in _partes_do_tipo(con, [c["chave_compra"] for c in lidas], tipo):
@@ -243,6 +243,13 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str, pedi
             "mesmo_texto_em": [], "repete_o_texto_de": repete})
     na_resposta = {c["chave_compra"] for c in compras_da_resposta}
     novas_partes = [p for p in ficaram[len(ja_vistas):] if p["chave_compra"] in na_resposta]
+    return compras_da_resposta, novas_partes, repetidas, ficaram
+
+
+def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozenset[str], peso: Callable[[str], float],
+             limite: int) -> list[dict[str, Any]]:
+    """Cada página das partes escolhidas vira um trecho, com a origem de cada repetição. Roda depois das duas escolhas, para a parte de
+    Contagem já ter as repetições achadas no material de outra esfera."""
     paginas = [(parte, indice, texto) for parte in novas_partes for indice, texto in enumerate(paginas_do_texto(parte["texto"])) if texto.strip()]
     trechos = []
     for (parte, indice, texto), conjunto in zip(paginas, palavras(con, [t for _, _, t in paginas]), strict=True):
@@ -260,7 +267,7 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str, pedi
             r.pop("mesmas_paginas", None)
     trechos.sort(key=lambda t: (-t["semelhanca_da_compra"], t["chave_compra"], -t["semelhanca_da_pagina"], t["sequencial_documento"],
                                 t["ordem_da_parte"], t["pagina"]))
-    return compras_da_resposta, trechos[:limite], repetidas, ficaram
+    return trechos[:limite]
 
 
 # -------------------------------------------------------------------------------------------------------------------- busca
@@ -290,8 +297,10 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)
     parecidas = [c for c in de_contagem if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
     outras_parecidas = [c for c in de_outra if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
-    compras_da_resposta, trechos, repetidas, vistas = _escolher(con, parecidas, tipo, pedido, peso, limite, [])
-    outras_da_resposta, trechos_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, pedido, peso, limite, vistas)
+    compras_da_resposta, partes, repetidas, vistas = _escolher(con, parecidas, tipo, [])
+    outras_da_resposta, partes_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, vistas)
+    trechos = _trechos(con, partes, pedido, peso, limite)
+    trechos_de_outra = _trechos(con, partes_de_outra, pedido, peso, limite)
     mais = de_contagem[0] if de_contagem else None
     return {
         "tipo": tipo, "objeto": objeto,
