@@ -25,7 +25,8 @@ def handler(evento: object = None, contexto: object = None) -> dict:
         os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
         op, _ = operacao(evento, OPERACOES)
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
-        resultado = catalogo_federal_nuvem.rotina(restante_s=(lambda: restante() / 1000) if callable(restante) else None, instancia=INSTANCIA)
+        resultado = catalogo_federal_nuvem.rotina(restante_s=(lambda: restante() / 1000) if callable(restante) else None, instancia=INSTANCIA,
+                                                  origem="relogio" if isinstance(evento, dict) and evento.get("origem") == "relogio" else "manual")
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)

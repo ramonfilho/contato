@@ -161,7 +161,7 @@ def carregar(con: db.Conexao, caminho: str | Path, tipo: str, hoje: str | None =
     return resultado
 
 
-def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int = LIMITE_PADRAO) -> list[dict]:
+def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int = LIMITE_PADRAO, com_nota: bool = False) -> list[dict]:
     """Os itens do catálogo que casam com o código ou com as palavras da consulta, ativos primeiro."""
     consulta = (consulta or "").strip()
     if not consulta:
@@ -179,20 +179,21 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
             [int(consulta), *parametro_tipo, limite],
         ).fetchall()
         if achados:
-            return [_como_dicionario(linha) for linha in achados]
+            return [_como_dicionario(linha, 1.0 if com_nota else None) for linha in achados]
     consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}', '{SEM_ACENTOS}'))"
     achados = con.execute(
-        f"SELECT {campos} FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
+        f"SELECT {campos}, ts_rank(busca, q, 1) AS nota FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
         f"WHERE q::text <> '' AND busca @@ q {filtro_tipo} "
         f"ORDER BY (situacao = 'ativo') DESC, ts_rank(busca, q, 1) DESC, tipo, codigo LIMIT %s",
         [consulta, *parametro_tipo, limite],
     ).fetchall()
-    return [_como_dicionario(linha) for linha in achados]
+    return [_como_dicionario(linha, float(linha["nota"]) if com_nota else None) for linha in achados]
 
 
-def _como_dicionario(linha) -> dict:
-    (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao, fora) = tuple(linha)
-    return {
+def _como_dicionario(linha, nota: float | None = None) -> dict:
+    (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao, fora) = tuple(linha)[:11]
+    extra = {} if nota is None else {"nota": round(nota, 4), "unidade": None}   # o catálogo federal não traz unidade de fornecimento
+    return {**extra,
         "tipo": tipo, "codigo": codigo, "descricao": descricao,
         "grupo": f"{grupo_codigo} {grupo_nome}",
         "classe": f"{classe_codigo} {classe_nome}" if classe_codigo is not None else None,

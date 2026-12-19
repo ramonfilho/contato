@@ -148,7 +148,7 @@ def _carregar_um(tipo: str, url: str, pedir: Pedir, abrir_url: Callable, restant
 
 def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: Callable[[], float] | None = None,
            agora: dt.datetime | None = None, reserva_s: float = RESERVA_DE_TEMPO_S, bytes_por_lote: int = BYTES_POR_LOTE,
-           instancia: str = "compras", enderecos: tuple = ARQUIVOS, opcoes_de_faixa: dict | None = None) -> dict:
+           instancia: str = "compras", enderecos: tuple = ARQUIVOS, opcoes_de_faixa: dict | None = None, origem: str = "manual") -> dict:
     """Carrega o catálogo de serviços e o de materiais. Um tipo que falha não impede o outro, e a falha sobe no fim, com o motivo."""
     if pedir is None:
         funcao = (config.carregar(instancia).dados.get("piloto") or {}).get("funcao_do_banco")
@@ -176,6 +176,10 @@ def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: C
             resultados[tipo] = {"situacao": "falhou", "erro": f"{type(erro).__name__}: {erro}"[:400]}
             falhas.append(tipo)
             print(f"[compras-catalogo] {tipo}: {resultados[tipo]['erro']}", file=sys.stderr, flush=True)
+        try:   # a conferência fica no banco (migração 0018) para o catalogo.estado mostrar quando e de onde veio o disparo
+            pedir("catalogo.conferir", {"tipo": tipo, "origem": origem, "situacao": resultados[tipo]["situacao"]})
+        except Exception as erro:  # noqa: BLE001 - não conseguir anotar não pode derrubar a carga
+            print(f"[compras-catalogo] {tipo}: nao anotei a conferencia: {type(erro).__name__}: {str(erro)[:200]}", file=sys.stderr, flush=True)
         if resultados[tipo].get("aviso"):
             print(f"[compras-catalogo] AVISO {tipo}: {resultados[tipo]['aviso']}", file=sys.stderr, flush=True)
     if falhas:
