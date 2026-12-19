@@ -26,6 +26,17 @@ RELOGIO_DO_LEITOR = {"carga-mapa-laco-pncp": {
 
 # A PR que muda o formato do banco leva um arquivo de contato/migrations. Só nela o porteiro espera (14/12/2026).
 MIGRACAO = "contato/migrations/0023_exemplo.sql"
+# O pacote contato que o git de mentira devolve: as duas raízes do caminho do leitor (scripts/caminho_do_leitor.py), o
+# db que elas carregam e um módulo do piloto de compras que nenhuma das duas carrega.
+ARVORE = {
+    "contato/__init__.py": "",
+    "contato/lambdas/__init__.py": "",
+    "contato/lambdas/banco.py": "from contato import db\n",
+    "contato/lambdas/migracao.py": "from contato.db import aplica\n",
+    "contato/db.py": "def aplica():\n    return 1\n",
+    "contato/compras_banco.py": "from contato import db\n",
+    "contato/migracoes_compras/0001_x.sql": "select 1;",
+}
 
 
 def rodada_do_leitor(comecou_ha_s, duracao_s=10.0, pedido="rodada-do-porteiro"):
@@ -91,7 +102,7 @@ class Mundo:
 
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
                  registro=None, estados=None, sessoes=None, arquivos=None, publicando=None, relogios=None,
-                 leitores=None):
+                 leitores=None, arvore=None):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
@@ -108,6 +119,7 @@ class Mundo:
         self.texto_do_log = log() if texto_do_log is None else texto_do_log
         self.registro = list(registro if registro is not None else [[], eventos(com_fim=False), eventos()])
         self.estados = list(estados if estados is not None else [ANTES, DEPOIS])
+        self.arvore = arvore  # None: o teste não espera nenhum comando do git
         self.chamadas, self.relogio, self.saida = [], 0.0, []
 
     @staticmethod
@@ -136,7 +148,9 @@ class Mundo:
         if args[:2] == ["aws", "logs"] and publica.porteiro.FILTRO in args:
             return Resposta(json.dumps(self._proxima(self.leitores)))
         if args[:3] == ["gh", "run", "view"]:
-            return Resposta(self.texto_do_log)
+            # Uma lista de logs anda uma casa por leitura: cada item é o texto do log ou a Resposta inteira do gh.
+            log_lido = self._proxima(self.texto_do_log) if isinstance(self.texto_do_log, list) else self.texto_do_log
+            return log_lido if isinstance(log_lido, Resposta) else Resposta(log_lido)
         if args[:2] == ["aws", "sts"]:
             vale = self.sessoes.get(args[args.index("--profile") + 1], self.sessao)
             return Resposta("123456789012\n") if vale else Resposta("", 255, "Your session has expired.")
@@ -145,7 +159,21 @@ class Mundo:
             return Resposta(json.dumps(resposta) + json.dumps({"StatusCode": 200, "ExecutedVersion": "$LATEST"}))
         if args[:2] == ["aws", "logs"]:
             return Resposta(json.dumps(self._proxima(self.registro)))
+        if args[:2] == ["git", "-C"] and self.arvore is not None:
+            return self._git(args[3:])
         raise AssertionError(f"comando que o teste não esperava: {args}")
+
+    def _git(self, args):
+        if args[0] == "cat-file":
+            return Resposta("", 0 if self.arvore != "sem commit" else 128)
+        if args[0] == "fetch":
+            return Resposta()
+        if args[0] == "ls-tree":
+            assert COMMIT in args
+            return Resposta("\n".join(sorted(self.arvore)) + "\n")
+        if args[0] == "show":
+            return Resposta(self.arvore[args[1].split(":", 1)[1]])
+        raise AssertionError(f"comando do git que o teste não esperava: {args}")
 
     def roda_o_programa(self, *opcoes):
         def dorme(segundos):
@@ -244,6 +272,72 @@ def test_log_sem_plano_falha():
     mundo = Mundo(texto_do_log="publica\tetiqueta\t2026-12-09T09:03:00Z etiqueta da publicação: 0.5.10-9270a1c")
     assert mundo.roda_o_programa() == publica.FALHOU
     assert "Não achei o plano do Terraform" in mundo.texto
+    assert len(mundo.chamou("gh", "run", "view")) == publica.TENTATIVAS_DO_LOG
+
+
+# O log da rodada que acabou de terminar pode não estar pronto no GitHub (publicação da PR 195, 19/12/2026).
+LOG_CORTADO = "pacote\tmonta\t2026-12-09T09:03:00Z zip montado\npublica\tetiqueta\t2026-12-09T09:03:01Z etiqueta 0.5.10"
+GH_SEM_LOG = Resposta("", 1, "failed to get run log: log not found")
+
+
+class LeituraDoLog:
+    """O gh run view --log de mentira: cada leitura devolve o próximo item da lista, e a última se repete."""
+
+    def __init__(self, *respostas):
+        self.respostas, self.leituras, self.esperas = list(respostas), 0, []
+
+    def __call__(self, args):
+        assert args[:3] == ["gh", "run", "view"] and "--log" in args
+        self.leituras += 1
+        item = self.respostas.pop(0) if len(self.respostas) > 1 else self.respostas[0]
+        return item if isinstance(item, Resposta) else Resposta(item)
+
+
+@pytest.mark.parametrize("primeira", ["", LOG_CORTADO, GH_SEM_LOG], ids=["vazio", "cortado", "gh com erro"])
+def test_log_que_ainda_nao_esta_pronto_e_lido_de_novo(primeira):
+    gh = LeituraDoLog(primeira, primeira, log(cria=6, muda=15, destroi=0))
+    plano = publica.le_plano(1, "dono/nome", gh, gh.esperas.append)
+    assert (plano["cria"], plano["muda"], plano["destroi"], plano["aplicou"]) == (6, 15, 0, True)
+    assert gh.leituras == 3
+    assert gh.esperas == [publica.ESPERA_DO_LOG_S] * 2
+
+
+def test_log_completo_e_lido_uma_vez_so():
+    gh = LeituraDoLog(log(cria=1, muda=2, destroi=0))
+    publica.le_plano(1, "dono/nome", gh, gh.esperas.append)
+    assert gh.leituras == 1 and gh.esperas == []
+
+
+@pytest.mark.parametrize("resposta, motivo", [
+    ("", "o log veio vazio"),
+    ("   \n", "o log veio vazio"),
+    (LOG_CORTADO, "o log veio com 2 linhas e sem a linha do plano"),
+    (GH_SEM_LOG, "o gh saiu com 1: failed to get run log: log not found"),
+    (Resposta(log(), 1, ""), "o gh saiu com 1: sem mensagem"),
+], ids=["vazio", "só espaço", "cortado", "gh com erro", "gh com erro e log"])
+def test_log_sem_plano_em_todas_as_leituras_falha_dizendo_como_veio(resposta, motivo):
+    gh = LeituraDoLog(resposta)
+    with pytest.raises(publica.Falha) as falha:
+        publica.le_plano(1, "dono/nome", gh, gh.esperas.append)
+    assert str(falha.value) == (f"Não achei o plano do Terraform no log da publicação em {publica.TENTATIVAS_DO_LOG} "
+                                f"leituras, {publica.ESPERA_DO_LOG_S} s uma da outra ({motivo}), então não dá para "
+                                "dizer o que mudou.")
+    assert gh.leituras == publica.TENTATIVAS_DO_LOG
+    assert len(gh.esperas) == publica.TENTATIVAS_DO_LOG - 1
+
+
+def test_publicacao_com_log_atrasado_segue_ate_as_tabelas():
+    mundo = Mundo(texto_do_log=[GH_SEM_LOG, "", log(cria=6, muda=15, destroi=0)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert len(mundo.chamou("gh", "run", "view")) == 3
+    assert "O Terraform criou 6 recursos, mudou 15 e destruiu 0." in mundo.texto
+    assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
+
+
+def test_log_atrasado_com_destruicao_continua_falhando():
+    mundo = Mundo(texto_do_log=["", log(cria=1, muda=2, destroi=1)])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
 
 
 def test_plano_sem_mudanca_e_lido():
@@ -554,3 +648,84 @@ def test_sem_perfil_da_aws_a_pr_que_nao_muda_o_formato_do_banco_faz_o_merge():
     assert mundo.roda_o_programa() == publica.SEM_NUVEM
     assert len(mundo.chamou("gh", "pr", "merge")) == 1
     assert "a PR não muda o formato do banco" in mundo.texto
+
+
+# ---------------------------------------------------------------- a espera do leitor só no caminho dele (19/12/2026)
+
+
+def leu_o_registro_do_leitor(mundo):
+    return [c for c in mundo.chamou("aws", "logs") if publica.FILTRO in c]
+
+
+def test_pr_fora_do_caminho_do_leitor_nao_espera_a_rodada_e_confere_as_tabelas():
+    # O registro traz uma rodada ruim: a PR que não mexe no leitor não é reprovada por ela.
+    mundo = Mundo(arquivos=["docs/x.md", "tests/test_x.py", "scripts/outro.py"], registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) == []
+    assert mundo.chamou("git") == []
+    assert len(mundo.chamou("aws", "lambda")) == 2  # o estado antes e depois continua sendo lido
+    assert ("A conferência não espera a rodada do leitor carga-mapa-laco-pncp: nenhum dos 3 arquivos da PR entra no "
+            "caminho dele.") in mundo.texto
+    assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
+    assert "A publicação do commit 9270a1c foi conferida" in mundo.texto
+    assert "A primeira rodada do leitor" not in mundo.texto
+    assert mundo.relogio == 5  # só a espera da publicação, sem os 20 s de cada consulta ao registro do leitor
+
+
+def test_pr_com_modulo_que_a_funcao_do_banco_nao_carrega_nao_espera():
+    mundo = Mundo(arquivos=["contato/compras_banco.py", "contato/migracoes_compras/0001_x.sql"], arvore=ARVORE,
+                  registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) == []
+    assert ordem(mundo, "gh", "run", "view") < ordem(mundo, "git")
+    assert "nenhum dos 5 módulos de contato/ que a função do banco e a da migração carregam" in mundo.texto
+
+
+def test_pr_com_modulo_que_a_funcao_do_banco_carrega_espera_a_rodada():
+    mundo = Mundo(arquivos=["contato/db.py", "tests/test_db.py"], arvore=ARVORE)
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert ("A conferência espera a rodada do leitor carga-mapa-laco-pncp, como antes: a PR muda contato/db.py, que a "
+            "função do banco ou a da migração carrega ou pode ler.") in mundo.texto
+    assert "terminou em 436 s" in mundo.texto
+
+
+def test_pr_no_caminho_do_leitor_com_rodada_ruim_continua_falhando():
+    mundo = Mundo(arquivos=["contato/db.py"], arvore=ARVORE, registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "A rodada teve 2 falhas" in mundo.texto
+
+
+def test_git_que_nao_acha_o_commit_espera_a_rodada_na_duvida():
+    mundo = Mundo(arquivos=["contato/compras_banco.py"], arvore="sem commit")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert [c[3] for c in mundo.chamou("git")] == ["cat-file", "fetch", "cat-file"]
+    assert "como antes, na dúvida: o git não achou o commit 9270a1c" in mundo.texto
+
+
+def test_espera_o_leitor_obriga_a_esperar_a_rodada():
+    mundo = Mundo(arquivos=["docs/x.md"], registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa("--espera-o-leitor") == publica.FALHOU
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert "porque o --espera-o-leitor pediu" in mundo.texto
+    assert "A rodada teve 2 falhas" in mundo.texto
+
+
+def test_pr_fora_do_caminho_que_perde_linhas_continua_falhando():
+    mundo = Mundo(arquivos=["docs/x.md"], estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 100}}])
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "A tabela publicacao perdeu linhas" in mundo.texto
+
+
+def test_pr_fora_do_caminho_com_recurso_destruido_continua_falhando():
+    mundo = Mundo(arquivos=["docs/x.md"], texto_do_log=log(cria=1, muda=2, destroi=1))
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
+
+
+def test_pr_ja_fundida_decide_pela_lista_de_arquivos_dela():
+    mundo = Mundo(pr_estado="MERGED", arquivos=["docs/x.md"])
+    assert mundo.roda_o_programa("--sem-merge") == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) == []
+    assert "A conferência não espera a rodada do leitor" in mundo.texto

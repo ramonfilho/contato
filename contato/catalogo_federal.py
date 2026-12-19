@@ -75,6 +75,29 @@ def _codigo_e_nome(valor: str, campo: str, linha: int) -> tuple[int | None, str 
     return int(casou.group(1)), casou.group(2).strip()
 
 
+def item_da_linha(tipo: str, linha: dict, numero: int, nome: str, vistos: set[int]) -> tuple:
+    """Uma linha do arquivo (colunas da carga) vira o item na ordem de _COLUNAS_DO_ITEM. Recusa código ruim ou repetido (vistos acumula)."""
+    codigo = (linha["codigo"] or "").strip()
+    if not codigo.isdigit():
+        raise ArquivoInvalido(f"{nome} linha {numero}: código que não é número: {codigo[:30]!r}")
+    codigo_n = int(codigo)
+    if codigo_n in vistos:
+        raise ArquivoInvalido(f"{nome} linha {numero}: código repetido {codigo_n}")
+    vistos.add(codigo_n)
+    descricao = " ".join((linha["descricao"] or "").split())
+    if not descricao:
+        raise ArquivoInvalido(f"{nome} linha {numero}: descrição vazia no código {codigo_n}")
+    situacao = (linha["status"] or "").strip()
+    if situacao not in SITUACOES:
+        raise ArquivoInvalido(f"{nome} linha {numero}: situação {situacao!r} (esperado ativo ou inativo)")
+    grupo = _codigo_e_nome(linha["grupo"], "grupo", numero)
+    if grupo[0] is None:
+        raise ArquivoInvalido(f"{nome} linha {numero}: grupo vazio no código {codigo_n}")
+    classe = _codigo_e_nome(linha["classe"], "classe", numero)
+    pdm = _codigo_e_nome(linha.get("pdm", ""), "pdm", numero) if tipo == "material" else (None, None)
+    return (tipo, codigo_n, descricao, grupo[0], grupo[1], classe[0], classe[1], pdm[0], pdm[1], situacao)
+
+
 def ler_arquivo(caminho: str | Path, tipo: str) -> tuple[list[tuple], str]:
     """As linhas do arquivo já separadas nas colunas do item (na ordem de _COLUNAS_DO_ITEM) e a impressão sha256 dele."""
     if tipo not in TIPOS:
@@ -89,25 +112,8 @@ def ler_arquivo(caminho: str | Path, tipo: str) -> tuple[list[tuple], str]:
     linhas: list[tuple] = []
     vistos: set[int] = set()
     for numero, linha in enumerate(leitor, start=2):
-        codigo = (linha["codigo"] or "").strip()
-        if not codigo.isdigit():
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: código que não é número: {codigo[:30]!r}")
-        codigo_n = int(codigo)
-        if codigo_n in vistos:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: código repetido {codigo_n}")
-        vistos.add(codigo_n)
-        descricao = " ".join((linha["descricao"] or "").split())
-        if not descricao:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: descrição vazia no código {codigo_n}")
-        situacao = (linha["status"] or "").strip()
-        if situacao not in SITUACOES:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: situação {situacao!r} (esperado ativo ou inativo)")
-        grupo = _codigo_e_nome(linha["grupo"], "grupo", numero)
-        if grupo[0] is None:
-            raise ArquivoInvalido(f"{caminho.name} linha {numero}: grupo vazio no código {codigo_n}")
-        classe = _codigo_e_nome(linha["classe"], "classe", numero)
-        pdm = _codigo_e_nome(linha.get("pdm", ""), "pdm", numero) if tipo == "material" else (None, None)
-        linhas.append((tipo, codigo_n, descricao, grupo[0], grupo[1], classe[0], classe[1], pdm[0], pdm[1], situacao))
+        item = item_da_linha(tipo, linha, numero, caminho.name, vistos)
+        linhas.append(item)
     if not linhas:
         raise ArquivoInvalido(f"{caminho.name}: arquivo sem nenhum item")
     return linhas, sha
@@ -155,7 +161,7 @@ def carregar(con: db.Conexao, caminho: str | Path, tipo: str, hoje: str | None =
     return resultado
 
 
-def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int = LIMITE_PADRAO) -> list[dict]:
+def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int = LIMITE_PADRAO, com_nota: bool = False) -> list[dict]:
     """Os itens do catálogo que casam com o código ou com as palavras da consulta, ativos primeiro."""
     consulta = (consulta or "").strip()
     if not consulta:
@@ -173,20 +179,27 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
             [int(consulta), *parametro_tipo, limite],
         ).fetchall()
         if achados:
-            return [_como_dicionario(linha) for linha in achados]
-    consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}', '{SEM_ACENTOS}'))"
+            return [_como_dicionario(linha, 1.0 if com_nota else None) for linha in achados]
+    # O hífen do pedido ("ar-condicionado") vira espaço, porque a descrição do catálogo escreve "AR CONDICIONADO" e o pedido com hífen
+    # geraria uma palavra composta que não existe no texto indexado.
+    consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} '))"
+    # O nome do item (o PDM do material, ou a classe quando não há PDM) entra com o peso A e a descrição com o B (pesos do próprio Postgres,
+    # 1,0 contra 0,4). Depois do ativo, ordena a nota, que soma a palavra achada no nome (peso A, 1,0) e na descrição (peso B, 0,4): em "caneta azul",
+    # o item de nome CANETA HIDROGRÁFICA vem antes do de nome TINTA em que "caneta" é só a aplicação.
+    campos_com_nota = f"{campos}, ts_rank(setweight(busca_do_nome, 'A') || setweight(busca, 'B'), q, 1) AS nota"
     achados = con.execute(
-        f"SELECT {campos} FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
+        f"SELECT {campos_com_nota} FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
         f"WHERE q::text <> '' AND busca @@ q {filtro_tipo} "
-        f"ORDER BY (situacao = 'ativo') DESC, ts_rank(busca, q, 1) DESC, tipo, codigo LIMIT %s",
+        f"ORDER BY (situacao = 'ativo') DESC, nota DESC, tipo, codigo LIMIT %s",
         [consulta, *parametro_tipo, limite],
     ).fetchall()
-    return [_como_dicionario(linha) for linha in achados]
+    return [_como_dicionario(linha, float(linha["nota"]) if com_nota else None) for linha in achados]
 
 
-def _como_dicionario(linha) -> dict:
-    (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao, fora) = tuple(linha)
-    return {
+def _como_dicionario(linha, nota: float | None = None) -> dict:
+    (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao, fora) = tuple(linha)[:11]
+    extra = {} if nota is None else {"nota": round(nota, 4), "unidade": None}   # o catálogo federal não traz unidade de fornecimento
+    return {**extra,
         "tipo": tipo, "codigo": codigo, "descricao": descricao,
         "grupo": f"{grupo_codigo} {grupo_nome}",
         "classe": f"{classe_codigo} {classe_nome}" if classe_codigo is not None else None,

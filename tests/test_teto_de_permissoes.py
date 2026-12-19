@@ -212,7 +212,8 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
     # e os quatro do piloto de compras (carga_mapa/terraform/compras_funcoes.tf, 18/12/2026): o das funções e o do relógio,
     # mais o da tela (compras_tela.tf) e o da cópia noturna dos contratos (compras_copia.tf)
     # e o dos leitores do portal federal (compras_leitor.tf, terceiro pacote, 18/12/2026)
-    assert papeis == 15
+    # e o da recarga semanal do catálogo federal (compras_catalogo.tf, 19/12/2026)
+    assert papeis == 16
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")

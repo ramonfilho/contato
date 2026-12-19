@@ -1,6 +1,6 @@
--- Migração 0017 do banco do piloto de compras (19/12/2026): as partes de cada documento da compra (edital, termo de referência,
+-- Migração 0022 do banco do piloto de compras (19/12/2026): as partes de cada documento da compra (edital, termo de referência,
 -- estudo técnico, minuta de contrato e anexo), para a IA ler só a parte certa (item 0.1.3 do fluxo da compra).
--- NÚMERO: nasceu como 0015 e passou a 0017 em 19/12/2026, porque a main recebeu a 0015 (catálogo federal) e a 0016 (normas por artigo). Outros PRs
+-- NÚMERO: nasceu como 0015, passou a 0017 e depois a 0022 em 19/12/2026, porque a main recebeu a 0015 (catálogo federal) e a 0016 (normas por artigo). Outros PRs
 -- podem entrar na frente, e o agente de publicação renumera.
 -- Entrada: o texto de cada documento com as páginas separadas por quebra de página (texto_do_documento_da_compra, migração 0013),
 -- cortado por contato/partes_do_documento_da_compra.py (regra versão 2, que passou a reconhecer a ata de registro de preços como tipo próprio).

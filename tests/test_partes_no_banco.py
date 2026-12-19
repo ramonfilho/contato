@@ -1,4 +1,4 @@
-"""As partes do documento da compra guardadas no banco do piloto (contato/partes_no_banco.py, migração 0017), num esquema vazio
+"""As partes do documento da compra guardadas no banco do piloto (contato/partes_no_banco.py, migração 0022), num esquema vazio
 do Postgres de teste: gravar em lote, rodar de novo sem duplicar, regra nova substituindo a antiga, a parte duvidosa com a situação
 escrita e a recusa do usuário fora do cadastro."""
 from __future__ import annotations
