@@ -1,5 +1,5 @@
 """A lista de exigências da lei e dos decretos (item 0.1.5, 19/12/2026): cada trecho contra o artigo citado, a cobertura dos cinco
-artigos centrais da Lei 14.133 e a carga no Postgres de teste. Desde a migração 0019 a lista cobre também a requisição, o aviso de
+artigos centrais da Lei 14.133 e a carga no Postgres de teste. Desde a migração 0020 a lista cobre também a requisição, o aviso de
 dispensa, as duas atas e o que a lei exige do fornecedor, guardado como exigência do edital.
 
 tests/fixtures/artigos_citados_na_lista_de_exigencias.jsonl guarda o texto vigente só dos artigos que a lista cita."""
