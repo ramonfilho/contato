@@ -18,3 +18,9 @@ ALTER TABLE compra_publicada_do_orgao
     ADD COLUMN codigo_ibge TEXT CHECK (codigo_ibge ~ '^[0-9]{7}$'),
     ADD CONSTRAINT compra_de_fora_tem_esfera CHECK (origem = 'contagem' OR (esfera IS NOT NULL AND uf IS NOT NULL));
 CREATE INDEX compra_publicada_do_orgao_origem ON compra_publicada_do_orgao (origem) WHERE origem <> 'contagem';
+
+-- O contrato assinado de órgão federal (Ramon, 19/12/2026: "os contratos de órgãos federais, com a esfera do órgão guardada em cada um"):
+-- entra na mesma tabela da compra, com a chave CNPJ-2-SEQUENCIAL/ANO do portal, e o texto dele é uma parte só do tipo 'contrato'.
+ALTER TABLE parte_do_documento_da_compra DROP CONSTRAINT parte_do_documento_da_compra_tipo_check;
+ALTER TABLE parte_do_documento_da_compra ADD CONSTRAINT parte_do_documento_da_compra_tipo_check
+    CHECK (tipo IN ('edital', 'termo_de_referencia', 'estudo_tecnico', 'minuta_de_contrato', 'contrato', 'anexo', 'nao_identificada'));

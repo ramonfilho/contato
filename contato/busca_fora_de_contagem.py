@@ -24,7 +24,7 @@ Processamento:
 1- Pergunta ao banco a base de leitura (base_de_leitura.buscar). O sinal diz se Contagem tem compra parecida e se ela tem o tipo pedido.
 2- Municipal: roda quando Contagem não tem compra parecida, ou (Decisão 16) quando tem e a parecida não tem o tipo pedido. Busca primeiro nos
    municípios de Minas (ufs=MG, esferas=M) e, se nenhuma compra serve, no resto do país (esferas=M), só de 2024 em diante (anos=2024...).
-3- Federal: roda sempre (Decisão 18), com esferas=F, sem UF, pelo mesmo caminho.
+3- Federal: roda sempre (Decisão 18), com esferas=F, sem UF, pelo mesmo caminho. O tipo contrato (contrato assinado de órgão federal) só tem esta etapa: busca com tipos_documento=contrato, lista os arquivos em /orgaos/{cnpj}/contratos/{ano}/{seq}/arquivos (tipoDocumentoNome "Contrato"), grava a compra com a chave CNPJ-2-SEQ/ANO e o arquivo inteiro como uma parte só do tipo contrato.
 4- Cada etapa: o portal só aceita as palavras em AND, então o banco devolve as palavras do pedido da mais rara para a mais comum (pelos pesos
    da base de leitura) e a busca pede as 3 mais raras, depois 2, depois 1, até o portal devolver compra. Duas páginas de 50, pela relevância do
    portal. O banco mede a semelhança do objeto de cada candidata pela medida da base de leitura. Ficam as de semelhança igual ou maior que
@@ -63,6 +63,7 @@ from contato.base_de_leitura import LIMIAR_DE_COMPRA_PARECIDA
 HOST = "https://www.pncp.gov.br"
 URL_BUSCA = HOST + "/api/search/"
 URL_COMPRA = HOST + "/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}"
+URL_CONTRATO = HOST + "/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{seq}"
 PRIMEIRO_ANO = 2024
 DECISAO_16 = True                    # buscar fora também quando Contagem tem compra parecida sem o tipo pedido (Ramon, 19/12/2026)
 PAGINAS_POR_BUSCA = 2
@@ -132,9 +133,9 @@ class Contexto:
 
 # ------------------------------------------------------------------------------------------------------------------ o portal
 
-def url_da_busca(palavras: list[str], filtros: dict[str, str], pagina: int) -> str:
+def url_da_busca(palavras: list[str], filtros: dict[str, str], pagina: int, registro: str = "edital") -> str:
     anos = "|".join(str(a) for a in range(PRIMEIRO_ANO, dt.date.today().year + 1))
-    parametros = {"q": " ".join(palavras), "tipos_documento": "edital", "status": "todos", "anos": anos,
+    parametros = {"q": " ".join(palavras), "tipos_documento": registro, "status": "todos", "anos": anos,
                   "tam_pagina": TAMANHO_DA_PAGINA, "pagina": pagina, **filtros}
     return f"{URL_BUSCA}?{urllib.parse.urlencode(parametros)}"
 
@@ -143,7 +144,7 @@ def compra_do_item(item: dict) -> dict | None:
     """A compra que um item da busca descreve, no formato de compra_de_fora.gravar. Item sem o que a gravação exige fica de fora."""
     chave, esfera = item.get("numero_controle_pncp"), ESFERA_POR_CODIGO.get(item.get("esfera_id"))
     cnpj, uf = item.get("orgao_cnpj"), item.get("uf")
-    if not (chave and esfera and cnpj and uf and re.fullmatch(r"\d{14}-1-\d+/\d{4}", chave)):
+    if not (chave and esfera and cnpj and uf and re.fullmatch(r"\d{14}-[12]-\d+/\d{4}", chave)):
         return None
     ibge = str(item.get("codigo_ibge") or "")
     mod = item.get("modalidade_licitacao_id")
@@ -154,11 +155,11 @@ def compra_do_item(item: dict) -> dict | None:
         "modalidade_nome": item.get("modalidade_licitacao_nome"), "objeto": " ".join(str(item.get("description") or "").split()),
         "situacao": item.get("situacao_nome"), "cancelada": 1 if item.get("cancelado") else 0,
         "publicada_em": item.get("data_publicacao_pncp"), "atualizada_no_portal_em": item.get("data_atualizacao_pncp"),
-        "link_do_portal": f"https://pncp.gov.br/app/editais/{cnpj}/{chave.split('/')[1]}/{int(chave.split('-')[2].split('/')[0])}",
+        "link_do_portal": f"https://pncp.gov.br/app/{'contratos' if '-2-' in chave else 'editais'}/{cnpj}/{chave.split('/')[1]}/{int(chave.split('-')[2].split('/')[0])}",
         "esfera": esfera, "municipio": item.get("municipio_nome"), "uf": uf, "codigo_ibge": ibge if re.fullmatch(r"\d{7}", ibge) else None}
 
 
-def _candidatas(ctx: Contexto, palavras: list[dict], filtros: dict[str, str]) -> tuple[list[dict], list[str]]:
+def _candidatas(ctx: Contexto, palavras: list[dict], filtros: dict[str, str], registro: str = "edital") -> tuple[list[dict], list[str]]:
     """As compras que o portal devolve para as palavras mais raras do pedido: 3, depois 2, depois 1, até devolver alguma."""
     for quantas in PALAVRAS_DA_BUSCA:
         usadas = [p["palavra"] for p in palavras[:quantas]]
@@ -166,7 +167,7 @@ def _candidatas(ctx: Contexto, palavras: list[dict], filtros: dict[str, str]) ->
             continue
         itens: list[dict] = []
         for pagina in range(1, PAGINAS_POR_BUSCA + 1):
-            dado = ctx.json(url_da_busca(usadas, filtros, pagina))
+            dado = ctx.json(url_da_busca(usadas, filtros, pagina, registro))
             lote = dado.get("items") or []
             itens += lote
             if len(lote) < TAMANHO_DA_PAGINA or len(itens) >= int(dado.get("total") or 0):
@@ -182,13 +183,18 @@ def _candidatas(ctx: Contexto, palavras: list[dict], filtros: dict[str, str]) ->
 def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
     """Baixa os arquivos do tipo pedido da compra, grava tudo e diz se saiu parte segura do tipo. Nada é gravado quando nenhum arquivo foi lido."""
     cnpj, ano, seq = compra["chave_origem"][:14], int(compra["chave_origem"].split("/")[1]), int(compra["chave_origem"].split("-")[2].split("/")[0])
-    base = URL_COMPRA.format(cnpj=cnpj, ano=ano, seq=seq)
+    contrato = tipo == partes.CONTRATO
+    base = (URL_CONTRATO if contrato else URL_COMPRA).format(cnpj=cnpj, ano=ano, seq=seq)
     lista = ctx.json(base + "/arquivos", leitor.MAXIMO_DA_LISTA_BYTES)
     if not isinstance(lista, list):
         return False
-    ids = TIPOS_NO_PORTAL[tipo]
-    escolhidos = sorted((a for a in lista if isinstance(a, dict) and a.get("statusAtivo", True) is not False and a.get("tipoDocumentoId") in ids
-                         and isinstance(a.get("sequencialDocumento"), int)), key=lambda a: a["sequencialDocumento"])[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
+    if contrato:   # a lista de arquivos do contrato não traz o id do tipo nem statusAtivo: o tipo é o nome "Contrato"
+        do_tipo = lambda a: partes.dobra(str(a.get("tipoDocumentoNome") or "")).strip() == "contrato"  # noqa: E731
+    else:
+        ids = TIPOS_NO_PORTAL[tipo]
+        do_tipo = lambda a: a.get("statusAtivo", True) is not False and a.get("tipoDocumentoId") in ids  # noqa: E731
+    escolhidos = sorted((a for a in lista if isinstance(a, dict) and do_tipo(a) and isinstance(a.get("sequencialDocumento"), int)),
+                        key=lambda a: a["sequencialDocumento"])[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
     lidos: list[tuple[dict, bytes, str]] = []
     for arquivo in escolhidos:
         codigo, corpo, grande = ctx.pedir(f"{base}/arquivos/{arquivo['sequencialDocumento']}", MAXIMO_DO_ARQUIVO_BYTES)
@@ -212,14 +218,17 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
     for arquivo, _, texto in lidos:
         sequencial = arquivo["sequencialDocumento"]
         ctx.banco("documentos_da_compra.gravar_texto", {"chave_compra": compra["chave_origem"], "sequencial_documento": sequencial, "texto": texto})
+        # o contrato é uma parte só, do arquivo inteiro: o portal já disse que o arquivo é o contrato, e a separação não procura contrato
+        separadas = ([partes.Parte(partes.CONTRATO, 1, len(partes.paginas_do_texto(texto)), arquivo.get("titulo"), partes.SEGURA, None)]
+                     if contrato else partes.separar_em_partes(texto))
         documentos.append({"sequencial_documento": sequencial, "versao_da_regra": partes.VERSAO_DA_REGRA, "partes": [
-            {**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in partes.separar_em_partes(texto)]})
+            {**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in separadas]})
     ctx.banco("partes_do_documento_da_compra.gravar", {"chave_compra": compra["chave_origem"], "documentos": documentos})
     return any(p["tipo"] == tipo and p["separacao"] == partes.SEGURA for d in documentos for p in d["partes"])
 
 
 def _etapa(ctx: Contexto, objeto: str, tipo: str, palavras: list[dict], filtros: dict[str, str]) -> dict:
-    achadas, usadas = _candidatas(ctx, palavras, filtros)
+    achadas, usadas = _candidatas(ctx, palavras, filtros, "contrato" if tipo == partes.CONTRATO else "edital")
     resultado = {"achou": False, "chave_compra": None, "ja_guardada": False, "tentadas": [], "palavras_usadas": usadas}
     candidatas = [c for c in achadas if not c["cancelada"] and (c["ano_da_compra"] or 0) >= PRIMEIRO_ANO]
     if not candidatas:
@@ -269,6 +278,7 @@ def buscar(ctx: Contexto, usuario_id: int, *, tipo: str, objeto: str, limite: in
     grupos: list[dict] = []
     aviso = None
     gravou = False
+    incluir_municipal = incluir_municipal and tipo != partes.CONTRATO   # contrato só de órgão federal (texto aprovado em 19/12/2026)
     quero_municipal = incluir_municipal and not sinal["contagem_tem_compra_parecida"]
     motivo = "Contagem nao tem compra parecida"
     if incluir_municipal and not quero_municipal and buscar_fora_se_faltar_o_tipo and not sinal["tem_documento_do_tipo"]:

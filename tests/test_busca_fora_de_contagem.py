@@ -74,13 +74,13 @@ class Portal:
         q = dict(urllib.parse.parse_qsl(p.query))
         if p.path == "/api/search/":
             chave = (q.get("esferas"), q.get("ufs"))
-            achadas = [i for i in self.busca.get(chave, []) if all(w.lower() in i["description"].lower() for w in q["q"].split())]
+            achadas = [i for i in self.busca.get(chave, []) if i["document_type"] == q.get("tipos_documento") and all(w.lower() in i["description"].lower() for w in q["q"].split())]
             return 200, json.dumps({"items": achadas, "total": len(achadas)}).encode(), False
         partes = p.path.split("/")
         if partes[-1] == "arquivos":
-            chave = f"{partes[5]}-1-{int(partes[8]):06d}/{partes[7]}"
+            chave = f"{partes[5]}-{'2' if partes[6] == 'contratos' else '1'}-{int(partes[8]):06d}/{partes[7]}"
             return 200, json.dumps(self.arquivos.get(chave, [])).encode(), False
-        chave = f"{partes[5]}-1-{int(partes[8]):06d}/{partes[7]}#{partes[10]}"
+        chave = f"{partes[5]}-{'2' if partes[6] == 'contratos' else '1'}-{int(partes[8]):06d}/{partes[7]}#{partes[10]}"
         return 200, self.corpos[chave], False
 
 
@@ -292,3 +292,36 @@ def test_guarda_de_qualidade_do_texto_recusa_o_arquivo(con, usuario):
     prepara(p, ("M", "MG"), item(OUTRO, 2025, 113, "Limpeza de piscina"), 4, "Termo de Referência", texto_tr("piscina"))
     r = busca.buscar(montar(con, p, aceita_texto=lambda t: False), usuario, tipo=TR, objeto="Limpeza de piscina", incluir_federal=False)
     assert r["busca_fora"]["grupos"][0]["achou"] is False and compras_gravadas(con) == {}
+
+
+# ------------------------------------------------------------------------------------------------------ contrato de órgão federal
+
+def contrato(cnpj: str, ano: int, seq: int, objeto: str) -> dict:
+    return {**item(cnpj, ano, seq, objeto, uf="DF", esfera="F", municipio="Brasília"), "numero_controle_pncp": f"{cnpj}-2-{seq:06d}/{ano}",
+            "document_type": "contrato", "item_url": f"/contratos/{cnpj}/{ano}/{seq}"}
+
+
+def test_contrato_federal_entra_com_esfera_numa_parte_so_e_so_na_etapa_federal(con, usuario):
+    portal = Portal()
+    c = contrato(UNIAO, 2025, 77, "Contratação de serviço de vigilância patrimonial armada")
+    portal.busca[("F", None)] = [c]
+    portal.arquivos[c["numero_controle_pncp"]] = [{"sequencialDocumento": 1, "tipoDocumentoNome": "Termo Aditivo", "titulo": "aditivo.pdf"},
+                                                  {"sequencialDocumento": 2, "tipoDocumentoNome": "Contrato", "titulo": "contrato.pdf"}]
+    portal.corpos[c["numero_controle_pncp"] + "#2"] = ("CONTRATO Nº 77/2025\nCláusula primeira: vigilância patrimonial armada.\f"
+                                                        "Cláusula segunda: do preço e do pagamento.").encode()
+    r = busca.buscar(montar(con, portal), usuario, tipo="contrato", objeto="Contratação de serviço de vigilância patrimonial armada")
+    assert r["busca_fora"]["rodou"] and [g["grupo"] for g in r["busca_fora"]["grupos"]] == ["federal"]
+    assert not any("esferas=M" in u for u in portal.pedidos if isinstance(u, str)), "contrato nao busca em municipio"
+    assert any("tipos_documento=contrato" in u for u in portal.pedidos if isinstance(u, str))
+    assert any(f"/orgaos/{UNIAO}/contratos/2025/77/arquivos" in u for u in portal.pedidos if isinstance(u, str))
+    assert not any(u.endswith("/arquivos/1") for u in portal.pedidos if isinstance(u, str)), "o aditivo nao e contrato"
+    (linha,) = compras_gravadas(con).values()
+    assert (linha["esfera"], linha["uf"]) == (("federal", "DF"))
+    partes = [dict(x) for x in con.execute("SELECT tipo, separacao, pagina_inicial, pagina_final FROM parte_do_documento_da_compra").fetchall()]
+    assert partes == [{"tipo": "contrato", "separacao": "segura", "pagina_inicial": 1, "pagina_final": 2}]
+    achados = r["outra_esfera"]["trechos"]
+    assert achados and {t["esfera"] for t in achados} == {"federal"} and {t["tipo_da_parte"] for t in achados} == {"contrato"}
+    # segunda busca: nada baixado de novo
+    portal.pedidos.clear()
+    r2 = busca.buscar(montar(con, portal), usuario, tipo="contrato", objeto="Contratação de serviço de vigilância patrimonial armada")
+    assert r2["busca_fora"]["grupos"][0]["ja_guardada"] and not [u for u in portal.pedidos if isinstance(u, str) and "/arquivos" in u]

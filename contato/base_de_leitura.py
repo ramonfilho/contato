@@ -53,9 +53,9 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db
-from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
+from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
-TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)   # passo 3, passo 5 e passo 8 do fluxo da compra
+TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
 # Calibrado em 19/12/2026 com 33 compras reais rotuladas antes (20 com parecida em Contagem, 13 sem), pela medida do objeto: o
 # limiar 0,30 acerta 27 das 33 (3 compras com parecida ficam abaixo e 3 sem parecida ficam acima). A medida que soma a melhor página
 # acertou 28 com limiar 0,46, mas lê 9.432 páginas a cada busca (17 s no banco de teste) e errou só para o lado de dizer "tem

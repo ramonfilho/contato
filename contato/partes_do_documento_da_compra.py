@@ -30,9 +30,10 @@ EDITAL = "edital"
 TERMO_DE_REFERENCIA = "termo_de_referencia"
 ESTUDO_TECNICO = "estudo_tecnico"
 MINUTA_DE_CONTRATO = "minuta_de_contrato"
+CONTRATO = "contrato"   # o contrato assinado de um órgão (a busca fora de Contagem, 19/12/2026). A separação nunca produz este tipo.
 ANEXO = "anexo"
 NAO_IDENTIFICADA = "nao_identificada"
-TIPOS = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ANEXO, NAO_IDENTIFICADA)
+TIPOS = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, CONTRATO, ANEXO, NAO_IDENTIFICADA)
 
 VERSAO_DA_REGRA = "1"            # sobe quando uma regra de separação muda: o banco guarda a versão que separou cada documento
 

@@ -29,7 +29,7 @@ ESFERAS = ("municipal", "estadual", "federal", "distrital")
 MAXIMO_DE_CANDIDATAS = 200
 MAXIMO_DO_OBJETO = 2000
 PALAVRA_DA_BUSCA = re.compile(r"[^\W\d_]{4,}")
-CHAVE = re.compile(r"^\d{14}-1-\d+/\d{4}$")
+CHAVE = re.compile(r"^\d{14}-[12]-\d+/\d{4}$")   # 1 = compra, 2 = contrato (numeroControlePNCP)
 
 
 class EntradaInvalida(ValueError):
@@ -64,7 +64,7 @@ def gravar(con: db.Conexao, *, compra: dict[str, Any]) -> dict[str, Any]:
         raise EntradaInvalida(f"compra tem de ser um objeto com os campos {sorted(CAMPOS)}")
     chave = _texto(compra.get("chave_origem"), "chave_origem", 60, True)
     if not CHAVE.match(chave):
-        raise EntradaInvalida("chave_origem tem de ser o numero de controle do portal (CNPJ-1-SEQUENCIAL/ANO)")
+        raise EntradaInvalida("chave_origem tem de ser o numero de controle do portal (CNPJ-1-SEQUENCIAL/ANO, ou CNPJ-2-SEQUENCIAL/ANO para o contrato)")
     cnpj = _texto(compra.get("cnpj_orgao"), "cnpj_orgao", 14, True)
     if not re.fullmatch(r"\d{14}", cnpj) or chave[:14] != cnpj:
         raise EntradaInvalida("cnpj_orgao tem de ter 14 digitos e ser o da chave")
