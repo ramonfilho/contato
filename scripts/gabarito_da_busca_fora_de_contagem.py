@@ -17,6 +17,11 @@ Oito casos:
    e nenhum estudo técnico). Pedido de estudo técnico. Esperado: o sinal diz que Contagem tem compra parecida e que falta o tipo, a
    busca fora roda só para o estudo técnico, e o material de fora vem separado do de Contagem, com a origem escrita.
 
+Caso 9, acrescentado em 19/12/2026 pelo coordenador, antes de o código de contrato existir: um pedido de contrato de órgão federal
+("os estudos técnicos, os termos de referência e os contratos de órgãos federais, com a esfera do órgão guardada em cada um"). Esperado: um
+contrato (chave CNPJ-2-SEQUENCIAL/ANO) de órgão de esfera federal, de 2024 em diante, com objeto do assunto, gravado com a esfera "federal"
+e com o arquivo inteiro como uma parte segura do tipo contrato. Contrato nunca é buscado em município.
+
 O que conta como acerto de cada caso fica em `esperado`. A prova real só compara; ela não muda o gabarito.
 """
 
@@ -52,4 +57,7 @@ CASOS = [
      "palavras_do_objeto": ("transporte escolar", "escolar"),
      "esperado": {"contagem_tem_parecida": True, "contagem_tem_documento_do_tipo": False, "busca_fora": True, "so_do_tipo_que_falta": True,
                   "compra_de_contagem_na_frente": "18715508000131-1-000046/2026"}},
+    {"nome": "federal: contrato de limpeza e conservação predial", "tipo": "contrato",
+     "objeto": "Contratação de serviços de limpeza e conservação predial", "palavras_do_objeto": ("limpeza", "conserva"),
+     "esperado": {"federal": True, "esfera": "federal", "contrato": True}},
 ]
