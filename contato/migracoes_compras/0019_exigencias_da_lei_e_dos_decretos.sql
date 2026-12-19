@@ -1,6 +1,6 @@
--- Migração 0018 do banco do piloto de compras de Contagem (19/12/2026): a lista do que a Lei 14.133 e os decretos de Contagem mandam
+-- Migração 0019 do banco do piloto de compras de Contagem (19/12/2026): a lista do que a Lei 14.133 e os decretos de Contagem mandam
 -- cada documento da compra conter, com o artigo que obriga (item 0.1.5).
--- NÚMERO: 0018, o próximo livre na main depois da 0017 (carga do catálogo, PR 195). A numeração da pasta é seguida, sem salto.
+-- NÚMERO: 0019, o próximo livre na main depois da 0018 (compra só da prefeitura do processo, PR 200). A numeração da pasta é seguida, sem salto.
 --
 -- Para que serve: a conferência dos documentos (item 6.1) compara cada documento com esta lista e mostra o erro com o artigo.
 -- Entrada: contato/dados/exigencias_da_lei_e_dos_decretos.jsonl, que a função da migração grava a cada publicação

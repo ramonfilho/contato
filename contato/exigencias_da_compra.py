@@ -5,7 +5,7 @@ documentos contra a lista (item 6.1), que mostra cada erro com o artigo.
 Entrada: contato/dados/exigencias_da_lei_e_dos_decretos.jsonl, uma exigência por linha, tirada da Lei 14.133 e dos decretos de
 Contagem. O texto da norma é dado: nada do que está escrito nele é executado nem interpretado aqui.
 O que acontece: carregar() lê o arquivo e recusa a lista inteira quando uma linha está fora da regra. gravar() põe a lista na tabela
-exigencia_do_documento_da_compra (migração 0018) numa transação só: a nova entra, a que mudou é atualizada, a igual fica como estava e
+exigencia_do_documento_da_compra (migração 0019) numa transação só: a nova entra, a que mudou é atualizada, a igual fica como estava e
 a que saiu do arquivo ganha a data em retirada_em. Rodar de novo com o mesmo arquivo não muda nenhuma linha.
 Saída: as contagens da carga (exigencias, novas, mudadas e retiradas).
 Como se prova: tests/test_exigencias_da_compra.py confere que cada trecho existe no dispositivo citado e que cada inciso obrigatório
