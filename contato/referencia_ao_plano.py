@@ -237,3 +237,12 @@ def situacao_e_referencias(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_
         return lido.situacao, []
     achadas = achar_referencias(lido.texto)
     return (CITOU if achadas else NAO_CITOU), achadas
+
+
+def situacao_referencias_e_texto(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> tuple[str, list[Referencia], str]:
+    """O mesmo de `situacao_e_referencias`, mais o texto do arquivo (vazio quando o arquivo não tem texto), para a busca da tela."""
+    lido = texto_do_arquivo(corpo, pdf=pdf)
+    if lido.situacao is not None:
+        return lido.situacao, [], ""
+    achadas = achar_referencias(lido.texto)
+    return (CITOU if achadas else NAO_CITOU), achadas, lido.texto
