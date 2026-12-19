@@ -68,6 +68,12 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
    situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
    também de_fora: as compras da página que são de órgão fora da lista.
+16- as quatro da carga do catálogo federal em lotes (19/12/2026, migração 0017, contato/catalogo_federal_em_lotes.py), que a função carga-mapa-compras-catalogo
+   chama toda semana. catalogo.abrir recebe tipo, arquivo, dia e, se quiser, fonte_etag e fonte_modificada_em: devolve carga_id, lotes_gravados (a retomada) e
+   ja_carregada quando a última carga fechada é da mesma versão da fonte. catalogo.gravar recebe carga_id, lote e itens (até 20.000, cada um uma lista na
+   ordem codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao): repetir o mesmo lote não grava nem conta
+   duas vezes. catalogo.fechar recebe carga_id, lotes, linhas_no_arquivo e sha256 (e, se a fonte realmente encolheu, aceita_queda): só ele marca o item que a
+   fonte deixou de trazer. catalogo.estado não recebe campo e só lê. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
 15- as seis do processo da compra (19/12/2026, migração 0014, contato/processo_da_compra.py), todas com usuario_id, o usuário que o login devolveu. O banco
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
@@ -84,6 +90,7 @@ from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     busca_do_piloto,
+    catalogo_federal_em_lotes,
     chamadas_de_ia,
     compras_contratos,
     config,
@@ -108,6 +115,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
+             "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
@@ -428,6 +436,30 @@ def processo_executar(con: db.Conexao, op: str, argumentos: dict) -> dict | None
         raise EventoInvalido(str(erro)) from None
 
 
+def catalogo_federal_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """19/12/2026, migração 0017: a carga do catálogo federal em lotes (contato/catalogo_federal_em_lotes.py)."""
+    lotes = catalogo_federal_em_lotes
+    try:
+        if op == "catalogo.estado":
+            _sem_argumentos(op, argumentos)
+            return lotes.estado(con)
+        if op == "catalogo.abrir":
+            if not {"tipo", "arquivo", "dia"} <= set(argumentos) <= {"tipo", "arquivo", "dia", "fonte_etag", "fonte_modificada_em"}:
+                raise EventoInvalido("catalogo.abrir recebe tipo, arquivo, dia e, se quiser, fonte_etag e fonte_modificada_em")
+            return lotes.abrir(con, argumentos["tipo"], argumentos["arquivo"], argumentos["dia"], argumentos.get("fonte_etag"),
+                               argumentos.get("fonte_modificada_em"))
+        if op == "catalogo.gravar":
+            if set(argumentos) != {"carga_id", "lote", "itens"}:
+                raise EventoInvalido("catalogo.gravar recebe so carga_id, lote e itens")
+            return lotes.gravar_lote(con, argumentos["carga_id"], argumentos["lote"], argumentos["itens"])
+        if not {"carga_id", "lotes", "linhas_no_arquivo", "sha256"} <= set(argumentos) <= {"carga_id", "lotes", "linhas_no_arquivo", "sha256", "aceita_queda"}:
+            raise EventoInvalido("catalogo.fechar recebe carga_id, lotes, linhas_no_arquivo, sha256 e, se quiser, aceita_queda")
+        return lotes.fechar(con, argumentos["carga_id"], argumentos["lotes"], argumentos["linhas_no_arquivo"], argumentos["sha256"],
+                            argumentos.get("aceita_queda", False))
+    except lotes.EntradaInvalida as erro:
+        raise EventoInvalido(f"{op}: {erro}") from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -535,6 +567,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "plano_anual.contar":
         _sem_argumentos(op, argumentos)
         return banco_do_piloto.contar_plano(con)
+    if op.startswith("catalogo."):
+        return catalogo_federal_executar(con, op, argumentos)
     if op.startswith("orgaos_do_cliente."):
         return orgaos_do_cliente_executar(con, op, argumentos)
     if op.startswith("pagamentos_do_municipio."):

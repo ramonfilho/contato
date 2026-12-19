@@ -1,0 +1,338 @@
+"""O corte do texto das normas por artigo, por regra e sem modelo de linguagem (19/12/2026).
+
+Quem usa: a gravação do texto das normas no banco (PR do texto das normas por artigo) lê o normas_por_artigo.jsonl que este programa gera.
+Sem ele o arquivo só existia solto no Mac e não dava para refazer quando um decreto novo entra na pasta ou o texto de um muda.
+
+Entrada: a pasta do portfólio, com a Lei 14.133 em HTML (modelos_contagem/lei/l14133.htm, cp1252, do Planalto) e os decretos de Contagem em
+decretos_contagem/decreto_*.md (a página do portal, com o texto depois da linha "Integra:") ou .pdf (texto pelo pdftotext). O texto de norma é
+dado e nunca instrução: o programa só procura linhas que começam por "Art." e nunca interpreta o conteúdo.
+O que acontece:
+1- ler: cada arquivo vira uma lista de linhas limpas (espaços repetidos e o espaço inseparável viram um espaço só).
+2- cortar: um artigo novo começa na linha "Art. N" quando N é o seguinte ao último (N+1), quando é o primeiro (1), quando traz sufixo de letra
+   depois do mesmo número ("Art. 4º-A" depois do 4) ou, na norma que não altera outras, quando pula até 6 números (norma tolerante). O
+   cabeçalho de título, capítulo e seção entra nos campos capitulo e secao dos artigos que vêm depois dele. Tudo o que vem depois do artigo
+   até o próximo artigo é texto dele (parágrafos, incisos, alíneas). A linha de assinatura ("Palácio...", "Brasília,") fecha a norma.
+3- situação: artigo cujo texto é só "(Vetado)" sai vetado, "(Revogado...)" sai revogado, e a norma cuja página do portal diz "Revogado pelo"
+   em Observações marca todos os seus artigos como revogado. Nas outras fica sem situação, e quem grava decide (a de cada versão fica no PR
+   da gravação).
+4- exceções: tudo o que a regra não resolve sai em excecoes.json com o motivo, em vez de ser resolvido à mão. São seis casos:
+   a) linha "Art. N" que não segue a sequência (citação de artigo de outra norma, "(...)", número que pula). O texto continua anexado ao
+      artigo anterior, como o corte sempre fez, e a exceção diz a qual.
+   b) "Art." depois da assinatura.
+   c) pulo de numeração aceito na norma tolerante (diz quais artigos faltam).
+   d) artigo com o mesmo número repetido.
+   e) norma sem nenhum artigo, ou arquivo .md sem a linha "Integra:".
+   f) PDF quando o pdftotext não existe na máquina. A pdfminer.six devolve outro texto (diferença medida de 7% no tamanho no decreto 969), e
+      por isso o programa não a usa em silêncio: o PDF fica fora e a exceção diz isso.
+5- conferir: cada texto gravado, sem espaços, tem de ser trecho contíguo do original lido de novo (conferir_contra_original).
+Saída: os registros (norma, numero, ano, artigo, texto, capitulo, secao, situacao, arquivo_origem), um JSON por linha, e a lista de exceções.
+
+Linha de comando:
+    python -m contato.normas_corte PASTA_DO_PORTFOLIO --saida normas_por_artigo.jsonl --excecoes excecoes.json
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+
+LEI = {"norma": "lei", "numero": 14133, "ano": 2021, "arquivo": "modelos_contagem/lei/l14133.htm"}
+SALTO_MAXIMO = 6
+_BLOCOS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "li", "table", "center"}
+_ART = re.compile(r"^Art\.?\s*(\d+)\s*(?:[º°o]|\.)?\s*(?:-\s*([A-Z])\b)?")
+_CABECALHO = re.compile(r"^(TÍTULO|CAPÍTULO|SEÇÃO|SUBSEÇÃO|Seção|Subseção|LIVRO)\s+([IVXLCDM]+|ÚNICO|Único|\d+)\b[\s.-]*(.*)$")
+_FIM = re.compile(r"^(Palácio do Registro|Palácio d|Brasília,|Voltar$)")
+_ALTERA = re.compile(r"passa(m)? a vigorar|fic(a|am) inserid|nova redação|acrescid|altera a expressão")
+_OMITIDO = re.compile(r"^Art\.?\s*\d+\s*(?:[º°o])?\s*\(\.\.\.\)")
+
+
+class _Html(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.linhas: list[str] = []
+        self._atual: list[str] = []
+        self._pular = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("style", "script", "head"):
+            self._pular += 1
+        if tag in _BLOCOS:
+            self.fecha()
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "head"):
+            self._pular -= 1
+        if tag in _BLOCOS:
+            self.fecha()
+
+    def handle_data(self, dado):
+        if not self._pular:
+            self._atual.append(dado)
+
+    def fecha(self):
+        texto = re.sub(r"\s+", " ", "".join(self._atual).replace("\xa0", " ")).strip()
+        if texto:
+            self.linhas.append(texto)
+        self._atual = []
+
+
+def linhas_da_lei(caminho: Path) -> list[str]:
+    """As linhas da Lei 14.133 do HTML do Planalto (cp1252)."""
+    parser = _Html()
+    parser.feed(caminho.read_bytes().decode("cp1252"))
+    parser.fecha()
+    return parser.linhas
+
+
+def linhas_do_md(texto: str) -> tuple[list[str], bool]:
+    """As linhas do texto íntegro de um decreto na página do portal e se a linha "Integra:" existia."""
+    i = texto.find("\nIntegra:")
+    texto = texto[i + 8:]
+    texto = re.sub(r"(?<=[A-ZÇÃÕÉÍÓÚÂÊÔ])(Art\. ?\d|Seção [IVXL]+\b|CAPÍTULO [IVXL]+\b)", r"\n\1", texto)
+    texto = re.sub(r"\n[ .]*\.[ .]*\n", "\n", texto)
+    linhas = [re.sub(r"\s+", " ", x.replace("\xa0", " ")).strip() for x in texto.split("\n")]
+    return [x for x in linhas if x.strip(" .")], i >= 0
+
+
+def texto_do_pdf(caminho: Path) -> str | None:
+    """O texto do PDF pelo pdftotext, ou None quando o programa não existe na máquina."""
+    exe = shutil.which("pdftotext")
+    if not exe:
+        return None
+    return subprocess.run([exe, str(caminho), "-"], capture_output=True, text=True, check=True).stdout
+
+
+def linhas_do_pdf(texto: str) -> list[str]:
+    """As linhas do PDF, com as linhas quebradas pela largura da página coladas na anterior."""
+    bruto = [re.sub(r"\s+", " ", x).strip() for x in texto.split("\n")]
+    saida: list[str] = []
+    comeco = re.compile(r"^(Art\.|§|Parágrafo|[IVXL]+ ?[-–]|[a-z]\)|TÍTULO|CAPÍTULO|SEÇÃO|Seção|SUBSEÇÃO|DAS? |DOS? |DE |\d+\.)")
+    for x in bruto:
+        if not x or re.match(r"^\d+$", x):
+            continue
+        if saida and not comeco.match(x) and not re.search(r"[.:;]$", saida[-1]):
+            saida[-1] += " " + x
+        else:
+            saida.append(x)
+    return saida
+
+
+def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list[dict]]:
+    """Corta as linhas de uma norma em artigos. Devolve os artigos e as linhas "Art." que a regra não aceitou, cada uma com o motivo."""
+    registros: list[dict] = []
+    recusadas: list[dict] = []
+    saltos: list[dict] = []
+    atual = None
+    ultimo = 0
+    sufixo = None
+    titulo = capitulo = secao = pendente = None
+    for linha in linhas:
+        m = _ART.match(linha)
+        if atual is not None and _FIM.match(linha) and not m:
+            atual["_fim"] = True
+        if atual is not None and atual.get("_fim"):
+            if m:
+                recusadas.append({"tipo": "artigo_depois_do_fim", "linha": linha[:120], "anexada_ao_artigo": None,
+                                  "motivo": "linha Art. depois da assinatura da norma, descartada com o resto do rodapé"})
+            continue
+        h = _CABECALHO.match(linha)
+        if h and not m:
+            tipo = h.group(1).upper()
+            rotulo = f"{h.group(1).upper() if tipo not in ('SEÇÃO', 'SUBSEÇÃO') else h.group(1).capitalize()} {h.group(2)}"
+            pendente = (tipo, rotulo, h.group(3).strip())
+            if tipo in ("TÍTULO", "LIVRO"):
+                titulo, capitulo, secao = rotulo, None, None
+            elif tipo == "CAPÍTULO":
+                capitulo, secao = rotulo, None
+            else:
+                secao = rotulo
+            continue
+        if pendente and not m:
+            tipo, rotulo, resto = pendente
+            pendente = None
+            if not resto and not re.match(r"^(§|Parágrafo|[IVX]+ ?-)", linha) and len(linha) < 160:
+                completo = f"{rotulo} - {linha}"
+                if tipo in ("TÍTULO", "LIVRO"):
+                    titulo = completo
+                elif tipo == "CAPÍTULO":
+                    capitulo = completo
+                else:
+                    secao = completo
+                continue
+            completo = f"{rotulo} - {resto}" if resto else rotulo
+            if tipo in ("TÍTULO", "LIVRO"):
+                titulo = completo
+            elif tipo == "CAPÍTULO":
+                capitulo = completo
+            else:
+                secao = completo
+        novo = False
+        if m:
+            n = int(m.group(1))
+            suf = m.group(2)
+            motivo_salto = None
+            if atual is None and n == 1 and not suf:
+                novo = True
+            elif atual is not None:
+                if suf and n == ultimo and (sufixo is None or suf > sufixo):
+                    novo = True
+                elif not suf and n == ultimo + 1:
+                    novo = True
+                elif tolerante and not suf and ultimo < n <= ultimo + SALTO_MAXIMO:
+                    novo = True
+                    motivo_salto = f"salto de numeração: do {ultimo} para o {n}, faltam {', '.join(str(x) for x in range(ultimo + 1, n))}"
+                elif not suf and n == ultimo and sufixo is None:
+                    novo = True
+                    saltos.append({"tipo": "artigo_repetido", "linha": linha[:120], "anexada_ao_artigo": None,
+                                   "motivo": f"o artigo {n} aparece duas vezes seguidas, os dois ficam gravados com o mesmo número"})
+            if not novo:
+                if atual is None:
+                    recusadas.append({"tipo": "artigo_antes_do_artigo_1", "linha": linha[:120], "anexada_ao_artigo": None,
+                                      "motivo": f"linha Art. {n} antes do artigo 1 da norma, descartada"})
+                else:
+                    anterior = atual["artigo"]
+                    if _OMITIDO.match(linha):
+                        motivo = "marcador (...) de trecho omitido no texto da norma, anexado ao artigo anterior"
+                    else:
+                        motivo = (f"o número {n}{'-' + suf if suf else ''} não é o seguinte ao {anterior} nem sufixo dele: "
+                                  "provável artigo citado dentro da redação de outra norma, anexado ao artigo anterior")
+                    recusadas.append({"tipo": "artigo_fora_da_sequencia", "linha": linha[:120], "anexada_ao_artigo": anterior,
+                                      "motivo": motivo})
+            else:
+                if motivo_salto:
+                    saltos.append({"tipo": "salto_de_numeracao", "linha": linha[:120], "anexada_ao_artigo": None, "motivo": motivo_salto})
+                ultimo, sufixo = n, suf
+                atual = {"artigo": f"{n}" + (f"-{suf}" if suf else ""), "linhas": [linha],
+                         "capitulo": " / ".join(x for x in (titulo, capitulo) if x) or None, "secao": secao}
+                registros.append(atual)
+                continue
+        if atual is not None:
+            atual["linhas"].append(linha)
+    return registros, recusadas + saltos
+
+
+def situacao(registro: dict, da_norma: str | None) -> str | None:
+    """vetado e revogado pelo caput do artigo, e senão a situação que a página da norma dá a todos os artigos."""
+    resto = _ART.sub("", registro["linhas"][0], count=1).strip(" .")
+    if re.fullmatch(r"\(?vetado\)?\.?", resto, re.I) or resto.lower().startswith("(vetado"):
+        return "vetado"
+    if re.match(r"\(Revogad", resto) or re.fullmatch(r"Revogado\.?", resto):
+        return "revogado"
+    return da_norma
+
+
+def _registros(norma: dict, cortados: list[dict], da_norma: str | None) -> list[dict]:
+    return [dict(norma=norma["norma"], numero=norma["numero"], ano=norma["ano"], artigo=r["artigo"], texto="\n".join(r["linhas"]),
+                 capitulo=r["capitulo"], secao=r["secao"], situacao=situacao(r, da_norma), arquivo_origem=norma["arquivo"])
+            for r in cortados]
+
+
+def _com_origem(excecoes: list[dict], norma: dict) -> list[dict]:
+    return [{"norma": norma["norma"], "numero": norma["numero"], "ano": norma["ano"], "arquivo_origem": norma["arquivo"], **e}
+            for e in excecoes]
+
+
+def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
+    """Corta a lei e todos os decretos da pasta do portfólio. Devolve os registros e as exceções."""
+    raiz = Path(raiz)
+    registros: list[dict] = []
+    excecoes: list[dict] = []
+
+    lei = dict(LEI)
+    cortados, recusadas = cortar(linhas_da_lei(raiz / lei["arquivo"]))
+    registros += _registros(lei, cortados, None)
+    excecoes += _com_origem(recusadas, lei)
+
+    for arquivo in sorted(glob.glob(str(raiz / "decretos_contagem" / "decreto_*"))):
+        nome = os.path.basename(arquivo)
+        casou = re.match(r"decreto_(\d+)_(\d+)", nome)
+        if not casou:
+            continue
+        norma = {"norma": "decreto", "numero": int(casou.group(1)), "ano": int(casou.group(2)), "arquivo": "decretos_contagem/" + nome}
+        da_norma = None
+        if arquivo.endswith(".pdf"):
+            bruto = texto_do_pdf(Path(arquivo))
+            if bruto is None:
+                excecoes += _com_origem([{"tipo": "pdf_sem_extrator", "linha": None, "anexada_ao_artigo": None,
+                                          "motivo": "o pdftotext não existe nesta máquina e a pdfminer.six devolve outro texto, então o PDF não foi cortado"}], norma)
+                continue
+            linhas = linhas_do_pdf(bruto)
+        else:
+            texto = Path(arquivo).read_text(encoding="utf-8")
+            linhas, tinha_integra = linhas_do_md(texto)
+            if not tinha_integra:
+                excecoes += _com_origem([{"tipo": "sem_integra", "linha": None, "anexada_ao_artigo": None,
+                                          "motivo": 'a página não tem a linha "Integra:", o corte usou o arquivo desde o 8º caractere'}], norma)
+            inicio = texto.find("Observações:")
+            observacao = texto[inicio:texto.find("Ementa:")]
+            if re.search(r"^Revogad[oa] pelo", observacao, re.M):
+                da_norma = "revogado"
+        tolerante = not any(_ALTERA.search(x) for x in linhas)
+        cortados, recusadas = cortar(linhas, tolerante=tolerante)
+        if not cortados:
+            recusadas.append({"tipo": "norma_sem_artigos", "linha": None, "anexada_ao_artigo": None,
+                              "motivo": "nenhuma linha Art. 1 achada, a norma não gerou registro"})
+        registros += _registros(norma, cortados, da_norma)
+        excecoes += _com_origem(recusadas, norma)
+    return registros, excecoes
+
+
+def _sem_espaco(texto: str) -> str:
+    return re.sub(r"\s+", "", texto.replace("\xa0", " "))
+
+
+def conferir_contra_original(registros: list[dict], raiz: str | Path) -> list[dict]:
+    """Os registros cujo texto, sem espaços, não é trecho contíguo do arquivo original lido de novo (pelo caminho de leitura próprio)."""
+    raiz = Path(raiz)
+    cache: dict[str, str] = {}
+
+    def original(arquivo: str) -> str:
+        if arquivo not in cache:
+            caminho = raiz / arquivo
+            if arquivo.endswith(".htm"):
+                bruto = caminho.read_bytes().decode("cp1252")
+                bruto = re.sub(r"<(style|head)[\s\S]*?</\1>", "", bruto)
+                bruto = html.unescape(re.sub(r"<[^>]+>", " ", bruto))
+            elif arquivo.endswith(".pdf"):
+                bruto = texto_do_pdf(caminho) or ""
+            else:
+                bruto = caminho.read_text(encoding="utf-8")
+            cache[arquivo] = _sem_espaco(bruto)
+        return cache[arquivo]
+
+    return [r for r in registros if _sem_espaco(r["texto"]) not in original(r["arquivo_origem"])]
+
+
+def gravar(registros: list[dict], caminho: str | Path) -> None:
+    parte = Path(str(caminho) + ".parte")
+    with open(parte, "w", encoding="utf-8") as fo:
+        for r in registros:
+            fo.write(json.dumps(r, ensure_ascii=False) + "\n")
+    os.replace(parte, caminho)
+
+
+def principal(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("raiz", help="a pasta do portfólio, com modelos_contagem/ e decretos_contagem/")
+    p.add_argument("--saida", required=True)
+    p.add_argument("--excecoes", required=True)
+    a = p.parse_args(argv)
+    registros, excecoes = cortar_a_pasta(a.raiz)
+    falhas = conferir_contra_original(registros, a.raiz)
+    gravar(registros, a.saida)
+    Path(a.excecoes).write_text(json.dumps(excecoes, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"{len(registros)} artigos gravados em {a.saida}, {len(excecoes)} exceções em {a.excecoes}, "
+          f"{len(falhas)} registros que não são trecho do original")
+    return 1 if falhas else 0
+
+
+if __name__ == "__main__":
+    sys.exit(principal())
