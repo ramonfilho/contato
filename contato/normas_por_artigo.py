@@ -174,11 +174,38 @@ DECISOES.update(_par(
     "decreto", 861, 2023, "6", "Decreto 976/2023, art. 2º", "A partir de 15 de setembro de 2023", "A partir dos prazos estabelecidos",
     "A linha começa em 'A partir de 15 de setembro de 2023' e não está no Decreto 976/2023, cujo art. 2º reescreve o art. 6º.",
     "A linha começa em 'A partir dos prazos estabelecidos' e é igual ao art. 6º que o art. 2º do Decreto 976/2023 escreve."))
+_1091 = "Decreto 1.091/2023, art. 1º"
 for _art in ("2", "3"):
     DECISOES[("decreto", 861, 2023, _art, 1)] = Decisao(
-        "a_conferir", "O texto guardado tem 'até 28 de dezembro de 2023' e o art. 1º do Decreto 1.091/2023 manda os arts. 2º e 3º do 861/2023 "
-        "passarem a 'até 29 de dezembro de 2023'. A redação em vigor, com a data nova, não está no arquivo, e por isso esta linha nem é dada "
-        "como vigente nem foi reescrita à mão.", "Decreto 1.091/2023, art. 1º", marca="28 de dezembro de 2023")
+        "substituida", "O texto guardado tem 'até 28 de dezembro de 2023' e o art. 1º do Decreto 1.091/2023 manda os arts. 2º e 3º do 861/2023 "
+        "passarem a 'até 29 de dezembro de 2023'. A redação nova está na ordem 2.", _1091, marca="28 de dezembro de 2023")
+DECISOES[("decreto", 861, 2023, "2", 2)] = Decisao(
+    "vigente", "Caput copiado literalmente do art. 1º do Decreto 1.091/2023, com 'até 29 de dezembro de 2023'. O Decreto 1.091 traz '(...)' no "
+    "parágrafo único, e por isso o parágrafo único é o do 861/2023 guardado, que o 1.091 não muda.", marca="29 de dezembro de 2023")
+DECISOES[("decreto", 861, 2023, "3", 2)] = Decisao(
+    "vigente", "Artigo copiado literalmente do art. 1º do Decreto 1.091/2023, com 'até 29 de dezembro de 2023'.", marca="29 de dezembro de 2023")
+# O art. 2º do Decreto 1.039/2023 manda mudar o "§ 4º do art. 2º" do 861, mas o texto que cita é "Art. 1º (...) § 4º" com um inciso II novo
+# (Obras e Educação, 11 de dezembro de 2023). O inciso novo não está no art. 1º guardado. Fica a conferir, sem texto adivinhado.
+DECISOES[("decreto", 861, 2023, "1", 2)] = Decisao(
+    "a_conferir", "O art. 2º do Decreto 1.039/2023 altera o § 4º do 861/2023 e acrescenta um inciso II (Obras e Educação, 11 de dezembro de 2023), "
+    "mas cita o § 4º do art. 1º e também o do art. 2º. O inciso não está neste texto, e a redação em vigor não foi reescrita à mão.",
+    "Decreto 1.039/2023, art. 2º", marca="até 02 de outubro de 2023")
+
+# Versões que o arquivo não traz e que o texto de outra norma, lido inteiro, escreve palavra por palavra. Entram logo depois da última
+# versão do mesmo artigo, só quando o lote tem o artigo, e a decisão de cada uma está em DECISOES.
+ACRESCIMOS = (
+    {"norma": "decreto", "numero": 861, "ano": 2023, "artigo": "2", "capitulo": None, "secao": None, "situacao": None,
+     "arquivo_origem": "decretos_contagem/decreto_1091_2023.md",
+     "texto": "Art. 2º Nos processos licitatórios ou de contratação direta nos quais a Administração Pública Municipal optar pelo regime jurídico das "
+              "Leis Federais nº 8.666, de 1993, e nº 10.520, de 2002, e dos arts. 1º ao 47-A da Lei Federal nº 12.462, de 2011, a publicação do edital "
+              "ou do ato autorizativo da contratação direta deverá ocorrer até 29 de dezembro de 2023.\nParágrafo único. No caso de necessidade de "
+              "republicação do edital, será considerada a data de publicação da primeira versão para fins de definição da fundamentação legal."},
+    {"norma": "decreto", "numero": 861, "ano": 2023, "artigo": "3", "capitulo": None, "secao": None, "situacao": None,
+     "arquivo_origem": "decretos_contagem/decreto_1091_2023.md",
+     "texto": "Art. 3º Os processos licitatórios e de contratação direta de que trata o art. 2º deste Decreto que não tiverem a publicação do edital "
+              "ou do ato de ratificação da contratação direta realizada até 29 de dezembro de 2023 deverão ser cancelados e, uma vez reabertos, "
+              "deverão obedecer às regras definidas pela Lei Federal nº 14.133, de 2021."},
+)
 
 # Decretos revogados inteiros: o campo situacao do arquivo diz 'revogado', e a norma que revoga foi lida.
 REVOGADOS_INTEIROS = {
@@ -214,6 +241,24 @@ def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
 
 # ---------- a carga ----------
 
+def conferir_linha(linha: Any, rotulo: str) -> dict:
+    """Confere uma linha no formato do arquivo e devolve só os campos dele. Fora do formato, ArquivoInvalido com o rótulo da linha."""
+    if not isinstance(linha, dict) or not set(CAMPOS_DO_ARQUIVO) <= set(linha):
+        raise ArquivoInvalido(f"{rotulo}: faltam campos entre {', '.join(CAMPOS_DO_ARQUIVO)}")
+    if linha["norma"] not in TIPOS:
+        raise ArquivoInvalido(f"{rotulo}: norma '{linha['norma']}' não é lei nem decreto")
+    if not (all(isinstance(linha[c], int) and not isinstance(linha[c], bool) for c in ("numero", "ano")) and linha["numero"] > 0 and linha["ano"] > 0):
+        raise ArquivoInvalido(f"{rotulo}: numero e ano têm de ser inteiros")
+    if not (isinstance(linha["artigo"], str) and linha["artigo"].strip() and isinstance(linha["texto"], str) and linha["texto"].strip()):
+        raise ArquivoInvalido(f"{rotulo}: artigo e texto têm de ser texto não vazio")
+    if linha["situacao"] not in (None, "revogado", "vetado"):
+        raise ArquivoInvalido(f"{rotulo}: situacao '{linha['situacao']}' desconhecida")
+    for campo in ("capitulo", "secao", "arquivo_origem"):
+        if linha[campo] is not None and not isinstance(linha[campo], str):
+            raise ArquivoInvalido(f"{rotulo}: {campo} tem de ser texto ou vazio")
+    return {c: linha[c] for c in CAMPOS_DO_ARQUIVO}
+
+
 def ler_arquivo(caminho: str | Path) -> list[dict]:
     """As linhas do jsonl, conferidas. Arquivo vazio, linha que não é JSON ou fora do formato e artigo vazio recusam a carga inteira."""
     linhas: list[dict] = []
@@ -225,24 +270,26 @@ def ler_arquivo(caminho: str | Path) -> list[dict]:
                 linha = json.loads(bruto)
             except ValueError:
                 raise ArquivoInvalido(f"linha {numero}: não é JSON") from None
-            if not isinstance(linha, dict) or not set(CAMPOS_DO_ARQUIVO) <= set(linha):
-                raise ArquivoInvalido(f"linha {numero}: faltam campos entre {', '.join(CAMPOS_DO_ARQUIVO)}")
-            if linha["norma"] not in TIPOS:
-                raise ArquivoInvalido(f"linha {numero}: norma '{linha['norma']}' não é lei nem decreto")
-            if not (isinstance(linha["numero"], int) and isinstance(linha["ano"], int)):
-                raise ArquivoInvalido(f"linha {numero}: numero e ano têm de ser inteiros")
-            if not (isinstance(linha["artigo"], str) and linha["artigo"].strip() and isinstance(linha["texto"], str) and linha["texto"].strip()):
-                raise ArquivoInvalido(f"linha {numero}: artigo e texto têm de ser texto não vazio")
-            if linha["situacao"] not in (None, "revogado", "vetado"):
-                raise ArquivoInvalido(f"linha {numero}: situacao '{linha['situacao']}' desconhecida")
-            linhas.append(linha)
+            linhas.append(conferir_linha(linha, f"linha {numero}"))
     if not linhas:
         raise ArquivoInvalido("o arquivo não tem linha nenhuma")
     return linhas
 
 
+def _com_acrescimos(linhas: list[dict]) -> list[dict]:
+    """Põe cada acréscimo logo depois da última versão do mesmo artigo, uma vez só e só quando o lote tem o artigo."""
+    saida = list(linhas)
+    for extra in ACRESCIMOS:
+        chave = (extra["norma"], extra["numero"], extra["ano"], extra["artigo"])
+        posicoes = [i for i, x in enumerate(saida) if (x["norma"], x["numero"], x["ano"], x["artigo"]) == chave]
+        if posicoes and not any(saida[i]["texto"] == extra["texto"] for i in posicoes):
+            saida.insert(posicoes[-1] + 1, dict(extra))
+    return saida
+
+
 def classificar(linhas: list[dict]) -> list[dict]:
     """Põe em cada linha a ordem da versão e a decisão. A ordem é a posição entre as linhas do mesmo artigo, na ordem do arquivo."""
+    linhas = _com_acrescimos(linhas)
     por_artigo = Counter((x["norma"], x["numero"], x["ano"], x["artigo"]) for x in linhas)
     visto: Counter = Counter()
     saida = []
@@ -268,15 +315,16 @@ _UPSERT = (
 )
 
 
-def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) -> ResultadoDaCarga:
-    """Grava o arquivo inteiro numa transação só. Repetir a carga não duplica nem muda nada."""
-    linhas = classificar(ler_arquivo(caminho))
+def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rotulo: str = "lote") -> ResultadoDaCarga:
+    """Grava as linhas (no formato do arquivo, já conferidas) numa transação só. Repetir não duplica nem muda nada.
+    Todas as versões de um mesmo artigo têm de ir no mesmo lote, porque a ordem da versão é a posição dentro do lote."""
+    classificadas = classificar(linhas)
     dia = hoje.isoformat() if hoje else db.agora_iso()[:10]
-    resultado = ResultadoDaCarga(arquivo=Path(caminho).name, lidas=len(linhas),
-                                 por_situacao=dict(Counter(x["decisao"].situacao for x in linhas)))
+    resultado = ResultadoDaCarga(arquivo=rotulo, lidas=len(classificadas),
+                                 por_situacao=dict(Counter(x["decisao"].situacao for x in classificadas)))
     # A versão vigente entra por último: o índice que garante uma só vigente por artigo não vê duas ao mesmo tempo.
     with db.escrever(con):
-        for x in sorted(linhas, key=lambda y: y["decisao"].situacao == "vigente"):
+        for x in sorted(classificadas, key=lambda y: y["decisao"].situacao == "vigente"):
             d = x["decisao"]
             cursor = con.execute(_UPSERT, (x["norma"], x["numero"], x["ano"], x["artigo"].strip(), x["ordem"], x["texto"], x["capitulo"],
                                            x["secao"], d.situacao, x["situacao"], d.por_norma, d.como, x["arquivo_origem"], dia))
@@ -288,6 +336,11 @@ def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) 
             else:
                 resultado.mudadas += 1
     return resultado
+
+
+def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) -> ResultadoDaCarga:
+    """Grava o arquivo inteiro numa transação só. Repetir a carga não duplica nem muda nada."""
+    return gravar(con, ler_arquivo(caminho), hoje, Path(caminho).name)
 
 
 # ---------- a busca ----------

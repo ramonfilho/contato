@@ -1,6 +1,6 @@
 """O texto da Lei 14.133 e dos decretos de Contagem por artigo (item 0.1.6, 19/12/2026).
 
-A amostra de tests/fixtures/normas_por_artigo_amostra.jsonl.txt tem 37 linhas copiadas do normas_por_artigo.jsonl real: as 13
+A amostra de tests/fixtures/normas_por_artigo_amostra.jsonl.txt tem 37 linhas (39 com os 2 acréscimos do 861/2023) copiadas do normas_por_artigo.jsonl real: as 13
 famílias de artigo com mais de uma versão, os vetados, os revogados e alguns artigos comuns. Os testes que precisam do arquivo
 inteiro (708 linhas) e dos originais (l14133.htm e os decretos em .md) pulam quando eles não estão no Mac. Banco: o Postgres de teste.
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from contato import acesso_do_piloto as acesso
 from contato import db
 from contato import normas_por_artigo as npa
 from contato.lambdas import compras_banco
@@ -28,8 +29,8 @@ precisa_do_real = pytest.mark.skipif(not (REAL.exists() and LEI_HTM.exists()), r
 FAMILIAS = {
     ("lei", 14133, 2021, "87"): 2, ("lei", 14133, 2021, "191"): 3, ("decreto", 1014, 2023, "3"): None, ("decreto", 299, 2006, "1"): 2,
     ("decreto", 299, 2006, "2"): 2, ("decreto", 846, 2023, "7"): 2, ("decreto", 855, 2023, "1"): 2, ("decreto", 855, 2023, "3"): 2,
-    ("decreto", 855, 2023, "7"): 2, ("decreto", 855, 2023, "36"): 2, ("decreto", 855, 2023, "41"): 2, ("decreto", 861, 2023, "1"): 2,
-    ("decreto", 861, 2023, "6"): 2,
+    ("decreto", 855, 2023, "7"): 2, ("decreto", 855, 2023, "36"): 2, ("decreto", 855, 2023, "41"): 2, ("decreto", 861, 2023, "2"): 2,
+    ("decreto", 861, 2023, "3"): 2, ("decreto", 861, 2023, "6"): 2,
 }
 
 
@@ -52,11 +53,11 @@ def _linhas(caminho) -> list[dict]:
 
 def test_a_carga_grava_uma_linha_por_linha_do_arquivo_e_a_segunda_nao_duplica(con):
     primeira = npa.carregar(con, AMOSTRA)
-    assert (primeira.lidas, primeira.novas, primeira.mudadas, primeira.iguais) == (37, 37, 0, 0)
-    assert _contar(con) == 37
+    assert (primeira.lidas, primeira.novas, primeira.mudadas, primeira.iguais) == (39, 39, 0, 0)
+    assert _contar(con) == 39
     segunda = npa.carregar(con, AMOSTRA)
-    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 37)
-    assert _contar(con) == 37
+    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 39)
+    assert _contar(con) == 39
 
 
 def test_a_carga_repetida_com_texto_corrigido_atualiza_a_linha_em_vez_de_duplicar(con, tmp_path):
@@ -66,8 +67,8 @@ def test_a_carga_repetida_com_texto_corrigido_atualiza_a_linha_em_vez_de_duplica
     novo = tmp_path / "corrigido.jsonl"
     novo.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in linhas), encoding="utf-8")
     r = npa.carregar(con, novo)
-    assert (r.novas, r.mudadas, r.iguais) == (0, 1, 36)
-    assert _contar(con) == 37
+    assert (r.novas, r.mudadas, r.iguais) == (0, 1, 38)
+    assert _contar(con) == 39
 
 
 @precisa_do_real
@@ -75,14 +76,14 @@ def test_o_arquivo_real_entra_inteiro_e_a_segunda_carga_nao_duplica(con):
     arquivo = _linhas(REAL)
     assert len(arquivo) == 708
     primeira = npa.carregar(con, REAL)
-    assert primeira.lidas == primeira.novas == 708
-    assert _contar(con) == 708
+    assert primeira.lidas == primeira.novas == 710  # as 708 do arquivo e os 2 acréscimos do 861/2023 (arts. 2 e 3, lidos no 1.091)
+    assert _contar(con) == 710
     assert con.execute("SELECT count(*) AS n FROM norma_artigo WHERE tipo = 'lei'").fetchone()["n"] == 199
-    assert con.execute("SELECT count(*) AS n FROM norma_artigo WHERE tipo = 'decreto'").fetchone()["n"] == 509
+    assert con.execute("SELECT count(*) AS n FROM norma_artigo WHERE tipo = 'decreto'").fetchone()["n"] == 511
     assert con.execute("SELECT count(DISTINCT numero) AS n FROM norma_artigo WHERE tipo = 'decreto'").fetchone()["n"] == 35
     segunda = npa.carregar(con, REAL)
-    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 708)
-    assert _contar(con) == 708
+    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 710)
+    assert _contar(con) == 710
     # cada artigo com mais de uma versão tem no máximo uma vigente, e nenhuma versão ficou sem situação
     assert con.execute("SELECT count(*) AS n FROM (SELECT 1 FROM norma_artigo WHERE situacao = 'vigente' "
                        "GROUP BY tipo, numero, ano, artigo HAVING count(*) > 1) x").fetchone()["n"] == 0
@@ -123,7 +124,7 @@ def test_toda_decisao_da_tabela_bate_com_o_texto_da_amostra():
             achadas += 1
             assert decisao.marca in x["texto"], chave
             assert not decisao.sem or decisao.sem not in x["texto"], chave
-    assert achadas == len(npa.DECISOES)
+    assert achadas == len(npa.DECISOES) - len(npa.ACRESCIMOS)  # as dos acréscimos não vêm do arquivo
 
 
 @pytest.mark.parametrize("familia,vale", list(FAMILIAS.items()))
@@ -143,12 +144,24 @@ def test_cada_artigo_repetido_tem_so_uma_versao_vigente_e_a_outra_substituida(co
     assert all(x["por_norma"] for x in linhas if x["situacao"] != "vigente")
 
 
-def test_o_decreto_861_arts_2_e_3_ficam_a_conferir_porque_o_texto_guardado_e_o_anterior_ao_1091(con):
+def test_o_decreto_861_arts_2_e_3_valem_pela_redacao_literal_do_1091(con):
     npa.carregar(con, AMOSTRA)
-    linhas = con.execute("SELECT artigo, situacao, por_norma FROM norma_artigo WHERE tipo = 'decreto' AND numero = 861 "
-                         "AND artigo IN ('2', '3') ORDER BY artigo").fetchall()
-    assert [(x["artigo"], x["situacao"], x["por_norma"]) for x in linhas] == [
-        ("2", "a_conferir", "Decreto 1.091/2023, art. 1º"), ("3", "a_conferir", "Decreto 1.091/2023, art. 1º")]
+    linhas = con.execute("SELECT artigo, ordem, situacao, por_norma, texto FROM norma_artigo WHERE tipo = 'decreto' AND numero = 861 "
+                         "AND artigo IN ('2', '3') ORDER BY artigo, ordem").fetchall()
+    assert [(x["artigo"], x["ordem"], x["situacao"]) for x in linhas] == [
+        ("2", 1, "substituida"), ("2", 2, "vigente"), ("3", 1, "substituida"), ("3", 2, "vigente")]
+    assert [x["por_norma"] for x in linhas if x["situacao"] == "substituida"] == ["Decreto 1.091/2023, art. 1º"] * 2
+    vigentes = {x["artigo"]: x["texto"] for x in linhas if x["situacao"] == "vigente"}
+    assert all("29 de dezembro de 2023" in t and "28 de dezembro" not in t for t in vigentes.values())
+    assert "Parágrafo único. No caso de necessidade de republicação" in vigentes["2"]
+    assert [x["ordem"] for x in npa.buscar(con, norma="decreto 861", artigo="3")] == [2]
+
+
+def test_o_decreto_861_art_1_fica_a_conferir_pela_duvida_do_1039(con):
+    npa.carregar(con, AMOSTRA)
+    achados = npa.buscar(con, norma="decreto 861/2023", artigo="1", incluir_antigas=True)
+    assert [(x["ordem"], x["situacao"]) for x in achados] == [(1, "substituida"), (2, "a_conferir")]
+    assert achados[1]["por_norma"] == "Decreto 1.039/2023, art. 2º"
 
 
 def test_decretos_revogados_inteiros_e_artigo_vetado_ganham_a_situacao_e_a_norma(con):
@@ -200,7 +213,7 @@ def test_a_busca_padrao_devolve_so_a_redacao_vigente_e_a_antiga_vem_quando_pedid
     ("decreto 844/2023", "1", "revogada"),          # decreto revogado inteiro
     ("decreto 1014", "3", "revogada"),               # versão do 1.577, dentro do decreto revogado
     ("lei 14133", "172", "vetada"),                  # artigo vetado
-    ("decreto 861", "2", "a_conferir"),              # texto anterior ao 1.091
+    ("decreto 861", "1", "a_conferir"),              # a mudança do 1.039 não está no texto
 ])
 def test_artigo_revogado_vetado_ou_a_conferir_nao_sai_na_busca_padrao(con, norma, artigo, situacao):
     npa.carregar(con, AMOSTRA)
@@ -264,7 +277,7 @@ def test_le_o_artigo_como_a_pessoa_escreve(texto, esperado):
 
 def test_a_linha_de_comando_carrega_e_busca(con, banco_url, capsys):  # con aplica as migrações, a linha de comando não
     assert npa.main(["carregar", "--banco", banco_url, str(AMOSTRA)]) == 0
-    assert "37 linhas lidas, 37 novas" in capsys.readouterr().out
+    assert "39 linhas lidas, 39 novas" in capsys.readouterr().out
     assert npa.main(["buscar", "--banco", banco_url, "--norma", "lei 14133", "--artigo", "87"]) == 0
     saida = capsys.readouterr().out
     assert "Lei 14.133/2021 art. 87 [vigente]" in saida and "Incluído pela Lei nº 15.266" in saida
@@ -317,3 +330,72 @@ def test_dez_artigos_ou_mais_conferem_palavra_por_palavra_com_o_original(con):
                 assert _contem(original, trecho), f"{tipo} {numero}/{ano} art. {artigo} ordem {v['ordem']}: {linha[:80]}"
             comparados += 1
     assert comparados >= 10
+
+
+@precisa_do_real
+def test_os_acrescimos_do_861_estao_no_1091_palavra_por_palavra():
+    original = [x.strip('"') for x in _palavras((DECRETOS / "decreto_1091_2023.md").read_text(encoding="utf-8"))]  # o 1.091 cita entre aspas
+    for extra in npa.ACRESCIMOS:
+        for linha in extra["texto"].split("\n"):
+            if linha.startswith("Parágrafo único"):
+                continue  # o 1.091 escreve '(...)' aqui: o parágrafo é o do 861 guardado, dito em como_soube
+            assert _contem(original, _palavras(linha)), linha[:80]
+
+
+# ---------- as duas operações da função do banco ----------
+
+def _usuario(con) -> int:
+    acesso.semear_cadastro(con, acesso.carregar_cadastro())
+    acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central de teste", papel="central",
+                         senha_clara="chave-de-teste-12345")
+    return con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
+
+
+def test_normas_gravar_e_normas_buscar_estao_na_lista_fechada_de_operacoes():
+    assert "normas.gravar" in compras_banco.OPERACOES and "normas.buscar" in compras_banco.OPERACOES
+
+
+def test_normas_gravar_em_lotes_repetido_nao_duplica_e_busca_so_traz_a_vigente(con):
+    linhas = _linhas(AMOSTRA)
+    # as versões de um mesmo artigo vão no mesmo lote: o teste confere que nenhum corte separa um artigo
+    cortes = [0, 10, 21, 31, len(linhas)]
+    for a, b in zip(cortes, cortes[1:]):
+        antes = {(x["norma"], x["numero"], x["artigo"]) for x in linhas[:a]}
+        assert not antes & {(x["norma"], x["numero"], x["artigo"]) for x in linhas[a:b]}, "o corte separou um artigo"
+    primeira = [compras_banco.executar(con, "normas.gravar", {"linhas": linhas[a:b]}) for a, b in zip(cortes, cortes[1:])]
+    assert sum(r["novas"] for r in primeira) == 39 and _contar(con) == 39
+    segunda = [compras_banco.executar(con, "normas.gravar", {"linhas": linhas[a:b]}) for a, b in zip(cortes, cortes[1:])]
+    assert sum(r["novas"] + r["mudadas"] for r in segunda) == 0 and sum(r["iguais"] for r in segunda) == 39 and _contar(con) == 39
+    assert primeira[0]["linhas"] == 10 and "por_situacao" in primeira[0]
+    uid = _usuario(con)
+    achados = compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "lei 14133", "artigo": "87"})["artigos"]
+    assert [(x["ordem"], x["situacao"]) for x in achados] == [(2, "vigente")] and achados[0]["norma"] == "Lei 14.133/2021"
+    antigas = compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "lei 14133", "artigo": "87", "incluir_antigas": True})
+    assert [x["situacao"] for x in antigas["artigos"]] == ["substituida", "vigente"]
+    por_palavras = compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "palavras": "Índice Geral de Preços de Mercado IGP-M"})
+    assert all(x["situacao"] == "vigente" for x in por_palavras["artigos"])
+    assert compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "decreto 844", "artigo": "1"}) == {"artigos": []}
+
+
+def test_normas_gravar_recusa_lote_fora_do_formato_sem_gravar_nada(con):
+    boa = _linhas(AMOSTRA)[0]
+    for ruim in ({}, {"linhas": []}, {"linhas": "x"}, {"linhas": [boa], "extra": 1}, {"linhas": [boa, {"norma": "lei"}]},
+                 {"linhas": [boa, {**boa, "norma": "portaria"}]}, {"linhas": [boa, {**boa, "numero": True}]},
+                 {"linhas": [boa, {**boa, "texto": ""}]}, {"linhas": [boa] * 201}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            compras_banco.executar(con, "normas.gravar", ruim)
+    assert _contar(con) == 0
+
+
+def test_normas_buscar_recusa_usuario_desconhecido_campo_a_mais_e_pedido_sem_filtro(con):
+    uid = _usuario(con)
+    npa.carregar(con, AMOSTRA)
+    with pytest.raises(acesso.AcessoNegado):
+        compras_banco.executar(con, "normas.buscar", {"usuario_id": 99999, "norma": "lei 14133"})
+    for ruim in ({}, {"norma": "lei 14133"}, {"usuario_id": uid}, {"usuario_id": uid, "norma": "lei 14133", "sql": "x"},
+                 {"usuario_id": uid, "norma": 14133}, {"usuario_id": uid, "norma": "lei 14133", "incluir_antigas": "sim"},
+                 {"usuario_id": uid, "norma": "lei 14133", "limite": 0}, {"usuario_id": uid, "norma": "lei 14133", "limite": 101},
+                 {"usuario_id": uid, "norma": "abc"}, {"usuario_id": uid, "palavras": "..."}):
+        with pytest.raises((compras_banco.EventoInvalido, acesso.AcessoNegado)):
+            compras_banco.executar(con, "normas.buscar", ruim)
+    assert len(compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "decreto 855", "limite": 2})["artigos"]) == 2

@@ -34,6 +34,14 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
 9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q, e devolve o que bate com o texto no plano anual, nas compras
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
+9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0014, contato/normas_por_artigo.py).
+   normas.gravar recebe linhas (até 200 por chamada, cada uma no formato de normas_por_artigo.jsonl: norma, numero, ano, artigo, texto,
+   capitulo, secao, situacao, arquivo_origem) e grava as versões de artigo, decidindo a situação de cada uma (vigente, substituída,
+   revogada, vetada ou a conferir). Chamar de novo com as mesmas linhas não duplica nada. Todas as versões de um mesmo artigo vão no
+   mesmo lote. Devolve linhas, novas, mudadas, iguais e por_situacao.
+   normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023"), artigo ("37",
+   "4-A") e palavras, mais incluir_antigas (padrão falso) e limite (1 a 100, padrão 20). Devolve {"artigos": [...]} só com a redação
+   vigente, e com as outras só quando incluir_antigas é verdadeiro. Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -79,6 +87,7 @@ from contato import (
     db,
     documentos_da_compra,
     leitura_do_piloto,
+    normas_por_artigo,
     orgaos_do_cliente,
     pagamentos_do_municipio,
     secretaria_do_plano,
@@ -88,7 +97,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -163,6 +172,44 @@ def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
         if not isinstance(ligacao, dict) or not all(isinstance(ligacao.get(c), str) and ligacao[c] for c in compras_contratos.CAMPOS_DA_LIGACAO[:4]):
             raise EventoInvalido("toda ligacao tem de trazer fonte, chave_origem, outra_fonte e chave_origem_na_outra_fonte")
     return compras_contratos.gravar_lidos(con, contratos, ligacoes)
+
+
+LIMITE_DE_LINHAS_DE_NORMAS = 200
+
+
+def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"linhas"}:
+        raise EventoInvalido("normas.gravar recebe so o campo linhas")
+    linhas = argumentos["linhas"]
+    if not isinstance(linhas, list) or not 1 <= len(linhas) <= LIMITE_DE_LINHAS_DE_NORMAS:
+        raise EventoInvalido(f"linhas tem de ser uma lista de 1 a {LIMITE_DE_LINHAS_DE_NORMAS} itens")
+    try:
+        conferidas = [normas_por_artigo.conferir_linha(x, f"linha {i}") for i, x in enumerate(linhas, 1)]
+    except normas_por_artigo.ArquivoInvalido as erro:
+        raise EventoInvalido(f"normas.gravar: {erro}") from None
+    r = normas_por_artigo.gravar(con, conferidas)
+    return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao}
+
+
+def normas_buscar(con: db.Conexao, argumentos: dict) -> dict:
+    extras = set(argumentos) - {"usuario_id", "norma", "artigo", "palavras", "incluir_antigas", "limite"}
+    if extras or "usuario_id" not in argumentos:
+        raise EventoInvalido("normas.buscar recebe usuario_id e, opcionais, norma, artigo, palavras, incluir_antigas e limite")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    for campo in ("norma", "artigo", "palavras"):
+        if campo in argumentos and not isinstance(argumentos[campo], str):
+            raise EventoInvalido(f"{campo} tem de ser um texto")
+    antigas = argumentos.get("incluir_antigas", False)
+    if not isinstance(antigas, bool):
+        raise EventoInvalido("incluir_antigas tem de ser verdadeiro ou falso")
+    try:
+        achados = normas_por_artigo.buscar(
+            con, norma=argumentos.get("norma"), artigo=argumentos.get("artigo"), palavras=argumentos.get("palavras"),
+            incluir_antigas=antigas, limite=argumentos.get("limite", normas_por_artigo.LIMITE_PADRAO))
+    except normas_por_artigo.BuscaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+    return {"artigos": achados}
 
 
 def _texto(argumentos: dict, campo: str) -> str:
@@ -430,6 +477,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"])
         except busca_do_piloto.TermoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op == "normas.gravar":
+        return normas_gravar(con, argumentos)
+    if op == "normas.buscar":
+        return normas_buscar(con, argumentos)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
