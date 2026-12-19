@@ -98,12 +98,26 @@ def main() -> int:
     ap.add_argument("--lote", type=Path, default=None,
                     help="grava também, uma linha por arquivo, o lote pronto para partes_do_documento_da_compra.gravar (com o texto de cada "
                          "parte) e o texto inteiro com \\f entre as páginas dos arquivos que precisaram de leitura por imagem")
+    ap.add_argument("--textos", type=Path, action="append", default=[],
+                    help="JSONL com chave_compra, sequencial_documento e texto (com \\f entre as páginas) já lido por outro programa: vale "
+                         "no lugar da leitura do arquivo, e o que não tem arquivo na pasta entra também")
     ap.add_argument("--so", default="", help="só os arquivos cujo nome contém este texto")
     args = ap.parse_args()
     conhecidos = metadados(args.pasta)
     saida = []
     lote = []
-    for caminho in sorted((args.pasta / "arquivos_baixados").iterdir()):
+    externos = {}
+    for arquivo in args.textos:
+        for linha_do_texto in arquivo.read_text(encoding="utf-8").splitlines():
+            d = json.loads(linha_do_texto)
+            externos[(d["chave_compra"], int(d["sequencial_documento"]))] = d["texto"]
+    vistos = set()
+    # a versão inteira (arquivos_baixados_completos) vale no lugar da cortada em 20 MiB, e entra o que não tinha sido baixado
+    escolhidos = {c.name: c for c in (args.pasta / "arquivos_baixados").iterdir()}
+    completos = args.pasta / "arquivos_baixados_completos"
+    if completos.is_dir():
+        escolhidos.update({c.name: c for c in completos.iterdir()})
+    for caminho in sorted(escolhidos.values(), key=lambda c: c.name):
         if args.so not in caminho.name:
             continue
         achou = NOME.search(caminho.name)
@@ -114,8 +128,11 @@ def main() -> int:
         portal = conhecidos.get((chave, int(sequencial)), {})
         linha = {"arquivo": caminho.name, "chave_compra": chave, "sequencial_documento": int(sequencial),
                  "tipo_no_portal": portal.get("tipo_nome"), "titulo_no_portal": portal.get("titulo")}
+        vistos.add((chave, int(sequencial)))
         try:
-            texto = texto_do_arquivo(caminho, args.ocr, args.cache_ocr)
+            texto = externos.get((chave, int(sequencial)))
+            if texto is None:
+                texto = texto_do_arquivo(caminho, args.ocr, args.cache_ocr)
         except leitura.ArquivoIlegivel as erro:
             linha.update(paginas=None, partes=[], formato="pdf_ilegivel", motivo=str(erro))
             saida.append(linha)
@@ -129,6 +146,16 @@ def main() -> int:
                          "partes": [{**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in achadas],
                          "texto_com_paginas": texto if args.ocr and _precisou_de_imagem(caminho, args.cache_ocr) else None})
         saida.append(linha)
+    for (chave, sequencial), texto in sorted(externos.items()):
+        if (chave, sequencial) in vistos or args.so not in chave:
+            continue
+        portal = conhecidos.get((chave, sequencial), {})
+        achadas = partes.separar_em_partes(texto)
+        saida.append({"arquivo": None, "chave_compra": chave, "sequencial_documento": sequencial, "tipo_no_portal": portal.get("tipo_nome"),
+                      "titulo_no_portal": portal.get("titulo"), "paginas": len(partes.paginas_do_texto(texto)), "formato": "pdf",
+                      "partes": [p.como_dicionario() for p in achadas]})
+        lote.append({"chave_compra": chave, "sequencial_documento": sequencial, "versao_da_regra": partes.VERSAO_DA_REGRA,
+                     "partes": [{**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in achadas], "texto_com_paginas": None})
     if args.lote:
         args.lote.write_text("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in lote), encoding="utf-8")
     args.saida.write_text("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in saida), encoding="utf-8")
