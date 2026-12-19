@@ -139,14 +139,39 @@ jobs:
           docker buildx build --platform linux/arm64 --target laco --provenance=false --push \
             --tag "${{ steps.conta.outputs.imagem_laco }}" carga_mapa
 
+      # Desde 19/12/2026 a imagem das fontes usa o cache do GitHub Actions (type=gha) entre as publicações. O docker
+      # buildx de um passo run só usa esse cache com a chave do runtime do GitHub (ACTIONS_RUNTIME_TOKEN e
+      # ACTIONS_RESULTS_URL), que o GitHub entrega às ações e não aos passos run. Este passo, com a ação do próprio
+      # GitHub, lê as duas e as passa só ao passo da imagem das fontes, pelo env dele, em vez de exportar para todos os
+      # passos seguintes. Se este passo falhar, as saídas ficam vazias, o buildx ignora o cache sem erro e a imagem é
+      # montada do zero, como antes de 19/12/2026.
+      - name: chave do cache do GitHub, só para o passo da imagem das fontes
+        id: cache_gha
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN || "")
+            core.setOutput("token", process.env.ACTIONS_RUNTIME_TOKEN || "")
+            core.setOutput("url", process.env.ACTIONS_RESULTS_URL || "")
+            core.setOutput("servico_v2", process.env.ACTIONS_CACHE_SERVICE_V2 || "")
+
       # A imagem só é montada quando a etiqueta do conteúdo ainda não está no ECR, ou seja, quando mudou um arquivo
       # que entra nela. Com a etiqueta no ECR o passo acaba aqui, sem montar nada, e a definição de
       # tarefa fica na imagem que já existe. O alvo fontes roda apt-get e pip dentro da imagem arm64, e a máquina deste
       # trabalho também é arm64 (runs-on, acima), então nada é emulado. Antes de o Terraform apontar a tarefa para a
       # imagem nova, ela é
       # baixada e o Python dela importa a carga, para a imagem que não sobe não chegar à definição de tarefa.
+      # O cache guarda as camadas desta montagem (mode=max) no escopo fontes. A camada do pip vem dele quando
+      # requisitos_lambda.txt, a linha do pip e a imagem base python:3.13-slim não mudaram. Com a imagem base nova no
+      # Docker Hub, a montagem volta a ser do zero. O ignore-error=true faz a falha ao gravar o cache não derrubar a
+      # publicação, porque a imagem já foi para o ECR nesse ponto.
       - name: imagem das fontes no ECR, só quando mudou um arquivo de que ela depende (arm64, sem emulação)
         shell: bash
+        env:
+          ACTIONS_RUNTIME_TOKEN: ${{ steps.cache_gha.outputs.token }}
+          ACTIONS_RESULTS_URL: ${{ steps.cache_gha.outputs.url }}
+          ACTIONS_CACHE_SERVICE_V2: ${{ steps.cache_gha.outputs.servico_v2 }}
         run: |
           if aws ecr describe-images --repository-name "${PREFIXO}-fontes" --image-ids imageTag="${{ steps.conta.outputs.etiqueta_fontes }}" > /dev/null 2> /dev/null; then
             echo "A etiqueta ${{ steps.conta.outputs.etiqueta_fontes }} já está no ECR: nenhum arquivo que entra na imagem das fontes mudou desde que ela foi montada, e ela não é montada outra vez."
@@ -154,6 +179,7 @@ jobs:
           fi
           aws ecr get-login-password | docker login --username AWS --password-stdin "${{ steps.conta.outputs.registro }}"
           docker buildx build --platform linux/arm64 --target fontes --build-context contato=. --provenance=false --push \
+            --cache-from type=gha,scope=fontes --cache-to type=gha,scope=fontes,mode=max,ignore-error=true \
             --tag "${{ steps.conta.outputs.imagem_fontes }}" carga_mapa
           docker run --rm --platform linux/arm64 "${{ steps.conta.outputs.imagem_fontes }}" python -c \
             "import carga_mapa.fontes, contato.jobs.carga_fontes; from contato.fontes import sapl; print('a imagem das fontes importa a carga, com', sapl.LOTE_DA_TRANSACAO, 'vereadores por transacao do SAPL')"
@@ -226,9 +252,14 @@ jobs:
       - name: trava (o plano que destrói recurso não aplica)
         run: python3 scripts/aws/trava_destruicao.py carga_mapa/terraform/plano.json
 
+      # O -parallelism=20 (o padrão do Terraform é 10) vale desde 19/12/2026. No apply da publicação 50531405108 as 10
+      # vagas ficaram ocupadas nos primeiros 10 s pelas funções da imagem do leitor, pelas funções de zip e pela
+      # definição de tarefa, e as duas funções mais lentas, dentro da rede privada (compras_migracao, 49 s, e
+      # compras_banco, 59 s), só começaram aos 10 s, sem nada que as fizesse esperar além da vaga. Com 20 vagas elas
+      # começam no segundo 0. O número de vagas não muda o plano nem a ordem que as dependências entre os recursos impõem.
       - name: terraform apply (o mesmo plano que a trava leu)
         working-directory: carga_mapa/terraform
-        run: terraform apply -input=false -lock-timeout=120s plano.tfplan
+        run: terraform apply -input=false -lock-timeout=120s -parallelism=20 plano.tfplan
 
       # A definição de tarefa é imutável: a imagem nova registra uma revisão nova, e é ela que a carga das 06:00 usa.
       # Sem imagem nova o plano não mexe na definição, e ela tem de continuar na imagem da etiqueta do conteúdo.
