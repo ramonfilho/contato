@@ -20,11 +20,19 @@ WORKDIR /app
 # do pacote poppler-utils. Sem o programa o leitor não quebra: ele lê o PDF como texto vazio, conta o órgão como
 # "sem_edital" e não grava pessoa nem porta. O pacote entra antes das cópias para a camada valer entre as versões.
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+# Desde 19/12/2026 o pip entra antes das cópias do pacote contato. Quando a publicação muda só contato/ ou instancias/,
+# a montagem refaz só as duas cópias, e a camada do pip vem pronta do cache do GitHub (cache-from type=gha no
+# .github/workflows/publica.yml). Na publicação 50538799015 o pip levou 14,9 s, e a compressão e o envio das camadas
+# novas ao ECR levaram mais 15 s, com a camada do pip como a maior delas. As versões do dbt-postgres e do dbt-core são
+# as da imagem que estava no ar em 19/12/2026 (entradas-0c86cd39f70d5d4b, pip da publicação 50538799015: dbt-postgres
+# 1.11.0 e dbt-core 1.13.0b1, uma versão beta que o dbt-postgres puxou sem versão escrita). Sem a versão escrita, a
+# montagem com cache repetiria a versão de quando a camada foi guardada, e a montagem sem cache pegaria a mais nova do
+# PyPI.
+COPY --from=contato scripts/aws/requisitos_lambda.txt /app/requisitos.txt
+RUN pip install --no-cache-dir -r /app/requisitos.txt dbt-postgres==1.11.0 dbt-core==1.13.0b1
 # O clone entra inteiro porque o contato/config.py lê instancias/<instancia>.toml ao lado do pacote.
 COPY --from=contato contato /app/contato_repo/contato
 COPY --from=contato instancias /app/contato_repo/instancias
-COPY --from=contato scripts/aws/requisitos_lambda.txt /app/requisitos.txt
-RUN pip install --no-cache-dir -r /app/requisitos.txt dbt-postgres
 COPY __init__.py armazem.py compra.py evento.py fontes.py laco.py vez.py pncp.py publicacao.py receita_nuvem.py receita_spark.py /app/carga_mapa/
 COPY dbt /app/dbt
 CMD ["python", "-m", "carga_mapa.fontes", "ibge"]
