@@ -10,8 +10,9 @@ Entrada (tudo local, nada vai para a nuvem e nenhum modelo é chamado):
 - o Postgres de teste (scripts/postgres_teste.sh iniciar).
 O que acontece:
 1- Carrega tudo num esquema novo do banco de teste pelo mesmo caminho do sistema: compra em compra_publicada_do_orgao, documento por
-   documentos_da_compra.gravar (que agora grava a esfera), partes por partes_no_banco.gravar. Texto que não veio no lote é separado em
-   partes por contato/partes_do_documento_da_compra.py. O texto lido por imagem do arquivo inteiro chega sem quebra de página, e aqui a
+   documentos_da_compra.gravar (que agora grava a esfera), partes por partes_no_banco.gravar, e o texto inteiro de cada documento (as
+   partes juntas, na ordem) por documentos_da_compra.gravar_texto. Texto que não veio no lote é separado em partes por
+   contato/partes_do_documento_da_compra.py. O texto lido por imagem do arquivo inteiro chega sem quebra de página, e aqui a
    página é cortada no carimbo "Página N de M" que o próprio documento traz (o texto sem carimbo fica como uma página só).
 2- Conta o texto repetido entre todos os documentos carregados (igual ou quase igual, pela mesma conta de contato/base_de_leitura.py).
 3- --etapa calibrar: para as 33 compras da calibração (scripts/gabarito_da_base_de_leitura.py), calcula a semelhança da compra de
@@ -30,6 +31,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import math
 import re
 import sys
 import time
@@ -39,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gabarito_da_base_de_leitura as gabarito  # noqa: E402
+import gabarito_do_sinal_da_base_de_leitura as sinal  # noqa: E402
 import separa_partes_dos_pdfs as separa  # noqa: E402
 
 from contato import acesso_do_piloto as acesso  # noqa: E402
@@ -137,11 +140,16 @@ def carregar(con: db.Conexao, pasta: Path, lote: Path, cache_ocr: Path | None) -
         por_compra.setdefault(d["chave_compra"], []).append(
             {"sequencial_documento": d["sequencial_documento"], "versao_da_regra": d["versao_da_regra"], "partes": d["partes"]})
         origem[(d["chave_compra"], d["sequencial_documento"])] = "lote de partes dos PDFs"
+    # o lote da regra 3 (lote8.jsonl, 376 documentos) já traz os textos que chegaram fora do primeiro lote, separados pela mesma regra:
+    # aí o lote vale, e o arquivo de textos só completa documento que o lote não tem. O lote da regra 1 (321 documentos) não trazia.
+    lote_tem_os_completos = all(d["versao_da_regra"] != "1" for ds in por_compra.values() for d in ds)
     sem_quebra = []
     for nome in TEXTOS_FORA_DO_LOTE:
         for linha in (pasta / nome).open():
             t = json.loads(linha)
             chave, seq = t["chave_compra"], t["sequencial_documento"]
+            if origem.get((chave, seq)) == "lote de partes dos PDFs" and lote_tem_os_completos:
+                continue
             texto = _paginas_pelo_carimbo(t["texto"])
             if "\f" not in texto:
                 sem_quebra.append(f"{chave} doc {seq} ({t['metodo']}, {len(texto)} caracteres)")
@@ -174,6 +182,14 @@ def carregar(con: db.Conexao, pasta: Path, lote: Path, cache_ocr: Path | None) -
         documentos = [d for d in documentos if d["partes"]]
         if documentos:
             total += _gravar_partes(con, chave, documentos)
+    # o texto inteiro de cada documento, como a busca da tela guarda no ar (texto_do_documento_da_compra, migração 0013): a soma das
+    # partes na ordem, porque as partes cobrem o documento de ponta a ponta
+    inteiros = con.execute("SELECT chave_compra, sequencial_documento, string_agg(texto, E'\\f' ORDER BY ordem) AS texto "
+                           "FROM parte_do_documento_da_compra WHERE vigente GROUP BY 1, 2").fetchall()
+    for d in inteiros:
+        if d["texto"] and d["texto"].strip():
+            documentos_da_compra.gravar_texto(con, chave_compra=d["chave_compra"], sequencial_documento=d["sequencial_documento"],
+                                              texto=d["texto"])
     con.execute("ANALYZE")
     return {"compras": len(compras), "documentos_com_parte": sum(1 for ds in por_compra.values() for d in ds if d["partes"]),
             "partes": total, "sem_quebra_de_pagina": sem_quebra, "documentos_fora_da_carga": [f"{c} doc {q}" for c, q in sem_linha],
@@ -264,6 +280,58 @@ def calibrar(con: db.Conexao) -> None:
     print(f"\nrecomendada: medida {escolhida} (empate fica com a A, que é mais simples e não lê página), limiar {resultado[escolhida][0]:.4f}")
 
 
+def cosseno(pedido: frozenset[str], outro: frozenset[str], peso) -> float:
+    """A medida D do gabarito do sinal: a soma dos pesos ao quadrado das palavras em comum, dividida pela raiz da soma dos quadrados
+    do pedido vezes a raiz da soma dos quadrados do outro texto."""
+    num = sum(peso(p) ** 2 for p in pedido.intersection(outro))
+    den = math.sqrt(sum(peso(p) ** 2 for p in pedido)) * math.sqrt(sum(peso(p) ** 2 for p in outro))
+    return num / den if den > 0 else 0.0
+
+
+def calibrar_sinal(con: db.Conexao) -> None:
+    """A calibração do gabarito do sinal: as 33 compras da calibração nas duas formas (portal e paráfrase), pelas medidas A, C e D."""
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    chaves = [c["chave_compra"] for c in compras]
+    peso_a = base_de_leitura.pesos(c["palavras"] for c in compras)
+    rotulos = [(k, o, True) for k, o in gabarito.CALIBRACAO_TEM_PARECIDA] + [(k, o, False) for k, o in gabarito.CALIBRACAO_SEM_PARECIDA]
+    formas = [(k, f, texto, tem) for k, o, tem in rotulos for f, texto in (("portal", o), ("parafrase", sinal.PARAFRASES_DA_CALIBRACAO[k]))]
+    pedidos = base_de_leitura.palavras(con, [f[2] for f in formas])
+    todas = set().union(*pedidos, *(c["palavras"] for c in compras))
+    t0 = time.time()
+    peso_doc = base_de_leitura.pesos_pelos_documentos(con, todas, chaves)
+    n_doc = con.execute("SELECT count(*) AS n FROM texto_do_documento_da_compra WHERE chave_compra = ANY(%s)", (chaves,)).fetchone()["n"]
+    print(f"calibração do sinal: {len(compras)} compras de Contagem, {n_doc} documentos de Contagem com texto, df de {len(todas)} "
+          f"palavras em {time.time() - t0:.1f} s", flush=True)
+    medidas = {"A": lambda p, o: base_de_leitura.cobertura(p, o, peso_a), "C": lambda p, o: base_de_leitura.cobertura(p, o, peso_doc),
+               "D": lambda p, o: cosseno(p, o, peso_doc)}
+    notas = {m: {True: [], False: []} for m in medidas}
+    linhas = []
+    for (chave, forma, texto, tem), pedido in zip(formas, pedidos, strict=True):
+        linha = [tem, chave, forma]
+        for m, f in medidas.items():
+            melhor = max(compras, key=lambda c: (f(pedido, c["palavras"]), c["chave_compra"]))
+            nota = f(pedido, melhor["palavras"])
+            notas[m][tem].append(nota)
+            linha += [nota, melhor["chave_compra"][-11:]]
+        linhas.append(linha + [texto])
+    print(f"\n{'rótulo':8} {'compra':30} {'forma':9} {'A':>6} {'topo A':12} {'C':>6} {'topo C':12} {'D':>6} {'topo D':12} pedido")
+    for tem, chave, forma, na, ca, nc, cc, nd, cd, texto in sorted(linhas, key=lambda x: (not x[0], x[1], x[2])):
+        curto = re.sub(r"\s+", " ", texto)[:60]
+        print(f"{'tem' if tem else 'não tem':8} {chave:30} {forma:9} {na:6.3f} {ca:12} {nc:6.3f} {cc:12} {nd:6.3f} {cd:12} {curto}")
+    n = len(formas)
+    t_a, n_a = notas["A"][True], notas["A"][False]
+    print(f"\nmedida A com o limiar do PR 193 (0,30): acerta {sum(x >= 0.30 for x in t_a) + sum(x < 0.30 for x in n_a)} de {n} "
+          f"('não tem' para {sum(x < 0.30 for x in t_a)} de {len(t_a)} que têm, 'tem' para {sum(x >= 0.30 for x in n_a)} de {len(n_a)} que não têm)")
+    resultado = {}
+    for m in ("A", "C", "D"):
+        limiar, acertos = _melhor_limiar(notas[m][True], notas[m][False])
+        resultado[m] = (limiar, acertos)
+        print(f"medida {m}, melhor limiar {limiar:.4f}: acerta {acertos} de {n} ('não tem' para {sum(x < limiar for x in notas[m][True])}, "
+              f"'tem' para {sum(x >= limiar for x in notas[m][False])})")
+    escolhida = "D" if resultado["D"][1] >= resultado["C"][1] + 2 else "C"
+    print(f"\npela regra do gabarito do sinal: medida {escolhida}, limiar {resultado[escolhida][0]:.4f}")
+
+
 def provar(con: db.Conexao, usuario: int) -> None:
     print(f"\nprova com o limiar congelado em {base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA}")
     acertos_compra = acertos_sinal = casos_trecho = acertos_trecho = 0
@@ -316,7 +384,7 @@ def main() -> None:
     uso.add_argument("--pasta", type=Path, default=PASTA_PADRAO)
     uso.add_argument("--lote", type=Path, required=True)
     uso.add_argument("--cache-ocr", type=Path, default=None)
-    uso.add_argument("--etapa", choices=("calibrar", "provar", "carregar"), required=True)
+    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "carregar"), required=True)
     uso.add_argument("--esquema", default=None, help="reaproveita um esquema já carregado (não carrega de novo)")
     uso.add_argument("--manter", action="store_true")
     a = uso.parse_args()
@@ -346,6 +414,8 @@ def main() -> None:
             print("   ", " = ".join(f"{c} doc {s}" for c, s in g))
         if a.etapa == "calibrar":
             calibrar(con)
+        elif a.etapa == "calibrar_sinal":
+            calibrar_sinal(con)
         elif a.etapa == "provar":
             provar(con, usuario)
     finally:

@@ -156,7 +156,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
             "WHERE c.chave_origem = %s", (chave_compra,)).fetchone()
         if compra is None:
             raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
-        # a esfera do órgão da compra (migração 0016) vai em cada documento, para a base de leitura do redator separar a prefeitura dos
+        # a esfera do órgão da compra (migração 0018) vai em cada documento, para a base de leitura do redator separar a prefeitura dos
         # outros órgãos. Órgão fora da lista ou sem esfera deixa a coluna nula, e a base nunca conta esse documento como de Contagem
         esfera = compra["esfera"]
         con.execute(

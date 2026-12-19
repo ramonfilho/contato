@@ -1,4 +1,4 @@
-"""A base de leitura do redator (contato/base_de_leitura.py e a migração 0016), num esquema vazio do Postgres de teste: os trechos das
+"""A base de leitura do redator (contato/base_de_leitura.py e a migração 0018), num esquema vazio do Postgres de teste: os trechos das
 compras parecidas em ordem e com a página certa, a parte duvidosa e a não identificada fora, o sinal de quando Contagem não tem compra
 parecida, a esfera guardada em cada documento (na gravação e nos documentos que já existiam), o material de outra esfera separado, o
 texto repetido juntado com as duas origens, e a recusa do usuário fora do cadastro e da entrada fora do formato.
@@ -145,11 +145,11 @@ def test_esfera_gravada_em_cada_documento(con):
     assert {linha["cnpj_orgao"]: linha["esfera"] for linha in linhas} == esperado
 
 
-def test_migracao_0016_preenche_a_esfera_dos_documentos_que_ja_existiam(novo_banco_url, tmp_path):
+def test_migracao_0018_preenche_a_esfera_dos_documentos_que_ja_existiam(novo_banco_url, tmp_path):
     antes = tmp_path / "migracoes"
     antes.mkdir()
     for arquivo in sorted(compras_banco.PASTA.glob("*.sql")):
-        if int(arquivo.name[:4]) <= 15:
+        if int(arquivo.name[:4]) <= 17:
             shutil.copy(arquivo, antes / arquivo.name)
     url = novo_banco_url()
     velha = db.conectar("compras", url, pasta_migracoes=antes)

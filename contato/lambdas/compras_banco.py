@@ -76,7 +76,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
    substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
-17- a da base de leitura do redator (19/12/2026, migração 0016, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
+17- a da base de leitura do redator (19/12/2026, migração 0018, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
    (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
    o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
    o sinal de quando Contagem não tem compra parecida e, separado e com aviso, o material de órgão de outra esfera. Texto repetido sai uma vez.
