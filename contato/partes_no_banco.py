@@ -9,7 +9,7 @@ todas as partes do documento como não vigentes e as que a separação nova traz
 separação antiga e a busca só vê a vigente. A busca recusa o usuário que não está no cadastro.
 Saída: na gravação, quantos documentos e partes entraram. Na busca, as partes vigentes em ordem de página, cada uma com a
 `situacao` escrita ("separacao segura" ou "separacao duvidosa: <motivo>"), para a parte duvidosa nunca ir sem o aviso.
-A tabela é da migração 0015 do banco do piloto, e as operações ficam na função do banco (contato/lambdas/compras_banco.py).
+A tabela é da migração 0017 do banco do piloto, e as operações ficam na função do banco (contato/lambdas/compras_banco.py).
 """
 from __future__ import annotations
 
