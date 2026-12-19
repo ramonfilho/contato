@@ -1,0 +1,230 @@
+"""O catálogo federal de materiais (CATMAT) e de serviços (CATSER) no banco do piloto de compras (item 0.1.1, 19/12/2026).
+
+Critério do Ramon, 19/12/2026 às 09:53:56: "começar pela lista do governo federal e manter como pendência na implementação do teste os
+códigos do Sigma". Quem usa: o pedido da secretaria (passo 2.1) e a pesquisa de preços (passo 4.1.2).
+
+Entrada: o materiais.csv e o servicos.csv dos dados abertos do Compras.gov.br (colunas codigo, descricao, grupo, classe, status, e pdm só
+nos materiais; grupo, classe e pdm vêm como "59 COMPONENTES ..." e o código é o número antes do primeiro espaço). Dado de terceiros: é lido
+como texto, nunca como instrução. A conexão do banco do piloto com a migração 0016 aplicada.
+O que acontece:
+1- carregar: lê o arquivo inteiro, recusa arquivo sem as colunas, vazio, com código repetido ou com código que não é número, grava o
+   arquivo numa tabela temporária e, numa transação só, insere o item novo, atualiza o item cujo conteúdo mudou e deixa como está o que
+   não mudou. Item que o arquivo não traz mais ganha fora_do_arquivo_em (nada é apagado), e volta a ficar vazio se o item reaparecer.
+   A mesma carga repetida grava 0 linhas. A fonte troca o arquivo inteiro todo sábado, e a carga é essa troca.
+2- buscar: com só dígitos, procura o código (nos dois catálogos) e, se não achar, trata o texto como palavras. Com palavras, acha os itens
+   cuja descrição tem todas elas (sem acento, sem caixa, com a raiz da palavra: "limpeza" acha "LIMPEZA", "papéis" acha "PAPEL"). Os
+   itens ativos vêm antes dos inativos, e dentro de cada grupo o que melhor casa com as palavras vem primeiro.
+Saída: ResultadoDaCarga (as contagens) e a lista de itens da busca, cada um com tipo, código, descrição, grupo, classe, pdm e situação.
+
+Linha de comando (o banco vem por --banco, nunca por padrão):
+    python -m contato.catalogo_federal carregar --banco URL materiais.csv servicos.csv
+    python -m contato.catalogo_federal buscar --banco URL "papel A4"
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import hashlib
+import io
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from contato import db
+
+TIPOS = ("material", "servico")
+SITUACOES = ("ativo", "inativo")
+COLUNAS_DO_ARQUIVO = {
+    "material": ("codigo", "descricao", "grupo", "classe", "pdm", "status"),
+    "servico": ("codigo", "descricao", "grupo", "classe", "status"),
+}
+# As mesmas listas da coluna busca da migração 0016: a consulta passa pelo mesmo translate, e por isso acha o que a coluna guardou.
+ACENTOS = "áàâãäéèêëíìîïóòôõöúùûüçñ"
+SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
+LIMITE_PADRAO = 20
+LIMITE_MAXIMO = 100
+_CODIGO_E_NOME = re.compile(r"^(\d+)\s+(.+)$")
+_COLUNAS_DO_ITEM = ("tipo", "codigo", "descricao", "grupo_codigo", "grupo_nome", "classe_codigo", "classe_nome", "pdm_codigo",
+                    "pdm_nome", "situacao")
+
+
+class ArquivoInvalido(ValueError):
+    """O arquivo do catálogo não está no formato esperado."""
+
+
+@dataclass
+class ResultadoDaCarga:
+    tipo: str
+    arquivo: str
+    linhas_no_arquivo: int
+    novos: int
+    alterados: int
+    sem_mudanca: int
+    fora_do_arquivo: int
+
+
+def _codigo_e_nome(valor: str, campo: str, linha: int) -> tuple[int | None, str | None]:
+    valor = (valor or "").strip()
+    if not valor:
+        return None, None
+    casou = _CODIGO_E_NOME.match(valor)
+    if not casou:
+        raise ArquivoInvalido(f"linha {linha}: {campo} sem código na frente: {valor[:60]!r}")
+    return int(casou.group(1)), casou.group(2).strip()
+
+
+def ler_arquivo(caminho: str | Path, tipo: str) -> tuple[list[tuple], str]:
+    """As linhas do arquivo já separadas nas colunas do item (na ordem de _COLUNAS_DO_ITEM) e a impressão sha256 dele."""
+    if tipo not in TIPOS:
+        raise ArquivoInvalido(f"tipo desconhecido: {tipo!r}")
+    caminho = Path(caminho)
+    bruto = caminho.read_bytes()
+    sha = hashlib.sha256(bruto).hexdigest()
+    leitor = csv.DictReader(io.StringIO(bruto.decode("utf-8-sig"), newline=""), strict=True)
+    faltam = [c for c in COLUNAS_DO_ARQUIVO[tipo] if c not in (leitor.fieldnames or [])]
+    if faltam:
+        raise ArquivoInvalido(f"{caminho.name}: faltam as colunas {faltam}")
+    linhas: list[tuple] = []
+    vistos: set[int] = set()
+    for numero, linha in enumerate(leitor, start=2):
+        codigo = (linha["codigo"] or "").strip()
+        if not codigo.isdigit():
+            raise ArquivoInvalido(f"{caminho.name} linha {numero}: código que não é número: {codigo[:30]!r}")
+        codigo_n = int(codigo)
+        if codigo_n in vistos:
+            raise ArquivoInvalido(f"{caminho.name} linha {numero}: código repetido {codigo_n}")
+        vistos.add(codigo_n)
+        descricao = " ".join((linha["descricao"] or "").split())
+        if not descricao:
+            raise ArquivoInvalido(f"{caminho.name} linha {numero}: descrição vazia no código {codigo_n}")
+        situacao = (linha["status"] or "").strip()
+        if situacao not in SITUACOES:
+            raise ArquivoInvalido(f"{caminho.name} linha {numero}: situação {situacao!r} (esperado ativo ou inativo)")
+        grupo = _codigo_e_nome(linha["grupo"], "grupo", numero)
+        if grupo[0] is None:
+            raise ArquivoInvalido(f"{caminho.name} linha {numero}: grupo vazio no código {codigo_n}")
+        classe = _codigo_e_nome(linha["classe"], "classe", numero)
+        pdm = _codigo_e_nome(linha.get("pdm", ""), "pdm", numero) if tipo == "material" else (None, None)
+        linhas.append((tipo, codigo_n, descricao, grupo[0], grupo[1], classe[0], classe[1], pdm[0], pdm[1], situacao))
+    if not linhas:
+        raise ArquivoInvalido(f"{caminho.name}: arquivo sem nenhum item")
+    return linhas, sha
+
+
+def carregar(con: db.Conexao, caminho: str | Path, tipo: str, hoje: str | None = None) -> ResultadoDaCarga:
+    """Carrega o arquivo inteiro de um catálogo. Rodar de novo com o mesmo arquivo grava 0 linhas."""
+    hoje = hoje or dt.date.today().isoformat()
+    linhas, sha = ler_arquivo(caminho, tipo)
+    with db.escrever(con):
+        con.execute(
+            "CREATE TEMP TABLE arquivo_do_catalogo (tipo TEXT, codigo INTEGER, descricao TEXT, grupo_codigo INTEGER, grupo_nome TEXT, "
+            "classe_codigo INTEGER, classe_nome TEXT, pdm_codigo INTEGER, pdm_nome TEXT, situacao TEXT) ON COMMIT DROP"
+        )
+        with con.cursor() as cur:
+            with cur.copy(f"COPY arquivo_do_catalogo ({', '.join(_COLUNAS_DO_ITEM)}) FROM STDIN") as copia:
+                for linha in linhas:
+                    copia.write_row(linha)
+        colunas = ", ".join(_COLUNAS_DO_ITEM)
+        trocadas = ", ".join(f"{c} = EXCLUDED.{c}" for c in _COLUNAS_DO_ITEM[2:])
+        # Compara só as colunas do conteúdo, mais fora_do_arquivo_em: o item que volta a aparecer precisa limpar a marca.
+        antes = ", ".join(f"item_do_catalogo_federal.{c}" for c in _COLUNAS_DO_ITEM[2:])
+        depois = ", ".join(f"EXCLUDED.{c}" for c in _COLUNAS_DO_ITEM[2:])
+        gravados = con.execute(
+            f"INSERT INTO item_do_catalogo_federal ({colunas}, incluido_em) "
+            f"SELECT {colunas}, %s FROM arquivo_do_catalogo "
+            f"ON CONFLICT (tipo, codigo) DO UPDATE SET {trocadas}, fora_do_arquivo_em = NULL "
+            f"WHERE ({antes}, item_do_catalogo_federal.fora_do_arquivo_em) IS DISTINCT FROM ({depois}, NULL) "
+            f"RETURNING (xmax = 0)",
+            (hoje,),
+        ).fetchall()
+        novos = sum(1 for (nova,) in gravados if nova)
+        alterados = len(gravados) - novos
+        fora = con.execute(
+            "UPDATE item_do_catalogo_federal SET fora_do_arquivo_em = %s WHERE tipo = %s AND fora_do_arquivo_em IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM arquivo_do_catalogo a WHERE a.codigo = item_do_catalogo_federal.codigo)",
+            (hoje, tipo),
+        ).rowcount
+        resultado = ResultadoDaCarga(tipo, Path(caminho).name, len(linhas), novos, alterados, len(linhas) - len(gravados), fora)
+        con.execute(
+            "INSERT INTO carga_do_catalogo_federal (tipo, arquivo, sha256, linhas_no_arquivo, novos, alterados, sem_mudanca, "
+            "fora_do_arquivo, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (tipo, resultado.arquivo, sha, resultado.linhas_no_arquivo, novos, alterados, resultado.sem_mudanca, fora, hoje),
+        )
+    return resultado
+
+
+def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int = LIMITE_PADRAO) -> list[dict]:
+    """Os itens do catálogo que casam com o código ou com as palavras da consulta, ativos primeiro."""
+    consulta = (consulta or "").strip()
+    if not consulta:
+        raise ValueError("a busca precisa de um código ou de palavras")
+    if tipo is not None and tipo not in TIPOS:
+        raise ValueError(f"tipo desconhecido: {tipo!r}")
+    limite = max(1, min(int(limite), LIMITE_MAXIMO))
+    filtro_tipo = "" if tipo is None else "AND tipo = %s"
+    parametro_tipo = [] if tipo is None else [tipo]
+    campos = ("tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao, "
+              "fora_do_arquivo_em")
+    if consulta.isdigit() and int(consulta) < 2**31:
+        achados = con.execute(
+            f"SELECT {campos} FROM item_do_catalogo_federal WHERE codigo = %s {filtro_tipo} ORDER BY tipo, codigo LIMIT %s",
+            [int(consulta), *parametro_tipo, limite],
+        ).fetchall()
+        if achados:
+            return [_como_dicionario(linha) for linha in achados]
+    consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}', '{SEM_ACENTOS}'))"
+    achados = con.execute(
+        f"SELECT {campos} FROM item_do_catalogo_federal, {consulta_de_busca} AS q "
+        f"WHERE q::text <> '' AND busca @@ q {filtro_tipo} "
+        f"ORDER BY (situacao = 'ativo') DESC, ts_rank(busca, q, 1) DESC, tipo, codigo LIMIT %s",
+        [consulta, *parametro_tipo, limite],
+    ).fetchall()
+    return [_como_dicionario(linha) for linha in achados]
+
+
+def _como_dicionario(linha) -> dict:
+    (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, pdm_codigo, pdm_nome, situacao, fora) = tuple(linha)
+    return {
+        "tipo": tipo, "codigo": codigo, "descricao": descricao,
+        "grupo": f"{grupo_codigo} {grupo_nome}",
+        "classe": f"{classe_codigo} {classe_nome}" if classe_codigo is not None else None,
+        "pdm": f"{pdm_codigo} {pdm_nome}" if pdm_codigo is not None else None,
+        "situacao": situacao, "fora_do_arquivo_em": fora,
+    }
+
+
+def _abrir(url: str) -> db.Conexao:
+    pasta = db.PASTA_MIGRACOES.parent / "migracoes_compras"
+    return db.conectar("compras", url, migrar_ao_abrir=False, pasta_migracoes=pasta)
+
+
+def main(argv: list[str] | None = None) -> int:
+    pai = argparse.ArgumentParser(prog="python -m contato.catalogo_federal")
+    sub = pai.add_subparsers(dest="comando", required=True)
+    c = sub.add_parser("carregar", help="carrega os dois arquivos do catálogo")
+    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0016 aplicada")
+    c.add_argument("materiais")
+    c.add_argument("servicos")
+    b = sub.add_parser("buscar", help="busca por código ou por palavras")
+    b.add_argument("--banco", required=True)
+    b.add_argument("--tipo", choices=TIPOS)
+    b.add_argument("--limite", type=int, default=LIMITE_PADRAO)
+    b.add_argument("consulta")
+    args = pai.parse_args(argv)
+    con = _abrir(args.banco)
+    try:
+        if args.comando == "carregar":
+            for caminho, tipo in ((args.materiais, "material"), (args.servicos, "servico")):
+                print(carregar(con, caminho, tipo))
+        else:
+            for item in buscar(con, args.consulta, args.tipo, args.limite):
+                print(f"{item['tipo']:8} {item['codigo']:>7} {item['situacao']:7} {item['descricao'][:110]}")
+    finally:
+        con.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

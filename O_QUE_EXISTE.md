@@ -596,6 +596,19 @@ pela conversão para `Alvo` (hoje há a do Tribunal de Contas de Minas). Não fo
 | A tabela e a consulta do painel | `ligacao_do_plano_anual` (uma linha por linha do plano e candidato, com situação, caminho, pontos e motivo em JSON) e `situacao_das_linhas`, que devolve por linha a secretaria do plano, o estado (contrato, compra, em dúvida, sem ligação) e se a data desejada já passou. | `contato/migracoes_compras/0005_ligacao_do_plano_anual.sql`, `contato/ligacao_do_plano.py` |
 | Os testes | As 580 linhas gravadas, as 50 compras gravadas e os 235 contratos de Contagem de 2026 do Tribunal (prefeitura e autarquias, com a unidade), mais casos pequenos de cada regra e a ida e volta no Postgres de teste. | `tests/test_ligacao_do_plano.py`, `tests/fixtures/portal_orgao/contratos_contagem_2026_tribunal.json.gz` |
 
+### 1.13 O catálogo federal de materiais e de serviços, para o piloto de compras (19/12/2026)
+
+Item 0.1.1 do passo 0 (etapa 1) de `ESTUDO_SETOR_DE_COMPRAS_2026-12-18.md`. Critério do Ramon, 19/12/2026 às 09:53:56: "começar
+pela lista do governo federal e manter como pendência na implementação do teste os códigos do Sigma". Escrito, medido num banco
+local de teste e ainda não publicado. Quem usa são o pedido da secretaria (passo 2.1) e a pesquisa de preços (passo 4.1.2), que ainda não existem.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| As tabelas | `item_do_catalogo_federal` guarda uma linha por item (tipo material ou serviço, código, descrição, grupo, classe, PDM, situação ativo ou inativo, e a coluna de busca). `carga_do_catalogo_federal` guarda uma linha por carga, com a impressão do arquivo e as contagens. É a migração 0016 da pasta do piloto. | `contato/migracoes_compras/0016_catalogo_federal_de_itens.sql` |
+| A carga | Lê o arquivo inteiro (materiais.csv ou servicos.csv dos dados abertos do Compras.gov.br), recusa arquivo fora do formato, e numa transação só insere o item novo, atualiza o que mudou e marca com `fora_do_arquivo_em` o item que a fonte deixou de trazer, sem apagar nada. A mesma carga repetida grava 0 linhas. Linha de comando: `python -m contato.catalogo_federal carregar --banco URL materiais.csv servicos.csv`. | `contato/catalogo_federal.py` |
+| A busca | Só dígitos procura o código nos dois catálogos. Palavras acham os itens que têm todas elas na descrição, sem acento e sem caixa, ativos primeiro. Função `buscar` e comando `buscar`. Não está ligada a nenhuma função da nuvem. | `contato/catalogo_federal.py` |
+| Os testes | Arquivos pequenos e inventados no formato da fonte, no Postgres de teste: carga, repetição, item novo, mudado, ausente e de volta, arquivo recusado e busca. | `tests/test_catalogo_federal.py` |
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
