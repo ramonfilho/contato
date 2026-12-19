@@ -149,12 +149,14 @@ def test_titulo_de_anexo_no_meio_da_pagina_abre_parte_duvidosa():
     assert termo.separacao == p.DUVIDOSA and "linha" in termo.motivo
 
 
-def test_titulo_no_pe_da_pagina_nao_deixa_a_parte_anterior_segura():
-    # dois títulos na mesma página: o segundo não abre parte, mas a parte que o contém não pode sair segura
-    texto = _texto(_pagina("EDITAL 1/2026"), f"{CAB}\nANEXO IV - DECLARAÇÃO A\n{_corpo()}\nANEXO V - DECLARAÇÃO B\n")
-    partes = p.separar_em_partes(texto)
-    assert [x.tipo for x in partes] == [p.EDITAL, p.ANEXO]
-    assert partes[1].separacao == p.DUVIDOSA and "ANEXO V" in partes[1].motivo
+def test_dois_titulos_na_mesma_pagina_viram_duas_partes_duvidosas_que_dividem_a_pagina():
+    # o ANEXO IV abre a página 2 e o ANEXO V fecha a mesma página: duas partes, as duas na página 2, as duas duvidosas
+    texto = _texto(_pagina("EDITAL 1/2026"), f"{CAB}\nANEXO IV - DECLARAÇÃO A\n{_corpo()}\nANEXO V - DECLARAÇÃO B\n", _pagina("3. texto do anexo cinco"))
+    edital, quatro, cinco = p.separar_em_partes(texto)
+    assert [x.tipo for x in (edital, quatro, cinco)] == [p.EDITAL, p.ANEXO, p.ANEXO]
+    assert (edital.pagina_final, quatro.pagina_inicial, quatro.pagina_final, cinco.pagina_inicial, cinco.pagina_final) == (1, 2, 2, 2, 3)
+    assert edital.separacao == p.SEGURA
+    assert quatro.separacao == cinco.separacao == p.DUVIDOSA and "dividida" in quatro.motivo and "dividida" in cinco.motivo
 
 
 def test_referencia_a_anexo_no_corpo_nao_abre_nem_estraga_parte():

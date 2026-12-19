@@ -302,6 +302,7 @@ def separar_em_partes(texto: str) -> list[Parte]:
     cabecalhos = _cabecalhos(todas)
     sem_cabecalho = [[l for l in linhas if _chave_de_cabecalho(l) not in cabecalhos] for linhas in todas]
 
+    no_corpo = [_titulos_no_corpo(linhas) for linhas in sem_cabecalho]
     inicios: list[tuple[int, _Titulo | None]] = []   # (índice da página, título) de cada parte
     aberta: str | None = None
     numerais: set[str] = set()
@@ -322,18 +323,25 @@ def separar_em_partes(texto: str) -> list[Parte]:
             continue   # o mesmo tipo da parte aberta: cabeçalho repetido, não parte nova
         inicios.append((indice, titulo))
         aberta = titulo.tipo
+        for outro in no_corpo[indice]:   # anexo novo na mesma página (o ANEXO VII abre a página e o VIII fecha): outra parte, que divide a página
+            if outro.tipo == ANEXO and outro.numeral is not None and outro.numeral not in numerais:
+                numerais.add(outro.numeral)
+                inicios.append((indice, outro))
+                aberta = ANEXO
     if not inicios or inicios[0][0] != 0:
         inicios.insert(0, (0, None))
 
-    no_corpo = [_titulos_no_corpo(linhas) for linhas in sem_cabecalho]
+    abridores = {(indice, titulo.texto) for indice, titulo in inicios if titulo}
     partes = []
     for ordem, (inicio, titulo) in enumerate(inicios):
-        fim = inicios[ordem + 1][0] - 1 if ordem + 1 < len(inicios) else len(paginas) - 1
-        partes.append(_montar(paginas, inicio, fim, titulo, _titulo_estranho_dentro(no_corpo, inicio, fim, titulo)))
+        proximo = inicios[ordem + 1][0] if ordem + 1 < len(inicios) else len(paginas)
+        fim = max(inicio, proximo - 1)
+        divide = proximo == inicio or (ordem > 0 and inicios[ordem - 1][0] == inicio)
+        partes.append(_montar(paginas, inicio, fim, titulo, _titulo_estranho_dentro(no_corpo, inicio, fim, titulo, abridores), divide))
     return partes
 
 
-def _titulo_estranho_dentro(no_corpo: list[list[_Titulo]], inicio: int, fim: int, titulo: _Titulo | None) -> str | None:
+def _titulo_estranho_dentro(no_corpo: list[list[_Titulo]], inicio: int, fim: int, titulo: _Titulo | None, abridores: set | None = None) -> str | None:
     """Uma linha com cara de título dentro da parte (um segundo título na página que a abriu, ou um anexo que não abriu parte porque o numeral
     se repete) tira a separação de segura. O mesmo tipo que a parte já tem (o cabeçalho "TERMO DE REFERÊNCIA" que se repete) não conta."""
     tipo = titulo.tipo if titulo else None
@@ -343,12 +351,16 @@ def _titulo_estranho_dentro(no_corpo: list[list[_Titulo]], inicio: int, fim: int
                 continue   # é o próprio título que abriu a parte
             if achado.numeral is None and achado.tipo == tipo:
                 continue
+            if abridores and (indice, achado.texto) in abridores:
+                continue   # é o título de outra parte, que abriu na mesma página
             return f"há linha com cara de título dentro da parte, na página {indice + 1}: {achado.texto[:60]}"
     return None
 
 
-def _montar(paginas: list[str], inicio: int, fim: int, titulo: _Titulo | None, titulo_dentro: str | None = None) -> Parte:
+def _montar(paginas: list[str], inicio: int, fim: int, titulo: _Titulo | None, titulo_dentro: str | None = None, divide_pagina: bool = False) -> Parte:
     motivos = []
+    if divide_pagina:
+        motivos.append("a página de abertura é dividida com outra parte (dois títulos na mesma página)")
     if titulo_dentro:
         motivos.append(titulo_dentro)
     if titulo is None:
