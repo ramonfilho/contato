@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Trava local da main, no lugar da proteção que a Bring Data tem no GitHub (checks obrigatórios, histórico linear,
-# sem push forçado). O contato é privado, e proteção de ramo em repositório privado exige plano pago, então a mesma
-# regra vale aqui, no push. Trazida em 13/11/2026 e ligada por `git config core.hooksPath .githooks`, que o
-# scripts/feature-start.sh faz.
+# sem push forçado). Ela nasceu quando o contato era privado, e proteção de ramo em repositório privado exige plano
+# pago, então a mesma regra veio para cá, no push. Desde 13/12/2026 o repositório é público, por decisão do Ramon, até
+# os primeiros clientes, e a trava continua igual. Trazida em 13/11/2026 e ligada por
+# `git config core.hooksPath .githooks`, que o scripts/feature-start.sh faz.
 #
 # Recusa duas coisas:
 #   1. push que atualiza ou apaga a main (a main só muda pelo merge da PR, no GitHub);
