@@ -21,10 +21,20 @@ TERMO = next(m for m in ARQUIVO["modelos"] if m["id"] == "termo_saude")
 
 def test_cada_documento_entra_uma_vez_e_a_conta_por_tipo_e_a_da_leitura():
     assert ARQUIVO["orgao"] == "contagem"
-    assert ARQUIVO["documentos_por_tipo"] == {"termo_de_referencia": 146, "estudo_tecnico_preliminar": 26, "edital": 102,
-                                              "aviso_de_dispensa_eletronica": 34, "termo_de_ratificacao": 53,
+    assert ARQUIVO["documentos_por_tipo"] == {"termo_de_referencia": 126, "estudo_tecnico_preliminar": 24, "edital": 92,
+                                              "aviso_de_dispensa_eletronica": 25, "termo_de_ratificacao": 52,
                                               "autorizacao_de_contratacao_direta": 13}
     assert {m["tipo"] for m in ARQUIVO["modelos"]} == set(modelo.TIPOS)
+
+
+def test_so_entram_documentos_publicados_no_cnpj_da_prefeitura():
+    """Decisão de 20/12/2026: a TransCon e a FUNEC ficam fora até o setor confirmar, listadas com o CNPJ."""
+    fora = ARQUIVO["fora_por_orgao"]
+    assert {f["cnpj"] for f in fora} == {"08435854000102", "16694465000120"}
+    assert len(fora) == 42
+    contados = {f["id"] for m in ARQUIVO["modelos"] for f in m["fontes"]} | {e["id"] for e in ARQUIVO["estrutura_propria"]}
+    assert all(i.startswith(("pncp-187-", "mod-")) for i in contados)
+    assert not contados & {f["id"] for f in fora}
 
 
 def test_o_termo_da_saude_traz_as_secoes_na_ordem_com_a_contagem():
@@ -91,6 +101,15 @@ def _sem_campo(a):
     del a["estrutura_propria"]
 
 
+def _fora_contado_num_modelo(a):
+    f = a["modelos"][0]["fontes"][0]
+    a["fora_por_orgao"].append({"tipo": a["modelos"][0]["tipo"], "id": f["id"], "origem": f["origem"], "cnpj": "08435854000102"})
+
+
+def _fora_sem_cnpj(a):
+    a["fora_por_orgao"][0]["cnpj"] = "TransCon"
+
+
 def _texto_com(dado):
     def mudar(a):
         a["modelos"][0]["secoes"][0]["titulo"] += f" {dado}"
@@ -108,6 +127,8 @@ def _texto_com(dado):
     pytest.param(_modelo_repetido, id="modelo repetido"),
     pytest.param(_tipo_desconhecido, id="tipo desconhecido"),
     pytest.param(_sem_campo, id="campo do arquivo faltando"),
+    pytest.param(_fora_contado_num_modelo, id="documento de orgao que nao entra contado num modelo"),
+    pytest.param(_fora_sem_cnpj, id="documento fora sem cnpj"),
     pytest.param(_texto_com(".".join(["123", "456", "789"]) + "-09"), id="cpf"),  # montado aqui para o grep do CI não ver um CPF
     pytest.param(_texto_com("fulano@exemplo.com.br"), id="e-mail"),
     pytest.param(_texto_com("(31) 3352-0000"), id="telefone"),
@@ -181,4 +202,4 @@ def test_o_que_muda_e_atualizado_e_o_que_sai_fica_marcado_sem_ser_apagado(con):
 @pytest.mark.skipif(not migracoes_reservadas.faltam(), reason="os pacotes com os números reservados já entraram")
 def test_o_codigo_de_producao_recusa_a_0032_enquanto_faltar_numero_reservado():
     with pytest.raises(db.MigracaoInvalida):
-        db.listar_migracoes.__wrapped__(compras_banco.PASTA)
+        migracoes_reservadas.listar_de_producao(compras_banco.PASTA)

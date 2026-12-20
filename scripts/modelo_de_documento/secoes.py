@@ -33,6 +33,7 @@ def monta(docs, txt):
                 extracao=d["extracao"],
                 paginas=d["paginas"],
                 reserva=d["id"] in reserva,
+                fora_por_orgao=d.get("fora_por_orgao"),
                 secoes=[
                     dict(
                         n=x["n"],

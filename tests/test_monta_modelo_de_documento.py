@@ -14,7 +14,7 @@ import pytest
 from scripts.modelo_de_documento import estruturas, final, montar
 from scripts.modelo_de_documento.leitura import gira_pgm
 from scripts.modelo_de_documento.partes import partes
-from scripts.modelo_de_documento.repetidos import unicos
+from scripts.modelo_de_documento.repetidos import ORGAOS_QUE_ENTRAM, por_orgao, unicos
 from scripts.modelo_de_documento.segmenta import secoes
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -69,6 +69,33 @@ def test_o_mesmo_documento_nas_duas_fontes_conta_uma_vez_e_fica_a_versao_mais_no
     assert [d["repetido_de"] for d in docs] == ["pncp-187-10-2026-2", None, "pncp-187-10-2026-2", None]
 
 
+def test_so_entra_o_grupo_com_documento_publicado_num_cnpj_que_entra():
+    prefeitura, transcon, funec = "18715508000131", "08435854000102", "16694465000120"
+    docs = [
+        dict(id="pncp-187-1-2026-1", grupo="pncp-187-1-2026-1", repetido_de=None, orgao=prefeitura),
+        dict(id="pncp-084-1-2026-1", grupo="pncp-187-1-2026-1", repetido_de="pncp-187-1-2026-1", orgao=transcon),
+        dict(id="pncp-084-2-2026-1", grupo="pncp-084-2-2026-1", repetido_de=None, orgao=transcon),
+        dict(id="mod-termo_da_transcon_pdf", grupo="pncp-084-2-2026-1", repetido_de="pncp-084-2-2026-1", orgao=None),
+        dict(id="pncp-166-1-2026-1", grupo="pncp-166-1-2026-1", repetido_de=None, orgao=funec),
+        dict(id="mod-estudo_pdf", grupo="mod-estudo_pdf", repetido_de=None, orgao=None),
+    ]
+    assert ORGAOS_QUE_ENTRAM == (prefeitura,)
+    assert por_orgao(docs, ORGAOS_QUE_ENTRAM) == 2
+    assert [d["fora_por_orgao"] for d in docs] == [None, None, transcon, transcon, funec, None]
+    assert por_orgao(docs, (prefeitura, transcon, funec)) == 0
+    assert not any(d["fora_por_orgao"] for d in docs)
+
+
+def test_documento_de_orgao_fora_sai_da_conta_e_a_estrutura_de_um_documento_so_vira_propria(monkeypatch):
+    def doc(i, fora=None):
+        return dict(tipo="tr", id=i, origem="avulso", reserva=False, fora_por_orgao=fora, secoes=[])
+
+    docs = [doc("a"), doc("b"), doc("c"), doc("d", "08435854000102")]
+    lista = [["tr/a/avulso", "x"], ["tr/b/avulso", "x"], ["tr/c/avulso", "y"], ["tr/d/avulso", "y"]]
+    monkeypatch.setitem(estruturas._R["estrutura_por_documento"], "documentos", lista)
+    assert estruturas.estruturas(docs) == {0: "x", 1: "x", 2: None}
+
+
 @pytest.fixture
 def nomes(tmp_path):
     arquivo = tmp_path / "nomes.json"
@@ -107,10 +134,16 @@ def test_o_dado_revisado_bate_com_o_arquivo_de_dados_versionado():
             "autorizacao_de_contratacao_direta": "autorizacao"}
     do_arquivo = [(f"{tipo[m['tipo']]}/{f['id']}/{f['origem']}", m["id"]) for m in J["modelos"] for f in m["fontes"]]
     do_arquivo += [(f"{tipo[d['tipo']]}/{d['id']}/{d['origem']}", None) for d in J["estrutura_propria"]]
-    assert sorted(map(tuple, lista), key=str) == sorted(do_arquivo, key=str)
-    assert len(lista) == len({k for k, _ in lista}) == sum(J["documentos_por_tipo"].values()) == 374
-    assert Counter(e for _, e in lista if e) == {m["id"]: m["documentos"] for m in J["modelos"]}
-    assert set(estruturas._R["nome_do_modelo"]["nomes"]) == {m["id"] for m in J["modelos"]}
+    fora = {f"{tipo[d['tipo']]}/{d['id']}/{d['origem']}" for d in J["fora_por_orgao"]}
+    # o dado revisado guarda a estrutura dos documentos que ficaram fora por órgão, para quando o órgão entrar
+    dentro = [(k, e) for k, e in lista if k not in fora]
+    quantos = Counter(e for _, e in dentro if e)
+    dentro = [(k, e if e and quantos[e] >= 2 else None) for k, e in dentro]
+    assert sorted(dentro, key=str) == sorted(do_arquivo, key=str)
+    assert len(lista) == len({k for k, _ in lista}) == sum(J["documentos_por_tipo"].values()) + len(fora) == 374
+    assert len(fora) == len(J["fora_por_orgao"]) == 42
+    assert Counter(e for _, e in dentro if e) == {m["id"]: m["documentos"] for m in J["modelos"]}
+    assert {e for _, e in lista if e} == set(estruturas._R["nome_do_modelo"]["nomes"])
 
 
 def test_a_montagem_nao_roda_sem_o_arquivo_de_nomes_de_servidor(tmp_path, capsys):

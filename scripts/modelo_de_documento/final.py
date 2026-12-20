@@ -270,6 +270,8 @@ REGRAS = {
     "frase": "A frase entra quando aparece em metade ou mais dos documentos que têm a seção, e em pelo menos 3. O que muda de um documento para outro vira campo entre chaves.",
     "campo": "O campo entra quando aparece em metade ou mais dos documentos que têm a seção, em pelo menos 2, e muda de um documento para outro. O critério de julgamento, o índice de reajuste e a plataforma entram sempre, com os valores vistos.",
     "fora": "Nome, matrícula, CPF, e-mail e telefone viram campo, e a frase de bloco de assinatura fica fora.",
+    "orgao": "Entra o documento publicado no CNPJ da prefeitura, ou num CNPJ que a montagem recebeu em --incluir-orgaos. O "
+    "documento de outro CNPJ fica em fora_por_orgao, com o CNPJ, e não conta nos modelos nem em documentos_por_tipo.",
 }
 
 
@@ -353,5 +355,13 @@ def escreve(R, todos, DOC, nomes, versao):
         "regras": REGRAS,
         "modelos": mod,
         "estrutura_propria": sorted(propria, key=lambda d: (ORDEM.index(d["tipo"]), d["id"])),
+        "fora_por_orgao": sorted(
+            (
+                {"tipo": TIPO[d["tipo"]], "id": d["id"], "origem": d["origem"], "cnpj": d["fora_por_orgao"]}
+                for d in todos
+                if d.get("fora_por_orgao") and d["tipo"] in TIPO and not d["reserva"]
+            ),
+            key=lambda d: (ORDEM.index(d["tipo"]), d["id"], d["origem"]),
+        ),
     }
     return J, cont

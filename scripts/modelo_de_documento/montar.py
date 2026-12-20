@@ -7,6 +7,9 @@
         --trabalho <pasta de trabalho> \\
         --saida contato/dados/modelo_de_documento_de_contagem.json
 
+Entram só os documentos publicados no CNPJ da prefeitura (decisão de 20/12/2026). Para pôr de volta a TransCon e a FUNEC,
+o mesmo comando leva --incluir-orgaos 08435854000102 16694465000120.
+
 Entrada (tudo fora do repositório, menos o revisado_a_mao.json):
 - o JSONL dos textos do piloto (os 376 textos de 19/12/2026), com as pastas arquivos_baixados e
   arquivos_baixados_completos ao lado (os originais que o piloto baixou do portal federal) e os textos_para_a_nuvem_*.jsonl
@@ -18,7 +21,8 @@ Entrada (tudo fora do repositório, menos o revisado_a_mao.json):
 O que acontece, na ordem:
 1- leitura: texto por página (pdftotext, ou tesseract local no escaneado), com as páginas deitadas desviradas;
 2- classifica: tipo, secretaria e modalidade lidos do texto;
-3- repetidos: o mesmo documento nas duas fontes conta uma vez, e 5 termos sorteados ficam de reserva para a prova;
+3- repetidos: o mesmo documento nas duas fontes conta uma vez, o documento de órgão que não entra fica fora, e 5 termos
+   sorteados ficam de reserva para a prova;
 4- secoes: seções de nível 1 de cada documento, e o termo embutido no edital vira termo à parte;
 5- modelo: por estrutura, a ordem das seções, as frases fixas e os campos que mudam;
 6- final: tira dado pessoal e grava o arquivo de dados.
@@ -67,6 +71,8 @@ def main(argv=None):
     a.add_argument("--prazo-da-leitura", type=float, help="segundos de OCR nesta rodada")
     a.add_argument("--processos", type=int, default=9)
     a.add_argument("--grupos", action="store_true", help="mostra os grupos que a regra propõe e para")
+    a.add_argument("--incluir-orgaos", nargs="+", default=[], metavar="CNPJ",
+                   help="CNPJ que entra além do da prefeitura (a TransCon é 08435854000102 e a FUNEC 16694465000120)")
     x = a.parse_args(argv)
     if not x.grupos and not x.saida:
         a.error("--saida é obrigatório, menos com --grupos")
@@ -88,9 +94,12 @@ def main(argv=None):
     _grava(T / "pares.json", pares)
     repetidos.numeros(docs, T / "txt")
     repetidos.unicos(docs, pares)
+    entram = repetidos.ORGAOS_QUE_ENTRAM + tuple(x.incluir_orgaos)
+    fora = repetidos.por_orgao(docs, entram)
     reserva = repetidos.reserva(docs, revisado)
     _grava(T / "docs.json", docs)
-    print(f"documentos: {len(docs)}, únicos {sum(not d['repetido_de'] for d in docs)}, reserva {reserva}", flush=True)
+    print(f"documentos: {len(docs)}, únicos {sum(not d['repetido_de'] for d in docs)}, fora por órgão {fora} "
+          f"(entram {', '.join(entram)}), reserva {reserva}", flush=True)
 
     docs = json.loads((T / "docs.json").read_text())
     (T / "secoes.json").write_text(json.dumps(secoes.monta(docs, T / "txt"), ensure_ascii=False))
@@ -116,7 +125,8 @@ def main(argv=None):
     frases = sum(len(s["frases"]) for m in J["modelos"] for s in m["secoes"])
     print(
         f"gravado {x.saida}: {J['documentos_por_tipo']}, {len(J['modelos'])} modelos, "
-        f"{len(J['estrutura_propria'])} com estrutura própria, {frases} frases, {dict(cont)}, "
+        f"{len(J['estrutura_propria'])} com estrutura própria, {len(J['fora_por_orgao'])} fora por órgão, {frases} frases, "
+        f"{dict(cont)}, "
         f"{round(time.time() - t0)} s"
     )
     return 0

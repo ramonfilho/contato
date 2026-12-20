@@ -7,6 +7,7 @@ refaz o agrupamento para quem for revisar o dado depois que os documentos mudare
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from scripts.modelo_de_documento.grupos import agrupa, representantes
@@ -53,10 +54,18 @@ def carrega(trabalho):
     return json.loads((Path(trabalho) / "secoes.json").read_text())
 
 
+def conta(x):
+    """O documento entra na conta: é de um dos seis tipos, não é de reserva e o CNPJ dele entra."""
+    return x["tipo"] in TIPOS and not x["reserva"] and not x.get("fora_por_orgao")
+
+
 def estruturas(docs):
-    """{posição na lista: estrutura ou None}, na ordem do dado revisado. O documento de reserva fica fora."""
-    pos = {chave_do_documento(x): i for i, x in enumerate(docs) if x["tipo"] in TIPOS and not x["reserva"]}
-    lista = _R["estrutura_por_documento"]["documentos"]
+    """{posição na lista: estrutura ou None}, na ordem do dado revisado. O documento de reserva e o de órgão que não entra
+    ficam fora, e o dado revisado dele fica guardado para quando o órgão entrar. A estrutura que fica com um documento só vira
+    estrutura própria (None): a seção precisa de 2 documentos para entrar, e o modelo sairia sem seção nenhuma."""
+    fora = {chave_do_documento(x) for x in docs if x.get("fora_por_orgao")}
+    pos = {chave_do_documento(x): i for i, x in enumerate(docs) if conta(x)}
+    lista = [(k, e) for k, e in _R["estrutura_por_documento"]["documentos"] if k not in fora]
     sem_dado = sorted(set(pos) - {k for k, _ in lista})
     sem_documento = sorted({k for k, _ in lista} - set(pos))
     if sem_dado or sem_documento:
@@ -64,13 +73,14 @@ def estruturas(docs):
             f"{len(sem_dado)} documento(s) sem estrutura revisada {sem_dado[:5]} e {len(sem_documento)} citado(s) no "
             f"dado sem documento {sem_documento[:5]}. Rode o montar.py com --grupos e revise revisado_a_mao.json."
         )
-    return {pos[k]: e for k, e in lista}
+    quantos = Counter(e for _, e in lista if e)
+    return {pos[k]: (e if e and quantos[e] >= 2 else None) for k, e in lista}
 
 
 def propostas(docs, corte=0.45):
     """Grupos que a regra propõe, por tipo: [[chave_do_documento, ...], ...], do maior para o menor."""
     R = {}
     for tipo in TIPOS:
-        D = [x for x in docs if x["tipo"] == tipo and not x["reserva"]]
+        D = [x for x in docs if x["tipo"] == tipo and conta(x)]
         R[tipo] = [[chave_do_documento(D[j]) for j in g] for g in agrupa(D, corte, representantes(D))]
     return R

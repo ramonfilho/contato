@@ -15,6 +15,12 @@ from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 RESERVADAS = (29, 30, 31)
+_DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
+
+
+def listar_de_producao(pasta: Path) -> list:
+    """A listagem do código de produção, sem completar número reservado."""
+    return _DE_PRODUCAO(pasta)
 
 
 def faltam() -> list[int]:

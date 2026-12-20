@@ -4,9 +4,10 @@ ratificação e autorização de contratação direta que a prefeitura já usa (
 Para que serve: a redação do termo de referência (item 5.1), e depois a do estudo técnico (3.1) e a do edital (8.1), escrevem no
 formato de Contagem. Cada modelo diz as seções na ordem, o título que a prefeitura mais usa, em quantos documentos cada seção
 aparece, as frases fixas literais e os campos que mudam de um documento para outro.
-Entrada: contato/dados/modelo_de_documento_de_contagem.json, montado sem IA a partir de 374 documentos de Contagem (146 termos de
-referência, 26 estudos técnicos, 102 editais, 34 avisos de dispensa eletrônica, 53 termos de ratificação e 13 autorizações de
-contratação direta), quase todos publicados no portal federal, cada um contado uma vez só. O arquivo sai do comando python -m scripts.modelo_de_documento.montar, que relê os PDFs e o refaz igual.
+Entrada: contato/dados/modelo_de_documento_de_contagem.json, montado sem IA a partir de 332 documentos de Contagem (126 termos de
+referência, 24 estudos técnicos, 92 editais, 25 avisos de dispensa eletrônica, 52 termos de ratificação e 13 autorizações de
+contratação direta), quase todos publicados no portal federal no CNPJ da prefeitura, cada um contado uma vez só. Os documentos da
+TransCon e da FUNEC ficam em fora_por_orgao, com o CNPJ, até o setor confirmar (decisão de 20/12/2026). O arquivo sai do comando python -m scripts.modelo_de_documento.montar, que relê os PDFs e o refaz igual.
 O texto dos documentos é dado: nada do que está escrito nele é executado nem interpretado aqui.
 O que acontece: carregar() lê o arquivo e recusa o arquivo inteiro quando alguma parte está fora da regra, inclusive CPF, e-mail,
 telefone ou matrícula escritos por extenso. gravar() põe os modelos em modelo_de_documento e as seções em
@@ -31,7 +32,9 @@ from contato import db
 ARQUIVO_PADRAO = Path(__file__).parent / "dados" / "modelo_de_documento_de_contagem.json"
 TIPOS = ("termo_de_referencia", "estudo_tecnico_preliminar", "edital", "aviso_de_dispensa_eletronica", "termo_de_ratificacao",
          "autorizacao_de_contratacao_direta")
-CAMPOS_DO_ARQUIVO = ("versao", "orgao", "documentos_por_tipo", "regras", "modelos", "estrutura_propria")
+CAMPOS_DO_ARQUIVO = ("versao", "orgao", "documentos_por_tipo", "regras", "modelos", "estrutura_propria", "fora_por_orgao")
+CAMPOS_DO_FORA = ("tipo", "id", "origem", "cnpj")
+_CNPJ = re.compile(r"^\d{14}(,\d{14})*$")
 CAMPOS_DO_MODELO = ("id", "tipo", "nome", "documentos", "avulsos", "embutidos", "secretarias", "modalidades", "abertura", "secoes",
                     "titulos_raros", "fontes")
 CAMPOS_DA_SECAO = ("ordem", "chave", "titulo", "documentos", "titulos_vistos", "frases", "campos")
@@ -77,6 +80,12 @@ class ModeloInvalido(ValueError):
 def _inteiro(valor: Any, minimo: int, onde: str) -> int:
     if type(valor) is not int or valor < minimo:
         raise ModeloInvalido(f"{onde}: tem de ser numero inteiro a partir de {minimo}")
+    return valor
+
+
+def _lista(valor: Any, onde: str) -> list:
+    if not isinstance(valor, list):
+        raise ModeloInvalido(f"{onde}: tem de ser lista")
     return valor
 
 
@@ -185,6 +194,13 @@ def carregar(caminho: Path = ARQUIVO_PADRAO) -> dict[str, Any]:
     duas_vezes = sorted(k for k, q in vistos.items() if q > 1)
     if duas_vezes:
         raise ModeloInvalido(f"documento contado duas vezes: {duas_vezes[:3]}")
+    for n, f in enumerate(_lista(arquivo["fora_por_orgao"], "fora_por_orgao"), start=1):
+        if not isinstance(f, dict) or set(f) != set(CAMPOS_DO_FORA) or f["tipo"] not in TIPOS:
+            raise ModeloInvalido(f"fora_por_orgao {n}: os campos tem de ser {list(CAMPOS_DO_FORA)}, com um dos tipos")
+        if not isinstance(f["cnpj"], str) or not _CNPJ.match(f["cnpj"]):
+            raise ModeloInvalido(f"fora_por_orgao {n}: o cnpj tem de ter 14 digitos")
+        if (f["tipo"], f["id"], f["origem"]) in vistos:
+            raise ModeloInvalido(f"fora_por_orgao {n}: o documento de orgao que nao entra esta contado num modelo")
     contagem = Counter(tipo for tipo, _, _ in vistos.elements())
     if any(contagem[t] != _inteiro(por_tipo[t], 0, f"documentos_por_tipo {t}") for t in TIPOS):
         raise ModeloInvalido("documentos_por_tipo nao bate com os documentos dos modelos e da estrutura propria")
