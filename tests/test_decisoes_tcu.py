@@ -61,3 +61,9 @@ def test_linha_de_comando(tmp_path):
     saida = tmp_path / "s.jsonl"
     assert t.main(["separar", "--csv", str(csv_), "--leituras", str(lei), "--saida", str(saida)]) == 0
     assert len(saida.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_primeira_frase_longa_nao_e_cortada():
+    frase = "O gestor deve " + "justificar a escolha com estudo técnico e pesquisa de preços " * 8 + "antes da contratação."
+    assert len(frase) > 280
+    assert t.primeira_frase(frase + " Segunda frase.") == frase
