@@ -1,21 +1,26 @@
 """A atualização diária, na nuvem, dos documentos e do texto das compras novas (19/12/2026, migração 0023).
 
-Seis partes. 1- A guarda do texto no banco: o texto ruim nunca entra nem apaga o bom, e a medida fica na linha do texto. 2- A carga
+Sete partes. 1- A guarda do texto no banco: o texto ruim nunca entra nem apaga o bom, e a medida fica na linha do texto. 2- A carga
 das medidas que o Mac mediu (scripts/carga_das_medidas_do_texto.py). 3- O leitor da função (a pdfminer) mandando o método, recusando o
 "(cid:N)" e chamando o passo depois do texto. 4- A leitura de imagem (contato/leitura_de_imagem.py) com programas de mentira: o giro
-da página, o caminho do PDF, o ZIP, a rodada, a recusa, o tempo e a chave desligada. 5- O Terraform e a imagem. 6- A prova de ponta a
-ponta com um PDF escaneado de verdade de Contagem e o tesseract do Mac, pulada na máquina que não tem a pasta ou os programas.
+da página, o caminho do PDF, o ZIP, o .doc, o .rar, a rodada, a recusa, o tempo e a chave desligada. 5- O Terraform e a imagem. 6- A
+prova de ponta a ponta com um PDF escaneado de verdade de Contagem e o tesseract do Mac, pulada na máquina que não tem a pasta ou os
+programas. 7- Os .doc e os .rar de verdade de Contagem comparados com o texto que o Mac tirou, pulada do mesmo jeito.
 
 O banco é o Postgres de teste e a função do banco é a de verdade (compras_banco.executar). Nenhum teste abre a internet nem a AWS."""
 from __future__ import annotations
 
+import collections
 import hashlib
 import importlib.util
 import io
 import json
 import re
 import shutil
+import signal
 import subprocess
+import tarfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -51,13 +56,24 @@ def pedir(con):
     return _pedir
 
 
+class TempoSemEspera:
+    """O módulo time visto pelos dois leitores, sem o sleep. Trocar o time.sleep do próprio módulo time quebrava a prova com os
+    programas de verdade: o subprocess chama o time.sleep enquanto espera o programa que já fechou a saída terminar."""
+
+    def __init__(self, proibido) -> None:
+        self.sleep = proibido
+
+    def __getattr__(self, nome: str):
+        return getattr(time, nome)
+
+
 @pytest.fixture(autouse=True)
 def sem_internet(monkeypatch):
     def proibido(*a, **k):
         raise AssertionError("o teste tentou abrir a internet ou esperar relógio")
     monkeypatch.setattr(urllib.request, "urlopen", proibido)
-    monkeypatch.setattr(leitor.time, "sleep", proibido)
-    monkeypatch.setattr(li.time, "sleep", proibido)
+    monkeypatch.setattr(leitor, "time", TempoSemEspera(proibido))
+    monkeypatch.setattr(li, "time", TempoSemEspera(proibido))
 
 
 BOM = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. " * 5
@@ -375,12 +391,14 @@ def test_o_giro_da_imagem_em_python_puro():
 
 
 class Programas:
-    """pdfinfo, pdftotext, pdftoppm e tesseract de mentira. Cada página tem um texto e um giro: a página girada em g graus só sai
-    legível no tesseract quando a imagem é girada de volta."""
+    """pdfinfo, pdftotext, pdftoppm, tesseract, catdoc e bsdtar de mentira. Cada página tem um texto e um giro: a página girada em g
+    graus só sai legível no tesseract quando a imagem é girada de volta."""
 
-    def __init__(self, paginas: list[str], giros: list[int] | None = None, pdftotext: list[str] | None = None):
+    def __init__(self, paginas: list[str], giros: list[int] | None = None, pdftotext: list[str] | None = None,
+                 codigo_do_bsdtar: int = 0):
         self.paginas, self.giros = paginas, giros or [0] * len(paginas)
         self.pdftotext = pdftotext if pdftotext is not None else [""] * len(paginas)
+        self.codigo_do_bsdtar = codigo_do_bsdtar
         self.comandos: list[list[str]] = []
 
     def __call__(self, comando: list[str]) -> subprocess.CompletedProcess:
@@ -403,6 +421,22 @@ class Programas:
             corpo = dados[cabeca.end():]
             de_pe = cabeca.group(1) == b"4" and corpo[1:] == b"\x00\x00\x00"
             saida = self.paginas[corpo[0] - 1] if de_pe else DE_PONTA_CABECA
+        elif nome == "catdoc":
+            # o .doc de mentira é o começo do Word antigo e o texto em UTF-8, e o Word com senha sai com o código 69 do catdoc
+            dados = Path(comando[-1]).read_bytes()[len(li.OLE2):]
+            if dados.startswith(b"SENHA"):
+                return subprocess.CompletedProcess(comando, 69, "", "[File is encrypted. Encryption key = 0000]")
+            saida = dados.decode("utf-8")
+        elif nome == "bsdtar":
+            # o .rar de mentira é o começo do RAR 5 e um ZIP com os arquivos de dentro: o bsdtar de mentira escreve o .tar com eles
+            if self.codigo_do_bsdtar:
+                return subprocess.CompletedProcess(comando, self.codigo_do_bsdtar, "", "bsdtar: erro de mentira")
+            dados = Path(comando[-1].removeprefix("@")).read_bytes()[len(RAR5):]
+            with zipfile.ZipFile(io.BytesIO(dados)) as z, tarfile.open(comando[comando.index("-cf") + 1], "w", format=tarfile.PAX_FORMAT) as t:
+                for info in z.infolist():
+                    membro = tarfile.TarInfo(info.filename)
+                    membro.size = info.file_size
+                    t.addfile(membro, io.BytesIO(z.read(info)))
         return subprocess.CompletedProcess(comando, 0, saida, "")
 
     def leituras(self) -> int:
@@ -463,15 +497,82 @@ def test_o_zip_le_os_pdfs_de_dentro_sem_usar_o_nome_de_dentro_como_caminho(tmp_p
     assert not (tmp_path.parent / "fora.pdf").exists() and not list(tmp_path.rglob("*.pdf"))
 
 
-@pytest.mark.parametrize("corpo", [b"\xd0\xcf\x11\xe0 doc antigo", b"Rar!\x1a\x07", b"GIF89a"])
+@pytest.mark.parametrize("corpo", [b"GIF89a", b"\x89PNG\r\n\x1a\n", b"texto solto"])
 def test_formato_sem_leitor_na_nuvem(tmp_path, corpo):
     with pytest.raises(li.SemLeitor):
         li.texto_do_arquivo(corpo, tmp_path, Programas([BOM]), 100, nada)
 
 
+RAR5 = b"Rar!\x1a\x07\x01\x00"
+
+
+def doc_antigo(texto: str) -> bytes:
+    return li.OLE2 + texto.encode("utf-8")
+
+
+def rar_de_mentira(arquivos: dict[str, bytes]) -> bytes:
+    corpo = io.BytesIO()
+    with zipfile.ZipFile(corpo, "w") as z:
+        for nome, dados in arquivos.items():
+            z.writestr(nome, dados)
+    return RAR5 + corpo.getvalue()
+
+
+def test_o_doc_antigo_vai_pelo_catdoc_em_utf8_e_nao_fica_no_disco(tmp_path):
+    programas = Programas([BOM])
+    lida = li.texto_do_arquivo(doc_antigo("Termo de referência: aquisição de café\n"), tmp_path, programas, 100, nada)
+    assert (lida.texto, lida.metodo, lida.paginas, lida.paginas_com_ocr) == ("Termo de referência: aquisição de café\n", li.METODO_DOC, 1, 0)
+    assert programas.comandos[0][:6] == ["catdoc", "-s", "cp1252", "-d", "utf-8", "-w"] and not list(tmp_path.iterdir())
+    with pytest.raises(li.SemLeitor, match="codigo 69"):
+        li.texto_do_arquivo(doc_antigo("SENHA"), tmp_path, programas, 100, nada)
+    assert not list(tmp_path.iterdir())
+
+
+def test_o_rar_le_os_de_dentro_como_o_zip_e_o_nome_de_dentro_nunca_vira_caminho(tmp_path):
+    corpo = rar_de_mentira({
+        "../../fora.pdf": b"%PDF-1.4 um",
+        "ETP/b.pdf": b"%PDF-1.4 dois",
+        "ETP/b.docx": b"PK\x03\x04 o mesmo documento em Word",   # tem o PDF de mesmo nome ao lado: fica de fora
+        "ETP/c.doc": doc_antigo("Estudo técnico preliminar da contratação\n"),
+        "ETP/~$trava.docx": b"\x05trava do Word",                # o arquivo de trava do Word não derruba o RAR
+        "leia-me.txt": b"nada",
+    })
+    programas = Programas([BOM], pdftotext=[BOM])
+    lida = li.texto_do_arquivo(corpo, tmp_path, programas, 100, nada)
+    assert lida.metodo == li.METODO_ZIP and lida.texto.count(BOM) == 2 and "Estudo técnico preliminar" in lida.texto
+    assert [c[0] for c in programas.comandos].count("catdoc") == 1 and "Word" not in lida.texto
+    assert not (tmp_path.parent / "fora.pdf").exists() and not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+def test_o_zip_tambem_le_o_doc_e_pula_a_trava_do_word(tmp_path):
+    corpo = io.BytesIO()
+    with zipfile.ZipFile(corpo, "w") as z:
+        z.writestr("tr.doc", doc_antigo("Termo de referência\n"))
+        z.writestr("~$tr.docx", b"\x05trava")
+    lida = li.texto_do_arquivo(corpo.getvalue(), tmp_path, Programas([BOM]), 100, nada)
+    assert (lida.metodo, lida.texto) == (li.METODO_ZIP, "Termo de referência\n")
+
+
+@pytest.mark.parametrize("codigo, motivo", [(1, "o RAR nao abre"), (-signal.SIGXFSZ, "o RAR aberto passa do teto")])
+def test_o_rar_que_nao_abre_ou_abre_demais_fica_sem_leitor(tmp_path, codigo, motivo):
+    with pytest.raises(li.SemLeitor, match=motivo):
+        li.texto_do_arquivo(rar_de_mentira({"a.pdf": b"%PDF-1.4"}), tmp_path, Programas([BOM], codigo_do_bsdtar=codigo), 100, nada)
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(li.SemLeitor, match="nao tem PDF, DOCX nem DOC"):
+        li.texto_do_arquivo(rar_de_mentira({"planilha.xlsx": b"PK\x03\x04"}), tmp_path, Programas([BOM]), 100, nada)
+
+
+def test_o_teto_de_escrita_vale_para_todo_programa_da_roda_de_verdade(tmp_path, monkeypatch):
+    # o sistema para o programa que escreve arquivo maior que o teto (aqui 1 KB): é o que segura o RAR que abre demais
+    monkeypatch.setattr(li, "LIMITE_DE_ESCRITA_BYTES", 1024)
+    feito = li.roda_de_verdade(["dd", "if=/dev/zero", f"of={tmp_path / 'grande'}", "bs=4096", "count=1"])
+    assert feito.returncode != 0 and (tmp_path / "grande").stat().st_size <= 1024
+    assert li.roda_de_verdade(["dd", "if=/dev/zero", f"of={tmp_path / 'pequeno'}", "bs=512", "count=1"]).returncode == 0
+
+
 def test_os_nomes_e_o_teto_do_texto_combinam_com_o_banco():
     assert li.MAXIMO_DO_TEXTO == documentos_da_compra.MAXIMO_DO_TEXTO
-    for metodo in (li.METODO_OCR, li.METODO_PDFTOTEXT_COM_OCR, li.METODO_ZIP, "pdftotext", "docx", leitor.METODO):
+    for metodo in (li.METODO_OCR, li.METODO_PDFTOTEXT_COM_OCR, li.METODO_ZIP, li.METODO_DOC, "pdftotext", "docx", leitor.METODO):
         assert documentos_da_compra.METODO.match(metodo), metodo
 
 
@@ -576,9 +677,12 @@ def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
     assert LEITURA_TF.count("permissions_boundary = local.teto_dos_servicos") == 1
 
 
-def test_a_imagem_das_fontes_traz_o_tesseract_com_o_portugues():
+def test_a_imagem_das_fontes_traz_o_tesseract_com_o_portugues_e_os_leitores_do_doc_e_do_rar():
     dockerfile = (RAIZ / "carga_mapa" / "Dockerfile").read_text(encoding="utf-8")
-    assert re.search(r"apt-get install[^\n]*poppler-utils tesseract-ocr tesseract-ocr-por", dockerfile)
+    assert re.search(r"apt-get install[^\n]*poppler-utils tesseract-ocr tesseract-ocr-por catdoc libarchive-tools", dockerfile)
+    # o catdoc vem do pacote catdoc e o bsdtar do libarchive-tools: todo programa que a leitura confere está na imagem
+    assert set(li.PROGRAMAS) == {"pdfinfo", "pdftotext", "pdftoppm", "tesseract", "catdoc", "bsdtar"}
+    assert "libreoffice" not in dockerfile.lower()
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -592,7 +696,7 @@ def _real(cnpj: str, ano: int, seq: int, n: int) -> Path:
 
 ESCANEADO_REAL = _real(CNPJ, 2026, 69, 1)   # 1 página, 45 KB, escaneado: a pdfminer não tira texto dele
 GIRADO_REAL = _real(CNPJ, 2026, 184, 1)     # 42 páginas, a página 11 vem de cabeça para baixo
-TEM_PROGRAMAS = all(shutil.which(p) for p in li.PROGRAMAS)
+TEM_PROGRAMAS = all(shutil.which(p) for p in li.PROGRAMAS_DO_OCR)
 
 
 @pytest.mark.skipif(not (GIRADO_REAL.exists() and TEM_PROGRAMAS), reason="o PDF da compra 184/2026 ou o tesseract não estão nesta máquina")
@@ -633,3 +737,105 @@ def test_o_documento_escaneado_novo_faz_o_caminho_inteiro_ate_a_busca(con, pedir
     leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
     assert li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")["documentos"] == 0
     assert portal.arquivos_pedidos() == []
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 7- O .doc e o .rar de verdade de Contagem contra o texto que o Mac tirou em 19/12/2026 (o textutil no .doc, o bsdtar e o pdftotext
+# no .rar). Pulada na máquina que não tem a pasta, os textos do Mac ou o programa (o catdoc não vem no macOS: a prova roda com ele
+# compilado do código do Debian, o mesmo pacote da imagem).
+
+TEXTOS_DO_MAC = PASTA_REAL / "textos_dos_documentos_com_legibilidade_2026-12-19.jsonl"
+DOCS_REAIS = [(139, 1), (139, 2), (27, 1)]   # os três .doc de 2026 que a função dos leitores marcou como formato_nao_lido
+RAR_43, RAR_117 = _real(CNPJ, 2026, 43, 2), _real(CNPJ, 2026, 117, 14)   # PROJETO_BASICO.rar e ETP.rar
+TEM_CATDOC = shutil.which("catdoc") is not None
+TEM_BSDTAR = TEM_PROGRAMAS and shutil.which("bsdtar") is not None
+
+
+def texto_do_mac(seq: int, n: int) -> str:
+    for linha in TEXTOS_DO_MAC.read_text(encoding="utf-8").splitlines():
+        d = json.loads(linha)
+        if (d["chave_compra"], d["sequencial_documento"]) == (chave(seq), n):
+            return d["texto"]
+    raise KeyError((seq, n))
+
+
+def contagem_de_palavras(texto: str) -> collections.Counter:
+    return collections.Counter(re.findall(r"[a-zà-ÿ0-9]{3,}", texto.lower()))
+
+
+def em_comum(mac: str, nuvem: str) -> tuple[float, float]:
+    """A parte das palavras do Mac que a nuvem tirou e a parte das palavras da nuvem que estão no Mac, contando as repetições."""
+    a, b = contagem_de_palavras(mac), contagem_de_palavras(nuvem)
+    comum = sum((a & b).values())
+    return comum / sum(a.values()), comum / sum(b.values())
+
+
+@pytest.mark.skipif(not (TEM_CATDOC and TEXTOS_DO_MAC.exists()), reason="o catdoc ou os textos do Mac não estão nesta máquina")
+@pytest.mark.parametrize("seq, n", DOCS_REAIS)
+def test_o_doc_de_verdade_sai_com_o_texto_do_textutil_do_mac(tmp_path, seq, n):
+    real = _real(CNPJ, 2026, seq, n)
+    if not real.exists():
+        pytest.skip(f"o .doc da compra {seq}/2026 não está nesta máquina")
+    lida = li.texto_do_arquivo(real.read_bytes(), tmp_path, li.roda_de_verdade, 100, nada)
+    achadas, a_mais = em_comum(texto_do_mac(seq, n), lida.texto)
+    # medido em 19/12/2026: 100%, 100% e 99,9% das palavras do Mac, e nenhuma palavra que o Mac não tirou
+    assert lida.metodo == li.METODO_DOC and q.nota(lida.texto).bom and achadas >= 0.99 and a_mais >= 0.99
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(not (TEM_BSDTAR and TEXTOS_DO_MAC.exists() and RAR_43.exists()), reason="o bsdtar ou o RAR da compra 43/2026 não estão aqui")
+def test_o_rar_de_verdade_da_compra_43_sai_com_o_texto_do_mac(tmp_path):
+    lida = li.texto_do_arquivo(RAR_43.read_bytes(), tmp_path, li.roda_de_verdade, 100, nada)
+    achadas, a_mais = em_comum(texto_do_mac(43, 2), lida.texto)
+    assert (lida.metodo, lida.paginas_com_ocr) == (li.METODO_ZIP, 0) and q.nota(lida.texto).bom
+    assert achadas >= 0.99 and a_mais >= 0.99
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+@pytest.mark.skipif(not (TEM_BSDTAR and TEXTOS_DO_MAC.exists() and RAR_117.exists()), reason="o bsdtar ou o RAR da compra 117/2026 não estão aqui")
+def test_o_rar_de_verdade_da_compra_117_le_os_quatro_pdfs_e_deixa_as_copias_em_word(tmp_path):
+    comandos: list[list[str]] = []
+
+    def roda(comando: list[str]) -> subprocess.CompletedProcess:
+        comandos.append(comando)
+        return li.roda_de_verdade(comando)
+
+    lida = li.texto_do_arquivo(RAR_117.read_bytes(), tmp_path, roda, 100, nada)
+    # o RAR traz 4 PDFs assinados, o Word de 3 deles (2 .docx e 1 .doc), uma planilha e a trava "~$" do Word: só os PDFs são lidos
+    assert (lida.paginas, lida.paginas_com_ocr) == (18, 0) and sum(c[0] == "pdfinfo" for c in comandos) == 4
+    assert not any(c[0] == "catdoc" for c in comandos)
+    # o Mac juntou também o Word, e o .doc do ETP repete o PDF do ETP: contando cada palavra uma vez, a nuvem tira 99% das palavras
+    # do Mac (faltam os rótulos de arquivo que o Mac escreveu, como "docx", e uma palavra do rascunho em Word), e tudo o que a
+    # nuvem tirou está no texto do Mac
+    mac, nuvem = set(contagem_de_palavras(texto_do_mac(117, 14))), set(contagem_de_palavras(lida.texto))
+    assert len(mac & nuvem) / len(mac) >= 0.99 and nuvem <= mac
+
+
+@pytest.mark.skipif(not (shutil.which("bsdtar") and RAR_43.exists()), reason="o bsdtar ou o RAR da compra 43/2026 não estão aqui")
+def test_o_rar_de_verdade_que_abre_mais_que_o_teto_para_no_meio(tmp_path, monkeypatch):
+    monkeypatch.setattr(li, "LIMITE_DE_ESCRITA_BYTES", 100_000)   # o PDF de dentro tem 475 KB
+    with pytest.raises(li.SemLeitor, match="passa do teto"):
+        li.texto_do_arquivo(RAR_43.read_bytes(), tmp_path, li.roda_de_verdade, 100, nada)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(not (TEM_CATDOC and TEM_BSDTAR and _real(CNPJ, 2026, 27, 1).exists() and RAR_43.exists()),
+                    reason="o catdoc, o bsdtar ou os arquivos de verdade não estão nesta máquina")
+def test_o_doc_e_o_rar_de_verdade_saem_da_fila_lidos_em_vez_de_sem_leitor(con, pedir):
+    compra(con, 27, numero="27/2026")
+    compra(con, 43, numero="43/2026")
+    portal = PortalDeDocumentos()
+    portal.lista(27, arquivo(1))
+    portal.corpo(27, 1, _real(CNPJ, 2026, 27, 1).read_bytes())
+    portal.lista(43, arquivo(1))
+    portal.corpo(43, 1, RAR_43.read_bytes())
+    # 05:30: a função dos leitores (a pdfminer) não lê nenhum dos dois (as duas compras ficam nao_lido), e o banco põe os dois
+    # arquivos na fila do contêiner com o motivo formato_nao_lido
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert r["por_situacao"] == {"nao_lido": 2}
+    assert linha_da_fila(con, 27)["motivo"] == linha_da_fila(con, 43)["motivo"] == "formato_nao_lido"
+    # 06:30: o contêiner lê o .doc pelo catdoc e o .rar pelo bsdtar, e os dois saem lidos, onde antes saíam sem_leitor
+    r = li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")
+    assert (r["lidos"], r["sem_leitor"], r["paginas_com_ocr"], r["parou_por"]) == (2, 0, 0, "fila_vazia")
+    assert (linha_do_texto(con, 27)["metodo"], linha_do_texto(con, 43)["metodo"]) == (li.METODO_DOC, li.METODO_ZIP)
+    assert linha_da_fila(con, 27)["situacao"] == linha_da_fila(con, 43)["situacao"] == "lido"
