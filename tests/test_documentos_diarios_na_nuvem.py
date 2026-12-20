@@ -256,7 +256,7 @@ def test_a_migracao_poe_na_fila_os_escaneados_sem_texto_que_ja_estavam_no_banco(
                                 "VALUES (%s, 1, %s, %s)", (chave(n), situacao, agora))
             conexao.execute("INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, gravado_em) "
                             "VALUES (%s, 1, 'texto do OCR do Mac', 19, %s)", (chave(2), agora))
-        assert db.migrar(conexao, compras_banco.PASTA) == [23]
+        assert db.migrar(conexao, compras_banco.PASTA) == [23, 24]
         fila_nova = conexao.execute("SELECT chave_compra, motivo, situacao FROM leitura_de_imagem_do_documento ORDER BY 1").fetchall()
         assert [(l["chave_compra"], l["motivo"], l["situacao"]) for l in fila_nova] == [(chave(1), "escaneado", "esperando"),
                                                                                        (chave(3), "grande_demais", "esperando")]

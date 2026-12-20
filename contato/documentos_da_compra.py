@@ -175,8 +175,14 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         limpos.append({**a, "referencias": referencias})
     agora = db.agora_iso()
     with db.escrever(con):
-        if con.execute("SELECT 1 FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone() is None:
+        compra = con.execute(
+            "SELECT esfera_por_extenso(o.esfera) AS esfera FROM compra_publicada_do_orgao c LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
+            "WHERE c.chave_origem = %s", (chave_compra,)).fetchone()
+        if compra is None:
             raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
+        # a esfera do órgão da compra (migração 0024) vai em cada documento, para a base de leitura do redator separar a prefeitura dos
+        # outros órgãos. Órgão fora da lista ou sem esfera deixa a coluna nula, e a base nunca conta esse documento como de Contagem
+        esfera = compra["esfera"]
         con.execute(
             "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, "
             "lista_motivo, situacao) VALUES (%s, %s, %s, %s, %s, 'pendente') ON CONFLICT (chave_compra) DO UPDATE SET "
@@ -186,13 +192,13 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         for a in limpos:
             con.execute(
                 "INSERT INTO documento_da_compra (chave_compra, sequencial_documento, tipo_id, tipo_nome, titulo, tamanho_bytes, "
-                "impressao_digital, situacao, motivo, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "impressao_digital, situacao, motivo, lido_em, esfera) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET tipo_id = EXCLUDED.tipo_id, tipo_nome = EXCLUDED.tipo_nome, "
                 "titulo = EXCLUDED.titulo, tamanho_bytes = EXCLUDED.tamanho_bytes, impressao_digital = EXCLUDED.impressao_digital, "
-                "situacao = EXCLUDED.situacao, motivo = EXCLUDED.motivo, lido_em = EXCLUDED.lido_em",
+                "situacao = EXCLUDED.situacao, motivo = EXCLUDED.motivo, lido_em = EXCLUDED.lido_em, esfera = EXCLUDED.esfera",
                 (chave_compra, a["sequencial_documento"], _inteiro_ou_nulo(a.get("tipo_id")), _texto(a.get("tipo_nome"), 80),
                  _texto(a.get("titulo"), MAXIMO_DO_TITULO), _inteiro_ou_nulo(a.get("tamanho_bytes")),
-                 _texto(a.get("impressao_digital"), 64), a["situacao"], _texto(a.get("motivo"), MAXIMO_DO_MOTIVO), agora))
+                 _texto(a.get("impressao_digital"), 64), a["situacao"], _texto(a.get("motivo"), MAXIMO_DO_MOTIVO), agora, esfera))
             # o papel da função do banco não apaga linha (só SELECT, INSERT e UPDATE): a releitura marca todas as citações do arquivo
             # como não vigentes e as que ela acha de novo voltam a valer, pela mesma chave
             con.execute("UPDATE referencia_ao_plano_na_compra SET vigente = FALSE WHERE chave_compra = %s AND sequencial_documento = %s",
