@@ -7,7 +7,10 @@ O que acontece:
 1- pendentes: devolve as compras que ainda precisam de leitura, sem lista de arquivos nenhuma de outra compra. Precisa de
    leitura a compra sem linha em leitura_de_documentos_da_compra, a que ficou em 'pendente' ou 'erro' e a que o portal
    atualizou depois da última lista lida. Junto vai, de cada uma, o que já foi lido (sequencial e situação de cada arquivo), para
-   o leitor não baixar de novo um arquivo de situação final.
+   o leitor não baixar de novo um arquivo de situação final. Desde 19/12/2026 a fila só traz compra de órgão 'incluido' em
+   orgao_do_cliente. A compra de órgão em 'excecao' ou 'duvida' (ou sem linha na lista) sai da fila sem que nada seja escrito ou
+   apagado, e a resposta conta quantas saíram por situação do órgão (puladas_fora_da_lista). O motivo fica na linha do órgão. Se uma
+   pessoa incluir o órgão, a compra volta sozinha para a fila.
 2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
    (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
    situação da compra pelos arquivos que o banco tem.
@@ -90,12 +93,16 @@ _PRECISA_DE_LEITURA = (
     + COM_TEXTO_OU_NA_FILA + "))")
 
 
+# A compra só é lida quando o órgão dela está 'incluido' na lista do cliente (19/12/2026).
+_DO_ORGAO_INCLUIDO = "EXISTS (SELECT 1 FROM orgao_do_cliente o WHERE o.cnpj = c.cnpj_orgao AND o.situacao = 'incluido')"
+
+
 def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias: int = ESPERA_PADRAO_DA_LISTA_DIAS) -> dict:
     corte = _corte_da_espera(espera_dias)
     linhas = con.execute(
         "SELECT c.chave_origem, c.cnpj_orgao, c.atualizada_no_portal_em FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
-        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA + " "
+        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + " "
         "ORDER BY c.chave_origem LIMIT %s", (cnpj, cnpj, corte, limite)).fetchall()
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
@@ -106,9 +113,15 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
         lidos[d["chave_compra"]].append({"sequencial_documento": int(d["sequencial_documento"]), "situacao": d["situacao"]})
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
-        "ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _PRECISA_DE_LEITURA,
-        (cnpj, cnpj, corte)).fetchone()["n"]
-    return {"total_pendentes": int(total), "compras": [
+        "ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND "
+        + _PRECISA_DE_LEITURA, (cnpj, cnpj, corte)).fetchone()["n"]
+    puladas = con.execute(
+        "SELECT COALESCE(o.situacao, 'fora_da_tabela') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
+        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
+        "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
+        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND NOT " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + " "
+        "GROUP BY 1 ORDER BY 1", (cnpj, cnpj, corte)).fetchall()
+    return {"total_pendentes": int(total), "puladas_fora_da_lista": {l["situacao"]: int(l["n"]) for l in puladas}, "compras": [
         {"chave_compra": l["chave_origem"], "atualizada_no_portal_em": l["atualizada_no_portal_em"], "arquivos_lidos": lidos[l["chave_origem"]]}
         for l in linhas]}
 

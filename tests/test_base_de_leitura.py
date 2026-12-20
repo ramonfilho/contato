@@ -261,10 +261,10 @@ def test_texto_repetido_entre_compras_sai_uma_vez_com_as_duas_origens(con, usuar
     termo = [_texto(40), _texto(41)]
     quase = [_texto(40), _texto(41).replace("termo", "termx", 1)]       # uma palavra trocada em 800
     a = _compra_com_partes(con, MUNICIPIO, 40, "Credenciamento de agências de viagens", _parte(TR, 1, termo))
-    b = _compra_com_partes(con, TRANSCON, 4, "Credenciamento de agências de viagens", _parte(TR, 5, quase))
+    b = _compra_com_partes(con, MUNICIPIO, 4, "Credenciamento de agências de viagens", _parte(TR, 5, quase))
     c = _compra_com_partes(con, MUNICIPIO, 41, "Credenciamento de agências de viagens e turismo", _parte(TR, 1, [_texto(42)]))
     r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="credenciamento de agências de viagens")
-    # as três têm todas as palavras do pedido (semelhança 1): o empate vai pela chave, e a da TRANSCON vem antes e fica com o texto
+    # as três têm todas as palavras do pedido (semelhança 1): o empate vai pela chave, e a de número 4 vem antes e fica com o texto
     assert [x["chave_compra"] for x in r["compras_parecidas"]] == [b, c]
     assert [m["chave_compra"] for m in r["compras_parecidas"][0]["mesmo_texto_em"]] == [a]
     assert r["repetidos"] == {"partes_juntadas": 1, "compras_juntadas": 1}

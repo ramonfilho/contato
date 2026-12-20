@@ -238,6 +238,7 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
     espera = espera_da_lista_dias if espera_da_lista_dias is not None else cliente.get(CHAVE_DA_ESPERA, ESPERA_PADRAO_DA_LISTA_DIAS)
     lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, "espera_dias": espera, **({"cnpj": cnpj} if cnpj else {})})
     r["total_pendentes_no_inicio"] = lote["total_pendentes"]
+    r["puladas_fora_da_lista"] = lote.get("puladas_fora_da_lista", {})  # compra de órgão em exceção ou dúvida: não é lida
     compras = lote["compras"]
     for posicao, compra in enumerate(compras):
         if not prazo.cabe(MARGEM_DA_COMPRA_S):

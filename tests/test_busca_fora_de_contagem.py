@@ -23,7 +23,7 @@ from tests.test_base_de_leitura import MUNICIPIO, PM, TR, ETP, _compra_com_parte
 OUTRO = "18602011000107"          # Patos de Minas, fora da lista do cliente
 BRASIL = "01611213000112"         # Ouroeste (SP)
 UNIAO = "00394452000103"          # Comando do Exército
-CONTAGEM_LISTADA = "08435854000102"
+CONTAGEM_LISTADA = "18715508000131"   # a Prefeitura de Contagem (a TransCon, 08435854000102, saiu da lista pela migração 0026)
 
 
 @pytest.fixture

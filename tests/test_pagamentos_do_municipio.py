@@ -148,8 +148,42 @@ def test_a_rotina_grava_liga_o_pmmg_e_repetir_nao_muda_nada(con, pedir):
     assert con.execute("SELECT count(*) FROM pagamento_a_credor").fetchone()[0] == 5
     linha = con.execute("SELECT situacao, origem, prova FROM orgao_do_cliente WHERE cnpj = %s", (PMMG,)).fetchone()
     assert linha["situacao"] == "incluido" and "pagamento" in linha["prova"].lower()
+    assert {l["cnpj"]: l["situacao"] for l in r["ligacao"]["ligados"]}[PMMG] == "incluido"  # o já incluído continua incluído
     segunda = pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
     assert segunda["meses"][0]["novos"] == 0 and segunda["meses"][0]["mudados"] == 0 and segunda["meses"][0]["iguais"] == 5
+
+
+ESTADUAL = "33333333000102"  # o "INSTITUTO ESTADUAL DE TESTE" do CSV, que o banco só conhece por uma compra de fora da lista
+
+
+def _compra_de_fora_do_instituto(con):
+    from contato import orgaos_do_cliente
+    compra = orgaos_do_cliente.compra_de_fora({"numeroControlePNCP": f"{ESTADUAL}-1-000001/2026", "objetoCompra": "teste",
+                                               "orgaoEntidade": {"cnpj": ESTADUAL, "razaoSocial": "INSTITUTO ESTADUAL DE TESTE",
+                                                                 "esferaId": "E", "poderId": "E"}})
+    orgaos_do_cliente.registrar_compras_de_fora(con, [compra], "2026-12-18")
+
+
+def test_orgao_novo_que_recebe_pagamento_fica_em_duvida_e_duas_rodadas_nao_o_incluem(con, pedir):
+    # Ramon, 19/12/2026, à pergunta "órgão municipal novo entra sozinho ou espera uma pessoa?": "órgão novo fica em dúvida e o vetor fica pra depois".
+    _compra_de_fora_do_instituto(con)
+    r = pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
+    assert {l["cnpj"]: l["situacao"] for l in r["ligacao"]["ligados"]}[ESTADUAL] == "duvida"
+    pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
+    pedir("orgaos_do_cliente.classificar", {"ciclo": "2026-12-19", "cidade": "Contagem"})
+    linha = con.execute("SELECT situacao, origem, prova, motivo, esfera, poder FROM orgao_do_cliente WHERE cnpj = %s", (ESTADUAL,)).fetchone()
+    assert linha["situacao"] == "duvida" and linha["origem"] == "rotina" and "pagamento(s) da prefeitura" in linha["prova"]
+    assert "órgão novo fica em dúvida e o vetor fica pra depois" in linha["motivo"] and (linha["esfera"], linha["poder"]) == ("E", "E")
+    assert ESTADUAL not in pedir("orgaos_do_cliente.listar", {})["cnpjs"]
+    assert ESTADUAL in [d["cnpj"] for d in pedir("orgaos_do_cliente.duvidas", {})["duvidas"]]
+
+
+def test_a_duvida_que_ja_estava_na_tabela_ganha_o_pagamento_na_prova_e_continua_em_duvida(con, pedir):
+    con.execute("INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, origem, decidido_em) VALUES (%s, 'INSTITUTO ESTADUAL DE TESTE', "
+                "'duvida', 'aberta pela rotina', 'rotina', '2026-12-18')", (ESTADUAL,))
+    pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
+    linha = con.execute("SELECT situacao, prova, motivo FROM orgao_do_cliente WHERE cnpj = %s", (ESTADUAL,)).fetchone()
+    assert linha["situacao"] == "duvida" and "pagamento(s) da prefeitura" in linha["prova"] and linha["motivo"] == "aberta pela rotina"
 
 
 def test_credor_publico_sem_cnpj_fica_na_lista_e_nao_some(con, pedir):
@@ -160,12 +194,13 @@ def test_credor_publico_sem_cnpj_fica_na_lista_e_nao_some(con, pedir):
     assert "POLÍCIA MILITAR DE MINAS GERAIS" not in sem
 
 
-def test_a_camara_e_o_pmmg_da_semente_ganham_a_prova_e_a_decisao_de_pessoa_nao_muda(con, pedir):
+def test_a_prova_da_camara_fica_e_a_decisao_de_pessoa_nao_muda(con, pedir):
     con.execute("UPDATE orgao_do_cliente SET situacao = 'excecao', origem = 'pessoa', motivo = 'decidido por uma pessoa' WHERE cnpj = %s", (PMMG,))
     pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
     assert con.execute("SELECT situacao FROM orgao_do_cliente WHERE cnpj = %s", (PMMG,)).fetchone()[0] == "excecao"
     camara = con.execute("SELECT situacao, prova FROM orgao_do_cliente WHERE cnpj = '18561209000190'").fetchone()
-    assert camara["situacao"] == "incluido" and "lei_5539" in camara["prova"] and "lei_e_anexo_n_5679" in camara["prova"]
+    # A Câmara saiu da lista por decisão de pessoa (migração 0026): o pagamento não a põe de volta, e a prova do repasse continua na linha.
+    assert camara["situacao"] == "excecao" and "lei_5539" in camara["prova"] and "lei_e_anexo_n_5679" in camara["prova"]
 
 
 def test_a_migracao_traz_a_prova_dos_nove_cnpjs_das_168_compras(con):
