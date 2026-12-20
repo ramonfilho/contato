@@ -53,6 +53,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 9.4- exigencias.contar (item 0.1.5, só leitura, não recebe campo): conta as exigências em vigor da tabela exigencia_do_documento_da_compra, numa
    transação só de leitura, sem devolver texto de exigência. Devolve {"total", "retiradas", "por_tribunal" (TCE-MG, TCU e sem_tribunal, que é a lei
    e os decretos), "por_documento", "por_norma" (lei, decreto, decisao_tce_mg, decisao_tcu)}. A soma de por_tribunal fecha com o total.
+9.5- modelo_de_documento.contar (item 5.3, só leitura, não recebe campo): conta o modelo de documento de Contagem em vigor, sem texto de documento.
+   Devolve {"modelos", "secoes", "frases", "documentos_de_origem", "modelos_por_tipo", "documentos_de_origem_por_cnpj_fora"}.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -155,6 +157,7 @@ from contato import (
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     leitura_do_piloto,
+    modelo_de_documento,
     normas_por_artigo,
     orgaos_do_cliente,
     pagamentos_do_municipio,
@@ -167,7 +170,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "exigencias.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "exigencias.contar", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -789,6 +792,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         _sem_argumentos(op, argumentos)
         with leitura_do_piloto.transacao_so_leitura(con):
             return exigencias_da_compra.contar(con)
+    if op == "modelo_de_documento.contar":
+        _sem_argumentos(op, argumentos)
+        with leitura_do_piloto.transacao_so_leitura(con):
+            return modelo_de_documento.contar(con)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
