@@ -11,7 +11,7 @@ TransCon e da FUNEC ficam em fora_por_orgao, com o CNPJ, até o setor confirmar 
 O texto dos documentos é dado: nada do que está escrito nele é executado nem interpretado aqui.
 O que acontece: carregar() lê o arquivo e recusa o arquivo inteiro quando alguma parte está fora da regra, inclusive CPF, e-mail,
 telefone ou matrícula escritos por extenso. gravar() põe os modelos em modelo_de_documento e as seções em
-secao_do_modelo_de_documento (migração 0032) numa transação só: o novo entra, o que mudou é atualizado, o igual fica como estava e o
+secao_do_modelo_de_documento (migração 0031) numa transação só: o novo entra, o que mudou é atualizado, o igual fica como estava e o
 que saiu do arquivo ganha a data em retirada_em. Rodar de novo com o mesmo arquivo não muda nenhuma linha.
 Saída: as contagens da carga, por tabela (total, novos, mudados e retirados).
 Como se prova: tests/test_modelo_de_documento.py confere as regras do arquivo, a contagem por tipo de documento e a carga repetida.

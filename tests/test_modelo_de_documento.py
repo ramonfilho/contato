@@ -200,6 +200,6 @@ def test_o_que_muda_e_atualizado_e_o_que_sai_fica_marcado_sem_ser_apagado(con):
 # ---------- a numeração provisória ----------
 
 @pytest.mark.skipif(not migracoes_reservadas.faltam(), reason="os pacotes com os números reservados já entraram")
-def test_o_codigo_de_producao_recusa_a_0032_enquanto_faltar_numero_reservado():
+def test_o_codigo_de_producao_recusa_a_0031_enquanto_faltar_numero_reservado():
     with pytest.raises(db.MigracaoInvalida):
         migracoes_reservadas.listar_de_producao(compras_banco.PASTA)
