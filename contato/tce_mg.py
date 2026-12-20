@@ -105,7 +105,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from contato import contagem_em_fatias
-from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
+from contato import contrato_entre_fontes, db, item_do_contrato_do_tribunal, termo_do_contrato, um_lote_por_vez
 from contato import fonte_fechada
 from contato import marca
 from contato import comparacao_entre_fontes
@@ -154,9 +154,10 @@ MAXIMO_DO_LEVAR = 700_000
 SINAIS_DE_FALHA_POR_TEMPO = ("timed out", "timedout", "timeout", "querycanceled", "locknotavailable")
 TIPOS_DO_ORGAO = ("prefeitura", "camara", "outro")
 # Os CSVs do zip de uma cidade que cada leitura abre, pelo nome curto. O orgaoResp, que traz pessoas, nunca entra. Os
-# itens do contrato (itemContrato, o maior arquivo) ficam fora, e os itens do aditivo só são lidos para o contrato que
-# não está no arquivo, porque ali eles são o único texto que diz o que foi contratado.
-CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", "contContrato", "orgao")
+# itens do contrato (itemContrato, o maior arquivo) entram desde 20/12/2026 (migração 0031), porque o vlr_item é o preço
+# unitário. Os itens do aditivo só são lidos para o contrato que não está no arquivo, porque ali eles são o único texto
+# que diz o que foi contratado.
+CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", "contContrato", "orgao", "itemContrato")
 CSVS_DOS_ORGAOS = ("orgao", "orgaoUnidade")  # o nome do órgão e o cadastro das unidades dele (as secretarias)
 CODIGO_DA_UNIDADE = 5  # o cadastro escreve cod_unidade com 5 dígitos, e o contrato com 4 ou 5 (1131 e 01131)
 CSVS_DOS_TERMOS = ("contratos", "termoContrato", "resContrato")
@@ -441,6 +442,35 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
     return list(linhas.values())
 
 
+def montar_itens(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, ibge: str, dia: str) -> list[dict]:
+    """Os itens de uma cidade, com os campos de item_do_contrato_do_tribunal.CAMPOS: uma linha por linha do
+    itemContrato.csv que tem a chave do item e a chave do contrato. O vlr_item é o preço unitário e o num_quant_item é a
+    quantidade, e o que não é número (ou é negativo) vira nulo, sem derrubar o item. A linha repetida (o mesmo
+    seq_item_contrato duas vezes) fica com a última ocorrência."""
+    linhas: dict[str, dict] = {}
+    for i in csvs.get("itemContrato", []):
+        chave, contrato = i.get("seq_item_contrato", ""), i.get("seq_contrato", "")
+        if not _NUMERO.match(chave) or not _NUMERO.match(contrato):
+            continue
+        linhas[chave] = {
+            "numero_sequencial_do_item_no_tribunal": chave,
+            "numero_sequencial_no_tribunal": contrato,
+            "ano_do_exercicio": ano,
+            "codigo_ibge_da_cidade": ibge,
+            "data_do_arquivo": dia,
+            "descricao": _texto(i.get("dsc_item")) or "(sem descricao no arquivo)",
+            "numero_sequencial_do_orgao": _texto(i.get("seq_orgao")),
+            "codigo_do_item": _texto(i.get("cod_item")),
+            "unidade_de_medida": _texto(i.get("dsc_unid_medida")),
+            "quantidade": _valor(i.get("num_quant_item")),
+            "preco_unitario": _valor(i.get("vlr_item")),
+            "origem_do_codigo": _texto(i.get("dsc_tipo_material_serv")),
+            "codigo_sinapi": _texto(i.get("cod_item_sinapi")),
+            "codigo_sicro": _texto(i.get("cod_item_sicro")),
+        }
+    return list(linhas.values())
+
+
 def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int,
                   outra_chave: Mapping[str, str] | None = None) -> list[dict]:
     """Os termos de uma cidade, com os campos de termo_do_contrato.CAMPOS e a fonte deste leitor: um aditivo por linha
@@ -489,9 +519,9 @@ def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int,
 
 def ler_cidades(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
                 cidades: Sequence[str] | None = None, outra_chave: Mapping[str, str] | None = None,
-                ) -> Iterator[tuple[str, int, list[dict], int, list[dict]]]:
+                ) -> Iterator[tuple[str, int, list[dict], int, list[dict], list[dict]]]:
     """Cidade a cidade do pacote de contratos: (ibge, ano, contratos montados, linhas do CSV de contratos, termos
-    montados). outra_chave é o de montar_termos."""
+    montados, itens montados). outra_chave é o de montar_termos."""
     quero = set(cidades) if cidades else None
     with zipfile.ZipFile(caminho) as z:
         for ano, ibge, nome in membros(caminho):
@@ -499,14 +529,14 @@ def ler_cidades(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mappin
                 continue
             csvs = _csvs_da_cidade(z.read(nome))
             yield (ibge, ano, montar_contratos(csvs, ano, ibge, dia, orgaos), len(csvs.get("contratos", [])),
-                   montar_termos(csvs, ano, outra_chave))
+                   montar_termos(csvs, ano, outra_chave), montar_itens(csvs, ano, ibge, dia))
 
 
 def ler_contratos(caminho: Path, dia: str, orgaos: Mapping[tuple[str, str], Mapping[str, str]],
                   cidades: Sequence[str] | None = None) -> Iterator[tuple[str, int, list[dict], int]]:
     """Cidade a cidade do pacote de contratos, sem os termos: (ibge, ano, linhas montadas, linhas do CSV de
     contratos)."""
-    for ibge, ano, linhas, no_csv, _ in ler_cidades(caminho, dia, orgaos, cidades):
+    for ibge, ano, linhas, no_csv, _, _ in ler_cidades(caminho, dia, orgaos, cidades):
         yield ibge, ano, linhas, no_csv
 
 
@@ -1234,7 +1264,7 @@ def _mandar_os_aditivos_sem_contrato(destino, achados: AditivosSemContrato, lote
 
 def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: Sequence[str] | None = None,
              perfil: str = PERFIL, regiao: str = REGIAO, lote: int = LOTE, diz=print, cliente_s3: Any = None,
-             so_termos: bool = False, so_o_que_mudou: bool = False) -> dict:
+             so_termos: bool = False, so_o_que_mudou: bool = False, so_itens: bool = False) -> dict:
     """Lê os pacotes da origem (pasta ou s3://) e grava tudo pelo destino, em lotes. Devolve as contagens, só com
     números. Com cliente_s3 (o boto3 do contêiner da carga na nuvem), a cópia do S3 sai pelo cliente. Os pacotes copiados
     ficam numa pasta temporária, todos juntos, porque o aditivo procura o contrato nos pacotes de todos os anos, e saem
@@ -1244,14 +1274,25 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
     DestinoBanco porque a comparação lê o banco, o pacote e a cidade em dia são pulados e das outras cidades só vai o que
     é novo ou diferente. A cidade sem diferença nenhuma ainda fecha a linha dela no progresso. No fim, depois de todos os
     termos, vai o item 7 do cabeçalho, também com so_termos e com so_o_que_mudou. anos corta os pacotes que são
-    gravados, e não os que são lidos para saber quais aditivos estão sem contrato."""
+    gravados, e não os que são lidos para saber quais aditivos estão sem contrato. Os itens de cada contrato (migração 0031,
+    item 9 do cabeçalho) vão depois dos contratos da cidade, pela operação itens_do_contrato_do_tribunal.gravar, e com
+    so_o_que_mudou só vão os novos e os diferentes. Com so_itens só os itens são gravados: nenhum contrato, nenhum termo
+    e nenhum aditivo sem contrato é tocado, e nenhuma cidade é fechada no progresso (é a carga dos itens sobre contratos que
+    já estão na base)."""
     dia = data_do_arquivo(origem)
     do_manifesto = {int(a["ano"]): a for a in ler_manifesto(origem, perfil, regiao, cliente_s3=cliente_s3).get("arquivos", [])
                     if a.get("categoria") == "contrato"}
     total: dict = {"contratos": 0, "cidades": 0, "chamadas": 0, "segundos": 0.0, "com_cnpj_do_orgao": 0, "termos": 0,
                    "termos_sem_contrato_na_hora": 0, "contratos_ligados_pelos_termos": 0, "contratos_iguais": 0,
-                   "termos_iguais": 0, "contratos_novos": 0, "contratos_mudados": 0}
+                   "termos_iguais": 0, "contratos_novos": 0, "contratos_mudados": 0, "itens_no_arquivo": 0, "itens": 0,
+                   "itens_novos": 0, "itens_mudados": 0}
     cnpjs = cnpjs_do_mapa(destino.con) if so_o_que_mudou else {}
+
+    def manda_itens(ibge: str, ano: int, itens: Sequence[dict]) -> None:
+        if so_o_que_mudou:
+            itens = item_do_contrato_do_tribunal.que_mudaram(destino.con, ibge, ano, itens, total)
+        for resultado in _mandar(destino, "itens_do_contrato_do_tribunal.gravar", "itens", itens, lote, total):
+            total["itens"] += int(resultado.get("gravados", 0))
 
     def manda_termos(termos: Sequence[dict]) -> None:
         for resultado in _mandar(destino, "termos_do_contrato.gravar", "termos", termos, lote, total):
@@ -1261,16 +1302,23 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
 
     with tempfile.TemporaryDirectory(prefix="tce_mg_") as pasta:
         da_pasta, de_todos_os_anos, orgaos_por_ano = _copiar_os_pacotes(origem, Path(pasta), perfil, regiao, cliente_s3)
-        sem_contrato = ler_aditivos_sem_contrato(de_todos_os_anos, orgaos_por_ano, cidades)
+        sem_contrato = (AditivosSemContrato({}, [], []) if so_itens
+                        else ler_aditivos_sem_contrato(de_todos_os_anos, orgaos_por_ano, cidades))
         for ano, caminho in sorted(da_pasta, key=lambda item: -item[0]):
             if (anos and ano not in anos) or (so_o_que_mudou and pacote_em_dia(destino.con, do_manifesto.get(ano, {}), dia)):
                 continue
             # O arquivo de órgãos do ano é o certo. Sem ele (2022 a 2024 só têm contratos), vale o mais novo que há.
             orgaos = orgaos_por_ano.get(ano) or (orgaos_por_ano[max(orgaos_por_ano)] if orgaos_por_ano else {})
             ja_entraram = cidades_em_dia(destino.con, ano, dia) if so_o_que_mudou else set()
-            for ibge, ano_do_membro, linhas, no_csv, termos in ler_cidades(caminho, dia, orgaos, cidades,
-                                                                           sem_contrato.outra_chave):
+            for ibge, ano_do_membro, linhas, no_csv, termos, itens in ler_cidades(caminho, dia, orgaos, cidades,
+                                                                                   sem_contrato.outra_chave):
                 if ibge in ja_entraram:
+                    continue
+                if so_itens:
+                    total["itens_no_arquivo"] += len(itens)
+                    manda_itens(ibge, ano_do_membro, itens)
+                    total["cidades"] += 1
+                    diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(itens)} itens")
                     continue
                 if so_o_que_mudou:
                     do_arquivo = len(linhas), len(termos)
@@ -1297,12 +1345,15 @@ def carregar(origem: str, destino, anos: Sequence[int] | None = None, cidades: S
                     total["segundos"] += gasto
                     total["contratos"] += int(resultado.get("gravadas", 0))
                     total["com_cnpj_do_orgao"] += int(resultado.get("com_cnpj_do_orgao", 0))
+                total["itens_no_arquivo"] += len(itens)
+                manda_itens(ibge, ano_do_membro, itens)
                 total["cidades"] += 1
-                diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(termos)} termos e {len(linhas)} contratos em "
-                    f"{len(fatias)} chamadas de contrato")
+                diz(f"[tce_mg] {ano_do_membro} {ibge}: {len(termos)} termos, {len(linhas)} contratos em "
+                    f"{len(fatias)} chamadas de contrato e {len(itens)} itens")
     # O laço só passa pelos termos dos anos que grava, e o contrato que está no arquivo com outra chave precisa de todos
     # os termos dele, de todos os anos, na mesma chave. Por isso eles vão outra vez, juntos.
-    _mandar_os_aditivos_sem_contrato(destino, sem_contrato, lote, total, diz, so_o_que_mudou)
+    if not so_itens:
+        _mandar_os_aditivos_sem_contrato(destino, sem_contrato, lote, total, diz, so_o_que_mudou)
     return total
 
 
@@ -1533,6 +1584,10 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
     p1.add_argument("--so-termos", action="store_true",
                     help="grava so os aditivos e as rescisoes, sem regravar contrato e sem fechar cidade no progresso")
+    p1.add_argument("--so-itens", action="store_true",
+                    help="grava so os itens dos contratos (preco unitario), sem regravar contrato nem termo nem fechar cidade")
+    p1.add_argument("--so-o-que-mudou", action="store_true",
+                    help="manda so o que e novo ou diferente (pede --banco, porque a comparacao le o banco)")
     p2 = sub.add_parser("comparar", help="compara com o Portal os contratos suspeitos de produto nosso sem resultado")
     qual = p2.add_mutually_exclusive_group()
     qual.add_argument("--com-o-resto", action="store_true",
@@ -1560,6 +1615,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="segundos da primeira espera depois de fatia lenta ou falha por tempo (dobra ate 300)")
     p4 = sub.add_parser("contar", help="conta as linhas da tabela comum por fonte, e as comparacoes entre fontes")
     p4.add_argument("--fonte", default=None, help="conta so as linhas desta fonte")
+    p8 = sub.add_parser("itens", help="conta os itens gravados de uma cidade e em quantos contratos a soma fecha com o valor")
+    p8.add_argument("--ibge", required=True, help="o IBGE de 7 digitos (Contagem: 3118601)")
+    p8.add_argument("--ano", type=int, default=None)
     p5 = sub.add_parser("termos", help="conta os aditivos e as rescisoes gravados: com contrato, sem contrato e com data")
     p5.add_argument("--data-nova-depois-de", default=None,
                     help="conta tambem os aditivos com data nova depois desta data (AAAA-MM-DD)")
@@ -1575,7 +1633,7 @@ def main(argv: list[str] | None = None) -> int:
     p7.add_argument("--pausa", type=float, default=PAUSA_DA_UNIDADE_S, help="segundos entre um lote e o seguinte")
     for p in (p4, p5):
         p.add_argument("--lote", type=int, default=None, help="linhas por leitura em cada fatia da contagem")
-    for p in (p1, p2, p3, p4, p5, p6, p7):
+    for p in (p1, p2, p3, p4, p5, p6, p7, p8):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
         p.add_argument("--funcao", default=FUNCAO)
@@ -1590,7 +1648,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.comando == "carregar":
             total = carregar(args.origem, destino, args.anos, args.cidades, args.perfil, args.regiao,
-                             so_termos=args.so_termos)
+                             so_termos=args.so_termos, so_itens=args.so_itens, so_o_que_mudou=args.so_o_que_mudou)
+        elif args.comando == "itens":
+            total = destino.pedir("itens_do_contrato_do_tribunal.contar",
+                                  {"ibge": args.ibge, **({"ano": args.ano} if args.ano else {})})
         elif args.comando == "preencher-unidade":
             total = preencher_unidades(args.origem, destino, args.cidades, args.perfil, args.regiao,
                                        lote=args.lote_da_unidade, pausa=args.pausa)

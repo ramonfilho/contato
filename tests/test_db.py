@@ -17,6 +17,7 @@ TABELAS_DO_DESENHO = {
     "publicacao", "progresso_da_leitura_por_data_e_fonte",  # migração 0006 (08/12/2026): a tabela única das publicações e o registro de leitura
     "contrato_potencial",  # migração 0008 (08/12/2026): a marca de qual publicação cita qual produto do catálogo
     "contrato_do_tribunal_de_contas_de_minas",  # migração 0019 (12/12/2026): os contratos do arquivo do Tribunal de Contas de Minas
+    "item_do_contrato_do_tribunal",  # migração 0031 (20/12/2026): o preço unitário de cada item dos contratos do Tribunal
     "classificacao_do_contrato_potencial",  # migração 0021 (12/12/2026): a classificação de cada contrato pela leitura do objeto
     "termo_do_contrato",  # migração 0024 (15/12/2026): o aditivo e a rescisão de contrato de qualquer fonte
     "comparacao_do_contrato_com_outra_fonte",  # migração 0023 (15/12/2026): a ligação do mesmo contrato lido em duas fontes

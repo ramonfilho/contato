@@ -212,6 +212,17 @@ As vinte e quatro operações:
    duas colunas mudam: nada passa pela marca de produto nem pelos termos, atualizado_em não muda, nenhuma linha é criada
    ou apagada e arquivo sem código de unidade não apaga a que a publicacao tem. O resultado é {"mudadas": n, "lidas": k,
    "proxima": chave ou null, "completo": bool, "sem_par_no_arquivo": n quando completo}. Repetir o pedido muda 0.
+52- itens_do_contrato_do_tribunal.gravar: {"itens": [...]}, até 500. Grava ou troca, na tabela
+   item_do_contrato_do_tribunal (migração 0031), os itens dos contratos do arquivo do Tribunal de Contas de Minas, com a
+   quantidade, a unidade e o preço unitário (vlr_item), pela chave do item no Tribunal. O item entra com ou sem o contrato
+   dele na tabela dos contratos, e nenhuma outra tabela é tocada (contato/item_do_contrato_do_tribunal.py, gravar). Quem
+   chama é a carga do leitor do Tribunal (contato/tce_mg.py, carregar), depois dos contratos de cada cidade. O resultado é
+   {"gravados": n}.
+53- itens_do_contrato_do_tribunal.contar: {"ibge": "7 dígitos", "ano": aaaa}, só ibge é obrigatório. Só lê: quantos itens e
+   quantos contratos com item a cidade (e o ano) tem, quantos desses contratos não estão na tabela dos contratos e em
+   quantos a soma de quantidade vezes preço unitário fica a até 1% do valor do contrato (contato/item_do_contrato_do_tribunal.py,
+   contar). É a prova de que o vlr_item é preço unitário. O resultado é {"itens": n, "contratos_com_item": c,
+   "contratos_fora_da_tabela": f, "contratos_que_fecham": k}.
 """
 from __future__ import annotations
 
@@ -234,6 +245,7 @@ from contato import (
     contrato_potencial,
     db,
     duvidas_da_classificacao,
+    item_do_contrato_do_tribunal,
     medicao,
     orgao_sem_publicacao,
     orgao_vindo_do_contrato,
@@ -262,7 +274,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
-             "contratos_do_tribunal.preencher_a_unidade")
+             "contratos_do_tribunal.preencher_a_unidade", "itens_do_contrato_do_tribunal.gravar",
+             "itens_do_contrato_do_tribunal.contar")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -505,6 +518,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if not set(argumentos) <= {"ibge", "depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.preencher_a_unidade recebe so ibge, depois_de e limite")
         return tce_mg.preencher_a_unidade(con, argumentos.get("ibge"), argumentos.get("depois_de"), argumentos.get("limite"))
+    if op == "itens_do_contrato_do_tribunal.gravar":
+        if set(argumentos) != {"itens"}:
+            raise EventoInvalido("itens_do_contrato_do_tribunal.gravar recebe so o campo itens")
+        return item_do_contrato_do_tribunal.gravar(con, argumentos["itens"])
+    if op == "itens_do_contrato_do_tribunal.contar":
+        if "ibge" not in argumentos or not set(argumentos) <= {"ibge", "ano"}:
+            raise EventoInvalido("itens_do_contrato_do_tribunal.contar recebe ibge e, opcional, ano")
+        return item_do_contrato_do_tribunal.contar(con, argumentos["ibge"], argumentos.get("ano"))
     if op == "contratos_do_tribunal.levar_para_a_tabela_comum":
         if not set(argumentos) <= {"depois_de", "limite"}:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")

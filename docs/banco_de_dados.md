@@ -712,6 +712,45 @@ SELECT t.tipo, t.chave_origem, t.ano_do_arquivo, t.novo_fim_da_vigencia, t.resci
  WHERE t.fonte = 'tce_mg' AND t.chave_origem_do_contrato = '4026477';
 ```
 
+### `item_do_contrato_do_tribunal`
+
+**O que guarda:** cada item de cada contrato que as cidades de Minas declararam ao Tribunal de Contas de Minas, com a descrição, a unidade, a quantidade e o preço unitário. Nasceu na migração 0031, em 20/12/2026, porque nenhuma tabela guardava preço por item: o arquivo `itemContrato.csv` do pacote do Tribunal era pulado pela carga. O `vlr_item` é o preço de uma unidade: a soma de quantidade vezes preço fica a até 1% do valor do contrato em 254 dos 270 contratos de Contagem de 2025.
+
+- **Chave:** `numero_sequencial_do_item_no_tribunal` (PK), o `seq_item_contrato` do SICOM. Carregar o mesmo arquivo de novo atualiza a linha e não cria outra.
+- **Sem chave estrangeira, de propósito:** `numero_sequencial_no_tribunal` liga ao contrato por valor (a chave de `contrato_do_tribunal_de_contas_de_minas`), e o item de um contrato que o arquivo não traz fica guardado.
+- **De onde vem cada coluna:** `contato/tce_mg.py` (`montar_itens`) lê, do zip de cada cidade, o `itemContrato.csv`. Nenhum dado de pessoa entra: o arquivo do item traz só a descrição, a unidade, a quantidade e o preço.
+- **Escreve:** a operação `itens_do_contrato_do_tribunal.gravar` da Lambda banco, chamada pela carga (`python -m contato.tce_mg carregar`, ou só os itens com `--so-itens`), em lotes de 200. **Lê:** a operação `itens_do_contrato_do_tribunal.contar` (`python -m contato.tce_mg itens --ibge 3118601`) e, no futuro, a busca de preços do sistema de compras (item 4.1.2).
+- **A busca por palavras:** o índice `idx_item_do_contrato_do_tribunal_palavras_da_descricao` é GIN sobre `to_tsvector('portuguese', translate(descricao, ...))`, com a expressão escrita na própria migração. Quem busca por palavra escreve a mesma expressão, senão o índice não é usado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `numero_sequencial_do_item_no_tribunal` | TEXT | O número do item no SICOM (`seq_item_contrato`), a chave | `335307411` | obrigatório, só dígitos, único |
+| `numero_sequencial_no_tribunal` | TEXT | O contrato dono do item (`seq_contrato`) | `3562155` | obrigatório, só dígitos |
+| `ano_do_exercicio` | INTEGER | O ano do pacote em que o item veio | `2025` | obrigatório, entre 2000 e 2100 |
+| `codigo_ibge_da_cidade` | TEXT | A cidade, pelo código IBGE de 7 dígitos | `3118601` | obrigatório, 7 dígitos |
+| `numero_sequencial_do_orgao` | TEXT | A chave do órgão no SICOM (`seq_orgao`) | `548` | texto ou nulo |
+| `codigo_do_item` | TEXT | O código que o órgão deu ao item (`cod_item`), que não é o do catálogo federal | `21302156491` | texto ou nulo |
+| `descricao` | TEXT | A descrição do item (`dsc_item`) | `REALOCACAO DE 7 POSTES EQUIPADOS` | obrigatório |
+| `unidade_de_medida` | TEXT | A unidade (`dsc_unid_medida`) | `UNIDADE` | texto ou nulo (vazio em parte das linhas) |
+| `quantidade` | NUMERIC | A quantidade contratada (`num_quant_item`) | `7` | número sem sinal ou nulo |
+| `preco_unitario` | NUMERIC | O preço de uma unidade, em reais (`vlr_item`) | `56737.03` | número sem sinal ou nulo |
+| `origem_do_codigo` | TEXT | De onde vem o código do item (`dsc_tipo_material_serv`) | `3 - OUTRAS TABELAS OFICIAIS` | texto ou nulo |
+| `codigo_sinapi` | TEXT | O código na tabela SINAPI (`cod_item_sinapi`), nas obras | `88309` | texto ou nulo |
+| `codigo_sicro` | TEXT | O código na tabela SICRO (`cod_item_sicro`), nas obras de estrada | `5914655` | texto ou nulo |
+| `data_do_arquivo` | TEXT | O dia do download em que o item veio (a pasta `dt=AAAA-MM-DD`) | `2026-12-17` | data, obrigatório |
+| `lido_em` | TEXT | Quando o item foi gravado pela primeira vez | `2026-12-20T18:00:00-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | Quando o item foi gravado pela última vez | `2026-12-20T18:00:00-03:00` | data e hora, obrigatório |
+
+```sql
+-- A soma de quantidade vezes preço unitário de cada contrato de uma cidade, ao lado do valor do contrato.
+SELECT i.numero_sequencial_no_tribunal AS contrato, COUNT(*) AS itens,
+       SUM(i.quantidade * i.preco_unitario) AS soma_dos_itens, MAX(c.valor_do_contrato) AS valor_do_contrato
+  FROM item_do_contrato_do_tribunal i
+  LEFT JOIN contrato_do_tribunal_de_contas_de_minas c ON c.numero_sequencial_no_tribunal = i.numero_sequencial_no_tribunal
+ WHERE i.codigo_ibge_da_cidade = '3118601' AND i.ano_do_exercicio = 2025
+ GROUP BY i.numero_sequencial_no_tribunal;
+```
+
 ## 4. As visões
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das cinco visões de nome antigo, no fim desta seção, que repassam a gravação para a tabela de nome novo.
