@@ -394,7 +394,7 @@ def orgao_e_municipio(campos: dict) -> tuple[str, str]:
             orgao = campos[c]
             break
     orgao = limpa_ementa(orgao)
-    orgao = re.split(r"\s(?:Interessad|Responsáve|Procurador|Relator|MPTC|Partes:)", orgao)[0].strip()
+    orgao = re.split(r"\s(?:Interessad|Responsáve|Procurador|Relator|MPTC|Apensos|Denunciad[ao]s?:|Partes:)", orgao)[0].strip()
     m = _MUNICIPIO.search(orgao)
     return orgao, (m.group(1).strip() if m else "")
 

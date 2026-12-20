@@ -303,3 +303,13 @@ def test_nome_de_responsavel_antes_de_procuradores_sai_da_ementa_e_paragrafo_leg
     ficou = _edicao(EMENTA_LIMPA + ["Ver o processo (Assistentes de Compras e", "Licitação)"],
                     ["Procuradores: Fulano, OAB/MG 1.000", "MPTC: Daniel", "Relator: X", "Sessão: 16/09/2025", "Inteiro Teor", "EMENTA:", "OUTRA."])
     assert dt.limpa_ementa(dt.separa_blocos(ficou)[0]["ementa"]).endswith("Licitação)")
+
+
+@pytest.mark.parametrize("campo,esperado,municipio", [
+    ("Coordenadoria Estadual de Gestão de Trânsito (CET/MG) Apensos: Embargos de Declaração n. 1119931 e 1120026", "Coordenadoria Estadual de Gestão de Trânsito (CET/MG)", ""),
+    ("Prefeitura Municipal de Itabirito Denunciados: Carlos Renato Clementino Rocha, Marina Pedrosa Niquini Apensos: Denúncias n. 1104798 e 1102119", "Prefeitura Municipal de Itabirito", "Itabirito"),
+    ("Prefeitura Municipal de Ipatinga Apensos: Denúncias ns.1177480, 1182230, 1182135", "Prefeitura Municipal de Ipatinga", "Ipatinga"),
+    ("Prefeitura Municipal de Sete Lagoas Denunciados: Fulano (Prefeito)", "Prefeitura Municipal de Sete Lagoas", "Sete Lagoas"),
+])
+def test_o_orgao_termina_antes_de_apensos_e_de_denunciados(campo, esperado, municipio):
+    assert dt.orgao_e_municipio({"Denunciada": campo}) == (esperado, municipio)
