@@ -142,6 +142,7 @@ from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
+    anexo_da_cotacao_no_banco,
     banco_do_piloto,
     base_de_leitura,
     compra_de_fora,
@@ -182,7 +183,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas",
+             *anexo_da_cotacao_no_banco.OPERACOES)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -848,6 +850,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return compra_de_fora_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op.startswith("anexo_da_cotacao."):
+        return anexo_da_cotacao_no_banco.executar(con, op, argumentos)
     if op == "processo.listar":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("processo.listar recebe so usuario_id")
