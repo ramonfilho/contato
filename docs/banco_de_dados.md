@@ -716,6 +716,58 @@ SELECT t.tipo, t.chave_origem, t.ano_do_arquivo, t.novo_fim_da_vigencia, t.resci
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das cinco visões de nome antigo, no fim desta seção, que repassam a gravação para a tabela de nome novo.
 
+### `item_homologado_do_pncp`
+
+**O que guarda:** o preço unitário homologado de cada item de compra que já teve vencedor no Portal Nacional de Contratações Públicas (PNCP), com a quantidade, a unidade de medida, o fornecedor, o órgão, a UF e o dia do resultado. Nasceu na migração 0032, em 20/12/2026, para a pesquisa de preços do piloto de compras (3 preços ou mais por item). Até então nenhuma tabela guardava preço por item: a `publicacao` guarda a compra e o contrato, sem o item.
+
+- **Chave:** `id_do_item_no_portal` mais `sequencial_do_resultado` (PK). Um item de registro de preços pode ter mais de um vencedor, e cada um é uma linha. Ler o mesmo dia de novo atualiza a linha e não cria outra.
+- **De onde vem cada coluna:** em duas leituras da API de dados abertos do governo federal (`dadosabertos.compras.gov.br`). A consulta de resultados por dia traz o preço, a quantidade, o fornecedor, o órgão e a UF. A consulta dos itens de cada compra (`2.1_consultarItensContratacoes_PNCP_14133_Id`) traz a descrição, a unidade de medida, o tipo e o código do item no catálogo federal, e preenche essas colunas depois, na mesma linha (`detalhes_lidos_em` vazio quer dizer que a compra ainda espera a segunda leitura). A API não tem o código do catálogo no resultado, e o órgão nem sempre escolhe um item do catálogo, então `codigo_do_item_no_catalogo_federal` pode ficar vazio mesmo depois da segunda leitura.
+- **Pessoa física:** o fornecedor que é pessoa entra sem CPF e sem nome (`tipo_do_fornecedor` = `pessoa_fisica`). O CNPJ e o nome só ficam quando o fornecedor é empresa.
+- **Escreve:** `contato/itens_homologados_do_pncp.py` (`python -m contato.itens_homologados_do_pncp carregar`), com uma consulta por vez e 3 segundos entre elas. **Lê:** nenhum programa ainda. A busca de preços (item 4.1.2) vai ler pelo código do catálogo e por `uf_do_orgao`.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `id_do_item_no_portal` | TEXT | O código do item no Portal (`idCompraItem`): o `idCompra` mais 5 dígitos do item | `1546740600023202600033` | obrigatório, só dígitos |
+| `sequencial_do_resultado` | INTEGER | O número do vencedor do item (`sequencialResultado`) | `1` | obrigatório, 1 ou mais |
+| `id_da_compra_no_portal` | TEXT | O código da compra no Portal (`idCompra`) | `15467406000232026` | obrigatório, só dígitos |
+| `numero_de_controle_da_compra` | TEXT | O número de controle da compra, igual à `chave_origem` da `publicacao` | `10652179000115-1-000400/2026` | obrigatório |
+| `numero_do_item` | INTEGER | A posição do item na compra | `33` | 1 ou mais, ou nulo |
+| `cnpj_do_orgao` | TEXT | O CNPJ do órgão que comprou | `10652179000115` | 14 caracteres ou nulo |
+| `codigo_da_unidade_do_orgao` | TEXT | O código da unidade compradora | `154674` | texto ou nulo |
+| `uf_do_orgao` | TEXT | A UF do órgão (MG para as compras de Minas) | `PR` | 2 letras ou nulo |
+| `descricao_do_item` | TEXT | A descrição resumida do item, da segunda leitura | `Legume In Natura tipo: abobrinha italiana` | texto ou nulo até a segunda leitura |
+| `codigo_do_item_no_catalogo_federal` | INTEGER | O código do item no catálogo federal (CATMAT ou CATSER) | `463749` | inteiro positivo ou nulo |
+| `tipo_do_item` | TEXT | Material ou serviço | `material` | `material`, `servico` ou nulo |
+| `unidade_de_medida` | TEXT | A unidade como o órgão escreveu | `Quilograma` | texto ou nulo |
+| `quantidade_homologada` | REAL | A quantidade vencida | `295` | número sem sinal ou nulo |
+| `preco_unitario_homologado` | REAL | O preço por unidade de medida, em reais | `22.67` | obrigatório, número sem sinal |
+| `valor_total_homologado` | REAL | O valor total do resultado | `6687.65` | número sem sinal ou nulo |
+| `tipo_do_fornecedor` | TEXT | O tipo do fornecedor | `empresa` | `empresa`, `pessoa_fisica`, `estrangeiro` ou `nao_informado` |
+| `cnpj_do_fornecedor` | TEXT | O CNPJ do fornecedor, só quando é empresa | `06146972000175` | 14 caracteres ou nulo |
+| `nome_do_fornecedor` | TEXT | A razão social, só quando é empresa | `ASSOCIACAO DOS GRUPOS DE AGRICULTURA ECOLOGICA` | texto ou nulo |
+| `situacao_do_resultado` | TEXT | A situação do resultado no Portal | `Informado` | texto ou nulo |
+| `em_moeda_estrangeira` | BOOLEAN | O resultado traz moeda estrangeira | `false` | verdadeiro ou falso |
+| `resultado_em` | TEXT | O dia do resultado | `2026-12-17` | data, obrigatório |
+| `detalhes_lidos_em` | TEXT | Quando a consulta dos itens da compra preencheu a descrição | `2026-12-20T17:00:00-03:00` | data e hora ou nulo |
+| `lido_em` | TEXT | A primeira gravação da linha | `2026-12-20T16:50:00-03:00` | data e hora, obrigatório |
+| `atualizado_em` | TEXT | A última gravação da linha | `2026-12-20T17:00:00-03:00` | data e hora, obrigatório |
+
+```sql
+INSERT INTO item_homologado_do_pncp (id_do_item_no_portal, sequencial_do_resultado, id_da_compra_no_portal, numero_de_controle_da_compra,
+  numero_do_item, cnpj_do_orgao, codigo_da_unidade_do_orgao, uf_do_orgao, descricao_do_item, codigo_do_item_no_catalogo_federal,
+  tipo_do_item, unidade_de_medida, quantidade_homologada, preco_unitario_homologado, valor_total_homologado, tipo_do_fornecedor,
+  cnpj_do_fornecedor, nome_do_fornecedor, situacao_do_resultado, resultado_em, detalhes_lidos_em, lido_em, atualizado_em)
+VALUES ('1546740600023202600001', 1, '15467406000232026', '10652179000115-1-000400/2026', 1, '10652179000115', '154674', 'PR',
+  'Legume In Natura tipo: abobrinha italiana', 463749, 'material', 'Quilograma', 8, 5.68, 45.44, 'empresa', '06146972000175',
+  'ASSOCIACAO DOS GRUPOS DE AGRICULTURA ECOLOGICA', 'Informado', '2026-12-17', '2026-12-20T17:00:00-03:00',
+  '2026-12-20T16:50:00-03:00', '2026-12-20T17:00:00-03:00');
+
+SELECT uf_do_orgao, codigo_do_item_no_catalogo_federal, preco_unitario_homologado
+FROM item_homologado_do_pncp
+WHERE codigo_do_item_no_catalogo_federal = 463749
+ORDER BY resultado_em DESC;
+```
+
 ### `destino`
 
 **O que mostra:** cada porta numa linha, com o dono resolvido, o órgão, a cidade e a UF. É a visão que poupa os JOINs de toda pergunta de "quem" e "onde".

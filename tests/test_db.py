@@ -19,6 +19,7 @@ TABELAS_DO_DESENHO = {
     "contrato_do_tribunal_de_contas_de_minas",  # migração 0019 (12/12/2026): os contratos do arquivo do Tribunal de Contas de Minas
     "classificacao_do_contrato_potencial",  # migração 0021 (12/12/2026): a classificação de cada contrato pela leitura do objeto
     "termo_do_contrato",  # migração 0024 (15/12/2026): o aditivo e a rescisão de contrato de qualquer fonte
+    "item_homologado_do_pncp",  # migração 0032 (20/12/2026): o preço unitário homologado de cada item, lido do Portal Nacional pela API de dados abertos
     "comparacao_do_contrato_com_outra_fonte",  # migração 0023 (15/12/2026): a ligação do mesmo contrato lido em duas fontes
 }
 # Os cinco últimos são os nomes antigos das tabelas que a migração 0014 (11/12/2026) renomeou. Eles ficam como visão

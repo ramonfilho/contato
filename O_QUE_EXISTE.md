@@ -640,6 +640,19 @@ por ordem do Ramon (a chave `leitura_de_imagem_ligada` do Terraform vale true), 
 | A conferência sem o CloudWatch | Duas leituras que não escrevem nada, cada uma numa transação em que o banco recusa escrita. `documentos_da_compra.contar` devolve também os textos guardados e quantos ainda não têm medida (o mesmo número que `medir_textos` devolve em `faltam`). Desde 20/12/2026 a mesma contagem mostra se o passo depois do texto novo grava o md5: as partes vigentes e quantas estão sem `md5_do_texto`, os documentos com partes e quantos têm o md5 igual ao do texto gravado hoje, as linhas de `parte_do_documento_da_compra_substituida` e os textos sem nenhuma parte vigente (`textos_sem_partes`), mais os textos cortados no teto (`textos_truncados`). `leitura_de_imagem.saidas` lista cada arquivo que a leitura de imagem já tentou, com o motivo de entrada, a situação, o motivo da saída, as páginas lidas e as do OCR, e o md5, os caracteres e o método do texto que ficou no banco, com `desde` e `limite` opcionais. | `contato/fila_da_leitura_de_imagem.py`, `contato/documentos_da_compra.py`, `contato/lambdas/compras_banco.py` |
 | Os testes | A guarda, a fila, a migração aplicada sobre um banco com dados, a carga das medidas, o leitor, o contêiner com programas de mentira (giro, ZIP, .doc, .rar, recusa, tempo e chave desligada), o Terraform e a prova com o PDF escaneado de verdade da compra 69/2026, com a página de cabeça para baixo da compra 184/2026 e com os .doc e os .rar de verdade, comparados com o texto do Mac. | `tests/test_documentos_diarios_na_nuvem.py`, `tests/test_qualidade_do_texto.py` |
 
+### 1.15 O preço unitário homologado de cada item do Portal Nacional, pela API de dados abertos (20/12/2026)
+
+Desenho do item 4.1.1 do cartão da pesquisa de preços (https://trello.com/c/uaGkuEaF), pacote `itens-homologados-do-pncp`. Escrito e testado no
+Mac, ainda não publicado. Até aqui nenhuma tabela guardava preço por item, e o Portal só era lido no nível da compra e do contrato.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| A tabela | Uma linha por item e por vencedor: preço unitário homologado, quantidade, unidade de medida, tipo, código do catálogo federal, fornecedor (CNPJ e nome só quando é empresa), órgão, UF e o dia do resultado. Ler o mesmo dia de novo atualiza a linha. | `item_homologado_do_pncp`, nasce em `contato/migrations/0032_item_homologado_do_pncp.sql` (volta em `contato/migrations/volta/0032_item_homologado_do_pncp.sql`), ficha em `docs/banco_de_dados.md` |
+| A primeira leitura | Lê os resultados de um dia, 500 por página, na consulta `3_consultarResultadoItensContratacoes_PNCP_14133` de `dadosabertos.compras.gov.br`, com o cliente e a pausa de 3 segundos de `carga_mapa/pncp.py` (uma tentativa por pedido: o primeiro HTTP 429 ou qualquer recusa para a leitura, com o que já gravou). Não traz descrição, unidade nem código do catálogo. | `contato/itens_homologados_do_pncp.py`, funções `ler_resultados_do_dia` e `carregar_dia` |
+| A segunda leitura | Para cada compra do dia que ainda não tem detalhe, uma consulta dos itens da compra (`2.1_consultarItensContratacoes_PNCP_14133_Id`) preenche a descrição, a unidade, o tipo e o código do catálogo. As compras de Minas vêm primeiro, e a rodada tem um teto de compras (`--detalhes`). | `contato/itens_homologados_do_pncp.py`, funções `ler_detalhes` e `compras_sem_detalhe` |
+| A linha de comando | `carregar --dia AAAA-MM-DD --banco URL [--detalhes N]` e `contar --dia ... --banco URL`, para a carga do Mac contra o banco local. | `python -m contato.itens_homologados_do_pncp` |
+| Os testes | Sem rede: duas páginas, a linha sem preço, pessoa física sem CPF, o segundo dia igual sem duplicar, o primeiro 429 parando a leitura, Minas primeiro, e a segunda leitura sem apagar o detalhe. | `tests/test_itens_homologados_do_pncp.py` |
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
@@ -888,6 +901,8 @@ por ordem do Ramon (a chave `leitura_de_imagem_ligada` do Terraform vale true), 
    partes: o passo entra em `contato/depois_do_texto_novo.py` depois do merge do PR 190. A citação do plano anual também não é
    procurada no texto que sai do OCR.
 36. **O texto inteiro do arquivo que passa de 1.500.000 caracteres.** Desde 20/12/2026 o corte fica registrado em `truncado` e o OCR para no teto, mas o resto do arquivo (o texto por arquivo de dentro do ZIP, ou em pedaços) fica para depois e pede migração. O caso de 20/12/2026 (o ZIP de 703 páginas, com as páginas 1 a 254 guardadas) é de um cadastro federal que sai da lista pela Decisão 29.
+
+37. **Os preços homologados por item na nuvem e a carga de 2024 a 2026.** O leitor de `contato/itens_homologados_do_pncp.py` roda só no Mac, contra um banco local. Faltam a operação da função do banco que grava a tabela `item_homologado_do_pncp` no ar, a leitura diária pendurada no laço (`carga_mapa/laco.py`), a carga de 2024 a 2026 pelo Mac e a segunda leitura do resto das compras: o dia de 17/12/2026 tem 10.164 resultados em 1.303 compras, e a segunda leitura de cada compra custa um pedido de uns 4 segundos com a pausa, uns 90 minutos por dia de dados. A tabela do Tribunal (`item_do_contrato_do_tribunal`, pacote `itens-do-tribunal`) é do outro pacote.
 
 ## 3. Como o teste segura este documento
 

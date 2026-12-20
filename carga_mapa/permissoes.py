@@ -43,12 +43,15 @@ from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 # 0023, 15/12/2026), que a gravação e a comparação do leitor de tribunal escrevem pela Lambda banco.
 # termo_do_contrato: o aditivo e a rescisão de contrato de qualquer fonte (migração 0024, 15/12/2026), que o leitor
 # de cada fonte grava pela Lambda banco.
+# item_homologado_do_pncp: o preço unitário homologado de cada item do Portal Nacional (migração 0032, 20/12/2026), que o leitor
+# contato/itens_homologados_do_pncp.py grava e regrava por data, sem apagar linha.
 # classificacao_do_contrato_potencial: o que a leitura do objeto achou em cada contrato potencial (migração 0021,
 # 12/12/2026), que a operação classificacoes.gravar da Lambda banco grava e regrava, sem apagar linha.
 ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_banco_e_ponto_de_parada_de_cada_fonte",
            "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial",
            "cidades_que_compoem_cada_consorcio", "contrato_do_tribunal_de_contas_de_minas",
-           "comparacao_do_contrato_com_outra_fonte", "termo_do_contrato", "classificacao_do_contrato_potencial")
+           "comparacao_do_contrato_com_outra_fonte", "termo_do_contrato", "classificacao_do_contrato_potencial",
+           "item_homologado_do_pncp")
 ESQUEMA_DERIVADO = "derivado"
 # O teto de conexões do usuário restrito, no próprio banco (13/12/2026). O usuário é o da função do banco, do contêiner
 # das cargas e do dbt. De 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário
