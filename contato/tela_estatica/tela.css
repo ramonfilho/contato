@@ -209,6 +209,14 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 }
 @media(min-width:641px){.cartoes-celular{display:none}}
 
+/* ---------- Compras parecidas (item 0.1.13): o aviso da baixa e a parte de fora que chega depois ---------- */
+.baixando{display:flex;gap:12px;align-items:flex-start;background:#EAF2FD;color:var(--bring-ink);border-left:6px solid var(--info);border-radius:10px;padding:14px 16px;margin:12px 0}
+.baixando .ic{color:var(--info);flex:none}
+.baixando.sem-texto{border-left-color:var(--warn)}
+.de-fora[aria-busy=true] .sub::before{content:"";display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:50%;background:var(--bring-primary);vertical-align:middle;opacity:.6}
+.texto-de-fora{background:#fff;border:1px solid var(--bring-soft);border-radius:14px;padding:14px 18px;margin:12px 0}
+.texto-de-fora .trecho{white-space:pre-line;color:var(--bring-ink);font-size:14px;margin-top:8px}
+
 /* ---------- Troca de página e movimento reduzido ---------- */
 @media(prefers-reduced-motion:no-preference){
   @view-transition{navigation:auto}

@@ -54,4 +54,38 @@
   if (botao) botao.addEventListener('click', function () { gaveta(!document.body.classList.contains('menu-aberto')); });
   if (veu) veu.addEventListener('click', function () { gaveta(false); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.body.classList.contains('menu-aberto')) gaveta(false); });
+
+  // Compras parecidas (item 0.1.13): a parte de fora chega depois da de Contagem, e o texto baixado na hora entra no lugar do aviso.
+  function pedirJson(url, depois, falhou) {
+    fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
+      return r.json().then(function (d) { if (r.ok) depois(d); else falhou(d); });
+    }).catch(function () { falhou(null); });
+  }
+  function esperarTexto(el) {
+    var url = el.getAttribute('data-texto'), teto = Number(el.getAttribute('data-teto')) || 60, inicio = Date.now();
+    var lugar = el.nextElementSibling;
+    function pergunta() {
+      if ((Date.now() - inicio) / 1000 >= teto) {
+        var t = $('.texto-do-aviso', el); if (t) t.textContent = el.getAttribute('data-sem-texto');
+        el.classList.add('sem-texto'); return;
+      }
+      pedirJson(url, function (d) {
+        if (!d.chegou) { setTimeout(pergunta, 1000); return; }
+        if (lugar && lugar.classList.contains('texto-de-fora')) { lugar.innerHTML = d.html; lugar.hidden = false; }
+        el.remove();
+      }, function () { setTimeout(pergunta, 1000); });
+    }
+    setTimeout(pergunta, 1000);
+  }
+  todos('[data-texto]').forEach(esperarTexto);
+  todos('[data-de-fora]').forEach(function (el) {
+    pedirJson(el.getAttribute('data-de-fora'), function (d) {
+      el.innerHTML = d.html; el.removeAttribute('aria-busy');
+      todos('[data-texto]', el).forEach(esperarTexto);
+    }, function (d) {
+      el.removeAttribute('aria-busy');
+      var p = $('.sub', el);
+      if (p) p.textContent = (d && d.erro) || 'As compras de outras cidades não vieram. Busque de novo para tentar outra vez.';
+    });
+  });
 })();

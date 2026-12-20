@@ -7,6 +7,7 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -177,7 +178,7 @@ def test_conexao_que_o_servidor_fechou_e_descartada_antes_do_uso(monkeypatch):
 
     monkeypatch.setattr(nuvem.http.client, "HTTPSConnection", Nova)
     monkeypatch.setattr(nuvem, "_contexto_tls", lambda: None)
-    monkeypatch.setattr(nuvem, "_conexoes", {"h": antiga})
+    monkeypatch.setattr(nuvem, "_conexoes", {("h", threading.get_ident()): antiga})  # a reserva é por host e por linha de execução
     ali.close()  # o servidor fechou: o socket fica legível (fim de arquivo) sem pedido nenhum
     assert nuvem._conexao_viva("h") is novas[0]
     saudavel = novas[0]

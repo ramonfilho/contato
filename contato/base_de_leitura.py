@@ -253,6 +253,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     linhas = con.execute(
         "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
         "c.origem, c.municipio, c.uf, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
+        "coalesce(c.valor_final, c.valor_estimado) AS valor, left(c.publicada_em, 10) AS data, c.link_do_portal, "
         "coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
         "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
@@ -360,6 +361,8 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
             "chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
             "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "origem": compra["origem"],
             "municipio": compra["municipio"], "uf": compra["uf"], "objeto": compra["objeto"],
+            # o valor, a data e o link do portal, para a tela que busca nos dois bancos (item 0.1.13) mostrar a compra inteira
+            "valor": float(compra["valor"]) if compra["valor"] is not None else None, "data": compra["data"], "link_do_portal": compra["link_do_portal"],
             "semelhanca": round(compra["semelhanca"], CASAS), "tem_documento_do_tipo": bool(partes), "partes_do_tipo": len(partes),
             **resumo.get(compra["chave_compra"], {"tipos_seguros": [], "partes_duvidosas_do_tipo": 0, "partes_fora_por_duvida": 0}),
             "mesmo_texto_em": [], "repete_o_texto_de": repete})

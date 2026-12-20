@@ -27,6 +27,7 @@ PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 SISTEMAS_NA_NAVEGACAO: dict[str, str] = {}
 USUARIOS = "usuarios"  # só para o perfil central: cadastrar e listar os usuários da prefeitura
 CUSTO_IA = "custo-ia"  # só para o usuário com ve_custo (a Bring Data); não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
+COMPRAS_PARECIDAS = "compras-parecidas"  # a busca de compra parecida nos dois bancos (item 0.1.13, contato/busca_nos_dois_bancos.py)
 CORRENTE = ' aria-current="page"'
 SITUACAO_ROTULO = {k: v[0] for k, v in ex.SITUACOES.items()}
 
@@ -121,6 +122,8 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         for s in c["sistemas"] if s["slug"] in SISTEMAS_NA_NAVEGACAO)
     itens = (f'<li><a href="{_e(base)}/pedido"{CORRENTE if ativo == "pedido" else ""}>{icone("list")}<span>Novo pedido</span></a></li>'
              + f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
+             + f'<li><a href="{_e(base)}/{COMPRAS_PARECIDAS}"{CORRENTE if ativo == COMPRAS_PARECIDAS else ""}>{icone("search")}'
+             '<span>Compras parecidas</span></a></li>'
              + itens)
     if central:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
@@ -681,3 +684,135 @@ def paginacao_simples(total: int, pagina: int, p: dict, base: str, rota: str) ->
             if pagina < paginas else f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Próxima página">{icone("chevron")}</button></li>')
     return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{numero_br(de)} a {numero_br(ate)} de {numero_br(total)}</p>'
             f'<nav class="br-pagination" aria-label="Paginação"><ul>{ant}<li><span class="page active" aria-current="page">{pagina}</span></li>{prox}</ul></nav></div>')
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A busca de compra parecida nos dois bancos (item 0.1.13, 20/12/2026): Contagem e o país inteiro ao mesmo tempo.
+
+TIPOS_DO_DOCUMENTO = (("termo_de_referencia", "Termo de referência"), ("estudo_tecnico", "Estudo técnico preliminar"), ("edital", "Edital"),
+                      ("contrato", "Contrato (só de órgão federal)"))
+SEM_ARQUIVO_NO_PORTAL = ("Contrato do Tribunal de Contas de Minas: o arquivo dele não está no portal federal, então não há download na hora.")
+
+
+def _data_iso_br(texto: Any) -> str | None:
+    t = str(texto or "")
+    return f"{t[8:10]}/{t[5:7]}/{t[:4]}" if len(t) >= 10 and t[4] == "-" else None
+
+
+def _linha_da_compra_parecida(c: dict, de_contagem: bool) -> str:
+    """Uma compra parecida: o objeto (com o link do portal quando há), e embaixo o órgão, a cidade, o valor, a data, a nota e o arquivo."""
+    titulo = (f'<a class="titulo" href="{_e(c["link"])}" rel="noopener" target="_blank">{_e(c["objeto"])}{icone("external", "ic mini")}</a>'
+              if c.get("link") else f'<span class="titulo">{_e(c["objeto"])}</span>')
+    cidade = c.get("cidade")
+    partes = [c.get("orgao") or "Órgão sem nome", f"{cidade}/{c['uf']}" if cidade and c.get("uf") else (cidade or c.get("uf"))]
+    if c.get("valor") is not None:
+        try:
+            partes.append(reais(Decimal(str(c["valor"]))))
+        except ArithmeticError:
+            pass
+    partes.append(_data_iso_br(c.get("data")))
+    if c.get("numero"):
+        partes.append("Compra " + str(c["numero"]))
+    partes.append(f"nota de parecença {str(c['semelhanca']).replace('.', ',')}")
+    if de_contagem:
+        arquivo = ("Tem o documento pedido." if c.get("tem_documento_do_tipo") else "Ainda não tem o documento pedido no sistema.")
+    elif c.get("sem_arquivo_no_portal"):
+        arquivo = SEM_ARQUIVO_NO_PORTAL
+    elif c.get("baixando"):
+        arquivo = "Baixando o arquivo do portal federal agora."
+    elif c.get("arquivo_lido"):
+        arquivo = "Arquivo já lido no sistema."
+    else:
+        arquivo = "Arquivo ainda não lido no sistema."
+    sem_link = "" if c.get("link") or de_contagem else '<p class="sub">Sem link do portal federal.</p>'
+    return (f'<li class="br-card resultado">{titulo}<p>{_e(" · ".join(x for x in partes if x))}</p>'
+            f'<p class="sub">{_e(arquivo)}</p>{sem_link}</li>')
+
+
+def _compras_de_contagem(dentro: dict) -> str:
+    if not dentro["veio"]:
+        return (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+                f'<span class="message-title">As compras de Contagem não vieram: {_e(dentro["motivo"])}.</span>'
+                '<span>As compras de outras cidades abaixo continuam valendo. Busque de novo para tentar outra vez.</span></div></div>')
+    compras = dentro["dados"]["compras_parecidas"]
+    if not compras:
+        return '<p class="sub">Contagem não tem compra parecida com essa.</p>'
+    linhas = "".join(_linha_da_compra_parecida({**c, "cidade": c.get("municipio") or "Contagem", "uf": c.get("uf") or "MG",
+                                                "link": c.get("link_do_portal"), "numero": c.get("numero_da_compra")}, True) for c in compras)
+    return f'<ul class="resultados">{linhas}</ul>'
+
+
+def aviso_da_baixa(base: str, tipo: str, baixando: dict) -> str:
+    """O aviso enquanto o texto é baixado. O script da tela pergunta a cada segundo se o texto chegou e some com o aviso quando chega."""
+    if not baixando["disparou"]:
+        return (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+                f'<span class="message-title">O documento das compras de outras cidades não pôde ser baixado agora: {_e(baixando["motivo"])}.'
+                '</span></div></div>')
+    alvo = _e(f"{base}/{COMPRAS_PARECIDAS}/texto?" + urlencode({"tipo": tipo, "chaves": ",".join(baixando["chaves"])}))
+    return (f'<div class="baixando" role="status" aria-live="polite" data-texto="{alvo}" data-teto="60" '
+            'data-sem-texto="O texto não chegou em 60 segundos. As compras acima têm o link do portal, e o sistema tenta de novo na próxima busca.">'
+            f'{icone("info")}<p class="texto-do-aviso">{_e(baixando["aviso"])}</p></div>'
+            '<section class="texto-de-fora" aria-label="Texto baixado" hidden></section>')
+
+
+def bloco_de_fora(base: str, tipo: str, resultado: dict) -> str:
+    """A parte das compras de outras cidades: a lista, o aviso da baixa e a fila da noite. Vai na página ou, quando chega depois, pela rota
+    /compras-parecidas/de-fora, que o script da tela põe no lugar."""
+    fora = resultado["fora"]
+    if not fora["veio"]:
+        return (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+                f'<span class="message-title">As compras de outras cidades não vieram: {_e(fora["motivo"])}.</span>'
+                '<span>As compras de Contagem acima continuam valendo. Busque de novo para tentar outra vez.</span></div></div>')
+    compras = fora["dados"]["compras"]
+    html_ = aviso_da_baixa(base, tipo, resultado["baixando"]) if resultado.get("baixando") else ""
+    if compras:
+        html_ += f'<ul class="resultados">{"".join(_linha_da_compra_parecida(c, False) for c in compras)}</ul>'
+    else:
+        html_ += '<p class="sub">Nenhuma compra de outra cidade se parece com essa.</p>'
+    if resultado.get("fila_da_noite"):
+        html_ += ('<p class="sub" role="status">Nenhum dos dois bancos tem compra parecida. O pedido ficou na fila da noite, e o sistema '
+                  'procura o documento fora do horário de uso.</p>')
+    for falta in (resultado.get("sem_estado"), resultado.get("sem_fila")):
+        if falta:
+            html_ += f'<p class="sub" role="status">{_e(falta[0].upper() + falta[1:])}.</p>'
+    return html_
+
+
+def pagina_compras_parecidas(*, base: str, cascata: dict, q: str, tipo: str, resultado: dict | None, erro: str = "") -> str:
+    """A busca de compra parecida: o formulário e, com a busca feita, as compras de Contagem e as de outras cidades, cada parte com o que
+    chegou e o que faltou."""
+    opcoes = "".join(f'<option value="{v}"{" selected" if v == tipo else ""}>{_e(r)}</option>' for v, r in TIPOS_DO_DOCUMENTO)
+    formulario = (f'<form class="filtros" method="get" action="{_e(base)}/{COMPRAS_PARECIDAS}" aria-label="Buscar compra parecida">'
+                  f'<div class="br-input"><label for="cp-q">O que você vai comprar</label><input id="cp-q" name="q" type="search" '
+                  f'value="{_e(q)}" maxlength="300" required></div>'
+                  f'<div class="br-input"><label for="cp-tipo">Documento que você vai escrever</label><select id="cp-tipo" name="tipo">{opcoes}</select></div>'
+                  '<div class="acoes"><button class="br-button primary" type="submit">Buscar</button></div></form>')
+    aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+             f'<span class="message-title">{_e(erro)}</span></div></div>' if erro else "")
+    area = ""
+    if resultado is not None:
+        fora = resultado["fora"]
+        if fora.get("vindo"):
+            alvo = _e(f"{base}/{COMPRAS_PARECIDAS}/de-fora?" + urlencode(
+                {"q": resultado["objeto"], "tipo": tipo, "dentro_vazio": "1" if resultado["dentro_vazio"] else "0"}))
+            sem_script = _e(f"{base}/{COMPRAS_PARECIDAS}?" + urlencode({"q": resultado["objeto"], "tipo": tipo, "esperar": "1"}))
+            de_fora = (f'<div class="de-fora" data-de-fora="{alvo}" aria-busy="true" role="status" aria-live="polite">'
+                       '<p class="sub">A busca nas compras de outras cidades ainda está vindo. As compras de Contagem acima já estão completas.</p>'
+                       f'<noscript><p><a href="{sem_script}">Ver as compras de outras cidades</a></p></noscript></div>')
+        else:
+            de_fora = f'<div class="de-fora">{bloco_de_fora(base, tipo, resultado)}</div>'
+        area = (f'<section aria-labelledby="cp-contagem"><h2 id="cp-contagem">Compras de Contagem</h2>{_compras_de_contagem(resultado["dentro"])}</section>'
+                f'<section aria-labelledby="cp-fora"><h2 id="cp-fora">Compras de outras cidades</h2>{de_fora}</section>')
+    corpo = (f'<h1>Compras parecidas</h1><p class="sub">A busca olha as compras de Contagem e as compras do país inteiro publicadas no portal '
+             f'federal, de 2024 em diante.</p>{aviso}{formulario}{area}')
+    return pagina_com_casca("Compras parecidas", corpo, base=base, cascata=cascata, ativo=COMPRAS_PARECIDAS,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras parecidas", None)])
+
+
+def trecho_que_chegou(trecho: dict) -> str:
+    """O começo do texto baixado na hora, no lugar do aviso."""
+    paginas = trecho.get("paginas") or [None, None]
+    onde = f"páginas {paginas[0]} a {paginas[1]}" if paginas[0] and paginas[1] and paginas[0] != paginas[1] else (
+        f"página {paginas[0]}" if paginas[0] else "")
+    titulo = " · ".join(x for x in (trecho.get("titulo"), onde) if x)
+    return (f'<h3>O texto chegou</h3><p class="sub">{_e(titulo)}</p><p class="trecho">{_e(trecho["texto"])}</p>')

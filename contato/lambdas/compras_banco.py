@@ -126,6 +126,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sem duplicar e recusando órgão da lista do cliente. compra_de_fora.semelhanca recebe objeto e candidatas (chave_compra, objeto, cnpj_orgao) e
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
+20- as duas da tela que busca nos dois bancos (20/12/2026, item 0.1.13, migração 0036, contato/busca_nos_dois_bancos.py).
+   compra_de_fora.estado recebe compras (chave e cnpj de cada compra que a busca da captação achou) e, se quiser, tipo e com_trecho, e
+   devolve se cada uma é de órgão de Contagem, se o banco já a guarda, se já tem arquivo lido e, com com_trecho, o começo do texto da
+   primeira que tem. fila_da_noite.guardar recebe usuario_id, tipo e objeto e guarda o pedido que não achou compra parecida em nenhum
+   dos dois bancos (contato/fila_da_noite.py), somando em vezes quando o mesmo pedido volta.
 """
 from __future__ import annotations
 
@@ -151,6 +156,7 @@ from contato import (
     decisoes_no_banco,
     documentos_da_compra,
     fila_da_leitura_de_imagem,
+    fila_da_noite,
     leitura_do_piloto,
     normas_por_artigo,
     orgaos_do_cliente,
@@ -175,7 +181,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas",
+             "compra_de_fora.estado", "fila_da_noite.guardar")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -664,6 +671,15 @@ def catalogo_federal_executar(con: db.Conexao, op: str, argumentos: dict) -> dic
 
 
 def compra_de_fora_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    if op == "compra_de_fora.estado":
+        # 20/12/2026, item 0.1.13: a tela pergunta se a compra de fora é de Contagem, se já tem arquivo lido e, depois da baixa, o trecho
+        if not {"compras"} <= set(argumentos) <= {"compras", "tipo", "com_trecho"}:
+            raise EventoInvalido("compra_de_fora.estado recebe compras e, se quiser, tipo e com_trecho")
+        try:
+            return compra_de_fora.estado(con, compras=argumentos["compras"], tipo=argumentos.get("tipo"),
+                                         com_trecho=argumentos.get("com_trecho", False))
+        except compra_de_fora.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     campos = {"compra_de_fora.gravar": {"compra"}, "compra_de_fora.semelhanca": {"objeto", "candidatas"}, "compra_de_fora.guardadas": {"chaves"}}[op]
     if set(argumentos) != campos:
         raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos))}")
@@ -829,6 +845,13 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return compra_de_fora_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op == "fila_da_noite.guardar":
+        if set(argumentos) != {"usuario_id", "tipo", "objeto"}:
+            raise EventoInvalido("fila_da_noite.guardar recebe so usuario_id, tipo e objeto")
+        try:
+            return fila_da_noite.guardar(con, usuario_id=argumentos["usuario_id"], tipo=argumentos["tipo"], objeto=argumentos["objeto"])
+        except fila_da_noite.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "processo.listar":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("processo.listar recebe so usuario_id")

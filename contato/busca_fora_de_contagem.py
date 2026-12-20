@@ -180,8 +180,9 @@ def _candidatas(ctx: Contexto, palavras: list[dict], filtros: dict[str, str], re
 
 # ----------------------------------------------------------------------------------------------------------- baixar e gravar
 
-def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
-    """Baixa os arquivos do tipo pedido da compra, grava tudo e diz se saiu parte segura do tipo. Nada é gravado quando nenhum arquivo foi lido."""
+def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str, maximo_de_arquivos: int = MAXIMO_DE_ARQUIVOS_POR_COMPRA) -> bool:
+    """Baixa os arquivos do tipo pedido da compra, grava tudo e diz se saiu parte segura do tipo. Nada é gravado quando nenhum arquivo foi lido.
+    A baixa na hora (contato/baixa_na_hora.py) lê um arquivo só por compra, para o primeiro texto chegar à tela antes."""
     cnpj, ano, seq = compra["chave_origem"][:14], int(compra["chave_origem"].split("/")[1]), int(compra["chave_origem"].split("-")[2].split("/")[0])
     contrato = tipo == partes.CONTRATO
     base = (URL_CONTRATO if contrato else URL_COMPRA).format(cnpj=cnpj, ano=ano, seq=seq)
@@ -197,7 +198,7 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
         do_tipo = lambda a: a.get("statusAtivo", True) is not False and a.get("tipoDocumentoId") in ids  # noqa: E731
     escolhidos = sorted((a for a in lista if isinstance(a, dict) and do_tipo(a) and isinstance(a.get("sequencialDocumento"), int)),
                         key=lambda a: (ids.index(a["tipoDocumentoId"]) if not contrato and a["tipoDocumentoId"] in ids else 0,
-                                       a["sequencialDocumento"]))[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
+                                       a["sequencialDocumento"]))[:maximo_de_arquivos]
     lidos: list[tuple[dict, bytes, str]] = []
     for arquivo in escolhidos:
         codigo, corpo, grande = ctx.pedir(f"{base}/arquivos/{arquivo['sequencialDocumento']}", MAXIMO_DO_ARQUIVO_BYTES)
