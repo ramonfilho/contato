@@ -5,8 +5,10 @@
 # python -m contato.leitura_de_imagem uma vez por dia às 06:30, depois da leitura dos documentos (05:30). Ele baixa cada arquivo do
 # portal, tira o texto pelo pdftotext e pelo OCR e manda ao banco, que só guarda o texto bom. Saída: o texto na busca da tela e o
 # resultado de cada arquivo na fila.
-# A CHAVE: var.leitura_de_imagem_ligada nasce false. Desligada, o relógio fica DISABLED e o contêiner, se alguém o rodar à mão,
-# sai sem baixar nada (LEITURA_DE_IMAGEM_LIGADA=0). Ela só vira true depois que o Ramon vê o custo.
+# A CHAVE: var.leitura_de_imagem_ligada nasceu false e virou true em 19/12/2026, por ordem do Ramon (a "Decisão 25, sim." de 19/12/2026
+# às 17:12, no registro de decisões, entrada 1143: a leitura de imagem é ligada na nuvem, com teto por dia). Desligada, o relógio fica
+# DISABLED e o contêiner, se alguém o rodar à mão, sai sem baixar nada (LEITURA_DE_IMAGEM_LIGADA=0). Para desligar, uma PR que troca o
+# padrão para false.
 # A rede: a mesma do contêiner da varredura (VPC padrão, IP público, o grupo de segurança fontes, que só tem saída). A publicação
 # não cria grupo de segurança (o teto dela só tem ec2:Describe*), e o contêiner não fala com banco nenhum: grava pela função do
 # banco do piloto, como a função dos leitores. O papel de execução é o da varredura (puxa a imagem e escreve o log). O papel da
@@ -18,9 +20,9 @@ locals {
 }
 
 variable "leitura_de_imagem_ligada" {
-  description = "Liga a leitura de imagem dos documentos das compras (o OCR no Fargate). Nasce desligada: só liga depois que o Ramon vê o custo."
+  description = "Liga a leitura de imagem dos documentos das compras (o OCR no Fargate). Ligada em 19/12/2026 por ordem do Ramon, com o teto de 55 minutos e de 1.500 páginas por rodada."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "horario_leitura_de_imagem" {

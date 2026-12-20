@@ -558,9 +558,9 @@ def test_o_relogio_dos_documentos_roda_depois_das_compras_e_dos_pagamentos():
     assert "var.leitor_compras_ligado" in bloco
 
 
-def test_a_leitura_de_imagem_nasce_desligada_e_so_reusa_o_que_ja_existe():
+def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
     ligada = LEITURA_TF.split('variable "leitura_de_imagem_ligada"')[1].split("\n}\n")[0]
-    assert "default     = false" in ligada
+    assert "default     = true" in ligada
     agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
     assert 'var.leitura_de_imagem_ligada ? "ENABLED" : "DISABLED"' in agenda and "maximum_retry_attempts = 0" in agenda
     assert "aws_security_group.fontes.id" in agenda and "aws_ecs_cluster.carga.arn" in agenda

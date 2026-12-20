@@ -617,8 +617,8 @@ local de teste e ainda não publicado. Quem usa são o pedido da secretaria (pas
 ### 1.14 A atualização diária dos documentos e do texto das compras novas, na nuvem (19/12/2026)
 
 Critério do Ramon, 19/12/2026: "não adiante subirmos uma vez arquivos do meu mac que serão necessários de forma continuamente
-atualizada para que o sistema funcione". Escrito e testado no Mac, ainda não publicado. A leitura de imagem nasce desligada e só
-liga depois que o Ramon vê o custo.
+atualizada para que o sistema funcione". Escrito e testado no Mac, ainda não publicado. A leitura de imagem nasceu desligada e foi ligada em 19/12/2026
+por ordem do Ramon (a chave `leitura_de_imagem_ligada` do Terraform vale true), com o teto de 55 minutos e de 1.500 páginas por rodada.
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
