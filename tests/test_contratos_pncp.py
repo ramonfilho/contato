@@ -87,7 +87,7 @@ def ler_contratos(cfg: laco.Config, fonte, armazem, publicador, agora: datetime,
 
 def test_url_dos_contratos_pede_a_pagina_de_500_sem_modalidade_e_sem_uf():
     url = pncp.montar_url(pncp.ROTA_CONTRATOS, "20261204", 0, 3, uf="MG")
-    assert url.startswith("https://pncp.gov.br/api/consulta/v1/contratos?")
+    assert url.startswith("https://www.pncp.gov.br/api/consulta/v1/contratos?")
     assert urllib.parse.parse_qs(urllib.parse.urlsplit(url).query) == {
         "dataInicial": ["20261204"], "dataFinal": ["20261204"], "pagina": ["3"], "tamanhoPagina": ["500"]}
     assert CAMPO == "dataPublicacaoPncp"

@@ -432,8 +432,10 @@ def test_os_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'cron(30 3 * * ? *)' in LEITOR_TF and 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
     assert 'jsonencode({ op = "pagamentos.ler" })' in LEITOR_TF and 'cron(0 5 * * ? *)' in LEITOR_TF
     assert 'cron(15 4 * * ? *)' in LEITOR_TF and LEITOR_TF.count('jsonencode({ op = "compras.ler" })') == 2
-    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 5
-    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 5
+    # o sexto relógio (19/12/2026) é o dos documentos das compras novas, às 05:30, depois do leitor das compras
+    assert 'jsonencode({ op = "compras.documentos" })' in LEITOR_TF and 'cron(30 5 * * ? *)' in LEITOR_TF
+    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 6
+    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 6
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
 
 

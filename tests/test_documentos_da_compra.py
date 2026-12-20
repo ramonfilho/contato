@@ -564,7 +564,7 @@ def test_a_busca_de_verdade_cobre_200_404_tamanho_declarado_corpo_sem_tamanho_e_
 
 # ---------- só compra de órgão incluído é lida (19/12/2026) ----------
 
-TRANSCON = "08435854000102"   # em excecao desde a migração 0021
+TRANSCON = "08435854000102"   # em excecao desde a migração 0026
 EM_DUVIDA = "03389126000198"  # um dos três órgãos em duvida da migração 0012
 
 

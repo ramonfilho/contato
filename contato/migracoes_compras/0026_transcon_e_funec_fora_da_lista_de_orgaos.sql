@@ -1,7 +1,7 @@
 -- Migração do banco do piloto de compras (19/12/2026): a TransCon, a FUNEC e a Câmara Municipal saem da lista de órgãos da
 -- prefeitura de Contagem.
--- AVISO DE NÚMERO: escrita como 0021 porque a main vai até a 0020 (a das exigências da requisição, do aviso e das atas, PR 192). Se
--- outro ramo tomar a 0021 antes, a fila de publicação renumera (nada no conteúdo depende do número).
+-- AVISO DE NÚMERO: nasceu como 0021 e é 0026 desde 19/12/2026, o próximo livre depois da 0025 (a busca fora de Contagem, PR 197). Se
+-- Nada no conteúdo depende do número.
 -- Regra do Ramon de 19/12/2026, 16:57:13, que decide quem fica na lista: "se é dinheiro que sai da prefeitura e tem processo de compra
 -- (tipo esse: termo de referência, estudo técnico, pedido, etc.), ou seja, se alguém da secretaria de compras vai precisar fazer algum
 -- tipo de processo para que essas compras ocorram, então tem que ficar dentro. Se não, fica fora." E a ordem dele, na mesma conversa,

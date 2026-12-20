@@ -18,6 +18,14 @@ O que acontece:
    leitor tirou do arquivo (até MAXIMO_DO_TEXTO caracteres). O texto vai para texto_do_documento_da_compra, de onde a busca da tela
    o lê, e as palavras dele entram em palavra_dos_documentos (a lista que a busca usa para tolerar erro de digitação). O arquivo
    de situação final que ainda não tem o texto guardado (leitura anterior à migração) conta como pendente e é lido de novo.
+2.2- a guarda do texto (migração 0023, 19/12/2026): gravar_texto recebe também o método que tirou o texto (pdfminer, pdftotext,
+   tesseract_por_0_90_180_270...) e mede o texto com contato/qualidade_do_texto.py, o mesmo código do script do Mac (PR 194). O
+   texto só entra se for bom e, quando já existe texto bom, só se não for pior que ele (qualidade_do_texto.deve_trocar). O texto de
+   fonte quebrada, ilegível ou vazio não entra e põe o arquivo na fila da leitura de imagem (contato/fila_da_leitura_de_imagem.py), e
+   o arquivo da fila não volta para o leitor. O gravar também põe na fila o arquivo escaneado, o grande demais e o de formato não
+   lido. A medida (método, legibilidade, lixo, páginas, páginas ruins, ilegível, fonte quebrada e data) fica na própria linha de
+   texto_do_documento_da_compra. medir_textos mede os textos que ainda não têm medida, um lote por chamada, e gravar_medidas recebe
+   a medida e o método dos textos que o Mac subiu (scripts/carga_das_medidas_do_texto.py), conferidos pelo md5 do texto.
 3- contar e citacoes: só leem. A contagem mostra as compras por situação e as citações, e a lista mostra as citações de um item
    ou de um plano, com o número e a modalidade da compra (a prova dos itens 208, 125 e 549 de Contagem).
 Saída: dicionários simples, que a função do banco devolve como JSON. Do edital ficam as citações e, desde a migração 0013, o texto
@@ -31,6 +39,8 @@ import string
 from typing import Any
 
 from contato import db
+from contato import fila_da_leitura_de_imagem as fila
+from contato import qualidade_do_texto as qualidade
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
                                          SITUACOES_DO_ARQUIVO)
 
@@ -43,6 +53,20 @@ MAXIMO_DE_CITACOES_POR_ARQUIVO = 50
 MAXIMO_DO_TEXTO = 1_500_000        # caracteres: o maior edital de Contagem lido até hoje tem 1,7 milhão, e o tsvector do Postgres aguenta 1 MB
 MAXIMO_DE_PALAVRAS_NOVAS = 120_000
 COM_TEXTO = "EXISTS (SELECT 1 FROM texto_do_documento_da_compra t WHERE t.chave_compra = d.chave_compra AND t.sequencial_documento = d.sequencial_documento)"
+NA_FILA = ("EXISTS (SELECT 1 FROM leitura_de_imagem_do_documento f WHERE f.chave_compra = d.chave_compra "
+           "AND f.sequencial_documento = d.sequencial_documento)")
+COM_TEXTO_OU_NA_FILA = f"({COM_TEXTO} OR {NA_FILA})"   # o arquivo que o leitor não precisa ler de novo
+METODO = re.compile(r"^[a-z0-9_+]{1,60}$")
+MD5 = re.compile(r"^[0-9a-f]{32}$")
+MAXIMO_DE_MEDIDAS = 500
+METODO_DO_LEITOR = "pdfminer"     # o método da função dos leitores. Os outros (OCR, pdftotext) vêm da leitura de imagem ou do Mac
+MOTIVOS_DE_TEXTO = ("fonte_quebrada", "ilegivel", "vazio")   # os motivos da fila que um texto bom de qualquer método resolve
+LIMITE_DA_MEDIDA = 50
+MAXIMO_DA_MEDIDA = 200
+# 2 milhões de caracteres por chamada: a medida faz 5,7 milhões por segundo no Mac (55 milhões em 9,7 s, 19/12/2026). A função do banco
+# tem 256 MB, uns 15% de um vCPU, e a hipótese é ela ser 15 a 20 vezes mais lenta: uns 6 s, dentro dos 30 s dela.
+CARACTERES_POR_MEDIDA = 2_000_000
+SITUACOES_PARA_A_FILA = (ESCANEADO, GRANDE_DEMAIS, FORMATO_NAO_LIDO)
 SITUACOES_DA_COMPRA = ("citou", "nao_citou", "escaneado", "sem_arquivo", "nao_lido", "erro", "pendente")
 
 
@@ -66,7 +90,7 @@ _PRECISA_DE_LEITURA = (
     "(l.chave_compra IS NULL OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em "
     "OR (l.situacao IN ('pendente', 'erro') AND (l.lista_motivo IS NULL OR l.lista_lida_em <= %s)) "
     "OR EXISTS (SELECT 1 FROM documento_da_compra d WHERE d.chave_compra = c.chave_origem AND d.situacao IN ('citou', 'nao_citou') AND NOT "
-    "EXISTS (SELECT 1 FROM texto_do_documento_da_compra t WHERE t.chave_compra = d.chave_compra AND t.sequencial_documento = d.sequencial_documento)))")
+    + COM_TEXTO_OU_NA_FILA + "))")
 
 
 # A compra só é lida quando o órgão dela está 'incluido' na lista do cliente (19/12/2026).
@@ -78,24 +102,24 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
     linhas = con.execute(
         "SELECT c.chave_origem, c.cnpj_orgao, c.atualizada_no_portal_em FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
-        "WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + " "
+        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + " "
         "ORDER BY c.chave_origem LIMIT %s", (cnpj, cnpj, corte, limite)).fetchall()
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
     for d in con.execute(
             "SELECT d.chave_compra, d.sequencial_documento, d.situacao FROM documento_da_compra d WHERE d.chave_compra = ANY(%s) "
-            f"AND d.situacao <> %s AND (d.situacao NOT IN ('citou', 'nao_citou') OR {COM_TEXTO}) "
+            f"AND d.situacao <> %s AND (d.situacao NOT IN ('citou', 'nao_citou') OR {COM_TEXTO_OU_NA_FILA}) "
             "ORDER BY d.chave_compra, d.sequencial_documento", (chaves, FALHOU)).fetchall():
         lidos[d["chave_compra"]].append({"sequencial_documento": int(d["sequencial_documento"]), "situacao": d["situacao"]})
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
-        "ON l.chave_compra = c.chave_origem WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND "
+        "ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND "
         + _PRECISA_DE_LEITURA, (cnpj, cnpj, corte)).fetchone()["n"]
     puladas = con.execute(
         "SELECT COALESCE(o.situacao, 'fora_da_tabela') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
         "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
-        "WHERE (%s::text IS NULL OR c.cnpj_orgao = %s) AND NOT " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + " "
+        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND NOT " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + " "
         "GROUP BY 1 ORDER BY 1", (cnpj, cnpj, corte)).fetchall()
     return {"total_pendentes": int(total), "puladas_fora_da_lista": {l["situacao"]: int(l["n"]) for l in puladas}, "compras": [
         {"chave_compra": l["chave_origem"], "atualizada_no_portal_em": l["atualizada_no_portal_em"], "arquivos_lidos": lidos[l["chave_origem"]]}
@@ -164,8 +188,14 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         limpos.append({**a, "referencias": referencias})
     agora = db.agora_iso()
     with db.escrever(con):
-        if con.execute("SELECT 1 FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone() is None:
+        compra = con.execute(
+            "SELECT coalesce(esfera_por_extenso(o.esfera), c.esfera) AS esfera FROM compra_publicada_do_orgao c LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
+            "WHERE c.chave_origem = %s", (chave_compra,)).fetchone()
+        if compra is None:
             raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
+        # a esfera do órgão da compra (migração 0024) vai em cada documento, para a base de leitura do redator separar a prefeitura dos
+        # outros órgãos. Órgão fora da lista ou sem esfera deixa a coluna nula, e a base nunca conta esse documento como de Contagem
+        esfera = compra["esfera"]
         con.execute(
             "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, "
             "lista_motivo, situacao) VALUES (%s, %s, %s, %s, %s, 'pendente') ON CONFLICT (chave_compra) DO UPDATE SET "
@@ -175,17 +205,21 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         for a in limpos:
             con.execute(
                 "INSERT INTO documento_da_compra (chave_compra, sequencial_documento, tipo_id, tipo_nome, titulo, tamanho_bytes, "
-                "impressao_digital, situacao, motivo, lido_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "impressao_digital, situacao, motivo, lido_em, esfera) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET tipo_id = EXCLUDED.tipo_id, tipo_nome = EXCLUDED.tipo_nome, "
                 "titulo = EXCLUDED.titulo, tamanho_bytes = EXCLUDED.tamanho_bytes, impressao_digital = EXCLUDED.impressao_digital, "
-                "situacao = EXCLUDED.situacao, motivo = EXCLUDED.motivo, lido_em = EXCLUDED.lido_em",
+                "situacao = EXCLUDED.situacao, motivo = EXCLUDED.motivo, lido_em = EXCLUDED.lido_em, esfera = EXCLUDED.esfera",
                 (chave_compra, a["sequencial_documento"], _inteiro_ou_nulo(a.get("tipo_id")), _texto(a.get("tipo_nome"), 80),
                  _texto(a.get("titulo"), MAXIMO_DO_TITULO), _inteiro_ou_nulo(a.get("tamanho_bytes")),
-                 _texto(a.get("impressao_digital"), 64), a["situacao"], _texto(a.get("motivo"), MAXIMO_DO_MOTIVO), agora))
+                 _texto(a.get("impressao_digital"), 64), a["situacao"], _texto(a.get("motivo"), MAXIMO_DO_MOTIVO), agora, esfera))
             # o papel da função do banco não apaga linha (só SELECT, INSERT e UPDATE): a releitura marca todas as citações do arquivo
             # como não vigentes e as que ela acha de novo voltam a valer, pela mesma chave
             con.execute("UPDATE referencia_ao_plano_na_compra SET vigente = FALSE WHERE chave_compra = %s AND sequencial_documento = %s",
                         (chave_compra, a["sequencial_documento"]))
+            if a["situacao"] in SITUACOES_PARA_A_FILA and con.execute(
+                    "SELECT 1 FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
+                    (chave_compra, a["sequencial_documento"])).fetchone() is None:
+                fila.enfileirar(con, chave_compra, a["sequencial_documento"], a["situacao"])
             for ordem, r in enumerate(a["referencias"], 1):
                 con.execute(
                     "INSERT INTO referencia_ao_plano_na_compra (chave_compra, sequencial_documento, ordem, id_pca, ano_do_plano, itens, "
@@ -202,39 +236,176 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
     return {"chave_compra": chave_compra, "situacao": situacao, "arquivos_gravados": len(limpos)}
 
 
-def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str) -> dict:
-    """Guarda o texto de um arquivo que o `gravar` já registrou, para a busca da tela. Repetir atualiza a mesma linha."""
+COLUNAS_DA_MEDIDA = ("legibilidade", "lixo", "paginas", "paginas_ruins", "ilegivel", "fonte_quebrada")
+
+
+def texto_guardado(texto: str) -> str:
+    """O texto como o banco o guarda: sem o caractere nulo (o Postgres não aceita) e cortado em MAXIMO_DO_TEXTO. A carga das medidas
+    do Mac usa esta mesma função para calcular o md5 que confere se o texto do arquivo é o que está no banco."""
+    return texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
+
+
+def _valores_da_medida(n: qualidade.Nota) -> tuple:
+    return (n.legibilidade, n.lixo, n.paginas, n.paginas_ruins, n.ilegivel, n.fonte_quebrada)
+
+
+def _gravar_medida(con: db.Conexao, chave_compra: str, sequencial_documento: int, metodo: str | None, n: qualidade.Nota) -> None:
+    """A medida na linha do texto. O método nulo não apaga o que já estava (a medida refeita não sabe de onde o texto veio)."""
+    con.execute(
+        "UPDATE texto_do_documento_da_compra SET metodo = COALESCE(%s, metodo), legibilidade = %s, lixo = %s, paginas = %s, "
+        "paginas_ruins = %s, ilegivel = %s, fonte_quebrada = %s, medido_em = %s WHERE chave_compra = %s AND sequencial_documento = %s",
+        (metodo, *_valores_da_medida(n), db.agora_iso(), chave_compra, sequencial_documento))
+
+
+def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str, metodo: str | None = None) -> dict:
+    """Guarda o texto de um arquivo que o `gravar` já registrou, para a busca da tela, se ele passar pela guarda (qualidade_do_texto).
+
+    O texto que não é bom não entra e põe o arquivo na fila da leitura de imagem, quando o banco ainda não tem texto bom dele. O texto
+    bom que é pior que o guardado também não entra. Repetir com o mesmo texto não regrava. A resposta diz se gravou e por quê."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
     if isinstance(sequencial_documento, bool) or not isinstance(sequencial_documento, int):
         raise EntradaInvalida("sequencial_documento tem de ser um inteiro")
     if not isinstance(texto, str):
         raise EntradaInvalida("texto tem de ser um texto")
+    if metodo is not None and (not isinstance(metodo, str) or not METODO.match(metodo)):
+        raise EntradaInvalida("metodo tem de ser um nome curto em minusculas (pdfminer, pdftotext, tesseract_por)")
     limpo = texto.replace("\x00", "")
     if not limpo.strip():
         raise EntradaInvalida("o arquivo nao tem texto para guardar")
-    guardado = limpo[:MAXIMO_DO_TEXTO]
-    palavras = sorted(set(re.findall(r"[a-z]{4,40}", guardado.translate(_DOBRA))))[:MAXIMO_DE_PALAVRAS_NOVAS]
+    guardado = texto_guardado(texto)
+    n = qualidade.nota(guardado)
+    resposta = {"chave_compra": chave_compra, "sequencial_documento": sequencial_documento, "gravado": False, "metodo": metodo,
+                **{k: v for k, v in n.como_dicionario().items() if k != "caracteres"}, "caracteres": len(guardado),
+                "truncado": len(limpo) > len(guardado), "palavras": 0, "na_fila": False}
     with db.escrever(con):
         if con.execute("SELECT 1 FROM documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
                        (chave_compra, sequencial_documento)).fetchone() is None:
             raise EntradaInvalida("o arquivo nao esta em documento_da_compra: grave a compra antes do texto")
+        antigo = con.execute("SELECT texto FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
+                             (chave_compra, sequencial_documento)).fetchone()
+        antigo = antigo["texto"] if antigo else None
+        trocar, por_que = qualidade.deve_trocar(antigo, guardado)
+        resposta["motivo_da_guarda"] = por_que
+        if not trocar:
+            if antigo == guardado:   # a mesma leitura de novo: não regrava o texto, só deixa a medida com o método
+                _gravar_medida(con, chave_compra, sequencial_documento, metodo, n)
+            if not n.bom and (antigo is None or antigo == guardado or not qualidade.nota(antigo).bom):
+                fila.enfileirar(con, chave_compra, sequencial_documento, n.motivo)
+                resposta["na_fila"] = True
+            return resposta
+        palavras = sorted(set(re.findall(r"[a-z]{4,40}", guardado.translate(_DOBRA))))[:MAXIMO_DE_PALAVRAS_NOVAS]
+        agora = db.agora_iso()
+        # o texto novo leva a medida e o método dele, mesmo nulo: o método do texto antigo não vale para o novo
         con.execute(
-            "INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, truncado, gravado_em) "
-            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET texto = EXCLUDED.texto, "
-            "caracteres = EXCLUDED.caracteres, truncado = EXCLUDED.truncado, gravado_em = EXCLUDED.gravado_em",
-            (chave_compra, sequencial_documento, guardado, len(limpo), len(limpo) > len(guardado), db.agora_iso()))
+            "INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, truncado, gravado_em, metodo, "
+            "legibilidade, lixo, paginas, paginas_ruins, ilegivel, fonte_quebrada, medido_em) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET "
+            "texto = EXCLUDED.texto, caracteres = EXCLUDED.caracteres, truncado = EXCLUDED.truncado, gravado_em = EXCLUDED.gravado_em, "
+            "metodo = EXCLUDED.metodo, legibilidade = EXCLUDED.legibilidade, lixo = EXCLUDED.lixo, paginas = EXCLUDED.paginas, "
+            "paginas_ruins = EXCLUDED.paginas_ruins, ilegivel = EXCLUDED.ilegivel, fonte_quebrada = EXCLUDED.fonte_quebrada, "
+            "medido_em = EXCLUDED.medido_em",
+            (chave_compra, sequencial_documento, guardado, len(limpo), len(limpo) > len(guardado), agora, metodo, *_valores_da_medida(n),
+             agora))
         con.execute("INSERT INTO palavra_dos_documentos (palavra) SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING", (palavras,))
-    return {"chave_compra": chave_compra, "sequencial_documento": sequencial_documento, "caracteres": len(guardado),
-            "truncado": len(limpo) > len(guardado), "palavras": len(palavras)}
+        # o texto bom resolve a fila quando o problema era o texto, ou quando veio de outro método que não o do leitor (o OCR da
+        # leitura de imagem ou o texto do Mac). O escaneado que a pdfminer leu só pela capa continua esperando o OCR.
+        con.execute(
+            "UPDATE leitura_de_imagem_do_documento SET situacao = 'lido', metodo = %s, legibilidade = %s, "
+            "resultado = 'texto bom gravado' WHERE chave_compra = %s AND sequencial_documento = %s "
+            "AND situacao IN ('esperando', 'falhou') AND (motivo = ANY(%s) OR %s::text IS DISTINCT FROM %s)",
+            (metodo, n.legibilidade, chave_compra, sequencial_documento, list(MOTIVOS_DE_TEXTO), metodo, METODO_DO_LEITOR))
+    resposta.update(gravado=True, palavras=len(palavras))
+    return resposta
+
+
+def medir_textos(con: db.Conexao, limite: int = LIMITE_DA_MEDIDA) -> dict:
+    """Mede os textos guardados que ainda não têm medida (os de antes da migração 0023) e põe na fila os que não são bons.
+
+    Um lote por chamada, até `limite` textos e CARACTERES_POR_MEDIDA caracteres, para caber nos 30 s da função do banco. Repetir não
+    refaz: o texto medido sai da conta. O método fica como estava (nulo, quando ninguém o mandou)."""
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= MAXIMO_DA_MEDIDA:
+        raise EntradaInvalida(f"limite tem de ser um inteiro de 1 a {MAXIMO_DA_MEDIDA}")
+    sem_medida = "FROM texto_do_documento_da_compra t WHERE t.medido_em IS NULL"
+    chaves = con.execute("SELECT t.chave_compra, t.sequencial_documento, length(t.texto) AS tamanho " + sem_medida +
+                         " ORDER BY t.chave_compra, t.sequencial_documento LIMIT %s", (limite,)).fetchall()
+    medidos, enfileirados, ruins, lidos = 0, 0, 0, 0
+    with db.escrever(con):
+        for k in chaves:
+            if medidos and lidos + int(k["tamanho"]) > CARACTERES_POR_MEDIDA:
+                break
+            texto = con.execute("SELECT texto FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
+                                (k["chave_compra"], k["sequencial_documento"])).fetchone()["texto"]
+            lidos += len(texto)
+            n = qualidade.nota(texto)
+            _gravar_medida(con, k["chave_compra"], int(k["sequencial_documento"]), None, n)
+            medidos += 1
+            if not n.bom:
+                ruins += 1
+                enfileirados += fila.enfileirar(con, k["chave_compra"], int(k["sequencial_documento"]), n.motivo)
+    faltam = con.execute("SELECT count(*) AS n " + sem_medida).fetchone()["n"]
+    return {"medidos": medidos, "ruins": ruins, "enfileirados": enfileirados, "caracteres_lidos": lidos, "faltam": int(faltam)}
+
+
+def _numero(valor: Any, minimo: float, maximo: float) -> float:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not minimo <= valor <= maximo:
+        raise EntradaInvalida(f"medida fora da faixa de {minimo} a {maximo}")
+    return float(valor)
+
+
+def gravar_medidas(con: db.Conexao, *, medidas: list[dict]) -> dict:
+    """Grava a medida e o método dos textos que o Mac subiu, sem mandar o texto de novo (scripts/carga_das_medidas_do_texto.py).
+
+    Cada item traz chave_compra, sequencial_documento, metodo, md5 (do texto como o banco o guarda, por texto_guardado) e a medida que
+    qualidade_do_texto.nota deu a esse texto. A medida só entra quando o md5 do texto do banco é o mesmo: assim ela vale para o texto
+    que está lá, e o mesmo código mediu os dois. Texto diferente ou ausente fica de fora e volta na resposta. Repetir só regrava a
+    mesma medida. O texto medido como não bom entra na fila da leitura de imagem."""
+    if not isinstance(medidas, list) or not 1 <= len(medidas) <= MAXIMO_DE_MEDIDAS:
+        raise EntradaInvalida(f"medidas tem de ser uma lista de 1 a {MAXIMO_DE_MEDIDAS}")
+    limpas = []
+    for m in medidas:
+        if not isinstance(m, dict) or not isinstance(m.get("chave_compra"), str) or not m["chave_compra"] \
+                or isinstance(m.get("sequencial_documento"), bool) or not isinstance(m.get("sequencial_documento"), int):
+            raise EntradaInvalida("toda medida traz chave_compra (texto) e sequencial_documento (inteiro)")
+        if not isinstance(m.get("md5"), str) or not MD5.match(m["md5"]):
+            raise EntradaInvalida("md5 tem de ter 32 caracteres hexadecimais em minúscula")
+        if m.get("metodo") is not None and (not isinstance(m["metodo"], str) or not METODO.match(m["metodo"])):
+            raise EntradaInvalida("metodo tem de ser um nome curto em minusculas")
+        if not all(isinstance(m.get(k), bool) for k in ("ilegivel", "fonte_quebrada")) or m.get("motivo") not in (None, *MOTIVOS_DE_TEXTO):
+            raise EntradaInvalida("ilegivel e fonte_quebrada são verdadeiro ou falso, e motivo é nulo ou um dos três da nota")
+        limpas.append((m["chave_compra"], m["sequencial_documento"], m["md5"], m.get("metodo"), m.get("motivo"),
+                       _numero(m.get("legibilidade"), 0, 1), _numero(m.get("lixo"), 0, 1),
+                       int(_numero(m.get("paginas"), 1, 100_000)), int(_numero(m.get("paginas_ruins"), 0, 100_000)),
+                       m["ilegivel"], m["fonte_quebrada"]))
+    gravadas, diferentes, ausentes, enfileirados = 0, [], [], 0
+    agora = db.agora_iso()
+    with db.escrever(con):
+        for chave, seq, md5, metodo, motivo, leg, sujeira, paginas, ruins, ilegivel, quebrada in limpas:
+            linha = con.execute("SELECT md5(texto) = %s AS igual FROM texto_do_documento_da_compra "
+                                "WHERE chave_compra = %s AND sequencial_documento = %s", (md5, chave, seq)).fetchone()
+            if linha is None:
+                ausentes.append(f"{chave}#{seq}")
+                continue
+            if not linha["igual"]:
+                diferentes.append(f"{chave}#{seq}")
+                continue
+            con.execute(
+                "UPDATE texto_do_documento_da_compra SET metodo = %s, legibilidade = %s, lixo = %s, paginas = %s, paginas_ruins = %s, "
+                "ilegivel = %s, fonte_quebrada = %s, medido_em = %s WHERE chave_compra = %s AND sequencial_documento = %s",
+                (metodo, leg, sujeira, paginas, ruins, ilegivel, quebrada, agora, chave, seq))
+            gravadas += 1
+            if motivo is not None:
+                enfileirados += fila.enfileirar(con, chave, seq, motivo)
+    return {"gravadas": gravadas, "enfileirados": enfileirados, "texto_diferente": len(diferentes), "sem_texto": len(ausentes),
+            "diferentes": diferentes[:50], "ausentes": ausentes[:50]}
 
 
 def contar(con: db.Conexao) -> dict:
     """Só lê: as compras por situação (as que ainda não têm linha contam como sem_leitura), os arquivos por situação e as citações."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
-        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem GROUP BY 1 ORDER BY 1").fetchall()
-    arquivos = con.execute("SELECT situacao, COUNT(*) AS n FROM documento_da_compra GROUP BY 1 ORDER BY 1").fetchall()
+        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
+    arquivos = con.execute("SELECT d.situacao, COUNT(*) AS n FROM documento_da_compra d JOIN compra_publicada_do_orgao c ON c.chave_origem = d.chave_compra WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
     c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra WHERE vigente").fetchone()
     return {"compras": sum(int(l["n"]) for l in compras), "compras_por_situacao": {l["situacao"]: int(l["n"]) for l in compras},
             "arquivos_por_situacao": {l["situacao"]: int(l["n"]) for l in arquivos},
