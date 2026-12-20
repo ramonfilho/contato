@@ -2,6 +2,7 @@
 plano do Terraform e conferência da primeira rodada do leitor depois dela. O gh e o aws são um objeto de mentira que
 responde a cada comando no formato real (copiado da publicação da PR 60, em 09/12/2026). Nenhum teste usa rede."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -357,7 +358,38 @@ def test_prazo_da_publicacao_estourado():
     mundo = Mundo(rodadas=[rodadas_gh("in_progress")])
     assert mundo.roda_o_programa("--teto-publicacao", "100") == publica.FALHOU
     assert "A publicação passou de 100 s sem terminar." in mundo.texto
+    assert "nada foi cancelado nem solto" in mundo.texto
     assert LINK in mundo.texto
+
+
+def test_o_teto_da_espera_cobre_o_limite_do_trabalho_da_publicacao_com_folga():
+    """O workflow mata o trabalho no timeout-minutes, e o comando tem de esperar mais que isso. Lê os dois do disco."""
+    yml = (publica.RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    minutos = int(re.search(r"^  publica:\n(?:(?!^  \S).*\n)*?    timeout-minutes: (\d+)", yml, re.MULTILINE).group(1))
+    assert publica.teto_da_publicacao() == minutos * 60 + publica.FOLGA_DA_PUBLICACAO_S
+    assert publica.teto_da_publicacao() >= minutos * 60 + 300
+    tf = (publica.RAIZ / "carga_mapa" / "terraform" / "migracao.tf").read_text(encoding="utf-8")
+    limite_da_funcao = int(re.search(r"^  timeout = (\d+)", tf, re.MULTILINE).group(1))
+    assert minutos * 60 >= limite_da_funcao + 600  # a migração mais o resto da publicação (10 a 15 min)
+
+
+def test_sem_arquivo_ou_sem_o_numero_o_teto_e_o_de_45_minutos_mais_folga(tmp_path):
+    assert publica.teto_da_publicacao(tmp_path / "nao_existe.yml") == 3000
+    vazio = tmp_path / "x.yml"
+    vazio.write_text("jobs:\n  outro:\n    timeout-minutes: 5\n", encoding="utf-8")
+    assert publica.teto_da_publicacao(vazio) == 3000
+
+
+def test_o_padrao_do_comando_usa_o_teto_do_workflow(monkeypatch):
+    visto = {}
+
+    def espera(commit, repo, teto, *args, **kwargs):
+        visto["teto"] = teto
+        raise publica.Falha("para aqui")
+
+    monkeypatch.setattr(publica, "espera_publicacao", espera)
+    Mundo(rodadas=[rodadas_gh("in_progress")]).roda_o_programa()
+    assert visto["teto"] == publica.teto_da_publicacao() >= 3000
 
 
 def test_nenhuma_rodada_de_publicacao_no_prazo():

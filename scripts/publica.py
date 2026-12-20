@@ -47,7 +47,7 @@ O programa nunca imprime senha, variável de ambiente nem endereço de banco. Da
 contagens, e o texto de erro passa por sem_segredo antes de sair.
 
 Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
-          [--teto-ci 1800] [--teto-publicacao 900] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
+          [--teto-ci 1800] [--teto-publicacao <do workflow>] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
           [--sem-porteiro] [--teto-porteiro 900] [--espera-o-leitor]
 """
 import argparse
@@ -89,6 +89,27 @@ FILTRO = '?"START RequestId" ?"REPORT RequestId" ?"laco" ?"timed out"'
 ESPERA_CI = Path(__file__).resolve().parent / "espera_ci.py"
 # A cópia do repositório onde o programa mora: é no git dela que o caminho_do_leitor lê os módulos do commit.
 RAIZ = Path(__file__).resolve().parent.parent
+WORKFLOW_ARQUIVO = RAIZ / ".github" / "workflows" / WORKFLOW
+FOLGA_DA_PUBLICACAO_S = 300
+TETO_DA_PUBLICACAO_SEM_ARQUIVO_S = 45 * 60 + FOLGA_DA_PUBLICACAO_S
+_TIMEOUT_DO_TRABALHO = re.compile(r"^  publica:\n(?:(?!^  \S).*\n)*?    timeout-minutes: (\d+)", re.MULTILINE)
+
+
+def teto_da_publicacao(arquivo=None):
+    """Quantos segundos o comando espera a rodada da publicação: o timeout-minutes do trabalho `publica` do workflow mais
+    5 minutos de folga. Em 20/12/2026 o limite do trabalho foi de 30 para 45 minutos, e o teto fixo de 900 s fazia o
+    comando desistir de esperar com a publicação ainda correndo. Ler o número do workflow amarra os dois: o GitHub mata
+    o trabalho no timeout-minutes, então a rodada nunca passa dele, e o comando só desiste depois disso."""
+    try:
+        texto = (arquivo or WORKFLOW_ARQUIVO).read_text(encoding="utf-8")
+    except OSError:
+        return TETO_DA_PUBLICACAO_SEM_ARQUIVO_S
+    achou = _TIMEOUT_DO_TRABALHO.search(texto)
+    if not achou:
+        return TETO_DA_PUBLICACAO_SEM_ARQUIVO_S
+    return int(achou.group(1)) * 60 + FOLGA_DA_PUBLICACAO_S
+
+
 COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o padrão da variável para false em "
                  "carga_mapa/terraform/variables.tf (grava_marca, grava_contratos ou grava_publicacao).")
 
@@ -199,7 +220,8 @@ def espera_publicacao(commit, repo, teto, intervalo, roda, agora, dorme, escreve
                 return rodada
         if agora() - inicio >= teto:
             if avisou:
-                raise Falha(f"A publicação passou de {int(teto)} s sem terminar.")
+                raise Falha(f"A publicação passou de {int(teto)} s sem terminar. O comando só parou de esperar: a rodada "
+                            "continua no GitHub e nada foi cancelado nem solto.")
             raise Falha(f"Nenhuma rodada de publicação apareceu para o commit {commit[:7]} em {int(teto)} s. O workflow "
                         "não publica o commit que só muda documento (.md), docs/ ou tests/.")
         dorme(intervalo)
@@ -411,7 +433,8 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("--perfil", default=PERFIL_PADRAO)
     p.add_argument("--regiao", default="us-east-1")
     p.add_argument("--teto-ci", type=float, default=1800)
-    p.add_argument("--teto-publicacao", type=float, default=900)
+    p.add_argument("--teto-publicacao", type=float, default=None,
+                   help="segundos de espera da publicação (padrão: o timeout-minutes do workflow mais 300 s)")
     p.add_argument("--teto-rodada", type=float, default=1800)
     p.add_argument("--intervalo", type=float, default=20)
     p.add_argument("--destruicoes-esperadas", type=int, default=0)
@@ -421,6 +444,8 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("--espera-o-leitor", action="store_true",
                    help="espera a rodada do leitor mesmo na PR que não entra no caminho dele")
     a = p.parse_args(argv)
+    if a.teto_publicacao is None:
+        a.teto_publicacao = teto_da_publicacao()
     escreve = escreve or (lambda s: print(s, flush=True))
     link = None
     comeco, tempos, fez_o_merge = agora(), {"ci": 0.0, "porteiro": 0.0}, False
