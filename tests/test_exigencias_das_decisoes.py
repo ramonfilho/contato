@@ -3,6 +3,7 @@ tribunal e por causa, o trecho de cada uma, a carga ao lado da lista da lei e do
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 
 import psycopg
@@ -14,37 +15,68 @@ from contato.lambdas import compras_banco
 
 DECISOES = gerador.ler_decisoes()
 EXIGENCIAS = lista.carregar_decisoes()
-POR_TRIBUNAL = {"TCE-MG": 165, "TCU": 42}
+POR_TRIBUNAL = {"TCE-MG": 148, "TCU": 42}
 POR_CAUSA = {
-    "julgamento_habilitacao_desclassificacao": 27, "contrato_alteracao_execucao": 24, "planejamento_termo_de_referencia": 21,
-    "restricao_de_competitividade_generica": 20, "qualificacao_tecnica": 17, "contratacao_direta_sem_requisito": 15,
-    "pesquisa_de_precos_e_orcamento": 13, "registro_de_precos_inadequado": 10, "parcelamento_do_objeto": 9,
-    "modalidade_ou_criterio_de_julgamento": 8, "publicidade_e_prazos": 8, "direcionamento_ou_fraude": 7,
-    "documentos_de_habilitacao": 7, "pagamento_ordem_cronologica": 6, "marca_amostra_exigencia": 5,
-    "descumprimento_de_determinacao": 5, "qualificacao_economica": 3, "fracionamento_de_despesa": 1, "restricao_geografica": 1,
+    "julgamento_habilitacao_desclassificacao": 26, "contrato_alteracao_execucao": 22, "planejamento_termo_de_referencia": 21,
+    "restricao_de_competitividade_generica": 18, "qualificacao_tecnica": 15, "contratacao_direta_sem_requisito": 14,
+    "pesquisa_de_precos_e_orcamento": 12, "registro_de_precos_inadequado": 11, "publicidade_e_prazos": 9,
+    "parcelamento_do_objeto": 9, "documentos_de_habilitacao": 7, "direcionamento_ou_fraude": 6,
+    "modalidade_ou_criterio_de_julgamento": 6, "marca_amostra_exigencia": 5, "pagamento_ordem_cronologica": 5,
+    "qualificacao_economica": 2, "restricao_geografica": 1, "fracionamento_de_despesa": 1,
 }
+FORA = gerador.ler_decisoes(gerador.FORA)
+MOTIVOS_DA_SAIDA = {"vaga sem trecho melhor", "processual", "cópia", "errada sem conserto"}
+SEPARADOR = " (...) "
+TERMOS_DE_MODALIDADE = ("pregão eletrônico", "pregão presencial", "tomada de preços", "registro de preço", "credenciamento",
+                        "dispensa", "inexigibilidade", "técnica e preço", "concorrência")
 
 
 def test_o_gerador_reproduz_o_arquivo_do_repositorio_byte_a_byte():
     assert gerador.em_jsonl(gerador.montar(DECISOES)) == lista.DECISOES_PADRAO.read_text(encoding="utf-8")
 
 
-def test_207_exigencias_165_do_tce_mg_e_42_do_tcu():
-    assert len(EXIGENCIAS) == 207
+def test_uma_exigencia_por_decisao_da_entrada_e_a_contagem_por_tribunal_bate():
+    assert len(EXIGENCIAS) == len(DECISOES) == sum(POR_TRIBUNAL.values())
     assert dict(Counter(e["tribunal"] for e in EXIGENCIAS)) == POR_TRIBUNAL
     assert dict(Counter(d["tribunal"] for d in DECISOES)) == POR_TRIBUNAL
 
 
-def test_a_contagem_por_causa_bate_com_a_do_levantamento():
-    assert sum(POR_CAUSA.values()) == 207
+def test_a_contagem_por_causa_bate_com_a_da_entrada():
+    assert sum(POR_CAUSA.values()) == len(EXIGENCIAS)
     assert dict(Counter(d["causa_id"] for d in DECISOES)) == POR_CAUSA
-    assert set(CLASSE_DOCUMENTO) == set(POR_CAUSA)
+    assert set(POR_CAUSA) <= set(CLASSE_DOCUMENTO)
+
+
+def test_as_decisoes_que_sairam_ficam_registradas_com_o_motivo_e_nao_viram_exigencia():
+    saidas = {(f["tribunal"], f["numero"], f["chave"]) for f in FORA}
+    entradas = {(d["tribunal"], d["numero"], d["chave"]) for d in DECISOES}
+    assert len(FORA) == len(saidas) > 0 and {f["motivo"] for f in FORA} <= MOTIVOS_DA_SAIDA
+    assert not saidas.intersection(entradas)
+    assert {f["causa_id"] for f in FORA if f["motivo"] == "processual"} == {"descumprimento_de_determinacao"}
+    assert "descumprimento_de_determinacao" not in {d["causa_id"] for d in DECISOES}
+
+
+def test_cada_passagem_do_trecho_do_tce_mg_e_copia_literal_da_ementa():
+    for d in DECISOES:
+        if d["tribunal"] == "TCE-MG":
+            partes = d["trecho"].split(SEPARADOR)
+            assert 1 <= len(partes) <= 3 and all(p and p in d["ementa"] for p in partes), d["numero"]
+
+
+def test_nenhuma_frase_termina_dizendo_so_que_o_tribunal_apontou():
+    assert not [e["chave"] for e in EXIGENCIAS if re.search(r"tribunal (apontou|apontado)", e["exigencia"])]
+
+
+def test_a_modalidade_da_condicao_aparece_no_trecho_da_decisao():
+    sem = [e["chave"] for e in EXIGENCIAS if e["condicao"] and e["tribunal"] == "TCE-MG"
+           for termo in TERMOS_DE_MODALIDADE if termo in e["condicao"].lower() and termo not in e["trecho"].lower()]
+    assert sem == []
 
 
 def test_cada_decisao_da_entrada_foi_lida_por_pessoa_e_nenhuma_veio_de_regra():
     # a entrada só tem decisão com como_causa = leitura: o arquivo é o que a tabela devolve com so_lidas_por_pessoa
     assert all(d["causa"].strip() and d["causa_id"] for d in DECISOES)
-    assert len({(d["tribunal"], d["numero"], d["chave"]) for d in DECISOES}) == 207
+    assert len({(d["tribunal"], d["numero"], d["chave"]) for d in DECISOES}) == len(DECISOES)
     assert all(e["conferencia"] == "pessoa" for e in EXIGENCIAS)
 
 
@@ -55,14 +87,14 @@ def test_nenhuma_exigencia_fica_sem_trecho_nem_sem_link():
 
 def test_o_artigo_so_entra_quando_a_decisao_cita_e_a_lei_antiga_fica_marcada():
     citam = {d["chave"]: d["artigo"] for d in DECISOES if d["artigo"]}
-    assert len(citam) == 46
+    assert len(citam) == sum(bool(d["artigo"]) for d in DECISOES)
     for e, d in zip(EXIGENCIAS, DECISOES, strict=True):
         if d["artigo"]:
             assert e["artigo"].startswith(d["artigo"].strip())
             assert ("lei antiga" in e["artigo"]) == ("8.666" in d["artigo"])
         else:
             assert e["artigo"] == "não citado"
-    assert sum("lei antiga" in e["artigo"] for e in EXIGENCIAS) == 10
+    assert sum("lei antiga" in e["artigo"] for e in EXIGENCIAS) == sum("8.666" in d["artigo"] for d in DECISOES)
 
 
 def test_quando_se_aplica_sempre_so_sem_condicao():
@@ -99,14 +131,14 @@ def _gravar_as_duas(con):
     return da_lei, das_decisoes
 
 
-def test_as_duas_listas_juntas_ficam_com_444_mais_207_e_uma_nao_retira_a_outra(con):
+def test_as_duas_listas_juntas_ficam_com_444_mais_as_das_decisoes_e_uma_nao_retira_a_outra(con):
     da_lei, das_decisoes = _gravar_as_duas(con)
     assert da_lei == {"exigencias": 444, "novas": 444, "mudadas": 0, "retiradas": 0}
-    assert das_decisoes == {"exigencias": 207, "novas": 207, "mudadas": 0, "retiradas": 0}
+    assert das_decisoes == {"exigencias": len(EXIGENCIAS), "novas": len(EXIGENCIAS), "mudadas": 0, "retiradas": 0}
     ativas = con.execute("SELECT norma, count(*) AS n FROM exigencia_do_documento_da_compra WHERE retirada_em IS NULL "
                          "GROUP BY norma").fetchall()
-    assert {a["norma"]: a["n"] for a in ativas}["decisao_tce_mg"] == 165
-    assert {a["norma"]: a["n"] for a in ativas}["decisao_tcu"] == 42
+    assert {a["norma"]: a["n"] for a in ativas}["decisao_tce_mg"] == POR_TRIBUNAL["TCE-MG"]
+    assert {a["norma"]: a["n"] for a in ativas}["decisao_tcu"] == POR_TRIBUNAL["TCU"]
     assert sum(a["n"] for a in ativas if a["norma"] in ("lei", "decreto")) == 444
     # carregar de novo, em qualquer ordem, não muda nem retira nada
     assert lista.gravar(con, EXIGENCIAS, lista.CAMPOS_DECISAO, lista.NORMAS_DAS_DECISOES)["retiradas"] == 0

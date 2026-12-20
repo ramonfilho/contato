@@ -2,10 +2,10 @@
 
 Para que serve: dizer, em uma frase por decisão, o erro que o tribunal apontou e que o documento da compra precisa evitar. Quem usa
 é a conferência dos documentos (item 6.1), que mostra o erro com a decisão que o apontou, ao lado das exigências da lei e dos decretos.
-Entrada: analises/dados/exigencias_das_decisoes/decisoes_lidas_por_pessoa.jsonl, as 207 decisões (165 do TCE-MG e 42 do TCU) cuja
-causa uma pessoa leu, tiradas da tabela decisao_do_tribunal (item 0.1.8). A decisão que teve a causa dada por regra fica de fora.
+Entrada: analises/dados/exigencias_das_decisoes/decisoes_lidas_por_pessoa.jsonl, as decisões do TCE-MG e do TCU cuja
+causa uma pessoa leu e que viraram exigência (as que saíram estão em decisoes_fora_da_lista.jsonl, com o motivo), tiradas da tabela decisao_do_tribunal (item 0.1.8). A decisão que teve a causa dada por regra fica de fora.
 As frases e o documento de cada causa estão em contato/frases_das_decisoes.py, escolhidos à mão.
-O que acontece: monta uma linha por decisão com o trecho literal da ementa ou do enunciado, o link da decisão e o tribunal. O artigo só
+O que acontece: monta uma linha por decisão com o trecho literal da ementa ou do enunciado (até três passagens, separadas por "(...)", cada uma copiada da ementa), o link da decisão e o tribunal. O artigo só
 entra quando a decisão o cita, copiado como ela cita, e o que é da Lei 8.666/1993 sai marcado como lei antiga.
 Saída: contato/dados/exigencias_das_decisoes.jsonl, que o carregador (contato/exigencias_da_compra.py) grava no banco.
 Como se prova: tests/test_exigencias_das_decisoes.py regera o arquivo e compara byte a byte, e confere as contagens por tribunal e por causa.
@@ -20,9 +20,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from contato.frases_das_decisoes import CLASSE_DOCUMENTO, FRASES
+from contato.frases_das_decisoes import CLASSE_DOCUMENTO, DOCUMENTO_DA_DECISAO, FRASES
 
 DECISOES = Path(__file__).parent.parent / "analises" / "dados" / "exigencias_das_decisoes" / "decisoes_lidas_por_pessoa.jsonl"
+FORA = DECISOES.parent / "decisoes_fora_da_lista.jsonl"
 LISTA = Path(__file__).parent / "dados" / "exigencias_das_decisoes.jsonl"
 NAO_CITADO = "não citado"
 _NORMA = {"TCE-MG": "decisao_tce_mg", "TCU": "decisao_tcu"}
@@ -62,7 +63,7 @@ def montar(decisoes: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         prefixo = "decisao-tce-mg-" if d["tribunal"] == "TCE-MG" else "decisao-tcu-"
         chave = f"{prefixo}{numero}-{d['chave']}" if d["tribunal"] == "TCE-MG" else f"{prefixo}{numero}-{ano}-{d['chave']}"
         lista.append({
-            "chave": chave, "documento": CLASSE_DOCUMENTO[d["causa_id"]], "exigencia": frase, "norma": _NORMA[d["tribunal"]],
+            "chave": chave, "documento": DOCUMENTO_DA_DECISAO.get(chave_frase, CLASSE_DOCUMENTO[d["causa_id"]]), "exigencia": frase, "norma": _NORMA[d["tribunal"]],
             "numero": numero, "ano": ano, "artigo": _artigo(d["artigo"]), "dispositivo": _DISPOSITIVO[d["tribunal"]],
             "trecho": d["trecho"], "trecho_do_comando": None, "quando_se_aplica": quando,
             "condicao": None if quando == "sempre" else condicao, "conferencia": "pessoa", "link": d["link"],
