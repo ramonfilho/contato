@@ -1,7 +1,7 @@
 -- Migração do banco do piloto de compras (20/12/2026): os 7 cadastros de órgão do Estado e da União saem da lista de órgãos da
 -- prefeitura de Contagem, e a tabela passa a guardar quais classificações esperam a confirmação do setor no dia da implantação.
--- NÚMERO: 0031 desde 20/12/2026, o próximo livre da main depois da 0029 (PR 217) e da 0030 (PR 216). Outra PR aberta com o mesmo
--- número é renumerada na publicação, e nada no conteúdo depende do número.
+-- NÚMERO: 0033 desde 20/12/2026 (nasceu como 0031). A 0031 é a do modelo de documento e a 0032 a do cadastro de usuários, as duas já
+-- na main, e nada no conteúdo depende do número.
 -- As decisões do Ramon de 20/12/2026, literais:
 -- Decisão 29: "2.6.4- Decisão 29: Mantém eles fora, categorizados assim, mas com a confirmação pendente no dia da implantação, assim
 -- como os que ficamos em dúvida." e "Decisão 29: mesma coisa: sai, e fica em lista pendente."

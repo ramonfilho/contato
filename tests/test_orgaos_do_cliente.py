@@ -21,9 +21,9 @@ CAMARA = "18561209000190"      # a Câmara: entrou pela semente (critério de 18
 IPREVICON = "66108837000167"
 TRANSCON = "08435854000102"    # sai da lista em 19/12/2026 (migração 0026): processo com setor de licitações próprio
 FUNEC = "16694465000120"       # idem, a Fundação de Ensino de Contagem
-PMMG = "16695025000197"        # a Polícia Militar, um dos 7 do Estado e da União que saem em 20/12/2026 (migração 0031)
+PMMG = "16695025000197"        # a Polícia Militar, um dos 7 do Estado e da União que saem em 20/12/2026 (migração 0033)
 CEASA = "17504325000104"       # outro dos 7, com o motivo da 0012 que pede conferência
-# Os 7 cadastros do Estado e da União que a migração 0012 incluiu e a 0031 tira da lista (Decisão 29 do Ramon, 20/12/2026).
+# Os 7 cadastros do Estado e da União que a migração 0012 incluiu e a 0033 tira da lista (Decisão 29 do Ramon, 20/12/2026).
 DO_ESTADO_E_DA_UNIAO = (PMMG, "16907746000113", CEASA, "05487631000109", "00394494010441", "00394494011928", "00394494011090")
 EM_DUVIDA = ("03389126000198", "17322264000164", "65179400000151")  # CBMMG, IMEQ e IMA, em dúvida desde a migração 0012
 
@@ -89,7 +89,7 @@ def ler(pedir, portal=None, cliente_do_banco=None):
 def test_a_semente_traz_os_25_orgaos_incluidos_e_as_excecoes_com_motivo(con, pedir):
     r = pedir("orgaos_do_cliente.listar", {})
     assert len(r["cnpjs"]) == 28 and CNPJ in r["cnpjs"] and CAMARA not in r["cnpjs"] and IPREVICON in r["cnpjs"]
-    # TransCon, FUNEC e Câmara (migração 0026) e os 7 do Estado e da União (migração 0031). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
+    # TransCon, FUNEC e Câmara (migração 0026) e os 7 do Estado e da União (migração 0033). CBMMG, IMEQ e IMA, sem prova (migracao 0012)
     assert r["excecoes"] == 10 and r["em_duvida"] == 3
     linhas = con.execute("SELECT cnpj, motivo, origem, decidido_em FROM orgao_do_cliente").fetchall()
     assert len(linhas) == 41 and all(l["motivo"] and l["decidido_em"] for l in linhas)
@@ -297,7 +297,7 @@ def test_o_orgao_ja_incluido_continua_incluido_depois_de_duas_rodadas(con, pedir
     assert depois["excecoes"] == antes["excecoes"] == 10 and depois["em_duvida"] == 6
 
 
-# ---------- os 7 do Estado e da União e a lista pendente de confirmação (20/12/2026, migração 0031) ----------
+# ---------- os 7 do Estado e da União e a lista pendente de confirmação (20/12/2026, migração 0033) ----------
 # Decisão 29 do Ramon, 20/12/2026: "2.6.4- Decisão 29: Mantém eles fora, categorizados assim, mas com a confirmação pendente no dia da
 # implantação, assim como os que ficamos em dúvida." e "Decisão 29: mesma coisa: sai, e fica em lista pendente." Decisão 24, sobre a
 # TransCon e a FUNEC: "Decisão 24: não para as duas, com a ressalva da classificação".
@@ -388,11 +388,11 @@ def test_a_lista_pendente_traz_os_tres_grupos_com_nome_situacao_motivo_e_compras
         pedir("orgaos_do_cliente.pendentes_de_confirmacao", {"limite": 5})
 
 
-def test_a_migracao_0031_nao_apaga_o_que_ja_foi_lido_e_a_fila_pula_a_compra_que_esperava_leitura(novo_banco_url, tmp_path):
+def test_a_migracao_0033_nao_apaga_o_que_ja_foi_lido_e_a_fila_pula_a_compra_que_esperava_leitura(novo_banco_url, tmp_path):
     pasta = tmp_path / "migracoes"
     pasta.mkdir()
     for sql in sorted(compras_banco.PASTA.glob("*.sql")):
-        if sql.name < "0031":
+        if sql.name < "0033":
             shutil.copy2(sql, pasta / sql.name)
     url = novo_banco_url()
     velha = db.conectar("compras", url, pasta_migracoes=pasta)

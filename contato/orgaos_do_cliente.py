@@ -21,7 +21,7 @@ O que acontece:
 3- listar: os CNPJs com situação 'incluido'. A leitura das compras, a dos planos e a cópia noturna dos contratos pedem esta lista
    no começo de cada rodada, e por isso o órgão incluído de noite já tem compras e contratos lidos na rodada seguinte.
 4- decidir: a pessoa muda a situação de um órgão com o motivo e, se tiver, a prova, e ele passa a valer na rodada seguinte.
-5- pendentes_de_confirmacao: só lê. Desde 20/12/2026 (migração 0031) a coluna confirmacao_pendente marca a classificação que espera a
+5- pendentes_de_confirmacao: só lê. Desde 20/12/2026 (migração 0033) a coluna confirmacao_pendente marca a classificação que espera a
    confirmação do setor no dia da implantação. Decisão 29 do Ramon, de 20/12/2026: "Mantém eles fora, categorizados assim, mas com a
    confirmação pendente no dia da implantação, assim como os que ficamos em dúvida." Estão marcados os 7 cadastros do Estado e da
    União (Decisão 29), a TransCon e a FUNEC (Decisão 24) e todo órgão em dúvida (Decisão 27). A dúvida que a rotina abre já nasce
@@ -50,7 +50,7 @@ NOMES_QUE_FICAM_EM_DUVIDA = ("consorcio",)
 FRASE_DA_DUVIDA = ("órgão novo fica em dúvida até uma pessoa decidir (Ramon, 19/12/2026: \"órgão novo fica em dúvida e o vetor fica "
                    "pra depois\")")
 # A marca que toda dúvida recebe (Decisão 27, e a Decisão 29 do Ramon de 20/12/2026: "assim como os que ficamos em dúvida."). É o mesmo
-# texto que a migração 0031 escreveu nas dúvidas que já estavam na tabela.
+# texto que a migração 0033 escreveu nas dúvidas que já estavam na tabela.
 CONFIRMACAO_DA_DUVIDA = ("Decisão 27 e Decisão 29 do Ramon, 20/12/2026 (\"assim como os que ficamos em dúvida.\"): o órgão em dúvida "
                          "espera a confirmação do setor no dia da implantação.")
 LIMITE_DE_TEXTOS_POR_ORGAO = 3
@@ -237,7 +237,7 @@ def decidir(con: db.Conexao, cnpj: str, situacao: str, motivo: str, dia: str, no
             prova: str | None = None) -> dict:
     """Uma pessoa (a Bring Data) muda a situação de um órgão, com o motivo escrito. É o único caminho de 'duvida' para 'incluido' ou
     'excecao' (Ramon, 19/12/2026: "órgão novo fica em dúvida e o vetor fica pra depois"). Órgão novo (nunca visto) também entra por
-    aqui. A rotina da noite não desfaz uma decisão dessas. A marca de confirmação pendente (migração 0031) fica como estava: quem
+    aqui. A rotina da noite não desfaz uma decisão dessas. A marca de confirmação pendente (migração 0033) fica como estava: quem
     confirma é o setor, no dia da implantação."""
     if not isinstance(cnpj, str) or not re.fullmatch(r"[0-9]{14}", cnpj):
         raise OrgaoInvalido("cnpj tem de ter 14 dígitos")

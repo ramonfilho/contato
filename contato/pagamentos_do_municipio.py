@@ -20,7 +20,7 @@ O que acontece:
    19/12/2026 o CNPJ que ainda não estava na tabela entra em 'duvida', com o pagamento como prova, e não em 'incluido' (Ramon,
    19/12/2026: "órgão novo fica em dúvida e o vetor fica pra depois"). Só uma pessoa, pelo decidir de contato/orgaos_do_cliente.py,
    leva a dúvida para 'incluido' ou 'excecao'. A dúvida nova já nasce com a confirmação do setor pendente para o dia da implantação
-   (migração 0031, orgaos_do_cliente.CONFIRMACAO_DA_DUVIDA). Quem já estava incluído ou em dúvida ganha o pagamento na prova e fica
+   (migração 0033, orgaos_do_cliente.CONFIRMACAO_DA_DUVIDA). Quem já estava incluído ou em dúvida ganha o pagamento na prova e fica
    onde estava.
    Nome parecido, nome sem CNPJ e nome com dois CNPJs ficam em credor_publico_sem_cnpj, com o CNPJ candidato escrito, na lista
    de dúvidas com nome, quantidade e valor, e nunca somem nem entram sozinhos.
