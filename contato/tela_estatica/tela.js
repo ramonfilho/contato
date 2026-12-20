@@ -72,6 +72,7 @@
       pedirJson(url, function (d) {
         if (!d.chegou) { setTimeout(pergunta, 1000); return; }
         if (lugar && lugar.classList.contains('texto-de-fora')) { lugar.innerHTML = d.html; lugar.hidden = false; }
+        todos('.baixando-a-compra').forEach(function (linha) { linha.remove(); });
         el.remove();
       }, function () { setTimeout(pergunta, 1000); });
     }

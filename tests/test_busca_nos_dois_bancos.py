@@ -17,6 +17,7 @@ import json
 import threading
 import time
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -119,8 +120,9 @@ def dentro_com_cafe() -> dict:
 class Piloto:
     """A função do banco do piloto, nas três operações que a busca chama."""
 
-    def __init__(self, dentro=None, *, lidas=(), erro_dentro=None, erro_estado=None, segura=None):
+    def __init__(self, dentro=None, *, lidas=(), erro_dentro=None, erro_estado=None, segura=None, reserva=None):
         self.dentro, self.lidas, self.erro_dentro, self.erro_estado, self.segura = dentro, set(lidas), erro_dentro, erro_estado, segura
+        self.reserva = reserva   # None: reserva todas as chaves pedidas
         self.chamadas: list[tuple[str, dict]] = []
 
     def __call__(self, op, argumentos):
@@ -139,6 +141,8 @@ class Piloto:
                                                 for c in argumentos["compras"]}}
         if op == dois.OP_FILA:
             return {"id": 1, "vezes": 1, "nova": True}
+        if op == dois.OP_RESERVA:
+            return self.reserva or {"reservadas": list(argumentos["chaves"]), "outras": {}, "pausa": None}
         raise AssertionError(op)
 
     def ops(self) -> list[str]:
@@ -458,7 +462,7 @@ def test_a_baixa_para_no_primeiro_429_sem_pedir_de_novo_e_solta_a_trava(piloto):
     r = baixa_na_hora.rodar({"tipo": TR, "compras": compras}, no_piloto(piloto), dono="teste", **baixa(portal, esperas))
     assert "HTTP 429" in r["parou"] and r["baixadas"] == [] and r["pedidos_ao_portal"] == 1 and len(portal.pedidos) == 1
     assert piloto.execute("SELECT count(*) AS n FROM compra_publicada_do_orgao WHERE origem = 'busca_fora'").fetchone()["n"] == 0
-    assert compras_banco.executar(piloto, "trava_do_leitor.pegar", {"nome": "na_hora", "dono": "outro", "segundos": 60})["pegou"]
+    assert compras_banco.executar(piloto, "trava_do_leitor.pegar", {"nome": "leitor", "dono": "outro", "segundos": 60})["pegou"]
 
 
 def test_a_compra_seguinte_nao_comeca_sem_margem_no_teto(piloto):
@@ -485,6 +489,8 @@ def test_a_segunda_baixa_espera_a_trava_e_desiste_depois_de_30_s():
             return {"pegou": livre_na[0] <= 0, "dono": "outra"}
         if op == "compra_de_fora.guardadas":
             return {"guardadas": {c: {} for c in argumentos["chaves"]}}
+        if op == "baixa_na_hora.pausa":
+            return {"pausa": None}
         return {"soltou": True}
 
     esperas: list[float] = []
@@ -492,7 +498,8 @@ def test_a_segunda_baixa_espera_a_trava_e_desiste_depois_de_30_s():
     r = baixa_na_hora.rodar({"tipo": TR, "compras": compras}, pedir, dono="d", dormir=esperas.append, relogio=lambda: 0.0,
                             buscar=lambda *a, **k: pytest.fail("a compra guardada não vai ao portal"))
     assert esperas == [baixa_na_hora.INTERVALO_DA_TRAVA_S] * 2 and r["ja_tinha"] == [compras[0]["chave_origem"]]
-    assert {a["nome"] for op, a in pedidos if op.startswith("trava_do_leitor")} == {"na_hora"} and pedidos[-1][0] == "trava_do_leitor.soltar"
+    assert {a["nome"] for op, a in pedidos if op.startswith("trava_do_leitor")} == {"leitor"} and pedidos[-1][0] == "trava_do_leitor.soltar"
+    assert all(a["dono"].startswith(baixa_na_hora.DONO_DA_BAIXA) for op, a in pedidos if op.startswith("trava_do_leitor"))
 
     relogio = iter(range(0, 1000, 10))
     livre_na[0] = 10**6
@@ -500,7 +507,8 @@ def test_a_segunda_baixa_espera_a_trava_e_desiste_depois_de_30_s():
     nunca = baixa_na_hora.rodar({"tipo": TR, "compras": compras}, pedir, dono="d", dormir=lambda s: None, relogio=lambda: next(relogio),
                                 buscar=lambda *a, **k: pytest.fail("sem a trava nada vai ao portal"))
     assert "segurou a trava" in nunca["parou"] and nunca["pedidos_ao_portal"] == 0
-    assert all(op == "trava_do_leitor.pegar" for op, _ in pedidos)
+    assert all(op == "trava_do_leitor.pegar" for op, _ in pedidos[:-1])
+    assert pedidos[-1][0] == "baixa_na_hora.registrar" and pedidos[-1][1]["resultados"][0]["situacao"] == "nao_tentada"   # a reserva fica livre
 
 
 @pytest.mark.parametrize("argumentos", [
@@ -513,7 +521,7 @@ def test_a_baixa_recusa_evento_fora_do_formato(argumentos):
         baixa_na_hora.validar(argumentos)
 
 
-def test_a_funcao_dos_leitores_roda_a_baixa_sem_a_trava_da_noite_e_nunca_levanta(monkeypatch):
+def test_a_funcao_dos_leitores_roda_a_baixa_com_a_trava_da_noite_e_nunca_levanta(monkeypatch):
     pedidos: list[tuple[str, dict]] = []
 
     def pedir(op, argumentos):
@@ -522,6 +530,8 @@ def test_a_funcao_dos_leitores_roda_a_baixa_sem_a_trava_da_noite_e_nunca_levanta
             return {"pegou": True, "dono": argumentos["dono"]}
         if op == "compra_de_fora.guardadas":
             return {"guardadas": {c: {} for c in argumentos["chaves"]}}
+        if op == "baixa_na_hora.pausa":
+            return {"pausa": None}
         return {"soltou": True}
 
     monkeypatch.setattr(lambda_leitor.compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
@@ -529,7 +539,7 @@ def test_a_funcao_dos_leitores_roda_a_baixa_sem_a_trava_da_noite_e_nunca_levanta
     resposta = lambda_leitor.handler(evento)
     assert resposta["ok"] is True and resposta["resultado"]["ja_tinha"] == [f"{OUTRO}-1-000001/2026"]
     assert {a["nome"] for op, a in pedidos if op.startswith("trava_do_leitor")} == {baixa_na_hora.NOME_DA_TRAVA}
-    assert baixa_na_hora.NOME_DA_TRAVA != lambda_leitor.NOME_DA_TRAVA
+    assert baixa_na_hora.NOME_DA_TRAVA == lambda_leitor.NOME_DA_TRAVA   # uma invocação por vez fala com o portal, contando a noite
     assert lambda_leitor.handler({"op": baixa_na_hora.OP, "tipo": TR, "compras": []})["ok"] is False   # recusa sem levantar
 
     def quebra(*a, **k):
@@ -716,3 +726,141 @@ def test_a_cascata_que_nao_veio_nao_derruba_a_pagina(piloto, usuario, monkeypatc
     r = tela.tratar(evento("/compras-parecidas", "q=limpeza+de+piscina&esperar=1", tela.abrir_sessao(SEGREDO, usuario)), fonte, SEGREDO,
                     BASE, bancos=bancos)
     assert r["statusCode"] == 200 and "limpeza de piscina" in r["body"]
+
+
+# ------------------------------------------------------------------------------------- a trava de disparo da baixa na hora
+
+def tres_de_fora() -> list[dict]:
+    return [compra_da_captacao(OUTRO, 1, "limpeza de piscina"), compra_da_captacao(OUTRO, 2, "limpeza de piscina do clube"),
+            compra_da_captacao(BRASIL, 3, "limpeza de piscina", grupo="brasil", uf="SP", municipio="Ouroeste")]
+
+
+def reservar(piloto, *chaves: str) -> dict:
+    return compras_banco.executar(piloto, "baixa_na_hora.reservar", {"tipo": TR, "chaves": list(chaves)})
+
+
+def test_a_mesma_compra_nao_e_reservada_duas_vezes_enquanto_a_baixa_esta_em_curso(piloto):
+    um, dois_ = f"{OUTRO}-1-000001/2026", f"{OUTRO}-1-000002/2026"
+    assert reservar(piloto, um, dois_)["reservadas"] == [um, dois_]
+    de_novo = reservar(piloto, um, dois_)   # a recarga da página, ou outro servidor, logo depois
+    assert de_novo["reservadas"] == [] and {k: v["situacao"] for k, v in de_novo["outras"].items()} == {um: "em_curso", dois_: "em_curso"}
+    linha = piloto.execute("SELECT EXTRACT(EPOCH FROM nova_tentativa_depois_de - comecou_em) AS s FROM tentativa_de_baixa_na_hora "
+                           "WHERE chave_compra = %s", (um,)).fetchone()
+    assert round(float(linha["s"])) == 120   # se a invocação morrer, a compra fica livre em 2 minutos
+    piloto.execute("UPDATE tentativa_de_baixa_na_hora SET nova_tentativa_depois_de = now() - interval '1 second' WHERE chave_compra = %s", (um,))
+    assert reservar(piloto, um, dois_)["reservadas"] == [um]
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(piloto, "baixa_na_hora.reservar", {"tipo": TR, "chaves": ["x"]})
+
+
+def test_a_tela_nao_dispara_de_novo_a_compra_em_curso_e_espera_o_texto_da_baixa_que_ja_saiu():
+    chaves = [f"{OUTRO}-1-000001/2026", f"{OUTRO}-1-000002/2026", f"{BRASIL}-1-000003/2026"]
+    reserva = {"reservadas": [chaves[2]], "outras": {k: {"situacao": "em_curso", "motivo": None, "depois_de": "20/12 18:10"} for k in chaves[:2]},
+               "pausa": None}
+    disparos: list[dict] = []
+    r = dois.buscar(dois.Bancos(Piloto(dentro_vazio(), reserva=reserva), Captacao(tres_de_fora()), disparos.append), usuario_id=1, tipo=TR,
+                    objeto="limpeza de piscina", esperar_de_fora=True)
+    (evento,) = disparos
+    assert [c["chave_origem"] for c in evento["compras"]] == [chaves[2]]   # só a que a tela reservou vai ao portal
+    assert r["baixando"]["disparou"] and r["baixando"]["chaves"] == chaves and r["baixando"]["ja_em_curso"] == chaves[:2]
+    assert 'role="status"' in pagina(r)   # o aviso fica, e a tela espera o texto das três
+
+    tudo_em_curso = {"reservadas": [], "outras": {k: {"situacao": "em_curso", "motivo": None, "depois_de": "20/12 18:10"} for k in chaves},
+                     "pausa": None}
+    disparos.clear()
+    r = dois.buscar(dois.Bancos(Piloto(dentro_vazio(), reserva=tudo_em_curso), Captacao(tres_de_fora()), disparos.append), usuario_id=1,
+                    tipo=TR, objeto="limpeza de piscina", esperar_de_fora=True)
+    assert disparos == [] and r["baixando"]["disparou"] and r["baixando"]["ja_em_curso"] == chaves
+
+
+def test_a_compra_que_nao_rendeu_texto_nao_volta_ao_portal_ate_o_prazo_e_a_tela_diz_quando(piloto):
+    portal = Portal()
+    compra = compra_de_fora(OUTRO, 1)
+    portal.arquivos[compra["chave_origem"]] = lista_de(4, "Termo de Referência")
+    portal.corpos[f"{compra['chave_origem']}#1"] = b""   # o arquivo veio vazio: nenhum texto legível
+    assert reservar(piloto, compra["chave_origem"])["reservadas"] == [compra["chave_origem"]]
+    r = baixa_na_hora.rodar({"tipo": TR, "compras": [compra]}, no_piloto(piloto), dono="t", **baixa(portal, []))
+    assert r["baixadas"] == [{"chave_compra": compra["chave_origem"], "serviu": False}] and len(portal.pedidos) == 2
+    linha = piloto.execute("SELECT situacao, motivo, EXTRACT(EPOCH FROM nova_tentativa_depois_de - terminou_em) AS s "
+                           "FROM tentativa_de_baixa_na_hora WHERE chave_compra = %s", (compra["chave_origem"],)).fetchone()
+    assert linha["situacao"] == "sem_texto" and "texto legível" in linha["motivo"]
+    assert round(float(linha["s"])) == 7 * 24 * 3600
+    de_novo = reservar(piloto, compra["chave_origem"])
+    assert de_novo["reservadas"] == [] and de_novo["outras"][compra["chave_origem"]]["situacao"] == "sem_texto"
+
+    disparos: list[dict] = []
+    fonte = tela.fonte_direta(piloto)
+    bancos = dois.Bancos(fonte.chamar, Captacao([compra_da_captacao(OUTRO, 1, "limpeza de piscina")]), disparos.append)
+    usuario_id = piloto.execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()
+    r = dois.buscar(bancos, usuario_id=usuario_id["id"] if usuario_id else 1, tipo=TR, objeto="limpeza de piscina", esperar_de_fora=True)
+    assert disparos == [] and not r["baixando"]["disparou"]   # a recarga não manda o arquivo ilegível de novo ao portal
+    assert r["baixando"]["motivo"].startswith("a última tentativa não rendeu texto legível, e a próxima fica para depois de ")
+    assert "não rendeu texto legível" in pagina(r)
+
+
+def test_so_uma_invocacao_fala_com_o_portal_por_vez_contando_a_rodada_da_noite(piloto):
+    assert baixa_na_hora.NOME_DA_TRAVA == lambda_leitor.NOME_DA_TRAVA == "leitor"
+    # a rodada da noite segura a trava: a baixa espera e desiste sem ir ao portal, e a compra fica livre para a próxima tentativa
+    assert compras_banco.executar(piloto, "trava_do_leitor.pegar", {"nome": "leitor", "dono": "rodada-da-noite", "segundos": 600})["pegou"]
+    compra = compra_de_fora(OUTRO, 1)
+    reservar(piloto, compra["chave_origem"])
+    relogio = iter(range(0, 1000, 5))
+    r = baixa_na_hora.rodar({"tipo": TR, "compras": [compra]}, no_piloto(piloto), dono="t", dormir=lambda s: None,
+                            relogio=lambda: next(relogio), buscar=lambda *a, **k: pytest.fail("com a noite lendo, nada vai ao portal"))
+    assert "segurou a trava" in r["parou"] and reservar(piloto, compra["chave_origem"])["reservadas"] == [compra["chave_origem"]]
+    compras_banco.executar(piloto, "trava_do_leitor.soltar", {"nome": "leitor", "dono": "rodada-da-noite"})
+
+    # a baixa segura a trava: a rodada da noite espera por ela, e outra rodada é recusada na hora
+    respostas = iter([{"pegou": False, "dono": "na_hora:abc"}, {"pegou": False, "dono": "na_hora:abc"}, {"pegou": True, "dono": "noite"}])
+    esperas: list[float] = []
+    assert lambda_leitor.pegar_a_trava(lambda op, a: next(respostas), "noite", 900, dormir=esperas.append, relogio=lambda: 0.0)["pegou"]
+    assert esperas == [lambda_leitor.INTERVALO_DA_ESPERA_S] * 2
+    outra = lambda_leitor.pegar_a_trava(lambda op, a: {"pegou": False, "dono": "outra-rodada"}, "noite", 900,
+                                        dormir=lambda s: pytest.fail("rodada contra rodada não espera"), relogio=lambda: 0.0)
+    assert not outra["pegou"]
+    relogio_longo = iter([0.0, 0.0, 100.0])
+    desiste = lambda_leitor.pegar_a_trava(lambda op, a: {"pegou": False, "dono": "na_hora:abc"}, "noite", 900, dormir=lambda s: None,
+                                          relogio=lambda: next(relogio_longo))
+    assert not desiste["pegou"]   # a baixa que passou do teto (vence sozinha em 75 s) não segura a noite para sempre
+
+
+def test_o_429_segura_as_proximas_baixas_por_30_minutos_e_a_tela_diz_ate_quando(piloto):
+    portal = Portal()
+    compras = [compra_de_fora(OUTRO, 1), compra_de_fora(OUTRO, 2)]
+    for c in compras:
+        prepara_arquivo(portal, c["chave_origem"], "limpeza de piscina")
+    portal.falhas = [429]
+    reservar(piloto, *[c["chave_origem"] for c in compras])
+    r = baixa_na_hora.rodar({"tipo": TR, "compras": compras}, no_piloto(piloto), dono="a", **baixa(portal, []))
+    assert "HTTP 429" in r["recusa"] and len(portal.pedidos) == 1
+    situacoes = {x["chave_compra"]: x["situacao"] for x in piloto.execute("SELECT chave_compra, situacao FROM tentativa_de_baixa_na_hora").fetchall()}
+    assert situacoes == {compras[0]["chave_origem"]: "falhou", compras[1]["chave_origem"]: "nao_tentada"}
+    linha = piloto.execute("SELECT EXTRACT(EPOCH FROM ate - visto_em) AS s, motivo FROM pausa_do_portal").fetchone()
+    assert round(float(linha["s"])) == 30 * 60 and "429" in linha["motivo"]
+
+    # outra invocação, já com a trava livre: confere a pausa e não pede nada ao portal
+    depois = baixa_na_hora.rodar({"tipo": TR, "compras": [compras[1]]}, no_piloto(piloto), dono="b",
+                                 **{**baixa(portal, []), "buscar": lambda *a, **k: pytest.fail("com a pausa, nada vai ao portal")})
+    assert "em pausa até" in depois["parou"] and depois["pedidos_ao_portal"] == 0
+    pausa = reservar(piloto, compras[1]["chave_origem"])
+    assert pausa["reservadas"] == [] and pausa["pausa"]["ate"]
+
+    disparos: list[dict] = []
+    reserva = {"reservadas": [], "outras": {}, "pausa": {"ate": "20/12 18:40", "motivo": "o portal respondeu HTTP 429"}}
+    r = dois.buscar(dois.Bancos(Piloto(dentro_vazio(), reserva=reserva), Captacao(tres_de_fora()), disparos.append), usuario_id=1, tipo=TR,
+                    objeto="limpeza de piscina", esperar_de_fora=True)
+    assert disparos == [] and not r["baixando"]["disparou"] and "em pausa até 20/12 18:40" in r["baixando"]["motivo"]
+    assert "em pausa até 20/12 18:40" in pagina(r) and "Baixando o arquivo" not in pagina(r)
+
+
+def test_a_linha_baixando_da_compra_some_junto_com_o_aviso_quando_o_texto_chega():
+    disparos: list[dict] = []
+    r = dois.buscar(dois.Bancos(Piloto(dentro_vazio()), Captacao(tres_de_fora()), disparos.append), usuario_id=1, tipo=TR,
+                    objeto="limpeza de piscina", esperar_de_fora=True)
+    html = pagina(r)
+    assert html.count('<p class="sub baixando-a-compra">Baixando o arquivo do portal federal agora.</p>') == 3
+    assert html.count("Baixando o arquivo") == 3   # nenhuma linha "Baixando" fica sem a marca que o script apaga
+    js = (Path(visual.__file__).parent / "tela_estatica" / "tela.js").read_text(encoding="utf-8")
+    chegou = js[js.index("if (!d.chegou)"):]
+    chegou = chegou[:chegou.index("el.remove();") + len("el.remove();")]
+    assert "todos('.baixando-a-compra').forEach(function (linha) { linha.remove(); });" in chegou   # no mesmo passo que tira o aviso

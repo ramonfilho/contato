@@ -22,3 +22,29 @@ CREATE TABLE pedido_sem_compra_parecida (
   lido_em TEXT
 );
 CREATE UNIQUE INDEX pedido_sem_compra_parecida_pendente ON pedido_sem_compra_parecida (tipo, chave) WHERE lido_em IS NULL;
+
+-- A tentativa de baixa na hora de cada compra e a pausa do portal (conferência do item 0.1.13, 20/12/2026).
+-- Para que serve: recarregar a página, ou dois servidores pedindo o mesmo item, não pode mandar outra baixa da mesma compra ao portal
+-- enquanto uma está em curso, nem depois de uma tentativa que não rendeu texto legível (o arquivo voltaria ao portal a cada recarga).
+-- Entrada: a tela reserva as compras antes de disparar (contato/tentativa_de_baixa.py, reservar), e a baixa grava o resultado de cada
+-- uma e, quando o portal recusa, a pausa (registrar).
+-- O que acontece: reservar só pega a compra cuja nova_tentativa_depois_de já passou, numa instrução só, então duas telas ao mesmo tempo
+-- não reservam a mesma compra. A pausa do portal vale para toda baixa na hora até `ate`.
+-- Saída: uma linha por compra e tipo, com a situação, o motivo e o prazo da próxima tentativa, e uma linha só na pausa.
+CREATE TABLE tentativa_de_baixa_na_hora (
+  chave_compra TEXT NOT NULL CHECK (length(chave_compra) BETWEEN 1 AND 80),
+  tipo TEXT NOT NULL CHECK (tipo IN ('estudo_tecnico', 'termo_de_referencia', 'edital', 'contrato')),
+  situacao TEXT NOT NULL CHECK (situacao IN ('em_curso', 'com_texto', 'sem_texto', 'falhou', 'nao_tentada')),
+  motivo TEXT CHECK (length(motivo) <= 500),
+  tentativas INTEGER NOT NULL DEFAULT 1 CHECK (tentativas >= 1),
+  comecou_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  terminou_em TIMESTAMPTZ,
+  nova_tentativa_depois_de TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (chave_compra, tipo)
+);
+CREATE TABLE pausa_do_portal (
+  portal TEXT PRIMARY KEY CHECK (portal = 'pncp'),
+  ate TIMESTAMPTZ NOT NULL,
+  motivo TEXT NOT NULL CHECK (length(motivo) BETWEEN 1 AND 500),
+  visto_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

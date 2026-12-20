@@ -23,6 +23,9 @@ O que acontece:
 3- Quando a compra de fora mais parecida não tem arquivo lido, a tela dispara a baixa das COMPRAS_BAIXADAS mais parecidas que têm arquivo no
    portal e ainda não foram lidas (contato/baixa_na_hora.py), sem esperar, e mostra o aviso com o motivo. O contrato do Tribunal de Contas de
    Minas não tem arquivo no portal federal (`baixar` nulo na captação): a tela diz isso na própria compra e não o conta na baixa.
+   Antes de disparar, a tela reserva as compras no banco do piloto (baixa_na_hora.reservar, contato/tentativa_de_baixa.py) e só dispara as
+   que reservou. A compra com baixa em curso não é disparada de novo (a tela mostra o aviso e espera o texto da baixa que já saiu), a que
+   não rendeu texto legível espera o prazo da próxima tentativa, e com o portal em pausa nada é disparado. A tela diz cada caso.
 4- O pedido sem compra parecida em nenhum dos dois bancos vai à fila da noite (fila_da_noite.guardar), e só quando os dois responderam.
 Saída: {"dentro": {...}, "fora": {...}, "baixando": {...} ou nulo, "fila_da_noite": bool, "tempos_ms": {...}}.
 """
@@ -46,6 +49,7 @@ OP_DE_DENTRO = "base_de_leitura.buscar"
 OP_ESTADO = "compra_de_fora.estado"
 OP_FILA = "fila_da_noite.guardar"
 OP_BAIXA = "compras.baixar_na_hora"        # contato/baixa_na_hora.py (OP), na função dos leitores
+OP_RESERVA = "baixa_na_hora.reservar"     # contato/tentativa_de_baixa.py, no banco do piloto
 PRAZO_DE_DENTRO_S = 1.5
 PRAZO_DE_FORA_S = 9.0                     # a consulta da captação é cancelada no banco aos 8 s (TEMPO_MAXIMO_DA_CONSULTA_MS)
 ESPERA_DE_FORA_NA_PAGINA_S = 0.5          # a página espera a de fora no máximo até aqui, se a de dentro chegou antes (sobra folga para o 1 s)
@@ -279,18 +283,37 @@ def _completar_de_fora(bancos: Bancos, usuario_id: int, tipo: str, objeto: str, 
 
 def _disparar_baixa(bancos: Bancos, tipo: str, alvo: list[dict[str, Any]], dentro_vazio: bool) -> dict[str, Any]:
     chaves = [c["para_baixar"]["chave_origem"] for c in alvo]
-    for c in alvo:
-        c["baixando"] = True
     aviso = aviso_da_baixa(tipo, alvo, dentro_vazio)
     if bancos.disparar is None:
         return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": "a tela não tem a função dos leitores configurada"}
     try:
-        bancos.disparar({"op": OP_BAIXA, "tipo": tipo, "compras": [c["para_baixar"] for c in alvo]})
-    except Exception as erro:  # noqa: BLE001 - a baixa que não saiu vira aviso na tela, e a lista de fora continua
-        for c in alvo:
-            c["baixando"] = False
-        return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": f"a baixa não saiu ({type(erro).__name__})"}
-    return {"chaves": chaves, "aviso": aviso, "disparou": True, "motivo": None}
+        reserva = bancos.piloto(OP_RESERVA, {"tipo": tipo, "chaves": chaves})
+    except Exception as erro:  # noqa: BLE001 - sem a reserva, nada sai ao portal: a tela diz isso e a lista continua
+        return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": f"o banco do piloto não reservou a baixa ({type(erro).__name__})"}
+    if reserva.get("pausa"):
+        return {"chaves": chaves, "aviso": aviso, "disparou": False,
+                "motivo": f"o portal federal recusou um pedido e as baixas estão em pausa até {reserva['pausa']['ate']} (horário de Brasília)"}
+    reservadas = list(reserva.get("reservadas") or [])
+    outras = reserva.get("outras") or {}
+    em_curso = [k for k, v in outras.items() if v.get("situacao") == "em_curso"]
+    seguem = [c for c in alvo if c["para_baixar"]["chave_origem"] in reservadas or c["para_baixar"]["chave_origem"] in em_curso]
+    if not seguem:
+        datas = sorted({v["depois_de"] for v in outras.values() if v.get("depois_de")})
+        sem_texto = any(v.get("situacao") == "sem_texto" for v in outras.values())
+        return {"chaves": chaves, "aviso": aviso, "disparou": False,
+                "motivo": ("a última tentativa não rendeu texto legível" if sem_texto else "a última tentativa não terminou bem")
+                + (f", e a próxima fica para depois de {datas[0]}" if datas else "")}
+    if reservadas:
+        try:
+            bancos.disparar({"op": OP_BAIXA, "tipo": tipo,
+                             "compras": [c["para_baixar"] for c in alvo if c["para_baixar"]["chave_origem"] in reservadas]})
+        except Exception as erro:  # noqa: BLE001 - a baixa que não saiu vira aviso na tela, e a lista de fora continua
+            return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": f"a baixa não saiu ({type(erro).__name__})"}
+    for c in seguem:
+        c["baixando"] = True
+    seguem_chaves = [c["para_baixar"]["chave_origem"] for c in seguem]
+    return {"chaves": seguem_chaves, "aviso": aviso_da_baixa(tipo, seguem, dentro_vazio), "disparou": True, "motivo": None,
+            "ja_em_curso": [k for k in seguem_chaves if k in em_curso]}
 
 
 def aviso_da_baixa(tipo: str, alvo: list[dict[str, Any]], dentro_vazio: bool) -> str:

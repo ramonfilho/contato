@@ -124,6 +124,7 @@ obrigatorios = [
     "contato/compras_leitor.py",
     "contato/baixa_na_hora.py",
     "contato/fila_da_noite.py",
+    "contato/tentativa_de_baixa.py",
     "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
     "carga_mapa/permissoes.py",
     *(f"carga_mapa/{n}" for n in leitores),

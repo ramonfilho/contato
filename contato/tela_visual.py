@@ -725,8 +725,10 @@ def _linha_da_compra_parecida(c: dict, de_contagem: bool) -> str:
     else:
         arquivo = "Arquivo ainda não lido no sistema."
     sem_link = "" if c.get("link") or de_contagem else '<p class="sub">Sem link do portal federal.</p>'
+    # a linha "Baixando..." leva a marca que o script da tela apaga junto com o aviso, quando o texto chega (contato/tela_estatica/tela.js)
+    marca = " baixando-a-compra" if not de_contagem and not c.get("sem_arquivo_no_portal") and c.get("baixando") else ""
     return (f'<li class="br-card resultado">{titulo}<p>{_e(" · ".join(x for x in partes if x))}</p>'
-            f'<p class="sub">{_e(arquivo)}</p>{sem_link}</li>')
+            f'<p class="sub{marca}">{_e(arquivo)}</p>{sem_link}</li>')
 
 
 def _compras_de_contagem(dentro: dict) -> str:
