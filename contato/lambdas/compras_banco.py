@@ -166,7 +166,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "prova.processo", "partes_do_documento_da_compra.gravar",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -812,6 +812,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return compra_de_fora_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op == "processo.listar":
+        if set(argumentos) != {"usuario_id"}:
+            raise EventoInvalido("processo.listar recebe so usuario_id")
+        return {"processos": processo_da_compra.listar(con, _inteiro(argumentos, "usuario_id", 1))}
+    if op == "processo.abrir_pela_tela":
+        # como processo.abrir, mas a recusa de regra volta como resposta (a tela mostra o texto) e não como erro da operação
+        try:
+            return {"aberto": True, **processo_executar(con, "processo.abrir", argumentos)}
+        except EventoInvalido as erro:
+            if set(argumentos) != {"usuario_id", "sistema", "secretaria", "referencia", "titulo"}:
+                raise
+            return {"aberto": False, "texto": str(erro)}
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
     if op == "prova.processo":

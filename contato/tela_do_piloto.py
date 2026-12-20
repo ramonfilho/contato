@@ -20,6 +20,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
+  GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
@@ -104,6 +105,14 @@ class Fonte:
     def criar_usuario(self, usuario_id: int, dados: dict) -> dict:
         """Cadastra um usuário na prefeitura de quem pede. O banco recusa quem não é central (motivo negado) e e-mail repetido."""
         return self._chamar("acesso.criar_usuario", {"usuario_id": usuario_id, **dados})
+
+    def lista_de_processos(self, usuario_id: int) -> list[dict]:
+        """Os processos que o usuário vê (a regra de acesso do banco separa a secretaria do setor central)."""
+        return self._chamar("processo.listar", {"usuario_id": usuario_id})["processos"]
+
+    def abrir_processo(self, usuario_id: int, dados: dict) -> dict:
+        """Abre um processo em nome do usuário. Volta aberto=True com o id, ou aberto=False com o texto da regra que recusou."""
+        return self._chamar("processo.abrir_pela_tela", {"usuario_id": usuario_id, **dados})
 
     def busca(self, usuario_id: int, q: str) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
@@ -387,6 +396,8 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
+    if rota == "/processos" and metodo in ("GET", "POST"):
+        return _processos(evento, fonte, usuario_id, sessao, base, metodo)
     if rota == "/usuarios" and metodo in ("GET", "POST"):
         return _usuarios(evento, fonte, usuario_id, sessao, base, metodo)
     if metodo != "GET":
@@ -405,7 +416,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", texto, base, cascata))
 
     if rota == "/":
-        return _resposta(200, visual.pagina_inicial(cascata, base))
+        return _resposta(200, visual.pagina_inicial(cascata, base, fonte.lista_de_processos(usuario_id)))
     if rota == "/busca":
         q = " ".join(consulta.get("q", "").split())[:80]
         if len(q) < 2:
@@ -428,7 +439,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _resposta(200, visual.pagina_custo_ia(
             base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA],
             total=total, por_tipo=por_tipo, cotacoes=cotacoes, sem_registro=not linhas and not filtrado))
-    if partes[0] != "plano-anual" or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
+    if partes[0] != "plano-anual" or "plano-anual" not in visual.SISTEMAS_NA_NAVEGACAO or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:
         todos = plano.itens(cascata["secretarias"])
@@ -500,6 +511,36 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     if motivo == "email_repetido":
         return de_novo(409, TEXTOS_DO_CADASTRO["email_repetido"])
     return de_novo(400, "Dado fora da regra: " + str(retorno.get("texto") or "confira os campos") + ".")
+
+
+def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str) -> dict:
+    """A tela de processos de compra: a lista do que o usuário enxerga e o formulário "Abrir processo". Quem vê o quê é o banco
+    (regra de acesso por linha). A secretaria abre só na secretaria dela, que vem do acesso e nunca do formulário, e o setor
+    central escolhe a secretaria."""
+    if usuario_id is None:
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
+    cascata = fonte.cascata(usuario_id)
+    central = cascata["usuario"]["papel"] == "central"
+    if metodo == "GET":
+        return _resposta(200, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),
+                                                      aberto=_consulta(evento).get("aberto") == "1"))
+    campos = _formulario(evento)
+    secretaria = campos.get("secretaria", "").strip() if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
+    valores = {"sistema": campos.get("sistema", "").strip(), "secretaria": secretaria,
+               "referencia": campos.get("referencia", "").strip()[:200], "titulo": campos.get("titulo", "").strip()[:600]}
+
+    def de_novo(codigo: int, texto: str) -> dict:
+        return _resposta(codigo, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),
+                                                         valores=valores, erro=texto))
+
+    if not valores["secretaria"] or valores["secretaria"] not in {s["slug"] for s in cascata["secretarias"]}:
+        return de_novo(400, "Escolha a secretaria do processo.")
+    if valores["sistema"] not in {s["slug"] for s in visual.sistemas_para_abrir_processo(cascata)}:
+        return de_novo(400, "Escolha o sistema do processo.")
+    retorno = fonte.abrir_processo(usuario_id, valores)
+    if retorno.get("aberto") is True:
+        return _redireciona(base, "/processos?aberto=1")
+    return de_novo(400, "Não foi possível abrir: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
 def repasse_confere(evento: dict, esperado: str) -> bool:
