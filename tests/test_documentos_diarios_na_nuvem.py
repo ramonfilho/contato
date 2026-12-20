@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from contato import db, depois_do_texto_novo, documentos_da_compra
+from contato import db, depois_do_texto_novo, documentos_da_compra, fila_da_leitura_de_imagem
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem as li
 from contato import qualidade_do_texto as q
@@ -214,6 +214,11 @@ def test_a_medida_em_lote_para_no_teto_de_caracteres_e_continua_na_chamada_segui
     ("leitura_de_imagem.concluir", {"chave_compra": "x", "sequencial_documento": 1, "situacao": "lido"}),   # fora da fila
     ("leitura_de_imagem.concluir", {"chave_compra": "x", "sequencial_documento": 1, "situacao": "lido", "outro": 1}),
     ("leitura_de_imagem.contar", {"limite": 1}),
+    ("leitura_de_imagem.saidas", {"limite": 0}),
+    ("leitura_de_imagem.saidas", {"limite": 501}),
+    ("leitura_de_imagem.saidas", {"desde": "ontem"}),
+    ("leitura_de_imagem.saidas", {"desde": 20261220}),
+    ("leitura_de_imagem.saidas", {"outro": 1}),
 ])
 def test_as_operacoes_novas_recusam_pedido_fora_da_regra(con, op, argumentos):
     assert op in compras_banco.OPERACOES
@@ -629,6 +634,68 @@ def test_o_arquivo_sem_resposta_na_leitura_de_imagem_guarda_a_razao_da_falha(con
     f = linha_da_fila(con, 1, 1)
     assert (f["situacao"], f["tentativas"], f["resultado"]) == (
         "falhou", 1, "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)")
+
+
+def _foto(con) -> tuple:
+    """O que a conferência não pode mudar: a fila inteira e a medida de cada texto."""
+    fila = con.execute("SELECT * FROM leitura_de_imagem_do_documento ORDER BY chave_compra, sequencial_documento").fetchall()
+    textos = con.execute("SELECT chave_compra, sequencial_documento, md5(texto) AS md5, metodo, medido_em FROM texto_do_documento_da_compra "
+                         "ORDER BY chave_compra, sequencial_documento").fetchall()
+    return [dict(l) for l in fila], [dict(l) for l in textos]
+
+
+def test_a_conferencia_le_as_saidas_da_fila_e_os_textos_sem_medida_sem_mudar_nada(con, pedir):
+    # 19/12/2026: a conferência independente fecha o item sem o CloudWatch, só com o que estas duas operações devolvem
+    documento(con, 1, 1, 2, situacao="escaneado")
+    r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=Programas([BOM, BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["falhas"]) == (1, 1)
+    documento(con, 2, situacao="escaneado")   # entrou depois da rodada: esperando, sem tentativa
+    documento(con, 3)
+    texto_antigo(con, 3, 1, BOM)               # o texto da carga do Mac, ainda sem medida
+    antes = _foto(con)
+
+    c = pedir("documentos_da_compra.contar", {})
+    assert (c["textos"], c["textos_sem_medida"]) == (2, 1)
+    s = pedir("leitura_de_imagem.saidas", {})
+    assert s["total"] == 2 and s["desde"] is None
+    lido, falhou = s["documentos"]
+    guardado = linha_do_texto(con, 1, 1)["texto"]
+    assert (lido["chave_compra"], lido["sequencial_documento"], lido["motivo_de_entrada"], lido["situacao"], lido["saiu_da_fila"],
+            lido["motivo_da_saida"], lido["paginas"], lido["paginas_com_ocr"], lido["tentativas"]) == (
+        chave(1), 1, "escaneado", "lido", True, "texto gravado", 2, 2, 1)
+    assert lido["texto"] == {"md5": hashlib.md5(documentos_da_compra.texto_guardado(guardado).encode("utf-8")).hexdigest(),
+                             "caracteres": len(guardado), "metodo": li.METODO_OCR, "gravado_em": linha_do_texto(con, 1, 1)["gravado_em"]}
+    assert (falhou["sequencial_documento"], falhou["situacao"], falhou["saiu_da_fila"], falhou["motivo_da_saida"], falhou["texto"]) == (
+        2, "falhou", False, "HTTP 404", None)
+
+    # desde corta pela última tentativa, em qualquer fuso, e limite corta a lista sem mudar o total
+    assert pedir("leitura_de_imagem.saidas", {"desde": "2999-01-01T00:00:00-03:00"}) == {
+        "desde": "2999-01-01T00:00:00-03:00", "total": 0, "documentos": []}
+    assert pedir("leitura_de_imagem.saidas", {"desde": "2026-01-01T03:00:00+00:00"})["desde"] == "2026-01-01T00:00:00-03:00"
+    assert pedir("leitura_de_imagem.saidas", {"desde": "2026-01-01"})["total"] == 2
+    um = pedir("leitura_de_imagem.saidas", {"limite": 1})
+    assert um["total"] == 2 and [d["sequencial_documento"] for d in um["documentos"]] == [1]
+    assert _foto(con) == antes
+
+    # textos_sem_medida é o mesmo número que medir_textos devolve em faltam, e cai depois que ela mede
+    assert documentos_da_compra.medir_textos(con)["faltam"] == 0
+    assert pedir("documentos_da_compra.contar", {})["textos_sem_medida"] == 0
+
+
+def test_a_contagem_e_as_saidas_rodam_numa_transacao_em_que_o_banco_recusa_escrita(con, monkeypatch):
+    import psycopg
+
+    def tenta_escrever(conexao, *a, **k):
+        assert conexao.execute("SHOW transaction_read_only").fetchone()["transaction_read_only"] == "on"
+        conexao.execute("INSERT INTO registro_de_prova_da_ligacao (texto, gravado_em) VALUES ('escrita', '2026-12-19T00:00:00-03:00')")
+
+    antes = con.execute("SELECT count(*) AS n FROM registro_de_prova_da_ligacao").fetchone()["n"]
+    monkeypatch.setattr(fila_da_leitura_de_imagem, "saidas", tenta_escrever)
+    monkeypatch.setattr(documentos_da_compra, "contar", tenta_escrever)
+    for op in ("leitura_de_imagem.saidas", "documentos_da_compra.contar"):
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            compras_banco.executar(con, op, {})
+    assert con.execute("SELECT count(*) AS n FROM registro_de_prova_da_ligacao").fetchone()["n"] == antes
 
 
 def test_a_recusa_do_portal_para_a_rodada_e_deixa_o_arquivo_na_fila(con, pedir):
