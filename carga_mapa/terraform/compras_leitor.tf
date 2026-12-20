@@ -9,7 +9,7 @@
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
 # Os arquivos e o texto das compras novas não têm relógio aqui desde 20/12/2026 (item 0.1.15): o leitor único da noite, às 00:30
-# (compras_leitura_de_imagem.tf), lê tudo isso depois das compras (22:30 e 23:15), na mesma noite, e depois faz a leitura de imagem.
+# (compras_leitura_de_imagem.tf), lê tudo isso depois das compras (22:30 e 23:15) e depois faz a leitura de imagem. A compra que a leitura do portal das 22:30 ou das 23:15 pega é lida às 00:30 da mesma noite. A compra que aparece no portal depois das 23:15 só é pega pela leitura das 22:30 do dia seguinte e lida às 00:30 que vem depois, umas 25 horas depois.
 # Os pagamentos (05:00) e o plano usam a mesma trava do leitor e rodam depois dele.
 # Os três relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
 # nome de política, só o Resource mudou).

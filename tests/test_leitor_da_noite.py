@@ -231,7 +231,7 @@ def _timeout_s(tf: str, recurso: str) -> int:
 
 
 def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_tempo_limite_da_copia():
-    """Ordem da madrugada (20/12/2026): a compra nova entra no banco do piloto e é lida na mesma noite. Só olha as entradas que existem,
+    """Ordem da madrugada (20/12/2026): a compra que o portal mostra até as 23:15 entra no banco do piloto e é lida às 00:30 da mesma noite (a que aparece depois espera cerca de 25 horas). Só olha as entradas que existem,
     então continua valendo quando o PR 229 tirar os relógios das compras do portal (a cópia passa a trazer as compras)."""
     copia_tf = (TERRAFORM / "compras_copia.tf").read_text(encoding="utf-8")
     funcoes_tf = (TERRAFORM / "compras_funcoes.tf").read_text(encoding="utf-8")

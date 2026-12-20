@@ -1073,10 +1073,10 @@ def test_o_documento_escaneado_novo_faz_o_caminho_inteiro_ate_a_busca(con, pedir
     portal = PortalDeDocumentos()
     portal.lista(69, arquivo(1))
     portal.corpo(69, 1, corpo)
-    # 05:30: a função dos leitores lê a compra nova, a pdfminer acha o PDF escaneado e o banco o põe na fila
+    # 00:30, primeira etapa do leitor único da noite: a leitura dos arquivos lê a compra nova, a pdfminer acha o PDF escaneado e o banco o põe na fila
     r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
     assert r["por_situacao"] == {"escaneado": 1} and linha_da_fila(con, 69)["motivo"] == "escaneado"
-    # 06:30: a leitura de imagem baixa o mesmo arquivo, faz o OCR com o tesseract de verdade e grava o texto
+    # 00:30, última etapa da mesma rodada: a leitura de imagem baixa o mesmo arquivo, faz o OCR com o tesseract de verdade e grava o texto
     r = li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")
     assert (r["lidos"], r["parou_por"]) == (1, "fila_vazia")
     texto = linha_do_texto(con, 69)
@@ -1185,12 +1185,12 @@ def test_o_doc_e_o_rar_de_verdade_saem_da_fila_lidos_em_vez_de_sem_leitor(con, p
     portal.corpo(27, 1, _real(CNPJ, 2026, 27, 1).read_bytes())
     portal.lista(43, arquivo(1))
     portal.corpo(43, 1, RAR_43.read_bytes())
-    # 05:30: a função dos leitores (a pdfminer) não lê nenhum dos dois (as duas compras ficam nao_lido), e o banco põe os dois
+    # 00:30, primeira etapa do leitor único da noite: a leitura dos arquivos (a pdfminer) não lê nenhum dos dois (as duas compras ficam nao_lido), e o banco põe os dois
     # arquivos na fila do contêiner com o motivo formato_nao_lido
     r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
     assert r["por_situacao"] == {"nao_lido": 2}
     assert linha_da_fila(con, 27)["motivo"] == linha_da_fila(con, 43)["motivo"] == "formato_nao_lido"
-    # 06:30: o contêiner lê o .doc pelo catdoc e o .rar pelo bsdtar, e os dois saem lidos, onde antes saíam sem_leitor
+    # 00:30, última etapa da mesma rodada: o contêiner lê o .doc pelo catdoc e o .rar pelo bsdtar, e os dois saem lidos, onde antes saíam sem_leitor
     r = li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")
     assert (r["lidos"], r["sem_leitor"], r["paginas_com_ocr"], r["parou_por"]) == (2, 0, 0, "fila_vazia")
     assert (linha_do_texto(con, 27)["metodo"], linha_do_texto(con, 43)["metodo"]) == (li.METODO_DOC, li.METODO_ZIP)
