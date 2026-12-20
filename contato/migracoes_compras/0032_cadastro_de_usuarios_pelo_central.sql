@@ -1,5 +1,5 @@
 -- Migração do banco do piloto de compras (20/12/2026): o usuário central da prefeitura cadastra os usuários dela pela tela.
--- AVISO DE NÚMERO: escrita como 0031 porque a main vai até a 0030 e a numeração não aceita salto. O número provisório combinado
+-- AVISO DE NÚMERO: escrita como 0032 porque a 0031 da main é a do modelo de documento e a numeração não aceita salto. O número provisório combinado
 -- era 0033, e a fila de publicação renumera (nada no conteúdo depende do número).
 -- O problema: a tabela usuario não tinha regra de acesso por linha, e o papel compras_acesso não lia nem gravava nela. Só script
 -- criava usuário. Agora o papel compras_acesso lê e insere usuário, mas só o central e só na prefeitura dele.

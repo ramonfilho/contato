@@ -105,7 +105,8 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         f'<li><a href="{_e(base)}/{_e(s["slug"])}"{CORRENTE if s["slug"] == ativo else ""}>{icone("list")}'
         f'<span>{_e(SISTEMAS_NA_NAVEGACAO[s["slug"]])}</span></a></li>'
         for s in c["sistemas"] if s["slug"] in SISTEMAS_NA_NAVEGACAO)
-    itens = (f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
+    itens = (f'<li><a href="{_e(base)}/pedido"{CORRENTE if ativo == "pedido" else ""}>{icone("list")}<span>Novo pedido</span></a></li>'
+             + f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
              + itens)
     if central:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
@@ -220,6 +221,47 @@ def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
              f'<section aria-labelledby="h-sec"><h2 id="h-sec" class="h-mini">{rotulo}</h2><ul class="lista-simples">{secretarias}</ul></section>')
     return pagina_com_casca(c["setor"]["nome"], corpo, base=base, cascata=c,
                             migalhas=[(c["prefeitura"]["nome"], None), (c["setor"]["nome"], None)])
+
+
+def pagina_pedido(*, base: str, cascata: dict, q: str, itens: list | None, valores: dict, quantidades: dict, erro: str = "",
+                  curto: bool = False) -> str:
+    """O pedido pelo catálogo: a busca do item e, abaixo, os achados com o campo da quantidade. O que a pessoa digitou volta nos campos."""
+    central = cascata["usuario"]["papel"] == "central"
+    aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+             f'<span class="message-title">{_e(erro)}</span></div></div>' if erro else "")
+    busca = (f'<form class="filtros" method="get" action="{_e(base)}/pedido" role="search" aria-label="Buscar item no catálogo">'
+             f'<div class="br-input"><label for="pd-q">Item do catálogo (nome ou código)</label><input id="pd-q" name="q" type="search" '
+             f'maxlength="100" value="{_e(q)}" required></div>'
+             '<div class="acoes"><button class="br-button primary" type="submit">Buscar</button></div></form>')
+    area = ""
+    if curto:
+        area = estado_vazio("Digite pelo menos 2 letras.", "Busque pelo nome do item ou pelo código do catálogo.")
+    elif itens is not None and not itens:
+        area = estado_vazio("Nenhum item do catálogo com essa busca.", "Troque as palavras ou busque pelo código.")
+    elif itens:
+        linhas = ""
+        for i in itens:
+            chave = f"q_{i['tipo']}_{i['codigo']}"
+            linhas += (f'<tr><td>{"Material" if i["tipo"] == "material" else "Serviço"}</td><td class="num">{i["codigo"]}</td>'
+                       f'<td>{_e(i["descricao"])}</td><td>{"Ativo" if i["situacao"] == "ativo" else "Inativo"}</td>'
+                       f'<td><label class="sr-only" for="{chave}">Quantidade de {_e(i["descricao"])}</label>'
+                       f'<input id="{chave}" name="{chave}" type="text" inputmode="decimal" size="8" value="{_e(quantidades.get(chave, ""))}"'
+                       f'{" disabled" if i["situacao"] != "ativo" else ""}></td></tr>')
+        campo_secretaria = (_campo_select("pd-secretaria", "secretaria", "Secretaria que pede", [("", "Escolha a secretaria")]
+                                          + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""))
+                            if central else "")
+        area = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Abrir pedido">'
+                f'<input type="hidden" name="q" value="{_e(q)}">{campo_secretaria}'
+                '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Itens do catálogo">'
+                '<table><caption>Itens do catálogo federal. Ponha a quantidade nos itens do pedido.</caption><thead><tr>'
+                '<th scope="col">Tipo</th><th scope="col" class="num">Código</th><th scope="col">Descrição</th><th scope="col">Situação</th>'
+                f'<th scope="col">Quantidade</th></tr></thead><tbody>{linhas}</tbody></table></div></div>'
+                '<div class="acoes"><button class="br-button primary" type="submit">Abrir pedido</button></div></form>')
+    corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
+             '<p class="sub">Busque o item no catálogo, ponha a quantidade e abra o pedido. Ele aparece em Processos de compra.</p>\n'
+             f'{aviso}\n{busca}\n<section class="area-tabela" aria-label="Resultado da busca">{area}</section>')
+    return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Novo pedido", None)])
 
 
 def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict | None = None, erro: str = "", aberto: bool = False) -> str:

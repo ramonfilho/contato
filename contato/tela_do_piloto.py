@@ -20,6 +20,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
+  GET  /pedido            o pedido pelo catálogo: busca o item (?q=), a quantidade de cada um e abre o processo (POST abre, 303 para /processos?aberto=1)
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
@@ -75,6 +76,7 @@ ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css
              "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
 LIMITE_DA_BUSCA = 25
+LIMITE_DO_CATALOGO = 20
 FUSO_DO_BRASIL = timezone(timedelta(hours=-3))
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
@@ -113,6 +115,14 @@ class Fonte:
     def abrir_processo(self, usuario_id: int, dados: dict) -> dict:
         """Abre um processo em nome do usuário. Volta aberto=True com o id, ou aberto=False com o texto da regra que recusou."""
         return self._chamar("processo.abrir_pela_tela", {"usuario_id": usuario_id, **dados})
+
+    def itens_do_catalogo(self, texto: str) -> list[dict]:
+        """Os itens do catálogo federal que casam com o texto (catalogo.buscar, até 20, ativos primeiro)."""
+        return self._chamar("catalogo.buscar", {"texto": texto, "limite": LIMITE_DO_CATALOGO})["itens"]
+
+    def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict]) -> dict:
+        """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou."""
+        return self._chamar("pedido.abrir", {"usuario_id": usuario_id, "secretaria": secretaria, "itens": itens})
 
     def busca(self, usuario_id: int, q: str) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
@@ -396,6 +406,8 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
+    if rota == "/pedido" and metodo in ("GET", "POST"):
+        return _pedido(evento, fonte, usuario_id, sessao, base, metodo)
     if rota == "/processos" and metodo in ("GET", "POST"):
         return _processos(evento, fonte, usuario_id, sessao, base, metodo)
     if rota == "/usuarios" and metodo in ("GET", "POST"):
@@ -511,6 +523,45 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     if motivo == "email_repetido":
         return de_novo(409, TEXTOS_DO_CADASTRO["email_repetido"])
     return de_novo(400, "Dado fora da regra: " + str(retorno.get("texto") or "confira os campos") + ".")
+
+
+def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str) -> dict:
+    """O pedido pelo catálogo (item 2.1): a pessoa busca o item, põe a quantidade nos que quer e abre o pedido, que vira processo na
+    etapa do pedido. A secretaria abre só na dela (vem do acesso, nunca do formulário), e o setor central escolhe a secretaria.
+    Quem vê o quê é o banco (regra de acesso por linha)."""
+    if usuario_id is None:
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
+    cascata = fonte.cascata(usuario_id)
+    central = cascata["usuario"]["papel"] == "central"
+    campos = _consulta(evento) if metodo == "GET" else _formulario(evento)
+    q = " ".join(campos.get("q", "").split())[:100]
+    valores = {"q": q, "secretaria": campos.get("secretaria", "").strip() if central else ""}
+
+    def pagina(codigo: int, erro: str = "") -> dict:
+        achados = fonte.itens_do_catalogo(q) if len(q) >= 2 else None
+        quantidades = {k: v for k, v in campos.items() if k.startswith("q_")}
+        return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, q=q, itens=achados, valores=valores,
+                                                      quantidades=quantidades, erro=erro, curto=bool(q) and len(q) < 2))
+
+    if metodo == "GET":
+        return pagina(200)
+    escolhidos = []
+    for chave, texto in campos.items():
+        casou = re.fullmatch(r"q_(material|servico)_(\d{1,10})", chave)
+        if casou and texto.strip():
+            quantidade = _valor(texto)
+            if quantidade is None or quantidade <= 0:
+                return pagina(400, "A quantidade tem de ser um número maior que zero.")
+            escolhidos.append({"tipo": casou.group(1), "codigo": int(casou.group(2)), "quantidade": str(quantidade)})
+    secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
+    if not escolhidos:
+        return pagina(400, "Ponha a quantidade em pelo menos um item.")
+    if not secretaria or secretaria not in {s["slug"] for s in cascata["secretarias"]}:
+        return pagina(400, "Escolha a secretaria do pedido.")
+    retorno = fonte.abrir_pedido(usuario_id, secretaria, escolhidos)
+    if retorno.get("aberto") is True:
+        return _redireciona(base, "/processos?aberto=1")
+    return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
 def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str) -> dict:
