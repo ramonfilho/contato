@@ -142,7 +142,7 @@ def test_os_meses_da_rodada_sao_o_anterior_e_o_corrente():
 # ---------- o banco ----------
 
 def test_a_rotina_grava_liga_o_orgao_incluido_e_repetir_nao_muda_nada(con, pedir):
-    # A PMMG saiu da lista em 20/12/2026 (migração 0029, decisão de pessoa). Para provar o caminho do órgão incluído, que continua no
+    # A PMMG saiu da lista em 20/12/2026 (migração 0031, decisão de pessoa). Para provar o caminho do órgão incluído, que continua no
     # código, o teste a devolve à situação da semente.
     con.execute("UPDATE orgao_do_cliente SET situacao = 'incluido', origem = 'semente' WHERE cnpj = %s", (PMMG,))
     p, _, _ = portal()
@@ -176,7 +176,7 @@ def test_orgao_novo_que_recebe_pagamento_fica_em_duvida_e_duas_rodadas_nao_o_inc
     linha = con.execute("SELECT situacao, origem, prova, motivo, esfera, poder FROM orgao_do_cliente WHERE cnpj = %s", (ESTADUAL,)).fetchone()
     assert linha["situacao"] == "duvida" and linha["origem"] == "rotina" and "pagamento(s) da prefeitura" in linha["prova"]
     assert "órgão novo fica em dúvida e o vetor fica pra depois" in linha["motivo"] and (linha["esfera"], linha["poder"]) == ("E", "E")
-    # Decisão 27 e Decisão 29 do Ramon, 20/12/2026: a dúvida nova já nasce com a confirmação do setor pendente (migração 0029).
+    # Decisão 27 e Decisão 29 do Ramon, 20/12/2026: a dúvida nova já nasce com a confirmação do setor pendente (migração 0031).
     pendente = con.execute("SELECT confirmacao_pendente FROM orgao_do_cliente WHERE cnpj = %s", (ESTADUAL,)).fetchone()[0]
     assert pendente == orgaos_do_cliente.CONFIRMACAO_DA_DUVIDA
     assert ESTADUAL not in pedir("orgaos_do_cliente.listar", {})["cnpjs"]
@@ -200,7 +200,7 @@ def test_credor_publico_sem_cnpj_fica_na_lista_e_nao_some(con, pedir):
 
 
 def test_a_prova_da_camara_fica_e_a_decisao_de_pessoa_nao_muda(con, pedir):
-    # A PMMG saiu da lista por decisão de pessoa (migração 0029, Decisão 29 do Ramon): o pagamento não a põe de volta nem muda a linha.
+    # A PMMG saiu da lista por decisão de pessoa (migração 0031, Decisão 29 do Ramon): o pagamento não a põe de volta nem muda a linha.
     antes = con.execute("SELECT situacao, origem, prova, motivo, confirmacao_pendente FROM orgao_do_cliente WHERE cnpj = %s", (PMMG,)).fetchone()
     r = pm.ler_e_gravar(portal()[0], pedir, HOJE, meses=[(2025, 1)])
     assert con.execute("SELECT situacao, origem, prova, motivo, confirmacao_pendente FROM orgao_do_cliente WHERE cnpj = %s", (PMMG,)).fetchone() == antes
@@ -212,7 +212,7 @@ def test_a_prova_da_camara_fica_e_a_decisao_de_pessoa_nao_muda(con, pedir):
 
 def test_a_migracao_traz_a_prova_dos_nove_cnpjs_das_168_compras(con):
     linhas = {l["cnpj"]: l for l in con.execute("SELECT cnpj, situacao, prova, motivo FROM orgao_do_cliente").fetchall()}
-    # Os 7 da 0012 saíram da lista em 20/12/2026 (migração 0029, Decisão 29 do Ramon), e a prova de cada um ficou na linha.
+    # Os 7 da 0012 saíram da lista em 20/12/2026 (migração 0031, Decisão 29 do Ramon), e a prova de cada um ficou na linha.
     do_estado_e_da_uniao = ["16695025000197", "16907746000113", "17504325000104", "05487631000109", "00394494010441", "00394494011928",
                             "00394494011090"]
     assert all(linhas[c]["situacao"] == "excecao" and linhas[c]["prova"] for c in do_estado_e_da_uniao)

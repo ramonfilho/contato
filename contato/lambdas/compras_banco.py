@@ -77,7 +77,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    fica pra depois"), com a pista de dinheiro da prefeitura na prova quando o banco tem uma. duvidas
    (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
    situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida.
-   pendentes_de_confirmacao (sem argumento, 20/12/2026, migração 0029) só lê e devolve cada órgão cuja classificação espera a confirmação
+   pendentes_de_confirmacao (sem argumento, 20/12/2026, migração 0031) só lê e devolve cada órgão cuja classificação espera a confirmação
    do setor no dia da implantação (Decisão 29 do Ramon: "sai, e fica em lista pendente."), com a situação de hoje, o motivo, a pendência
    e quantas compras o banco guarda dele. compras_do_orgao.gravar_pagina aceita
    também de_fora: as compras da página que são de órgão fora da lista.
