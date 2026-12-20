@@ -15,9 +15,10 @@ O que acontece:
           banco precisa: criar o usuário (ou trocar a senha dele pela da variável), SELECT, INSERT e UPDATE nas tabelas
           do esquema e nas que o dono criar daqui em diante, uso das sequências e teto de 10 conexões. Nada de apagar
           linha nem de criar tabela. Por fim grava o cadastro do piloto (a prefeitura, o setor, os sistemas e as
-          secretarias de contato/dados/cadastro_do_piloto_de_compras.json) e a lista de exigências da lei e dos decretos
-          (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl) e a das decisões dos tribunais
-          (contato/dados/exigencias_das_decisoes.jsonl), só com INSERT e UPDATE. Rodar de novo não muda nada, fora
+          secretarias de contato/dados/cadastro_do_piloto_de_compras.json), a lista de exigências da lei e dos decretos
+          (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl), a das decisões dos tribunais
+          (contato/dados/exigencias_das_decisoes.jsonl) e o modelo de documento de Contagem
+          (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Rodar de novo não muda nada, fora
           a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
 endereço do banco.
@@ -29,7 +30,7 @@ from pathlib import Path
 
 from psycopg import sql
 
-from contato import acesso_do_piloto, config, db, exigencias_da_compra
+from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -145,6 +146,7 @@ def migrar(instancia: str) -> dict:
         das_decisoes = exigencias_da_compra.gravar(
             con, exigencias_da_compra.carregar_decisoes(), exigencias_da_compra.CAMPOS_DECISAO,
             exigencias_da_compra.NORMAS_DAS_DECISOES)
+        modelo = modelo_de_documento.gravar(con, modelo_de_documento.carregar())
         return {
             "versao_antes": antes,
             "versao": db.versao_atual(con),
@@ -156,6 +158,7 @@ def migrar(instancia: str) -> dict:
             "cadastro": cadastro,
             "exigencias": exigencias,
             "exigencias_das_decisoes": das_decisoes,
+            "modelo_de_documento": modelo,
             "tabelas": db.tabelas(con),
         }
     finally:
@@ -180,7 +183,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         resultado = migrar(instancia)
         print(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
               f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}, "
-              f"exigencias {resultado['exigencias']}", flush=True)
+              f"exigencias {resultado['exigencias']}, modelo de documento {resultado['modelo_de_documento']}", flush=True)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)

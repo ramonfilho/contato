@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from contato import config, db, exigencias_da_compra, guarda
+from contato import config, db, exigencias_da_compra, guarda, modelo_de_documento
 from contato.lambdas import compras_banco, compras_migracao
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -127,6 +127,17 @@ def test_a_migracao_grava_tambem_as_exigencias_das_decisoes_sem_mexer_nas_444_da
     segunda = compras_migracao.handler({"op": "migrar"})["resultado"]
     assert segunda["exigencias"] == {"exigencias": 444, "novas": 0, "mudadas": 0, "retiradas": 0}
     assert segunda["exigencias_das_decisoes"] == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
+
+
+def test_a_migracao_grava_o_modelo_de_documento_e_a_segunda_vez_nao_muda_nada(piloto):
+    arquivo = modelo_de_documento.carregar()
+    modelos, secoes = len(arquivo["modelos"]), sum(len(m["secoes"]) for m in arquivo["modelos"])
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]["modelo_de_documento"]
+    assert primeira == {"modelos": {"total": modelos, "novas": modelos, "mudadas": 0, "retiradas": 0},
+                        "secoes": {"total": secoes, "novas": secoes, "mudadas": 0, "retiradas": 0}}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]["modelo_de_documento"]
+    assert segunda == {"modelos": {"total": modelos, "novas": 0, "mudadas": 0, "retiradas": 0},
+                       "secoes": {"total": secoes, "novas": 0, "mudadas": 0, "retiradas": 0}}
 
 
 def test_a_resposta_da_migracao_nao_traz_senha_nem_endereco(piloto):
