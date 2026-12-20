@@ -1,0 +1,352 @@
+"""As compras do piloto de Contagem vêm da lista da captação, na cópia noturna das 03:00 (item 0.1.14, 20/12/2026).
+
+Dois bancos de teste: o da captação (instância venda, tabela comum publicacao, com a migração 0028) e o do piloto (instância compras,
+todas as migrações). As compras são as 50 pregões eletrônicos de Contagem gravados de verdade em 18/12/2026
+(tests/fixtures/portal_orgao/). A prova central é a igualdade: a mesma compra, lida pelo leitor do portal e gravada pela página dele,
+tem de ficar igual, coluna por coluna, à que a captação guardou e a cópia trouxe."""
+from __future__ import annotations
+
+import datetime as dt
+import gzip
+import json
+from pathlib import Path
+
+import pytest
+
+from carga_mapa import publicacao as publicacao_pncp
+from contato import banco_do_piloto, compras_contratos, compras_da_copia, compras_do_orgao, db, orgaos_do_cliente
+from contato import publicacao
+from contato.lambdas import EventoInvalido, banco, compras_banco
+
+RAIZ = Path(__file__).resolve().parent.parent
+PASTA = Path(__file__).resolve().parent / "fixtures" / "portal_orgao"
+CNPJ = "18715508000131"   # o Município, incluído na lista de órgãos desde a semente
+OUTRO = "22222222000101"  # um órgão da mesma cidade que a lista não tem
+IBGE = "3118601"
+CIDADE = {"nome": "Contagem"}
+CICLO = dt.date(2026, 12, 20)
+
+
+def itens_do_portal() -> list[dict]:
+    return json.loads(gzip.open(PASTA / "compras_pregao_eletronico_pagina1.json.gz").read())["data"]
+
+
+@pytest.fixture()
+def captacao(banco_url):
+    con = db.conectar("venda", banco_url)
+    yield con
+    con.close()
+
+
+@pytest.fixture()
+def piloto(novo_banco_url):
+    con = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
+    yield con
+    con.close()
+
+
+@pytest.fixture()
+def piloto_do_leitor(novo_banco_url):
+    """O segundo piloto: nele a compra entra pelo leitor do portal, para a comparação coluna por coluna."""
+    con = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
+    yield con
+    con.close()
+
+
+def guardar_na_captacao(con, itens: list[dict]) -> None:
+    """O que o leitor do Brasil inteiro faz: cada compra do portal vira uma linha da tabela comum publicacao."""
+    publicacao.gravar(con, publicacao_pncp.linhas(itens, "dataPublicacaoPncp"))
+
+
+def da_captacao(con):
+    return lambda op, argumentos: banco.executar(con, op, argumentos)
+
+
+def ao_piloto_de(con):
+    return lambda op, argumentos: compras_banco.executar(con, op, argumentos)
+
+
+def copiar(captacao, piloto, **extra) -> dict:
+    cnpjs = orgaos_do_cliente.listar(piloto)["cnpjs"]
+    return compras_da_copia.copiar(da_captacao(captacao), ao_piloto_de(piloto), cnpjs, IBGE, cidade="Contagem", hoje=CICLO, **extra)
+
+
+def compras_do_piloto(con) -> dict[str, dict]:
+    colunas = ", ".join(banco_do_piloto.COLUNAS_COMPRA)
+    return {l["chave_origem"]: dict(l) for l in con.execute(f"SELECT {colunas} FROM compra_publicada_do_orgao").fetchall()}
+
+
+def pelo_leitor(con, itens: list[dict]) -> None:
+    """O caminho de antes: o leitor do portal lê a página e a função do banco do piloto grava (compras_do_orgao.gravar_pagina)."""
+    linhas = [compras_do_orgao.linha_da_compra(i) for i in itens]
+    banco_do_piloto.gravar_pagina_de_compras(
+        con, cnpj=CNPJ, inicio=dt.date(2026, 1, 1), fim=dt.date(2026, 12, 31), ciclo=CICLO.isoformat(), modalidade=6, pagina=1,
+        total_paginas=1, total_na_fonte=len(linhas), recebidos_ate_aqui=len(linhas), linhas=linhas)
+
+
+# ---------- a prova central: a compra copiada é igual à compra lida pelo leitor ----------
+
+def test_a_compra_copiada_da_lista_fica_igual_a_compra_lida_pelo_leitor_coluna_por_coluna(captacao, piloto, piloto_do_leitor):
+    itens = itens_do_portal()
+    assert CNPJ in orgaos_do_cliente.listar(piloto)["cnpjs"]
+    pelo_leitor(piloto_do_leitor, itens)
+    guardar_na_captacao(captacao, itens)
+    r = copiar(captacao, piloto)
+    copiadas, lidas = compras_do_piloto(piloto), compras_do_piloto(piloto_do_leitor)
+    assert len(lidas) == 50 and r["compras_lidas"] == 50 and r["novas"] == 50 and set(copiadas) == set(lidas)
+    assert set(banco_do_piloto.COLUNAS_COMPRA) == set(next(iter(copiadas.values())))
+    assert len(banco_do_piloto.COLUNAS_COMPRA) == 22
+    for chave, linha in lidas.items():
+        assert copiadas[chave] == linha, chave
+    # os campos que a busca e a leitura dos documentos usam chegam preenchidos pela lista, sem nenhuma consulta ao portal
+    um = copiadas["18715508000131-1-000002/2026"]
+    assert um["numero_da_compra"] == "59" and um["ano_da_compra"] == 2026
+    assert um["atualizada_no_portal_em"] == "2026-04-15T13:44:11-03:00"
+    assert um["link_do_portal"] == "https://pncp.gov.br/app/editais/18715508000131/2026/2"
+
+
+def test_a_segunda_rodada_seguida_sem_mudanca_na_captacao_grava_zero_compras(captacao, piloto):
+    guardar_na_captacao(captacao, itens_do_portal())
+    copiar(captacao, piloto)
+    antes = compras_do_piloto(piloto)
+    r = copiar(captacao, piloto)
+    assert r["novas"] == 0 and r["mudadas"] == 0 and r["iguais"] == 50
+    assert compras_do_piloto(piloto) == antes
+
+
+def test_a_compra_que_o_portal_atualizou_chega_mudada_e_a_hora_nova_vai_junto(captacao, piloto):
+    itens = itens_do_portal()
+    guardar_na_captacao(captacao, itens)
+    copiar(captacao, piloto)
+    itens[0]["situacaoCompraNome"] = "Revogada"
+    itens[0]["situacaoCompraId"] = 2
+    itens[0]["dataAtualizacaoGlobal"] = "2026-12-19T08:00:00"
+    guardar_na_captacao(captacao, itens)
+    r = copiar(captacao, piloto)
+    assert r["mudadas"] == 1 and r["novas"] == 0
+    mudou = compras_do_piloto(piloto)[itens[0]["numeroControlePNCP"]]
+    assert (mudou["situacao"], mudou["cancelada"], mudou["atualizada_no_portal_em"]) == ("Revogada", 1, "2026-12-19T08:00:00-03:00")
+
+
+# ---------- o que a cópia nunca faz ----------
+
+def test_compra_lida_antes_da_migracao_chega_sem_numero_e_a_copia_nao_apaga_o_que_o_piloto_tinha(captacao, piloto):
+    itens = itens_do_portal()
+    pelo_leitor(piloto, itens)  # o leitor do portal já tinha gravado, com número e hora de atualização
+    antes = compras_do_piloto(piloto)
+    guardar_na_captacao(captacao, itens)
+    captacao.execute("UPDATE publicacao SET numero_da_compra = NULL, atualizada_no_portal_em = NULL")  # a captação ainda não os guardava
+    r = copiar(captacao, piloto)
+    assert r["novas"] == 0 and r["mudadas"] == 0 and r["iguais"] == 50
+    assert compras_do_piloto(piloto) == antes
+    assert all(l["numero_da_compra"] and l["atualizada_no_portal_em"] for l in compras_do_piloto(piloto).values())
+
+
+def test_nada_e_apagado_no_piloto_nem_a_compra_que_a_captacao_nao_tem(captacao, piloto):
+    itens = itens_do_portal()
+    pelo_leitor(piloto, itens[:10])  # dez compras do leitor antigo, e a captação só tem as outras quarenta
+    guardar_na_captacao(captacao, itens[10:])
+    copiar(captacao, piloto)
+    assert len(compras_do_piloto(piloto)) == 50
+    assert piloto.execute("SELECT count(*) FROM leitura_do_portal_por_orgao").fetchone()[0] == 1  # só a que o leitor deixou
+
+
+def test_compra_de_orgao_que_nao_esta_incluido_na_lista_nao_entra_pelo_pedido_da_copia(captacao, piloto):
+    linha = compras_da_copia.linha_do_piloto({**publicacao_pncp.linha(itens_do_portal()[0], "x"), "cnpj_orgao": OUTRO})
+    with pytest.raises(EventoInvalido, match="orgao incluido"):
+        compras_banco.executar(piloto, "compras_do_cliente.gravar", {"compras": [linha], "de_fora": [], "ciclo": "2026-12-20"})
+    assert compras_do_piloto(piloto) == {}
+
+
+def test_o_pedido_de_gravar_recusa_o_que_nao_e_compra_do_piloto(piloto):
+    for pedido in ({"compras": "x", "de_fora": [], "ciclo": "2026-12-20"}, {"compras": [{"chave_origem": "a"}], "de_fora": [], "ciclo": "2026-12-20"},
+                   {"compras": [], "de_fora": [{"chave_origem": "a"}], "ciclo": "2026-12-20"}, {"compras": [], "de_fora": []},
+                   {"compras": [], "de_fora": [], "ciclo": "20/12/2026"}):
+        with pytest.raises(EventoInvalido):
+            compras_banco.executar(piloto, "compras_do_cliente.gravar", pedido)
+    assert "compras_do_cliente.gravar" in compras_banco.OPERACOES
+
+
+# ---------- o órgão que faltava na lista continua sendo achado de noite ----------
+
+def test_compra_da_cidade_de_orgao_fora_da_lista_vira_orgao_em_duvida_na_mesma_noite(captacao, piloto):
+    itens = itens_do_portal()
+    de_outro = json.loads(json.dumps(itens[0]))
+    de_outro["orgaoEntidade"] = {"cnpj": OUTRO, "razaoSocial": "FUNDO MUNICIPAL DE TESTE", "esferaId": "M", "poderId": "E"}
+    de_outro["numeroControlePNCP"] = f"{OUTRO}-1-000001/2026"
+    de_outra_cidade = json.loads(json.dumps(de_outro))
+    de_outra_cidade["unidadeOrgao"] = {**de_outra_cidade["unidadeOrgao"], "codigoIbge": "3106200"}
+    de_outra_cidade["numeroControlePNCP"] = f"{OUTRO}-1-000002/2026"
+    guardar_na_captacao(captacao, [*itens, de_outro, de_outra_cidade])
+    r = copiar(captacao, piloto)
+    assert r["compras_lidas"] == 50 and r["de_orgao_fora_da_lista_lidas"] == 1 and r["de_fora_mudadas"] == 1
+    assert OUTRO not in {l["cnpj_orgao"] for l in compras_do_piloto(piloto).values()}
+    guardada = piloto.execute("SELECT chave_origem, esfera, poder, link_do_portal FROM compra_de_orgao_fora_da_lista").fetchall()
+    assert [dict(g) for g in guardada] == [{"chave_origem": f"{OUTRO}-1-000001/2026", "esfera": "M", "poder": "E",
+                                             "link_do_portal": f"https://pncp.gov.br/app/editais/{OUTRO}/2026/1"}]
+    novo = piloto.execute("SELECT situacao, confirmacao_pendente IS NOT NULL AS pendente FROM orgao_do_cliente WHERE cnpj = %s", (OUTRO,)).fetchone()
+    assert (novo["situacao"], novo["pendente"]) == ("duvida", True)
+    assert OUTRO in json.dumps(r["orgaos"])
+
+
+def test_a_segunda_noite_nao_repete_o_registro_do_orgao_de_fora(captacao, piloto):
+    itens = itens_do_portal()
+    de_outro = json.loads(json.dumps(itens[0]))
+    de_outro["orgaoEntidade"] = {"cnpj": OUTRO, "razaoSocial": "FUNDO MUNICIPAL DE TESTE", "esferaId": "M", "poderId": "E"}
+    de_outro["numeroControlePNCP"] = f"{OUTRO}-1-000001/2026"
+    guardar_na_captacao(captacao, [de_outro])
+    assert copiar(captacao, piloto)["de_fora_mudadas"] == 1
+    assert copiar(captacao, piloto)["de_fora_mudadas"] == 0
+
+
+# ---------- a leitura na captação ----------
+
+def test_a_leitura_so_traz_compra_do_pncp_e_nao_traz_contrato_nem_ata(captacao):
+    itens = itens_do_portal()
+    guardar_na_captacao(captacao, itens[:3])
+    base = publicacao_pncp.linha(itens[0], "x")
+    publicacao.gravar(captacao, [{**base, "chave_origem": "contrato-1", "etapa": "contrato"}, {**base, "chave_origem": "ata-1", "etapa": "ata"},
+                                 {**base, "chave_origem": "compra-de-outra-fonte", "fonte": "fonte_x"}])
+    r = banco.executar(captacao, "compras.ler_do_cliente", {"parte": "compras", "cnpjs": [CNPJ]})
+    assert [c["chave_origem"] for c in r["compras"]] == sorted(i["numeroControlePNCP"] for i in itens[:3]) and r["proxima"] is None
+    assert r["compras"][0]["numero_da_compra"] and r["compras"][0]["atualizada_no_portal_em"]
+
+
+def test_a_leitura_anda_por_paginas_pela_chave_e_nao_repete_compra(captacao):
+    itens = itens_do_portal()
+    guardar_na_captacao(captacao, itens)
+    achadas, depois, paginas = [], None, 0
+    while True:
+        argumentos = {"parte": "compras", "cnpjs": [CNPJ], "limite": 20, **({"depois_de": depois} if depois else {})}
+        r = banco.executar(captacao, "compras.ler_do_cliente", argumentos)
+        achadas += [c["chave_origem"] for c in r["compras"]]
+        paginas += 1
+        depois = r["proxima"]
+        if depois is None:
+            break
+    assert paginas == 3 and len(achadas) == 50 and achadas == sorted(set(achadas))
+
+
+def test_a_leitura_nao_grava_nada_na_captacao_e_recusa_pedido_fora_da_regra(captacao):
+    guardar_na_captacao(captacao, itens_do_portal())
+    antes = captacao.execute("SELECT count(*), max(atualizado_em) FROM publicacao").fetchone()
+    banco.executar(captacao, "compras.ler_do_cliente", {"parte": "compras", "cnpjs": [CNPJ]})
+    assert tuple(captacao.execute("SELECT count(*), max(atualizado_em) FROM publicacao").fetchone()) == tuple(antes)
+    for pedido in ({"cnpjs": [CNPJ]}, {"parte": "tudo", "cnpjs": [CNPJ]}, {"parte": "compras", "cnpjs": []}, {"parte": "compras", "cnpjs": ["1"]},
+                   {"parte": "de_fora", "cnpjs": [CNPJ]}, {"parte": "compras", "cnpjs": [CNPJ], "limite": 0},
+                   {"parte": "compras", "cnpjs": [CNPJ], "sql": "x"}, {"parte": "compras", "cnpjs": [CNPJ], "depois_de": {"x": 1}}):
+        with pytest.raises(Exception):
+            banco.executar(captacao, "compras.ler_do_cliente", pedido)
+    assert "compras.ler_do_cliente" in banco.OPERACOES
+
+
+def test_a_copia_le_um_cnpj_por_vez_e_so_pede_a_parte_de_fora_com_o_ibge(captacao):
+    guardar_na_captacao(captacao, itens_do_portal())
+    pedidos = []
+
+    def pedir(op, argumentos):
+        pedidos.append((op, argumentos["parte"], tuple(argumentos["cnpjs"]), argumentos.get("ibge")))
+        return banco.executar(captacao, op, argumentos)
+    outro = "99999999000199"
+    compras, de_fora = compras_da_copia.ler_da_captacao(pedir, [CNPJ, outro, CNPJ], IBGE)
+    assert len(compras) == 50 and de_fora == []
+    assert pedidos == [("compras.ler_do_cliente", "compras", (CNPJ,), None), ("compras.ler_do_cliente", "compras", (outro,), None),
+                       ("compras.ler_do_cliente", "de_fora", (CNPJ, outro), IBGE)]
+
+
+def test_leitura_que_passa_do_tempo_falha_sem_gravar_nada(captacao, piloto):
+    guardar_na_captacao(captacao, itens_do_portal())
+    horas = iter([0.0, 0.0, 1000.0, 2000.0, 3000.0, 4000.0])
+    sempre_mais = lambda op, a: {"compras": [], "proxima": {"chave_origem": "x"}, "parte": a["parte"]}  # a captação nunca acaba a parte
+    gravacoes = []
+    with pytest.raises(compras_da_copia.CopiaDeComprasFalhou, match="nada foi gravado"):
+        compras_da_copia.copiar(sempre_mais, lambda op, a: gravacoes.append(op), [CNPJ], IBGE, relogio=lambda: next(horas), hoje=CICLO)
+    assert gravacoes == [] and compras_do_piloto(piloto) == {}
+
+
+def test_compra_publicada_antes_da_data_inicial_da_configuracao_fica_de_fora(captacao, piloto):
+    itens = itens_do_portal()
+    guardar_na_captacao(captacao, itens)
+    cnpjs = orgaos_do_cliente.listar(piloto)["cnpjs"]
+    r = compras_da_copia.copiar(da_captacao(captacao), ao_piloto_de(piloto), cnpjs, IBGE, desde="2026-12-01", hoje=CICLO)
+    assert all(i["dataPublicacaoPncp"][:10] < "2026-12-01" for i in itens) and r["compras_lidas"] == 0
+    r = compras_da_copia.copiar(da_captacao(captacao), ao_piloto_de(piloto), cnpjs, IBGE, desde="2026-01-01", hoje=CICLO)
+    assert r["compras_lidas"] == 50
+
+
+# ---------- a rotina das 03:00 ----------
+
+def test_a_rotina_da_noite_copia_as_compras_e_o_resultado_traz_a_chave_compras(captacao, piloto, monkeypatch):
+    guardar_na_captacao(captacao, itens_do_portal())
+    chamadas = []
+
+    def ao_piloto(op, argumentos):
+        chamadas.append(op)
+        if op == "contratos_do_cliente.gravar":
+            return {"contratos_lidos": 0}
+        return compras_banco.executar(piloto, op, argumentos)
+    monkeypatch.setattr(compras_contratos, "comparar_antes", lambda *a, **k: {"completa": True, "comparadas": 0})
+    resultado = compras_contratos.rotina("compras", pedir=da_captacao(captacao), pedir_ao_piloto=ao_piloto, par=("a", "b"))
+    assert resultado["compras"]["novas"] == 50 and resultado["compras"]["compras_lidas"] == 50
+    assert chamadas == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "compras_do_cliente.gravar", "orgaos_do_cliente.classificar"]
+    assert len(compras_do_piloto(piloto)) == 50
+
+
+def test_contrato_que_falha_nao_impede_as_compras_de_gravar_e_a_rotina_levanta_o_erro(captacao, piloto, monkeypatch):
+    guardar_na_captacao(captacao, itens_do_portal())
+
+    def ao_piloto(op, argumentos):
+        if op == "contratos_do_cliente.gravar":
+            raise compras_contratos.CopiaFalhou("o banco do piloto recusou")
+        return compras_banco.executar(piloto, op, argumentos)
+    monkeypatch.setattr(compras_contratos, "comparar_antes", lambda *a, **k: {"completa": True, "comparadas": 0})
+    with pytest.raises(compras_contratos.CopiaFalhou, match="contratos: o banco do piloto recusou"):
+        compras_contratos.rotina("compras", pedir=da_captacao(captacao), pedir_ao_piloto=ao_piloto, par=("a", "b"))
+    assert len(compras_do_piloto(piloto)) == 50
+
+
+def test_compras_que_falham_nao_impedem_os_contratos_e_a_rotina_levanta_o_erro(captacao, piloto, monkeypatch):
+    gravados = []
+
+    def ao_piloto(op, argumentos):
+        if op == "contratos_do_cliente.gravar":
+            gravados.append(op)
+            return {"contratos_lidos": 0}
+        if op == "compras_do_cliente.gravar":
+            raise compras_contratos.CopiaFalhou("o banco do piloto recusou")
+        return compras_banco.executar(piloto, op, argumentos)
+    guardar_na_captacao(captacao, itens_do_portal())
+    monkeypatch.setattr(compras_contratos, "comparar_antes", lambda *a, **k: {"completa": True, "comparadas": 0})
+    with pytest.raises(compras_contratos.CopiaFalhou, match="compras: o banco do piloto recusou"):
+        compras_contratos.rotina("compras", pedir=da_captacao(captacao), pedir_ao_piloto=ao_piloto, par=("a", "b"))
+    assert gravados == ["contratos_do_cliente.gravar"]
+
+
+def test_o_pedido_de_gravar_vai_em_lotes_que_cabem_numa_lambda(captacao, piloto, monkeypatch):
+    guardar_na_captacao(captacao, itens_do_portal())
+    monkeypatch.setattr(compras_da_copia, "COMPRAS_POR_PEDIDO", 20)
+    tamanhos = []
+
+    def ao_piloto(op, argumentos):
+        if op == "compras_do_cliente.gravar":
+            tamanhos.append(len(argumentos["compras"]))
+        return compras_banco.executar(piloto, op, argumentos)
+    cnpjs = orgaos_do_cliente.listar(piloto)["cnpjs"]
+    r = compras_da_copia.copiar(da_captacao(captacao), ao_piloto, cnpjs, IBGE, hoje=CICLO)
+    assert tamanhos == [20, 20, 10] and r["novas"] == 50
+    assert max(len(json.dumps(compras_do_piloto(piloto)[k], default=str)) for k in compras_do_piloto(piloto)) * compras_da_copia.COMPRAS_POR_PEDIDO < 5_000_000
+
+
+# ---------- a nuvem: os relógios e a função ----------
+
+def test_a_copia_das_03h_ganhou_tempo_e_o_leitor_das_compras_perdeu_os_dois_relogios():
+    copia = (RAIZ / "carga_mapa" / "terraform" / "compras_copia.tf").read_text(encoding="utf-8")
+    leitor = (RAIZ / "carga_mapa" / "terraform" / "compras_leitor.tf").read_text(encoding="utf-8")
+    funcoes = (RAIZ / "carga_mapa" / "terraform" / "compras_funcoes.tf").read_text(encoding="utf-8")
+    assert "timeout       = 600" in copia and "timeout       = 420" not in copia
+    assert 'jsonencode({ op = "compras.ler" })' not in leitor and "cron(30 3 * * ? *)" not in leitor and "cron(15 4 * * ? *)" not in leitor
+    assert 'cron(0 3 * * ? *)' in funcoes  # o relógio das 03:00 que chama a cópia continua
+    assert "compras.ler_do_cliente" in copia and "compras_do_cliente.gravar" in copia
+    # a política da cópia continua só com InvokeFunction nas duas funções que ela já chamava
+    politica = copia.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
+    assert politica.count('"lambda:InvokeFunction"') == 2 and "lambda:*" not in politica

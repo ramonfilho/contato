@@ -1,9 +1,12 @@
-# A cópia noturna dos contratos do cliente para o banco do piloto de compras (passo 8, 18/12/2026).
+# A cópia noturna dos contratos e das compras do cliente para o banco do piloto de compras (passo 8, 18/12/2026, e item 0.1.14,
+# 20/12/2026: desde então ela traz também as compras dos órgãos da lista do cliente, tiradas da lista que a captação lê do Brasil
+# inteiro, e o leitor de compras do portal federal deixou de ter relógio, ver compras_leitor.tf).
 # Entrada: o zip do piloto (o mesmo das funções do banco, scripts/aws/montar_pacote_lambda.sh compras) e os nomes das duas
 # funções que ela chama. O que acontece: a função do banco do piloto e a da captação (contato-venda-banco) ficam as duas na
 # rede privada, e uma não alcança a outra. Endpoint de VPC e NAT são recursos pagos e não entram. Por isso esta função
-# pequena fica FORA da rede privada, sem banco e sem segredo: lê da contato-venda-banco (operação contratos.ler_do_cliente, só
-# leitura, em páginas) e grava pela carga-mapa-compras-banco (operação contratos_do_cliente.gravar). O relógio das 03:00 de
+# pequena fica FORA da rede privada, sem banco e sem segredo: lê da contato-venda-banco (operações contratos.ler_do_cliente e
+# compras.ler_do_cliente, só leitura, em páginas) e grava pela carga-mapa-compras-banco (operações contratos_do_cliente.gravar e
+# compras_do_cliente.gravar). O relógio das 03:00 de
 # Brasília (compras_funcoes.tf, aws_scheduler_schedule.compras_rotinas) chama esta função. Saída: a função carga-mapa-compras-copia,
 # o papel dela e o grupo de log. O papel só tem InvokeFunction nessas duas funções, mais o log. Nada muda no banco contato-venda
 # nem nos recursos de Terraform dele: a função da captação só é nomeada aqui.
@@ -61,7 +64,7 @@ resource "aws_lambda_function" "compras_copia" {
   handler       = "contato.lambdas.compras_copia.handler"
   architectures = ["arm64"]
   memory_size   = 256
-  timeout       = 420 # a comparação (até 90 s), a leitura (até 150 s) e a gravação (até 30 s), cada pedido com até 30 s a mais
+  timeout       = 600 # a comparação (até 90 s), a leitura dos contratos (até 150 s), a gravação (até 30 s) e a leitura das compras (até 90 s), cada pedido com até 30 s a mais
 
   filename         = var.pacote_compras_zip
   source_code_hash = filebase64sha256(var.pacote_compras_zip)

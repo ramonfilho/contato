@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from carga_mapa import compra, pncp
+from carga_mapa import pncp
 from carga_mapa import publicacao as publicacao_pncp
 
 # Os códigos de modalidade da Lei 14.133 no portal (manual do PNCP, tabela de domínio).
@@ -66,7 +66,7 @@ def linha_da_compra(item: dict) -> dict:
         "unidade_codigo": base["unidade_codigo"],
         "unidade": base["unidade"],
         "ano_da_compra": ano if isinstance(ano, int) and not isinstance(ano, bool) else None,
-        "numero_da_compra": publicacao_pncp._texto(item.get("numeroCompra")),
+        "numero_da_compra": base["numero_da_compra"],
         "processo": base["processo"],
         "modalidade": base["modalidade"],
         "modalidade_nome": base["modalidade_nome"],
@@ -79,7 +79,7 @@ def linha_da_compra(item: dict) -> dict:
         "situacao": base["situacao"],
         "cancelada": base["cancelada"],
         "publicada_em": base["publicada_em"],
-        "atualizada_no_portal_em": compra._hora(item.get("dataAtualizacaoGlobal")),
+        "atualizada_no_portal_em": base["atualizada_no_portal_em"],
         "link_do_portal": link_da_compra(base["chave_origem"]),
         "link_do_sistema_de_origem": base["link_origem"],
     }

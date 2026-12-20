@@ -95,6 +95,9 @@ def linha(item: dict, campo_hora: str) -> dict:
         "plataforma": _texto(item.get("usuarioNome")),
         "link_origem": _texto(item.get("linkSistemaOrigem")),
         "documento_url": None,
+        # os dois campos da migração 0028: o piloto de compras busca a compra pelo número e relê os documentos quando a hora muda
+        "numero_da_compra": _texto(item.get("numeroCompra")),
+        "atualizada_no_portal_em": compra._hora(item.get("dataAtualizacaoGlobal")),
     }
 
 
@@ -179,6 +182,8 @@ def linha_contrato(item: dict, campo_hora: str) -> dict:
         "link_fonte": (PAGINA_CONTRATO.format(cnpj=cnpj, ano=ano, sequencial=sequencial)
                        if cnpj and ano is not None and sequencial is not None else None),
         "tipo": _texto((item.get("tipoContrato") or {}).get("nome")),
+        "numero_da_compra": None,  # só a compra tem o número que o órgão deu e a hora de atualização no portal (migração 0028)
+        "atualizada_no_portal_em": None,
     }
 
 

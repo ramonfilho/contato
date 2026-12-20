@@ -26,6 +26,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
+7.1- compras_do_cliente.gravar: {"compras": [...], "de_fora": [...], "ciclo": "AAAA-MM-DD"}, o que a cópia noturna das 03:00 leu da lista
+   da captação (contato/compras_da_copia.py, item 0.1.14, 20/12/2026). compras são as compras dos órgãos incluídos, nas 22 colunas de
+   compra_publicada_do_orgao, e de_fora as da cidade que são de órgão fora da lista. Grava só o que mudou, numa transação só, sem apagar
+   nada, e o número da compra e a hora de atualização que a captação mandou vazios ficam como o piloto já tinha. Devolve novas, mudadas,
+   iguais e de_fora_mudadas.
 8- contratos_do_cliente.contar: sem argumento, só leitura. Devolve quantos contratos a cópia deixou no banco, quantos estão
    absorvidos como cópia de outro, quantos a visão sem duplicado mostra, quantos têm secretaria e quantas cópias há.
 9- as três da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
@@ -164,7 +169,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
@@ -243,6 +248,27 @@ def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
         if not isinstance(ligacao, dict) or not all(isinstance(ligacao.get(c), str) and ligacao[c] for c in compras_contratos.CAMPOS_DA_LIGACAO[:4]):
             raise EventoInvalido("toda ligacao tem de trazer fonte, chave_origem, outra_fonte e chave_origem_na_outra_fonte")
     return compras_contratos.gravar_lidos(con, contratos, ligacoes)
+
+
+def compras_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    """A cópia noturna das compras (item 0.1.14): as compras da lista da captação cujo órgão está incluído, e as de órgão fora dela."""
+    if set(argumentos) != {"compras", "de_fora", "ciclo"}:
+        raise EventoInvalido("compras_do_cliente.gravar recebe so compras, de_fora e ciclo")
+    ciclo = _dia(argumentos, "ciclo").isoformat()
+    compras, de_fora = argumentos["compras"], argumentos["de_fora"]
+    if not isinstance(compras, list) or not all(
+            isinstance(l, dict) and set(banco_do_piloto.COLUNAS_COMPRA) <= set(l) and isinstance(l["chave_origem"], str) and l["chave_origem"]
+            for l in compras):
+        raise EventoInvalido("compras tem de ser uma lista de compras com " + ", ".join(banco_do_piloto.COLUNAS_COMPRA))
+    if not isinstance(de_fora, list) or not all(
+            isinstance(c, dict) and set(c) == set(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA) and isinstance(c["chave_origem"], str)
+            and isinstance(c["cnpj_orgao"], str) and re.fullmatch(r"[0-9]{14}", c["cnpj_orgao"]) for c in de_fora):
+        raise EventoInvalido("de_fora tem de ser uma lista de compras com " + ", ".join(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA))
+    # a lista de órgãos é a do próprio banco, e não a que veio no pedido: compra de órgão que não está incluído não entra
+    incluidos = set(orgaos_do_cliente.listar(con)["cnpjs"])
+    if not all(l.get("cnpj_orgao") in incluidos for l in compras):
+        raise EventoInvalido("toda compra tem de ser de um orgao incluido em orgao_do_cliente")
+    return banco_do_piloto.gravar_compras_da_lista(con, compras, de_fora=de_fora, ciclo=ciclo)
 
 
 LIMITE_DE_LINHAS_DE_NORMAS = 200
@@ -783,6 +809,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return decisoes_estado(con, argumentos)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
+    if op == "compras_do_cliente.gravar":
+        return compras_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
         _sem_argumentos(op, argumentos)
         return compras_contratos.contar(con)

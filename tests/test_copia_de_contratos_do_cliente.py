@@ -28,6 +28,10 @@ def ao_piloto_de(piloto, gravar=None):
     def ao_piloto(op, argumentos):
         if op == "orgaos_do_cliente.listar":
             return {"cnpjs": [CNPJ]}
+        if op == "orgaos_do_cliente.classificar":  # as compras da lista têm teste próprio (tests/test_compras_pela_lista_da_captacao.py)
+            return {"orgaos_novos": 0}
+        if op == "compras_do_cliente.gravar":
+            return {"novas": 0, "mudadas": 0, "iguais": 0, "de_fora_mudadas": 0}
         if gravar:
             gravar()
         return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
@@ -429,7 +433,8 @@ def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_pil
         pedidos.append(op)
         return ao_piloto_de(piloto)(op, argumentos)
     resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
-    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar"] and resultado["contratos_novos"] == 1
+    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "orgaos_do_cliente.classificar"]
+    assert resultado["contratos_novos"] == 1 and resultado["compras"]["compras_lidas"] == 0
     assert total(piloto, "contrato_do_cliente") == 1
 
 

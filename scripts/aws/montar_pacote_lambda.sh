@@ -120,6 +120,8 @@ obrigatorios = [
     "contato/lambdas/compras_migracao.py",
     "contato/lambdas/compras_copia.py",
     "contato/compras_contratos.py",
+    "contato/compras_da_copia.py",
+    "contato/compras_do_cliente.py",
     "contato/lambdas/compras_leitor.py",
     "contato/compras_leitor.py",
     "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
