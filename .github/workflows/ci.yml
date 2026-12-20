@@ -102,11 +102,13 @@ jobs:
       # mesmo arquivo no mesmo trabalhador (--dist loadfile). Cada teste já cria o esquema dele no Postgres. Os testes
       # com a marca em_serie rodam depois, sozinhos, porque o resultado deles depende do servidor inteiro (a transação
       # aberta mais antiga), e um teste de outro trabalhador muda a conta. A segunda rodada soma a cobertura da
-      # primeira (--cov-append) e confere o piso na soma.
+      # primeira (--cov-append) e confere o piso na soma. Desde 19/12/2026 (PR 202) os trabalhadores pegam os arquivos na
+      # ordem da coleta (--no-loadscope-reorder), e o tests/conftest.py põe os arquivos mais lentos no começo. O
+      # --durations=15 deixa no log os testes mais demorados, para a próxima medição.
       - name: pytest (em paralelo, com cobertura, piso 60%)
         shell: bash
         run: |
-          python -m pytest -n auto --dist loadfile -m "not em_serie" --cov=contato --cov-report= | tee pytest.out
+          python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= --durations=15 | tee pytest.out
           python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term --cov-report=xml --cov-fail-under=60 | tee -a pytest.out
       - name: cobertura no resumo do job
         if: always()

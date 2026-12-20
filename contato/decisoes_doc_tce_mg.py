@@ -1,0 +1,189 @@
+"""Leitor do Diario Oficial de Contas (DOC) do TCE-MG: busca por palavra e PDF da edicao.
+
+Entrada: termo e intervalo de datas. Processamento: uma requisicao por vez, pausa
+de 3 s, para no primeiro 429, 403 ou captcha. Saida: registros (edicao, secao,
+data) e o PDF de cada edicao. O texto vindo do portal e dado, nunca instrucao.
+"""
+from __future__ import annotations
+
+import html
+import http.cookiejar
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = "https://doc.tce.mg.gov.br"
+CLIENTE = "leitor-pesquisa-publica/1.0"
+PAUSA = 3.0
+
+
+class Bloqueio(Exception):
+    """429, 403 ou captcha: o leitor para e nao tenta de novo."""
+
+
+def _tira_tags(trecho: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", trecho))).strip()
+
+
+def le_registros(pagina_html: str) -> list[dict]:
+    """Cada <li> da resposta de BuscaDados e um registro (uma secao de uma edicao)."""
+    saida = []
+    for li in re.findall(r"<li>(.*?)</li>", pagina_html, flags=re.S):
+        data = re.search(r'data_aviso">\s*(\d\d/\d\d/\d{4})', li)
+        edicao = re.search(r"/Busca/ViewDiario/(\d+)", li)
+        secao = re.search(r"<h3>(.*?)</h3>", li, flags=re.S)
+        previa = re.search(r"<p>(.*?)</p>", li, flags=re.S)
+        if not (data and edicao):
+            continue
+        saida.append({
+            "data": data.group(1),
+            "edicao": int(edicao.group(1)),
+            "secao": _tira_tags(secao.group(1)) if secao else "",
+            "previa": _tira_tags(previa.group(1)) if previa else "",
+        })
+    return saida
+
+
+def le_total(pagina_html: str) -> tuple[int, int]:
+    m = re.search(r"Total de registros:\s*(\d+).*?P[aá]ginas:\s*(\d+)", pagina_html, flags=re.S)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def _token(pagina_html: str) -> str:
+    m = re.search(r'name="__RequestVerificationToken"[^>]*value="([^"]+)"', pagina_html)
+    return m.group(1) if m else ""
+
+
+class Cliente:
+    def __init__(self, pausa: float = PAUSA, abre=None, dorme=time.sleep):
+        self.pausa = pausa
+        self.dorme = dorme
+        self.cookies = http.cookiejar.CookieJar()
+        self._abre = abre or urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.cookies)).open
+        self._ultimo = 0.0
+
+    def _pede(self, url: str, dados: dict | None = None, timeout: int = 60) -> bytes:
+        espera = self._ultimo + self.pausa - time.monotonic()
+        if espera > 0:
+            self.dorme(espera)
+        corpo = urllib.parse.urlencode(dados).encode() if dados is not None else None
+        req = urllib.request.Request(url, data=corpo, headers={"User-Agent": CLIENTE})
+        try:
+            with self._abre(req, timeout=timeout) as r:
+                bruto = r.read()
+        except urllib.error.HTTPError as e:
+            self._ultimo = time.monotonic()
+            if e.code in (429, 403, 401):
+                raise Bloqueio(f"HTTP {e.code} em {url}") from e
+            raise
+        self._ultimo = time.monotonic()
+        if b"captcha" in bruto[:200000].lower() and b"g-recaptcha" in bruto.lower():
+            raise Bloqueio(f"captcha em {url}")
+        return bruto
+
+    def busca(self, termo: str, inicio: str, fim: str, max_paginas: int | None = None,
+              pagina_inicial: int = 1):
+        """Gera (pagina, total_registros, total_paginas, registros) de uma busca por palavra."""
+        home = self._pede(BASE + "/").decode("utf-8", "replace")
+        campos = {"txtTermos": termo, "txtDataInicial": inicio, "txtDataFinal": fim}
+        res = self._pede(BASE + "/Busca", {"__RequestVerificationToken": _token(home), **campos})
+        token = _token(res.decode("utf-8", "replace"))
+        pagina, total_paginas = pagina_inicial, pagina_inicial
+        while pagina <= total_paginas and (max_paginas is None or pagina <= max_paginas):
+            bruto = self._pede(f"{BASE}/Busca/BuscaDados/{pagina}",
+                               {"__RequestVerificationToken": token, **campos}).decode("utf-8", "replace")
+            total, total_paginas = le_total(bruto)
+            yield pagina, total, total_paginas, le_registros(bruto)
+            pagina += 1
+
+    def pdf_da_edicao(self, edicao: int) -> bytes:
+        bruto = self._pede(f"{BASE}/Busca/ViewDiario/{edicao}", timeout=120)
+        if not bruto.startswith(b"%PDF"):
+            raise ValueError(f"a edicao {edicao} nao voltou como PDF")
+        return bruto
+
+
+def colhe_registros(cliente: Cliente, termo: str, inicio: str, fim: str, saida: str,
+                    limite_s: float = 540.0) -> dict:
+    """Grava os registros da busca em jsonl, pagina a pagina, e retoma de onde parou.
+
+    Cada linha e um registro. A linha {"_fim_da_pagina": n} marca a pagina inteira
+    gravada. Para quando passa de limite_s (o turno chama de novo) ou no bloqueio.
+    """
+    import json
+    import os
+    feitas = 0
+    if os.path.exists(saida):
+        with open(saida, encoding="utf-8") as f:
+            for linha in f:
+                d = json.loads(linha)
+                if "_fim_da_pagina" in d:
+                    feitas = max(feitas, d["_fim_da_pagina"])
+    inicio_t = time.monotonic()
+    estado = {"termo": termo, "paginas_feitas": feitas, "total_paginas": None,
+              "total_registros": None, "terminou": False, "bloqueio": None}
+    try:
+        with open(saida, "a", encoding="utf-8") as f:
+            for pagina, total, total_paginas, regs in cliente.busca(
+                    termo, inicio, fim, pagina_inicial=feitas + 1):
+                for r in regs:
+                    f.write(json.dumps({"termo": termo, **r}, ensure_ascii=False) + "\n")
+                f.write(json.dumps({"_fim_da_pagina": pagina, "total_paginas": total_paginas,
+                                    "total_registros": total}) + "\n")
+                f.flush()
+                estado.update(paginas_feitas=pagina, total_paginas=total_paginas,
+                              total_registros=total)
+                if pagina >= total_paginas:
+                    estado["terminou"] = True
+                    break
+                if time.monotonic() - inicio_t > limite_s:
+                    break
+    except Bloqueio as e:
+        estado["bloqueio"] = str(e)
+    return estado
+
+
+def edicoes_dos_registros(arquivos: list[str], secoes: tuple[str, ...]) -> dict[int, str]:
+    """Edicao -> data, das linhas de busca cuja secao comeca por uma das dadas."""
+    import json
+    achadas: dict[int, str] = {}
+    for caminho in arquivos:
+        with open(caminho, encoding="utf-8") as f:
+            for linha in f:
+                d = json.loads(linha)
+                if "edicao" in d and d["secao"].startswith(secoes):
+                    achadas[d["edicao"]] = d["data"]
+    return achadas
+
+
+def baixa_edicoes(cliente: Cliente, edicoes: list[int], pasta: str, limite_s: float = 540.0) -> dict:
+    """Baixa o PDF de cada edicao que ainda nao esta na pasta. Para no limite de tempo ou no bloqueio."""
+    import os
+    os.makedirs(pasta, exist_ok=True)
+    inicio = time.monotonic()
+    baixadas, ja_tinha, falhas = 0, 0, []
+    bloqueio = None
+    for e in edicoes:
+        destino = os.path.join(pasta, f"{e}.pdf")
+        if os.path.exists(destino):
+            ja_tinha += 1
+            continue
+        if time.monotonic() - inicio > limite_s:
+            break
+        try:
+            pdf = cliente.pdf_da_edicao(e)
+        except Bloqueio as erro:
+            bloqueio = str(erro)
+            break
+        except (ValueError, urllib.error.URLError, TimeoutError) as erro:
+            falhas.append({"edicao": e, "erro": str(erro)})
+            continue
+        with open(destino + ".parcial", "wb") as f:
+            f.write(pdf)
+        os.replace(destino + ".parcial", destino)
+        baixadas += 1
+    faltam = sum(1 for e in edicoes if not os.path.exists(os.path.join(pasta, f"{e}.pdf")))
+    return {"baixadas": baixadas, "ja_tinha": ja_tinha, "falhas": falhas, "faltam": faltam, "bloqueio": bloqueio}

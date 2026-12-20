@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from contato import config, db, guarda
+from contato import config, db, exigencias_da_compra, guarda
 from contato.lambdas import compras_banco, compras_migracao
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -109,6 +109,14 @@ def test_rodar_a_migracao_de_novo_nao_muda_o_esquema(piloto):
     segunda = compras_migracao.handler({"op": "migrar"})
     assert segunda["ok"] is True
     assert segunda["resultado"]["aplicadas"] == [] and segunda["resultado"]["versao"] == ULTIMA
+
+
+def test_a_migracao_grava_a_lista_de_exigencias_e_a_segunda_vez_nao_muda_nada(piloto):
+    total = len(exigencias_da_compra.carregar())
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]["exigencias"]
+    assert primeira == {"exigencias": total, "novas": total, "mudadas": 0, "retiradas": 0}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]["exigencias"]
+    assert segunda == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
 
 
 def test_a_resposta_da_migracao_nao_traz_senha_nem_endereco(piloto):

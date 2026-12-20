@@ -1,9 +1,9 @@
 """Preços já praticados: o que os órgãos pagaram por sistemas parecidos com os nossos, tirado do PNCP.
 
-Entrada: a busca pública do PNCP (https://pncp.gov.br/api/search/), só contratos, com os termos de cada sistema em
+Entrada: a busca pública do PNCP (https://www.pncp.gov.br/api/search/), só contratos, com os termos de cada sistema em
 CATALOGO, por padrão no Poder Legislativo municipal (as Câmaras, o mesmo universo da planilha de preço). Para o porte
 do fornecedor, a API de itens e de resultado homologado da compra ligada a cada contrato
-(https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}/itens/{n}/resultados).
+(https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}/itens/{n}/resultados).
 
 Processamento:
 1- cada contrato vira uma linha com o preço final (o valor global do contrato assinado), o órgão (CNPJ, nome, poder,
@@ -53,8 +53,8 @@ from pathlib import Path
 
 from contato.precos.planilha import NOMES, SISTEMAS
 
-BUSCA = "https://pncp.gov.br/api/search/"
-API = "https://pncp.gov.br/api/pncp/v1/orgaos"
+BUSCA = "https://www.pncp.gov.br/api/search/"
+API = "https://www.pncp.gov.br/api/pncp/v1/orgaos"
 USER_AGENT = "pesquisa-precos/1.0 (python-urllib)"
 CODIGOS_BLOQUEIO = {402, 403, 429}
 PAUSA_S = 1.0

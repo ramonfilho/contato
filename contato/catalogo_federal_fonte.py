@@ -35,6 +35,7 @@ import argparse
 import csv
 import datetime as dt
 import email.utils
+import http.client
 import io
 import os
 import sys
@@ -54,6 +55,10 @@ HORA_DA_TROCA = dt.time(6, 0)  # sábado, 6h, segundo o LEIAME da fonte
 TENTATIVAS = 3
 TAMANHO_DO_PEDACO = 1024 * 1024
 AGENTE = "Mozilla/5.0 (compatible; carga-catalogo-federal)"
+TAMANHO_DA_FAIXA = 8 * 1024 * 1024   # um pedido por faixa de 8 MiB: 16 pedidos para os 130 MB do catmat
+TENTATIVAS_POR_FAIXA = 6             # falhas seguidas sem avançar nenhum byte, antes de desistir
+ESPERA_INICIAL_S = 2.0               # dobra a cada falha seguida (2, 4, 8, 16, 32), com teto de ESPERA_MAXIMA_S
+ESPERA_MAXIMA_S = 60.0
 
 COLUNAS = {
     "material": ["codigo", "descricao", "grupo", "classe", "pdm", "status"],
@@ -208,8 +213,159 @@ def abrir_endereco(url: str, metodo: str = "GET", abrir_url: Callable = urllib.r
     return abrir_url(urllib.request.Request(url, method=metodo, headers={"User-Agent": AGENTE}), timeout=timeout)
 
 
+def registrar(mensagem: str) -> None:
+    """O log da carga: vai para o stderr, que na Lambda é o CloudWatch."""
+    print(f"[compras-catalogo] {mensagem}", file=sys.stderr, flush=True)
+
+
+class FonteMudou(DownloadIncompleto):
+    """O ETag da fonte mudou no meio do download: o que já foi lido é de outra versão e a leitura tem de recomeçar."""
+
+
+class LeitorPorFaixas(io.RawIOBase):
+    """Lê o arquivo da fonte em faixas de bytes (Range), uma requisição por vez, com nova tentativa e espera crescente (19/12/2026).
+
+    Entrada: o endereço, o ETag e o tamanho que o HEAD devolveu. Motivo: na primeira carga na nuvem a fonte derrubou com
+    ConnectionResetError (Errno 104) o download único de 130 MB uns 15 s depois de começar, e uma faixa de 8 MiB cabe em poucos segundos.
+    O que acontece: cada faixa vai com `Range: bytes=INICIO-FIM` e `If-Range: ETAG`. A resposta tem de ser 206 e começar no byte pedido.
+    Se a conexão cai no meio da faixa, os bytes que chegaram ficam e a nova tentativa começa no primeiro byte que falta. As esperas
+    entre tentativas são 2, 4, 8, 16 e 32 s, e a contagem zera quando uma tentativa avança. Resposta 200 (o servidor ignorou If-Range)
+    vira um HEAD: ETag diferente é FonteMudou, e ETag igual quer dizer que o servidor não entende faixa.
+    Saída: os bytes do arquivo, na ordem. Cada falha entra no log com o byte, a faixa, a tentativa e a resposta do servidor (código,
+    cabeçalhos Server, Via e X-Cache, e o começo do corpo), que é o que separa "o servidor corta download longo" de "o servidor recusa
+    o endereço da AWS": recusa aparece como código 403 (ou semelhante) já no primeiro byte, corte aparece como queda no meio, em byte > 0."""
+
+    def __init__(self, url: str, etag: str, total: int, abrir_url: Callable = urllib.request.urlopen, *,
+                 tamanho_da_faixa: int = TAMANHO_DA_FAIXA, tentativas: int = TENTATIVAS_POR_FAIXA,
+                 espera_inicial: float = ESPERA_INICIAL_S, espera_maxima: float = ESPERA_MAXIMA_S,
+                 dormir: Callable[[float], None] = time.sleep, log: Callable[[str], None] = registrar,
+                 relogio: Callable[[], float] = time.monotonic, timeout: int = 60):
+        super().__init__()
+        self.url, self.etag, self.total = url, etag, total
+        self.headers = {"Content-Length": str(total), "ETag": etag}   # a mesma forma de uma resposta inteira, para quem lê
+        self._abrir, self._faixa, self._tentativas = abrir_url, tamanho_da_faixa, tentativas
+        self._espera_inicial, self._espera_maxima = espera_inicial, espera_maxima
+        self._dormir, self._log, self._relogio, self._timeout = dormir, log, relogio, timeout
+        self._posicao = 0     # o próximo byte do arquivo que ainda não foi entregue a quem lê
+        self._pedaco = b""
+        self._deslocamento = 0
+        self._inicio = relogio()
+        self.pedidos = 0
+        self.falhas = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        if self._deslocamento >= len(self._pedaco):
+            if self._posicao >= self.total:
+                return 0
+            self._pedaco, self._deslocamento = self._buscar(), 0
+        n = min(len(buffer), len(self._pedaco) - self._deslocamento)
+        buffer[:n] = self._pedaco[self._deslocamento:self._deslocamento + n]
+        self._deslocamento += n
+        return n
+
+    def resumo(self) -> str:
+        segundos = max(self._relogio() - self._inicio, 1e-9)
+        return (f"{self.url.rsplit('/', 1)[-1]}: {self._posicao} de {self.total} bytes em {self.pedidos} faixas, {self.falhas} falhas "
+                f"repetidas, {segundos:.1f} s, {self._posicao / segundos / 1e6:.2f} MB/s")
+
+    def _buscar(self) -> bytes:
+        inicio_da_faixa = self._posicao
+        fim = min(inicio_da_faixa + self._faixa, self.total) - 1   # inclusive, como no cabeçalho Range
+        recebido = bytearray()
+        seguidas = 0
+        espera = self._espera_inicial
+        while inicio_da_faixa + len(recebido) <= fim:
+            byte = inicio_da_faixa + len(recebido)
+            antes = len(recebido)
+            self.pedidos += 1
+            t0 = self._relogio()
+            try:
+                self._ler_ate_o_fim(byte, fim, recebido)
+                seguidas = 0
+            except FonteMudou:
+                raise
+            except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as erro:
+                self.falhas += 1
+                avancou = len(recebido) > antes
+                seguidas = 1 if avancou else seguidas + 1
+                if avancou:
+                    espera = self._espera_inicial
+                what = self._descreve(erro)
+                self._log(f"FALHA {self.url.rsplit('/', 1)[-1]} faixa {byte}-{fim} tentativa {seguidas}/{self._tentativas}: {what}; "
+                          f"chegaram {len(recebido) - antes} bytes desta tentativa em {self._relogio() - t0:.1f} s; "
+                          f"arquivo em {inicio_da_faixa + len(recebido)} de {self.total} bytes")
+                imediata = isinstance(erro, urllib.error.HTTPError) and erro.code in (404, 416)
+                if imediata or seguidas >= self._tentativas:
+                    raise DownloadIncompleto(
+                        f"{self.url}: parou no byte {inicio_da_faixa + len(recebido)} de {self.total} depois de {seguidas} "
+                        f"tentativa(s) seguida(s): {what}") from None
+                self._dormir(espera)
+                espera = min(espera * 2, self._espera_maxima)
+        self._posicao = fim + 1
+        return bytes(recebido)
+
+    @staticmethod
+    def _descreve(erro: BaseException) -> str:
+        if isinstance(erro, urllib.error.HTTPError):
+            corpo = b""
+            try:
+                corpo = erro.read(200)
+            except Exception:  # noqa: BLE001 - o corpo só ajuda no log
+                pass
+            cab = erro.headers or {}
+            extras = ", ".join(f"{k}={cab.get(k)!r}" for k in ("Server", "Via", "X-Cache", "Retry-After") if cab.get(k))
+            return f"HTTP {erro.code} {erro.reason} ({extras}) corpo {corpo[:200]!r}"
+        return f"{type(erro).__name__}: {erro}"
+
+    def _ler_ate_o_fim(self, byte: int, fim: int, recebido: bytearray) -> None:
+        pedido = urllib.request.Request(self.url, headers={"User-Agent": AGENTE, "Range": f"bytes={byte}-{fim}", "If-Range": self.etag})
+        with self._abrir(pedido, timeout=self._timeout) as resposta:
+            codigo = getattr(resposta, "status", None) or 206
+            if codigo == 200:
+                self._confere_se_mudou(byte)
+            cab = resposta.headers
+            inicio_dito = (cab.get("Content-Range") or "").replace("bytes ", "").split("-")[0]
+            if codigo != 206 or inicio_dito != str(byte):
+                raise FaixasIndisponiveis(f"{self.url}: pedi bytes={byte}-{fim} e veio HTTP {codigo} Content-Range {cab.get('Content-Range')!r}")
+            if cab.get("ETag") not in (None, self.etag):
+                raise FonteMudou(f"{self.url}: o ETag mudou de {self.etag} para {cab.get('ETag')} no byte {byte}")
+            while len(recebido) < fim - (self._posicao) + 1:
+                pedaco = resposta.read(256 * 1024)
+                if not pedaco:
+                    raise http.client.IncompleteRead(b"", fim - byte + 1)
+                recebido.extend(pedaco)
+                if self._posicao + len(recebido) > fim + 1:
+                    raise FaixasIndisponiveis(f"{self.url}: a faixa {byte}-{fim} veio com bytes a mais")
+
+    def _confere_se_mudou(self, byte: int) -> None:
+        with abrir_endereco(self.url, "HEAD", self._abrir) as cabeca:
+            atual = cabeca.headers.get("ETag")
+        if atual != self.etag:
+            raise FonteMudou(f"{self.url}: o ETag mudou de {self.etag} para {atual} no byte {byte}")
+        raise FaixasIndisponiveis(f"{self.url}: o servidor devolveu o arquivo inteiro (HTTP 200) a um pedido de faixa, sem mudar de versão")
+
+
+class FaixasIndisponiveis(DownloadIncompleto):
+    """O servidor não atendeu o pedido de faixa como devia: não adianta repetir."""
+
+
+def abrir_fonte(url: str, cabecalhos_do_head, abrir_url: Callable = urllib.request.urlopen, *, em_faixas: bool = True, **opcoes):
+    """O que ler o arquivo da fonte: por faixas quando o HEAD diz que o servidor aceita (Accept-Ranges: bytes, Content-Length e ETag), e
+    num GET único quando não diz. Os dois servem de gerenciador de contexto, têm .read() e .headers com Content-Length e ETag."""
+    total = cabecalhos_do_head.get("Content-Length")
+    etag = cabecalhos_do_head.get("ETag")
+    aceita = "bytes" in (cabecalhos_do_head.get("Accept-Ranges") or "").lower()
+    if em_faixas and aceita and total and etag:
+        return LeitorPorFaixas(url, etag, int(total), abrir_url, **opcoes)
+    registrar(f"{url.rsplit('/', 1)[-1]}: o HEAD nao anuncia faixas (Accept-Ranges={cabecalhos_do_head.get('Accept-Ranges')!r}), lendo num GET so")
+    return abrir_endereco(url, "GET", abrir_url)
+
+
 def baixar(url: str, destino: str | Path, tipo: str, abrir_url: Callable = urllib.request.urlopen,
-           agora: dt.datetime | None = None, espera: float = 5.0) -> Baixa:
+           agora: dt.datetime | None = None, espera: float = 5.0, opcoes_de_faixa: dict | None = None) -> Baixa:
     """Baixa o arquivo da fonte em fluxo, converte e grava o destino. Tenta até 3 vezes se o arquivo veio cortado ou mudou no meio."""
     destino = Path(destino)
     ultimo_erro: Exception | None = None
@@ -218,18 +374,23 @@ def baixar(url: str, destino: str | Path, tipo: str, abrir_url: Callable = urlli
         try:
             with abrir_endereco(url, "HEAD", abrir_url) as cabeca:
                 etag_antes = cabeca.headers.get("ETag")
-            with abrir_endereco(url, "GET", abrir_url) as resposta:
+                cabecalhos_da_cabeca = dict(cabeca.headers)
+            with abrir_fonte(url, cabecalhos_da_cabeca, abrir_url, **(opcoes_de_faixa or {})) as resposta:
                 cabecalhos = resposta.headers
                 esperado = cabecalhos.get("Content-Length")
                 contador = ContadorDeBytes(resposta)
                 try:
                     with open(parte, "w", encoding="utf-8", newline="") as fo:
                         resultado = converter(texto_do_fluxo(contador), fo, tipo, nome=url.rsplit("/", 1)[-1])
+                except DownloadIncompleto:
+                    raise
                 except (FonteInvalida, csv.Error, UnicodeDecodeError):
                     # arquivo cortado quebra o CSV no meio: com o tamanho errado, o culpado é o download e não o arquivo
                     if esperado is not None and int(esperado) != contador.lidos:
                         raise DownloadIncompleto(f"{url}: veio cortado, {contador.lidos} bytes de {esperado}") from None
                     raise
+                if isinstance(resposta, LeitorPorFaixas):
+                    registrar(resposta.resumo())
                 resultado.bytes_lidos = contador.lidos
                 if esperado is not None and int(esperado) != contador.lidos:
                     raise DownloadIncompleto(f"{url}: veio cortado, {contador.lidos} bytes de {esperado}")
@@ -242,6 +403,9 @@ def baixar(url: str, destino: str | Path, tipo: str, abrir_url: Callable = urlli
             os.replace(parte, destino)
             avisos = [a for a in (aviso_de_atraso(modificado, agora or dt.datetime.now(dt.timezone.utc)),) if a]
             return Baixa(tipo, str(destino), resultado, modificado, etag, avisos)
+        except FaixasIndisponiveis:
+            parte.unlink(missing_ok=True)
+            raise
         except DownloadIncompleto as e:
             parte.unlink(missing_ok=True)
             ultimo_erro = e

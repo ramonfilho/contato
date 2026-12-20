@@ -16,7 +16,12 @@ O que acontece:
 Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
 resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação
 (captcha), sem tentar de novo e deixando a invocação marcada como falha. Do edital ficam as citações e, desde a migração 0013, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
-Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados e as compras por situação.
+4- O texto vai ao banco com o método (pdfminer), e o banco só guarda o texto bom (contato/qualidade_do_texto.py, 19/12/2026). O texto
+   de fonte quebrada, ilegível ou de arquivo escaneado fica de fora e o arquivo entra na fila da leitura de imagem, que lê pelo OCR
+   (contato/leitura_de_imagem.py). O texto guardado passa por contato/depois_do_texto_novo.py. No fim da chamada, com o tempo que
+   sobra, o leitor pede ao banco a medida dos textos antigos (documentos_da_compra.medir_textos), um lote por pedido.
+Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados, os textos gravados e
+recusados, os textos medidos e as compras por situação.
 """
 from __future__ import annotations
 
@@ -31,12 +36,17 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from carga_mapa import pncp
+from contato import depois_do_texto_novo
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 
 OP_PENDENTES = "documentos_da_compra.pendentes"
 OP_GRAVAR = "documentos_da_compra.gravar"
 OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
+OP_MEDIR_TEXTOS = "documentos_da_compra.medir_textos"
+METODO = "pdfminer"
+MARGEM_DA_MEDIDA_S = 60.0    # um pedido de medida leva uns 6 s no banco (hipótese, em documentos_da_compra.CARACTERES_POR_MEDIDA)
+MAXIMO_DE_MEDIDAS = 20       # pedidos de medida por chamada: 20 lotes de 50 textos passam dos 376 textos de hoje
 LIMITE_PADRAO_DE_COMPRAS = 50
 LIMITE_MAXIMO_DE_COMPRAS = 500
 MAXIMO_DO_ARQUIVO_BYTES = 20 * 1024 * 1024
@@ -200,8 +210,13 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     g = pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
                           "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados})
     for numero, texto in textos.items():
-        pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": texto})
+        t = pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": texto, "metodo": METODO})
+        if not t.get("gravado"):
+            r["textos_recusados"] += 1
+            r["para_a_leitura_de_imagem"] += bool(t.get("na_fila"))
+            continue
         r["textos_gravados"] += 1
+        r["falhas_depois_do_texto"] += len(depois_do_texto_novo.rodar(pedir, chave, numero, texto)["falhas"])
     r["compras_gravadas"] += 1
     r["por_situacao"][g["situacao"]] = r["por_situacao"].get(g["situacao"], 0) + 1
     if not completa:
@@ -217,11 +232,13 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
     buscar = buscar or buscar_do_portal
     ritmo = Ritmo(dormir, relogio)
     r: dict[str, Any] = {"completo": True, "pendentes": [], "total_pendentes_no_inicio": 0, "compras_gravadas": 0, "pedidos": 0,
-                         "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0, "por_situacao": {}, "listas_que_falharam": 0,
-                         "chaves_fora_do_formato": 0}
+                         "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0, "textos_recusados": 0,
+                         "para_a_leitura_de_imagem": 0, "falhas_depois_do_texto": 0, "textos_medidos": 0, "textos_ruins": 0,
+                         "textos_sem_medida": None, "por_situacao": {}, "listas_que_falharam": 0, "chaves_fora_do_formato": 0}
     espera = espera_da_lista_dias if espera_da_lista_dias is not None else cliente.get(CHAVE_DA_ESPERA, ESPERA_PADRAO_DA_LISTA_DIAS)
     lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, "espera_dias": espera, **({"cnpj": cnpj} if cnpj else {})})
     r["total_pendentes_no_inicio"] = lote["total_pendentes"]
+    r["puladas_fora_da_lista"] = lote.get("puladas_fora_da_lista", {})  # compra de órgão em exceção ou dúvida: não é lida
     compras = lote["compras"]
     for posicao, compra in enumerate(compras):
         if not prazo.cabe(MARGEM_DA_COMPRA_S):
@@ -231,4 +248,18 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
         _ler_compra(compra["chave_compra"], compra, pedir, buscar, ritmo, prazo, r)
     if lote["total_pendentes"] > len(compras):
         r["completo"] = False   # o lote pediu menos do que falta: a chamada seguinte continua
+    medir_textos_antigos(pedir, prazo, r)
     return r
+
+
+def medir_textos_antigos(pedir: Pedir, prazo, r: dict) -> None:
+    """A medida dos textos gravados antes da guarda, com o tempo que sobra. O banco põe na fila o texto que não é bom."""
+    for _ in range(MAXIMO_DE_MEDIDAS):
+        if not prazo.cabe(MARGEM_DA_MEDIDA_S):
+            return
+        m = pedir(OP_MEDIR_TEXTOS, {})
+        r["textos_medidos"] += m["medidos"]
+        r["textos_ruins"] += m["ruins"]
+        r["textos_sem_medida"] = m["faltam"]
+        if not m["faltam"] or not m["medidos"]:
+            return

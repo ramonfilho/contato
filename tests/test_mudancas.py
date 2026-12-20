@@ -148,9 +148,11 @@ def test_todo_trecho_do_repositorio_e_uma_secao_inteira():
 
 def test_a_ci_roda_a_suite_em_paralelo_e_os_testes_em_serie_depois():
     """O pytest da CI tem duas rodadas: a paralela sem os testes em_serie, e a dos em_serie, que soma a cobertura e
-    confere o piso. O pytest-xdist está fixado no requirements.txt e a marca está registrada no pyproject.toml."""
+    confere o piso. O pytest-xdist está fixado no requirements.txt e a marca está registrada no pyproject.toml. A
+    paralela leva --no-loadscope-reorder, para os trabalhadores pegarem primeiro os arquivos lentos que o
+    tests/conftest.py põe no começo da coleta (ARQUIVOS_LENTOS)."""
     ci = (RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    paralela = ci.index('python -m pytest -n auto --dist loadfile -m "not em_serie" --cov=contato')
+    paralela = ci.index('python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato')
     em_serie = ci.index("python -m pytest -m em_serie --cov=contato --cov-append")
     assert paralela < em_serie
     assert "--cov-fail-under=60" in ci[em_serie:].splitlines()[0]

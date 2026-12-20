@@ -957,7 +957,7 @@ def test_consulta_tenta_3_vezes_por_pedido_com_os_mesmos_60_s_e_os_outros_pedido
     assert limites == [p.TEMPO_LIMITE_S] * 3 == [60.0] * 3 and esperas == [2, 4]  # 3 tentativas, e não as 6 de antes
     assert p.TENTATIVAS_DA_CONSULTA == 3 and p.TENTATIVAS == 6
     with pytest.raises(p.FalhaDeRede):
-        rede.json("https://pncp.gov.br/api/pncp/v1/orgaos/x/compras/2026/1/arquivos")
+        rede.json("https://www.pncp.gov.br/api/pncp/v1/orgaos/x/compras/2026/1/arquivos")
     assert len(limites) == 3 + 6  # o pedido do edital continua com 6
     # a rede de teste com menos tentativas que 3 continua valendo
     curta, _ = _rede(cai, tentativas=2)

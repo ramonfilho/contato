@@ -67,11 +67,15 @@ class _Sha:
 
 
 def _carregar_um(tipo: str, url: str, pedir: Pedir, abrir_url: Callable, restante_s: Callable[[], float], agora: dt.datetime,
-                 reserva_s: float, bytes_por_lote: int) -> dict:
+                 reserva_s: float, bytes_por_lote: int, opcoes_de_faixa: dict | None = None) -> dict:
+    opcoes_de_faixa = opcoes_de_faixa or {}
     nome = url.rsplit("/", 1)[-1]
     with fonte.abrir_endereco(url, "HEAD", abrir_url) as cabeca:
         etag = cabeca.headers.get("ETag")
         modificado = fonte.data_do_cabecalho(cabeca.headers.get("Last-Modified"))
+        cabecalhos_da_cabeca = dict(cabeca.headers)
+    fonte.registrar(f"{nome}: HEAD ETag {etag}, {cabecalhos_da_cabeca.get('Content-Length')} bytes, Accept-Ranges {cabecalhos_da_cabeca.get('Accept-Ranges')!r}, "
+                    f"Server {cabecalhos_da_cabeca.get('Server')!r}, Via {cabecalhos_da_cabeca.get('Via')!r}")
     if not etag:
         raise CargaFalhou(f"{url}: a fonte nao devolveu ETag, e sem ela nao ha como saber se o arquivo ja foi carregado")
     aviso = fonte.aviso_de_atraso(modificado, agora)
@@ -106,7 +110,7 @@ def _carregar_um(tipo: str, url: str, pedir: Pedir, abrir_url: Callable, restant
         buffer, tamanho = [], 0
         return True
 
-    with fonte.abrir_endereco(url, "GET", abrir_url) as resposta:
+    with fonte.abrir_fonte(url, cabecalhos_da_cabeca, abrir_url, **opcoes_de_faixa) as resposta:
         esperado = resposta.headers.get("Content-Length")
         if resposta.headers.get("ETag") not in (None, etag):
             raise fonte.DownloadIncompleto(f"{url}: a fonte trocou o arquivo entre o HEAD e o GET")
@@ -122,12 +126,16 @@ def _carregar_um(tipo: str, url: str, pedir: Pedir, abrir_url: Callable, restant
                 if tamanho >= bytes_por_lote and not descarrega():
                     return {"situacao": "parcial", "carga_id": carga_id, "lotes_mandados": mandados, "lotes_pulados": pulados,
                             "motivo": "o tempo da funcao esta acabando: a proxima passada continua", "aviso": aviso}
+        except fonte.DownloadIncompleto:
+            raise
         except (fonte.FonteInvalida, csv.Error, UnicodeDecodeError) as erro:
             if esperado is not None and int(esperado) != contador.lidos:
                 raise fonte.DownloadIncompleto(f"{url}: veio cortado, {contador.lidos} bytes de {esperado}") from None
             raise CargaFalhou(f"{url}: {erro}") from None
         if esperado is not None and int(esperado) != contador.lidos:
             raise fonte.DownloadIncompleto(f"{url}: veio cortado, {contador.lidos} bytes de {esperado}")
+        if isinstance(resposta, fonte.LeitorPorFaixas):
+            fonte.registrar(resposta.resumo())
     if buffer and not descarrega():
         return {"situacao": "parcial", "carga_id": carga_id, "lotes_mandados": mandados, "lotes_pulados": pulados,
                 "motivo": "o tempo da funcao esta acabando: a proxima passada continua", "aviso": aviso}
@@ -140,7 +148,7 @@ def _carregar_um(tipo: str, url: str, pedir: Pedir, abrir_url: Callable, restant
 
 def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: Callable[[], float] | None = None,
            agora: dt.datetime | None = None, reserva_s: float = RESERVA_DE_TEMPO_S, bytes_por_lote: int = BYTES_POR_LOTE,
-           instancia: str = "compras", enderecos: tuple = ARQUIVOS) -> dict:
+           instancia: str = "compras", enderecos: tuple = ARQUIVOS, opcoes_de_faixa: dict | None = None, origem: str = "manual") -> dict:
     """Carrega o catálogo de serviços e o de materiais. Um tipo que falha não impede o outro, e a falha sobe no fim, com o motivo."""
     if pedir is None:
         funcao = (config.carregar(instancia).dados.get("piloto") or {}).get("funcao_do_banco")
@@ -157,13 +165,25 @@ def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: C
     falhas: list[str] = []
     for tipo, url in enderecos:
         try:
-            resultados[tipo] = _carregar_um(tipo, url, pedir, abrir_url, restante_s, agora, reserva_s, bytes_por_lote)
+            try:
+                resultados[tipo] = _carregar_um(tipo, url, pedir, abrir_url, restante_s, agora, reserva_s, bytes_por_lote, opcoes_de_faixa)
+            except fonte.FonteMudou as mudou:
+                # o arquivo trocou no meio da leitura: o que veio é de outra versão. Recomeça uma vez, com o ETag novo (a carga aberta da
+                # versão velha é marcada abandonada pelo catalogo.abrir)
+                fonte.registrar(f"{tipo}: {mudou}. Recomecando a leitura com a versao nova")
+                resultados[tipo] = _carregar_um(tipo, url, pedir, abrir_url, restante_s, agora, reserva_s, bytes_por_lote, opcoes_de_faixa)
         except Exception as erro:  # noqa: BLE001 - uma falha nao impede o outro catalogo
             resultados[tipo] = {"situacao": "falhou", "erro": f"{type(erro).__name__}: {erro}"[:400]}
             falhas.append(tipo)
             print(f"[compras-catalogo] {tipo}: {resultados[tipo]['erro']}", file=sys.stderr, flush=True)
+        try:   # a conferência fica no banco (migração 0021) para o catalogo.estado mostrar quando e de onde veio o disparo
+            pedir("catalogo.conferir", {"tipo": tipo, "origem": origem, "situacao": resultados[tipo]["situacao"]})
+        except Exception as erro:  # noqa: BLE001 - não conseguir anotar não pode derrubar a carga
+            print(f"[compras-catalogo] {tipo}: nao anotei a conferencia: {type(erro).__name__}: {str(erro)[:200]}", file=sys.stderr, flush=True)
         if resultados[tipo].get("aviso"):
             print(f"[compras-catalogo] AVISO {tipo}: {resultados[tipo]['aviso']}", file=sys.stderr, flush=True)
     if falhas:
-        raise CargaFalhou(f"catalogos que falharam: {', '.join(falhas)}: " + "; ".join(resultados[t]["erro"] for t in falhas))
+        estado = json.dumps({t: resultados[t].get("situacao") for t, _ in enderecos if t in resultados}, ensure_ascii=False)
+        raise CargaFalhou(f"catalogos que falharam: {', '.join(falhas)}: " + "; ".join(resultados[t]["erro"] for t in falhas)
+                          + f". Estado de cada um: {estado}. Detalhe: {json.dumps(resultados, ensure_ascii=False, default=str)[:1200]}")
     return resultados
