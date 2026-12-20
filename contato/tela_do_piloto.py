@@ -451,6 +451,8 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
             return _resposta(200, visual.pagina_de_entrada(base), extra={"cache-control": "public, max-age=300"})  # sem dado de ninguém: o navegador reaproveita
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
+        if not _envio_do_proprio_site(evento):
+            return _resposta(403, visual.pagina_de_erro("Envio recusado", "Entre pelo formulário desta página.", base))
         campos = _formulario(evento)
         retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
         if retorno.get("entrou") is True:
@@ -641,7 +643,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         if not texto or quantidade is None or quantidade <= 0:
             erro = erro or "Cada linha precisa do texto do que você quer e de uma quantidade maior que zero."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade,
-                       "item": campos.get(f"i_{n}", ""), "busca": " ".join(campos.get(f"b_{n}", "").split())[:500]})
+                       "item": campos.get(f"i_{n}", ""), "busca": " ".join(campos.get(f"b_{n}", "").split())[:500],
+                       "aplicada": " ".join(campos.get(f"a_{n}", "").split())[:500]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
@@ -657,12 +660,12 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             guardados.update(zip(faltam, fonte.encaixar(faltam), strict=True))
         return [guardados[t] for t in textos]
 
-    # A busca escrita em "Trocar por outro item" e não aplicada (ela clicou em Abrir pedido sem Atualizar itens) nunca some em silêncio:
-    # quando o item escolhido não está entre os que essa busca encaixa, a página volta com o item da busca e nada é gravado.
+    # A busca escrita em "Trocar por outro item" e não aplicada (ela clicou em Abrir pedido sem Atualizar itens) nunca some em silêncio. A
+    # página guarda em a_n a busca que gerou a lista da linha, e quando a busca do campo é outra, a página volta com o item dessa busca e nada é
+    # gravado, mesmo que o item escolhido também apareça entre os resultados dela.
     pendente = ""
     if campos.get("acao") == "abrir":
-        com_busca = [l for l in linhas if l["busca"]]
-        if any(l["item"] not in _opcoes(e)[1] for l, e in zip(com_busca, encaixes([l["busca"] for l in com_busca]), strict=True)):
+        if any(l["busca"] and l["busca"] != l["aplicada"] for l in linhas):
             pendente = ("A busca escrita em Trocar por outro item ainda não tinha sido aplicada. A linha agora mostra o item dessa busca: "
                         "confira e clique em Abrir pedido de novo.")
     if campos.get("acao") != "abrir" or pendente:
@@ -672,7 +675,9 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         # O encaixe parte do texto da secretaria, ou do que ela digitou em "outro item" (a troca). O texto dela fica guardado do mesmo jeito.
         for l, e in zip(linhas, encaixes([l["busca"] or l["texto"] for l in linhas]), strict=True):
             opcoes, chaves = _opcoes(e)
-            l["encaixe"] = {**e, "opcoes": opcoes, "escolhido": l["item"] if l["item"] in chaves else (chaves[0] if chaves else "")}
+            escolhido = l["item"] if l["item"] in chaves and l["busca"] == l["aplicada"] else (chaves[0] if chaves else "")
+            l["encaixe"] = {**e, "opcoes": opcoes, "escolhido": escolhido}
+            l["aplicada"] = l["busca"]
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, encaixado=True,
                                                    erro=pendente))
     itens = []
@@ -726,6 +731,22 @@ def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str |
     if retorno.get("aberto") is True:
         return _redireciona(base, "/processos?aberto=1")
     return de_novo(400, "Não foi possível abrir: " + str(retorno.get("texto") or "confira os campos") + ".")
+
+
+def _cabecalho(evento: dict, nome: str) -> str:
+    cabecalhos = evento.get("headers")
+    return next((str(v) for k, v in cabecalhos.items() if str(k).lower() == nome), "") if isinstance(cabecalhos, dict) else ""
+
+
+def _envio_do_proprio_site(evento: dict) -> bool:
+    """O formulário de entrada não tem token, porque a página dele é pública e fica no cache por 5 minutos, e por isso o POST de /entrar confere
+    de onde o envio saiu. O navegador diz no Sec-Fetch-Site se o formulário estava no mesmo site ("same-origin") ou se a pessoa digitou o
+    endereço ("none"), e qualquer outro valor é um site de fora tentando abrir sessão em nome de alguém. Sem Sec-Fetch-Site (navegador antigo ou
+    cliente que não é navegador), Origin "null" é recusado."""
+    sec_fetch_site = _cabecalho(evento, "sec-fetch-site").strip().lower()
+    if sec_fetch_site:
+        return sec_fetch_site in ("same-origin", "none")
+    return _cabecalho(evento, "origin").strip().lower() != "null"
 
 
 def repasse_confere(evento: dict, esperado: str) -> bool:

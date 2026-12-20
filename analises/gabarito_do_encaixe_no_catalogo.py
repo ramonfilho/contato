@@ -27,7 +27,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 from contato import db, encaixe_no_catalogo  # noqa: E402
-from tests.encaixe_gabarito_apoio import GABARITO, confere  # noqa: E402
+from tests.encaixe_gabarito_apoio import GABARITO, LISTA_SEPARADA, confere  # noqa: E402
 
 RECORTE = RAIZ / "tests" / "fixtures" / "catalogo_federal_recorte_do_gabarito.jsonl.gz"
 COLUNAS = ("tipo", "codigo", "descricao", "grupo_codigo", "grupo_nome", "classe_codigo", "classe_nome", "pdm_codigo", "pdm_nome", "situacao",
@@ -74,16 +74,19 @@ def _resumo(item: dict | None) -> str:
     return "-" if item is None else f"{item['tipo'][:4]} {item['codigo']} {item['descricao'][:70]}"
 
 
-def medir(con, detalhe: bool) -> tuple[int, int, list[float]]:
+def medir(con, casos: list, detalhe: bool, mostrar: bool = True) -> tuple[int, int, list[float]]:
+    """Acertos no item ou nas alternativas, acertos no item e o tempo de cada encaixe. Sem `mostrar`, só os totais (a lista separada)."""
     certos = certos_no_item = 0
     tempos: list[float] = []
-    for texto, tipo, padrao in GABARITO:
+    for texto, tipo, padrao in casos:
         t0 = time.perf_counter()
         encaixe = encaixe_no_catalogo.encaixar(con, texto)
         tempos.append((time.perf_counter() - t0) * 1000)
         certo, no_item = confere(encaixe, tipo, padrao)
         certos += certo
         certos_no_item += no_item
+        if not mostrar:
+            continue
         selo = "ITEM" if no_item else ("ALT " if certo else "ERRO")
         print(f"{selo} {tempos[-1]:6.1f} ms  {texto!r:52} -> {_resumo(encaixe['item'])}")
         if detalhe or not no_item:
@@ -111,14 +114,18 @@ def main() -> None:
     parser.add_argument("banco", help="URL do Postgres com o catálogo federal inteiro")
     parser.add_argument("--recorte", action="store_true", help=f"regrava {RECORTE.relative_to(RAIZ)}")
     parser.add_argument("--detalhe", action="store_true", help="mostra as alternativas também nos casos certos no item")
+    parser.add_argument("--mostra-separada", action="store_true", help="mostra caso a caso a lista separada (só depois do ajuste)")
     args = parser.parse_args()
     con = db.abrir(args.banco)
     total = con.execute("SELECT count(*) AS n FROM item_do_catalogo_federal").fetchone()["n"]
     gravador = Gravador(con)
-    certos, no_item, tempos = medir(gravador, args.detalhe)
+    certos, no_item, tempos = medir(gravador, GABARITO, args.detalhe)
+    certos_s, no_item_s, tempos_s = medir(gravador, LISTA_SEPARADA, args.detalhe, args.mostra_separada)
     print(f"\n{len(GABARITO)} casos, catálogo com {total} itens")
     print(f"certos no item ou nas alternativas: {certos} de {len(GABARITO)}")
     print(f"certos já no item encaixado: {no_item} de {len(GABARITO)}")
+    print(f"lista separada ({len(LISTA_SEPARADA)} casos): {certos_s} no item ou nas alternativas, {no_item_s} já no item encaixado")
+    tempos += tempos_s
     print(f"tempo por encaixe: mediana {statistics.median(tempos):.1f} ms, máximo {max(tempos):.1f} ms")
     if args.recorte:
         print(f"recorte gravado: {gravar_recorte(con, gravador.vistas)} linhas em {RECORTE.relative_to(RAIZ)}")

@@ -269,7 +269,8 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                        f'<td class="num">{_e(l["quantidade_digitada"])}<input type="hidden" name="n_{n}" value="{_e(l["quantidade_digitada"])}"></td>'
                        f'<td>{achado}</td>'
                        f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
-                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código"></td></tr>')
+                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código">'
+                       f'<input type="hidden" name="a_{n}" value="{_e(l.get("aplicada", ""))}"></td></tr>')
         elif not encaixado:
             texto, qtd = (l["texto"], l["quantidade_digitada"]) if l else ("", "")
             corpos += (f'<tr><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'

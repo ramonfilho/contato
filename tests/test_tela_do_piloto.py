@@ -95,6 +95,16 @@ def test_login_certo_abre_sessao_so_https_e_mostra_a_cascata(fonte):
     assert "Secretaria Municipal de Saúde" in corpo and "Secretaria Municipal de Educação" not in corpo
 
 
+def test_login_enviado_por_um_site_de_fora_e_recusado_sem_cookie(fonte):
+    credenciais = {"email": "saude@teste.invalid", "senha": CHAVE_SAUDE}
+    for cabecalhos in ({"Sec-Fetch-Site": "cross-site", "Origin": "https://outro.example"}, {"sec-fetch-site": "same-site"}, {"Origin": "null"}):
+        r = tela.tratar({**pedido("/entrar", "POST", credenciais), "headers": cabecalhos}, fonte, SEGREDO, BASE)
+        assert r["statusCode"] == 403 and not r.get("cookies") and "Envio recusado" in r["body"], cabecalhos
+    for cabecalhos in ({"sec-fetch-site": "same-origin", "origin": "https://site.example"}, {"sec-fetch-site": "none"}, {}):
+        r = tela.tratar({**pedido("/entrar", "POST", credenciais), "headers": cabecalhos}, fonte, SEGREDO, BASE)
+        assert r["statusCode"] == 303 and r["cookies"], cabecalhos
+
+
 def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
