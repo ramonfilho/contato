@@ -614,6 +614,23 @@ def test_o_ocr_ilegivel_nao_entra_e_o_404_vira_falha_que_volta_depois(con, pedir
     assert (f["situacao"], f["tentativas"], f["resultado"]) == ("falhou", 1, "HTTP 404")
 
 
+def test_o_arquivo_sem_resposta_na_leitura_de_imagem_guarda_a_razao_da_falha(con, pedir):
+    # 19/12/2026: o motivo trazia só "URLError", e a causa (nome do host, conexão, TLS ou tempo) se perdia
+    import socket
+    import urllib.error
+
+    documento(con, 1, 1, situacao="escaneado")
+
+    def sem_nome(url, maximo):
+        raise urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+
+    r = li.rodar(pedir, buscar=sem_nome, roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["falhas"], r["parou_por"]) == (1, "fila_vazia")
+    f = linha_da_fila(con, 1, 1)
+    assert (f["situacao"], f["tentativas"], f["resultado"]) == (
+        "falhou", 1, "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)")
+
+
 def test_a_recusa_do_portal_para_a_rodada_e_deixa_o_arquivo_na_fila(con, pedir):
     documento(con, 1, 1, 2, situacao="escaneado")
     portal = portal_de_pdfs(1, 1, 2, codigo=429)
