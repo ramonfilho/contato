@@ -394,7 +394,8 @@ def test_criar_usuario_descarta_a_cascata_guardada_de_quem_criou(con):
     assert guardada._cascatas != {}
     novo = "Senha-nova-de-teste-9"
     r = tratar(guardada, "/usuarios", "POST", {"nome": "Maria da Educacao", "email": "maria@teste.invalid", "papel": "secretaria",
-                                               "secretaria": "educacao", "senha": novo, "senha2": novo}, sessao=sessao)
+                                               "secretaria": "educacao", "senha": novo, "senha2": novo,
+                                               "token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     assert r["statusCode"] == 303 and guardada._cascatas == {}
     antes = len(contador.chamadas)
     tratar(guardada, "/usuarios", sessao=sessao)
