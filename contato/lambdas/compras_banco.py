@@ -183,6 +183,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "prova.processo", "partes_do_documento_da_compra.gravar",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+OPERACOES += ("fornecedores.listar",)  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -888,6 +889,16 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return trava_do_leitor.soltar(con, argumentos["nome"], argumentos["dono"])
         except (ValueError, TypeError) as erro:
             raise EventoInvalido(f"{op}: {erro}") from None
+    if op == "fornecedores.listar":
+        from contato import fornecedores_do_piloto  # no ramo: o import só custa quando a aba é aberta
+
+        if not {"usuario_id"} <= set(argumentos) <= {"usuario_id", "q", "ordem", "pagina"}:
+            raise EventoInvalido("fornecedores.listar recebe usuario_id e, se quiser, q, ordem e pagina")
+        try:
+            return fornecedores_do_piloto.listar(con, _inteiro(argumentos, "usuario_id", 1), argumentos.get("q"), argumentos.get("ordem"),
+                                                 argumentos.get("pagina"))
+        except fornecedores_do_piloto.PedidoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "rotinas":
         _sem_argumentos(op, argumentos)
         return rotinas(con)

@@ -125,6 +125,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
     if u.get("ve_custo") is True:
         itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
+    itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>'
     trilha = ""
     if migalhas:
         partes = []

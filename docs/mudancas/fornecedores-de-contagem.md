@@ -1,0 +1,3 @@
+## Sem tag, 20/12/2026 (branch fornecedores-de-contagem)
+
+- A tela do piloto de compras ganha `/fornecedores` (item 4.3 do cartão Pesquisa de preços, pacote fornecedores-de-contagem): as empresas que já venderam para Contagem, com os contratos de cada uma, lidas da tabela `contrato_do_cliente`. O setor central vê todas as empresas e cada secretaria vê só as empresas dos contratos dela, pela mesma regra da busca geral. A operação `fornecedores.listar` entra na função do banco do piloto, só leitura. Sem migração nova. A parte dos contratos da mesma empresa em outros órgãos espera a tela com os dois bancos (item 0.1.13). A mudança só vale depois da publicação.
