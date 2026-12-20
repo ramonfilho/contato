@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from contato import config, db
+from contato.criterio_da_classificacao import SQL_MODALIDADE_FORA_DA_VENDA
 from contato.publicacao import PedidoInvalido
 
 LIMITE_PADRAO = 100
@@ -38,12 +39,13 @@ CAMPOS = (
 _JUNCAO = "contrato_potencial m JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem"
 _LISTAR = (
     f"SELECT {', '.join(f'{coluna} AS {campo}' for campo, coluna in CAMPOS)} FROM {_JUNCAO} "
-    "WHERE (m.fonte, m.chave_origem, m.produto) > (%s, %s, %s){filtro} "
+    "WHERE (m.fonte, m.chave_origem, m.produto) > (%s, %s, %s)" + f" AND NOT (p.etapa = 'compra' AND {SQL_MODALIDADE_FORA_DA_VENDA})" + "{filtro} "
     "ORDER BY m.fonte, m.chave_origem, m.produto LIMIT %s"
 )
 _POR_TIPO = "SELECT etapa, tipo, COUNT(*) AS total FROM publicacao GROUP BY etapa, tipo ORDER BY etapa, tipo"
 _POR_PRODUTO = (
     f"SELECT m.produto, p.etapa, m.evidencia, COUNT(*) AS total FROM {_JUNCAO} "
+    f"WHERE NOT (p.etapa = 'compra' AND {SQL_MODALIDADE_FORA_DA_VENDA}) "
     "GROUP BY m.produto, p.etapa, m.evidencia ORDER BY m.produto, p.etapa, m.evidencia"
 )
 
