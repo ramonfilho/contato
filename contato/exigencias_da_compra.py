@@ -126,3 +126,18 @@ def gravar(con: db.Conexao, lista: Sequence[Mapping[str, Any]], campos: Sequence
             "WHERE retirada_em IS NULL AND norma = ANY(%s) AND NOT chave = ANY(%s)",
             (agora, list(normas), [e["chave"] for e in lista])).rowcount
     return {"exigencias": len(lista), "novas": novas, "mudadas": mudadas, "retiradas": retiradas}
+
+
+def contar(con: db.Conexao) -> dict[str, Any]:
+    """Só lê e só conta, sem devolver nenhum texto de exigência: as exigências em vigor (retirada_em vazia), a soma por tribunal
+    (a lei e os decretos não têm tribunal e entram em sem_tribunal, então a soma fecha com o total), por documento e por norma
+    (lei, decreto, decisao_tce_mg, decisao_tcu), mais quantas já saíram do arquivo."""
+    def agrupar(coluna: str, vazio: str | None = None) -> dict[str, int]:
+        expressao = coluna if vazio is None else f"COALESCE({coluna}, '{vazio}')"
+        linhas = con.execute(f"SELECT {expressao} AS chave, COUNT(*) AS n FROM exigencia_do_documento_da_compra "  # noqa: S608
+                             "WHERE retirada_em IS NULL GROUP BY 1 ORDER BY 1").fetchall()
+        return {linha["chave"]: int(linha["n"]) for linha in linhas}
+    por_tribunal = agrupar("tribunal", "sem_tribunal")
+    retiradas = con.execute("SELECT COUNT(*) AS n FROM exigencia_do_documento_da_compra WHERE retirada_em IS NOT NULL").fetchone()
+    return {"total": sum(por_tribunal.values()), "retiradas": int(retiradas["n"]), "por_tribunal": por_tribunal,
+            "por_documento": agrupar("documento"), "por_norma": agrupar("norma")}

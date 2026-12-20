@@ -124,3 +124,40 @@ def test_docx_e_zip_com_pdf_dentro_sao_lidos(tmp_path):
 def test_zip_com_mais_de_60_mib_declarados_nao_e_aberto():
     zeros = bytes(16 * 1024 * 1024)   # comprime a quase nada, mas declara 16 MiB cada um
     assert regra.situacao_e_referencias(_zip(**{f"p{n}.pdf": zeros for n in range(4)})) == (regra.FORMATO_NAO_LIDO, [])
+
+
+def test_zip_com_dois_pdfs_nao_cria_pagina_vazia_entre_eles_nem_no_fim(tmp_path):
+    # 20/12/2026: o pdfminer termina cada PDF com \f, e juntar os PDFs de dentro do ZIP deixava uma página vazia entre eles (35 páginas em vez de 34)
+    from contato import partes_do_documento_da_compra as partes
+    corpo = " ".join(f"palavra{n} do edital de exemplo com texto suficiente para a pagina nao ser vazia" for n in range(8))
+    um = pdf_de_teste("\f".join(f"EDITAL {n}\n{corpo}" for n in range(3)), tmp_path / "a.pdf").read_bytes()
+    dois = pdf_de_teste("\f".join(f"TERMO DE REFERENCIA {n}\n{corpo}" for n in range(2)), tmp_path / "b.pdf").read_bytes()
+    soma = sum(len(partes.paginas_do_texto(regra.texto_do_arquivo(pdf).texto)) for pdf in (um, dois))
+    assert soma == 5
+    lido = regra.texto_do_arquivo(_zip(**{"a.pdf": um, "b.pdf": dois}))
+    assert lido.situacao is None
+    assert len(partes.paginas_do_texto(lido.texto)) == soma
+    assert all(p.strip() for p in partes.paginas_do_texto(lido.texto))
+    assert len(partes.paginas_do_texto(lido.texto)) == soma
+    assert not any("sem texto legível" in (x.motivo or "") for x in partes.separar_em_partes(lido.texto))
+
+
+def test_pdf_sozinho_continua_com_o_texto_do_pdfminer_sem_mudar():
+    texto = "pagina um\fpagina dois\f"
+    assert regra.texto_do_arquivo(b"%PDF-1.4 x", pdf=lambda _: texto).texto == texto
+
+
+def test_zip_guarda_a_pagina_vazia_de_verdade_de_um_pdf_no_meio_e_no_fim(tmp_path):
+    from contato import partes_do_documento_da_compra as partes
+    corpo = " ".join(f"palavra{n} do edital de exemplo com texto suficiente para a pagina nao ser vazia" for n in range(8))
+    com_folha_vazia = pdf_de_teste(f"EDITAL A\n{corpo}\f ", tmp_path / "a.pdf").read_bytes()
+    normal = pdf_de_teste(f"TERMO B\n{corpo}", tmp_path / "b.pdf").read_bytes()
+    n_vazio = len(partes.paginas_do_texto(regra.texto_do_arquivo(com_folha_vazia).texto))
+    n_normal = len(partes.paginas_do_texto(regra.texto_do_arquivo(normal).texto))
+    assert n_vazio == 2 and n_normal == 1
+    no_meio = regra.texto_do_arquivo(_zip(**{"a.pdf": com_folha_vazia, "b.pdf": normal})).texto
+    no_fim = regra.texto_do_arquivo(_zip(**{"a.pdf": normal, "b.pdf": com_folha_vazia})).texto
+    for texto in (no_meio, no_fim):
+        assert len(partes.paginas_do_texto(texto)) == n_vazio + n_normal
+        achadas = partes.separar_em_partes(texto)
+        assert any("sem texto legível" in (x.motivo or "") for x in achadas)

@@ -299,7 +299,8 @@ CAMPOS_DA_RESPOSTA = frozenset({"fonte", "chave_origem", "produto", "termo", "ca
 
 # O que a leitura diária lê: o contrato e, com o parâmetro ligado, a compra em andamento (não cancelada e ainda aberta).
 _ETAPA_A_LER = ("(p.etapa = 'contrato' OR (%(com_compra)s::boolean AND p.etapa = 'compra' AND p.cancelada = 0 "
-                "AND p.encerra_em > %(agora)s::text))")
+                "AND p.encerra_em > %(agora)s::text "
+                f"AND NOT {criterio_da_classificacao.SQL_MODALIDADE_FORA_DA_VENDA}))")
 # O par sem resposta: nenhuma linha do mesmo termo com a versão vigente do critério, nem com resposta de pessoa em
 # qualquer versão. A regra mora só aqui.
 def _sem_resposta_na_versao(m: str) -> str:

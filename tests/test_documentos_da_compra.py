@@ -681,3 +681,29 @@ def test_a_compra_volta_para_a_fila_quando_uma_pessoa_inclui_o_orgao(con, pedir)
                                        "motivo": "a compra passa pela secretaria de compras"})
     fila = pedir("documentos_da_compra.pendentes", {"limite": 50})
     assert [c["chave_compra"] for c in fila["compras"]] == [da_duvida] and fila["puladas_fora_da_lista"] == {}
+
+
+def test_lista_vazia_do_portal_http_204_vira_sem_arquivo_e_so_volta_quando_o_portal_atualiza(con, pedir, tres_compras):
+    # 20/12/2026 16:02: a compra 000211 recebeu HTTP 204 (ainda sem arquivo publicado) e ficou em erro, com espera de 7 dias
+    tres_compras.respostas[URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=1) + "/arquivos"] = (204, b"")
+    r = rodar(pedir, tres_compras)
+    assert r["listas_que_falharam"] == 0 and r["compras_gravadas"] == 3
+    assert situacoes(con)[chave(1)] == "sem_arquivo" and lista_motivo(con, 1) is None
+    antes = len(tres_compras.urls)
+    assert rodar(pedir, tres_compras, espera_da_lista_dias=0)["pedidos"] == 0 and len(tres_compras.urls) == antes
+
+
+def test_erro_de_verdade_na_lista_continua_erro_e_500_continua_parando_a_leitura(con, pedir, tres_compras):
+    tres_compras.lista(1, codigo=404)
+    tres_compras.respostas[URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=2) + "/arquivos"] = (500, b"")
+    with pytest.raises(leitor.FonteRecusou):
+        rodar(pedir, tres_compras)
+    assert situacoes(con) == {chave(1): "erro"}
+    assert lista_motivo(con, 1) == "HTTP 404"
+
+
+def test_lista_com_200_que_nao_e_json_continua_erro(con, pedir, tres_compras):
+    tres_compras.respostas[URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=1) + "/arquivos"] = (200, b"nao e json")
+    r = rodar(pedir, tres_compras)
+    assert r["listas_que_falharam"] == 1 and situacoes(con)[chave(1)] == "erro"
+    assert lista_motivo(con, 1) == "a lista nao e um JSON"

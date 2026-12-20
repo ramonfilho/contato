@@ -152,3 +152,18 @@ def test_o_usuario_restrito_da_nuvem_le_os_contratos_potenciais(url_carga, com_a
         assert contrato_potencial.contar(restrito)["publicacoes"] == 4
     finally:
         restrito.close()
+
+
+def test_a_compra_de_credenciamento_e_de_concurso_nao_volta_na_lista_nem_na_conta_e_a_de_pregao_volta(con):
+    """Item 0.1.16 (Decisão 37): as compras de modalidade 12 e 3 ficam fora da venda. A de pregão (6), a sem modalidade
+    e o contrato continuam, e a conta de publicações por tipo segue contando tudo o que a base tem."""
+    objeto = "Contratação de chatbot para o atendimento"
+    publicacao.gravar(con, [linha(5, objeto, etapa="compra", modalidade=12, encerra_em="2026-12-20T18:00:00-03:00"),
+                            linha(6, objeto, etapa="compra", modalidade=3, encerra_em="2026-12-20T18:00:00-03:00"),
+                            linha(7, objeto, etapa="compra", modalidade=6, encerra_em="2026-12-20T18:00:00-03:00"),
+                            linha(8, objeto, modalidade=12, tipo="Empenho")])  # contrato com o mesmo código: fica
+    assert chaves(contrato_potencial.listar(con, produto="atendimento")) == [
+        ("1", "atendimento"), ("4", "atendimento"), ("7", "atendimento"), ("8", "atendimento")]
+    por_produto = {item["produto"]: item for item in contrato_potencial.contar(con)["contratos_potenciais_por_produto"]}
+    assert por_produto["atendimento"]["por_etapa"] == {"compra": 2, "contrato": 2}
+    assert contrato_potencial.contar(con)["publicacoes"] == 8
