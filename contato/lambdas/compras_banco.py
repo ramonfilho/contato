@@ -59,7 +59,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
-   situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
+   situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
@@ -92,6 +92,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
    chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
    paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
+   leitura_de_imagem.saidas recebe desde (data e hora ISO) e limite (1 a 500, padrão 100), os dois opcionais, e só lê, numa transação
+   SET TRANSACTION READ ONLY: cada arquivo que a leitura de imagem já tentou, com o motivo de entrada, a situação, o motivo da saída,
+   as páginas lidas e as do OCR, e o md5, os caracteres e o método do texto que ficou no banco.
 15- as seis do processo da compra (19/12/2026, migração 0014, contato/processo_da_compra.py), todas com usuario_id, o usuário que o login devolveu. O banco
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
@@ -153,7 +156,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
-             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar",
+             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
@@ -464,6 +467,12 @@ def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> di
                 raise EventoInvalido("leitura_de_imagem.concluir recebe chave_compra, sequencial_documento e situacao e, se quiser, "
                                      + ", ".join(sorted(CAMPOS_DA_CONCLUSAO - {"chave_compra", "sequencial_documento", "situacao"})))
             return fila_da_leitura_de_imagem.concluir(con, **argumentos)
+        if op == "leitura_de_imagem.saidas":
+            if not set(argumentos) <= {"desde", "limite"}:
+                raise EventoInvalido("leitura_de_imagem.saidas recebe so desde e limite, os dois opcionais")
+            limite = _limite(argumentos, fila_da_leitura_de_imagem.LIMITE_DAS_SAIDAS_MAXIMO, fila_da_leitura_de_imagem.LIMITE_DAS_SAIDAS_PADRAO)
+            with leitura_do_piloto.transacao_so_leitura(con):
+                return fila_da_leitura_de_imagem.saidas(con, argumentos.get("desde"), limite)
         _sem_argumentos(op, argumentos)
         return fila_da_leitura_de_imagem.contar(con)
     except (documentos_da_compra.EntradaInvalida, fila_da_leitura_de_imagem.EntradaInvalida) as erro:
@@ -746,7 +755,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":
         _sem_argumentos(op, argumentos)
-        return documentos_da_compra.contar(con)
+        with leitura_do_piloto.transacao_so_leitura(con):
+            return documentos_da_compra.contar(con)
     if op == "documentos_da_compra.citacoes":
         return documentos_citacoes(con, argumentos)
     if op == "plano_anual.contar":

@@ -11,6 +11,9 @@ O que acontece:
 3- concluir: grava o que a leitura de imagem achou (lido, ilegivel, sem_leitor ou falhou), com o método, a legibilidade, as páginas,
    as páginas que passaram pelo OCR e os segundos. A tentativa conta mais uma.
 4- contar: só lê. A fila por situação e por motivo, e as páginas e os segundos já gastos, que são a medida do custo.
+5- saidas (19/12/2026): só lê. Cada arquivo que a leitura de imagem já tentou, com o motivo de entrada, a situação, o resultado (o
+   motivo da saída), as páginas lidas, as que passaram pelo OCR, se ele já saiu da fila, e o md5, os caracteres e o método do texto que
+   ficou no banco. É a prova que a conferência independente lê sem o CloudWatch. desde (data e hora ISO) filtra pela última tentativa.
 Saída: dicionários simples, que a função do banco devolve como JSON.
 """
 from __future__ import annotations
@@ -27,6 +30,8 @@ LIMITE_MAXIMO = 200
 MAXIMO_DE_TENTATIVAS = 3
 ESPERA_DEPOIS_DA_FALHA_DIAS = 1
 MAXIMO_DO_RESULTADO = 300
+LIMITE_DAS_SAIDAS_PADRAO = 100
+LIMITE_DAS_SAIDAS_MAXIMO = 500
 
 
 class EntradaInvalida(ValueError):
@@ -117,3 +122,54 @@ def contar(con: db.Conexao) -> dict:
     return {"documentos": sum(situacoes.values()), "por_situacao": situacoes, "por_motivo": motivos,
             "paginas_lidas": sum(int(l["paginas"]) for l in por), "paginas_com_ocr": sum(int(l["com_ocr"]) for l in por),
             "segundos": round(sum(float(l["segundos"]) for l in por), 1)}
+
+
+def _desde(desde: Any) -> str | None:
+    """A data e hora ISO do pedido no formato de db.agora_iso (fuso de Brasília, até o segundo), para comparar com tentada_em."""
+    if desde is None:
+        return None
+    if not isinstance(desde, str):
+        raise EntradaInvalida("desde tem de ser uma data e hora ISO, como 2026-12-20T06:30:00-03:00")
+    try:
+        momento = dt.datetime.fromisoformat(desde)
+    except ValueError:
+        raise EntradaInvalida("desde tem de ser uma data e hora ISO, como 2026-12-20T06:30:00-03:00") from None
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=db.FUSO)
+    return momento.astimezone(db.FUSO).isoformat(timespec="seconds")
+
+
+def _saiu(situacao: str, tentativas: int) -> bool:
+    return situacao in ("lido", "ilegivel", "sem_leitor") or (situacao == "falhou" and tentativas >= MAXIMO_DE_TENTATIVAS)
+
+
+def saidas(con: db.Conexao, desde: Any = None, limite: int = LIMITE_DAS_SAIDAS_PADRAO) -> dict:
+    """Só lê: os arquivos que a leitura de imagem já tentou, da tentativa mais antiga para a mais nova, com o md5 do texto guardado.
+
+    O md5 é o do Postgres sobre o texto como o banco o guarda, o mesmo que documentos_da_compra.gravar_medidas confere. Arquivo sem
+    texto no banco (ilegível, sem leitor, falhou) vem com o texto nulo. total conta tudo o que o filtro pega, além do limite."""
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= LIMITE_DAS_SAIDAS_MAXIMO:
+        raise EntradaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_DAS_SAIDAS_MAXIMO}")
+    corte = _desde(desde)
+    filtro = "f.tentativas > 0 AND (%s::text IS NULL OR f.tentada_em >= %s::text)"
+    linhas = con.execute(
+        "SELECT f.chave_compra, f.sequencial_documento, d.titulo, f.motivo, f.situacao, f.resultado, f.metodo, f.legibilidade, "
+        "f.paginas, f.paginas_com_ocr, f.segundos, f.tentativas, f.entrou_em, f.tentada_em, md5(t.texto) AS md5_do_texto, "
+        "t.caracteres AS caracteres_do_texto, t.metodo AS metodo_do_texto, t.gravado_em AS texto_gravado_em "
+        "FROM leitura_de_imagem_do_documento f JOIN documento_da_compra d ON d.chave_compra = f.chave_compra "
+        "AND d.sequencial_documento = f.sequencial_documento LEFT JOIN texto_do_documento_da_compra t "
+        "ON t.chave_compra = f.chave_compra AND t.sequencial_documento = f.sequencial_documento WHERE " + filtro +
+        " ORDER BY f.tentada_em, f.chave_compra, f.sequencial_documento LIMIT %s", (corte, corte, limite)).fetchall()
+    total = con.execute("SELECT count(*) AS n FROM leitura_de_imagem_do_documento f WHERE " + filtro, (corte, corte)).fetchone()["n"]
+    documentos = []
+    for l in linhas:
+        texto = None if l["md5_do_texto"] is None else {
+            "md5": l["md5_do_texto"], "caracteres": l["caracteres_do_texto"], "metodo": l["metodo_do_texto"],
+            "gravado_em": l["texto_gravado_em"]}
+        documentos.append({
+            "chave_compra": l["chave_compra"], "sequencial_documento": int(l["sequencial_documento"]), "titulo": l["titulo"],
+            "motivo_de_entrada": l["motivo"], "situacao": l["situacao"], "saiu_da_fila": _saiu(l["situacao"], int(l["tentativas"])),
+            "motivo_da_saida": l["resultado"], "metodo": l["metodo"], "legibilidade": l["legibilidade"], "paginas": l["paginas"],
+            "paginas_com_ocr": l["paginas_com_ocr"], "segundos": l["segundos"], "tentativas": int(l["tentativas"]),
+            "entrou_em": l["entrou_em"], "tentada_em": l["tentada_em"], "texto": texto})
+    return {"desde": corte, "total": int(total), "documentos": documentos}
