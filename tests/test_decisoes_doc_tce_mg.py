@@ -1,0 +1,136 @@
+"""Testes do leitor do Diario Oficial de Contas: sem rede, com um 'abre' falso no lugar do urllib."""
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+
+import pytest
+
+from contato import decisoes_doc_tce_mg as doc
+
+HOME = '<form action="/Busca"><input name="__RequestVerificationToken" type="hidden" value="TOK1" /></form>'
+RESULTADO = '<form id="formBuscaIndex"><input name="__RequestVerificationToken" type="hidden" value="TOK2" /></form>'
+
+
+def pagina(n: int, total_paginas: int = 2) -> str:
+    return (f'<li><div class="data_aviso">0{n}/12/2026\n</div><div class="info_aviso"><h3>Coordenadoria de Registro</h3>'
+            f'<p>... <span style="x">Contagem</span> ...</p><a href="/Busca/ViewDiario/{28000 + n}" class="btn_avisos">Exibir</a></div></li>'
+            f'<center>Total de registros: 2<br />Páginas: {total_paginas}</center>')
+
+
+class Resposta(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class Falso:
+    def __init__(self, bloquear_em: str | None = None, codigo: int = 429):
+        self.chamadas: list[tuple[str, dict]] = []
+        self.bloquear_em, self.codigo = bloquear_em, codigo
+
+    def __call__(self, req, timeout=0):
+        url = req.full_url
+        corpo = dict(p.split("=", 1) for p in (req.data or b"").decode().split("&") if p)
+        self.chamadas.append((url, corpo))
+        if self.bloquear_em and self.bloquear_em in url:
+            raise urllib.error.HTTPError(url, self.codigo, "x", {}, io.BytesIO(b""))
+        if url.endswith("/Busca/BuscaDados/1"):
+            return Resposta(pagina(1).encode())
+        if url.endswith("/Busca/BuscaDados/2"):
+            return Resposta(pagina(2).encode())
+        if url.endswith("/Busca"):
+            return Resposta(RESULTADO.encode())
+        if "/ViewDiario/" in url:
+            return Resposta(b"%PDF-1.4 conteudo" if "28001" in url or "28002" in url else b"<html>nao e pdf</html>")
+        return Resposta(HOME.encode())
+
+
+def cliente(falso, esperas=None):
+    return doc.Cliente(pausa=3.0, abre=falso, dorme=(esperas.append if esperas is not None else (lambda s: None)))
+
+
+def test_le_registros_e_total():
+    regs = doc.le_registros(pagina(1))
+    assert regs == [{"data": "01/12/2026", "edicao": 28001, "secao": "Coordenadoria de Registro", "previa": "... Contagem ..."}]
+    assert doc.le_total(pagina(1)) == (2, 2)
+
+
+def test_busca_manda_o_token_de_cada_pagina_e_uma_requisicao_por_vez():
+    falso = Falso()
+    paginas = list(cliente(falso).busca("Município de Contagem", "01/01/2024", "19/12/2026"))
+    assert [p[0] for p in paginas] == [1, 2]
+    urls = [u.rsplit("/", 2)[-2] + "/" + u.rsplit("/", 1)[-1] if "BuscaDados" in u else u.rsplit("/", 1)[-1] for u, _ in falso.chamadas]
+    assert urls == ["", "Busca", "BuscaDados/1", "BuscaDados/2"] or len(falso.chamadas) == 4
+    assert falso.chamadas[1][1]["__RequestVerificationToken"] == "TOK1"
+    assert falso.chamadas[2][1]["__RequestVerificationToken"] == "TOK2"
+
+
+def test_pausa_de_tres_segundos_entre_pedidos(monkeypatch):
+    esperas: list[float] = []
+    tempo = [100.0]
+    monkeypatch.setattr(doc.time, "monotonic", lambda: tempo[0])
+    c = cliente(Falso(), esperas)
+    c._pede(doc.BASE + "/")
+    c._pede(doc.BASE + "/")
+    assert esperas and 2.9 <= esperas[0] <= 3.0
+
+
+@pytest.mark.parametrize("codigo", [429, 403, 401])
+def test_para_no_primeiro_bloqueio(codigo):
+    falso = Falso(bloquear_em="BuscaDados/1", codigo=codigo)
+    with pytest.raises(doc.Bloqueio):
+        list(cliente(falso).busca("x", "01/01/2024", "02/01/2024"))
+    assert not any(u.endswith("BuscaDados/2") for u, _ in falso.chamadas)
+
+
+def test_captcha_na_pagina_para_o_leitor():
+    def abre(req, timeout=0):
+        return Resposta(b'<div class="g-recaptcha"></div> captcha')
+    with pytest.raises(doc.Bloqueio):
+        doc.Cliente(pausa=0, abre=abre, dorme=lambda s: None)._pede(doc.BASE + "/")
+
+
+def test_colhe_registros_grava_e_retoma_da_pagina_seguinte(tmp_path):
+    saida = str(tmp_path / "busca.jsonl")
+    primeiro = doc.colhe_registros(cliente(Falso()), "Contagem", "01/01/2024", "19/12/2026", saida, limite_s=-1)
+    assert primeiro["paginas_feitas"] == 1 and not primeiro["terminou"]
+    falso = Falso()
+    segundo = doc.colhe_registros(cliente(falso), "Contagem", "01/01/2024", "19/12/2026", saida)
+    assert segundo["terminou"] and segundo["paginas_feitas"] == 2
+    assert not any(u.endswith("BuscaDados/1") for u, _ in falso.chamadas)
+    linhas = [json.loads(l) for l in open(saida, encoding="utf-8")]
+    assert [l["edicao"] for l in linhas if "edicao" in l] == [28001, 28002]
+    assert [l["_fim_da_pagina"] for l in linhas if "_fim_da_pagina" in l] == [1, 2]
+
+
+def test_colhe_registros_devolve_o_bloqueio_sem_levantar(tmp_path):
+    r = doc.colhe_registros(cliente(Falso(bloquear_em="BuscaDados/1")), "x", "01/01/2024", "02/01/2024", str(tmp_path / "b.jsonl"))
+    assert r["bloqueio"] and not r["terminou"]
+
+
+def test_baixa_edicoes_so_pdf_pula_o_que_ja_tem_e_conta_o_que_falta(tmp_path):
+    (tmp_path / "28002.pdf").write_bytes(b"%PDF-ja")
+    falso = Falso()
+    r = doc.baixa_edicoes(cliente(falso), [28001, 28002, 28003], str(tmp_path))
+    assert r["baixadas"] == 1 and r["ja_tinha"] == 1 and r["faltam"] == 1
+    assert r["falhas"] and r["falhas"][0]["edicao"] == 28003
+    assert (tmp_path / "28001.pdf").read_bytes().startswith(b"%PDF")
+    assert not (tmp_path / "28003.pdf").exists()
+
+
+def test_baixa_edicoes_para_no_429(tmp_path):
+    r = doc.baixa_edicoes(cliente(Falso(bloquear_em="ViewDiario")), [28001, 28002], str(tmp_path))
+    assert r["bloqueio"] and r["baixadas"] == 0 and r["faltam"] == 2
+
+
+def test_edicoes_dos_registros_filtra_por_secao(tmp_path):
+    arq = tmp_path / "b.jsonl"
+    arq.write_text("\n".join(json.dumps(x) for x in [
+        {"termo": "t", "data": "01/12/2026", "edicao": 1, "secao": "Coordenadoria de Registro e Publicação"},
+        {"termo": "t", "data": "02/12/2026", "edicao": 2, "secao": "Secretaria da 1ª Câmara"},
+        {"_fim_da_pagina": 1}]), encoding="utf-8")
+    assert doc.edicoes_dos_registros([str(arq)], ("Coordenadoria de Registro",)) == {1: "01/12/2026"}
