@@ -171,3 +171,29 @@ def test_operacao_buscar_aceita_so_lidas_por_pessoa_e_recusa_valor_que_nao_e_boo
     assert any(d["como_causa"] == "regra" for d in sem)
     with pytest.raises(compras_banco.EventoInvalido):
         compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "causa": "x", "so_lidas_por_pessoa": "sim"})
+
+
+def test_estado_conta_por_tribunal_grupo_origem_e_contagem(con):
+    uid = _usuario(con)
+    vazio = compras_banco.executar(con, "decisoes.estado", {"usuario_id": uid})
+    assert vazio == {"total": 0, "ultima_gravacao": "", "por_tribunal": {}}
+    compras_banco.executar(con, "decisoes.gravar", {"linhas": varias()})
+    e = compras_banco.executar(con, "decisoes.estado", {"usuario_id": uid})
+    assert e["total"] == 4 and e["ultima_gravacao"] == db.agora_iso()[:10]
+    mg, tcu = e["por_tribunal"]["TCE-MG"], e["por_tribunal"]["TCU"]
+    assert mg["total"] == 3 and mg["por_grupo"] == {"com_causa": 2, "sem_causa_escrita": 1}
+    assert (mg["com_causa_lida_por_pessoa"], mg["com_causa_por_regra"]) == (0, 2)
+    assert mg["de_contagem"] == {"total": 2, "por_grupo": {"com_causa": 1, "sem_causa_escrita": 1}}
+    assert tcu["total"] == 1 and (tcu["com_causa_lida_por_pessoa"], tcu["com_causa_por_regra"]) == (1, 0) and tcu["de_contagem"]["total"] == 0
+    antes = _contar(con)
+    assert compras_banco.executar(con, "decisoes.estado", {"usuario_id": uid}) == e and _contar(con) == antes
+
+
+def test_estado_recusa_usuario_fora_do_cadastro_e_argumento_a_mais(con):
+    uid = _usuario(con)
+    assert "decisoes.estado" in compras_banco.OPERACOES
+    with pytest.raises(acesso.AcessoNegado):
+        compras_banco.executar(con, "decisoes.estado", {"usuario_id": 99999})
+    for ruim in ({}, {"usuario_id": uid, "limite": 1}, {"usuario_id": "1"}, {"usuario_id": 0}):
+        with pytest.raises((compras_banco.EventoInvalido, acesso.AcessoNegado)):
+            compras_banco.executar(con, "decisoes.estado", ruim)
