@@ -5,7 +5,7 @@
 # são recurso pago e não entram. Por isso esta função fica FORA da rede privada, sem banco e sem segredo: lê o portal e grava
 # chamando a carga-mapa-compras-banco, como a cópia noturna (compras_copia.tf). O papel dela só tem InvokeFunction nessa função,
 # mais o log. Três relógios chamam esta função (a entrada de cada um é a mesma do disparo simulado, no comentário de cada um):
-#   compras  todo dia às 22:30 de Brasília (depois da cópia dos contratos, às 22:00), e a continuação às 23:15
+#   compras  todo dia às 22:30 de Brasília (não depende da cópia dos contratos, que roda por último, às 23:50), e a continuação às 23:15
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
 # Os arquivos e o texto das compras novas não têm relógio aqui desde 20/12/2026 (item 0.1.15): o leitor único da noite, às 00:30

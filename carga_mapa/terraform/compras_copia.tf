@@ -3,8 +3,8 @@
 # funções que ela chama. O que acontece: a função do banco do piloto e a da captação (contato-venda-banco) ficam as duas na
 # rede privada, e uma não alcança a outra. Endpoint de VPC e NAT são recursos pagos e não entram. Por isso esta função
 # pequena fica FORA da rede privada, sem banco e sem segredo: lê da contato-venda-banco (operação contratos.ler_do_cliente, só
-# leitura, em páginas) e grava pela carga-mapa-compras-banco (operação contratos_do_cliente.gravar). O relógio das 22:00 de
-# Brasília (compras_funcoes.tf, aws_scheduler_schedule.compras_rotinas) chama esta função. Saída: a função carga-mapa-compras-copia,
+# leitura, em páginas) e grava pela carga-mapa-compras-banco (operação contratos_do_cliente.gravar). O relógio das 23:50 de
+# Brasília (compras_funcoes.tf, aws_scheduler_schedule.compras_rotinas) chama esta função. Às 23:50 fica o corte: o que a captação lê depois dele entra na noite seguinte. Saída: a função carga-mapa-compras-copia,
 # o papel dela e o grupo de log. O papel só tem InvokeFunction nessas duas funções, mais o log. Nada muda no banco contato-venda
 # nem nos recursos de Terraform dele: a função da captação só é nomeada aqui.
 

@@ -250,6 +250,9 @@ def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_
         assert 12 * 60 <= minuto < 24 * 60, f"{nome} tem de rodar na noite anterior, antes da meia-noite"
         assert minuto + timeout / 60 + 30 <= fim_da_noite, f"{nome} nao deixa 30 min de folga antes do leitor"
     # entre si, cada entrada espera a anterior acabar (mesma trava e mesmos dados)
+    entradas.sort()
+    # a cópia é a última (hora de corte: o que a captação lê depois dela entra só na noite seguinte)
+    assert entradas[-1][2] == "copia"
     for (m1, t1, n1), (m2, _, n2) in zip(entradas, entradas[1:]):
         assert m1 + t1 / 60 <= m2, f"{n2} comeca antes de {n1} acabar"
     assert "aws_scheduler_schedule" in LEITURA_TF and 'resource "aws_scheduler_schedule" "compras_leitor_documentos"' not in LEITOR_TF
