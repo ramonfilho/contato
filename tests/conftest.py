@@ -11,6 +11,9 @@ import zipfile
 import pytest
 
 from contato.fontes import receita
+from tests import migracoes_reservadas
+
+migracoes_reservadas.completar_nos_testes()  # antes de os módulos de teste lerem a pasta de migrações do piloto
 
 # O Postgres de teste (fase 1 do porte, 05/11/2026): scripts/postgres_teste.sh iniciar sobe um postgresql@16 do
 # Homebrew em 127.0.0.1:5499 sem senha, e cada teste ganha um esquema novo dentro do banco contato_teste. A URL

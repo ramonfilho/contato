@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from contato import config, db, exigencias_da_compra, guarda
+from contato import config, db, exigencias_da_compra, guarda, modelo_de_documento
 from contato.lambdas import compras_banco, compras_migracao
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -28,6 +28,13 @@ PROTOCOLO = "postgresql"  # separado da URL para o grep de segredo da CI nao ler
 def test_a_instancia_compras_existe_e_nao_tem_valor_de_segredo():
     cfg = config.carregar("compras")
     assert cfg.dados["segredos"] == {"banco_url": "CONTATO_COMPRAS_BANCO_URL", "app_senha": "CONTATO_COMPRAS_APP_SENHA"}
+
+@pytest.fixture(autouse=True)
+def plano_anual_na_navegacao(monkeypatch):
+    """O Plano anual saiu da navegação em 20/12/2026 e o código dele continua: estes testes ligam a navegação de volta."""
+    from contato import tela_visual
+    monkeypatch.setattr(tela_visual, "SISTEMAS_NA_NAVEGACAO", {"plano-anual": "Plano anual"})
+
 
 
 def test_a_venda_e_o_partido_recusam_so_um_ao_outro_como_antes():
@@ -117,6 +124,27 @@ def test_a_migracao_grava_a_lista_de_exigencias_e_a_segunda_vez_nao_muda_nada(pi
     assert primeira == {"exigencias": total, "novas": total, "mudadas": 0, "retiradas": 0}
     segunda = compras_migracao.handler({"op": "migrar"})["resultado"]["exigencias"]
     assert segunda == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
+
+
+def test_a_migracao_grava_tambem_as_exigencias_das_decisoes_sem_mexer_nas_444_da_lei(piloto):
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]
+    assert primeira["exigencias"]["exigencias"] == 444
+    total = len(exigencias_da_compra.carregar_decisoes())
+    assert primeira["exigencias_das_decisoes"] == {"exigencias": total, "novas": total, "mudadas": 0, "retiradas": 0}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]
+    assert segunda["exigencias"] == {"exigencias": 444, "novas": 0, "mudadas": 0, "retiradas": 0}
+    assert segunda["exigencias_das_decisoes"] == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
+
+
+def test_a_migracao_grava_o_modelo_de_documento_e_a_segunda_vez_nao_muda_nada(piloto):
+    arquivo = modelo_de_documento.carregar()
+    modelos, secoes = len(arquivo["modelos"]), sum(len(m["secoes"]) for m in arquivo["modelos"])
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]["modelo_de_documento"]
+    assert primeira == {"modelos": {"total": modelos, "novas": modelos, "mudadas": 0, "retiradas": 0},
+                        "secoes": {"total": secoes, "novas": secoes, "mudadas": 0, "retiradas": 0}}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]["modelo_de_documento"]
+    assert segunda == {"modelos": {"total": modelos, "novas": 0, "mudadas": 0, "retiradas": 0},
+                       "secoes": {"total": secoes, "novas": 0, "mudadas": 0, "retiradas": 0}}
 
 
 def test_a_resposta_da_migracao_nao_traz_senha_nem_endereco(piloto):
