@@ -1,4 +1,4 @@
--- Migração 0032 (20/12/2026, número provisório: a fila renumera na publicação): as palavras e as formas do objeto de cada compra
+-- Migração 0033 (20/12/2026, número provisório: a fila renumera na publicação): as palavras e as formas do objeto de cada compra
 -- passam a ficar guardadas na própria compra, com índice, em vez de serem calculadas a cada busca.
 --
 -- Regra do Ramon, 20/12/2026: "uma busca deve levar até 2 segundos. Preferencialmente menos de 1 segundo."

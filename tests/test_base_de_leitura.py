@@ -363,7 +363,7 @@ def test_entrada_fora_do_formato_e_recusada(con, usuario, base, argumentos):
         compras_banco.executar(con, "base_de_leitura.buscar", argumentos)
 
 
-# ----------------------------------------------------------------------- busca em até 2 s (20/12/2026, migração 0032)
+# ----------------------------------------------------------------------- busca em até 2 s (20/12/2026, migração 0033)
 
 OBJETOS_DE_TESTE = ["Aquisição de café torrado e moído para as secretarias", "Construção de usina nuclear", "Serviços de usinagem e asfalto usinado",
                     "Aquisição de 10 (dez) bicicletas elétricas, lote 2ª etapa, R$ 1.500,00", "Locação de imóveis e ônibus: câmaras e ações",
