@@ -1,4 +1,4 @@
-"""O cadastro de usuários pela tela do piloto (migração 0030, contato/acesso_do_piloto.py e contato/tela_do_piloto.py), num banco
+"""O cadastro de usuários pela tela do piloto (migração 0031, contato/acesso_do_piloto.py e contato/tela_do_piloto.py), num banco
 de teste. A prova de 20/12/2026 tem quatro pontos: o central cria um usuário de secretaria pela tela e o novo usuário entra e vê só
 a secretaria dele, o usuário de secretaria é barrado na tela e na operação, e criar com e-mail que já existe não sobrescreve
 ninguém. Usuários e senhas são fictícios."""

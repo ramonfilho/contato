@@ -234,7 +234,7 @@ def _central_de_verdade(quem: Usuario | None) -> Usuario:
 
 def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
     """Os usuários da prefeitura de quem pede (nome, e-mail, perfil e secretaria, nunca a senha), em ordem de nome. Só o central
-    pode pedir: o usuário de secretaria leva AcessoNegado, e o Postgres também não devolveria linha a ele (migração 0030)."""
+    pode pedir: o usuário de secretaria leva AcessoNegado, e o Postgres também não devolveria linha a ele (migração 0031)."""
     _central_de_verdade(usuario_por_id(con, quem_id))
     with visao_do_usuario(con, quem_id) as v:
         return [dict(l) for l in v.execute(
@@ -246,7 +246,7 @@ def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, p
                       secretaria: str | None = None) -> int:
     """O central cria um usuário na própria prefeitura. Diferente de criar_usuario (do dono, upsert), isto só insere: e-mail que
     já existe levanta EmailJaCadastrado e nada é trocado. A gravação roda no papel compras_acesso, e por isso o Postgres confere de
-    novo que quem grava é central e que a linha é da prefeitura dele (migração 0030). A secretaria é achada entre as que o central
+    novo que quem grava é central e que a linha é da prefeitura dele (migração 0031). A secretaria é achada entre as que o central
     enxerga, e o usuário nasce sem a permissão de ver o custo de IA."""
     quem = _central_de_verdade(usuario_por_id(con, quem_id))
     email = _validar_o_basico_do_usuario(email, papel, secretaria)
