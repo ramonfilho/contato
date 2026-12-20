@@ -1,8 +1,9 @@
 -- Migração do banco do piloto de compras (20/12/2026): os itens do pedido da secretaria, escolhidos no catálogo federal (item 2.1 do fluxo).
--- AVISO DE NÚMERO: escrita como 0035 porque os números de 0031 a 0034 estão reservados para outros pacotes (a fila renumera, e nada
--- no conteúdo depende do número).
+-- AVISO DE NÚMERO: escrita como 0034, a seguinte à última da main (a 0033). A fila renumera se outro pacote entrar antes, e nada no
+-- conteúdo depende do número.
 -- Para que serve: o pedido da secretaria nasce como processo (migração 0014, etapa pedido), e a tabela processo só guarda referência e
--- título. Esta tabela guarda o que o pedido pede: cada item do catálogo (CATMAT para material, CATSER para serviço) e a quantidade.
+-- título. Esta tabela guarda o que o pedido pede, em duas partes: o texto livre que a secretaria escreveu (o objetivo do Ramon, 20/12/2026:
+-- "escrever texto livre e encaixe em item no Catálogo Federal") e o item do catálogo em que o sistema encaixou esse texto: cada item do catálogo (CATMAT para material, CATSER para serviço) e a quantidade.
 -- Regra de acesso: o item segue o processo, que segue a secretaria (migração 0004). Quem não vê o processo não lê nem grava item dele.
 -- A descrição é copiada do catálogo na hora do pedido, porque o papel compras_acesso não lê o catálogo e porque o pedido deve mostrar o
 -- texto que a secretaria escolheu, mesmo que o catálogo mude depois. Não há UPDATE nem DELETE: o pedido não troca de item por aqui.
@@ -11,6 +12,7 @@ CREATE TABLE item_do_pedido (
   processo_id INTEGER NOT NULL REFERENCES processo (id),
   tipo TEXT NOT NULL CHECK (tipo IN ('material', 'servico')),
   codigo INTEGER NOT NULL,
+  texto TEXT NOT NULL CHECK (length(texto) BETWEEN 1 AND 500),   -- o que a secretaria escreveu, como escreveu
   descricao TEXT NOT NULL CHECK (length(descricao) BETWEEN 1 AND 2000),
   quantidade NUMERIC(14, 3) NOT NULL CHECK (quantidade > 0),
   FOREIGN KEY (tipo, codigo) REFERENCES item_do_catalogo_federal (tipo, codigo),
@@ -23,4 +25,4 @@ CREATE POLICY ve_o_item_do_processo_que_ve ON item_do_pedido FOR SELECT TO compr
 CREATE POLICY poe_item_so_no_processo_que_ve ON item_do_pedido FOR INSERT TO compras_acesso
   WITH CHECK (EXISTS (SELECT 1 FROM processo WHERE processo.id = item_do_pedido.processo_id));
 GRANT SELECT ON item_do_pedido TO compras_acesso;
-GRANT INSERT (processo_id, tipo, codigo, descricao, quantidade) ON item_do_pedido TO compras_acesso;
+GRANT INSERT (processo_id, tipo, codigo, texto, descricao, quantidade) ON item_do_pedido TO compras_acesso;

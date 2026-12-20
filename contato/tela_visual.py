@@ -223,43 +223,66 @@ def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
                             migalhas=[(c["prefeitura"]["nome"], None), (c["setor"]["nome"], None)])
 
 
-def pagina_pedido(*, base: str, cascata: dict, q: str, itens: list | None, valores: dict, quantidades: dict, erro: str = "",
-                  curto: bool = False) -> str:
-    """O pedido pelo catálogo: a busca do item e, abaixo, os achados com o campo da quantidade. O que a pessoa digitou volta nos campos."""
+LINHAS_DO_PEDIDO = 5
+
+
+def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", encaixado: bool = False) -> str:
+    """O pedido em texto livre. Passo 1: as linhas de texto e quantidade. Passo 2 (encaixado): cada texto aparece com o item do catálogo em
+    que se encaixou (código e descrição), uma lista com as alternativas e um campo para buscar outro item, que é como se troca. O texto
+    que a pessoa escreveu nunca muda de lugar: ele volta em campo escondido e é gravado junto do item escolhido."""
     central = cascata["usuario"]["papel"] == "central"
     aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
              f'<span class="message-title">{_e(erro)}</span></div></div>' if erro else "")
-    busca = (f'<form class="filtros" method="get" action="{_e(base)}/pedido" role="search" aria-label="Buscar item no catálogo">'
-             f'<div class="br-input"><label for="pd-q">Item do catálogo (nome ou código)</label><input id="pd-q" name="q" type="search" '
-             f'maxlength="100" value="{_e(q)}" required></div>'
-             '<div class="acoes"><button class="br-button primary" type="submit">Buscar</button></div></form>')
-    area = ""
-    if curto:
-        area = estado_vazio("Digite pelo menos 2 letras.", "Busque pelo nome do item ou pelo código do catálogo.")
-    elif itens is not None and not itens:
-        area = estado_vazio("Nenhum item do catálogo com essa busca.", "Troque as palavras ou busque pelo código.")
-    elif itens:
-        linhas = ""
-        for i in itens:
-            chave = f"q_{i['tipo']}_{i['codigo']}"
-            linhas += (f'<tr><td>{"Material" if i["tipo"] == "material" else "Serviço"}</td><td class="num">{i["codigo"]}</td>'
-                       f'<td>{_e(i["descricao"])}</td><td>{"Ativo" if i["situacao"] == "ativo" else "Inativo"}</td>'
-                       f'<td><label class="sr-only" for="{chave}">Quantidade de {_e(i["descricao"])}</label>'
-                       f'<input id="{chave}" name="{chave}" type="text" inputmode="decimal" size="8" value="{_e(quantidades.get(chave, ""))}"'
-                       f'{" disabled" if i["situacao"] != "ativo" else ""}></td></tr>')
-        campo_secretaria = (_campo_select("pd-secretaria", "secretaria", "Secretaria que pede", [("", "Escolha a secretaria")]
-                                          + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""))
-                            if central else "")
-        area = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Abrir pedido">'
-                f'<input type="hidden" name="q" value="{_e(q)}">{campo_secretaria}'
-                '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Itens do catálogo">'
-                '<table><caption>Itens do catálogo federal. Ponha a quantidade nos itens do pedido.</caption><thead><tr>'
-                '<th scope="col">Tipo</th><th scope="col" class="num">Código</th><th scope="col">Descrição</th><th scope="col">Situação</th>'
-                f'<th scope="col">Quantidade</th></tr></thead><tbody>{linhas}</tbody></table></div></div>'
-                '<div class="acoes"><button class="br-button primary" type="submit">Abrir pedido</button></div></form>')
+    por_n = {l["n"]: l for l in linhas}
+    corpos = ""
+    for n in range(1, LINHAS_DO_PEDIDO + 1):
+        l = por_n.get(n)
+        if encaixado and l is not None:
+            e = l["encaixe"]
+            if e["opcoes"]:
+                opcoes = ""
+                for o in e["opcoes"]:
+                    valor = o["tipo"] + ":" + str(o["codigo"])
+                    marca = " selected" if valor == e["escolhido"] else ""
+                    rotulo = "Material" if o["tipo"] == "material" else "Serviço"
+                    opcoes += f'<option value="{_e(valor)}"{marca}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
+                achado = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label>'
+                          f'<select id="i_{n}" name="i_{n}">{opcoes}</select>')
+            else:
+                achado = '<p class="ajuda">Nenhum item do catálogo se encaixou neste texto. Tente outras palavras em "outro item".</p>'
+            corpos += (f'<tr><td>{_e(l["texto"])}<input type="hidden" name="t_{n}" value="{_e(l["texto"])}"></td>'
+                       f'<td class="num">{_e(l["quantidade_digitada"])}<input type="hidden" name="n_{n}" value="{_e(l["quantidade_digitada"])}"></td>'
+                       f'<td>{achado}</td>'
+                       f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
+                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código"></td></tr>')
+        elif not encaixado:
+            texto, qtd = (l["texto"], l["quantidade_digitada"]) if l else ("", "")
+            corpos += (f'<tr><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
+                       f'<input id="t_{n}" name="t_{n}" type="text" maxlength="500" value="{_e(texto)}" placeholder="Ex.: resma de papel sulfite A4"></td>'
+                       f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
+                       f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(qtd)}"></td></tr>')
+    if encaixado:
+        cabeca = ('<th scope="col">O que você escreveu</th><th scope="col" class="num">Quantidade</th>'
+                  '<th scope="col">Item do catálogo federal</th><th scope="col">Trocar por outro item</th>')
+        botoes = ('<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
+                  '<button class="br-button secondary" type="submit" name="acao" value="encaixar">Atualizar itens</button>'
+                  '<button class="br-button secondary" type="submit" name="acao" value="editar">Corrigir o texto</button></div>')
+        legenda = "Confira o item de cada linha. Para trocar, escolha outro na lista ou escreva o nome ou o código em Trocar por outro item e clique em Atualizar itens."
+    else:
+        cabeca = '<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
+        botoes = '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="encaixar">Encontrar no catálogo</button></div>'
+        legenda = "Escreva o que você precisa e a quantidade. O sistema encontra o item no catálogo federal e mostra para você conferir."
+    secretaria = ""
+    if central:
+        secretaria = _campo_select("pd-secretaria", "secretaria", "Secretaria que pede", [("", "Escolha a secretaria")]
+                                   + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""))
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">{secretaria}'
+            '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
+            f'<table><caption>{_e(legenda)}</caption><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>{botoes}</form>')
     corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
-             '<p class="sub">Busque o item no catálogo, ponha a quantidade e abra o pedido. Ele aparece em Processos de compra.</p>\n'
-             f'{aviso}\n{busca}\n<section class="area-tabela" aria-label="Resultado da busca">{area}</section>')
+             '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
+             f'{aviso}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
     return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Novo pedido", None)])
 
@@ -560,7 +583,8 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
 PERFIL_ROTULO = {"central": "Central de compras", "secretaria": "Secretaria"}
 
 
-def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", criado: bool = False) -> str:
+def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", criado: bool = False,
+                    token: str = "") -> str:
     """Os usuários da prefeitura e o formulário de cadastro (só o perfil central). A senha nunca volta para o formulário nem para a lista."""
     v = valores or {}
     aviso = ""
@@ -573,6 +597,7 @@ def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict |
     perfis = [(k, r) for k, r in PERFIL_ROTULO.items()]
     secretarias = [("", "Escolha a secretaria")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
     form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">'
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="email" maxlength="200" '
