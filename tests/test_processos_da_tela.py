@@ -94,7 +94,7 @@ def test_quem_impoe_a_separacao_e_o_postgres_e_nao_o_python_da_tela(con):
     processo_da_compra.abrir(con, saude.id, sistema="gestao-de-contratos", secretaria="saude", referencia="S-1", titulo="Da saude")
     assert [p["referencia"] for p in processo_da_compra.listar(con, saude.id)] == ["S-1"]
     assert processo_da_compra.listar(con, educacao.id) == []
-    assert [p["secretaria"] for p in processo_da_compra.listar(con, central.id)] == ["Saúde"]
+    assert [p["secretaria"] for p in processo_da_compra.listar(con, central.id)] == ["Secretaria Municipal de Saúde"]
     with acesso.visao_do_usuario(con, educacao.id) as v:
         assert v.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
     with pytest.raises((processo_da_compra.ProcessoInvalido, psycopg.errors.Error)):   # abrir na secretaria dos outros
