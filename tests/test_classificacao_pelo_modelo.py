@@ -92,6 +92,19 @@ def test_a_compra_em_andamento_entra_na_fila_com_o_parametro_ligado_e_a_encerrad
     assert [p["chave_origem"] for p in so_contrato["pares"]] == [chave(3)]
 
 
+def test_o_credenciamento_e_o_concurso_em_andamento_nao_vao_ao_modelo_e_o_pregao_continua_indo(con):
+    """Item 0.1.16 (Decisão 37): as duas modalidades que o leitor de hora em hora passou a gravar ficam fora da venda,
+    e por isso não gastam chamada do modelo da nuvem."""
+    aberta = "2026-12-20T18:00:00-03:00"
+    publicacao.gravar(con, [pub(1, etapa="compra", modalidade=12, encerra_em=aberta),
+                            pub(2, etapa="compra", modalidade=3, encerra_em=aberta),
+                            pub(3, etapa="compra", modalidade=6, encerra_em=aberta),
+                            pub(4, etapa="compra", encerra_em=aberta)])  # sem modalidade conhecida, como as antigas
+    fila = classificacao.sem_resposta(con, agora=AGORA)
+    assert criterio.MODALIDADES_FORA_DA_VENDA == (12, 3)
+    assert [p["chave_origem"] for p in fila["pares"]] == [chave(3), chave(4)]
+
+
 def test_o_que_o_modelo_nao_decide_entra_como_duvida(con):
     publicacao.gravar(con, [pub(1), pub(2), pub(3)])
     pares = {p["chave_origem"]: p for p in classificacao.sem_resposta(con, agora=AGORA)["pares"]}
