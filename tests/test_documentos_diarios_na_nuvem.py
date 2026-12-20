@@ -27,7 +27,8 @@ from pathlib import Path
 
 import pytest
 
-from contato import db, depois_do_texto_novo, documentos_da_compra
+from contato import db, depois_do_texto_novo, documentos_da_compra, partes_no_banco
+from contato import partes_do_documento_da_compra as partes
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem as li
 from contato import qualidade_do_texto as q
@@ -365,6 +366,61 @@ def test_o_leitor_mede_os_textos_antigos_com_o_tempo_que_sobra(con, pedir):
     assert linha_da_fila(con, 1)["motivo"] == "fonte_quebrada"
 
 
+# a compra com edital e termo de referência em páginas separadas, como a separação do PR 190 a reconhece
+EDITAL_E_TERMO = ("EDITAL DE PREGAO ELETRONICO N 10/2026\n" + BOM[:110] + "\n" + BOM[110:220] + "\f"
+                  "ANEXO I - TERMO DE REFERENCIA\n" + BOM[:110] + "\n" + BOM[110:220])
+
+
+def partes_vigentes(con, n: int, seq: int = 1) -> list[dict]:
+    return [dict(l) for l in con.execute(
+        "SELECT ordem, tipo, pagina_inicial, pagina_final, separacao, versao_da_regra, gravado_em, md5(texto) AS md5 "
+        "FROM parte_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s AND vigente ORDER BY ordem",
+        (chave(n), seq)).fetchall()]
+
+
+def test_o_documento_novo_do_leitor_ganha_as_partes_no_mesmo_passo_do_texto(con, pedir, tmp_path):
+    compra(con, 1)
+    portal = PortalDeDocumentos()
+    portal.lista(1, arquivo(1))
+    portal.corpo(1, 1, pdf_de_teste(EDITAL_E_TERMO, tmp_path / "edital.pdf").read_bytes())
+    assert depois_do_texto_novo.PASSOS == [("partes", depois_do_texto_novo.separar_em_partes)]
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert (r["textos_gravados"], r["falhas_depois_do_texto"]) == (1, 0)
+    assert [(p["tipo"], p["pagina_inicial"], p["pagina_final"], p["versao_da_regra"]) for p in partes_vigentes(con, 1)] == [
+        ("edital", 1, 1, partes.VERSAO_DA_REGRA), ("termo_de_referencia", 2, 2, partes.VERSAO_DA_REGRA)]
+    # a segunda rodada não baixa nem separa nada de novo
+    antes = partes_vigentes(con, 1)
+    leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert partes_vigentes(con, 1) == antes
+
+
+def test_a_leitura_de_imagem_separa_o_documento_novo_e_deixa_intacto_o_que_ja_tinha_partes(con, pedir):
+    documento(con, 1, 1, 2, situacao="escaneado")
+    partes_no_banco.gravar(con, chave_compra=chave(1), documentos=[{"sequencial_documento": 1, "versao_da_regra": "1", "partes": [
+        {"tipo": "edital", "pagina_inicial": 1, "pagina_final": 2, "titulo": "EDITAL", "separacao": "segura", "motivo": None,
+         "texto": "a separação que a carga do PR 190 deixou"}]}])
+    antiga = partes_vigentes(con, 1, 1)
+    r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1, 2), roda=Programas(EDITAL_E_TERMO.split("\f")), dormir=sem_espera,
+                 relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["falhas_depois_do_texto"]) == (2, 0)
+    # os dois ganharam o texto do OCR, mas só o documento sem partes foi separado
+    assert linha_do_texto(con, 1, 1)["metodo"] == linha_do_texto(con, 1, 2)["metodo"] == li.METODO_OCR
+    assert partes_vigentes(con, 1, 1) == antiga
+    assert [(p["tipo"], p["pagina_inicial"], p["versao_da_regra"]) for p in partes_vigentes(con, 1, 2)] == [
+        ("edital", 1, partes.VERSAO_DA_REGRA), ("termo_de_referencia", 2, partes.VERSAO_DA_REGRA)]
+
+
+def test_a_separacao_que_o_banco_recusa_nao_derruba_o_texto_nem_a_rodada(con, pedir, tmp_path, monkeypatch):
+    compra(con, 1)
+    portal = PortalDeDocumentos()
+    portal.lista(1, arquivo(1))
+    portal.corpo(1, 1, pdf_de_teste(EDITAL_E_TERMO, tmp_path / "edital.pdf").read_bytes())
+    monkeypatch.setattr(partes, "VERSAO_DA_REGRA", "")   # o banco recusa a versão vazia
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert (r["textos_gravados"], r["falhas_depois_do_texto"]) == (1, 1)
+    assert linha_do_texto(con, 1) is not None and partes_vigentes(con, 1) == []
+
+
 # ---------------------------------------------------------------------------------------------------------
 # 4- A leitura de imagem, com programas de mentira
 
@@ -571,7 +627,7 @@ def test_o_teto_de_escrita_vale_para_todo_programa_da_roda_de_verdade(tmp_path, 
 
 
 def test_os_nomes_e_o_teto_do_texto_combinam_com_o_banco():
-    assert li.MAXIMO_DO_TEXTO == documentos_da_compra.MAXIMO_DO_TEXTO
+    assert li.MAXIMO_DO_TEXTO == depois_do_texto_novo.MAXIMO_DO_TEXTO == documentos_da_compra.MAXIMO_DO_TEXTO
     for metodo in (li.METODO_OCR, li.METODO_PDFTOTEXT_COM_OCR, li.METODO_ZIP, li.METODO_DOC, "pdftotext", "docx", leitor.METODO):
         assert documentos_da_compra.METODO.match(metodo), metodo
 

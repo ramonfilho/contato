@@ -65,11 +65,16 @@ def _parte(p: Any) -> dict[str, Any]:
             "separacao": p["separacao"], "motivo": motivo if p["separacao"] == DUVIDOSA else None, "texto": texto}
 
 
-def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any]]) -> dict[str, Any]:
+def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any]], so_sem_partes: bool = False) -> dict[str, Any]:
     """Guarda em lote as partes dos documentos de uma compra. Cada documento traz sequencial_documento, versao_da_regra e partes.
-    Documento que não está em documento_da_compra recusa o lote inteiro, sem gravar nada."""
+    Documento que não está em documento_da_compra recusa o lote inteiro, sem gravar nada.
+
+    so_sem_partes (19/12/2026, a separação na leitura diária): o documento que já tem parte vigente fica intacto, sem nenhuma linha
+    mudada, e volta em `intactos`. A conferência é dentro da mesma transação da gravação."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
+    if not isinstance(so_sem_partes, bool):
+        raise EntradaInvalida("so_sem_partes tem de ser verdadeiro ou falso")
     if not isinstance(documentos, list) or not 1 <= len(documentos) <= MAXIMO_DE_DOCUMENTOS_POR_LOTE:
         raise EntradaInvalida(f"documentos tem de ser uma lista de 1 a {MAXIMO_DE_DOCUMENTOS_POR_LOTE}")
     limpos = []
@@ -86,12 +91,18 @@ def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any
     if len({d["sequencial"] for d in limpos}) != len(limpos):
         raise EntradaInvalida("o mesmo documento aparece duas vezes no lote")
     agora = db.agora_iso()
-    total = 0
+    total, gravados, intactos = 0, 0, []
     with db.escrever(con):
         for d in limpos:
             if con.execute("SELECT 1 FROM documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
                            (chave_compra, d["sequencial"])).fetchone() is None:
                 raise EntradaInvalida(f"o documento {d['sequencial']} nao esta em documento_da_compra: grave a compra antes das partes")
+            if so_sem_partes and con.execute(
+                    "SELECT 1 FROM parte_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s AND vigente LIMIT 1",
+                    (chave_compra, d["sequencial"])).fetchone() is not None:
+                intactos.append(d["sequencial"])
+                continue
+            gravados += 1
             con.execute("UPDATE parte_do_documento_da_compra SET vigente = FALSE WHERE chave_compra = %s AND sequencial_documento = %s",
                         (chave_compra, d["sequencial"]))
             for ordem, p in enumerate(d["partes"], 1):
@@ -105,7 +116,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any
                     (chave_compra, d["sequencial"], ordem, p["tipo"], p["pagina_inicial"], p["pagina_final"], p["titulo"],
                      p["separacao"], p["motivo"], p["texto"], d["versao"], agora))
                 total += 1
-    return {"chave_compra": chave_compra, "documentos": len(limpos), "partes": total}
+    return {"chave_compra": chave_compra, "documentos": gravados, "partes": total, "intactos": intactos}
 
 
 def situacao_escrita(separacao: str, motivo: str | None) -> str:

@@ -99,7 +99,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
 16- as duas das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
-   substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
+   substitui a separação antiga do documento. Com so_sem_partes verdadeiro (a leitura diária, contato/depois_do_texto_novo.py), o documento
+   que já tem parte vigente fica intacto e volta em intactos. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
@@ -555,9 +556,10 @@ def processo_executar(con: db.Conexao, op: str, argumentos: dict) -> dict | None
 def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     try:
         if op == "partes_do_documento_da_compra.gravar":
-            if set(argumentos) != {"chave_compra", "documentos"}:
-                raise EventoInvalido("partes_do_documento_da_compra.gravar recebe so chave_compra e documentos")
-            return partes_no_banco.gravar(con, chave_compra=argumentos["chave_compra"], documentos=argumentos["documentos"])
+            if not {"chave_compra", "documentos"} <= set(argumentos) <= {"chave_compra", "documentos", "so_sem_partes"}:
+                raise EventoInvalido("partes_do_documento_da_compra.gravar recebe chave_compra e documentos e, se quiser, so_sem_partes")
+            return partes_no_banco.gravar(con, chave_compra=argumentos["chave_compra"], documentos=argumentos["documentos"],
+                                          so_sem_partes=argumentos.get("so_sem_partes", False))
         if not {"usuario_id", "chave_compra"} <= set(argumentos) or set(argumentos) - {"usuario_id", "chave_compra", "tipo", "sequencial_documento", "com_texto"}:
             raise EventoInvalido("partes_do_documento_da_compra.buscar recebe usuario_id, chave_compra e, se quiser, tipo, sequencial_documento e com_texto")
         if not isinstance(argumentos.get("com_texto", True), bool):
