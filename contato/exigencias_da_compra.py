@@ -10,7 +10,7 @@ O que acontece: carregar() lê o arquivo e recusa a lista inteira quando uma lin
 exigencia_do_documento_da_compra (migrações 0019 e 0020) numa transação só: a nova entra, a que mudou é atualizada, a igual fica como estava e
 a que saiu do arquivo ganha a data em retirada_em. Rodar de novo com o mesmo arquivo não muda nenhuma linha.
 Saída: as contagens da carga (exigencias, novas, mudadas e retiradas).
-Desde a migração 0029 (provisória), carregar_decisoes() lê também contato/dados/exigencias_das_decisoes.jsonl, com uma exigência por
+Desde a migração 0030, carregar_decisoes() lê também contato/dados/exigencias_das_decisoes.jsonl, com uma exigência por
 decisão de tribunal de contas que uma pessoa leu (norma "decisao_tce_mg" ou "decisao_tcu", com tribunal e link). gravar() só retira
 as linhas da origem da lista que recebeu: carregar a segunda lista nunca retira as 444 da primeira.
 Como se prova: tests/test_exigencias_da_compra.py confere que cada trecho existe no dispositivo citado e que cada inciso obrigatório

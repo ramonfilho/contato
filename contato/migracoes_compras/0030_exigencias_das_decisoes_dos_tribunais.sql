@@ -1,4 +1,4 @@
--- Migração 0029 (provisória, 19/12/2026): a tabela das exigências passa a aceitar as que vêm de decisões dos tribunais de contas.
+-- Migração 0030 (19/12/2026, nasceu como 0029 provisória): a tabela das exigências passa a aceitar as que vêm de decisões dos tribunais de contas.
 --
 -- Hoje a coluna norma só aceita 'lei' e 'decreto'. Esta migração abre 'decisao_tce_mg' e 'decisao_tcu' e cria duas colunas:
 -- link (o endereço da decisão) e tribunal ('TCE-MG' ou 'TCU'). Nenhuma linha existente muda: as 444 da lei e dos decretos
