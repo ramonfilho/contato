@@ -18,6 +18,13 @@ CHAVE_CENTRAL = "central-teste-0001"
 CHAVE_SAUDE = "saude-teste-0002"
 CASCATA_TODAS = [{"slug": c["slug"], "nome": c["nome"]} for c in acesso.carregar_cadastro()["secretarias"]]
 
+@pytest.fixture(autouse=True)
+def plano_anual_na_navegacao(monkeypatch):
+    """O Plano anual saiu da navegação em 20/12/2026 e o código dele continua: estes testes ligam a navegação de volta."""
+    from contato import tela_visual
+    monkeypatch.setattr(tela_visual, "SISTEMAS_NA_NAVEGACAO", {"plano-anual": "Plano anual"})
+
+
 
 @pytest.fixture
 def con(novo_banco_url):

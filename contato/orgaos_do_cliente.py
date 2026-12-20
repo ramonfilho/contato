@@ -21,6 +21,12 @@ O que acontece:
 3- listar: os CNPJs com situação 'incluido'. A leitura das compras, a dos planos e a cópia noturna dos contratos pedem esta lista
    no começo de cada rodada, e por isso o órgão incluído de noite já tem compras e contratos lidos na rodada seguinte.
 4- decidir: a pessoa muda a situação de um órgão com o motivo e, se tiver, a prova, e ele passa a valer na rodada seguinte.
+5- pendentes_de_confirmacao: só lê. Desde 20/12/2026 (migração 0033) a coluna confirmacao_pendente marca a classificação que espera a
+   confirmação do setor no dia da implantação. Decisão 29 do Ramon, de 20/12/2026: "Mantém eles fora, categorizados assim, mas com a
+   confirmação pendente no dia da implantação, assim como os que ficamos em dúvida." Estão marcados os 7 cadastros do Estado e da
+   União (Decisão 29), a TransCon e a FUNEC (Decisão 24) e todo órgão em dúvida (Decisão 27). A dúvida que a rotina abre já nasce
+   marcada. A função devolve a lista inteira, que vai para o checklist de implantação do teste (item 2.6.1: "A confirmação de que órgão
+   entra e que órgão sai precisa estar no checklist de implantação do teste."). Decidir não tira a marca: a confirmação é do setor.
 Saída: contagens e listas em dicionário. Nada é apagado, e nenhum nome de cidade ou de órgão mora no código: a lista é dado do banco.
 """
 from __future__ import annotations
@@ -43,6 +49,10 @@ NOMES_QUE_FICAM_EM_DUVIDA = ("consorcio",)
 # dúvida que a rotina abre.
 FRASE_DA_DUVIDA = ("órgão novo fica em dúvida até uma pessoa decidir (Ramon, 19/12/2026: \"órgão novo fica em dúvida e o vetor fica "
                    "pra depois\")")
+# A marca que toda dúvida recebe (Decisão 27, e a Decisão 29 do Ramon de 20/12/2026: "assim como os que ficamos em dúvida."). É o mesmo
+# texto que a migração 0033 escreveu nas dúvidas que já estavam na tabela.
+CONFIRMACAO_DA_DUVIDA = ("Decisão 27 e Decisão 29 do Ramon, 20/12/2026 (\"assim como os que ficamos em dúvida.\"): o órgão em dúvida "
+                         "espera a confirmação do setor no dia da implantação.")
 LIMITE_DE_TEXTOS_POR_ORGAO = 3
 LIMITE_DA_LISTA_DE_DUVIDAS = 200
 
@@ -181,8 +191,9 @@ def classificar(con: db.Conexao, ciclo: str, agora: str | None = None, cidade: s
                 pista = _prova_de_dinheiro(con, cnpj, cidade)
                 con.execute(
                     "INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, prova, origem, esfera, poder, decidido_em, visto_em, "
-                    "compras_no_municipio) VALUES (%s, %s, 'duvida', %s, %s, 'rotina', %s, %s, %s, %s, %s)",
-                    (cnpj, nome, _por_que_fica_em_duvida(esfera, poder, nome, compras, pista), pista, esfera, poder, dia, dia, compras))
+                    "compras_no_municipio, confirmacao_pendente) VALUES (%s, %s, 'duvida', %s, %s, 'rotina', %s, %s, %s, %s, %s, %s)",
+                    (cnpj, nome, _por_que_fica_em_duvida(esfera, poder, nome, compras, pista), pista, esfera, poder, dia, dia, compras,
+                     CONFIRMACAO_DA_DUVIDA))
                 novas_duvidas.append({"cnpj": cnpj, "nome": nome, "esfera": esfera, "poder": poder, "compras": compras, "pista": pista})
             elif atual["situacao"] == "duvida":
                 # A dúvida espera a pessoa: a linha só ganha o que faltava (a ligação dos pagamentos abre dúvida sem esfera nem poder).
@@ -226,7 +237,8 @@ def decidir(con: db.Conexao, cnpj: str, situacao: str, motivo: str, dia: str, no
             prova: str | None = None) -> dict:
     """Uma pessoa (a Bring Data) muda a situação de um órgão, com o motivo escrito. É o único caminho de 'duvida' para 'incluido' ou
     'excecao' (Ramon, 19/12/2026: "órgão novo fica em dúvida e o vetor fica pra depois"). Órgão novo (nunca visto) também entra por
-    aqui. A rotina da noite não desfaz uma decisão dessas."""
+    aqui. A rotina da noite não desfaz uma decisão dessas. A marca de confirmação pendente (migração 0033) fica como estava: quem
+    confirma é o setor, no dia da implantação."""
     if not isinstance(cnpj, str) or not re.fullmatch(r"[0-9]{14}", cnpj):
         raise OrgaoInvalido("cnpj tem de ter 14 dígitos")
     if situacao not in ("incluido", "excecao"):
@@ -245,3 +257,24 @@ def decidir(con: db.Conexao, cnpj: str, situacao: str, motivo: str, dia: str, no
                         "nome = COALESCE(%s, nome), prova = COALESCE(%s, prova) WHERE cnpj = %s",
                         (situacao, motivo, dia, _texto(nome), _texto(prova), cnpj))
     return {"cnpj": cnpj, "antes": antes["situacao"] if antes else None, "depois": situacao, "decidido_em": dia}
+
+
+def pendentes_de_confirmacao(con: db.Conexao) -> dict:
+    """Só lê. A lista pendente inteira para o dia da implantação: cada órgão cuja classificação espera a confirmação do setor, com o
+    CNPJ, o nome, a situação de hoje, a esfera, o poder, o motivo, a prova, o texto da pendência e quantas compras o banco guarda dele.
+    compras_da_lista conta as compras de Contagem guardadas enquanto o órgão estava na lista (compra_publicada_do_orgao, origem
+    'contagem'), compras_de_fora conta as guardadas como compra de órgão fora da lista, e compras conta as duas sem repetir a mesma
+    compra. A ordem é a situação e depois o nome."""
+    linhas = con.execute(
+        "SELECT o.cnpj, o.nome, o.situacao, o.esfera, o.poder, o.motivo, o.prova, o.confirmacao_pendente, o.decidido_em, "
+        "(SELECT count(*) FROM compra_publicada_do_orgao c WHERE c.cnpj_orgao = o.cnpj AND c.origem = 'contagem') AS compras_da_lista, "
+        "(SELECT count(*) FROM compra_de_orgao_fora_da_lista f WHERE f.cnpj_orgao = o.cnpj) AS compras_de_fora, "
+        "(SELECT count(*) FROM (SELECT c.chave_origem FROM compra_publicada_do_orgao c WHERE c.cnpj_orgao = o.cnpj AND c.origem = 'contagem' "
+        " UNION SELECT f.chave_origem FROM compra_de_orgao_fora_da_lista f WHERE f.cnpj_orgao = o.cnpj) u) AS compras "
+        "FROM orgao_do_cliente o WHERE o.confirmacao_pendente IS NOT NULL ORDER BY o.situacao, o.nome NULLS LAST, o.cnpj").fetchall()
+    orgaos = [{**{c: l[c] for c in ("cnpj", "nome", "situacao", "esfera", "poder", "motivo", "prova", "confirmacao_pendente", "decidido_em")},
+               **{c: int(l[c]) for c in ("compras", "compras_da_lista", "compras_de_fora")}} for l in linhas]
+    por_situacao: dict[str, int] = {}
+    for o in orgaos:
+        por_situacao[o["situacao"]] = por_situacao.get(o["situacao"], 0) + 1
+    return {"total": len(orgaos), "por_situacao": por_situacao, "orgaos": orgaos}

@@ -154,6 +154,17 @@ def ligar_compra(con: db.Conexao, usuario_id: int, processo_id: int, chave_compr
     return {"id": processo_id, "chave_compra": chave_compra, "nova": nova}
 
 
+def listar(con: db.Conexao, usuario_id: int, limite: int = 200) -> list[dict[str, Any]]:
+    """Os processos que o usuário pode ver, do mais novo ao mais velho, com o sistema, a secretaria e a etapa de cada um. Quem
+    decide o que sai é a regra de acesso por linha do banco: a secretaria recebe só os dela e o setor central recebe os da
+    prefeitura inteira. O limite corta a lista em 200 por padrão."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        return [dict(l) for l in v.execute(
+            f"SELECT {acesso_do_piloto.COLUNAS_DO_PROCESSO}, si.slug AS sistema_slug, si.nome AS sistema "
+            f"FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} JOIN sistema si ON si.id = p.sistema_id "
+            "ORDER BY p.criado_em DESC, p.id DESC LIMIT %s", (limite,)).fetchall()]
+
+
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
     """O processo que o usuário pode ver, com a etapa, o histórico e as compras publicadas. Fora do alcance dele devolve None.
     As compras são lidas depois, pelas chaves que a regra de acesso deixou passar, como na busca do piloto."""
