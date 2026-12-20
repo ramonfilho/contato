@@ -158,6 +158,11 @@ resource "aws_lambda_function" "reserva" {
       CARGA_BARRAMENTO      = aws_cloudwatch_event_bus.captacao.name
       CARGA_MODALIDADES     = var.modalidades_pncp
       CARGA_PAGINAS_MAX_DIA = "250"
+      # A reserva grava na tabela publicacao o que lê pela rota atualizacao (20/12/2026), para a hora de atualização da
+      # compra antiga chegar à cópia do piloto de compras. A mesma Lambda banco e a mesma permissão do laço.
+      CARGA_FUNCAO_BANCO     = var.funcao_banco
+      CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
+      CARGA_GRAVA_MARCA      = var.grava_marca ? "1" : "0"
     }
   }
 

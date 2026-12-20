@@ -913,18 +913,21 @@ def _ocupada(guardado: dict, agora: datetime) -> bool:
 
 def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, chave_e: str, cliente: pncp.Cliente,
                      armazem, publicador, agora: datetime, tem_tempo: Callable[[], bool],
-                     registrar: Callable[[str], None], resumo: dict) -> dict:
+                     registrar: Callable[[str], None], resumo: dict, banco=None) -> dict:
     """Um dia da reserva: lê do cursor em diante, lote por lote, e devolve o resumo do dia.
 
     Quando o Portal cai no meio do lote, as páginas já lidas saem como lote parcial, e a página que falhou é tentada
     de novo até TENTATIVAS_A_MAIS vezes, com pausa de PAUSA_TENTATIVA_S segundos.
     Cada lote vai para o bruto, vira evento das compras ainda abertas e só depois guarda o cursor. A chamada que morre
-    entre o evento e o cursor faz a seguinte repetir no máximo esse lote, e quem ouve descarta o repetido pela chave."""
+    entre o evento e o cursor faz a seguinte repetir no máximo esse lote, e quem ouve descarta o repetido pela chave.
+    Com banco (20/12/2026), o lote também vira linha da tabela publicacao, depois do evento e antes do cursor, pelo mesmo
+    caminho do laço (publicacao.linhas e banco.gravar_publicacoes): a compra antiga que o órgão atualizou chega à tabela
+    com a hora nova de atualização, e a cópia do piloto de compras leva essa hora ao leitor de documentos."""
     iso, dia = data.isoformat(), data.strftime("%Y%m%d")
     campo = pncp.CAMPO_HORA[ROTA_RESERVA]
     comeco = int((estado["cursores"].get(iso) or {}).get("pagina") or 0)
     r = {"dia": dia, "da_pagina": comeco, "pagina": comeco, "total_paginas": None, "paginas": 0, "itens": 0,
-         "abertas": 0, "eventos": 0, "falhas": 0, "fim": False, "erro": None}
+         "abertas": 0, "eventos": 0, "falhas": 0, "publicacoes": 0, "fim": False, "erro": None}
     parou = None  # o motivo, quando quem parou a leitura foi o Portal, e não o tempo nem o teto de páginas
     falhou = 0  # quantas vezes seguidas a mesma página falhou
     try:
@@ -958,9 +961,13 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
                 if entradas:
                     publicado = evento.publicar(publicador, entradas)
                     lote.update(abertas=len(entradas), eventos=publicado["enviados"], falhas=publicado["falhas"])
+                if banco is not None:
+                    lote["publicacoes"] = banco.gravar_publicacoes(publicacao.linhas(lido["novos"], campo))
             for conta in ("itens", "abertas", "eventos", "falhas"):
                 r[conta] += lote[conta]
                 resumo[conta] += lote[conta]
+            r["publicacoes"] += lote.get("publicacoes", 0)
+            resumo["publicacoes"] += lote.get("publicacoes", 0)
             anterior = r["pagina"]
             r["pagina"] = int(lido["cursor"].get("pagina") or 0)
             r["total_paginas"] = -(-lido["total"] // pncp.TAMANHO_PAGINA)
@@ -1002,14 +1009,14 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
 
 def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
                             pedido: str | None, tem_tempo: Callable[[], bool], registrar: Callable[[str], None],
-                            limite_s: int) -> dict:
+                            limite_s: int, banco=None) -> dict:
     chave_e = arm.chave_reserva(ROTA_RESERVA, modalidade)
     guardado = arm.ler_json(armazem, chave_e) or {}
     isos = {data.isoformat() for data in janela_da_reserva(agora)}
     estado = {parte: {iso: valor for iso, valor in (guardado.get(parte) or {}).items() if iso in isos}
               for parte in ("cursores", "fechados")}
     resumo = {"reconciliacao": "pncp", "modalidade": modalidade, "dias": [], "lotes": 0, "paginas": 0, "itens": 0,
-              "abertas": 0, "eventos": 0, "falhas": 0, "faltam": [], "sem_avanco": [],
+              "abertas": 0, "eventos": 0, "falhas": 0, "publicacoes": 0, "faltam": [], "sem_avanco": [],
               # o dia que saiu da janela sem fechar: o cursor dele é apagado e a leitura dele não volta sozinha
               "abandonados": sorted(set(guardado.get("cursores") or {}) - isos), "fim": False}
 
@@ -1030,7 +1037,7 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
     try:
         for data in pendentes:
             resumo["dias"].append(_reconciliar_dia(cfg, modalidade, data, estado, chave_e, cliente, armazem, publicador,
-                                                   agora, tem_tempo, registrar, resumo))
+                                                   agora, tem_tempo, registrar, resumo, banco))
     finally:
         estado.pop("ocupada_ate", None)
         arm.gravar_json(armazem, chave_e, estado)
@@ -1039,7 +1046,7 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
 
 def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime, dia: str | None = None,
                 tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print,
-                limite_s: int = LIMITE_RESERVA_S) -> dict:
+                limite_s: int = LIMITE_RESERVA_S, banco=None) -> dict:
     """A reserva diária: relê pela rota atualizacao os dias fechados que ainda não leu até o fim e guarda tudo no bruto.
 
     Entra o estado da reserva (o cursor de cada dia que não fechou e os dias já fechados dos últimos 7 dias) e, quando
@@ -1052,7 +1059,7 @@ def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: 
     Sai uma linha de log por lote e o resumo por modalidade: os dias lidos, as páginas, os eventos, o que falta em cada
     dia (faltam) e os dias em que o Portal não deixou a leitura andar nada (sem_avanco)."""
     resumos = [_reconciliar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, dia, tem_tempo, registrar,
-                                       limite_s) for modalidade in cfg.modalidades]
+                                       limite_s, banco) for modalidade in cfg.modalidades]
     return {"modalidades": resumos, "pedidos": cliente.pedidos}
 
 
@@ -1090,8 +1097,11 @@ def handler_reconciliacao(evento_aws: object = None, contexto: object = None) ->
     def tem_tempo() -> bool:
         return True if restante is None else restante() > margem
 
+    # Com CARGA_FUNCAO_BANCO e CARGA_GRAVA_PUBLICACAO, a reserva grava na publicacao o que lê (20/12/2026).
+    banco = (publicacao.BancoLambda(boto3.client("lambda"), cfg.funcao_banco, marcar=cfg.grava_marca)
+             if cfg.funcao_banco and cfg.grava_publicacao else None)
     resultado = reconciliar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), agora, dia, tem_tempo,
-                            limite_s=limite_s)
+                            limite_s=limite_s, banco=banco)
     falha = falha_da_reserva(resultado)
     if falha:
         raise RuntimeError(falha)

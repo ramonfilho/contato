@@ -9,12 +9,16 @@ from __future__ import annotations
 import datetime as dt
 import gzip
 import json
+import urllib.parse
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from carga_mapa import armazem as arm
+from carga_mapa import evento, laco, pncp
 from carga_mapa import publicacao as publicacao_pncp
-from contato import banco_do_piloto, compras_contratos, compras_da_copia, compras_do_orgao, db, orgaos_do_cliente
+from contato import banco_do_piloto, compras_contratos, compras_da_copia, compras_do_orgao, db, documentos_da_compra, orgaos_do_cliente
 from contato import publicacao
 from contato.lambdas import EventoInvalido, banco, compras_banco
 
@@ -114,7 +118,61 @@ def test_a_segunda_rodada_seguida_sem_mudanca_na_captacao_grava_zero_compras(cap
     assert compras_do_piloto(piloto) == antes
 
 
-def test_a_compra_que_o_portal_atualizou_chega_mudada_e_a_hora_nova_vai_junto(captacao, piloto):
+class PortalDasAtualizacoes:
+    """O Portal Nacional da rota atualizacao: devolve, para o dia pedido, as compras cuja dataAtualizacaoGlobal cai nele."""
+
+    def __init__(self, itens: list[dict]) -> None:
+        self.itens = itens
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        dia, pagina = consulta["dataInicial"][0], int(consulta["pagina"][0])
+        do_dia = [i for i in self.itens if i["dataAtualizacaoGlobal"][:10].replace("-", "") == dia]
+        fatia = do_dia[(pagina - 1) * 50:pagina * 50]
+        if not fatia:
+            return 204, b""
+        return 200, json.dumps({"data": fatia, "totalRegistros": len(do_dia), "totalPaginas": -(-len(do_dia) // 50)}).encode()
+
+
+class BancoDaCaptacao:
+    """O que a Lambda banco da captação faz com publicacoes.gravar, sobre o banco de teste (contato.publicacao.gravar_com_marca)."""
+
+    def __init__(self, con) -> None:
+        self.con = con
+
+    def gravar_publicacoes(self, lista: list[dict]) -> int:
+        return int(publicacao.gravar_com_marca(self.con, lista)["gravadas"])
+
+
+def test_a_compra_antiga_que_o_portal_atualizou_percorre_o_caminho_real_ate_a_fila_dos_documentos(captacao, piloto, tmp_path):
+    """Sem o relógio das 03:30, a hora nova de uma compra antiga só chega pela reserva diária (rota atualizacao), que grava na
+    publicacao, que a cópia das 03:00 leva ao piloto, onde o leitor de documentos vê a data mudar e põe a compra na fila."""
+    itens = itens_do_portal()
+    chave = itens[0]["numeroControlePNCP"]
+    guardar_na_captacao(captacao, itens)  # o leitor do Brasil inteiro, no dia em que a compra saiu
+    copiar(captacao, piloto)
+    velha = compras_do_piloto(piloto)[chave]["atualizada_no_portal_em"]
+    documentos_da_compra.gravar(piloto, chave_compra=chave, atualizada_no_portal_em=velha, arquivos_na_lista=0, completa=True, arquivos=[])
+    assert chave not in [c["chave_compra"] for c in documentos_da_compra.pendentes(piloto, 500)["compras"]]  # já lida
+
+    # O órgão atualiza a compra de abril em 19/12: o Portal passa a listá-la na rota atualizacao desse dia.
+    atualizada = {**itens[0], "dataAtualizacaoGlobal": "2026-12-19T08:00:00"}
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    cliente = pncp.Cliente(buscar=PortalDasAtualizacoes([atualizada]), dormir=lambda s: None, relogio=iter(range(10_000_000)).__next__)
+    resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente, armazem, publicador, datetime(2026, 12, 20, 12, 0, 0), "20261219",
+                                 registrar=lambda s: None, banco=BancoDaCaptacao(captacao))
+    assert resultado["modalidades"][0]["publicacoes"] == 1
+    assert list((tmp_path / "bruto/pncp/atualizacao_dia/dt=2026-12-19/modalidade=8").glob("*.json"))  # a compra antiga ganhou arquivo
+    na_publicacao = captacao.execute("SELECT atualizada_no_portal_em, numero_da_compra FROM publicacao WHERE chave_origem = %s", (chave,)).fetchone()
+    assert (na_publicacao[0], na_publicacao[1]) == ("2026-12-19T08:00:00-03:00", "59")
+
+    r = copiar(captacao, piloto)
+    assert r["mudadas"] == 1 and r["novas"] == 0
+    assert compras_do_piloto(piloto)[chave]["atualizada_no_portal_em"] == "2026-12-19T08:00:00-03:00"
+    assert chave in [c["chave_compra"] for c in documentos_da_compra.pendentes(piloto, 500)["compras"]]  # a data mudou: volta à fila
+
+
+def test_a_compra_que_a_captacao_atualizou_chega_mudada_com_a_situacao_e_a_hora_nova(captacao, piloto):
     itens = itens_do_portal()
     guardar_na_captacao(captacao, itens)
     copiar(captacao, piloto)
@@ -350,3 +408,10 @@ def test_a_copia_das_03h_ganhou_tempo_e_o_leitor_das_compras_perdeu_os_dois_relo
     # a política da cópia continua só com InvokeFunction nas duas funções que ela já chamava
     politica = copia.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
     assert politica.count('"lambda:InvokeFunction"') == 2 and "lambda:*" not in politica
+
+
+def test_a_reserva_diaria_recebe_no_terraform_a_funcao_do_banco_e_as_chaves_que_ligam_a_gravacao():
+    texto = (RAIZ / "carga_mapa" / "terraform" / "laco.tf").read_text(encoding="utf-8")
+    reserva = texto[texto.index('resource "aws_lambda_function" "reserva"'):texto.index('resource "aws_lambda_function_event_invoke_config"')]
+    for variavel in ("CARGA_FUNCAO_BANCO", "CARGA_GRAVA_PUBLICACAO", "CARGA_GRAVA_MARCA"):
+        assert variavel in reserva
