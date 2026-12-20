@@ -13,7 +13,7 @@ from pathlib import Path
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = ()  # a 0029 e a 0030 estão na main e a 0031 é o arquivo do modelo de documento: nada falta completar
+RESERVADAS: tuple[int, ...] = (35, 36, 37)  # reservadas por PRs abertos em 20/12/2026, até a fila renumerar a 0038 (decisao-54-fundos-nas-secretarias)
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 
