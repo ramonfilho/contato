@@ -563,6 +563,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                "secretaria": valores["secretaria"] if valores["papel"] == "secretaria" else "",
                                                "senha": campos["senha"]})
     if retorno.get("criado") is True:
+        fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         return _redireciona(base, "/usuarios?criado=1")
     motivo = retorno.get("motivo")
     if motivo == "negado":
