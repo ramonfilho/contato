@@ -20,6 +20,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
+  GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
 O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
@@ -95,6 +96,14 @@ class Fonte:
 
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
+
+    def usuarios(self, usuario_id: int) -> dict:
+        """Os usuários da prefeitura de quem pede (só o central recebe a lista: para os outros volta listou=False)."""
+        return self._chamar("acesso.usuarios", {"usuario_id": usuario_id})
+
+    def criar_usuario(self, usuario_id: int, dados: dict) -> dict:
+        """Cadastra um usuário na prefeitura de quem pede. O banco recusa quem não é central (motivo negado) e e-mail repetido."""
+        return self._chamar("acesso.criar_usuario", {"usuario_id": usuario_id, **dados})
 
     def busca(self, usuario_id: int, q: str) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
@@ -378,6 +387,8 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
+    if rota == "/usuarios" and metodo in ("GET", "POST"):
+        return _usuarios(evento, fonte, usuario_id, sessao, base, metodo)
     if metodo != "GET":
         return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
     partes = rota.strip("/").split("/") if rota != "/" else []
@@ -445,6 +456,50 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     return _resposta(200, visual.painel(base=base, cascata=cascata, p=p, filtrados=filtrados,
                                         pagina_itens=filtrados[inicio:inicio + exemplo.POR_PAGINA], total_sem_filtro=len(todos),
                                         total=len(filtrados), r=exemplo.resumo(filtrados), ano_sem_dados=ano_sem_dados))
+
+
+TEXTOS_DO_CADASTRO = {
+    "email_repetido": "Já existe um usuário com este e-mail. Nada foi trocado.",
+}
+
+
+def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str) -> dict:
+    """A tela de usuários, só do perfil central. Quem não é central recebe o mesmo 404 de página que não existe, no GET e no POST.
+    O cadastro confere as duas senhas aqui, e o resto (formato, perfil, secretaria da prefeitura, e-mail repetido, quem pode)
+    o banco confere. A senha digitada não volta em página nenhuma."""
+    if usuario_id is None:
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
+    cascata = fonte.cascata(usuario_id)
+    if cascata["usuario"]["papel"] != "central":
+        return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
+    if metodo == "GET":
+        lista = fonte.usuarios(usuario_id)
+        return _resposta(200, visual.pagina_usuarios(base=base, cascata=cascata, usuarios=lista.get("usuarios", []),
+                                                     criado=_consulta(evento).get("criado") == "1"))
+    campos = _formulario(evento)
+    valores = {k: campos.get(k, "").strip()[:200] for k in ("nome", "email", "papel", "secretaria")}
+
+    def de_novo(codigo: int, texto: str) -> dict:
+        return _resposta(codigo, visual.pagina_usuarios(base=base, cascata=cascata, usuarios=fonte.usuarios(usuario_id).get("usuarios", []),
+                                                        valores=valores, erro=texto))
+
+    if not campos.get("senha") or campos.get("senha") != campos.get("senha2"):
+        return de_novo(400, "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos.")
+    if valores["papel"] not in ("central", "secretaria"):
+        return de_novo(400, "Escolha o perfil do usuário.")
+    if valores["papel"] == "secretaria" and not valores["secretaria"]:
+        return de_novo(400, "Usuário de perfil Secretaria precisa de uma secretaria.")
+    retorno = fonte.criar_usuario(usuario_id, {"nome": valores["nome"], "email": valores["email"], "papel": valores["papel"],
+                                               "secretaria": valores["secretaria"] if valores["papel"] == "secretaria" else "",
+                                               "senha": campos["senha"]})
+    if retorno.get("criado") is True:
+        return _redireciona(base, "/usuarios?criado=1")
+    motivo = retorno.get("motivo")
+    if motivo == "negado":
+        return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
+    if motivo == "email_repetido":
+        return de_novo(409, TEXTOS_DO_CADASTRO["email_repetido"])
+    return de_novo(400, "Dado fora da regra: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
 def repasse_confere(evento: dict, esperado: str) -> bool:

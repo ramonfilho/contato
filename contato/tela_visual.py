@@ -18,6 +18,7 @@ from contato import tela_exemplo as ex
 
 VERSAO_ESTATICA = "1"
 SISTEMAS_PRONTOS = {"plano-anual": "Plano anual"}
+USUARIOS = "usuarios"  # só para o perfil central: cadastrar e listar os usuários da prefeitura
 CUSTO_IA = "custo-ia"  # só para o usuário com ve_custo (a Bring Data); não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
 CORRENTE = ' aria-current="page"'
 SITUACAO_ROTULO = {k: v[0] for k, v in ex.SITUACOES.items()}
@@ -101,6 +102,8 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         f'<li><a href="{_e(base)}/{_e(s["slug"])}"{CORRENTE if s["slug"] == ativo else ""}>{icone("list")}'
         f'<span>{_e(SISTEMAS_PRONTOS[s["slug"]])}</span></a></li>'
         for s in c["sistemas"] if s["slug"] in SISTEMAS_PRONTOS)
+    if central:
+        itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
     if u.get("ve_custo") is True:
         itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
     trilha = ""
@@ -446,6 +449,47 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
              f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
     return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
+
+
+PERFIL_ROTULO = {"central": "Central de compras", "secretaria": "Secretaria"}
+
+
+def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", criado: bool = False) -> str:
+    """Os usuários da prefeitura e o formulário de cadastro (só o perfil central). A senha nunca volta para o formulário nem para a lista."""
+    v = valores or {}
+    aviso = ""
+    if erro:
+        aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+                 f'<span class="message-title">{_e(erro)}</span></div></div>')
+    elif criado:
+        aviso = (f'<div class="br-message success" role="status"><div class="icon">{icone("check")}</div><div class="content">'
+                 '<span class="message-title">Usuário cadastrado. Ele já pode entrar com a senha inicial que você digitou.</span></div></div>')
+    perfis = [(k, r) for k, r in PERFIL_ROTULO.items()]
+    secretarias = [("", "Escolha a secretaria")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off">'
+            f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
+            f'value="{_e(v.get("nome", ""))}" required></div>'
+            f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="email" maxlength="200" '
+            f'value="{_e(v.get("email", ""))}" required></div>'
+            + _campo_select("u-papel", "papel", "Perfil", perfis, v.get("papel", "secretaria"))
+            + _campo_select("u-secretaria", "secretaria", "Secretaria (só para o perfil Secretaria)", secretarias, v.get("secretaria", ""))
+            + '<div class="br-input"><label for="u-senha">Senha inicial (mínimo 10 caracteres)</label>'
+              '<input id="u-senha" name="senha" type="password" autocomplete="new-password" minlength="10" required></div>'
+              '<div class="br-input"><label for="u-senha2">Repita a senha inicial</label>'
+              '<input id="u-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" required></div>'
+              '<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
+    linhas = "".join(
+        f'<tr><td>{_e(u["nome"])}</td><td>{_e(u["email"])}</td><td>{_e(PERFIL_ROTULO.get(u["papel"], u["papel"]))}</td>'
+        f'<td>{_e(u["secretaria"] or "Todas")}</td></tr>' for u in usuarios)
+    tabela = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Usuários da prefeitura">'
+              '<table><caption>Usuários da prefeitura</caption><thead><tr><th scope="col">Nome</th><th scope="col">E-mail</th>'
+              f'<th scope="col">Perfil</th><th scope="col">Secretaria</th></tr></thead><tbody>{linhas}</tbody></table></div></div>')
+    corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(cascata["prefeitura"]["nome"])}. '
+             'O usuário de secretaria vê só a secretaria dele, e o de perfil Central de compras vê todas.</p>\n'
+             f'{aviso}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
+             f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Cadastrados ({numero_br(len(usuarios))})</h2></div>{tabela}</section>')
+    return pagina_com_casca("Usuários", corpo, base=base, cascata=cascata, ativo=USUARIOS,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Usuários", None)])
 
 
 TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}

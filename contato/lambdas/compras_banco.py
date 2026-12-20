@@ -157,7 +157,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -730,6 +730,27 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")
         return acesso_do_piloto.processos(con, argumentos["usuario_id"], argumentos["sistema"])
+    if op == "acesso.usuarios":
+        if set(argumentos) != {"usuario_id"}:
+            raise EventoInvalido("acesso.usuarios recebe so usuario_id")
+        try:
+            return {"listou": True, "usuarios": acesso_do_piloto.usuarios_da_prefeitura(con, argumentos["usuario_id"])}
+        except acesso_do_piloto.AcessoNegado:
+            return {"listou": False, "motivo": "negado"}
+    if op == "acesso.criar_usuario":
+        if set(argumentos) != {"usuario_id", "email", "nome", "papel", "secretaria", "senha"}:
+            raise EventoInvalido("acesso.criar_usuario recebe so usuario_id, email, nome, papel, secretaria e senha")
+        try:
+            novo = acesso_do_piloto.cadastrar_usuario(
+                con, argumentos["usuario_id"], email=argumentos["email"], nome=argumentos["nome"], papel=argumentos["papel"],
+                senha_clara=argumentos["senha"], secretaria=argumentos["secretaria"] or None)
+            return {"criado": True, "id": novo}
+        except acesso_do_piloto.AcessoNegado:
+            return {"criado": False, "motivo": "negado"}
+        except acesso_do_piloto.EmailJaCadastrado:
+            return {"criado": False, "motivo": "email_repetido"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"criado": False, "motivo": "invalido", "texto": str(erro)}
     if op == "busca.buscar":
         if set(argumentos) != {"usuario_id", "q"}:
             raise EventoInvalido("busca.buscar recebe so usuario_id e q")
