@@ -190,3 +190,12 @@ def test_o_trecho_do_tcu_e_a_frase_inteira_do_enunciado_sem_corte_no_meio():
         if d["tribunal"] == "TCU":
             assert d["trecho"].rstrip().endswith((".", ")", "ano", "2021", "lei", "da")) or len(d["trecho"]) > 150
             assert not d["trecho"].endswith((" da", " o", " de", " e", " em", " sob"))
+
+
+def test_o_trecho_do_tcu_esta_inteiro_no_texto_gravado_da_decisao():
+    """Um trecho de duas passagens (acórdão 2271/2026) só confere se a decisão grava o enunciado inteiro."""
+    from contato import decisoes_tcu as t
+    i = {"key": "K", "acordao": "1/2026", "colegiado": "Plenário", "informativo": "1", "ano_do_acordao": 2026, "natureza": "Representação",
+         "enunciado": "Primeira frase longa. Segunda frase com o artigo (art. 1º da Lei 1/2000).", "texto_do_item": "x"}
+    linha = t.linha_do_item(i, {"grupo": "sem_causa_escrita", "causa": "", "causa_id": "", "documento": ""})
+    assert linha["decisao"].endswith(i["enunciado"]) and linha["trecho"] in linha["decisao"]
