@@ -44,13 +44,11 @@ def le_itens(texto: str, ano_minimo: int = 2024) -> list[dict]:
     return itens
 
 
-def primeira_frase(texto: str, maximo: int = 280) -> str:
-    """Primeira frase do texto, copiada sem mudança e cortada no limite de palavra."""
+def primeira_frase(texto: str) -> str:
+    """Primeira frase do texto, copiada inteira e sem mudança. Desde 20/12/2026 não há corte por tamanho: o corte em 280 caracteres
+    deixava 36 das 42 teses lidas com a frase pela metade (a revisão contra a ementa achou o defeito)."""
     m = re.search(r"(?<=[a-zà-ú0-9\)\"”])\.(?=\s+[A-ZÀ-Ý(])", texto)
-    f = texto[: m.end()] if m else texto
-    if len(f) > maximo:
-        f = f[:maximo].rsplit(" ", 1)[0]
-    return f
+    return texto[: m.end()] if m else texto
 
 
 def link_do_acordao(i: dict) -> str:

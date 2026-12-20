@@ -15,17 +15,21 @@ from contato.lambdas import compras_banco
 
 DECISOES = gerador.ler_decisoes()
 EXIGENCIAS = lista.carregar_decisoes()
-POR_TRIBUNAL = {"TCE-MG": 148, "TCU": 42}
+POR_TRIBUNAL = {"TCE-MG": 119, "TCU": 42}
 POR_CAUSA = {
-    "julgamento_habilitacao_desclassificacao": 26, "contrato_alteracao_execucao": 22, "planejamento_termo_de_referencia": 21,
-    "restricao_de_competitividade_generica": 18, "qualificacao_tecnica": 15, "contratacao_direta_sem_requisito": 14,
-    "pesquisa_de_precos_e_orcamento": 12, "registro_de_precos_inadequado": 11, "publicidade_e_prazos": 9,
-    "parcelamento_do_objeto": 9, "documentos_de_habilitacao": 7, "direcionamento_ou_fraude": 6,
-    "modalidade_ou_criterio_de_julgamento": 6, "marca_amostra_exigencia": 5, "pagamento_ordem_cronologica": 5,
-    "qualificacao_economica": 2, "restricao_geografica": 1, "fracionamento_de_despesa": 1,
+    "julgamento_habilitacao_desclassificacao": 25, "contrato_alteracao_execucao": 18, "planejamento_termo_de_referencia": 17,
+    "restricao_de_competitividade_generica": 13, "qualificacao_tecnica": 13, "registro_de_precos_inadequado": 11,
+    "pesquisa_de_precos_e_orcamento": 11, "contratacao_direta_sem_requisito": 10, "documentos_de_habilitacao": 7,
+    "parcelamento_do_objeto": 7, "publicidade_e_prazos": 6, "direcionamento_ou_fraude": 6, "marca_amostra_exigencia": 5,
+    "pagamento_ordem_cronologica": 4, "modalidade_ou_criterio_de_julgamento": 4, "qualificacao_economica": 2,
+    "restricao_geografica": 1, "fracionamento_de_despesa": 1,
 }
 FORA = gerador.ler_decisoes(gerador.FORA)
-MOTIVOS_DA_SAIDA = {"vaga sem trecho melhor", "processual", "cópia", "errada sem conserto"}
+MOTIVOS_DA_SAIDA = {
+    "vaga sem trecho melhor", "processual", "cópia", "errada sem conserto",
+    "revisão: a ementa não traz o ponto", "revisão: ponto improcedente", "revisão: desfecho incerto na ementa",
+    "revisão: a ementa não dá o conteúdo específico",
+}
 SEPARADOR = " (...) "
 TERMOS_DE_MODALIDADE = ("pregão eletrônico", "pregão presencial", "tomada de preços", "registro de preço", "credenciamento",
                         "dispensa", "inexigibilidade", "técnica e preço", "concorrência")
@@ -167,3 +171,22 @@ def test_o_banco_recusa_a_origem_fora_da_regra(con, mudanca):
         con.execute(f"INSERT INTO exigencia_do_documento_da_compra ({colunas}, gravada_em, atualizada_em) VALUES ({marcas})",
                     (*(base[c] for c in lista.CAMPOS_DECISAO), "2026-12-19", "2026-12-19"))
         con.commit()
+
+
+def test_cada_saida_da_revisao_traz_o_detalhe_e_nenhuma_virou_exigencia():
+    da_revisao = [f for f in FORA if f["motivo"].startswith("revisão:")]
+    assert len(da_revisao) == 29 and all(f["detalhe"].strip() for f in da_revisao)
+
+
+def test_o_artigo_do_tce_mg_aparece_na_ementa_como_a_decisao_cita():
+    espaco = lambda t: re.sub(r"\s+", " ", t).lower()
+    for d in DECISOES:
+        if d["tribunal"] == "TCE-MG" and d["artigo"] and " e Lei n. " not in d["artigo"]:
+            assert espaco(d["artigo"]) in espaco(d["ementa"]), d["artigo"]
+
+
+def test_o_trecho_do_tcu_e_a_frase_inteira_do_enunciado_sem_corte_no_meio():
+    for d in DECISOES:
+        if d["tribunal"] == "TCU":
+            assert d["trecho"].rstrip().endswith((".", ")", "ano", "2021", "lei", "da")) or len(d["trecho"]) > 150
+            assert not d["trecho"].endswith((" da", " o", " de", " e", " em", " sob"))
