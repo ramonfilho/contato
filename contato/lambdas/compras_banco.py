@@ -160,7 +160,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -170,7 +170,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "prova.processo", "partes_do_documento_da_compra.gravar",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -738,6 +738,27 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")
         return acesso_do_piloto.processos(con, argumentos["usuario_id"], argumentos["sistema"])
+    if op == "acesso.usuarios":
+        if set(argumentos) != {"usuario_id"}:
+            raise EventoInvalido("acesso.usuarios recebe so usuario_id")
+        try:
+            return {"listou": True, "usuarios": acesso_do_piloto.usuarios_da_prefeitura(con, argumentos["usuario_id"])}
+        except acesso_do_piloto.AcessoNegado:
+            return {"listou": False, "motivo": "negado"}
+    if op == "acesso.criar_usuario":
+        if set(argumentos) != {"usuario_id", "email", "nome", "papel", "secretaria", "senha"}:
+            raise EventoInvalido("acesso.criar_usuario recebe so usuario_id, email, nome, papel, secretaria e senha")
+        try:
+            novo = acesso_do_piloto.cadastrar_usuario(
+                con, argumentos["usuario_id"], email=argumentos["email"], nome=argumentos["nome"], papel=argumentos["papel"],
+                senha_clara=argumentos["senha"], secretaria=argumentos["secretaria"] or None)
+            return {"criado": True, "id": novo}
+        except acesso_do_piloto.AcessoNegado:
+            return {"criado": False, "motivo": "negado"}
+        except acesso_do_piloto.EmailJaCadastrado:
+            return {"criado": False, "motivo": "email_repetido"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"criado": False, "motivo": "invalido", "texto": str(erro)}
     if op == "busca.buscar":
         if set(argumentos) != {"usuario_id", "q"}:
             raise EventoInvalido("busca.buscar recebe so usuario_id e q")
@@ -799,6 +820,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return compra_de_fora_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op == "processo.listar":
+        if set(argumentos) != {"usuario_id"}:
+            raise EventoInvalido("processo.listar recebe so usuario_id")
+        return {"processos": processo_da_compra.listar(con, _inteiro(argumentos, "usuario_id", 1))}
+    if op == "processo.abrir_pela_tela":
+        # como processo.abrir, mas a recusa de regra volta como resposta (a tela mostra o texto) e não como erro da operação
+        try:
+            return {"aberto": True, **processo_executar(con, "processo.abrir", argumentos)}
+        except EventoInvalido as erro:
+            if set(argumentos) != {"usuario_id", "sistema", "secretaria", "referencia", "titulo"}:
+                raise
+            return {"aberto": False, "texto": str(erro)}
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
     if op == "prova.processo":
