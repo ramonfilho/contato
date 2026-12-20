@@ -368,11 +368,29 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
     return compras_da_resposta, novas_partes, repetidas, ficaram
 
 
+def _paginas_que_podem_sair(paginas: list[tuple[dict[str, Any], int, str]], limite: int) -> list[tuple[dict[str, Any], int, str]]:
+    """Só as páginas das compras que ainda podem entrar nos `limite` trechos. A ordem final põe primeiro a nota da compra e a chave da
+    compra, e só depois a nota da página: quando as compras que vêm antes já somam `limite` páginas, as das compras seguintes nunca saem,
+    e o banco não precisa tirar as palavras delas (a conta que custava até 90% da leitura das partes). A compra que completa o limite
+    entra inteira, porque a nota da página decide quais das suas páginas ficam."""
+    por_compra: dict[tuple[float, str], list[tuple[dict[str, Any], int, str]]] = {}
+    for item in paginas:
+        compra = item[0]["compra"]
+        por_compra.setdefault((-round(compra["semelhanca"], CASAS), compra["chave_compra"]), []).append(item)
+    ficam: list[tuple[dict[str, Any], int, str]] = []
+    for chave in sorted(por_compra):
+        ficam.extend(por_compra[chave])
+        if len(ficam) >= limite:
+            break
+    return ficam
+
+
 def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozenset[str], peso: Callable[[str], float],
              limite: int) -> list[dict[str, Any]]:
     """Cada página das partes escolhidas vira um trecho, com a origem de cada repetição. Roda depois das duas escolhas, para a parte de
     Contagem já ter as repetições achadas no material de outra esfera."""
     paginas = [(parte, indice, texto) for parte in novas_partes for indice, texto in enumerate(paginas_do_texto(parte["texto"])) if texto.strip()]
+    paginas = _paginas_que_podem_sair(paginas, limite)
     trechos = []
     for (parte, indice, texto), conjunto in zip(paginas, palavras(con, [t for _, _, t in paginas]), strict=True):
         compra = parte["compra"]
