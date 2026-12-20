@@ -1,7 +1,10 @@
 """As partes do documento da compra guardadas no banco do piloto (contato/partes_no_banco.py, migração 0022), num esquema vazio
 do Postgres de teste: gravar em lote, rodar de novo sem duplicar, regra nova substituindo a antiga, a parte duvidosa com a situação
-escrita e a recusa do usuário fora do cadastro."""
+escrita e a recusa do usuário fora do cadastro. Desde a migração 0028, os três casos da leitura diária (documento sem partes,
+texto trocado e texto igual) e a separação antiga guardada nas substituídas."""
 from __future__ import annotations
+
+import hashlib
 
 import pytest
 
@@ -50,7 +53,7 @@ def _vigentes(con):
 
 def test_grava_em_lote_e_a_busca_devolve_em_ordem(con, usuario):
     r = partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1), _doc(2, partes=[_parte("estudo_tecnico", 1, 3)])])
-    assert r == {"chave_compra": CHAVE, "documentos": 2, "partes": 3, "intactos": []}
+    assert r == {"chave_compra": CHAVE, "documentos": 2, "partes": 3, "intactos": [], "refeitos": []}
     achadas = partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]
     assert [(p["sequencial_documento"], p["tipo"], p["pagina_inicial"], p["pagina_final"]) for p in achadas] == [
         (1, "edital", 1, 2), (1, "termo_de_referencia", 3, 4), (2, "estudo_tecnico", 1, 3)]
@@ -158,26 +161,125 @@ def test_campo_errado_e_recusado(con, op, argumentos):
         compras_banco.executar(con, op, argumentos)
 
 
-def test_so_sem_partes_deixa_intacto_o_documento_que_ja_tem_partes_e_grava_o_novo(con):
-    # 19/12/2026: a leitura diária separa o texto novo e nunca refaz a separação que a carga do PR 190 já deixou no banco
+# ---------------------------------------------------------------------------------------------------------
+# A leitura diária (19/12/2026, migração 0028): o pedido traz o md5 do texto gravado de que as partes saíram, e o banco grava,
+# refaz ou deixa intacto. A carga do Mac, sem o md5, continua substituindo a separação como antes.
+
+HORA_DA_CARGA = "2026-12-19T10:00:00-03:00"
+HORA_DA_LEITURA = "2026-12-20T06:40:00-03:00"
+
+
+def _com_texto(con, sequencial, texto):
+    """Grava (ou troca) o texto do documento e devolve o md5 dele, o mesmo que o Postgres calcula."""
+    con.execute("INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, gravado_em) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET texto = EXCLUDED.texto, "
+                "caracteres = EXCLUDED.caracteres", (CHAVE, sequencial, texto, len(texto), AGORA))
+    return hashlib.md5(texto.encode("utf-8")).hexdigest()
+
+
+def _linhas(con, sequencial):
+    return [dict(l) for l in con.execute("SELECT * FROM parte_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s "
+                                         "ORDER BY ordem", (CHAVE, sequencial)).fetchall()]
+
+
+def _substituidas(con):
+    return [dict(l) for l in con.execute("SELECT * FROM parte_do_documento_da_compra_substituida ORDER BY id").fetchall()]
+
+
+def _na_hora(monkeypatch, hora):
+    monkeypatch.setattr(db, "agora_iso", lambda: hora)
+
+
+def test_a_carga_do_mac_guarda_o_md5_do_texto_gravado_e_nulo_sem_texto_e_nao_copia_nada(con):
+    md5 = _com_texto(con, 1, "EDITAL N 1\fpagina dois")
+    assert con.execute("SELECT md5(texto) AS m FROM texto_do_documento_da_compra").fetchone()["m"] == md5
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1), _doc(2)])
+    assert {l["md5_do_texto"] for l in _linhas(con, 1)} == {md5}
+    assert {l["md5_do_texto"] for l in _linhas(con, 2)} == {None}
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, "2", [_parte("anexo", 1, 4)])])
+    assert _substituidas(con) == []
+
+
+def test_caso_1_o_documento_sem_partes_ganha_as_partes_do_texto_novo(con, monkeypatch):
+    md5 = _com_texto(con, 1, "texto da pdfminer")
+    _na_hora(monkeypatch, HORA_DA_LEITURA)
+    r = partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[{**_doc(1, "3"), "md5_do_texto": md5}])
+    assert r == {"chave_compra": CHAVE, "documentos": 1, "partes": 2, "intactos": [], "refeitos": []}
+    assert [(l["ordem"], l["tipo"], l["versao_da_regra"], l["vigente"], l["gravado_em"], l["md5_do_texto"]) for l in _linhas(con, 1)] == [
+        (1, "edital", "3", True, HORA_DA_LEITURA, md5), (2, "termo_de_referencia", "3", True, HORA_DA_LEITURA, md5)]
+    assert _substituidas(con) == []
+
+
+def test_caso_2_o_texto_trocado_refaz_as_partes_e_a_separacao_antiga_fica_inteira_nas_substituidas(con, monkeypatch, usuario):
+    md5_velho = _com_texto(con, 1, "texto da pdfminer, de fonte quebrada")
+    _na_hora(monkeypatch, HORA_DA_CARGA)
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, "3", [_parte(), _parte("anexo", 3, 3, titulo="ANEXO I"),
+                                                                               _parte("anexo", 4, 4, titulo="ANEXO II")])])
+    antes = _linhas(con, 1)
+    md5_novo = _com_texto(con, 1, "texto melhor, da leitura de imagem")
+    _na_hora(monkeypatch, HORA_DA_LEITURA)
+    r = partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[
+        {**_doc(1, "3", [_parte("termo_de_referencia", 1, 4, titulo="TERMO DE REFERENCIA")]), "md5_do_texto": md5_novo}])
+    assert r == {"chave_compra": CHAVE, "documentos": 1, "partes": 1, "intactos": [], "refeitos": [1]}
+    assert [(l["ordem"], l["tipo"], l["vigente"], l["gravado_em"], l["md5_do_texto"]) for l in _linhas(con, 1)] == [
+        (1, "termo_de_referencia", True, HORA_DA_LEITURA, md5_novo),
+        (2, "anexo", False, HORA_DA_CARGA, md5_velho), (3, "anexo", False, HORA_DA_CARGA, md5_velho)]
+    substituidas = _substituidas(con)
+    assert [{k: v for k, v in s.items() if k not in ("id", "substituida_em", "md5_do_texto_novo")} for s in substituidas] == antes
+    assert {(s["substituida_em"], s["md5_do_texto_novo"]) for s in substituidas} == {(HORA_DA_LEITURA, md5_novo)}
+    assert [p["tipo"] for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]] == ["termo_de_referencia"]
+
+
+def test_caso_3_o_mesmo_texto_deixa_as_mesmas_linhas_com_a_mesma_versao_a_mesma_hora_e_o_mesmo_md5(con, monkeypatch):
+    md5 = _com_texto(con, 1, "texto que nao muda")
+    _na_hora(monkeypatch, HORA_DA_CARGA)
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, "3")])   # a carga do Mac, como a dos 376 documentos
+    antes = _linhas(con, 1)
+    _na_hora(monkeypatch, HORA_DA_LEITURA)
+    for versao in ("3", "4"):   # nem a mesma regra nem uma regra nova mexem no documento cujo texto não mudou
+        r = partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[
+            {**_doc(1, versao, [_parte("anexo", 1, 4, titulo="ANEXO")]), "md5_do_texto": md5}])
+        assert r == {"chave_compra": CHAVE, "documentos": 0, "partes": 0, "intactos": [1], "refeitos": []}
+    depois = _linhas(con, 1)
+    assert depois == antes
+    assert [(l["ordem"], l["versao_da_regra"], l["gravado_em"], l["md5_do_texto"]) for l in depois] == [
+        (1, "3", HORA_DA_CARGA, md5), (2, "3", HORA_DA_CARGA, md5)]
+    assert _substituidas(con) == []
+
+
+def test_partes_de_um_texto_que_nao_e_o_gravado_sao_recusadas_sem_mexer_em_nada(con):
+    _com_texto(con, 1, "texto gravado")
     partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1)])
-    def linhas(seq):
-        return [dict(l) for l in con.execute("SELECT * FROM parte_do_documento_da_compra WHERE sequencial_documento = %s ORDER BY ordem",
-                                             (seq,)).fetchall()]
-    antes = linhas(1)
-    r = partes_no_banco.gravar(con, chave_compra=CHAVE, so_sem_partes=True, documentos=[
-        _doc(1, versao="3", partes=[_parte("anexo", 1, 4)]), _doc(2, versao="3", partes=[_parte("estudo_tecnico", 1, 3)])])
-    assert r == {"chave_compra": CHAVE, "documentos": 1, "partes": 1, "intactos": [1]}
-    assert linhas(1) == antes
-    assert [(l["sequencial_documento"], l["tipo"], l["versao_da_regra"]) for l in linhas(1) + linhas(2)] == [
-        (1, "edital", "1"), (1, "termo_de_referencia", "1"), (2, "estudo_tecnico", "3")]
-    # sem a chave, a regra nova continua substituindo a separação antiga, como antes
-    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, versao="3", partes=[_parte("anexo", 1, 4)])])
-    assert [(l["sequencial_documento"], l["tipo"]) for l in _vigentes(con)] == [(1, "anexo"), (2, "estudo_tecnico")]
+    antes = _linhas(con, 1)
+    outro = hashlib.md5("outro texto".encode("utf-8")).hexdigest()
+    with pytest.raises(partes_no_banco.EntradaInvalida, match="md5 nao confere"):
+        partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[{**_doc(1, "4", [_parte("anexo", 1, 4)]), "md5_do_texto": outro}])
+    with pytest.raises(partes_no_banco.EntradaInvalida, match="md5 nao confere"):   # o documento 2 nem tem texto gravado
+        partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[{**_doc(2), "md5_do_texto": outro}])
+    assert _linhas(con, 1) == antes and _linhas(con, 2) == [] and _substituidas(con) == []
 
 
-@pytest.mark.parametrize("extra", [{"so_sem_partes": "sim"}, {"so_sem_partes": 1}, {"outro": True}])
-def test_a_operacao_de_gravar_recusa_so_sem_partes_fora_do_formato(con, extra):
+def test_a_copia_para_as_substituidas_e_a_troca_ficam_na_mesma_transacao(con):
+    _com_texto(con, 1, "texto velho")
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1)])
+    antes = _linhas(con, 1)
+    md5_novo = _com_texto(con, 1, "texto novo")
+    with pytest.raises(partes_no_banco.EntradaInvalida):   # o documento 9 não existe, e o lote inteiro volta, a cópia junto
+        partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[
+            {**_doc(1, "4", [_parte("anexo", 1, 4)]), "md5_do_texto": md5_novo}, _doc(9)])
+    assert _linhas(con, 1) == antes and _substituidas(con) == []
+
+
+@pytest.mark.parametrize("argumentos", [
+    {"chave_compra": CHAVE, "documentos": [_doc(1)], "so_sem_partes": True},             # a chave da primeira versão desta PR saiu
+    {"chave_compra": CHAVE, "documentos": [_doc(1)], "outro": True},
+    {"chave_compra": CHAVE, "documentos": [{**_doc(1), "md5_do_texto": "abc"}]},
+    {"chave_compra": CHAVE, "documentos": [{**_doc(1), "md5_do_texto": 123}]},
+    {"chave_compra": CHAVE, "documentos": [{**_doc(1), "md5_do_texto": "G" * 32}]},
+    {"chave_compra": CHAVE, "documentos": [{**_doc(1), "md5_do_texto": "A" * 32}]},
+    {"chave_compra": CHAVE, "documentos": [{**_doc(1), "outro": "x"}]},
+])
+def test_a_operacao_de_gravar_recusa_o_md5_e_os_campos_fora_do_formato(con, argumentos):
     with pytest.raises(EventoInvalido):
-        compras_banco.executar(con, "partes_do_documento_da_compra.gravar", {"chave_compra": CHAVE, "documentos": [_doc(1)], **extra})
+        compras_banco.executar(con, "partes_do_documento_da_compra.gravar", argumentos)
     assert _vigentes(con) == []

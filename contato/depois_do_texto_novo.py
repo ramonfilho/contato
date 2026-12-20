@@ -9,13 +9,17 @@ Saída: {"passos": quantos rodaram, "falhas": [nome do passo e o tipo do erro]}.
 
 O passo de hoje (19/12/2026) é a separação do texto em partes, a mesma do PR 190 (contato/partes_do_documento_da_compra.py, a regra
 de VERSAO_DA_REGRA). Ele separa o texto, monta o texto de cada parte e grava pela operação partes_do_documento_da_compra.gravar com
-so_sem_partes: o banco deixa intacto o documento que já tem parte vigente (o que a carga do PR 190 separou), e o devolve em intactos.
-Assim o documento novo de cada dia ganha as partes no mesmo passo em que o texto entra, pela função dos leitores ou pela leitura de
-imagem, e o texto que a guarda recusou nunca chega a ser separado. A separação é texto entrando e lista saindo, sem rede: nos 355
+o md5 do texto de que as partes saíram. O banco (contato/partes_no_banco.py, migração 0028) confere que esse md5 é o do texto
+gravado e decide: o documento sem partes ganha as partes, o documento cujas partes vieram de outro texto (por exemplo, a leitura de
+imagem trocou o texto por um melhor) tem as partes refeitas, com a separação antiga guardada inteira em
+parte_do_documento_da_compra_substituida, e o documento cujas partes já vieram deste texto fica intacto. Assim o documento novo de
+cada dia ganha as partes no mesmo passo em que o texto entra, pela função dos leitores ou pela leitura de imagem, e o texto que a
+guarda recusou nunca chega a ser separado. A separação é texto entrando e lista saindo, sem rede: nos 355
 textos de Contagem do Mac ela leva 0,05 s na mediana e 0,4 s no maior (796 mil caracteres), medidos em 19/12/2026.
 """
 from __future__ import annotations
 
+import hashlib
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -30,13 +34,13 @@ MAXIMO_DO_TEXTO = 1_500_000   # o mesmo de documentos_da_compra.MAXIMO_DO_TEXTO:
 
 
 def separar_em_partes(pedir: Pedir, chave_compra: str, sequencial_documento: int, texto: str) -> dict:
-    """Separa o texto que o banco acabou de guardar e grava as partes, só se o documento ainda não tem parte vigente."""
+    """Separa o texto que o banco acabou de guardar e manda as partes com o md5 desse texto. O banco grava, refaz ou deixa intacto.
+    O texto em branco não tem parte e vai com a lista vazia: se o documento tinha partes de outro texto, elas deixam de valer."""
     guardado = texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
     achadas = partes.separar_em_partes(guardado)
-    if not achadas:
-        return {"documentos": 0, "partes": 0, "intactos": []}
-    return pedir(OP_GRAVAR_PARTES, {"chave_compra": chave_compra, "so_sem_partes": True, "documentos": [{
+    return pedir(OP_GRAVAR_PARTES, {"chave_compra": chave_compra, "documentos": [{
         "sequencial_documento": sequencial_documento, "versao_da_regra": partes.VERSAO_DA_REGRA,
+        "md5_do_texto": hashlib.md5(guardado.encode("utf-8")).hexdigest(),
         "partes": [{**p.como_dicionario(), "texto": partes.texto_da_parte(guardado, p)} for p in achadas]}]})
 
 

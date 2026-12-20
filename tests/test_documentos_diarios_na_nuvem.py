@@ -400,20 +400,114 @@ def test_o_documento_novo_do_leitor_ganha_as_partes_no_mesmo_passo_do_texto(con,
     assert partes_vigentes(con, 1) == antes
 
 
-def test_a_leitura_de_imagem_separa_o_documento_novo_e_deixa_intacto_o_que_ja_tinha_partes(con, pedir):
-    documento(con, 1, 1, 2, situacao="escaneado")
-    partes_no_banco.gravar(con, chave_compra=chave(1), documentos=[{"sequencial_documento": 1, "versao_da_regra": "1", "partes": [
+def linhas_das_partes(con, n: int, seq: int = 1) -> list[dict]:
+    """Todas as linhas das partes do documento, vigentes ou não, com todas as colunas (o md5_do_texto da migração 0028 junto)."""
+    return [dict(l) for l in con.execute(
+        "SELECT * FROM parte_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s ORDER BY ordem",
+        (chave(n), seq)).fetchall()]
+
+
+def substituidas(con, n: int, seq: int = 1) -> list[dict]:
+    return [dict(l) for l in con.execute(
+        "SELECT * FROM parte_do_documento_da_compra_substituida WHERE chave_compra = %s AND sequencial_documento = %s ORDER BY id",
+        (chave(n), seq)).fetchall()]
+
+
+def md5_de(texto: str) -> str:
+    return hashlib.md5(documentos_da_compra.texto_guardado(texto).encode("utf-8")).hexdigest()
+
+
+def carga_do_mac(con, n: int, seq: int, versao: str = "2") -> None:
+    """As partes como a carga do Mac de 19/12/2026 deixou: sem o md5 no pedido, separadas de outro texto do mesmo documento."""
+    partes_no_banco.gravar(con, chave_compra=chave(n), documentos=[{"sequencial_documento": seq, "versao_da_regra": versao, "partes": [
         {"tipo": "edital", "pagina_inicial": 1, "pagina_final": 2, "titulo": "EDITAL", "separacao": "segura", "motivo": None,
-         "texto": "a separação que a carga do PR 190 deixou"}]}])
-    antiga = partes_vigentes(con, 1, 1)
+         "texto": "a separação que a carga do Mac deixou"}]}])
+
+
+def test_a_leitura_de_imagem_separa_o_documento_sem_partes_e_refaz_o_que_teve_o_texto_trocado(con, pedir):
+    documento(con, 1, 1, 2, situacao="escaneado")
+    texto_antigo(con, 1, 1, TYPE3)   # o documento 1 tinha o texto de fonte quebrada, e a carga do Mac separou as partes com ele
+    carga_do_mac(con, 1, 1)
+    antiga = linhas_das_partes(con, 1, 1)
+    assert [l["md5_do_texto"] for l in antiga] == [md5_de(TYPE3)]
     r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1, 2), roda=Programas(EDITAL_E_TERMO.split("\f")), dormir=sem_espera,
                  relogio=Relogio(), dono="teste")
     assert (r["lidos"], r["falhas_depois_do_texto"]) == (2, 0)
-    # os dois ganharam o texto do OCR, mas só o documento sem partes foi separado
     assert linha_do_texto(con, 1, 1)["metodo"] == linha_do_texto(con, 1, 2)["metodo"] == li.METODO_OCR
-    assert partes_vigentes(con, 1, 1) == antiga
-    assert [(p["tipo"], p["pagina_inicial"], p["versao_da_regra"]) for p in partes_vigentes(con, 1, 2)] == [
-        ("edital", 1, partes.VERSAO_DA_REGRA), ("termo_de_referencia", 2, partes.VERSAO_DA_REGRA)]
+    md5_do_ocr = con.execute("SELECT md5(texto) AS m FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = 1",
+                             (chave(1),)).fetchone()["m"]
+    assert md5_do_ocr != md5_de(TYPE3)
+    for seq in (1, 2):   # o 1 teve o texto trocado pelo do OCR e foi refeito, o 2 não tinha partes e foi separado
+        assert [(p["tipo"], p["pagina_inicial"], p["versao_da_regra"]) for p in partes_vigentes(con, 1, seq)] == [
+            ("edital", 1, partes.VERSAO_DA_REGRA), ("termo_de_referencia", 2, partes.VERSAO_DA_REGRA)]
+        assert {l["md5_do_texto"] for l in linhas_das_partes(con, 1, seq) if l["vigente"]} == {
+            con.execute("SELECT md5(texto) AS m FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
+                        (chave(1), seq)).fetchone()["m"]}
+    # a separação antiga do documento 1 ficou inteira nas substituídas, com o md5 do texto novo que a trocou
+    guardadas = substituidas(con, 1, 1)
+    assert [{k: v for k, v in s.items() if k not in ("id", "substituida_em", "md5_do_texto_novo")} for s in guardadas] == antiga
+    assert [s["md5_do_texto_novo"] for s in guardadas] == [md5_do_ocr]
+    assert substituidas(con, 1, 2) == []
+
+
+def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, pedir, monkeypatch):
+    documento(con, 1)
+    texto_antigo(con, 1, 1, EDITAL_E_TERMO)
+    carga_do_mac(con, 1, 1, versao="2")
+    antes = linhas_das_partes(con, 1, 1)
+    monkeypatch.setattr(db, "agora_iso", lambda: "2026-12-21T06:40:00-03:00")
+    for _ in range(2):
+        assert depois_do_texto_novo.rodar(pedir, chave(1), 1, EDITAL_E_TERMO) == {"passos": 1, "falhas": []}
+    depois = linhas_das_partes(con, 1, 1)
+    assert depois == antes   # as mesmas linhas, com a mesma versão, a mesma hora e o mesmo md5
+    assert [(l["versao_da_regra"], l["gravado_em"], l["md5_do_texto"]) for l in depois] == [
+        ("2", antes[0]["gravado_em"], md5_de(EDITAL_E_TERMO))]
+    assert antes[0]["gravado_em"] != "2026-12-21T06:40:00-03:00"
+    assert substituidas(con, 1, 1) == []
+    # o banco responde intacto ao passo
+    r = pedir("partes_do_documento_da_compra.gravar", {"chave_compra": chave(1), "documentos": [{
+        "sequencial_documento": 1, "versao_da_regra": partes.VERSAO_DA_REGRA, "md5_do_texto": md5_de(EDITAL_E_TERMO), "partes": []}]})
+    assert (r["documentos"], r["intactos"], r["refeitos"]) == (0, [1], [])
+
+
+def test_a_migracao_0028_da_as_partes_de_hoje_o_md5_do_texto_gravado_e_o_passo_nao_as_refaz(novo_banco_url, tmp_path):
+    pasta = tmp_path / "migracoes"
+    pasta.mkdir()
+    for sql in sorted(compras_banco.PASTA.glob("*.sql")):
+        if sql.name < "0028":
+            shutil.copy2(sql, pasta / sql.name)
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=pasta)
+    try:
+        agora = "2026-12-19T10:00:00-03:00"
+        with db.escrever(conexao):
+            conexao.execute("INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, ano_da_compra, numero_da_compra, "
+                            "modalidade_nome, objeto, lido_em, atualizado_em) VALUES (%s, %s, 2026, '1/2026', 'Pregão', 'X', %s, %s)",
+                            (chave(1), CNPJ, agora, agora))
+            conexao.execute("INSERT INTO leitura_de_documentos_da_compra (chave_compra, arquivos_na_lista, lista_lida_em, situacao) "
+                            "VALUES (%s, 2, %s, 'nao_citou')", (chave(1), agora))
+            for seq in (1, 2):
+                conexao.execute("INSERT INTO documento_da_compra (chave_compra, sequencial_documento, situacao, lido_em) "
+                                "VALUES (%s, %s, 'nao_citou', %s)", (chave(1), seq, agora))
+            conexao.execute("INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, gravado_em) "
+                            "VALUES (%s, 1, %s, %s, %s)", (chave(1), EDITAL_E_TERMO, len(EDITAL_E_TERMO), agora))
+            for seq, ordem, vigente in ((1, 1, True), (1, 2, False), (2, 1, True)):   # o documento 2 tem partes e nenhum texto
+                conexao.execute("INSERT INTO parte_do_documento_da_compra (chave_compra, sequencial_documento, ordem, tipo, pagina_inicial, "
+                                "pagina_final, separacao, texto, versao_da_regra, vigente, gravado_em) "
+                                "VALUES (%s, %s, %s, 'edital', 1, 1, 'segura', 'parte', '3', %s, %s)", (chave(1), seq, ordem, vigente, agora))
+        assert db.migrar(conexao, compras_banco.PASTA)[0] == 28   # as migrações seguintes da pasta entram junto
+        md5s = [(l["sequencial_documento"], l["ordem"], l["md5_do_texto"]) for l in conexao.execute(
+            "SELECT sequencial_documento, ordem, md5_do_texto FROM parte_do_documento_da_compra ORDER BY 1, 2").fetchall()]
+        assert md5s == [(1, 1, md5_de(EDITAL_E_TERMO)), (1, 2, None), (2, 1, None)]
+        assert conexao.execute("SELECT count(*) AS n FROM parte_do_documento_da_compra_substituida").fetchone()["n"] == 0
+        # a leitura diária que passar pelo documento 1 com o mesmo texto não refaz as partes que a carga do Mac deixou
+        antes = [dict(l) for l in conexao.execute("SELECT * FROM parte_do_documento_da_compra ORDER BY 1, 2, 3").fetchall()]
+
+        def pedir_migrado(op: str, argumentos: dict):
+            return json.loads(json.dumps(compras_banco.executar(conexao, op, json.loads(json.dumps(argumentos)))))
+        assert depois_do_texto_novo.rodar(pedir_migrado, chave(1), 1, EDITAL_E_TERMO) == {"passos": 1, "falhas": []}
+        assert [dict(l) for l in conexao.execute("SELECT * FROM parte_do_documento_da_compra ORDER BY 1, 2, 3").fetchall()] == antes
+    finally:
+        conexao.close()
 
 
 def test_a_separacao_que_o_banco_recusa_nao_derruba_o_texto_nem_a_rodada(con, pedir, tmp_path, monkeypatch):
