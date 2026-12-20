@@ -27,10 +27,11 @@ from pathlib import Path
 
 import pytest
 
-from contato import db, depois_do_texto_novo, documentos_da_compra, partes_no_banco
-from contato import partes_do_documento_da_compra as partes
+from contato import db, depois_do_texto_novo, documentos_da_compra
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem as li
+from contato import partes_do_documento_da_compra as partes
+from contato import partes_no_banco
 from contato import qualidade_do_texto as q
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.pdf_apoio import pdf_de_teste
