@@ -11,6 +11,9 @@ import zipfile
 import pytest
 
 from contato.fontes import receita
+from tests import migracoes_reservadas
+
+migracoes_reservadas.completar_nos_testes()  # antes de os módulos de teste lerem a pasta de migrações do piloto
 
 # O Postgres de teste (fase 1 do porte, 05/11/2026): scripts/postgres_teste.sh iniciar sobe um postgresql@16 do
 # Homebrew em 127.0.0.1:5499 sem senha, e cada teste ganha um esquema novo dentro do banco contato_teste. A URL
@@ -65,6 +68,47 @@ def novo_banco_url():
     for esquema in criados:
         admin.execute(f"DROP SCHEMA IF EXISTS {esquema} CASCADE")
     admin.close()
+
+
+# Os arquivos de teste mais demorados da CI, do mais longo para o mais curto, pelo --durations de quatro rodadas da PR
+# 202 (19/12/2026). O primeiro, tests/test_ligacao_do_plano.py, levou de 75 a 147 s conforme o runner, com só 17 testes.
+# Com --dist loadfile cada arquivo roda inteiro num trabalhador. O xdist ordenava os arquivos pelo número de testes, e o
+# arquivo longo com poucos testes começava no fim e segurava a rodada sozinho, com os outros trabalhadores parados. Com
+# --no-loadscope-reorder (no .github/workflows/ci.yml) os trabalhadores pegam os arquivos na ordem da coleta, e na
+# rodada em paralelo estes arquivos vão para o começo dela, nesta ordem. A ordem dos testes dentro de cada arquivo não
+# muda. CONTATO_TESTE_ORDEM_DA_COLETA=1 desliga a troca.
+ARQUIVOS_LENTOS = ("test_ligacao_do_plano.py", "test_login_por_secretaria.py", "test_leitura_da_ligacao.py",
+                   "test_modelo.py", "test_compras_leitor.py", "test_situacao_mesma_resposta.py",
+                   "test_receita_spark.py")
+
+
+def lentos_primeiro(items) -> None:
+    lugar = {nome: posicao for posicao, nome in enumerate(ARQUIVOS_LENTOS)}
+    items.sort(key=lambda item: lugar.get(item.path.name, len(lugar)))  # sort estável: o resto fica na ordem de antes
+
+
+def pytest_collection_modifyitems(config, items):
+    if hasattr(config, "workerinput") and not os.environ.get("CONTATO_TESTE_ORDEM_DA_COLETA"):
+        lentos_primeiro(items)
+
+
+@pytest.fixture(scope="session")
+def modelos_do_banco():
+    """A fotografia do banco migrado de cada instância, uma por trabalhador do pytest (tests/banco_modelo.py)."""
+    from contato import db
+    from tests.banco_modelo import Modelos
+
+    return Modelos(db.migrar)
+
+
+@pytest.fixture(autouse=True)
+def migracoes_copiadas(monkeypatch, modelos_do_banco):
+    """O db.migrar copia o banco já migrado para o esquema novo, em vez de aplicar as migrações uma por uma
+    (19/12/2026). A cópia é conferida contra a migração de verdade em tests/test_banco_modelo.py, e a variável
+    CONTATO_TESTE_MIGRA_SEMPRE=1 desliga a cópia."""
+    from contato import db
+
+    monkeypatch.setattr(db, "migrar", modelos_do_banco.migrar)
 
 
 @pytest.fixture

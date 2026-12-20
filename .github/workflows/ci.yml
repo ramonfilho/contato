@@ -2,7 +2,11 @@
 #
 # Três trabalhos:
 #   segredos - falha se algum arquivo versionado tiver chave da Anthropic (sk-ant-), senha ou
-#              password em texto claro, token do GitHub, chave privada ou um CPF formatado.
+#              password em texto claro, token do GitHub, chave privada ou um CPF formatado. O grep
+#              mostra só arquivo e linha, nunca o trecho, porque o log de repositório público é
+#              público. Desde 19/12/2026 o scripts/checa_segredos.py pega também a senha literal
+#              com espaço em volta do sinal (chave = "valor", o jeito do TOML, do Terraform e do
+#              YAML) e todo valor de [segredos] que não seja nome de variável de ambiente.
 #   lint     - ruff com o conjunto mínimo (E9, F63, F7, F82): só o que quebra em execução
 #              (arquivo que não compila, comparação sempre falsa, return fora de lugar, nome
 #              nunca definido).
@@ -37,11 +41,15 @@ jobs:
         shell: bash
         run: |
           padrao='sk-ant-|senha=|password=|postgres(ql)?://[^:/@[:space:]]+:[^@[:space:]*]+@|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}'
-          if git grep -n -I -E "$padrao" -- ':!.github/workflows/ci.yml'; then
-            echo "segredo ou dado pessoal em arquivo versionado (linhas acima)"
+          achados="$(git grep -n -I -E "$padrao" -- ':!.github/workflows/ci.yml' | cut -d: -f1,2 || true)"
+          if [ -n "$achados" ]; then
+            echo "$achados"
+            echo "segredo ou dado pessoal em arquivo versionado (arquivo e linha acima, sem o trecho)"
             exit 1
           fi
           echo "nenhum padrao de segredo encontrado"
+      - name: senha literal em arquivo de configuracao e valor de [segredos]
+        run: python3 scripts/checa_segredos.py
 
   lint:
     name: lint mínimo (ruff E9,F63,F7,F82)
@@ -94,11 +102,13 @@ jobs:
       # mesmo arquivo no mesmo trabalhador (--dist loadfile). Cada teste já cria o esquema dele no Postgres. Os testes
       # com a marca em_serie rodam depois, sozinhos, porque o resultado deles depende do servidor inteiro (a transação
       # aberta mais antiga), e um teste de outro trabalhador muda a conta. A segunda rodada soma a cobertura da
-      # primeira (--cov-append) e confere o piso na soma.
+      # primeira (--cov-append) e confere o piso na soma. Desde 19/12/2026 (PR 202) os trabalhadores pegam os arquivos na
+      # ordem da coleta (--no-loadscope-reorder), e o tests/conftest.py põe os arquivos mais lentos no começo. O
+      # --durations=15 deixa no log os testes mais demorados, para a próxima medição.
       - name: pytest (em paralelo, com cobertura, piso 60%)
         shell: bash
         run: |
-          python -m pytest -n auto --dist loadfile -m "not em_serie" --cov=contato --cov-report= | tee pytest.out
+          python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= --durations=15 | tee pytest.out
           python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term --cov-report=xml --cov-fail-under=60 | tee -a pytest.out
       - name: cobertura no resumo do job
         if: always()

@@ -46,7 +46,10 @@ Data, e a seção 5 diz o que mudou.
 
 1- **A trava do push** fica em `.githooks/pre-push` e vale para o clone inteiro, salas incluídas, depois de
    `git config core.hooksPath .githooks` (o `feature-start.sh` faz). Ela substitui a proteção da main que a Bring
-   Data tem no GitHub, porque o contato é privado e proteção de ramo em repositório privado exige plano pago.
+   Data tem no GitHub. Nasceu quando o contato era privado, e proteção de ramo em repositório privado exige plano pago.
+   Desde 13/12/2026 o repositório é público, por decisão do Ramon, e fica assim até os primeiros clientes (19/12/2026
+   às 16:57:13: "Deixei público pra não ter que pagar upgrade. Ninguém vai olhar esse repositório hoje. Quando
+   tivermos os primeiros clientes, aí sim."). Tudo o que entra no repositório, inclusive o log da CI, é público.
 2- **A CI** (`.github/workflows/ci.yml`) roda em toda PR, em todo push na main e em toda etiqueta: grep de segredo,
    ruff com as regras que quebram em execução, e pytest em Python 3.11 com Postgres 16 e piso de cobertura de 60%.
 3- **A revisão automática** (`.github/workflows/revisao.yml`) comenta a PR como um segundo desenvolvedor. Ela só roda

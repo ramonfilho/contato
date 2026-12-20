@@ -5,12 +5,14 @@ sobre o Postgres de teste. Nenhum teste abre a internet nem espera relógio. Os 
 from __future__ import annotations
 
 import json
+import socket
+import urllib.error
 import urllib.request
 
 import pytest
 
 from carga_mapa import pncp
-from contato import compras_leitor, db, documentos_da_compra_leitor as leitor, plano_anual
+from contato import compras_leitor, db, documentos_da_compra, documentos_da_compra_leitor as leitor, plano_anual
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.pdf_apoio import pdf_de_teste
@@ -432,6 +434,79 @@ def test_lista_com_erro_de_rede_tambem_e_gravada_sem_derrubar_o_lote(con, pedir,
     assert "URLError" in con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s", (chave(1),)).fetchone()[0]
 
 
+# ---------- 19/12/2026: a lista que nem respondeu volta no dia seguinte, e o motivo guarda a razão ----------
+
+def lista_motivo(con, n: int) -> str | None:
+    return con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s", (chave(n),)).fetchone()[0]
+
+
+def test_lista_sem_resposta_volta_na_rodada_seguinte_sem_a_espera_de_7_dias(con, pedir, tres_compras):
+    # 19/12/2026, 20:39 a 21:02: metade dos pedidos ao portal falhou antes da resposta, e 18 compras ficaram presas por 7 dias
+    lista_1 = URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=1) + "/arquivos"
+
+    def sem_nome(url, maximo):
+        if url == lista_1:
+            raise urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+        return tres_compras(url, maximo)
+
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=sem_nome, dormir=sem_espera, relogio=lambda: 0.0)
+    assert r["listas_que_falharam"] == 1 and situacoes(con)[chave(1)] == "erro"
+    assert lista_motivo(con, 1) == "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)"
+    pendentes = pedir("documentos_da_compra.pendentes", {"limite": 10, "espera_dias": 7})
+    assert [c["chave_compra"] for c in pendentes["compras"]] == [chave(1)]
+    segunda = rodar(pedir, tres_compras)   # a espera vem da configuração (7 dias), e a lista agora responde
+    assert segunda["pedidos"] == 3 and segunda["listas_que_falharam"] == 0
+    assert situacoes(con)[chave(1)] == "citou" and lista_motivo(con, 1) is None
+    assert rodar(pedir, tres_compras)["pedidos"] == 0
+
+
+def test_a_lista_de_404_continua_esperando_e_a_gravada_antes_so_com_o_tipo_volta(con, pedir, tres_compras):
+    # as 18 compras do ar têm o motivo antigo, "o pedido falhou (URLError)", sem a razão: elas também voltam sem a espera
+    rodar(pedir, tres_compras)
+    for n, motivo in ((1, "o pedido falhou (URLError)"), (2, "HTTP 404"), (3, "a lista nao e um JSON")):
+        pedir("documentos_da_compra.gravar", {"chave_compra": chave(n), "atualizada_no_portal_em": "2026-12-01T10:00:00",
+                                              "arquivos_na_lista": 0, "completa": True, "arquivos": [], "lista_falhou": motivo})
+    assert set(situacoes(con).values()) == {"erro"}
+    pendentes = pedir("documentos_da_compra.pendentes", {"limite": 10, "espera_dias": 7})
+    assert [c["chave_compra"] for c in pendentes["compras"]] == [chave(1)] and pendentes["total_pendentes"] == 1
+    assert pedir("documentos_da_compra.pendentes", {"limite": 10, "espera_dias": 0})["total_pendentes"] == 3
+    assert leitor.MOTIVO_SEM_RESPOSTA == documentos_da_compra.MOTIVO_SEM_RESPOSTA
+
+
+def test_arquivo_sem_resposta_guarda_a_razao_e_volta_na_rodada_seguinte(con, pedir, tres_compras):
+    arquivo_2 = url_arquivo(CNPJ, 2026, 1, 2)
+
+    def sem_tempo(url, maximo):
+        if url == arquivo_2:
+            raise urllib.error.URLError(TimeoutError("timed out"))
+        return tres_compras(url, maximo)
+
+    leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=sem_tempo, dormir=sem_espera, relogio=lambda: 0.0)
+    motivo = con.execute("SELECT situacao, motivo FROM documento_da_compra WHERE chave_compra = %s AND sequencial_documento = 2",
+                         (chave(1),)).fetchone()
+    assert (motivo["situacao"], motivo["motivo"]) == ("falhou", "o pedido falhou (URLError/TimeoutError: timed out)")
+    assert situacoes(con)[chave(1)] == "erro" and lista_motivo(con, 1) is None
+    antes = len(tres_compras.arquivos_pedidos())
+    rodar(pedir, tres_compras)
+    assert tres_compras.arquivos_pedidos()[antes:] == [arquivo_2] and situacoes(con)[chave(1)] == "citou"
+
+
+@pytest.mark.parametrize("erro, esperado", [
+    (urllib.error.URLError(ConnectionRefusedError()), "o pedido falhou (URLError/ConnectionRefusedError)"),
+    (TimeoutError("The read operation timed out"), "o pedido falhou (TimeoutError: The read operation timed out)"),
+    (ConnectionResetError(104, "Connection reset by peer"), "o pedido falhou (ConnectionResetError: [Errno 104] Connection reset by peer)"),
+    (urllib.error.URLError("sem\nrota"), "o pedido falhou (URLError: sem rota)"),
+])
+def test_o_motivo_sem_resposta_traz_o_tipo_e_a_razao_numa_linha(erro, esperado):
+    assert leitor.motivo_sem_resposta(erro) == esperado
+
+
+def test_a_razao_longa_e_cortada():
+    motivo = leitor.motivo_sem_resposta(urllib.error.URLError("x" * 1000))
+    assert motivo == "o pedido falhou (URLError: " + "x" * leitor.MAXIMO_DA_RAZAO + ")"
+    assert len(motivo) <= 300   # cabe no MAXIMO_DO_MOTIVO do banco e no resultado da fila da leitura de imagem
+
+
 def test_citacao_que_a_releitura_nao_acha_mais_sai_por_update_e_nao_aparece(con, pedir, tres_compras):
     rodar(pedir, tres_compras)
     assert len(pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"]) == 1
@@ -560,3 +635,49 @@ def test_a_busca_de_verdade_cobre_200_404_tamanho_declarado_corpo_sem_tamanho_e_
     assert (codigo, len(corpo), grande) == (200, 100, True)
     assert leitor.buscar_do_portal(base + "/ação/edital nº1.pdf", 100) == (200, b"ok", False)
     assert pedidos[-1] == "/a%C3%A7%C3%A3o/edital%20n%C2%BA1.pdf"
+
+
+# ---------- só compra de órgão incluído é lida (19/12/2026) ----------
+
+TRANSCON = "08435854000102"   # em excecao desde a migração 0026
+EM_DUVIDA = "03389126000198"  # um dos três órgãos em duvida da migração 0012
+
+
+def compra_de(con, cnpj: str, n: int) -> str:
+    chave_de_outro = f"{cnpj}-1-{n:06d}/2026"
+    agora = db.agora_iso()
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, ano_da_compra, numero_da_compra, modalidade_nome, objeto, "
+            "atualizada_no_portal_em, lido_em, atualizado_em) VALUES (%s, %s, 2026, %s, 'Pregão - Eletrônico', 'AQUISICAO DE CAFE', "
+            "'2026-12-01T10:00:00', %s, %s)", (chave_de_outro, cnpj, f"{n}/2026", agora, agora))
+    return chave_de_outro
+
+
+def test_a_fila_pula_sem_apagar_a_compra_de_orgao_em_excecao_ou_em_duvida(con, pedir):
+    compra(con, 1)
+    da_transcon, da_duvida = compra_de(con, TRANSCON, 1), compra_de(con, EM_DUVIDA, 1)
+    fila = pedir("documentos_da_compra.pendentes", {"limite": 50})
+    assert [c["chave_compra"] for c in fila["compras"]] == [chave(1)] and fila["total_pendentes"] == 1
+    assert fila["puladas_fora_da_lista"] == {"duvida": 1, "excecao": 1}
+    so_da_transcon = pedir("documentos_da_compra.pendentes", {"limite": 50, "cnpj": TRANSCON})
+    assert so_da_transcon["compras"] == [] and so_da_transcon["puladas_fora_da_lista"] == {"excecao": 1}
+    assert con.execute("SELECT count(*) FROM compra_publicada_do_orgao WHERE chave_origem IN (%s, %s)", (da_transcon, da_duvida)).fetchone()[0] == 2
+
+
+def test_a_rodada_le_a_compra_do_orgao_incluido_como_antes_e_nao_pede_nada_da_que_ficou_de_fora(con, pedir, tres_compras):
+    da_transcon, da_duvida = compra_de(con, TRANSCON, 1), compra_de(con, EM_DUVIDA, 1)
+    r = rodar(pedir, tres_compras)
+    assert r["completo"] and r["compras_gravadas"] == 3 and r["puladas_fora_da_lista"] == {"duvida": 1, "excecao": 1}
+    assert situacoes(con) == {chave(1): "citou", chave(2): "nao_citou", chave(3): "sem_arquivo"}
+    assert not any(TRANSCON in u or EM_DUVIDA in u for u in tres_compras.urls)
+    assert all(k not in situacoes(con) for k in (da_transcon, da_duvida))
+
+
+def test_a_compra_volta_para_a_fila_quando_uma_pessoa_inclui_o_orgao(con, pedir):
+    da_duvida = compra_de(con, EM_DUVIDA, 1)
+    assert pedir("documentos_da_compra.pendentes", {"limite": 50})["compras"] == []
+    pedir("orgaos_do_cliente.decidir", {"cnpj": EM_DUVIDA, "situacao": "incluido", "dia": "2026-12-19",
+                                       "motivo": "a compra passa pela secretaria de compras"})
+    fila = pedir("documentos_da_compra.pendentes", {"limite": 50})
+    assert [c["chave_compra"] for c in fila["compras"]] == [da_duvida] and fila["puladas_fora_da_lista"] == {}

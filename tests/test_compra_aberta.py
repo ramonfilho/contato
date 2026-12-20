@@ -158,7 +158,7 @@ def test_a_gravacao_so_troca_a_linha_da_compra_e_recusa_o_pedido_torto(con):
 
 def test_o_endereco_da_compra_sai_da_chave_e_a_chave_de_contrato_nao_tem_endereco():
     assert leitor.endereco_da_compra("83102277000152-1-000662/2026") == (
-        "https://pncp.gov.br/api/consulta/v1/orgaos/83102277000152/compras/2026/662")
+        "https://www.pncp.gov.br/api/consulta/v1/orgaos/83102277000152/compras/2026/662")
     assert leitor.endereco_da_compra(CONTRATO) is None
     assert leitor.endereco_da_compra("") is None
 

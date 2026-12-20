@@ -4,7 +4,9 @@ Entrada: o evento `compras.documentos` da função carga-mapa-compras-leitor (co
 cnpj e limite_de_compras (1 a 500, padrão 50), a lista de CNPJs do cliente e a função que chama o banco do piloto.
 O que acontece:
 0- A lista que dá erro que não é recusa (404, resposta que não é JSON) é gravada com a situação 'erro' e o motivo, e a compra só volta
-   depois de [leitor].espera_da_lista_com_erro_dias (7) de instancias/compras.toml. Não trava as compras seguintes do lote.
+   depois de [leitor].espera_da_lista_com_erro_dias (7) de instancias/compras.toml. Não trava as compras seguintes do lote. A lista
+   que nem respondeu (rede, nome do host, TLS ou tempo esgotado) é gravada do mesmo jeito, com o motivo "o pedido falhou (tipo:
+   razão)", e volta na rodada seguinte, sem a espera (documentos_da_compra.MOTIVO_SEM_RESPOSTA, 19/12/2026).
 1- Pergunta ao banco do piloto (documentos_da_compra.pendentes) quais compras ainda precisam de leitura. A compra que já foi lida e
    o portal não atualizou não volta, e o arquivo que já tem situação final nunca é baixado de novo (o portal não troca o conteúdo
    de um sequencial: a troca vira sequencial novo). Por isso a segunda rodada seguida não faz pedido nenhum ao portal.
@@ -16,7 +18,12 @@ O que acontece:
 Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
 resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação
 (captcha), sem tentar de novo e deixando a invocação marcada como falha. Do edital ficam as citações e, desde a migração 0013, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
-Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados e as compras por situação.
+4- O texto vai ao banco com o método (pdfminer), e o banco só guarda o texto bom (contato/qualidade_do_texto.py, 19/12/2026). O texto
+   de fonte quebrada, ilegível ou de arquivo escaneado fica de fora e o arquivo entra na fila da leitura de imagem, que lê pelo OCR
+   (contato/leitura_de_imagem.py). O texto guardado passa por contato/depois_do_texto_novo.py. No fim da chamada, com o tempo que
+   sobra, o leitor pede ao banco a medida dos textos antigos (documentos_da_compra.medir_textos), um lote por pedido.
+Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados, os textos gravados e
+recusados, os textos medidos e as compras por situação.
 """
 from __future__ import annotations
 
@@ -31,12 +38,17 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from carga_mapa import pncp
+from contato import depois_do_texto_novo
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 
 OP_PENDENTES = "documentos_da_compra.pendentes"
 OP_GRAVAR = "documentos_da_compra.gravar"
 OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
+OP_MEDIR_TEXTOS = "documentos_da_compra.medir_textos"
+METODO = "pdfminer"
+MARGEM_DA_MEDIDA_S = 60.0    # um pedido de medida leva uns 6 s no banco (hipótese, em documentos_da_compra.CARACTERES_POR_MEDIDA)
+MAXIMO_DE_MEDIDAS = 20       # pedidos de medida por chamada: 20 lotes de 50 textos passam dos 376 textos de hoje
 LIMITE_PADRAO_DE_COMPRAS = 50
 LIMITE_MAXIMO_DE_COMPRAS = 500
 MAXIMO_DO_ARQUIVO_BYTES = 20 * 1024 * 1024
@@ -53,6 +65,8 @@ SINAIS_DE_VERIFICACAO = (b"g-recaptcha", b"h-captcha", b"cf-challenge", b"challe
 CHAVE_DA_ESPERA = "espera_da_lista_com_erro_dias"   # a chave de [leitor] em instancias/compras.toml
 ESPERA_PADRAO_DA_LISTA_DIAS = 7                     # só vale quando a configuração não traz a chave
 CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d+)/(\d{4})$")
+MOTIVO_SEM_RESPOSTA = "o pedido falhou"   # o mesmo começo de documentos_da_compra.MOTIVO_SEM_RESPOSTA (o teste confere)
+MAXIMO_DA_RAZAO = 160
 
 Pedir = Callable[[str, dict], Any]
 Buscar = Callable[[str, int], tuple[int, bytes, bool]]   # (url, maximo_de_bytes) -> (codigo, corpo, maior_que_o_maximo)
@@ -82,6 +96,20 @@ def buscar_do_portal(url: str, maximo: int) -> tuple[int, bytes, bool]:
             return resposta.status, corpo[:maximo], len(corpo) > maximo
     except urllib.error.HTTPError as erro:
         return erro.code, b"", False
+
+
+def motivo_sem_resposta(erro: BaseException) -> str:
+    """O motivo do pedido que não teve resposta, com o tipo do erro e a razão (nome do host, TLS, tempo esgotado).
+
+    Em 19/12/2026 o motivo trazia só "URLError", e as 39 falhas da noite ficaram sem a causa: o urllib embrulha no URLError o erro
+    de nome do host, de conexão e de TLS, e a razão de cada um só existe dentro dele. Exemplo:
+    "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)"."""
+    razao = getattr(erro, "reason", None)
+    tipos = type(erro).__name__
+    if isinstance(razao, BaseException):
+        tipos += "/" + type(razao).__name__
+    texto = " ".join(str(razao if razao is not None else erro).split())[:MAXIMO_DA_RAZAO]
+    return f"{MOTIVO_SEM_RESPOSTA} ({tipos}: {texto})" if texto else f"{MOTIVO_SEM_RESPOSTA} ({tipos})"
 
 
 class Ritmo:
@@ -138,8 +166,8 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     motivo_da_lista = None
     try:
         codigo, corpo, _ = buscar(URL_COMPRA.format(cnpj=cnpj, ano=ano, seq=sequencial) + "/arquivos", MAXIMO_DA_LISTA_BYTES)
-    except (urllib.error.URLError, TimeoutError, OSError) as erro:
-        codigo, corpo, motivo_da_lista = 0, b"", f"o pedido falhou ({type(erro).__name__})"
+    except (urllib.error.URLError, TimeoutError, OSError) as erro:   # sem resposta: volta na rodada seguinte, sem a espera
+        codigo, corpo, motivo_da_lista = 0, b"", motivo_sem_resposta(erro)
     ritmo.respondeu()
     _conferir("a lista de arquivos", codigo, corpo)
     if motivo_da_lista is None and codigo != 200:
@@ -177,7 +205,7 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
             codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, numero), MAXIMO_DO_ARQUIVO_BYTES)
         except (urllib.error.URLError, TimeoutError, OSError) as erro:
             ritmo.respondeu()
-            gravados.append({**base, "situacao": regra.FALHOU, "motivo": f"o pedido falhou ({type(erro).__name__})"})
+            gravados.append({**base, "situacao": regra.FALHOU, "motivo": motivo_sem_resposta(erro)})
             continue
         ritmo.respondeu()
         try:
@@ -200,8 +228,13 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     g = pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
                           "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados})
     for numero, texto in textos.items():
-        pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": texto})
+        t = pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": texto, "metodo": METODO})
+        if not t.get("gravado"):
+            r["textos_recusados"] += 1
+            r["para_a_leitura_de_imagem"] += bool(t.get("na_fila"))
+            continue
         r["textos_gravados"] += 1
+        r["falhas_depois_do_texto"] += len(depois_do_texto_novo.rodar(pedir, chave, numero, texto)["falhas"])
     r["compras_gravadas"] += 1
     r["por_situacao"][g["situacao"]] = r["por_situacao"].get(g["situacao"], 0) + 1
     if not completa:
@@ -217,11 +250,13 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
     buscar = buscar or buscar_do_portal
     ritmo = Ritmo(dormir, relogio)
     r: dict[str, Any] = {"completo": True, "pendentes": [], "total_pendentes_no_inicio": 0, "compras_gravadas": 0, "pedidos": 0,
-                         "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0, "por_situacao": {}, "listas_que_falharam": 0,
-                         "chaves_fora_do_formato": 0}
+                         "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0, "textos_recusados": 0,
+                         "para_a_leitura_de_imagem": 0, "falhas_depois_do_texto": 0, "textos_medidos": 0, "textos_ruins": 0,
+                         "textos_sem_medida": None, "por_situacao": {}, "listas_que_falharam": 0, "chaves_fora_do_formato": 0}
     espera = espera_da_lista_dias if espera_da_lista_dias is not None else cliente.get(CHAVE_DA_ESPERA, ESPERA_PADRAO_DA_LISTA_DIAS)
     lote = pedir(OP_PENDENTES, {"limite": limite_de_compras, "espera_dias": espera, **({"cnpj": cnpj} if cnpj else {})})
     r["total_pendentes_no_inicio"] = lote["total_pendentes"]
+    r["puladas_fora_da_lista"] = lote.get("puladas_fora_da_lista", {})  # compra de órgão em exceção ou dúvida: não é lida
     compras = lote["compras"]
     for posicao, compra in enumerate(compras):
         if not prazo.cabe(MARGEM_DA_COMPRA_S):
@@ -231,4 +266,18 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
         _ler_compra(compra["chave_compra"], compra, pedir, buscar, ritmo, prazo, r)
     if lote["total_pendentes"] > len(compras):
         r["completo"] = False   # o lote pediu menos do que falta: a chamada seguinte continua
+    medir_textos_antigos(pedir, prazo, r)
     return r
+
+
+def medir_textos_antigos(pedir: Pedir, prazo, r: dict) -> None:
+    """A medida dos textos gravados antes da guarda, com o tempo que sobra. O banco põe na fila o texto que não é bom."""
+    for _ in range(MAXIMO_DE_MEDIDAS):
+        if not prazo.cabe(MARGEM_DA_MEDIDA_S):
+            return
+        m = pedir(OP_MEDIR_TEXTOS, {})
+        r["textos_medidos"] += m["medidos"]
+        r["textos_ruins"] += m["ruins"]
+        r["textos_sem_medida"] = m["faltam"]
+        if not m["faltam"] or not m["medidos"]:
+            return
