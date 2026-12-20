@@ -4,8 +4,6 @@ pelo apelido (secretaria.apelidos), e a migração 0038 e o arquivo do cadastro 
 Banco de teste com dados inventados e três papéis de secretaria, mais o setor central."""
 import json
 
-import pytest
-
 from contato import acesso_do_piloto as acesso
 from contato import busca_do_piloto, db
 from contato.lambdas import compras_banco
