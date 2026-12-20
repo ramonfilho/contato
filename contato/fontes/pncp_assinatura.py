@@ -60,9 +60,9 @@ from contato.fontes.tse import BASE_LEGAL_VENDA
 LOG = logging.getLogger("contato.fontes.pncp_assinatura")
 
 FONTE = "pncp"
-URL_CONSULTA = "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao"
-URL_BUSCA = "https://pncp.gov.br/api/search/"
-URL_COMPRA = "https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}"
+URL_CONSULTA = "https://www.pncp.gov.br/api/consulta/v1/contratacoes/publicacao"
+URL_BUSCA = "https://www.pncp.gov.br/api/search/"
+URL_COMPRA = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}"
 URL_PAGINA = "https://pncp.gov.br/app/editais/{cnpj}/{ano}/{seq}"
 
 # A rede: 6 tentativas com espera de 2, 4, 8, 16 e 32 s (teto de 60 s), mais até 25% de sorteio para não bater junto.

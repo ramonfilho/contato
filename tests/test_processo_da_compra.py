@@ -278,3 +278,10 @@ def test_processo_gravado_antes_da_0014_aparece_no_pedido(con, faz, saude):
 def test_campo_errado_e_recusado_antes_de_tocar_no_banco(op, argumentos):
     with pytest.raises(EventoInvalido):
         compras_banco.executar(None, op, argumentos)
+
+
+@pytest.mark.parametrize("cnpj", ["08435854000102", "16694465000120", "18561209000190"])
+def test_compra_da_transcon_da_funec_e_da_camara_nao_se_liga_a_processo_depois_que_sairam_da_lista(con, faz, central, processo, cnpj):
+    gravar_compra(con, "COMPRA-1", cnpj=cnpj)  # migração 0026: as três estão em excecao, com processo de compra próprio
+    with pytest.raises(EventoInvalido, match="fora das compras da prefeitura"):
+        faz("ligar_compra", central, processo_id=processo, chave_compra="COMPRA-1")

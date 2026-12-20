@@ -16,8 +16,11 @@ O que acontece:
    (e_orgao_publico). Empresa privada e pessoa física ficam fora, como o critério pede.
 3- gravar escreve uma linha por (ano, mês, credor) em pagamento_a_credor. Repetir o mês não duplica.
 4- ligar tenta casar cada credor público com um CNPJ que o banco já conhece pelo nome (orgao_do_cliente e as compras de fora da
-   lista). Só o nome IGUAL (mesmas palavras, mesma esfera Estado, Município ou União, um CNPJ só) entra como 'incluido' com o pagamento
-   como prova. Nome parecido, nome sem CNPJ e nome com dois CNPJs ficam em credor_publico_sem_cnpj, com o CNPJ candidato escrito, na lista
+   lista). Só o nome IGUAL (mesmas palavras, mesma esfera Estado, Município ou União, um CNPJ só) liga o pagamento ao CNPJ. Desde
+   19/12/2026 o CNPJ que ainda não estava na tabela entra em 'duvida', com o pagamento como prova, e não em 'incluido' (Ramon,
+   19/12/2026: "órgão novo fica em dúvida e o vetor fica pra depois"). Só uma pessoa, pelo decidir de contato/orgaos_do_cliente.py,
+   leva a dúvida para 'incluido' ou 'excecao'. Quem já estava incluído ou em dúvida ganha o pagamento na prova e fica onde estava.
+   Nome parecido, nome sem CNPJ e nome com dois CNPJs ficam em credor_publico_sem_cnpj, com o CNPJ candidato escrito, na lista
    de dúvidas com nome, quantidade e valor, e nunca somem nem entram sozinhos.
 Saída: contagens e a lista dos órgãos ligados e dos credores sem CNPJ."""
 from __future__ import annotations
@@ -36,7 +39,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import db
+from contato import db, orgaos_do_cliente
 
 AGENTE = "carga-mapa/1.0"
 PORTAL = "https://contaspublicas.contagem.mg.gov.br"
@@ -280,8 +283,9 @@ def _prova(credor: str, soma: Mapping[str, Any], fonte: str) -> str:
 
 
 def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
-    """Casa cada credor público com o CNPJ que o banco conhece pelo nome. Quem casa e ainda não estava incluído entra com a prova do
-    pagamento. Quem não casa fica em credor_publico_sem_cnpj. Quem uma pessoa decidiu (origem 'pessoa') não muda."""
+    """Casa cada credor público com o CNPJ que o banco conhece pelo nome. O CNPJ que casa e ainda não está na tabela entra em dúvida,
+    com a prova do pagamento, e espera uma pessoa. Quem já estava incluído ou em dúvida ganha o pagamento na prova e não muda de
+    situação. Quem não casa fica em credor_publico_sem_cnpj. Quem uma pessoa decidiu (origem 'pessoa') não muda."""
     somas = con.execute(
         "SELECT credor, sum(pagamentos) AS pagamentos, sum(valor_centavos) AS centavos, min(ano * 100 + mes) AS de, max(ano * 100 + mes) AS ate, "
         "string_agg(naps, ',' ORDER BY ano, mes) AS naps FROM pagamento_a_credor GROUP BY credor ORDER BY credor").fetchall()
@@ -302,20 +306,20 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
                 atual = con.execute("SELECT situacao, origem, prova FROM orgao_do_cliente WHERE cnpj = %s", (cnpj,)).fetchone()
                 if atual is not None and atual["origem"] == "pessoa":
                     continue
-                motivo = ("o portal da prefeitura mostra pagamento a este órgão: critério do Ramon de 18/12/2026, "
-                          "\"entra todo e qualquer dinheiro que tenha sido transitado na prefeitura\"")
                 if atual is None:
+                    motivo = (f"{orgaos_do_cliente.FRASE_DA_DUVIDA}. O portal da prefeitura mostra pagamento a este órgão, com o nome do "
+                              "credor igual ao do CNPJ (a prova está na linha): uma pessoa confere e decide")
                     con.execute("INSERT INTO orgao_do_cliente (cnpj, nome, situacao, motivo, prova, origem, decidido_em, visto_em) "
-                                "VALUES (%s, %s, 'incluido', %s, %s, 'rotina', %s, %s)", (cnpj, s["credor"], motivo, prova, dia, dia))
-                elif atual["situacao"] == "duvida":
-                    con.execute("UPDATE orgao_do_cliente SET situacao = 'incluido', motivo = %s, prova = %s, origem = 'rotina', decidido_em = %s, "
-                                "visto_em = %s WHERE cnpj = %s", (motivo, prova, dia, dia, cnpj))
-                elif atual["situacao"] == "incluido":
-                    # Já estava dentro: o pagamento vira a prova que a linha ainda não tinha, sem tirar a que já tinha.
-                    con.execute("UPDATE orgao_do_cliente SET prova = CASE WHEN prova IS NULL THEN %s WHEN prova LIKE %s THEN prova "
-                                "ELSE prova || ' | ' || %s END WHERE cnpj = %s", (prova, "%pagamento(s) da prefeitura%", prova, cnpj))
+                                "VALUES (%s, %s, 'duvida', %s, %s, 'rotina', %s, %s)", (cnpj, s["credor"], motivo, prova, dia, dia))
+                    situacao = "duvida"
+                else:
+                    if atual["situacao"] in ("incluido", "duvida"):
+                        # O pagamento vira a prova que a linha ainda não tinha, sem tirar a que já tinha e sem mudar a situação.
+                        con.execute("UPDATE orgao_do_cliente SET prova = CASE WHEN prova IS NULL THEN %s WHEN prova LIKE %s THEN prova "
+                                    "ELSE prova || ' | ' || %s END WHERE cnpj = %s", (prova, "%pagamento(s) da prefeitura%", prova, cnpj))
+                    situacao = atual["situacao"]
                 con.execute("UPDATE credor_publico_sem_cnpj SET cnpj_ligado = %s WHERE credor = %s", (cnpj, s["credor"]))
-                ligados.append({"cnpj": cnpj, "credor": s["credor"], **soma})
+                ligados.append({"cnpj": cnpj, "credor": s["credor"], "situacao": situacao, **soma})
             else:
                 if candidatos:
                     motivo = "o nome casa com mais de um CNPJ conhecido: " + ", ".join(candidatos)

@@ -8,6 +8,9 @@
 #   compras  todo dia às 03:30 de Brasília (depois da cópia dos contratos, às 03:00)
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
+#   documentos todo dia às 05:30 (19/12/2026): os arquivos e o texto das compras novas, depois das compras (03:30 e 04:15) e dos
+#            pagamentos (05:00), que usam a mesma trava do leitor. O que fica de fora (escaneado, grande, fonte quebrada) vai à
+#            fila da leitura de imagem (compras_leitura_de_imagem.tf)
 # Os três relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
 # nome de política, só o Resource mudou).
 
@@ -43,6 +46,12 @@ variable "horario_leitor_plano_anual" {
   description = "O relógio anual da leitura do plano do ano novo, na hora de Brasília, de 2 a 4 de janeiro: o que não coube numa rodada é lido na seguinte, sem disparo à mão."
   type        = string
   default     = "cron(30 4 2-4 1 ? *)"
+}
+
+variable "horario_leitor_documentos" {
+  description = "O relógio diário da leitura dos arquivos e do texto das compras novas (op compras.documentos), na hora de Brasília. Fica depois dos pagamentos (05:00), porque as leituras dividem a trava do leitor e a segunda chamada ao mesmo tempo é recusada. A compra que não coube nos 900 s fica para o dia seguinte, e repetir não duplica (o banco só devolve o que falta)."
+  type        = string
+  default     = "cron(30 5 * * ? *)"
 }
 
 variable "leitor_compras_ligado" {
@@ -216,6 +225,30 @@ resource "aws_scheduler_schedule" "compras_leitor_plano_anual" {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
     input    = jsonencode({ op = "plano.rotina", modo = "anual" })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.compras_relogio]
+}
+
+resource "aws_scheduler_schedule" "compras_leitor_documentos" {
+  name                         = "${local.nome_compras_leitor}-documentos"
+  description                  = "Lê os arquivos e o texto das compras novas todo dia, depois das compras e dos pagamentos. Disparo simulado: aws lambda invoke com {\"op\": \"compras.documentos\"}"
+  schedule_expression          = var.horario_leitor_documentos
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.compras_leitor.arn
+    role_arn = aws_iam_role.compras_relogio.arn
+    input    = jsonencode({ op = "compras.documentos" })
 
     retry_policy {
       maximum_retry_attempts = 0

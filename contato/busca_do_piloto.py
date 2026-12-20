@@ -256,7 +256,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
         "ORDER BY nivel, i.valor_total DESC NULLS LAST, i.id_pca, i.numero_item LIMIT %(limite)s", parametros).fetchall()]
 
     # --- compras publicadas
-    unidades = [l["unidade"] for l in con.execute("SELECT DISTINCT unidade FROM compra_publicada_do_orgao").fetchall()]
+    unidades = [l["unidade"] for l in con.execute("SELECT DISTINCT unidade FROM compra_publicada_do_orgao WHERE origem = 'contagem'").fetchall()]
     parametros["unidades"] = _nomes_da_secretaria(unidades, secretarias)
     exato, forma, erro = _campos("c.objeto", "c.unidade")
     outros = (f"({_plano('c.numero_da_compra')} LIKE %(p)s ESCAPE '\\' OR {_plano(NUMERO_E_ANO)} LIKE %(p)s ESCAPE '\\' "
@@ -274,7 +274,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
         f"SELECT {numero_exato} AS numero_exato, {campo} AS campo, c.chave_origem, c.objeto, c.numero_da_compra, c.ano_da_compra, c.processo, c.unidade, c.modalidade_nome, "
         "c.valor_estimado, c.valor_final, c.situacao, c.publicada_em, c.link_do_portal, "
         f"{_nivel(exato, forma, outros)} AS nivel, count(*) OVER () AS total "
-        f"FROM compra_publicada_do_orgao c WHERE ({exato} OR {outros} OR {forma} OR {erro}){visivel_compra} "
+        f"FROM compra_publicada_do_orgao c WHERE c.origem = 'contagem' AND ({exato} OR {outros} OR {forma} OR {erro}){visivel_compra} "
         "ORDER BY numero_exato DESC, nivel, c.publicada_em DESC NULLS LAST, c.chave_origem LIMIT %(limite)s", parametros).fetchall()]
 
     # --- contratos
@@ -308,7 +308,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
             "FROM texto_do_documento_da_compra t "
             "JOIN documento_da_compra d ON d.chave_compra = t.chave_compra AND d.sequencial_documento = t.sequencial_documento "
             "JOIN compra_publicada_do_orgao c ON c.chave_origem = t.chave_compra "
-            f"WHERE t.busca @@ to_tsquery('portuguese', normaliza_busca(%(aproximado)s)){visivel_compra} "
+            f"WHERE c.origem = 'contagem' AND t.busca @@ to_tsquery('portuguese', normaliza_busca(%(aproximado)s)){visivel_compra} "
             "ORDER BY nivel, peso DESC, c.publicada_em DESC NULLS LAST, t.chave_compra, t.sequencial_documento LIMIT %(limite)s",
             parametros).fetchall()]
         trechos = _trechos(con, documentos, [_padrao_do_trecho(con, tokens, vizinhas, d["nivel"]) for d in documentos])

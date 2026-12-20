@@ -41,7 +41,7 @@ from typing import Callable
 
 from carga_mapa import armazem, duvidas, evento, orgaos_com_potencial, pncp, publicacao
 
-ROTA_CONTRATO = "https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
+ROTA_CONTRATO = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
 PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequencial/ano, a chave do contrato no Portal
 TERMO_DE_RESCISAO = 1  # o código do tipo de termo no manual do Portal: 1 rescisão, 2 aditivo, 3 apostilamento
 DIAS_ENTRE_CONFERENCIAS = 7  # o contrato conferido volta à fila uma semana depois, enquanto estiver perto do fim
@@ -52,7 +52,7 @@ EXEMPLOS_NO_RESUMO = 5  # quantas chaves de contrato com termo a linha de log da
 LOTE = 20  # a rodada grava a cada 20 contratos, para a função que acaba no meio não perder o que já leu
 # A conferência das compras abertas (10/12/2026): um pedido por compra, na rota de uma compra só do Portal, conferida em
 # 10/12/2026 (situacaoCompraId 1 divulgada, 2 revogada, 3 anulada e 4 suspensa, com o nome em situacaoCompraNome).
-ROTA_COMPRA = "https://pncp.gov.br/api/consulta/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}"
+ROTA_COMPRA = "https://www.pncp.gov.br/api/consulta/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}"
 PADRAO_CHAVE_COMPRA = re.compile(r"^([0-9A-Z]{14})-1-(\d+)/(\d{4})$")
 COMPRAS_POR_RODADA = 60
 MARGEM_COMPRAS_MS = 510_000  # dos 900 s da função, as compras param de pedir quando faltam 510 s, que ficam para a prorrogação

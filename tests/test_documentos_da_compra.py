@@ -560,3 +560,49 @@ def test_a_busca_de_verdade_cobre_200_404_tamanho_declarado_corpo_sem_tamanho_e_
     assert (codigo, len(corpo), grande) == (200, 100, True)
     assert leitor.buscar_do_portal(base + "/ação/edital nº1.pdf", 100) == (200, b"ok", False)
     assert pedidos[-1] == "/a%C3%A7%C3%A3o/edital%20n%C2%BA1.pdf"
+
+
+# ---------- só compra de órgão incluído é lida (19/12/2026) ----------
+
+TRANSCON = "08435854000102"   # em excecao desde a migração 0026
+EM_DUVIDA = "03389126000198"  # um dos três órgãos em duvida da migração 0012
+
+
+def compra_de(con, cnpj: str, n: int) -> str:
+    chave_de_outro = f"{cnpj}-1-{n:06d}/2026"
+    agora = db.agora_iso()
+    with db.escrever(con):
+        con.execute(
+            "INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, ano_da_compra, numero_da_compra, modalidade_nome, objeto, "
+            "atualizada_no_portal_em, lido_em, atualizado_em) VALUES (%s, %s, 2026, %s, 'Pregão - Eletrônico', 'AQUISICAO DE CAFE', "
+            "'2026-12-01T10:00:00', %s, %s)", (chave_de_outro, cnpj, f"{n}/2026", agora, agora))
+    return chave_de_outro
+
+
+def test_a_fila_pula_sem_apagar_a_compra_de_orgao_em_excecao_ou_em_duvida(con, pedir):
+    compra(con, 1)
+    da_transcon, da_duvida = compra_de(con, TRANSCON, 1), compra_de(con, EM_DUVIDA, 1)
+    fila = pedir("documentos_da_compra.pendentes", {"limite": 50})
+    assert [c["chave_compra"] for c in fila["compras"]] == [chave(1)] and fila["total_pendentes"] == 1
+    assert fila["puladas_fora_da_lista"] == {"duvida": 1, "excecao": 1}
+    so_da_transcon = pedir("documentos_da_compra.pendentes", {"limite": 50, "cnpj": TRANSCON})
+    assert so_da_transcon["compras"] == [] and so_da_transcon["puladas_fora_da_lista"] == {"excecao": 1}
+    assert con.execute("SELECT count(*) FROM compra_publicada_do_orgao WHERE chave_origem IN (%s, %s)", (da_transcon, da_duvida)).fetchone()[0] == 2
+
+
+def test_a_rodada_le_a_compra_do_orgao_incluido_como_antes_e_nao_pede_nada_da_que_ficou_de_fora(con, pedir, tres_compras):
+    da_transcon, da_duvida = compra_de(con, TRANSCON, 1), compra_de(con, EM_DUVIDA, 1)
+    r = rodar(pedir, tres_compras)
+    assert r["completo"] and r["compras_gravadas"] == 3 and r["puladas_fora_da_lista"] == {"duvida": 1, "excecao": 1}
+    assert situacoes(con) == {chave(1): "citou", chave(2): "nao_citou", chave(3): "sem_arquivo"}
+    assert not any(TRANSCON in u or EM_DUVIDA in u for u in tres_compras.urls)
+    assert all(k not in situacoes(con) for k in (da_transcon, da_duvida))
+
+
+def test_a_compra_volta_para_a_fila_quando_uma_pessoa_inclui_o_orgao(con, pedir):
+    da_duvida = compra_de(con, EM_DUVIDA, 1)
+    assert pedir("documentos_da_compra.pendentes", {"limite": 50})["compras"] == []
+    pedir("orgaos_do_cliente.decidir", {"cnpj": EM_DUVIDA, "situacao": "incluido", "dia": "2026-12-19",
+                                       "motivo": "a compra passa pela secretaria de compras"})
+    fila = pedir("documentos_da_compra.pendentes", {"limite": 50})
+    assert [c["chave_compra"] for c in fila["compras"]] == [da_duvida] and fila["puladas_fora_da_lista"] == {}
