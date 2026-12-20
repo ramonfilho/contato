@@ -165,6 +165,25 @@ def test_o_mesmo_texto_de_novo_nao_regrava_e_guarda_o_metodo(con):
     assert linha_do_texto(con, 1)["metodo"] == "pdftotext"
 
 
+def test_o_texto_cortado_por_quem_leu_fica_registrado_como_truncado(con, pedir):
+    # 20/12/2026: a leitura de imagem corta o texto no teto antes de mandar, e a linha gravava truncado falso, sem rastro do corte
+    documento(con, 1, 1, 2)
+    r = pedir("documentos_da_compra.gravar_texto", {"chave_compra": chave(1), "sequencial_documento": 1, "texto": BOM,
+                                                    "metodo": li.METODO_ZIP, "cortado_na_leitura": True})
+    assert (r["gravado"], r["truncado"], r["caracteres"]) == (True, True, len(BOM))
+    assert (linha_do_texto(con, 1)["truncado"], linha_do_texto(con, 1)["caracteres"]) == (True, len(BOM))
+    gravar(con, 1, BOM, seq=2)   # sem o aviso, o texto que cabe no teto não é truncado
+    assert linha_do_texto(con, 1, 2)["truncado"] is False
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 1
+    # o mesmo texto de novo, agora com o aviso: a linha que já existe passa a truncado, sem regravar o texto
+    gravado_em = linha_do_texto(con, 1, 2)["gravado_em"]
+    r = pedir("documentos_da_compra.gravar_texto", {"chave_compra": chave(1), "sequencial_documento": 2, "texto": BOM,
+                                                    "cortado_na_leitura": True})
+    assert (r["gravado"], r["truncado"]) == (False, True)
+    assert (linha_do_texto(con, 1, 2)["truncado"], linha_do_texto(con, 1, 2)["gravado_em"]) == (True, gravado_em)
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 2
+
+
 def test_o_texto_antigo_de_fonte_quebrada_e_medido_vai_para_a_fila_e_sai_pelo_ocr(con):
     documento(con, 1)
     documento(con, 2)
@@ -205,6 +224,8 @@ def test_a_medida_em_lote_para_no_teto_de_caracteres_e_continua_na_chamada_segui
 
 @pytest.mark.parametrize("op, argumentos", [
     ("documentos_da_compra.gravar_texto", {"chave_compra": "x", "sequencial_documento": 1, "texto": "abc", "metodo": "PDF Miner"}),
+    ("documentos_da_compra.gravar_texto", {"chave_compra": "x", "sequencial_documento": 1, "texto": "abc", "cortado_na_leitura": 1}),
+    ("documentos_da_compra.gravar_texto", {"chave_compra": "x", "sequencial_documento": 1, "texto": "abc", "outro": 1}),
     ("documentos_da_compra.medir_textos", {"limite": 0}),
     ("documentos_da_compra.medir_textos", {"limite": 201}),
     ("documentos_da_compra.medir_textos", {"outro": 1}),
@@ -677,6 +698,39 @@ def test_o_zip_le_os_pdfs_de_dentro_sem_usar_o_nome_de_dentro_como_caminho(tmp_p
     assert not (tmp_path.parent / "fora.pdf").exists() and not list(tmp_path.rglob("*.pdf"))
 
 
+def test_o_ocr_para_quando_o_texto_chega_no_teto(tmp_path):
+    # 20/12/2026: a página que começa depois do teto do texto seria cortada antes de ir ao banco, e não vai mais ao OCR
+    pdf = tmp_path / "a.pdf"
+    pagina = len(BOM.strip())   # o tamanho de uma página que sai do OCR de mentira
+    # o escaneado inteiro: com o teto no fim da página 2, a página 3 em diante não é lida
+    escaneado = Programas([BOM] * 5)
+    lida = li.texto_do_pdf(pdf, tmp_path, escaneado, 100, nada, 2 * pagina + 1)
+    assert (lida.paginas, lida.paginas_com_ocr, lida.cortado, escaneado.leituras()) == (2, 2, True, 2)
+    assert lida.texto == BOM.strip() + "\f" + BOM.strip()
+    inteiro = Programas([BOM] * 5)   # com o teto de verdade, o mesmo PDF sai inteiro e sem corte
+    lida = li.texto_do_pdf(pdf, tmp_path, inteiro, 100, nada)
+    assert (lida.paginas, lida.paginas_com_ocr, lida.cortado, inteiro.leituras()) == (5, 5, False, 5)
+    # o PDF com texto: a página quase vazia 2 começa antes do teto e vai ao OCR, a 4 começa no teto e fica como o pdftotext a deu
+    misto = Programas([BOM] * 4, pdftotext=[BOM, "  ", BOM, "  "])
+    lida = li.texto_do_pdf(pdf, tmp_path, misto, 100, nada, 2 * len(BOM) + pagina + 3)
+    assert (lida.metodo, lida.paginas, lida.paginas_com_ocr, lida.cortado, misto.leituras()) == (
+        li.METODO_PDFTOTEXT_COM_OCR, 4, 1, True, 1)
+    assert lida.texto.split("\f") == [BOM, BOM.strip(), BOM, "  "]
+
+
+def test_o_zip_para_de_abrir_os_de_dentro_quando_o_texto_chega_no_teto(tmp_path):
+    pagina = len(BOM.strip())
+    corpo = io.BytesIO()
+    with zipfile.ZipFile(corpo, "w") as z:
+        for nome in ("a.pdf", "b.pdf", "c.pdf"):
+            z.writestr(nome, b"%PDF-1.4 escaneado")
+    # cada PDF de dentro tem 2 páginas escaneadas: o teto cabe o a.pdf inteiro e a primeira página do b.pdf, e o c.pdf nem abre
+    programas = Programas([BOM] * 2)
+    lida = li.texto_do_arquivo(corpo.getvalue(), tmp_path, programas, 100, nada, 3 * pagina + 2)
+    assert (lida.metodo, lida.paginas, lida.paginas_com_ocr, lida.cortado, programas.leituras()) == (li.METODO_ZIP, 3, 3, True, 3)
+    assert sum(c[0] == "pdfinfo" for c in programas.comandos) == 2 and lida.texto.split("\f") == [BOM.strip()] * 3
+
+
 @pytest.mark.parametrize("corpo", [b"GIF89a", b"\x89PNG\r\n\x1a\n", b"texto solto"])
 def test_formato_sem_leitor_na_nuvem(tmp_path, corpo):
     with pytest.raises(li.SemLeitor):
@@ -782,6 +836,22 @@ def test_a_rodada_le_a_fila_grava_o_texto_conclui_e_solta_a_trava(con, pedir):
         f = linha_da_fila(con, 1, seq)
         assert (f["situacao"], f["paginas"], f["paginas_com_ocr"], f["tentativas"]) == ("lido", 2, 2, 1)
     assert pedir("trava_do_leitor.pegar", {"nome": li.NOME_DA_TRAVA, "dono": "outro", "segundos": 60})["pegou"] is True
+
+
+def test_o_texto_cortado_na_leitura_de_imagem_chega_ao_banco_como_truncado(con, pedir, monkeypatch):
+    # o teto da leitura de imagem no fim da página 2 de um escaneado de 4 páginas: o OCR para ali e a linha do texto diz truncado
+    pagina = len(BOM.strip())
+    monkeypatch.setattr(li, "MAXIMO_DO_TEXTO", 2 * pagina + 1)
+    documento(con, 1, 1, situacao="escaneado")
+    programas = Programas([BOM] * 4)
+    r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=programas, dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["paginas"], r["paginas_com_ocr"], programas.leituras()) == (1, 2, 2, 2)
+    t = linha_do_texto(con, 1)
+    assert (t["truncado"], t["caracteres"], t["metodo"]) == (True, 2 * pagina + 1, li.METODO_OCR)
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["resultado"], f["paginas_com_ocr"]) == (
+        "lido", f"texto gravado, cortado no teto de {2 * pagina + 1} caracteres", 2)
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 1
 
 
 def test_o_ocr_ilegivel_nao_entra_e_o_404_vira_falha_que_volta_depois(con, pedir):

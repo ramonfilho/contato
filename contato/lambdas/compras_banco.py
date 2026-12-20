@@ -63,7 +63,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. Desde
    20/12/2026 conta também as partes vigentes e as sem md5_do_texto, os documentos com partes e quantos têm as partes do texto gravado
-   hoje, as linhas das substituídas e os textos sem parte vigente (textos_sem_partes). documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
+   hoje, as linhas das substituídas, os textos sem parte vigente (textos_sem_partes) e os textos cortados no teto (textos_truncados). documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
@@ -88,7 +88,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    fonte deixou de trazer. catalogo.estado não recebe campo e só lê (mostra a última conferência de cada tipo: hora, relogio ou manual). catalogo.conferir recebe tipo, origem e situacao e
    registra uma conferência (migração 0021). catalogo.buscar recebe texto e, se quiser, tipo (material, servico ou ambos) e limite, e devolve código, descrição, unidade (vazia), grupo, classe, pdm, situação e nota. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
 18- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0023). documentos_da_compra.gravar_texto aceita também metodo
-   (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...), só grava o texto bom e não pior que o guardado
+   (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...) e, desde 20/12/2026, cortado_na_leitura (opcional, verdadeiro quando
+   quem leu já cortou o texto no teto, e a linha grava truncado), só grava o texto bom e não pior que o guardado
    (contato/qualidade_do_texto.py, o mesmo código do script do Mac), guarda a medida na linha do texto e devolve gravado, a medida e o
    motivo. documentos_da_compra.medir_textos recebe limite (1 a 200) e mede os textos que ainda não têm medida.
    documentos_da_compra.gravar_medidas recebe medidas (lista de 1 a 500, cada uma com chave_compra, sequencial_documento, metodo, md5,
@@ -446,12 +447,14 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
     obrigatorios = {"chave_compra", "sequencial_documento", "texto"}
-    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo"}:
-        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo")
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura"}:
+        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo "
+                             "e cortado_na_leitura")
     try:
         return documentos_da_compra.gravar_texto(con, chave_compra=argumentos["chave_compra"],
                                                  sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"],
-                                                 metodo=argumentos.get("metodo"))
+                                                 metodo=argumentos.get("metodo"),
+                                                 cortado_na_leitura=argumentos.get("cortado_na_leitura", False))
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
