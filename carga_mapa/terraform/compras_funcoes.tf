@@ -4,7 +4,7 @@
 # cada função, na rede privada, no mesmo grupo de segurança que a função da migração do contato-venda usa. Saída:
 #   carga-mapa-compras-migracao  abre o banco com o dono e aplica contato/migracoes_compras/ (operações estado e migrar)
 #   carga-mapa-compras-banco     a única que abre o banco do piloto com o usuário restrito (contato/lambdas/compras_banco.py)
-#   carga-mapa-compras-rotinas   o relógio do piloto, que chama todo dia às 03:00 de Brasília a função da cópia noturna dos
+#   carga-mapa-compras-rotinas   o relógio do piloto, que chama todo dia às 23:50 de Brasília (desde 20/12/2026, a última entrada antes do leitor único das 00:30) a função da cópia noturna dos
 #                                contratos (carga-mapa-compras-copia, em compras_copia.tf), e não mais a do banco
 # Nenhum recurso do contato-venda muda. Nenhuma regra de rede muda. Nenhuma URL nem senha aparece no plano nem no log: o
 # valor entra em sensitive(), e o Terraform só o guarda no estado do bucket privado, como já guarda a URL do dono do
@@ -43,9 +43,9 @@ variable "usuario_app_compras_piloto" {
 }
 
 variable "horario_rotinas_compras" {
-  description = "O horário do relógio das rotinas do piloto, na hora de Brasília."
+  description = "O horário do relógio das rotinas do piloto, na hora de Brasília. Fica às 23:50, a hora de corte da cópia: a captação carrega a noite inteira (o laço do PNCP roda a cada 15 minutos), então a cópia roda o mais perto possível do leitor único das 00:30, e o tempo-limite da função da cópia é de 420 s (7 minutos), então no pior caso ela termina às 23:57, 33 minutos antes do leitor único. O que a captação lê depois do corte da cópia entra na noite seguinte. As compras do portal (22:30 e 23:15) não dependem da cópia e rodam antes."
   type        = string
-  default     = "cron(0 3 * * ? *)"
+  default     = "cron(50 23 * * ? *)"
 }
 
 variable "rotinas_compras_ligadas" {

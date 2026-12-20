@@ -1,6 +1,6 @@
 """A Lambda carga-mapa-compras-copia: a cópia noturna dos contratos do cliente, FORA da rede privada (18/12/2026).
 
-Entrada: o relógio das 03:00 de Brasília chama com qualquer evento (o conteúdo é ignorado).
+Entrada: o relógio das 23:50 de Brasília chama com qualquer evento (o conteúdo é ignorado).
 O que acontece: a função do banco do piloto e a da captação ficam as duas na rede privada e uma não alcança a outra
 (endpoint de VPC e NAT são recurso pago). Esta função não tem rede privada e não abre banco nenhum. Ela lê da
 contato-venda-banco, em páginas pequenas, a operação contratos.ler_do_cliente (só leitura), e manda tudo o que leu à
