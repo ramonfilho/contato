@@ -29,6 +29,13 @@ def test_a_instancia_compras_existe_e_nao_tem_valor_de_segredo():
     cfg = config.carregar("compras")
     assert cfg.dados["segredos"] == {"banco_url": "CONTATO_COMPRAS_BANCO_URL", "app_senha": "CONTATO_COMPRAS_APP_SENHA"}
 
+@pytest.fixture(autouse=True)
+def plano_anual_na_navegacao(monkeypatch):
+    """O Plano anual saiu da navegação em 20/12/2026 e o código dele continua: estes testes ligam a navegação de volta."""
+    from contato import tela_visual
+    monkeypatch.setattr(tela_visual, "SISTEMAS_NA_NAVEGACAO", {"plano-anual": "Plano anual"})
+
+
 
 def test_a_venda_e_o_partido_recusam_so_um_ao_outro_como_antes():
     assert guarda.outras("venda") == ["partido"]
