@@ -290,3 +290,16 @@ def test_arquivo_de_chaves_fixadas_esta_inteiro_e_sem_repeticao():
         assert x["chave"].startswith(f"{x['edicao']}-") and len(x["chave"].split("-")[1]) == 8 and x["comeca"] and x["motivo"]
     # as decisões do PR das exigências que dependem de ementa limpa continuam com a chave de antes
     assert {x["chave"] for x in linhas} >= {"28211-18dcbdf3", "28467-1af4e3dc"}
+
+
+def test_nome_de_responsavel_antes_de_procuradores_sai_da_ementa_e_paragrafo_legitimo_fica():
+    # 1192330: o nome do responsavel do item seguinte (2 linhas, fecha em ")") veio depois de um paragrafo em branco
+    saiu = _edicao(EMENTA_LIMPA + [""], ["Pauline do Carmo (Assistentes de Compras e", "Licitação)", "Procuradores: Fulano, OAB/MG 1.000",
+                                        "MPTC: Daniel", "Relator: Conselheiro X", "Sessão: 16/09/2025", "Inteiro Teor", "EMENTA:", "DENÚNCIA. OUTRA."])
+    b = dt.separa_blocos(saiu)[0]
+    assert dt.limpa_ementa(b["ementa"]).endswith(FIM)
+    assert "Pauline" not in b["ementa"]
+    # sem linha em branco antes, a linha final do paragrafo da ementa fica, mesmo fechando em ")"
+    ficou = _edicao(EMENTA_LIMPA + ["Ver o processo (Assistentes de Compras e", "Licitação)"],
+                    ["Procuradores: Fulano, OAB/MG 1.000", "MPTC: Daniel", "Relator: X", "Sessão: 16/09/2025", "Inteiro Teor", "EMENTA:", "OUTRA."])
+    assert dt.limpa_ementa(dt.separa_blocos(ficou)[0]["ementa"]).endswith("Licitação)")

@@ -44,6 +44,9 @@ _ROTULO_DE_CABECALHO = re.compile(
     r"Procuradore?s?(?:\(es\))?|MPTC|Relator|Sessão|Apensos?|Processo referente|Recorrentes?|Agravantes?|Requerentes?|Consulente):")
 
 
+_PROCURADORES = re.compile(r"^Procuradores?\s*:")
+
+
 def _abre_outra_ementa(corpo: list[str], pos: int, janela: int = 40) -> bool:
     """O rótulo de cabeçalho (Relator, Sessão, MPTC) só encerra a ementa quando uma linha EMENTA vem logo depois, ou seja, quando é o
     cabeçalho do item seguinte. Rótulo solto no meio do texto é a coluna do diário que se misturou com a ementa e não encerra nada."""
@@ -88,12 +91,21 @@ def separa_blocos(texto: str) -> list[dict]:
         atual = None
         ementa: list[str] = []
         em_ementa = False
+        ementa_no_ultimo_branco = 0
         for pos, l in enumerate(corpo):
             s = l.strip()
-            if not s or _RODAPE.match(s):
+            if not s:
+                ementa_no_ultimo_branco = len(ementa)
+                continue
+            if _RODAPE.match(s):
                 continue
             if em_ementa:
                 if _INICIO_DE_ITEM.match(s) or (_ROTULO_DE_CABECALHO.match(s) and _abre_outra_ementa(corpo, pos)):
+                    # Nome de responsavel (ate 3 linhas, fechando em ")") logo antes de "Procuradores:" e do cabecalho do item seguinte
+                    resto_do_item = ementa[ementa_no_ultimo_branco:]
+                    if (_PROCURADORES.match(s) and 0 < len(resto_do_item) <= 3 and resto_do_item[-1].endswith(")")
+                            and not resto_do_item[0].endswith((".", ":", ";"))):
+                        del ementa[ementa_no_ultimo_branco:]
                     break
                 ementa.append(s)
                 continue
