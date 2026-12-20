@@ -301,7 +301,11 @@ def test_o_relogio_chama_so_a_copia_noturna_e_os_leitores_com_papel_proprio():
     relogio = FUNCOES_TF.split('resource "aws_iam_role_policy" "compras_relogio"')[1].split('resource "aws_scheduler_schedule"')[0]
     assert "aws_lambda_function.compras_copia.arn" in relogio and "aws_lambda_function.compras_leitor.arn" in relogio
     assert "aws_lambda_function.compras_catalogo.arn" in relogio  # a recarga semanal do catálogo federal (19/12/2026)
-    assert relogio.count(".arn") == 3 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
+    # o toque de 5 em 5 minutos (compras_toque.tf, 20/12/2026) chama a tela e o banco com o mesmo papel, e só essas duas ganharam lugar na lista
+    assert "aws_lambda_function.compras_tela.arn" in relogio and "aws_lambda_function.compras_banco.arn" in relogio
+    assert set(re.findall(r"aws_lambda_function\.(\w+)\.arn", relogio)) == {"compras_copia", "compras_leitor", "compras_catalogo", "compras_tela", "compras_banco"}
+    assert relogio.count(".arn") == 5 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
+    assert "lambda:InvokeFunction" in relogio and relogio.count("Action") == 1  # nenhuma outra ação entra nessa política
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(0 3 * * ? *)' in FUNCOES_TF
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda

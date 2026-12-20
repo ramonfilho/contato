@@ -908,7 +908,14 @@ def _descartar_se_quebrada() -> None:
         _conexao = None
 
 
+def e_toque(evento: object) -> bool:
+    """O toque do agendador (compras_toque.tf): `{"op": "toque"}` e mais nada. Mantém a função acordada, sem abrir o banco."""
+    return isinstance(evento, dict) and evento == {"op": "toque"}
+
+
 def handler(evento: object, contexto: object = None) -> dict:
+    if e_toque(evento):
+        return ok("toque", None)
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
         instancia = instancia_do_ambiente()

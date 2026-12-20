@@ -612,7 +612,15 @@ def repasse_confere(evento: dict, esperado: str) -> bool:
     return hmac.compare_digest(recebido.encode(), esperado.encode())
 
 
+def e_toque(evento: object) -> bool:
+    """O toque do agendador (compras_toque.tf): o evento `{"toque": "compras"}` e mais nada. O endereço da função põe sempre `requestContext`
+    e `rawPath` no evento, e por isso quem chega pela internet nunca monta um evento assim."""
+    return isinstance(evento, dict) and evento == {"toque": "compras"}
+
+
 def handler(evento: object, contexto: object = None) -> dict:
+    if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
+        return {"toque": "ok"}
     base = os.environ.get(VARIAVEL_BASE, BASE_PADRAO)
     segredo = os.environ.get(VARIAVEL_SEGREDO, "")
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")

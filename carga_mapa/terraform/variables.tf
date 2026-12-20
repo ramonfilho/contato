@@ -399,3 +399,9 @@ variable "horas_paradas_leitor_lento_contratos" {
   type        = string
   default     = "6-12"
 }
+
+variable "toque_compras_ligado" {
+  description = "Liga o toque a cada 5 minutos nas funções da tela e do banco do piloto de compras (compras_toque.tf), que as mantém acordadas."
+  type        = bool
+  default     = true
+}

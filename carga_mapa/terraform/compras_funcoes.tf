@@ -136,7 +136,7 @@ resource "aws_lambda_function" "compras_banco" {
   runtime       = "python3.13"
   handler       = "contato.lambdas.compras_banco.handler"
   architectures = ["arm64"]
-  memory_size   = 256
+  memory_size   = 1024 # era 256: o scrypt do login (cerca de 350 ms a 256 MB) e a partida pesam em CPU (20/12/2026)
   timeout       = 30
 
   filename         = var.pacote_compras_zip
@@ -173,9 +173,10 @@ resource "aws_iam_role_policy" "compras_relogio" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "lambda:InvokeFunction"
-      Resource = [aws_lambda_function.compras_copia.arn, aws_lambda_function.compras_leitor.arn, aws_lambda_function.compras_catalogo.arn]
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
+      Resource = [aws_lambda_function.compras_copia.arn, aws_lambda_function.compras_leitor.arn, aws_lambda_function.compras_catalogo.arn,
+      aws_lambda_function.compras_tela.arn, aws_lambda_function.compras_banco.arn]
     }]
   })
 }
