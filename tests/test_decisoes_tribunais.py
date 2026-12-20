@@ -213,3 +213,103 @@ def test_item_de_ata_referendado_ou_procedente_nao_fica_para_ler():
     procedente = dt.linha_da_ata({**base, "decisao": "No mérito, pela procedência parcial da denúncia, sem aplicação de multa."})
     assert cautelar["grupo"] == "sem_causa_escrita" and "cautelar referendada" in cautelar["resultado"]
     assert procedente["grupo"] == "sem_causa_escrita" and procedente["resultado"].startswith("procedente")
+
+
+# ---------------------------------------------------------------------------
+# A ementa termina no começo do item seguinte do diário, mesmo sem a linha "Processo n." (separador, 20/12/2026)
+# ---------------------------------------------------------------------------
+
+def _edicao(ementa_linhas: list[str], depois: list[str]) -> str:
+    cabeca = ["Processo nº: 1000010", "Natureza: DENÚNCIA", "Denunciante: Empresa X", "Denunciada: Prefeitura Municipal de Contagem",
+              "MPTC: Fulano", "Relator: Conselheiro Beltrano", "Sessão: 01/02/2026", "Inteiro Teor", "EMENTA:"]
+    return "\n".join(cabeca + ementa_linhas + depois) + "\n"
+
+
+EMENTA_LIMPA = ["DENÚNCIA. PREGÃO ELETRÔNICO. EXIGÊNCIA DE MARCA. PROCEDÊNCIA. 1. A exigência de marca restringe a competitividade", "do certame, nos termos do art. 7º da Lei n. 8.666/1993."]
+FIM = "restringe a competitividade do certame, nos termos do art. 7º da Lei n. 8.666/1993."
+
+
+@pytest.mark.parametrize("cauda", [
+    # os 3 casos de averbação de aposentadoria (1127107, 1120000, 1203929)
+    ["DECISÃO MONOCRÁTICA - PUBLICAÇÃO DE", "AVERBAÇÃO", "(art. 245, §2º, I da Resolução n. 24/2023)", "O Tribunal de Contas intima as partes."],
+    ["1180634, APOSENTADORIA, SECRETARIA DE ESTADO DE", "PLANEJAMENTO E GESTÃO, 2024.", "Aposentando(a): FLAVIA MARIA RIBEIRO", "Arquivo(s): DECISÃO MONOCRÁTICA"],
+    ["Belo Horizonte, sexta-feira, 06 de novembro de 2026", "1175696, APOSENTADORIA, INSTITUTO DE", "PREVIDÊNCIA MUNICIPAL, 2024.", "Aposentando(a): DENIZE"],
+    # cabeçalho do item seguinte (pelo menos 5 formas)
+    ["Processo nº: 1177644 e 1177691", "Natureza: AGRAVO", "Agravante: Prefeitura Municipal de Ibirité"],
+    ["Processos nº: 1144870 e 1144917", "Natureza: RECURSO ORDINÁRIO"],
+    ["Processo: 1144805", "Natureza: DENÚNCIA", "Denunciante: Selt Engenharia Ltda."],
+    ["ERRATA", "Processo nº: 1207961 *", "Natureza: CONSULTA"],
+    ["Natureza: DENÚNCIA", "Denunciante: Telas Santo Antônio Ltda.", "Denunciada: Prefeitura Municipal de Bocaiúva", "Sessão: 27/05/2024", "Inteiro Teor", "EMENTA:"],
+    ["Procuradores: Fulano, OAB/MG 1.000", "MPTC: Daniel", "Relator: Conselheiro X", "Sessão: 16/09/2025", "Inteiro Teor", "EMENTA:", "DENÚNCIA. OUTRA DECISÃO."],
+    ["Relator: Conselheiro em exercício Adonias Monteiro", "Sessão: 06/08/2025", "Inteiro Teor", "EMENTA:", "ASSUNTO ADMINISTRATIVO."],
+    ["PROCESSOS ADIADOS DA SESSÃO DE 14 DE MAIO DE 2024", "CONSELHEIRO AGOSTINHO PATRUS", "Relator: Cons. Subst. Telmo"],
+])
+def test_a_ementa_termina_no_comeco_do_item_seguinte(cauda):
+    texto = _edicao(EMENTA_LIMPA, cauda + ["texto do item seguinte que nao e desta decisao"])
+    b = [x for x in dt.separa_blocos(texto) if x["processo"] == "1000010"][0]
+    ementa = dt.limpa_ementa(b["ementa"])
+    assert ementa.endswith(FIM)
+    assert "seguinte" not in ementa and "APOSENTADORIA" not in ementa and "Natureza" not in ementa
+
+
+def test_texto_da_ementa_que_parece_cabecalho_nao_corta_a_ementa():
+    # coluna do diário misturada ao texto: rótulo solto, número de processo no meio da frase e título de outro processo com letra minúscula
+    meio = ["PROCEDÊNCIA. 1. A Administração deve responder, em", "Relator: Cons. em exercício Adonias Monteiro", "estrita observância à Lei n. 12.527/2011.",
+            "revogado pela Consulta n.", "1076932, respondida na sessão plenária de 03/02/2021, que passou a admitir a terceirização.",
+            "que define, Processo", "1141305 – Denúncia Inteiro teor do acórdão – inclusive, as parcelas."]
+    b = [x for x in dt.separa_blocos(_edicao(EMENTA_LIMPA, meio)) if x["processo"] == "1000010"][0]
+    assert "estrita observância" in b["ementa"] and "1076932, respondida" in b["ementa"] and "inclusive, as parcelas" in b["ementa"]
+
+
+# ---------------------------------------------------------------------------
+# A chave da decisão é fixa: limpar a ementa não troca a identidade dela
+# ---------------------------------------------------------------------------
+
+def _linha_de_teste(ementa: str, edicao: int = 27846, processo: str = "1110104") -> dict:
+    d = {"tribunal": "TCE-MG", "processo": processo, "numero": "Denúncia " + processo, "natureza": "DENÚNCIA", "tipo": "denuncia", "data": "2024-03-01",
+         "sessao": "", "edicao": edicao, "link": "x", "orgao": "o", "municipio": "m", "contagem": False, "decisao": "d", "resultado": "r",
+         "ementa": ementa, "e_compra": True, "grupo": "sem_causa_escrita", "causa": "", "causa_id": "", "causas": [], "documento": "",
+         "artigo": "", "trecho": "", "como_causa": ""}
+    return dt.linha_da_decisao(d)
+
+
+def test_decisao_com_chave_fixada_mantem_a_chave_de_antes(monkeypatch):
+    monkeypatch.setattr(dt, "_CHAVES_FIXADAS", {("27846", "1110104"): [("DENÚNCIA. PREGÃO", "27846-0267ced6")]})
+    assert _linha_de_teste("DENÚNCIA. PREGÃO ELETRÔNICO. texto limpo.")["chave"] == "27846-0267ced6"
+    assert _linha_de_teste("DENÚNCIA. PREGÃO ELETRÔNICO. texto limpo.", processo="1110105")["chave"] != "27846-0267ced6"  # outro processo usa o hash
+    assert _linha_de_teste("OUTRA EMENTA que nao comeca igual")["chave"] == dt._chave_da_publicacao(27846, "OUTRA EMENTA que nao comeca igual")
+
+
+def test_arquivo_de_chaves_fixadas_esta_inteiro_e_sem_repeticao():
+    import json
+    linhas = [json.loads(l) for l in (Path(dt.__file__).parent / "dados" / "chaves_fixadas_das_decisoes.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(linhas) == 19
+    assert len({(x["edicao"], x["processo"], x["comeca"]) for x in linhas}) == 19 and len({x["chave"] for x in linhas}) == 19
+    for x in linhas:
+        assert set(x) == {"edicao", "processo", "comeca", "chave", "motivo"}
+        assert x["chave"].startswith(f"{x['edicao']}-") and len(x["chave"].split("-")[1]) == 8 and x["comeca"] and x["motivo"]
+    # as decisões do PR das exigências que dependem de ementa limpa continuam com a chave de antes
+    assert {x["chave"] for x in linhas} >= {"28211-18dcbdf3", "28467-1af4e3dc"}
+
+
+def test_nome_de_responsavel_antes_de_procuradores_sai_da_ementa_e_paragrafo_legitimo_fica():
+    # 1192330: o nome do responsavel do item seguinte (2 linhas, fecha em ")") veio depois de um paragrafo em branco
+    saiu = _edicao(EMENTA_LIMPA + [""], ["Pauline do Carmo (Assistentes de Compras e", "Licitação)", "Procuradores: Fulano, OAB/MG 1.000",
+                                        "MPTC: Daniel", "Relator: Conselheiro X", "Sessão: 16/09/2025", "Inteiro Teor", "EMENTA:", "DENÚNCIA. OUTRA."])
+    b = dt.separa_blocos(saiu)[0]
+    assert dt.limpa_ementa(b["ementa"]).endswith(FIM)
+    assert "Pauline" not in b["ementa"]
+    # sem linha em branco antes, a linha final do paragrafo da ementa fica, mesmo fechando em ")"
+    ficou = _edicao(EMENTA_LIMPA + ["Ver o processo (Assistentes de Compras e", "Licitação)"],
+                    ["Procuradores: Fulano, OAB/MG 1.000", "MPTC: Daniel", "Relator: X", "Sessão: 16/09/2025", "Inteiro Teor", "EMENTA:", "OUTRA."])
+    assert dt.limpa_ementa(dt.separa_blocos(ficou)[0]["ementa"]).endswith("Licitação)")
+
+
+@pytest.mark.parametrize("campo,esperado,municipio", [
+    ("Coordenadoria Estadual de Gestão de Trânsito (CET/MG) Apensos: Embargos de Declaração n. 1119931 e 1120026", "Coordenadoria Estadual de Gestão de Trânsito (CET/MG)", ""),
+    ("Prefeitura Municipal de Itabirito Denunciados: Carlos Renato Clementino Rocha, Marina Pedrosa Niquini Apensos: Denúncias n. 1104798 e 1102119", "Prefeitura Municipal de Itabirito", "Itabirito"),
+    ("Prefeitura Municipal de Ipatinga Apensos: Denúncias ns.1177480, 1182230, 1182135", "Prefeitura Municipal de Ipatinga", "Ipatinga"),
+    ("Prefeitura Municipal de Sete Lagoas Denunciados: Fulano (Prefeito)", "Prefeitura Municipal de Sete Lagoas", "Sete Lagoas"),
+])
+def test_o_orgao_termina_antes_de_apensos_e_de_denunciados(campo, esperado, municipio):
+    assert dt.orgao_e_municipio({"Denunciada": campo}) == (esperado, municipio)

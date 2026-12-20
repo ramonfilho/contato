@@ -44,13 +44,11 @@ def le_itens(texto: str, ano_minimo: int = 2024) -> list[dict]:
     return itens
 
 
-def primeira_frase(texto: str, maximo: int = 280) -> str:
-    """Primeira frase do texto, copiada sem mudança e cortada no limite de palavra."""
+def primeira_frase(texto: str) -> str:
+    """Primeira frase do texto, copiada inteira e sem mudança. Desde 20/12/2026 não há corte por tamanho: o corte em 280 caracteres
+    deixava 36 das 42 teses lidas com a frase pela metade (a revisão contra a ementa achou o defeito)."""
     m = re.search(r"(?<=[a-zà-ú0-9\)\"”])\.(?=\s+[A-ZÀ-Ý(])", texto)
-    f = texto[: m.end()] if m else texto
-    if len(f) > maximo:
-        f = f[:maximo].rsplit(" ", 1)[0]
-    return f
+    return texto[: m.end()] if m else texto
 
 
 def link_do_acordao(i: dict) -> str:
@@ -62,7 +60,7 @@ def link_do_acordao(i: dict) -> str:
 
 
 def linha_do_item(i: dict, leitura: dict) -> dict:
-    """Junta o item à leitura (grupo, causa_id, causa, documento). O trecho é a primeira frase do enunciado."""
+    """Junta o item à leitura (grupo, causa_id, causa, documento). O trecho é a primeira frase do enunciado, e a decisão grava o enunciado inteiro (um trecho de duas passagens tem de achar as duas dentro dela)."""
     if leitura["grupo"] not in GRUPOS_DA_LEITURA:
         raise ValueError(f"{i['key']}: grupo '{leitura['grupo']}' fora de {GRUPOS_DA_LEITURA}")
     trecho = primeira_frase(i["enunciado"])
@@ -74,7 +72,7 @@ def linha_do_item(i: dict, leitura: dict) -> dict:
     return {"tribunal": "TCU", "numero": numero, "chave": i["key"], "data": str(i["ano_do_acordao"]), "link": link_do_acordao(i),
             "orgao": "TCU", "municipio": "", "de_contagem": False, "natureza": i["natureza"], "grupo": leitura["grupo"],
             "resultado": "tese do Informativo de Licitações e Contratos " + i["informativo"],
-            "decisao": "Tese publicada no Informativo " + i["informativo"] + sem_acordao + ": " + trecho,
+            "decisao": "Tese publicada no Informativo " + i["informativo"] + sem_acordao + ": " + i["enunciado"],
             "causa": leitura["causa"] if com else "", "causa_id": leitura["causa_id"] if com else "",
             "causas": [leitura["causa_id"]] if com else [], "documento": leitura["documento"] if com else "",
             "artigo": artigos[0].strip() if artigos else "nao citado no texto do enunciado",
