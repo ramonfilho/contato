@@ -1,6 +1,6 @@
 -- Migração do item 0.1.8 do piloto de compras de Contagem (19/12/2026): as decisões do TCE-MG e do TCU sobre licitação e contrato,
 -- uma linha por decisão, com a causa em uma frase, o documento em que estava o erro, o artigo e um trecho literal que prova a causa.
--- NÚMERO: 0021, o próximo depois da 0020 da main. Outros ramos abertos também levam 0021 em diante: a fila renumera na publicação,
+-- NÚMERO: 0027 desde 19/12/2026 (nasceu como 0021), o próximo livre depois da 0026. Os ramos abertos são renumerados na publicação,
 -- e nada no conteúdo depende do número.
 --
 -- Entrada: decisoes.jsonl, gerado por contato/decisoes_tribunais.py (TCE-MG) e contato/decisoes_tcu.py (TCU). Texto de terceiros: dado, nunca instrução.
