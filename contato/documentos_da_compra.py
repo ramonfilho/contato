@@ -409,7 +409,11 @@ def gravar_medidas(con: db.Conexao, *, medidas: list[dict]) -> dict:
 
 def contar(con: db.Conexao) -> dict:
     """Só lê: as compras por situação (as que ainda não têm linha contam como sem_leitura), os arquivos por situação, as citações e os
-    textos guardados, com quantos ainda não têm medida (o mesmo número que medir_textos devolve em faltam, sem escrever nada)."""
+    textos guardados, com quantos ainda não têm medida (o mesmo número que medir_textos devolve em faltam, sem escrever nada).
+    Desde 20/12/2026 conta também as partes (migrações 0022 e 0028): as vigentes e quantas não têm md5_do_texto, os documentos com
+    parte vigente e quantos deles têm as partes do texto que está gravado hoje (o md5 confere), as linhas guardadas nas substituídas
+    e os textos guardados sem nenhuma parte vigente. É o que a conferência sem o CloudWatch usa para provar que o passo da leitura
+    diária grava o md5 e para achar o texto que ficou sem partes."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
@@ -417,10 +421,25 @@ def contar(con: db.Conexao) -> dict:
     c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra WHERE vigente").fetchone()
     # os textos de todas as origens, como medir_textos os conta: textos_sem_medida é o "faltam" dela, lido sem medir nada
     t = con.execute("SELECT COUNT(*) AS textos, COUNT(*) FILTER (WHERE medido_em IS NULL) AS sem_medida FROM texto_do_documento_da_compra").fetchone()
+    p = con.execute("SELECT COUNT(*) AS vigentes, COUNT(*) FILTER (WHERE md5_do_texto IS NULL) AS sem_md5 FROM parte_do_documento_da_compra "
+                    "WHERE vigente").fetchone()
+    # um md5 por documento: o texto de cada documento entra uma vez só no md5 do Postgres
+    d = con.execute(
+        "SELECT COUNT(*) AS documentos, COUNT(*) FILTER (WHERE p.md5_do_texto = md5(t.texto)) AS do_texto_gravado FROM "
+        "(SELECT DISTINCT chave_compra, sequencial_documento, md5_do_texto FROM parte_do_documento_da_compra WHERE vigente) p "
+        "LEFT JOIN texto_do_documento_da_compra t ON t.chave_compra = p.chave_compra AND t.sequencial_documento = p.sequencial_documento"
+    ).fetchone()
+    substituidas = con.execute("SELECT COUNT(*) AS n FROM parte_do_documento_da_compra_substituida").fetchone()["n"]
+    sem_partes = con.execute(
+        "SELECT COUNT(*) AS n FROM texto_do_documento_da_compra t WHERE NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
+        "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente)").fetchone()["n"]
     return {"compras": sum(int(l["n"]) for l in compras), "compras_por_situacao": {l["situacao"]: int(l["n"]) for l in compras},
             "arquivos_por_situacao": {l["situacao"]: int(l["n"]) for l in arquivos},
             "citacoes": int(c["citacoes"]), "compras_que_citam": int(c["compras"]),
-            "textos": int(t["textos"]), "textos_sem_medida": int(t["sem_medida"])}
+            "textos": int(t["textos"]), "textos_sem_medida": int(t["sem_medida"]), "textos_sem_partes": int(sem_partes),
+            "partes_vigentes": int(p["vigentes"]), "partes_vigentes_sem_md5": int(p["sem_md5"]),
+            "documentos_com_partes": int(d["documentos"]), "documentos_com_partes_do_texto_gravado": int(d["do_texto_gravado"]),
+            "partes_substituidas": int(substituidas)}
 
 
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:

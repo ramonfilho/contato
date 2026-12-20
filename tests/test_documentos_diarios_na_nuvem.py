@@ -470,6 +470,30 @@ def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, ped
     assert (r["documentos"], r["intactos"], r["refeitos"]) == (0, [1], [])
 
 
+def test_a_contagem_mostra_as_partes_com_e_sem_md5_as_substituidas_e_os_textos_sem_partes(con, pedir):
+    # 20/12/2026: a conferência sem o CloudWatch prova pela contagem que o passo grava o md5 e acha o texto que ficou sem partes
+    documento(con, 1, 1, 2, 3, 4)
+    texto_antigo(con, 1, 1, "o texto velho do documento 1, de antes do OCR")
+    carga_do_mac(con, 1, 1)                 # 1 parte, do texto velho
+    texto_antigo(con, 1, 2, BOM)            # texto sem partes: a leitura de antes do passo
+    carga_do_mac(con, 1, 3)                 # partes sem texto gravado: md5 nulo
+    texto_antigo(con, 1, 4, BOM + " quatro")
+    carga_do_mac(con, 1, 4)
+    with db.escrever(con):                  # o texto do 1 muda e o passo refaz, o do 4 muda sem o passo
+        for seq, novo in ((1, EDITAL_E_TERMO), (4, BOM + " quatro, trocado")):
+            con.execute("UPDATE texto_do_documento_da_compra SET texto = %s, caracteres = %s WHERE chave_compra = %s AND sequencial_documento = %s",
+                        (novo, len(novo), chave(1), seq))
+    assert depois_do_texto_novo.rodar(pedir, chave(1), 1, EDITAL_E_TERMO) == {"passos": 1, "falhas": []}
+    antes = (linhas_das_partes(con, 1, 1), substituidas(con, 1, 1))
+
+    c = pedir("documentos_da_compra.contar", {})
+    assert {k: c[k] for k in ("textos", "textos_sem_partes", "partes_vigentes", "partes_vigentes_sem_md5", "documentos_com_partes",
+                              "documentos_com_partes_do_texto_gravado", "partes_substituidas")} == {
+        "textos": 3, "textos_sem_partes": 1, "partes_vigentes": 4, "partes_vigentes_sem_md5": 1, "documentos_com_partes": 3,
+        "documentos_com_partes_do_texto_gravado": 1, "partes_substituidas": 1}
+    assert (linhas_das_partes(con, 1, 1), substituidas(con, 1, 1)) == antes   # contar não muda nada
+
+
 def test_a_migracao_0028_da_as_partes_de_hoje_o_md5_do_texto_gravado_e_o_passo_nao_as_refaz(novo_banco_url, tmp_path):
     pasta = tmp_path / "migracoes"
     pasta.mkdir()

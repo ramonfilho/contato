@@ -61,7 +61,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
-   situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
+   situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. Desde
+   20/12/2026 conta também as partes vigentes e as sem md5_do_texto, os documentos com partes e quantos têm as partes do texto gravado
+   hoje, as linhas das substituídas e os textos sem parte vigente (textos_sem_partes). documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
