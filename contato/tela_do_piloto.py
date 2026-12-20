@@ -33,6 +33,7 @@ import copy
 import csv
 import hashlib
 import hmac
+import importlib
 import io
 import json
 import os
@@ -49,6 +50,14 @@ from urllib.parse import parse_qs, unquote
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+
+def __getattr__(nome: str) -> Any:
+    """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
+    leitura: a partida a frio da função não paga o psycopg que eles trazem."""
+    if nome in ("chamadas_de_ia", "cotacao_dolar"):
+        return importlib.import_module(f"contato.{nome}")
+    raise AttributeError(f"module {__name__!r} has no attribute {nome!r}")
+
 
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
