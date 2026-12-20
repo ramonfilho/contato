@@ -348,3 +348,61 @@ CASOS_DO_ASSUNTO_DO_PR_197 = [
      "parafrase": "Compra de café em pacote para as escolas e os setores da educação",
      "aceitas": {_m("000208/2026")}},
 ]
+
+
+# ------------------------------------------------------------------------------------------------------------------------------------
+# Base sem a TransCon e a FUNEC, escrito em 20/12/2026 antes de medir a regra do radical. Decisão 24 do Ramon, de 20/12/2026: "Decisão
+# 24: não para as duas, com a ressalva da classificação". A migração 0026 já tira a TransCon (08435854000102), a FUNEC (16694465000120)
+# e a Câmara (18561209000190) da lista de órgãos de Contagem. Na base carregada no Mac com o código da main (0c2eadb), Contagem fica com
+# 254 compras e 339 documentos com texto, e saem 26 compras (15 da TransCon e 11 da FUNEC, a Câmara não tinha nenhuma).
+#
+# O que muda no gabarito, pela leitura dos objetos das 254 compras (busca por palavra do assunto, sem nota nenhuma, em
+# o script de leitura dos rótulos, fora do repositório):
+# 1- Sai das `aceitas` toda compra de órgão fora da lista. Kits de lanche, agências de viagens e coffee break continuam com aceita da
+#    prefeitura (150/2026, 006/2026 e 110/2026).
+# 2- O seguro de vida de estagiários perde a única aceita (a da FUNEC, 000005/2026), e nenhuma compra de Contagem tem seguro no objeto.
+#    Ele passa para "nunca comprou".
+# 3- Calibração: o material de escritório da PM (258/2025 e 201/2024) só achava o material de expediente da TransCon (000009/2026) e
+#    passa para "sem parecida". O mobiliário da PM (795/2026) só acha, em Contagem, mobiliário hospitalar (002/2026 e 255/2025), e sai
+#    da calibração por ficar ambíguo (a mesma regra das 27 sorteadas ambíguas do gabarito da calibração). A calibração fica com 32
+#    compras e 64 formas: 17 com parecida e 15 sem.
+# 4- Armadilha do radical: o pedido da conferência da coordenação, "construção de usina nuclear", em que a única palavra em comum com a
+#    compra de manutenção de vias (132/2026) é o radical "usin", que vem de "usinado" em "concreto betuminoso usinado a quente (CBUQ)" no
+#    objeto dela. Contagem nunca comprou usina. Vai só no texto da conferência, sem paráfrase.
+#
+# A regra do radical, escrita antes de medir:
+# 1- O que muda: a palavra do pedido continua sendo o radical (to_tsvector português da normaliza_busca), mas cada radical em comum com
+#    o objeto de uma compra passa a ter dois casos. Conta inteiro quando uma forma do pedido com esse radical (a palavra sem acento e no
+#    singular, como sai da normaliza_busca, antes do radical) também aparece no objeto da compra. Conta só uma fração f do peso quando
+#    só o radical bate (usina no pedido e usinado no objeto). O total do pedido, no denominador, não muda.
+# 2- Duas versões: RR0 (f = 0, o radical sozinho não conta) e RR5 (f = 0,5, conta metade).
+# 3- Vale para a semelhança das compras (o sinal e a ordem das compras parecidas). A semelhança das páginas não muda.
+# 4- O limiar de cada versão é refeito nas 64 formas da calibração nova, com a regra de sempre (mais acertos, e no empate o de maior
+#    folga). O "antes" é o módulo de hoje (regra R2) com o limiar refeito do mesmo jeito nas 64 formas.
+# 5- Entra a versão que, com o limiar dela, não acertar menos sinais que o "antes" nos 52 pedidos nem no gabarito novo de 46, e que
+#    disser "não tem" na armadilha da usina. Se as duas passarem, entra a que acertar mais sinais somando os dois, e no empate a RR5,
+#    que muda menos. Se nenhuma passar, nada entra e os números vão na devolução.
+
+ORGAOS_FORA_DA_BASE = {CNPJ_TRANSCON, "16694465000120", "18561209000190"}
+_CALIBRACAO_PARA_SEM_PARECIDA = {f"{PM}-1-000258/2025", f"{PM}-1-000201/2024"}
+_CALIBRACAO_AMBIGUA = {f"{PM}-1-000795/2026"}
+_PASSA_PARA_NUNCA_COMPROU = {"seguro de vida de estagiários"}
+ARMADILHA_DO_RADICAL = "construção de usina nuclear"
+
+
+def _sem_orgaos_fora(caso: dict) -> dict:
+    return {**caso, "aceitas": {a for a in caso.get("aceitas", set()) if a.split("-")[0] not in ORGAOS_FORA_DA_BASE}}
+
+
+def calibracao_sem_transcon_e_funec(com_parecida: list, sem_parecida: list) -> tuple[list, list]:
+    """As listas da calibração (as de gabarito_da_base_de_leitura.py) com os rótulos da base sem TransCon e FUNEC."""
+    tem = [(k, o) for k, o in com_parecida if k not in _CALIBRACAO_PARA_SEM_PARECIDA.union(_CALIBRACAO_AMBIGUA)]
+    sem = list(sem_parecida) + [(k, o) for k, o in com_parecida if k in _CALIBRACAO_PARA_SEM_PARECIDA]
+    return tem, sem
+
+
+PROVA_COMPROU_SEM_TRANSCON_E_FUNEC = [_sem_orgaos_fora(c) for c in PROVA_COMPROU]
+PROVA_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC = list(PROVA_NUNCA_COMPROU)
+GABARITO_NOVO_COMPROU_SEM_TRANSCON_E_FUNEC = [_sem_orgaos_fora(c) for c in GABARITO_NOVO_COMPROU if c["nome"] not in _PASSA_PARA_NUNCA_COMPROU]
+GABARITO_NOVO_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC = list(GABARITO_NOVO_NUNCA_COMPROU) + [
+    {k: v for k, v in c.items() if k != "aceitas"} for c in GABARITO_NOVO_COMPROU if c["nome"] in _PASSA_PARA_NUNCA_COMPROU]
