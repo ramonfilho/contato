@@ -1,4 +1,4 @@
-"""O pedido da secretaria em texto livre (item 2.1 do fluxo, migração 0034): a secretaria escreve o que precisa e a quantidade, o sistema
+"""O pedido da secretaria em texto livre (item 2.1 do fluxo, migração 0035): a secretaria escreve o que precisa e a quantidade, o sistema
 encaixa o texto num item do catálogo federal e mostra o código e a descrição, ela confere ou troca por outro item e abre o pedido, que vira
 processo na etapa do pedido e aparece em /processos. O texto que ela escreveu fica gravado junto do item, mesmo depois da troca. Quem vê o quê é a regra de
 acesso por linha do Postgres. Usuários, senhas e itens são fictícios (o catálogo de teste tem poucas linhas)."""

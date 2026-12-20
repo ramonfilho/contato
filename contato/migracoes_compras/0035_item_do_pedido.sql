@@ -1,5 +1,5 @@
 -- Migração do banco do piloto de compras (20/12/2026): os itens do pedido da secretaria, escolhidos no catálogo federal (item 2.1 do fluxo).
--- AVISO DE NÚMERO: escrita como 0034, a seguinte à última da main (a 0033). A fila renumera se outro pacote entrar antes, e nada no
+-- AVISO DE NÚMERO: escrita como 0035, a seguinte à última da main (a 0034). A fila renumera se outro pacote entrar antes, e nada no
 -- conteúdo depende do número.
 -- Para que serve: o pedido da secretaria nasce como processo (migração 0014, etapa pedido), e a tabela processo só guarda referência e
 -- título. Esta tabela guarda o que o pedido pede, em duas partes: o texto livre que a secretaria escreveu (o objetivo do Ramon, 20/12/2026:
