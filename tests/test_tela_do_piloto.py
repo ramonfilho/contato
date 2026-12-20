@@ -313,4 +313,4 @@ def test_a_fonte_pela_lambda_entrega_a_operacao_e_o_resultado(monkeypatch):
 
     monkeypatch.setattr(tela.nuvem, "invocar", invocar)
     assert tela.fonte_pela_lambda("f").entrar("a@b.invalid", "x") == {"entrou": False, "motivo": "recusada"}
-    assert vistos == [("f", {"op": "acesso.entrar", "email": "a@b.invalid", "chave": "x"})]
+    assert vistos == [("f", {"op": "acesso.entrar", "email": "a@b.invalid", "chave": "x", "com_cascata": True})]
