@@ -245,7 +245,7 @@ def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_
         minuto = _minuto(LEITOR_TF, variavel)
         if minuto is not None:
             entradas.append((minuto, _timeout_s(LEITOR_TF, "compras_leitor"), variavel))
-    assert _timeout_s(copia_tf, "compras_copia") == 600
+    assert _timeout_s(copia_tf, "compras_copia") <= 600   # 420 s na main, 600 s depois do PR 229
     for minuto, timeout, nome in entradas:
         assert 12 * 60 <= minuto < 24 * 60, f"{nome} tem de rodar na noite anterior, antes da meia-noite"
         assert minuto + timeout / 60 + 30 <= fim_da_noite, f"{nome} nao deixa 30 min de folga antes do leitor"
