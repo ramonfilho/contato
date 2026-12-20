@@ -9,7 +9,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As vinte e quatro operações:
+As operações (a 52 é a mais nova):
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -212,6 +212,12 @@ As vinte e quatro operações:
    duas colunas mudam: nada passa pela marca de produto nem pelos termos, atualizado_em não muda, nenhuma linha é criada
    ou apagada e arquivo sem código de unidade não apaga a que a publicacao tem. O resultado é {"mudadas": n, "lidas": k,
    "proxima": chave ou null, "completo": bool, "sem_par_no_arquivo": n quando completo}. Repetir o pedido muda 0.
+52- compras_parecidas.buscar: {"objeto": texto, "limite": n, "primeiro_ano": ano}, só objeto é obrigatório. Só lê
+   (contato/compra_parecida_na_captacao.py, item 0.1.12, 20/12/2026): as compras e os contratos do portal que a publicacao
+   já guarda e que se parecem com o objeto, pelo índice de palavras da migração 0028 e pela mesma nota da busca de dentro
+   (limiar 0,300, radical sozinho valendo metade), em três grupos (Minas, o resto do país e os órgãos federais), até
+   `limite` por grupo (padrão 5), de `primeiro_ano` (padrão 2024) em diante. Cada linha traz objeto, órgão, cidade, valor,
+   data, nota e a chave para baixar os arquivos no portal. O resultado é {"compras": [...], "tempos_ms": {...}, ...}.
 """
 from __future__ import annotations
 
@@ -229,6 +235,7 @@ from contato import (
     termo_do_contrato,
     classificacao_do_contrato,
     compra_aberta,
+    compra_parecida_na_captacao,
     config,
     consulta_livre,
     contrato_potencial,
@@ -262,7 +269,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
-             "contratos_do_tribunal.preencher_a_unidade")
+             "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -420,6 +427,13 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"linhas"}:
             raise EventoInvalido("consorcios.gravar_cidades recebe so o campo linhas")
         return cidades_do_consorcio.gravar(con, argumentos["linhas"])
+    if op == "compras_parecidas.buscar":
+        if "objeto" not in argumentos or not set(argumentos) <= {"objeto", "limite", "primeiro_ano"}:
+            raise EventoInvalido("compras_parecidas.buscar recebe objeto e, se quiser, limite e primeiro_ano")
+        try:
+            return compra_parecida_na_captacao.buscar(con, **argumentos)
+        except (compra_parecida_na_captacao.EntradaInvalida, compra_parecida_na_captacao.BuscaMuitoLonga) as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "consorcios.cidades_de_um_consorcio":
         if set(argumentos) != {"cnpj"}:
             raise EventoInvalido("consorcios.cidades_de_um_consorcio recebe so o campo cnpj")
