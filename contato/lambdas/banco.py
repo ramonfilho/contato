@@ -214,7 +214,7 @@ As operações (a 52 é a mais nova):
    "proxima": chave ou null, "completo": bool, "sem_par_no_arquivo": n quando completo}. Repetir o pedido muda 0.
 52- compras_parecidas.buscar: {"objeto": texto, "limite": n, "primeiro_ano": ano}, só objeto é obrigatório. Só lê
    (contato/compra_parecida_na_captacao.py, item 0.1.12, 20/12/2026): as compras e os contratos do portal que a publicacao
-   já guarda e que se parecem com o objeto, pelo índice de palavras da migração 0028 e pela mesma nota da busca de dentro
+   já guarda e que se parecem com o objeto, pelas palavras guardadas na tabela da migração 0029 e pela mesma nota da busca de dentro
    (limiar 0,300, radical sozinho valendo metade), em três grupos (Minas, o resto do país e os órgãos federais), até
    `limite` por grupo (padrão 5), de `primeiro_ano` (padrão 2024) em diante. Cada linha traz objeto, órgão, cidade, valor,
    data, nota e a chave para baixar os arquivos no portal. O resultado é {"compras": [...], "tempos_ms": {...}, ...}.

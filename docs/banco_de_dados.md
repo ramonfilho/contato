@@ -712,6 +712,32 @@ SELECT t.tipo, t.chave_origem, t.ano_do_arquivo, t.novo_fim_da_vigencia, t.resci
  WHERE t.fonte = 'tce_mg' AND t.chave_origem_do_contrato = '4026477';
 ```
 
+### `palavras_da_publicacao`
+
+**O que guarda:** as palavras do objeto de cada publicação, já normalizadas, para a busca de compra e contrato parecidos (`contato/compra_parecida_na_captacao.py`, operação `compras_parecidas.buscar` da Lambda banco) achar as candidatas sem refazer a normalização do objeto e sem ler a linha larga da `publicacao`. Nasceu na migração 0029, em 20/12/2026, com o critério do Ramon do mesmo dia: "uma busca deve levar até 2 segundos. Preferencialmente menos de 1 segundo." Nas 3,4 milhões de linhas de teste, os 9 casos do gabarito da busca de fora levaram de 26 a 352 ms com ela, contra 53 a 3.014 ms lendo a `publicacao` pelo índice da 0028.
+
+- **Chave:** `fonte` e `chave_origem` (PK), as mesmas da `publicacao`. Uma linha por publicação.
+- **Só a linha que a busca pode devolver tem vetor:** a publicação não cancelada de município (`esfera` M), federal (F) ou do Tribunal de Contas de Minas leva `data` e `vetor`. As outras ficam só com a chave, para o gatilho e o preenchimento da migração nunca brigarem pela mesma linha.
+- **Gravada na ordem da data:** o preenchimento da migração grava da data mais antiga para a mais nova, e a publicação nova entra no fim. A busca lê as candidatas da mais nova para a mais velha, e com as datas vizinhas lado a lado no disco essa leitura anda em sequência.
+- **Escreve:** só os três gatilhos da `publicacao` (inserir e apagar, mudar o objeto, a data, o cancelamento, a esfera ou a chave, e esvaziar), com os direitos do dono do banco. O reenvio sem mudança não chama o gatilho. Ninguém grava aqui direto. **Lê:** a busca de compra parecida, com o usuário restrito (`carga_mapa/permissoes.py`, lista `LEITURA`).
+- **Índices:** o GIN do `vetor` e o da `data` (decrescente, com a `chave_origem`), os dois só nas linhas com vetor.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte da publicação, como na `publicacao` | `pncp` | obrigatório |
+| `chave_origem` | TEXT | A chave da publicação dentro da fonte, como na `publicacao` | `18715508000131-1-000052/2026` | obrigatório |
+| `data` | TEXT | A data da busca: a da publicação, ou a da assinatura quando não há publicação | `2026-06-01T10:00:00-03:00` | data, ou nulo na linha que a busca não devolve |
+| `vetor` | TSVECTOR | As palavras do objeto no radical do dicionário português, sem as posições: `strip(to_tsvector('portuguese', normaliza_busca(objeto)))` | `'limpez' 'piscin'` | vetor, ou nulo na linha que a busca não devolve |
+
+```sql
+-- As publicações mais novas que têm limpeza e piscina no objeto, pela tabela das palavras, com o objeto ao lado.
+SELECT p.fonte, p.chave_origem, s.data, p.objeto
+  FROM palavras_da_publicacao s
+  JOIN publicacao p ON p.fonte = s.fonte AND p.chave_origem = s.chave_origem
+ WHERE s.vetor @@ to_tsquery('portuguese', 'limpeza & piscina')
+ ORDER BY s.data DESC LIMIT 20;
+```
+
 ## 4. As visões
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das cinco visões de nome antigo, no fim desta seção, que repassam a gravação para a tabela de nome novo.
