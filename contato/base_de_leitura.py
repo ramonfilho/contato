@@ -262,7 +262,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
         "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao ORDER BY c.chave_origem").fetchall()
     compras = [dict(linha) for linha in linhas]
     for compra in compras:
-        # as palavras e as formas vêm guardadas na compra (migração 0033), com o mesmo corte de palavras() e formas()
+        # as palavras e as formas vêm guardadas na compra (migração 0034), com o mesmo corte de palavras() e formas()
         compra["palavras"] = frozenset(p for p in compra.pop("palavras_do_objeto") if _palavra_que_conta(p))
         compra["formas"] = frozenset(p for p in compra.pop("formas_do_objeto") if _palavra_que_conta(p))
         compra["esfera"] = compra["esfera"] if compra.pop("esferas") == 1 else None
