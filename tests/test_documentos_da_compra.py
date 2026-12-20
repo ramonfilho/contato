@@ -700,3 +700,10 @@ def test_erro_de_verdade_na_lista_continua_erro_e_500_continua_parando_a_leitura
         rodar(pedir, tres_compras)
     assert situacoes(con) == {chave(1): "erro"}
     assert lista_motivo(con, 1) == "HTTP 404"
+
+
+def test_lista_com_200_que_nao_e_json_continua_erro(con, pedir, tres_compras):
+    tres_compras.respostas[URL_COMPRA.format(cnpj=CNPJ, ano=2026, seq=1) + "/arquivos"] = (200, b"nao e json")
+    r = rodar(pedir, tres_compras)
+    assert r["listas_que_falharam"] == 1 and situacoes(con)[chave(1)] == "erro"
+    assert lista_motivo(con, 1) == "a lista nao e um JSON"

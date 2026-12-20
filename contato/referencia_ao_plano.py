@@ -224,10 +224,14 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
             if info.file_size > MAXIMO_DENTRO_DO_ZIP_BYTES:
                 continue
             partes.append(texto_do_arquivo(arquivo.read(info), pdf=pdf))
-    # O pdfminer termina cada PDF com \f. Juntar assim deixaria uma página vazia entre dois PDFs e outra no fim (35 páginas em vez de 34, 20/12/2026).
-    com_texto = [p.texto.rstrip("\f") for p in partes if p.situacao is None and p.texto.strip()]
+    com_texto = [p.texto for p in partes if p.situacao is None and p.texto.strip()]
     if com_texto:
-        return TextoLido(None, "\f".join(com_texto))
+        # O pdfminer termina cada PDF com \f. Os textos entram crus e o \f de página só entra onde falta, para não nascer uma página
+        # vazia entre dois PDFs (35 páginas em vez de 34, 20/12/2026) nem sumir a página vazia de verdade que um PDF tenha no fim.
+        junto = ""
+        for texto in com_texto:
+            junto += ("\f" if junto and not junto.endswith("\f") else "") + texto
+        return TextoLido(None, junto)
     return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for p in partes) else FORMATO_NAO_LIDO, "")
 
 
