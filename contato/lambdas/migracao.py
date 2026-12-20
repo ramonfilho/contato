@@ -51,6 +51,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 
 from psycopg import sql
 
@@ -61,7 +62,19 @@ OPERACOES = ("estado", "migrar", "recalcular_marcas", "papel_de_consulta", "carr
              "refazer_busca_dos_termos")
 MARGEM_DO_RECALCULO_MS = 60_000  # o recálculo para de abrir lote quando falta um minuto para o limite da função
 MARGEM_DO_FECHO_MS = 120_000  # o fecho da busca curta é uma consulta só na tabela inteira, e pede dois minutos
+# As operações em lote param como se a função ainda tivesse 300 s: o limite dela subiu para 900 s em 20/12/2026 por causa da migração
+# longa, e o programa scripts/aws/refaz_busca_dos_termos.py espera 330 s por chamada (9 chamadas cabem na hora da credencial).
+LIMITE_DOS_LOTES_MS = 300_000
 PASTA = db.PASTA_MIGRACOES
+
+
+def _restante_dos_lotes(contexto: object):
+    """O tempo que falta para a operação em lote, contado do menor entre o que a função ainda tem e LIMITE_DOS_LOTES_MS."""
+    restante = getattr(contexto, "get_remaining_time_in_millis", None)
+    if restante is None:
+        return None
+    fim = time.monotonic() + min(restante(), LIMITE_DOS_LOTES_MS) / 1000
+    return lambda: (fim - time.monotonic()) * 1000
 PAPEL_RESTRITO = "contato_lambda"
 SCRIPT_DO_SEGREDO = "scripts/aws/segredo_migracao.sh"
 
@@ -248,7 +261,7 @@ def handler(evento: object, contexto: object = None) -> dict:
             return ok(op, resultado)
         if op == "refazer_busca_dos_termos":
             _so_estes(op, argumentos, ())
-            restante = getattr(contexto, "get_remaining_time_in_millis", None)
+            restante = _restante_dos_lotes(contexto)
             resultado = refazer_busca_dos_termos(
                 instancia, lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS,
                 lambda: restante is None or restante() > MARGEM_DO_FECHO_MS)
@@ -258,7 +271,7 @@ def handler(evento: object, contexto: object = None) -> dict:
             return ok(op, resultado)
         if op == "recalcular_marcas":
             _so_estes(op, argumentos, ("depois_de", "maximo", "so_copiadas"))
-            restante = getattr(contexto, "get_remaining_time_in_millis", None)
+            restante = _restante_dos_lotes(contexto)
             resultado = recalcular_marcas(instancia, _chave(argumentos), _maximo(argumentos),
                                           lambda: restante is None or restante() > MARGEM_DO_RECALCULO_MS,
                                           _so_copiadas(argumentos))

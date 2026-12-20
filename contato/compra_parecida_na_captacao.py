@@ -65,6 +65,10 @@ TABELA_PEQUENA = 100_000                   # abaixo disto a contagem de linhas �
 GRUPOS = ("minas", "brasil", "federal")
 PADRAO_DA_CHAVE = re.compile(r"^([0-9A-Z]{14})-([12])-(\d+)/(\d{4})$")
 EXPRESSAO = "to_tsvector('portuguese', normaliza_busca(objeto))"   # a mesma do índice idx_publicacao_palavras_do_objeto (migração 0028)
+# O comentário que a última declaração da migração 0029 grava na tabela palavras_da_publicacao, depois de conferir que ela cobre toda a
+# publicacao e de os dois índices ficarem válidos. Com outro comentário (preenchimento pela metade, índice faltando) ou sem a tabela, a
+# busca lê a publicacao pelo índice da 0028, o caminho de antes, com o mesmo resultado e mais devagar.
+PALAVRAS_PRONTAS = "preenchida e conferida pela migração 0029, com os índices: pronta para a busca"
 
 
 _DE = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüçABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -282,6 +286,21 @@ def _combinacoes_do_menor_tamanho(pesadas: list[tuple[str, float]], falta: float
     return [list(c) for c in itertools.combinations([p for p, _ in pesadas], k)]
 
 
+def _palavras_guardadas_prontas(con: db.Conexao) -> bool:
+    """Se a tabela da 0029 terminou de ser preenchida e conferida (o comentário final dela). Uma leitura do catálogo, sem tocar em linha."""
+    linha = con.execute("SELECT obj_description(to_regclass('palavras_da_publicacao'), 'pg_class') = %s AS pronta",
+                        (PALAVRAS_PRONTAS,)).fetchone()
+    return bool(linha["pronta"])
+
+
+def _tsquery_dos_conjuntos(conjuntos: list[list[str]]) -> str:
+    return " | ".join("(" + " & ".join(_aspas(p) for p in c) + ")" for c in conjuntos)
+
+
+def _tsquery_ou(palavras: list[str]) -> str:
+    return " | ".join(_aspas(p) for p in palavras)
+
+
 def _aspas(palavra: str) -> str:
     return "'" + palavra.replace("'", "''").replace("\\", "\\\\") + "'"
 
@@ -334,6 +353,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
     formas_do_pedido = leitura.formas_do_pedido(con, objeto)
     t_montagem = time.perf_counter()
+    prontas = _palavras_guardadas_prontas(con)
     n = _numero_de_linhas(con)
     df = _frequencias(con, sorted(pedido), n, prazo)
     peso = {p: math.log((n + 1) / (df.get(p, 0) + 0.5)) for p in pedido}
@@ -349,17 +369,28 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     # a data, e a tabela gravada na ordem da data deixa a leitura da mais nova para a mais velha andar em sequência. Só as 6.001 mais novas
     # vão à publicacao buscar o resto, pela chave, e o filtro da busca (não cancelada, município, federal ou Tribunal de Minas) é conferido
     # de novo nela.
+    # Sem o sinal da 0029 (tabela pela metade ou sem índice), as candidatas saem da publicacao pelo índice da 0028, a consulta de antes da
+    # tabela ao lado: as mesmas linhas, na mesma ordem, mais devagar. A resposta diz qual dos dois caminhos rodou (palavras_guardadas).
     with _so_pelo_indice(con, prazo):
-        linhas = [] if not pedacos else con.execute(
-            "SELECT p.fonte, p.etapa, p.chave_origem, p.chave_compra, p.cnpj_orgao, p.orgao, p.municipio, p.uf, p.esfera, p.objeto, "
-            "p.valor_estimado, p.valor_final, p.publicada_em, p.assinada_em, p.situacao "
-            "FROM (SELECT s.fonte, s.chave_origem, s.data FROM palavras_da_publicacao s "
-            f"WHERE s.vetor IS NOT NULL AND ({' OR '.join(['s.vetor @@ %s::tsquery'] * len(pedacos))}) AND s.data >= %s AND s.data < %s "
-            "ORDER BY s.data DESC, s.chave_origem LIMIT %s) AS c "
-            "JOIN publicacao p ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem "
-            "WHERE p.cancelada = 0 AND (p.esfera IN ('M', 'F') OR p.fonte = 'tce_mg') "
-            "ORDER BY c.data DESC, c.chave_origem",
-            (*pedacos, de, ate, MAXIMO_DE_CANDIDATAS + 1)).fetchall()
+        if pedacos and not prontas:
+            linhas = con.execute(
+                "SELECT fonte, etapa, chave_origem, chave_compra, cnpj_orgao, orgao, municipio, uf, esfera, objeto, valor_estimado, "
+                "valor_final, publicada_em, assinada_em, situacao "
+                f"FROM publicacao WHERE {EXPRESSAO} @@ %s::tsquery AND cancelada = 0 AND (esfera IN ('M', 'F') OR fonte = 'tce_mg') "
+                "AND coalesce(publicada_em, assinada_em) >= %s AND coalesce(publicada_em, assinada_em) < %s "
+                "ORDER BY coalesce(publicada_em, assinada_em) DESC, chave_origem LIMIT %s",
+                (_tsquery_dos_conjuntos(conjuntos) if conjuntos else _tsquery_ou(decisivas), de, ate, MAXIMO_DE_CANDIDATAS + 1)).fetchall()
+        else:
+            linhas = [] if not pedacos else con.execute(
+                "SELECT p.fonte, p.etapa, p.chave_origem, p.chave_compra, p.cnpj_orgao, p.orgao, p.municipio, p.uf, p.esfera, p.objeto, "
+                "p.valor_estimado, p.valor_final, p.publicada_em, p.assinada_em, p.situacao "
+                "FROM (SELECT s.fonte, s.chave_origem, s.data FROM palavras_da_publicacao s "
+                f"WHERE s.vetor IS NOT NULL AND ({' OR '.join(['s.vetor @@ %s::tsquery'] * len(pedacos))}) AND s.data >= %s AND s.data < %s "
+                "ORDER BY s.data DESC, s.chave_origem LIMIT %s) AS c "
+                "JOIN publicacao p ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem "
+                "WHERE p.cancelada = 0 AND (p.esfera IN ('M', 'F') OR p.fonte = 'tce_mg') "
+                "ORDER BY c.data DESC, c.chave_origem",
+                (*pedacos, de, ate, MAXIMO_DE_CANDIDATAS + 1)).fetchall()
     t_consulta = time.perf_counter()
     cortada = len(linhas) > MAXIMO_DE_CANDIDATAS
     por_compra: dict[tuple[str, str], dict[str, Any]] = {}
@@ -409,6 +440,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         "objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
         "palavras_do_pedido": {p: round(peso[p], leitura.CASAS) for p in sorted(pedido, key=lambda p: -peso[p])},
         "palavras_que_decidem": decisivas, "linhas_na_tabela": n, "candidatas_lidas": lidas, "candidatas_cortadas": cortada,
+        "palavras_guardadas": prontas,
         "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": ms(t_montagem, t_consulta),
                       "radicais_e_formas": ms(t_consulta, t_radicais), "nota_de_parecenca": ms(t_radicais, fim), "total": ms(inicio, fim)}}
 

@@ -286,7 +286,8 @@ def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
     recria (a destino, na 0002) conta uma vez só, e a tabela ou a visão que uma migração mais nova apaga (a compra, na
     0011, e as 10 tabelas vazias com a visão gargalo, na 0012) sai. A tabela que uma migração mais nova renomeia (as
-    cinco da 0014) conta pelo nome novo."""
+    cinco da 0014) conta pelo nome novo. A tabela de trabalho que a própria migração cria e apaga no fim (a cópia ordenada da 0029)
+    não conta."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
@@ -297,7 +298,9 @@ def esperado() -> tuple[list[str], list[str]]:
         visoes = [nome for nome in visoes if nome not in visoes_apagadas]
         renomeadas = dict(_PADRAO_RENOMEIA.findall(sql))
         tabelas = [renomeadas.get(nome, nome) for nome in tabelas]
-        tabelas += _PADRAO_TABELA.findall(sql)
+        criadas = {m.group(1): m.start() for m in _PADRAO_TABELA.finditer(sql)}
+        de_trabalho = {m.group(1) for m in _PADRAO_APAGA.finditer(sql) if m.group(1) in criadas and m.start() > criadas[m.group(1)]}
+        tabelas += [nome for nome in _PADRAO_TABELA.findall(sql) if nome not in de_trabalho]
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))
 

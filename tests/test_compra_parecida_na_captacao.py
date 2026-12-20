@@ -289,7 +289,7 @@ def test_o_preenchimento_da_0029_grava_na_ordem_da_data_e_a_rodada_que_caiu_reto
         _publicacao(con, f"k{n:03d}", f"Aquisição de pneus lote {n % 7} e câmaras", data=dia, esfera="ME"[n % 2], cancelada=int(n % 11 == 0))
     assert db.migrar(con, db.PASTA_MIGRACOES) == [29]
     assert con.execute("SELECT obj_description('palavras_da_publicacao'::regclass, 'pg_class') AS c").fetchone()["c"] == \
-        "preenchida pela migração 0029"
+        parecida.PALAVRAS_PRONTAS
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
     na_ordem_do_disco = [linha["data"] for linha in con.execute(
         "SELECT data FROM palavras_da_publicacao WHERE data IS NOT NULL ORDER BY ctid").fetchall()]
@@ -302,7 +302,7 @@ def test_o_preenchimento_da_0029_grava_na_ordem_da_data_e_a_rodada_que_caiu_reto
     # A rodada que caiu no meio do passo 2: a cópia de trabalho existe, o comentário ainda não, metade das linhas falta, e uma linha foi
     # refeita pelo gatilho depois da cópia (o objeto mudou). A rodada seguinte completa pela cópia e fica com a versão do gatilho.
     con.execute("COMMENT ON TABLE palavras_da_publicacao IS NULL")
-    con.execute("CREATE UNLOGGED TABLE palavras_da_publicacao_ordenada AS SELECT fonte, chave_origem, data, vetor FROM palavras_da_publicacao "
+    con.execute("CREATE TABLE palavras_da_publicacao_ordenada AS SELECT fonte, chave_origem, data, vetor FROM palavras_da_publicacao "
                 "ORDER BY data NULLS FIRST, fonte, chave_origem")
     con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem > 'k150'")
     con.execute("UPDATE publicacao SET objeto = 'Recapagem de pneus' WHERE chave_origem = 'k002'")
@@ -408,3 +408,127 @@ def test_as_voltas_da_0029_e_da_0028_tiram_o_que_as_duas_criaram(con):
                        "AND pronamespace = current_schema()::regnamespace").fetchone()["n"] == 0
     _publicacao(con, "a", "Limpeza de piscinas")   # a publicacao segue gravando sem os gatilhos
     assert con.execute("SELECT count(*) AS n FROM publicacao").fetchone()["n"] == 1
+
+
+def _ate_a(pasta, ultima):
+    import shutil
+    pasta.mkdir()
+    for arquivo in db.PASTA_MIGRACOES.glob("*.sql"):
+        if int(arquivo.name[:4]) <= ultima:
+            shutil.copy(arquivo, pasta / arquivo.name)
+    return pasta
+
+
+def test_a_0029_confere_a_cobertura_e_para_sem_gravar_a_versao_quando_a_copia_de_trabalho_esvaziou(banco_url, tmp_path):
+    """O banco que reinicia entre duas rodadas esvaziava a cópia de trabalho sem diário (UNLOGGED), e a rodada seguinte gravava o
+    comentário e a versão 29 com a tabela das palavras sem as linhas antigas. Agora a cópia tem diário, e a migração confere que toda
+    linha da publicacao tem a sua linha na tabela das palavras antes do comentário. Faltando, ela para com o número das que faltam, sem
+    a versão e sem o sinal da busca, e apaga a cópia, para a rodada seguinte refazer tudo."""
+    import psycopg
+    con = db.conectar("venda", banco_url, pasta_migracoes=_ate_a(tmp_path / "ate_a_28", 28))
+    for n in range(200):
+        _publicacao(con, f"k{n:03d}", f"Aquisição de pneus lote {n % 7}", data=f"2025-{n % 12 + 1:02d}-{n % 28 + 1:02d}")
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29]
+    assert parecida._palavras_guardadas_prontas(con) is True
+    assert "CREATE UNLOGGED" not in (db.PASTA_MIGRACOES / "0029_palavras_da_publicacao_guardadas_para_a_busca.sql").read_text()
+    # A rodada que caiu depois do passo 1, e o banco reiniciou: a cópia existe e está vazia, a tabela das palavras tem só metade das
+    # linhas antigas, e nem o comentário nem a versão foram gravados.
+    con.execute("COMMENT ON TABLE palavras_da_publicacao IS NULL")
+    con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem >= 'k100'")
+    con.execute("CREATE TABLE palavras_da_publicacao_ordenada AS SELECT fonte, chave_origem, data, vetor FROM palavras_da_publicacao WHERE false")
+    con.execute("DELETE FROM schema_version WHERE versao = 29")
+    with pytest.raises(psycopg.errors.RaiseException, match="faltam 100 linhas da publicacao"):
+        db.migrar(con, db.PASTA_MIGRACOES)
+    assert db.versao_atual(con) == 28
+    assert con.execute("SELECT obj_description('palavras_da_publicacao'::regclass, 'pg_class') AS c").fetchone()["c"] is None
+    assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
+    assert parecida._palavras_guardadas_prontas(con) is False
+    # A rodada seguinte refaz a cópia e completa a tabela.
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29]
+    faltam = con.execute("SELECT count(*) AS n FROM publicacao p LEFT JOIN palavras_da_publicacao s USING (fonte, chave_origem) "
+                         "WHERE s.fonte IS NULL").fetchone()["n"]
+    assert faltam == 0 and parecida._palavras_guardadas_prontas(con) is True
+    con.close()
+
+
+def test_sem_o_sinal_da_0029_a_busca_le_a_publicacao_pelo_indice_da_0028_com_o_mesmo_resultado(con):
+    objetos = ["Limpeza e manutenção de piscina", "Manutenção de piscina pública", "Limpeza de caixa d'água",
+               "Aquisição de cloro para piscina", "Serviço de limpeza urbana", "Reforma da piscina municipal"]
+    for n in range(36):
+        _publicacao(con, f"{n:014d}-1-{n:06d}/2026", objetos[n % 6] + f" lote {n}", data=f"2025-{n % 12 + 1:02d}-{n % 27 + 1:02d}",
+                    esfera="MF"[n % 2])
+    con.execute("ANALYZE publicacao")
+    sem_tempo = lambda r: {k: v for k, v in r.items() if k not in ("tempos_ms", "palavras_guardadas")}  # noqa: E731
+    nova = parecida.buscar(con, objeto="limpeza e manutenção de piscina", limite=20)
+    assert nova["palavras_guardadas"] is True and len(nova["compras"]) >= 6
+    # O preenchimento terminou, mas os índices ainda não (o comentário do meio da migração): o caminho de antes.
+    con.execute("COMMENT ON TABLE palavras_da_publicacao IS 'preenchida e conferida pela migração 0029'")
+    antiga = parecida.buscar(con, objeto="limpeza e manutenção de piscina", limite=20)
+    assert antiga["palavras_guardadas"] is False and sem_tempo(antiga) == sem_tempo(nova)
+    # A tabela pela metade, sem o comentário: a busca não lê dela, e o resultado continua inteiro.
+    con.execute("COMMENT ON TABLE palavras_da_publicacao IS NULL")
+    con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem LIKE '%1/2026'")
+    pela_metade = parecida.buscar(con, objeto="limpeza e manutenção de piscina", limite=20)
+    assert pela_metade["palavras_guardadas"] is False and sem_tempo(pela_metade) == sem_tempo(nova)
+    # Sem a tabela (antes da 0029, ou depois da volta dela): o mesmo caminho de antes.
+    con.execute("DROP TABLE palavras_da_publicacao CASCADE")
+    assert parecida._palavras_guardadas_prontas(con) is False
+    sem_tabela = parecida.buscar(con, objeto="limpeza e manutenção de piscina", limite=20)
+    assert sem_tabela["palavras_guardadas"] is False and sem_tempo(sem_tabela) == sem_tempo(nova)
+
+
+def test_o_preenchimento_da_0029_aguenta_gravacao_ao_mesmo_tempo_sem_impasse(banco_url, tmp_path):
+    """O cenário em que a conferência derrubou a migração: transações que refazem 40 linhas antigas cada uma, sorteadas na tabela
+    inteira e em ordem qualquer, durante o preenchimento. Sem a trava por lote, a migração caía com DeadlockDetected e a gravação perdia
+    transações. Com ela, nenhuma das duas cai, e a tabela sai igual à conta refeita."""
+    import threading
+
+    import psycopg
+    con = db.conectar("venda", banco_url, pasta_migracoes=_ate_a(tmp_path / "ate_a_28", 28))
+    _publicacao(con, "modelo", "Aquisição de pneus e câmaras de ar")
+    con.execute(
+        "INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, uf, municipio, objeto, valor_estimado, valor_final, "
+        "cancelada, publicada_em, chave_compra, situacao, lido_em, atualizado_em) "
+        "SELECT fonte, 'k' || lpad(g::text, 6, '0'), etapa, cnpj_orgao, orgao, esfera, uf, municipio, objeto || ' lote ' || (g % 97), "
+        "valor_estimado, valor_final, cancelada, to_char(date '2022-01-01' + (g % 1700), 'YYYY-MM-DD') || 'T10:00:00-03:00', "
+        "chave_compra, situacao, lido_em, atualizado_em FROM publicacao, generate_series(1, 120000) g WHERE chave_origem = 'modelo'")
+    con.execute("ANALYZE publicacao")
+    chaves = [linha["chave_origem"] for linha in con.execute(
+        "SELECT chave_origem FROM publicacao WHERE chave_origem <> 'modelo' ORDER BY publicada_em, chave_origem").fetchall()]
+    parar, contas = threading.Event(), {"feitas": 0, "impasses": 0, "outros": []}
+
+    def grava():
+        gravador = db.conectar("venda", banco_url, migrar_ao_abrir=False)
+        sorteio = random.Random(40)
+        while not parar.is_set():
+            try:
+                gravador.execute("BEGIN")
+                for chave in sorteio.sample(chaves, 40):
+                    gravador.execute("UPDATE publicacao SET objeto = objeto || ' x' WHERE fonte = 'pncp' AND chave_origem = %s", (chave,))
+                gravador.execute("COMMIT")
+                contas["feitas"] += 1
+            except psycopg.errors.DeadlockDetected:
+                gravador.execute("ROLLBACK")
+                contas["impasses"] += 1
+            except Exception as erro:  # noqa: BLE001
+                contas["outros"].append(repr(erro))
+                break
+        gravador.close()
+
+    gravadores = [threading.Thread(target=grava) for _ in range(2)]
+    for gravador in gravadores:
+        gravador.start()
+    try:
+        assert db.migrar(con, db.PASTA_MIGRACOES) == [29]
+    finally:
+        parar.set()
+        for gravador in gravadores:
+            gravador.join(timeout=30)
+    assert contas["outros"] == [] and contas["impasses"] == 0 and contas["feitas"] >= 10
+    diferentes = ("SELECT count(*) AS n FROM publicacao p LEFT JOIN palavras_da_publicacao s USING (fonte, chave_origem) "
+                  "WHERE s.fonte IS NULL OR s.vetor IS DISTINCT FROM CASE WHEN p.cancelada = 0 AND p.esfera IN ('M', 'F') "
+                  "THEN strip(to_tsvector('portuguese', normaliza_busca(p.objeto))) END")
+    assert con.execute(diferentes).fetchone()["n"] == 0
+    assert parecida._palavras_guardadas_prontas(con) is True
+    con.close()
+
