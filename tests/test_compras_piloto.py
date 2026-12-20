@@ -119,6 +119,15 @@ def test_a_migracao_grava_a_lista_de_exigencias_e_a_segunda_vez_nao_muda_nada(pi
     assert segunda == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
 
 
+def test_a_migracao_grava_tambem_as_exigencias_das_decisoes_sem_mexer_nas_444_da_lei(piloto):
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]
+    assert primeira["exigencias"]["exigencias"] == 444
+    assert primeira["exigencias_das_decisoes"] == {"exigencias": 207, "novas": 207, "mudadas": 0, "retiradas": 0}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]
+    assert segunda["exigencias"] == {"exigencias": 444, "novas": 0, "mudadas": 0, "retiradas": 0}
+    assert segunda["exigencias_das_decisoes"] == {"exigencias": 207, "novas": 0, "mudadas": 0, "retiradas": 0}
+
+
 def test_a_resposta_da_migracao_nao_traz_senha_nem_endereco(piloto):
     texto = str(compras_migracao.handler({"op": "migrar"}))
     assert SENHA_DE_TESTE not in texto and "postgresql://" not in texto and "127.0.0.1" not in texto
