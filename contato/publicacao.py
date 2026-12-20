@@ -34,7 +34,7 @@ CAMPOS_TEXTO = ("cnpj_orgao", "orgao", "esfera", "poder", "unidade_codigo", "uni
                 "plataforma", "link_origem", "documento_url",
                 # as três da migração 0007, que o contrato do PNCP enche e a compra deixa nulas
                 "chave_compra", "link_fonte", "tipo",
-                # as duas da migração 0028, que só a compra do PNCP enche (o número do órgão e a hora da atualização no portal)
+                # as duas da migração 0030, que só a compra do PNCP enche (o número do órgão e a hora da atualização no portal)
                 "numero_da_compra", "atualizada_no_portal_em")
 CAMPOS_VALOR = ("valor_estimado", "valor_final")
 CAMPOS_MARCA = ("registro_preco", "permite_adesao", "cancelada")  # 0 ou 1, e a cancelada sem valor vale 0

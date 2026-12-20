@@ -279,7 +279,7 @@ def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim
     return resposta
 
 
-# O número que o órgão deu à compra e a hora de atualização no portal: a lista da captação só os guarda desde a migração 0028 dela.
+# O número que o órgão deu à compra e a hora de atualização no portal: a lista da captação só os guarda desde a migração 0030 dela.
 # Quando a captação manda um dos dois vazio, a gravação mantém o que o piloto já tinha (a cópia nunca apaga dado).
 CAMPOS_QUE_A_CAPTACAO_PODE_NAO_TER = ("numero_da_compra", "atualizada_no_portal_em")
 

@@ -14,12 +14,12 @@ O que acontece:
    que são de órgão fora da lista. Se passar de TEMPO_MAXIMO_S, falha sem gravar nada, e a noite seguinte tenta de novo.
 2- põe cada compra no formato da tabela compra_publicada_do_orgao do piloto (linha_do_piloto): as mesmas 22 colunas que o leitor
    do portal gravava. O ano da compra sai do fim do número de controle, o endereço da compra no portal sai do mesmo número, e o
-   número que o órgão deu e a hora de atualização no portal vêm das colunas novas da migração 0028 da captação.
+   número que o órgão deu e a hora de atualização no portal vêm das colunas novas da migração 0030 da captação.
 3- manda as compras e as de órgão de fora à operação compras_do_cliente.gravar do banco do piloto, que grava só o que mudou, sem
    apagar nada, e na mesma noite pede à operação orgaos_do_cliente.classificar para pôr em dúvida o órgão novo que apareceu.
 Saída: as contagens da rodada. A segunda rodada seguida, sem mudança na captação, grava 0 compras.
 
-A compra que a captação ainda não tem com o número ou com a hora de atualização (as que foram lidas antes da migração 0028) chega
+A compra que a captação ainda não tem com o número ou com a hora de atualização (as que foram lidas antes da migração 0030) chega
 com esses dois campos vazios, e a gravação mantém o valor que o piloto já tinha. O que não existia no piloto entra vazio e fica
 assim até o portal atualizar a compra e o leitor da captação a ler de novo.
 

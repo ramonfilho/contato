@@ -1,6 +1,6 @@
 """As compras do piloto de Contagem vêm da lista da captação, na cópia noturna das 03:00 (item 0.1.14, 20/12/2026).
 
-Dois bancos de teste: o da captação (instância venda, tabela comum publicacao, com a migração 0028) e o do piloto (instância compras,
+Dois bancos de teste: o da captação (instância venda, tabela comum publicacao, com a migração 0030) e o do piloto (instância compras,
 todas as migrações). As compras são as 50 pregões eletrônicos de Contagem gravados de verdade em 18/12/2026
 (tests/fixtures/portal_orgao/). A prova central é a igualdade: a mesma compra, lida pelo leitor do portal e gravada pela página dele,
 tem de ficar igual, coluna por coluna, à que a captação guardou e a cópia trouxe."""

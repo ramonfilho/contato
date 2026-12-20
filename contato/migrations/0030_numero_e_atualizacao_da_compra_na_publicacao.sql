@@ -1,4 +1,4 @@
--- Migração 0028 (20/12/2026, provisória: o pacote do índice de palavras também usa 0028, e quem fundir depois renumera): a
+-- Migração 0030 (20/12/2026, provisória: o pacote do índice de palavras também usa 0030, e quem fundir depois renumera): a
 -- compra do portal federal ganha, na tabela comum, o número que o órgão deu a ela e a hora em que o portal a atualizou.
 --
 -- Palavras do Ramon, 20/12/2026, 14:54:13: "Mas pq precisamos de algo separado por contagem? Se leu Brasil, contagem tá ali
