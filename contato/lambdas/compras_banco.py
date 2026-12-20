@@ -71,12 +71,15 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
    o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
-13- os quatro dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
+13- os cinco dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
    devolve os CNPJs que a leitura das compras, a dos planos e a cópia dos contratos usam. classificar recebe ciclo (AAAA-MM-DD) e, se quiser, cidade, olha
    as compras de órgão fora da lista que a leitura guardou e põe todo órgão novo em dúvida, sem incluir ninguém (Ramon, 19/12/2026: "órgão novo fica em dúvida e o vetor
    fica pra depois"), com a pista de dinheiro da prefeitura na prova quando o banco tem uma. duvidas
    (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
-   situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida. compras_do_orgao.gravar_pagina aceita
+   situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida.
+   pendentes_de_confirmacao (sem argumento, 20/12/2026, migração 0029) só lê e devolve cada órgão cuja classificação espera a confirmação
+   do setor no dia da implantação (Decisão 29 do Ramon: "sai, e fica em lista pendente."), com a situação de hoje, o motivo, a pendência
+   e quantas compras o banco guarda dele. compras_do_orgao.gravar_pagina aceita
    também de_fora: as compras da página que são de órgão fora da lista.
 16- as quatro da carga do catálogo federal em lotes (19/12/2026, migração 0017, contato/catalogo_federal_em_lotes.py), que a função carga-mapa-compras-catalogo
    chama toda semana. catalogo.abrir recebe tipo, arquivo, dia e, se quiser, fonte_etag e fonte_modificada_em: devolve carga_id, lotes_gravados (a retomada) e
@@ -163,6 +166,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
+             "orgaos_do_cliente.pendentes_de_confirmacao",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
@@ -519,6 +523,10 @@ def orgaos_do_cliente_executar(con: db.Conexao, op: str, argumentos: dict) -> di
                 raise EventoInvalido("orgaos_do_cliente.duvidas recebe so o campo limite, opcional")
             limite = _inteiro(argumentos, "limite", 1) if "limite" in argumentos else orgaos_do_cliente.LIMITE_DA_LISTA_DE_DUVIDAS
             return orgaos_do_cliente.duvidas(con, min(limite, orgaos_do_cliente.LIMITE_DA_LISTA_DE_DUVIDAS))
+        if op == "orgaos_do_cliente.pendentes_de_confirmacao":
+            _sem_argumentos(op, argumentos)
+            with leitura_do_piloto.transacao_so_leitura(con):
+                return orgaos_do_cliente.pendentes_de_confirmacao(con)
         if set(argumentos) - {"cnpj", "situacao", "motivo", "dia", "nome", "prova"} or not {"cnpj", "situacao", "motivo", "dia"} <= set(argumentos):
             raise EventoInvalido("orgaos_do_cliente.decidir recebe cnpj, situacao, motivo e dia, e nome se quiser")
         return orgaos_do_cliente.decidir(con, _texto(argumentos, "cnpj"), _texto(argumentos, "situacao"), _texto(argumentos, "motivo"),
