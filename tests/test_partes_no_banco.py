@@ -110,7 +110,7 @@ def test_usuario_fora_do_cadastro_e_recusado(con):
 
 @pytest.mark.parametrize("documentos", [
     [_doc(9)],                                                                                  # documento que não está no banco
-    [_doc(1, partes=[_parte(tipo="contrato")])],                                                # tipo fora da lista
+    [_doc(1, partes=[_parte(tipo="banana")])],                                                  # tipo fora da lista
     [_doc(1, partes=[_parte(ini=5, fim=2)])],                                                   # página final antes da inicial
     [_doc(1, partes=[_parte(separacao="duvidosa")])],                                           # duvidosa sem motivo
     [_doc(1, partes=[_parte(separacao="talvez")])],

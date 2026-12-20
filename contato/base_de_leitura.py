@@ -4,7 +4,7 @@ Para que serve: antes de escrever o estudo técnico (passo 3), o termo de refer�
 a IA da redação lê os trechos dos documentos das compras parecidas que Contagem já fez. Esta é a operação que escolhe esses trechos e diz
 quando Contagem não tem compra parecida (o único caso em que outro município pode ser buscado, numa etapa que ainda não existe).
 O que consome: compra_publicada_do_orgao (o objeto de cada compra), documento_da_compra (com a esfera do órgão, migração 0024),
-parte_do_documento_da_compra (as partes de cada documento, migração 0017), texto_do_documento_da_compra (o texto inteiro de cada
+parte_do_documento_da_compra (as partes de cada documento, migração 0022), texto_do_documento_da_compra (o texto inteiro de cada
 documento, migração 0013, só para o peso das palavras) e orgao_do_cliente (a lista de órgãos do cliente).
 Quem usa: a redação dos passos 3, 5 e 8, pela operação base_de_leitura.buscar da função do banco (contato/lambdas/compras_banco.py).
 Como se prova: tests/test_base_de_leitura.py, e a prova com objetos reais em scripts/prova_da_base_de_leitura.py, com os gabaritos escritos
@@ -64,9 +64,9 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db
-from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
+from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
-TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)   # passo 3, passo 5 e passo 8 do fluxo da compra
+TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
 # Calibrado em 19/12/2026 com as 33 compras reais rotuladas antes (20 com parecida em Contagem, 13 sem), cada uma no texto do portal e
 # numa paráfrase de servidor (scripts/gabarito_do_sinal_da_base_de_leitura.py), sobre as partes da regra 3 da separação: com o peso
 # pelos documentos, o limiar 0,331 acerta 50 dos 66 pedidos (12 com parecida ficam abaixo e 4 sem parecida ficam acima). O peso pelos
@@ -202,7 +202,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
     linhas = con.execute(
         "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
-        "e.esfera, e.esferas, coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
+        "c.origem, c.municipio, c.uf, e.esfera, e.esferas, coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
         "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
         "      WHERE EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = d.chave_compra "
@@ -256,7 +256,8 @@ def _resumo_das_partes(con: db.Conexao, chaves: list[str], tipo: str) -> dict[st
 
 def _origem(compra: dict[str, Any], parte: dict[str, Any], pagina: int | None) -> dict[str, Any]:
     return {"chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
-            "esfera": parte["esfera"], "sequencial_documento": parte["sequencial_documento"], "ordem_da_parte": parte["ordem"],
+            "esfera": parte["esfera"], "origem": compra["origem"], "municipio": compra["municipio"], "uf": compra["uf"],
+            "sequencial_documento": parte["sequencial_documento"], "ordem_da_parte": parte["ordem"],
             "pagina": pagina}
 
 
@@ -304,7 +305,8 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
             repete = {"chave_compra": dona["chave_compra"], "numero_da_compra": _numero(dona), "orgao": dona["orgao"]}
         compras_da_resposta.append({
             "chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
-            "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "objeto": compra["objeto"],
+            "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "origem": compra["origem"],
+            "municipio": compra["municipio"], "uf": compra["uf"], "objeto": compra["objeto"],
             "semelhanca": round(compra["semelhanca"], CASAS), "tem_documento_do_tipo": bool(partes), "partes_do_tipo": len(partes),
             **resumo.get(compra["chave_compra"], {"tipos_seguros": [], "partes_duvidosas_do_tipo": 0, "partes_fora_por_duvida": 0}),
             "mesmo_texto_em": [], "repete_o_texto_de": repete})
