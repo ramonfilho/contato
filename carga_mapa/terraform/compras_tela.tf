@@ -56,6 +56,14 @@ data "aws_iam_policy_document" "compras_tela" {
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}"]
   }
+
+  # O anexo da cotação (contato/anexo_da_cotacao.py): a tela grava, lê e apaga arquivo só na pasta anexos-da-cotacao/ do bucket de dados.
+  # Nenhuma outra pasta, e nenhuma listagem. Quem vê o processo é quem lê o anexo, e essa conferência é do banco, antes de cada leitura.
+  statement {
+    sid       = "AnexosDaCotacao"
+    actions   = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/anexos-da-cotacao/*"]
+  }
 }
 
 resource "aws_iam_role" "compras_tela" {
@@ -93,6 +101,7 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_REPASSE      = sensitive(var.tela_segredo_do_repasse)
       CONTATO_TELA_BASE         = var.tela_caminho_base
       CONTATO_TELA_FUNCAO_BANCO = local.nome_compras_banco_da_tela
+      CONTATO_TELA_ANEXOS_BALDE = aws_s3_bucket.dados.bucket
     }
   }
 

@@ -459,6 +459,10 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _processos(evento, fonte, usuario_id, sessao, base, metodo)
     if rota == "/usuarios" and metodo in ("GET", "POST"):
         return _usuarios(evento, fonte, usuario_id, sessao, base, metodo)
+    if rota == "/anexos" or rota.startswith("/anexos/"):  # o anexo da cotação mora em módulo próprio, e só carrega quando alguém o usa
+        from contato import anexo_da_cotacao
+
+        return anexo_da_cotacao.tratar(evento, fonte, segredo, base, rota, metodo, usuario_id, sessao)
     if metodo != "GET":
         return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
     partes = rota.strip("/").split("/") if rota != "/" else []
