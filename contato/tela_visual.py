@@ -9,14 +9,18 @@ Saída: texto HTML. Tudo o que vem de fora passa por `_e`.
 from __future__ import annotations
 
 import datetime as dt_
+import functools
+import hashlib
 import html
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from contato import tela_exemplo as ex
 
 VERSAO_ESTATICA = "1"
+PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 # O Plano anual saiu do menu e da página inicial em 20/12/2026 (Ramon: "o plano anual não foi uma feature que conversamos nem ser
 # importante?"). O código dele continua inteiro. Para voltar, troque o dicionário abaixo por {"plano-anual": "Plano anual"}: o cartão
 # da página inicial, o item do menu e a rota /plano-anual voltam juntos.
@@ -70,8 +74,18 @@ def numero_br(n: int) -> str:
     return f"{n:,}".replace(",", ".")
 
 
+@functools.cache
+def _resumo_do_arquivo(nome: str) -> str:
+    """Oito caracteres do SHA-256 do arquivo estático. Muda quando o arquivo muda, e por isso o endereço com ?v= pode ficar um ano no
+    navegador (tela_do_piloto._estatico). Arquivo que não existe cai na versão fixa."""
+    try:
+        return hashlib.sha256((PASTA_ESTATICA / nome).read_bytes()).hexdigest()[:8]
+    except OSError:
+        return VERSAO_ESTATICA
+
+
 def estatico(base: str, nome: str) -> str:
-    return f"{_e(base)}/static/{nome}?v={VERSAO_ESTATICA}"
+    return f"{_e(base)}/static/{nome}?v={_resumo_do_arquivo(nome)}"
 
 
 def consulta(parametros: dict, **troca) -> str:
@@ -128,7 +142,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
             '<span class="sr-only">Menu</span></button>\n'
-            f'<a class="logo" href="{_e(base)}/"><img src="{_e(base)}/static/logo-branca-bring.svg" alt="Bring Data" width="79" height="26"></a>\n'
+            f'<a class="logo" href="{_e(base)}/"><img src="{estatico(base, "logo-branca-bring.svg")}" alt="Bring Data" width="79" height="26"></a>\n'
             f'<span class="orgao">{_e(c["prefeitura"]["nome"])}</span>\n'
             f'<form class="busca-geral" role="search" method="get" action="{_e(base)}/busca">'
             f'<label class="sr-only" for="busca-geral">Buscar em tudo que você pode ver</label>'
@@ -153,7 +167,7 @@ def pagina_de_entrada(base: str, aviso: str | None = None) -> str:
     return (cabecalho_da_pagina("Entrar", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
             '<main id="conteudo" class="cartao-entrada">\n'
-            f'<img class="logo-entrada" src="{_e(base)}/static/logo-azul-escura-bring.svg" alt="Bring Data" width="133" height="44">\n'
+            f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
             f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar">\n'
             '<div class="br-input"><label for="email">E-mail</label>'
             '<input id="email" name="email" type="email" autocomplete="username" required></div>\n'
@@ -167,7 +181,7 @@ def pagina_esqueci(base: str) -> str:
     return (cabecalho_da_pagina("Esqueci a senha", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
             '<main id="conteudo" class="cartao-entrada">\n'
-            f'<img class="logo-entrada" src="{_e(base)}/static/logo-azul-escura-bring.svg" alt="Bring Data" width="133" height="44">\n'
+            f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
             '<h1>Esqueci a senha</h1>\n<p>A senha é trocada pela equipe da Bring Data que acompanha o piloto. '
             'Peça a troca a quem cadastrou o seu acesso.</p>\n'
             f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n</main>\n</body>\n</html>\n')

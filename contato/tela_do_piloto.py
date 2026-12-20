@@ -32,9 +32,11 @@ Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. 
 from __future__ import annotations
 
 import base64
+import copy
 import csv
 import hashlib
 import hmac
+import importlib
 import io
 import json
 import os
@@ -48,9 +50,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
-from contato import chamadas_de_ia, cotacao_dolar, nuvem
+from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+
+def __getattr__(nome: str) -> Any:
+    """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
+    leitura: a partida a frio da função não paga o psycopg que eles trazem."""
+    if nome in ("chamadas_de_ia", "cotacao_dolar"):
+        return importlib.import_module(f"contato.{nome}")
+    raise AttributeError(f"module {__name__!r} has no attribute {nome!r}")
+
 
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
@@ -77,6 +87,7 @@ ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
 LIMITE_DA_BUSCA = 25
 LINHAS_DO_PEDIDO = visual.LINHAS_DO_PEDIDO
+CASCATA_SEGUNDOS = 60  # quanto a cascata de um usuário fica em memória (a lista de secretarias não muda no meio de uma visita)
 FUSO_DO_BRASIL = timezone(timedelta(hours=-3))
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
@@ -86,16 +97,45 @@ class FonteIndisponivel(RuntimeError):
 
 
 class Fonte:
-    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco."""
+    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco.
+    Com `guardar_cascata_segundos` maior que zero, a cascata de cada usuário (a lista das secretarias, os sistemas) fica em memória
+    esse tempo, e o login já a traz junto (uma chamada ao banco em vez de duas). Quem grava algo que muda a cascata chama
+    `esquecer_cascata`."""
 
-    def __init__(self, chamar: Callable[[str, dict], Any]):
+    def __init__(self, chamar: Callable[[str, dict], Any], guardar_cascata_segundos: float = 0, relogio: Callable[[], float] = time.monotonic):
         self._chamar = chamar
+        self._guardar = guardar_cascata_segundos
+        self._relogio = relogio
+        self._cascatas: dict[int, tuple[float, dict]] = {}
 
     def entrar(self, email: str, chave: str) -> dict:
-        return self._chamar("acesso.entrar", {"email": email, "chave": chave})
+        if not self._guardar:
+            return self._chamar("acesso.entrar", {"email": email, "chave": chave})
+        try:
+            retorno = self._chamar("acesso.entrar", {"email": email, "chave": chave, "com_cascata": True})
+        except FonteIndisponivel as erro:
+            if "acesso.entrar recebe so" not in str(erro):
+                raise
+            return self._chamar("acesso.entrar", {"email": email, "chave": chave})  # função do banco antiga: recusou antes de rodar
+        if retorno.get("entrou") is True and isinstance(retorno.get("cascata"), dict):
+            self._cascatas[retorno["usuario"]["id"]] = (self._relogio() + self._guardar, retorno.pop("cascata"))
+        return retorno
 
     def cascata(self, usuario_id: int) -> dict:
-        return self._chamar("acesso.cascata", {"usuario_id": usuario_id})
+        guardada = self._cascatas.get(usuario_id)
+        if guardada is not None and guardada[0] > self._relogio():
+            return copy.deepcopy(guardada[1])
+        dados = self._chamar("acesso.cascata", {"usuario_id": usuario_id})
+        if self._guardar:
+            self._cascatas[usuario_id] = (self._relogio() + self._guardar, copy.deepcopy(dados))
+        return dados
+
+    def esquecer_cascata(self, usuario_id: int | None = None) -> None:
+        """Descarta a cascata guardada de um usuário (ou de todos), para a próxima página buscá-la de novo no banco."""
+        if usuario_id is None:
+            self._cascatas.clear()
+        else:
+            self._cascatas.pop(usuario_id, None)
 
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
@@ -140,7 +180,7 @@ class Fonte:
             self._chamar("cotacao_dolar.gravar", {"linhas": linhas})
 
 
-def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
+def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: float = CASCATA_SEGUNDOS) -> Fonte:
     def chamar(op: str, argumentos: dict) -> Any:
         try:
             dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api)
@@ -150,7 +190,17 @@ def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
             raise FonteIndisponivel(f"{op} recusado: {str(motivo)[:200]}")
         return dados.get("resultado")
-    return Fonte(chamar)
+    return Fonte(chamar, guardar_cascata_segundos)
+
+
+_FONTES: dict[str, Fonte] = {}
+
+
+def _fonte_do_container(funcao: str) -> Fonte:
+    """Uma Fonte só por função do banco enquanto o container da tela vive, para a cascata guardada valer no pedido seguinte."""
+    if funcao not in _FONTES:
+        _FONTES[funcao] = fonte_pela_lambda(funcao)
+    return _FONTES[funcao]
 
 
 def fonte_direta(con: Any) -> Fonte:
@@ -294,6 +344,8 @@ def _data(texto: str):
 
 def parametros_do_custo(consulta: dict[str, str]) -> dict:
     """Os filtros da URL do relatório de custo, já limpos. O que não é um dia, um passo, um tipo ou um modelo possível some."""
+    from contato import chamadas_de_ia
+
     de, ate = _data(consulta.get("de", "")), _data(consulta.get("ate", ""))
     passo, modelo = consulta.get("passo", ""), consulta.get("modelo", "")
     return {"de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "",
@@ -311,6 +363,8 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
     """As linhas do relatório com o custo em US$ e em R$ (quatro casas, porque uma chamada barata custa frações de centavo), o
     total e o custo por tipo. O reais de cada linha é a soma, dia a dia, do dólar do dia vezes a PTAX do dia (cotacao_dolar.py).
     O total é a SOMA das linhas já arredondadas, e por isso o que está no rodapé fecha com a tabela."""
+    from contato import chamadas_de_ia, cotacao_dolar
+
     em_reais = cotacao_dolar.reais_das_linhas(relatorio["por_linha_dia"], cotacoes)
     linhas = [{"passo": l["passo"], "documento": l["documento"], "tipo": l["tipo"], "modelo": l["modelo"], "chamadas": int(l["chamadas"]),
                "falharam": int(l["falharam"]), "usd": _quatro_casas(l["custo_usd"]),
@@ -327,6 +381,8 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
 
 def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoje: date | None = None) -> dict[str, dict]:
     """A PTAX de cada dia com chamada no relatório. Busca no Banco Central só o dia que ainda não está gravado, e grava o que achou."""
+    from contato import cotacao_dolar
+
     dias = [l["dia"] for l in relatorio["por_linha_dia"]]
     if not dias:
         return {}
@@ -351,13 +407,14 @@ def exportar_custo(linhas: list[dict], total: dict) -> str:
     return "\ufeff" + saida.getvalue()
 
 
-def _estatico(nome: str) -> dict:
+def _estatico(nome: str, versionado: bool = False) -> dict:
     tipo = ESTATICOS.get(nome)
     arquivo = PASTA_ESTATICA / nome
     if tipo is None or not arquivo.is_file():
         return _resposta(404, "", extra={"content-type": "text/plain; charset=utf-8"})
     dados = arquivo.read_bytes()
-    cabecalhos = {"content-type": tipo, "cache-control": "public, max-age=3600"}
+    # Com ?v=<resumo do arquivo> na URL (tela_visual.estatico) o conteúdo daquele endereço nunca muda, e o navegador não pergunta de novo.
+    cabecalhos = {"content-type": tipo, "cache-control": "public, max-age=31536000, immutable" if versionado else "public, max-age=3600"}
     if tipo.startswith(("font/", "image/")):
         return {"statusCode": 200, "headers": {**CABECALHOS, **cabecalhos}, "body": base64.b64encode(dados).decode(), "isBase64Encoded": True}
     return _resposta(200, dados.decode("utf-8"), extra=cabecalhos)
@@ -388,10 +445,10 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     usuario_id = usuario_da_sessao(segredo, sessao, agora)
 
     if rota.startswith("/static/"):
-        return _estatico(rota[len("/static/"):]) if metodo == "GET" else _resposta(405, "")
+        return _estatico(rota[len("/static/"):], "v" in _consulta(evento)) if metodo == "GET" else _resposta(405, "")
     if rota == "/entrar":
         if metodo == "GET":
-            return _resposta(200, visual.pagina_de_entrada(base))
+            return _resposta(200, visual.pagina_de_entrada(base), extra={"cache-control": "public, max-age=300"})  # sem dado de ninguém: o navegador reaproveita
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
         campos = _formulario(evento)
@@ -405,6 +462,8 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     if rota == "/sair":
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
+        if usuario_id is not None:
+            fonte.esquecer_cascata(usuario_id)
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
     if rota == "/pedido" and metodo in ("GET", "POST"):
         return _pedido(evento, fonte, usuario_id, sessao, base, metodo, segredo)
@@ -534,6 +593,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                "secretaria": valores["secretaria"] if valores["papel"] == "secretaria" else "",
                                                "senha": campos["senha"]})
     if retorno.get("criado") is True:
+        fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         return _redireciona(base, "/usuarios?criado=1")
     motivo = retorno.get("motivo")
     if motivo == "negado":
@@ -654,7 +714,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
         return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
     try:
-        return tratar(evento if isinstance(evento, dict) else {}, fonte_pela_lambda(funcao), segredo, base)
+        return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
         return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))

@@ -19,7 +19,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    tipo e devolve o run_id. gasto_hoje não recebe campo. ler recebe run_id. relatorio recebe desde e ate (AAAA-MM-DD, os
    dois opcionais), só lê, e devolve o custo por tipo, por modelo e por passo. Nenhuma aceita SQL.
 6- as três de acesso (passo 4, migração 0004): o login e a leitura em nome de um usuário, com a regra de acesso por linha
-   (contato/acesso_do_piloto.py). entrar recebe email e chave (a senha digitada) e devolve {"entrou": true, "usuario": {...}}
+   (contato/acesso_do_piloto.py). entrar recebe email e chave (a senha digitada) e, se quiser, com_cascata (verdadeiro: devolve junto a cascata do usuário, na mesma chamada) e devolve {"entrou": true, "usuario": {...}}
    ou {"entrou": false, "motivo": "recusada" ou "bloqueada"}. cascata recebe usuario_id e devolve a prefeitura, o setor, os
    sistemas e as secretarias que esse usuário alcança. processos recebe usuario_id e sistema (o slug) e devolve os processos
    do sistema que a regra de acesso por linha deixa esse usuário ver. As leituras trocam para o papel compras_acesso.
@@ -727,11 +727,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         except (ValueError, TypeError, KeyError, ArithmeticError) as erro:
             raise EventoInvalido(f"cotacao_dolar.gravar: linha fora do formato ({type(erro).__name__})") from None
     if op == "acesso.entrar":
-        if set(argumentos) != {"email", "chave"}:
-            raise EventoInvalido("acesso.entrar recebe so email e chave")
+        if set(argumentos) - {"com_cascata"} != {"email", "chave"} or argumentos.get("com_cascata", False) not in (True, False):
+            raise EventoInvalido("acesso.entrar recebe so email e chave, e se quiser com_cascata (verdadeiro ou falso)")
         try:
-            return {"entrou": True, "usuario": acesso_do_piloto.autenticar(
-                con, argumentos["email"], argumentos["chave"]).como_dict()}
+            usuario = acesso_do_piloto.autenticar(con, argumentos["email"], argumentos["chave"])
+            retorno = {"entrou": True, "usuario": usuario.como_dict()}
+            if argumentos.get("com_cascata") is True:  # a tela pede junto, e a próxima página dela não chama o banco de novo
+                retorno["cascata"] = acesso_do_piloto.cascata(con, usuario.id)
+            return retorno
         except acesso_do_piloto.ContaBloqueada:
             return {"entrou": False, "motivo": "bloqueada"}
         except acesso_do_piloto.AcessoNegado:
