@@ -455,6 +455,39 @@ def contar(con: db.Conexao) -> dict:
             "partes_substituidas": int(substituidas)}
 
 
+LIMITE_DOS_TEXTOS_SEM_PARTES = 500
+
+
+def textos_sem_partes(con: db.Conexao) -> dict:
+    """Só lê: lista, sem nenhum trecho do texto, os textos guardados que não têm nenhuma parte vigente, com o mesmo critério do
+    textos_sem_partes de contar(), para o total fechar com ele. Cada linha diz a compra, o arquivo, o CNPJ e o nome do órgão, o tamanho em
+    caracteres, o método e a leitura ('imagem' quando o método é tesseract ou a fila da leitura de imagem já leu o arquivo, 'texto' quando
+    veio do texto do PDF e 'desconhecida' quando o método é nulo), se o texto foi cortado no teto e a situação do órgão na lista do cliente
+    (incluido, excecao, duvida ou fora_da_lista)."""
+    total = con.execute(
+        "SELECT COUNT(*) AS n FROM texto_do_documento_da_compra t WHERE NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
+        "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente)").fetchone()["n"]
+    linhas = con.execute(
+        "SELECT t.chave_compra, t.sequencial_documento, c.cnpj_orgao, COALESCE(o.nome, c.orgao) AS orgao, char_length(t.texto) AS caracteres, "
+        "t.metodo, COALESCE(t.truncado, false) AS truncado, COALESCE(o.situacao, 'fora_da_lista') AS situacao_do_orgao, "
+        "EXISTS (SELECT 1 FROM leitura_de_imagem_do_documento i WHERE i.chave_compra = t.chave_compra "
+        "AND i.sequencial_documento = t.sequencial_documento AND i.situacao = 'lido') AS lido_por_imagem "
+        "FROM texto_do_documento_da_compra t "
+        "LEFT JOIN compra_publicada_do_orgao c ON c.chave_origem = t.chave_compra "
+        "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
+        "WHERE NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = t.chave_compra "
+        "AND p.sequencial_documento = t.sequencial_documento AND p.vigente) "
+        "ORDER BY t.chave_compra, t.sequencial_documento LIMIT %s", (LIMITE_DOS_TEXTOS_SEM_PARTES,)).fetchall()
+    def leitura(l) -> str:
+        if l["lido_por_imagem"] or (l["metodo"] or "").startswith("tesseract"):
+            return "imagem"
+        return "texto" if l["metodo"] else "desconhecida"
+    return {"total": int(total), "devolvidos": len(linhas), "textos": [
+        {"chave_compra": l["chave_compra"], "sequencial_documento": int(l["sequencial_documento"]), "cnpj_orgao": l["cnpj_orgao"],
+         "orgao": l["orgao"], "caracteres": int(l["caracteres"]), "metodo": l["metodo"], "leitura": leitura(l),
+         "truncado": bool(l["truncado"]), "situacao_do_orgao": l["situacao_do_orgao"]} for l in linhas]}
+
+
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:
     """As citações guardadas, com o número e a modalidade da compra. `item` filtra pelo número de item citado, `id_pca` pelo plano."""
     linhas = con.execute(
