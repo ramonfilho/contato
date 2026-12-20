@@ -47,8 +47,11 @@ def pedido(rota, metodo="GET", corpo=None, sessao=None, consulta=None):
     return evento
 
 
-def tratar(fonte, *args, **kw):
-    return tela.tratar(pedido(*args, **kw), fonte, SEGREDO, BASE)
+def tratar(fonte, rota, metodo="GET", corpo=None, sessao=None, consulta=None, sem_token=False):
+    """O envio leva o token da sessão, como o navegador leva o campo escondido do formulário. sem_token=True simula o envio forjado."""
+    if corpo is not None and sessao and not sem_token and "token" not in corpo:
+        corpo = {**corpo, "token": tela.token_do_formulario(SEGREDO, sessao)}
+    return tela.tratar(pedido(rota, metodo, corpo, sessao, consulta), fonte, SEGREDO, BASE)
 
 
 def sessao_de(fonte, quem):
@@ -128,3 +131,13 @@ def test_processo_repetido_ou_dado_fora_da_regra_volta_ao_formulario(fonte, con)
     central = sessao_de(fonte, "central")
     assert tratar(fonte, "/processos", "POST", formulario(referencia="P-5"), sessao=central)["statusCode"] == 400  # central sem secretaria
     assert tratar(fonte, "/processos")["statusCode"] == 303   # sem sessão leva ao login
+
+
+def test_abrir_processo_sem_o_token_da_sessao_e_recusado_e_nada_e_aberto(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    pagina = tratar(fonte, "/processos", sessao=saude)["body"]
+    assert f'name="token" value="{tela.token_do_formulario(SEGREDO, saude)}"' in pagina
+    for corpo in (formulario(), {**formulario(), "token": "0" * 64}, {**formulario(), "token": tela.token_do_formulario(SEGREDO, "outra")}):
+        r = tratar(fonte, "/processos", "POST", corpo, sessao=saude, sem_token=True)
+        assert r["statusCode"] == 403 and "Envio recusado" in r["body"]
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0

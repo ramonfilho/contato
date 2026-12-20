@@ -154,6 +154,18 @@ def test_a_troca_do_item_pela_lista_e_pelo_campo_de_busca_guarda_o_texto_dela_e_
     assert [(l["codigo"], l["texto"]) for l in linhas] == [(1002, "papel"), (1003, "papel")]   # item trocado, texto original guardado
 
 
+def test_a_busca_digitada_sem_atualizar_itens_volta_na_pagina_com_o_item_dela_e_nada_e_gravado(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    # ela escreve "caneta azul" em Trocar por outro item e clica direto em Abrir pedido, com o papel ainda escolhido na lista
+    r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "caneta azul"})
+    assert r["statusCode"] == 200 and "ainda não tinha sido aplicada" in r["body"]
+    assert '<option value="material:1003" selected>' in r["body"] and 'name="b_1" type="text" maxlength="500" value="caneta azul"' in r["body"]
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
+    # confirmado o item da busca, o pedido abre com ele e com o texto dela
+    assert abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1003"}, buscas={1: "caneta azul"})["statusCode"] == 303
+    assert [(l["codigo"], l["texto"]) for l in con.execute("SELECT codigo, texto FROM item_do_pedido").fetchall()] == [(1003, "papel")]
+
+
 def test_texto_sem_item_no_catalogo_nao_abre_pedido(fonte, con):
     saude = sessao_de(fonte, "saude")
     passo2 = encaixa(fonte, saude, [("zzzzqq xxwwyy", "1")])
