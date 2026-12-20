@@ -13,8 +13,9 @@ Entrada e saída de cada operação:
   não duplica nem muda a linha. Recusa a compra de órgão que está na lista do cliente (isso é material de Contagem, e entraria sem
   indicação) e a esfera ou a UF que faltam. Devolve {"chave_compra", "gravada"}.
 - semelhanca: recebe o objeto do pedido e a lista de objetos das candidatas. Devolve a semelhança de cada uma (cobertura ponderada, a
-  mesma de base_de_leitura.cobertura, com os pesos tirados das compras de Contagem), se o órgão dela é de Contagem, e as palavras do
-  pedido da mais rara para a mais comum, com o peso, para a busca no portal usar as que distinguem o assunto.
+  mesma de base_de_leitura.cobertura, com os pesos tirados das compras de Contagem e o radical que só bate pelo radical valendo
+  FRACAO_DO_SO_RADICAL, como na semelhança das compras de Contagem), se o órgão dela é de Contagem, e as palavras do pedido da mais rara
+  para a mais comum, com o peso, para a busca no portal usar as que distinguem o assunto.
 - guardadas: recebe as chaves e devolve, das que o banco já tem com partes vigentes, os tipos de parte seguros de cada uma.
 """
 from __future__ import annotations
@@ -121,11 +122,14 @@ def semelhanca(con: db.Conexao, *, objeto: str, candidatas: list[dict[str, Any]]
             ranque.append((-max(peso(r) for r in radicais), ordem, p))
     ranque.sort()
     nos_orgaos = {r["cnpj"] for r in con.execute("SELECT cnpj FROM orgao_do_cliente WHERE situacao = 'incluido'").fetchall()}
-    conjuntos = palavras(con, [c["objeto"] for c in candidatas])
+    objetos = [c["objeto"] for c in candidatas]
+    formas_do_pedido = base_de_leitura.formas_do_pedido(con, objeto)
+    medidas = [round(cobertura(pedido, conj, peso, formas_do_pedido=formas_do_pedido, formas_do_outro=formas), base_de_leitura.CASAS)
+               for conj, formas in zip(palavras(con, objetos), base_de_leitura.formas(con, objetos), strict=True)]
     return {
         "palavras_do_pedido": [{"palavra": p, "peso": round(-n, 4)} for n, _, p in ranque],
-        "candidatas": [{"chave_compra": c["chave_compra"], "semelhanca": round(cobertura(pedido, conj, peso), base_de_leitura.CASAS),
-                        "de_contagem": c["cnpj_orgao"] in nos_orgaos} for c, conj in zip(candidatas, conjuntos, strict=True)],
+        "candidatas": [{"chave_compra": c["chave_compra"], "semelhanca": medida, "de_contagem": c["cnpj_orgao"] in nos_orgaos}
+                       for c, medida in zip(candidatas, medidas, strict=True)],
     }
 
 
