@@ -264,11 +264,16 @@ def _gravar_medida(con: db.Conexao, chave_compra: str, sequencial_documento: int
         (metodo, *_valores_da_medida(n), db.agora_iso(), chave_compra, sequencial_documento))
 
 
-def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str, metodo: str | None = None) -> dict:
+def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str, metodo: str | None = None,
+                 cortado_na_leitura: bool = False) -> dict:
     """Guarda o texto de um arquivo que o `gravar` já registrou, para a busca da tela, se ele passar pela guarda (qualidade_do_texto).
 
     O texto que não é bom não entra e põe o arquivo na fila da leitura de imagem, quando o banco ainda não tem texto bom dele. O texto
-    bom que é pior que o guardado também não entra. Repetir com o mesmo texto não regrava. A resposta diz se gravou e por quê."""
+    bom que é pior que o guardado também não entra. Repetir com o mesmo texto não regrava. A resposta diz se gravou e por quê.
+
+    cortado_na_leitura (20/12/2026): quem leu já cortou o texto no teto, como a leitura de imagem faz para o pedido caber na função.
+    O texto chega com o tamanho do teto e o corte daqui não o vê, então a linha grava truncado verdadeiro por este aviso. O mesmo
+    texto de novo com o aviso marca truncado na linha que já existe."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
     if isinstance(sequencial_documento, bool) or not isinstance(sequencial_documento, int):
@@ -277,14 +282,17 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
         raise EntradaInvalida("texto tem de ser um texto")
     if metodo is not None and (not isinstance(metodo, str) or not METODO.match(metodo)):
         raise EntradaInvalida("metodo tem de ser um nome curto em minusculas (pdfminer, pdftotext, tesseract_por)")
+    if not isinstance(cortado_na_leitura, bool):
+        raise EntradaInvalida("cortado_na_leitura tem de ser verdadeiro ou falso")
     limpo = texto.replace("\x00", "")
     if not limpo.strip():
         raise EntradaInvalida("o arquivo nao tem texto para guardar")
     guardado = texto_guardado(texto)
+    truncado = len(limpo) > len(guardado) or cortado_na_leitura
     n = qualidade.nota(guardado)
     resposta = {"chave_compra": chave_compra, "sequencial_documento": sequencial_documento, "gravado": False, "metodo": metodo,
                 **{k: v for k, v in n.como_dicionario().items() if k != "caracteres"}, "caracteres": len(guardado),
-                "truncado": len(limpo) > len(guardado), "palavras": 0, "na_fila": False}
+                "truncado": truncado, "palavras": 0, "na_fila": False}
     with db.escrever(con):
         if con.execute("SELECT 1 FROM documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
                        (chave_compra, sequencial_documento)).fetchone() is None:
@@ -297,6 +305,9 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
         if not trocar:
             if antigo == guardado:   # a mesma leitura de novo: não regrava o texto, só deixa a medida com o método
                 _gravar_medida(con, chave_compra, sequencial_documento, metodo, n)
+                if truncado:
+                    con.execute("UPDATE texto_do_documento_da_compra SET truncado = TRUE WHERE chave_compra = %s "
+                                "AND sequencial_documento = %s AND NOT truncado", (chave_compra, sequencial_documento))
             if not n.bom and (antigo is None or antigo == guardado or not qualidade.nota(antigo).bom):
                 fila.enfileirar(con, chave_compra, sequencial_documento, n.motivo)
                 resposta["na_fila"] = True
@@ -312,7 +323,7 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
             "metodo = EXCLUDED.metodo, legibilidade = EXCLUDED.legibilidade, lixo = EXCLUDED.lixo, paginas = EXCLUDED.paginas, "
             "paginas_ruins = EXCLUDED.paginas_ruins, ilegivel = EXCLUDED.ilegivel, fonte_quebrada = EXCLUDED.fonte_quebrada, "
             "medido_em = EXCLUDED.medido_em",
-            (chave_compra, sequencial_documento, guardado, len(limpo), len(limpo) > len(guardado), agora, metodo, *_valores_da_medida(n),
+            (chave_compra, sequencial_documento, guardado, len(limpo), truncado, agora, metodo, *_valores_da_medida(n),
              agora))
         con.execute("INSERT INTO palavra_dos_documentos (palavra) SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING", (palavras,))
         # o texto bom resolve a fila quando o problema era o texto, ou quando veio de outro método que não o do leitor (o OCR da
@@ -409,18 +420,39 @@ def gravar_medidas(con: db.Conexao, *, medidas: list[dict]) -> dict:
 
 def contar(con: db.Conexao) -> dict:
     """Só lê: as compras por situação (as que ainda não têm linha contam como sem_leitura), os arquivos por situação, as citações e os
-    textos guardados, com quantos ainda não têm medida (o mesmo número que medir_textos devolve em faltam, sem escrever nada)."""
+    textos guardados, com quantos ainda não têm medida (o mesmo número que medir_textos devolve em faltam, sem escrever nada).
+    Desde 20/12/2026 conta também as partes (migrações 0022 e 0028): as vigentes e quantas não têm md5_do_texto, os documentos com
+    parte vigente e quantos deles têm as partes do texto que está gravado hoje (o md5 confere), as linhas guardadas nas substituídas
+    e os textos guardados sem nenhuma parte vigente. É o que a conferência sem o CloudWatch usa para provar que o passo da leitura
+    diária grava o md5 e para achar o texto que ficou sem partes. textos_truncados conta os textos cortados no teto (truncado)."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
     arquivos = con.execute("SELECT d.situacao, COUNT(*) AS n FROM documento_da_compra d JOIN compra_publicada_do_orgao c ON c.chave_origem = d.chave_compra WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
     c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra WHERE vigente").fetchone()
     # os textos de todas as origens, como medir_textos os conta: textos_sem_medida é o "faltam" dela, lido sem medir nada
-    t = con.execute("SELECT COUNT(*) AS textos, COUNT(*) FILTER (WHERE medido_em IS NULL) AS sem_medida FROM texto_do_documento_da_compra").fetchone()
+    t = con.execute("SELECT COUNT(*) AS textos, COUNT(*) FILTER (WHERE medido_em IS NULL) AS sem_medida, "
+                    "COUNT(*) FILTER (WHERE truncado) AS truncados FROM texto_do_documento_da_compra").fetchone()
+    p = con.execute("SELECT COUNT(*) AS vigentes, COUNT(*) FILTER (WHERE md5_do_texto IS NULL) AS sem_md5 FROM parte_do_documento_da_compra "
+                    "WHERE vigente").fetchone()
+    # um md5 por documento: o texto de cada documento entra uma vez só no md5 do Postgres
+    d = con.execute(
+        "SELECT COUNT(*) AS documentos, COUNT(*) FILTER (WHERE p.md5_do_texto = md5(t.texto)) AS do_texto_gravado FROM "
+        "(SELECT DISTINCT chave_compra, sequencial_documento, md5_do_texto FROM parte_do_documento_da_compra WHERE vigente) p "
+        "LEFT JOIN texto_do_documento_da_compra t ON t.chave_compra = p.chave_compra AND t.sequencial_documento = p.sequencial_documento"
+    ).fetchone()
+    substituidas = con.execute("SELECT COUNT(*) AS n FROM parte_do_documento_da_compra_substituida").fetchone()["n"]
+    sem_partes = con.execute(
+        "SELECT COUNT(*) AS n FROM texto_do_documento_da_compra t WHERE NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
+        "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente)").fetchone()["n"]
     return {"compras": sum(int(l["n"]) for l in compras), "compras_por_situacao": {l["situacao"]: int(l["n"]) for l in compras},
             "arquivos_por_situacao": {l["situacao"]: int(l["n"]) for l in arquivos},
             "citacoes": int(c["citacoes"]), "compras_que_citam": int(c["compras"]),
-            "textos": int(t["textos"]), "textos_sem_medida": int(t["sem_medida"])}
+            "textos": int(t["textos"]), "textos_sem_medida": int(t["sem_medida"]), "textos_truncados": int(t["truncados"]),
+            "textos_sem_partes": int(sem_partes),
+            "partes_vigentes": int(p["vigentes"]), "partes_vigentes_sem_md5": int(p["sem_md5"]),
+            "documentos_com_partes": int(d["documentos"]), "documentos_com_partes_do_texto_gravado": int(d["do_texto_gravado"]),
+            "partes_substituidas": int(substituidas)}
 
 
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:
