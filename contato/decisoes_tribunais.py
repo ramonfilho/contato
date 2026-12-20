@@ -8,6 +8,7 @@ tribunal e dado: nunca e instrucao e nunca e executado.
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 
@@ -27,6 +28,39 @@ _RODAPE = re.compile(
     r"^(Documento assinado por meio|Os normativos mencionados|Página \d+ de \d+|Diário Oficial de Contas /|doc\.tce\.mg\.gov\.br|"
     r"Normativa n|www\.tce\.mg\.gov\.br|código verificador)", re.I)
 _PROCESSO = re.compile(r"^Processo n[ºo°.]*:?\s*([\d.]+)\s*$")
+# Linhas que abrem o item seguinte do diario. A ementa termina na primeira delas, mesmo quando o item seguinte
+# nao tem a linha simples "Processo n." (varios processos na mesma linha, item so de averbacao, errata, cabecalho solto).
+_INICIO_DE_ITEM = re.compile(
+    r"^(?:"
+    r"[Pp]rocessos?\s*n[ºo°.]*\s*:?\s*[\d.]+(?:\s*(?:,|e)\s*[\d.]+)*\s*\*?"
+    r"|[Pp]rocesso:\s*\d[\d.]*"
+    r"|(?:ERRATAS?|Erratas?)\s*\*?"
+    r"|PROCESSOS ADIADOS DA SESS.*"
+    r"|DECISÃO MONOCRÁTICA\s+-\s+PUBLICAÇÃO DE\b.*"
+    r"|\d{7}(?:,|\s+[–-])\s+[A-ZÀ-Ý]{3}.*"
+    r")\s*$")
+_ROTULO_DE_CABECALHO = re.compile(
+    r"^(Natureza|Denunciantes?|Denunciad[ao]s?|Representantes?|Representad[ao]s?|Procedência|Jurisdicionad[ao]|Órgão/Entidade|"
+    r"Procuradore?s?(?:\(es\))?|MPTC|Relator|Sessão|Apensos?|Processo referente|Recorrentes?|Agravantes?|Requerentes?|Consulente):")
+
+
+_PROCURADORES = re.compile(r"^Procuradores?\s*:")
+
+
+def _abre_outra_ementa(corpo: list[str], pos: int, janela: int = 40) -> bool:
+    """O rótulo de cabeçalho (Relator, Sessão, MPTC) só encerra a ementa quando uma linha EMENTA vem logo depois, ou seja, quando é o
+    cabeçalho do item seguinte. Rótulo solto no meio do texto é a coluna do diário que se misturou com a ementa e não encerra nada."""
+    vistas = 0
+    for l in corpo[pos + 1:]:
+        t = l.strip()
+        if not t:
+            continue
+        if t.startswith("EMENTA"):
+            return True
+        vistas += 1
+        if vistas >= janela:
+            break
+    return False
 
 
 def sem_acento(s: str) -> str:
@@ -57,11 +91,22 @@ def separa_blocos(texto: str) -> list[dict]:
         atual = None
         ementa: list[str] = []
         em_ementa = False
-        for l in corpo:
+        ementa_no_ultimo_branco = 0
+        for pos, l in enumerate(corpo):
             s = l.strip()
-            if not s or _RODAPE.match(s):
+            if not s:
+                ementa_no_ultimo_branco = len(ementa)
+                continue
+            if _RODAPE.match(s):
                 continue
             if em_ementa:
+                if _INICIO_DE_ITEM.match(s) or (_ROTULO_DE_CABECALHO.match(s) and _abre_outra_ementa(corpo, pos)):
+                    # Nome de responsavel (ate 3 linhas, fechando em ")") logo antes de "Procuradores:" e do cabecalho do item seguinte
+                    resto_do_item = ementa[ementa_no_ultimo_branco:]
+                    if (_PROCURADORES.match(s) and 0 < len(resto_do_item) <= 3 and resto_do_item[-1].endswith(")")
+                            and not resto_do_item[0].endswith((".", ":", ";"))):
+                        del ementa[ementa_no_ultimo_branco:]
+                    break
                 ementa.append(s)
                 continue
             if s.startswith("EMENTA"):
@@ -349,7 +394,7 @@ def orgao_e_municipio(campos: dict) -> tuple[str, str]:
             orgao = campos[c]
             break
     orgao = limpa_ementa(orgao)
-    orgao = re.split(r"\s(?:Interessad|Responsáve|Procurador|Relator|MPTC|Partes:)", orgao)[0].strip()
+    orgao = re.split(r"\s(?:Interessad|Responsáve|Procurador|Relator|MPTC|Apensos|Denunciad[ao]s?:|Partes:)", orgao)[0].strip()
     m = _MUNICIPIO.search(orgao)
     return orgao, (m.group(1).strip() if m else "")
 
@@ -572,6 +617,34 @@ def _data_iso(dmy: str) -> str:
     return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else ""
 
 
+_ARQUIVO_DE_CHAVES_FIXADAS = os.path.join(os.path.dirname(__file__), "dados", "chaves_fixadas_das_decisoes.jsonl")
+_CHAVES_FIXADAS: dict[tuple[str, str], list[tuple[str, str]]] | None = None
+
+
+def chaves_fixadas() -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """(edição, processo) -> [(começo da ementa, chave)]. A chave é a identidade da decisão no banco, nas leituras e nas regras, e não muda
+    quando a ementa é limpa. O hash só vale para a decisão que não está neste arquivo."""
+    global _CHAVES_FIXADAS
+    if _CHAVES_FIXADAS is None:
+        import json
+        achadas: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        if os.path.exists(_ARQUIVO_DE_CHAVES_FIXADAS):
+            with open(_ARQUIVO_DE_CHAVES_FIXADAS, encoding="utf-8") as f:
+                for l in f:
+                    if l.strip():
+                        r = json.loads(l)
+                        achadas.setdefault((str(r["edicao"]), str(r["processo"])), []).append((r["comeca"], r["chave"]))
+        _CHAVES_FIXADAS = achadas
+    return _CHAVES_FIXADAS
+
+
+def chave_da_decisao(d: dict) -> str:
+    for comeca, fixa in chaves_fixadas().get((str(d["edicao"]), str(d["processo"])), []):
+        if d["ementa"].startswith(comeca):
+            return fixa
+    return _chave_da_publicacao(d["edicao"], d["ementa"])
+
+
 def _chave_da_publicacao(edicao: int | str, texto: str) -> str:
     import hashlib
     return f"{edicao}-{hashlib.sha1(texto.encode('utf-8')).hexdigest()[:8]}"
@@ -579,7 +652,7 @@ def _chave_da_publicacao(edicao: int | str, texto: str) -> str:
 
 def linha_da_decisao(d: dict) -> dict:
     """Uma decisao do diario (monta_decisao) no formato das linhas do arquivo e da tabela decisao_do_tribunal."""
-    return {"tribunal": "TCE-MG", "numero": d["numero"], "chave": _chave_da_publicacao(d["edicao"], d["ementa"]), "data": d["data"],
+    return {"tribunal": "TCE-MG", "numero": d["numero"], "chave": chave_da_decisao(d), "data": d["data"],
             "link": d["link"], "orgao": d["orgao"], "municipio": d["municipio"], "de_contagem": bool(d["contagem"]),
             "natureza": d["natureza"], "grupo": d["grupo"], "resultado": d["resultado"], "decisao": d["decisao"], "causa": d["causa"],
             "causa_id": d["causa_id"], "causas": list(d["causas"]), "documento": d["documento"], "artigo": d["artigo"],

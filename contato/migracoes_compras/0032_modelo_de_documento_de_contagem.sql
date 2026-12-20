@@ -1,7 +1,7 @@
 -- Migração 0032 do banco do piloto de compras de Contagem (19/12/2026): o modelo de documento de Contagem, com as seções na ordem, o
 -- título que a prefeitura mais usa, em quantos documentos cada seção aparece, as frases fixas e os campos que mudam (item 5.3).
--- NÚMERO: provisório (20/12/2026). A main vai até a 0028, a 0029, a 0030 e a 0031 estão reservadas para pacotes em andamento, e
--- a fila renumera. Até lá contato.db.listar_migracoes recusa o salto, e é isso que segura a publicação.
+-- NÚMERO: provisório (20/12/2026). A main vai até a 0030, a 0031 está reservada para um pacote em andamento, e a fila
+-- renumera. Até lá contato.db.listar_migracoes recusa o salto, e é isso que segura a publicação.
 --
 -- Para que serve: a redação do termo de referência (item 5.1), e depois a do estudo técnico (3.1) e a do edital (8.1), escrevem no
 -- formato que Contagem já usa.

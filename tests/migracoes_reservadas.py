@@ -1,7 +1,7 @@
 """Os números de migração do piloto de compras reservados para pacotes que ainda não entraram na main (20/12/2026).
 
-Para que serve: a migração 0032 do modelo de documento tem número provisório, a main vai até a 0028 e a 0029 à 0031 estão
-reservadas, e contato.db.listar_migracoes recusa numeração com salto. No código de produção essa recusa fica como está, e é ela que
+Para que serve: a migração 0032 do modelo de documento tem número provisório, a main vai até a 0030 e a 0031 está
+reservada, e contato.db.listar_migracoes recusa numeração com salto. No código de produção essa recusa fica como está, e é ela que
 segura a publicação até a fila renumerar. Nos testes, o número reservado que falta vira uma migração vazia, numa pasta temporária,
 para a suíte aplicar a 0032. Quando o arquivo de verdade chega, o número dele deixa de ser completado. Número que falta e não está
 reservado continua recusado. Quando a fila renumerar a migração para o número seguinte da main, este arquivo sai."""
@@ -14,7 +14,7 @@ from pathlib import Path
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS = (29, 30, 31)
+RESERVADAS = (29, 30, 31)  # a 0029 e a 0030 já estão na main e deixaram de ser completadas
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 

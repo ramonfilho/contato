@@ -119,6 +119,16 @@ def test_a_migracao_grava_a_lista_de_exigencias_e_a_segunda_vez_nao_muda_nada(pi
     assert segunda == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
 
 
+def test_a_migracao_grava_tambem_as_exigencias_das_decisoes_sem_mexer_nas_444_da_lei(piloto):
+    primeira = compras_migracao.handler({"op": "migrar"})["resultado"]
+    assert primeira["exigencias"]["exigencias"] == 444
+    total = len(exigencias_da_compra.carregar_decisoes())
+    assert primeira["exigencias_das_decisoes"] == {"exigencias": total, "novas": total, "mudadas": 0, "retiradas": 0}
+    segunda = compras_migracao.handler({"op": "migrar"})["resultado"]
+    assert segunda["exigencias"] == {"exigencias": 444, "novas": 0, "mudadas": 0, "retiradas": 0}
+    assert segunda["exigencias_das_decisoes"] == {"exigencias": total, "novas": 0, "mudadas": 0, "retiradas": 0}
+
+
 def test_a_migracao_grava_o_modelo_de_documento_e_a_segunda_vez_nao_muda_nada(piloto):
     arquivo = modelo_de_documento.carregar()
     modelos, secoes = len(arquivo["modelos"]), sum(len(m["secoes"]) for m in arquivo["modelos"])

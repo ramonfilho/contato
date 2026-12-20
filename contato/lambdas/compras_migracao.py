@@ -16,7 +16,8 @@ O que acontece:
           do esquema e nas que o dono criar daqui em diante, uso das sequências e teto de 10 conexões. Nada de apagar
           linha nem de criar tabela. Por fim grava o cadastro do piloto (a prefeitura, o setor, os sistemas e as
           secretarias de contato/dados/cadastro_do_piloto_de_compras.json), a lista de exigências da lei e dos decretos
-          (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl) e o modelo de documento de Contagem
+          (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl), a das decisões dos tribunais
+          (contato/dados/exigencias_das_decisoes.jsonl) e o modelo de documento de Contagem
           (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Rodar de novo não muda nada, fora
           a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
@@ -142,6 +143,9 @@ def migrar(instancia: str) -> dict:
         concedido = conceder(con, senha, PAPEL_RESTRITO)
         cadastro = carregar_cadastro(con)
         exigencias = exigencias_da_compra.gravar(con, exigencias_da_compra.carregar())
+        das_decisoes = exigencias_da_compra.gravar(
+            con, exigencias_da_compra.carregar_decisoes(), exigencias_da_compra.CAMPOS_DECISAO,
+            exigencias_da_compra.NORMAS_DAS_DECISOES)
         modelo = modelo_de_documento.gravar(con, modelo_de_documento.carregar())
         return {
             "versao_antes": antes,
@@ -153,6 +157,7 @@ def migrar(instancia: str) -> dict:
             "permissoes": concedido,
             "cadastro": cadastro,
             "exigencias": exigencias,
+            "exigencias_das_decisoes": das_decisoes,
             "modelo_de_documento": modelo,
             "tabelas": db.tabelas(con),
         }
