@@ -198,6 +198,30 @@ def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = 
     return [{c: linha[c] for c in _COLUNAS} for linha in achadas]
 
 
+def estado(con: db.Conexao) -> dict:
+    """Contagem do que está gravado, só leitura. Por tribunal: total, linhas por grupo, com causa lida por pessoa (como_causa = leitura) e por
+    regra (as outras origens), as de Contagem (total e por grupo) e o dia da última carga que mudou alguma linha (carregado_em, AAAA-MM-DD)."""
+    linhas = con.execute(
+        "SELECT tribunal, grupo, (como_causa = 'leitura') AS por_pessoa, de_contagem, count(*) AS n, max(carregado_em) AS ultima "
+        "FROM decisao_do_tribunal GROUP BY tribunal, grupo, por_pessoa, de_contagem").fetchall()
+    por_tribunal: dict[str, dict] = {}
+    for x in linhas:
+        t = por_tribunal.setdefault(x["tribunal"], {"total": 0, "por_grupo": {}, "com_causa_lida_por_pessoa": 0, "com_causa_por_regra": 0,
+                                                    "de_contagem": {"total": 0, "por_grupo": {}}, "ultima_gravacao": ""})
+        n = x["n"]
+        t["total"] += n
+        t["por_grupo"][x["grupo"]] = t["por_grupo"].get(x["grupo"], 0) + n
+        if x["grupo"] == "com_causa":
+            t["com_causa_lida_por_pessoa" if x["por_pessoa"] else "com_causa_por_regra"] += n
+        if x["de_contagem"]:
+            t["de_contagem"]["total"] += n
+            t["de_contagem"]["por_grupo"][x["grupo"]] = t["de_contagem"]["por_grupo"].get(x["grupo"], 0) + n
+        t["ultima_gravacao"] = max(t["ultima_gravacao"], x["ultima"])
+    todas = {"total": sum(t["total"] for t in por_tribunal.values()),
+             "ultima_gravacao": max((t["ultima_gravacao"] for t in por_tribunal.values()), default="")}
+    return {"total": todas["total"], "ultima_gravacao": todas["ultima_gravacao"], "por_tribunal": dict(sorted(por_tribunal.items()))}
+
+
 def _abrir(url: str) -> db.Conexao:
     pasta = db.PASTA_MIGRACOES.parent / "migracoes_compras"
     return db.conectar("compras", url, migrar_ao_abrir=False, pasta_migracoes=pasta)

@@ -337,3 +337,39 @@ def test_contrato_federal_entra_com_esfera_numa_parte_so_e_so_na_etapa_federal(c
     portal.pedidos.clear()
     r2 = busca.buscar(montar(con, portal), usuario, tipo="contrato", objeto="Contratação de serviço de vigilância patrimonial armada")
     assert r2["busca_fora"]["grupos"][0]["ja_guardada"] and not [u for u in portal.pedidos if isinstance(u, str) and "/arquivos" in u]
+
+
+# --------------------------------------------------------------------------------------------------- a conferência da prova no ar
+
+def _prova():
+    import importlib.util
+    from pathlib import Path
+    pasta = Path(__file__).resolve().parent.parent / "scripts"
+    import sys
+    sys.path.insert(0, str(pasta))
+    especificacao = importlib.util.spec_from_file_location("prova_da_busca_fora_de_contagem", pasta / "prova_da_busca_fora_de_contagem.py")
+    modulo = importlib.util.module_from_spec(especificacao)
+    especificacao.loader.exec_module(modulo)
+    return modulo
+
+
+def test_conferencia_no_ar_vale_o_grupo_do_resto_do_pais_quando_minas_nao_achou(con, usuario):
+    prova = _prova()
+    p = Portal()
+    jacarei = item("46694139000183", 2026, 862, "Desentupimento de rede de esgoto", uf="SP", municipio="Jacareí")
+    prepara(p, ("M", None), jacarei, 4, "Termo de Referência", texto_tr("desentupimento de rede de esgoto"))
+    r = busca.buscar(montar(con, p), usuario, tipo=TR, objeto="Desentupimento de rede de esgoto", incluir_federal=False)
+    etapas = [(g["grupo"], g["etapa"], g["achou"]) for g in r["busca_fora"]["grupos"]]
+    assert etapas == [("municipal", "MG", False), ("municipal", "Brasil", True)]
+    caso = next(c for c in prova.gabarito.CASOS if "desentupimento" in c["nome"])
+    assert prova.confere_no_ar(caso, r) == []
+
+
+def test_conferencia_no_ar_olha_o_grupo_federal_nos_casos_federais(con, usuario):
+    prova = _prova()
+    p = Portal()
+    c = item(UNIAO, 2026, 5, "Contratação de serviços de vigilância patrimonial armada", uf="DF", esfera="F", municipio="Brasília")
+    prepara(p, ("F", None), c, 7, "Estudo Técnico Preliminar", texto_etp("vigilância patrimonial armada"))
+    r = busca.buscar(montar(con, p), usuario, tipo=ETP, objeto="Contratação de serviços de vigilância patrimonial armada", incluir_municipal=False)
+    caso = next(c for c in prova.gabarito.CASOS if "vigilância" in c["nome"])
+    assert prova.confere_no_ar(caso, r) == []

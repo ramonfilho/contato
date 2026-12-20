@@ -48,6 +48,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
    so_contagem, so_lidas_por_pessoa (só as decisões cuja causa uma pessoa leu, como_causa = leitura) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   decisoes.estado recebe só usuario_id (de quem existe no cadastro) e conta o que está gravado: por tribunal, o total, as linhas por grupo, as com causa
+   lidas por pessoa e por regra, as de Contagem e o dia da última carga que mudou linha. Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -59,7 +61,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
-   situação. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
+   situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
@@ -92,6 +94,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
    chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
    paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
+   leitura_de_imagem.saidas recebe desde (data e hora ISO) e limite (1 a 500, padrão 100), os dois opcionais, e só lê, numa transação
+   SET TRANSACTION READ ONLY: cada arquivo que a leitura de imagem já tentou, com o motivo de entrada, a situação, o motivo da saída,
+   as páginas lidas e as do OCR, e o md5, os caracteres e o método do texto que ficou no banco.
 15- as seis do processo da compra (19/12/2026, migração 0014, contato/processo_da_compra.py), todas com usuario_id, o usuário que o login devolveu. O banco
    recusa o processo que esse usuário não vê. processo.abrir recebe sistema, secretaria, referencia e titulo. avancar recebe processo_id e para_etapa.
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
@@ -150,11 +155,11 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
-             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar",
+             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
@@ -307,6 +312,14 @@ def decisoes_buscar(con: db.Conexao, argumentos: dict) -> dict:
     except decisoes_no_banco.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
     return {"decisoes": achadas}
+
+
+def decisoes_estado(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"usuario_id"}:
+        raise EventoInvalido("decisoes.estado recebe só usuario_id")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    return decisoes_no_banco.estado(con)
 
 
 def _texto(argumentos: dict, campo: str) -> str:
@@ -465,6 +478,12 @@ def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> di
                 raise EventoInvalido("leitura_de_imagem.concluir recebe chave_compra, sequencial_documento e situacao e, se quiser, "
                                      + ", ".join(sorted(CAMPOS_DA_CONCLUSAO - {"chave_compra", "sequencial_documento", "situacao"})))
             return fila_da_leitura_de_imagem.concluir(con, **argumentos)
+        if op == "leitura_de_imagem.saidas":
+            if not set(argumentos) <= {"desde", "limite"}:
+                raise EventoInvalido("leitura_de_imagem.saidas recebe so desde e limite, os dois opcionais")
+            limite = _limite(argumentos, fila_da_leitura_de_imagem.LIMITE_DAS_SAIDAS_MAXIMO, fila_da_leitura_de_imagem.LIMITE_DAS_SAIDAS_PADRAO)
+            with leitura_do_piloto.transacao_so_leitura(con):
+                return fila_da_leitura_de_imagem.saidas(con, argumentos.get("desde"), limite)
         _sem_argumentos(op, argumentos)
         return fila_da_leitura_de_imagem.contar(con)
     except (documentos_da_compra.EntradaInvalida, fila_da_leitura_de_imagem.EntradaInvalida) as erro:
@@ -725,6 +744,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return decisoes_gravar(con, argumentos)
     if op == "decisoes.buscar":
         return decisoes_buscar(con, argumentos)
+    if op == "decisoes.estado":
+        return decisoes_estado(con, argumentos)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
@@ -748,7 +769,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":
         _sem_argumentos(op, argumentos)
-        return documentos_da_compra.contar(con)
+        with leitura_do_piloto.transacao_so_leitura(con):
+            return documentos_da_compra.contar(con)
     if op == "documentos_da_compra.citacoes":
         return documentos_citacoes(con, argumentos)
     if op == "plano_anual.contar":

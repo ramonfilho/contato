@@ -88,12 +88,16 @@ def confere_no_ar(caso: dict, r: dict) -> list[str]:
         return [f"a busca fora nao rodou: {r['busca_fora']['aviso']}"]
     if "contagem_tem_parecida" in e and r["sinal"]["contagem_tem_compra_parecida"] != e["contagem_tem_parecida"]:
         erros.append(f"sinal de Contagem {r['sinal']['contagem_tem_compra_parecida']}, esperado {e['contagem_tem_parecida']}")
-    grupo = next((g for g in r["busca_fora"]["grupos"] if g["grupo"] == "municipal"), None)
+    # O grupo municipal tem duas etapas (Minas e Brasil) com o mesmo nome: vale a que achou, e sem achado a última que rodou.
+    nome = "federal" if e.get("federal") else "municipal"
+    do_grupo = [g for g in r["busca_fora"]["grupos"] if g["grupo"] == nome]
+    grupo = next((g for g in do_grupo if g["achou"]), do_grupo[-1] if do_grupo else None)
     if grupo is None or not grupo["achou"]:
         return erros + ["a busca nao achou compra com o documento pedido"]
+    esfera = e.get("esfera", "municipal")
     fora = [c for c in r["outra_esfera"]["compras_parecidas"] if c["chave_compra"] == grupo["chave_compra"]]
-    if not fora or fora[0]["origem"] != "busca_fora" or fora[0]["esfera"] != "municipal":
-        erros.append("a compra achada nao vem em outra_esfera com origem busca_fora e esfera municipal")
+    if not fora or fora[0]["origem"] != "busca_fora" or fora[0]["esfera"] != esfera:
+        erros.append(f"a compra achada nao vem em outra_esfera com origem busca_fora e esfera {esfera}")
     if not any(t["origem"] == "busca_fora" and t["tipo_da_parte"] == caso["tipo"] for t in r["outra_esfera"]["trechos"]):
         erros.append("nenhum trecho do tipo pedido vindo de fora")
     if any(c["origem"] != "contagem" for c in r["compras_parecidas"]):

@@ -408,15 +408,19 @@ def gravar_medidas(con: db.Conexao, *, medidas: list[dict]) -> dict:
 
 
 def contar(con: db.Conexao) -> dict:
-    """Só lê: as compras por situação (as que ainda não têm linha contam como sem_leitura), os arquivos por situação e as citações."""
+    """Só lê: as compras por situação (as que ainda não têm linha contam como sem_leitura), os arquivos por situação, as citações e os
+    textos guardados, com quantos ainda não têm medida (o mesmo número que medir_textos devolve em faltam, sem escrever nada)."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
     arquivos = con.execute("SELECT d.situacao, COUNT(*) AS n FROM documento_da_compra d JOIN compra_publicada_do_orgao c ON c.chave_origem = d.chave_compra WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
     c = con.execute("SELECT COUNT(*) AS citacoes, COUNT(DISTINCT chave_compra) AS compras FROM referencia_ao_plano_na_compra WHERE vigente").fetchone()
+    # os textos de todas as origens, como medir_textos os conta: textos_sem_medida é o "faltam" dela, lido sem medir nada
+    t = con.execute("SELECT COUNT(*) AS textos, COUNT(*) FILTER (WHERE medido_em IS NULL) AS sem_medida FROM texto_do_documento_da_compra").fetchone()
     return {"compras": sum(int(l["n"]) for l in compras), "compras_por_situacao": {l["situacao"]: int(l["n"]) for l in compras},
             "arquivos_por_situacao": {l["situacao"]: int(l["n"]) for l in arquivos},
-            "citacoes": int(c["citacoes"]), "compras_que_citam": int(c["compras"])}
+            "citacoes": int(c["citacoes"]), "compras_que_citam": int(c["compras"]),
+            "textos": int(t["textos"]), "textos_sem_medida": int(t["sem_medida"])}
 
 
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:
