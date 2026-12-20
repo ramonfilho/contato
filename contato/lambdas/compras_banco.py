@@ -48,6 +48,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
    so_contagem, so_lidas_por_pessoa (só as decisões cuja causa uma pessoa leu, como_causa = leitura) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   decisoes.estado recebe só usuario_id (de quem existe no cadastro) e conta o que está gravado: por tribunal, o total, as linhas por grupo, as com causa
+   lidas por pessoa e por regra, as de Contagem e o dia da última carga que mudou linha. Só leitura.
 10- secretaria_do_plano.gravar (item 8 do cartão do sistema 1, migração 0008): recebe prefeitura (o slug do cadastro), id_pca e linhas
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
@@ -149,7 +151,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -306,6 +308,14 @@ def decisoes_buscar(con: db.Conexao, argumentos: dict) -> dict:
     except decisoes_no_banco.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
     return {"decisoes": achadas}
+
+
+def decisoes_estado(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"usuario_id"}:
+        raise EventoInvalido("decisoes.estado recebe só usuario_id")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    return decisoes_no_banco.estado(con)
 
 
 def _texto(argumentos: dict, campo: str) -> str:
@@ -723,6 +733,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return decisoes_gravar(con, argumentos)
     if op == "decisoes.buscar":
         return decisoes_buscar(con, argumentos)
+    if op == "decisoes.estado":
+        return decisoes_estado(con, argumentos)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
