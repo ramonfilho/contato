@@ -35,6 +35,14 @@ PRODUTO_QUE_E_CURSO = "treino_ia"
 # ler só o contrato (contato/classificacao_do_contrato.py, sem_resposta) e a compra aberta volta a valer como
 # "comprando agora" com qualquer resposta (contato/situacao.py, _ETAPA_COM_LEITURA).
 LE_A_COMPRA_EM_ANDAMENTO = True
+# As compras por credenciamento (12) e por concurso (3) entram na tabela publicacao desde 20/12/2026 (item 0.1.16 do
+# sistema de compras, Decisão 37, para o piloto de Contagem ter essas compras pela lista da captação), mas a venda da
+# Bring Data não as trata como oportunidade: elas não viram "comprando agora" (contato/situacao.py), não entram na
+# evidência do órgão e não vão ao modelo da nuvem (contato/classificacao_do_contrato.py). Os códigos são os do Portal
+# (contato/compras_do_orgao.py, MODALIDADES). Para a venda passar a ler uma delas, tira-se o código desta lista, e o
+# leitor de hora em hora (carga_mapa/laco.py, MODALIDADES_OUTRAS) já grava as duas.
+MODALIDADES_FORA_DA_VENDA = (12, 3)
+SQL_MODALIDADE_FORA_DA_VENDA = f"COALESCE(p.modalidade, 0) IN ({', '.join(str(m) for m in MODALIDADES_FORA_DA_VENDA)})"
 
 TEXTO = """Você confere contratos públicos brasileiros. Você recebe o nome de um tipo de produto de software, o termo de busca que achou o contrato, o órgão comprador e o objeto do contrato (só os primeiros 400 caracteres, que podem vir cortados). Diga em qual categoria o contrato cai em relação a esse tipo de produto. O tipo de produto vale para qualquer fornecedor, inclusive o produto de outra empresa. O termo de busca é só a rede que achou o contrato: nenhum termo decide sozinho, e a decisão sai do objeto e do órgão.
 
