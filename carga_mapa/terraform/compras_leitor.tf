@@ -5,12 +5,12 @@
 # são recurso pago e não entram. Por isso esta função fica FORA da rede privada, sem banco e sem segredo: lê o portal e grava
 # chamando a carga-mapa-compras-banco, como a cópia noturna (compras_copia.tf). O papel dela só tem InvokeFunction nessa função,
 # mais o log. Três relógios chamam esta função (a entrada de cada um é a mesma do disparo simulado, no comentário de cada um):
-#   compras  todo dia às 03:30 de Brasília (depois da cópia dos contratos, às 03:00)
+#   compras  todo dia às 22:30 de Brasília (depois da cópia dos contratos, às 22:00), e a continuação às 23:15
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
-#   documentos todo dia às 05:30 (19/12/2026): os arquivos e o texto das compras novas, depois das compras (03:30 e 04:15) e dos
-#            pagamentos (05:00), que usam a mesma trava do leitor. O que fica de fora (escaneado, grande, fonte quebrada) vai à
-#            fila da leitura de imagem (compras_leitura_de_imagem.tf)
+# Os arquivos e o texto das compras novas não têm relógio aqui desde 20/12/2026 (item 0.1.15): o leitor único da noite, às 00:30
+# (compras_leitura_de_imagem.tf), lê tudo isso depois das compras (22:30 e 23:15), na mesma noite, e depois faz a leitura de imagem.
+# Os pagamentos (05:00) e o plano usam a mesma trava do leitor e rodam depois dele.
 # Os três relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
 # nome de política, só o Resource mudou).
 
@@ -21,17 +21,17 @@ locals {
 variable "horario_leitor_compras" {
   description = "O relógio diário da leitura das compras do órgão no portal federal, na hora de Brasília."
   type        = string
-  default     = "cron(30 3 * * ? *)"
+  default     = "cron(30 22 * * ? *)"
 }
 
 variable "horario_leitor_compras_continuacao" {
   description = "A segunda passada diária da leitura das compras, 45 minutos depois da primeira: a leitura do município inteiro (todas as modalidades, em janelas de um ano) pode não caber nos 900 s de uma chamada, e quem já terminou no dia só confere e sai."
   type        = string
-  default     = "cron(15 4 * * ? *)"
+  default     = "cron(15 23 * * ? *)"
 }
 
 variable "horario_leitor_pagamentos" {
-  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois das compras (03:30 e 04:15) para as duas leituras não disputarem a trava do leitor."
+  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois das compras (22:30 e 23:15) e do leitor único das 00:30 para as duas leituras não disputarem a trava do leitor."
   type        = string
   default     = "cron(0 5 * * ? *)"
 }

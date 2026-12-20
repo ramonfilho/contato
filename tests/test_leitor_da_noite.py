@@ -5,6 +5,7 @@ etapas e nenhuma compra é lida duas vezes na mesma noite. O banco, o portal e o
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -216,10 +217,42 @@ def test_o_relogio_das_00_30_sobe_o_leitor_unico_e_o_das_05_30_dos_documentos_sa
     assert 'jsonencode({ op = "compras.documentos" })' not in LEITOR_TF
 
 
-def test_os_relogios_das_03_30_e_04_15_ficam_como_estavam_para_a_pr_229_juntar_sem_conflito():
-    assert LEITOR_TF.count('cron(30 3 * * ? *)') == 1 and LEITOR_TF.count('cron(15 4 * * ? *)') == 1
-    assert 'resource "aws_scheduler_schedule" "compras_leitor_compras"' in LEITOR_TF
-    assert 'resource "aws_scheduler_schedule" "compras_leitor_compras_continuacao"' in LEITOR_TF
+def _minuto(tf: str, variavel: str) -> int | None:
+    """O minuto do dia (0 a 1439) do cron `cron(M H * * ? *)` de uma variável de horário, ou None quando a variável não existe mais."""
+    if f'variable "{variavel}"' not in tf:
+        return None
+    achou = re.search(r'default\s*=\s*"cron\((\d+) (\d+) \* \* \? \*\)"', tf.split(f'variable "{variavel}"')[1].split("\n}\n")[0])
+    assert achou, variavel
+    return int(achou.group(2)) * 60 + int(achou.group(1))
+
+
+def _timeout_s(tf: str, recurso: str) -> int:
+    return int(re.search(r"timeout\s*=\s*(\d+)", tf.split(f'resource "aws_lambda_function" "{recurso}"')[1].split("\n}\n")[0]).group(1))
+
+
+def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_tempo_limite_da_copia():
+    """Ordem da madrugada (20/12/2026): a compra nova entra no banco do piloto e é lida na mesma noite. Só olha as entradas que existem,
+    então continua valendo quando o PR 229 tirar os relógios das compras do portal (a cópia passa a trazer as compras)."""
+    copia_tf = (TERRAFORM / "compras_copia.tf").read_text(encoding="utf-8")
+    funcoes_tf = (TERRAFORM / "compras_funcoes.tf").read_text(encoding="utf-8")
+    leitor = _minuto(LEITURA_TF, "horario_leitura_de_imagem")
+    assert leitor == 30   # 00:30 do dia seguinte: 1470 minutos contando desde a meia-noite anterior
+    fim_da_noite = 24 * 60 + leitor
+    copia = _minuto(funcoes_tf, "horario_rotinas_compras")
+    assert copia is not None
+    entradas = [(copia, _timeout_s(copia_tf, "compras_copia"), "copia")]
+    for variavel in ("horario_leitor_compras", "horario_leitor_compras_continuacao"):
+        minuto = _minuto(LEITOR_TF, variavel)
+        if minuto is not None:
+            entradas.append((minuto, _timeout_s(LEITOR_TF, "compras_leitor"), variavel))
+    assert _timeout_s(copia_tf, "compras_copia") == 600
+    for minuto, timeout, nome in entradas:
+        assert 12 * 60 <= minuto < 24 * 60, f"{nome} tem de rodar na noite anterior, antes da meia-noite"
+        assert minuto + timeout / 60 + 30 <= fim_da_noite, f"{nome} nao deixa 30 min de folga antes do leitor"
+    # entre si, cada entrada espera a anterior acabar (mesma trava e mesmos dados)
+    for (m1, t1, n1), (m2, _, n2) in zip(entradas, entradas[1:]):
+        assert m1 + t1 / 60 <= m2, f"{n2} comeca antes de {n1} acabar"
+    assert "aws_scheduler_schedule" in LEITURA_TF and 'resource "aws_scheduler_schedule" "compras_leitor_documentos"' not in LEITOR_TF
 
 
 def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_continua_so_chamando_o_banco():
