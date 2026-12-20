@@ -14,8 +14,8 @@ import urllib.parse
 import pytest
 
 from contato import acesso_do_piloto as acesso
+from contato import base_de_leitura, db
 from contato import busca_fora_de_contagem as busca
-from contato import db
 from contato import documentos_da_compra_leitor as leitor
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_base_de_leitura import MUNICIPIO, PM, TR, ETP, _compra_com_partes, _parte, _texto
@@ -154,6 +154,16 @@ def test_semelhanca_e_as_palavras_da_mais_rara_para_a_mais_comum(con):
     assert all(pesos[a] >= pesos[b] for a, b in zip(ordem, ordem[1:]))
     a, b = r["candidatas"]
     assert a["semelhanca"] > b["semelhanca"] and a["de_contagem"] is False and b["de_contagem"] is True
+
+
+def test_semelhanca_da_candidata_usa_a_regra_do_radical(con):
+    """A mesma conta da base de leitura: usina no pedido e usinado na candidata só batem pelo radical e contam a fração."""
+    contagem_com_cafe(con)
+    r = compras_banco.executar(con, "compra_de_fora.semelhanca", {"objeto": "usina nuclear", "candidatas": [
+        {"chave_compra": "a", "objeto": "concreto usinado a quente", "cnpj_orgao": OUTRO},
+        {"chave_compra": "b", "objeto": "manutenção de usinas", "cnpj_orgao": OUTRO}]})
+    a, b = r["candidatas"]
+    assert a["semelhanca"] == pytest.approx(base_de_leitura.FRACAO_DO_SO_RADICAL * b["semelhanca"], abs=1e-4) and b["semelhanca"] > 0
 
 
 # ------------------------------------------------------------------------------------------------------------ a busca

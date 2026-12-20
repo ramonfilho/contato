@@ -177,6 +177,40 @@ def test_nome_de_rua_do_pedido_nao_faz_compra_parecida(con, usuario, base):
     assert medida == base_de_leitura.MEDIDA_PELOS_DOCUMENTOS == r["sinal"]["medida"]
 
 
+def test_radical_sozinho_conta_so_a_fracao_e_a_mesma_forma_conta_inteiro(con):
+    """Usina e usinado viram o mesmo radical. Sem nenhuma forma do pedido no outro texto, o radical conta FRACAO_DO_SO_RADICAL do peso.
+    A forma no plural (usinas) é a mesma do singular, e aí conta inteiro."""
+    (usin,) = base_de_leitura.palavras(con, ["usina"])[0]
+    assert base_de_leitura.palavras(con, ["usinado"])[0] == {usin}
+    formas = base_de_leitura.formas_do_pedido(con, "Construção de usinas nucleares, na Rua da Usina Velha")
+    assert formas[usin] == {"usina"} and set(formas) == base_de_leitura.palavras_do_pedido(con, "Construção de usinas nucleares")
+    pedido = base_de_leitura.palavras_do_pedido(con, "usina nuclear")
+    peso = lambda _p: 1.0
+    for objeto, esperado in (("concreto betuminoso usinado a quente", 0.5 * base_de_leitura.FRACAO_DO_SO_RADICAL),
+                             ("manutenção de usinas de asfalto", 0.5)):
+        (conjunto,), (formas_do_objeto,) = base_de_leitura.palavras(con, [objeto]), base_de_leitura.formas(con, [objeto])
+        assert base_de_leitura.cobertura(pedido, conjunto, peso) == 0.5     # sem as formas, a conta de antes
+        assert base_de_leitura.cobertura(pedido, conjunto, peso, formas_do_pedido=base_de_leitura.formas_do_pedido(con, "usina nuclear"),
+                                         formas_do_outro=formas_do_objeto) == pytest.approx(esperado)
+
+
+def test_usina_nuclear_nao_e_parecida_com_asfalto_usinado(con, usuario, monkeypatch):
+    """O caso da conferência de 20/12/2026: "construção de usina nuclear" só tem o radical "usin" em comum com a manutenção de vias
+    (concreto betuminoso usinado a quente). Com o radical inteiro, a semelhança passava do limiar. Com a fração, fica abaixo."""
+    vias = _compra_com_partes(con, MUNICIPIO, 90, "Manutenção de vias com concreto betuminoso usinado a quente",
+                              _parte(TR, 1, [_texto(90, com="construcao de obras com concreto usinado")]))
+    for numero, objeto in enumerate(("Aquisição de café torrado", "Aquisição de açúcar cristal", "Locação de ambulância",
+                                     "Aquisição de papel A4", "Serviço de vigilância"), start=91):
+        _compra_com_partes(con, MUNICIPIO, numero, objeto, _parte(TR, 1, [_texto(numero, com="construcao de obras")]))
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="construção de usina nuclear")
+    assert r["sinal"]["compra_mais_parecida"]["chave_compra"] == vias
+    assert r["sinal"]["contagem_tem_compra_parecida"] is False and r["compras_parecidas"] == []
+    monkeypatch.setattr(base_de_leitura, "FRACAO_DO_SO_RADICAL", 1.0)
+    antes = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="construção de usina nuclear")
+    assert antes["sinal"]["contagem_tem_compra_parecida"] is True
+    assert r["sinal"]["semelhanca_da_mais_parecida"] == pytest.approx(0.5 * antes["sinal"]["semelhanca_da_mais_parecida"], abs=1e-4)
+
+
 def test_sem_texto_dos_documentos_o_peso_volta_aos_objetos(con, usuario):
     chave = _compra_com_partes(con, MUNICIPIO, 70, "Aquisição de café torrado e moído", _parte(TR, 1, [_texto(80)]), com_texto=False)
     _compra_com_partes(con, MUNICIPIO, 71, "Locação de ambulância", _parte(TR, 1, [_texto(81)]), com_texto=False)
