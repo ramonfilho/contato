@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import psycopg
+
 from contato import db
 
 PAPEL_DE_LEITURA = "compras_acesso"
@@ -175,10 +177,9 @@ def semear_cadastro(con: db.Conexao, cadastro: Mapping[str, Any]) -> dict[str, i
     return {"sistemas": len(cadastro["sistemas"]), "secretarias": len(cadastro["secretarias"])}
 
 
-def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, papel: str, senha_clara: str,
-                  secretaria: str | None = None, ve_custo: bool = False) -> int:
-    """Cria o usuário, ou troca a senha, o nome e o papel dele quando o e-mail já existe. Usuário de secretaria exige a
-    secretaria, e a secretaria tem de ser da mesma prefeitura dele (a chave estrangeira composta do esquema também confere)."""
+def _validar_o_basico_do_usuario(email: Any, papel: Any, secretaria: Any) -> str:
+    """O e-mail limpo (minúsculas, sem espaço nas pontas). Levanta CadastroInvalido para e-mail fora do formato, papel fora da
+    lista e secretaria que não bate com o papel. É a mesma regra do cadastro por script e do cadastro pela tela."""
     email = email.strip().lower() if isinstance(email, str) else email
     if not isinstance(email, str) or not PADRAO_EMAIL.match(email):
         raise CadastroInvalido("e-mail fora do formato")
@@ -186,6 +187,14 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
         raise CadastroInvalido(f"papel fora de {list(PAPEIS)}")
     if (papel == "secretaria") != (secretaria is not None):
         raise CadastroInvalido("usuario de secretaria leva a secretaria, e usuario central nao leva")
+    return email
+
+
+def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, papel: str, senha_clara: str,
+                  secretaria: str | None = None, ve_custo: bool = False) -> int:
+    """Cria o usuário, ou troca a senha, o nome e o papel dele quando o e-mail já existe. Usuário de secretaria exige a
+    secretaria, e a secretaria tem de ser da mesma prefeitura dele (a chave estrangeira composta do esquema também confere)."""
+    email = _validar_o_basico_do_usuario(email, papel, secretaria)
     if ve_custo is not False and ve_custo is not True:
         raise CadastroInvalido("ve_custo tem de ser verdadeiro ou falso")
     if ve_custo and papel != "central":
@@ -208,6 +217,55 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
             "senha_hash = EXCLUDED.senha_hash, papel = EXCLUDED.papel, secretaria_id = EXCLUDED.secretaria_id, "
             "prefeitura_id = EXCLUDED.prefeitura_id, ve_custo = EXCLUDED.ve_custo, erros_seguidos = 0, bloqueado_ate = NULL RETURNING id",
             (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id, ve_custo)).fetchone()["id"]
+
+
+class EmailJaCadastrado(CadastroInvalido):
+    """O e-mail já tem usuário. Quem cadastra pela tela não sobrescreve ninguém: o cadastro por script (criar_usuario) é que troca."""
+
+
+def _central_de_verdade(quem: Usuario | None) -> Usuario:
+    """Só o usuário central cadastra e lista usuário. Usuário que não existe ou é de secretaria leva AcessoNegado."""
+    if quem is None:
+        raise AcessoNegado("usuario fora do cadastro")
+    if quem.papel != "central":
+        raise AcessoNegado("so o usuario central cuida dos usuarios")
+    return quem
+
+
+def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
+    """Os usuários da prefeitura de quem pede (nome, e-mail, perfil e secretaria, nunca a senha), em ordem de nome. Só o central
+    pode pedir: o usuário de secretaria leva AcessoNegado, e o Postgres também não devolveria linha a ele (migração 0031)."""
+    _central_de_verdade(usuario_por_id(con, quem_id))
+    with visao_do_usuario(con, quem_id) as v:
+        return [dict(l) for l in v.execute(
+            "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria "
+            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id").fetchall()]
+
+
+def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, papel: str, senha_clara: str,
+                      secretaria: str | None = None) -> int:
+    """O central cria um usuário na própria prefeitura. Diferente de criar_usuario (do dono, upsert), isto só insere: e-mail que
+    já existe levanta EmailJaCadastrado e nada é trocado. A gravação roda no papel compras_acesso, e por isso o Postgres confere de
+    novo que quem grava é central e que a linha é da prefeitura dele (migração 0031). A secretaria é achada entre as que o central
+    enxerga, e o usuário nasce sem a permissão de ver o custo de IA."""
+    quem = _central_de_verdade(usuario_por_id(con, quem_id))
+    email = _validar_o_basico_do_usuario(email, papel, secretaria)
+    nome = _nome("nome", nome)
+    senha_guardada = hash_da_senha(senha_clara)
+    try:
+        with acao_do_usuario(con, quem_id) as a:
+            secretaria_id = None
+            if secretaria is not None:
+                linha = a.execute("SELECT id FROM secretaria WHERE slug = %s", (secretaria,)).fetchone()
+                if linha is None:
+                    raise CadastroInvalido(f"secretaria {secretaria!r} fora do cadastro desta prefeitura")
+                secretaria_id = linha["id"]
+            return a.execute(
+                "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (quem.prefeitura_id, email, nome, senha_guardada, papel, secretaria_id)).fetchone()["id"]
+    except psycopg.errors.UniqueViolation:
+        raise EmailJaCadastrado("ja existe usuario com este e-mail") from None
 
 
 def semear_usuarios(con: db.Conexao, usuarios: list[Mapping[str, Any]], prefeitura: str) -> int:

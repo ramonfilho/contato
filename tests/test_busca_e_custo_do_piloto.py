@@ -22,6 +22,13 @@ ORGAO = "00000000000191"  # CNPJ de teste, de órgão inventado
 SAUDE, EDUCACAO = "Secretaria Municipal de Saúde", "Secretaria Municipal de Educação"
 AGORA = "2026-12-18T10:00:00-03:00"
 
+@pytest.fixture(autouse=True)
+def plano_anual_na_navegacao(monkeypatch):
+    """O Plano anual saiu da navegação em 20/12/2026 e o código dele continua: estes testes ligam a navegação de volta."""
+    from contato import tela_visual
+    monkeypatch.setattr(tela_visual, "SISTEMAS_NA_NAVEGACAO", {"plano-anual": "Plano anual"})
+
+
 
 def _plano(con, item, id_pca, descricao, valor, secretaria_slug, nome_lido):
     con.execute(
