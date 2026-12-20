@@ -749,7 +749,11 @@ def handler_historico(evento_aws: object = None, contexto: object = None) -> dic
 # Os códigos foram conferidos no Portal em 09/12/2026, na lista de 08/12/2026: 6 é "Pregão - Eletrônico" (1.092 avisos,
 # 22 páginas de 50), 7 é "Pregão - Presencial" (25, 1 página), 4 é "Concorrência - Eletrônica" (203, 5), 5 é
 # "Concorrência - Presencial" (16, 1) e 9 é "Inexigibilidade" (676, 14). A soma é 2.012 avisos em 43 páginas.
-MODALIDADES_OUTRAS = (6, 7, 4, 5, 9)
+# Desde 20/12/2026 (item 0.1.16 do sistema de compras, Decisão 37) o leitor lê também o credenciamento (12) e o concurso
+# (3), códigos de contato/compras_do_orgao.py. Medido no Portal em 16 e 17/12/2026: 53 e 135 avisos de credenciamento
+# por dia e 1 de concurso por dia. Eles só gravam a tabela publicacao: este leitor nunca manda o evento compra.aberta
+# (avisa_compra_aberta desligado), e a consulta de situação (contato/situacao.py) deixa as duas fora de "comprando_agora".
+MODALIDADES_OUTRAS = (6, 7, 4, 5, 9, 12, 3)
 MODALIDADE_DO_LACO = 8  # a dispensa tem o leitor de 15 minutos e o cursor dela, e nunca entra neste leitor
 LEITOR_OUTRAS = "pregao_concorrencia_inexigibilidade"  # o nome deste leitor nas linhas de log
 

@@ -515,6 +515,35 @@ def test_a_contagem_mostra_as_partes_com_e_sem_md5_as_substituidas_e_os_textos_s
     assert (linhas_das_partes(con, 1, 1), substituidas(con, 1, 1)) == antes   # contar não muda nada
 
 
+def test_textos_sem_partes_lista_os_mesmos_textos_que_a_contagem_sem_nenhum_trecho(con, pedir):
+    documento(con, 1, 1, 2, 3)
+    texto_antigo(con, 1, 1, BOM)                 # tem parte vigente: fica fora
+    carga_do_mac(con, 1, 1)
+    texto_antigo(con, 1, 2, BOM + " dois")       # sem partes, sem método
+    texto_antigo(con, 1, 3, "x" * 40)            # sem partes, cortado no teto, lido por imagem
+    with db.escrever(con):
+        con.execute("UPDATE texto_do_documento_da_compra SET truncado = TRUE, metodo = 'tesseract_por_0_90_180_270' "
+                    "WHERE chave_compra = %s AND sequencial_documento = 3", (chave(1),))
+        con.execute("UPDATE compra_publicada_do_orgao SET orgao = 'PREFEITURA DE TESTE' WHERE chave_origem = %s", (chave(1),))
+        con.execute("UPDATE orgao_do_cliente SET nome = 'Prefeitura incluida' WHERE cnpj = %s", (CNPJ,))
+    antes = pedir("documentos_da_compra.contar", {})["textos_sem_partes"]
+    r = pedir("documentos_da_compra.textos_sem_partes", {})
+    assert r["total"] == r["devolvidos"] == len(r["textos"]) == antes == 2
+    dois, tres = r["textos"]
+    assert (dois["sequencial_documento"], dois["caracteres"], dois["leitura"], dois["truncado"]) == (2, len(BOM + " dois"), "desconhecida", False)
+    assert (tres["sequencial_documento"], tres["caracteres"], tres["leitura"], tres["truncado"], tres["metodo"]) == (
+        3, 40, "imagem", True, "tesseract_por_0_90_180_270")
+    assert {t["situacao_do_orgao"] for t in r["textos"]} == {"incluido"} and dois["cnpj_orgao"] == CNPJ and dois["orgao"] == "Prefeitura incluida"
+    assert "texto" not in dois and "xxxx" not in json.dumps(r) and "prazo de entrega" not in json.dumps(r)
+    # sem linha na lista de órgãos, o órgão é fora_da_lista
+    with db.escrever(con):
+        con.execute("UPDATE compra_publicada_do_orgao SET cnpj_orgao = '99999999999999' WHERE chave_origem = %s", (chave(1),))
+    assert {t["situacao_do_orgao"] for t in pedir("documentos_da_compra.textos_sem_partes", {})["textos"]} == {"fora_da_lista"}
+    for ruim in ({"limite": 1}, {"sql": "1; DROP TABLE texto_do_documento_da_compra"}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            pedir("documentos_da_compra.textos_sem_partes", ruim)
+
+
 def test_a_migracao_0028_da_as_partes_de_hoje_o_md5_do_texto_gravado_e_o_passo_nao_as_refaz(novo_banco_url, tmp_path):
     pasta = tmp_path / "migracoes"
     pasta.mkdir()
