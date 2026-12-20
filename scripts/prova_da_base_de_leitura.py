@@ -20,10 +20,14 @@ O que acontece:
    e acha, para cada uma, o limiar que acerta mais rótulos. Imprime as duas e a recomendada.
 4- --etapa provar: roda base_de_leitura.buscar, com o limiar congelado no módulo, para os 13 objetos da prova, nos três tipos de
    documento, e compara com o gabarito escrito antes.
+5- --etapa provar_radical (20/12/2026): a base sem a TransCon e a FUNEC e a regra do radical, com os rótulos e a regra de entrada
+   escritos antes no fim de scripts/gabarito_do_sinal_da_base_de_leitura.py. Refaz o limiar nas 64 formas da calibração para cada
+   fração do radical sozinho (1, 0,5 e 0), roda base_de_leitura.buscar nos 52 pedidos, nas 46 formas do gabarito novo e na armadilha
+   "construção de usina nuclear", e diz qual versão a regra de entrada deixa entrar.
 Saída: o relatório no terminal. O esquema é apagado no fim (use --manter, e --esquema para reaproveitar um esquema já carregado). O
 usuário que a busca exige é um usuário fictício do esquema de teste, como no scripts/medir_busca_no_texto.py, e some com o esquema.
 
-Uso: ~/.venvs/contato/bin/python scripts/prova_da_base_de_leitura.py --lote LOTE.jsonl --etapa calibrar|provar [--cache-ocr DIR]
+Uso: ~/.venvs/contato/bin/python scripts/prova_da_base_de_leitura.py --lote LOTE.jsonl --etapa calibrar|provar|provar_radical [--cache-ocr DIR]
 """
 from __future__ import annotations
 
@@ -573,12 +577,136 @@ def provar_algarismo(con: db.Conexao, usuario: int) -> None:
                       f"'{caso['assunto']}' pesa {assunto:.2f} e {'fica' if dentro else 'fica fora'}")
 
 
+# --------------------------------------------------------------------------------------- base sem TransCon e FUNEC e regra do radical
+
+VERSOES_DO_RADICAL = (("hoje", 1.0, 0.331), ("antes", 1.0, None), ("RR5", 0.5, None), ("RR0", 0.0, None))
+
+
+class _Fracao:
+    """Põe a fração do radical sozinho e o limiar no módulo enquanto dura o bloco e devolve o módulo como estava, mesmo com erro."""
+
+    def __init__(self, fracao: float, limiar: float) -> None:
+        self.fracao, self.limiar = fracao, limiar
+
+    def __enter__(self):
+        self.guardado = (base_de_leitura.FRACAO_DO_SO_RADICAL, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA)
+        base_de_leitura.FRACAO_DO_SO_RADICAL, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = self.fracao, self.limiar
+        return self
+
+    def __exit__(self, *_erro) -> None:
+        base_de_leitura.FRACAO_DO_SO_RADICAL, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA = self.guardado
+
+
+def _limiar_do_radical(con: db.Conexao, fracao: float) -> tuple[float, int, int, int]:
+    """O limiar da fração nas 64 formas da calibração da base sem TransCon e FUNEC, pela regra de sempre, e os erros dos dois lados."""
+    tem, sem = sinal.calibracao_sem_transcon_e_funec(gabarito.CALIBRACAO_TEM_PARECIDA, gabarito.CALIBRACAO_SEM_PARECIDA)
+    compras = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    formas = [(t, rotulo) for lista, rotulo in ((tem, True), (sem, False)) for k, o in lista for t in (o, sinal.PARAFRASES_DA_CALIBRACAO[k])]
+    pedidos = [(base_de_leitura.palavras_do_pedido(con, t), base_de_leitura.formas_do_pedido(con, t)) for t, _ in formas]
+    peso = base_de_leitura.pesos_pelos_documentos(con, set().union(*(p for p, _ in pedidos)), [c["chave_compra"] for c in compras])
+    notas = {True: [], False: []}
+    with _Fracao(fracao, base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA):
+        for (_, rotulo), (pedido, formas_do_pedido) in zip(formas, pedidos, strict=True):
+            notas[rotulo].append(max(base_de_leitura.cobertura(pedido, c["palavras"], peso, formas_do_pedido=formas_do_pedido,
+                                                               formas_do_outro=c["formas"]) for c in compras))
+    limiar, acertos = _melhor_limiar(notas[True], notas[False])
+    return limiar, acertos, notas
+
+
+def provar_radical(con: db.Conexao, usuario: int) -> None:
+    """A prova da base sem TransCon e FUNEC e da regra do radical (escritas antes, no fim de scripts/gabarito_do_sinal_da_base_de_leitura.py):
+    o módulo de hoje (limiar 0,331), o "antes" (o módulo de hoje com o limiar refeito nas 64 formas), RR5 e RR0, nos 52 pedidos, nas 46
+    formas do gabarito novo e na armadilha da usina, com os rótulos novos e, para comparar, os de antes."""
+    tem_cal, sem_cal = sinal.calibracao_sem_transcon_e_funec(gabarito.CALIBRACAO_TEM_PARECIDA, gabarito.CALIBRACAO_SEM_PARECIDA)
+    print(f"calibração sem TransCon e FUNEC: {len(tem_cal)} compras com parecida e {len(sem_cal)} sem ({2 * (len(tem_cal) + len(sem_cal))} formas)")
+    limiares = {}
+    for nome, fracao, fixo in VERSOES_DO_RADICAL:
+        limiar, acertos, notas = _limiar_do_radical(con, fracao)
+        usado = limiares[nome] = fixo if fixo is not None else round(limiar, 3)
+        erros_t, erros_n = sum(x < usado for x in notas[True]), sum(x >= usado for x in notas[False])
+        perto = sorted((round(x, 4), "tem" if rotulo else "sem") for rotulo in (True, False) for x in notas[rotulo] if 0.25 <= x <= 0.36)
+        print(f"calibração, {nome} (fração {fracao}): melhor limiar {limiar:.4f} (acerta {acertos} de {2 * (len(tem_cal) + len(sem_cal))}). "
+              f"Limiar usado {usado}: acerta {2 * (len(tem_cal) + len(sem_cal)) - erros_t - erros_n} ('não tem' para {erros_t} que têm, "
+              f"'tem' para {erros_n} que não têm). Notas de 0,25 a 0,36: {perto}", flush=True)
+    guardada = base_de_leitura.compras_da_base
+    base = guardada(con)
+    base_de_leitura.compras_da_base = lambda _con: [dict(c) for c in base]
+    resultados: dict[tuple[float, float, str], dict] = {}
+    def busca(fracao: float, limiar: float, texto: str) -> dict:
+        if (fracao, limiar, texto) not in resultados:
+            with _Fracao(fracao, limiar):
+                resultados[(fracao, limiar, texto)] = base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=texto)
+        return resultados[(fracao, limiar, texto)]
+    listas = {
+        "52 novos": [(c, True) for c in sinal.PROVA_COMPROU_SEM_TRANSCON_E_FUNEC] + [(c, False) for c in sinal.PROVA_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC],
+        "46 novos": [(c, True) for c in sinal.GABARITO_NOVO_COMPROU_SEM_TRANSCON_E_FUNEC] + [(c, False) for c in sinal.GABARITO_NOVO_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC],
+        "52 de antes": [(c, True) for c in sinal.PROVA_COMPROU] + [(c, False) for c in sinal.PROVA_NUNCA_COMPROU],
+        "46 de antes": [(c, True) for c in sinal.GABARITO_NOVO_COMPROU] + [(c, False) for c in sinal.GABARITO_NOVO_NUNCA_COMPROU]}
+    for lista, casos in listas.items():
+        print(f"{lista}: {sum(t for _, t in casos)} com parecida e {sum(not t for _, t in casos)} sem, "
+              f"com aceita vazia: {[c['nome'] for c, t in casos if t and not c.get('aceitas')]}")
+    total = {(lista, nome): {"tem": 0, "nao_tem": 0, "topo": 0, "n_tem": 0, "n_nao": 0, "falso_tem": [], "falso_nao_tem": []}
+             for lista in listas for nome, _, _ in VERSOES_DO_RADICAL}
+    marca = lambda x: "-" if x is None else ("ok" if x else "ERRO")
+    try:
+        for lista, casos in listas.items():
+            mostra = lista.endswith("novos")
+            if mostra:
+                print(f"\n{lista}:\n{'rótulo':8} {'compra':30} {'forma':9} " + " ".join(f"{n:>6} {'sinal':5} {'topo':5}" for n, _, _ in VERSOES_DO_RADICAL)
+                      + " 1ª da última")
+            for caso, tem in casos:
+                for forma in ("portal", "parafrase"):
+                    partes_da_linha = []
+                    for nome, fracao, _ in VERSOES_DO_RADICAL:
+                        r = busca(fracao, limiares[nome], caso[forma])
+                        ok_sinal, ok_topo, _ = _nota_do_sinal(r, tem, caso.get("aceitas", set()))
+                        t = total[(lista, nome)]
+                        t["n_tem" if tem else "n_nao"] += 1
+                        t["tem" if tem else "nao_tem"] += ok_sinal
+                        t["topo"] += bool(ok_topo)
+                        mais = r["sinal"]["compra_mais_parecida"]
+                        nota = r["sinal"]["semelhanca_da_mais_parecida"]
+                        if not ok_sinal:
+                            t["falso_nao_tem" if tem else "falso_tem"].append(
+                                f"{caso['nome']} ({forma}, {nota:.3f}{', com ' + mais['chave_compra'] if not tem and mais else ''})")
+                        partes_da_linha.append(f"{nota:6.3f} {marca(ok_sinal):5} {marca(ok_topo):5}")
+                    if mostra:
+                        print(f"{'tem' if tem else 'não tem':8} {caso['de']:30} {forma:9} " + " ".join(partes_da_linha)
+                              + f" {mais['chave_compra'][-11:] if mais else '-'}  {caso['nome']}", flush=True)
+        print(f"\narmadilha do radical: '{sinal.ARMADILHA_DO_RADICAL}'")
+        armadilha = {}
+        for nome, fracao, _ in VERSOES_DO_RADICAL:
+            r = busca(fracao, limiares[nome], sinal.ARMADILHA_DO_RADICAL)
+            mais = r["sinal"]["compra_mais_parecida"]
+            armadilha[nome] = not r["sinal"]["contagem_tem_compra_parecida"]
+            print(f"   {nome:5} limiar {limiares[nome]:.3f}: semelhança {r['sinal']['semelhanca_da_mais_parecida']:.4f} com "
+                  f"{mais['chave_compra'] if mais else '-'}, tem parecida = {r['sinal']['contagem_tem_compra_parecida']} "
+                  f"({'ok' if armadilha[nome] else 'ERRO'}), compras na resposta {len(r['compras_parecidas'])}")
+    finally:
+        base_de_leitura.compras_da_base = guardada
+    print(f"\n{'lista':12} {'versão':6} {'limiar':>6} {'sinal certo':>12} {'tem/comprou':>12} {'não tem/nunca':>14} {'topo':>8}")
+    for lista in listas:
+        for nome, _, _ in VERSOES_DO_RADICAL:
+            t = total[(lista, nome)]
+            print(f"{lista:12} {nome:6} {limiares[nome]:6.3f} {t['tem'] + t['nao_tem']:>5} de {t['n_tem'] + t['n_nao']:<4} "
+                  f"{t['tem']:>5} de {t['n_tem']:<4} {t['nao_tem']:>6} de {t['n_nao']:<5} {t['topo']:>3} de {t['n_tem']}")
+    for lista in ("52 novos", "46 novos"):
+        for nome, _, _ in VERSOES_DO_RADICAL:
+            t = total[(lista, nome)]
+            print(f"\n{lista}, {nome}: 'tem' sem ter comprado: {t['falso_tem'] or 'nenhum'}\n   'não tem' tendo comprado: {t['falso_nao_tem'] or 'nenhum'}")
+    certo = lambda lista, nome: total[(lista, nome)]["tem"] + total[(lista, nome)]["nao_tem"]
+    passam = [nome for nome in ("RR5", "RR0") if certo("52 novos", nome) >= certo("52 novos", "antes")
+              and certo("46 novos", nome) >= certo("46 novos", "antes") and armadilha[nome]]
+    escolhida = max(passam, key=lambda n: (certo("52 novos", n) + certo("46 novos", n), n == "RR5")) if passam else None
+    print(f"\nregra de entrada (escrita antes): passam {passam or 'nenhuma'}, entra {escolhida or 'nada'}")
+
+
 def main() -> None:
     uso = argparse.ArgumentParser()
     uso.add_argument("--pasta", type=Path, default=PASTA_PADRAO)
     uso.add_argument("--lote", type=Path, required=True)
     uso.add_argument("--cache-ocr", type=Path, default=None)
-    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "provar_algarismo", "carregar"), required=True)
+    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "provar_algarismo", "provar_radical", "carregar"), required=True)
     uso.add_argument("--esquema", default=None, help="reaproveita um esquema já carregado (não carrega de novo)")
     uso.add_argument("--manter", action="store_true")
     a = uso.parse_args()
@@ -616,6 +744,8 @@ def main() -> None:
             provar_sinal(con, usuario)
         elif a.etapa == "provar_algarismo":
             provar_algarismo(con, usuario)
+        elif a.etapa == "provar_radical":
+            provar_radical(con, usuario)
     finally:
         con.close()
         if not a.manter:

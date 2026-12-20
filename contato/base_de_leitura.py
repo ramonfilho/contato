@@ -29,16 +29,17 @@ Processamento:
    o peso volta a ser o dos objetos.
 4- A semelhança de uma compra é a cobertura ponderada: a soma dos pesos das palavras do objeto novo que o objeto da compra também tem,
    dividida pela soma dos pesos de todas as palavras do objeto novo. Vai de 0 (nenhuma palavra em comum) a 1 (todas as palavras do objeto
-   novo estão no objeto da compra). A semelhança de uma página é a mesma conta, com as palavras da página no lugar do objeto da compra.
+   novo estão no objeto da compra). Na semelhança da compra, a palavra em comum só pelo radical (nenhuma forma da palavra do pedido,
+   sem acento e no singular, aparece no objeto: "usina" e "usinado" viram o mesmo "usin") conta só FRACAO_DO_SO_RADICAL (0,5) do peso.
+   A semelhança de uma página é a mesma conta, com as palavras da página no lugar do objeto da compra e sem a regra do radical.
 5- Material de Contagem é o documento de compra de órgão que está na lista do cliente (orgao_do_cliente, situação incluido) e cuja esfera
    é municipal. O resto (estadual, federal, distrital ou sem esfera conhecida) sai em outra lista, com a esfera de cada trecho escrita, e
    nunca conta para o sinal. Na lista de outra esfera só entra a compra que tem parte segura do tipo pedido: o contrato de outro órgão
    (chave com -2-) e a compra de fora sem o documento que vai ser escrito não aparecem.
 6- O sinal: Contagem tem compra parecida quando a compra de Contagem mais parecida tem semelhança igual ou maior que
-   LIMIAR_DE_COMPRA_PARECIDA (0,331). O limiar foi calibrado nas 33 compras reais rotuladas à mão, cada uma no texto do portal e numa
-   paráfrase de servidor (66 pedidos, acertou 50), e congelado antes da prova (scripts/prova_da_base_de_leitura.py, etapa
-   calibrar_sinal). Com a regra do algarismo e do endereço do passo 2, a mesma calibração dá o mesmo limiar e acerta 52 (etapa
-   provar_algarismo).
+   LIMIAR_DE_COMPRA_PARECIDA (0,300). O limiar foi calibrado nas compras reais rotuladas à mão, cada uma no texto do portal e numa
+   paráfrase de servidor, e congelado antes da prova (scripts/prova_da_base_de_leitura.py, etapa calibrar_sinal). Era 0,331 até
+   20/12/2026, e a base sem a TransCon e a FUNEC (32 compras, 64 formas) deu 0,300, com 55 acertos (etapa provar_radical).
 7- Os trechos vêm só das compras parecidas (as de Contagem com semelhança no limiar ou acima), em ordem de semelhança da compra, e só das
    partes vigentes, de separação segura e do tipo pedido. Cada página dessas partes é um trecho, e dentro da compra as páginas vão pela
    semelhança com o objeto e depois pela ordem do documento. Parte duvidosa ou não identificada nunca entra, e cada compra diz quantas
@@ -74,7 +75,17 @@ TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # p
 # A curva é plana: de 0,26 a 0,29 e de 0,32 a 0,34 o peso pelos documentos acerta 50, e o empate fica com o limiar mais longe da nota
 # mais próxima (0,319 sem parecida e 0,344 com parecida). Congelado antes da prova. Com a regra do algarismo e do endereço (19/12/2026,
 # gabarito novo), a calibração refeita dá o mesmo 0,331 e acerta 52 dos 66 (10 abaixo e 4 acima).
-LIMIAR_DE_COMPRA_PARECIDA = 0.331
+# Em 20/12/2026 a TransCon e a FUNEC saíram da lista de órgãos (Decisão 24, migração 0026), e o gabarito foi refeito antes de medir
+# (fim de scripts/gabarito_do_sinal_da_base_de_leitura.py): a calibração fica com 32 compras e 64 formas (17 com parecida e 15 sem). Na
+# base de 254 compras e 339 documentos, o melhor limiar das 64 formas é 0,300 (acerta 55, com 4 abaixo e 5 acima), e o 0,331 acertaria
+# 54. O mesmo 0,300 sai com a fração do radical em 1, 0,5 e 0. Com 0,300, o sinal acerta 49 dos 52 pedidos da prova (eram 46 com 0,331)
+# e 34 das 46 formas do gabarito novo (eram 35, porque a paráfrase dos estabilizadores de tensão, 0,330, passa a dizer "tem").
+LIMIAR_DE_COMPRA_PARECIDA = 0.300
+# O radical que bate sem nenhuma forma em comum (usina no pedido, usinado no objeto: os dois viram "usin") conta metade do peso. Medido
+# em 20/12/2026 contra o gabarito inteiro (etapa provar_radical): com 0,5 e com 0 os 52 pedidos e as 46 formas acertam o mesmo que com
+# 1 (49 e 34), e só a armadilha "construção de usina nuclear" muda, de 0,519 com a manutenção de vias (tem parecida) para 0,260 (não
+# tem). A regra escrita antes manda a de 0,5 no empate, por mudar menos. Vale só para a semelhança das compras, não das páginas.
+FRACAO_DO_SO_RADICAL = 0.5
 LIMITE_PADRAO_DE_TRECHOS = 12
 LIMITE_MAXIMO_DE_TRECHOS = 40
 COMPRAS_NA_RESPOSTA = 5                  # quantas compras parecidas (sem contar as repetidas) a resposta lista e lê
@@ -113,8 +124,22 @@ def palavras(con: db.Conexao, textos: list[str]) -> list[frozenset[str]]:
     linhas = con.execute(
         "SELECT x.n, coalesce(tsvector_to_array(to_tsvector('portuguese', normaliza_busca(x.t))), '{}') AS l "
         "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
-    return [frozenset(p for p in linha["l"] if len(p) >= TAMANHO_MINIMO_DA_PALAVRA and not any(ch.isdigit() for ch in p))
-            for linha in linhas]
+    return [frozenset(p for p in linha["l"] if _palavra_que_conta(p)) for linha in linhas]
+
+
+def _palavra_que_conta(p: str) -> bool:
+    return len(p) >= TAMANHO_MINIMO_DA_PALAVRA and not any(ch.isdigit() for ch in p)
+
+
+def formas(con: db.Conexao, textos: list[str]) -> list[frozenset[str]]:
+    """As formas das palavras de cada texto, antes do radical: sem acento e no singular, como saem da normaliza_busca ("usina",
+    "usinado"), com o mesmo corte de palavras(). Uma chamada ao banco para a lista inteira."""
+    if not textos:
+        return []
+    linhas = con.execute(
+        "SELECT x.n, coalesce(tsvector_to_array(to_tsvector('simple', normaliza_busca(x.t))), '{}') AS l "
+        "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
+    return [frozenset(p for p in linha["l"] if _palavra_que_conta(p)) for linha in linhas]
 
 
 def sem_endereco(texto: str) -> str:
@@ -122,10 +147,28 @@ def sem_endereco(texto: str) -> str:
     return MARCADOR_DE_ENDERECO.sub(" ", texto)
 
 
+def _texto_do_pedido(con: db.Conexao, objeto: str) -> tuple[str, frozenset[str]]:
+    sem, inteiro = palavras(con, [sem_endereco(objeto), objeto])
+    return (sem_endereco(objeto), sem) if sem else (objeto, inteiro)
+
+
 def palavras_do_pedido(con: db.Conexao, objeto: str) -> frozenset[str]:
     """As palavras do objeto novo sem o endereço. O objeto que é só endereço fica com as palavras inteiras."""
-    sem, inteiro = palavras(con, [sem_endereco(objeto), objeto])
-    return sem or inteiro
+    return _texto_do_pedido(con, objeto)[1]
+
+
+def formas_do_pedido(con: db.Conexao, objeto: str) -> dict[str, frozenset[str]]:
+    """Cada radical do pedido (o mesmo texto de palavras_do_pedido) com as formas do pedido que dão nele: {"usin": {"usina"}}."""
+    texto, pedido = _texto_do_pedido(con, objeto)
+    linhas = con.execute(
+        "SELECT f.forma, coalesce(tsvector_to_array(to_tsvector('portuguese', f.forma)), '{}') AS radicais "
+        "FROM unnest(tsvector_to_array(to_tsvector('simple', normaliza_busca(%s)))) AS f(forma)", (texto,)).fetchall()
+    mapa: dict[str, set[str]] = {}
+    for linha in linhas:
+        for radical in linha["radicais"]:
+            if radical in pedido and _palavra_que_conta(linha["forma"]):
+                mapa.setdefault(radical, set()).add(linha["forma"])
+    return {radical: frozenset(f) for radical, f in mapa.items()}
 
 
 def pesos(conjuntos: Iterable[frozenset[str]]) -> Callable[[str], float]:
@@ -161,12 +204,18 @@ def peso_do_pedido(con: db.Conexao, palavras_buscadas: Iterable[str],
     return pesos(c["palavras"] for c in de_contagem), MEDIDA_PELOS_OBJETOS
 
 
-def cobertura(pedido: frozenset[str], outro: frozenset[str], peso: Callable[[str], float]) -> float:
-    """A soma dos pesos das palavras do pedido que o outro texto também tem, dividida pela soma dos pesos de todas as palavras do pedido."""
+def cobertura(pedido: frozenset[str], outro: frozenset[str], peso: Callable[[str], float], *,
+              formas_do_pedido: dict[str, frozenset[str]] | None = None, formas_do_outro: frozenset[str] | None = None) -> float:
+    """A soma dos pesos das palavras do pedido que o outro texto também tem, dividida pela soma dos pesos de todas as palavras do pedido.
+    Com as formas dos dois lados, o radical em comum sem nenhuma forma do pedido no outro texto conta só FRACAO_DO_SO_RADICAL do peso."""
     total = sum(peso(p) for p in pedido)
     if total <= 0:
         return 0.0
-    return sum(peso(p) for p in pedido & outro) / total
+    def parte(p: str) -> float:
+        if formas_do_pedido is None or formas_do_outro is None or not formas_do_pedido.get(p):
+            return 1.0
+        return 1.0 if formas_do_pedido[p] & formas_do_outro else FRACAO_DO_SO_RADICAL
+    return sum(peso(p) * parte(p) for p in pedido & outro) / total
 
 
 # ---------------------------------------------------------------------------------------------------------- texto repetido
@@ -210,8 +259,10 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
         "      GROUP BY d.chave_compra) e ON e.chave_compra = c.chave_origem "
         "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao ORDER BY c.chave_origem").fetchall()
     compras = [dict(linha) for linha in linhas]
-    for compra, conjunto in zip(compras, palavras(con, [c["objeto"] or "" for c in compras]), strict=True):
+    objetos = [c["objeto"] or "" for c in compras]
+    for compra, conjunto, formas_do_objeto in zip(compras, palavras(con, objetos), formas(con, objetos), strict=True):
         compra["palavras"] = conjunto
+        compra["formas"] = formas_do_objeto
         compra["esfera"] = compra["esfera"] if compra.pop("esferas") == 1 else None
         compra["de_contagem"] = bool(compra.pop("na_lista")) and compra["esfera"] == ESFERA_DE_CONTAGEM
     return compras
@@ -359,8 +410,10 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     compras = compras_da_base(con)
     de_contagem = [c for c in compras if c["de_contagem"]]
     peso, medida = peso_do_pedido(con, pedido, de_contagem)
+    formas_do_objeto = formas_do_pedido(con, objeto)
     for compra in compras:
-        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso)
+        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
+                                         formas_do_outro=compra["formas"])
     ordem = lambda c: (-c["semelhanca"], c["chave_compra"])
     de_contagem.sort(key=ordem)
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)
