@@ -104,7 +104,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
 16- as duas das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
-   substitui a separação antiga do documento. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
+   substitui a separação antiga do documento. Na leitura diária (contato/depois_do_texto_novo.py) cada documento traz também md5_do_texto,
+   o md5 do texto gravado de que as partes saíram (migração 0028): o documento sem partes ganha as partes, o que tem partes de outro texto
+   tem as partes refeitas (volta em refeitos, e a separação antiga vai inteira para parte_do_documento_da_compra_substituida na mesma
+   transação) e o que tem partes deste texto fica intacto (volta em intactos). partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
