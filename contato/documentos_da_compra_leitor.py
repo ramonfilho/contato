@@ -4,7 +4,9 @@ Entrada: o evento `compras.documentos` da função carga-mapa-compras-leitor (co
 cnpj e limite_de_compras (1 a 500, padrão 50), a lista de CNPJs do cliente e a função que chama o banco do piloto.
 O que acontece:
 0- A lista que dá erro que não é recusa (404, resposta que não é JSON) é gravada com a situação 'erro' e o motivo, e a compra só volta
-   depois de [leitor].espera_da_lista_com_erro_dias (7) de instancias/compras.toml. Não trava as compras seguintes do lote.
+   depois de [leitor].espera_da_lista_com_erro_dias (7) de instancias/compras.toml. Não trava as compras seguintes do lote. A lista
+   que nem respondeu (rede, nome do host, TLS ou tempo esgotado) é gravada do mesmo jeito, com o motivo "o pedido falhou (tipo:
+   razão)", e volta na rodada seguinte, sem a espera (documentos_da_compra.MOTIVO_SEM_RESPOSTA, 19/12/2026).
 1- Pergunta ao banco do piloto (documentos_da_compra.pendentes) quais compras ainda precisam de leitura. A compra que já foi lida e
    o portal não atualizou não volta, e o arquivo que já tem situação final nunca é baixado de novo (o portal não troca o conteúdo
    de um sequencial: a troca vira sequencial novo). Por isso a segunda rodada seguida não faz pedido nenhum ao portal.
@@ -63,6 +65,8 @@ SINAIS_DE_VERIFICACAO = (b"g-recaptcha", b"h-captcha", b"cf-challenge", b"challe
 CHAVE_DA_ESPERA = "espera_da_lista_com_erro_dias"   # a chave de [leitor] em instancias/compras.toml
 ESPERA_PADRAO_DA_LISTA_DIAS = 7                     # só vale quando a configuração não traz a chave
 CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d+)/(\d{4})$")
+MOTIVO_SEM_RESPOSTA = "o pedido falhou"   # o mesmo começo de documentos_da_compra.MOTIVO_SEM_RESPOSTA (o teste confere)
+MAXIMO_DA_RAZAO = 160
 
 Pedir = Callable[[str, dict], Any]
 Buscar = Callable[[str, int], tuple[int, bytes, bool]]   # (url, maximo_de_bytes) -> (codigo, corpo, maior_que_o_maximo)
@@ -92,6 +96,20 @@ def buscar_do_portal(url: str, maximo: int) -> tuple[int, bytes, bool]:
             return resposta.status, corpo[:maximo], len(corpo) > maximo
     except urllib.error.HTTPError as erro:
         return erro.code, b"", False
+
+
+def motivo_sem_resposta(erro: BaseException) -> str:
+    """O motivo do pedido que não teve resposta, com o tipo do erro e a razão (nome do host, TLS, tempo esgotado).
+
+    Em 19/12/2026 o motivo trazia só "URLError", e as 39 falhas da noite ficaram sem a causa: o urllib embrulha no URLError o erro
+    de nome do host, de conexão e de TLS, e a razão de cada um só existe dentro dele. Exemplo:
+    "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)"."""
+    razao = getattr(erro, "reason", None)
+    tipos = type(erro).__name__
+    if isinstance(razao, BaseException):
+        tipos += "/" + type(razao).__name__
+    texto = " ".join(str(razao if razao is not None else erro).split())[:MAXIMO_DA_RAZAO]
+    return f"{MOTIVO_SEM_RESPOSTA} ({tipos}: {texto})" if texto else f"{MOTIVO_SEM_RESPOSTA} ({tipos})"
 
 
 class Ritmo:
@@ -148,8 +166,8 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     motivo_da_lista = None
     try:
         codigo, corpo, _ = buscar(URL_COMPRA.format(cnpj=cnpj, ano=ano, seq=sequencial) + "/arquivos", MAXIMO_DA_LISTA_BYTES)
-    except (urllib.error.URLError, TimeoutError, OSError) as erro:
-        codigo, corpo, motivo_da_lista = 0, b"", f"o pedido falhou ({type(erro).__name__})"
+    except (urllib.error.URLError, TimeoutError, OSError) as erro:   # sem resposta: volta na rodada seguinte, sem a espera
+        codigo, corpo, motivo_da_lista = 0, b"", motivo_sem_resposta(erro)
     ritmo.respondeu()
     _conferir("a lista de arquivos", codigo, corpo)
     if motivo_da_lista is None and codigo != 200:
@@ -187,7 +205,7 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
             codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, numero), MAXIMO_DO_ARQUIVO_BYTES)
         except (urllib.error.URLError, TimeoutError, OSError) as erro:
             ritmo.respondeu()
-            gravados.append({**base, "situacao": regra.FALHOU, "motivo": f"o pedido falhou ({type(erro).__name__})"})
+            gravados.append({**base, "situacao": regra.FALHOU, "motivo": motivo_sem_resposta(erro)})
             continue
         ritmo.respondeu()
         try:

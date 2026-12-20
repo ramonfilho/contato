@@ -380,7 +380,7 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, doc["sequencial_documento"]), MAXIMO_DO_ARQUIVO_BYTES)
     except (urllib.error.URLError, TimeoutError, OSError) as erro:
         ritmo.respondeu()
-        _concluir(pedir, doc, "falhou", f"o pedido falhou ({type(erro).__name__})")
+        _concluir(pedir, doc, "falhou", leitor.motivo_sem_resposta(erro))
         r["falhas"] += 1
         return
     ritmo.respondeu()

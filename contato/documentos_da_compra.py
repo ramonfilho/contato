@@ -12,7 +12,9 @@ O que acontece:
    apagado, e a resposta conta quantas saíram por situação do órgão (puladas_fora_da_lista). O motivo fica na linha do órgão. Se uma
    pessoa incluir o órgão, a compra volta sozinha para a fila.
 2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
-   (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
+   (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. A lista que nem
+   respondeu (motivo começando por MOTIVO_SEM_RESPOSTA) também fica em 'erro', mas volta na rodada seguinte, sem a espera (19/12/2026).
+   Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
    situação da compra pelos arquivos que o banco tem.
 2.1- gravar_texto (migração 0013, 18/12/2026): uma chamada por arquivo, logo depois do gravar da compra, com o texto inteiro que o
    leitor tirou do arquivo (até MAXIMO_DO_TEXTO caracteres). O texto vai para texto_do_documento_da_compra, de onde a busca da tela
@@ -79,6 +81,10 @@ class EntradaInvalida(ValueError):
 
 
 ESPERA_PADRAO_DA_LISTA_DIAS = 7   # só vale quando o leitor não manda a da configuração (instancias/compras.toml, [leitor])
+# O começo do motivo da lista que nem chegou a responder (rede, nome do host, TLS ou tempo esgotado): o leitor grava
+# "o pedido falhou (URLError: ...)". Essa lista volta na rodada seguinte, sem a espera, porque a falha não é da compra. Em 19/12/2026,
+# entre 20:39 e 21:02, metade dos pedidos da função dos leitores ao portal falhou assim, e 18 compras ficariam presas 7 dias.
+MOTIVO_SEM_RESPOSTA = "o pedido falhou"
 
 
 def _corte_da_espera(dias: int) -> str:
@@ -88,7 +94,8 @@ def _corte_da_espera(dias: int) -> str:
 
 _PRECISA_DE_LEITURA = (
     "(l.chave_compra IS NULL OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em "
-    "OR (l.situacao IN ('pendente', 'erro') AND (l.lista_motivo IS NULL OR l.lista_lida_em <= %s)) "
+    "OR (l.situacao IN ('pendente', 'erro') AND (l.lista_motivo IS NULL "
+    f"OR starts_with(l.lista_motivo, '{MOTIVO_SEM_RESPOSTA}') OR l.lista_lida_em <= %s)) "
     "OR EXISTS (SELECT 1 FROM documento_da_compra d WHERE d.chave_compra = c.chave_origem AND d.situacao IN ('citou', 'nao_citou') AND NOT "
     + COM_TEXTO_OU_NA_FILA + "))")
 
