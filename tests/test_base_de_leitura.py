@@ -61,7 +61,11 @@ def _compra_com_partes(con, cnpj: str, numero: int, objeto: str, *partes: dict, 
     _documentos(con, chave)
     _partes(con, chave, *partes)
     if com_texto:
-        documentos_da_compra.gravar_texto(con, chave_compra=chave, sequencial_documento=1, texto="\f".join(p["texto"] for p in partes))
+        # direto na tabela: o texto de palavras sem sentido deste teste não passaria pela guarda de qualidade do gravar_texto (migração 0023)
+        texto = "\f".join(p["texto"] for p in partes)
+        with db.escrever(con):
+            con.execute("INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, gravado_em) "
+                        "VALUES (%s, 1, %s, %s, %s)", (chave, texto, len(texto), db.agora_iso()))
     return chave
 
 
