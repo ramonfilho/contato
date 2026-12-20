@@ -48,12 +48,6 @@ variable "horario_leitor_plano_anual" {
   default     = "cron(30 4 2-4 1 ? *)"
 }
 
-variable "horario_leitor_documentos" {
-  description = "O relógio diário da leitura dos arquivos e do texto das compras novas (op compras.documentos), na hora de Brasília. Fica depois dos pagamentos (05:00), porque as leituras dividem a trava do leitor e a segunda chamada ao mesmo tempo é recusada. A compra que não coube nos 900 s fica para o dia seguinte, e repetir não duplica (o banco só devolve o que falta)."
-  type        = string
-  default     = "cron(30 5 * * ? *)"
-}
-
 variable "leitor_compras_ligado" {
   description = "Liga os três relógios dos leitores do portal federal (carga-mapa-compras-leitor)."
   type        = bool
@@ -225,30 +219,6 @@ resource "aws_scheduler_schedule" "compras_leitor_plano_anual" {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
     input    = jsonencode({ op = "plano.rotina", modo = "anual" })
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.compras_relogio]
-}
-
-resource "aws_scheduler_schedule" "compras_leitor_documentos" {
-  name                         = "${local.nome_compras_leitor}-documentos"
-  description                  = "Lê os arquivos e o texto das compras novas todo dia, depois das compras e dos pagamentos. Disparo simulado: aws lambda invoke com {\"op\": \"compras.documentos\"}"
-  schedule_expression          = var.horario_leitor_documentos
-  schedule_expression_timezone = "America/Sao_Paulo"
-  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = aws_lambda_function.compras_leitor.arn
-    role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "compras.documentos" })
 
     retry_policy {
       maximum_retry_attempts = 0

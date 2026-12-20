@@ -980,23 +980,21 @@ LEITURA_TF = (TERRAFORM / "compras_leitura_de_imagem.tf").read_text(encoding="ut
 LEITOR_TF = (TERRAFORM / "compras_leitor.tf").read_text(encoding="utf-8")
 
 
-def test_o_relogio_dos_documentos_roda_depois_das_compras_e_dos_pagamentos():
-    bloco = LEITOR_TF.split('resource "aws_scheduler_schedule" "compras_leitor_documentos"')[1].split("\n}\n")[0]
-    assert 'jsonencode({ op = "compras.documentos" })' in bloco and "var.horario_leitor_documentos" in bloco
-    assert 'default     = "cron(30 5 * * ? *)"' in LEITOR_TF.split('variable "horario_leitor_documentos"')[1].split("\n}\n")[0]
-    assert "maximum_retry_attempts = 0" in bloco and 'schedule_expression_timezone = "America/Sao_Paulo"' in bloco
-    assert "var.leitor_compras_ligado" in bloco
+def test_o_relogio_dos_documentos_das_05_30_saiu_e_o_leitor_unico_das_00_30_o_substituiu():
+    # item 0.1.15 (20/12/2026): a função dos leitores perdeu o relógio, e o contêiner das 00:30 lê os arquivos antes da imagem
+    assert "compras_leitor_documentos" not in LEITOR_TF and "horario_leitor_documentos" not in LEITOR_TF
+    assert "contato.leitor_da_noite" in LEITURA_TF and 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF
 
 
 def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
     ligada = LEITURA_TF.split('variable "leitura_de_imagem_ligada"')[1].split("\n}\n")[0]
     assert "default     = true" in ligada
     agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert 'var.leitura_de_imagem_ligada ? "ENABLED" : "DISABLED"' in agenda and "maximum_retry_attempts = 0" in agenda
+    assert 'var.leitor_da_noite_ligado ? "ENABLED" : "DISABLED"' in agenda and "maximum_retry_attempts = 0" in agenda
     assert "aws_security_group.fontes.id" in agenda and "aws_ecs_cluster.carga.arn" in agenda
     assert 'var.leitura_de_imagem_ligada ? "1" : "0"' in LEITURA_TF
-    assert 'default     = "cron(30 6 * * ? *)"' in LEITURA_TF
-    assert '"python", "-m", "contato.leitura_de_imagem"' in LEITURA_TF
+    assert 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF
+    assert '"python", "-m", "contato.leitor_da_noite"' in LEITURA_TF
     # nada novo de rede, nada pago além do Fargate e do log, e o papel da tarefa só chama a função do banco
     for proibido in ('resource "aws_security_group"', "aws_nat_gateway", "aws_vpc_endpoint", 'resource "aws_ecr_repository"'):
         assert proibido not in LEITURA_TF

@@ -1,0 +1,233 @@
+"""O leitor único da noite, às 00:30 (item 0.1.15, 20/12/2026): contato/leitor_da_noite.py e o Terraform dele.
+
+Quatro garantias: a leitura de texto vem antes da leitura de imagem, a falha numa compra não para a fila, o tempo-limite cobre as duas
+etapas e nenhuma compra é lida duas vezes na mesma noite. O banco, o portal e o OCR são de mentira, e nenhum teste abre a internet nem a AWS."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from contato import documentos_da_compra_leitor as leitor
+from contato import leitor_da_noite as noite
+from contato import leitura_de_imagem as li
+
+RAIZ = Path(__file__).resolve().parent.parent
+TERRAFORM = RAIZ / "carga_mapa" / "terraform"
+LEITURA_TF = (TERRAFORM / "compras_leitura_de_imagem.tf").read_text(encoding="utf-8")
+LEITOR_TF = (TERRAFORM / "compras_leitor.tf").read_text(encoding="utf-8")
+CLIENTE = {"cnpjs": ["18715508000131"], "espera_da_lista_com_erro_dias": 7}
+
+
+def chaves(n: int) -> list[str]:
+    return [f"18715508000131-1-{i}/2026" for i in range(1, n + 1)]
+
+
+class Mundo:
+    """O banco e o relógio de mentira: o banco devolve sempre as mesmas compras como pendentes (como faz com a que falhou sem resposta)."""
+
+    def __init__(self, compras: list[str]) -> None:
+        self.compras = compras
+        self.agora = 0.0
+        self.pedidos: list[str] = []
+        self.trava_livre = True
+
+    def relogio(self) -> float:
+        return self.agora
+
+    def pedir(self, op: str, argumentos: dict):
+        self.pedidos.append(op)
+        if op == "trava_do_leitor.pegar":
+            pegou, self.trava_livre = self.trava_livre, False
+            return {"pegou": pegou, "dono": "outro"}
+        if op == "trava_do_leitor.soltar":
+            self.trava_livre = True
+            return {}
+        if op == leitor.OP_PENDENTES:
+            return {"total_pendentes": len(self.compras), "compras": [{"chave_compra": c, "arquivos_lidos": []} for c in self.compras]}
+        if op == leitor.OP_MEDIR_TEXTOS:
+            return {"medidos": 0, "ruins": 0, "faltam": 0}
+        raise AssertionError(f"pedido inesperado: {op}")
+
+
+@pytest.fixture
+def mundo():
+    return Mundo(chaves(4))
+
+
+def liga(monkeypatch, mundo: Mundo, *, segundos_por_compra: float = 1.0, falha_em: set[str] | None = None,
+         recusa_em: str | None = None) -> dict:
+    visto: dict = {"ordem": [], "lidas": [], "imagem": []}
+
+    def ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r):
+        visto["ordem"].append("texto")
+        visto["lidas"].append(chave)
+        mundo.agora += segundos_por_compra
+        if chave == recusa_em:
+            raise leitor.FonteRecusou("HTTP 429")
+        if chave in (falha_em or set()):
+            raise RuntimeError("o banco recusou a compra")
+        r["compras_gravadas"] += 1
+
+    def imagem(pedir, **kwargs):
+        visto["ordem"].append("imagem")
+        visto["imagem"].append(kwargs)
+        return {"parou_por": "fila_vazia", "documentos": 0}
+
+    monkeypatch.setattr(leitor, "_ler_compra", ler_compra)
+    monkeypatch.setattr(li, "rodar", imagem)
+    return visto
+
+
+def roda(mundo: Mundo, **kwargs) -> dict:
+    return noite.rodar(mundo.pedir, CLIENTE, relogio=mundo.relogio, dormir=lambda s: None, dono="teste", **kwargs)
+
+
+def test_a_leitura_de_texto_vem_antes_da_leitura_de_imagem(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo)
+    r = roda(mundo)
+    assert visto["ordem"] == ["texto"] * 4 + ["imagem"]
+    assert r["arquivos"]["compras_lidas"] == 4 and r["imagem"]["parou_por"] == "fila_vazia"
+    # a trava do leitor fecha antes da imagem, que usa a dela
+    assert mundo.pedidos.index("trava_do_leitor.soltar") < len(mundo.pedidos) and mundo.trava_livre
+
+
+def test_uma_falha_numa_compra_nao_para_a_fila(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo, falha_em={chaves(4)[1]})
+    r = roda(mundo)
+    assert visto["lidas"] == chaves(4)
+    assert r["arquivos"]["falhas"] == 1 and r["arquivos"]["compras_lidas"] == 3
+    assert r["arquivos"]["compras_com_falha"][0]["chave_compra"] == chaves(4)[1]
+    assert visto["ordem"][-1] == "imagem" and r["recusa"] is False
+
+
+def test_o_banco_fora_do_ar_para_depois_de_cinco_falhas_seguidas_e_a_imagem_ainda_roda(monkeypatch):
+    mundo = Mundo(chaves(9))
+    visto = liga(monkeypatch, mundo, falha_em=set(chaves(9)))
+    r = roda(mundo)
+    assert len(visto["lidas"]) == noite.FALHAS_SEGUIDAS_PARA_PARAR and r["arquivos"]["parou_por"] == "falhas_seguidas"
+    assert visto["ordem"][-1] == "imagem"
+
+
+def test_a_recusa_do_portal_para_a_fila_e_a_leitura_de_imagem(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo, recusa_em=chaves(4)[1])
+    r = roda(mundo)
+    assert visto["lidas"] == chaves(4)[:2] and r["recusa"] is True and visto["imagem"] == []
+    assert r["arquivos"]["parou_por"] == "recusa" and r["fila"]["motivo"] == "recusa" and r["imagem"]["motivo"] == "recusa"
+    assert mundo.trava_livre
+
+
+def test_nenhuma_compra_e_lida_duas_vezes_na_mesma_noite(monkeypatch, mundo):
+    # o banco devolve as mesmas 4 compras a cada pedido (a que falhou sem resposta volta sem espera), e a rodada tem de acabar
+    visto = liga(monkeypatch, mundo)
+    r = roda(mundo)
+    assert sorted(visto["lidas"]) == sorted(set(visto["lidas"])) == sorted(chaves(4))
+    assert r["arquivos"]["parou_por"] == "fila_vazia" and r["compras_vistas"] == 4
+    assert mundo.pedidos.count(leitor.OP_PENDENTES) == 2   # o primeiro lote lê, o segundo só traz repetida
+
+
+def test_o_lote_pedido_cresce_com_as_compras_ja_vistas(monkeypatch, mundo):
+    liga(monkeypatch, mundo)
+    pedidos: list[int] = []
+    original = mundo.pedir
+    mundo.pedir = lambda op, a: (pedidos.append(a["limite"]) if op == leitor.OP_PENDENTES else None, original(op, a))[1]
+    roda(mundo)
+    assert pedidos == [noite.LOTE_DE_COMPRAS, noite.LOTE_DE_COMPRAS + 4]
+
+
+def test_a_fila_da_noite_recebe_a_lista_das_compras_ja_lidas(monkeypatch, mundo):
+    liga(monkeypatch, mundo)
+    recebido: dict = {}
+
+    def fila(pedir, prazo, vistas):
+        recebido["vistas"] = set(vistas)
+        recebido["cabe"] = prazo.cabe(10)
+        return {"situacao": "ok", "pedidos_atendidos": 2}
+
+    r = roda(mundo, atender_fila=fila)
+    assert recebido["vistas"] == set(chaves(4)) and recebido["cabe"] and r["fila"]["pedidos_atendidos"] == 2
+
+
+def test_sem_a_fila_do_item_0_1_13_a_etapa_diz_o_que_falta(monkeypatch, mundo):
+    liga(monkeypatch, mundo)
+    r = roda(mundo)
+    assert r["fila"]["situacao"] == "nao_ligada" and "item 0.1.13" in r["fila"]["falta"]
+
+
+def test_a_falha_da_fila_nao_apaga_a_leitura_de_imagem(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo)
+
+    def fila(pedir, prazo, vistas):
+        raise RuntimeError("o portal mudou")
+
+    r = roda(mundo, atender_fila=fila)
+    assert r["fila"]["situacao"] == "erro" and visto["ordem"][-1] == "imagem"
+
+
+def test_o_tempo_limite_cobre_as_duas_etapas(monkeypatch):
+    mundo = Mundo(chaves(50))
+    visto = liga(monkeypatch, mundo, segundos_por_compra=100.0)
+    # total de 2.000 s: a leitura de arquivos para 600 s antes do fim (a reserva da imagem), e a imagem recebe só o que sobra
+    r = roda(mundo, tempo_s=2000.0, tempo_dos_arquivos_s=5000.0)
+    assert r["arquivos"]["parou_por"] == "tempo" and mundo.agora <= 2000.0 - noite.RESERVA_DA_IMAGEM_S + 100
+    assert visto["imagem"] and visto["imagem"][0]["tempo_s"] <= 2000.0 - mundo.agora + 1e-9
+    assert visto["imagem"][0]["tempo_s"] >= noite.RESERVA_DA_IMAGEM_S - 100
+    assert r["segundos"] <= 2000.0
+
+
+def test_o_teto_da_etapa_dos_arquivos_vale_mesmo_com_tempo_de_sobra(monkeypatch):
+    mundo = Mundo(chaves(50))
+    visto = liga(monkeypatch, mundo, segundos_por_compra=100.0)
+    r = roda(mundo, tempo_s=10000.0, tempo_dos_arquivos_s=1000.0)
+    assert r["arquivos"]["parou_por"] == "tempo" and mundo.agora <= 1000.0 + 100
+    assert visto["imagem"][0]["tempo_s"] == li.TEMPO_MAXIMO_S   # a imagem tem o teto dela quando sobra tempo
+
+
+def test_sem_tempo_para_a_imagem_ela_diz_que_o_tempo_acabou(monkeypatch):
+    mundo = Mundo(chaves(5))
+    visto = liga(monkeypatch, mundo, segundos_por_compra=500.0)
+    r = roda(mundo, tempo_s=1000.0, com_imagem=False)
+    assert visto["imagem"] == [] and r["imagem"]["motivo"] == "desligada"
+    mundo2 = Mundo(chaves(1))
+    visto2 = liga(monkeypatch, mundo2, segundos_por_compra=950.0)
+    r2 = roda(mundo2, tempo_s=1000.0)
+    assert visto2["imagem"] == [] and r2["imagem"]["parou_por"] == "tempo"
+
+
+def test_outra_rodada_com_a_trava_deixa_a_etapa_dos_arquivos_de_fora_e_a_imagem_roda(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo)
+    mundo.trava_livre = False
+    r = roda(mundo)
+    assert visto["lidas"] == [] and r["arquivos"]["parou_por"] == "trava" and visto["ordem"] == ["imagem"]
+
+
+def test_a_chave_desligada_nao_le_configuracao_nem_baixa_nada(capsys):
+    assert noite.main([], {}) == 0 and noite.main([], {noite.CHAVE_LIGADO: "0"}) == 0
+    assert "desligado" in json.loads(capsys.readouterr().out.splitlines()[0])["leitor_da_noite"]
+
+
+# ---------- o Terraform ----------
+
+def test_o_relogio_das_00_30_sobe_o_leitor_unico_e_o_das_05_30_dos_documentos_saiu():
+    assert 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF.split('variable "horario_leitura_de_imagem"')[1].split("\n}\n")[0]
+    assert '"python", "-m", "contato.leitor_da_noite"' in LEITURA_TF and "contato.leitura_de_imagem" not in LEITURA_TF.split("container_definitions")[1]
+    assert 'resource "aws_scheduler_schedule" "compras_leitor_documentos"' not in LEITOR_TF and "horario_leitor_documentos" not in LEITOR_TF
+    assert 'jsonencode({ op = "compras.documentos" })' not in LEITOR_TF
+
+
+def test_os_relogios_das_03_30_e_04_15_ficam_como_estavam_para_a_pr_229_juntar_sem_conflito():
+    assert LEITOR_TF.count('cron(30 3 * * ? *)') == 1 and LEITOR_TF.count('cron(15 4 * * ? *)') == 1
+    assert 'resource "aws_scheduler_schedule" "compras_leitor_compras"' in LEITOR_TF
+    assert 'resource "aws_scheduler_schedule" "compras_leitor_compras_continuacao"' in LEITOR_TF
+
+
+def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_continua_so_chamando_o_banco():
+    total = LEITURA_TF.split('variable "leitor_da_noite_tempo_s"')[1].split("\n}\n")[0]
+    assert f"default     = {int(noite.TEMPO_TOTAL_S)}" in total
+    assert noite.TEMPO_DOS_ARQUIVOS_S + noite.TEMPO_DA_FILA_S + li.TEMPO_MAXIMO_S == noite.TEMPO_TOTAL_S
+    assert 'tostring(var.leitor_da_noite_tempo_s)' in LEITURA_TF and 'var.leitor_da_noite_ligado ? "1" : "0"' in LEITURA_TF
+    papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
+    assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
+    assert "var.leitor_da_noite_ligado" in agenda and "maximum_retry_attempts = 0" in agenda
