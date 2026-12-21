@@ -27,6 +27,12 @@ variable "laco_ligado" {
   default     = true
 }
 
+variable "modalidades_reserva" {
+  description = "Os códigos de modalidade que a reserva diária lê pela rota atualizacao e grava na publicacao (Decisão 50, 21/12/2026): 8 é dispensa, 6 pregão eletrônico, 7 pregão presencial, 4 concorrência eletrônica, 5 concorrência presencial, 9 inexigibilidade e 12 credenciamento. O evento compra.aberta sai só da dispensa. O laço de 15 minutos continua com var.modalidades_pncp."
+  type        = string
+  default     = "8,6,7,4,5,9,12"
+}
+
 variable "modalidades_pncp" {
   description = "Os códigos de modalidade que o laço lê, separados por vírgula. 8 é dispensa."
   type        = string
@@ -242,13 +248,13 @@ variable "leitor_pregao_concorrencia_inexigibilidade_ligado" {
 }
 
 variable "modalidades_pregao_concorrencia_inexigibilidade" {
-  description = "Os códigos de modalidade do Portal que esse leitor lê, conferidos no Portal em 09/12/2026: 6 é pregão eletrônico, 7 é pregão presencial, 4 é concorrência eletrônica, 5 é concorrência presencial e 9 é inexigibilidade. A dispensa (8) é do laço de 15 minutos e não entra aqui."
+  description = "Os códigos de modalidade do Portal que esse leitor lê, conferidos no Portal em 09/12/2026: 6 é pregão eletrônico, 7 é pregão presencial, 4 é concorrência eletrônica, 5 é concorrência presencial e 9 é inexigibilidade. Desde 20/12/2026 (item 0.1.16, Decisão 37) entram também 12, credenciamento, e 3, concurso, que só gravam a tabela publicacao e nunca viram aviso. A dispensa (8) é do laço de 15 minutos e não entra aqui."
   type        = string
-  default     = "6,7,4,5,9"
+  default     = "6,7,4,5,9,12,3"
 }
 
 variable "pedidos_pregao_concorrencia_inexigibilidade" {
-  description = "O teto de pedidos ao Portal por rodada desse leitor, somadas as cinco modalidades (CARGA_PEDIDOS_RODADA na função dele). Com o Portal a uns 12 s por página, 60 pedidos são perto de 720 s, e a função para de pedir aos 780 s."
+  description = "O teto de pedidos ao Portal por rodada desse leitor, somadas as sete modalidades (CARGA_PEDIDOS_RODADA na função dele). Com o Portal a uns 12 s por página, 60 pedidos são perto de 720 s, e a função para de pedir aos 780 s."
   type        = number
   default     = 60
 }
@@ -398,4 +404,10 @@ variable "horas_paradas_leitor_lento_contratos" {
   description = "As horas de Brasília em que o leitor lento não pede nada, no formato inicio-fim (CARGA_LENTO_HORAS_PARADAS). 6-12 cobre o fluxo diário das 06:00, a reserva das 6 às 11 e a conferência de prorrogação das 08:45. Vazio tira a parada."
   type        = string
   default     = "6-12"
+}
+
+variable "toque_compras_ligado" {
+  description = "Liga o toque a cada 5 minutos nas funções da tela e do banco do piloto de compras (compras_toque.tf), que as mantém acordadas."
+  type        = bool
+  default     = true
 }

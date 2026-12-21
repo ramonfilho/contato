@@ -431,14 +431,14 @@ def test_os_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
     assert 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
     assert 'jsonencode({ op = "pagamentos.ler" })' in LEITOR_TF and 'cron(0 5 * * ? *)' in LEITOR_TF
-    # item 0.1.14 (20/12/2026): os relógios das 03:30 e das 04:15 da leitura das compras saíram, e a cópia das 03:00 traz a lista da captação
+    # item 0.1.14 (20/12/2026): os relógios da leitura das compras saíram (os das 22:30 e 23:15), e a cópia noturna traz a lista da captação
     assert 'jsonencode({ op = "compras.ler" })' not in LEITOR_TF and "compras_leitor_compras" not in LEITOR_TF
-    assert "cron(30 3 * * ? *)" not in LEITOR_TF and "cron(15 4 * * ? *)" not in LEITOR_TF
+    assert "cron(30 22 * * ? *)" not in LEITOR_TF and "cron(15 23 * * ? *)" not in LEITOR_TF
     assert "horario_leitor_compras" not in LEITOR_TF
-    # o relógio dos documentos das compras novas, às 05:30, vem depois da cópia das compras (03:00) e dos pagamentos (05:00)
-    assert 'jsonencode({ op = "compras.documentos" })' in LEITOR_TF and 'cron(30 5 * * ? *)' in LEITOR_TF
-    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 4
-    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 4
+    # o relógio das 05:30 dos documentos (19/12/2026) saiu em 20/12/2026: o leitor único das 00:30 (compras_leitura_de_imagem.tf) o substituiu
+    assert 'jsonencode({ op = "compras.documentos" })' not in LEITOR_TF
+    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 3
+    assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 3
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
 
 

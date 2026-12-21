@@ -1,4 +1,4 @@
-"""As compras do piloto de Contagem vêm da lista da captação, na cópia noturna das 03:00 (item 0.1.14, 20/12/2026).
+"""As compras do piloto de Contagem vêm da lista da captação, na cópia noturna (item 0.1.14, 20/12/2026).
 
 Dois bancos de teste: o da captação (instância venda, tabela comum publicacao, com a migração 0030) e o do piloto (instância compras,
 todas as migrações). As compras são as 50 pregões eletrônicos de Contagem gravados de verdade em 18/12/2026
@@ -145,8 +145,8 @@ class BancoDaCaptacao:
 
 
 def test_a_compra_antiga_que_o_portal_atualizou_percorre_o_caminho_real_ate_a_fila_dos_documentos(captacao, piloto, tmp_path):
-    """Sem o relógio das 03:30, a hora nova de uma compra antiga só chega pela reserva diária (rota atualizacao), que grava na
-    publicacao, que a cópia das 03:00 leva ao piloto, onde o leitor de documentos vê a data mudar e põe a compra na fila."""
+    """Sem o relógio do leitor de compras, a hora nova de uma compra antiga só chega pela reserva diária (rota atualizacao), que grava na
+    publicacao, que a cópia noturna leva ao piloto, onde o leitor de documentos vê a data mudar e põe a compra na fila."""
     itens = itens_do_portal()
     chave = itens[0]["numeroControlePNCP"]
     guardar_na_captacao(captacao, itens)  # o leitor do Brasil inteiro, no dia em que a compra saiu
@@ -332,7 +332,7 @@ def test_compra_publicada_antes_da_data_inicial_da_configuracao_fica_de_fora(cap
     assert r["compras_lidas"] == 50
 
 
-# ---------- a rotina das 03:00 ----------
+# ---------- a rotina da cópia noturna ----------
 
 def test_a_rotina_da_noite_copia_as_compras_e_o_resultado_traz_a_chave_compras(captacao, piloto, monkeypatch):
     guardar_na_captacao(captacao, itens_do_portal())
@@ -397,13 +397,13 @@ def test_o_pedido_de_gravar_vai_em_lotes_que_cabem_numa_lambda(captacao, piloto,
 
 # ---------- a nuvem: os relógios e a função ----------
 
-def test_a_copia_das_03h_ganhou_tempo_e_o_leitor_das_compras_perdeu_os_dois_relogios():
+def test_a_copia_noturna_ganhou_tempo_e_o_leitor_das_compras_perdeu_os_relogios():
     copia = (RAIZ / "carga_mapa" / "terraform" / "compras_copia.tf").read_text(encoding="utf-8")
     leitor = (RAIZ / "carga_mapa" / "terraform" / "compras_leitor.tf").read_text(encoding="utf-8")
     funcoes = (RAIZ / "carga_mapa" / "terraform" / "compras_funcoes.tf").read_text(encoding="utf-8")
     assert "timeout       = 600" in copia and "timeout       = 420" not in copia
-    assert 'jsonencode({ op = "compras.ler" })' not in leitor and "cron(30 3 * * ? *)" not in leitor and "cron(15 4 * * ? *)" not in leitor
-    assert 'cron(0 3 * * ? *)' in funcoes  # o relógio das 03:00 que chama a cópia continua
+    assert 'jsonencode({ op = "compras.ler" })' not in leitor and "cron(30 22 * * ? *)" not in leitor and "cron(15 23 * * ? *)" not in leitor
+    assert "schedule_expression          = var.horario_rotinas_compras" in funcoes  # o relógio da cópia continua (o horário é da variável)
     assert "compras.ler_do_cliente" in copia and "compras_do_cliente.gravar" in copia
     # a política da cópia continua só com InvokeFunction nas duas funções que ela já chamava
     politica = copia.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
@@ -415,3 +415,22 @@ def test_a_reserva_diaria_recebe_no_terraform_a_funcao_do_banco_e_as_chaves_que_
     reserva = texto[texto.index('resource "aws_lambda_function" "reserva"'):texto.index('resource "aws_lambda_function_event_invoke_config"')]
     for variavel in ("CARGA_FUNCAO_BANCO", "CARGA_GRAVA_PUBLICACAO", "CARGA_GRAVA_MARCA"):
         assert variavel in reserva
+
+
+def test_a_reserva_diaria_cobre_as_sete_modalidades_de_contagem_e_so_a_dispensa_manda_o_evento(captacao, tmp_path):
+    """Decisão 50 (21/12/2026): a reserva lê 8, 6, 7, 4, 5, 9 e 12 e grava todas na publicacao, mas compra.aberta é só da dispensa."""
+    variaveis = (RAIZ / "carga_mapa" / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    padrao = variaveis.split('variable "modalidades_reserva"')[1].split("}")[0]
+    assert 'default     = "8,6,7,4,5,9,12"' in padrao
+    laco_tf = (RAIZ / "carga_mapa" / "terraform" / "laco.tf").read_text(encoding="utf-8")
+    assert "CARGA_MODALIDADES     = var.modalidades_reserva" in laco_tf and "CARGA_MODALIDADES = var.modalidades_pncp" in laco_tf
+    aberta = {**itens_do_portal()[0], "dataAtualizacaoGlobal": "2026-12-19T08:00:00", "dataEncerramentoProposta": "2027-01-10T10:00:00"}
+    for modalidade, eventos in ((8, 1), (6, 0), (12, 0)):
+        pasta = tmp_path / str(modalidade)
+        publicador = evento.PublicadorMemoria()
+        cliente = pncp.Cliente(buscar=PortalDasAtualizacoes([aberta]), dormir=lambda s: None, relogio=iter(range(10_000_000)).__next__)
+        resultado = laco.reconciliar(laco.Config(paginas_max=250, modalidades=(modalidade,)), cliente, arm.ArmazemPasta(pasta), publicador,
+                                     datetime(2026, 12, 20, 12, 0, 0), "20261219", registrar=lambda s: None, banco=BancoDaCaptacao(captacao))
+        resumo = resultado["modalidades"][0]
+        assert (resumo["modalidade"], resumo["publicacoes"], len(publicador.entradas)) == (modalidade, 1, eventos)
+        assert list((pasta / "bruto/pncp/atualizacao_dia/dt=2026-12-19" / f"modalidade={modalidade}").glob("*.json"))

@@ -4,17 +4,17 @@
 # do piloto. O que acontece: a função do banco do piloto vive na rede privada e não alcança a internet, e endpoint de VPC e NAT
 # são recurso pago e não entram. Por isso esta função fica FORA da rede privada, sem banco e sem segredo: lê o portal e grava
 # chamando a carga-mapa-compras-banco, como a cópia noturna (compras_copia.tf). O papel dela só tem InvokeFunction nessa função,
-# mais o log. Desde 20/12/2026 (item 0.1.14) as compras dos órgãos NÃO têm mais relógio aqui: a cópia noturna das 03:00
+# mais o log. Desde 20/12/2026 (item 0.1.14) as compras dos órgãos NÃO têm mais relógio aqui: a cópia noturna das 23:50
 # (compras_copia.tf) traz as compras que a captação já lê do Brasil inteiro, filtradas pelos órgãos da lista do cliente. A
-# operação compras.ler continua na função, para disparo à mão (refazer um ciclo), mas nenhum relógio a chama. Quatro relógios
+# operação compras.ler continua na função, para disparo à mão (refazer um ciclo), mas nenhum relógio a chama. Três relógios
 # chamam esta função (a entrada de cada um é a mesma do disparo simulado, no comentário de cada um):
 #   pagamentos todo dia às 05:00 de Brasília
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
-#   documentos todo dia às 05:30 (19/12/2026): os arquivos e o texto das compras novas, depois da cópia das compras (03:00) e dos
-#            pagamentos (05:00), que usam a mesma trava do leitor. O que fica de fora (escaneado, grande, fonte quebrada) vai à
-#            fila da leitura de imagem (compras_leitura_de_imagem.tf)
-# Os relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
+# Os arquivos e o texto das compras novas não têm relógio aqui desde 20/12/2026 (item 0.1.15): o leitor único da noite, às 00:30
+# (compras_leitura_de_imagem.tf), lê tudo isso depois da cópia das compras (23:50) e depois faz a leitura de imagem.
+# Os pagamentos (05:00) e o plano usam a mesma trava do leitor e rodam depois dele.
+# Os três relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
 # nome de política, só o Resource mudou).
 
 locals {
@@ -22,7 +22,7 @@ locals {
 }
 
 variable "horario_leitor_pagamentos" {
-  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois da cópia das compras (03:00), e antes dos documentos (05:30), para as duas leituras não disputarem a trava do leitor."
+  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois das compras (22:30 e 23:15) e do leitor único das 00:30 para as duas leituras não disputarem a trava do leitor."
   type        = string
   default     = "cron(0 5 * * ? *)"
 }
@@ -37,12 +37,6 @@ variable "horario_leitor_plano_anual" {
   description = "O relógio anual da leitura do plano do ano novo, na hora de Brasília, de 2 a 4 de janeiro: o que não coube numa rodada é lido na seguinte, sem disparo à mão."
   type        = string
   default     = "cron(30 4 2-4 1 ? *)"
-}
-
-variable "horario_leitor_documentos" {
-  description = "O relógio diário da leitura dos arquivos e do texto das compras novas (op compras.documentos), na hora de Brasília. Fica depois dos pagamentos (05:00), porque as leituras dividem a trava do leitor e a segunda chamada ao mesmo tempo é recusada. A compra que não coube nos 900 s fica para o dia seguinte, e repetir não duplica (o banco só devolve o que falta)."
-  type        = string
-  default     = "cron(30 5 * * ? *)"
 }
 
 variable "leitor_compras_ligado" {
@@ -168,30 +162,6 @@ resource "aws_scheduler_schedule" "compras_leitor_plano_anual" {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
     input    = jsonencode({ op = "plano.rotina", modo = "anual" })
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.compras_relogio]
-}
-
-resource "aws_scheduler_schedule" "compras_leitor_documentos" {
-  name                         = "${local.nome_compras_leitor}-documentos"
-  description                  = "Lê os arquivos e o texto das compras novas todo dia, depois das compras e dos pagamentos. Disparo simulado: aws lambda invoke com {\"op\": \"compras.documentos\"}"
-  schedule_expression          = var.horario_leitor_documentos
-  schedule_expression_timezone = "America/Sao_Paulo"
-  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = aws_lambda_function.compras_leitor.arn
-    role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "compras.documentos" })
 
     retry_policy {
       maximum_retry_attempts = 0

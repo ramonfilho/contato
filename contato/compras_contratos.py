@@ -367,7 +367,7 @@ def _gravar_copia(con: db.Conexao, fonte: str, chave: str, copia: Mapping[str, A
 
 def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_piloto: Pedir | None = None,
            relogio: Callable[[], float] = time.monotonic, par: tuple[str, str] | None = None) -> dict:
-    """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
+    """A rotina do relógio diário do piloto (23:50 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
     comparação entre fontes dos contratos do cliente (comparar_antes, com limite de tempo), depois lê o que a captação
     tem e manda para a função do banco do piloto gravar. O resultado traz a chave "comparacao", que diz se ela ficou
     completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração.

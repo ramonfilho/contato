@@ -156,7 +156,7 @@ resource "aws_lambda_function" "reserva" {
     variables = {
       CARGA_BALDE           = aws_s3_bucket.dados.bucket
       CARGA_BARRAMENTO      = aws_cloudwatch_event_bus.captacao.name
-      CARGA_MODALIDADES     = var.modalidades_pncp
+      CARGA_MODALIDADES     = var.modalidades_reserva
       CARGA_PAGINAS_MAX_DIA = "250"
       # A reserva grava na tabela publicacao o que lê pela rota atualizacao (20/12/2026), para a hora de atualização da
       # compra antiga chegar à cópia do piloto de compras. A mesma Lambda banco e a mesma permissão do laço.

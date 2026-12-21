@@ -413,3 +413,19 @@ def test_a_resposta_traz_o_tempo_de_cada_etapa_em_milissegundos(con, usuario, ba
 def test_o_tempo_das_etapas_chega_pela_operacao_da_funcao_do_banco(con, usuario, base):
     r = compras_banco.executar(con, "base_de_leitura.buscar", {"usuario_id": usuario, "tipo": TR, "objeto": "café torrado e moído"})
     assert r["tempos_ms"]["total"] > 0
+
+
+def test_o_limite_de_trechos_devolve_os_mesmos_trechos_do_inicio_da_lista_sem_limite(con, usuario):
+    """O corte das páginas que nunca saem (as das compras depois das que já completam o limite) não muda o resultado: com qualquer
+    limite, os trechos são os primeiros da lista que sai com o limite máximo (40), que tem mais páginas do que as quatro compras abaixo."""
+    objetos = ["Aquisição de café torrado e moído", "Aquisição de café torrado", "Aquisição de café", "Aquisição de café torrado e moído tipo A"]
+    for n, objeto in enumerate(objetos):
+        paginas = [_texto(100 * n + i, com="cafe torrado e moido" if i % 3 == 0 else "") for i in range(6)]
+        _compra_com_partes(con, MUNICIPIO, 20 + n, objeto, _parte(TR, 1, paginas[:3]), _parte(TR, 4, paginas[3:]))
+    todos = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", limite=40)
+    chaves = lambda r: [(t["chave_compra"], t["ordem_da_parte"], t["pagina"], t["semelhanca_da_pagina"], t["texto"]) for t in r["trechos"]]  # noqa: E731
+    assert len(todos["trechos"]) == 24 and len({t["chave_compra"] for t in todos["trechos"]}) == 4
+    for limite in (1, 2, 5, 6, 7, 12, 13, 23, 24):
+        r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", limite=limite)
+        assert chaves(r) == chaves(todos)[:limite], limite
+        assert r["sinal"] == todos["sinal"] and r["compras_parecidas"] == todos["compras_parecidas"]

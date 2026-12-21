@@ -1,8 +1,8 @@
-"""As compras do piloto de compras vêm da lista da captação, na cópia noturna das 03:00 (item 0.1.14, 20/12/2026).
+"""As compras do piloto de compras vêm da lista da captação, na cópia noturna (item 0.1.14, 20/12/2026).
 
 Palavras do Ramon, 20/12/2026, 14:54:13: "Mas pq precisamos de algo separado por contagem? Se leu Brasil, contagem tá ali no
 meio e é só uma query diferente, não?" Até 19/12/2026 o piloto tinha um leitor próprio do portal federal (contato/compras_leitor.py,
-op compras.ler, relógios das 03:30 e das 04:15). Agora a captação, que já lê as compras do Brasil inteiro, guarda a compra na tabela
+op compras.ler, com os relógios que ficaram depois dele). Agora a captação, que já lê as compras do Brasil inteiro, guarda a compra na tabela
 comum publicacao, e esta peça só traz para o piloto as dos órgãos que a lista de órgãos do cliente tem.
 
 Entrada: a configuração da instância (a cidade em [cliente], a data inicial das compras em [leitor].compras_desde), a lista de
