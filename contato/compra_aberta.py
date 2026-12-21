@@ -25,19 +25,21 @@ from typing import Any
 
 from contato import db
 from contato.contrato_potencial import conferir_limite
+from contato.criterio_da_classificacao import SQL_MODALIDADE_FORA_DA_VENDA
 from contato.publicacao import PedidoInvalido
 
 LIMITE_PADRAO = 200
 LIMITE_MAXIMO = 500
 CAMPOS_DA_SITUACAO = ("fonte", "chave_origem", "situacao", "cancelada")
 
-_FILA = """
+_FILA = f"""
 SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total,
        p.atualizado_em
   FROM publicacao p
  WHERE p.fonte = %(fonte)s
    AND p.etapa = 'compra'
    AND p.cancelada = 0
+   AND NOT {SQL_MODALIDADE_FORA_DA_VENDA}
    AND p.encerra_em > %(agora)s
    AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s)
  ORDER BY p.atualizado_em, p.encerra_em, p.chave_origem

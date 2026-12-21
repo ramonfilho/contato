@@ -95,6 +95,16 @@ def test_login_certo_abre_sessao_so_https_e_mostra_a_cascata(fonte):
     assert "Secretaria Municipal de Saúde" in corpo and "Secretaria Municipal de Educação" not in corpo
 
 
+def test_login_enviado_por_um_site_de_fora_e_recusado_sem_cookie(fonte):
+    credenciais = {"email": "saude@teste.invalid", "senha": CHAVE_SAUDE}
+    for cabecalhos in ({"Sec-Fetch-Site": "cross-site", "Origin": "https://outro.example"}, {"sec-fetch-site": "same-site"}, {"Origin": "null"}):
+        r = tela.tratar({**pedido("/entrar", "POST", credenciais), "headers": cabecalhos}, fonte, SEGREDO, BASE)
+        assert r["statusCode"] == 403 and not r.get("cookies") and "Envio recusado" in r["body"], cabecalhos
+    for cabecalhos in ({"sec-fetch-site": "same-origin", "origin": "https://site.example"}, {"sec-fetch-site": "none"}, {}):
+        r = tela.tratar({**pedido("/entrar", "POST", credenciais), "headers": cabecalhos}, fonte, SEGREDO, BASE)
+        assert r["statusCode"] == 303 and r["cookies"], cabecalhos
+
+
 def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
@@ -195,9 +205,21 @@ def test_cinco_erros_travam_a_conta_inclusive_para_a_senha_certa(fonte):
     assert r["statusCode"] == 429 and sessao is None and "bloqueado" in r["body"]
 
 
+def test_o_botao_sair_leva_o_token_da_sessao_e_sair_sem_ele_e_recusado_sem_derrubar_a_sessao(fonte):
+    """Um site de fora não derruba a sessão de ninguém: o formulário do botão Sair, na casca de toda página, leva o token da sessão."""
+    _, sessao = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
+    inicio = tratar(fonte, "/", sessao=sessao)["body"]
+    assert f'action="{BASE}/sair"><input type="hidden" name="token" value="{tela.token_do_formulario(SEGREDO, sessao)}">' in inicio
+    for corpo in (None, {"token": "0" * 64}, {"token": tela.token_do_formulario(SEGREDO, "outra-sessao")}):
+        r = tratar(fonte, "/sair", "POST", corpo, sessao=sessao)
+        assert r["statusCode"] == 403 and "Envio recusado" in r["body"] and not r.get("cookies")
+    assert tratar(fonte, "/", sessao=sessao)["statusCode"] == 200   # a sessão continua valendo
+    assert tratar(fonte, "/sair", "POST")["statusCode"] == 303   # sem cookie não há sessão para derrubar: só leva ao login
+
+
 def test_sair_apaga_o_cookie_e_a_sessao_velha_nao_vale_para_outra_assinatura(fonte):
     _, sessao = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    r = tratar(fonte, "/sair", "POST", sessao=sessao)
+    r = tratar(fonte, "/sair", "POST", {"token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     assert r["statusCode"] == 303 and "Max-Age=0" in r["cookies"][0] and f"{tela.COOKIE}=;" in r["cookies"][0]
     assert tratar(fonte, "/sair", "GET", sessao=sessao)["statusCode"] == 405
     corpo, assinatura = sessao.split(".")

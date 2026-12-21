@@ -152,7 +152,8 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             f'<input id="busca-geral" name="q" type="search" placeholder="Buscar" value="{_e(busca)}" maxlength="80" autocomplete="off">'
             f'<button type="submit" class="br-button circle" aria-label="Buscar">{icone("search")}</button></form>\n'
             f'<div class="usuario"><span class="nome">{_e(u["nome"])}</span><span class="etiqueta-perfil">{_e(etiqueta)}</span>\n'
-            f'<form method="post" action="{_e(base)}/sair"><button class="br-button secondary small sair" type="submit">{icone("logout")}'
+            f'<form method="post" action="{_e(base)}/sair"><input type="hidden" name="token" value="{_e(c.get("token", ""))}">'
+            f'<button class="br-button secondary small sair" type="submit">{icone("logout")}'
             '<span>Sair</span></button></form></div>\n</header>\n'
             '<div class="corpo">\n'
             f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
@@ -271,7 +272,8 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                        f'<td class="num">{_e(l["quantidade_digitada"])}<input type="hidden" name="n_{n}" value="{_e(l["quantidade_digitada"])}"></td>'
                        f'<td>{achado}</td>'
                        f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
-                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código"></td></tr>')
+                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código">'
+                       f'<input type="hidden" name="a_{n}" value="{_e(l.get("aplicada", ""))}"></td></tr>')
         elif not encaixado:
             texto, qtd = (l["texto"], l["quantidade_digitada"]) if l else ("", "")
             corpos += (f'<tr><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
@@ -304,7 +306,8 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Novo pedido", None)])
 
 
-def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict | None = None, erro: str = "", aberto: bool = False) -> str:
+def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict | None = None, erro: str = "", aberto: bool = False,
+                     token: str = "") -> str:
     """Os processos que o usuário vê e o formulário Abrir processo. A secretaria só abre na dela (campo travado), o central escolhe."""
     central = cascata["usuario"]["papel"] == "central"
     v = valores or {}
@@ -323,6 +326,7 @@ def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict
                         f'value="{_e(cascata["secretarias"][0]["nome"] if cascata["secretarias"] else "")}" disabled>'
                         f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p></div>')
     form = (f'<form class="filtros" method="post" action="{_e(base)}/processos" aria-label="Abrir processo" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">'
             + _campo_select("p-sistema", "sistema", "Sistema", sistemas, v.get("sistema", ""))
             + campo_secretaria
             + f'<div class="br-input"><label for="p-ref">Referência (número do pedido)</label><input id="p-ref" name="referencia" type="text" '

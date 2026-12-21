@@ -100,7 +100,7 @@ resource "aws_lambda_function" "compras_tela" {
   runtime       = "python3.13"
   handler       = "contato.tela_do_piloto.handler"
   architectures = ["arm64"]
-  memory_size   = 256
+  memory_size   = 1024 # era 256: o scrypt do login e a partida pesam em CPU, e a CPU da Lambda cresce com a memória (20/12/2026)
   timeout       = 30
 
   filename         = var.pacote_tela_zip

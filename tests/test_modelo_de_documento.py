@@ -203,3 +203,39 @@ def test_o_que_muda_e_atualizado_e_o_que_sai_fica_marcado_sem_ser_apagado(con):
 def test_o_codigo_de_producao_recusa_a_0031_enquanto_faltar_numero_reservado():
     with pytest.raises(db.MigracaoInvalida):
         migracoes_reservadas.listar_de_producao(compras_banco.PASTA)
+
+
+# ---------- a leitura modelo_de_documento.contar, que o conferente chama no ar ----------
+
+def test_modelo_de_documento_contar_devolve_so_contagens_do_arquivo_inteiro(con):
+    assert "modelo_de_documento.contar" in compras_banco.OPERACOES
+    vazio = compras_banco.executar(con, "modelo_de_documento.contar", {})
+    assert (vazio["modelos"], vazio["secoes"], vazio["frases"], vazio["documentos_de_origem"]) == (0, 0, 0, 0)
+    modelo.gravar(con, ARQUIVO)
+    r = compras_banco.executar(con, "modelo_de_documento.contar", {})
+    assert (r["modelos"], r["secoes"], r["frases"], r["documentos_de_origem"]) == (21, 345, 3174, 316)
+    assert r["frases"] == sum(len(s["frases"]) for m in ARQUIVO["modelos"] for s in m["secoes"]) \
+        + sum(len(m["abertura"]["frases"]) for m in ARQUIVO["modelos"])
+    assert r["documentos_de_origem"] + len(ARQUIVO["estrutura_propria"]) == 332
+    assert sum(r["modelos_por_tipo"].values()) == 21
+    assert r["modelos_por_tipo"] == {t: sum(1 for m in ARQUIVO["modelos"] if m["tipo"] == t) for t in sorted({m["tipo"] for m in ARQUIVO["modelos"]})}
+    assert r["documentos_de_origem_por_cnpj_fora"] == {"08435854000102": 0, "16694465000120": 0}
+    texto = json.dumps(r, ensure_ascii=False)
+    assert not any(f["id"] in texto for m in ARQUIVO["modelos"] for f in m["fontes"]) and "OBJETO" not in texto
+
+
+def test_modelo_de_documento_contar_acha_documento_de_origem_dos_cnpjs_de_fora_e_nao_conta_o_retirado(con):
+    a = copy.deepcopy(_pequeno("termo_saude"))
+    a["modelos"][0]["fontes"][0]["id"] = "pncp-084-1-2026-9"
+    a["modelos"][0]["fontes"][1]["id"] = "pncp-166-1-2026-9"
+    modelo.gravar(con, a)
+    r = compras_banco.executar(con, "modelo_de_documento.contar", {})
+    assert r["documentos_de_origem_por_cnpj_fora"] == {"08435854000102": 1, "16694465000120": 1} and r["modelos"] == 1
+
+
+@pytest.mark.parametrize("argumentos", [{"tipo": "edital"}, {"tipo": "x'; DROP TABLE modelo_de_documento; --"}, {"sql": "SELECT 1"}, {"limite": 1}])
+def test_modelo_de_documento_contar_nao_aceita_parametro_que_vire_sql(con, argumentos):
+    modelo.gravar(con, _pequeno("termo_saude"))
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "modelo_de_documento.contar", argumentos)
+    assert compras_banco.executar(con, "modelo_de_documento.contar", {})["modelos"] == 1
