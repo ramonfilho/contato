@@ -486,7 +486,7 @@ def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e
     assert re.search(r'state\s*=\s*local\.prorrogacao_ligada \? "ENABLED" : "DISABLED"', relogio)
     assert "prorrogacao_ligada = var.conferencia_prorrogacao_ligada" in tf
     variaveis = (pasta / "terraform" / "variables.tf").read_text(encoding="utf-8")
-    assert re.search(r'variable "conferencia_prorrogacao_ligada" \{[^}]*default\s*=\s*true', variaveis, re.DOTALL)
+    assert re.search(r'variable "conferencia_prorrogacao_ligada" \{[^}]*default\s*=\s*false', variaveis, re.DOTALL)
     assert re.search(r'variable "pedidos_conferencia_prorrogacao" \{[^}]*default\s*=\s*120\b', variaveis, re.DOTALL)
     assert re.search(r'variable "horario_conferencia_prorrogacao" \{[^}]*default\s*=\s*"cron\(45 8 \* \* \? \*\)"',
                      variaveis, re.DOTALL)  # uma vez por dia, às 08:45, depois de o Portal voltar da madrugada

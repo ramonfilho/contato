@@ -7,7 +7,7 @@ contato_lambda, o da URL do Parameter Store /contato/venda/banco_url, que o cont
 O que acontece: leitura, inserção e atualização nas tabelas que a carga das fontes grava (municipio, orgao, pessoa,
 forma_de_contato e identidade_do_banco_e_ponto_de_parada_de_cada_fonte), na publicacao, na progresso_da_leitura_por_data_e_fonte e na contrato_potencial, que o laço do PNCP grava pela
 Lambda banco com o mesmo usuário, na cidades_que_compoem_cada_consorcio, que as operações consorcios.* da mesma Lambda
-gravam, e o esquema derivado, onde
+gravam, a leitura da palavras_da_publicacao, que a busca de compra parecida da mesma Lambda lê, e o esquema derivado, onde
 o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
 public. Rodar de novo não muda nada.
 Saída: a lista do que foi concedido, sem a URL.
@@ -49,6 +49,11 @@ ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_ba
            "publicacao", "progresso_da_leitura_por_data_e_fonte", "contrato_potencial",
            "cidades_que_compoem_cada_consorcio", "contrato_do_tribunal_de_contas_de_minas",
            "comparacao_do_contrato_com_outra_fonte", "termo_do_contrato", "classificacao_do_contrato_potencial")
+# palavras_da_publicacao: as palavras do objeto de cada publicação, guardadas para a busca de compra parecida (migração 0029, 20/12/2026).
+# Os gatilhos da publicacao gravam nela com os direitos do dono, então o usuário restrito só precisa ler: a operação
+# compras_parecidas.buscar da Lambda banco lê as candidatas dali. A leitura vem aqui, na mesma rodada da migração, antes de o zip novo
+# entrar na função do banco.
+LEITURA = ("palavras_da_publicacao",)
 ESQUEMA_DERIVADO = "derivado"
 # O teto de conexões do usuário restrito, no próprio banco (13/12/2026). O usuário é o da função do banco, do contêiner
 # das cargas e do dbt. De 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário
@@ -70,6 +75,9 @@ def aplicar(con, papel: str, esquema: str = "public", derivado: str = ESQUEMA_DE
             )
         )
         feitos.append(f"SELECT, INSERT, UPDATE em {esquema}.{tabela}")
+    for tabela in LEITURA:
+        con.execute(sql.SQL("GRANT SELECT ON {}.{} TO {}").format(sql.Identifier(esquema), sql.Identifier(tabela), sql.Identifier(papel)))
+        feitos.append(f"SELECT em {esquema}.{tabela}")
     con.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(derivado)))
     con.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA {} TO {}").format(sql.Identifier(derivado), sql.Identifier(papel)))
     feitos.append(f"USAGE, CREATE no esquema {derivado}")

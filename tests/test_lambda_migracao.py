@@ -125,3 +125,28 @@ def test_evento_fora_da_lista_fechada_e_recusado_antes_do_banco(evento, monkeypa
     resposta = migracao.handler(evento)
     assert resposta["ok"] is False
     assert migracao.SCRIPT_DO_SEGREDO not in resposta["erro"]
+
+
+def test_o_limite_da_migracao_e_900_s_a_cli_espera_930_s_e_os_lotes_continuam_parando_aos_300_s():
+    """As migrações 0028 e 0029 montam índice e tabela sobre a publicacao inteira e precisam de mais que os 300 s de antes. O limite da
+    função sobe ao máximo da Lambda, a espera da CLI na publicação fica 30 s acima dele, o trabalho da publicação ganha folga para os
+    15 minutos, e as operações em lote param como antes, porque o programa da busca dos termos espera 330 s por chamada."""
+    import re
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+    raiz = Path(__file__).resolve().parents[1]
+    funcao = (raiz / "carga_mapa" / "terraform" / "migracao.tf").read_text(encoding="utf-8")
+    assert re.search(r"^  timeout = 900$", funcao, re.M)
+    publica = (raiz / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    passo = publica[publica.index("- name: migração do banco (função na rede privada"):]
+    assert "--cli-read-timeout 930 --payload '{\"op\": \"migrar\"}'" in passo[:600]
+    trabalho = publica[publica.index("\n  publica:\n"):]
+    assert "    timeout-minutes: 45\n" in trabalho[:trabalho.index("    steps:")]
+    assert migracao.LIMITE_DOS_LOTES_MS == 300_000
+    assert migracao._restante_dos_lotes(object()) is None
+    restante = migracao._restante_dos_lotes(SimpleNamespace(get_remaining_time_in_millis=lambda: 900_000))
+    assert 299_000 < restante() <= 300_000
+    curto = migracao._restante_dos_lotes(SimpleNamespace(get_remaining_time_in_millis=lambda: 120_000))
+    time.sleep(0.01)
+    assert 119_000 < curto() < 120_000

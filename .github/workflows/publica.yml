@@ -78,7 +78,9 @@ jobs:
     # 12/12/2026 que a montaram. Na rodada de medição 49138132605, numa máquina arm64 e sem emulação, a montagem levou
     # 50 s, e a máquina trouxe o aws, o docker com buildx, o zip das funções e o terraform init das duas pastas.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    # 45 minutos desde 20/12/2026 (eram 30): a migração pode levar até os 15 minutos do limite da função, e o resto da publicação
+    # leva outros 10 a 15.
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
@@ -279,12 +281,14 @@ jobs:
           esac
 
       # A função responde {"ok": true|false, ...} e nunca levanta exceção, então quem para a publicação é a conferência
-      # do campo ok. A resposta não traz senha nem endereço do banco, e vai inteira para o resumo.
+      # do campo ok. A resposta não traz senha nem endereço do banco, e vai inteira para o resumo. A espera da CLI é de 930 s
+      # desde 20/12/2026, 30 s acima do limite de 900 s da função (carga_mapa/terraform/migracao.tf), para a migração longa
+      # (0028 e 0029, índice e tabela sobre a publicacao inteira) responder numa chamada só, sem a CLI desistir antes.
       - name: migração do banco (função na rede privada, com o usuário dono)
         shell: bash
         run: |
           aws lambda invoke --function-name "${PREFIXO}-migracao" --cli-binary-format raw-in-base64-out \
-            --cli-read-timeout 330 --payload '{"op": "migrar"}' resposta_migracao.json \
+            --cli-read-timeout 930 --payload '{"op": "migrar"}' resposta_migracao.json \
             --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json
           python3 - <<'PY'
           import json
