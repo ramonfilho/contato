@@ -182,7 +182,8 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
             return [_como_dicionario(linha, 1.0 if com_nota else None) for linha in achados]
     # O hífen do pedido ("ar-condicionado") vira espaço, porque a descrição do catálogo escreve "AR CONDICIONADO" e o pedido com hífen
     # geraria uma palavra composta que não existe no texto indexado.
-    consulta_de_busca = f"plainto_tsquery('portuguese', translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} '))"
+    # O número e a unidade passam pela regra da coluna busca (normaliza_numero_do_catalogo, migração 0036): "500mg" vira "500 mg".
+    consulta_de_busca = f"plainto_tsquery('portuguese', normaliza_numero_do_catalogo(translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} ')))"
     # O nome do item (o PDM do material, ou a classe quando não há PDM) entra com o peso A e a descrição com o B (pesos do próprio Postgres,
     # 1,0 contra 0,4). Depois do ativo, ordena a nota, que soma a palavra achada no nome (peso A, 1,0) e na descrição (peso B, 0,4): em "caneta azul",
     # o item de nome CANETA HIDROGRÁFICA vem antes do de nome TINTA em que "caneta" é só a aplicação.

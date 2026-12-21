@@ -114,6 +114,14 @@ ESQUEMA_JUIZ = {
     "additionalProperties": False,
 }
 
+# A escolha do encaixe no catálogo: o número do candidato, de 1 a 10. O encaixe confere a faixa e volta à busca fora dela.
+ESQUEMA_ESCOLHA_NO_CATALOGO = {
+    "type": "object",
+    "properties": {"numero": {"type": "integer"}},
+    "required": ["numero"],
+    "additionalProperties": False,
+}
+
 TAREFAS = {
     "classificar": Tarefa(HAIKU, False, 1024, "low"),
     "casar": Tarefa(HAIKU, False, 1024, "low"),
@@ -121,6 +129,9 @@ TAREFAS = {
     "julgar": Tarefa(HAIKU, False, 2048, "medium", ESQUEMA_JUIZ),
     "escrever_abordagem": Tarefa(SONNET, True, 4096, "medium"),
     "escrever_resposta": Tarefa(SONNET, False, 4096, "medium"),
+    # O encaixe do pedido no catálogo (contato/encaixe_no_catalogo.py): o Haiku escolhe um dos 10 candidatos da busca. Uns 800 tokens
+    # de entrada e até 100 de saída por linha, perto de US$ 0,13 por mil linhas pela tabela de precos_modelo.json. Desligada no encaixe.
+    "escolher_no_catalogo": Tarefa(HAIKU, False, 1024, "low", ESQUEMA_ESCOLHA_NO_CATALOGO),
 }
 
 

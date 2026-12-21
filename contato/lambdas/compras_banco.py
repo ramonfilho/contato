@@ -858,7 +858,7 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
                 isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
             raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
-        return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+        return {"encaixes": encaixe_no_catalogo.encaixar_varios(con, [t.strip() for t in textos])}
     if op == "pedido.abrir":
         if set(argumentos) != {"usuario_id", "secretaria", "itens"}:
             raise EventoInvalido("pedido.abrir recebe so usuario_id, secretaria e itens (lista de tipo, codigo e quantidade)")

@@ -5,7 +5,8 @@ Processamento:
 1- Separa as palavras que dizem o item. Saem as palavras vazias ("preciso", "de", "para"), os rótulos de campo do catálogo que aparecem
    em quase toda descrição ("material", "uso", "tipo"), a embalagem ("resma", "pacote", e "caixa" ou "rolo" logo depois de um número) e
    as palavras que só dizem que o pedido é serviço ("serviço", "contratação", "empresa"), que viram um sinal de serviço. "500mg" vira
-   "500" e "mg".
+   "500" e "mg", "12.000" vira "12000" e "btus" vira "btu": o catálogo passa pela mesma regra na coluna busca (função
+   normaliza_numero_do_catalogo da migração 0036), e "500MG" do catálogo também vira "500" e "mg".
 2- A palavra principal é a primeira que sobrou, sem número e com três letras ou mais: em português o pedido começa pela coisa ("papel"
    sulfite, "manutenção" de ar condicionado). A busca só olha os itens ativos que têm a palavra principal, e cada item ganha pontos:
    3 pela principal, 1 por outra palavra, 0,5 por número ou palavra curta ("a4", "500", "mg"), 0,5 quando a principal está no nome do
@@ -14,6 +15,13 @@ Processamento:
    descrição mais curta. Quando a principal não acha nada, a palavra seguinte assume.
 3- Quando o primeiro item não cobre todas as palavras, a confiança é baixa, e uma segunda busca traz os itens que têm as palavras que
    faltaram, para as alternativas mostrarem coisas de tipos diferentes.
+4- Sinônimo (21/12/2026): com a confiança baixa, o encaixe procura na tabela sinonimo_do_catalogo um jeito de escrever que esteja inteiro
+   no pedido ("soro fisiológico"), troca essas palavras pelo nome do catálogo ("CLORETO DE SÓDIO") e busca de novo. A reescrita vence
+   quando a busca nova fica com confiança alta, e os itens da busca original vêm depois dela. Tabela vazia não muda nada.
+5- Escolha pelo modelo (21/12/2026, DESLIGADA): com ENCAIXE_ESCOLHA_PELO_MODELO=1 no ambiente, os 10 primeiros candidatos de cada linha
+   vão ao Haiku pelo gateway (contato/modelo.py, tarefa escolher_no_catalogo), as linhas em paralelo, e o número que ele devolve vira o
+   item. Passou de LIMITE_DO_MODELO_S (1,5 s), deu erro ou veio número fora da lista, fica a ordem da busca. Os testes nunca chamam o
+   modelo: passam uma escolha simulada.
 Saída: o item encaixado (código, tipo, descrição), até quatro alternativas e as palavras usadas. Com confiança alta, as alternativas são
 duas variações do mesmo item (outra cor, outro tamanho) e dois itens de nome diferente. Com confiança baixa, são quatro itens de nomes
 diferentes. Texto só de dígitos é o código do item. Texto sem item possível devolve item vazio. Item inativo nunca é encaixado.
@@ -24,8 +32,11 @@ encaixe nele com o catálogo inteiro e regrava o recorte que tests/test_encaixe_
 """
 from __future__ import annotations
 
+import concurrent.futures
+import json
+import os
 import re
-from typing import Any
+from typing import Any, Callable
 
 from contato import catalogo_federal, db
 
@@ -40,6 +51,11 @@ PESO_FRACO = 0.5
 PESO_NO_NOME = 0.5
 PESO_NO_COMECO_DO_NOME = 1.5
 PESO_DE_SERVICO = 2.0
+CANDIDATOS_PARA_O_MODELO = 10
+LIMITE_DO_MODELO_S = 1.5
+SINONIMOS_POR_PEDIDO = 3
+CHAVE_DO_MODELO = "ENCAIXE_ESCOLHA_PELO_MODELO"  # "1" liga. Desligada até o sim do dono, porque a chamada é paga
+INSTANCIA_DO_MODELO = "ENCAIXE_INSTANCIA"  # a instância cuja chave da Anthropic e cujo teto diário a escolha usa
 ACENTOS = str.maketrans(catalogo_federal.ACENTOS, catalogo_federal.SEM_ACENTOS)
 PALAVRAS_SEM_ITEM = frozenset(
     "a o as os um uma uns umas de da do das dos em no na nos nas para por com sem e ou que ao aos pelo pela pelos pelas "
@@ -51,8 +67,11 @@ EMBALAGENS = frozenset("resma resmas pacote pacotes frasco frascos fardo fardos 
                        "duzia duzias".split())
 EMBALAGENS_DEPOIS_DE_NUMERO = frozenset("caixa caixas cx rolo rolos lata latas kit kits jogo jogos".split())
 UNIDADES = frozenset("litro litros metro metros quilo quilos grama gramas mililitro mililitros polegada polegadas volts watts".split())
+# "btus" fica "btus" no dicionário do Postgres, e o catálogo escreve "BTU". A unidade no plural vira a do catálogo.
+UNIDADE_NO_SINGULAR = {"btus": "btu"}
 _PALAVRA = re.compile(r"[a-z0-9]+")
 _NUMERO_E_UNIDADE = re.compile(r"(\d+)([a-z]+)")
+_PONTO_DE_MILHAR = re.compile(r"(\d)\.(\d{3})(?!\d)")  # a mesma regra de normaliza_numero_do_catalogo, na migração 0036
 _SEM_ACENTO_SQL = f"'{catalogo_federal.ACENTOS}', '{catalogo_federal.SEM_ACENTOS}'"
 # O nome do item: o PDM do material (ou o texto antes da primeira vírgula, quando não há PDM) e, no serviço, as duas primeiras partes da
 # descrição ("AR CONDICIONADO - MANUTENCAO DE SISTEMAS / LIMPEZA"), porque o serviço não tem PDM e a classe dele é larga demais.
@@ -63,9 +82,9 @@ _NOME = ("CASE WHEN tipo = 'material' THEN coalesce(pdm_nome, split_part(descric
 def _palavras_com_peso(texto: str) -> tuple[list[tuple[str, float]], bool]:
     """As palavras do texto que dizem o item, cada uma com o peso (1 a palavra, 0,5 o número e a palavra curta), e o sinal de serviço."""
     pecas: list[str] = []
-    for palavra in _PALAVRA.findall(texto.lower().translate(ACENTOS)):
+    for palavra in _PALAVRA.findall(_PONTO_DE_MILHAR.sub(r"\1\2", texto.lower().translate(ACENTOS))):
         casou = _NUMERO_E_UNIDADE.fullmatch(palavra)
-        pecas.extend(casou.groups() if casou else [palavra])
+        pecas.extend(UNIDADE_NO_SINGULAR.get(peca, peca) for peca in (casou.groups() if casou else [palavra]))
     escolhidas: list[tuple[str, float]] = []
     servico = False
     anterior_numero = False
@@ -173,15 +192,13 @@ def _por_codigo(con: db.Conexao, texto: str, codigo: str) -> dict[str, Any]:
             "palavras": [codigo]}
 
 
-def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
-    """O item do catálogo em que o texto livre se encaixa, com as alternativas. Veja a descrição do módulo."""
-    if texto.strip().isdigit() and int(texto.strip()) < 2**31:
-        return _por_codigo(con, texto, texto.strip())
+def _ordenar(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str], list[tuple[str, str, float]]]:
+    """As linhas achadas para o texto, na ordem do encaixe, a confiança alta, as palavras e os termos (palavra, raiz, peso)."""
     palavras, servico = _palavras_com_peso(texto)
-    vazio = {"texto": texto, "item": None, "alternativas": [], "palavras": [p for p, _ in palavras]}
+    nomes = [p for p, _ in palavras]
     if not palavras:
-        return vazio
-    termos = [(p, raiz, peso) for (p, peso), raiz in zip(palavras, _raizes(con, [p for p, _ in palavras])) if raiz]
+        return [], False, nomes, []
+    termos = [(p, raiz, peso) for (p, peso), raiz in zip(palavras, _raizes(con, nomes)) if raiz]
     fortes = [i for i, (_, _, peso) in enumerate(termos) if peso == PESO_PALAVRA]
     for indice in fortes or range(len(termos)):
         pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
@@ -189,15 +206,166 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
         if linhas:
             break
     else:
-        return vazio
+        return [], False, nomes, termos
     faltam = [termos[i][1] for i in fortes if (linhas[0]["cobertas"] >> i) % 2 == 0]
     confianca_alta = not faltam and linhas[0]["no_comeco"]
     if faltam:
         vistas = {(l["tipo"], l["codigo"]) for l in linhas}
         linhas += [l for l in _buscar(con, faltam, pesados, indice, servico) if (l["tipo"], l["codigo"]) not in vistas]
     ordem = sorted(linhas, key=lambda l: (-l["pontos"], -l["nome_coberto"], l["tamanho"], l["tipo"], l["codigo"]))
-    return {"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
-            "palavras": vazio["palavras"], "confianca": "alta" if confianca_alta else "baixa"}
+    return ordem, confianca_alta, nomes, termos
+
+
+def _reescritas_por_sinonimo(con: db.Conexao, termos: list[tuple[str, str, float]]) -> list[str]:
+    """Os textos reescritos com o nome do catálogo no lugar do sinônimo que está inteiro no pedido, do sinônimo mais longo para o mais
+    curto, até SINONIMOS_POR_PEDIDO. O sinônimo precisa ter ao menos uma palavra forte do pedido (número ou palavra curta sozinha não
+    reescreve nada). Uma consulta no índice GIN de sinonimo_do_catalogo."""
+    raizes = sorted({r for _, r, _ in termos})
+    fortes = {r for _, r, peso in termos if peso == PESO_PALAVRA}
+    if not fortes:
+        return []
+    linhas = con.execute(
+        "SELECT nome, raizes FROM sinonimo_do_catalogo WHERE raizes <@ %s::text[] AND cardinality(raizes) > 0 "
+        "ORDER BY cardinality(raizes) DESC, nome LIMIT %s",
+        (raizes, SINONIMOS_POR_PEDIDO * 3),
+    ).fetchall()
+    textos: list[str] = []
+    for linha in linhas:
+        do_sinonimo = set(linha["raizes"])
+        if fortes.isdisjoint(do_sinonimo):
+            continue
+        resto = [p for p, r, _ in termos if r not in do_sinonimo]
+        texto = " ".join([linha["nome"].lower(), *resto])
+        if texto not in textos:
+            textos.append(texto)
+        if len(textos) == SINONIMOS_POR_PEDIDO:
+            break
+    return textos
+
+
+def _candidatos(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str]]:
+    """A ordem do encaixe para o texto, com a reescrita por sinônimo quando a busca do texto ficou com confiança baixa."""
+    ordem, confianca_alta, palavras, termos = _ordenar(con, texto)
+    if confianca_alta or not termos:
+        return ordem, confianca_alta, palavras
+    for reescrito in _reescritas_por_sinonimo(con, termos):
+        nova, alta, _, _ = _ordenar(con, reescrito)
+        if nova and alta:
+            vistas = {(l["tipo"], l["codigo"]) for l in nova}
+            return nova + [l for l in ordem if (l["tipo"], l["codigo"]) not in vistas], True, palavras
+    return ordem, confianca_alta, palavras
+
+
+def candidatos(con: db.Conexao, texto: str, quantos: int = CANDIDATOS_PARA_O_MODELO) -> list[dict]:
+    """Os primeiros candidatos do texto na ordem do encaixe (os que a escolha pelo modelo recebe), cada um com tipo, código e descrição."""
+    return [_enxuto(l) for l in _candidatos(con, texto)[0][:quantos]]
+
+
+Escolha = Callable[[str, list[dict]], "int | None"]
+
+
+def encaixar(con: db.Conexao, texto: str, escolher: Escolha | None = None) -> dict[str, Any]:
+    """O item do catálogo em que o texto livre se encaixa, com as alternativas. Veja a descrição do módulo."""
+    return encaixar_varios(con, [texto], escolher)[0]
+
+
+def encaixar_varios(con: db.Conexao, textos: list[str], escolher: Escolha | None = None) -> list[dict[str, Any]]:
+    """O encaixe de cada texto, na ordem. As buscas rodam uma depois da outra na conexão, e a escolha pelo modelo (quando ligada, ou
+    quando o teste passa uma escolha) roda para todas as linhas ao mesmo tempo, com LIMITE_DO_MODELO_S para o conjunto."""
+    escolher = escolher if escolher is not None else escolha_ligada()
+    preparados: list[Any] = []
+    for texto in textos:
+        if texto.strip().isdigit() and int(texto.strip()) < 2**31:
+            preparados.append(_por_codigo(con, texto, texto.strip()))
+            continue
+        ordem, confianca_alta, palavras = _candidatos(con, texto)
+        preparados.append((texto, ordem, confianca_alta, palavras))
+    pendentes = {i: (p[0], [_enxuto(l) for l in p[1][:CANDIDATOS_PARA_O_MODELO]]) for i, p in enumerate(preparados)
+                 if isinstance(p, tuple) and len(p[1]) > 1}
+    escolhas = _escolhas(escolher, pendentes) if escolher is not None and pendentes else {}
+    saida: list[dict[str, Any]] = []
+    for i, preparado in enumerate(preparados):
+        if isinstance(preparado, dict):
+            saida.append(preparado)
+            continue
+        texto, ordem, confianca_alta, palavras = preparado
+        if not ordem:
+            saida.append({"texto": texto, "item": None, "alternativas": [], "palavras": palavras})
+            continue
+        escolhido = escolhas.get(i)
+        if escolhido:
+            ordem = [ordem[escolhido], *ordem[:escolhido], *ordem[escolhido + 1:]]
+        saida.append({"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
+                      "palavras": palavras, "confianca": "alta" if confianca_alta else "baixa",
+                      "escolha": "modelo" if i in escolhas else "busca"})
+    return saida
+
+
+def _escolhas(escolher: Escolha, pendentes: dict[int, tuple[str, list[dict]]]) -> dict[int, int]:
+    """A posição que a escolha devolveu para cada linha, só das que voltaram dentro de LIMITE_DO_MODELO_S com uma posição da lista.
+    Linha que passou do tempo, deu erro ou veio fora da lista fica de fora, e o encaixe dela segue a ordem da busca."""
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(pendentes))
+    try:
+        futuros = {executor.submit(escolher, texto, lista): (i, len(lista)) for i, (texto, lista) in pendentes.items()}
+        prontos, _ = concurrent.futures.wait(futuros, timeout=LIMITE_DO_MODELO_S)
+        escolhas: dict[int, int] = {}
+        for futuro in prontos:
+            i, tamanho = futuros[futuro]
+            try:
+                posicao = futuro.result()
+            except Exception:  # a escolha é um acréscimo: erro do modelo nunca derruba o pedido
+                continue
+            if isinstance(posicao, int) and not isinstance(posicao, bool) and 0 <= posicao < tamanho:
+                escolhas[i] = posicao
+        return escolhas
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+INSTRUCAO_DA_ESCOLHA = """Você escolhe o item do Catálogo Federal de compras que é o mesmo item do pedido de uma secretaria municipal.
+O pedido vem em texto livre, do jeito que o servidor escreve: nome popular, nome de mercado, abreviação, número sem ponto ou com a
+unidade colada. Os candidatos vêm numerados, cada um com a descrição oficial do catálogo.
+Escolha o número do candidato que é o mesmo item do pedido, com as características que o pedido diz (concentração, tamanho, potência,
+forma, uso). Quando o pedido não diz uma característica, prefira a variante comum na compra de uma prefeitura (o diesel de veículo,
+o remédio sem associação com outro). Responda só no formato pedido."""
+
+
+def _entrada_da_escolha(texto: str, lista: list[dict]) -> str:
+    linhas = "\n".join(f"{n}. {item['descricao'][:400]}" for n, item in enumerate(lista, start=1))
+    return f"Pedido: {texto}\nCandidatos:\n{linhas}"
+
+
+def escolha_pelo_modelo(instancia: str) -> Escolha:
+    """A escolha de verdade: o Haiku pelo gateway (contato/modelo.py, tarefa escolher_no_catalogo), com o teto diário e o registro de
+    custo da instância. O cliente para em LIMITE_DO_MODELO_S e não repete a chamada. Devolve a posição (0 é o primeiro candidato)."""
+    from contato import config, modelo  # só quando a chave liga: o teste e a busca sem modelo não carregam o cliente
+
+    cfg = config.carregar(instancia)
+    cliente = modelo._cliente(cfg).with_options(timeout=LIMITE_DO_MODELO_S, max_retries=0)
+
+    def escolher(texto: str, lista: list[dict]) -> int | None:
+        resultado = modelo.chamar(cfg, "escolher_no_catalogo", _entrada_da_escolha(texto, lista), bloco_fixo=INSTRUCAO_DA_ESCOLHA,
+                                  cliente=cliente)
+        numero = json.loads(resultado.texto).get("numero")
+        return numero - 1 if isinstance(numero, int) else None
+
+    return escolher
+
+
+_ESCOLHA_LIGADA: dict[str, Escolha] = {}
+
+
+def escolha_ligada() -> Escolha | None:
+    """A escolha pelo modelo quando a chave ENCAIXE_ESCOLHA_PELO_MODELO=1 e a instância ENCAIXE_INSTANCIA estão no ambiente, e None
+    (a busca sozinha) no resto."""
+    if os.environ.get(CHAVE_DO_MODELO) != "1":
+        return None
+    instancia = os.environ.get(INSTANCIA_DO_MODELO, "")
+    if not instancia:
+        return None
+    if instancia not in _ESCOLHA_LIGADA:
+        _ESCOLHA_LIGADA[instancia] = escolha_pelo_modelo(instancia)
+    return _ESCOLHA_LIGADA[instancia]
 
 
 def _enxuto(item: dict) -> dict:
