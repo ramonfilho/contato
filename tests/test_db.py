@@ -20,6 +20,7 @@ TABELAS_DO_DESENHO = {
     "classificacao_do_contrato_potencial",  # migração 0021 (12/12/2026): a classificação de cada contrato pela leitura do objeto
     "termo_do_contrato",  # migração 0024 (15/12/2026): o aditivo e a rescisão de contrato de qualquer fonte
     "comparacao_do_contrato_com_outra_fonte",  # migração 0023 (15/12/2026): a ligação do mesmo contrato lido em duas fontes
+    "palavras_da_publicacao",  # migração 0029 (20/12/2026): as palavras do objeto de cada publicação, guardadas para a busca de compra parecida
 }
 # Os cinco últimos são os nomes antigos das tabelas que a migração 0014 (11/12/2026) renomeou. Eles ficam como visão
 # de uma tabela só até o programa instalado no Mac e os programas de fora do repositório serem trocados.
