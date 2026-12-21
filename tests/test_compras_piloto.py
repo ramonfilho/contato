@@ -307,7 +307,7 @@ def test_o_relogio_chama_so_a_copia_noturna_e_os_leitores_com_papel_proprio():
     assert relogio.count(".arn") == 5 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
     assert "lambda:InvokeFunction" in relogio and relogio.count("Action") == 1  # nenhuma outra ação entra nessa política
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
-    assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(0 3 * * ? *)' in FUNCOES_TF
+    assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(50 23 * * ? *)' in FUNCOES_TF
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda
     assert "maximum_retry_attempts = 0" in agenda
 
@@ -383,7 +383,7 @@ def test_a_prova_da_copia_so_le_configuracao_e_nao_chama_a_funcao():
 
 
 def test_o_relogio_das_3_horas_chama_a_copia():
-    assert 'default     = "cron(0 3 * * ? *)"' in FUNCOES_TF
+    assert 'default     = "cron(50 23 * * ? *)"' in FUNCOES_TF
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda
 

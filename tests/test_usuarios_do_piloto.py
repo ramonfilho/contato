@@ -53,7 +53,15 @@ def pedido(rota, metodo="GET", corpo=None, sessao=None, consulta=None):
     return evento
 
 
-def tratar(fonte, *args, **kw):
+def tratar(fonte, *args, sem_token=False, **kw):
+    """Todo envio de formulário leva o token da sessão, como a página o põe escondido, salvo no teste que prova a recusa sem ele."""
+    corpo, sessao = kw.get("corpo"), kw.get("sessao")
+    if len(args) > 2 and corpo is None:
+        corpo = args[2]
+        args = args[:2] + args[3:]
+    if corpo is not None and sessao and not sem_token and "token" not in corpo and args[0] == "/usuarios":
+        corpo = {**corpo, "token": tela.token_do_formulario(SEGREDO, sessao)}
+    kw["corpo"] = corpo
     return tela.tratar(pedido(*args, **kw), fonte, SEGREDO, BASE)
 
 
@@ -208,3 +216,15 @@ def test_a_operacao_so_aceita_os_campos_combinados(con):
         with pytest.raises(compras_banco.EventoInvalido):
             compras_banco.executar(con, op, args)
     assert {"acesso.usuarios", "acesso.criar_usuario"} <= set(compras_banco.OPERACOES)
+
+
+def test_envio_do_cadastro_sem_o_token_da_sessao_ou_com_token_errado_e_recusado_e_nada_e_gravado(fonte, con):
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    antes = total_de_usuarios(con)
+    sem = tratar(fonte, "/usuarios", "POST", formulario(), sessao=central, sem_token=True)
+    assert sem["statusCode"] == 403 and "Envio recusado" in sem["body"]
+    errado = tratar(fonte, "/usuarios", "POST", {**formulario(), "token": "0" * 64}, sessao=central)
+    assert errado["statusCode"] == 403
+    assert total_de_usuarios(con) == antes
+    pagina = tratar(fonte, "/usuarios", sessao=central)["body"]
+    assert f'name="token" value="{tela.token_do_formulario(SEGREDO, central)}"' in pagina
