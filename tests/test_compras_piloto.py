@@ -403,11 +403,11 @@ def test_a_migracao_grava_o_cadastro_do_piloto_e_nenhum_usuario(piloto):
     dono, _ = piloto
     resposta = compras_migracao.handler({"op": "migrar"})
     assert resposta["ok"] is True, resposta
-    assert resposta["resultado"]["cadastro"] == {"prefeitura": "contagem", "sistemas": 4, "secretarias": 29}
+    assert resposta["resultado"]["cadastro"] == {"prefeitura": "contagem", "sistemas": 4, "secretarias": 31}
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     try:
         assert [l["slug"] for l in con.execute("SELECT slug FROM prefeitura").fetchall()] == ["contagem"]
-        assert len(secretaria_do_plano.cadastro_da_prefeitura(con, "contagem")) == 29
+        assert len(secretaria_do_plano.cadastro_da_prefeitura(con, "contagem")) == 31
         assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 0
     finally:
         con.close()
@@ -425,7 +425,7 @@ def test_a_segunda_migracao_deixa_o_cadastro_igual(piloto):
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     try:
         assert _foto_do_cadastro(con) == antes
-        assert len(antes["secretaria"]) == 29
+        assert len(antes["secretaria"]) == 31
     finally:
         con.close()
 

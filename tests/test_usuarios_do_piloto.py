@@ -77,7 +77,7 @@ def test_o_central_cria_usuario_de_secretaria_pela_tela_e_o_novo_usuario_ve_so_a
     pagina = tratar(fonte, "/usuarios", sessao=central)
     assert pagina["statusCode"] == 200 and "Novo usuário" in pagina["body"] and "saude@teste.invalid" in pagina["body"]
     assert 'href="/prefeituras/compras/usuarios"' in pagina["body"]
-    assert pagina["body"].count('<option value="') >= 29   # as 29 secretarias do cadastro aparecem no formulário
+    assert pagina["body"].count('<option value="') >= 31   # as 31 secretarias do cadastro aparecem no formulário
     r = tratar(fonte, "/usuarios", "POST", formulario(), sessao=central)
     assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/usuarios?criado=1"
     depois = tratar(fonte, "/usuarios", sessao=central, consulta="criado=1")

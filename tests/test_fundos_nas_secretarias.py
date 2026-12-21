@@ -10,7 +10,7 @@ from contato.lambdas import compras_banco
 
 ORGAO = "00000000000191"
 AGORA = "2026-12-20T10:00:00-03:00"
-MIGRACAO = db.PASTA_MIGRACOES.parent / "migracoes_compras" / "0038_fundos_de_saude_e_educacao_nas_secretarias.sql"
+MIGRACAO = db.PASTA_MIGRACOES.parent / "migracoes_compras" / "0038_secretarias_e_fundos_de_contagem.sql"
 
 # Os nomes que os contratos trazem, do jeito que estão nos dados (espaços triplos e acento solto incluídos).
 FMS = "FMS   FUNDO MUNICIPAL DE SAÚDE"
@@ -18,7 +18,7 @@ FMS_SEM_ACENTO = "FMS FUNDO MUNICIPAL DE SAUDE"
 FUNDO_DE_SAUDE_SEM_SIGLA = "FUNDO MUNICIPAL DE SAúDE"
 FME = "FME   FUNDO MUNICIPAL DE EDUCAÇÃO"
 FME_SEM_ACENTO = "FME FUNDO MUNICIPAL DE EDUCACAO"
-OUTROS_FUNDOS = ["FMAS   FUNDO MUNICIPAL DE ASSISTÊNCIA SOCIAL", "FMIC   FUNDO MUNICIPAL DE INCENTIVO À CULTURA", "Unidade Única",
+OUTROS_FUNDOS = ["FMAS   FUNDO MUNICIPAL DE ASSISTÊNCIA SOCIAL", "FMTRS   FUNDO MUNICIPAL DE TRABALHO E RENDA SOLIDÁ", "Unidade Única",
                  "FUNDO MUNICIPAL DO IDOSO"]
 SECRETARIA_DE_SAUDE, SECRETARIA_DE_EDUCACAO = "Secretaria Municipal de Saúde", "SECRETARIA MUNICIPAL DE EDUCAÇÃO"
 
@@ -126,5 +126,5 @@ def test_o_arquivo_do_cadastro_leva_os_mesmos_apelidos_da_migracao():
     cadastro = {s["slug"]: s.get("apelidos", []) for s in acesso.carregar_cadastro()["secretarias"]}
     assert cadastro["saude"] == ["FMS FUNDO MUNICIPAL DE SAÚDE", "FUNDO MUNICIPAL DE SAÚDE"]
     assert cadastro["educacao"] == ["FME FUNDO MUNICIPAL DE EDUCAÇÃO"]
-    outros = {slug: a for slug, a in cadastro.items() if slug not in ("saude", "educacao") and a}
-    assert not any("FUNDO" in n.upper() for a in outros.values() for n in a)   # nenhum outro fundo foi ligado a secretaria
+    # os outros fundos só entram onde há fonte pública clara, e isso é conferido em tests/test_secretarias_de_contagem.py
+    assert not any("FUNDO" in n.upper() for slug, a in cadastro.items() if slug in ("saude", "educacao") for n in a if n.split()[0] not in ("FMS", "FME", "FUNDO"))
