@@ -32,7 +32,9 @@ O que acontece, nesta ordem:
      de dados que esses módulos podem ler. A rodada começa a cada 15 minutos, e a espera somava de 0 a 15 minutos em
      toda publicação, mesmo na PR que não mexia em nada do leitor. Na dúvida (lista de arquivos ausente, git que não lê
      o commit) ela espera como antes, e o --espera-o-leitor obriga a esperar sempre. A saída diz em uma linha qual dos
-     caminhos a PR tomou e por quê.
+     caminhos a PR tomou e por quê. Desde 21/12/2026, quando o relógio do leitor está DISABLED na hora da conferência
+     (pausa de propósito para uma migração), o passo não espera uma rodada que não virá, e a saída diz isso. Falha ao
+     ler o estado do relógio conta como ligado e espera como antes. O --espera-o-leitor continua obrigando a esperar.
   6. Lê as contagens das tabelas de novo e mostra o antes e o depois. Este passo roda em toda publicação, com ou sem a
      espera do passo 5.
 
@@ -323,6 +325,18 @@ def acha_rodada(eventos, depois_ms):
     return rodada
 
 
+def laco_pausado(perfil, regiao, roda):
+    """Verdadeiro só quando o relógio do leitor está DISABLED neste momento. Qualquer outra resposta (ligado, comando
+    que falha, saída que não é JSON, estado que não é texto) devolve falso, e a conferência espera a rodada como antes:
+    erro de leitura nunca pula a espera."""
+    try:
+        r = roda(["aws", "scheduler", "get-schedule", "--profile", perfil, "--region", regiao,
+                  "--name", FUNCAO_LEITOR, "--query", "State", "--output", "json"])
+        return r.returncode == 0 and json.loads(r.stdout or "null") == "DISABLED"
+    except Exception:  # noqa: BLE001 - qualquer falha de leitura vale como "não está pausado"
+        return False
+
+
 def espera_rodada(depois_ms, perfil, regiao, teto, intervalo, roda, agora, dorme, escreve):
     inicio = agora()
     avisou = False
@@ -513,6 +527,10 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
             # tinha entrado.
             espera_o_leitor, caminho_tomado = caminho.mexe_no_leitor(pr.get("files"), commit, RAIZ, roda)
             escreve(caminho_tomado)
+            if espera_o_leitor and laco_pausado(perfil, a.regiao, roda):
+                espera_o_leitor = False
+                escreve(f"A conferência não espera a rodada do leitor {FUNCAO_LEITOR}: o relógio dele está DISABLED, "
+                        "pausado de propósito. A conferência da primeira rodada fica para a publicação que religa.")
         do_leitor, problemas = None, []
         if espera_o_leitor:
             do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
