@@ -32,7 +32,7 @@ class AwsDeMentira:
     def __call__(self, args):
         self.chamadas.append(args)
         if args[:2] == ["scheduler", "get-schedule"]:
-            return {"Target": {"EcsParameters": {"TaskDefinitionArn": DEFINICAO, "LaunchType": "FARGATE",
+            return {"ScheduleExpression": "cron(30 0 * * ? *)", "Target": {"EcsParameters": {"TaskDefinitionArn": DEFINICAO, "LaunchType": "FARGATE",
                                                  "NetworkConfiguration": {"awsvpcConfiguration": REDE}}}}
         if args[:2] == ["ecs", "list-tasks"]:
             return {"taskArns": self.rodando}
@@ -50,14 +50,16 @@ def roda(aws, agora):
     return dispara.disparar(aws, agora, "manual-1", dormir=lambda s: None)
 
 
-@pytest.mark.parametrize("h,m,recusa", [(0, 14, False), (0, 15, True), (0, 30, True), (1, 30, True), (1, 31, False), (12, 0, False), (23, 59, False)])
-def test_a_janela_da_rodada_agendada(h, m, recusa):
+@pytest.mark.parametrize("h,m,recusa", [
+    (22, 29, False), (22, 30, True), (23, 59, True), (0, 0, True), (0, 14, True), (0, 15, True), (0, 30, True), (1, 29, True),
+    (1, 30, True), (1, 31, False), (12, 0, False), (22, 0, False)])
+def test_a_janela_de_recusa_vai_de_2_horas_antes_a_1_hora_depois_do_inicio_das_0030(h, m, recusa):
     assert dispara.na_janela_da_rodada(hora(h, m)) is recusa
 
 
 def test_recusa_na_janela_sem_tocar_na_aws():
     aws = AwsDeMentira()
-    with pytest.raises(dispara.Recusa, match="00:15 e 01:30"):
+    with pytest.raises(dispara.Recusa, match="22:30 a 01:30"):
         roda(aws, hora(0, 40))
     assert aws.chamadas == []
 
@@ -101,7 +103,7 @@ def test_agendamento_sem_rede_recusa_sem_subir():
     class SemRede(AwsDeMentira):
         def __call__(self, args):
             if args[:2] == ["scheduler", "get-schedule"]:
-                return {"Target": {"EcsParameters": {}}}
+                return {"ScheduleExpression": "cron(30 0 * * ? *)", "Target": {"EcsParameters": {}}}
             return super().__call__(args)
     aws = SemRede()
     with pytest.raises(dispara.Recusa):
@@ -126,6 +128,8 @@ def test_a_politica_so_sobe_essa_definicao_e_so_entrega_os_dois_papeis_dela():
     assert 'role/${var.prefixo}-fontes-execucao"' in bloco and 'role/${var.prefixo}-compras-leitura-imagem"' in bloco
     assert "role/${var.prefixo}-*" not in bloco and 'Resource = "*"' not in bloco
     assert '"iam:PassedToService" = "ecs-tasks.amazonaws.com"' in bloco
+    sobe = bloco[:bloco.index("EntregaSoOsPapeisDaTarefaDoLeitor")]
+    assert 'Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${local.rc}:cluster/${var.prefixo}" } }' in sobe
 
 
 def test_a_definicao_e_a_familia_do_script_sao_as_da_tarefa_da_noite():

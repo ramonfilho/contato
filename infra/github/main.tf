@@ -386,8 +386,9 @@ locals {
     # e só ao ECS. Nada mais: não registra definição nem muda o relógio por esta política. Aplicada pela própria publicação.
     "disparo-manual" = [
       {
-        Sid      = "SobeATarefaDoLeitorDaNoite", Effect = "Allow", Action = "ecs:RunTask",
-        Resource = "arn:aws:ecs:${local.rc}:task-definition/${var.prefixo}-compras-leitura-imagem:*"
+        Sid       = "SobeATarefaDoLeitorDaNoite", Effect = "Allow", Action = "ecs:RunTask",
+        Resource  = "arn:aws:ecs:${local.rc}:task-definition/${var.prefixo}-compras-leitura-imagem:*"
+        Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${local.rc}:cluster/${var.prefixo}" } }
       },
       {
         Sid = "EntregaSoOsPapeisDaTarefaDoLeitor", Effect = "Allow", Action = "iam:PassRole",
