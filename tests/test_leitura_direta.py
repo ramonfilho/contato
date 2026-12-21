@@ -427,7 +427,7 @@ def test_o_parametro_que_nao_abre_para_a_rodada_sem_mostrar_valor_nenhum():
 def test_o_terraform_nasce_no_modo_direto_e_na_rota_anthropic_sem_permissao_nova_e_a_imagem_leva_as_rotas():
     assert re.search(r'variable "leitura_do_modelo_modo" \{[^}]*default\s*=\s*"direto"', VARIAVEIS, re.DOTALL)
     assert re.search(r'variable "leitura_do_modelo_rota" \{[^}]*default\s*=\s*"anthropic"', VARIAVEIS, re.DOTALL)
-    assert re.search(r'variable "leitura_do_modelo_ligada" \{[^}]*default\s*=\s*true', VARIAVEIS, re.DOTALL)
+    assert re.search(r'variable "leitura_do_modelo_ligada" \{[^}]*default\s*=\s*false', VARIAVEIS, re.DOTALL)
     padrao = re.search(r'variable "leitura_do_modelo_parametro_da_chave" \{[^}]*default\s*=\s*"([^"]+)"', VARIAVEIS,
                        re.DOTALL)
     assert padrao.group(1) == rota_do_modelo.PARAMETRO_DA_CHAVE
