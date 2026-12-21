@@ -41,6 +41,7 @@ import contextlib
 import datetime as dt
 import re
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -454,7 +455,11 @@ def migrar(con: Conexao, pasta: Path = PASTA_MIGRACOES) -> list[int]:
         if numero <= versao_atual(con):
             continue
         sql = arquivo.read_text(encoding="utf-8")
-        declaracoes(sql)
+        passos = declaracoes(sql)
+        if sql.startswith(MARCA_SEM_TRANSACAO):
+            if _aplicar_sem_transacao(con, numero, nome, passos):
+                aplicadas.append(numero)
+            continue
         with escrever(con):
             if numero <= versao_atual(con):
                 continue
@@ -465,6 +470,37 @@ def migrar(con: Conexao, pasta: Path = PASTA_MIGRACOES) -> list[int]:
             )
             aplicadas.append(numero)
     return aplicadas
+
+
+# A migração que cria índice sem travar a escrita (CREATE INDEX CONCURRENTLY) não pode rodar dentro de uma transação. Ela começa pela
+# linha "-- sem_transacao", e cada declaração roda sozinha, em autocommit, sob uma trava consultiva própria (a trava da escrita não serve: quem
+# espera por ela já abriu uma transação, e o índice concorrente espera as transações abertas terminarem, o que dava impasse), com a espera de
+# lock desligada (o índice concorrente espera as transações abertas terminarem, e isso passa dos 30 s). Cada declaração tem de poder
+# rodar de novo (IF NOT EXISTS, OR REPLACE), porque, se a rodada cair no meio, a versão não é gravada e a próxima rodada refaz tudo.
+MARCA_SEM_TRANSACAO = "-- sem_transacao"
+
+
+def _aplicar_sem_transacao(con: Conexao, numero: int, nome: str, passos: list[str]) -> bool:
+    # A espera é feita de tentativa em tentativa: um pg_advisory_lock bloqueado é uma consulta em andamento, e o índice concorrente espera
+    # as consultas em andamento terminarem (impasse medido com três processos abrindo o mesmo banco novo).
+    while not con.execute("SELECT pg_try_advisory_lock(hashtext('contato-sem-transacao:' || current_schema()))").fetchone()[0]:
+        time.sleep(0.2)
+    try:
+        if numero <= versao_atual(con):
+            return False
+        con.execute("SET lock_timeout = 0")
+        try:
+            for passo in passos:
+                con.execute(passo)
+        finally:
+            con.execute(f"SET lock_timeout = {LOCK_TIMEOUT_MS}")
+        con.execute(
+            "INSERT INTO schema_version (versao, nome, aplicada_em, pacote) VALUES (%s, %s, %s, %s)",
+            (numero, nome, agora_iso(), __version__),
+        )
+        return True
+    finally:
+        con.execute("SELECT pg_advisory_unlock(hashtext('contato-sem-transacao:' || current_schema()))")
 
 
 # As listas de tabelas e de visões leem o pg_catalog, e não o information_schema (tarefa 3, 10/11/2026). O
