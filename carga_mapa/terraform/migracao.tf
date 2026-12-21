@@ -78,8 +78,11 @@ resource "aws_lambda_function" "migracao" {
   handler       = "contato.lambdas.migracao.handler"
   architectures = ["arm64"]
   memory_size   = 256
-  # Cada migração espera até 30 s por uma trava do banco (LOCK_TIMEOUT_MS do contato/db.py). 5 minutos cobrem várias.
-  timeout = 300
+  # Cada migração espera até 30 s por uma trava do banco (LOCK_TIMEOUT_MS do contato/db.py). Desde 20/12/2026 o limite é 900 s, o
+  # máximo da Lambda, porque as migrações 0028 e 0029 da busca de compra parecida montam índice e tabela sobre as 3,4 milhões de
+  # linhas da publicacao (167 s e 118 s numa máquina de 10 núcleos, uns 8 a 13 minutos esperados no banco de 1 GB). As operações em
+  # lote (refazer_busca_dos_termos e recalcular_marcas) continuam parando aos 300 s (LIMITE_DOS_LOTES_MS do contato/lambdas/migracao.py).
+  timeout = 900
 
   # O mesmo zip das funções banco e porta (scripts/aws/montar_pacote_lambda.sh venda), montado antes do plano.
   filename         = var.pacote_funcoes_zip
