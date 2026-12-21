@@ -102,7 +102,7 @@ class Mundo:
 
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
                  registro=None, estados=None, sessoes=None, arquivos=None, publicando=None, relogios=None,
-                 leitores=None, arvore=None):
+                 leitores=None, arvore=None, laco="ENABLED"):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
@@ -120,6 +120,7 @@ class Mundo:
         self.registro = list(registro if registro is not None else [[], eventos(com_fim=False), eventos()])
         self.estados = list(estados if estados is not None else [ANTES, DEPOIS])
         self.arvore = arvore  # None: o teste não espera nenhum comando do git
+        self.laco = laco  # o estado do relógio do leitor: "ENABLED", "DISABLED", ou "erro" (a leitura falha)
         self.chamadas, self.relogio, self.saida = [], 0.0, []
 
     @staticmethod
@@ -143,6 +144,8 @@ class Mundo:
             return Resposta(json.dumps(self._proxima(self.rodadas)))
         if args[:3] == ["aws", "scheduler", "list-schedules"]:
             return Resposta(json.dumps(sorted(self.relogios)))
+        if args[:3] == ["aws", "scheduler", "get-schedule"] and args[args.index("--query") + 1] == "State":
+            return Resposta("", 255, "AccessDenied") if self.laco == "erro" else Resposta(json.dumps(self.laco))
         if args[:3] == ["aws", "scheduler", "get-schedule"]:
             return Resposta(json.dumps(self.relogios[args[args.index("--name") + 1]]))
         if args[:2] == ["aws", "logs"] and publica.porteiro.FILTRO in args:
@@ -495,6 +498,12 @@ def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destrui
 # Desde 14/12/2026 o porteiro só espera na PR que muda o formato do banco, então os testes da espera levam a MIGRACAO.
 
 
+def relogios_lidos_pelo_porteiro(mundo):
+    """As leituras de relógio do porteiro. A leitura do estado do laço (--query State), da conferência da rodada, não
+    conta: ela só acontece depois do merge, e o porteiro não participa dela."""
+    return [c for c in mundo.chamou("aws", "scheduler") if c[c.index("--query") + 1] != "State"]
+
+
 def ordem(mundo, *comeco):
     return next(i for i, c in enumerate(mundo.chamadas) if c[:len(comeco)] == list(comeco))
 
@@ -565,14 +574,14 @@ def test_sem_perfil_da_aws_o_porteiro_nao_le_e_o_merge_nao_sai():
 def test_sem_porteiro_faz_o_merge_sem_ler_os_relogios():
     mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa("--sem-porteiro") == publica.CERTO
-    assert mundo.chamou("aws", "scheduler") == []
+    assert relogios_lidos_pelo_porteiro(mundo) == []
     assert "O porteiro foi dispensado pelo --sem-porteiro" in mundo.texto
 
 
 def test_pr_que_ja_entrou_nao_passa_pelo_porteiro():
     mundo = Mundo(pr_estado="MERGED", arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
-    assert mundo.chamou("aws", "scheduler") == []
+    assert relogios_lidos_pelo_porteiro(mundo) == []
     assert "O código novo está no ar" not in mundo.texto
 
 
@@ -598,7 +607,7 @@ def test_pr_que_nao_muda_o_formato_do_banco_segue_direto_para_o_merge():
     mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], publicando=[OUTRA_PUBLICACAO],
                   arquivos=["carga_mapa/leitura_do_modelo.py", "contato/lambdas/banco.py", "tests/test_banco.py"])
     assert mundo.roda_o_programa() == publica.CERTO
-    assert mundo.chamou("aws", "scheduler") == []
+    assert relogios_lidos_pelo_porteiro(mundo) == []
     assert [c for c in mundo.chamou("aws", "logs") if publica.porteiro.FILTRO in c] == []
     assert [c for c in mundo.chamou("gh", "run", "list") if "--commit" not in c] == []
     assert len(mundo.chamou("gh", "pr", "merge")) == 1
@@ -729,3 +738,46 @@ def test_pr_ja_fundida_decide_pela_lista_de_arquivos_dela():
     assert mundo.roda_o_programa("--sem-merge") == publica.CERTO
     assert leu_o_registro_do_leitor(mundo) == []
     assert "A conferência não espera a rodada do leitor" in mundo.texto
+
+
+# ---------------------------------------------------------------- o laço pausado de propósito (21/12/2026)
+
+
+def test_laco_ligado_espera_a_rodada_como_antes():
+    mundo = Mundo(laco="ENABLED")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert "terminou em 436 s" in mundo.texto
+    assert "pausado de propósito" not in mundo.texto
+
+
+def test_laco_pausado_pula_a_espera_da_rodada_e_diz_por_que():
+    # O registro traz uma rodada ruim e nenhuma boa: com a espera, a publicação falharia ou ficaria 1.800 s parada.
+    mundo = Mundo(laco="DISABLED", registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) == []
+    assert ("A conferência não espera a rodada do leitor carga-mapa-laco-pncp: o relógio dele está DISABLED, pausado de "
+            "propósito. A conferência da primeira rodada fica para a publicação que religa.") in mundo.texto
+    assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
+    assert "A publicação do commit 9270a1c foi conferida" in mundo.texto
+    assert mundo.relogio == 5  # só a espera da publicação
+
+
+def test_erro_ao_ler_o_estado_do_relogio_espera_a_rodada_como_antes():
+    mundo = Mundo(laco="erro")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert "pausado de propósito" not in mundo.texto
+
+
+def test_laco_pausado_nao_muda_o_porteiro_nem_as_outras_conferencias():
+    mundo = Mundo(laco="DISABLED", arquivos=[MIGRACAO], estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 1}}])
+    assert mundo.roda_o_programa() == publica.FALHOU  # a tabela que encolheu continua reprovando
+    assert "O porteiro" in mundo.texto
+    assert "perdeu linhas" in mundo.texto
+
+
+def test_espera_o_leitor_obriga_a_esperar_mesmo_com_o_laco_pausado():
+    mundo = Mundo(laco="DISABLED", registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa("--espera-o-leitor") == publica.FALHOU
+    assert leu_o_registro_do_leitor(mundo) != []
