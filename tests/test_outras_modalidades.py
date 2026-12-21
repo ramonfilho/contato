@@ -236,7 +236,7 @@ def test_o_terraform_cria_o_leitor_com_relogio_de_hora_em_hora_teto_alarme_e_cha
     assert "aws_lambda_function.outras_modalidades[0].function_name" in alarme and '"Errors"' in alarme
     assert re.search(r"evaluation_periods\s*=\s*3\b", alarme) and re.search(r"datapoints_to_alarm\s*=\s*2\b", alarme)
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
-    assert re.search(r'variable "leitor_pregao_concorrencia_inexigibilidade_ligado" \{[^}]*default\s*=\s*true',
+    assert re.search(r'variable "leitor_pregao_concorrencia_inexigibilidade_ligado" \{[^}]*default\s*=\s*false',
                      variaveis, re.DOTALL)
     assert re.search(r'variable "modalidades_pregao_concorrencia_inexigibilidade" \{[^}]*default\s*=\s*"6,7,4,5,9,12,3"',
                      variaveis, re.DOTALL)
