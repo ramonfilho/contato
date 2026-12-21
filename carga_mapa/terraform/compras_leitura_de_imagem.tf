@@ -15,6 +15,10 @@
 # banco do piloto, como a função dos leitores. O papel de execução é o da varredura (puxa a imagem e escreve o log). O papel da
 # tarefa é novo e só chama a carga-mapa-compras-banco. O relógio usa o papel compras_relogio, que ganhou uma segunda política
 # (sobe esta tarefa e entrega os dois papéis só ao ECS).
+# A etapa 4 (Decisão 66, 21/12/2026): depois das três etapas de Contagem, o contêiner lê de antemão o edital das compras de outros
+# órgãos parecidas com as de Contagem (contato/leitura_de_antemao.py), para a tela de compras parecidas não baixar nada na hora. Ela
+# tem a chave dela (var.leitura_de_antemao_ligada), o tempo dela (a seção [leitura_de_antemao] de instancias/compras.toml, até 4 horas
+# e nunca além das 04:40) e pede as parecidas à função do banco da captação, que o papel da tarefa passa a poder chamar.
 
 locals {
   nome_leitura_de_imagem = "${var.prefixo}-compras-leitura-imagem"
@@ -56,6 +60,12 @@ variable "leitura_de_imagem_teto_de_paginas" {
   default     = 1500
 }
 
+variable "leitura_de_antemao_ligada" {
+  description = "Liga a etapa 4 do leitor da noite: a leitura de antemão do edital das compras de outros órgãos parecidas com as de Contagem. O tempo dela fica em instancias/compras.toml ([leitura_de_antemao]): até 4 horas a mais de 1 vCPU e 2 GB por noite, uns 16 centavos de dólar, enquanto a fila durar."
+  type        = bool
+  default     = true
+}
+
 resource "aws_cloudwatch_log_group" "leitura_de_imagem" {
   name              = "/ecs/${local.nome_leitura_de_imagem}"
   retention_in_days = var.dias_de_log
@@ -66,6 +76,17 @@ data "aws_iam_policy_document" "leitura_de_imagem" {
     sid       = "ChamaOBancoDoPiloto"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"]
+  }
+
+  # A busca de compra parecida da captação (operação compras_parecidas.buscar, só leitura), que a leitura de antemão chama. É a
+  # mesma variável da cópia noturna (compras_copia.tf): vazia, o papel não chama a captação e a etapa 4 lê só o que já está na fila.
+  dynamic "statement" {
+    for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]
+    content {
+      sid       = "ChamaACaptacao"
+      actions   = ["lambda:InvokeFunction"]
+      resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${statement.value}"]
+    }
   }
 }
 
@@ -108,7 +129,8 @@ resource "aws_ecs_task_definition" "leitura_de_imagem" {
       { name = "LEITOR_DA_NOITE_TEMPO_S", value = tostring(var.leitor_da_noite_tempo_s) },
       { name = "LEITURA_DE_IMAGEM_LIGADA", value = var.leitura_de_imagem_ligada ? "1" : "0" },
       { name = "LEITURA_DE_IMAGEM_TEMPO_S", value = tostring(var.leitura_de_imagem_tempo_s) },
-      { name = "LEITURA_DE_IMAGEM_TETO_PAGINAS", value = tostring(var.leitura_de_imagem_teto_de_paginas) }
+      { name = "LEITURA_DE_IMAGEM_TETO_PAGINAS", value = tostring(var.leitura_de_imagem_teto_de_paginas) },
+      { name = "LEITURA_DE_ANTEMAO_LIGADA", value = var.leitura_de_antemao_ligada ? "1" : "0" }
     ]
     logConfiguration = {
       logDriver = "awslogs"

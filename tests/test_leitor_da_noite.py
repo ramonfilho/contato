@@ -258,12 +258,14 @@ def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_
     assert "aws_scheduler_schedule" in LEITURA_TF and 'resource "aws_scheduler_schedule" "compras_leitor_documentos"' not in LEITOR_TF
 
 
-def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_continua_so_chamando_o_banco():
+def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_so_chama_as_duas_funcoes_de_banco():
     total = LEITURA_TF.split('variable "leitor_da_noite_tempo_s"')[1].split("\n}\n")[0]
     assert f"default     = {int(noite.TEMPO_TOTAL_S)}" in total
     assert noite.TEMPO_DOS_ARQUIVOS_S + noite.TEMPO_DA_FILA_S + li.TEMPO_MAXIMO_S == noite.TEMPO_TOTAL_S
     assert 'tostring(var.leitor_da_noite_tempo_s)' in LEITURA_TF and 'var.leitor_da_noite_ligado ? "1" : "0"' in LEITURA_TF
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    # desde 21/12/2026 (a leitura de antemão, etapa 4) o papel chama também a função do banco da captação, só para a busca de compra parecida
+    assert papel.count('"lambda:InvokeFunction"') == 2 and "local.nome_compras_banco" in papel and "var.funcao_banco" in papel
+    assert re.findall(r'actions\s*=\s*\[(.*?)\]', papel) == ['"lambda:InvokeFunction"'] * 2
     agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
     assert "var.leitor_da_noite_ligado" in agenda and "maximum_retry_attempts = 0" in agenda
