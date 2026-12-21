@@ -17,6 +17,7 @@ PublicacaoNaoGravada, que o laço trata como a CompraNaoGravada: a rodada termin
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date, timedelta
 
 from carga_mapa import compra
@@ -24,6 +25,7 @@ from carga_mapa import compra
 FONTE = "pncp"
 ETAPA = "compra"
 LOTE = 100
+COLUNAS_DA_MIGRACAO_0030 = ("numero_da_compra", "atualizada_no_portal_em")  # as duas que a migração 0030 da captação cria
 SITUACOES_CANCELADAS = (2, 3)  # situacaoCompraId do PNCP: 2 é revogada e 3 é anulada
 
 
@@ -231,6 +233,7 @@ class BancoLambda:
         self.dormir = dormir  # a pausa antes de repetir a chamada que estourou o tempo, trocada pelo teste
         self.marcar = marcar  # a chave CARGA_GRAVA_MARCA do laço: desligada, a Lambda banco grava sem marca de produto
         self.marca = {"gravadas": 0, "lotes_com_falha": 0, "publicacoes_sem_marca": 0, "erro": None}
+        self.banco_sem_as_colunas_novas = False  # a função do banco ainda é a de antes da migração 0030 (ver gravar_publicacoes)
 
     def _pedir(self, pedido: dict) -> dict:
         # A função que estoura o limite de tempo dela ganha nova chamada (compra.pedir), e as outras recusas não.
@@ -238,6 +241,25 @@ class BancoLambda:
         if not gravou:
             raise PublicacaoNaoGravada(f"a Lambda {self.funcao} recusou {pedido['op']}: {resultado}")
         return resultado
+
+    def _pedir_sem_as_colunas_novas_se_o_banco_for_o_antigo(self, pedido: dict) -> dict:
+        """Na publicação (.github/workflows/publica.yml), o terraform apply troca a imagem do laço e da reserva (passo
+        "terraform apply") antes da migração 0030 e antes do pacote novo da função do banco ("pacote novo na função do
+        banco"). Nessa janela a função antiga recusa as duas colunas novas ("campos desconhecidos"). Quando a recusa é
+        exatamente essa, o lote vai de novo sem numero_da_compra e atualizada_no_portal_em, e o resto da rodada já manda
+        sem elas. Nenhuma outra recusa é repetida, e depois do pacote novo a rodada seguinte volta a mandar as duas."""
+        novas = COLUNAS_DA_MIGRACAO_0030
+        if self.banco_sem_as_colunas_novas:
+            pedido = {**pedido, "publicacoes": [{k: v for k, v in item.items() if k not in novas} for item in pedido["publicacoes"]]}
+        try:
+            return self._pedir(pedido)
+        except PublicacaoNaoGravada as erro:
+            if self.banco_sem_as_colunas_novas or "campos desconhecidos" not in str(erro) or not any(c in str(erro) for c in novas):
+                raise
+            self.banco_sem_as_colunas_novas = True
+            print(json.dumps({"banco": "sem_as_colunas_da_0030", "funcao": self.funcao}), file=sys.stderr, flush=True)
+            sem = {**pedido, "publicacoes": [{k: v for k, v in item.items() if k not in novas} for item in pedido["publicacoes"]]}
+            return self._pedir(sem)
 
     def gravar_publicacoes(self, lista: list[dict]) -> int:
         """Grava em lotes e devolve quantas publicações entraram. A marca de produto que falha num lote não impede a
@@ -247,7 +269,7 @@ class BancoLambda:
             pedido = {"op": "publicacoes.gravar", "publicacoes": lista[inicio:inicio + LOTE]}
             if not self.marcar:
                 pedido["marcar"] = False  # o campo só vai com a chave desligada, e ligado o pedido é o de sempre
-            resultado = self._pedir(pedido)
+            resultado = self._pedir_sem_as_colunas_novas_se_o_banco_for_o_antigo(pedido)
             gravadas += int(resultado["gravadas"])
             self.marca["gravadas"] += int(resultado.get("marcas") or 0)
             if resultado.get("erro_marca"):

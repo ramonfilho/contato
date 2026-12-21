@@ -97,7 +97,7 @@ resource "aws_lambda_function" "compras_leitor" {
   depends_on = [aws_cloudwatch_log_group.compras_leitor, aws_iam_role_policy.compras_leitor]
 }
 
-# ---------- os relógios (as compras do órgão não têm mais relógio aqui: item 0.1.14, a cópia das 03:00 traz as compras da lista da captação) ----------
+# ---------- os relógios (as compras do órgão não têm mais relógio aqui: item 0.1.14, a cópia das 23:50 traz as compras da lista da captação) ----------
 
 resource "aws_scheduler_schedule" "compras_leitor_pagamentos" {
   name                         = "${local.nome_compras_leitor}-pagamentos"

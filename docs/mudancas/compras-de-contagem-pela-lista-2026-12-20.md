@@ -14,6 +14,22 @@
   atualização de uma compra antiga chega à cópia noturna e ao leitor de documentos, agora que os relógios do leitor de compras saíram. O
   terraform da reserva ganha `CARGA_FUNCAO_BANCO`, `CARGA_GRAVA_PUBLICACAO` e `CARGA_GRAVA_MARCA`. A reserva lê só a modalidade 8
   (dispensa) até a Decisão 50 (21/12/2026). Agora a variável `modalidades_reserva` leva a reserva às modalidades 8, 6, 7, 4, 5, 9 e 12, e o evento compra.aberta continua só da dispensa.
+- Conserto de 21/12/2026 (conferente): a variável `modalidades_reserva` leva as 13 modalidades (8, 6, 7, 4, 5, 9, 12, 3, 1, 2, 10, 11 e 13),
+  as mesmas do leitor que saiu (`contato/compras_do_orgao.py:28`). Medida no portal (17/12/2026, 1 requisição por modalidade): as
+  modalidades 1, 2, 10, 11, 13 e 3 têm cada uma 1 página por dia na rota atualizacao, então a cobertura custa cerca de 6 páginas a mais
+  por dia na leitura normal, e o leitor horário (`laco.py:756`) não muda (sem `sem_vez` novo).
+- Reserva da noite: `aws_scheduler_schedule.reserva_da_noite` (`laco.tf`) chama a reserva às 16:20, 18:20, 20:20 e 22:20 com
+  `{"hoje": true}`: lê o dia de hoje até onde a lista está e guarda o cursor sem fechar o dia, e a manhã seguinte continua dali e fecha.
+  Atraso da compra atualizada: cerca de 26 h (era 26 h com o leitor e seria 48 h só com a reserva da manhã). Páginas a mais por dia:
+  só as releituras da página do cursor, no máximo 13 modalidades x 1 a 2 páginas x 4 chamadas, uns 100 por dia, porque o total do dia é só
+  deslocado da manhã para a noite. Compra nova das 5 modalidades raras: mesmo caminho, pior atraso uns 25 h.
+- A gravação recusada numa modalidade (`PublicacaoNaoGravada`) vira `erro_de_gravacao` no resumo dela, as seguintes seguem e a chamada falha no fim
+  (`falha_da_reserva`). O contador `abertas` conta só o evento que sai.
+- A cópia noturna não repete sozinha (`compras_copia.tf`, `aws_lambda_function_event_invoke_config`, 0 tentativas): termina às 00:00 no pior caso.
+- Ordem da publicação (`.github/workflows/publica.yml`): o terraform apply (troca a imagem do laço e da reserva) vem antes da migração e do pacote novo
+  da função do banco. Nessa janela `BancoLambda` (`carga_mapa/publicacao.py`) reenvia o lote sem `numero_da_compra` e `atualizada_no_portal_em` quando
+  a função antiga recusa com "campos desconhecidos" (`contato/publicacao.py`, `_conferir`).
+- O arquivo bruto da rota atualizacao passa a ser gravado no S3 também para as modalidades novas da reserva. O cliente do portal já tentava de novo até 3 vezes no 429 (`carga_mapa/pncp.py:176-189`), sem mudança.
 - A trava da publicação (`scripts/aws/trava_destruicao.py`) deixa de pedir comando do dono para apagar recurso, pela ordem dele
   de 21/12/2026: "não pode pedir minha aprovação esse tipo de coisa. Faz ficar automático independente da minha autorização."
   O apagamento declarado em `carga_mapa/terraform/apagamentos_declarados.toml` (uma linha por recurso, com o endereço, a PR, a

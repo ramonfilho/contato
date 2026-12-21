@@ -279,6 +279,36 @@ resource "aws_scheduler_schedule" "reserva" {
   depends_on = [aws_iam_role_policy.relogio]
 }
 
+# ---------- a reserva da noite: o dia de hoje, para a compra atualizada chegar antes da cópia das 23:50 ----------
+# Sem o leitor próprio de compras do portal, a compra atualizada só chegaria ao piloto depois da reserva da manhã seguinte
+# (cerca de 48 horas). Estas 4 chamadas (16:20, 18:20, 20:20 e 22:20, var.horarios_reserva_da_noite) levam {"hoje": true}:
+# leem a lista de hoje até onde ela está e guardam o cursor sem fechar o dia, e a chamada da manhã continua dali e fecha.
+# A atualização das 22:30 de um dia chega à cópia das 23:50 do dia seguinte, cerca de 26 horas, como era com o leitor.
+resource "aws_scheduler_schedule" "reserva_da_noite" {
+  count                        = local.com_laco ? 1 : 0
+  name                         = "${local.nome_reserva}-noite"
+  description                  = "Chama a reserva do PNCP a noite para o dia de hoje, antes da copia das 23:50"
+  schedule_expression          = var.horarios_reserva_da_noite
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.laco_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.reserva[0].arn
+    role_arn = aws_iam_role.relogio[0].arn
+    input    = jsonencode({ hoje = true })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.relogio]
+}
+
 # ---------- o alarme: 2 horas seguidas com 3 rodadas com erro ou mais ----------
 # O laço roda de 15 em 15 minutos, 4 vezes por hora. Até 15/12/2026 o alarme ligava com 3 rodadas com erro em 1 hora, e
 # a queda do Portal de madrugada ligou ele dois dias seguidos: em 14/12/2026 às 04:39 e em 15/12/2026 às 04:40, com a

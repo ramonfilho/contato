@@ -417,15 +417,15 @@ def test_a_reserva_diaria_recebe_no_terraform_a_funcao_do_banco_e_as_chaves_que_
         assert variavel in reserva
 
 
-def test_a_reserva_diaria_cobre_as_sete_modalidades_de_contagem_e_so_a_dispensa_manda_o_evento(captacao, tmp_path):
+def test_a_reserva_diaria_cobre_as_treze_modalidades_e_so_a_dispensa_manda_o_evento(captacao, tmp_path):
     """Decisão 50 (21/12/2026): a reserva lê 8, 6, 7, 4, 5, 9 e 12 e grava todas na publicacao, mas compra.aberta é só da dispensa."""
     variaveis = (RAIZ / "carga_mapa" / "terraform" / "variables.tf").read_text(encoding="utf-8")
     padrao = variaveis.split('variable "modalidades_reserva"')[1].split("}")[0]
-    assert 'default     = "8,6,7,4,5,9,12"' in padrao
+    assert 'default     = "8,6,7,4,5,9,12,3,1,2,10,11,13"' in padrao  # as 13 modalidades do leitor que saiu (compras_do_orgao.py:28)
     laco_tf = (RAIZ / "carga_mapa" / "terraform" / "laco.tf").read_text(encoding="utf-8")
     assert "CARGA_MODALIDADES     = var.modalidades_reserva" in laco_tf and "CARGA_MODALIDADES = var.modalidades_pncp" in laco_tf
     aberta = {**itens_do_portal()[0], "dataAtualizacaoGlobal": "2026-12-19T08:00:00", "dataEncerramentoProposta": "2027-01-10T10:00:00"}
-    for modalidade, eventos in ((8, 1), (6, 0), (12, 0)):
+    for modalidade, eventos in ((8, 1), (6, 0), (12, 0), (1, 0), (13, 0), (3, 0)):
         pasta = tmp_path / str(modalidade)
         publicador = evento.PublicadorMemoria()
         cliente = pncp.Cliente(buscar=PortalDasAtualizacoes([aberta]), dormir=lambda s: None, relogio=iter(range(10_000_000)).__next__)
@@ -433,4 +433,92 @@ def test_a_reserva_diaria_cobre_as_sete_modalidades_de_contagem_e_so_a_dispensa_
                                      datetime(2026, 12, 20, 12, 0, 0), "20261219", registrar=lambda s: None, banco=BancoDaCaptacao(captacao))
         resumo = resultado["modalidades"][0]
         assert (resumo["modalidade"], resumo["publicacoes"], len(publicador.entradas)) == (modalidade, 1, eventos)
+        assert resumo["abertas"] == (1 if modalidade == 8 else 0)  # o contador só conta o evento que sai
         assert list((pasta / "bruto/pncp/atualizacao_dia/dt=2026-12-19" / f"modalidade={modalidade}").glob("*.json"))
+
+
+def test_as_13_modalidades_do_leitor_que_saiu_tem_caminho_pela_reserva():
+    variaveis = (RAIZ / "carga_mapa" / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    padrao = variaveis.split('variable "modalidades_reserva"')[1].split("}")[0]
+    lista = {int(m) for m in padrao.split('default     = "')[1].split('"')[0].split(",")}
+    assert lista == set(range(1, 14))
+
+
+def test_a_reserva_da_noite_le_hoje_guarda_o_cursor_e_a_chamada_da_manha_continua_e_fecha_o_dia(captacao, tmp_path):
+    hoje = {**itens_do_portal()[0], "dataAtualizacaoGlobal": "2026-12-20T15:00:00"}
+    armazem = arm.ArmazemPasta(tmp_path)
+
+    def chamada(agora, itens, **extra):
+        cliente = pncp.Cliente(buscar=PortalDasAtualizacoes(itens), dormir=lambda s: None, relogio=iter(range(10_000_000)).__next__)
+        return laco.reconciliar(laco.Config(paginas_max=250, modalidades=(1,)), cliente, armazem, evento.PublicadorMemoria(), agora,
+                                None, registrar=lambda s: None, banco=BancoDaCaptacao(captacao), **extra)
+
+    noite = chamada(datetime(2026, 12, 20, 20, 20, 0), [hoje], hoje=True)
+    assert noite["modalidades"][0]["publicacoes"] == 1
+    estado = arm.ler_json(armazem, arm.chave_reserva(laco.ROTA_RESERVA, 1))
+    assert "2026-12-20" in estado["cursores"] and "2026-12-20" not in estado["fechados"]  # o dia ficou aberto
+    depois = {**hoje, "numeroControlePNCP": hoje["numeroControlePNCP"] + "x", "dataAtualizacaoGlobal": "2026-12-20T23:00:00"}
+    manha = chamada(datetime(2026, 12, 21, 6, 0, 0), [hoje, depois])
+    assert "2026-12-20" in arm.ler_json(armazem, arm.chave_reserva(laco.ROTA_RESERVA, 1))["fechados"]  # a manhã fechou o dia
+    assert manha["modalidades"][0]["publicacoes"] >= 1  # e leu o que chegou depois do cursor da noite
+
+
+def test_gravacao_recusada_numa_modalidade_nao_aborta_as_seguintes(captacao, tmp_path):
+    item = {**itens_do_portal()[0], "dataAtualizacaoGlobal": "2026-12-19T08:00:00"}
+
+    class BancoQueRecusaAPrimeira(BancoDaCaptacao):
+        chamadas = 0
+
+        def gravar_publicacoes(self, lista):
+            BancoQueRecusaAPrimeira.chamadas += 1
+            if BancoQueRecusaAPrimeira.chamadas == 1:
+                raise publicacao_pncp.PublicacaoNaoGravada("a Lambda recusou publicacoes.gravar: campos desconhecidos")
+            return super().gravar_publicacoes(lista)
+
+    cliente = pncp.Cliente(buscar=PortalDasAtualizacoes([item]), dormir=lambda s: None, relogio=iter(range(10_000_000)).__next__)
+    resultado = laco.reconciliar(laco.Config(paginas_max=250, modalidades=(6, 7, 3)), cliente, arm.ArmazemPasta(tmp_path),
+                                 evento.PublicadorMemoria(), datetime(2026, 12, 20, 12, 0, 0), "20261219", registrar=lambda s: None,
+                                 banco=BancoQueRecusaAPrimeira(captacao))
+    primeira, segunda, terceira = resultado["modalidades"]
+    assert "erro_de_gravacao" in primeira and primeira["fim"] is False and primeira["publicacoes"] == 0
+    assert segunda["publicacoes"] == 1 and terceira["publicacoes"] == 1  # as seguintes seguiram
+    texto = laco.falha_da_reserva(resultado)
+    assert texto and "modalidade 6" in texto and "recusada" in texto  # e a chamada ainda falha no fim, para o alarme ver
+
+
+class _LambdaDoBanco:
+    def __init__(self, antigo: bool) -> None:
+        self.antigo, self.pedidos = antigo, []
+
+    def invoke(self, FunctionName, InvocationType, Payload):  # noqa: N803
+        import io
+        pedido = json.loads(Payload)
+        self.pedidos.append(pedido)
+        novas = {"numero_da_compra", "atualizada_no_portal_em"}
+        if self.antigo and any(novas.intersection(p) for p in pedido["publicacoes"]):
+            corpo = {"ok": False, "erro": "campos desconhecidos: atualizada_no_portal_em, numero_da_compra"}
+        else:
+            corpo = {"ok": True, "resultado": {"gravadas": len(pedido["publicacoes"]), "marcas": 0}}
+        return {"Payload": io.BytesIO(json.dumps(corpo).encode())}
+
+
+def test_o_codigo_novo_com_o_banco_antigo_regrava_sem_as_duas_colunas_e_com_o_banco_novo_manda_as_duas():
+    lista = [{"fonte": "pncp", "chave_origem": "k1", "numero_da_compra": "59", "atualizada_no_portal_em": "2026-12-19T08:00:00-03:00"}]
+    antigo = _LambdaDoBanco(antigo=True)
+    banco_velho = publicacao_pncp.BancoLambda(antigo, "contato-venda-banco")
+    assert banco_velho.gravar_publicacoes(lista) == 1
+    assert len(antigo.pedidos) == 2 and "numero_da_compra" not in antigo.pedidos[1]["publicacoes"][0]
+    banco_velho.gravar_publicacoes(lista)  # a rodada já manda sem elas, sem nova recusa
+    assert len(antigo.pedidos) == 3 and "numero_da_compra" not in antigo.pedidos[2]["publicacoes"][0]
+    novo = _LambdaDoBanco(antigo=False)
+    assert publicacao_pncp.BancoLambda(novo, "contato-venda-banco").gravar_publicacoes(lista) == 1
+    assert len(novo.pedidos) == 1 and "numero_da_compra" in novo.pedidos[0]["publicacoes"][0]
+
+
+def test_a_copia_nao_repete_sozinha_e_a_reserva_da_noite_tem_relogio_sem_retry():
+    copia = (RAIZ / "carga_mapa" / "terraform" / "compras_copia.tf").read_text(encoding="utf-8")
+    bloco = copia.split('resource "aws_lambda_function_event_invoke_config" "compras_copia_sem_repeticao"')[1]
+    assert "maximum_retry_attempts = 0" in bloco
+    laco_tf = (RAIZ / "carga_mapa" / "terraform" / "laco.tf").read_text(encoding="utf-8")
+    noite = laco_tf.split('resource "aws_scheduler_schedule" "reserva_da_noite"')[1].split("# ----------")[0]
+    assert "var.horarios_reserva_da_noite" in noite and "jsonencode({ hoje = true })" in noite and "maximum_retry_attempts = 0" in noite
