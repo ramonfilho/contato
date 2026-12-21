@@ -588,3 +588,65 @@ def test_a_chave_da_compra_de_uma_copia_vale_para_o_contrato_unido(captacao, pil
     compras_contratos.gravar_lidos(piloto, lidos, ligacoes)
     linha = piloto.execute("SELECT chave_da_compra FROM contrato_do_cliente WHERE absorvido_por_fonte IS NULL").fetchall()
     assert [l["chave_da_compra"] for l in linha] == ["18715508000131-1-000777/2026"]
+
+
+# ---------- a página dos contratos pelo índice do órgão (21/12/2026) ----------
+
+# A consulta de antes, copiada como estava: o OR entre o CNPJ do órgão e a cidade, na ordem da chave primária.
+_CONSULTA_DE_ANTES = (
+    "SELECT p.fonte, p.chave_origem FROM publicacao p WHERE p.etapa = 'contrato' AND "
+    "(p.cnpj_orgao = ANY(%(cnpjs)s::text[]) OR (p.cnpj_orgao IS NULL AND p.ibge = %(ibge)s::text)) "
+    "ORDER BY p.fonte, p.chave_origem"
+)
+
+
+def _contratos_variados(con):
+    for n in range(14):
+        contrato(con, A if n % 3 else B, f"c{n:02d}", cnpj=CNPJ)
+    for n in range(4):
+        contrato(con, "tce_x", f"t{n}", cnpj=None, ibge="3118601")  # sem CNPJ de órgão, da cidade do cliente
+    contrato(con, A, "sem_cnpj_de_outra_cidade", cnpj=None, ibge="3106200")
+    contrato(con, A, "sem_cnpj_sem_cidade", cnpj=None, ibge=None)
+    contrato(con, A, "de_fora", cnpj=OUTRO_CNPJ, ibge="3118601")  # órgão de fora da lista, mesmo com a cidade do cliente
+    with db.escrever(con):
+        con.execute("INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, lido_em, atualizado_em) "
+                    "VALUES ('pncp', 'compra1', 'compra', %s, %s, %s)", (CNPJ, db.agora_iso(), db.agora_iso()))  # compra não é contrato
+
+
+@pytest.mark.parametrize("pagina", [1, 3, 5, 50])
+@pytest.mark.parametrize("ibge", ["3118601", None])
+def test_a_pagina_dos_contratos_devolve_as_mesmas_linhas_que_a_consulta_de_antes_em_qualquer_tamanho_de_pagina(captacao, pagina, ibge):
+    _contratos_variados(captacao)
+    esperadas = [(f, c) for f, c in captacao.execute(_CONSULTA_DE_ANTES, {"cnpjs": [CNPJ], "ibge": ibge}).fetchall()]
+    assert len(esperadas) == (18 if ibge else 14)
+    lidas, depois_de = [], None
+    while True:
+        argumentos = {"cnpjs": [CNPJ], "limite": pagina, **({"ibge": ibge} if ibge else {}), **({"depois_de": depois_de} if depois_de else {})}
+        resposta = contratos_do_cliente.ler(captacao, **argumentos)
+        lidas += [(c["fonte"], c["chave_origem"]) for c in resposta["contratos"]]
+        depois_de = resposta["proxima"]
+        if depois_de is None or depois_de["parte"] != "contratos":
+            break
+    assert lidas == esperadas  # as mesmas chaves, na mesma ordem, sem repetir nem pular na virada de página
+
+
+def test_a_pagina_dos_contratos_nao_usa_o_or_que_fazia_o_banco_andar_a_tabela_pela_chave_primaria():
+    consulta = contratos_do_cliente._CONTRATOS
+    assert " OR " not in consulta and "MATERIALIZED" in consulta
+    assert "cnpj_orgao = ANY(%(cnpjs)s::text[])" in consulta and "cnpj_orgao IS NULL AND ibge = %(ibge)s::text" in consulta
+
+
+def test_a_copia_leva_todos_os_contratos_do_cliente_com_pagina_de_50_e_com_a_reducao_ate_5(captacao):
+    _contratos_variados(captacao)
+    esperados = {(f, c) for f, c in captacao.execute(_CONSULTA_DE_ANTES, {"cnpjs": [CNPJ], "ibge": "3118601"}).fetchall()}
+    tamanhos = []
+
+    def pedir(op, argumentos):
+        tamanhos.append(argumentos["limite"])
+        if argumentos["limite"] > 5:  # o banco corta toda página maior que 5, e a cópia reduz até a menor
+            raise compras_contratos.CopiaFalhou("a captacao recusou contratos.ler_do_cliente: QueryCanceled: canceling statement due to statement timeout")
+        return banco.executar(captacao, op, argumentos)
+
+    contratos, _ = compras_contratos.ler_da_captacao(pedir, {"cnpjs": [CNPJ], "ibge": "3118601"}, pagina=50)
+    assert {(c["fonte"], c["chave_origem"]) for c in contratos} == esperados and len(contratos) == len(esperados)
+    assert tamanhos[:4] == [50, 25, 12, 6] and 5 in tamanhos
