@@ -66,6 +66,10 @@ TIPOS_DE_DADO = frozenset({
     "aws_fsx_openzfs_file_system", "aws_fsx_windows_file_system",
     # repositório de imagem
     "aws_ecr_repository",
+    # o que guarda histórico, o que protege o balde, a porta pública da função, a identidade e o barramento (ajuste de 21/12/2026)
+    "aws_cloudwatch_log_group", "aws_s3_bucket_policy", "aws_s3_bucket_public_access_block", "aws_s3_bucket_versioning",
+    "aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_function_url", "aws_iam_user",
+    "aws_iam_openid_connect_provider", "aws_cloudwatch_event_bus",
 })
 
 # Os tipos que o papel da publicação consegue apagar, com a ação da AWS que o apply chama (as quatro estão na política
@@ -76,7 +80,6 @@ APAGAVEIS_PELO_PAPEL = {
     "aws_scheduler_schedule": "scheduler:DeleteSchedule",
     "aws_ecs_task_definition": "ecs:DeregisterTaskDefinition",
     "aws_lambda_permission": "lambda:RemovePermission",
-    "aws_sns_topic_subscription": "sns:Unsubscribe",
 }
 
 # O endereço que se declara é o da raiz da pasta, sem índice: tipo.nome. O índice de count ou for_each cai antes da

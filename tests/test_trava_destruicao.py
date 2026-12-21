@@ -7,6 +7,8 @@ autorização."), e o recurso que guarda dado para sempre.
 """
 import importlib.util
 import json
+
+import pytest
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -382,3 +384,32 @@ def test_papel_confere_o_sujeito_imutavel_do_github():
     assert re.search(r'default\s*=\s*"repo:[^"@/]+@\d+/[^"@/]+@\d+"', variaveis)
     assert "${var.sujeito}:ref:refs/heads/" in principal
     assert "repo:${var.repositorio}" not in principal
+
+
+TIPOS_APERTADOS_EM_21_12 = (
+    "aws_cloudwatch_log_group", "aws_s3_bucket_policy", "aws_s3_bucket_public_access_block", "aws_s3_bucket_versioning",
+    "aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_function_url", "aws_iam_user",
+    "aws_iam_openid_connect_provider", "aws_cloudwatch_event_bus",
+)
+
+
+@pytest.mark.parametrize("tipo", TIPOS_APERTADOS_EM_21_12)
+def test_tipo_apertado_em_21_12_para_mesmo_declarado(tmp_path, capsys, tipo):
+    endereco = f"{tipo}.velho"
+    declaracao = f'apagamentos = [ {{ endereco = "{endereco}", pr = 229, data = "2026-12-21", motivo = "m" }} ]'
+    pasta = _pasta(tmp_path, declaracao=declaracao)
+    assert tipo in trava.TIPOS_DE_DADO
+    plano = _plano((endereco, tipo, ["delete"]))
+    assert [d["endereco"] for d in trava.destruicoes(plano, trava.le_declarados(pasta))] == [endereco]
+    assert trava.main([_grava(pasta, plano)]) == trava.DESTROI
+    assert "É recurso que guarda dado, e a trava para sempre, declarado ou não." in capsys.readouterr().err
+
+
+def test_assinatura_de_sns_declarada_nao_passa_sozinha_porque_recriar_pede_clique_no_email(tmp_path, capsys):
+    """Recriar assinatura de e-mail exige o clique de quem recebe: nada que o apply faz pode depender disso."""
+    endereco = "aws_sns_topic_subscription.alerta_email"
+    declaracao = f'apagamentos = [ {{ endereco = "{endereco}", pr = 229, data = "2026-12-21", motivo = "m" }} ]'
+    pasta = _pasta(tmp_path, declaracao=declaracao)
+    assert "aws_sns_topic_subscription" not in trava.APAGAVEIS_PELO_PAPEL
+    plano = _plano((endereco, "aws_sns_topic_subscription", ["delete"]))
+    assert trava.main([_grava(pasta, plano)]) == trava.DESTROI
