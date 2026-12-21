@@ -260,7 +260,7 @@ def test_sair_e_esquecer_descartam_a_cascata_guardada(con):
     contador = Contador(con)
     guardada = tela.Fonte(contador, 60)
     _, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
-    tratar(guardada, "/sair", "POST", sessao=sessao)
+    tratar(guardada, "/sair", "POST", {"token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     tratar(guardada, "/", sessao=sessao)  # a sessão ainda é válida (o cookie é só assinatura), e a cascata sai do banco de novo
     assert contador.chamadas == ["acesso.entrar", "acesso.cascata", "processo.listar"]
     guardada.esquecer_cascata()
@@ -394,7 +394,8 @@ def test_criar_usuario_descarta_a_cascata_guardada_de_quem_criou(con):
     assert guardada._cascatas != {}
     novo = "Senha-nova-de-teste-9"
     r = tratar(guardada, "/usuarios", "POST", {"nome": "Maria da Educacao", "email": "maria@teste.invalid", "papel": "secretaria",
-                                               "secretaria": "educacao", "senha": novo, "senha2": novo}, sessao=sessao)
+                                               "secretaria": "educacao", "senha": novo, "senha2": novo,
+                                               "token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     assert r["statusCode"] == 303 and guardada._cascatas == {}
     antes = len(contador.chamadas)
     tratar(guardada, "/usuarios", sessao=sessao)
