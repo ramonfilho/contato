@@ -199,3 +199,42 @@ def test_o_trecho_do_tcu_esta_inteiro_no_texto_gravado_da_decisao():
          "enunciado": "Primeira frase longa. Segunda frase com o artigo (art. 1º da Lei 1/2000).", "texto_do_item": "x"}
     linha = t.linha_do_item(i, {"grupo": "sem_causa_escrita", "causa": "", "causa_id": "", "documento": ""})
     assert linha["decisao"].endswith(i["enunciado"]) and linha["trecho"] in linha["decisao"]
+
+
+# ---------- a leitura exigencias.contar, que o conferente chama no ar ----------
+
+def test_exigencias_contar_fecha_a_soma_por_tribunal_com_o_total(con):
+    assert "exigencias.contar" in compras_banco.OPERACOES
+    assert compras_banco.executar(con, "exigencias.contar", {}) == {
+        "total": 0, "retiradas": 0, "por_tribunal": {}, "por_documento": {}, "por_norma": {}}
+    _gravar_as_duas(con)
+    r = compras_banco.executar(con, "exigencias.contar", {})
+    assert r["total"] == 444 + len(EXIGENCIAS) and r["retiradas"] == 0
+    assert r["por_tribunal"] == {**POR_TRIBUNAL, "sem_tribunal": 444}
+    assert sum(r["por_tribunal"].values()) == r["total"] == sum(r["por_documento"].values()) == sum(r["por_norma"].values())
+    assert r["por_norma"]["decisao_tce_mg"] == POR_TRIBUNAL["TCE-MG"] and r["por_norma"]["decisao_tcu"] == POR_TRIBUNAL["TCU"]
+    assert r["por_norma"]["lei"] + r["por_norma"]["decreto"] == 444
+    # só números e nomes de grupo: nenhum texto de exigência, trecho ou link
+    texto = json.dumps(r, ensure_ascii=False)
+    assert not any(e["exigencia"] in texto or e["link"] in texto for e in EXIGENCIAS)
+
+
+def test_exigencias_contar_nao_conta_a_retirada_e_nao_escreve_nada(con):
+    _gravar_as_duas(con)
+    lista.gravar(con, EXIGENCIAS[:-1], lista.CAMPOS_DECISAO, lista.NORMAS_DAS_DECISOES)
+    antes = con.execute("SELECT count(*) AS n, max(atualizada_em) AS m FROM exigencia_do_documento_da_compra").fetchone()
+    r = compras_banco.executar(con, "exigencias.contar", {})
+    assert r["total"] == 444 + len(EXIGENCIAS) - 1 and r["retiradas"] == 1
+    assert con.execute("SELECT count(*) AS n, max(atualizada_em) AS m FROM exigencia_do_documento_da_compra").fetchone() == antes
+    with compras_banco.leitura_do_piloto.transacao_so_leitura(con):
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            con.execute("UPDATE exigencia_do_documento_da_compra SET exigencia = exigencia")
+
+
+@pytest.mark.parametrize("argumentos", [{"tribunal": "TCU"}, {"tribunal": "TCU'; DROP TABLE exigencia_do_documento_da_compra; --"},
+                                        {"limite": 1}, {"sql": "SELECT 1"}, {"usuario_id": 1}])
+def test_exigencias_contar_nao_aceita_parametro_que_vire_sql(con, argumentos):
+    _gravar_as_duas(con)
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "exigencias.contar", argumentos)
+    assert compras_banco.executar(con, "exigencias.contar", {})["total"] == 444 + len(EXIGENCIAS)
