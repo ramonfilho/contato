@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from contato import db, marca, publicacao
@@ -23,9 +24,17 @@ from contato.lambdas import migracao
 from tests.test_marca import LISTA, contrato, marcas, termos
 
 # O caminho curto guarda como começo da busca a transação aberta mais antiga do servidor Postgres inteiro
-# (marca._INSTANTE). Com a suíte em paralelo, a transação aberta de um teste de outro trabalhador entra nessa conta, o
-# fecho refaz as publicações que a varredura já refez, e a contagem dobra (visto em 15/12/2026, 2 falhas em 4 rodadas).
-# Por isso estes testes rodam na rodada em série da CI.
+# (marca._INSTANTE), de qualquer banco e de qualquer processo, e o fecho refaz toda publicação escrita depois desse
+# começo que traz uma forma. Quando outra conexão do servidor tem uma transação de escrita aberta desde antes de o
+# teste gravar as publicações dele, o começo fica mais velho que elas, o fecho refaz as que a varredura já refez, e
+# publicacoes sai somado (10 em vez de 5). O que fica gravado é igual, porque refazer duas vezes dá o mesmo achado.
+# Em 15/12/2026 a contagem dobrou com a suíte em paralelo (2 falhas em 4 rodadas), e estes testes foram para a rodada em
+# série da CI. A marca em_serie só tira da conta os outros trabalhadores do pytest da CI. No Mac o servidor de teste
+# (porta 5499) é de todas as salas ao mesmo tempo, e em 21/12/2026 a contagem dobrou de novo, em três conferências.
+# Por isso nenhum teste daqui confere publicacoes numa chamada que chega ao fecho. Eles conferem as publicações da
+# varredura (refeitas_na_varredura), que só dependem da tabela do teste, e o teste
+# test_a_transacao_aberta_em_outra_conexao_faz_o_fecho_refazer_o_que_a_varredura_ja_refez abre essa transação de
+# propósito e confere a soma.
 pytestmark = pytest.mark.em_serie
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -66,6 +75,14 @@ def relogio(vezes: int):
 
 def paginas_da_tabela(con) -> int:
     return int(con.execute(marca._PAGINAS_DA_TABELA).fetchone()[0])
+
+
+def refeitas_na_varredura(resultado: dict) -> int:
+    """As publicações que a varredura do caminho curto refez, sem as que o fecho refez de novo (tardias).
+
+    A varredura só depende da tabela do teste. O fecho depende do servidor inteiro: com uma transação de escrita aberta
+    em outra conexão desde antes da gravação das publicações, ele refaz as que a varredura já tinha refeito."""
+    return resultado["publicacoes"] - resultado["tardias"]
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -254,7 +271,7 @@ def test_o_caminho_curto_da_o_mesmo_resultado_da_base_inteira_nos_termos_desta_p
     curto = marca.refazer_se_o_catalogo_mudou(con, real, paginas=2)
     assert (curto["caminho"], curto["fim"], curto["retomada_de"]) == (marca.CAMINHO_CURTO, True, 0)
     # o caminho curto refez só uma parte dos contratos, e mudou o que estava gravado
-    assert 0 < curto["publicacoes"] < len(objetos) and curto["formas"] > 0
+    assert 0 < refeitas_na_varredura(curto) < len(objetos) and curto["formas"] > 0
     do_curto = marcas(con)
     assert do_curto != de_antes
     # a base inteira, refeita por cima com o mesmo catálogo, não acha nada para mudar
@@ -274,7 +291,7 @@ def test_o_caminho_curto_da_o_mesmo_resultado_da_base_inteira_em_mudancas_sortea
     base_com_o_catalogo(con, monkeypatch, real, objetos)
     curto = marca.refazer_se_o_catalogo_mudou(con, depois, paginas=1)
     assert (curto["caminho"], curto["fim"]) == (marca.CAMINHO_CURTO, True)
-    assert curto["publicacoes"] < len(objetos)
+    assert refeitas_na_varredura(curto) < len(objetos)
     do_curto = marcas(con)
     marca.recalcular(con, depois)
     assert marcas(con) == do_curto
@@ -320,6 +337,27 @@ def test_o_fecho_acha_a_linha_regravada_no_meio_da_varredura(con, monkeypatch):
     do_curto = marcas(con)
     assert len({linha[0] for linha in do_curto}) == 5
     marca.recalcular(con, real)
+    assert marcas(con) == do_curto
+
+
+def test_a_transacao_aberta_em_outra_conexao_faz_o_fecho_refazer_o_que_a_varredura_ja_refez(con, com_a_lista,
+                                                                                            novo_banco_url):
+    """O começo da busca é a transação aberta mais antiga do servidor inteiro. Uma transação de escrita aberta em outra
+    conexão desde antes da gravação das publicações, que não toca tabela nenhuma, deixa o começo mais velho que elas.
+    A varredura refaz as cinco, o fecho refaz as mesmas cinco, publicacoes sai somado e o que fica gravado é o mesmo."""
+    with psycopg.connect(novo_banco_url(), autocommit=True) as vizinha:
+        vizinha.execute("BEGIN")
+        vizinha.execute("SELECT pg_current_xact_id()")  # a transação ganha número e fica aberta, sem escrever nada
+        publicacao.gravar(con, [contrato(n, DOIS_PRODUTOS) for n in range(1, 6)])
+        assert marca.refazer_se_o_catalogo_mudou(con, LISTA)["fim"] is True
+        curto = marca.refazer_se_o_catalogo_mudou(con, NOVA)
+        vizinha.execute("ROLLBACK")
+    assert (curto["caminho"], curto["fim"]) == (marca.CAMINHO_CURTO, True)
+    assert (refeitas_na_varredura(curto), curto["tardias"], curto["publicacoes"]) == (5, 5, 10)
+    do_curto = marcas(con)
+    assert {linha[1:] for linha in do_curto} == {("ouvidoria", "e-SIC", "especifico")} and len(do_curto) == 5
+    # a base inteira, refeita por cima com o mesmo catálogo, não acha nada para mudar
+    marca.recalcular(con, NOVA)
     assert marcas(con) == do_curto
 
 
@@ -458,7 +496,7 @@ def test_a_primeira_busca_parte_do_retrato_inicial_e_da_o_mesmo_resultado_da_bas
     continua = marca.refazer_se_o_catalogo_mudou(con, real, paginas=1)
     assert (continua["caminho"], continua["partida"], continua["retomada_de"], continua["fim"]) == (
         marca.CAMINHO_CURTO, "teste-1", 1, True)
-    assert 0 < parou["publicacoes"] + continua["publicacoes"] < len(objetos)
+    assert 0 < refeitas_na_varredura(parou) + refeitas_na_varredura(continua) < len(objetos)
     do_curto = marcas(con)
     assert do_curto != de_antes
     assert marca.recalcular(con, real)["publicacoes"] == len(objetos)
@@ -485,7 +523,7 @@ def test_o_catalogo_anterior_do_retrato_inicial_conserta_a_parte_da_base_que_fic
     curto = marca.refazer_se_o_catalogo_mudou(con, real, paginas=2)
     assert (curto["caminho"], curto["partida"], curto["fim"]) == (marca.CAMINHO_CURTO, "teste-1", True)
     so_da_mudanca = marca.formas_que_mudaram(marca.retrato_do_catalogo(antes), marca.retrato_do_catalogo(real))
-    assert curto["formas"] > len(so_da_mudanca) and curto["publicacoes"] < len(objetos)
+    assert curto["formas"] > len(so_da_mudanca) and refeitas_na_varredura(curto) < len(objetos)
     do_curto = marcas(con)
     marca.recalcular(con, real)
     assert marcas(con) == do_curto
@@ -529,7 +567,7 @@ def test_sem_retrato_guardado_a_busca_passa_a_base_inteira_e_continua_de_onde_pa
     assert con.execute("SELECT max(marcada_em) FROM contrato_potencial").fetchone()[0] == gravadas_em
     # com o retrato guardado, a mudança seguinte vai pelo caminho curto
     curto = marca.refazer_se_o_catalogo_mudou(con, NOVA)
-    assert (curto["caminho"], curto["publicacoes"], curto["fim"]) == (marca.CAMINHO_CURTO, 5, True)
+    assert (curto["caminho"], refeitas_na_varredura(curto), curto["fim"]) == (marca.CAMINHO_CURTO, 5, True)
     assert {linha[1:] for linha in marcas(con)} == {("ouvidoria", "e-SIC", "especifico")} and len(marcas(con)) == 5
 
 
@@ -583,8 +621,9 @@ def test_a_funcao_da_migracao_refaz_a_busca_sem_argumento_e_nao_repete(novo_banc
     monkeypatch.setattr(marca, "termos", lambda caminho=None: NOVA)
     terceira = migracao.handler({"op": "refazer_busca_dos_termos"},
                                 SimpleNamespace(get_remaining_time_in_millis=lambda: 290_000))
-    assert {c: terceira["resultado"][c] for c in ("mudou", "caminho", "publicacoes", "marcas", "fim")} == {
-        "mudou": True, "caminho": "curto", "publicacoes": 3, "marcas": 0, "fim": True}
+    assert {c: terceira["resultado"][c] for c in ("mudou", "caminho", "marcas", "fim")} == {
+        "mudou": True, "caminho": "curto", "marcas": 0, "fim": True}
+    assert refeitas_na_varredura(terceira["resultado"]) == 3
     recusada = migracao.handler({"op": "refazer_busca_dos_termos", "depois_de": ["pncp", "x"]})
     assert recusada["ok"] is False
 
