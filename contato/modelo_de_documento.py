@@ -239,3 +239,34 @@ def gravar(con: db.Conexao, arquivo: Mapping[str, Any]) -> dict[str, dict[str, i
             "UPDATE modelo_de_documento SET retirada_em = %s WHERE retirada_em IS NULL AND NOT chave = ANY(%s) AND prefeitura = %s",
             (agora, [m[0] for m in modelos], arquivo["orgao"])).rowcount
     return {nome: {c: conta[c] for c in ("total", "novas", "mudadas", "retiradas")} for nome, conta in contas.items()}
+
+
+# O id de cada documento de origem começa por pncp-<três primeiros dígitos do CNPJ do órgão>: o arquivo guarda o CNPJ só na lista dos
+# documentos que ficaram de fora, e o banco não guarda essa lista. 084 é a TransCon (08435854000102), 166 é a FUNEC (16694465000120).
+PREFIXO_DE_ORIGEM_FORA = {"08435854000102": "pncp-084-", "16694465000120": "pncp-166-"}
+
+
+def contar(con: db.Conexao) -> dict[str, Any]:
+    """Só lê e só conta, sem devolver texto de documento: os modelos e as seções em vigor, as frases fixas (as das seções mais as das
+    aberturas), os documentos de origem guardados nos modelos, os modelos por tipo e os documentos de origem dos dois CNPJs que ficaram
+    de fora. Os documentos de origem da estrutura própria (16 no arquivo) não são gravados no banco e por isso não entram."""
+    um = con.execute(
+        "SELECT (SELECT COUNT(*) FROM modelo_de_documento WHERE retirada_em IS NULL) AS modelos, "
+        "(SELECT COUNT(*) FROM secao_do_modelo_de_documento s JOIN modelo_de_documento m ON m.chave = s.modelo "
+        " WHERE s.retirada_em IS NULL AND m.retirada_em IS NULL) AS secoes, "
+        "(SELECT COALESCE(SUM(jsonb_array_length(s.conteudo -> 'frases')), 0) FROM secao_do_modelo_de_documento s "
+        " JOIN modelo_de_documento m ON m.chave = s.modelo WHERE s.retirada_em IS NULL AND m.retirada_em IS NULL) AS frases_das_secoes, "
+        "(SELECT COALESCE(SUM(jsonb_array_length(conteudo -> 'abertura' -> 'frases')), 0) FROM modelo_de_documento "
+        " WHERE retirada_em IS NULL) AS frases_das_aberturas, "
+        "(SELECT COALESCE(SUM(jsonb_array_length(conteudo -> 'fontes')), 0) FROM modelo_de_documento WHERE retirada_em IS NULL) AS origem").fetchone()
+    por_tipo = con.execute("SELECT tipo, COUNT(*) AS n FROM modelo_de_documento WHERE retirada_em IS NULL GROUP BY 1 ORDER BY 1").fetchall()
+    fora = {}
+    for cnpj, prefixo in PREFIXO_DE_ORIGEM_FORA.items():
+        linha = con.execute(
+            "SELECT COUNT(*) AS n FROM modelo_de_documento m, jsonb_array_elements(m.conteudo -> 'fontes') f "
+            "WHERE m.retirada_em IS NULL AND f ->> 'id' LIKE %s", (prefixo + "%",)).fetchone()
+        fora[cnpj] = int(linha["n"])
+    return {"modelos": int(um["modelos"]), "secoes": int(um["secoes"]),
+            "frases": int(um["frases_das_secoes"]) + int(um["frases_das_aberturas"]), "documentos_de_origem": int(um["origem"]),
+            "modelos_por_tipo": {l["tipo"]: int(l["n"]) for l in por_tipo}, "documentos_de_origem_por_cnpj_fora": fora}
+

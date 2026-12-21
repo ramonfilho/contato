@@ -3,7 +3,8 @@
 Entrada: o evento `compras.documentos` da função carga-mapa-compras-leitor (contato/compras_leitor.py), com os campos opcionais
 cnpj e limite_de_compras (1 a 500, padrão 50), a lista de CNPJs do cliente e a função que chama o banco do piloto.
 O que acontece:
-0- A lista que dá erro que não é recusa (404, resposta que não é JSON) é gravada com a situação 'erro' e o motivo, e a compra só volta
+0- A lista vazia (HTTP 204, compra sem arquivo publicado) vira sem_arquivo, e a compra só volta quando o portal atualiza a compra.
+   A lista que dá erro que não é recusa (404, resposta que não é JSON) é gravada com a situação 'erro' e o motivo, e a compra só volta
    depois de [leitor].espera_da_lista_com_erro_dias (7) de instancias/compras.toml. Não trava as compras seguintes do lote. A lista
    que nem respondeu (rede, nome do host, TLS ou tempo esgotado) é gravada do mesmo jeito, com o motivo "o pedido falhou (tipo:
    razão)", e volta na rodada seguinte, sem a espera (documentos_da_compra.MOTIVO_SEM_RESPOSTA, 19/12/2026).
@@ -62,6 +63,7 @@ CODIGOS_DE_RECUSA = (401, 403, 429, 451)
 TIPOS_PRINCIPAIS = (2, 4, 6, 7)   # edital, termo de referência, projeto básico, estudo técnico preliminar
 TIPOS_DE_RESERVA = (1, 20)        # aviso de contratação direta, ato que autoriza a contratação direta
 SINAIS_DE_VERIFICACAO = (b"g-recaptcha", b"h-captcha", b"cf-challenge", b"challenge-platform", b"verify you are human")
+HTTP_SEM_CONTEUDO = 204   # a lista de arquivos de uma compra sem arquivo publicado
 CHAVE_DA_ESPERA = "espera_da_lista_com_erro_dias"   # a chave de [leitor] em instancias/compras.toml
 ESPERA_PADRAO_DA_LISTA_DIAS = 7                     # só vale quando a configuração não traz a chave
 CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d+)/(\d{4})$")
@@ -170,10 +172,12 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         codigo, corpo, motivo_da_lista = 0, b"", motivo_sem_resposta(erro)
     ritmo.respondeu()
     _conferir("a lista de arquivos", codigo, corpo)
-    if motivo_da_lista is None and codigo != 200:
+    # HTTP 204 é a lista vazia: a compra ainda não tem arquivo publicado. Vira sem_arquivo, como a lista [] com 200, e não erro com espera de 7 dias.
+    lista_vazia = codigo == HTTP_SEM_CONTEUDO and motivo_da_lista is None
+    if motivo_da_lista is None and codigo not in (200, HTTP_SEM_CONTEUDO):
         motivo_da_lista = f"HTTP {codigo}"
-    lista = None
-    if motivo_da_lista is None:
+    lista = [] if lista_vazia else None
+    if motivo_da_lista is None and not lista_vazia:
         try:
             lista = json.loads(corpo.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):

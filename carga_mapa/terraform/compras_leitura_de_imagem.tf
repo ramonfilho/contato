@@ -1,10 +1,11 @@
-# A leitura de imagem dos documentos das compras do piloto (19/12/2026): o PDF escaneado, o maior que 20 MiB e o de fonte
-# quebrada, que a função dos leitores (compras_leitor.tf, 900 s e 256 MB, sem OCR) põe na fila do banco do piloto.
-# Entrada: a fila leitura_de_imagem_do_documento (migração 0023), lida pela carga-mapa-compras-banco. O que acontece: um contêiner
-# no Fargate, com a mesma imagem da varredura (carga_mapa/Dockerfile, alvo fontes, que ganhou o tesseract com o idioma por), roda
-# python -m contato.leitura_de_imagem uma vez por dia às 06:30, depois da leitura dos documentos (05:30). Ele baixa cada arquivo do
-# portal, tira o texto pelo pdftotext e pelo OCR e manda ao banco, que só guarda o texto bom. Saída: o texto na busca da tela e o
-# resultado de cada arquivo na fila.
+# O leitor único da noite (item 0.1.15, 20/12/2026), que carrega a leitura de imagem dos documentos das compras do piloto (19/12/2026):
+# o PDF escaneado, o maior que 20 MiB e o de fonte quebrada, que a leitura dos arquivos põe na fila do banco do piloto.
+# Entrada: o relógio das 00:30 de Brasília. O contêiner no Fargate, com a mesma imagem da varredura (carga_mapa/Dockerfile, alvo
+# fontes, que ganhou o tesseract com o idioma por), roda python -m contato.leitor_da_noite. O que acontece, dentro de um tempo só
+# (leitor_da_noite_tempo_s): 1- lê os arquivos das compras de Contagem (o que a função dos leitores fazia às 05:30, que perdeu esse
+# relógio), 2- atende a fila dos pedidos sem nada parecido (item 0.1.13, ainda não ligada) e 3- faz a leitura de imagem: baixa cada
+# arquivo da fila leitura_de_imagem_do_documento (migração 0023), tira o texto pelo pdftotext e pelo OCR e manda ao banco, que só
+# guarda o texto bom. Saída: o texto na busca da tela e o resultado de cada arquivo na fila.
 # A CHAVE: var.leitura_de_imagem_ligada nasceu false e virou true em 19/12/2026, por ordem do Ramon (a "Decisão 25, sim." de 19/12/2026
 # às 17:12, no registro de decisões, entrada 1143: a leitura de imagem é ligada na nuvem, com teto por dia). Desligada, o relógio fica
 # DISABLED e o contêiner, se alguém o rodar à mão, sai sem baixar nada (LEITURA_DE_IMAGEM_LIGADA=0). Para desligar, uma PR que troca o
@@ -26,9 +27,21 @@ variable "leitura_de_imagem_ligada" {
 }
 
 variable "horario_leitura_de_imagem" {
-  description = "O relógio diário da leitura de imagem, na hora de Brasília, uma hora depois da leitura dos documentos (05:30), que enche a fila."
+  description = "O relógio diário do leitor único da noite (arquivos, fila dos pedidos e leitura de imagem), na hora de Brasília, às 00:30. A função dos leitores perdeu o relógio das 05:30 dos documentos."
   type        = string
-  default     = "cron(30 6 * * ? *)"
+  default     = "cron(30 0 * * ? *)"
+}
+
+variable "leitor_da_noite_ligado" {
+  description = "Liga o relógio das 00:30 e a leitura dos arquivos das compras. A leitura de imagem tem a chave dela (leitura_de_imagem_ligada)."
+  type        = bool
+  default     = true
+}
+
+variable "leitor_da_noite_tempo_s" {
+  description = "O tempo máximo da noite inteira (arquivos, fila e leitura de imagem), em segundos: 45 minutos dos arquivos, 5 da fila e 55 da leitura de imagem. Duas horas de 1 vCPU e 2 GB custam uns 8 centavos de dólar."
+  type        = number
+  default     = 6300
 }
 
 variable "leitura_de_imagem_tempo_s" {
@@ -87,10 +100,12 @@ resource "aws_ecs_task_definition" "leitura_de_imagem" {
     name      = "leitura-de-imagem"
     image     = var.imagem_fontes_uri
     essential = true
-    command   = ["python", "-m", "contato.leitura_de_imagem"]
+    command   = ["python", "-m", "contato.leitor_da_noite"]
     environment = [
       { name = "CONTATO_INSTANCIA", value = "compras" },
       { name = "AWS_REGION", value = var.regiao },
+      { name = "LEITOR_DA_NOITE_LIGADO", value = var.leitor_da_noite_ligado ? "1" : "0" },
+      { name = "LEITOR_DA_NOITE_TEMPO_S", value = tostring(var.leitor_da_noite_tempo_s) },
       { name = "LEITURA_DE_IMAGEM_LIGADA", value = var.leitura_de_imagem_ligada ? "1" : "0" },
       { name = "LEITURA_DE_IMAGEM_TEMPO_S", value = tostring(var.leitura_de_imagem_tempo_s) },
       { name = "LEITURA_DE_IMAGEM_TETO_PAGINAS", value = tostring(var.leitura_de_imagem_teto_de_paginas) }
@@ -131,10 +146,10 @@ resource "aws_iam_role_policy" "compras_relogio_leitura_de_imagem" {
 resource "aws_scheduler_schedule" "compras_leitura_de_imagem" {
   count                        = local.com_fontes ? 1 : 0
   name                         = local.nome_leitura_de_imagem
-  description                  = "Lê pelo OCR os documentos das compras que a função dos leitores pôs na fila (escaneado, grande, fonte quebrada). Desligado até o Ramon ver o custo."
+  description                  = "Leitor único da noite, às 00:30: lê os arquivos das compras de Contagem, atende a fila dos pedidos sem nada parecido e lê pelo OCR o que veio escaneado. Disparo simulado: aws ecs run-task com a definição desta tarefa."
   schedule_expression          = var.horario_leitura_de_imagem
   schedule_expression_timezone = "America/Sao_Paulo"
-  state                        = var.leitura_de_imagem_ligada ? "ENABLED" : "DISABLED"
+  state                        = var.leitor_da_noite_ligado ? "ENABLED" : "DISABLED"
 
   flexible_time_window {
     mode = "OFF"

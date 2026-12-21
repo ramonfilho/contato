@@ -361,3 +361,71 @@ def test_entrada_fora_do_formato_e_recusada(con, usuario, base, argumentos):
     argumentos = {k: (usuario if k == "usuario_id" and v == 1 else v) for k, v in argumentos.items()}
     with pytest.raises(EventoInvalido):
         compras_banco.executar(con, "base_de_leitura.buscar", argumentos)
+
+
+# ----------------------------------------------------------------------- busca em até 2 s (20/12/2026, migração 0034)
+
+OBJETOS_DE_TESTE = ["Aquisição de café torrado e moído para as secretarias", "Construção de usina nuclear", "Serviços de usinagem e asfalto usinado",
+                    "Aquisição de 10 (dez) bicicletas elétricas, lote 2ª etapa, R$ 1.500,00", "Locação de imóveis e ônibus: câmaras e ações",
+                    "", "Rua das Flores, 100, bairro Centro, CEP 32000-000", "   "]
+
+
+def test_palavras_e_formas_da_compra_ficam_guardadas_e_iguais_ao_calculo_de_cada_busca(con):
+    """Os conjuntos que a busca lê da compra são os mesmos que palavras() e formas() calculam sobre o objeto, também com acento,
+    plural, algarismo, palavra curta, objeto vazio e só de espaços."""
+    for n, objeto in enumerate(OBJETOS_DE_TESTE, start=1):
+        _compra_com_partes(con, MUNICIPIO, n, objeto, _parte(TR, 1, [_texto(n)]))
+    lidas = {c["objeto"]: c for c in base_de_leitura.compras_da_base(con)}
+    assert set(lidas) == set(OBJETOS_DE_TESTE)
+    for objeto, compra in lidas.items():
+        assert compra["palavras"] == base_de_leitura.palavras(con, [objeto or ""])[0], objeto
+        assert compra["formas"] == base_de_leitura.formas(con, [objeto or ""])[0], objeto
+        assert "palavras_do_objeto" not in compra and "formas_do_objeto" not in compra
+    assert "usin" in lidas["Construção de usina nuclear"]["palavras"] and "usina" in lidas["Construção de usina nuclear"]["formas"]
+
+
+def test_palavras_guardadas_acompanham_o_objeto_quando_ele_muda_e_tem_indice(con):
+    chave = _compra(con, MUNICIPIO, 1, "Aquisição de café")
+    def guardadas():
+        return con.execute("SELECT palavras_do_objeto, formas_do_objeto FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave,)).fetchone()
+    antes = guardadas()
+    assert "caf" in antes["palavras_do_objeto"] and "cafe" in antes["formas_do_objeto"]
+    with db.escrever(con):
+        con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Locação de ambulância' WHERE chave_origem = %s", (chave,))
+    depois = guardadas()
+    assert depois["palavras_do_objeto"] != antes["palavras_do_objeto"] and any(p.startswith("ambulanc") for p in depois["palavras_do_objeto"])
+    assert "ambulancia" in depois["formas_do_objeto"]
+    indice = con.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'compra_publicada_do_orgao_palavras' "
+                         "AND schemaname = current_schema()").fetchone()
+    assert indice is not None and "gin" in indice["indexdef"].lower() and "palavras_do_objeto" in indice["indexdef"]
+
+
+def test_a_resposta_traz_o_tempo_de_cada_etapa_em_milissegundos(con, usuario, base):
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído")
+    tempos = r["tempos_ms"]
+    assert set(tempos) == {"montagem_do_pedido", "consulta_ao_banco", "nota_de_parecenca", "leitura_das_partes", "total"}
+    assert all(isinstance(v, float) and v >= 0 for v in tempos.values())
+    etapas = sum(v for k, v in tempos.items() if k != "total")
+    assert abs(tempos["total"] - etapas) <= 0.5 + 0.01 * tempos["total"]   # as quatro etapas fecham o total (arredondamento de 0,1 ms por etapa)
+    assert tempos["total"] > 0
+
+
+def test_o_tempo_das_etapas_chega_pela_operacao_da_funcao_do_banco(con, usuario, base):
+    r = compras_banco.executar(con, "base_de_leitura.buscar", {"usuario_id": usuario, "tipo": TR, "objeto": "café torrado e moído"})
+    assert r["tempos_ms"]["total"] > 0
+
+
+def test_o_limite_de_trechos_devolve_os_mesmos_trechos_do_inicio_da_lista_sem_limite(con, usuario):
+    """O corte das páginas que nunca saem (as das compras depois das que já completam o limite) não muda o resultado: com qualquer
+    limite, os trechos são os primeiros da lista que sai com o limite máximo (40), que tem mais páginas do que as quatro compras abaixo."""
+    objetos = ["Aquisição de café torrado e moído", "Aquisição de café torrado", "Aquisição de café", "Aquisição de café torrado e moído tipo A"]
+    for n, objeto in enumerate(objetos):
+        paginas = [_texto(100 * n + i, com="cafe torrado e moido" if i % 3 == 0 else "") for i in range(6)]
+        _compra_com_partes(con, MUNICIPIO, 20 + n, objeto, _parte(TR, 1, paginas[:3]), _parte(TR, 4, paginas[3:]))
+    todos = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", limite=40)
+    chaves = lambda r: [(t["chave_compra"], t["ordem_da_parte"], t["pagina"], t["semelhanca_da_pagina"], t["texto"]) for t in r["trechos"]]  # noqa: E731
+    assert len(todos["trechos"]) == 24 and len({t["chave_compra"] for t in todos["trechos"]}) == 4
+    for limite in (1, 2, 5, 6, 7, 12, 13, 23, 24):
+        r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", limite=limite)
+        assert chaves(r) == chaves(todos)[:limite], limite
+        assert r["sinal"] == todos["sinal"] and r["compras_parecidas"] == todos["compras_parecidas"]
