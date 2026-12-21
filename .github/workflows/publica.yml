@@ -15,7 +15,9 @@
 #   3b. A pasta infra/github (o papel desta publicação, a política dos agentes e os tetos) passa por plano, trava e
 #      apply, antes da carga. O papel só muda a própria política e a dos agentes, por baixo do teto.
 #   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
-#   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso.
+#   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso. Desde
+#      21/12/2026 o apagamento declarado no apagamentos_declarados.toml da pasta do plano passa, e recurso que guarda
+#      dado para sempre.
 #   6. terraform apply do mesmo plano que a trava leu. O apply também põe o zip novo na função da migração.
 #   7. A função da migração (carga-mapa-migracao, dentro da rede privada) aplica no banco as migrações que faltam, com
 #      o usuário dono, e concede as permissões da carga ao usuário restrito. Resposta com ok falso para a publicação.

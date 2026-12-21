@@ -491,6 +491,21 @@ def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destrui
     assert "destruiu 1 recursos, e o esperado era 0" in outro_recurso.texto
 
 
+def test_o_apagamento_declarado_nao_conta_como_destruicao_e_o_nao_declarado_conta():
+    """Os dois relógios do leitor próprio das compras (PR 229) estão em carga_mapa/terraform/apagamentos_declarados.toml.
+    A trava deixou passar, e a conferência depois da publicação não os conta como destruição acima do esperado."""
+    linhas = [f"publica\tterraform plan\t2026-12-21T10:00:00Z {ESC}[1m  # aws_scheduler_schedule.{nome}{ESC}[0m "
+              "will be destroyed" for nome in ("compras_leitor_compras", "compras_leitor_compras_continuacao")]
+    mundo = Mundo(texto_do_log="\n".join(linhas) + "\n" + log(cria=0, muda=2, destroi=2))
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "destruiu 0" in mundo.texto
+    nao_declarado = (f"publica\tterraform plan\t2026-12-21T10:00:00Z {ESC}[1m  # aws_lambda_function.outra{ESC}[0m "
+                     "will be destroyed")
+    mundo = Mundo(texto_do_log="\n".join(linhas + [nao_declarado]) + "\n" + log(cria=0, muda=2, destroi=3))
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
+
+
 # ---------------------------------------------------------------- o porteiro antes do merge (13/12/2026)
 # Desde 14/12/2026 o porteiro só espera na PR que muda o formato do banco, então os testes da espera levam a MIGRACAO.
 

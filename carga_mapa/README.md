@@ -216,7 +216,8 @@ Desde 08/12/2026 a subida não depende mais do Mac. O workflow `.github/workflow
 entra na main (fora a que só mexe em documento ou em teste) e faz, nesta ordem: a etiqueta da publicação (a versão do
 pacote mais 7 caracteres do commit, como `0.5.10-47a80c7`), a imagem do laço para arm64 no ECR, o `terraform plan`
 desta pasta com o estado no S3, a trava (`scripts/aws/trava_destruicao.py`, que reprova o plano que apaga ou substitui
-recurso) e o `terraform apply` do mesmo plano. A credencial é temporária, trocada pelo token do GitHub (OIDC), e o
+recurso, fora o apagamento declarado em `terraform/apagamentos_declarados.toml` desde 21/12/2026, e nunca deixa passar
+recurso que guarda dado) e o `terraform apply` do mesmo plano. A credencial é temporária, trocada pelo token do GitHub (OIDC), e o
 papel `github-publica-captacao` só aceita este repositório na branch main. O papel, o provedor OIDC e o bucket do
 estado ficam em `infra/github`, que só roda no Mac, com login de administrador.
 

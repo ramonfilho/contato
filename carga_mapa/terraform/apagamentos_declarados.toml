@@ -1,0 +1,14 @@
+# Apagamentos declarados desta pasta (carga_mapa/terraform), lidos pela trava da publicação
+# (scripts/aws/trava_destruicao.py) desde 21/12/2026.
+#
+# Entrada: uma linha por recurso que a PR apaga, com o endereço do Terraform (tipo.nome, sem índice), o número da PR,
+# a data (AAAA-MM-DD) e o motivo em uma frase.
+# O que acontece: o plano que apaga um endereço daqui passa pela trava sem ninguém de fora. Apagamento que não está
+# aqui para a publicação, e a mensagem da trava diz qual endereço faltou. Recurso que guarda dado (banco, cópia de
+# banco, balde, segredo, chave, tabela, sistema de arquivos, repositório de imagem) para sempre, mesmo declarado.
+# Saída: nenhuma além da trava. O tests/test_trava_destruicao.py reprova a linha cujo endereço ainda tem bloco
+# resource nos .tf desta pasta, então a linha só entra na mesma PR que tira o bloco.
+apagamentos = [
+  { endereco = "aws_scheduler_schedule.compras_leitor_compras", pr = 229, data = "2026-12-21", motivo = "O relógio das 22:30 do leitor próprio das compras de Contagem sai, porque a cópia noturna passa a trazer essas compras da lista da captação." },
+  { endereco = "aws_scheduler_schedule.compras_leitor_compras_continuacao", pr = 229, data = "2026-12-21", motivo = "O relógio das 23:15, a segunda passada do mesmo leitor, sai pelo mesmo motivo, e a operação compras.ler fica só para disparo manual." },
+]

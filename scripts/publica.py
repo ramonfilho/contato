@@ -51,6 +51,7 @@ Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil
           [--sem-porteiro] [--teto-porteiro 900] [--espera-o-leitor]
 """
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -100,6 +101,11 @@ _PLANO = re.compile(r"Plan: (\d+) to add, (\d+) to change, (\d+) to destroy")
 # Terraform conta isso como 1 recurso destruído. A trava do workflow (scripts/aws/trava_destruicao.py) já deixa essa
 # substituição passar, e aqui ela sai da conta dos destruídos.
 _REVISAO_DE_TAREFA = re.compile(r"# (aws_ecs_task_definition\.\S+) must be replaced")
+# Desde 21/12/2026 a trava também deixa passar o apagamento declarado em carga_mapa/terraform/apagamentos_declarados.toml
+# (o tipo que o papel da publicação consegue apagar, como o relógio). Ele sai da conta dos destruídos pelo endereço que
+# o plano escreve no log, e o apagamento que não está declarado continua contando.
+_APAGADO = re.compile(r"# (\S+) will be destroyed")
+PASTA_DA_CARGA = RAIZ / "carga_mapa" / "terraform"
 _APPLY = re.compile(r"Apply complete! Resources: (\d+) added, (\d+) changed, (\d+) destroyed")
 _SEM_MUDANCA = re.compile(r"No changes\.")
 _ENDERECO = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
@@ -238,8 +244,21 @@ def le_plano(rodada, repo, roda, dorme=time.sleep, tentativas=None, espera_s=Non
     cria, muda, destroi = (int(n) for n in planos[-1]) if planos else (0, 0, 0)
     if applies:
         destroi = max(destroi, int(applies[-1][2]))
-    destroi = max(0, destroi - len(set(_REVISAO_DE_TAREFA.findall(texto))))
+    destroi = max(0, destroi - len(set(_REVISAO_DE_TAREFA.findall(texto))) - len(apagados_declarados(texto)))
     return {"cria": cria, "muda": muda, "destroi": destroi, "aplicou": bool(applies), "sem_mudanca": not planos}
+
+
+def apagados_declarados(texto, pasta=None):
+    """Os endereços que o plano do log apaga e que estão declarados na pasta da carga, pela mesma leitura da trava
+    (scripts/aws/trava_destruicao.py). Declaração fora da forma não tira nada da conta, porque a trava já teria parado."""
+    spec = importlib.util.spec_from_file_location("trava_destruicao", RAIZ / "scripts" / "aws" / "trava_destruicao.py")
+    trava = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trava)
+    try:
+        declarados = trava.le_declarados(PASTA_DA_CARGA if pasta is None else pasta)
+    except trava.DeclaracaoInvalida:
+        return set()
+    return {e for e in _APAGADO.findall(texto or "") if trava.sem_indice(e) in declarados}
 
 
 # ---------------------------------------------------------------- AWS
