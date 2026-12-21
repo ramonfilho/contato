@@ -9,14 +9,18 @@ Saída: texto HTML. Tudo o que vem de fora passa por `_e`.
 from __future__ import annotations
 
 import datetime as dt_
+import functools
+import hashlib
 import html
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from contato import tela_exemplo as ex
 
 VERSAO_ESTATICA = "1"
+PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 # O Plano anual saiu do menu e da página inicial em 20/12/2026 (Ramon: "o plano anual não foi uma feature que conversamos nem ser
 # importante?"). O código dele continua inteiro. Para voltar, troque o dicionário abaixo por {"plano-anual": "Plano anual"}: o cartão
 # da página inicial, o item do menu e a rota /plano-anual voltam juntos.
@@ -70,8 +74,18 @@ def numero_br(n: int) -> str:
     return f"{n:,}".replace(",", ".")
 
 
+@functools.cache
+def _resumo_do_arquivo(nome: str) -> str:
+    """Oito caracteres do SHA-256 do arquivo estático. Muda quando o arquivo muda, e por isso o endereço com ?v= pode ficar um ano no
+    navegador (tela_do_piloto._estatico). Arquivo que não existe cai na versão fixa."""
+    try:
+        return hashlib.sha256((PASTA_ESTATICA / nome).read_bytes()).hexdigest()[:8]
+    except OSError:
+        return VERSAO_ESTATICA
+
+
 def estatico(base: str, nome: str) -> str:
-    return f"{_e(base)}/static/{nome}?v={VERSAO_ESTATICA}"
+    return f"{_e(base)}/static/{nome}?v={_resumo_do_arquivo(nome)}"
 
 
 def consulta(parametros: dict, **troca) -> str:
@@ -105,7 +119,8 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         f'<li><a href="{_e(base)}/{_e(s["slug"])}"{CORRENTE if s["slug"] == ativo else ""}>{icone("list")}'
         f'<span>{_e(SISTEMAS_NA_NAVEGACAO[s["slug"]])}</span></a></li>'
         for s in c["sistemas"] if s["slug"] in SISTEMAS_NA_NAVEGACAO)
-    itens = (f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
+    itens = (f'<li><a href="{_e(base)}/pedido"{CORRENTE if ativo == "pedido" else ""}>{icone("list")}<span>Novo pedido</span></a></li>'
+             + f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
              + itens)
     if central:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
@@ -127,14 +142,15 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
             '<span class="sr-only">Menu</span></button>\n'
-            f'<a class="logo" href="{_e(base)}/"><img src="{_e(base)}/static/logo-branca-bring.svg" alt="Bring Data" width="79" height="26"></a>\n'
+            f'<a class="logo" href="{_e(base)}/"><img src="{estatico(base, "logo-branca-bring.svg")}" alt="Bring Data" width="79" height="26"></a>\n'
             f'<span class="orgao">{_e(c["prefeitura"]["nome"])}</span>\n'
             f'<form class="busca-geral" role="search" method="get" action="{_e(base)}/busca">'
             f'<label class="sr-only" for="busca-geral">Buscar em tudo que você pode ver</label>'
             f'<input id="busca-geral" name="q" type="search" placeholder="Buscar" value="{_e(busca)}" maxlength="80" autocomplete="off">'
             f'<button type="submit" class="br-button circle" aria-label="Buscar">{icone("search")}</button></form>\n'
             f'<div class="usuario"><span class="nome">{_e(u["nome"])}</span><span class="etiqueta-perfil">{_e(etiqueta)}</span>\n'
-            f'<form method="post" action="{_e(base)}/sair"><button class="br-button secondary small sair" type="submit">{icone("logout")}'
+            f'<form method="post" action="{_e(base)}/sair"><input type="hidden" name="token" value="{_e(c.get("token", ""))}">'
+            f'<button class="br-button secondary small sair" type="submit">{icone("logout")}'
             '<span>Sair</span></button></form></div>\n</header>\n'
             '<div class="corpo">\n'
             f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
@@ -152,7 +168,7 @@ def pagina_de_entrada(base: str, aviso: str | None = None) -> str:
     return (cabecalho_da_pagina("Entrar", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
             '<main id="conteudo" class="cartao-entrada">\n'
-            f'<img class="logo-entrada" src="{_e(base)}/static/logo-azul-escura-bring.svg" alt="Bring Data" width="133" height="44">\n'
+            f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
             f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar">\n'
             '<div class="br-input"><label for="email">E-mail</label>'
             '<input id="email" name="email" type="email" autocomplete="username" required></div>\n'
@@ -166,7 +182,7 @@ def pagina_esqueci(base: str) -> str:
     return (cabecalho_da_pagina("Esqueci a senha", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
             '<main id="conteudo" class="cartao-entrada">\n'
-            f'<img class="logo-entrada" src="{_e(base)}/static/logo-azul-escura-bring.svg" alt="Bring Data" width="133" height="44">\n'
+            f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
             '<h1>Esqueci a senha</h1>\n<p>A senha é trocada pela equipe da Bring Data que acompanha o piloto. '
             'Peça a troca a quem cadastrou o seu acesso.</p>\n'
             f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n</main>\n</body>\n</html>\n')
@@ -222,7 +238,73 @@ def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
                             migalhas=[(c["prefeitura"]["nome"], None), (c["setor"]["nome"], None)])
 
 
-def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict | None = None, erro: str = "", aberto: bool = False) -> str:
+LINHAS_DO_PEDIDO = 5
+
+
+def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", encaixado: bool = False) -> str:
+    """O pedido em texto livre. Passo 1: as linhas de texto e quantidade. Passo 2 (encaixado): cada texto aparece com o item do catálogo em
+    que se encaixou (código e descrição), uma lista com as alternativas e um campo para buscar outro item, que é como se troca. O texto
+    que a pessoa escreveu nunca muda de lugar: ele volta em campo escondido e é gravado junto do item escolhido."""
+    central = cascata["usuario"]["papel"] == "central"
+    aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+             f'<span class="message-title">{_e(erro)}</span></div></div>' if erro else "")
+    por_n = {l["n"]: l for l in linhas}
+    corpos = ""
+    for n in range(1, LINHAS_DO_PEDIDO + 1):
+        l = por_n.get(n)
+        if encaixado and l is not None:
+            e = l["encaixe"]
+            if e["opcoes"]:
+                opcoes = ""
+                for o in e["opcoes"]:
+                    valor = o["tipo"] + ":" + str(o["codigo"])
+                    marca = " selected" if valor == e["escolhido"] else ""
+                    rotulo = "Material" if o["tipo"] == "material" else "Serviço"
+                    opcoes += f'<option value="{_e(valor)}"{marca}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
+                achado = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label>'
+                          f'<select id="i_{n}" name="i_{n}">{opcoes}</select>')
+            else:
+                achado = '<p class="ajuda">Nenhum item do catálogo se encaixou neste texto. Tente outras palavras em "outro item".</p>'
+            corpos += (f'<tr><td>{_e(l["texto"])}<input type="hidden" name="t_{n}" value="{_e(l["texto"])}"></td>'
+                       f'<td class="num">{_e(l["quantidade_digitada"])}<input type="hidden" name="n_{n}" value="{_e(l["quantidade_digitada"])}"></td>'
+                       f'<td>{achado}</td>'
+                       f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
+                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código">'
+                       f'<input type="hidden" name="a_{n}" value="{_e(l.get("aplicada", ""))}"></td></tr>')
+        elif not encaixado:
+            texto, qtd = (l["texto"], l["quantidade_digitada"]) if l else ("", "")
+            corpos += (f'<tr><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
+                       f'<input id="t_{n}" name="t_{n}" type="text" maxlength="500" value="{_e(texto)}" placeholder="Ex.: resma de papel sulfite A4"></td>'
+                       f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
+                       f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(qtd)}"></td></tr>')
+    if encaixado:
+        cabeca = ('<th scope="col">O que você escreveu</th><th scope="col" class="num">Quantidade</th>'
+                  '<th scope="col">Item do catálogo federal</th><th scope="col">Trocar por outro item</th>')
+        botoes = ('<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
+                  '<button class="br-button secondary" type="submit" name="acao" value="encaixar">Atualizar itens</button>'
+                  '<button class="br-button secondary" type="submit" name="acao" value="editar">Corrigir o texto</button></div>')
+        legenda = "Confira o item de cada linha. Para trocar, escolha outro na lista ou escreva o nome ou o código em Trocar por outro item e clique em Atualizar itens."
+    else:
+        cabeca = '<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
+        botoes = '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="encaixar">Encontrar no catálogo</button></div>'
+        legenda = "Escreva o que você precisa e a quantidade. O sistema encontra o item no catálogo federal e mostra para você conferir."
+    secretaria = ""
+    if central:
+        secretaria = _campo_select("pd-secretaria", "secretaria", "Secretaria que pede", [("", "Escolha a secretaria")]
+                                   + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""))
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">{secretaria}'
+            '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
+            f'<table><caption>{_e(legenda)}</caption><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>{botoes}</form>')
+    corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
+             '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
+             f'{aviso}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
+    return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Novo pedido", None)])
+
+
+def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict | None = None, erro: str = "", aberto: bool = False,
+                     token: str = "") -> str:
     """Os processos que o usuário vê e o formulário Abrir processo. A secretaria só abre na dela (campo travado), o central escolhe."""
     central = cascata["usuario"]["papel"] == "central"
     v = valores or {}
@@ -241,6 +323,7 @@ def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict
                         f'value="{_e(cascata["secretarias"][0]["nome"] if cascata["secretarias"] else "")}" disabled>'
                         f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p></div>')
     form = (f'<form class="filtros" method="post" action="{_e(base)}/processos" aria-label="Abrir processo" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">'
             + _campo_select("p-sistema", "sistema", "Sistema", sistemas, v.get("sistema", ""))
             + campo_secretaria
             + f'<div class="br-input"><label for="p-ref">Referência (número do pedido)</label><input id="p-ref" name="referencia" type="text" '
@@ -518,7 +601,8 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
 PERFIL_ROTULO = {"central": "Central de compras", "secretaria": "Secretaria"}
 
 
-def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", criado: bool = False) -> str:
+def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", criado: bool = False,
+                    token: str = "") -> str:
     """Os usuários da prefeitura e o formulário de cadastro (só o perfil central). A senha nunca volta para o formulário nem para a lista."""
     v = valores or {}
     aviso = ""
@@ -531,6 +615,7 @@ def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict |
     perfis = [(k, r) for k, r in PERFIL_ROTULO.items()]
     secretarias = [("", "Escolha a secretaria")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
     form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">'
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="email" maxlength="200" '

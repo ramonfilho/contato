@@ -14,12 +14,13 @@ pela própria tela em /static/). O plano anual vem de uma fonte com `itens(secre
 Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /entrar            formulário de login
   POST /entrar            confere e-mail e senha, abre a sessão e leva à página inicial
-  POST /sair              apaga o cookie da sessão
+  POST /sair              apaga o cookie da sessão (com o token do formulário da sessão, que a casca de toda página põe no botão Sair)
   GET  /                  a cascata do usuário: prefeitura, setor de compras e os quatro sistemas
   GET  /plano-anual       o painel do plano anual (filtros, tabela, resumo), com ?ano, secretaria, situacao, vmin, vmax, q, ordem, dir, pagina
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
+  GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa no item do catálogo e mostra, e ela abre (POST, 303 para /processos?aberto=1)
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
@@ -31,9 +32,11 @@ Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. 
 from __future__ import annotations
 
 import base64
+import copy
 import csv
 import hashlib
 import hmac
+import importlib
 import io
 import json
 import os
@@ -47,9 +50,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
-from contato import chamadas_de_ia, cotacao_dolar, nuvem
+from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+
+def __getattr__(nome: str) -> Any:
+    """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
+    leitura: a partida a frio da função não paga o psycopg que eles trazem."""
+    if nome in ("chamadas_de_ia", "cotacao_dolar"):
+        return importlib.import_module(f"contato.{nome}")
+    raise AttributeError(f"module {__name__!r} has no attribute {nome!r}")
+
 
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
@@ -75,6 +86,8 @@ ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css
              "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
 LIMITE_DA_BUSCA = 25
+LINHAS_DO_PEDIDO = visual.LINHAS_DO_PEDIDO
+CASCATA_SEGUNDOS = 60  # quanto a cascata de um usuário fica em memória (a lista de secretarias não muda no meio de uma visita)
 FUSO_DO_BRASIL = timezone(timedelta(hours=-3))
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
@@ -84,16 +97,45 @@ class FonteIndisponivel(RuntimeError):
 
 
 class Fonte:
-    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco."""
+    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco.
+    Com `guardar_cascata_segundos` maior que zero, a cascata de cada usuário (a lista das secretarias, os sistemas) fica em memória
+    esse tempo, e o login já a traz junto (uma chamada ao banco em vez de duas). Quem grava algo que muda a cascata chama
+    `esquecer_cascata`."""
 
-    def __init__(self, chamar: Callable[[str, dict], Any]):
+    def __init__(self, chamar: Callable[[str, dict], Any], guardar_cascata_segundos: float = 0, relogio: Callable[[], float] = time.monotonic):
         self._chamar = chamar
+        self._guardar = guardar_cascata_segundos
+        self._relogio = relogio
+        self._cascatas: dict[int, tuple[float, dict]] = {}
 
     def entrar(self, email: str, chave: str) -> dict:
-        return self._chamar("acesso.entrar", {"email": email, "chave": chave})
+        if not self._guardar:
+            return self._chamar("acesso.entrar", {"email": email, "chave": chave})
+        try:
+            retorno = self._chamar("acesso.entrar", {"email": email, "chave": chave, "com_cascata": True})
+        except FonteIndisponivel as erro:
+            if "acesso.entrar recebe so" not in str(erro):
+                raise
+            return self._chamar("acesso.entrar", {"email": email, "chave": chave})  # função do banco antiga: recusou antes de rodar
+        if retorno.get("entrou") is True and isinstance(retorno.get("cascata"), dict):
+            self._cascatas[retorno["usuario"]["id"]] = (self._relogio() + self._guardar, retorno.pop("cascata"))
+        return retorno
 
     def cascata(self, usuario_id: int) -> dict:
-        return self._chamar("acesso.cascata", {"usuario_id": usuario_id})
+        guardada = self._cascatas.get(usuario_id)
+        if guardada is not None and guardada[0] > self._relogio():
+            return copy.deepcopy(guardada[1])
+        dados = self._chamar("acesso.cascata", {"usuario_id": usuario_id})
+        if self._guardar:
+            self._cascatas[usuario_id] = (self._relogio() + self._guardar, copy.deepcopy(dados))
+        return dados
+
+    def esquecer_cascata(self, usuario_id: int | None = None) -> None:
+        """Descarta a cascata guardada de um usuário (ou de todos), para a próxima página buscá-la de novo no banco."""
+        if usuario_id is None:
+            self._cascatas.clear()
+        else:
+            self._cascatas.pop(usuario_id, None)
 
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
@@ -114,6 +156,14 @@ class Fonte:
         """Abre um processo em nome do usuário. Volta aberto=True com o id, ou aberto=False com o texto da regra que recusou."""
         return self._chamar("processo.abrir_pela_tela", {"usuario_id": usuario_id, **dados})
 
+    def encaixar(self, textos: list[str]) -> list[dict]:
+        """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
+        return self._chamar("pedido.encaixar", {"textos": textos})["encaixes"]
+
+    def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict]) -> dict:
+        """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou."""
+        return self._chamar("pedido.abrir", {"usuario_id": usuario_id, "secretaria": secretaria, "itens": itens})
+
     def busca(self, usuario_id: int, q: str) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
         return self._chamar("busca.buscar", {"usuario_id": usuario_id, "q": q})
@@ -130,7 +180,7 @@ class Fonte:
             self._chamar("cotacao_dolar.gravar", {"linhas": linhas})
 
 
-def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
+def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: float = CASCATA_SEGUNDOS) -> Fonte:
     def chamar(op: str, argumentos: dict) -> Any:
         try:
             dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api)
@@ -140,7 +190,17 @@ def fonte_pela_lambda(funcao: str, api: Any = None) -> Fonte:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
             raise FonteIndisponivel(f"{op} recusado: {str(motivo)[:200]}")
         return dados.get("resultado")
-    return Fonte(chamar)
+    return Fonte(chamar, guardar_cascata_segundos)
+
+
+_FONTES: dict[str, Fonte] = {}
+
+
+def _fonte_do_container(funcao: str) -> Fonte:
+    """Uma Fonte só por função do banco enquanto o container da tela vive, para a cascata guardada valer no pedido seguinte."""
+    if funcao not in _FONTES:
+        _FONTES[funcao] = fonte_pela_lambda(funcao)
+    return _FONTES[funcao]
 
 
 def fonte_direta(con: Any) -> Fonte:
@@ -284,6 +344,8 @@ def _data(texto: str):
 
 def parametros_do_custo(consulta: dict[str, str]) -> dict:
     """Os filtros da URL do relatório de custo, já limpos. O que não é um dia, um passo, um tipo ou um modelo possível some."""
+    from contato import chamadas_de_ia
+
     de, ate = _data(consulta.get("de", "")), _data(consulta.get("ate", ""))
     passo, modelo = consulta.get("passo", ""), consulta.get("modelo", "")
     return {"de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "",
@@ -301,6 +363,8 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
     """As linhas do relatório com o custo em US$ e em R$ (quatro casas, porque uma chamada barata custa frações de centavo), o
     total e o custo por tipo. O reais de cada linha é a soma, dia a dia, do dólar do dia vezes a PTAX do dia (cotacao_dolar.py).
     O total é a SOMA das linhas já arredondadas, e por isso o que está no rodapé fecha com a tabela."""
+    from contato import chamadas_de_ia, cotacao_dolar
+
     em_reais = cotacao_dolar.reais_das_linhas(relatorio["por_linha_dia"], cotacoes)
     linhas = [{"passo": l["passo"], "documento": l["documento"], "tipo": l["tipo"], "modelo": l["modelo"], "chamadas": int(l["chamadas"]),
                "falharam": int(l["falharam"]), "usd": _quatro_casas(l["custo_usd"]),
@@ -317,6 +381,8 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
 
 def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoje: date | None = None) -> dict[str, dict]:
     """A PTAX de cada dia com chamada no relatório. Busca no Banco Central só o dia que ainda não está gravado, e grava o que achou."""
+    from contato import cotacao_dolar
+
     dias = [l["dia"] for l in relatorio["por_linha_dia"]]
     if not dias:
         return {}
@@ -341,13 +407,14 @@ def exportar_custo(linhas: list[dict], total: dict) -> str:
     return "\ufeff" + saida.getvalue()
 
 
-def _estatico(nome: str) -> dict:
+def _estatico(nome: str, versionado: bool = False) -> dict:
     tipo = ESTATICOS.get(nome)
     arquivo = PASTA_ESTATICA / nome
     if tipo is None or not arquivo.is_file():
         return _resposta(404, "", extra={"content-type": "text/plain; charset=utf-8"})
     dados = arquivo.read_bytes()
-    cabecalhos = {"content-type": tipo, "cache-control": "public, max-age=3600"}
+    # Com ?v=<resumo do arquivo> na URL (tela_visual.estatico) o conteúdo daquele endereço nunca muda, e o navegador não pergunta de novo.
+    cabecalhos = {"content-type": tipo, "cache-control": "public, max-age=31536000, immutable" if versionado else "public, max-age=3600"}
     if tipo.startswith(("font/", "image/")):
         return {"statusCode": 200, "headers": {**CABECALHOS, **cabecalhos}, "body": base64.b64encode(dados).decode(), "isBase64Encoded": True}
     return _resposta(200, dados.decode("utf-8"), extra=cabecalhos)
@@ -378,12 +445,14 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     usuario_id = usuario_da_sessao(segredo, sessao, agora)
 
     if rota.startswith("/static/"):
-        return _estatico(rota[len("/static/"):]) if metodo == "GET" else _resposta(405, "")
+        return _estatico(rota[len("/static/"):], "v" in _consulta(evento)) if metodo == "GET" else _resposta(405, "")
     if rota == "/entrar":
         if metodo == "GET":
-            return _resposta(200, visual.pagina_de_entrada(base))
+            return _resposta(200, visual.pagina_de_entrada(base), extra={"cache-control": "public, max-age=300"})  # sem dado de ninguém: o navegador reaproveita
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
+        if not _envio_do_proprio_site(evento):
+            return _resposta(403, visual.pagina_de_erro("Envio recusado", "Entre pelo formulário desta página.", base))
         campos = _formulario(evento)
         retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
         if retorno.get("entrou") is True:
@@ -395,11 +464,19 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     if rota == "/sair":
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
+        # O botão Sair leva o token da sessão, como os outros formulários: um site de fora não derruba a sessão de ninguém. Sem cookie não há
+        # sessão para derrubar, e o pedido só leva ao login.
+        if sessao and not _token_confere(_formulario(evento), segredo, sessao):
+            return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao) if usuario_id is not None else None)
+        if usuario_id is not None:
+            fonte.esquecer_cascata(usuario_id)
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
+    if rota == "/pedido" and metodo in ("GET", "POST"):
+        return _pedido(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota == "/processos" and metodo in ("GET", "POST"):
-        return _processos(evento, fonte, usuario_id, sessao, base, metodo)
+        return _processos(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota == "/usuarios" and metodo in ("GET", "POST"):
-        return _usuarios(evento, fonte, usuario_id, sessao, base, metodo)
+        return _usuarios(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if metodo != "GET":
         return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
     partes = rota.strip("/").split("/") if rota != "/" else []
@@ -408,7 +485,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
-    cascata = fonte.cascata(usuario_id)
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     consulta = _consulta(evento)
     central = cascata["usuario"]["papel"] == "central"
 
@@ -469,30 +546,54 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
                                         total=len(filtrados), r=exemplo.resumo(filtrados), ano_sem_dados=ano_sem_dados))
 
 
+def token_do_formulario(segredo: str, sessao: str | None) -> str:
+    """O token que cada formulário de escrita leva escondido: a assinatura (HMAC-SHA256, com o segredo da sessão) do próprio cookie de
+    sessão. Um site de fora não tem o cookie nem o segredo, e por isso não monta um envio que passe."""
+    return _assinar(segredo, "formulario|" + (sessao or ""))
+
+
+def _token_confere(campos: dict[str, str], segredo: str, sessao: str | None) -> bool:
+    return bool(sessao) and hmac.compare_digest(campos.get("token", "").encode(), token_do_formulario(segredo, sessao).encode())
+
+
+def _cascata(fonte: Fonte, usuario_id: int, segredo: str, sessao: str | None) -> dict:
+    """A cascata do usuário com o token do formulário desta sessão, que a casca de toda página põe no botão Sair. É uma cópia: a cascata
+    guardada na Fonte vale para todas as sessões do usuário, e o token é de uma sessão só."""
+    return {**fonte.cascata(usuario_id), "token": token_do_formulario(segredo, sessao)}
+
+
+def _envio_recusado(base: str, cascata: dict | None) -> dict:
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão. Abra a página de novo e envie outra vez.",
+                                                base, cascata))
+
+
 TEXTOS_DO_CADASTRO = {
     "email_repetido": "Já existe um usuário com este e-mail. Nada foi trocado.",
 }
 
 
-def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str) -> dict:
+def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
     """A tela de usuários, só do perfil central. Quem não é central recebe o mesmo 404 de página que não existe, no GET e no POST.
     O cadastro confere as duas senhas aqui, e o resto (formato, perfil, secretaria da prefeitura, e-mail repetido, quem pode)
     o banco confere. A senha digitada não volta em página nenhuma."""
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
-    cascata = fonte.cascata(usuario_id)
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     if cascata["usuario"]["papel"] != "central":
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
+    token = token_do_formulario(segredo, sessao)
     if metodo == "GET":
         lista = fonte.usuarios(usuario_id)
         return _resposta(200, visual.pagina_usuarios(base=base, cascata=cascata, usuarios=lista.get("usuarios", []),
-                                                     criado=_consulta(evento).get("criado") == "1"))
+                                                     criado=_consulta(evento).get("criado") == "1", token=token))
     campos = _formulario(evento)
+    if not _token_confere(campos, segredo, sessao):
+        return _envio_recusado(base, cascata)
     valores = {k: campos.get(k, "").strip()[:200] for k in ("nome", "email", "papel", "secretaria")}
 
     def de_novo(codigo: int, texto: str) -> dict:
         return _resposta(codigo, visual.pagina_usuarios(base=base, cascata=cascata, usuarios=fonte.usuarios(usuario_id).get("usuarios", []),
-                                                        valores=valores, erro=texto))
+                                                        valores=valores, erro=texto, token=token))
 
     if not campos.get("senha") or campos.get("senha") != campos.get("senha2"):
         return de_novo(400, "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos.")
@@ -504,6 +605,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                "secretaria": valores["secretaria"] if valores["papel"] == "secretaria" else "",
                                                "senha": campos["senha"]})
     if retorno.get("criado") is True:
+        fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         return _redireciona(base, "/usuarios?criado=1")
     motivo = retorno.get("motivo")
     if motivo == "negado":
@@ -513,25 +615,113 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     return de_novo(400, "Dado fora da regra: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
-def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str) -> dict:
-    """A tela de processos de compra: a lista do que o usuário enxerga e o formulário "Abrir processo". Quem vê o quê é o banco
-    (regra de acesso por linha). A secretaria abre só na secretaria dela, que vem do acesso e nunca do formulário, e o setor
-    central escolhe a secretaria."""
+def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
+    """O pedido em texto livre (item 2.1, Ramon, 20/12/2026: "é escrever texto livre e encaixe em item no Catálogo Federal"). Em dois passos:
+    a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada texto num item do catálogo e MOSTRA o item (código e descrição),
+    e só então ela abre o pedido, que vira processo na etapa do pedido. A secretaria abre só na dela (vem do acesso, nunca do formulário),
+    e o setor central abre em nome da secretaria que escolher. A troca do item é pela lista de alternativas ou pelo campo "Trocar por outro
+    item", e a busca escrita nesse campo nunca é perdida: quem clica em Abrir pedido sem Atualizar itens volta à página com o item da busca,
+    sem gravar nada. Quem vê o quê é o banco (regra de acesso por linha)."""
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
-    cascata = fonte.cascata(usuario_id)
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
+    token = cascata["token"]
+    if metodo == "GET":
+        return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
+    campos = _formulario(evento)
+    if not _token_confere(campos, segredo, sessao):
+        return _envio_recusado(base, cascata)
+    valores = {"secretaria": campos.get("secretaria", "").strip() if central else ""}
+    linhas, erro = [], ""
+    for n in range(1, LINHAS_DO_PEDIDO + 1):
+        texto = " ".join(campos.get(f"t_{n}", "").split())[:500]
+        quantidade_digitada = campos.get(f"n_{n}", "").strip()
+        if not texto and not quantidade_digitada:
+            continue
+        quantidade = _valor(quantidade_digitada)
+        if not texto or quantidade is None or quantidade <= 0:
+            erro = erro or "Cada linha precisa do texto do que você quer e de uma quantidade maior que zero."
+        linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade,
+                       "item": campos.get(f"i_{n}", ""), "busca": " ".join(campos.get(f"b_{n}", "").split())[:500],
+                       "aplicada": " ".join(campos.get(f"a_{n}", "").split())[:500]})
+    secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
+    if not linhas:
+        erro = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
+    elif not erro and (not secretaria or secretaria not in {s["slug"] for s in cascata["secretarias"]}):
+        erro = "Escolha a secretaria do pedido."
+    if erro:
+        return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro))
+    guardados: dict[str, dict] = {}
+
+    def encaixes(textos: list[str]) -> list[dict]:
+        faltam = [t for t in dict.fromkeys(textos) if t not in guardados]
+        if faltam:
+            guardados.update(zip(faltam, fonte.encaixar(faltam), strict=True))
+        return [guardados[t] for t in textos]
+
+    # A busca escrita em "Trocar por outro item" e não aplicada (ela clicou em Abrir pedido sem Atualizar itens) nunca some em silêncio. A
+    # página guarda em a_n a busca que gerou a lista da linha, e quando a busca do campo é outra, a página volta com o item dessa busca e nada é
+    # gravado, mesmo que o item escolhido também apareça entre os resultados dela.
+    pendente = ""
+    if campos.get("acao") == "abrir":
+        if any(l["busca"] and l["busca"] != l["aplicada"] for l in linhas):
+            pendente = ("A busca escrita em Trocar por outro item ainda não tinha sido aplicada. A linha agora mostra o item dessa busca: "
+                        "confira e clique em Abrir pedido de novo.")
+    if campos.get("acao") != "abrir" or pendente:
+        # passo 1 (e "Corrigir" do passo 2): encaixa cada texto e mostra o item. "editar" volta ao formulário sem encaixar.
+        if campos.get("acao") == "editar":
+            return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores))
+        # O encaixe parte do texto da secretaria, ou do que ela digitou em "outro item" (a troca). O texto dela fica guardado do mesmo jeito.
+        for l, e in zip(linhas, encaixes([l["busca"] or l["texto"] for l in linhas]), strict=True):
+            opcoes, chaves = _opcoes(e)
+            escolhido = l["item"] if l["item"] in chaves and l["busca"] == l["aplicada"] else (chaves[0] if chaves else "")
+            l["encaixe"] = {**e, "opcoes": opcoes, "escolhido": escolhido}
+            l["aplicada"] = l["busca"]
+        return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, encaixado=True,
+                                                   erro=pendente))
+    itens = []
+    for l in linhas:
+        casou = re.fullmatch(r"(material|servico):(\d{1,10})", l["item"])
+        if not casou:
+            return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores,
+                                                       erro="Falta o item do catálogo em uma das linhas. Encaixe o pedido de novo."))
+        itens.append({"tipo": casou.group(1), "codigo": int(casou.group(2)), "quantidade": str(l["quantidade"]), "texto": l["texto"]})
+    retorno = fonte.abrir_pedido(usuario_id, secretaria, itens)
+    if retorno.get("aberto") is True:
+        return _redireciona(base, "/processos?aberto=1")
+    return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores,
+                                               erro="Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + "."))
+
+
+def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
+    """Os itens que a linha do pedido oferece (o encaixado e as alternativas) e a chave de cada um, no formato do campo i_n (tipo:código)."""
+    opcoes = ([encaixe["item"]] if encaixe["item"] else []) + encaixe["alternativas"]
+    return opcoes, [f"{o['tipo']}:{o['codigo']}" for o in opcoes]
+
+
+def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
+    """A tela de processos de compra: a lista do que o usuário enxerga e o formulário "Abrir processo". Quem vê o quê é o banco
+    (regra de acesso por linha). A secretaria abre só na secretaria dela, que vem do acesso e nunca do formulário, e o setor
+    central escolhe a secretaria. O envio leva o token da sessão, como o pedido e o cadastro de usuários."""
+    if usuario_id is None:
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
+    central = cascata["usuario"]["papel"] == "central"
+    token = cascata["token"]
     if metodo == "GET":
         return _resposta(200, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),
-                                                      aberto=_consulta(evento).get("aberto") == "1"))
+                                                      aberto=_consulta(evento).get("aberto") == "1", token=token))
     campos = _formulario(evento)
+    if not _token_confere(campos, segredo, sessao):
+        return _envio_recusado(base, cascata)
     secretaria = campos.get("secretaria", "").strip() if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     valores = {"sistema": campos.get("sistema", "").strip(), "secretaria": secretaria,
                "referencia": campos.get("referencia", "").strip()[:200], "titulo": campos.get("titulo", "").strip()[:600]}
 
     def de_novo(codigo: int, texto: str) -> dict:
         return _resposta(codigo, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),
-                                                         valores=valores, erro=texto))
+                                                         valores=valores, erro=texto, token=token))
 
     if not valores["secretaria"] or valores["secretaria"] not in {s["slug"] for s in cascata["secretarias"]}:
         return de_novo(400, "Escolha a secretaria do processo.")
@@ -543,6 +733,22 @@ def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str |
     return de_novo(400, "Não foi possível abrir: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
+def _cabecalho(evento: dict, nome: str) -> str:
+    cabecalhos = evento.get("headers")
+    return next((str(v) for k, v in cabecalhos.items() if str(k).lower() == nome), "") if isinstance(cabecalhos, dict) else ""
+
+
+def _envio_do_proprio_site(evento: dict) -> bool:
+    """O formulário de entrada não tem token, porque a página dele é pública e fica no cache por 5 minutos, e por isso o POST de /entrar confere
+    de onde o envio saiu. O navegador diz no Sec-Fetch-Site se o formulário estava no mesmo site ("same-origin") ou se a pessoa digitou o
+    endereço ("none"), e qualquer outro valor é um site de fora tentando abrir sessão em nome de alguém. Sem Sec-Fetch-Site (navegador antigo ou
+    cliente que não é navegador), Origin "null" é recusado."""
+    sec_fetch_site = _cabecalho(evento, "sec-fetch-site").strip().lower()
+    if sec_fetch_site:
+        return sec_fetch_site in ("same-origin", "none")
+    return _cabecalho(evento, "origin").strip().lower() != "null"
+
+
 def repasse_confere(evento: dict, esperado: str) -> bool:
     """O pedido veio do site, que carrega o segredo do repasse no cabeçalho x-repasse-bring. Sem segredo configurado, nada confere."""
     if len(esperado) < 32:
@@ -552,7 +758,15 @@ def repasse_confere(evento: dict, esperado: str) -> bool:
     return hmac.compare_digest(recebido.encode(), esperado.encode())
 
 
+def e_toque(evento: object) -> bool:
+    """O toque do agendador (compras_toque.tf): o evento `{"toque": "compras"}` e mais nada. O endereço da função põe sempre `requestContext`
+    e `rawPath` no evento, e por isso quem chega pela internet nunca monta um evento assim."""
+    return isinstance(evento, dict) and evento == {"toque": "compras"}
+
+
 def handler(evento: object, contexto: object = None) -> dict:
+    if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
+        return {"toque": "ok"}
     base = os.environ.get(VARIAVEL_BASE, BASE_PADRAO)
     segredo = os.environ.get(VARIAVEL_SEGREDO, "")
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")
@@ -564,7 +778,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
         return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
     try:
-        return tratar(evento if isinstance(evento, dict) else {}, fonte_pela_lambda(funcao), segredo, base)
+        return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
         return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))

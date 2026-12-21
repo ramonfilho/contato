@@ -146,6 +146,11 @@ class Leitura:
     paginas: int
     paginas_com_ocr: int
     giros: int = 0   # leituras a mais por causa do giro
+    cortado: bool = False   # a leitura parou no teto do texto (MAXIMO_DO_TEXTO), e o resto do arquivo ficou sem ler
+
+
+def _teto(teto_do_texto: int | None) -> int:
+    return MAXIMO_DO_TEXTO if teto_do_texto is None else teto_do_texto
 
 
 def paginas_do_pdf(pdf: Path, roda: Roda) -> int:
@@ -181,8 +186,13 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda) -> tuple[str, int]
     return melhor.strip(), giros
 
 
-def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None]) -> Leitura:
-    """O texto do PDF pelo pdftotext, com OCR nas páginas ruins ou quase vazias, ou pelo OCR inteiro quando o PDF não tem texto."""
+def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
+                 teto_do_texto: int | None = None) -> Leitura:
+    """O texto do PDF pelo pdftotext, com OCR nas páginas ruins ou quase vazias, ou pelo OCR inteiro quando o PDF não tem texto.
+
+    Desde 20/12/2026 o OCR para quando o texto juntado chega no teto do texto (MAXIMO_DO_TEXTO, ou o que sobra dele no ZIP): a página
+    que começa depois do teto seria cortada antes de ir ao banco, e lê-la era tempo de máquina à toa. A leitura sai com cortado."""
+    teto = _teto(teto_do_texto)
     n = paginas_do_pdf(pdf, roda)
     if n > MAXIMO_DE_PAGINAS_POR_ARQUIVO:
         raise SemLeitor(f"o PDF tem {n} paginas, mais que o teto de {MAXIMO_DE_PAGINAS_POR_ARQUIVO} por arquivo")
@@ -198,24 +208,35 @@ def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia
             return Leitura(t.rstrip("\f"), "pdftotext", len(paginas), 0)
         if len(ruins) > teto_de_paginas:
             raise TetoDePaginas(f"{len(ruins)} paginas para o OCR")
-        giros = 0
+        giros, feitas, cortado = 0, 0, False
+        inicio, contadas = 0, 0   # inicio: onde a página i começa no texto juntado, com as páginas de antes já trocadas pelo OCR
         for i in ruins:
+            inicio += sum(len(p) + 1 for p in paginas[contadas:i])
+            contadas = i
+            if inicio >= teto:
+                cortado = True
+                break
             vigia()
             nova, g = ocr_da_pagina(pdf, i + 1, pasta, roda)
             giros += g
+            feitas += 1
             if qualidade.legibilidade(nova) > qualidade.legibilidade(paginas[i]) + 0.02 \
                     or qualidade.lixo(nova) < qualidade.lixo(paginas[i]) - 0.1:
                 paginas[i] = nova
-        return Leitura("\f".join(paginas), METODO_PDFTOTEXT_COM_OCR, len(paginas), len(ruins), giros)
+        return Leitura("\f".join(paginas), METODO_PDFTOTEXT_COM_OCR, len(paginas), feitas, giros, cortado)
     if n > teto_de_paginas:
         raise TetoDePaginas(f"{n} paginas para o OCR")
-    lidas, giros = [], 0
+    lidas, giros, tamanho, cortado = [], 0, 0, False   # tamanho: o do texto juntado até aqui
     for p in range(1, n + 1):
+        if tamanho >= teto:
+            cortado = True
+            break
         vigia()
         texto, g = ocr_da_pagina(pdf, p, pasta, roda)
+        tamanho += len(texto) + (1 if lidas else 0)
         lidas.append(texto)
         giros += g
-    return Leitura("\f".join(lidas), METODO_OCR, n, n, giros)
+    return Leitura("\f".join(lidas), METODO_OCR, len(lidas), len(lidas), giros, cortado)
 
 
 # um arquivo de dentro do ZIP ou do RAR: o nome de dentro, o tamanho aberto e como ler os bytes
@@ -239,8 +260,10 @@ def _escolhidos(nomes: list[str]) -> list[str]:
 
 
 def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Roda, teto_de_paginas: int,
-                         vigia: Callable[[], None]) -> Leitura:
-    """Junta o texto dos PDFs, DOCX e DOC de dentro do ZIP ou do RAR. O nome de dentro nunca vira caminho no disco."""
+                         vigia: Callable[[], None], teto_do_texto: int | None = None) -> Leitura:
+    """Junta o texto dos PDFs, DOCX e DOC de dentro do ZIP ou do RAR. O nome de dentro nunca vira caminho no disco. Desde 20/12/2026
+    o arquivo de dentro só é lido enquanto o texto juntado não chega no teto do texto, e cada um recebe o que sobra do teto."""
+    teto = _teto(teto_do_texto)
     por_nome = {nome: (tamanho, ler) for nome, tamanho, ler in membros}
     nomes = _escolhidos(list(por_nome))
     if not nomes:
@@ -249,7 +272,12 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         raise SemLeitor(f"o {tipo} aberto passa do teto")
     partes: list[Leitura] = []
     sobra = teto_de_paginas
+    juntado, cortado = 0, False   # juntado: o tamanho do texto dos de dentro já lidos, com o separador de página entre eles
     for numero, nome in enumerate(nomes):
+        resta = teto - (juntado + 1 if juntado else 0)
+        if resta <= 0:
+            cortado = True
+            break
         tamanho, ler = por_nome[nome]
         if tamanho > MAXIMO_DO_ARQUIVO_BYTES:
             continue
@@ -258,12 +286,15 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
             continue
         pasta_de_dentro = pasta / f"z{numero}"
         pasta_de_dentro.mkdir()
-        parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia)
+        parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia, resta)
         sobra -= parte.paginas_com_ocr
         partes.append(parte)
+        cortado = cortado or parte.cortado
+        if parte.texto.strip():
+            juntado += len(parte.texto) + (1 if juntado else 0)
     com_texto = [p for p in partes if p.texto.strip()]
     return Leitura("\f".join(p.texto for p in com_texto), METODO_ZIP,
-                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes))
+                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado)
 
 
 def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
@@ -280,7 +311,8 @@ def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
     return Leitura(lido.stdout, METODO_DOC, 1, 0)
 
 
-def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None]) -> Leitura:
+def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
+                 teto_do_texto: int | None = None) -> Leitura:
     """O .rar pelo bsdtar: ele copia o RAR inteiro para um .tar (nada é extraído com o nome de dentro), o Python lê o .tar e os
     arquivos de dentro seguem como os do ZIP. O teto de escrita da roda_de_verdade para o RAR que abre demais."""
     rar, tar = pasta / "arquivo.rar", pasta / "arquivo.tar"
@@ -295,7 +327,7 @@ def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vi
         try:
             with tarfile.open(tar) as arquivo:
                 membros = [(m.name, m.size, lambda m=m: arquivo.extractfile(m).read()) for m in arquivo.getmembers() if m.isfile()]
-                return _texto_dos_de_dentro("RAR", membros, pasta, roda, teto_de_paginas, vigia)
+                return _texto_dos_de_dentro("RAR", membros, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
         except tarfile.TarError:
             raise SemLeitor("o RAR nao abre") from None
     finally:
@@ -303,14 +335,15 @@ def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vi
         tar.unlink(missing_ok=True)
 
 
-def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None]) -> Leitura:
+def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
+                     teto_do_texto: int | None = None) -> Leitura:
     """PDF, DOCX, DOC antigo, e ZIP ou RAR com PDF, DOCX ou DOC dentro. O arquivo é dado de terceiro: só é lido, nunca executado,
-    e o nome de dentro do ZIP e do RAR nunca vira caminho no disco."""
+    e o nome de dentro do ZIP e do RAR nunca vira caminho no disco. O OCR para no teto do texto (MAXIMO_DO_TEXTO, se nulo)."""
     if corpo[:4] == b"%PDF":
         pdf = pasta / "arquivo.pdf"
         pdf.write_bytes(corpo)
         try:
-            return texto_do_pdf(pdf, pasta, roda, teto_de_paginas, vigia)
+            return texto_do_pdf(pdf, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
         finally:
             pdf.unlink(missing_ok=True)
     if corpo[:4] == b"PK\x03\x04":
@@ -326,11 +359,11 @@ def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int
                     raise SemLeitor(str(erro)) from None
                 return Leitura(lido.texto, "docx", 1, 0)
             membros = [(i.filename, i.file_size, lambda i=i: arquivo.read(i)) for i in arquivo.infolist() if not i.is_dir()]
-            return _texto_dos_de_dentro("ZIP", membros, pasta, roda, teto_de_paginas, vigia)
+            return _texto_dos_de_dentro("ZIP", membros, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
     if corpo[:4] == OLE2:
         return texto_do_doc(corpo, pasta, roda)
     if corpo[:4] == b"Rar!":
-        return texto_do_rar(corpo, pasta, roda, teto_de_paginas, vigia)
+        return texto_do_rar(corpo, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
     raise SemLeitor("formato que a nuvem nao le")
 
 
@@ -418,18 +451,23 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
     r["giros"] += lida.giros
     r["segundos_de_leitura"] = round(r["segundos_de_leitura"] + segundos, 1)
     medidas = {"metodo": lida.metodo, "paginas": lida.paginas, "paginas_com_ocr": lida.paginas_com_ocr, "segundos": segundos}
-    texto = lida.texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
+    limpo = lida.texto.replace("\x00", "")
+    texto = limpo[:MAXIMO_DO_TEXTO]
     if not texto.strip():
         _concluir(pedir, doc, "ilegivel", "nenhum texto saiu do arquivo", **medidas)
         r["ilegiveis"] += 1
         return
+    # 20/12/2026: o corte daqui (ou a leitura que parou no teto) vai ao banco, que grava truncado, em vez de sumir. A chave só vai
+    # quando houve corte, e o pedido sem corte fica igual ao de antes.
+    cortado = lida.cortado or len(limpo) > len(texto)
     g = pedir(OP_GRAVAR_TEXTO, {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"],
-                                "texto": texto, "metodo": lida.metodo})
+                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado else {})})
     medidas["legibilidade"] = g.get("legibilidade")
     if g.get("gravado"):
         falhas = depois_do_texto_novo.rodar(pedir, doc["chave_compra"], doc["sequencial_documento"], texto)["falhas"]
         r["falhas_depois_do_texto"] += len(falhas)
-        _concluir(pedir, doc, "lido", "texto gravado", **medidas)
+        resultado = "texto gravado" + (f", cortado no teto de {MAXIMO_DO_TEXTO} caracteres" if cortado else "")
+        _concluir(pedir, doc, "lido", resultado, **medidas)
         r["lidos"] += 1
     elif g.get("bom"):
         _concluir(pedir, doc, "lido", f"o texto guardado ja era melhor: {g.get('motivo_da_guarda', '')}", **medidas)

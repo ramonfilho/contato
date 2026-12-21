@@ -165,6 +165,25 @@ def test_o_mesmo_texto_de_novo_nao_regrava_e_guarda_o_metodo(con):
     assert linha_do_texto(con, 1)["metodo"] == "pdftotext"
 
 
+def test_o_texto_cortado_por_quem_leu_fica_registrado_como_truncado(con, pedir):
+    # 20/12/2026: a leitura de imagem corta o texto no teto antes de mandar, e a linha gravava truncado falso, sem rastro do corte
+    documento(con, 1, 1, 2)
+    r = pedir("documentos_da_compra.gravar_texto", {"chave_compra": chave(1), "sequencial_documento": 1, "texto": BOM,
+                                                    "metodo": li.METODO_ZIP, "cortado_na_leitura": True})
+    assert (r["gravado"], r["truncado"], r["caracteres"]) == (True, True, len(BOM))
+    assert (linha_do_texto(con, 1)["truncado"], linha_do_texto(con, 1)["caracteres"]) == (True, len(BOM))
+    gravar(con, 1, BOM, seq=2)   # sem o aviso, o texto que cabe no teto não é truncado
+    assert linha_do_texto(con, 1, 2)["truncado"] is False
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 1
+    # o mesmo texto de novo, agora com o aviso: a linha que já existe passa a truncado, sem regravar o texto
+    gravado_em = linha_do_texto(con, 1, 2)["gravado_em"]
+    r = pedir("documentos_da_compra.gravar_texto", {"chave_compra": chave(1), "sequencial_documento": 2, "texto": BOM,
+                                                    "cortado_na_leitura": True})
+    assert (r["gravado"], r["truncado"]) == (False, True)
+    assert (linha_do_texto(con, 1, 2)["truncado"], linha_do_texto(con, 1, 2)["gravado_em"]) == (True, gravado_em)
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 2
+
+
 def test_o_texto_antigo_de_fonte_quebrada_e_medido_vai_para_a_fila_e_sai_pelo_ocr(con):
     documento(con, 1)
     documento(con, 2)
@@ -205,6 +224,8 @@ def test_a_medida_em_lote_para_no_teto_de_caracteres_e_continua_na_chamada_segui
 
 @pytest.mark.parametrize("op, argumentos", [
     ("documentos_da_compra.gravar_texto", {"chave_compra": "x", "sequencial_documento": 1, "texto": "abc", "metodo": "PDF Miner"}),
+    ("documentos_da_compra.gravar_texto", {"chave_compra": "x", "sequencial_documento": 1, "texto": "abc", "cortado_na_leitura": 1}),
+    ("documentos_da_compra.gravar_texto", {"chave_compra": "x", "sequencial_documento": 1, "texto": "abc", "outro": 1}),
     ("documentos_da_compra.medir_textos", {"limite": 0}),
     ("documentos_da_compra.medir_textos", {"limite": 201}),
     ("documentos_da_compra.medir_textos", {"outro": 1}),
@@ -470,6 +491,59 @@ def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, ped
     assert (r["documentos"], r["intactos"], r["refeitos"]) == (0, [1], [])
 
 
+def test_a_contagem_mostra_as_partes_com_e_sem_md5_as_substituidas_e_os_textos_sem_partes(con, pedir):
+    # 20/12/2026: a conferência sem o CloudWatch prova pela contagem que o passo grava o md5 e acha o texto que ficou sem partes
+    documento(con, 1, 1, 2, 3, 4)
+    texto_antigo(con, 1, 1, "o texto velho do documento 1, de antes do OCR")
+    carga_do_mac(con, 1, 1)                 # 1 parte, do texto velho
+    texto_antigo(con, 1, 2, BOM)            # texto sem partes: a leitura de antes do passo
+    carga_do_mac(con, 1, 3)                 # partes sem texto gravado: md5 nulo
+    texto_antigo(con, 1, 4, BOM + " quatro")
+    carga_do_mac(con, 1, 4)
+    with db.escrever(con):                  # o texto do 1 muda e o passo refaz, o do 4 muda sem o passo
+        for seq, novo in ((1, EDITAL_E_TERMO), (4, BOM + " quatro, trocado")):
+            con.execute("UPDATE texto_do_documento_da_compra SET texto = %s, caracteres = %s WHERE chave_compra = %s AND sequencial_documento = %s",
+                        (novo, len(novo), chave(1), seq))
+    assert depois_do_texto_novo.rodar(pedir, chave(1), 1, EDITAL_E_TERMO) == {"passos": 1, "falhas": []}
+    antes = (linhas_das_partes(con, 1, 1), substituidas(con, 1, 1))
+
+    c = pedir("documentos_da_compra.contar", {})
+    assert {k: c[k] for k in ("textos", "textos_sem_partes", "partes_vigentes", "partes_vigentes_sem_md5", "documentos_com_partes",
+                              "documentos_com_partes_do_texto_gravado", "partes_substituidas")} == {
+        "textos": 3, "textos_sem_partes": 1, "partes_vigentes": 4, "partes_vigentes_sem_md5": 1, "documentos_com_partes": 3,
+        "documentos_com_partes_do_texto_gravado": 1, "partes_substituidas": 1}
+    assert (linhas_das_partes(con, 1, 1), substituidas(con, 1, 1)) == antes   # contar não muda nada
+
+
+def test_textos_sem_partes_lista_os_mesmos_textos_que_a_contagem_sem_nenhum_trecho(con, pedir):
+    documento(con, 1, 1, 2, 3)
+    texto_antigo(con, 1, 1, BOM)                 # tem parte vigente: fica fora
+    carga_do_mac(con, 1, 1)
+    texto_antigo(con, 1, 2, BOM + " dois")       # sem partes, sem método
+    texto_antigo(con, 1, 3, "x" * 40)            # sem partes, cortado no teto, lido por imagem
+    with db.escrever(con):
+        con.execute("UPDATE texto_do_documento_da_compra SET truncado = TRUE, metodo = 'tesseract_por_0_90_180_270' "
+                    "WHERE chave_compra = %s AND sequencial_documento = 3", (chave(1),))
+        con.execute("UPDATE compra_publicada_do_orgao SET orgao = 'PREFEITURA DE TESTE' WHERE chave_origem = %s", (chave(1),))
+        con.execute("UPDATE orgao_do_cliente SET nome = 'Prefeitura incluida' WHERE cnpj = %s", (CNPJ,))
+    antes = pedir("documentos_da_compra.contar", {})["textos_sem_partes"]
+    r = pedir("documentos_da_compra.textos_sem_partes", {})
+    assert r["total"] == r["devolvidos"] == len(r["textos"]) == antes == 2
+    dois, tres = r["textos"]
+    assert (dois["sequencial_documento"], dois["caracteres"], dois["leitura"], dois["truncado"]) == (2, len(BOM + " dois"), "desconhecida", False)
+    assert (tres["sequencial_documento"], tres["caracteres"], tres["leitura"], tres["truncado"], tres["metodo"]) == (
+        3, 40, "imagem", True, "tesseract_por_0_90_180_270")
+    assert {t["situacao_do_orgao"] for t in r["textos"]} == {"incluido"} and dois["cnpj_orgao"] == CNPJ and dois["orgao"] == "Prefeitura incluida"
+    assert "texto" not in dois and "xxxx" not in json.dumps(r) and "prazo de entrega" not in json.dumps(r)
+    # sem linha na lista de órgãos, o órgão é fora_da_lista
+    with db.escrever(con):
+        con.execute("UPDATE compra_publicada_do_orgao SET cnpj_orgao = '99999999999999' WHERE chave_origem = %s", (chave(1),))
+    assert {t["situacao_do_orgao"] for t in pedir("documentos_da_compra.textos_sem_partes", {})["textos"]} == {"fora_da_lista"}
+    for ruim in ({"limite": 1}, {"sql": "1; DROP TABLE texto_do_documento_da_compra"}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            pedir("documentos_da_compra.textos_sem_partes", ruim)
+
+
 def test_a_migracao_0028_da_as_partes_de_hoje_o_md5_do_texto_gravado_e_o_passo_nao_as_refaz(novo_banco_url, tmp_path):
     pasta = tmp_path / "migracoes"
     pasta.mkdir()
@@ -653,6 +727,39 @@ def test_o_zip_le_os_pdfs_de_dentro_sem_usar_o_nome_de_dentro_como_caminho(tmp_p
     assert not (tmp_path.parent / "fora.pdf").exists() and not list(tmp_path.rglob("*.pdf"))
 
 
+def test_o_ocr_para_quando_o_texto_chega_no_teto(tmp_path):
+    # 20/12/2026: a página que começa depois do teto do texto seria cortada antes de ir ao banco, e não vai mais ao OCR
+    pdf = tmp_path / "a.pdf"
+    pagina = len(BOM.strip())   # o tamanho de uma página que sai do OCR de mentira
+    # o escaneado inteiro: com o teto no fim da página 2, a página 3 em diante não é lida
+    escaneado = Programas([BOM] * 5)
+    lida = li.texto_do_pdf(pdf, tmp_path, escaneado, 100, nada, 2 * pagina + 1)
+    assert (lida.paginas, lida.paginas_com_ocr, lida.cortado, escaneado.leituras()) == (2, 2, True, 2)
+    assert lida.texto == BOM.strip() + "\f" + BOM.strip()
+    inteiro = Programas([BOM] * 5)   # com o teto de verdade, o mesmo PDF sai inteiro e sem corte
+    lida = li.texto_do_pdf(pdf, tmp_path, inteiro, 100, nada)
+    assert (lida.paginas, lida.paginas_com_ocr, lida.cortado, inteiro.leituras()) == (5, 5, False, 5)
+    # o PDF com texto: a página quase vazia 2 começa antes do teto e vai ao OCR, a 4 começa no teto e fica como o pdftotext a deu
+    misto = Programas([BOM] * 4, pdftotext=[BOM, "  ", BOM, "  "])
+    lida = li.texto_do_pdf(pdf, tmp_path, misto, 100, nada, 2 * len(BOM) + pagina + 3)
+    assert (lida.metodo, lida.paginas, lida.paginas_com_ocr, lida.cortado, misto.leituras()) == (
+        li.METODO_PDFTOTEXT_COM_OCR, 4, 1, True, 1)
+    assert lida.texto.split("\f") == [BOM, BOM.strip(), BOM, "  "]
+
+
+def test_o_zip_para_de_abrir_os_de_dentro_quando_o_texto_chega_no_teto(tmp_path):
+    pagina = len(BOM.strip())
+    corpo = io.BytesIO()
+    with zipfile.ZipFile(corpo, "w") as z:
+        for nome in ("a.pdf", "b.pdf", "c.pdf"):
+            z.writestr(nome, b"%PDF-1.4 escaneado")
+    # cada PDF de dentro tem 2 páginas escaneadas: o teto cabe o a.pdf inteiro e a primeira página do b.pdf, e o c.pdf nem abre
+    programas = Programas([BOM] * 2)
+    lida = li.texto_do_arquivo(corpo.getvalue(), tmp_path, programas, 100, nada, 3 * pagina + 2)
+    assert (lida.metodo, lida.paginas, lida.paginas_com_ocr, lida.cortado, programas.leituras()) == (li.METODO_ZIP, 3, 3, True, 3)
+    assert sum(c[0] == "pdfinfo" for c in programas.comandos) == 2 and lida.texto.split("\f") == [BOM.strip()] * 3
+
+
 @pytest.mark.parametrize("corpo", [b"GIF89a", b"\x89PNG\r\n\x1a\n", b"texto solto"])
 def test_formato_sem_leitor_na_nuvem(tmp_path, corpo):
     with pytest.raises(li.SemLeitor):
@@ -758,6 +865,22 @@ def test_a_rodada_le_a_fila_grava_o_texto_conclui_e_solta_a_trava(con, pedir):
         f = linha_da_fila(con, 1, seq)
         assert (f["situacao"], f["paginas"], f["paginas_com_ocr"], f["tentativas"]) == ("lido", 2, 2, 1)
     assert pedir("trava_do_leitor.pegar", {"nome": li.NOME_DA_TRAVA, "dono": "outro", "segundos": 60})["pegou"] is True
+
+
+def test_o_texto_cortado_na_leitura_de_imagem_chega_ao_banco_como_truncado(con, pedir, monkeypatch):
+    # o teto da leitura de imagem no fim da página 2 de um escaneado de 4 páginas: o OCR para ali e a linha do texto diz truncado
+    pagina = len(BOM.strip())
+    monkeypatch.setattr(li, "MAXIMO_DO_TEXTO", 2 * pagina + 1)
+    documento(con, 1, 1, situacao="escaneado")
+    programas = Programas([BOM] * 4)
+    r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=programas, dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["paginas"], r["paginas_com_ocr"], programas.leituras()) == (1, 2, 2, 2)
+    t = linha_do_texto(con, 1)
+    assert (t["truncado"], t["caracteres"], t["metodo"]) == (True, 2 * pagina + 1, li.METODO_OCR)
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["resultado"], f["paginas_com_ocr"]) == (
+        "lido", f"texto gravado, cortado no teto de {2 * pagina + 1} caracteres", 2)
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 1
 
 
 def test_o_ocr_ilegivel_nao_entra_e_o_404_vira_falha_que_volta_depois(con, pedir):
@@ -886,23 +1009,21 @@ LEITURA_TF = (TERRAFORM / "compras_leitura_de_imagem.tf").read_text(encoding="ut
 LEITOR_TF = (TERRAFORM / "compras_leitor.tf").read_text(encoding="utf-8")
 
 
-def test_o_relogio_dos_documentos_roda_depois_das_compras_e_dos_pagamentos():
-    bloco = LEITOR_TF.split('resource "aws_scheduler_schedule" "compras_leitor_documentos"')[1].split("\n}\n")[0]
-    assert 'jsonencode({ op = "compras.documentos" })' in bloco and "var.horario_leitor_documentos" in bloco
-    assert 'default     = "cron(30 5 * * ? *)"' in LEITOR_TF.split('variable "horario_leitor_documentos"')[1].split("\n}\n")[0]
-    assert "maximum_retry_attempts = 0" in bloco and 'schedule_expression_timezone = "America/Sao_Paulo"' in bloco
-    assert "var.leitor_compras_ligado" in bloco
+def test_o_relogio_dos_documentos_das_05_30_saiu_e_o_leitor_unico_das_00_30_o_substituiu():
+    # item 0.1.15 (20/12/2026): a função dos leitores perdeu o relógio, e o contêiner das 00:30 lê os arquivos antes da imagem
+    assert "compras_leitor_documentos" not in LEITOR_TF and "horario_leitor_documentos" not in LEITOR_TF
+    assert "contato.leitor_da_noite" in LEITURA_TF and 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF
 
 
 def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
     ligada = LEITURA_TF.split('variable "leitura_de_imagem_ligada"')[1].split("\n}\n")[0]
     assert "default     = true" in ligada
     agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert 'var.leitura_de_imagem_ligada ? "ENABLED" : "DISABLED"' in agenda and "maximum_retry_attempts = 0" in agenda
+    assert 'var.leitor_da_noite_ligado ? "ENABLED" : "DISABLED"' in agenda and "maximum_retry_attempts = 0" in agenda
     assert "aws_security_group.fontes.id" in agenda and "aws_ecs_cluster.carga.arn" in agenda
     assert 'var.leitura_de_imagem_ligada ? "1" : "0"' in LEITURA_TF
-    assert 'default     = "cron(30 6 * * ? *)"' in LEITURA_TF
-    assert '"python", "-m", "contato.leitura_de_imagem"' in LEITURA_TF
+    assert 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF
+    assert '"python", "-m", "contato.leitor_da_noite"' in LEITURA_TF
     # nada novo de rede, nada pago além do Fargate e do log, e o papel da tarefa só chama a função do banco
     for proibido in ('resource "aws_security_group"', "aws_nat_gateway", "aws_vpc_endpoint", 'resource "aws_ecr_repository"'):
         assert proibido not in LEITURA_TF
@@ -952,10 +1073,10 @@ def test_o_documento_escaneado_novo_faz_o_caminho_inteiro_ate_a_busca(con, pedir
     portal = PortalDeDocumentos()
     portal.lista(69, arquivo(1))
     portal.corpo(69, 1, corpo)
-    # 05:30: a função dos leitores lê a compra nova, a pdfminer acha o PDF escaneado e o banco o põe na fila
+    # 00:30, primeira etapa do leitor único da noite: a leitura dos arquivos lê a compra nova, a pdfminer acha o PDF escaneado e o banco o põe na fila
     r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
     assert r["por_situacao"] == {"escaneado": 1} and linha_da_fila(con, 69)["motivo"] == "escaneado"
-    # 06:30: a leitura de imagem baixa o mesmo arquivo, faz o OCR com o tesseract de verdade e grava o texto
+    # 00:30, última etapa da mesma rodada: a leitura de imagem baixa o mesmo arquivo, faz o OCR com o tesseract de verdade e grava o texto
     r = li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")
     assert (r["lidos"], r["parou_por"]) == (1, "fila_vazia")
     texto = linha_do_texto(con, 69)
@@ -1064,12 +1185,12 @@ def test_o_doc_e_o_rar_de_verdade_saem_da_fila_lidos_em_vez_de_sem_leitor(con, p
     portal.corpo(27, 1, _real(CNPJ, 2026, 27, 1).read_bytes())
     portal.lista(43, arquivo(1))
     portal.corpo(43, 1, RAR_43.read_bytes())
-    # 05:30: a função dos leitores (a pdfminer) não lê nenhum dos dois (as duas compras ficam nao_lido), e o banco põe os dois
+    # 00:30, primeira etapa do leitor único da noite: a leitura dos arquivos (a pdfminer) não lê nenhum dos dois (as duas compras ficam nao_lido), e o banco põe os dois
     # arquivos na fila do contêiner com o motivo formato_nao_lido
     r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
     assert r["por_situacao"] == {"nao_lido": 2}
     assert linha_da_fila(con, 27)["motivo"] == linha_da_fila(con, 43)["motivo"] == "formato_nao_lido"
-    # 06:30: o contêiner lê o .doc pelo catdoc e o .rar pelo bsdtar, e os dois saem lidos, onde antes saíam sem_leitor
+    # 00:30, última etapa da mesma rodada: o contêiner lê o .doc pelo catdoc e o .rar pelo bsdtar, e os dois saem lidos, onde antes saíam sem_leitor
     r = li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")
     assert (r["lidos"], r["sem_leitor"], r["paginas_com_ocr"], r["parou_por"]) == (2, 0, 0, "fila_vazia")
     assert (linha_do_texto(con, 27)["metodo"], linha_do_texto(con, 43)["metodo"]) == (li.METODO_DOC, li.METODO_ZIP)

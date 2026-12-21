@@ -57,6 +57,7 @@ a esfera são dados das tabelas.
 from __future__ import annotations
 
 import math
+import time
 import re
 import unicodedata
 import zlib
@@ -251,7 +252,8 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
     linhas = con.execute(
         "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
-        "c.origem, c.municipio, c.uf, e.esfera, e.esferas, coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
+        "c.origem, c.municipio, c.uf, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
+        "coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
         "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
         "      WHERE EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = d.chave_compra "
@@ -259,10 +261,10 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
         "      GROUP BY d.chave_compra) e ON e.chave_compra = c.chave_origem "
         "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao ORDER BY c.chave_origem").fetchall()
     compras = [dict(linha) for linha in linhas]
-    objetos = [c["objeto"] or "" for c in compras]
-    for compra, conjunto, formas_do_objeto in zip(compras, palavras(con, objetos), formas(con, objetos), strict=True):
-        compra["palavras"] = conjunto
-        compra["formas"] = formas_do_objeto
+    for compra in compras:
+        # as palavras e as formas vêm guardadas na compra (migração 0034), com o mesmo corte de palavras() e formas()
+        compra["palavras"] = frozenset(p for p in compra.pop("palavras_do_objeto") if _palavra_que_conta(p))
+        compra["formas"] = frozenset(p for p in compra.pop("formas_do_objeto") if _palavra_que_conta(p))
         compra["esfera"] = compra["esfera"] if compra.pop("esferas") == 1 else None
         compra["de_contagem"] = bool(compra.pop("na_lista")) and compra["esfera"] == ESFERA_DE_CONTAGEM
     return compras
@@ -366,11 +368,29 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
     return compras_da_resposta, novas_partes, repetidas, ficaram
 
 
+def _paginas_que_podem_sair(paginas: list[tuple[dict[str, Any], int, str]], limite: int) -> list[tuple[dict[str, Any], int, str]]:
+    """Só as páginas das compras que ainda podem entrar nos `limite` trechos. A ordem final põe primeiro a nota da compra e a chave da
+    compra, e só depois a nota da página: quando as compras que vêm antes já somam `limite` páginas, as das compras seguintes nunca saem,
+    e o banco não precisa tirar as palavras delas (a conta que custava até 90% da leitura das partes). A compra que completa o limite
+    entra inteira, porque a nota da página decide quais das suas páginas ficam."""
+    por_compra: dict[tuple[float, str], list[tuple[dict[str, Any], int, str]]] = {}
+    for item in paginas:
+        compra = item[0]["compra"]
+        por_compra.setdefault((-round(compra["semelhanca"], CASAS), compra["chave_compra"]), []).append(item)
+    ficam: list[tuple[dict[str, Any], int, str]] = []
+    for chave in sorted(por_compra):
+        ficam.extend(por_compra[chave])
+        if len(ficam) >= limite:
+            break
+    return ficam
+
+
 def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozenset[str], peso: Callable[[str], float],
              limite: int) -> list[dict[str, Any]]:
     """Cada página das partes escolhidas vira um trecho, com a origem de cada repetição. Roda depois das duas escolhas, para a parte de
     Contagem já ter as repetições achadas no material de outra esfera."""
     paginas = [(parte, indice, texto) for parte in novas_partes for indice, texto in enumerate(paginas_do_texto(parte["texto"])) if texto.strip()]
+    paginas = _paginas_que_podem_sair(paginas, limite)
     trechos = []
     for (parte, indice, texto), conjunto in zip(paginas, palavras(con, [t for _, _, t in paginas]), strict=True):
         compra = parte["compra"]
@@ -395,6 +415,7 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS) -> dict[str, Any]:
     """Os trechos das compras de Contagem mais parecidas com o objeto, do tipo de documento que vai ser escrito, e o sinal de quando
     Contagem não tem compra parecida. O material de outra esfera sai separado, com o aviso."""
+    inicio = time.perf_counter()
     if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
         raise EntradaInvalida("usuario fora do cadastro")
     if tipo not in TIPOS_DA_REDACAO:
@@ -407,10 +428,12 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     pedido = palavras_do_pedido(con, objeto)
     if not pedido:
         raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
+    formas_do_objeto = formas_do_pedido(con, objeto)
+    t_montagem = time.perf_counter()
     compras = compras_da_base(con)
     de_contagem = [c for c in compras if c["de_contagem"]]
     peso, medida = peso_do_pedido(con, pedido, de_contagem)
-    formas_do_objeto = formas_do_pedido(con, objeto)
+    t_consulta = time.perf_counter()
     for compra in compras:
         compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
                                          formas_do_outro=compra["formas"])
@@ -418,12 +441,15 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     de_contagem.sort(key=ordem)
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)
     parecidas = [c for c in de_contagem if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
+    t_nota = time.perf_counter()
     outras_parecidas = _com_parte_segura_do_tipo(con, [c for c in de_outra if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA], tipo)
     compras_da_resposta, partes, repetidas, vistas = _escolher(con, parecidas, tipo, [])
     outras_da_resposta, partes_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, vistas)
     trechos = _trechos(con, partes, pedido, peso, limite)
     trechos_de_outra = _trechos(con, partes_de_outra, pedido, peso, limite)
     mais = de_contagem[0] if de_contagem else None
+    fim = time.perf_counter()
+    ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {
         "tipo": tipo, "objeto": objeto,
         "sinal": {"contagem_tem_compra_parecida": bool(parecidas),
@@ -438,5 +464,8 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
         "outra_esfera": {"aviso": AVISO_DE_OUTRA_ESFERA, "compras_parecidas": outras_da_resposta, "trechos": trechos_de_outra},
         "repetidos": {"partes_juntadas": repetidas + repetidas_de_outra,
                       "compras_juntadas": sum(len(c["mesmo_texto_em"]) for c in compras_da_resposta + outras_da_resposta)},
+        # o tempo de cada etapa dentro da função, em milissegundos, para a medida no ar não depender do relógio de quem chama
+        "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": ms(t_montagem, t_consulta),
+                      "nota_de_parecenca": ms(t_consulta, t_nota), "leitura_das_partes": ms(t_nota, fim), "total": ms(inicio, fim)},
     }
 

@@ -12,7 +12,7 @@ import pytest
 
 from carga_mapa import laco
 from carga_mapa import publicacao as leitor
-from contato import classificacao_do_contrato, config, db, marca, prorrogacao, publicacao, situacao
+from contato import classificacao_do_contrato, config, criterio_da_classificacao as criterio, db, marca, prorrogacao, publicacao, situacao
 from contato.lambdas import banco
 from tests.test_banco_restrito_carga import url_carga  # noqa: F401 - fixture do pytest
 from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest
@@ -294,7 +294,7 @@ def test_contar_soma_os_orgaos_por_produto_tipo_de_orgao_e_situacao(con):
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["contrato_vencido"] == 2
     assert por_par[("ouvidoria", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 1
     assert por_par[("atendimento", "prefeitura")]["por_situacao"]["nao_lido_ainda"] == 3
-    assert resposta["periodo_lido_inteiro"] is False and len(resposta["fontes"]) == 7
+    assert resposta["periodo_lido_inteiro"] is False and len(resposta["fontes"]) == 9
     assert resposta["orgaos_que_assinam_pela_prefeitura"] == {"fundo_saude": 1, "outro": 1}  # o fundo e a secretaria
 
 
@@ -458,7 +458,7 @@ def linha_do_orgao(resposta: dict, orgao: int) -> dict:
 def test_o_aviso_de_cada_modalidade_do_leitor_de_hora_em_hora_conta_e_o_suspenso_fica_de_fora(con):
     """Um aviso aberto de cada uma das cinco modalidades, um órgão por modalidade, e um aviso suspenso na Câmara de C. O
     aviso passa pelo mesmo caminho da nuvem: o item do Portal vira linha no leitor e a linha é gravada com a marca."""
-    orgaos = dict(zip(laco.MODALIDADES_OUTRAS, (1, 2, 11, 12, 21)))  # as modalidades 6, 7, 4, 5 e 9
+    orgaos = dict(zip(laco.MODALIDADES_OUTRAS[:5], (1, 2, 11, 12, 21)))  # as modalidades 6, 7, 4, 5 e 9, sem as duas da venda fora
     avisos = [aviso_do_portal(orgao, modalidade, modalidade) for modalidade, orgao in orgaos.items()]
     avisos.append(aviso_do_portal(22, 5, 5, codigo=4, nome="Suspensa"))  # concorrência presencial suspensa, como a de Itajaí
     gravar_lido(con, [leitor.linha(aviso, "dataPublicacaoPncp") for aviso in avisos])
@@ -476,6 +476,27 @@ def test_o_aviso_de_cada_modalidade_do_leitor_de_hora_em_hora_conta_e_o_suspenso
                for item in situacao.contar(con, agora=AGORA, pares=PARES)["por_produto_e_tipo_de_orgao"]}
     assert por_par[("ouvidoria", "prefeitura")][situacao.COMPRANDO_AGORA] == 3  # os órgãos 1, 11 e 21
     assert por_par[("ouvidoria", "camara")][situacao.COMPRANDO_AGORA] == 2      # os órgãos 2 e 12, sem a Câmara de C
+
+
+def test_o_credenciamento_e_o_concurso_ficam_fora_da_venda_e_a_modalidade_vizinha_continua_valendo(con):
+    """Item 0.1.16 (Decisão 37): o leitor de hora em hora grava as compras por credenciamento (12) e por concurso (3), e
+    nenhuma das duas vira comprando_agora nem aparece na evidência, mesmo com a marca de produto e a proposta aberta."""
+    assert situacao.COMPRANDO_AGORA == "comprando_agora" and (12, 3) == criterio.MODALIDADES_FORA_DA_VENDA
+    orgaos = {12: 1, 3: 2, 6: 11, 9: 12}  # credenciamento, concurso, pregão eletrônico e inexigibilidade
+    gravar_lido(con, [leitor.linha(aviso_do_portal(orgao, modalidade, modalidade), "dataPublicacaoPncp")
+                      for modalidade, orgao in orgaos.items()])
+    resposta = consultar(con, produto="ouvidoria")
+    assert situacoes(resposta) == {(1, "ouvidoria"): "nao_lido_ainda", (2, "ouvidoria"): "nao_lido_ainda",
+                                   (11, "ouvidoria"): situacao.COMPRANDO_AGORA, (12, "ouvidoria"): situacao.COMPRANDO_AGORA,
+                                   (21, "ouvidoria"): "nao_lido_ainda", (22, "ouvidoria"): "nao_lido_ainda"}
+    for orgao in (1, 2):
+        linha = linha_do_orgao(resposta, orgao)
+        assert linha["evidencia"] == [] and linha["evidencias"] == 0 and linha["so_compra_que_ja_fechou"] is False
+    por_par = {(item["produto"], item["tipo_de_orgao"]): item["por_situacao"]
+               for item in situacao.contar(con, agora=AGORA, pares=PARES)["por_produto_e_tipo_de_orgao"]}
+    assert por_par[("ouvidoria", "prefeitura")][situacao.COMPRANDO_AGORA] == 1  # só o órgão 11
+    assert por_par[("ouvidoria", "camara")][situacao.COMPRANDO_AGORA] == 1      # só o órgão 12
+    assert [lista for lista, _ in situacao.LISTAS_DO_LEITOR_DE_HORA_EM_HORA][-2:] == ["compra/12", "compra/3"]
 
 
 @pytest.mark.parametrize("modalidade, codigo, nome", [
