@@ -1,6 +1,6 @@
 """Ordem do Ramon (21/12/2026): "As secretarias já vão cadastradas aqui. Na implantação a gente só muda coisas pontuais que forem necessárias,
 como as do checklist." Cada nome de secretaria, de órgão ou de fundo que os contratos de Contagem trazem e que tem fonte pública clara fica
-ligado à secretaria certa (cadastro_do_piloto_de_compras.json e migração 0038), e o que não tem fonte clara fica só para o setor central.
+ligado à secretaria certa (cadastro_do_piloto_de_compras.json e migração 0036), e o que não tem fonte clara fica só para o setor central.
 Banco de teste com dados inventados: um contrato por nome lido (os nomes são os da cópia local de 18/12/2026) e usuários de secretaria."""
 import json
 
@@ -12,7 +12,7 @@ from contato.lambdas import compras_banco
 
 ORGAO = "00000000000191"
 AGORA = "2026-12-21T10:00:00-03:00"
-MIGRACAO = db.PASTA_MIGRACOES.parent / "migracoes_compras" / "0038_secretarias_e_fundos_de_contagem.sql"
+MIGRACAO = db.PASTA_MIGRACOES.parent / "migracoes_compras" / "0036_secretarias_e_fundos_de_contagem.sql"
 
 # nome que o contrato traz -> secretaria dona. Só entra o que tem fonte (portal.contagem.mg.gov.br/portal/secretarias e LC 380/2025).
 LIGADOS = {

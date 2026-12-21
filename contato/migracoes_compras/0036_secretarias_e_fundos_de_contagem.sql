@@ -1,7 +1,6 @@
 -- Migração do banco do piloto de compras de Contagem (20/12/2026, estendida em 21/12/2026): cada nome de secretaria, de órgão ou de fundo
 -- que os contratos e as compras de Contagem trazem passa a ser ligado à secretaria certa, quando há fonte pública clara.
--- NÚMERO PROVISÓRIO: 0038. As 0035, 0036 e 0037 estão reservadas por PRs abertos, então a checagem de numeração acusa o salto, e isso é
--- esperado. Quem entrar depois renumera na junta. Nada no conteúdo depende do número.
+-- Número: o próximo livre da main (a 0035 é a dos itens do pedido). Não há reserva antecipada de número, e a pasta fica contínua de 1 a 36.
 -- Decisão 54 do Ramon, 20/12/2026: "Decisão 54, sim." (Fundo Municipal de Saúde na Saúde e Fundo Municipal de Educação na Educação).
 -- Ordem do Ramon, 21/12/2026: "As secretarias já vão cadastradas aqui. Na implantação a gente só muda coisas pontuais que forem necessárias,
 -- como as do checklist."
@@ -10,7 +9,10 @@
 -- O que esta migração faz, sem apagar nada e sem repetir apelido (rodar de novo não muda nada):
 --  1. cadastra as duas unidades da estrutura oficial que faltavam: a Chefia de Gabinete e o IPREVICON (indireta);
 --  2. acrescenta apelidos: os dois fundos da Decisão 54 e, para os outros nomes, só os que têm fonte pública clara (o portal da prefeitura,
---     portal.contagem.mg.gov.br/portal/secretarias, onde cada secretaria lista o fundo que gere, e a Lei Complementar 380/2025). Os nomes
+--     portal.contagem.mg.gov.br/portal/secretarias, e a Lei Complementar 380/2025). A fonte de cada fundo é o que a página mostra: Cultura
+--     (FMIC e FUMPAC) e Obras (Saneamento) o citam na competência, a Habitação só diz "monitorar os recursos" do FUMHIS, e a Controladoria só
+--     traz o Fundo Municipal de Controle Interno como item de menu, sem texto de competência (as duas ligações ficam, e viram linha do
+--     checklist de implantação para a prefeitura confirmar). Os nomes
 --     sem fonte clara (Unidade Única, a Prefeitura inteira, o fundo da assistência social e outros) NÃO entram, e ficam só para o setor central.
 -- A lista das ligações, com a fonte de cada uma, está em docs/mudancas/decisao-54-fundos-nas-secretarias.md. contato/dados/cadastro_do_piloto_de_compras.json
 -- leva os mesmos apelidos, porque semear_cadastro regrava a coluna inteira a partir dele e desfaria esta migração se o arquivo não os tivesse.

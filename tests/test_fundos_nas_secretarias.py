@@ -1,6 +1,6 @@
 """Decisão 54 do Ramon (20/12/2026, "Decisão 54, sim."): os contratos do Fundo Municipal de Saúde são da Secretaria de Saúde e os do
 Fundo Municipal de Educação são da Secretaria de Educação. O cadastro liga o nome que o contrato traz a uma secretaria pelo nome ou
-pelo apelido (secretaria.apelidos), e a migração 0038 e o arquivo do cadastro acrescentam os apelidos dos dois fundos.
+pelo apelido (secretaria.apelidos), e a migração 0036 e o arquivo do cadastro acrescentam os apelidos dos dois fundos.
 Banco de teste com dados inventados e três papéis de secretaria, mais o setor central."""
 import json
 
@@ -10,7 +10,7 @@ from contato.lambdas import compras_banco
 
 ORGAO = "00000000000191"
 AGORA = "2026-12-20T10:00:00-03:00"
-MIGRACAO = db.PASTA_MIGRACOES.parent / "migracoes_compras" / "0038_secretarias_e_fundos_de_contagem.sql"
+MIGRACAO = db.PASTA_MIGRACOES.parent / "migracoes_compras" / "0036_secretarias_e_fundos_de_contagem.sql"
 
 # Os nomes que os contratos trazem, do jeito que estão nos dados (espaços triplos e acento solto incluídos).
 FMS = "FMS   FUNDO MUNICIPAL DE SAÚDE"
@@ -81,7 +81,7 @@ def test_com_o_cadastro_do_arquivo_a_saude_e_a_educacao_veem_os_seus_fundos(novo
         con.close()
 
 
-def test_a_migracao_0038_liga_os_dois_fundos_num_banco_que_ja_tinha_o_cadastro_antigo(novo_banco_url):
+def test_a_migracao_0036_liga_os_dois_fundos_num_banco_que_ja_tinha_o_cadastro_antigo(novo_banco_url):
     antigo = acesso.carregar_cadastro()
     for s in antigo["secretarias"]:
         if s["slug"] in ("saude", "educacao"):
