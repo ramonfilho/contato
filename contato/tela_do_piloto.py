@@ -644,7 +644,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             erro = erro or "Cada linha precisa do texto do que você quer e de uma quantidade maior que zero."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade,
                        "item": campos.get(f"i_{n}", ""), "busca": " ".join(campos.get(f"b_{n}", "").split())[:500],
-                       "aplicada": " ".join(campos.get(f"a_{n}", "").split())[:500]})
+                       "aplicada": " ".join(campos.get(f"a_{n}", "").split())[:500],
+                       "sugerido": campos.get(f"s_{n}", "").strip()[:40]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
@@ -678,6 +679,9 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             escolhido = l["item"] if l["item"] in chaves and l["busca"] == l["aplicada"] else (chaves[0] if chaves else "")
             l["encaixe"] = {**e, "opcoes": opcoes, "escolhido": escolhido}
             l["aplicada"] = l["busca"]
+            if not l["busca"]:
+                # o item que o sistema pré-selecionou para o texto dela, e quem sugeriu: a troca grava os dois quando ela escolhe outro
+                l["sugerido"] = f"{chaves[0]}:{e.get('escolha', 'busca')}" if chaves else ""
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, encaixado=True,
                                                    erro=pendente))
     itens = []
@@ -686,7 +690,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         if not casou:
             return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores,
                                                        erro="Falta o item do catálogo em uma das linhas. Encaixe o pedido de novo."))
-        itens.append({"tipo": casou.group(1), "codigo": int(casou.group(2)), "quantidade": str(l["quantidade"]), "texto": l["texto"]})
+        itens.append({"tipo": casou.group(1), "codigo": int(casou.group(2)), "quantidade": str(l["quantidade"]), "texto": l["texto"],
+                      "sugerido": l["sugerido"], "busca": l["aplicada"]})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens)
     if retorno.get("aberto") is True:
         return _redireciona(base, "/processos?aberto=1")

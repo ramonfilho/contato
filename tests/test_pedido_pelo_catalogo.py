@@ -3,6 +3,8 @@ encaixa o texto num item do catálogo federal e mostra o código e a descrição
 processo na etapa do pedido e aparece em /processos. O texto que ela escreveu fica gravado junto do item, mesmo depois da troca. Quem vê o quê é a regra de
 acesso por linha do Postgres. Usuários, senhas e itens são fictícios (o catálogo de teste tem poucas linhas)."""
 import base64
+import re
+import threading
 import time
 from urllib.parse import urlencode
 
@@ -160,7 +162,7 @@ def test_a_busca_digitada_sem_atualizar_itens_volta_na_pagina_com_o_item_dela_e_
     # ela escreve "caneta azul" em Trocar por outro item e clica direto em Abrir pedido, com o papel ainda escolhido na lista
     r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "caneta azul"})
     assert r["statusCode"] == 200 and "ainda não tinha sido aplicada" in r["body"]
-    assert '<option value="material:1003" selected>' in r["body"] and 'name="b_1" type="text" maxlength="500" value="caneta azul"' in r["body"]
+    assert 'name="i_1" value="material:1003" checked>' in r["body"] and 'name="b_1" type="text" maxlength="500" value="caneta azul"' in r["body"]
     assert 'name="a_1" value="caneta azul"' in r["body"] and con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
     # o item escolhido também aparece entre os resultados da busca nova: mesmo assim a página volta, porque a busca não foi aplicada
     r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "papel"}, a_1="caneta azul")
@@ -259,3 +261,120 @@ def test_o_encaixe_em_texto_livre_responde_em_menos_de_1_segundo_com_50_mil_iten
         pagina = encaixa(fonte, saude, [(texto, "1")])
         assert pagina["statusCode"] == 200 and time.perf_counter() - t0 < 1.0, texto
     conexao.close()
+
+
+# A escolha do sistema só chega pré-selecionada (pedido do Ramon de 21/12/2026): os candidatos ficam todos na tela, cada um a um clique, e
+# a troca fica guardada em troca_no_encaixe. O modelo é simulado: a escolha é uma função do teste no lugar de escolha_ligada.
+
+def _radios(pagina, n=1):
+    """As opções da linha n na página, na ordem, e a que veio marcada."""
+    opcoes = re.findall(rf'<input type="radio" id="i_{n}_\d+" name="i_{n}" value="([^"]+)"( checked)?>', pagina)
+    return [valor for valor, _ in opcoes], [valor for valor, marcado in opcoes if marcado]
+
+
+def _sugerido(pagina, n=1):
+    return re.search(rf'name="s_{n}" value="([^"]*)"', pagina).group(1)
+
+
+def _trocas(con):
+    return con.execute("SELECT processo_id, usuario_id, texto, busca, sugerido_tipo, sugerido_codigo, sugerido_por, escolhido_tipo, "
+                       "escolhido_codigo, feita_em FROM troca_no_encaixe ORDER BY id").fetchall()
+
+
+def test_a_escolha_do_modelo_vem_so_pre_selecionada_e_o_servidor_troca_com_um_clique(fonte, con, monkeypatch):
+    saude = sessao_de(fonte, "saude")
+    sem_modelo, _ = _radios(encaixa(fonte, saude, [("papel", "5")])["body"])
+    assert len(sem_modelo) >= 2   # o caso só serve com mais de um candidato
+    # o modelo simulado escolhe o último candidato da lista que recebe
+    monkeypatch.setattr(encaixe_no_catalogo, "escolha_ligada", lambda: (lambda texto, lista: len(lista) - 1))
+    pagina = encaixa(fonte, saude, [("papel", "5")])["body"]
+    opcoes, marcadas = _radios(pagina)
+    assert sorted(opcoes) == sorted(sem_modelo) and marcadas == [sem_modelo[-1]]   # todos na tela, o do modelo só marcado
+    assert _sugerido(pagina) == sem_modelo[-1] + ":modelo"
+    outro = next(o for o in opcoes if o != marcadas[0])
+    # ela fica com o sugerido: o pedido abre e nenhuma troca é gravada
+    assert abre(fonte, saude, [("papel", "5")], escolhas={1: marcadas[0]}, s_1=_sugerido(pagina))["statusCode"] == 303
+    assert _trocas(con) == []
+    # um clique em outro candidato: o pedido abre com ele e a troca fica guardada com o texto, o sugerido, o escolhido, quem e quando
+    assert abre(fonte, saude, [("papel", "5")], escolhas={1: outro}, s_1=_sugerido(pagina))["statusCode"] == 303
+    ultimo = con.execute("SELECT max(id) AS id FROM processo").fetchone()["id"]
+    assert con.execute("SELECT tipo || ':' || codigo AS k FROM item_do_pedido WHERE processo_id = %s", (ultimo,)).fetchone()["k"] == outro
+    quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    [troca] = _trocas(con)
+    assert (troca["processo_id"], troca["usuario_id"], troca["texto"], troca["busca"]) == (ultimo, quem, "papel", None)
+    assert f'{troca["sugerido_tipo"]}:{troca["sugerido_codigo"]}' == marcadas[0] and troca["sugerido_por"] == "modelo"
+    assert f'{troca["escolhido_tipo"]}:{troca["escolhido_codigo"]}' == outro and troca["feita_em"][:4] == db.agora_iso()[:4]
+
+
+def test_com_o_modelo_lento_a_tela_volta_a_busca_em_1_5_s_e_continua_a_um_clique(fonte, con, monkeypatch):
+    saude = sessao_de(fonte, "saude")
+    sem_modelo, marcadas_sem = _radios(encaixa(fonte, saude, [("papel", "5")])["body"])
+    solta = threading.Event()
+
+    def lento(texto, lista):
+        solta.wait(10)
+        return len(lista) - 1
+
+    monkeypatch.setattr(encaixe_no_catalogo, "escolha_ligada", lambda: lento)
+    try:
+        t0 = time.perf_counter()
+        pagina = encaixa(fonte, saude, [("papel", "5")])["body"]
+        gasto = time.perf_counter() - t0
+    finally:
+        solta.set()
+    assert encaixe_no_catalogo.LIMITE_DO_MODELO_S <= gasto < encaixe_no_catalogo.LIMITE_DO_MODELO_S + 0.5
+    opcoes, marcadas = _radios(pagina)
+    assert opcoes == sem_modelo and marcadas == marcadas_sem == [sem_modelo[0]]   # a ordem e o marcado da busca atual
+    assert _sugerido(pagina) == sem_modelo[0] + ":busca"
+    assert abre(fonte, saude, [("papel", "5")], escolhas={1: sem_modelo[1]}, s_1=_sugerido(pagina))["statusCode"] == 303
+    [troca] = _trocas(con)
+    assert troca["sugerido_por"] == "busca" and f'{troca["escolhido_tipo"]}:{troca["escolhido_codigo"]}' == sem_modelo[1]
+
+
+def test_a_troca_pela_busca_digitada_guarda_a_busca_e_o_sugerido_do_texto(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    pagina = encaixa(fonte, saude, [("papel", "2")])["body"]
+    sugerido = _sugerido(pagina)
+    assert sugerido.endswith(":busca")
+    # ela escreve "caneta azul" em Trocar por outro item e atualiza: o sugerido do texto dela continua na página
+    nova = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "encaixar", "t_1": "papel", "n_1": "2", "b_1": "caneta azul",
+                                             "s_1": sugerido}, sessao=saude)["body"]
+    assert _sugerido(nova) == sugerido
+    assert abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1003"}, buscas={1: "caneta azul"}, a_1="caneta azul",
+                s_1=_sugerido(nova))["statusCode"] == 303
+    [troca] = _trocas(con)
+    assert (troca["texto"], troca["busca"], troca["escolhido_codigo"]) == ("papel", "caneta azul", 1003)
+    assert f'{troca["sugerido_tipo"]}:{troca["sugerido_codigo"]}:{troca["sugerido_por"]}' == sugerido
+
+
+@pytest.mark.parametrize("sugerido,busca,grava", [
+    ("material:1001:busca", "", False),          # ficou com o sugerido
+    ("material:1002:modelo", "", True),          # trocou
+    ("", "", False),                             # nada sugerido e nada buscado: não há troca a guardar
+    ("", "sulfite", True),                       # nada sugerido para o texto e ela achou pela busca
+    ("material:abc:modelo", "", False),          # sugerido fora do formato vale como sem sugestão
+    ("material:1002:outro", "", False),
+    (123, "", False),
+])
+def test_abrir_pedido_so_grava_troca_quando_o_escolhido_e_outro(con, sugerido, busca, grava):
+    quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    item = {"tipo": "material", "codigo": 1001, "quantidade": 2, "texto": "papel", "sugerido": sugerido, "busca": busca}
+    novo = processo_da_compra.abrir_pedido(con, quem, secretaria="saude", itens=[item])
+    assert novo["trocas"] == int(grava) and len(_trocas(con)) == int(grava)
+    if grava:
+        assert _trocas(con)[0]["usuario_id"] == quem and _trocas(con)[0]["escolhido_codigo"] == 1001
+
+
+def test_a_troca_so_e_gravada_pelo_proprio_usuario_e_so_e_vista_por_quem_ve_o_processo(con):
+    saude = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    educacao = acesso.autenticar(con, "educacao@teste.invalid", CHAVES["educacao"]).id
+    item = {"tipo": "material", "codigo": 1001, "quantidade": 2, "texto": "papel", "sugerido": "material:1002:modelo", "busca": ""}
+    novo = processo_da_compra.abrir_pedido(con, saude, secretaria="saude", itens=[item])
+    with acesso.visao_do_usuario(con, educacao) as v:
+        assert v.execute("SELECT count(*) AS n FROM troca_no_encaixe").fetchone()["n"] == 0
+    with acesso.visao_do_usuario(con, saude) as v:
+        assert v.execute("SELECT count(*) AS n FROM troca_no_encaixe").fetchone()["n"] == 1
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with acesso.acao_do_usuario(con, saude) as a:   # gravar em nome de outro usuário é recusado pelo Postgres
+            a.execute("INSERT INTO troca_no_encaixe (processo_id, usuario_id, texto, escolhido_tipo, escolhido_codigo, feita_em) "
+                      "VALUES (%s, %s, 'x', 'material', 1001, '2026-12-21')", (novo["id"], educacao))

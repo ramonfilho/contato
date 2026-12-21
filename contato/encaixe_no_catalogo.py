@@ -22,9 +22,10 @@ Processamento:
    vão ao Haiku pelo gateway (contato/modelo.py, tarefa escolher_no_catalogo), as linhas em paralelo, e o número que ele devolve vira o
    item. Passou de LIMITE_DO_MODELO_S (1,5 s), deu erro ou veio número fora da lista, fica a ordem da busca. Os testes nunca chamam o
    modelo: passam uma escolha simulada.
-Saída: o item encaixado (código, tipo, descrição), até quatro alternativas e as palavras usadas. Com confiança alta, as alternativas são
-duas variações do mesmo item (outra cor, outro tamanho) e dois itens de nome diferente. Com confiança baixa, são quatro itens de nomes
-diferentes. Texto só de dígitos é o código do item. Texto sem item possível devolve item vazio. Item inativo nunca é encaixado.
+Saída: o item pré-selecionado (código, tipo, descrição), até nove alternativas e as palavras usadas. O item e as alternativas são os
+mesmos 10 candidatos que o modelo recebe, e a tela mostra todos, com o modelo ligado ou não. Com confiança alta, as alternativas começam
+por duas variações do mesmo item (outra cor, outro tamanho) e seguem com itens de nome diferente. Com confiança baixa, os nomes
+diferentes vêm primeiro. Texto só de dígitos é o código do item. Texto sem item possível devolve item vazio. Item inativo nunca é encaixado.
 Tempo: uma consulta para as raízes das palavras e de uma a três buscas no índice do catálogo por texto (medido na PR com os 350.539 itens:
 mediana entre 8 e 14 ms por texto conforme a carga da máquina, máximo de 64 ms, e a página do pedido com cinco linhas em uns
 90 ms). O gabarito de 57 textos está em tests/encaixe_gabarito_apoio.py, e analises/gabarito_do_encaixe_no_catalogo.py mede o
@@ -41,7 +42,6 @@ from typing import Any, Callable
 from contato import catalogo_federal, db
 
 LIMITE_DE_PALAVRAS = 8
-ALTERNATIVAS = 4
 VARIACOES_COM_CONFIANCA_ALTA = 2
 LINHAS_POR_BUSCA = 20
 LINHAS_POR_NOME = 3
@@ -52,6 +52,9 @@ PESO_NO_NOME = 0.5
 PESO_NO_COMECO_DO_NOME = 1.5
 PESO_DE_SERVICO = 2.0
 CANDIDATOS_PARA_O_MODELO = 10
+# A tela mostra os mesmos 10 candidatos que o modelo recebe (o pré-selecionado e 9 alternativas), com o modelo ligado ou não: a escolha
+# dele só pré-seleciona, e o servidor troca com um clique (decisão do dono, 21/12/2026).
+ALTERNATIVAS = CANDIDATOS_PARA_O_MODELO - 1
 LIMITE_DO_MODELO_S = 1.5
 SINONIMOS_POR_PEDIDO = 3
 CHAVE_DO_MODELO = "ENCAIXE_ESCOLHA_PELO_MODELO"  # "1" liga. Desligada até o sim do dono, porque a chamada é paga
@@ -256,9 +259,15 @@ def _candidatos(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str
     return ordem, confianca_alta, palavras
 
 
-def candidatos(con: db.Conexao, texto: str, quantos: int = CANDIDATOS_PARA_O_MODELO) -> list[dict]:
-    """Os primeiros candidatos do texto na ordem do encaixe (os que a escolha pelo modelo recebe), cada um com tipo, código e descrição."""
-    return [_enxuto(l) for l in _candidatos(con, texto)[0][:quantos]]
+def _lista_da_tela(ordem: list[dict], confianca_alta: bool) -> list[dict]:
+    """Os candidatos da linha, na ordem da tela: o primeiro da busca e as alternativas. É a lista que o modelo recebe e a que a tela mostra."""
+    return [ordem[0], *_alternativas(ordem, confianca_alta)] if ordem else []
+
+
+def candidatos(con: db.Conexao, texto: str) -> list[dict]:
+    """Os candidatos do texto na ordem da tela (os mesmos que a escolha pelo modelo recebe), cada um com tipo, código e descrição."""
+    ordem, confianca_alta, _ = _candidatos(con, texto)
+    return [_enxuto(l) for l in _lista_da_tela(ordem, confianca_alta)]
 
 
 Escolha = Callable[[str, list[dict]], "int | None"]
@@ -279,25 +288,22 @@ def encaixar_varios(con: db.Conexao, textos: list[str], escolher: Escolha | None
             preparados.append(_por_codigo(con, texto, texto.strip()))
             continue
         ordem, confianca_alta, palavras = _candidatos(con, texto)
-        preparados.append((texto, ordem, confianca_alta, palavras))
-    pendentes = {i: (p[0], [_enxuto(l) for l in p[1][:CANDIDATOS_PARA_O_MODELO]]) for i, p in enumerate(preparados)
-                 if isinstance(p, tuple) and len(p[1]) > 1}
+        preparados.append((texto, [_enxuto(l) for l in _lista_da_tela(ordem, confianca_alta)], confianca_alta, palavras))
+    pendentes = {i: (p[0], p[1]) for i, p in enumerate(preparados) if isinstance(p, tuple) and len(p[1]) > 1}
     escolhas = _escolhas(escolher, pendentes) if escolher is not None and pendentes else {}
     saida: list[dict[str, Any]] = []
     for i, preparado in enumerate(preparados):
         if isinstance(preparado, dict):
             saida.append(preparado)
             continue
-        texto, ordem, confianca_alta, palavras = preparado
-        if not ordem:
+        texto, lista, confianca_alta, palavras = preparado
+        if not lista:
             saida.append({"texto": texto, "item": None, "alternativas": [], "palavras": palavras})
             continue
-        escolhido = escolhas.get(i)
-        if escolhido:
-            ordem = [ordem[escolhido], *ordem[:escolhido], *ordem[escolhido + 1:]]
-        saida.append({"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
-                      "palavras": palavras, "confianca": "alta" if confianca_alta else "baixa",
-                      "escolha": "modelo" if i in escolhas else "busca"})
+        # O escolhido só vem pré-selecionado: os outros candidatos continuam na tela, na mesma ordem, com ou sem o modelo.
+        k = escolhas.get(i, 0)
+        saida.append({"texto": texto, "item": lista[k], "alternativas": lista[:k] + lista[k + 1:], "palavras": palavras,
+                      "confianca": "alta" if confianca_alta else "baixa", "escolha": "modelo" if i in escolhas else "busca"})
     return saida
 
 
@@ -347,7 +353,7 @@ def escolha_pelo_modelo(instancia: str) -> Escolha:
         resultado = modelo.chamar(cfg, "escolher_no_catalogo", _entrada_da_escolha(texto, lista), bloco_fixo=INSTRUCAO_DA_ESCOLHA,
                                   cliente=cliente)
         numero = json.loads(resultado.texto).get("numero")
-        return numero - 1 if isinstance(numero, int) else None
+        return numero - 1 if isinstance(numero, int) and not isinstance(numero, bool) else None
 
     return escolher
 

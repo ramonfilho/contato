@@ -222,6 +222,22 @@ def test_a_escolha_de_verdade_passa_pelo_gateway_na_tarefa_do_haiku(monkeypatch)
     assert definicao.modelo == modelo.HAIKU and not definicao.lote and definicao.formato["required"] == ["numero"]
 
 
+def test_o_modelo_da_escolha_fica_na_configuracao_com_o_haiku_de_padrao():
+    """O padrão é o Haiku 5.5 (claude-haiku-5-5, conferido na documentação da Anthropic em 21/12/2026), e a instância troca o modelo
+    na seção [modelo.tarefas.escolher_no_catalogo] do TOML dela sem perder o formato da resposta nem o limite de tokens."""
+    import dataclasses
+
+    from contato import config
+
+    base = config.carregar("venda")
+    padrao = modelo.tarefas_da_instancia(base)["escolher_no_catalogo"]
+    assert padrao.modelo == modelo.HAIKU == "claude-haiku-5-5" and padrao.esforco == "low"
+    trocada = dataclasses.replace(base, dados={**base.dados, "modelo": {"tarefas": {"escolher_no_catalogo": {"modelo": modelo.SONNET}}}})
+    nova = modelo.tarefas_da_instancia(trocada)["escolher_no_catalogo"]
+    assert nova.modelo == modelo.SONNET and nova.formato == padrao.formato and nova.max_tokens == padrao.max_tokens
+    assert modelo.TAREFAS["escolher_no_catalogo"].modelo == modelo.HAIKU   # a troca vale só para a instância
+
+
 # 4- O comando de medida.
 
 def test_o_comando_de_medida_devolve_escolhido_tela_e_candidatos(con_recorte, tmp_path, monkeypatch):
