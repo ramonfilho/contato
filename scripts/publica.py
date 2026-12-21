@@ -32,7 +32,9 @@ O que acontece, nesta ordem:
      de dados que esses módulos podem ler. A rodada começa a cada 15 minutos, e a espera somava de 0 a 15 minutos em
      toda publicação, mesmo na PR que não mexia em nada do leitor. Na dúvida (lista de arquivos ausente, git que não lê
      o commit) ela espera como antes, e o --espera-o-leitor obriga a esperar sempre. A saída diz em uma linha qual dos
-     caminhos a PR tomou e por quê.
+     caminhos a PR tomou e por quê. Desde 21/12/2026, quando o relógio do leitor está DISABLED na hora da conferência
+     (pausa de propósito para uma migração), o passo não espera uma rodada que não virá, e a saída diz isso. Falha ao
+     ler o estado do relógio conta como ligado e espera como antes. O --espera-o-leitor continua obrigando a esperar.
   6. Lê as contagens das tabelas de novo e mostra o antes e o depois. Este passo roda em toda publicação, com ou sem a
      espera do passo 5.
 
@@ -47,7 +49,7 @@ O programa nunca imprime senha, variável de ambiente nem endereço de banco. Da
 contagens, e o texto de erro passa por sem_segredo antes de sair.
 
 Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
-          [--teto-ci 1800] [--teto-publicacao 900] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
+          [--teto-ci 1800] [--teto-publicacao <do workflow>] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
           [--sem-porteiro] [--teto-porteiro 900] [--espera-o-leitor]
 """
 import argparse
@@ -89,6 +91,27 @@ FILTRO = '?"START RequestId" ?"REPORT RequestId" ?"laco" ?"timed out"'
 ESPERA_CI = Path(__file__).resolve().parent / "espera_ci.py"
 # A cópia do repositório onde o programa mora: é no git dela que o caminho_do_leitor lê os módulos do commit.
 RAIZ = Path(__file__).resolve().parent.parent
+WORKFLOW_ARQUIVO = RAIZ / ".github" / "workflows" / WORKFLOW
+FOLGA_DA_PUBLICACAO_S = 300
+TETO_DA_PUBLICACAO_SEM_ARQUIVO_S = 45 * 60 + FOLGA_DA_PUBLICACAO_S
+_TIMEOUT_DO_TRABALHO = re.compile(r"^  publica:\n(?:(?!^  \S).*\n)*?    timeout-minutes: (\d+)", re.MULTILINE)
+
+
+def teto_da_publicacao(arquivo=None):
+    """Quantos segundos o comando espera a rodada da publicação: o timeout-minutes do trabalho `publica` do workflow mais
+    5 minutos de folga. Em 20/12/2026 o limite do trabalho foi de 30 para 45 minutos, e o teto fixo de 900 s fazia o
+    comando desistir de esperar com a publicação ainda correndo. Ler o número do workflow amarra os dois: o GitHub mata
+    o trabalho no timeout-minutes, então a rodada nunca passa dele, e o comando só desiste depois disso."""
+    try:
+        texto = (arquivo or WORKFLOW_ARQUIVO).read_text(encoding="utf-8")
+    except OSError:
+        return TETO_DA_PUBLICACAO_SEM_ARQUIVO_S
+    achou = _TIMEOUT_DO_TRABALHO.search(texto)
+    if not achou:
+        return TETO_DA_PUBLICACAO_SEM_ARQUIVO_S
+    return int(achou.group(1)) * 60 + FOLGA_DA_PUBLICACAO_S
+
+
 COMO_DESLIGAR = ("Para desligar uma chave do leitor, abra uma PR que troca o padrão da variável para false em "
                  "carga_mapa/terraform/variables.tf (grava_marca, grava_contratos ou grava_publicacao).")
 
@@ -199,7 +222,8 @@ def espera_publicacao(commit, repo, teto, intervalo, roda, agora, dorme, escreve
                 return rodada
         if agora() - inicio >= teto:
             if avisou:
-                raise Falha(f"A publicação passou de {int(teto)} s sem terminar.")
+                raise Falha(f"A publicação passou de {int(teto)} s sem terminar. O comando só parou de esperar: a rodada "
+                            "continua no GitHub e nada foi cancelado nem solto.")
             raise Falha(f"Nenhuma rodada de publicação apareceu para o commit {commit[:7]} em {int(teto)} s. O workflow "
                         "não publica o commit que só muda documento (.md), docs/ ou tests/.")
         dorme(intervalo)
@@ -323,6 +347,18 @@ def acha_rodada(eventos, depois_ms):
     return rodada
 
 
+def laco_pausado(perfil, regiao, roda):
+    """Verdadeiro só quando o relógio do leitor está DISABLED neste momento. Qualquer outra resposta (ligado, comando
+    que falha, saída que não é JSON, estado que não é texto) devolve falso, e a conferência espera a rodada como antes:
+    erro de leitura nunca pula a espera."""
+    try:
+        r = roda(["aws", "scheduler", "get-schedule", "--profile", perfil, "--region", regiao,
+                  "--name", FUNCAO_LEITOR, "--query", "State", "--output", "json"])
+        return r.returncode == 0 and json.loads(r.stdout or "null") == "DISABLED"
+    except Exception:  # noqa: BLE001 - qualquer falha de leitura vale como "não está pausado"
+        return False
+
+
 def espera_rodada(depois_ms, perfil, regiao, teto, intervalo, roda, agora, dorme, escreve):
     inicio = agora()
     avisou = False
@@ -411,7 +447,8 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("--perfil", default=PERFIL_PADRAO)
     p.add_argument("--regiao", default="us-east-1")
     p.add_argument("--teto-ci", type=float, default=1800)
-    p.add_argument("--teto-publicacao", type=float, default=900)
+    p.add_argument("--teto-publicacao", type=float, default=None,
+                   help="segundos de espera da publicação (padrão: o timeout-minutes do workflow mais 300 s)")
     p.add_argument("--teto-rodada", type=float, default=1800)
     p.add_argument("--intervalo", type=float, default=20)
     p.add_argument("--destruicoes-esperadas", type=int, default=0)
@@ -421,6 +458,8 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     p.add_argument("--espera-o-leitor", action="store_true",
                    help="espera a rodada do leitor mesmo na PR que não entra no caminho dele")
     a = p.parse_args(argv)
+    if a.teto_publicacao is None:
+        a.teto_publicacao = teto_da_publicacao()
     escreve = escreve or (lambda s: print(s, flush=True))
     link = None
     comeco, tempos, fez_o_merge = agora(), {"ci": 0.0, "porteiro": 0.0}, False
@@ -513,6 +552,10 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
             # tinha entrado.
             espera_o_leitor, caminho_tomado = caminho.mexe_no_leitor(pr.get("files"), commit, RAIZ, roda)
             escreve(caminho_tomado)
+            if espera_o_leitor and laco_pausado(perfil, a.regiao, roda):
+                espera_o_leitor = False
+                escreve(f"A conferência não espera a rodada do leitor {FUNCAO_LEITOR}: o relógio dele está DISABLED, "
+                        "pausado de propósito. A conferência da primeira rodada fica para a publicação que religa.")
         do_leitor, problemas = None, []
         if espera_o_leitor:
             do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,

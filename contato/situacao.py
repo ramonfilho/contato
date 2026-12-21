@@ -13,7 +13,9 @@ As seis situações, nas palavras da decisão de 09/12/2026:
    pregão. Desde 09/12/2026 o Portal Nacional tem dois leitores (carga_mapa/laco.py): o de 15 minutos lê a dispensa, e
    o de hora em hora lê pregão, concorrência e inexigibilidade. Os dois gravam na mesma tabela e passam pela mesma
    marca de produto, e por isso a compra aberta de qualquer uma dessas modalidades aparece aqui. A compra que o
-   Portal suspendeu, revogou ou anulou não conta, em nenhuma modalidade (SITUACOES_DE_COMPRA_PARADA).
+   Portal suspendeu, revogou ou anulou não conta, em nenhuma modalidade (SITUACOES_DE_COMPRA_PARADA). O credenciamento (12)
+   e o concurso (3), que o leitor de hora em hora lê desde 20/12/2026, ficam fora da venda: a compra deles nem entra
+   na evidência (MODALIDADES_FORA_DA_VENDA, de contato/criterio_da_classificacao.py).
 4- contrato_vencido: o contrato venceu ou foi cancelado. A rescisão lida na conferência de prorrogação entra aqui.
 5- sem_evidencia: o período foi lido inteiro e nada do órgão cita o produto.
 6- nao_lido_ainda: o período do órgão ainda não foi lido inteiro.
@@ -30,8 +32,8 @@ evidência traz em situacao_na_fonte o nome que a fonte deu à situação da com
 conta como lido quando todo dia fechado dos últimos 365 dias da lista de contratos do Portal Nacional tem, no registro
 de leitura, pelo menos 98% do total que o Portal disse ter. São os mesmos números do leitor (carga_mapa/laco.py), e o
 teste tests/test_situacao.py confere que os dois lados continuam iguais. A resposta traz em fontes cada lista lida,
-quantos dias do período ela tem inteiros e se ela entra na regra. São sete listas: a dos contratos, a da dispensa e as
-cinco do leitor de hora em hora. Só a dos contratos entra na regra.
+quantos dias do período ela tem inteiros e se ela entra na regra. São nove listas: a dos contratos, a da dispensa e as
+sete do leitor de hora em hora. Só a dos contratos entra na regra.
 
 Quem assinou. O contrato conta para o órgão que assinou e, quando quem assinou é o fundo de saúde, o fundo de
 assistência ou um órgão do tipo "outro" com SECRETARIA ou FUNDO na razão social, conta também para a prefeitura da
@@ -164,7 +166,7 @@ from typing import Any
 
 from contato import config, contrato_entre_fontes, db, termo_do_contrato
 from contato.contrato_potencial import conferir_limite, conferir_produto
-from contato.criterio_da_classificacao import LE_A_COMPRA_EM_ANDAMENTO
+from contato.criterio_da_classificacao import LE_A_COMPRA_EM_ANDAMENTO, SQL_MODALIDADE_FORA_DA_VENDA
 from contato.publicacao import PedidoInvalido
 
 # O nome de cada situação, num lugar só. O resto do código usa a constante, e o SQL usa o número da ordem.
@@ -232,11 +234,12 @@ DIAS_ABERTOS_NA_FONTE = 2
 MINIMO_GRAVADO_PCT = 98
 LISTA_DAS_COMPRAS = "compra/8"
 DIAS_DAS_COMPRAS = 30
-# As cinco listas do leitor de hora em hora (MODALIDADES_OUTRAS de carga_mapa/laco.py), na ordem dele, com o nome que a
+# As sete listas do leitor de hora em hora (MODALIDADES_OUTRAS de carga_mapa/laco.py), na ordem dele, com o nome que a
 # resposta mostra. O teste tests/test_situacao.py confere que as listas são as mesmas do leitor.
 LISTAS_DO_LEITOR_DE_HORA_EM_HORA = (("compra/6", "pregão eletrônico"), ("compra/7", "pregão presencial"),
                                     ("compra/4", "concorrência eletrônica"), ("compra/5", "concorrência presencial"),
-                                    ("compra/9", "inexigibilidade"))
+                                    ("compra/9", "inexigibilidade"),
+                                    ("compra/12", "credenciamento"), ("compra/3", "concurso"))
 # Cada lista leva a fonte dela na linha: a lista de outra fonte que registrar a leitura por data entra aqui como dado.
 _LISTAS = (
     (FONTE_DO_PERIODO_LIDO, LISTA_DOS_CONTRATOS, DIAS_DO_PERIODO,
@@ -244,7 +247,7 @@ _LISTAS = (
     (FONTE_DO_PERIODO_LIDO, LISTA_DAS_COMPRAS, DIAS_DAS_COMPRAS,
      "compras por dispensa de licitação do Portal Nacional, a lista do leitor de 15 minutos", False),
     *((FONTE_DO_PERIODO_LIDO, lista, DIAS_DAS_COMPRAS,
-       f"avisos de {nome} do Portal Nacional, uma das cinco listas do leitor de hora em hora", False)
+       f"avisos de {nome} do Portal Nacional, uma das sete listas do leitor de hora em hora", False)
       for lista, nome in LISTAS_DO_LEITOR_DE_HORA_EM_HORA),
 )
 
@@ -370,7 +373,8 @@ _COLUNAS = f"""{{dono}}.cnpj AS cnpj_do_orgao, m.produto, m.termo, m.evidencia A
 # A linha de aditivo encerrada também sai (16/12/2026): o contrato dela já conta pela linha do original.
 _NAO_VALE_MAIS = f"({_ORDEM_DO_DOCUMENTO} = 4 OR (p.etapa = 'compra' AND {_ORDEM_DO_DOCUMENTO} IS NULL))"
 _ENTRA = (f"p.etapa IN ('contrato', 'compra') AND NOT {_FORA_PELA_LEITURA} "
-          f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS}) AND NOT {_LINHA_DE_ADITIVO_ENCERRADA.format(p='p')}")
+          f"AND NOT ({_BAIXA} AND {_NAO_VALE_MAIS}) AND NOT {_LINHA_DE_ADITIVO_ENCERRADA.format(p='p')} "
+          f"AND NOT (p.etapa = 'compra' AND {SQL_MODALIDADE_FORA_DA_VENDA})")
 # A classificação herdada da cópia (15/12/2026). Palavras do Ramon, 15/12/2026, por volta das 11:05: "mas no caso, só
 # os contratos que não são repetidos, né? Independente da fonte, se o contrato é repetido, não justifica re-classificar
 # ele." O contrato repetido não vai ao modelo (contato/classificacao_do_contrato.py tira da fila), e aqui ele usa a

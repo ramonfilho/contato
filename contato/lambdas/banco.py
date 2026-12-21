@@ -214,7 +214,7 @@ As operações (a 52 é a mais nova):
    "proxima": chave ou null, "completo": bool, "sem_par_no_arquivo": n quando completo}. Repetir o pedido muda 0.
 52- compras_parecidas.buscar: {"objeto": texto, "limite": n, "primeiro_ano": ano}, só objeto é obrigatório. Só lê
    (contato/compra_parecida_na_captacao.py, item 0.1.12, 20/12/2026): as compras e os contratos do portal que a publicacao
-   já guarda e que se parecem com o objeto, pelo índice de palavras da migração 0028 e pela mesma nota da busca de dentro
+   já guarda e que se parecem com o objeto, pelas palavras guardadas na tabela da migração 0029 e pela mesma nota da busca de dentro
    (limiar 0,300, radical sozinho valendo metade), em três grupos (Minas, o resto do país e os órgãos federais), até
    `limite` por grupo (padrão 5), de `primeiro_ano` (padrão 2024) em diante. Cada linha traz objeto, órgão, cidade, valor,
    data, nota e a chave para baixar os arquivos no portal. O resultado é {"compras": [...], "tempos_ms": {...}, ...}.
@@ -286,7 +286,8 @@ def esperado() -> tuple[list[str], list[str]]:
     """As tabelas e as visões que as migrações do pacote criam, na ordem dos arquivos. A visão que uma migração mais nova
     recria (a destino, na 0002) conta uma vez só, e a tabela ou a visão que uma migração mais nova apaga (a compra, na
     0011, e as 10 tabelas vazias com a visão gargalo, na 0012) sai. A tabela que uma migração mais nova renomeia (as
-    cinco da 0014) conta pelo nome novo."""
+    cinco da 0014) conta pelo nome novo. A tabela de trabalho que a própria migração cria e apaga no fim (a cópia ordenada da 0029)
+    não conta."""
     tabelas: list[str] = []
     visoes: list[str] = []
     for _, _, arquivo in db.listar_migracoes():
@@ -297,7 +298,9 @@ def esperado() -> tuple[list[str], list[str]]:
         visoes = [nome for nome in visoes if nome not in visoes_apagadas]
         renomeadas = dict(_PADRAO_RENOMEIA.findall(sql))
         tabelas = [renomeadas.get(nome, nome) for nome in tabelas]
-        tabelas += _PADRAO_TABELA.findall(sql)
+        criadas = {m.group(1): m.start() for m in _PADRAO_TABELA.finditer(sql)}
+        de_trabalho = {m.group(1) for m in _PADRAO_APAGA.finditer(sql) if m.group(1) in criadas and m.start() > criadas[m.group(1)]}
+        tabelas += [nome for nome in _PADRAO_TABELA.findall(sql) if nome not in de_trabalho]
         visoes += _PADRAO_VISAO.findall(sql)
     return list(dict.fromkeys(tabelas)), list(dict.fromkeys(visoes))
 

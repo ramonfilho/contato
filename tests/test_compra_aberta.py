@@ -169,3 +169,13 @@ def test_a_funcao_do_banco_tem_as_duas_operacoes_e_confere_os_campos(con):
                            ("compras_abertas.gravar_situacao", {}), ("compras_abertas.gravar_situacao", {"compras": []})):
         with pytest.raises(EventoInvalido):
             banco.executar(con, op, argumentos)
+
+
+def test_a_compra_de_credenciamento_e_de_concurso_nao_entra_na_fila_e_a_de_pregao_continua_entrando(con):
+    """Item 0.1.16 (Decisão 37): as duas modalidades gravadas pelo leitor de hora em hora não gastam o orçamento de
+    pedidos da conferência diária, e a de modalidade nula ou de outra modalidade segue na fila."""
+    publicacao.gravar(con, [compra(7, encerra_em=ABERTA, modalidade=12), compra(8, encerra_em=ABERTA, modalidade=3),
+                            compra(9, encerra_em=ABERTA, modalidade=6)])
+    fila = compra_aberta.a_conferir(con, "pncp", agora=AGORA)
+    assert {item["chave_origem"] for item in fila["compras"]} == {chave(1), chave(2), chave(9)}
+    assert fila["total"] == 3

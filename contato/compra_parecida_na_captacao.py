@@ -16,7 +16,11 @@ O que acontece, em quatro passos:
    migração 0028. A raridade, portanto, é a das publicações do portal, e não a dos documentos de Contagem.
 3- Candidatas: só as linhas que têm alguma das palavras mais pesadas. Uma linha só chega a 0,300 de cobertura se tiver pelo menos uma das
    palavras que, somadas, pesam mais de 70% do pedido, porque as demais juntas pesam menos de 30%. A regra não perde nenhuma linha que
-   alcançaria o limiar.
+   alcançaria o limiar. As candidatas saem da tabela palavras_da_publicacao (migração 0029), que guarda o vetor de palavras de cada
+   publicação que a busca pode devolver, gravada na ordem da data, e a condição vai partida em pedaços, um por palavra mais rara. Das que
+   passam ficam as 6.000 mais novas (MAXIMO_DE_CANDIDATAS), e só elas vão à publicacao buscar o objeto e o resto, pela chave. As duas
+   consultas ao banco (a contagem das palavras raras e a leitura das candidatas) somam no máximo 8 s (TEMPO_MAXIMO_DA_CONSULTA_MS), e
+   passou disso a busca para com BuscaMuitoLonga.
 4- A nota é a mesma conta da busca de dentro, a cobertura de base_de_leitura.cobertura: a soma dos pesos das palavras do pedido que a linha
    também tem, dividida pela soma dos pesos de todas as palavras do pedido, e o radical que bate sem nenhuma forma em comum vale a metade.
    Fica quem tem nota de 0,300 ou mais (LIMIAR_DE_COMPRA_PARECIDA).
@@ -61,6 +65,10 @@ TABELA_PEQUENA = 100_000                   # abaixo disto a contagem de linhas �
 GRUPOS = ("minas", "brasil", "federal")
 PADRAO_DA_CHAVE = re.compile(r"^([0-9A-Z]{14})-([12])-(\d+)/(\d{4})$")
 EXPRESSAO = "to_tsvector('portuguese', normaliza_busca(objeto))"   # a mesma do índice idx_publicacao_palavras_do_objeto (migração 0028)
+# O comentário que a última declaração da migração 0029 grava na tabela palavras_da_publicacao, depois de conferir que ela cobre toda a
+# publicacao e de os dois índices ficarem válidos. Com outro comentário (preenchimento pela metade, índice faltando) ou sem a tabela, a
+# busca lê a publicacao pelo índice da 0028, o caminho de antes, com o mesmo resultado e mais devagar.
+PALAVRAS_PRONTAS = "preenchida e conferida pela migração 0029, com os índices: pronta para a busca"
 
 
 _DE = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüçABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -71,12 +79,54 @@ _PLURAIS = (  # as seis regras de normaliza_busca (migração 0028), na mesma or
     (re.compile(r"([a-z]{3,})eis\b"), r"\1el"), (re.compile(r"([a-z]{2,})ens\b"), r"\1em"),
     (re.compile(r"([a-z]{3,}[aeo]r)es\b"), r"\1"), (re.compile(r"([a-z]{3,}[aeiou])s\b"), r"\1"))
 _PEDACO = re.compile(r"[0-9A-Za-z\u00aa\u00b5\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f]+")
+# As seis regras numa passada só. Cada regra troca o fim de um trecho de letras de a a z que termina numa fronteira de palavra, e o que
+# ela deixa no fim (ao, al, el, em, ar, er, or) nenhuma regra seguinte pega, porque todas pedem um s no fim. Por isso aplicar as seis em
+# sequência no texto inteiro é o mesmo que dar a cada trecho a primeira regra que serve: a passada acha só os trechos que terminam em
+# vogal ou n mais s, e o _singular escolhe a regra pelo tamanho e pelo fim do trecho (o mínimo de letras de cada expressão de _PLURAIS).
+_TERMINA_EM_PLURAL = re.compile(r"[a-z]+[aeioun]s\b")
+_LETRA = "0-9A-Za-z\u00aa\u00b5\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f"
+# O pedaço de _PEDACO que conta (base_de_leitura._palavra_que_conta: três letras ou mais e nenhum algarismo), achado direto: um trecho
+# sem algarismo de três ou mais letras que não encosta em outra letra nem em algarismo dos dois lados.
+_PEDACO_QUE_CONTA = re.compile(rf"(?<![{_LETRA}])[A-Za-z\u00aa\u00b5\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f]{{3,}}(?![{_LETRA}])")
+_SEPARADOR = "\x00"   # o texto do banco nunca tem o caractere nulo, e ele não é letra: a fronteira de palavra continua no mesmo lugar
+
+
+def _singular(casou: re.Match[str]) -> str:
+    p = casou.group()
+    n = len(p)
+    if n >= 5 and p.endswith(("oes", "aes")):
+        return p[:-3] + "ao"
+    if n >= 6 and p.endswith("ais"):
+        return p[:-3] + "al"
+    if n >= 6 and p.endswith("eis"):
+        return p[:-3] + "el"
+    if n >= 5 and p.endswith("ens"):
+        return p[:-3] + "em"
+    if n >= 7 and p.endswith("res") and p[-4] in "aeo":
+        return p[:-2]
+    if n >= 5 and p[-2] in "aeiou":
+        return p[:-1]
+    return p
+
+
+def _formas_de_varios(textos: list[str]) -> list[frozenset[str]]:
+    """formas_do_objeto de cada texto, com as expressões rodando uma vez no lote inteiro em vez de uma vez por linha (uns 45
+    microssegundos por linha a menos, medidos em 6.000 candidatas). Dá exatamente o mesmo que formas_do_objeto_uma_a_uma."""
+    juntos = _SEPARADOR.join(t.lower() if t.isascii() else t.translate(_TABELA) for t in (texto or "" for texto in textos))
+    juntos = _TERMINA_EM_PLURAL.sub(_singular, juntos)
+    return [frozenset(p if p.isascii() else p.lower() for p in _PEDACO_QUE_CONTA.findall(t)) for t in juntos.split(_SEPARADOR)]
 
 
 def formas_do_objeto(texto: str) -> frozenset[str]:
     """As formas das palavras do objeto, sem acento e no singular, como a normaliza_busca as deixa, feitas aqui para a linha candidata não
     pagar as seis expressões regulares dentro do banco (59 microssegundos por linha medidos, o grosso do tempo da busca). Pedaço com
     algarismo e pedaço de menos de três letras ficam de fora, como em base_de_leitura._palavra_que_conta."""
+    return _formas_de_varios([texto])[0]
+
+
+def formas_do_objeto_uma_a_uma(texto: str) -> frozenset[str]:
+    """A conta de formas_do_objeto escrita como a normaliza_busca: o translate e as seis expressões, uma depois da outra. Fica como a
+    referência que os testes comparam com a passada única."""
     t = (texto or "").translate(_TABELA)
     for padrao, troca in _PLURAIS:
         t = padrao.sub(troca, t)
@@ -119,17 +169,22 @@ def _grupo(linha: dict[str, Any]) -> str | None:
 
 
 @contextlib.contextmanager
-def _so_pelo_indice(con: db.Conexao):
+def _so_pelo_indice(con: db.Conexao, prazo: float | None = None):
     """A consulta roda numa transação de leitura com a varredura da tabela inteira desligada. O índice de expressão só ganha estatística na
     primeira ANALYZE depois de criado, e sem ela o Postgres escolhia varrer as 3,4 milhões de linhas refazendo a normalização de cada uma
-    (mais de 8 minutos medidos numa contagem). Com a varredura desligada ele só tem o índice para usar."""
+    (mais de 8 minutos medidos numa contagem). Com a varredura desligada ele só tem o índice para usar.
+    O prazo (time.monotonic) é o fim do tempo da busca inteira: a contagem das palavras raras e a leitura das candidatas dividem os mesmos
+    TEMPO_MAXIMO_DA_CONSULTA_MS, e a segunda só ganha o que a primeira deixou. Sem prazo, o bloco tem o tempo inteiro."""
+    resta = TEMPO_MAXIMO_DA_CONSULTA_MS if prazo is None else int((prazo - time.monotonic()) * 1000)
+    if resta < 1:
+        raise BuscaMuitoLonga(f"a busca passou de {TEMPO_MAXIMO_DA_CONSULTA_MS} ms no banco e parou")
     with con.transaction():
         con.execute("SET LOCAL enable_seqscan = off")
-        con.execute(f"SET LOCAL statement_timeout = {TEMPO_MAXIMO_DA_CONSULTA_MS}")
+        con.execute(f"SET LOCAL statement_timeout = {resta}")
         try:
             yield
         except QueryCanceled as erro:
-            raise BuscaMuitoLonga(f"a consulta passou de {TEMPO_MAXIMO_DA_CONSULTA_MS} ms e foi cancelada") from erro
+            raise BuscaMuitoLonga(f"a busca passou de {TEMPO_MAXIMO_DA_CONSULTA_MS} ms no banco e foi cancelada") from erro
 
 
 def _numero_de_linhas(con: db.Conexao) -> int:
@@ -139,7 +194,7 @@ def _numero_de_linhas(con: db.Conexao) -> int:
     return int(con.execute("SELECT count(*) AS n FROM publicacao").fetchone()["n"])
 
 
-def _frequencias(con: db.Conexao, palavras: list[str], n: int = 0) -> dict[str, int]:
+def _frequencias(con: db.Conexao, palavras: list[str], n: int = 0, prazo: float | None = None) -> dict[str, int]:
     """Em quantas linhas da publicacao cada palavra aparece. As palavras comuns saem da estatística que a ANALYZE guarda para o índice (as
     1.000 palavras mais frequentes, cada uma com a fração de linhas que a têm): contar uma palavra de 800 mil linhas pelo índice obriga a
     visitar cada linha da tabela, e foram mais de 4 minutos medidos nas 3,4 milhões de linhas. As outras, que são raras, são contadas pelo
@@ -153,7 +208,7 @@ def _frequencias(con: db.Conexao, palavras: list[str], n: int = 0) -> dict[str, 
     df = {p: int(round(estatistica[p] * n)) for p in palavras if p in estatistica and n > 0}
     faltam = [p for p in palavras if p not in df]
     if faltam:
-        with _so_pelo_indice(con):
+        with _so_pelo_indice(con, prazo):
             linhas = con.execute(
                 f"SELECT x.l AS palavra, (SELECT count(*) FROM publicacao WHERE {EXPRESSAO} @@ quote_literal(x.l)::tsquery) AS df "
                 "FROM unnest(%s::text[]) AS x(l)", (faltam,)).fetchall()
@@ -231,16 +286,56 @@ def _combinacoes_do_menor_tamanho(pesadas: list[tuple[str, float]], falta: float
     return [list(c) for c in itertools.combinations([p for p, _ in pesadas], k)]
 
 
+def _palavras_guardadas_prontas(con: db.Conexao) -> bool:
+    """Se a tabela da 0029 terminou de ser preenchida e conferida (o comentário final dela). Uma leitura do catálogo, sem tocar em linha."""
+    linha = con.execute("SELECT obj_description(to_regclass('palavras_da_publicacao'), 'pg_class') = %s AS pronta",
+                        (PALAVRAS_PRONTAS,)).fetchone()
+    return bool(linha["pronta"])
+
+
 def _tsquery_dos_conjuntos(conjuntos: list[list[str]]) -> str:
     return " | ".join("(" + " & ".join(_aspas(p) for p in c) + ")" for c in conjuntos)
+
+
+def _tsquery_ou(palavras: list[str]) -> str:
+    return " | ".join(_aspas(p) for p in palavras)
 
 
 def _aspas(palavra: str) -> str:
     return "'" + palavra.replace("'", "''").replace("\\", "\\\\") + "'"
 
 
-def _tsquery_ou(palavras: list[str]) -> str:
-    return " | ".join("'" + p.replace("'", "''").replace("\\", "\\\\") + "'" for p in palavras)
+def _arvore(listas: list[list[str]]) -> str | None:
+    """As listas de palavras (cada uma pede todas as suas palavras) juntas num OU fatorado pela primeira palavra: 'a' & ('b' | 'c') em vez de
+    ('a' & 'b') | ('a' & 'c'). É a mesma condição, com cada palavra escrita uma vez por ramo. None quando alguma lista é vazia: a
+    condição já vale sem mais nada."""
+    if any(not lista for lista in listas):
+        return None
+    ramos: dict[str, list[list[str]]] = {}
+    for lista in listas:
+        ramos.setdefault(lista[0], []).append(lista[1:])
+    partes = []
+    for palavra, restos in ramos.items():
+        resto = _arvore(restos)
+        partes.append(_aspas(palavra) if resto is None else f"{_aspas(palavra)} & ({resto})")
+    return partes[0] if len(partes) == 1 else " | ".join(f"({p})" for p in partes)
+
+
+def _pedacos_da_consulta(conjuntos: list[list[str]] | None, decisivas: list[str], df: dict[str, int]) -> list[str]:
+    """A condição das candidatas (algum dos conjuntos inteiro, ou alguma das palavras que decidem) partida em pedaços, um por palavra mais
+    rara de cada conjunto: o pedaço da palavra w pede w e o resto de algum conjunto em que w é a mais rara. A linha é candidata quando
+    satisfaz algum pedaço, a mesma condição de antes. Com um pedaço por palavra rara, o índice anda só pela lista dessa palavra em cada
+    pedaço, em vez de andar pela de todas as palavras de uma vez (caso 7 do gabarito: 3,0 s numa expressão só e 0,4 s em pedaços, com 3,4
+    milhões de linhas)."""
+    listas = [sorted(c, key=lambda p: (df.get(p, 0), p)) for c in conjuntos] if conjuntos else [[p] for p in decisivas]
+    ramos: dict[str, list[list[str]]] = {}
+    for lista in listas:
+        ramos.setdefault(lista[0], []).append(lista[1:])
+    pedacos = []
+    for palavra, restos in ramos.items():
+        resto = _arvore(restos)
+        pedacos.append(_aspas(palavra) if resto is None else f"{_aspas(palavra)} & ({resto})")
+    return pedacos
 
 
 def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = PRIMEIRO_ANO) -> dict[str, Any]:
@@ -251,14 +346,16 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     if isinstance(primeiro_ano, bool) or not isinstance(primeiro_ano, int) or not 2000 <= primeiro_ano <= 2100:
         raise EntradaInvalida("primeiro_ano tem de ser um ano de 2000 a 2100")
     inicio = time.perf_counter()
+    prazo = time.monotonic() + TEMPO_MAXIMO_DA_CONSULTA_MS / 1000
     objeto = objeto.strip()
     pedido = leitura.palavras_do_pedido(con, objeto)
     if not pedido:
         raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
     formas_do_pedido = leitura.formas_do_pedido(con, objeto)
     t_montagem = time.perf_counter()
+    prontas = _palavras_guardadas_prontas(con)
     n = _numero_de_linhas(con)
-    df = _frequencias(con, sorted(pedido), n)
+    df = _frequencias(con, sorted(pedido), n, prazo)
     peso = {p: math.log((n + 1) / (df.get(p, 0) + 0.5)) for p in pedido}
     # Palavra que nenhuma linha tem (df 0) pesa no total do pedido, mas não pode ajudar nenhuma linha a chegar ao limiar.
     existentes = {p: w for p, w in peso.items() if df.get(p, 0) > 0}
@@ -266,29 +363,50 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     sem_chance = sum(existentes.values()) < leitura.LIMIAR_DE_COMPRA_PARECIDA * total
     conjuntos = None if sem_chance else _conjuntos_que_bastam(existentes, total)
     decisivas = [] if sem_chance else _palavras_que_decidem(existentes, total)
-    consulta = _tsquery_dos_conjuntos(conjuntos) if conjuntos else _tsquery_ou(decisivas)
+    pedacos = [] if sem_chance else _pedacos_da_consulta(conjuntos, decisivas, df)
     de, ate = f"{primeiro_ano}-01-01", f"{dt.date.today().year + 1}-01-01"
-    with _so_pelo_indice(con):
-        linhas = [] if not consulta else con.execute(
-            "SELECT fonte, etapa, chave_origem, chave_compra, cnpj_orgao, orgao, municipio, uf, esfera, objeto, valor_estimado, valor_final, "
-            "publicada_em, assinada_em, situacao "
-            f"FROM publicacao WHERE {EXPRESSAO} @@ %s::tsquery AND cancelada = 0 AND (esfera IN ('M', 'F') OR fonte = 'tce_mg') "
-            "AND coalesce(publicada_em, assinada_em) >= %s AND coalesce(publicada_em, assinada_em) < %s "
-            "ORDER BY coalesce(publicada_em, assinada_em) DESC, chave_origem LIMIT %s",
-            (consulta, de, ate, MAXIMO_DE_CANDIDATAS + 1)).fetchall()
+    # As candidatas saem da tabela ao lado (migração 0029): o vetor guardado não refaz a normalização, a linha estreita só leva a chave e
+    # a data, e a tabela gravada na ordem da data deixa a leitura da mais nova para a mais velha andar em sequência. Só as 6.001 mais novas
+    # vão à publicacao buscar o resto, pela chave, e o filtro da busca (não cancelada, município, federal ou Tribunal de Minas) é conferido
+    # de novo nela.
+    # Sem o sinal da 0029 (tabela pela metade ou sem índice), as candidatas saem da publicacao pelo índice da 0028, a consulta de antes da
+    # tabela ao lado: as mesmas linhas, na mesma ordem, mais devagar. A resposta diz qual dos dois caminhos rodou (palavras_guardadas).
+    with _so_pelo_indice(con, prazo):
+        if pedacos and not prontas:
+            linhas = con.execute(
+                "SELECT fonte, etapa, chave_origem, chave_compra, cnpj_orgao, orgao, municipio, uf, esfera, objeto, valor_estimado, "
+                "valor_final, publicada_em, assinada_em, situacao "
+                f"FROM publicacao WHERE {EXPRESSAO} @@ %s::tsquery AND cancelada = 0 AND (esfera IN ('M', 'F') OR fonte = 'tce_mg') "
+                "AND coalesce(publicada_em, assinada_em) >= %s AND coalesce(publicada_em, assinada_em) < %s "
+                "ORDER BY coalesce(publicada_em, assinada_em) DESC, chave_origem LIMIT %s",
+                (_tsquery_dos_conjuntos(conjuntos) if conjuntos else _tsquery_ou(decisivas), de, ate, MAXIMO_DE_CANDIDATAS + 1)).fetchall()
+        else:
+            linhas = [] if not pedacos else con.execute(
+                "SELECT p.fonte, p.etapa, p.chave_origem, p.chave_compra, p.cnpj_orgao, p.orgao, p.municipio, p.uf, p.esfera, p.objeto, "
+                "p.valor_estimado, p.valor_final, p.publicada_em, p.assinada_em, p.situacao "
+                "FROM (SELECT s.fonte, s.chave_origem, s.data FROM palavras_da_publicacao s "
+                f"WHERE s.vetor IS NOT NULL AND ({' OR '.join(['s.vetor @@ %s::tsquery'] * len(pedacos))}) AND s.data >= %s AND s.data < %s "
+                "ORDER BY s.data DESC, s.chave_origem LIMIT %s) AS c "
+                "JOIN publicacao p ON p.fonte = c.fonte AND p.chave_origem = c.chave_origem "
+                "WHERE p.cancelada = 0 AND (p.esfera IN ('M', 'F') OR p.fonte = 'tce_mg') "
+                "ORDER BY c.data DESC, c.chave_origem",
+                (*pedacos, de, ate, MAXIMO_DE_CANDIDATAS + 1)).fetchall()
     t_consulta = time.perf_counter()
     cortada = len(linhas) > MAXIMO_DE_CANDIDATAS
     por_compra: dict[tuple[str, str], dict[str, Any]] = {}
     lidas = 0
     lidas_agora = linhas[:MAXIMO_DE_CANDIDATAS]
-    formas_de = [formas_do_objeto(linha["objeto"]) for linha in lidas_agora]
+    formas_de = _formas_de_varios([linha["objeto"] for linha in lidas_agora])
     radical = radicais_das_formas(con, set().union(*formas_de) if formas_de else set())
+    # Só o radical que é palavra do pedido muda a nota (a cobertura soma as palavras do pedido que a linha também tem), então cada forma
+    # vai direto ao radical do pedido que ela dá, e a linha leva só essas palavras: a nota é a mesma, com menos conta por linha.
+    do_pedido = {f: r for f, r in radical.items() if r in pedido and leitura._palavra_que_conta(r)}
     t_radicais = time.perf_counter()
     for linha, formas in zip(lidas_agora, formas_de):
         grupo = _grupo(linha)
         if grupo is None:
             continue
-        palavras = frozenset(r for r in (radical.get(f) for f in formas) if r and leitura._palavra_que_conta(r))
+        palavras = frozenset(do_pedido[f] for f in formas & do_pedido.keys())
         nota = leitura.cobertura(pedido, palavras, lambda p: peso[p], formas_do_pedido=formas_do_pedido, formas_do_outro=formas)
         lidas += 1
         if nota < leitura.LIMIAR_DE_COMPRA_PARECIDA:
@@ -322,6 +440,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         "objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
         "palavras_do_pedido": {p: round(peso[p], leitura.CASAS) for p in sorted(pedido, key=lambda p: -peso[p])},
         "palavras_que_decidem": decisivas, "linhas_na_tabela": n, "candidatas_lidas": lidas, "candidatas_cortadas": cortada,
+        "palavras_guardadas": prontas,
         "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": ms(t_montagem, t_consulta),
                       "radicais_e_formas": ms(t_consulta, t_radicais), "nota_de_parecenca": ms(t_radicais, fim), "total": ms(inicio, fim)}}
 

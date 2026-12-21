@@ -1,4 +1,4 @@
-"""O leitor de pregão, concorrência e inexigibilidade (09/12/2026): a rodada das cinco modalidades, sem rede.
+"""O leitor de pregão, concorrência e inexigibilidade (09/12/2026): a rodada das sete modalidades (cinco até 20/12/2026), sem rede.
 
 O PNCP é uma fonte falsa que separa a lista do dia por modalidade, como o Portal devolve, e o banco é o BancoMemoria
 do leitor, com uma anotação de cada linha que a rodada mandou gravar.
@@ -23,7 +23,7 @@ from tests.test_publicacao import AGORA, item  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parent.parent
 NOMES = {6: "Pregão - Eletrônico", 7: "Pregão - Presencial", 4: "Concorrência - Eletrônica",
-         5: "Concorrência - Presencial", 9: "Inexigibilidade", 8: "Dispensa"}
+         5: "Concorrência - Presencial", 9: "Inexigibilidade", 8: "Dispensa", 12: "Credenciamento", 3: "Concurso"}
 HOJE = "2026-12-08"  # o dia de AGORA
 FUNCAO = "leitor-pregao-concorrencia-inexigibilidade"
 
@@ -92,26 +92,26 @@ def modalidades_pedidas(fonte: FonteFalsa) -> set[int]:
             for url in fonte.urls}
 
 
-def test_os_codigos_das_cinco_modalidades_sao_os_conferidos_no_portal_e_a_dispensa_fica_fora():
-    assert laco.MODALIDADES_OUTRAS == (6, 7, 4, 5, 9) and laco.MODALIDADE_DO_LACO == 8
+def test_os_codigos_das_sete_modalidades_sao_os_conferidos_no_portal_e_a_dispensa_fica_fora():
+    assert laco.MODALIDADES_OUTRAS == (6, 7, 4, 5, 9, 12, 3) and laco.MODALIDADE_DO_LACO == 8
     assert laco.MODALIDADE_DO_LACO not in laco.MODALIDADES_OUTRAS
     assert laco.Config().modalidades == (laco.MODALIDADE_DO_LACO,)  # o laço de 15 minutos continua só com a dispensa
-    cfg = laco.config_do_ambiente({"CARGA_MODALIDADES": "6,7,4,5,9", "CARGA_PEDIDOS_RODADA": "45"})
-    assert (cfg.modalidades, cfg.pedidos_rodada, cfg.avisa_compra_aberta) == ((6, 7, 4, 5, 9), 45, True)
+    cfg = laco.config_do_ambiente({"CARGA_MODALIDADES": "6,7,4,5,9,12,3", "CARGA_PEDIDOS_RODADA": "45"})
+    assert (cfg.modalidades, cfg.pedidos_rodada, cfg.avisa_compra_aberta) == ((6, 7, 4, 5, 9, 12, 3), 45, True)
     assert laco.config_do_ambiente({}).pedidos_rodada == 60
 
 
-def test_a_rodada_le_as_cinco_modalidades_grava_so_a_publicacao_e_nao_manda_evento(tmp_path):
+def test_a_rodada_le_as_sete_modalidades_grava_so_a_publicacao_e_nao_manda_evento(tmp_path):
     itens = [aviso(m * 10 + n, m) for m in laco.MODALIDADES_OUTRAS for n in range(2)] + [aviso(80, 8)]
     fonte, memoria = FontePorModalidade(itens), BancoQueAnota()
     marcar_completos(memoria)
     resultado, publicador, log = rodada(fonte, tmp_path, memoria)
 
-    assert resultado["erros"] == [] and resultado["sem_vez"] == [] and resultado["publicacoes"] == 10
+    assert resultado["erros"] == [] and resultado["sem_vez"] == [] and resultado["publicacoes"] == 14
     assert sorted(resultado["ordem"]) == sorted(laco.MODALIDADES_OUTRAS)
     assert modalidades_pedidas(fonte) == set(laco.MODALIDADES_OUTRAS)  # a dispensa não é pedida ao Portal
     assert {linha["modalidade"] for linha in memoria.linhas} == set(laco.MODALIDADES_OUTRAS)
-    assert {linha["etapa"] for linha in memoria.linhas} == {"compra"} and len(memoria.linhas) == 10
+    assert {linha["etapa"] for linha in memoria.linhas} == {"compra"} and len(memoria.linhas) == 14
     assert {linha["modalidade_nome"] for linha in memoria.linhas} == {NOMES[m] for m in laco.MODALIDADES_OUTRAS}
     # a compra aberta entra na conta e não vira o evento compra.aberta
     assert publicador.entradas == []
@@ -130,15 +130,15 @@ def test_a_rodada_le_as_cinco_modalidades_grava_so_a_publicacao_e_nao_manda_even
     assert not list(Path(tmp_path).rglob("modalidade=8/*.json"))
     # o log tem uma linha por modalidade na primeira volta, uma na conferência e a linha da rodada no fim
     assert all(linha["leitor"] == "pregao_concorrencia_inexigibilidade" for linha in log)
-    assert log[-1]["rodada"]["publicacoes"] == 10 and log[-1]["rodada"]["pedidos"] == resultado["pedidos"]
+    assert log[-1]["rodada"]["publicacoes"] == 14 and log[-1]["rodada"]["pedidos"] == resultado["pedidos"]
     assert log[-1]["rodada"]["teto_de_pedidos"] == 60
 
 
 def test_a_modalidade_que_abre_a_rodada_muda_a_cada_hora():
-    primeiras = [laco.ordem_da_rodada(laco.MODALIDADES_OUTRAS, AGORA + timedelta(hours=h))[0] for h in range(5)]
+    primeiras = [laco.ordem_da_rodada(laco.MODALIDADES_OUTRAS, AGORA + timedelta(hours=h))[0] for h in range(len(laco.MODALIDADES_OUTRAS))]
     assert sorted(primeiras) == sorted(laco.MODALIDADES_OUTRAS)
     assert laco.ordem_da_rodada((), AGORA) == []
-    for h in range(5):
+    for h in range(len(laco.MODALIDADES_OUTRAS)):
         ordem = laco.ordem_da_rodada(laco.MODALIDADES_OUTRAS, AGORA + timedelta(hours=h))
         assert sorted(ordem) == sorted(laco.MODALIDADES_OUTRAS)  # toda modalidade entra em toda rodada
 
@@ -150,7 +150,7 @@ def test_o_teto_de_pedidos_para_a_rodada_sem_erro_e_a_rodada_seguinte_continua_d
     marcar_completos(memoria)
     resultado, _, _ = rodada(fonte, tmp_path, memoria, pedidos_rodada=4)
     assert resultado["erros"] == [] and resultado["pedidos"] == 4 and resultado["teto_de_pedidos"] == 4
-    assert len(resultado["sem_vez"]) == 4 and primeira not in resultado["sem_vez"]
+    assert len(resultado["sem_vez"]) == len(laco.MODALIDADES_OUTRAS) - 1 and primeira not in resultado["sem_vez"]
     assert len(memoria.linhas) == 200  # as quatro primeiras páginas de hoje entraram antes de o teto chegar
     assert resultado["modalidades"][0]["fim"] is False and "releitura" not in resultado["modalidades"][0]
 
@@ -167,7 +167,7 @@ def test_o_portal_fora_numa_modalidade_vira_erro_e_as_outras_continuam(tmp_path)
     marcar_completos(memoria)
     resultado, _, log = rodada(fonte, tmp_path, memoria)
     assert len(resultado["erros"]) == 1 and resultado["erros"][0].startswith("modalidade 7: PNCP publicacao")
-    assert {linha["modalidade"] for linha in memoria.linhas} == {6, 4, 5, 9}
+    assert {linha["modalidade"] for linha in memoria.linhas} == set(laco.MODALIDADES_OUTRAS) - {7}
     assert [linha["modalidade"] for linha in log if "erro" in linha] == [7]
     assert arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_estado("publicacao", 7)) is None  # o cursor não andou
 
@@ -194,6 +194,25 @@ def test_a_dispensa_na_configuracao_deste_leitor_e_recusada(tmp_path):
                                       evento.PublicadorMemoria(), AGORA, lambda: True, BancoQueAnota())
 
 
+def test_o_credenciamento_e_o_concurso_so_gravam_a_publicacao_e_nenhum_dos_dois_vira_o_evento_compra_aberta(tmp_path):
+    """Item 0.1.16 (Decisão 37): as duas modalidades novas entram na rodada de hora em hora, com cursor e registro de
+    leitura próprios, e o laço de 15 minutos (o único que avisa) continua só com a dispensa."""
+    assert {12, 3} <= set(laco.MODALIDADES_OUTRAS) and laco.Config().modalidades == (8,)
+    assert 12 not in laco.config_do_ambiente({}).modalidades and 3 not in laco.config_do_ambiente({}).modalidades
+    itens = [aviso(120 + n, 12) for n in range(3)] + [aviso(30, 3)]
+    fonte, memoria = FontePorModalidade(itens), BancoQueAnota()
+    marcar_completos(memoria)
+    resultado, publicador, _ = rodada(fonte, tmp_path, memoria)
+    assert resultado["erros"] == [] and publicador.entradas == []
+    assert sorted((linha["modalidade"], linha["modalidade_nome"]) for linha in memoria.linhas) == [
+        (3, "Concurso"), (12, "Credenciamento"), (12, "Credenciamento"), (12, "Credenciamento")]
+    por_modalidade = {r["modalidade"]: r for r in resultado["modalidades"]}
+    assert (por_modalidade[12]["novos"], por_modalidade[12]["eventos"]) == (3, 0)
+    assert (por_modalidade[3]["novos"], por_modalidade[3]["eventos"]) == (1, 0)
+    for modalidade in (12, 3):
+        assert arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_estado("publicacao", modalidade))["dia"] == "20261208"
+
+
 def test_o_terraform_cria_o_leitor_com_relogio_de_hora_em_hora_teto_alarme_e_chave_para_desligar():
     terraform = PASTA / "terraform"
     tf = (terraform / "outras_modalidades.tf").read_text(encoding="utf-8")
@@ -217,9 +236,9 @@ def test_o_terraform_cria_o_leitor_com_relogio_de_hora_em_hora_teto_alarme_e_cha
     assert "aws_lambda_function.outras_modalidades[0].function_name" in alarme and '"Errors"' in alarme
     assert re.search(r"evaluation_periods\s*=\s*3\b", alarme) and re.search(r"datapoints_to_alarm\s*=\s*2\b", alarme)
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
-    assert re.search(r'variable "leitor_pregao_concorrencia_inexigibilidade_ligado" \{[^}]*default\s*=\s*true',
+    assert re.search(r'variable "leitor_pregao_concorrencia_inexigibilidade_ligado" \{[^}]*default\s*=\s*false',
                      variaveis, re.DOTALL)
-    assert re.search(r'variable "modalidades_pregao_concorrencia_inexigibilidade" \{[^}]*default\s*=\s*"6,7,4,5,9"',
+    assert re.search(r'variable "modalidades_pregao_concorrencia_inexigibilidade" \{[^}]*default\s*=\s*"6,7,4,5,9,12,3"',
                      variaveis, re.DOTALL)
     assert re.search(r'variable "pedidos_pregao_concorrencia_inexigibilidade" \{[^}]*default\s*=\s*60\b', variaveis,
                      re.DOTALL)
