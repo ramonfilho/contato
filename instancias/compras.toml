@@ -31,6 +31,18 @@ funcao_do_banco = "contato-venda-banco"
 comparar_fonte = "tce_mg"
 comparar_com = "pncp"
 
+# A leitura de antemão das compras de outros órgãos (Decisão 66, 21/12/2026, contato/leitura_de_antemao.py): a etapa 4 do robô da
+# noite lê o edital das compras parecidas com cada compra de Contagem, cada linha do plano e cada pedido do dia, para a tela de compras
+# parecidas mostrar o texto sem baixar nada na hora. A busca das parecidas usa [captacao].funcao_do_banco.
+[leitura_de_antemao]
+primeiras = 3              # as primeiras da lista de cada objeto, lidas antes das outras
+total = 15                 # as que a tela mostra (5 de Minas, 5 do resto do país e 5 federais), lidas nas noites seguintes
+tempo_por_noite_s = 14400  # o teto da etapa numa noite (4 horas de contêiner, uns 16 centavos de dólar)
+termina_ate = "04:40"      # hora de Brasília: a etapa nunca passa daqui, e a rodada acaba antes das 05:00
+refaz_a_busca_dias = 30    # a lista de parecidas de cada objeto é pedida de novo à captação depois destes dias
+arquivos_por_compra = 4    # edital, termo de referência, estudo técnico e projeto básico, um pedido ao portal por arquivo
+tempo_da_busca_s = 1800    # o teto da busca na captação numa noite (nenhum pedido ao portal)
+
 # A função do banco do piloto, onde a cópia noturna grava. Quem lê e quem grava são duas funções, porque os dois bancos
 # ficam na rede privada e uma não alcança a outra (a função da cópia fica fora dela).
 [piloto]

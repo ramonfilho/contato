@@ -132,6 +132,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sem duplicar e recusando órgão da lista do cliente. compra_de_fora.semelhanca recebe objeto e candidatas (chave_compra, objeto, cnpj_orgao) e
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
+20- as seis da leitura de antemão das compras de outros órgãos (21/12/2026, Decisão 66, migração 0036, contato/fila_da_leitura_de_antemao.py),
+   que o robô da noite chama (contato/leitura_de_antemao.py). leitura_de_antemao.objetos_a_buscar recebe limite e refazer_dias, os dois
+   opcionais, só lê e devolve os textos de objeto ainda sem busca na captação (pedidos do dia, compras de Contagem e linhas do plano).
+   guardar_busca recebe chave, objeto, origem, situacao, compras (a lista da captação na ordem da tela, cada uma com chave_compra e
+   cnpj_orgao) e motivo (opcional), e põe na fila as compras com arquivo no portal. proximas recebe primeiras, total e limite (opcional),
+   só lê e devolve as compras a ler na ordem das faixas. anotar recebe chave_compra, situacao e, se quiser, motivo e as medidas.
+   com_texto_do_navegador recebe chaves. contar recebe primeiras e total, os dois opcionais, e só lê.
 """
 from __future__ import annotations
 
@@ -157,6 +164,7 @@ from contato import (
     decisoes_no_banco,
     documentos_da_compra,
     exigencias_da_compra,
+    fila_da_leitura_de_antemao,
     fila_da_leitura_de_imagem,
     leitura_do_piloto,
     modelo_de_documento,
@@ -183,7 +191,9 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas",
+             "leitura_de_antemao.objetos_a_buscar", "leitura_de_antemao.guardar_busca", "leitura_de_antemao.proximas", "leitura_de_antemao.anotar",
+             "leitura_de_antemao.com_texto_do_navegador", "leitura_de_antemao.contar", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -685,6 +695,33 @@ def compra_de_fora_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+CAMPOS_DA_LEITURA_DE_ANTEMAO = {
+    "leitura_de_antemao.objetos_a_buscar": (set(), {"limite", "refazer_dias"}),
+    "leitura_de_antemao.guardar_busca": ({"chave", "objeto", "origem", "situacao", "compras"}, {"motivo"}),
+    "leitura_de_antemao.proximas": ({"primeiras", "total"}, {"limite"}),
+    "leitura_de_antemao.anotar": ({"chave_compra", "situacao"}, {"motivo", *fila_da_leitura_de_antemao.MEDIDAS}),
+    "leitura_de_antemao.com_texto_do_navegador": ({"chaves"}, set()),
+    "leitura_de_antemao.contar": (set(), {"primeiras", "total"}),
+}
+
+
+def leitura_de_antemao_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A fila da leitura de antemão das compras de outros órgãos (contato/fila_da_leitura_de_antemao.py)."""
+    if op not in CAMPOS_DA_LEITURA_DE_ANTEMAO:
+        raise EventoInvalido(f"operacao sem executor: {op}")
+    obrigatorios, opcionais = CAMPOS_DA_LEITURA_DE_ANTEMAO[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {', '.join(sorted(obrigatorios)) or 'nenhum campo obrigatorio'}"
+                             + (f" e, se quiser, {', '.join(sorted(opcionais))}" if opcionais else ""))
+    try:
+        if op in ("leitura_de_antemao.objetos_a_buscar", "leitura_de_antemao.proximas", "leitura_de_antemao.contar"):
+            with leitura_do_piloto.transacao_so_leitura(con):
+                return getattr(fila_da_leitura_de_antemao, op.split(".")[1])(con, **argumentos)
+        return getattr(fila_da_leitura_de_antemao, op.split(".")[1])(con, **argumentos)
+    except fila_da_leitura_de_antemao.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def rotinas(con: db.Conexao) -> dict:
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
@@ -847,6 +884,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return partes_executar(con, op, argumentos)
     if op.startswith("compra_de_fora."):
         return compra_de_fora_executar(con, op, argumentos)
+    if op.startswith("leitura_de_antemao."):
+        return leitura_de_antemao_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
     if op == "processo.listar":

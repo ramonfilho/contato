@@ -1029,7 +1029,8 @@ def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
         assert proibido not in LEITURA_TF
     assert "textract" not in LEITURA_TF.lower()
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    # desde 21/12/2026 o papel chama duas funções de banco: a do piloto e, para a busca de compra parecida da leitura de antemão, a da captação
+    assert papel.count('"lambda:InvokeFunction"') == 2 and "local.nome_compras_banco" in papel and "var.funcao_banco" in papel
     assert LEITURA_TF.count("permissions_boundary = local.teto_dos_servicos") == 1
 
 

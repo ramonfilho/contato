@@ -11,6 +11,10 @@ O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 
    fila ainda não existem na main. O ponto de entrada é `atender_fila`, que recebe a função do banco, o prazo da etapa e a lista das
    compras já lidas na noite. Sem ele, a etapa sai com "nao_ligada" e diz o que falta.
 3- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA).
+4- A leitura de antemão das compras de outros órgãos (Decisão 66, 21/12/2026, contato/leitura_de_antemao.py, com a chave
+   LEITURA_DE_ANTEMAO_LIGADA): o edital das compras parecidas com cada compra de Contagem, com cada linha do plano e com cada pedido do
+   dia, para a tela mostrar o texto sem baixar nada na hora. Só roda depois das três etapas de Contagem, com o tempo dela (a seção
+   [leitura_de_antemao] de instancias/compras.toml, fora do tempo-limite das três) e nunca depois de uma recusa do portal.
 Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai para a lista `vistas`, e o banco pode devolvê-la de novo
 (a que falhou sem resposta volta sem espera), mas ela é descartada. A etapa 2 recebe a mesma lista. A leitura de imagem tem a lista dela
 de arquivos. Uma rodada por vez: a etapa 1 usa a trava "leitor" do banco (a mesma da função dos leitores) e a etapa 3 usa a dela.
@@ -48,6 +52,7 @@ MAXIMO_DO_LOTE = leitor.LIMITE_MAXIMO_DE_COMPRAS
 LOTE_DE_COMPRAS = 50
 Pedir = Callable[[str, dict], Any]
 AtenderFila = Callable[[Pedir, Prazo, set], dict]
+DeAntemao = Callable[[Pedir, Any], dict]   # (a função do banco do piloto, a trava "leitor") -> o que a etapa 4 fez
 
 FALTA_DA_FILA = ("a tabela e a operacao da fila da noite do item 0.1.13 ainda nao estao na main: quando entrarem, "
                  "passar `atender_fila` a `rodar` (contato/leitor_da_noite.py)")
@@ -143,8 +148,10 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
           dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
           tempo_s: float = TEMPO_TOTAL_S, tempo_dos_arquivos_s: float = TEMPO_DOS_ARQUIVOS_S, tempo_da_fila_s: float = TEMPO_DA_FILA_S,
           tempo_da_imagem_s: float = leitura_de_imagem.TEMPO_MAXIMO_S, teto_de_paginas: int = leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR,
-          com_imagem: bool = True, atender_fila: AtenderFila = fila_nao_ligada, dono: str | None = None) -> dict:
-    """Uma noite: arquivos, fila e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não apaga as outras."""
+          com_imagem: bool = True, atender_fila: AtenderFila = fila_nao_ligada, dono: str | None = None,
+          de_antemao: DeAntemao | None = None) -> dict:
+    """Uma noite: arquivos, fila e leitura de imagem, dentro de um tempo só, e depois a leitura de antemão, com o tempo dela. Cada etapa
+    devolve o que fez, e a falha de uma não apaga as outras."""
     inicio = relogio()
     fim = inicio + tempo_s
     dono = dono or f"leitor-da-noite-{os.getpid()}-{time.time_ns()}"
@@ -201,6 +208,15 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
             except Exception as erro:  # noqa: BLE001
                 r["imagem"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
             r["recusa"] = r["recusa"] or r["imagem"].get("parou_por") == "recusa"
+    if de_antemao is not None:   # a etapa 4: só depois de tudo o que é de Contagem
+        if r["recusa"]:
+            r["de_antemao"] = {"situacao": "nao_rodou", "motivo": "recusa"}
+        else:
+            try:
+                r["de_antemao"] = de_antemao(pedir, trava)
+            except Exception as erro:  # noqa: BLE001
+                r["de_antemao"] = {"situacao": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+            r["recusa"] = bool(r["de_antemao"].get("recusa"))
     r["segundos"] = round(relogio() - inicio, 1)
     r["compras_vistas"] = len(vistas)
     return r
@@ -215,8 +231,10 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
     if not ligado(ambiente):
         print(json.dumps({"leitor_da_noite": "desligado", "motivo": f"{CHAVE_LIGADO} nao e 1: nada foi baixado nem lido"}), flush=True)
         return 0
-    from contato import compras_leitor, config  # só aqui: a chave desligada não lê configuração nem abre a AWS
-    cliente = compras_leitor.cliente_da_config(config.carregar("compras"))
+    from contato import compras_leitor, config, leitura_de_antemao  # só aqui: a chave desligada não lê configuração nem abre a AWS
+    cfg = config.carregar("compras")
+    cliente = compras_leitor.cliente_da_config(cfg)
+    de_antemao = leitura_de_antemao.etapa_da_noite(cfg.dados) if leitura_de_antemao.ligada(ambiente) else None
     pedir = compras_leitor.pedir_ao_piloto(cliente["funcao_do_banco"])
     com_imagem = leitura_de_imagem.ligada(ambiente)
     faltam = [p for p in leitura_de_imagem.PROGRAMAS if shutil.which(p) is None] if com_imagem else []
@@ -224,7 +242,8 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
               tempo_s=float(ambiente.get(CHAVE_TEMPO) or TEMPO_TOTAL_S),
               tempo_dos_arquivos_s=float(ambiente.get(CHAVE_TEMPO_DOS_ARQUIVOS) or TEMPO_DOS_ARQUIVOS_S),
               tempo_da_imagem_s=float(ambiente.get(leitura_de_imagem.CHAVE_TEMPO) or leitura_de_imagem.TEMPO_MAXIMO_S),
-              teto_de_paginas=int(ambiente.get(leitura_de_imagem.CHAVE_TETO) or leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR))
+              teto_de_paginas=int(ambiente.get(leitura_de_imagem.CHAVE_TETO) or leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR),
+              de_antemao=de_antemao)
     if faltam:
         r["imagem"] = {"parou_por": "sem_programa", "faltam": faltam}
     print(json.dumps({"leitor_da_noite": r}, ensure_ascii=False), flush=True)
