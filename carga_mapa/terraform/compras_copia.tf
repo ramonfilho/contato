@@ -78,10 +78,11 @@ resource "aws_lambda_function" "compras_copia" {
   depends_on = [aws_cloudwatch_log_group.compras_copia, aws_iam_role_policy.compras_copia]
 }
 
-# A cópia não repete sozinha (item 4, 21/12/2026). O Lambda chamado de forma assíncrona tenta de novo 2 vezes por padrão
-# (o log mostrou 3 REPORTs com o mesmo RequestId), e a repetição empurraria o fim para depois das 00:30 do leitor único.
-# Com 0 tentativas a cópia roda uma vez só e termina às 00:00 no pior caso (50 de 23:50 mais 600 s).
-resource "aws_lambda_function_event_invoke_config" "compras_copia_sem_repeticao" {
+# A cópia repete uma vez (21/12/2026). Sem repetição, uma falha numa noite atrasava as compras do dia em 24 horas (o edital
+# lido umas 49 horas depois). A conta do pior caso: 1a rodada às 23:50 com 600 s termina às 00:00, a Lambda espera cerca de
+# 1 minuto para repetir (até 2 minutos, com folga), a 2a rodada começa às 00:02 e termina às 00:12, e o leitor único roda às
+# 00:30: sobram 18 minutos (o mínimo exigido é 10). O alarme de erro (alerta.tf, funcoes_com_alarme_de_erro) avisa já na primeira falha, sem esperar a repetição.
+resource "aws_lambda_function_event_invoke_config" "compras_copia_repeticao" {
   function_name          = aws_lambda_function.compras_copia.function_name
-  maximum_retry_attempts = 0
+  maximum_retry_attempts = 1
 }

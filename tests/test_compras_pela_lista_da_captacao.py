@@ -515,10 +515,17 @@ def test_o_codigo_novo_com_o_banco_antigo_regrava_sem_as_duas_colunas_e_com_o_ba
     assert len(novo.pedidos) == 1 and "numero_da_compra" in novo.pedidos[0]["publicacoes"][0]
 
 
-def test_a_copia_nao_repete_sozinha_e_a_reserva_da_noite_tem_relogio_sem_retry():
+def test_a_copia_repete_uma_vez_com_folga_antes_do_leitor_e_tem_alarme_de_erro_e_a_reserva_da_noite_tem_relogio():
     copia = (RAIZ / "carga_mapa" / "terraform" / "compras_copia.tf").read_text(encoding="utf-8")
-    bloco = copia.split('resource "aws_lambda_function_event_invoke_config" "compras_copia_sem_repeticao"')[1]
-    assert "maximum_retry_attempts = 0" in bloco
+    bloco = copia.split('resource "aws_lambda_function_event_invoke_config" "compras_copia_repeticao"')[1].split("\nresource ")[0]
+    assert "maximum_retry_attempts = 1" in bloco
+    # a conta: 23:50 + 600 s, espera da repetição (1 min, 2 min de folga), + 600 s, contra as 00:30 do leitor único
+    fim_da_segunda_rodada = 23 * 60 + 50 + 600 // 60 + 2 + 600 // 60
+    assert 24 * 60 + 30 - fim_da_segunda_rodada >= 10
+    alerta = (RAIZ / "carga_mapa" / "terraform" / "alerta.tf").read_text(encoding="utf-8")
+    assert 'compras_copia = { funcao = local.nome_compras_copia, alarme = "${local.nome_compras_copia}-com-erro" }' in alerta
+    padrao = alerta.split('resource "aws_cloudwatch_metric_alarm" "funcao_com_erro"')[1].split("\n}\n")[0]
+    assert 'metric_name         = "Errors"' in padrao and "alarm_actions       = [aws_sns_topic.alerta.arn]" in padrao
     laco_tf = (RAIZ / "carga_mapa" / "terraform" / "laco.tf").read_text(encoding="utf-8")
     noite = laco_tf.split('resource "aws_scheduler_schedule" "reserva_da_noite"')[1].split("# ----------")[0]
     assert "var.horarios_reserva_da_noite" in noite and "jsonencode({ hoje = true })" in noite and "maximum_retry_attempts = 0" in noite
