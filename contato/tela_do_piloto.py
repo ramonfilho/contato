@@ -73,7 +73,6 @@ VARIAVEL_BASE = "CONTATO_TELA_BASE"
 VARIAVEL_FUNCAO = "CONTATO_TELA_FUNCAO_BANCO"
 VARIAVEL_REPASSE = "CONTATO_TELA_REPASSE"
 VARIAVEL_FUNCAO_CAPTACAO = "CONTATO_TELA_FUNCAO_CAPTACAO"   # contato-venda-banco: compras_parecidas.buscar (item 0.1.12)
-VARIAVEL_FUNCAO_LEITOR = "CONTATO_TELA_FUNCAO_LEITOR"       # carga-mapa-compras-leitor: compras.baixar_na_hora, disparada sem esperar
 CABECALHO_DO_REPASSE = "x-repasse-bring"
 BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
@@ -86,13 +85,18 @@ CABECALHOS = {
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
+    # connect-src: o navegador do servidor baixa a lista de arquivos e o PDF da compra parecida direto do portal federal (Decisão 66,
+    # 21/12/2026), e worker-src: o pdf.js tira o texto do PDF numa linha à parte (tela_estatica/pdf.worker.min.mjs).
     "content-security-policy": ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; "
+                                "connect-src 'self' https://www.pncp.gov.br https://pncp.gov.br; worker-src 'self'; "
                                 "form-action 'self'; frame-ancestors 'none'"),
 }
 PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css; charset=utf-8", "tela.css": "text/css; charset=utf-8",
              "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
-             "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
+             "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml",
+             # o pdf.js 4.10.38 (Apache-2.0, build legacy do pdfjs-dist), que tira o texto do PDF no navegador (contato/tela_estatica/PDFJS.txt)
+             "pdf.min.mjs": "text/javascript; charset=utf-8", "pdf.worker.min.mjs": "text/javascript; charset=utf-8"}
 LIMITE_DA_BUSCA = 25
 LINHAS_DO_PEDIDO = visual.LINHAS_DO_PEDIDO
 CASCATA_SEGUNDOS = 60  # quanto a cascata de um usuário fica em memória (a lista de secretarias não muda no meio de uma visita)
@@ -207,11 +211,9 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
     return Fonte(chamador_pela_lambda(funcao, api), guardar_cascata_segundos)
 
 
-def bancos_pela_lambda(fonte: Fonte, funcao_captacao: str, funcao_leitor: str, api: Any = None) -> dois_bancos.Bancos:
+def bancos_pela_lambda(fonte: Fonte, funcao_captacao: str, api: Any = None) -> dois_bancos.Bancos:
     """Os dois bancos da busca de compra parecida. Função que não está configurada fica nula, e a tela diz o que faltou."""
-    disparar = (lambda evento: nuvem.disparar(funcao_leitor, evento, api=api)) if funcao_leitor else None
-    return dois_bancos.Bancos(piloto=fonte.chamar, captacao=chamador_pela_lambda(funcao_captacao, api) if funcao_captacao else None,
-                              disparar=disparar)
+    return dois_bancos.Bancos(piloto=fonte.chamar, captacao=chamador_pela_lambda(funcao_captacao, api) if funcao_captacao else None)
 
 
 _FONTES: dict[str, Fonte] = {}
@@ -507,10 +509,12 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     if rota == "/usuarios" and metodo in ("GET", "POST"):
         return _usuarios(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota.startswith("/" + visual.COMPRAS_PARECIDAS) and rota in COMPRAS_PARECIDAS_ROTAS:
+        bancos = bancos or dois_bancos.Bancos(piloto=fonte.chamar, captacao=None)
+        if rota == COMPRAS_PARECIDAS_ROTAS[2]:
+            return _texto_do_navegador(evento, bancos, usuario_id, sessao, segredo, metodo)
         if metodo != "GET":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
-        bancos = bancos or dois_bancos.Bancos(piloto=fonte.chamar, captacao=None, disparar=None)
-        return _compras_parecidas(evento, fonte, bancos, usuario_id, sessao, base, rota)
+        return _compras_parecidas(evento, fonte, bancos, usuario_id, sessao, base, rota, segredo)
     if metodo != "GET":
         return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Esta página só abre para leitura.", base))
     partes = rota.strip("/").split("/") if rota != "/" else []
@@ -803,8 +807,8 @@ def _json(codigo: int, dados: dict) -> dict:
 
 
 def registro_da_busca(rota: str, resultado: dict) -> str:
-    """A linha que cada busca deixa no registro da função: o tempo de cada consulta e da página, o que não veio e a baixa disparada. É ela que
-    a prova na nuvem lê (os 20 pedidos e os 10 com aviso)."""
+    """A linha que cada busca deixa no registro da função: o tempo de cada consulta e da página, o que não veio e as compras que o navegador
+    vai baixar. É ela que a prova na nuvem lê (os 20 pedidos e os 10 com aviso)."""
     partes = [f"{k} {v} ms" for k, v in (resultado.get("tempos_ms") or {}).items() if v is not None]
     for lado in ("dentro", "fora"):
         d = resultado.get(lado)
@@ -812,16 +816,73 @@ def registro_da_busca(rota: str, resultado: dict) -> str:
             partes.append(f"{lado} {'vindo' if d.get('vindo') else 'nao veio'} ({d.get('detalhe') or d.get('motivo')})"[:260])
     baixa = resultado.get("baixando")
     if baixa:
-        partes.append(f"baixa de {len(baixa['chaves'])} {'disparada' if baixa['disparou'] else 'nao saiu'} {','.join(baixa['chaves'])}")
+        partes.append(f"baixa no navegador de {len(baixa['chaves'])} {','.join(baixa['chaves'])}")
+    if resultado.get("trecho"):
+        partes.append(f"texto guardado de {resultado['trecho']['chave_compra']}")
     if resultado.get("fila_da_noite"):
         partes.append("fila da noite")
     return f"[tela-do-piloto] {rota}: " + ", ".join(partes)
 
 
+def bilhete_do_texto(segredo: str, sessao: str | None, chave: str) -> str:
+    """O bilhete que a página dá ao navegador para cada compra que ele vai baixar: a assinatura (HMAC-SHA256, com o segredo da sessão) do
+    cookie da sessão e da chave da compra. O envio do texto só passa com ele, então a tela só aceita o texto da compra que ela mesma mandou
+    baixar, nesta sessão, e um site de fora não monta o envio."""
+    return _assinar(segredo, f"texto-de-fora|{sessao or ''}|{chave}")
+
+
+def _com_bilhetes(resultado: dict | None, segredo: str, sessao: str | None) -> dict | None:
+    if resultado and resultado.get("baixando"):
+        alvos = [{**a, "bilhete": bilhete_do_texto(segredo, sessao, a["chave"])} for a in resultado["baixando"]["alvos"]]
+        resultado = {**resultado, "baixando": {**resultado["baixando"], "alvos": alvos}}
+    return resultado
+
+
+TAMANHO_MAXIMO_DO_TEXTO_ENVIADO = 4_000_000   # bytes do corpo do envio: 1,5 milhão de caracteres (o teto do texto) em UTF-8 e JSON cabem
+
+
+def _texto_do_navegador(evento: dict, bancos: dois_bancos.Bancos, usuario_id: int | None, sessao: str | None, segredo: str,
+                        metodo: str) -> dict:
+    """POST /compras-parecidas/texto (Decisão 66, 21/12/2026): o texto que o navegador do servidor tirou do PDF baixado do portal. O envio é
+    dado de fora: só passa com a sessão, o JSON do próprio site, o bilhete da compra e o tamanho dentro do teto, e o banco guarda quem mandou
+    e nunca grava por cima de texto que já existe."""
+    if metodo != "POST":
+        return _json(405, {"erro": "Esta rota só recebe o texto baixado."})
+    if usuario_id is None:
+        return _json(401, {"erro": "A sessão venceu. Entre de novo."})
+    tipo_do_corpo = _cabecalho(evento, "content-type").split(";")[0].strip().lower()
+    sec_fetch_site = _cabecalho(evento, "sec-fetch-site").strip().lower()
+    if tipo_do_corpo != "application/json" or (sec_fetch_site and sec_fetch_site != "same-origin"):
+        return _json(403, {"erro": "Envio recusado."})
+    corpo = evento.get("body") or ""
+    if len(corpo) > (TAMANHO_MAXIMO_DO_TEXTO_ENVIADO * 4) // 3 + 4:
+        return _json(413, {"erro": "O texto passou do tamanho aceito."})
+    try:
+        bruto = base64.b64decode(corpo) if evento.get("isBase64Encoded") else corpo.encode("utf-8", errors="surrogatepass")
+        if len(bruto) > TAMANHO_MAXIMO_DO_TEXTO_ENVIADO:
+            return _json(413, {"erro": "O texto passou do tamanho aceito."})
+        dados = json.loads(bruto.decode("utf-8", errors="replace"))
+        campos = dois_bancos.texto_do_navegador(dados)
+    except ValueError as erro:
+        return _json(400, {"erro": str(erro)[:200]})
+    bilhete = dados.get("bilhete")
+    if not isinstance(bilhete, str) or not hmac.compare_digest(bilhete.encode(), bilhete_do_texto(segredo, sessao, campos["chave_compra"]).encode()):
+        return _json(403, {"erro": "Envio recusado."})
+    try:
+        r = dois_bancos.guardar_texto(bancos, usuario_id=usuario_id, campos=campos)
+    except FonteIndisponivel as erro:
+        print(f"[tela-do-piloto] /compras-parecidas/texto: {str(erro)[:200]}", file=sys.stderr, flush=True)
+        return _json(502, {"erro": "O banco do piloto não respondeu."})
+    print(f"[tela-do-piloto] /compras-parecidas/texto: {campos['chave_compra']} arquivo {campos['sequencial_documento']}, "
+          f"{len(campos['texto'])} caracteres, {campos['paginas']} paginas, usuario {usuario_id}, "
+          f"{'gravou' if r.get('gravou') else 'nao gravou (' + str(r.get('motivo')) + ')'}", file=sys.stderr, flush=True)
+    return _json(200, {"gravou": bool(r.get("gravou")), "motivo": r.get("motivo")})
+
+
 def _compras_parecidas(evento: dict, fonte: Fonte, bancos: dois_bancos.Bancos, usuario_id: int | None, sessao: str | None, base: str,
-                       rota: str) -> dict:
-    """As três rotas da compra parecida (item 0.1.13). A página pede a cascata junto com as duas consultas, e cada parte que não veio vira
-    aviso na tela em vez de erro da página."""
+                       rota: str, segredo: str) -> dict:
+    """A página e a parte de fora da compra parecida (item 0.1.13). A página pede a cascata junto com as duas consultas, e cada parte que não
+    veio vira aviso na tela em vez de erro da página."""
     pagina = rota == COMPRAS_PARECIDAS_ROTAS[0]
     if usuario_id is None:
         if pagina:
@@ -831,21 +892,13 @@ def _compras_parecidas(evento: dict, fonte: Fonte, bancos: dois_bancos.Bancos, u
     tipo = consulta.get("tipo", "")
     tipo = tipo if tipo in dois_bancos.TIPOS else dois_bancos.TIPO_PADRAO
     q = " ".join(consulta.get("q", "").split())
-    if rota == COMPRAS_PARECIDAS_ROTAS[2]:
-        try:
-            r = dois_bancos.texto_chegou(bancos, tipo=tipo, chaves=consulta.get("chaves", "").split(","))
-        except FonteIndisponivel as erro:
-            print(f"[tela-do-piloto] {rota}: {str(erro)[:200]}", file=sys.stderr, flush=True)
-            return _json(502, {"erro": "O banco do piloto não respondeu."})
-        if r["chegou"]:
-            print(f"[tela-do-piloto] {rota}: texto chegou de {r['trecho']['chave_compra']}", file=sys.stderr, flush=True)
-        return _json(200, {"chegou": r["chegou"], "html": visual.trecho_que_chegou(r["trecho"]) if r["chegou"] else ""})
     if rota == COMPRAS_PARECIDAS_ROTAS[1]:
         try:
             resultado = dois_bancos.de_fora(bancos, usuario_id=usuario_id, tipo=tipo, objeto=q, dentro_vazio=consulta.get("dentro_vazio") == "1")
         except ValueError as erro:
             return _json(400, {"erro": str(erro)})
         print(registro_da_busca(rota, resultado), file=sys.stderr, flush=True)
+        resultado = _com_bilhetes(resultado, segredo, sessao)
         return _json(200, {"veio": resultado["fora"]["veio"], "html": visual.bloco_de_fora(base, tipo, resultado)})
     cascata_futura = dois_bancos.em_paralelo(fonte.cascata, usuario_id)
     resultado, erro = None, ""
@@ -862,7 +915,8 @@ def _compras_parecidas(evento: dict, fonte: Fonte, bancos: dois_bancos.Bancos, u
         cascata = CASCATA_SEM_BANCO
     if resultado is not None:
         print(registro_da_busca(rota, resultado), file=sys.stderr, flush=True)
-    return _resposta(200, visual.pagina_compras_parecidas(base=base, cascata=cascata, q=q, tipo=tipo, resultado=resultado, erro=erro))
+    return _resposta(200, visual.pagina_compras_parecidas(base=base, cascata=cascata, q=q, tipo=tipo,
+                                                          resultado=_com_bilhetes(resultado, segredo, sessao), erro=erro))
 
 
 def repasse_confere(evento: dict, esperado: str) -> bool:
@@ -894,7 +948,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
         return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
     fonte = _fonte_do_container(funcao)
-    bancos = bancos_pela_lambda(fonte, os.environ.get(VARIAVEL_FUNCAO_CAPTACAO, ""), os.environ.get(VARIAVEL_FUNCAO_LEITOR, ""))
+    bancos = bancos_pela_lambda(fonte, os.environ.get(VARIAVEL_FUNCAO_CAPTACAO, ""))
     try:
         return tratar(evento if isinstance(evento, dict) else {}, fonte, segredo, base, bancos=bancos)
     except FonteIndisponivel as erro:

@@ -2,7 +2,8 @@
 
 Para que serve: a tela de busca (contato/busca_nos_dois_bancos.py) pergunta ao banco do piloto e ao banco da captação ao mesmo tempo. Quando
 os dois respondem e nenhum tem compra parecida, o pedido fica aqui para o leitor da noite (item 0.1.15) procurar o documento fora do horário
-de uso. O pedido que acha compra parecida não entra: para ele a tela baixa na hora os arquivos das 3 compras de fora mais parecidas.
+de uso. O pedido que acha compra parecida não entra: para ele o navegador do servidor baixa o arquivo da compra de fora mais parecida
+direto do portal federal (Decisão 66, contato/texto_de_fora.py).
 O que consome: a tabela pedido_sem_compra_parecida (migração 0036) e o cadastro de usuários (tabela usuario).
 Quem usa: a tela, pela operação fila_da_noite.guardar da função do banco do piloto. O leitor da noite (0.1.15) lê as linhas com lido_em nulo.
 Como se prova: tests/test_busca_nos_dois_bancos.py.

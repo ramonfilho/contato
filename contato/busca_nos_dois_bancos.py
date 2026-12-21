@@ -2,15 +2,16 @@
 
 Critério do Ramon, 20/12/2026: "uma busca deve levar até 2 segundos. Preferencialmente menos de 1 segundo.", "Antes baixar na hora o mais
 parecido, ou o topk mais parecido.", "alguma mensagem de que o texto está sendo baixado com justificativa deve aparecer na tela do usuário." e
-"Tem que carregar em 1s".
+"Tem que carregar em 1s". E em 21/12/2026 (Decisão 66): "Servidor não pode esperar 90 segundos, muito menos 30 minutos, para conseguir uma
+resposta do nosso sistema, em hipótese alguma." e "dependendo do pedido do servidor, 3 segundos é até aceitável. 1 é o máximo ideal".
 
 Para que serve: quando o servidor procura uma compra parecida com a que vai fazer, a tela pergunta ao mesmo tempo ao banco do piloto (as
 compras de Contagem, base_de_leitura.buscar) e ao banco da captação (as compras do país inteiro, pelo índice de palavras do item 0.1.12).
-O que consome: a função do banco do piloto (carga-mapa-compras-banco: base_de_leitura.buscar, compra_de_fora.estado, fila_da_noite.guardar),
-a função do banco da captação (contato-venda-banco: compras_parecidas.buscar) e a função dos leitores (carga-mapa-compras-leitor:
-compras.baixar_na_hora, disparada sem esperar).
-Quem usa: contato/tela_do_piloto.py, nas rotas /compras-parecidas, /compras-parecidas/de-fora e /compras-parecidas/texto.
-Como se prova: tests/test_busca_nos_dois_bancos.py e scripts/prova_da_tela_com_os_dois_bancos.py (o tempo no Mac, com os dois bancos de teste).
+O que consome: a função do banco do piloto (carga-mapa-compras-banco: base_de_leitura.buscar, compra_de_fora.estado, fila_da_noite.guardar,
+texto_de_fora.gravar_do_navegador) e a função do banco da captação (contato-venda-banco: compras_parecidas.buscar).
+Quem usa: contato/tela_do_piloto.py, nas rotas /compras-parecidas, /compras-parecidas/de-fora e /compras-parecidas/texto (POST).
+Como se prova: tests/test_busca_nos_dois_bancos.py e scripts/prova_da_tela_com_os_dois_bancos.py (o tempo no Mac, com os dois bancos de teste,
+e com --navegador o tempo até o texto aparecer num Chromium sem tela).
 
 Entrada: o usuário, o tipo do documento e o objeto.
 O que acontece:
@@ -19,19 +20,20 @@ O que acontece:
    chegou até lá (ou até ESPERA_DE_FORA_NA_PAGINA_S). Quando a de fora ainda está vindo, a página diz isso e o script da tela pede a parte de
    fora à rota /compras-parecidas/de-fora, que reaproveita a consulta que já saiu (a reserva em voo, por objeto, dura VIDA_NA_RESERVA_S).
    Uma consulta lenta ou caída não derruba a outra: a tela mostra o que chegou e diz o que faltou, com o motivo.
-2- Das compras de fora, sai a de órgão de Contagem (ela já está na lista de dentro). O banco do piloto diz quais já têm arquivo lido.
-3- Quando a compra de fora mais parecida não tem arquivo lido, a tela dispara a baixa das COMPRAS_BAIXADAS mais parecidas que têm arquivo no
-   portal e ainda não foram lidas (contato/baixa_na_hora.py), sem esperar, e mostra o aviso com o motivo. O contrato do Tribunal de Contas de
-   Minas não tem arquivo no portal federal (`baixar` nulo na captação): a tela diz isso na própria compra e não o conta na baixa.
-   Antes de disparar, a tela reserva as compras no banco do piloto (baixa_na_hora.reservar, contato/tentativa_de_baixa.py) e só dispara as
-   que reservou. A compra com baixa em curso não é disparada de novo (a tela mostra o aviso e espera o texto da baixa que já saiu), a que
-   não rendeu texto legível espera o prazo da próxima tentativa, e com o portal em pausa nada é disparado. A tela diz cada caso.
+2- Das compras de fora, sai a de órgão de Contagem (ela já está na lista de dentro). O banco do piloto diz quais já têm arquivo lido e devolve
+   o começo do texto da primeira que tem, que a tela mostra na hora.
+3- Quando a compra de fora mais parecida não tem arquivo lido, a página leva os endereços do portal das COMPRAS_BAIXADAS mais parecidas que
+   têm arquivo no portal e ainda não foram lidas, e o navegador do servidor baixa a lista de arquivos e o PDF direto do portal federal, tira
+   o texto e o mostra (contato/tela_estatica/tela.js). O servidor não espera nada do sistema: a lista e os links já estão na página, e o
+   portal recusando ou fora só faz o aviso virar o motivo com o botão de tentar de novo, sem pausa nenhuma. O texto vai depois à rota POST
+   /compras-parecidas/texto, que o guarda para o próximo servidor (contato/texto_de_fora.py). O contrato do Tribunal de Contas de Minas não
+   tem arquivo no portal federal (`baixar` nulo na captação): a tela diz isso na própria compra e não o conta na baixa.
 4- O pedido sem compra parecida em nenhum dos dois bancos vai à fila da noite (fila_da_noite.guardar), e só quando os dois responderam.
-Saída: {"dentro": {...}, "fora": {...}, "baixando": {...} ou nulo, "fila_da_noite": bool, "tempos_ms": {...}}.
+Saída: {"dentro": {...}, "fora": {...}, "baixando": {...} ou nulo, "trecho": {...} ou nulo, "fila_da_noite": bool, "tempos_ms": {...}}.
 """
 from __future__ import annotations
 
-import re
+import json
 import threading
 import time
 import unicodedata
@@ -41,22 +43,23 @@ from concurrent.futures import wait as esperar
 from dataclasses import dataclass
 from typing import Any
 
+from contato import texto_de_fora
+
 Chamar = Callable[[str, dict], Any]
-Disparar = Callable[[dict], None]
 
 OP_DA_CAPTACAO = "compras_parecidas.buscar"
 OP_DE_DENTRO = "base_de_leitura.buscar"
 OP_ESTADO = "compra_de_fora.estado"
 OP_FILA = "fila_da_noite.guardar"
-OP_BAIXA = "compras.baixar_na_hora"        # contato/baixa_na_hora.py (OP), na função dos leitores
-OP_RESERVA = "baixa_na_hora.reservar"     # contato/tentativa_de_baixa.py, no banco do piloto
+OP_TEXTO = "texto_de_fora.gravar_do_navegador"   # contato/texto_de_fora.py, no banco do piloto
 PRAZO_DE_DENTRO_S = 1.5
 PRAZO_DE_FORA_S = 9.0                     # a consulta da captação é cancelada no banco aos 8 s (TEMPO_MAXIMO_DA_CONSULTA_MS)
 ESPERA_DE_FORA_NA_PAGINA_S = 0.5          # a página espera a de fora no máximo até aqui, se a de dentro chegou antes (sobra folga para o 1 s)
 VIDA_NA_RESERVA_S = 30.0
 COMPRAS_POR_GRUPO = 5
-COMPRAS_BAIXADAS = 3
-TETO_DO_AVISO_S = 60                      # o mesmo teto da baixa (baixa_na_hora.TETO_S): depois dele a tela para de esperar o texto
+COMPRAS_BAIXADAS = 3                      # o navegador tenta a mais parecida e, se ela não render texto, a seguinte, até estas
+TEXTO_MAXIMO_DO_NAVEGADOR = 1_500_000     # caracteres: um edital de 71 páginas deu 308 mil (medido em 21/12/2026)
+CARGA_MAXIMA_DA_CHAMADA = 5_500_000       # bytes do evento à função do banco, abaixo dos 6 MB da Lambda (o acento vira \uXXXX no JSON)
 LIMIAR_DE_COMPRA_PARECIDA = 0.300         # o de base_de_leitura (a tela não importa o módulo, que traz o psycopg)
 TAMANHO_MINIMO, TAMANHO_MAXIMO = 3, 2000
 TIPOS = {"termo_de_referencia": "termo de referência", "estudo_tecnico": "estudo técnico preliminar", "edital": "edital",
@@ -64,7 +67,10 @@ TIPOS = {"termo_de_referencia": "termo de referência", "estudo_tecnico": "estud
 TIPO_PADRAO = "termo_de_referencia"
 ESFERAS = {"M": "municipal", "E": "estadual", "F": "federal", "D": "distrital"}
 PORTAL = "https://pncp.gov.br/app"
-CHAVE_DO_PILOTO = re.compile(r"\d{14}-[12]-\d+/\d{4}")   # a de compra_de_fora.gravar (a captação aceita também o CNPJ com letras)
+API_DO_PORTAL = "https://www.pncp.gov.br/api/pncp/v1/orgaos"   # o host com www, o que serve os arquivos (busca_fora_de_contagem.HOST)
+# Os tipos de arquivo do portal de cada documento, na ordem em que o navegador os prefere (busca_fora_de_contagem.TIPOS_NO_PORTAL, que traz
+# o psycopg). O termo de referência e o estudo técnico quase sempre vão dentro do PDF do edital, então o edital (2) vem por último.
+TIPOS_NO_PORTAL = {"estudo_tecnico": (7, 30, 2), "termo_de_referencia": (4, 31, 6, 32, 2), "edital": (2,)}
 
 _linhas = ThreadPoolExecutor(max_workers=8, thread_name_prefix="dois-bancos")
 _em_voo: dict[str, tuple[float, Future]] = {}
@@ -73,10 +79,9 @@ _trava_da_reserva = threading.Lock()
 
 @dataclass
 class Bancos:
-    """Quem a busca chama. `captacao` nulo ou `disparar` nulo quer dizer que a tela não tem a função configurada."""
+    """Quem a busca chama. `captacao` nulo quer dizer que a tela não tem a função do banco da captação configurada."""
     piloto: Chamar
     captacao: Chamar | None
-    disparar: Disparar | None
 
 
 def chave_do_objeto(objeto: str) -> str:
@@ -110,22 +115,6 @@ def compras_na_captacao(chamar: Chamar, objeto: str, limite: int = COMPRAS_POR_G
             "situacao": c.get("situacao"), "link": link_do_portal(compra or contrato),
             "baixar_compra": compra, "baixar_contrato": contrato, "sem_arquivo_no_portal": not (compra or contrato)})
     return {"compras": compras, "tempos_ms": resposta.get("tempos_ms")}
-
-
-def compra_para_baixar(c: dict[str, Any], tipo: str) -> dict[str, Any] | None:
-    """A compra no formato de compra_de_fora.gravar, com a chave que o tipo pede: a do contrato para o contrato, a da compra para os outros."""
-    alvo = c["baixar_contrato"] if tipo == "contrato" else c["baixar_compra"]
-    if not alvo or not CHAVE_DO_PILOTO.fullmatch(str(alvo.get("chave") or "")) or not c.get("uf") or c.get("esfera") not in ("municipal", "estadual", "federal", "distrital"):
-        return None
-    valor = c.get("valor")
-    try:
-        valor = float(valor) if valor is not None else None
-    except (TypeError, ValueError):
-        valor = None
-    return {"chave_origem": alvo["chave"], "cnpj_orgao": alvo["cnpj"], "orgao": c.get("orgao"), "ano_da_compra": alvo["ano"],
-            "numero_da_compra": str(alvo["sequencial"]), "objeto": " ".join(str(c.get("objeto") or "").split()) or None,
-            "situacao": c.get("situacao"), "publicada_em": c.get("data"), "link_do_portal": link_do_portal(alvo), "esfera": c["esfera"],
-            "municipio": c.get("cidade"), "uf": c["uf"], "valor_estimado": valor}
 
 
 # ------------------------------------------------------------------------------------------------------------- as linhas
@@ -240,39 +229,47 @@ def _dentro_vazio(dados: dict[str, Any]) -> bool:
 
 
 def _completar_de_fora(bancos: Bancos, usuario_id: int, tipo: str, objeto: str, fora: dict[str, Any], dentro_vazio: bool) -> dict[str, Any]:
-    """Tira as compras de órgão de Contagem, marca as que já têm arquivo lido, dispara a baixa quando a mais parecida não tem e guarda o
-    pedido na fila da noite quando nenhum dos dois bancos achou nada."""
+    """Tira as compras de órgão de Contagem, marca as que já têm arquivo lido, traz o começo do texto da mais parecida quando ela tem, monta
+    os endereços que o navegador baixa quando ela não tem e guarda o pedido na fila da noite quando nenhum dos dois bancos achou nada."""
     compras = [dict(c) for c in fora["dados"]["compras"]]   # cópia: a resposta fica na reserva em voo e não pode mudar
     fora["dados"] = {**fora["dados"], "compras": compras}
-    extra: dict[str, Any] = {"baixando": None, "fila_da_noite": False}
+    extra: dict[str, Any] = {"baixando": None, "trecho": None, "fila_da_noite": False}
+    trecho = None
     if compras:
         # uma pergunta só ao banco do piloto: a chave que a captação mostrou e a que a baixa usaria (a da compra, quando a linha é contrato)
         consulta: dict[str, str | None] = {}
         for c in compras:
-            c["para_baixar"] = compra_para_baixar(c, tipo)
+            c["alvo"] = alvo_do_navegador(c, tipo)
             consulta.setdefault(c["chave"], _cnpj(c.get("cnpj")))
-            if c["para_baixar"]:
-                consulta.setdefault(c["para_baixar"]["chave_origem"], c["para_baixar"]["cnpj_orgao"])
+            if c["alvo"]:
+                consulta.setdefault(c["alvo"]["chave"], c["alvo"]["cnpj"])
         try:
             estado = bancos.piloto(OP_ESTADO, {"compras": [{"chave": k, "cnpj": v} for k, v in consulta.items() if 1 <= len(k) <= 80][:60],
-                                               "tipo": tipo})["compras"]
+                                               "tipo": tipo, "com_trecho": True})
         except Exception as erro:  # noqa: BLE001 - o banco do piloto caiu: a lista de fora sai assim mesmo, sem baixa e sem fila
             for c in compras:
                 c["de_contagem"], c["arquivo_lido"], c["baixando"] = False, None, False
             extra["sem_estado"] = f"o banco do piloto não disse quais já têm arquivo lido ({type(erro).__name__})"
             return extra
+        trecho = estado.get("trecho")
         for c in compras:
-            e = estado.get(c["chave"], {})
-            a = estado.get(c["para_baixar"]["chave_origem"], {}) if c["para_baixar"] else {}
+            e = estado["compras"].get(c["chave"], {})
+            a = estado["compras"].get(c["alvo"]["chave"], {}) if c["alvo"] else {}
             c["de_contagem"] = bool(e.get("de_contagem") or a.get("de_contagem"))
             c["arquivo_lido"] = bool(e.get("tem_arquivo_lido") or a.get("tem_arquivo_lido"))
             c["baixando"] = False
         compras[:] = [c for c in compras if not c["de_contagem"]]
-    if compras and not compras[0]["arquivo_lido"]:
-        alvo = [c for c in compras[:COMPRAS_BAIXADAS] if c["para_baixar"] and not c["arquivo_lido"]]
+    if compras and compras[0]["arquivo_lido"]:
+        primeira = {compras[0]["chave"], (compras[0]["alvo"] or {}).get("chave")}
+        extra["trecho"] = trecho if trecho and trecho.get("chave_compra") in primeira else None
+    elif compras:
+        alvo = [c for c in compras[:COMPRAS_BAIXADAS] if not c["arquivo_lido"] and c["alvo"]]
         if alvo:
-            extra["baixando"] = _disparar_baixa(bancos, tipo, alvo, dentro_vazio)
-    elif not compras and dentro_vazio:
+            for c in alvo:
+                c["baixando"] = True
+            extra["baixando"] = {"chaves": [c["alvo"]["chave"] for c in alvo], "aviso": aviso_da_baixa(tipo, alvo, dentro_vazio),
+                                 "alvos": [c["alvo"] for c in alvo]}
+    elif dentro_vazio:
         try:
             bancos.piloto(OP_FILA, {"usuario_id": usuario_id, "tipo": tipo, "objeto": objeto})
             extra["fila_da_noite"] = True
@@ -281,59 +278,48 @@ def _completar_de_fora(bancos: Bancos, usuario_id: int, tipo: str, objeto: str, 
     return extra
 
 
-def _disparar_baixa(bancos: Bancos, tipo: str, alvo: list[dict[str, Any]], dentro_vazio: bool) -> dict[str, Any]:
-    chaves = [c["para_baixar"]["chave_origem"] for c in alvo]
-    aviso = aviso_da_baixa(tipo, alvo, dentro_vazio)
-    if bancos.disparar is None:
-        return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": "a tela não tem a função dos leitores configurada"}
-    try:
-        reserva = bancos.piloto(OP_RESERVA, {"tipo": tipo, "chaves": chaves})
-    except Exception as erro:  # noqa: BLE001 - sem a reserva, nada sai ao portal: a tela diz isso e a lista continua
-        return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": f"o banco do piloto não reservou a baixa ({type(erro).__name__})"}
-    if reserva.get("pausa"):
-        return {"chaves": chaves, "aviso": aviso, "disparou": False,
-                "motivo": f"o portal federal recusou um pedido e as baixas estão em pausa até {reserva['pausa']['ate']} (horário de Brasília)"}
-    reservadas = list(reserva.get("reservadas") or [])
-    outras = reserva.get("outras") or {}
-    em_curso = [k for k, v in outras.items() if v.get("situacao") == "em_curso"]
-    seguem = [c for c in alvo if c["para_baixar"]["chave_origem"] in reservadas or c["para_baixar"]["chave_origem"] in em_curso]
-    if not seguem:
-        datas = sorted({v["depois_de"] for v in outras.values() if v.get("depois_de")})
-        sem_texto = any(v.get("situacao") == "sem_texto" for v in outras.values())
-        return {"chaves": chaves, "aviso": aviso, "disparou": False,
-                "motivo": ("a última tentativa não rendeu texto legível" if sem_texto else "a última tentativa não terminou bem")
-                + (f", e a próxima fica para depois de {datas[0]}" if datas else "")}
-    if reservadas:
-        try:
-            bancos.disparar({"op": OP_BAIXA, "tipo": tipo,
-                             "compras": [c["para_baixar"] for c in alvo if c["para_baixar"]["chave_origem"] in reservadas]})
-        except Exception as erro:  # noqa: BLE001 - a baixa que não saiu vira aviso na tela, e a lista de fora continua
-            return {"chaves": chaves, "aviso": aviso, "disparou": False, "motivo": f"a baixa não saiu ({type(erro).__name__})"}
-    for c in seguem:
-        c["baixando"] = True
-    seguem_chaves = [c["para_baixar"]["chave_origem"] for c in seguem]
-    return {"chaves": seguem_chaves, "aviso": aviso_da_baixa(tipo, seguem, dentro_vazio), "disparou": True, "motivo": None,
-            "ja_em_curso": [k for k in seguem_chaves if k in em_curso]}
+def alvo_do_navegador(c: dict[str, Any], tipo: str) -> dict[str, Any] | None:
+    """O que o navegador do servidor precisa para baixar o arquivo da compra direto do portal: a chave (a que o texto leva ao banco), o
+    endereço da lista de arquivos e os tipos de arquivo aceitos, na ordem de preferência. O contrato usa a chave do contrato e pega o arquivo
+    de nome "Contrato" da lista dele, que não traz o número do tipo. Os outros documentos usam a chave da compra. Sem chave no formato do
+    portal (CNPJ de 14 dígitos, sequencial de 6 e ano), não há alvo, e a compra fica só com o link."""
+    chave = c.get("baixar_contrato") if tipo == "contrato" else c.get("baixar_compra")
+    if not chave or not texto_de_fora.CHAVE_DA_COMPRA.fullmatch(str(chave.get("chave") or "")):
+        return None
+    pasta = "contratos" if tipo == "contrato" else "compras"
+    return {"chave": chave["chave"], "cnpj": chave["cnpj"], "contrato": tipo == "contrato",
+            "tipos": [] if tipo == "contrato" else list(TIPOS_NO_PORTAL[tipo]),
+            "lista": f"{API_DO_PORTAL}/{chave['cnpj']}/{pasta}/{int(chave['ano'])}/{int(chave['sequencial'])}/arquivos",
+            "link": link_do_portal(chave)}
 
 
 def aviso_da_baixa(tipo: str, alvo: list[dict[str, Any]], dentro_vazio: bool) -> str:
-    """O aviso com a justificativa, na tela enquanto o texto não chega."""
+    """O aviso com a justificativa, na tela enquanto o navegador baixa o arquivo."""
     n = len(alvo)
     quais = "da compra mais parecida" if n == 1 else f"das {n} compras mais parecidas"
     onde = "de outras cidades" if all(c.get("esfera") == "municipal" for c in alvo) else "de outras cidades e órgãos"
     documento = TIPOS[tipo]
     if dentro_vazio:
-        return (f"Contagem ainda não fez essa compra, e o sistema está baixando do portal federal o {documento} {quais} {onde}. "
-                "O texto aparece aqui quando chegar.")
-    return (f"O sistema está baixando do portal federal o {documento} {quais} {onde}, porque a mais parecida ainda não tem o arquivo "
-            "lido no sistema. O texto aparece aqui quando chegar.")
+        return (f"Contagem ainda não fez essa compra, e o seu navegador está baixando do portal federal o {documento} {quais} {onde}. "
+                "As compras abaixo já valem, e o texto aparece aqui quando chegar.")
+    return (f"O seu navegador está baixando do portal federal o {documento} {quais} {onde}, porque a mais parecida ainda não tem o arquivo "
+            "lido no sistema. As compras abaixo já valem, e o texto aparece aqui quando chegar.")
 
 
-def texto_chegou(bancos: Bancos, *, tipo: str, chaves: list[str]) -> dict[str, Any]:
-    """Se o texto de alguma compra da baixa já chegou ao banco do piloto, e o começo dele."""
-    tipo = tipo if tipo in TIPOS else TIPO_PADRAO
-    chaves = [c for c in chaves if isinstance(c, str) and 1 <= len(c) <= 80][:COMPRAS_BAIXADAS]
-    if not chaves:
-        return {"chegou": False, "trecho": None}
-    r = bancos.piloto(OP_ESTADO, {"compras": [{"chave": c, "cnpj": None} for c in chaves], "tipo": tipo, "com_trecho": True})
-    return {"chegou": r["trecho"] is not None, "trecho": r["trecho"]}
+# ------------------------------------------------------------------------------------------------------------- o texto do navegador
+
+def texto_do_navegador(dados: Any) -> dict[str, Any]:
+    """Os campos que o script da tela mandou, conferidos e limpos (contato/texto_de_fora.py). Levanta ValueError no que não segue o formato.
+    O texto vem de fora: passa só como texto, com teto de tamanho, e nunca é executado."""
+    if not isinstance(dados, dict):
+        raise texto_de_fora.EntradaInvalida("o envio tem de ser um objeto JSON")
+    return texto_de_fora.campos_do_texto({k: dados.get(k) for k in texto_de_fora.CAMPOS}, TEXTO_MAXIMO_DO_NAVEGADOR)
+
+
+def guardar_texto(bancos: Bancos, *, usuario_id: int, campos: dict[str, Any]) -> dict[str, Any]:
+    """Leva ao banco do piloto o texto que o navegador baixou. O banco recusa (gravou falso, com o motivo) o texto curto, o da chave que já
+    tem texto e o do usuário que passou do limite por hora."""
+    carga = {"usuario_id": usuario_id, **campos}
+    if len(json.dumps(carga)) > CARGA_MAXIMA_DA_CHAMADA:
+        return {"gravou": False, "motivo": "grande_demais"}
+    return bancos.piloto(OP_TEXTO, carga)

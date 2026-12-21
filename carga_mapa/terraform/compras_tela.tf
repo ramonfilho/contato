@@ -7,8 +7,9 @@
 #
 # O nome da função é fixo. A permissão da publicação (infra/github, regra EnderecoDaTelaDoPiloto) só cria o endereço para
 # carga-mapa-compras-tela. A função fica FORA da rede privada: dentro dela não haveria saída para a API da Lambda, e a tela
-# precisa chamar a função do banco. Ela chama a carga-mapa-compras-banco, a função do banco da captação (a busca de compra
-# parecida) e a carga-mapa-compras-leitor (a baixa na hora), pelas regras do papel abaixo, e nunca abre banco nenhum.
+# precisa chamar a função do banco. Ela chama a carga-mapa-compras-banco e a função do banco da captação (a busca de compra
+# parecida), pelas regras do papel abaixo, e nunca abre banco nenhum. O arquivo da compra parecida de fora quem baixa do portal
+# é o navegador do servidor (Decisão 66, 21/12/2026), e a tela não chama função de leitor nenhuma.
 #
 # O endereço abre sem login da AWS. Quem protege é o cabeçalho x-repasse-bring: o site o acrescenta ao repassar, a tela
 # compara com CONTATO_TELA_REPASSE e responde 403 a quem não o traz. O Terraform não lê parâmetro do SSM e nenhum segredo
@@ -59,8 +60,8 @@ data "aws_iam_policy_document" "compras_tela" {
   }
 
   # A busca de compra parecida nos dois bancos (item 0.1.13, 20/12/2026, contato/busca_nos_dois_bancos.py): a tela pergunta
-  # também à função do banco da captação (compras_parecidas.buscar) e dispara, sem esperar a resposta, a baixa na hora na
-  # função dos leitores (compras.baixar_na_hora). Captação vazia desliga essa metade da busca, e a tela diz que ela não veio.
+  # também à função do banco da captação (compras_parecidas.buscar). Captação vazia desliga essa metade da busca, e a tela diz
+  # que ela não veio.
   dynamic "statement" {
     for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]
     content {
@@ -68,12 +69,6 @@ data "aws_iam_policy_document" "compras_tela" {
       actions   = ["lambda:InvokeFunction"]
       resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${statement.value}"]
     }
-  }
-
-  statement {
-    sid       = "DisparaABaixaNaHora"
-    actions   = ["lambda:InvokeFunction"]
-    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_leitor}"]
   }
 }
 
@@ -113,7 +108,6 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_BASE            = var.tela_caminho_base
       CONTATO_TELA_FUNCAO_BANCO    = local.nome_compras_banco_da_tela
       CONTATO_TELA_FUNCAO_CAPTACAO = var.funcao_banco
-      CONTATO_TELA_FUNCAO_LEITOR   = local.nome_compras_leitor
     }
   }
 

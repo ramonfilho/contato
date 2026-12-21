@@ -137,10 +137,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    devolve se cada uma é de órgão de Contagem, se o banco já a guarda, se já tem arquivo lido e, com com_trecho, o começo do texto da
    primeira que tem. fila_da_noite.guardar recebe usuario_id, tipo e objeto e guarda o pedido que não achou compra parecida em nenhum
    dos dois bancos (contato/fila_da_noite.py), somando em vezes quando o mesmo pedido volta.
-21- as três da trava da baixa na hora (20/12/2026, conferência do item 0.1.13, migração 0036, contato/tentativa_de_baixa.py).
-   baixa_na_hora.reservar recebe tipo e chaves (1 a 3) e reserva, numa instrução só, as compras cuja próxima tentativa já pode sair.
-   baixa_na_hora.registrar recebe tipo, resultados ({chave, situacao, motivo} de cada compra) e recusa (o motivo da recusa do portal, ou
-   nulo), e grava o prazo da próxima tentativa e a pausa do portal. baixa_na_hora.pausa não recebe campo e diz se o portal está em pausa.
+21- as três do texto da compra de fora (21/12/2026, Decisão 66, migração 0036, contato/texto_de_fora.py). texto_de_fora.gravar_do_navegador
+   recebe usuario_id e os campos do arquivo (chave_compra, sequencial_documento, tipo_documento_id, tipo_documento_nome, titulo, paginas,
+   bytes_do_arquivo e texto) e guarda o texto que o navegador do servidor baixou do portal, sem gravar por cima de linha nenhuma e com
+   limite por usuário. texto_de_fora.gravar_da_noite recebe os mesmos campos com metodo no lugar de usuario_id e grava por cima da linha
+   do navegador. texto_de_fora.quais_tem recebe chaves (até 200) e devolve as que já têm texto, com a origem e os arquivos.
 """
 from __future__ import annotations
 
@@ -176,7 +177,7 @@ from contato import (
     partes_no_banco,
     processo_da_compra,
     secretaria_do_plano,
-    tentativa_de_baixa,
+    texto_de_fora,
     trava_do_leitor,
 )
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
@@ -195,7 +196,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas",
-             "compra_de_fora.estado", "fila_da_noite.guardar", "baixa_na_hora.reservar", "baixa_na_hora.registrar", "baixa_na_hora.pausa")
+             "compra_de_fora.estado", "fila_da_noite.guardar", "texto_de_fora.gravar_do_navegador", "texto_de_fora.gravar_da_noite",
+             "texto_de_fora.quais_tem")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -877,18 +879,18 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return fila_da_noite.guardar(con, usuario_id=argumentos["usuario_id"], tipo=argumentos["tipo"], objeto=argumentos["objeto"])
         except fila_da_noite.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
-    if op.startswith("baixa_na_hora."):
-        campos = {"baixa_na_hora.reservar": {"tipo", "chaves"}, "baixa_na_hora.registrar": {"tipo", "resultados", "recusa"},
-                  "baixa_na_hora.pausa": set()}[op]
+    if op.startswith("texto_de_fora."):
+        campos = {"texto_de_fora.gravar_do_navegador": {"usuario_id", *texto_de_fora.CAMPOS},
+                  "texto_de_fora.gravar_da_noite": {"metodo", *texto_de_fora.CAMPOS}, "texto_de_fora.quais_tem": {"chaves"}}[op]
         if set(argumentos) != campos:
-            raise EventoInvalido(f"{op} recebe " + (", ".join(sorted(campos)) or "nenhum campo"))
+            raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos))}")
         try:
-            if op == "baixa_na_hora.reservar":
-                return tentativa_de_baixa.reservar(con, tipo=argumentos["tipo"], chaves=argumentos["chaves"])
-            if op == "baixa_na_hora.registrar":
-                return tentativa_de_baixa.registrar(con, tipo=argumentos["tipo"], resultados=argumentos["resultados"], recusa=argumentos["recusa"])
-            return {"pausa": tentativa_de_baixa.pausa(con)}
-        except tentativa_de_baixa.EntradaInvalida as erro:
+            if op == "texto_de_fora.gravar_do_navegador":
+                return texto_de_fora.gravar_do_navegador(con, **argumentos)
+            if op == "texto_de_fora.gravar_da_noite":
+                return texto_de_fora.gravar_da_noite(con, **argumentos)
+            return texto_de_fora.quais_tem(con, chaves=argumentos["chaves"])
+        except texto_de_fora.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
     if op == "processo.listar":
         if set(argumentos) != {"usuario_id"}:

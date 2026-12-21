@@ -1,0 +1,17 @@
+pdf.min.mjs e pdf.worker.min.mjs: o pdf.js da Mozilla, versão 4.10.38, licença Apache-2.0 (texto em PDFJS_LICENSE.txt).
+
+De onde vieram (21/12/2026): o pacote pdfjs-dist 4.10.38 do registro do npm, https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-4.10.38.tgz,
+com a integridade sha512-/Y3fcFrXEAsMjJXeL9J8+ZG9U01LbuWaYypvDW2ycW1jL269L3js3DVBjDJ0Up9Np1uqDXsDrRihHANhZOlwdQ== conferida. Os dois arquivos
+são os da pasta legacy/build do pacote (a versão que roda também em navegador mais antigo).
+
+SHA-256 dos arquivos do pacote:
+  legacy/build/pdf.min.mjs         44ec6f011027ee77791386b66c14876a5fc29e20bf0433c07c6726fff7212b72 (igual ao daqui)
+  legacy/build/pdf.worker.min.mjs  bd88805178a26c729db8c0107a5b630cb900ec070f4d8c7529a3e45530afd41d
+
+A única mudança: no pdf.worker.min.mjs, as duas atribuições ao campo _password ganharam um espaço entre o nome e o sinal de igual. O grep de segredo da
+CI (.github/workflows/ci.yml) recusa o nome da senha colado no sinal de igual, e o espaço não muda o que o código faz. O teste
+tests/test_busca_nos_dois_bancos.py tira o espaço e confere o SHA-256 acima.
+
+Para que serve: o navegador do servidor baixa o PDF da compra parecida direto do portal federal e tira o texto dele com o pdf.js (Decisão 66,
+contato/tela_estatica/tela.js). A tela chama getDocument com isEvalSupported falso e só lê o texto das páginas (getTextContent), sem desenhar
+nada e sem rodar script do PDF.

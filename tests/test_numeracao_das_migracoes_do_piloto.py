@@ -1,7 +1,7 @@
 """A numeração das migrações do piloto de compras (20/12/2026): a 0031 é a do modelo de documento, já aplicada no banco do ar, e a 0032 é a do
 cadastro de usuários pela tela. A sequência vai de 1 a 36 sem salto nem repetição (a 0033 é a da lista de órgãos, a 0034 é a das palavras do
-objeto guardadas na compra, a 0035 a dos itens do pedido e a 0036 a da fila da noite do pedido sem compra parecida), e um banco que já está na
-versão 31 só recebe da 0032 à 0036."""
+objeto guardadas na compra, a 0035 a dos itens do pedido e a 0036 a da fila da noite do pedido sem compra parecida e do texto da compra de
+fora), e um banco que já está na versão 31 só recebe da 0032 à 0036."""
 import shutil
 
 from contato import db
@@ -20,7 +20,7 @@ def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
     assert nomes[32] == "0032_cadastro_de_usuarios_pelo_central.sql"
     assert nomes[33] == "0033_orgaos_de_estado_e_uniao_fora_com_confirmacao_pendente.sql"
     assert nomes[34] == "0034_palavras_do_objeto_guardadas_na_compra.sql"
-    assert nomes[36] == "0036_fila_da_noite_do_pedido_sem_compra_parecida.sql"
+    assert nomes[36] == "0036_fila_da_noite_e_texto_da_compra_de_fora.sql"
 
 
 def test_banco_na_versao_31_so_recebe_da_0032_a_0036(novo_banco_url, tmp_path):

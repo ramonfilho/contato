@@ -12,6 +12,7 @@ import datetime as dt_
 import functools
 import hashlib
 import html
+import json
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -696,6 +697,7 @@ def paginacao_simples(total: int, pagina: int, p: dict, base: str, rota: str) ->
 TIPOS_DO_DOCUMENTO = (("termo_de_referencia", "Termo de referência"), ("estudo_tecnico", "Estudo técnico preliminar"), ("edital", "Edital"),
                       ("contrato", "Contrato (só de órgão federal)"))
 SEM_ARQUIVO_NO_PORTAL = ("Contrato do Tribunal de Contas de Minas: o arquivo dele não está no portal federal, então não há download na hora.")
+DO_NAVEGADOR = "Texto baixado do portal pelo navegador de um servidor, e a leitura da noite ainda não o conferiu."
 
 
 def _data_iso_br(texto: Any) -> str | None:
@@ -723,13 +725,13 @@ def _linha_da_compra_parecida(c: dict, de_contagem: bool) -> str:
     elif c.get("sem_arquivo_no_portal"):
         arquivo = SEM_ARQUIVO_NO_PORTAL
     elif c.get("baixando"):
-        arquivo = "Baixando o arquivo do portal federal agora."
+        arquivo = "O seu navegador está baixando o arquivo do portal federal."
     elif c.get("arquivo_lido"):
         arquivo = "Arquivo já lido no sistema."
     else:
         arquivo = "Arquivo ainda não lido no sistema."
     sem_link = "" if c.get("link") or de_contagem else '<p class="sub">Sem link do portal federal.</p>'
-    # a linha "Baixando..." leva a marca que o script da tela apaga junto com o aviso, quando o texto chega (contato/tela_estatica/tela.js)
+    # a linha da baixa leva a marca que o script da tela apaga junto com o aviso, quando o texto chega (contato/tela_estatica/tela.js)
     marca = " baixando-a-compra" if not de_contagem and not c.get("sem_arquivo_no_portal") and c.get("baixando") else ""
     return (f'<li class="br-card resultado">{titulo}<p>{_e(" · ".join(x for x in partes if x))}</p>'
             f'<p class="sub{marca}">{_e(arquivo)}</p>{sem_link}</li>')
@@ -748,17 +750,34 @@ def _compras_de_contagem(dentro: dict) -> str:
     return f'<ul class="resultados">{linhas}</ul>'
 
 
-def aviso_da_baixa(base: str, tipo: str, baixando: dict) -> str:
-    """O aviso enquanto o texto é baixado. O script da tela pergunta a cada segundo se o texto chegou e some com o aviso quando chega."""
-    if not baixando["disparou"]:
-        return (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
-                f'<span class="message-title">O documento das compras de outras cidades não pôde ser baixado agora: {_e(baixando["motivo"])}.'
-                '</span></div></div>')
-    alvo = _e(f"{base}/{COMPRAS_PARECIDAS}/texto?" + urlencode({"tipo": tipo, "chaves": ",".join(baixando["chaves"])}))
-    return (f'<div class="baixando" role="status" aria-live="polite" data-texto="{alvo}" data-teto="60" '
-            'data-sem-texto="O texto não chegou em 60 segundos. As compras acima têm o link do portal, e o sistema tenta de novo na próxima busca.">'
-            f'{icone("info")}<p class="texto-do-aviso">{_e(baixando["aviso"])}</p></div>'
+def aviso_da_baixa(base: str, baixando: dict) -> str:
+    """O aviso enquanto o navegador do servidor baixa o arquivo do portal (Decisão 66, 21/12/2026). O script da tela lê os alvos (data-alvos:
+    a chave, a lista de arquivos no portal, os tipos aceitos e o bilhete de cada compra), baixa a lista e o PDF, tira o texto com o pdf.js,
+    põe o começo dele no lugar do aviso e manda o texto à rota do envio (data-envio). O aviso nasce escondido: sem o script, nada é baixado
+    e as compras seguem com o link do portal."""
+    alvos = json.dumps([{k: a.get(k) for k in ("chave", "lista", "tipos", "contrato", "bilhete")} for a in baixando["alvos"]],
+                       ensure_ascii=False, separators=(",", ":"))
+    return (f'<div class="baixando" role="status" aria-live="polite" hidden data-alvos="{_e(alvos)}" '
+            f'data-envio="{_e(base)}/{COMPRAS_PARECIDAS}/texto" data-pdfjs="{estatico(base, "pdf.min.mjs")}" '
+            f'data-pdfjs-worker="{estatico(base, "pdf.worker.min.mjs")}">'
+            f'{icone("info")}<p class="texto-do-aviso">{_e(baixando["aviso"])}</p>'
+            '<button class="br-button secondary small tentar-de-novo" type="button" hidden>Tentar de novo</button></div>'
             '<section class="texto-de-fora" aria-label="Texto baixado" hidden></section>')
+
+
+def trecho_guardado(trecho: dict) -> str:
+    """O começo do texto da compra mais parecida que já tem arquivo lido no sistema, na página, sem baixar nada."""
+    paginas = trecho.get("paginas") or [None, None]
+    if trecho.get("paginas_do_arquivo"):
+        onde = f"{trecho['paginas_do_arquivo']} página{'s' if trecho['paginas_do_arquivo'] != 1 else ''}"
+    elif paginas[0] and paginas[1] and paginas[0] != paginas[1]:
+        onde = f"páginas {paginas[0]} a {paginas[1]}"
+    else:
+        onde = f"página {paginas[0]}" if paginas[0] else ""
+    titulo = " · ".join(x for x in (trecho.get("titulo"), onde) if x)
+    origem = f'<p class="sub">{_e(DO_NAVEGADOR)}</p>' if trecho.get("origem") == "navegador" else ""
+    return (f'<section class="texto-de-fora" aria-label="Texto guardado"><h3>Começo do documento da compra mais parecida</h3>'
+            f'<p class="sub">{_e(titulo)}</p>{origem}<p class="trecho">{_e(trecho["texto"])}</p></section>')
 
 
 def bloco_de_fora(base: str, tipo: str, resultado: dict) -> str:
@@ -770,7 +789,9 @@ def bloco_de_fora(base: str, tipo: str, resultado: dict) -> str:
                 f'<span class="message-title">As compras de outras cidades não vieram: {_e(fora["motivo"])}.</span>'
                 '<span>As compras de Contagem acima continuam valendo. Busque de novo para tentar outra vez.</span></div></div>')
     compras = fora["dados"]["compras"]
-    html_ = aviso_da_baixa(base, tipo, resultado["baixando"]) if resultado.get("baixando") else ""
+    html_ = aviso_da_baixa(base, resultado["baixando"]) if resultado.get("baixando") else ""
+    if resultado.get("trecho"):
+        html_ += trecho_guardado(resultado["trecho"])
     if compras:
         html_ += f'<ul class="resultados">{"".join(_linha_da_compra_parecida(c, False) for c in compras)}</ul>'
     else:
@@ -815,10 +836,3 @@ def pagina_compras_parecidas(*, base: str, cascata: dict, q: str, tipo: str, res
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras parecidas", None)])
 
 
-def trecho_que_chegou(trecho: dict) -> str:
-    """O começo do texto baixado na hora, no lugar do aviso."""
-    paginas = trecho.get("paginas") or [None, None]
-    onde = f"páginas {paginas[0]} a {paginas[1]}" if paginas[0] and paginas[1] and paginas[0] != paginas[1] else (
-        f"página {paginas[0]}" if paginas[0] else "")
-    titulo = " · ".join(x for x in (trecho.get("titulo"), onde) if x)
-    return (f'<h3>O texto chegou</h3><p class="sub">{_e(titulo)}</p><p class="trecho">{_e(trecho["texto"])}</p>')
