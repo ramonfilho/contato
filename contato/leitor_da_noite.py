@@ -32,6 +32,7 @@ from typing import Any
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem
 from contato.compras_leitor import Prazo
+from contato.lambdas.compras_leitor import pegar_a_trava  # a espera pela trava que a baixa na hora do PR 234 também usa: um mecanismo só
 
 CHAVE_LIGADO = "LEITOR_DA_NOITE_LIGADO"
 CHAVE_TEMPO = "LEITOR_DA_NOITE_TEMPO_S"
@@ -58,13 +59,15 @@ def fila_nao_ligada(pedir: Pedir, prazo: Prazo, vistas: set) -> dict:
 
 
 class _Trava:
-    """A trava "leitor" do banco: vale até 1200 s e é renovada (soltar e pegar de novo) entre compras."""
+    """A trava "leitor" do banco: vale até 1200 s e é renovada (soltar e pegar de novo) entre compras. Com a baixa na hora (disparada pela tela)
+    segurando, espera até 90 s pela função `pegar_a_trava` da função dos leitores. Se a espera estoura, não pega: a etapa não lê nada e a noite
+    seguinte tenta de novo (outra rodada da noite segurando continua sendo recusa na hora)."""
 
-    def __init__(self, pedir: Pedir, dono: str, relogio: Callable[[], float]) -> None:
-        self._pedir, self.dono, self._relogio, self._ate = pedir, dono, relogio, 0.0
+    def __init__(self, pedir: Pedir, dono: str, relogio: Callable[[], float], dormir: Callable[[float], None] = time.sleep) -> None:
+        self._pedir, self.dono, self._relogio, self._dormir, self._ate = pedir, dono, relogio, dormir, 0.0
 
     def pegar(self) -> bool:
-        pegou = bool(self._pedir("trava_do_leitor.pegar", {"nome": NOME_DA_TRAVA, "dono": self.dono, "segundos": SEGUNDOS_DA_TRAVA})["pegou"])
+        pegou = bool(pegar_a_trava(self._pedir, self.dono, SEGUNDOS_DA_TRAVA, dormir=self._dormir, relogio=self._relogio)["pegou"])
         if pegou:
             self._ate = self._relogio() + SEGUNDOS_DA_TRAVA
         return pegou
@@ -158,7 +161,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
         """O prazo de uma etapa: o teto dela, e nunca além do que sobra do total menos a reserva da leitura de imagem."""
         return Prazo(max(0.0, min(teto_s, sobra() - (RESERVA_DA_IMAGEM_S if com_imagem else 0.0))), relogio)
 
-    trava = _Trava(pedir, dono, relogio)
+    trava = _Trava(pedir, dono, relogio, dormir)
     try:
         if not trava.pegar():
             r["arquivos"] = {"parou_por": "trava"}

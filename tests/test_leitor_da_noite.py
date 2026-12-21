@@ -203,6 +203,58 @@ def test_outra_rodada_com_a_trava_deixa_a_etapa_dos_arquivos_de_fora_e_a_imagem_
     assert visto["lidas"] == [] and r["arquivos"]["parou_por"] == "trava" and visto["ordem"] == ["imagem"]
 
 
+class MundoComBaixa(Mundo):
+    """A trava está com a baixa na hora da tela ("na_hora:...") até `solta_em` segundos, e o relógio só anda quando alguém dorme."""
+
+    def __init__(self, compras: list[str], solta_em: float) -> None:
+        super().__init__(compras)
+        self.solta_em = solta_em
+        self.esperas: list[float] = []
+
+    def dorme(self, segundos: float) -> None:
+        self.esperas.append(segundos)
+        self.agora += segundos
+
+    def pedir(self, op: str, argumentos: dict):
+        if op == "trava_do_leitor.pegar" and self.agora < self.solta_em:
+            self.pedidos.append(op)
+            return {"pegou": False, "dono": "na_hora:abc"}
+        return super().pedir(op, argumentos)
+
+
+def roda_dormindo(mundo: MundoComBaixa, **kwargs) -> dict:
+    return noite.rodar(mundo.pedir, CLIENTE, relogio=mundo.relogio, dormir=mundo.dorme, dono="teste", **kwargs)
+
+
+def test_o_leitor_da_noite_espera_a_baixa_da_tela_soltar_a_trava(monkeypatch):
+    mundo = MundoComBaixa(chaves(4), solta_em=1e9)
+    visto = liga(monkeypatch, mundo)
+    r = roda_dormindo(mundo)
+    assert mundo.esperas and visto["lidas"] == [] and r["arquivos"]["parou_por"] == "trava"
+    assert visto["ordem"] == ["imagem"] and r["fila"]["motivo"] == "trava"
+
+
+def test_o_leitor_da_noite_segue_quando_a_baixa_solta_a_trava_dentro_da_espera(monkeypatch):
+    mundo = MundoComBaixa(chaves(4), solta_em=20.0)
+    visto = liga(monkeypatch, mundo)
+    r = roda_dormindo(mundo)
+    assert mundo.esperas and sum(mundo.esperas) >= 20.0 and sum(mundo.esperas) < 90.0
+    assert visto["lidas"] == chaves(4) and r["arquivos"]["compras_lidas"] == 4
+
+
+def test_a_espera_estoura_em_90_segundos_e_a_noite_nao_le_nada_mas_a_imagem_roda(monkeypatch):
+    mundo = MundoComBaixa(chaves(4), solta_em=1e9)
+    visto = liga(monkeypatch, mundo)
+    r = roda_dormindo(mundo)
+    assert 90.0 <= sum(mundo.esperas) <= 92.0
+    assert visto["lidas"] == [] and r["arquivos"] == {"parou_por": "trava"} and visto["ordem"] == ["imagem"]
+
+
+def test_a_espera_da_noite_e_a_funcao_da_baixa_na_hora_e_nao_um_segundo_mecanismo():
+    from contato.lambdas import compras_leitor as lambda_leitor
+    assert noite.pegar_a_trava is lambda_leitor.pegar_a_trava
+
+
 def test_a_chave_desligada_nao_le_configuracao_nem_baixa_nada(capsys):
     assert noite.main([], {}) == 0 and noite.main([], {noite.CHAVE_LIGADO: "0"}) == 0
     assert "desligado" in json.loads(capsys.readouterr().out.splitlines()[0])["leitor_da_noite"]
