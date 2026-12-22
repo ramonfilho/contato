@@ -110,3 +110,22 @@ def test_teste_ligado_a_processo_real_recusa_e_nao_apaga_nada(banco):
     r = chamar("dado_de_teste.apagar")
     assert r["ok"] is False and "ligado a dado real" in r["erro"], r
     assert retrato(con, so_real=False) == antes
+
+
+def test_a_gravacao_da_compra_de_teste_so_aceita_chave_de_teste_e_o_apagar_a_leva(banco):
+    con, _, _ = banco
+    for ruim in ("18715508000131-1-000009/2026", "TESTE", "TESTE-a b", "teste-1-minusculo"):
+        r = chamar("dado_de_teste.gravar_compra", chave_origem=ruim)
+        assert r["ok"] is False, ruim
+    assert certo("dado_de_teste.gravar_compra", chave_origem="TESTE-PROVA-9")["gravada"] is True
+    assert certo("dado_de_teste.gravar_compra", chave_origem="TESTE-PROVA-9")["gravada"] is False
+    certo("documentos_da_compra.gravar", chave_compra="TESTE-PROVA-9", atualizada_no_portal_em=None, arquivos_na_lista=1, completa=True,
+          arquivos=[{"sequencial_documento": 1, "tipo_id": 2, "tipo_nome": "Edital", "titulo": "doc", "situacao": "nao_citou"}])
+    texto = ("a contratacao de servico de limpeza para a prefeitura conforme o edital. " * 25_000)[:1_600_000]
+    g = certo("documentos_da_compra.gravar_texto", chave_compra="TESTE-PROVA-9", sequencial_documento=1, texto=texto, metodo="pdftotext")
+    assert g["gravado"] is True and g["truncado"] is True and g["caracteres"] == 1_500_000
+    linha = con.execute("SELECT caracteres, truncado, length(texto) AS guardado FROM texto_do_documento_da_compra WHERE chave_compra = 'TESTE-PROVA-9'").fetchone()
+    assert (linha["caracteres"], linha["truncado"], linha["guardado"]) == (1_600_000, True, 1_500_000)
+    apagou = certo("dado_de_teste.apagar")
+    assert apagou["compra_publicada_do_orgao"] >= 1
+    assert con.execute("SELECT count(*) FROM texto_do_documento_da_compra WHERE chave_compra LIKE 'TESTE-%'").fetchone()[0] == 0
