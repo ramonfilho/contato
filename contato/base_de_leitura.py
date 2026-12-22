@@ -32,14 +32,29 @@ Processamento:
    novo estão no objeto da compra). Na semelhança da compra, a palavra em comum só pelo radical (nenhuma forma da palavra do pedido,
    sem acento e no singular, aparece no objeto: "usina" e "usinado" viram o mesmo "usin") conta só FRACAO_DO_SO_RADICAL (0,5) do peso.
    A semelhança de uma página é a mesma conta, com as palavras da página no lugar do objeto da compra e sem a regra do radical.
+   Regra do assunto (22/12/2026), só na semelhança da compra. Palavra genérica é a que está em FRACAO_DE_PALAVRA_GENERICA (20%) ou
+   mais dos objetos das compras de Contagem na base, e em mais de um objeto ("contratação", "aquisição", "compra"), e palavra de
+   assunto é a outra. A cabeça do pedido é a primeira palavra de assunto dele, na ordem do texto ("açúcar" em "aquisição de açúcar").
+   a) A compra que não tem a cabeça do pedido nem PALAVRAS_DE_ASSUNTO_EM_COMUM (2) palavras de assunto do pedido fica com semelhança 0
+      (o pedido com menos de duas palavras de assunto precisa de todas as que tem). Uma palavra só em comum, fora a cabeça, costuma ser
+      quem recebe, o lugar ou um detalhe ("estagiários", "prédios", "tensão"), e não o que se compra.
+   b) Na soma do numerador, a palavra de assunto só pesa quando está entre as JANELA_DO_ASSUNTO_DO_OBJETO (10) primeiras palavras de
+      assunto do objeto da compra, na ordem do texto. O objeto comprido diz o que compra no começo e, depois, para quem, onde e como, e
+      é aí que o pedido de outra coisa achava palavra em comum. A palavra genérica pesa onde estiver.
+   Medido em 22/12/2026 (scripts/prova_da_base_de_leitura.py, etapa provar_assunto): a "avaliação do valor de um imóvel ocupado pelo
+   órgão" dava 0,815 com a portaria e vigia "de imóveis ocupados" (as duas palavras ficam além da 10ª de assunto, e "avaliação", que
+   está em 222 dos 339 documentos, pesava 0,42), e o "seguro de vida para os estagiários" dava 0,786 com o agente de integração, que só
+   tem "estagiários" em comum.
 5- Material de Contagem é o documento de compra de órgão que está na lista do cliente (orgao_do_cliente, situação incluido) e cuja esfera
    é municipal. O resto (estadual, federal, distrital ou sem esfera conhecida) sai em outra lista, com a esfera de cada trecho escrita, e
    nunca conta para o sinal. Na lista de outra esfera só entra a compra que tem parte segura do tipo pedido: o contrato de outro órgão
    (chave com -2-) e a compra de fora sem o documento que vai ser escrito não aparecem.
 6- O sinal: Contagem tem compra parecida quando a compra de Contagem mais parecida tem semelhança igual ou maior que
-   LIMIAR_DE_COMPRA_PARECIDA (0,300). O limiar foi calibrado nas compras reais rotuladas à mão, cada uma no texto do portal e numa
+   LIMIAR_DE_COMPRA_PARECIDA. O limiar foi calibrado nas compras reais rotuladas à mão, cada uma no texto do portal e numa
    paráfrase de servidor, e congelado antes da prova (scripts/prova_da_base_de_leitura.py, etapa calibrar_sinal). Era 0,331 até
-   20/12/2026, e a base sem a TransCon e a FUNEC (32 compras, 64 formas) deu 0,300, com 55 acertos (etapa provar_radical).
+   20/12/2026, a base sem a TransCon e a FUNEC (32 compras, 64 formas) deu 0,300, com 55 acertos (etapa provar_radical), e a regra do
+   assunto deu o valor de hoje nas mesmas 64 formas (etapa provar_assunto). A busca fora de Contagem e a busca na captação continuam
+   com a cobertura sem a regra do assunto e com o limiar dela, LIMIAR_DA_COBERTURA (0,300).
 7- Os trechos vêm só das compras parecidas (as de Contagem com semelhança no limiar ou acima), em ordem de semelhança da compra, e só das
    partes vigentes, de separação segura e do tipo pedido. Cada página dessas partes é um trecho, e dentro da compra as páginas vão pela
    semelhança com o objeto e depois pela ordem do documento. Parte duvidosa ou não identificada nunca entra, e cada compra diz quantas
@@ -81,7 +96,22 @@ TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # p
 # base de 254 compras e 339 documentos, o melhor limiar das 64 formas é 0,300 (acerta 55, com 4 abaixo e 5 acima), e o 0,331 acertaria
 # 54. O mesmo 0,300 sai com a fração do radical em 1, 0,5 e 0. Com 0,300, o sinal acerta 49 dos 52 pedidos da prova (eram 46 com 0,331)
 # e 34 das 46 formas do gabarito novo (eram 35, porque a paráfrase dos estabilizadores de tensão, 0,330, passa a dizer "tem").
-LIMIAR_DE_COMPRA_PARECIDA = 0.300
+# Em 22/12/2026 entrou a regra do assunto (passo 4 do processamento), e o limiar foi refeito nas mesmas 64 formas, pela mesma regra de
+# escolha (mais acertos e, no empate, o limiar mais longe da nota mais próxima): 0,151 acerta 58 das 64 (eram 55), entre a nota sem
+# parecida mais alta abaixo dele (0,1495) e a nota com parecida mais baixa acima (0,1533). A faixa é estreita. Com 0,151, o sinal acerta
+# 49 dos 52 pedidos (os mesmos 49 de antes, com 25 compras certas no topo em vez de 24), 39 das 46 formas do gabarito novo (eram 34) e
+# 9 das 10 formas das cinco armadilhas do login (eram 4). A que sobra é o texto do portal de "instrumentos musicais para a banda de
+# música", que tem "musical" e "banda" no começo do objeto da apresentação musical. A usina nuclear (0,146) e o texto do portal do
+# seguro de vida dos estagiários (0,147) ficam abaixo do limiar por pouco.
+LIMIAR_DE_COMPRA_PARECIDA = 0.151
+# A cobertura sem a regra do assunto e o limiar dela, que a busca fora de Contagem (busca_fora_de_contagem) e a busca na captação
+# (compra_parecida_na_captacao) continuam usando: as duas medem compras que não estão na base, e a regra do assunto não foi medida nelas.
+LIMIAR_DA_COBERTURA = 0.300
+# A regra do assunto (passo 4 do processamento, 22/12/2026). Os três números foram escolhidos nas 64 formas da calibração: de 15% a 25%
+# de objetos para a palavra genérica e de 8 a 12 palavras na janela, a calibração acerta 56 ou 57 das 64, e ficou o meio de cada faixa.
+FRACAO_DE_PALAVRA_GENERICA = 0.20
+PALAVRAS_DE_ASSUNTO_EM_COMUM = 2
+JANELA_DO_ASSUNTO_DO_OBJETO = 10
 # O radical que bate sem nenhuma forma em comum (usina no pedido, usinado no objeto: os dois viram "usin") conta metade do peso. Medido
 # em 20/12/2026 contra o gabarito inteiro (etapa provar_radical): com 0,5 e com 0 os 52 pedidos e as 46 formas acertam o mesmo que com
 # 1 (49 e 34), e só a armadilha "construção de usina nuclear" muda, de 0,519 com a manutenção de vias (tem parecida) para 0,260 (não
@@ -101,9 +131,11 @@ PROPORCAO_DE_TAMANHO_PARA_REPETIDO = 0.8  # só compara duas partes quando a men
 TAMANHO_MINIMO_DA_PALAVRA = 3
 CASAS = 4
 ESFERA_DE_CONTAGEM = "municipal"
-MEDIDA_PELOS_DOCUMENTOS = "cobertura das palavras do objeto, ponderada pela raridade nos documentos das compras de Contagem (0 a 1)"
+MEDIDA_PELOS_DOCUMENTOS = ("cobertura das palavras do objeto, ponderada pela raridade nos documentos das compras de Contagem (0 a 1), "
+                           "com a regra do assunto (duas palavras de assunto em comum e só as do começo do objeto da compra)")
 MEDIDA_PELOS_OBJETOS = ("cobertura das palavras do objeto, ponderada pela raridade nos objetos das compras de Contagem (0 a 1), porque "
-                        "nenhum documento de Contagem tem texto")
+                        "nenhum documento de Contagem tem texto, com a regra do assunto (duas palavras de assunto em comum e só as do "
+                        "começo do objeto da compra)")
 # O endereço sai do objeto novo: o marcador e o que vem depois dele, até a primeira vírgula, ponto, ponto e vírgula, parêntese, hífen
 # ou quebra de linha. Escolhido antes da prova do gabarito novo (scripts/gabarito_do_sinal_da_base_de_leitura.py, regra R2).
 MARCADOR_DE_ENDERECO = re.compile(r"\b(?:rua|avenida|av|alameda|travessa|rodovia|bairro|cep|endere[cç]o)\b[^,.;()\n\-\u2013]*", re.IGNORECASE)
@@ -217,6 +249,71 @@ def cobertura(pedido: frozenset[str], outro: frozenset[str], peso: Callable[[str
             return 1.0
         return 1.0 if formas_do_pedido[p] & formas_do_outro else FRACAO_DO_SO_RADICAL
     return sum(peso(p) * parte(p) for p in pedido & outro) / total
+
+
+def palavras_em_ordem(con: db.Conexao, textos: list[str]) -> list[list[str]]:
+    """As palavras de cada texto na ordem em que aparecem pela primeira vez, pela mesma normalização e com o mesmo corte de palavras().
+    Uma chamada ao banco para a lista inteira."""
+    if not textos:
+        return []
+    linhas = con.execute(
+        "SELECT x.n, coalesce((SELECT array_agg(v.lexeme ORDER BY v.positions[1], v.lexeme) "
+        "FROM unnest(to_tsvector('portuguese', normaliza_busca(x.t))) AS v), '{}') AS l "
+        "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
+    return [[p for p in linha["l"] if _palavra_que_conta(p)] for linha in linhas]
+
+
+def palavras_genericas(compras_de_contagem: list[dict[str, Any]]) -> frozenset[str]:
+    """As palavras que estão em FRACAO_DE_PALAVRA_GENERICA ou mais dos objetos das compras de Contagem, e em mais de um objeto (numa
+    base de poucas compras, a palavra de um objeto só não vira genérica). Regra do assunto."""
+    df = Counter(p for c in compras_de_contagem for p in c["palavras"])
+    corte = max(2.0, FRACAO_DE_PALAVRA_GENERICA * len(compras_de_contagem))
+    return frozenset(p for p, n in df.items() if n >= corte)
+
+
+def ordem_do_pedido(con: db.Conexao, objeto: str) -> list[str]:
+    """As palavras do pedido (o mesmo texto de palavras_do_pedido, sem o endereço) na ordem em que aparecem."""
+    texto, pedido = _texto_do_pedido(con, objeto)
+    return [p for p in palavras_em_ordem(con, [texto])[0] if p in pedido]
+
+
+def cabeca_do_pedido(ordem: list[str], genericas: frozenset[str]) -> str | None:
+    """A primeira palavra de assunto do pedido, na ordem do texto: o que se compra ("açúcar" em "aquisição de açúcar")."""
+    return next((p for p in ordem if p not in genericas), None)
+
+
+def passa_nas_palavras_em_comum(pedido: frozenset[str], outro: frozenset[str], genericas: frozenset[str], cabeca: str | None) -> bool:
+    """Regra do assunto, parte a: o outro texto tem a cabeça do pedido (a primeira palavra de assunto), ou pelo menos
+    PALAVRAS_DE_ASSUNTO_EM_COMUM palavras de assunto do pedido (todas, quando o pedido tem menos que isso)."""
+    em_comum = (pedido & outro) - genericas
+    if cabeca is not None and cabeca in em_comum:
+        return True
+    return len(em_comum) >= min(PALAVRAS_DE_ASSUNTO_EM_COMUM, len(pedido - genericas))
+
+
+def assunto_do_objeto(ordem: list[str], genericas: frozenset[str]) -> frozenset[str]:
+    """Regra do assunto, parte b: as JANELA_DO_ASSUNTO_DO_OBJETO primeiras palavras de assunto do objeto, na ordem do texto."""
+    janela: list[str] = []
+    for p in ordem:
+        if len(janela) >= JANELA_DO_ASSUNTO_DO_OBJETO:
+            break
+        if p not in genericas and p not in janela:
+            janela.append(p)
+    return frozenset(janela)
+
+
+def semelhanca_da_compra(pedido: frozenset[str], compra: dict[str, Any], ordem: list[str] | None, peso: Callable[[str], float],
+                         genericas: frozenset[str], formas_do_pedido: dict[str, frozenset[str]] | None, cabeca: str | None) -> float:
+    """A cobertura do pedido pelo objeto da compra com a regra do assunto: 0 quando falta a cabeça do pedido e faltam palavras de assunto
+    em comum (parte a), e no numerador só a palavra genérica e a palavra de assunto do começo do objeto (parte b). `ordem` são as
+    palavras do objeto em ordem (palavras_em_ordem), e com ela None a parte b não corta nada."""
+    if not passa_nas_palavras_em_comum(pedido, compra["palavras"], genericas, cabeca):
+        return 0.0
+    valem = compra["palavras"]
+    if ordem is not None:
+        janela = assunto_do_objeto(ordem, genericas)
+        valem = frozenset(p for p in compra["palavras"] if p in genericas or p in janela)
+    return cobertura(pedido, valem, peso, formas_do_pedido=formas_do_pedido, formas_do_outro=compra["formas"])
 
 
 # ---------------------------------------------------------------------------------------------------------- texto repetido
@@ -434,9 +531,15 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     de_contagem = [c for c in compras if c["de_contagem"]]
     peso, medida = peso_do_pedido(con, pedido, de_contagem)
     t_consulta = time.perf_counter()
+    genericas = palavras_genericas(de_contagem)
+    cabeca = cabeca_do_pedido(ordem_do_pedido(con, objeto), genericas)
+    # a ordem das palavras do objeto (parte b da regra do assunto) só é pedida ao banco para as compras que passam na parte a
+    passam = [c for c in compras if passa_nas_palavras_em_comum(pedido, c["palavras"], genericas, cabeca)]
+    ordens = dict(zip((c["chave_compra"] for c in passam), palavras_em_ordem(con, [c["objeto"] for c in passam]), strict=True))
     for compra in compras:
-        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
-                                         formas_do_outro=compra["formas"])
+        ordem_da_compra = ordens.get(compra["chave_compra"])
+        compra["semelhanca"] = (semelhanca_da_compra(pedido, compra, ordem_da_compra, peso, genericas, formas_do_objeto, cabeca)
+                                if ordem_da_compra is not None else 0.0)
     ordem = lambda c: (-c["semelhanca"], c["chave_compra"])
     de_contagem.sort(key=ordem)
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)

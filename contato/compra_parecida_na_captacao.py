@@ -23,7 +23,7 @@ O que acontece, em quatro passos:
    passou disso a busca para com BuscaMuitoLonga.
 4- A nota é a mesma conta da busca de dentro, a cobertura de base_de_leitura.cobertura: a soma dos pesos das palavras do pedido que a linha
    também tem, dividida pela soma dos pesos de todas as palavras do pedido, e o radical que bate sem nenhuma forma em comum vale a metade.
-   Fica quem tem nota de 0,300 ou mais (LIMIAR_DE_COMPRA_PARECIDA).
+   Fica quem tem nota de 0,300 ou mais (LIMIAR_DA_COBERTURA, sem a regra do assunto da busca de dentro).
 Saída: as compras e os contratos parecidos em três grupos, nesta ordem: Minas (município de Minas Gerais e o Tribunal de Contas de Minas),
 o resto do país (municípios) e os órgãos federais. Dentro do grupo, a nota maior vem primeiro e a data só desempata (Decisão 26). Os
 contratos da mesma compra viram uma linha só. Cada linha traz o objeto, o órgão, a cidade, o valor, a data, a nota e a chave para baixar os
@@ -224,7 +224,7 @@ def _palavras_que_decidem(pesos: dict[str, float], total: float | None = None) -
     for palavra, peso in sorted(pesos.items(), key=lambda par: (-par[1], par[0])):
         escolhidas.append(palavra)
         soma += peso
-        if soma > (1 - leitura.LIMIAR_DE_COMPRA_PARECIDA) * total:
+        if soma > (1 - leitura.LIMIAR_DA_COBERTURA) * total:
             break
     return escolhidas
 
@@ -244,7 +244,7 @@ def _conjuntos_que_bastam(pesos: dict[str, float], total: float | None = None) -
         folga += ordem[cabe - 1][1]
         cabe -= 1
     pesadas = ordem[:cabe]
-    falta = leitura.LIMIAR_DE_COMPRA_PARECIDA * total - folga - 1e-9
+    falta = leitura.LIMIAR_DA_COBERTURA * total - folga - 1e-9
     if falta <= 0 or not pesadas:
         return None
     resto = [0.0] * (len(pesadas) + 1)
@@ -360,7 +360,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     # Palavra que nenhuma linha tem (df 0) pesa no total do pedido, mas não pode ajudar nenhuma linha a chegar ao limiar.
     existentes = {p: w for p, w in peso.items() if df.get(p, 0) > 0}
     total = sum(peso.values())
-    sem_chance = sum(existentes.values()) < leitura.LIMIAR_DE_COMPRA_PARECIDA * total
+    sem_chance = sum(existentes.values()) < leitura.LIMIAR_DA_COBERTURA * total
     conjuntos = None if sem_chance else _conjuntos_que_bastam(existentes, total)
     decisivas = [] if sem_chance else _palavras_que_decidem(existentes, total)
     pedacos = [] if sem_chance else _pedacos_da_consulta(conjuntos, decisivas, df)
@@ -409,7 +409,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         palavras = frozenset(do_pedido[f] for f in formas & do_pedido.keys())
         nota = leitura.cobertura(pedido, palavras, lambda p: peso[p], formas_do_pedido=formas_do_pedido, formas_do_outro=formas)
         lidas += 1
-        if nota < leitura.LIMIAR_DE_COMPRA_PARECIDA:
+        if nota < leitura.LIMIAR_DA_COBERTURA:
             continue
         e_contrato = linha["etapa"] == "contrato"
         chave_compra = linha["chave_compra"] if e_contrato else linha["chave_origem"]
@@ -437,7 +437,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {
-        "objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
+        "objeto": objeto, "limiar": leitura.LIMIAR_DA_COBERTURA, "primeiro_ano": primeiro_ano, "compras": compras,
         "palavras_do_pedido": {p: round(peso[p], leitura.CASAS) for p in sorted(pedido, key=lambda p: -peso[p])},
         "palavras_que_decidem": decisivas, "linhas_na_tabela": n, "candidatas_lidas": lidas, "candidatas_cortadas": cortada,
         "palavras_guardadas": prontas,

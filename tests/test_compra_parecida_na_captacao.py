@@ -115,9 +115,9 @@ def test_acha_pelo_assunto_agrupa_por_minas_brasil_e_federal_e_ordena_pela_semel
     chaves = [(c["grupo"], c["chave_origem"]) for c in r["compras"]]
     assert chaves == [("minas", "11111111000111-1-000001/2026"), ("brasil", "22222222000122-1-000002/2026"),
                       ("federal", "33333333000133-1-000003/2026")]
-    assert all(c["semelhanca"] >= leitura.LIMIAR_DE_COMPRA_PARECIDA for c in r["compras"])
+    assert all(c["semelhanca"] >= leitura.LIMIAR_DA_COBERTURA for c in r["compras"])
     assert set(r["tempos_ms"]) == {"montagem_do_pedido", "consulta_ao_banco", "radicais_e_formas", "nota_de_parecenca", "total"}
-    assert r["limiar"] == leitura.LIMIAR_DE_COMPRA_PARECIDA and r["primeiro_ano"] == 2024
+    assert r["limiar"] == leitura.LIMIAR_DA_COBERTURA and r["primeiro_ano"] == 2024
 
 
 def test_o_primeiro_ano_e_o_limite_por_grupo_valem(con):
@@ -157,7 +157,7 @@ def test_palavra_que_nenhuma_linha_tem_pesa_no_total_mas_nao_ajuda(con):
     r = parecida.buscar(con, objeto="aquisição de café gourmet")
     assert "gourmet" in r["palavras_do_pedido"]
     assert r["palavras_do_pedido"]["gourmet"] == max(r["palavras_do_pedido"].values())
-    assert r["compras"] == [] or all(c["semelhanca"] >= leitura.LIMIAR_DE_COMPRA_PARECIDA for c in r["compras"])
+    assert r["compras"] == [] or all(c["semelhanca"] >= leitura.LIMIAR_DA_COBERTURA for c in r["compras"])
 
 
 def test_as_formas_em_python_batem_com_as_do_banco(con):
@@ -190,7 +190,7 @@ def _forca_bruta(con, objeto, primeiro_ano=2024):
         radicais = parecida.radicais_das_formas(con, set(formas))
         palavras = frozenset(r for r in (radicais.get(f) for f in formas) if r and leitura._palavra_que_conta(r))
         nota = leitura.cobertura(pedido, palavras, lambda p: peso[p], formas_do_pedido=formas_pedido, formas_do_outro=formas)
-        if nota >= leitura.LIMIAR_DE_COMPRA_PARECIDA:
+        if nota >= leitura.LIMIAR_DA_COBERTURA:
             achadas.add(linha["chave_origem"])
     return achadas
 
@@ -224,7 +224,7 @@ def test_os_conjuntos_que_bastam_cobrem_todo_subconjunto_que_chega_ao_limiar():
         palavras = list(pesos)
         for tamanho in range(1, len(palavras) + 1):
             for sub in itertools.combinations(palavras, tamanho):
-                if sum(pesos[p] for p in sub) / total >= leitura.LIMIAR_DE_COMPRA_PARECIDA:
+                if sum(pesos[p] for p in sub) / total >= leitura.LIMIAR_DA_COBERTURA:
                     assert any(c <= set(sub) for c in sets), (pesos, sub)
 
 

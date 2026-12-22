@@ -24,10 +24,13 @@ O que acontece:
    escritos antes no fim de scripts/gabarito_do_sinal_da_base_de_leitura.py. Refaz o limiar nas 64 formas da calibração para cada
    fração do radical sozinho (1, 0,5 e 0), roda base_de_leitura.buscar nos 52 pedidos, nas 46 formas do gabarito novo e na armadilha
    "construção de usina nuclear", e diz qual versão a regra de entrada deixa entrar.
+6- --etapa provar_assunto (22/12/2026): a regra do assunto (contato/base_de_leitura.py, passo 4). Refaz o limiar nas mesmas 64 formas,
+   roda base_de_leitura.buscar com e sem a regra nos 52 pedidos, nas 46 formas, na armadilha da usina e nas cinco armadilhas que o
+   login do redator achou no ar (ARMADILHAS_DO_LOGIN), e mede o tempo da busca nas duas.
 Saída: o relatório no terminal. O esquema é apagado no fim (use --manter, e --esquema para reaproveitar um esquema já carregado). O
 usuário que a busca exige é um usuário fictício do esquema de teste, como no scripts/medir_busca_no_texto.py, e some com o esquema.
 
-Uso: ~/.venvs/contato/bin/python scripts/prova_da_base_de_leitura.py --lote LOTE.jsonl --etapa calibrar|provar|provar_radical [--cache-ocr DIR]
+Uso: ~/.venvs/contato/bin/python scripts/prova_da_base_de_leitura.py --lote LOTE.jsonl --etapa calibrar|provar|provar_radical|provar_assunto [--cache-ocr DIR]
 """
 from __future__ import annotations
 
@@ -701,12 +704,133 @@ def provar_radical(con: db.Conexao, usuario: int) -> None:
     print(f"\nregra de entrada (escrita antes): passam {passam or 'nenhuma'}, entra {escolhida or 'nada'}")
 
 
+# ------------------------------------------------------------------------------------------------- regra do assunto (22/12/2026)
+
+# As cinco armadilhas que o login do redator achou no ar em 22/12/2026 (pedido de coisa que Contagem nunca comprou e que voltava com
+# compra parecida). Os nomes são os dos gabaritos: a primeira está nos 52 pedidos e as outras quatro no gabarito novo.
+ARMADILHAS_DO_LOGIN = ("instrumentos musicais", "estabilizadores de tensão", "avaliação de imóvel", "bebedouros", "seguro de vida de estagiários")
+
+
+class _Assunto:
+    """Liga ou desliga a regra do assunto e põe o limiar no módulo enquanto dura o bloco, e devolve o módulo como estava, mesmo com erro.
+    Desligada, a parte a não pede palavra em comum e a janela da parte b não tem fim: a semelhança é a cobertura de antes."""
+
+    def __init__(self, ligada: bool, limiar: float) -> None:
+        self.ligada, self.limiar = ligada, limiar
+
+    def __enter__(self):
+        b = base_de_leitura
+        self.guardado = (b.PALAVRAS_DE_ASSUNTO_EM_COMUM, b.JANELA_DO_ASSUNTO_DO_OBJETO, b.LIMIAR_DE_COMPRA_PARECIDA)
+        if not self.ligada:
+            b.PALAVRAS_DE_ASSUNTO_EM_COMUM, b.JANELA_DO_ASSUNTO_DO_OBJETO = 0, 10 ** 9
+        b.LIMIAR_DE_COMPRA_PARECIDA = self.limiar
+        return self
+
+    def __exit__(self, *_erro) -> None:
+        b = base_de_leitura
+        b.PALAVRAS_DE_ASSUNTO_EM_COMUM, b.JANELA_DO_ASSUNTO_DO_OBJETO, b.LIMIAR_DE_COMPRA_PARECIDA = self.guardado
+
+
+def provar_assunto(con: db.Conexao, usuario: int) -> None:
+    """A prova da regra do assunto (contato/base_de_leitura.py, passo 4): "antes" é a busca sem a regra e com o limiar 0,300, e "assunto"
+    é a busca com a regra e com o limiar refeito nas 64 formas da calibração pela regra de sempre (_melhor_limiar). As duas rodam pela
+    base_de_leitura.buscar nos 52 pedidos, nas 46 formas do gabarito novo, na armadilha da usina e nas cinco armadilhas do login."""
+    tem_cal, sem_cal = sinal.calibracao_sem_transcon_e_funec(gabarito.CALIBRACAO_TEM_PARECIDA, gabarito.CALIBRACAO_SEM_PARECIDA)
+    formas_cal = [(t, rotulo) for lista, rotulo in ((tem_cal, True), (sem_cal, False)) for k, o in lista
+                  for t in (o, sinal.PARAFRASES_DA_CALIBRACAO[k])]
+    guardada = base_de_leitura.compras_da_base
+    base = guardada(con)
+    base_de_leitura.compras_da_base = lambda _con: [dict(c) for c in base]
+    resultados: dict[tuple[str, str], dict] = {}
+    limiares = {"antes": 0.300, "assunto": None}
+
+    def busca(nome: str, texto: str) -> dict:
+        if (nome, texto) not in resultados:
+            with _Assunto(nome == "assunto", limiares[nome] if limiares[nome] is not None else 0.0):
+                resultados[(nome, texto)] = base_de_leitura.buscar(con, usuario, tipo=base_de_leitura.TERMO_DE_REFERENCIA, objeto=texto)
+        return resultados[(nome, texto)]
+
+    try:
+        for nome in ("antes", "assunto"):
+            notas = {True: [], False: []}
+            for texto, rotulo in formas_cal:
+                notas[rotulo].append(busca(nome, texto)["sinal"]["semelhanca_da_mais_parecida"] or 0.0)
+            limiar, acertos = _melhor_limiar(notas[True], notas[False])
+            if limiares[nome] is None:
+                limiares[nome] = round(limiar, 3)
+                resultados = {k: v for k, v in resultados.items() if k[0] != nome}   # o sinal da calibração saiu com limiar 0
+            usado = limiares[nome]
+            certos = sum(x >= usado for x in notas[True]) + sum(x < usado for x in notas[False])
+            perto = sorted((round(x, 4), "tem" if r else "sem") for r in (True, False) for x in notas[r] if abs(x - usado) <= 0.06)
+            print(f"calibração, {nome}: melhor limiar {limiar:.4f} (acerta {acertos} de {len(formas_cal)}), limiar usado {usado:.3f} "
+                  f"(acerta {certos}). Notas perto do limiar: {perto}", flush=True)
+        listas = {
+            "52 pedidos": [(c, True) for c in sinal.PROVA_COMPROU_SEM_TRANSCON_E_FUNEC] + [(c, False) for c in sinal.PROVA_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC],
+            "46 formas": [(c, True) for c in sinal.GABARITO_NOVO_COMPROU_SEM_TRANSCON_E_FUNEC] + [(c, False) for c in sinal.GABARITO_NOVO_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC]}
+        total = {(lista, nome): {"certo": 0, "n": 0, "topo": 0, "n_tem": 0, "erros": []} for lista in listas for nome in limiares}
+        def marca(x):
+            return "-" if x is None else ("ok" if x else "ERRO")
+
+        for lista, casos in listas.items():
+            print(f"\n{lista}:\n{'rótulo':8} {'forma':9} " + " ".join(f"{n:>7} {'sinal':5} {'topo':5}" for n in limiares) + "  pedido")
+            for caso, tem in casos:
+                for forma in ("portal", "parafrase"):
+                    partes_da_linha = []
+                    for nome in limiares:
+                        r = busca(nome, caso[forma])
+                        ok_sinal, ok_topo, _ = _nota_do_sinal(r, tem, caso.get("aceitas", set()))
+                        t = total[(lista, nome)]
+                        t["n"] += 1
+                        t["certo"] += ok_sinal
+                        t["n_tem"] += tem
+                        t["topo"] += bool(ok_topo)
+                        nota = r["sinal"]["semelhanca_da_mais_parecida"] or 0.0
+                        if not ok_sinal:
+                            t["erros"].append(f"{caso['nome']} ({forma}, {nota:.3f}, {'não achou' if tem else 'disse que tem'})")
+                        partes_da_linha.append(f"{nota:7.3f} {marca(ok_sinal):5} {marca(ok_topo):5}")
+                    print(f"{'tem' if tem else 'não tem':8} {forma:9} " + " ".join(partes_da_linha) + f"  {caso['nome']}", flush=True)
+        print(f"\narmadilha do radical: '{sinal.ARMADILHA_DO_RADICAL}'")
+        for nome, limiar_da_versao in limiares.items():
+            r = busca(nome, sinal.ARMADILHA_DO_RADICAL)
+            print(f"   {nome:7} limiar {limiar_da_versao:.3f}: semelhança {r['sinal']['semelhanca_da_mais_parecida']:.4f}, "
+                  f"tem parecida = {r['sinal']['contagem_tem_compra_parecida']} ({'ERRO' if r['sinal']['contagem_tem_compra_parecida'] else 'ok'})")
+        print("\nas cinco armadilhas do login, nas duas formas (pedido de coisa que Contagem nunca comprou):")
+        nunca = {c["nome"]: c for c in sinal.PROVA_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC + sinal.GABARITO_NOVO_NUNCA_COMPROU_SEM_TRANSCON_E_FUNEC}
+        certas = {nome: 0 for nome in limiares}
+        for armadilha in ARMADILHAS_DO_LOGIN:
+            for forma in ("portal", "parafrase"):
+                for nome in limiares:
+                    r = busca(nome, nunca[armadilha][forma])
+                    mais = r["sinal"]["compra_mais_parecida"]
+                    tem = r["sinal"]["contagem_tem_compra_parecida"]
+                    certas[nome] += not tem
+                    objeto = next((c["objeto"] for c in base if mais and c["chave_compra"] == mais["chave_compra"]), "") or ""
+                    print(f"   {armadilha:30} {forma:9} {nome:7} {r['sinal']['semelhanca_da_mais_parecida']:.4f} "
+                          f"{'ERRO (diz que tem)' if tem else 'ok':18} compras parecidas {len(r['compras_parecidas'])}, mais parecida "
+                          f"{mais['numero_da_compra'] if mais else '-'}: {' '.join(objeto.split())[:70]}")
+        print("   certas: " + ", ".join(f"{nome} {certas[nome]} de {2 * len(ARMADILHAS_DO_LOGIN)}" for nome in limiares))
+        tempos = sorted(v["tempos_ms"]["total"] for (nome, _), v in resultados.items() if nome == "assunto")
+        tempos_antes = sorted(v["tempos_ms"]["total"] for (nome, _), v in resultados.items() if nome == "antes")
+        print(f"\ntempo dentro da função (ms): antes mediana {tempos_antes[len(tempos_antes) // 2]}, pior {tempos_antes[-1]} | "
+              f"assunto mediana {tempos[len(tempos) // 2]}, pior {tempos[-1]} ({len(tempos)} buscas)")
+    finally:
+        base_de_leitura.compras_da_base = guardada
+    print(f"\n{'lista':12} {'versão':8} {'limiar':>6} {'sinal certo':>12} {'topo':>9}")
+    for lista in listas:
+        for nome, limiar_da_versao in limiares.items():
+            t = total[(lista, nome)]
+            print(f"{lista:12} {nome:8} {limiar_da_versao:6.3f} {t['certo']:>5} de {t['n']:<4} {t['topo']:>3} de {t['n_tem']}")
+    for lista in listas:
+        for nome in limiares:
+            print(f"\n{lista}, {nome}, erros: {total[(lista, nome)]['erros'] or 'nenhum'}")
+
+
 def main() -> None:
     uso = argparse.ArgumentParser()
     uso.add_argument("--pasta", type=Path, default=PASTA_PADRAO)
     uso.add_argument("--lote", type=Path, required=True)
     uso.add_argument("--cache-ocr", type=Path, default=None)
-    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "provar_algarismo", "provar_radical", "carregar"), required=True)
+    uso.add_argument("--etapa", choices=("calibrar", "calibrar_sinal", "provar", "provar_sinal", "provar_algarismo", "provar_radical", "provar_assunto", "carregar"), required=True)
     uso.add_argument("--esquema", default=None, help="reaproveita um esquema já carregado (não carrega de novo)")
     uso.add_argument("--manter", action="store_true")
     a = uso.parse_args()
@@ -746,6 +870,8 @@ def main() -> None:
             provar_algarismo(con, usuario)
         elif a.etapa == "provar_radical":
             provar_radical(con, usuario)
+        elif a.etapa == "provar_assunto":
+            provar_assunto(con, usuario)
     finally:
         con.close()
         if not a.manter:
