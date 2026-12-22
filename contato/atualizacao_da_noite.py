@@ -29,7 +29,9 @@ O que acontece, nesta ordem:
    o decreto que a semente tem e o estado não tem é copiado para o estado (semente_nova no relatório), e a varredura o grava.
 2- decretos (contato/normas_atualizacao.varrer): roda quando nunca rodou, quando a última varredura tem 30 dias ou mais (a cadência da
    entrada 1069 do registro de decisões) ou quando o botão pediu. Os registros por artigo das normas que mudaram vão ao banco inteiros,
-   em lotes de até 200 linhas que nunca partem um artigo (a gravação classifica as versões de um artigo dentro do lote).
+   em lotes de até 200 linhas que nunca partem um artigo (a gravação classifica as versões de um artigo dentro do lote). Depois, a
+   operação normas.releitura recebe as normas que a varredura leu no portal (o dia vira conferida_em no catálogo, Decisão 105: "Cento e
+   cinco, reler tudo.") e as normas citadas e fora da base com quem cita (Decisão 106), que ficam no banco como citadas e não guardadas.
 3- decisões: pede ao banco as chaves guardadas (decisoes.chaves) e roda o diário do TCE-MG (a janela vai da última decisão guardada, ou
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas.
@@ -68,6 +70,7 @@ DIAS_DOS_DECRETOS = 30            # entrada 1069 do registro: "pode ser a cada 3
 TEMPO_S = 900.0                   # 15 minutos: a varredura dos decretos leva uns 3 e o diário de uma semana uns 2
 TETO_DE_CHAMADAS_DO_MODELO = 50   # por noite, só com a classificação em regra_e_modelo
 LOTE = 200                        # o máximo de linhas que normas.gravar e decisoes.gravar aceitam por chamada
+LOTE_DA_RELEITURA = 500           # o máximo de normas de cada lista que normas.releitura aceita por chamada (migração 0042)
 SEMENTE = Path(__file__).resolve().parent / "dados"
 SEMENTE_DOS_DECRETOS = SEMENTE / "base_dos_decretos"
 SEMENTE_DAS_DECISOES = SEMENTE / "atualizacao_das_decisoes"
@@ -235,7 +238,27 @@ def atualiza_decretos(pedir: Pedir, raiz: Path, hoje: dt.date, *, botao: bool, c
         registros = [json.loads(x) for x in arquivo.read_text(encoding="utf-8").splitlines() if x.strip()]
         respostas = [pedir("normas.gravar", {"linhas": lote}) for lote in lotes_por_artigo(na.registros_das_normas(registros, tocadas))]
         curto["gravacao"] = {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}
+    curto["releitura"] = grava_releitura(pedir, hoje, rel)
     return curto
+
+
+def citadas_para_o_banco(citadas: list[dict]) -> list[dict]:
+    """As citadas fora da base no formato de normas.releitura: o tipo no vocabulário do banco (lei_complementar, decreto_lei)."""
+    return [{"esfera": c["esfera"], "tipo": c["tipo"].replace(" ", "_").replace("-", "_"), "numero": c["numero"], "ano": c["ano"],
+             "citada_em": c["citada_em"]} for c in citadas]
+
+
+def grava_releitura(pedir: Pedir, hoje: dt.date, rel: dict, tamanho: int = LOTE_DA_RELEITURA) -> dict:
+    """Manda ao banco o que a varredura leu no portal (conferida_em de cada norma, Decisão 105) e as normas citadas e fora da base
+    (Decisão 106), em chamadas de até `tamanho` normas de cada lista. Devolve as contagens somadas."""
+    lidas = list({(x["esfera"], x["tipo"], x["numero"], x["ano"]): x for x in rel["lidas_no_portal"]}.values())
+    citadas = citadas_para_o_banco(rel["citadas_fora_da_base"])
+    voltas = max(1, -(-max(len(lidas), len(citadas)) // tamanho))
+    respostas = [pedir("normas.releitura", {"dia": hoje.isoformat(), "relidas": lidas[i * tamanho:(i + 1) * tamanho],
+                                            "citadas": citadas[i * tamanho:(i + 1) * tamanho]}) for i in range(voltas)]
+    soma = _soma(respostas, ("relidas", "conferidas", "citadas", "citadas_novas", "citadas_mudadas"))
+    soma["fora_do_catalogo"] = [n for r in respostas for n in r.get("fora_do_catalogo", [])]
+    return soma
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------

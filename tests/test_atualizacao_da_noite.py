@@ -58,6 +58,7 @@ class Banco:
     def __init__(self, falha_em: str | None = None):
         self.decisoes: list[dict] = []
         self.normas: list[list[dict]] = []
+        self.releituras: list[dict] = []
         self.pedidos: list[str] = []
         self.falha_em = falha_em
 
@@ -78,6 +79,12 @@ class Banco:
             linhas = [normas_por_artigo.conferir_linha(x, f"linha {i}") for i, x in enumerate(argumentos["linhas"], 1)]
             self.normas.append(linhas)
             return {"linhas": len(linhas), "novas": len(linhas), "mudadas": 0, "iguais": 0}
+        if op == "normas.releitura":
+            assert set(argumentos) == {"dia", "relidas", "citadas"}
+            assert len(argumentos["relidas"]) <= 500 and len(argumentos["citadas"]) <= 500
+            self.releituras.append(argumentos)
+            return {"relidas": len(argumentos["relidas"]), "conferidas": len(argumentos["relidas"]), "fora_do_catalogo": [],
+                    "citadas": len(argumentos["citadas"]), "citadas_novas": 0, "citadas_mudadas": 0}
         raise AssertionError(op)
 
 
