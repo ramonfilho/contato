@@ -20,6 +20,7 @@ ROLLBACK, e devolve o que viu em cada passo.
 from __future__ import annotations
 
 import dataclasses
+import re
 import secrets
 from decimal import Decimal, InvalidOperation
 from collections.abc import Callable
@@ -27,7 +28,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, db
+from contato import acesso_do_piloto, catalogo_federal, db
 
 TAMANHO_DA_REFERENCIA = 80
 TAMANHO_DO_TITULO = 300
@@ -174,6 +175,22 @@ def listar(con: db.Conexao, usuario_id: int, limite: int = 200) -> list[dict[str
 TAMANHO_DO_TEXTO_DO_PEDIDO = 500
 
 
+CAMPOS_DO_ITEM_DO_PEDIDO = {"tipo", "codigo", "quantidade", "texto", "sugerido", "busca"}
+_SUGERIDO = re.compile(r"(material|servico):(\d{1,10}):(modelo|busca)")
+
+
+def _troca(item: dict) -> tuple[str | None, int | None, str | None, str | None]:
+    """O item que veio pré-selecionado para o texto (tipo, código e quem sugeriu: modelo ou busca) e a busca digitada em "Trocar por
+    outro item". Sugerido fora do formato vale como sem sugestão, porque o campo vem da página e só alimenta o registro das trocas. A troca
+    é gravada quando o escolhido é outro que não o sugerido, ou quando nada veio sugerido e o item saiu da busca digitada."""
+    casou = _SUGERIDO.fullmatch(item.get("sugerido") or "") if isinstance(item.get("sugerido"), str) else None
+    busca = item.get("busca") if isinstance(item.get("busca"), str) else ""
+    busca = " ".join(busca.split())[:TAMANHO_DO_TEXTO_DO_PEDIDO] or None
+    if casou is None or not 1 <= int(casou.group(2)) < 2**31:
+        return None, None, None, busca
+    return casou.group(1), int(casou.group(2)), casou.group(3), busca
+
+
 def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
     """Os itens do pedido já conferidos no formato: de 1 a 50, cada um com tipo, código, quantidade maior que zero e o texto livre que a
     secretaria escreveu, sem repetir item. O tipo e o código são os do item em que o texto foi encaixado (ou que a pessoa trocou depois)."""
@@ -181,8 +198,8 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
     saida: list[tuple[str, int, Decimal, str]] = []
     for item in itens:
-        if not isinstance(item, dict) or set(item) != {"tipo", "codigo", "quantidade", "texto"}:
-            raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade e o texto escrito")
+        if not isinstance(item, dict) or not {"tipo", "codigo", "quantidade", "texto"} <= set(item) <= CAMPOS_DO_ITEM_DO_PEDIDO:
+            raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade e o texto escrito (e, opcional, sugerido e busca)")
         texto = item["texto"]
         if not isinstance(texto, str) or not 1 <= len(texto.strip()) <= TAMANHO_DO_TEXTO_DO_PEDIDO:
             raise ProcessoInvalido(f"o texto do item tem de ter de 1 a {TAMANHO_DO_TEXTO_DO_PEDIDO} caracteres")
@@ -216,6 +233,8 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
     secretaria, a quantidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
     catálogo federal. A referência é gerada (PED, o ano e seis caracteres sorteados), porque o servidor não a digita."""
     conferidos = _itens_do_pedido(itens)
+    trocas = [_troca(item) for item in itens]
+    grava_trocas = catalogo_federal.tem_a_estrutura_do_encaixe(con)   # sem a migração 0037 no banco, o pedido abre sem o registro
     achados = {(l["tipo"], l["codigo"]): l for l in con.execute(
         "SELECT tipo, codigo, descricao, situacao, fora_do_arquivo_em FROM item_do_catalogo_federal "
         "WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
@@ -231,10 +250,18 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
     referencia = f"PED-{db.agora_iso()[:4]}-{secrets.token_hex(3).upper()}"
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         novo = _abrir_em(a, sistema=SISTEMA_DO_PEDIDO, secretaria=secretaria, referencia=referencia, titulo=_titulo_do_pedido(linhas))
-        for tipo, codigo, descricao, quantidade, texto in linhas:
+        trocadas = 0
+        for (tipo, codigo, descricao, quantidade, texto), (s_tipo, s_codigo, s_por, busca) in zip(linhas, trocas, strict=True):
             a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade) VALUES (%s, %s, %s, %s, %s, %s)",
                       (novo, tipo, codigo, texto, descricao, quantidade))
-    return {"id": novo, "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
+            # A troca: o servidor ficou com outro item que não o pré-selecionado, ou achou pela busca o que o texto não achou. Só
+            # guardar, para a lista de nomes populares, sem aprendizado automático.
+            if grava_trocas and ((s_codigo is not None and (s_tipo, s_codigo) != (tipo, codigo)) or (s_codigo is None and busca)):
+                a.execute("INSERT INTO troca_no_encaixe (processo_id, usuario_id, texto, busca, sugerido_tipo, sugerido_codigo, sugerido_por, "
+                          "escolhido_tipo, escolhido_codigo, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                          (novo, usuario_id, texto, busca, s_tipo, s_codigo, s_por, tipo, codigo, db.agora_iso()))
+                trocadas += 1
+    return {"id": novo, "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas), "trocas": trocadas}
 
 
 def itens_do_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> list[dict[str, Any]]:

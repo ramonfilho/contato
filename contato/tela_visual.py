@@ -255,14 +255,16 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
         if encaixado and l is not None:
             e = l["encaixe"]
             if e["opcoes"]:
+                # Os candidatos ficam todos na tela, cada um a um clique (rádio). O sugerido (pelo modelo ou pela busca) só vem
+                # pré-selecionado, e o servidor troca por qualquer outro.
                 opcoes = ""
-                for o in e["opcoes"]:
+                for k, o in enumerate(e["opcoes"]):
                     valor = o["tipo"] + ":" + str(o["codigo"])
-                    marca = " selected" if valor == e["escolhido"] else ""
+                    selecionado = " checked" if valor == e["escolhido"] else ""
                     rotulo = "Material" if o["tipo"] == "material" else "Serviço"
-                    opcoes += f'<option value="{_e(valor)}"{marca}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
-                achado = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label>'
-                          f'<select id="i_{n}" name="i_{n}">{opcoes}</select>')
+                    opcoes += (f'<label class="opcao"><input type="radio" id="i_{n}_{k}" name="i_{n}" value="{_e(valor)}"{selecionado}> '
+                               f'{rotulo} {o["codigo"]} - {_e(o["descricao"])}</label>')
+                achado = (f'<fieldset class="opcoes"><legend class="sr-only">Item do catálogo da linha {n}</legend>{opcoes}</fieldset>')
             else:
                 achado = '<p class="ajuda">Nenhum item do catálogo se encaixou neste texto. Tente outras palavras em "outro item".</p>'
             corpos += (f'<tr><td>{_e(l["texto"])}<input type="hidden" name="t_{n}" value="{_e(l["texto"])}"></td>'
@@ -270,7 +272,8 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                        f'<td>{achado}</td>'
                        f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
                        f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código">'
-                       f'<input type="hidden" name="a_{n}" value="{_e(l.get("aplicada", ""))}"></td></tr>')
+                       f'<input type="hidden" name="a_{n}" value="{_e(l.get("aplicada", ""))}">'
+                       f'<input type="hidden" name="s_{n}" value="{_e(l.get("sugerido", ""))}"></td></tr>')
         elif not encaixado:
             texto, qtd = (l["texto"], l["quantidade_digitada"]) if l else ("", "")
             corpos += (f'<tr><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'

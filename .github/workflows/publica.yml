@@ -309,7 +309,7 @@ jobs:
         shell: bash
         run: |
           if ! aws lambda invoke --function-name "${PREFIXO}-compras-migracao" --cli-binary-format raw-in-base64-out \
-              --cli-read-timeout 330 --payload '{"op": "migrar"}' resposta_compras_migracao.json \
+              --cli-read-timeout 930 --payload '{"op": "migrar"}' resposta_compras_migracao.json \
               --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json 2> erro_compras_migracao.txt; then
             if grep -q "AccessDenied" erro_compras_migracao.txt; then
               echo "::error::acesso negado: o papel da publicação precisa de lambda:InvokeFunction em ${PREFIXO}-compras-migracao (regra ChamaAsFuncoesDoBancoDoPiloto de infra/github)"
