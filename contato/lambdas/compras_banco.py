@@ -50,10 +50,12 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
 9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0016, contato/normas_por_artigo.py).
    normas.gravar recebe linhas (até 200 por chamada, cada uma no formato de normas_por_artigo.jsonl: norma, numero, ano, artigo, texto,
-   capitulo, secao, situacao, arquivo_origem) e grava as versões de artigo, decidindo a situação de cada uma (vigente, substituída,
+   capitulo, secao, situacao, arquivo_origem, e esfera opcional desde a migração 0040: municipal, estadual ou federal, com o decreto
+   municipal e a lei federal quando a linha não diz) e grava as versões de artigo, decidindo a situação de cada uma (vigente, substituída,
    revogada, vetada ou a conferir). Chamar de novo com as mesmas linhas não duplica nada. Todas as versões de um mesmo artigo vão no
    mesmo lote. Devolve linhas, novas, mudadas, iguais e por_situacao.
-   normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023"), artigo ("37",
+   normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023", "decreto
+   estadual 48779/2024", "lei complementar municipal 192/2015"), artigo ("37",
    "4-A") e palavras, mais incluir_antigas (padrão falso) e limite (1 a 100, padrão 20). Devolve {"artigos": [...]} com a redação vigente e o artigo a conferir (campo aviso), e
    as outras (substituída, revogada, vetada) só quando incluir_antigas é verdadeiro. Só leitura.
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
