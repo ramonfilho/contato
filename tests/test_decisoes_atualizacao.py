@@ -210,3 +210,32 @@ def test_linha_de_comando_do_tcu_sem_mudanca(tmp_path, monkeypatch):
     estado.write_text(json.dumps({"etag": '"v1"'}), encoding="utf-8")
     assert da.main(["tcu", "--guardadas", str(vazio), "--leituras", str(vazio), "--estado", str(estado), "--saida", str(saida)]) == 0
     assert saida.read_text(encoding="utf-8") == "" and json.loads(estado.read_text(encoding="utf-8")) == {"etag": '"v1"'}
+
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# A rodada da noite (so_novas, Decisões 98 e 101 de 22/12/2026)
+# ---------------------------------------------------------------------------------------------------------------------------------
+def test_so_novas_com_guardadas_so_de_chave_nao_acha_mudada():
+    guardada = {"tribunal": "TCE-MG", "numero": "Denúncia 1000001", "chave": "a", "data": "2026-12-01", "decisao": "", "resultado": "x"}
+    nova = linha(chave="b", numero="Denúncia 1000002", decisao="outra")
+    comp = da.compara([linha(resultado="mudou"), nova], [guardada], comparar_campos=False)
+    assert comp["iguais"] == 1 and comp["mudadas"] == [] and [x["chave"] for x in comp["novas"]] == ["b"]
+
+
+def test_janela_usa_o_ultimo_dia_lido_quando_e_mais_novo():
+    guardadas = [linha(data="2026-11-01")]
+    assert da.janela(guardadas, dt.date(2026, 12, 22)) == ("25/10/2026", "22/12/2026")
+    assert da.janela(guardadas, dt.date(2026, 12, 22), lido_ate="2026-12-21") == ("14/12/2026", "22/12/2026")
+
+
+def test_tcu_na_noite_poe_o_item_sem_leitura_como_a_ler():
+    leituras = {"INFORMATIVO-LC-3-0": {"grupo": "sem_causa_escrita"}}
+    r = da.atualiza_tcu(CSV_TCU, [], leituras, so_novas=True)
+    assert r["novas"] == 2 and {x["grupo"] for x in r["novas_inteiras"]} == {"sem_causa_escrita", "a_ler"}
+    a_ler = next(x for x in r["novas_inteiras"] if x["grupo"] == "a_ler")
+    assert a_ler["chave"] == "INFORMATIVO-LC-1-0" and a_ler["causa"] == "" and a_ler["como_causa"] == ""
+    guardadas = [{"tribunal": "TCU", "numero": x["numero"], "chave": x["chave"], "data": x["data"], "decisao": x["decisao"], "resultado": ""}
+                 for x in r["novas_inteiras"]]
+    de_novo = da.atualiza_tcu(CSV_TCU, guardadas, leituras, so_novas=True)
+    assert de_novo["novas"] == 0 and de_novo["novas_inteiras"] == [] and de_novo["a_ler"] == []

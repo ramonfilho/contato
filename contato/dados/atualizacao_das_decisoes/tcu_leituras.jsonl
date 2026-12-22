@@ -1,0 +1,93 @@
+{"key": "INFORMATIVO-LC-17325-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-17325-1", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitante excluído só por atraso no pagamento do prêmio do seguro-garantia da proposta", "documento": "garantia de proposta (seguro-garantia)"}
+{"key": "INFORMATIVO-LC-17265-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Proposta desclassificada só por prever menos trabalhadores que o estimado no edital", "documento": "proposta do licitante"}
+{"key": "INFORMATIVO-LC-17185-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-17125-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-17125-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-17045-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitantes sem direito de recorrer da decisão que anulou a licitação", "documento": "decisão de anulação da licitação"}
+{"key": "INFORMATIVO-LC-16985-0", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Contrato de supervisão de obra aditado além do limite de 25%", "documento": "termo aditivo"}
+{"key": "INFORMATIVO-LC-16985-1", "grupo": "com_causa", "causa_id": "documentos_de_habilitacao", "causa": "Cota de aprendizes exigida como requisito de habilitação, sem base legal", "documento": "edital"}
+{"key": "INFORMATIVO-LC-16905-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-16845-0", "grupo": "com_causa", "causa_id": "qualificacao_economica", "causa": "Duas garantias de execução exigidas ao mesmo tempo para cobrir o mesmo risco", "documento": "edital"}
+{"key": "INFORMATIVO-LC-16765-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Edital sem a forma de julgar a inexequibilidade dos preços", "documento": "edital"}
+{"key": "INFORMATIVO-LC-16705-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-16705-1", "grupo": "com_causa", "causa_id": "pesquisa_de_precos_e_orcamento", "causa": "Taxa de risco do orçamento calibrada só pela opinião de especialistas", "documento": "orçamento estimativo"}
+{"key": "INFORMATIVO-LC-16625-0", "grupo": "com_causa", "causa_id": "qualificacao_tecnica", "causa": "Qualificação técnico-operacional cumulativa pela quantidade de itens vencidos, sem proporção", "documento": "edital"}
+{"key": "INFORMATIVO-LC-16625-1", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-16565-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-16565-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-16486-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-16486-1", "grupo": "com_causa", "causa_id": "qualificacao_tecnica", "causa": "Tempo mínimo de experiência exigido sem fundamento no estudo técnico preliminar", "documento": "edital e estudo técnico preliminar"}
+{"key": "INFORMATIVO-LC-16445-0", "grupo": "com_causa", "causa_id": "restricao_de_competitividade_generica", "causa": "Planilha de custos com parâmetros de vínculo celetista exigida em serviço sem dedicação exclusiva", "documento": "edital"}
+{"key": "INFORMATIVO-LC-16385-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-16305-0", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Serviço com falhas técnicas atestado como bem executado pelo fiscal", "documento": "atesto de execução do contrato"}
+{"key": "INFORMATIVO-LC-16225-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-16225-1", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-16165-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-16165-1", "grupo": "com_causa", "causa_id": "qualificacao_tecnica", "causa": "Soma de atestados vedada sem justificativa técnica de que a escala eleva a complexidade", "documento": "edital"}
+{"key": "INFORMATIVO-LC-16065-0", "grupo": "com_causa", "causa_id": "planejamento_termo_de_referencia", "causa": "Termo de referência com requisitos incompatíveis com a natureza real dos serviços", "documento": "termo de referência"}
+{"key": "INFORMATIVO-LC-16065-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-16065-2", "grupo": "com_causa", "causa_id": "planejamento_termo_de_referencia", "causa": "Mesmos agentes elaboram a fase interna e conduzem o pregão, sem segregação de funções", "documento": "designação dos agentes e documentos da fase interna"}
+{"key": "INFORMATIVO-LC-15985-0", "grupo": "com_causa", "causa_id": "publicidade_e_prazos", "causa": "Orçamento sigiloso mantido depois da fase de lances", "documento": "edital"}
+{"key": "INFORMATIVO-LC-15985-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15925-0", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Contrato de supervisão de obra aditado além do limite de 25%", "documento": "termo aditivo"}
+{"key": "INFORMATIVO-LC-15845-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15785-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-15725-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-15645-0", "grupo": "com_causa", "causa_id": "qualificacao_tecnica", "causa": "Atestado exigido de parcela de alta especialização, sem admitir o atestado de subcontratado", "documento": "edital"}
+{"key": "INFORMATIVO-LC-15645-1", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitante inabilitado só por certidão do Ministério do Trabalho, sem diligência", "documento": "documento de habilitação"}
+{"key": "INFORMATIVO-LC-15585-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15585-1", "grupo": "com_causa", "causa_id": "restricao_de_competitividade_generica", "causa": "Normas, certificações e laudos exigidos sem comprovar que são essenciais", "documento": "edital"}
+{"key": "INFORMATIVO-LC-15585-2", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15505-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitantes desclassificados em registro de preços com cotação parcial", "documento": "proposta do licitante"}
+{"key": "INFORMATIVO-LC-15445-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitante inabilitado por interpretação restritiva de cláusula do edital", "documento": "documento de habilitação"}
+{"key": "INFORMATIVO-LC-15365-0", "grupo": "com_causa", "causa_id": "registro_de_precos_inadequado", "causa": "Registro de preços usado para uma contratação única e integral do objeto", "documento": "ata de registro de preços"}
+{"key": "INFORMATIVO-LC-15365-1", "grupo": "com_causa", "causa_id": "restricao_de_competitividade_generica", "causa": "Edital fixa desconto máximo no critério de maior desconto, o que vira preço mínimo", "documento": "edital"}
+{"key": "INFORMATIVO-LC-15305-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-15225-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15165-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-15165-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15085-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-15025-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-15025-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14965-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitação revogada com motivação genérica", "documento": "ato de revogação"}
+{"key": "INFORMATIVO-LC-14885-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitante inabilitado só por certidão do Ministério do Trabalho, sem diligência", "documento": "documento de habilitação"}
+{"key": "INFORMATIVO-LC-14805-0", "grupo": "com_causa", "causa_id": "publicidade_e_prazos", "causa": "Edital retificado, com mudança na habilitação, sem reabrir os prazos", "documento": "edital retificado"}
+{"key": "INFORMATIVO-LC-14745-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14665-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-14605-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14605-1", "grupo": "com_causa", "causa_id": "registro_de_precos_inadequado", "causa": "Adesão à ata justificada só com a cópia do plano de trabalho do órgão", "documento": "justificativa da adesão"}
+{"key": "INFORMATIVO-LC-14525-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-14465-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14465-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14386-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14386-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14345-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14345-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14285-0", "grupo": "com_causa", "causa_id": "qualificacao_tecnica", "causa": "Edital sem parâmetros objetivos para a qualificação técnico-operacional", "documento": "edital"}
+{"key": "INFORMATIVO-LC-14206-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-14206-1", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Valor do contrato integrado alterado por acréscimo de quantidades por imprecisão do projeto", "documento": "termo aditivo"}
+{"key": "INFORMATIVO-LC-14165-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitante desclassificado por não incluir na planilha benefícios exclusivos da convenção coletiva", "documento": "proposta do licitante"}
+{"key": "INFORMATIVO-LC-14085-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-14085-1", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Cláusula que permite creditar valores nos cartões antes do pagamento pelo órgão", "documento": "contrato"}
+{"key": "INFORMATIVO-LC-14025-0", "grupo": "improcedente"}
+{"key": "INFORMATIVO-LC-14025-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13945-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13885-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13805-0", "grupo": "com_causa", "causa_id": "restricao_de_competitividade_generica", "causa": "Edital determina qual convenção coletiva as propostas devem usar", "documento": "edital"}
+{"key": "INFORMATIVO-LC-13745-0", "grupo": "com_causa", "causa_id": "pesquisa_de_precos_e_orcamento", "causa": "Superfaturamento quando a contratada usa método mais econômico que o do projeto básico, sem reequilíbrio", "documento": "projeto básico"}
+{"key": "INFORMATIVO-LC-13745-1", "grupo": "com_causa", "causa_id": "qualificacao_tecnica", "causa": "Soma de atestados vedada sem prova de que a quantidade maior eleva a complexidade", "documento": "edital"}
+{"key": "INFORMATIVO-LC-13745-2", "grupo": "com_causa", "causa_id": "marca_amostra_exigencia", "causa": "Marca do equipamento trocada sem justificativa e sem termo aditivo", "documento": "contrato"}
+{"key": "INFORMATIVO-LC-13665-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13605-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13525-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13465-0", "grupo": "com_causa", "causa_id": "contratacao_direta_sem_requisito", "causa": "Estatal contrata sem licitação só porque o serviço está no seu objeto social", "documento": "justificativa da contratação direta"}
+{"key": "INFORMATIVO-LC-13405-0", "grupo": "com_causa", "causa_id": "pesquisa_de_precos_e_orcamento", "causa": "Outro sistema de custos usado no lugar do Sicro e do Sinapi, sem ajustes", "documento": "orçamento de obra"}
+{"key": "INFORMATIVO-LC-13325-0", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13325-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13265-0", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Concessão transferida sem os requisitos mínimos de habilitação do edital", "documento": "contrato de concessão"}
+{"key": "INFORMATIVO-LC-13265-1", "grupo": "sem_causa_escrita"}
+{"key": "INFORMATIVO-LC-13185-0", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Contrato de supervisão de obra aditado além do limite de 25%", "documento": "termo aditivo"}
+{"key": "INFORMATIVO-LC-13185-1", "grupo": "com_causa", "causa_id": "contrato_alteracao_execucao", "causa": "Atividades executadas sem termo aditivo", "documento": "contrato"}
+{"key": "INFORMATIVO-LC-13105-0", "grupo": "com_causa", "causa_id": "julgamento_habilitacao_desclassificacao", "causa": "Licitante inabilitado por apresentar certidão positiva com efeitos de negativa", "documento": "documento de habilitação"}
+{"key": "INFORMATIVO-LC-13026-0", "grupo": "sem_causa_escrita"}

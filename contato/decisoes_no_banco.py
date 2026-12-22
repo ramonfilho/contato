@@ -31,7 +31,9 @@ from contato import db
 
 TRIBUNAIS = ("TCE-MG", "TCU")
 GRUPOS = ("com_causa", "sem_causa_escrita", "improcedente", "a_ler", "sanada_pela_administracao")
-COMO_CAUSA = ("", "regra", "regra (texto da tese)", "regra (frase confirmada sem classe)", "leitura")
+# "modelo" (migração 0039, 22/12/2026): a causa dada pelo modelo barato do classificador das decisões novas
+# (contato/classificador_das_decisoes.py, Decisão 101), separada da regra e da leitura de pessoa.
+COMO_CAUSA = ("", "regra", "regra (texto da tese)", "regra (frase confirmada sem classe)", "leitura", "modelo")
 CAMPOS_DO_ARQUIVO = ("tribunal", "numero", "chave", "data", "link", "orgao", "municipio", "de_contagem", "natureza", "grupo", "resultado",
                      "decisao", "causa", "causa_id", "causas", "documento", "artigo", "trecho", "como_causa")
 _TEXTOS = ("orgao", "municipio", "natureza", "resultado", "causa", "causa_id", "documento", "artigo", "trecho")
@@ -196,6 +198,16 @@ def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = 
            "ORDER BY pontos DESC, de_contagem DESC, data DESC, tribunal, numero LIMIT %s")
     achadas = con.execute(sql, (*valores_do_rank, *valores, limite)).fetchall()
     return [{c: linha[c] for c in _COLUNAS} for linha in achadas]
+
+
+_COLUNAS_DAS_CHAVES = ("tribunal", "numero", "chave", "data", "decisao", "resultado")
+
+
+def chaves(con: db.Conexao) -> list[dict]:
+    """Só leitura: a chave de cada decisão gravada (tribunal, numero, chave), com a data, a decisão e o resultado. É o que a atualização
+    das decisões no leitor da noite (contato/atualizacao_da_noite.py) precisa para saber o que já está guardado, sem o texto inteiro."""
+    linhas = con.execute(f"SELECT {', '.join(_COLUNAS_DAS_CHAVES)} FROM decisao_do_tribunal ORDER BY tribunal, numero, chave").fetchall()
+    return [{c: x[c] for c in _COLUNAS_DAS_CHAVES} for x in linhas]
 
 
 def estado(con: db.Conexao) -> dict:

@@ -260,7 +260,7 @@ def test_decreto_citado_fora_da_base_vira_aviso(tmp_path):
     paginas = paginas_do_portal(obs_10=obs)
     paginas[na.NORMA.format(id=300)] = "<html>sem componente</html>"
     rel = na.varrer(raiz, cliente(paginas), hoje="2026-12-22")
-    assert [f["id"] for f in rel["falhas"]] == ["300"]
+    assert [f["id"] for f in rel["falhas"]] == ["206", "300"]   # o 206 é o decreto de compras sem página no portal falso
     assert any(c["numero"] == 50 and c["decreto_de_contagem"] for c in rel["citadas_fora_da_base"])
     assert rel["aviso"] and "decreto 50/2026" in rel["aviso"][0]
 
@@ -286,3 +286,36 @@ def test_linha_de_comando_devolve_1_no_bloqueio(tmp_path, monkeypatch):
     saida = tmp_path / "rel.json"
     assert na.main(["varrer", str(raiz), "--sem-gravar", "--hoje", "2026-12-22", "--relatorio", str(saida)]) == 1
     assert "403" in json.loads(saida.read_text(encoding="utf-8"))["bloqueio"]
+
+
+INTEGRA_12 = "<p>DECRETO Nº 12, DE 10 DE DEZEMBRO DE 2026</p><p>Art. 1º O registro de preços segue este decreto.</p>"
+
+
+def test_decreto_novo_de_compras_entra_inteiro_e_avisa(tmp_path):
+    """Decisão 100 (22/12/2026, "Decisão 100 sim, ele entra."): o decreto novo de compras que não altera nenhum guardado é baixado."""
+    raiz = portfolio(tmp_path)
+    paginas = paginas_do_portal()
+    paginas[na.NORMA.format(id=206)] = pagina_da_norma(12, 206, INTEGRA_12, ementa="Dispõe sobre o registro de preços nas secretarias.")
+    rel = na.varrer(raiz, cliente(paginas), hoje="2026-12-22")
+    assert [b["norma"] for b in rel["baixados"]] == ["decreto 12/2026", "decreto 11/2026"] and rel["candidatas"] == []
+    assert [x["numero"] for x in rel["decretos_de_compras_novos"]] == [12]
+    assert (raiz / na.PASTA_DOS_DECRETOS / "decreto_12_2026.md").exists()
+    assert "decreto 12/2026" in rel["registros"]["normas_tocadas"]
+    assert rel["aviso"] and rel["aviso"][0].startswith("1 decretos novos de compras entraram na base: decreto 12/2026")
+    sem = na.varrer(portfolio(tmp_path / "outra"), cliente(paginas), hoje="2026-12-22", baixar_decreto_de_compras=False)
+    assert [c["numero"] for c in sem["candidatas"]] == [12] and sem["decretos_de_compras_novos"] == []
+
+
+def test_norma_de_fora_so_avisa_com_a_chave_da_decisao_99(tmp_path):
+    obs = OBS_10 + "<p>Regulamenta o Decreto Federal nº 11.462, de 31 de março de 2023</p>"
+    rel = na.varrer(portfolio(tmp_path / "a"), cliente(paginas_do_portal(obs_10=obs)), hoje="2026-12-22")
+    assert any(c["numero"] == 11462 and not c["decreto_de_contagem"] for c in rel["citadas_fora_da_base"])
+    assert not any("normas de fora" in a for a in rel["aviso"])
+    ligado = na.varrer(portfolio(tmp_path / "b"), cliente(paginas_do_portal(obs_10=obs)), hoje="2026-12-22", aviso_de_norma_de_fora=True)
+    assert any(a.startswith("1 normas de fora citadas e fora da base: decreto 11462/2023") for a in ligado["aviso"])
+
+
+def test_registros_das_normas_traz_a_norma_inteira():
+    registros = [{"norma": "decreto", "numero": 10, "ano": 2026, "artigo": "1"}, {"norma": "lei", "numero": 14133, "ano": 2021, "artigo": "1"},
+                 {"norma": "decreto", "numero": 10, "ano": 2026, "artigo": "2"}]
+    assert [r["artigo"] for r in na.registros_das_normas(registros, ["decreto 10/2026"])] == ["1", "2"]

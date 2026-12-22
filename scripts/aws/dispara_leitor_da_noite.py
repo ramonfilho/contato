@@ -2,7 +2,9 @@
 """Disparo à mão do leitor da noite (python -m contato.leitor_da_noite), uma vez, sem o login de administrador.
 
 O workflow .github/workflows/leitor-da-noite-manual.yml chama este programa com o papel da publicação (OIDC, só na main).
-Entrada: nenhuma (o workflow não tem campo). O programa lê o agendamento das 00:30 (carga-mapa-compras-leitura-imagem).
+Entrada: o nome do disparo e, opcional, --decretos (o campo "decretos" do workflow, que é o botão do item 0.1.7: a atualização das
+fontes varre os decretos de Contagem nesta rodada, sem esperar os 30 dias). O programa lê o agendamento das 00:30
+(carga-mapa-compras-leitura-imagem).
 O que acontece, nesta ordem:
 1- Recusa nas 2 horas antes de cada início agendado e na 1 hora depois dele (hoje o único é o das 00:30 de Brasília, então de 22:30 a
    01:30). As 2 horas antes existem porque um disparo à mão feito depois das 22:30 pode ainda estar rodando às 00:30, e o leitor não
@@ -12,8 +14,11 @@ O que acontece, nesta ordem:
 2- Lê do agendamento a definição de tarefa, o tipo de lançamento e a rede. As variáveis de ambiente do leitor moram na
    definição de tarefa, então a rodada à mão sobe com as mesmas que a das 00:30 sobe, sem copiar valor nenhum.
 3- Recusa se já há tarefa dessa definição rodando (a rodada agendada, ou uma à mão que escapou da trava do workflow).
-4- Sobe UMA tarefa (ecs run-task) e acompanha até ela parar. Falha o workflow quando o contêiner sai com código diferente de 0.
-Saída: o código 0 quando a tarefa terminou com 0, e 1 em qualquer recusa, falha ao subir ou saída diferente de 0.
+4- Sobe UMA tarefa (ecs run-task) e acompanha até ela parar. Com --decretos, a tarefa sobe com a variável
+   LEITOR_DA_NOITE_DECRETOS_AGORA=1 (containerOverrides, só essa variável: o resto vem da definição). Falha o workflow quando o
+   contêiner sai com código diferente de 0 e de 3. O 3 é o aviso da atualização das fontes (contato/leitor_da_noite.py), que o alarme
+   da tarefa parada já manda por e-mail: a rodada terminou e o workflow passa.
+Saída: o código 0 quando a tarefa terminou com 0 ou 3, e 1 em qualquer recusa, falha ao subir ou outra saída.
 Nenhuma escrita no banco acontece aqui: quem grava é o próprio leitor, pela função carga-mapa-compras-banco.
 """
 from __future__ import annotations
@@ -37,6 +42,9 @@ ANTES_DO_INICIO_MIN = 120        # a rodada à mão mais longa que ainda cabe an
 DEPOIS_DO_INICIO_MIN = 60        # a rodada agendada leva até 105 min: 00:30 mais 60 é a folga que já existia (01:30)
 ESPERA_ENTRE_CONSULTAS_S = 30.0
 TEMPO_MAXIMO_S = 7500.0          # o leitor para sozinho aos 6.300 s: a folga cobre subir o contêiner e puxar a imagem
+CONTEINER = "leitura-de-imagem"  # o nome do contêiner na definição (carga_mapa/terraform/compras_leitura_de_imagem.tf)
+VARIAVEL_DOS_DECRETOS = "LEITOR_DA_NOITE_DECRETOS_AGORA"
+SAIDAS_BOAS = (0, 3)             # 3: a rodada terminou com aviso da atualização das fontes
 
 Aws = Callable[[list[str]], dict | list | str | None]
 
@@ -69,23 +77,27 @@ def alvo_do_agendamento(aws: Aws) -> dict:
     return {"definicao": ecs["TaskDefinitionArn"], "lancamento": ecs.get("LaunchType", "FARGATE"), "rede": rede}
 
 
-def comando_de_subida(alvo: dict, quem: str) -> list[str]:
+def comando_de_subida(alvo: dict, quem: str, decretos: bool = False) -> list[str]:
     rede = alvo["rede"]
     atributos = f"subnets=[{','.join(rede['Subnets'])}],securityGroups=[{','.join(rede.get('SecurityGroups', []))}]," \
                 f"assignPublicIp={rede.get('AssignPublicIp', 'DISABLED')}"
-    return ["ecs", "run-task", "--cluster", CLUSTER, "--task-definition", alvo["definicao"], "--launch-type", alvo["lancamento"],
-            "--count", "1", "--network-configuration", f"awsvpcConfiguration={{{atributos}}}", "--started-by", quem[:36]]
+    comando = ["ecs", "run-task", "--cluster", CLUSTER, "--task-definition", alvo["definicao"], "--launch-type", alvo["lancamento"],
+               "--count", "1", "--network-configuration", f"awsvpcConfiguration={{{atributos}}}", "--started-by", quem[:36]]
+    if decretos:
+        sobre = {"containerOverrides": [{"name": CONTEINER, "environment": [{"name": VARIAVEL_DOS_DECRETOS, "value": "1"}]}]}
+        comando += ["--overrides", json.dumps(sobre, separators=(",", ":"))]
+    return comando
 
 
 def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], None] = time.sleep,
-             relogio: Callable[[], float] = time.monotonic) -> int:
+             relogio: Callable[[], float] = time.monotonic, decretos: bool = False) -> int:
     if na_janela_da_rodada(agora):
         raise Recusa("recusado: de 22:30 a 01:30 (Brasília) a rodada agendada das 00:30 manda no leitor")
     alvo = alvo_do_agendamento(aws)
     rodando = aws(["ecs", "list-tasks", "--cluster", CLUSTER, "--family", FAMILIA, "--desired-status", "RUNNING"]) or {}
     if rodando.get("taskArns"):
         raise Recusa("recusado: já existe tarefa do leitor da noite rodando, e duas ao mesmo tempo se quebram")
-    saida = aws(comando_de_subida(alvo, quem)) or {}
+    saida = aws(comando_de_subida(alvo, quem, decretos)) or {}
     if saida.get("failures") or len(saida.get("tasks", [])) != 1:
         raise RuntimeError(f"o ECS não subiu a tarefa: {json.dumps(saida.get('failures'))[:300]}")
     tarefa = saida["tasks"][0]["taskArn"]
@@ -97,15 +109,23 @@ def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], 
         if t.get("lastStatus") == "STOPPED":
             codigos = [c.get("exitCode") for c in t.get("containers", [])]
             print(f"tarefa parou: {t.get('stopCode')} {t.get('stoppedReason', '')[:200]} códigos {codigos}", flush=True)
-            return 0 if codigos and all(c == 0 for c in codigos) else 1
+            if codigos and all(c == 0 for c in codigos):
+                return 0
+            if codigos and all(c in SAIDAS_BOAS for c in codigos):
+                print("a rodada terminou com aviso da atualização das fontes (código 3): o texto do aviso está no log da tarefa", flush=True)
+                return 0
+            return 1
     print("o acompanhamento passou do tempo: a tarefa segue na nuvem, confira o log do grupo /ecs/" + FAMILIA, flush=True)
     return 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    quem = (argv or sys.argv[1:] or ["disparo-manual"])[0]
+    argumentos = list(sys.argv[1:] if argv is None else argv)
+    decretos = "--decretos" in argumentos
+    nomes = [a for a in argumentos if a != "--decretos"]
+    quem = (nomes or ["disparo-manual"])[0]
     try:
-        return disparar(aws_de_verdade, dt.datetime.now(dt.UTC), quem)
+        return disparar(aws_de_verdade, dt.datetime.now(dt.UTC), quem, decretos=decretos)
     except Recusa as erro:
         print(str(erro), file=sys.stderr)
         return 1

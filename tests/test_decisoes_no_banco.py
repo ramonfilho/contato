@@ -197,3 +197,31 @@ def test_estado_recusa_usuario_fora_do_cadastro_e_argumento_a_mais(con):
     for ruim in ({}, {"usuario_id": uid, "limite": 1}, {"usuario_id": "1"}, {"usuario_id": 0}):
         with pytest.raises((compras_banco.EventoInvalido, acesso.AcessoNegado)):
             compras_banco.executar(con, "decisoes.estado", ruim)
+
+
+def test_chaves_devolve_so_o_que_a_atualizacao_da_noite_precisa(con):
+    """decisoes.chaves (22/12/2026): só leitura, sem argumento, com a chave, a data, a decisão e o resultado de cada linha."""
+    assert "decisoes.chaves" in compras_banco.OPERACOES
+    assert compras_banco.executar(con, "decisoes.chaves", {}) == {"decisoes": []}
+    compras_banco.executar(con, "decisoes.gravar", {"linhas": varias()})
+    antes = _contar(con)
+    r = compras_banco.executar(con, "decisoes.chaves", {})["decisoes"]
+    assert len(r) == 4 and all(set(x) == {"tribunal", "numero", "chave", "data", "decisao", "resultado"} for x in r)
+    assert ("TCU", "Acórdão 100/2025-Plenário", "info-123-2") in {(x["tribunal"], x["numero"], x["chave"]) for x in r}
+    assert _contar(con) == antes
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "decisoes.chaves", {"limite": 1})
+
+
+def test_causa_do_modelo_e_linha_aguardando_classificacao_entram(con):
+    """A migração 0039 aceita como_causa "modelo", e a linha aguardando classificação entra como a_ler, sem causa."""
+    modelo = linha(numero="Denúncia 1300000", chave="29000", como_causa="modelo")
+    espera = linha(numero="Denúncia 1300001", chave="29001", grupo="a_ler", resultado="aguardando classificação (procedente)", causa="",
+                   causa_id="", causas=[], documento="", artigo="", trecho="", como_causa="")
+    r = compras_banco.executar(con, "decisoes.gravar", {"linhas": [modelo, espera]})
+    assert r["novas"] == 2 and r["por_grupo"] == {"com_causa": 1, "a_ler": 1}
+    achadas = {x["numero"]: x for x in con.execute("SELECT numero, grupo, como_causa, resultado FROM decisao_do_tribunal").fetchall()}
+    assert achadas["Denúncia 1300000"]["como_causa"] == "modelo"
+    assert achadas["Denúncia 1300001"]["grupo"] == "a_ler" and achadas["Denúncia 1300001"]["resultado"].startswith("aguardando classificação")
+    with pytest.raises(Exception):
+        con.execute("UPDATE decisao_do_tribunal SET como_causa = 'chute' WHERE numero = 'Denúncia 1300000'")

@@ -14,12 +14,15 @@ bate com o arquivo anterior.
 O que acontece, nesta ordem:
 1- lista: lê a lista pública da página 1 em diante até passar do ponto onde a varredura anterior parou (o maior id visto, guardado em
    decretos_contagem/varredura.json) ou, na primeira vez, até o decreto mais novo da base. Decreto novo cuja ementa altera ou revoga um
-   decreto da base é baixado. O que a ementa casa com os termos da busca de 17/12/2026 sai só como candidata, sem baixar.
+   decreto da base é baixado. Decreto novo de compras (a ementa casa com os termos da busca de 17/12/2026) que não altera nenhum
+   guardado também é baixado inteiro e entra no aviso (Decisão 100 do Ramon, 22/12/2026: "Decisão 100 sim, ele entra."). Lei que casa
+   com os termos sai só como candidata, sem baixar.
 2- relê: abre a página de cada decreto guardado e compara o texto íntegro e as Observações com o arquivo, sem espaços. O que mudou é
    regravado, e o arquivo anterior vai para decretos_contagem/anteriores/, sem apagar nada.
 3- Observações: "Alterado pelo" e "Revogado pelo" que apontam para decreto fora da base fazem baixar esse decreto, pelo id do link.
 4- confere: toda norma citada no texto íntegro, na ementa e nas Observações dos decretos da base que não está na base sai na lista
-   citadas_fora_da_base. O aviso só nasce quando falta decreto de Contagem.
+   citadas_fora_da_base. O aviso nasce quando falta decreto de Contagem. A norma citada de fora (lei, decreto federal ou estadual) só
+   entra no aviso com aviso_de_norma_de_fora ligado, que fica desligado até o Ramon decidir a Decisão 99.
 5- corta: refaz os registros por artigo pelo contato/normas_corte.py e conta os novos, os mudados e os que saíram, contra o arquivo
    anterior.
 Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito.
@@ -422,14 +425,17 @@ def _casa_termos(ementa: str, termos: tuple[str, ...]) -> list[str]:
 
 
 def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True, paginas_no_maximo: int = PAGINAS_NO_MAXIMO,
-           termos_das_candidatas: tuple[str, ...] = TERMOS_DAS_CANDIDATAS) -> dict:
-    """A varredura inteira (passos 1 a 5 do cabeçalho). Sem gravar, nada muda na pasta e o relatório diz o que mudaria."""
+           termos_das_candidatas: tuple[str, ...] = TERMOS_DAS_CANDIDATAS, baixar_decreto_de_compras: bool = True,
+           aviso_de_norma_de_fora: bool = False) -> dict:
+    """A varredura inteira (passos 1 a 5 do cabeçalho). Sem gravar, nada muda na pasta e o relatório diz o que mudaria.
+    baixar_decreto_de_compras (Decisão 100, ligada): o decreto novo de compras que não altera nenhum guardado entra inteiro e avisa.
+    aviso_de_norma_de_fora (Decisão 99, desligada): a norma citada e fora da base que não é decreto de Contagem também entra no aviso."""
     raiz = Path(raiz)
     pasta = _pasta_dos_decretos(raiz)
     base = normas_da_base(raiz)
     ultima = le_ultima_varredura(raiz)
     rel: dict = {"hoje": hoje, "gravou": gravar, "varredura_anterior": ultima, "lista": None, "relidos": 0, "sem_link": [], "mudados": [],
-                 "baixados": [], "pedem_login": [], "candidatas": [], "falhas": [], "bloqueio": None}
+                 "baixados": [], "pedem_login": [], "candidatas": [], "decretos_de_compras_novos": [], "falhas": [], "bloqueio": None}
     novos_md: dict[str, str] = {}
     tentados: set[str] = set()
 
@@ -466,7 +472,14 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                        x["tipo"], x["ano"])
             else:
                 casou = _casa_termos(x["ementa"], termos_das_candidatas)
-                if casou:
+                baixou = False
+                if casou and x["tipo"] == "decreto" and baixar_decreto_de_compras:
+                    antes = len(rel["baixados"])
+                    baixar(x["id"], "decreto novo de compras: a ementa casa " + ", ".join(casou), x["tipo"], x["ano"])
+                    baixou = len(rel["baixados"]) > antes
+                    if baixou:
+                        rel["decretos_de_compras_novos"].append({**x, "termos": casou})
+                if casou and not baixou:   # a lei, e o decreto que não baixou (a falha fica em falhas ou pedem_login)
                     rel["candidatas"].append({**x, "termos": casou})
         for caminho in sorted(pasta.glob("decreto_*.md")):
             antigo = caminho.read_text(encoding="utf-8")
@@ -520,9 +533,20 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     rel["citadas_fora_da_base"] = citadas_fora_da_base(raiz) if gravar else citadas_fora_da_base_com(raiz, novos_md)
     faltam = [f"decreto {c['numero']}/{c['ano'] or '?'} (citado em {', '.join(c['citada_em'][:3])})"
               for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]]
+    de_fora = [f"{c['tipo']} {c['numero']}/{c['ano'] or '?'}" for c in rel["citadas_fora_da_base"] if not c["decreto_de_contagem"]]
+    compras = [f"decreto {x['numero']}/{x['ano']} ({x['ementa'][:120]})" for x in rel["decretos_de_compras_novos"]]
     rel["aviso"] = ([f"varredura dos decretos parou: {rel['bloqueio']}"] if rel["bloqueio"] else []) + (
-        [f"{len(faltam)} decretos de Contagem citados e fora da base: " + "; ".join(faltam[:5])] if faltam else [])
+        [f"{len(compras)} decretos novos de compras entraram na base: " + " | ".join(compras[:5])] if compras else []) + (
+        [f"{len(faltam)} decretos de Contagem citados e fora da base: " + " | ".join(faltam[:5])] if faltam else []) + (
+        [f"{len(de_fora)} normas de fora citadas e fora da base: " + ", ".join(de_fora[:10])] if de_fora and aviso_de_norma_de_fora else [])
     return rel
+
+
+def registros_das_normas(registros: list[dict], normas: list[str]) -> list[dict]:
+    """Todos os registros por artigo das normas tocadas ("decreto 875/2023", como em diferenca_dos_registros), na ordem do arquivo.
+    A gravação no banco (contato.normas_por_artigo.gravar) classifica as versões dentro do lote, então cada norma vai inteira."""
+    alvo = set(normas)
+    return [r for r in registros if f"{r['norma']} {r['numero']}/{r['ano']}" in alvo]
 
 
 def _copia_com_os_novos(raiz: Path, novos_md: dict[str, str], destino: Path) -> Path:

@@ -21,6 +21,9 @@ O que acontece:
    resto é igual.
 3- TCU: o item novo com leitura vira linha (contato.decisoes_tcu.linha_do_item). O item novo sem leitura fica fora e sai na lista a_ler,
   como na carga (contato.decisoes_tcu.monta_linhas).
+4- na rodada da noite (so_novas, contato/atualizacao_da_noite.py, Decisões 98 e 101 de 22/12/2026) as guardadas chegam só com a chave
+  (operação decisoes.chaves), nada já guardado é regravado, o item novo do TCU sem leitura vira linha a ler, e as linhas novas inteiras
+  (novas_inteiras, com a ementa) passam pelo classificador das decisões (contato/classificador_das_decisoes.py) antes da gravação.
 Quem usa o que produz: a gravação das decisões (contato/decisoes_no_banco.py, operação decisoes.gravar da função do banco do piloto),
 que recebe as linhas novas e as mudadas, no formato do item 0.1.8. Nenhum formato novo de dado.
 Como se prova: rodada à mão sobre edições que a carga já leu dá 0 novas e 0 mudadas, e as edições depois da carga dão as linhas novas.
@@ -80,15 +83,19 @@ def edicao_do_link(link: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def janela(guardadas: list[dict], hoje: dt.date, folga_dias: int = FOLGA_DIAS) -> tuple[str, str]:
-    """De (data da linha mais nova do TCE-MG menos a folga) até hoje, em dd/mm/aaaa, o formato da busca do diário."""
+def janela(guardadas: list[dict], hoje: dt.date, folga_dias: int = FOLGA_DIAS, lido_ate: str = "") -> tuple[str, str]:
+    """De (data da linha mais nova do TCE-MG, ou o dia da última rodada sem bloqueio quando é mais novo, menos a folga) até hoje, em
+    dd/mm/aaaa, o formato da busca do diário. O dia da última rodada (lido_ate) evita que a janela cresça nas semanas sem decisão nova."""
     datas = [x["data"] for x in guardadas if x.get("tribunal") == "TCE-MG" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", x.get("data", ""))]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", lido_ate or ""):
+        datas.append(lido_ate)
     desde = (dt.date.fromisoformat(max(datas)) - dt.timedelta(days=folga_dias)) if datas else hoje - dt.timedelta(days=30)
     return desde.strftime("%d/%m/%Y"), hoje.strftime("%d/%m/%Y")
 
 
-def compara(novas: list[dict], guardadas: list[dict]) -> dict:
-    """Separa as linhas novas, as mudadas, as republicações e as iguais, contra as guardadas."""
+def compara(novas: list[dict], guardadas: list[dict], comparar_campos: bool = True) -> dict:
+    """Separa as linhas novas, as mudadas, as republicações e as iguais, contra as guardadas. Sem comparar_campos (as guardadas vêm só com
+    a chave, como na operação decisoes.chaves), a linha cuja chave já está guardada conta como igual e nunca como mudada."""
     por_chave = {(x["tribunal"], x["numero"], x["chave"]): x for x in guardadas}
     por_decisao = {(x["tribunal"], x["numero"], x.get("decisao", "")): x["chave"] for x in guardadas}
     saida: dict = {"novas": [], "mudadas": [], "republicadas": [], "iguais": 0}
@@ -96,7 +103,7 @@ def compara(novas: list[dict], guardadas: list[dict]) -> dict:
         k = (x["tribunal"], x["numero"], x["chave"])
         if k in por_chave:
             antiga = por_chave[k]
-            campos = [c for c in _CAMPOS_COMPARADOS if antiga.get(c) != x.get(c)]
+            campos = [c for c in _CAMPOS_COMPARADOS if antiga.get(c) != x.get(c)] if comparar_campos else []
             if campos:
                 saida["mudadas"].append({**x, "_campos_mudados": campos})
             else:
@@ -218,10 +225,11 @@ def linhas_da_pasta(pasta_txt: Path, datas: dict[int, str], leituras: list[dict]
 
 
 def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[dict], trabalho: str | Path, hoje: dt.date,
-                    folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S) -> dict:
-    """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar."""
+                    folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S, so_novas: bool = False, lido_ate: str = "") -> dict:
+    """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar. Com
+    so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado."""
     trabalho = Path(trabalho)
-    inicio, fim = janela(guardadas, hoje, folga_dias)
+    inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate)
     edicoes, busca = edicoes_da_janela(cliente, inicio, fim)
     rel: dict = {"janela": [inicio, fim], "busca": busca, "edicoes_achadas": len(edicoes), "bloqueio": busca["bloqueio"]}
     if busca["bloqueio"]:
@@ -235,7 +243,7 @@ def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[
     linhas, atas_descartadas = separa_atas_de_processo_conhecido(linhas, conhecidos)
     novos_processos = processos_com_ementa_da_pasta(trabalho / "txt", edicoes)
     (trabalho / ARQUIVO_DOS_PROCESSOS).write_text(json.dumps(sorted(conhecidos | novos_processos)) + "\n", encoding="utf-8")
-    comp = compara(linhas, guardadas)
+    comp = compara(linhas, guardadas, comparar_campos=not so_novas)
     rel.update(corrida=corrida, linhas_da_janela=len(linhas),
                atas_de_processo_com_ementa_anterior=[processo_da_linha(x) for x in atas_descartadas],
                novas=len(comp["novas"]), mudadas=len(comp["mudadas"]),
@@ -243,6 +251,8 @@ def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[
                novas_por_grupo=_conta(comp["novas"], "grupo"), novas_de_contagem=sum(1 for x in comp["novas"] if x["de_contagem"]),
                mudadas_campos=sorted({c for x in comp["mudadas"] for c in x["_campos_mudados"]}),
                a_gravar=para_gravar(comp["novas"] + comp["mudadas"]))
+    if so_novas:
+        rel["novas_inteiras"] = comp["novas"]   # com natureza e ementa, para o classificador das decisões antes da gravação
     return rel
 
 
@@ -277,15 +287,29 @@ def baixa_csv_se_mudou(estado: dict, abre=None, url: str = decisoes_tcu.LINK_DO_
     return bruto.decode("utf-8-sig", "replace"), novo
 
 
-def atualiza_tcu(texto_csv: str, guardadas: list[dict], leituras: dict[str, dict], ano_minimo: int = 2024) -> dict:
-    """Os itens do informativo contra o que está guardado: novos com leitura viram linha, novos sem leitura vão para a_ler."""
+def linha_sem_leitura(item: dict) -> dict:
+    """A linha de um item do informativo que ninguém leu: o formato de contato.decisoes_tcu.linha_do_item, com o grupo a_ler e a causa em
+    branco, pronta para o classificador das decisões (contato/classificador_das_decisoes.py)."""
+    linha = decisoes_tcu.linha_do_item(item, {"grupo": "sem_causa_escrita"})
+    return {**linha, "grupo": "a_ler", "resultado": linha["resultado"], "causa": "", "causa_id": "", "causas": [], "documento": "",
+            "como_causa": ""}
+
+
+def atualiza_tcu(texto_csv: str, guardadas: list[dict], leituras: dict[str, dict], ano_minimo: int = 2024, so_novas: bool = False) -> dict:
+    """Os itens do informativo contra o que está guardado: novos com leitura viram linha, novos sem leitura vão para a_ler. Com so_novas
+    (a rodada da noite), o item novo sem leitura também vira linha (grupo a_ler, para o classificador), e nada já guardado é regravado."""
     itens = decisoes_tcu.le_itens(texto_csv, ano_minimo)
     linhas, sem_leitura = decisoes_tcu.monta_linhas(itens, leituras)
-    comp = compara(linhas, [x for x in guardadas if x.get("tribunal") == "TCU"])
     guardadas_chaves = {x["chave"] for x in guardadas if x.get("tribunal") == "TCU"}
     a_ler = [k for k in sem_leitura if k not in guardadas_chaves]
-    return {"itens": len(itens), "linhas": len(linhas), "novas": len(comp["novas"]), "mudadas": len(comp["mudadas"]),
-            "iguais": comp["iguais"], "a_ler": a_ler, "a_gravar": para_gravar(comp["novas"] + comp["mudadas"])}
+    if so_novas:
+        linhas += [linha_sem_leitura(i) for i in itens if i["key"] in set(a_ler)]
+    comp = compara(linhas, [x for x in guardadas if x.get("tribunal") == "TCU"], comparar_campos=not so_novas)
+    rel = {"itens": len(itens), "linhas": len(linhas), "novas": len(comp["novas"]), "mudadas": len(comp["mudadas"]),
+           "iguais": comp["iguais"], "a_ler": a_ler, "a_gravar": para_gravar(comp["novas"] + comp["mudadas"])}
+    if so_novas:
+        rel["novas_inteiras"] = comp["novas"]
+    return rel
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
