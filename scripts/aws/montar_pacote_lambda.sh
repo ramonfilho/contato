@@ -122,6 +122,8 @@ obrigatorios = [
     "contato/compras_contratos.py",
     "contato/lambdas/compras_leitor.py",
     "contato/compras_leitor.py",
+    "contato/fila_da_noite.py",
+    "contato/texto_de_fora.py",
     "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql",
     "carga_mapa/permissoes.py",
     *(f"carga_mapa/{n}" for n in leitores),
@@ -137,7 +139,8 @@ obrigatorios = [
 ]
 if instancia == "tela":
     obrigatorios = [
-        "contato/tela_do_piloto.py", "contato/tela_visual.py", "contato/tela_exemplo.py", "contato/nuvem.py",
+        "contato/tela_do_piloto.py", "contato/tela_visual.py", "contato/tela_exemplo.py", "contato/nuvem.py", "contato/busca_nos_dois_bancos.py",
+        "contato/texto_de_fora.py", "contato/tela_estatica/pdf.min.mjs", "contato/tela_estatica/pdf.worker.min.mjs",
         "contato/tela_estatica/govbr.css", "contato/tela_estatica/tema-bring.css", "contato/tela_estatica/tela.css",
         "contato/tela_estatica/tela.js", "contato/tela_estatica/sora-400-latin.woff2", "contato/tela_estatica/sora-400-latin-ext.woff2",
         "contato/tela_estatica/logo-branca-bring.svg", "contato/tela_estatica/logo-azul-escura-bring.svg",

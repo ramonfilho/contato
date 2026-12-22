@@ -17,13 +17,17 @@ Entrada e saída de cada operação:
   FRACAO_DO_SO_RADICAL, como na semelhança das compras de Contagem), se o órgão dela é de Contagem, e as palavras do pedido da mais rara
   para a mais comum, com o peso, para a busca no portal usar as que distinguem o assunto.
 - guardadas: recebe as chaves e devolve, das que o banco já tem com partes vigentes, os tipos de parte seguros de cada uma.
+- estado (item 0.1.13, 20/12/2026): recebe as compras que a busca da captação achou ({"chave", "cnpj"}), o tipo pedido e se quer o trecho.
+  Devolve, para cada chave, se o órgão é de Contagem (está na lista do cliente), se o banco já guarda a compra, se ela já tem arquivo lido
+  (alguma parte vigente) e os tipos de parte seguros. Com com_trecho, devolve também o começo do texto da primeira compra da lista que já tem
+  parte (a do tipo pedido, se houver). A tela usa a resposta duas vezes: para decidir se baixa na hora e, depois, para saber se o texto chegou.
 """
 from __future__ import annotations
 
 import re
 from typing import Any
 
-from contato import base_de_leitura, db
+from contato import base_de_leitura, db, texto_de_fora
 from contato.base_de_leitura import cobertura, palavras
 
 ESFERAS = ("municipal", "estadual", "federal", "distrital")
@@ -143,3 +147,56 @@ def guardadas(con: db.Conexao, *, chaves: list[str]) -> dict[str, Any]:
         "SELECT chave_origem FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (chaves,)).fetchall()}
     por_chave = {r["chave_compra"]: sorted(r["tipos"]) for r in linhas}
     return {"guardadas": {c: {"tipos_seguros": por_chave.get(c, [])} for c in chaves if c in conhecidas}}
+
+
+MAXIMO_DO_ESTADO = 60
+TAMANHO_DO_TRECHO = 1200
+
+
+def estado(con: db.Conexao, *, compras: list[dict[str, Any]], tipo: str | None = None, com_trecho: bool = False,
+           usuario_id: int | None = None) -> dict[str, Any]:
+    """Para a tela que busca nos dois bancos (item 0.1.13): se cada compra de fora é de órgão de Contagem, se o banco já a guarda e se já tem
+    arquivo lido. Arquivo lido é a parte vigente da busca fora de Contagem (parte_do_documento_da_compra) ou o texto guardado pela Decisão 66
+    (texto_da_compra_de_fora, contato/texto_de_fora.py). Do texto guardado conta o que a noite leu, que vale para todos, e o que o navegador
+    do próprio usuario_id mandou: o texto que o navegador de outro servidor mandou não chega a este, e o navegador deste baixa o arquivo do
+    portal por conta própria (conferência de 21/12/2026). Com com_trecho, o começo (TAMANHO_DO_TRECHO caracteres) do texto da primeira
+    compra da lista que tem arquivo lido, das partes ou do texto guardado, com o da noite na frente."""
+    if not isinstance(compras, list) or len(compras) > MAXIMO_DO_ESTADO or not all(
+            isinstance(c, dict) and set(c) == {"chave", "cnpj"} and isinstance(c["chave"], str) and 1 <= len(c["chave"]) <= 80
+            and (c["cnpj"] is None or (isinstance(c["cnpj"], str) and re.fullmatch(r"\d{14}", c["cnpj"]))) for c in compras):
+        raise EntradaInvalida(f"compras tem de ser uma lista de ate {MAXIMO_DO_ESTADO} objetos com chave (texto) e cnpj (14 digitos ou nulo)")
+    if tipo is not None and tipo not in base_de_leitura.TIPOS_DA_REDACAO:
+        raise EntradaInvalida(f"tipo tem de ser um de {list(base_de_leitura.TIPOS_DA_REDACAO)}")
+    if not isinstance(com_trecho, bool):
+        raise EntradaInvalida("com_trecho tem de ser verdadeiro ou falso")
+    if usuario_id is not None and (isinstance(usuario_id, bool) or not isinstance(usuario_id, int)):
+        raise EntradaInvalida("usuario_id tem de ser um inteiro ou nulo")
+    chaves = [c["chave"] for c in compras]
+    de_contagem = {r["cnpj"] for r in con.execute("SELECT cnpj FROM orgao_do_cliente WHERE situacao = 'incluido' AND cnpj = ANY(%s)",
+                                                  ([c["cnpj"] for c in compras if c["cnpj"]],)).fetchall()}
+    guardadas = {r["chave_origem"] for r in con.execute(
+        "SELECT chave_origem FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (chaves,)).fetchall()}
+    partes = {r["chave_compra"]: r for r in con.execute(
+        "SELECT chave_compra, count(*) AS partes, array_agg(DISTINCT tipo) FILTER (WHERE separacao = 'segura') AS tipos "
+        "FROM parte_do_documento_da_compra WHERE vigente AND chave_compra = ANY(%s) GROUP BY chave_compra", (chaves,)).fetchall()}
+    textos = texto_de_fora.chaves_com_texto(con, chaves=chaves, usuario_id=usuario_id)
+    saida = {c["chave"]: {"de_contagem": c["cnpj"] in de_contagem, "guardada": c["chave"] in guardadas,
+                          "tem_arquivo_lido": c["chave"] in partes or c["chave"] in textos,
+                          "tipos_seguros": sorted(t for t in (partes[c["chave"]]["tipos"] or []) if t) if c["chave"] in partes else []}
+             for c in compras}
+    trecho = None
+    primeira = next((c for c in chaves if c in partes or c in textos), None)
+    if com_trecho and primeira in partes:
+        # a parte do tipo pedido primeiro, depois a parte segura de outro tipo, depois a primeira que houver, sempre na ordem do documento
+        linha = con.execute(
+            "SELECT chave_compra, sequencial_documento, tipo, titulo, pagina_inicial, pagina_final, left(texto, %s) AS texto "
+            "FROM parte_do_documento_da_compra WHERE vigente AND chave_compra = %s "
+            "ORDER BY (tipo = %s AND separacao = 'segura') DESC, (separacao = 'segura') DESC, sequencial_documento, ordem LIMIT 1",
+            (TAMANHO_DO_TRECHO, primeira, tipo or "")).fetchone()
+        trecho = {"chave_compra": linha["chave_compra"], "tipo": linha["tipo"], "titulo": linha["titulo"],
+                  "paginas": [linha["pagina_inicial"], linha["pagina_final"]], "texto": " ".join((linha["texto"] or "").split()),
+                  "origem": "partes"}
+    elif com_trecho and primeira is not None:
+        # o texto que a noite leu antes do que veio do navegador deste usuário, e o primeiro arquivo da lista do portal
+        trecho = texto_de_fora.trecho_da_tela(con, chave_compra=primeira, usuario_id=usuario_id, tamanho=TAMANHO_DO_TRECHO)
+    return {"compras": saida, "trecho": trecho}

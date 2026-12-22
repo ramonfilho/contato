@@ -132,6 +132,18 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sem duplicar e recusando órgão da lista do cliente. compra_de_fora.semelhanca recebe objeto e candidatas (chave_compra, objeto, cnpj_orgao) e
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
+20- as duas da tela que busca nos dois bancos (20/12/2026, item 0.1.13, migração 0037, contato/busca_nos_dois_bancos.py).
+   compra_de_fora.estado recebe compras (chave e cnpj de cada compra que a busca da captação achou) e, se quiser, tipo, com_trecho e
+   usuario_id, e devolve se cada uma é de órgão de Contagem, se o banco já a guarda, se já tem arquivo lido e, com com_trecho, o começo do
+   texto da primeira que tem. Do texto guardado pela Decisão 66 conta o da noite e o que o navegador do próprio usuario_id mandou. fila_da_noite.guardar recebe usuario_id, tipo e objeto e guarda o pedido que não achou compra parecida em nenhum
+   dos dois bancos (contato/fila_da_noite.py), somando em vezes quando o mesmo pedido volta.
+21- as três do texto da compra de fora (21/12/2026, Decisão 66, migração 0037, contato/texto_de_fora.py). texto_de_fora.gravar_do_navegador
+   recebe usuario_id e os campos do arquivo (chave_compra, sequencial_documento, tipo_documento_id, tipo_documento_nome, titulo, paginas,
+   bytes_do_arquivo e texto) e guarda o texto que o navegador do servidor baixou do portal, como linha daquele usuário (só ele a recebe de
+   volta), sem gravar por cima de linha nenhuma, sem gravar o arquivo que a noite já leu e com limite por usuário.
+   texto_de_fora.gravar_da_noite recebe os mesmos campos com metodo no lugar de usuario_id e grava o texto que vale para todos e passa na
+   frente do texto do navegador. texto_de_fora.quais_tem recebe chaves (até 200) e devolve em "tem" as que já têm texto lido pela noite e
+   em "pedidas" as que só têm texto de navegador (ainda sem texto conferido), com quantos usuários pediram.
 """
 from __future__ import annotations
 
@@ -158,6 +170,7 @@ from contato import (
     documentos_da_compra,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
+    fila_da_noite,
     leitura_do_piloto,
     modelo_de_documento,
     normas_por_artigo,
@@ -166,6 +179,7 @@ from contato import (
     partes_no_banco,
     processo_da_compra,
     secretaria_do_plano,
+    texto_de_fora,
     trava_do_leitor,
 )
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
@@ -183,7 +197,9 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas",
+             "compra_de_fora.estado", "fila_da_noite.guardar", "texto_de_fora.gravar_do_navegador", "texto_de_fora.gravar_da_noite",
+             "texto_de_fora.quais_tem")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -672,6 +688,15 @@ def catalogo_federal_executar(con: db.Conexao, op: str, argumentos: dict) -> dic
 
 
 def compra_de_fora_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    if op == "compra_de_fora.estado":
+        # 20/12/2026, item 0.1.13: a tela pergunta se a compra de fora é de Contagem, se já tem arquivo lido e, depois da baixa, o trecho
+        if not {"compras"} <= set(argumentos) <= {"compras", "tipo", "com_trecho", "usuario_id"}:
+            raise EventoInvalido("compra_de_fora.estado recebe compras e, se quiser, tipo, com_trecho e usuario_id")
+        try:
+            return compra_de_fora.estado(con, compras=argumentos["compras"], tipo=argumentos.get("tipo"),
+                                         com_trecho=argumentos.get("com_trecho", False), usuario_id=argumentos.get("usuario_id"))
+        except compra_de_fora.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     campos = {"compra_de_fora.gravar": {"compra"}, "compra_de_fora.semelhanca": {"objeto", "candidatas"}, "compra_de_fora.guardadas": {"chaves"}}[op]
     if set(argumentos) != campos:
         raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos))}")
@@ -849,6 +874,26 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return compra_de_fora_executar(con, op, argumentos)
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op == "fila_da_noite.guardar":
+        if set(argumentos) != {"usuario_id", "tipo", "objeto"}:
+            raise EventoInvalido("fila_da_noite.guardar recebe so usuario_id, tipo e objeto")
+        try:
+            return fila_da_noite.guardar(con, usuario_id=argumentos["usuario_id"], tipo=argumentos["tipo"], objeto=argumentos["objeto"])
+        except fila_da_noite.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op.startswith("texto_de_fora."):
+        campos = {"texto_de_fora.gravar_do_navegador": {"usuario_id", *texto_de_fora.CAMPOS},
+                  "texto_de_fora.gravar_da_noite": {"metodo", *texto_de_fora.CAMPOS}, "texto_de_fora.quais_tem": {"chaves"}}[op]
+        if set(argumentos) != campos:
+            raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos))}")
+        try:
+            if op == "texto_de_fora.gravar_do_navegador":
+                return texto_de_fora.gravar_do_navegador(con, **argumentos)
+            if op == "texto_de_fora.gravar_da_noite":
+                return texto_de_fora.gravar_da_noite(con, **argumentos)
+            return texto_de_fora.quais_tem(con, chaves=argumentos["chaves"])
+        except texto_de_fora.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "processo.listar":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("processo.listar recebe so usuario_id")

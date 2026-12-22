@@ -21,6 +21,7 @@ import os
 import re
 import select
 import ssl
+import threading
 from typing import Any
 
 VARIAVEL_LAMBDA = "AWS_LAMBDA_FUNCTION_NAME"  # a própria Lambda define esta variável em toda execução
@@ -31,7 +32,9 @@ TEMPO_LEITURA_S = 30
 PADRAO_FUNCAO = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 VARIAVEIS_DA_CHAVE = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
 _leve_desligado = False  # vira True quando a AWS recusa a assinatura da chamada leve: dali em diante só o boto3
-_conexoes: dict[str, http.client.HTTPSConnection] = {}
+# Uma conexão por host e por linha de execução (thread): a tela pergunta aos dois bancos ao mesmo tempo, em duas linhas, e uma
+# HTTPSConnection não aceita dois pedidos juntos. As linhas da tela são fixas (busca_nos_dois_bancos), então a reserva não cresce.
+_conexoes: dict[tuple[str, int], http.client.HTTPSConnection] = {}
 
 
 class NuvemErro(RuntimeError):
@@ -111,7 +114,8 @@ def _contexto_tls() -> ssl.SSLContext:
 def _conexao_viva(host: str) -> http.client.HTTPSConnection:
     """A conexão https aberta com a API da Lambda, reaproveitada entre chamadas da mesma execução. Conexão que o servidor já
     fechou (o socket fica legível sem pedido nenhum) é descartada antes do uso, e por isso nenhum pedido é repetido."""
-    con = _conexoes.get(host)
+    chave = (host, threading.get_ident())
+    con = _conexoes.get(chave)
     if con is not None and con.sock is not None:
         try:
             fechada = bool(select.select([con.sock], [], [], 0)[0])
@@ -124,7 +128,7 @@ def _conexao_viva(host: str) -> http.client.HTTPSConnection:
         con = http.client.HTTPSConnection(host, timeout=TEMPO_CONEXAO_S, context=_contexto_tls())
         con.connect()
         con.sock.settimeout(TEMPO_LEITURA_S)
-        _conexoes[host] = con
+        _conexoes[chave] = con
     return con
 
 
@@ -151,7 +155,7 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
         if resposta.getheader("connection", "").lower() == "close":
             con.close()
     except Exception as erro:  # noqa: BLE001 - qualquer falha da rede vira o mesmo erro, e a conexão quebrada sai da reserva
-        antiga = _conexoes.pop(host, None)
+        antiga = _conexoes.pop((host, threading.get_ident()), None)
         if antiga is not None:
             antiga.close()
         raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
