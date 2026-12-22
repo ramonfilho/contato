@@ -561,14 +561,18 @@ def test_a_operacao_de_gravar_recusa_o_que_nao_e_contrato(piloto):
 
 
 def test_a_funcao_de_fora_devolve_o_resultado_ou_levanta_o_erro(monkeypatch):
+    from contato import vetor_de_sentido
     from contato.lambdas import compras_copia
+    vetores = []
+    monkeypatch.setattr(vetor_de_sentido, "preencher", lambda pedir: vetores.append(1) or {"gravados": 2})
     monkeypatch.setattr(compras_contratos, "rotina", lambda instancia: {"contratos_novos": 3})
-    assert compras_copia.handler({}) == {"ok": True, "op": "copiar", "resultado": {"contratos_novos": 3}}
+    assert compras_copia.handler({}) == {"ok": True, "op": "copiar", "resultado": {"contratos_novos": 3, "vetores": {"gravados": 2}}}
     def quebra(instancia):
         raise compras_contratos.CopiaFalhou("a captacao recusou")
     monkeypatch.setattr(compras_contratos, "rotina", quebra)
     with pytest.raises(RuntimeError, match="a captacao recusou"):
         compras_copia.handler({})
+    assert len(vetores) == 2  # os vetores das compras rodam mesmo quando a cópia falha (22/12/2026)
 
 
 def test_a_configuracao_diz_qual_e_a_funcao_do_banco_do_piloto():

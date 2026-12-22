@@ -28,6 +28,12 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
 O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
 das prefeituras acrescenta ao repassar o caminho. Sem o cabeçalho, ou com a variável vazia, responde 403.
 Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. Sistema que ainda não está pronto não aparece no menu.
+
+Fora do endereço, a função atende duas chamadas da própria nuvem, que só chegam pela API da Lambda, com a permissão do IAM: o toque do
+agendador ({"toque": "compras"}, que só mantém a função acordada) e, desde 22/12/2026 (item 0.1.4, Decisão 91), a operação direta
+{"op": "base_de_leitura.buscar", "usuario_id", "tipo", "objeto", "limite"}: a busca da base de leitura do redator com o vetor de sentido
+do pedido, que a tela calcula pelo Titan V2 (contato/vetor_de_sentido.py), porque a função do banco fica na rede privada, sem internet.
+O evento do endereço traz sempre requestContext e rawPath, e por isso quem chega pela internet nunca monta nenhuma das duas.
 """
 from __future__ import annotations
 
@@ -764,9 +770,59 @@ def e_toque(evento: object) -> bool:
     return isinstance(evento, dict) and evento == {"toque": "compras"}
 
 
+OPERACOES_DIRETAS = ("base_de_leitura.buscar",)
+CAMPOS_DO_ENDERECO = ("requestContext", "rawPath", "headers", "body", "routeKey", "version")
+
+
+def operacao_direta(evento: object) -> str | None:
+    """A operação que outra função (ou o Mac, com o perfil que pode invocar) chama pela API da Lambda, nunca pelo endereço público: o
+    evento do endereço traz sempre requestContext e rawPath, e um evento com qualquer campo do endereço nunca é operação direta."""
+    if not isinstance(evento, dict) or evento.get("op") not in OPERACOES_DIRETAS or set(CAMPOS_DO_ENDERECO) & set(evento):
+        return None
+    return evento["op"]
+
+
+def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, dict], Any] | None = None,
+                       invocar_modelo: Callable[[str, dict], dict] | None = None) -> dict:
+    """A busca da base de leitura do redator com o vetor de sentido do pedido (Decisão 91, 22/12/2026). Entrada: os argumentos da
+    operação base_de_leitura.buscar da função do banco (usuario_id, tipo, objeto e, se quiser, limite). Processamento: o Titan V2 dá o
+    vetor do objeto, e a função do banco recebe o pedido com vetor_do_pedido. Se o modelo falhar, a busca sai só pelas palavras e a
+    resposta diz o erro, sem segredo. Saída: a resposta da função do banco, com "sentido_do_pedido" no resultado (modelo, tokens, custo
+    em dólar e o tempo de cada etapa, em milissegundos, medido aqui)."""
+    from contato import vetor_de_sentido  # só aqui: o resto da tela nunca paga a importação
+    inicio = time.perf_counter()
+    argumentos = {k: v for k, v in evento.items() if k != "op"}
+    objeto = argumentos.get("objeto")
+    medida: dict[str, Any] = {"modelo": vetor_de_sentido.MODELO}
+    if isinstance(objeto, str) and objeto.strip() and "vetor_do_pedido" not in argumentos:
+        try:
+            vetor, tokens = vetor_de_sentido.calcular_um(objeto, invocar_modelo or nuvem.invocar_modelo)
+            argumentos["vetor_do_pedido"] = vetor_de_sentido.para_base64(vetor)
+            medida.update({"tokens": tokens, "custo_usd": round(vetor_de_sentido.custo_em_dolar(tokens), 8)})
+        except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
+            medida["erro"] = f"{type(erro).__name__}: {str(erro)[:200]}"
+    t_vetor = time.perf_counter()
+    try:
+        resposta = (invocar_banco or nuvem.invocar)(funcao, {"op": "base_de_leitura.buscar", **argumentos})
+    except nuvem.NuvemErro as erro:
+        return {"ok": False, "op": "base_de_leitura.buscar", "erro": f"NuvemErro: {str(erro)[:300]}"}
+    fim = time.perf_counter()
+    if isinstance(resposta, dict) and resposta.get("ok") is True and isinstance(resposta.get("resultado"), dict):
+        medida.update({"ms_do_vetor": round((t_vetor - inicio) * 1000, 1), "ms_da_funcao_do_banco": round((fim - t_vetor) * 1000, 1),
+                       "ms_total": round((fim - inicio) * 1000, 1)})
+        resposta["resultado"]["sentido_do_pedido"] = medida
+    return resposta
+
+
 def handler(evento: object, contexto: object = None) -> dict:
     if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
         return {"toque": "ok"}
+    op = operacao_direta(evento)
+    if op is not None:  # chamada da nuvem pela API da Lambda, com a permissão do IAM: nada de cookie nem de repasse
+        funcao = os.environ.get(VARIAVEL_FUNCAO, "")
+        if not funcao:
+            return {"ok": False, "op": op, "erro": "configuracao incompleta"}
+        return buscar_com_sentido(evento, funcao)
     base = os.environ.get(VARIAVEL_BASE, BASE_PADRAO)
     segredo = os.environ.get(VARIAVEL_SEGREDO, "")
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")
