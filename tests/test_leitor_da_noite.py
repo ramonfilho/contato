@@ -318,13 +318,19 @@ def test_o_aviso_das_fontes_sai_com_codigo_3(monkeypatch, capsys):
     assert noite.main([], ambiente) == noite.SAIDA_COM_AVISO
     monkeypatch.setattr(atualizacao_da_noite, "rodar_na_nuvem", lambda pedir, ambiente, tempo_s: {"aviso": []})
     assert noite.main([], ambiente) == 0
+    # a recusa do diário do TCE-MG com a chave da Decisão 113 vai para a nota, e a nota não pede alarme
+    monkeypatch.setattr(atualizacao_da_noite, "rodar_na_nuvem",
+                        lambda pedir, ambiente, tempo_s: {"aviso": [], "nota": ["diário do TCE-MG recusou: HTTP 403"]})
+    assert noite.main([], ambiente) == 0
     assert noite.main([], {noite.CHAVE_LIGADO: "1", li.CHAVE_LIGADA: "0"}) == 0 and pedidos["atualizar_fontes"] is None
 
 
 def test_o_terraform_liga_a_atualizacao_das_fontes_com_a_classificacao_pela_regra():
     container = LEITURA_TF.split("container_definitions")[1]
-    for nome in ("ATUALIZACAO_DAS_FONTES_LIGADA", "ATUALIZACAO_BALDE", "CLASSIFICACAO_DAS_DECISOES", "AVISO_DE_NORMA_DE_FORA"):
+    for nome in ("ATUALIZACAO_DAS_FONTES_LIGADA", "ATUALIZACAO_BALDE", "CLASSIFICACAO_DAS_DECISOES", "AVISO_DE_NORMA_DE_FORA",
+                 "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME"):
         assert f'name = "{nome}"' in container
+    assert "default     = true" in LEITURA_TF.split('variable "diario_do_tce_mg_bloqueado_sem_alarme"')[1].split("\n}\n")[0]
     assert 'default     = "regra"' in LEITURA_TF.split('variable "classificacao_das_decisoes"')[1].split("\n}\n")[0]
     assert "default     = false" in LEITURA_TF.split('variable "aviso_de_norma_de_fora"')[1].split("\n}\n")[0]
     assert "default     = true" in LEITURA_TF.split('variable "atualizacao_das_fontes_ligada"')[1].split("\n}\n")[0]

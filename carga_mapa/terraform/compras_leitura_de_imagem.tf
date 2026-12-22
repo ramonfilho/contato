@@ -65,6 +65,12 @@ variable "aviso_de_norma_de_fora" {
   default     = false
 }
 
+variable "diario_do_tce_mg_bloqueado_sem_alarme" {
+  description = "A recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do aviso, e a noite não sai com código 3 nem manda e-mail por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 em 22/12/2026, e a Decisão 113 do Ramon (\"Sim, pode testar SP.\") tirou o alarme dessa leitura até ela funcionar. As outras falhas continuam no aviso."
+  type        = bool
+  default     = true
+}
+
 variable "leitor_da_noite_tempo_s" {
   description = "O tempo máximo da noite inteira (arquivos, fila e leitura de imagem), em segundos: 45 minutos dos arquivos, 5 da fila e 55 da leitura de imagem. Duas horas de 1 vCPU e 2 GB custam uns 8 centavos de dólar."
   type        = number
@@ -168,7 +174,8 @@ resource "aws_ecs_task_definition" "leitura_de_imagem" {
       { name = "ATUALIZACAO_DAS_FONTES_LIGADA", value = var.atualizacao_das_fontes_ligada ? "1" : "0" },
       { name = "ATUALIZACAO_BALDE", value = local.balde },
       { name = "CLASSIFICACAO_DAS_DECISOES", value = var.classificacao_das_decisoes },
-      { name = "AVISO_DE_NORMA_DE_FORA", value = var.aviso_de_norma_de_fora ? "1" : "0" }
+      { name = "AVISO_DE_NORMA_DE_FORA", value = var.aviso_de_norma_de_fora ? "1" : "0" },
+      { name = "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME", value = var.diario_do_tce_mg_bloqueado_sem_alarme ? "1" : "0" }
     ]
     logConfiguration = {
       logDriver = "awslogs"
