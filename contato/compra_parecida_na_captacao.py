@@ -198,11 +198,12 @@ def _frequencias(con: db.Conexao, palavras: list[str], n: int = 0, prazo: float 
     """Em quantas linhas da publicacao cada palavra aparece. As palavras comuns saem da estatística que a ANALYZE guarda para o índice (as
     1.000 palavras mais frequentes, cada uma com a fração de linhas que a têm): contar uma palavra de 800 mil linhas pelo índice obriga a
     visitar cada linha da tabela, e foram mais de 4 minutos medidos nas 3,4 milhões de linhas. As outras, que são raras, são contadas pelo
-    índice na hora. Palavra que o índice não conhece fica com 0. Sem estatística (índice recém-criado e sem ANALYZE) todas são contadas."""
+    índice na hora. Palavra que o índice não conhece fica com 0. Sem estatística (índice recém-criado e sem ANALYZE) todas são contadas.
+    A estatística vem pela função palavras_comuns_do_objeto() da migração 0030, que roda com os direitos do dono: a pg_stats só mostra
+    estatística de índice ao dono dele, e no ar a busca roda com o usuário restrito (em 21/12/2026 ele lia zero linhas, contava tudo e
+    a busca caía no teto de 8 s)."""
     estatistica: dict[str, float] = {}
-    linha = con.execute(
-        "SELECT most_common_elems::text::text[] AS palavras, most_common_elem_freqs AS fracoes FROM pg_stats "
-        "WHERE schemaname = current_schema() AND tablename = 'idx_publicacao_palavras_do_objeto' LIMIT 1").fetchone()
+    linha = con.execute("SELECT palavras, fracoes FROM palavras_comuns_do_objeto()").fetchone()
     if linha and linha["palavras"] and linha["fracoes"]:
         estatistica = dict(zip(linha["palavras"], linha["fracoes"]))
     df = {p: int(round(estatistica[p] * n)) for p in palavras if p in estatistica and n > 0}
