@@ -131,7 +131,7 @@ TAREFAS = {
     "escrever_resposta": Tarefa(SONNET, False, 4096, "medium"),
     # O encaixe do pedido no catálogo (contato/encaixe_no_catalogo.py): o Haiku escolhe um dos 10 candidatos da busca. Uns 800 tokens
     # de entrada e até 100 de saída por linha, perto de US$ 0,13 por mil linhas pela tabela de precos_modelo.json. Desligada no encaixe.
-    "escolher_no_catalogo": Tarefa(HAIKU, False, 1024, "low", ESQUEMA_ESCOLHA_NO_CATALOGO),
+    "escolher_no_catalogo": Tarefa(HAIKU, False, 1024, "low", ESQUEMA_ESCOLHA_NO_CATALOGO, "leitura"),
 }
 
 

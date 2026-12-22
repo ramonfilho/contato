@@ -37,6 +37,8 @@ import concurrent.futures
 import json
 import os
 import re
+import sys
+import threading
 from typing import Any, Callable
 
 from contato import catalogo_federal, db
@@ -249,7 +251,7 @@ def _reescritas_por_sinonimo(con: db.Conexao, termos: list[tuple[str, str, float
 def _candidatos(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str]]:
     """A ordem do encaixe para o texto, com a reescrita por sinônimo quando a busca do texto ficou com confiança baixa."""
     ordem, confianca_alta, palavras, termos = _ordenar(con, texto)
-    if confianca_alta or not termos:
+    if confianca_alta or not termos or not catalogo_federal.tem_a_estrutura_do_encaixe(con):
         return ordem, confianca_alta, palavras
     for reescrito in _reescritas_por_sinonimo(con, termos):
         nova, alta, _, _ = _ordenar(con, reescrito)
@@ -290,7 +292,7 @@ def encaixar_varios(con: db.Conexao, textos: list[str], escolher: Escolha | None
         ordem, confianca_alta, palavras = _candidatos(con, texto)
         preparados.append((texto, [_enxuto(l) for l in _lista_da_tela(ordem, confianca_alta)], confianca_alta, palavras))
     pendentes = {i: (p[0], p[1]) for i, p in enumerate(preparados) if isinstance(p, tuple) and len(p[1]) > 1}
-    escolhas = _escolhas(escolher, pendentes) if escolher is not None and pendentes else {}
+    escolhas = _com_o_modelo(con, escolher, pendentes) if escolher is not None and pendentes else {}
     saida: list[dict[str, Any]] = []
     for i, preparado in enumerate(preparados):
         if isinstance(preparado, dict):
@@ -305,6 +307,22 @@ def encaixar_varios(con: db.Conexao, textos: list[str], escolher: Escolha | None
         saida.append({"texto": texto, "item": lista[k], "alternativas": lista[:k] + lista[k + 1:], "palavras": palavras,
                       "confianca": "alta" if confianca_alta else "baixa", "escolha": "modelo" if i in escolhas else "busca"})
     return saida
+
+
+def _com_o_modelo(con: db.Conexao, escolher: Escolha, pendentes: dict[int, tuple[str, list[dict]]]) -> dict[int, int]:
+    """As escolhas, com o antes e o depois da escolha de verdade (EscolhaPeloModelo): o gasto do dia lido antes de as linhas saírem e
+    o custo de cada chamada gravado depois, na conexão do pedido. A escolha simulada dos testes é só a função."""
+    antes, depois = getattr(escolher, "antes", None), getattr(escolher, "depois", None)
+    try:
+        if antes is not None:
+            antes(con)
+    except Exception:  # sem o gasto do dia não há teto conferido, e a chamada não sai
+        return {}
+    try:
+        return _escolhas(escolher, pendentes)
+    finally:
+        if depois is not None:
+            depois(con)
 
 
 def _escolhas(escolher: Escolha, pendentes: dict[int, tuple[str, list[dict]]]) -> dict[int, int]:
@@ -341,21 +359,78 @@ def _entrada_da_escolha(texto: str, lista: list[dict]) -> str:
     return f"Pedido: {texto}\nCandidatos:\n{linhas}"
 
 
-def escolha_pelo_modelo(instancia: str) -> Escolha:
-    """A escolha de verdade: o Haiku pelo gateway (contato/modelo.py, tarefa escolher_no_catalogo), com o teto diário e o registro de
-    custo da instância. O cliente para em LIMITE_DO_MODELO_S e não repete a chamada. Devolve a posição (0 é o primeiro candidato)."""
-    from contato import config, modelo  # só quando a chave liga: o teste e a busca sem modelo não carregam o cliente
+PASSO_DA_ESCOLHA = "encaixe_do_pedido"   # o passo das linhas de custo em chamada_de_ia
+TAREFA_DA_ESCOLHA = "escolher_no_catalogo"
 
-    cfg = config.carregar(instancia)
-    cliente = modelo._cliente(cfg).with_options(timeout=LIMITE_DO_MODELO_S, max_retries=0)
 
-    def escolher(texto: str, lista: list[dict]) -> int | None:
-        resultado = modelo.chamar(cfg, "escolher_no_catalogo", _entrada_da_escolha(texto, lista), bloco_fixo=INSTRUCAO_DA_ESCOLHA,
-                                  cliente=cliente)
+class _RegistroEmEspera:
+    """O registro que o gateway recebe em cada chamada da escolha. As linhas do pedido chamam o modelo em paralelo, e a conexão do psycopg
+    não aceita duas transações ao mesmo tempo, então a linha de custo fica na memória e a thread principal a grava depois, em
+    chamada_de_ia, na conexão do pedido. O teto diário usa o gasto lido antes de as linhas saírem."""
+
+    def __init__(self) -> None:
+        self.gasto = 0.0
+        self._linhas: list[dict] = []
+        self._trava = threading.Lock()
+
+    def ping(self) -> None:
+        return None
+
+    def gasto_hoje(self) -> float:
+        return self.gasto
+
+    def gravar(self, **campos: Any) -> str:
+        with self._trava:
+            self._linhas.append(campos)
+        return "na-espera"
+
+    def tirar(self) -> list[dict]:
+        with self._trava:
+            linhas, self._linhas = self._linhas, []
+        return linhas
+
+
+class EscolhaPeloModelo:
+    """A escolha de verdade: o Haiku pelo gateway (contato/modelo.py, tarefa escolher_no_catalogo), com o modelo trocável na
+    configuração da instância, o teto diário dela e o custo de cada chamada em chamada_de_ia (contato/chamadas_de_ia.py, passo
+    PASSO_DA_ESCOLHA). O cliente para em LIMITE_DO_MODELO_S e não repete a chamada. Chamada com o texto e a lista, devolve a posição
+    (0 é o primeiro candidato). A chamada que termina depois do limite grava o custo na rodada seguinte."""
+
+    def __init__(self, instancia: str, cliente: Any = None) -> None:
+        from contato import config, modelo  # só quando a chave liga: o teste e a busca sem modelo não carregam o cliente
+
+        self._modelo = modelo
+        self.cfg = config.carregar(instancia)
+        self.cliente = (cliente if cliente is not None else modelo._cliente(self.cfg)).with_options(
+            timeout=LIMITE_DO_MODELO_S, max_retries=0)
+        self.tipos = modelo.tipos_das_tarefas(self.cfg)
+        self.registro = _RegistroEmEspera()
+
+    def antes(self, con: db.Conexao) -> None:
+        from contato import chamadas_de_ia
+
+        self.registro.gasto = chamadas_de_ia.gasto_hoje(con)
+
+    def __call__(self, texto: str, lista: list[dict]) -> int | None:
+        resultado = self._modelo.chamar(self.cfg, TAREFA_DA_ESCOLHA, _entrada_da_escolha(texto, lista), bloco_fixo=INSTRUCAO_DA_ESCOLHA,
+                                        cliente=self.cliente, registro=self.registro)
         numero = json.loads(resultado.texto).get("numero")
         return numero - 1 if isinstance(numero, int) and not isinstance(numero, bool) else None
 
-    return escolher
+    def depois(self, con: db.Conexao) -> None:
+        from contato import chamadas_de_ia
+
+        registro = chamadas_de_ia.RegistroDoPiloto(con, passo=PASSO_DA_ESCOLHA, documento=None, tipos=self.tipos)
+        for campos in self.registro.tirar():
+            try:
+                registro.gravar(**campos)
+            except Exception as erro:  # o custo nunca derruba o pedido: a linha sai no stderr, como no gateway
+                pendente = {**campos, "falha": f"{type(erro).__name__}: {erro}"[:300]}
+                print("REGISTRO_PENDENTE " + json.dumps(pendente, ensure_ascii=False, default=str), file=sys.stderr, flush=True)
+
+
+def escolha_pelo_modelo(instancia: str) -> EscolhaPeloModelo:
+    return EscolhaPeloModelo(instancia)
 
 
 _ESCOLHA_LIGADA: dict[str, Escolha] = {}

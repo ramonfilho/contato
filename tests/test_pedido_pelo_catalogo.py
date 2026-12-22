@@ -4,6 +4,7 @@ processo na etapa do pedido e aparece em /processos. O texto que ela escreveu fi
 acesso por linha do Postgres. Usuários, senhas e itens são fictícios (o catálogo de teste tem poucas linhas)."""
 import base64
 import re
+import shutil
 import threading
 import time
 from urllib.parse import urlencode
@@ -12,7 +13,7 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, encaixe_no_catalogo, processo_da_compra
+from contato import catalogo_federal, db, encaixe_no_catalogo, processo_da_compra
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 
@@ -378,3 +379,38 @@ def test_a_troca_so_e_gravada_pelo_proprio_usuario_e_so_e_vista_por_quem_ve_o_pr
         with acesso.acao_do_usuario(con, saude) as a:   # gravar em nome de outro usuário é recusado pelo Postgres
             a.execute("INSERT INTO troca_no_encaixe (processo_id, usuario_id, texto, escolhido_tipo, escolhido_codigo, feita_em) "
                       "VALUES (%s, %s, 'x', 'material', 1001, '2026-12-21')", (novo["id"], educacao))
+
+
+# A publicação (.github/workflows/publica.yml) troca o código das funções do piloto no terraform apply e só depois chama a função
+# carga-mapa-compras-migracao. Nesse intervalo o código novo roda com o banco ainda sem a migração do encaixe: a busca segue a regra
+# antiga, o encaixe não procura sinônimo e o pedido abre sem gravar a troca. Quando a migração chega, a mesma conexão passa ao caminho novo.
+
+def test_o_codigo_novo_no_banco_ainda_sem_a_migracao_do_encaixe_segue_o_caminho_antigo(novo_banco_url, tmp_path):
+    [migracao] = compras_banco.PASTA.glob("*_encaixe_com_numero_junto_sinonimos_e_trocas.sql")
+    numero = int(migracao.name[:4])
+    antes = tmp_path / "antes_do_encaixe"
+    antes.mkdir()
+    for arquivo in compras_banco.PASTA.glob("*.sql"):
+        if int(arquivo.name[:4]) < numero:
+            shutil.copy(arquivo, antes / arquivo.name)
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=antes)
+    try:
+        acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
+        acesso.criar_usuario(conexao, prefeitura="contagem", email="saude@teste.invalid", nome="Saude", papel="secretaria",
+                             secretaria="saude", senha_clara=CHAVES["saude"])
+        semear_catalogo(conexao)
+        assert db.versao_atual(conexao) == numero - 1 and not catalogo_federal.tem_a_estrutura_do_encaixe(conexao)
+        assert [i["codigo"] for i in catalogo_federal.buscar(conexao, "caneta azul", None, 5)] == [1003]
+        _, alta, _, termos = encaixe_no_catalogo._ordenar(conexao, "papel verde")
+        assert not alta and termos   # a confiança baixa levaria o encaixe à tabela de sinônimos, que ainda não existe
+        assert {encaixe_no_catalogo.encaixar(conexao, "papel verde")["item"]["codigo"]} <= {1001, 1002}
+        quem = acesso.autenticar(conexao, "saude@teste.invalid", CHAVES["saude"]).id
+        item = {"tipo": "material", "codigo": 1001, "quantidade": 2, "texto": "papel", "sugerido": "material:1002:modelo", "busca": ""}
+        assert processo_da_compra.abrir_pedido(conexao, quem, secretaria="saude", itens=[item])["trocas"] == 0
+        # a migração chega com a conexão aberta, como na função do banco que já estava de pé
+        assert db.migrar(conexao, compras_banco.PASTA) == [numero]
+        assert catalogo_federal.tem_a_estrutura_do_encaixe(conexao)
+        assert [i["codigo"] for i in catalogo_federal.buscar(conexao, "caneta azul", None, 5)] == [1003]
+        assert processo_da_compra.abrir_pedido(conexao, quem, secretaria="saude", itens=[item])["trocas"] == 1
+    finally:
+        conexao.close()

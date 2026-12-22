@@ -28,7 +28,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, db
+from contato import acesso_do_piloto, catalogo_federal, db
 
 TAMANHO_DA_REFERENCIA = 80
 TAMANHO_DO_TITULO = 300
@@ -234,6 +234,7 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
     catálogo federal. A referência é gerada (PED, o ano e seis caracteres sorteados), porque o servidor não a digita."""
     conferidos = _itens_do_pedido(itens)
     trocas = [_troca(item) for item in itens]
+    grava_trocas = catalogo_federal.tem_a_estrutura_do_encaixe(con)   # sem a migração 0036 no banco, o pedido abre sem o registro
     achados = {(l["tipo"], l["codigo"]): l for l in con.execute(
         "SELECT tipo, codigo, descricao, situacao, fora_do_arquivo_em FROM item_do_catalogo_federal "
         "WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
@@ -255,7 +256,7 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
                       (novo, tipo, codigo, texto, descricao, quantidade))
             # A troca: o servidor ficou com outro item que não o pré-selecionado, ou achou pela busca o que o texto não achou. Só
             # guardar, para a lista de nomes populares, sem aprendizado automático.
-            if (s_codigo is not None and (s_tipo, s_codigo) != (tipo, codigo)) or (s_codigo is None and busca):
+            if grava_trocas and ((s_codigo is not None and (s_tipo, s_codigo) != (tipo, codigo)) or (s_codigo is None and busca)):
                 a.execute("INSERT INTO troca_no_encaixe (processo_id, usuario_id, texto, busca, sugerido_tipo, sugerido_codigo, sugerido_por, "
                           "escolhido_tipo, escolhido_codigo, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                           (novo, usuario_id, texto, busca, s_tipo, s_codigo, s_por, tipo, codigo, db.agora_iso()))

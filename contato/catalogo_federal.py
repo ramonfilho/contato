@@ -182,8 +182,12 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
             return [_como_dicionario(linha, 1.0 if com_nota else None) for linha in achados]
     # O hífen do pedido ("ar-condicionado") vira espaço, porque a descrição do catálogo escreve "AR CONDICIONADO" e o pedido com hífen
     # geraria uma palavra composta que não existe no texto indexado.
-    # O número e a unidade passam pela regra da coluna busca (normaliza_numero_do_catalogo, migração 0036): "500mg" vira "500 mg".
-    consulta_de_busca = f"plainto_tsquery('portuguese', normaliza_numero_do_catalogo(translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} ')))"
+    # O número e a unidade passam pela regra da coluna busca (normaliza_numero_do_catalogo, migração 0036): "500mg" vira "500 mg". Sem a
+    # função no banco (o intervalo da publicação descrito em tem_a_estrutura_do_encaixe), a consulta segue a regra de antes.
+    texto_da_consulta = f"translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} ')"
+    if tem_a_estrutura_do_encaixe(con):
+        texto_da_consulta = f"normaliza_numero_do_catalogo({texto_da_consulta})"
+    consulta_de_busca = f"plainto_tsquery('portuguese', {texto_da_consulta})"
     # O nome do item (o PDM do material, ou a classe quando não há PDM) entra com o peso A e a descrição com o B (pesos do próprio Postgres,
     # 1,0 contra 0,4). Depois do ativo, ordena a nota, que soma a palavra achada no nome (peso A, 1,0) e na descrição (peso B, 0,4): em "caneta azul",
     # o item de nome CANETA HIDROGRÁFICA vem antes do de nome TINTA em que "caneta" é só a aplicação.
@@ -195,6 +199,23 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
         [consulta, *parametro_tipo, limite],
     ).fetchall()
     return [_como_dicionario(linha, float(linha["nota"]) if com_nota else None) for linha in achados]
+
+
+# A migração 0036 do piloto cria, numa transação só, a função normaliza_numero_do_catalogo, a tabela sinonimo_do_catalogo e a
+# troca_no_encaixe. Na publicação (.github/workflows/publica.yml), o terraform apply troca o código das funções do piloto antes de a
+# função carga-mapa-compras-migracao aplicar a migração, e nesse intervalo o código novo encontra o banco sem as três. Sem elas, a busca
+# segue a regra antiga, o encaixe não procura sinônimo e o pedido abre sem gravar a troca. A resposta positiva fica guardada na conexão,
+# porque a estrutura não some depois de criada. A negativa é conferida de novo a cada chamada (uma consulta ao catálogo do Postgres).
+_GUARDA_DA_ESTRUTURA = "_tem_a_estrutura_do_encaixe"
+
+
+def tem_a_estrutura_do_encaixe(con: db.Conexao) -> bool:
+    if getattr(con, _GUARDA_DA_ESTRUTURA, False):
+        return True
+    tem = con.execute("SELECT to_regprocedure('normaliza_numero_do_catalogo(text)') IS NOT NULL AS tem").fetchone()["tem"]
+    if tem:
+        setattr(con, _GUARDA_DA_ESTRUTURA, True)
+    return bool(tem)
 
 
 def _como_dicionario(linha, nota: float | None = None) -> dict:
