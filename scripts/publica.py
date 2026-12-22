@@ -7,6 +7,13 @@ sempre os mesmos, então viraram este programa.
 Entrada: o número da PR.
 
 O que acontece, nesta ordem:
+  0. Lê na descrição da PR a linha "Item do checklist:", desde 22/12/2026. Ela diz qual item de checklist do sistema
+     de compras a PR fecha no quadro Gestão Empresarial, no formato "Item do checklist: <link do cartão> | <nome exato
+     do item>" (uma linha por item, e o cartão também pode vir pelo nome), ou "Item do checklist: nenhum". Sem a linha,
+     com o cartão fora dos quatro do sistema de compras ou sem o nome do item, o programa não começa e diz o que falta.
+     Em seguida ele lê o cartão pelo script do quadro (checklist-ler, só leitura) e confere que o item existe com esse
+     nome, uma vez só. Item que não existe para e mostra os nomes parecidos do cartão, item já fechado segue com aviso,
+     e a leitura do Trello que falha para com o motivo, sem endereço, key nem token. A linha "nenhum" não chama o Trello.
   1. Confere se o perfil da AWS responde e, respondendo, lê quantas linhas cada tabela tem antes (operação estado da
      função da migração, que só lê). O perfil padrão é o agentes, o usuário agentes-captacao, que tem chave própria
      no Keychain do Mac e não vence. Quando o perfil pedido em --perfil está com a sessão vencida, a conferência
@@ -37,6 +44,10 @@ O que acontece, nesta ordem:
      ler o estado do relógio conta como ligado e espera como antes. O --espera-o-leitor continua obrigando a esperar.
   6. Lê as contagens das tabelas de novo e mostra o antes e o depois. Este passo roda em toda publicação, com ou sem a
      espera do passo 5.
+  7. Com tudo conferido, marca no quadro o item ou os itens da linha do passo 0, pelo script do quadro, e escreve o
+     nome de cada um. A prova que falha, a publicação que para e a conferência na nuvem que ficou sem fazer (saída 2)
+     não fecham nada. A falha do Trello não desfaz a publicação: a saída continua 0, diz que o item ficou aberto e
+     mostra o comando que tenta de novo. A chave do Trello fica com o script do quadro, e este programa nunca a lê.
 
 Saída: 0 com tudo conferido, 1 com qualquer falha (com o link da rodada e o caminho para desligar a chave), e 2 quando
 nenhum perfil da AWS responde: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer.
@@ -51,13 +62,19 @@ contagens, e o texto de erro passa por sem_segredo antes de sair.
 Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
           [--teto-ci 1800] [--teto-publicacao <do workflow>] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
           [--sem-porteiro] [--teto-porteiro 900] [--espera-o-leitor]
+      A descrição da PR precisa da linha "Item do checklist:" (passo 0).
 """
 import argparse
+import difflib
+import importlib.util
 import json
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -123,6 +140,11 @@ _PLANO = re.compile(r"Plan: (\d+) to add, (\d+) to change, (\d+) to destroy")
 # Terraform conta isso como 1 recurso destruído. A trava do workflow (scripts/aws/trava_destruicao.py) já deixa essa
 # substituição passar, e aqui ela sai da conta dos destruídos.
 _REVISAO_DE_TAREFA = re.compile(r"# (aws_ecs_task_definition\.\S+) must be replaced")
+# Desde 21/12/2026 a trava também deixa passar o apagamento declarado em carga_mapa/terraform/apagamentos_declarados.toml
+# (o tipo que o papel da publicação consegue apagar, como o relógio). Ele sai da conta dos destruídos pelo endereço que
+# o plano escreve no log, e o apagamento que não está declarado continua contando.
+_APAGADO = re.compile(r"# (\S+) will be destroyed")
+PASTA_DA_CARGA = RAIZ / "carga_mapa" / "terraform"
 _APPLY = re.compile(r"Apply complete! Resources: (\d+) added, (\d+) changed, (\d+) destroyed")
 _SEM_MUDANCA = re.compile(r"No changes\.")
 _ENDERECO = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
@@ -262,8 +284,184 @@ def le_plano(rodada, repo, roda, dorme=time.sleep, tentativas=None, espera_s=Non
     cria, muda, destroi = (int(n) for n in planos[-1]) if planos else (0, 0, 0)
     if applies:
         destroi = max(destroi, int(applies[-1][2]))
-    destroi = max(0, destroi - len(set(_REVISAO_DE_TAREFA.findall(texto))))
+    destroi = max(0, destroi - len(set(_REVISAO_DE_TAREFA.findall(texto))) - len(apagados_declarados(texto)))
     return {"cria": cria, "muda": muda, "destroi": destroi, "aplicou": bool(applies), "sem_mudanca": not planos}
+
+
+def apagados_declarados(texto, pasta=None):
+    """Os endereços que o plano do log apaga e que estão declarados na pasta da carga, pela mesma leitura da trava
+    (scripts/aws/trava_destruicao.py). Declaração fora da forma não tira nada da conta, porque a trava já teria parado."""
+    spec = importlib.util.spec_from_file_location("trava_destruicao", RAIZ / "scripts" / "aws" / "trava_destruicao.py")
+    trava = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trava)
+    try:
+        declarados = trava.le_declarados(PASTA_DA_CARGA if pasta is None else pasta)
+    except trava.DeclaracaoInvalida:
+        return set()
+    return {e for e in _APAGADO.findall(texto or "") if trava.sem_indice(e) in declarados}
+
+
+# ---------------------------------------------------------------- o item do checklist no quadro
+
+# Os cartões do sistema de compras no quadro Gestão Empresarial, pelo código curto do link. Só neles a publicação fecha
+# item de checklist: o resto do quadro não muda por aqui.
+CARTOES_DO_QUADRO = {
+    "tjEux8fz": "Prefeituras - Setor de Compras",
+    "1POaKXvR": "1 - Redação e tramitação",
+    "uaGkuEaF": "2 - Pesquisa de preços",
+    "H1bzPJMN": "3 - Pós-compra",
+}
+# O script do quadro mora no repositório escritorio, e este é o caminho de chamada documentado dele. A chave do Trello
+# fica com ele.
+PYTHON_DO_QUADRO = "/usr/bin/python3"
+SCRIPT_DO_QUADRO = "/Users/ramonmoreira/Desktop/empregabilidade/sistema/trello_gestao.py"
+ROTULO_DO_ITEM = "Item do checklist"
+_LINHA_DO_ITEM = re.compile(r"^[\s>*`-]*item do checklist[*`]*\s*:[*`]*\s*(.*?)\s*$", re.IGNORECASE)
+_LINK_DO_CARTAO = re.compile(r"trello\.com/c/([A-Za-z0-9]{8})")
+# O que pode ser credencial na mensagem de erro do script do quadro: key= e token= de endereço, e palavra longa.
+_CREDENCIAL = re.compile(r"\b(?:key|token)=[^\s&]+|\b[0-9A-Za-z]{32,}\b", re.IGNORECASE)
+COMO_ESCREVER_O_ITEM = (f"Escreva na descrição da PR uma linha '{ROTULO_DO_ITEM}: <link do cartão> | <nome exato do "
+                        f"item>' para cada item que ela fecha, ou '{ROTULO_DO_ITEM}: nenhum', e rode de novo.")
+
+
+def _normaliza(texto):
+    texto = unicodedata.normalize("NFKD", texto or "")
+    return re.sub(r"\s+", " ", "".join(c for c in texto if not unicodedata.combining(c))).strip().lower()
+
+
+def _cartao(texto):
+    """O código curto do cartão, pelo link ou pelo nome, só entre os cartões do sistema de compras."""
+    achou = _LINK_DO_CARTAO.search(texto)
+    por_nome = {_normaliza(nome): curto for curto, nome in CARTOES_DO_QUADRO.items()}
+    if achou and achou.group(1) in CARTOES_DO_QUADRO:
+        return achou.group(1)
+    if not achou and _normaliza(texto) in por_nome:
+        return por_nome[_normaliza(texto)]
+    raise Falha(f"O cartão '{texto}' da linha '{ROTULO_DO_ITEM}:' não é um dos cartões do sistema de compras ("
+                + ", ".join(CARTOES_DO_QUADRO.values()) + ").")
+
+
+def itens_da_descricao(corpo):
+    """Os itens que a PR fecha, das linhas 'Item do checklist:' da descrição: lista de (código do cartão, nome do
+    item), vazia quando a linha diz nenhum. Sem a linha, ou com linha incompleta, sobe Falha com o que falta."""
+    valores = [m.group(1) for linha in (corpo or "").splitlines() if (m := _LINHA_DO_ITEM.match(linha))]
+    if not valores:
+        raise Falha(f"A descrição da PR não tem a linha '{ROTULO_DO_ITEM}:'. {COMO_ESCREVER_O_ITEM}")
+    nenhum = [v for v in valores if _normaliza(v.strip("`")) == "nenhum"]
+    if nenhum:
+        if len(nenhum) != len(valores):
+            raise Falha(f"A descrição da PR diz '{ROTULO_DO_ITEM}: nenhum' e também cita item. Deixe só um dos dois.")
+        return []
+    itens = []
+    for valor in valores:
+        cartao, barra, item = valor.partition("|")
+        item = item.strip().strip("`").strip()
+        if not barra or not item:
+            raise Falha(f"A linha '{ROTULO_DO_ITEM}: {valor}' não traz o nome do item depois da barra. "
+                        f"{COMO_ESCREVER_O_ITEM}")
+        par = (_cartao(cartao.strip().strip("`<>").strip()), item)
+        if par not in itens:
+            itens.append(par)
+    return itens
+
+
+def le_itens_da_pr(pr, repo, roda):
+    r = roda(["gh", "pr", "view", pr, "--repo", repo, "--json", "body"])
+    try:
+        corpo = json.loads(r.stdout or "").get("body")
+    except (json.JSONDecodeError, AttributeError) as e:
+        raise Falha(f"O gh não devolveu a descrição da PR {pr}: {sem_segredo(r.stderr)[:300]}") from e
+    return itens_da_descricao(corpo)
+
+
+def comando_do_item(curto, item):
+    return [PYTHON_DO_QUADRO, SCRIPT_DO_QUADRO, "checklist-item", "--cartao", f"https://trello.com/c/{curto}",
+            "--item", item, "--marca"]
+
+
+def _sem_credencial(texto):
+    return _CREDENCIAL.sub("[oculto]", sem_segredo(texto))[:300] or "sem mensagem"
+
+
+def le_itens_do_cartao(curto, roda):
+    """Os itens das checklists do cartão, lidos pelo script do quadro (checklist-ler, que só lê), cada um com nome e
+    estado. A leitura que falha sobe Falha com o motivo, sem endereço nem credencial."""
+    cartao = CARTOES_DO_QUADRO[curto]
+    with tempfile.TemporaryDirectory() as pasta:
+        arquivo = Path(pasta) / "checklists.json"
+        comando = [PYTHON_DO_QUADRO, SCRIPT_DO_QUADRO, "checklist-ler", "--cartao", f"https://trello.com/c/{curto}",
+                   "--saida", str(arquivo)]
+        try:
+            r = roda(comando)
+            codigo, erro = r.returncode, r.stderr or ""
+        except Exception as e:  # noqa: BLE001 - qualquer erro ao rodar o script vira o motivo da parada
+            codigo, erro = None, str(e)
+        dados = None
+        if codigo == 0:
+            try:
+                dados = json.loads(arquivo.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as e:
+                erro = f"o script do quadro não deixou as checklists em JSON ({type(e).__name__})"
+        elif codigo is not None:
+            erro = f"o script do quadro saiu com {codigo}: {erro}"
+    if not isinstance(dados, dict):
+        raise Falha(f"A leitura do cartão {cartao} no quadro falhou ({_sem_credencial(erro)}), e o item da linha "
+                    f"'{ROTULO_DO_ITEM}:' não pôde ser conferido. Rode de novo quando o quadro responder.")
+    return [i for cl in dados.get("checklists") or [] if isinstance(cl, dict)
+            for i in cl.get("itens") or [] if isinstance(i, dict)]
+
+
+def confere_os_itens(itens, roda, escreve):
+    """Antes da AWS e do merge: cada item da PR existe no cartão com esse nome, uma vez só, na mesma comparação que o
+    script do quadro usa para marcar (sem acento, caixa e espaço repetido). Item que não existe para com os nomes
+    parecidos do cartão, item já fechado segue com aviso, e a leitura que falha para. Sem item, o Trello não é chamado."""
+    lidos = {}
+    for curto, item in itens:
+        cartao = CARTOES_DO_QUADRO[curto]
+        if curto not in lidos:
+            lidos[curto] = le_itens_do_cartao(curto, roda)
+        achados = [i for i in lidos[curto] if _normaliza(i.get("nome")) == _normaliza(item)]
+        if not achados:
+            nomes = {_normaliza(i.get("nome")): str(i.get("nome")) for i in lidos[curto]}
+            parecidos = [nomes[n] for n in difflib.get_close_matches(_normaliza(item), list(nomes), n=5, cutoff=0.5)]
+            lista = (", ".join(f"'{n}'" for n in parecidos) if parecidos
+                     else f"nenhum, entre os {len(nomes)} itens do cartão")
+            raise Falha(f"O item '{item}' não existe no cartão {cartao}. Nomes parecidos no cartão: {lista}. Corrija a "
+                        f"linha '{ROTULO_DO_ITEM}:' com o nome exato do item e rode de novo.")
+        if len(achados) > 1:
+            raise Falha(f"O item '{item}' aparece {len(achados)} vezes nas checklists do cartão {cartao}, e o script do "
+                        "quadro não sabe qual fechar. Deixe um nome só no cartão e rode de novo.")
+        if achados[0].get("estado") == "complete":
+            escreve(f"O item do checklist '{item}' do cartão {cartao} já está fechado no quadro. A publicação segue.")
+        else:
+            escreve(f"O item do checklist '{item}' existe no cartão {cartao} e está aberto. Ele fecha no quadro "
+                    "depois da prova final.")
+
+
+def fecha_os_itens(itens, roda, escreve):
+    """Marca no quadro os itens da PR, pelo script do quadro, depois da prova final. A falha de um item não desfaz
+    nada: a publicação já está no ar e conferida, e a saída diz que o item ficou aberto e como tentar de novo. Devolve
+    os nomes dos itens que ficaram abertos."""
+    if not itens:
+        escreve("A PR não fecha item de checklist, e o quadro não foi mexido.")
+        return []
+    abertos = []
+    for curto, item in itens:
+        cartao, comando = CARTOES_DO_QUADRO[curto], comando_do_item(curto, item)
+        try:
+            r = roda(comando)
+            codigo, saida, erro = r.returncode, r.stdout or "", r.stderr or ""
+        except Exception as e:  # noqa: BLE001 - nada do quadro derruba a publicação já conferida
+            codigo, saida, erro = None, "", str(e)
+        if codigo == 0:
+            fez = "já estava fechado" if "JA ESTA" in saida else "foi fechado"
+            escreve(f"O item do checklist '{item}' do cartão {cartao} {fez} no quadro.")
+            continue
+        abertos.append(item)
+        motivo = _sem_credencial(erro)
+        escreve(f"A publicação está no ar e conferida, mas o item do checklist '{item}' do cartão {cartao} ficou "
+                f"aberto no quadro ({motivo}). Para tentar de novo: {shlex.join(comando)}")
+    return abertos
 
 
 # ---------------------------------------------------------------- AWS
@@ -461,6 +659,12 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     if a.teto_publicacao is None:
         a.teto_publicacao = teto_da_publicacao()
     escreve = escreve or (lambda s: print(s, flush=True))
+    try:
+        itens = le_itens_da_pr(a.pr, a.repo, roda)
+        confere_os_itens(itens, roda, escreve)
+    except Falha as e:
+        escreve(f"A publicação não começou. {e}")
+        return FALHOU
     link = None
     comeco, tempos, fez_o_merge = agora(), {"ci": 0.0, "porteiro": 0.0}, False
     try:
@@ -542,6 +746,9 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
                     f"lidas. O perfil {PERFIL_PADRAO} lê a chave no Keychain do Mac (item aws-agentes) e não pede "
                     f"login. Confira com aws sts get-caller-identity --profile {PERFIL_PADRAO} e rode de novo com "
                     f"python3 scripts/publica.py {a.pr} --sem-merge.")
+            if itens:
+                escreve("O item do checklist fica aberto no quadro, porque a conferência na nuvem não foi feita. Ele "
+                        "fecha na rodada com --sem-merge que passar.")
             return SEM_NUVEM
 
         if a.espera_o_leitor:
@@ -574,9 +781,12 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
                     f"{do_leitor['duracao_ms'] / 1000:.0f} s, sem falha e sem erro na marca. Ela gravou "
                     f"{conta['compras']} compras, {conta['contratos']} contratos e {conta['marcas']} marcas.")
         escreve(f"O banco está na versão {depois['versao']}. A publicação do commit {commit[:7]} foi conferida: {link}")
+        fecha_os_itens(itens, roda, escreve)
         return CERTO
     except Falha as e:
         escreve(f"A publicação não foi dada por boa. {e}")
+        if itens:
+            escreve("Nenhum item do checklist foi fechado no quadro, porque a publicação não foi dada por boa.")
         if link:
             escreve(f"A rodada de publicação é {link}.")
         escreve(COMO_DESLIGAR)

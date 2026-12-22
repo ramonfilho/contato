@@ -27,6 +27,12 @@ variable "laco_ligado" {
   default     = true
 }
 
+variable "modalidades_reserva" {
+  description = "Os códigos de modalidade que a reserva lê pela rota atualizacao e grava na publicacao (Decisão 50, 21/12/2026, e as 13 desde o conserto do mesmo dia, porque sem o leitor próprio de compras do portal só a reserva leva ao piloto a compra atualizada e a das modalidades raras): 8 dispensa, 6 pregão eletrônico, 7 pregão presencial, 4 concorrência eletrônica, 5 concorrência presencial, 9 inexigibilidade, 12 credenciamento, 3 concurso, 1 leilão eletrônico, 2 diálogo competitivo, 10 manifestação de interesse, 11 pré-qualificação e 13 leilão presencial. O evento compra.aberta sai só da dispensa. O laço de 15 minutos continua com var.modalidades_pncp."
+  type        = string
+  default     = "8,6,7,4,5,9,12,3,1,2,10,11,13"
+}
+
 variable "modalidades_pncp" {
   description = "Os códigos de modalidade que o laço lê, separados por vírgula. 8 é dispensa."
   type        = string
@@ -191,6 +197,12 @@ variable "teto_tse_horas" {
   description = "O tempo máximo, em horas, do comando do TSE no fluxo mensal. Em 16/11/2026 o TSE das 27 UFs levou uns 6 minutos."
   type        = number
   default     = 1
+}
+
+variable "horarios_reserva_da_noite" {
+  description = "As chamadas da reserva que leem o dia de hoje (payload {\"hoje\": true}), na hora de Brasília: às 16:20, 18:20, 20:20 e 22:20. A última sai 90 minutos antes da cópia das 23:50 e termina em até 15 minutos. Com elas a compra atualizada à tarde chega à publicacao antes da cópia, e o documento é lido às 00:30 da mesma noite."
+  type        = string
+  default     = "cron(20 16,18,20,22 * * ? *)"
 }
 
 variable "horarios_reserva" {

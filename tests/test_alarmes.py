@@ -118,8 +118,57 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
     # A faixa gratuita do CloudWatch cobre 10 alarmes, e até 13/12/2026 a pasta tinha exatamente 10. Nesse dia entrou
     # o bloco funcao_com_erro, que cria 4 alarmes de uma vez (lote do modelo, migração, banco da venda e porta): são
-    # 14 alarmes, 4 acima da faixa gratuita, a US$ 0,10 por alarme por mês. Alarme novo além destes muda esta conta.
-    assert len(achados) == 11 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # 14 alarmes, 4 acima da faixa gratuita, a US$ 0,10 por alarme por mês. Alarme novo além destes muda esta conta. Em 21/12/2026 entrou o da cópia noturna das compras (15 alarmes, 5 acima da faixa gratuita).
+    # Em 22/12/2026 (Decisão 80, registro 1179) entraram os das quatro funções do piloto que um relógio chama e o do
+    # leitor lento: 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês.
+    assert len(achados) == 12 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 14
+    assert len(achados) - 1 + funcoes.count("funcao = ") == 20
+
+
+def test_todo_relogio_chama_programa_que_tem_alarme():
+    """22/12/2026 (Decisão 80 do chat do Escritório, registro 1179): a cópia noturna falhou nas noites de 18 a 21/12
+    sem avisar ninguém, porque não tinha alarme. Todo relógio (aws_scheduler_schedule) que chama uma função da pasta
+    precisa de um alarme sobre os erros dela, ao lado da função ou no bloco funcao_com_erro de alerta.tf. O relógio que
+    sobe contêiner no cluster da carga fica coberto pela regra tarefa_parou_com_erro, e o relógio que chama a função do
+    banco da venda pelo ARN fica coberto pela entrada banco do mesmo bloco."""
+    textos = {a.name: a.read_text(encoding="utf-8") for a in sorted(TERRAFORM.glob("*.tf"))}
+    tudo = "\n".join(textos.values())
+    # nome de cada função da pasta: recurso -> local.nome_...
+    nome_da_funcao = {}
+    for recurso, corpo in re.findall(r'resource "aws_lambda_function" "(\w+)" \{(.+?)\n\}', tudo, re.DOTALL):
+        nome = re.search(r"function_name\s*=\s*(local\.\w+)", corpo)
+        if nome:
+            nome_da_funcao[recurso] = nome.group(1)
+    # funções com alarme de erro
+    vigiadas = set()
+    for corpo in alarmes().values():
+        if 'metric_name         = "Errors"' in corpo:
+            vigiadas.update(re.findall(r"FunctionName\s*=\s*aws_lambda_function\.(\w+)", corpo))
+    bloco = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", textos["alerta.tf"], re.DOTALL).group(1)
+    nomes_no_bloco = set(re.findall(r"funcao = (local\.\w+|var\.\w+)", bloco))
+    vigiadas.update(r for r, n in nome_da_funcao.items() if n in nomes_no_bloco)
+    # o que cada relógio chama
+    toques = re.search(r"toques_compras = \{(.+?)\n  \}", textos["compras_toque.tf"], re.DOTALL).group(1)
+    chamadas, contenedores, pelo_arn = set(), 0, 0
+    for nome, corpo in re.findall(r'resource "aws_scheduler_schedule" "(\w+)" \{(.+?)\n\}', tudo, re.DOTALL):
+        alvo = re.search(r"target \{\s*arn\s*=\s*(\S+)", corpo).group(1)
+        if alvo.startswith("aws_lambda_function."):
+            chamadas.add(alvo.split(".")[1].split("[")[0])
+        elif alvo == "each.value.funcao":
+            chamadas.update(re.findall(r"aws_lambda_function\.(\w+)\.arn", toques))
+        elif alvo == "aws_ecs_cluster.carga.arn":
+            contenedores += 1
+        elif alvo == "local.arn_da_funcao_banco":
+            pelo_arn += 1
+        else:
+            raise AssertionError(f"o relógio {nome} chama {alvo}, que este teste ainda não sabe conferir")
+    sem_alarme = sorted(chamadas - vigiadas)
+    assert not sem_alarme, f"relógio chamando função sem alarme: {sem_alarme}"
+    assert {"compras_catalogo", "compras_leitor", "compras_tela", "compras_banco", "leitor_lento",
+            "compras_copia"} <= chamadas  # o teste enxerga os relógios do piloto
+    regra = re.search(r'resource "aws_cloudwatch_event_rule" "tarefa_parou_com_erro" \{(.+?)\n\}', textos["alerta.tf"],
+                      re.DOTALL).group(1)
+    assert contenedores >= 1 and "clusterArn = [aws_ecs_cluster.carga.arn]" in regra
+    assert pelo_arn >= 1 and "banco       = { funcao = var.funcao_banco" in bloco

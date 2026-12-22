@@ -218,6 +218,12 @@ As operações (a 52 é a mais nova):
    (limiar 0,300, radical sozinho valendo metade), em três grupos (Minas, o resto do país e os órgãos federais), até
    `limite` por grupo (padrão 5), de `primeiro_ano` (padrão 2024) em diante. Cada linha traz objeto, órgão, cidade, valor,
    data, nota e a chave para baixar os arquivos no portal. O resultado é {"compras": [...], "tempos_ms": {...}, ...}.
+53- compras.ler_do_cliente: {"parte": "compras" ou "de_fora", "cnpjs": [...], "ibge": "...", "depois_de": posição, "limite": n}, só
+   parte e cnpjs são obrigatórios (o ibge é obrigatório na parte de_fora). Só lê (contato/compras_do_cliente.py, item 0.1.14,
+   20/12/2026): uma página das compras do portal federal (fonte pncp, etapa compra) que a lista da captação já guarda, as dos
+   órgãos da lista de CNPJs (parte compras) ou as da cidade do ibge que são de órgão fora dela (parte de_fora, para a rotina da
+   noite achar o órgão que faltava). É o que a cópia noturna do piloto de compras chama. O resultado é {"parte": ..., "compras":
+   [...], "proxima": ...}.
 """
 from __future__ import annotations
 
@@ -230,6 +236,7 @@ from contato import (
     __version__,
     cidades_do_consorcio,
     comparacao_entre_fontes,
+    compras_do_cliente,
     contrato_entre_fontes,
     contratos_do_cliente,
     termo_do_contrato,
@@ -269,7 +276,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
-             "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar")
+             "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar", "compras.ler_do_cliente")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -552,6 +559,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("contratos.ler_do_cliente recebe cnpjs e, opcionais, ibge, depois_de e limite")
         return contratos_do_cliente.ler(con, argumentos["cnpjs"], argumentos.get("ibge"), argumentos.get("depois_de"),
                                         argumentos.get("limite"))
+    if op == "compras.ler_do_cliente":
+        # Só lê, uma página por pedido: quem pede repete com depois_de igual à proxima, até ela voltar nula.
+        if not {"parte", "cnpjs"} <= set(argumentos) or not set(argumentos) <= {"parte", "cnpjs", "ibge", "depois_de", "limite"}:
+            raise EventoInvalido("compras.ler_do_cliente recebe parte, cnpjs e, opcionais, ibge, depois_de e limite")
+        return compras_do_cliente.ler(con, argumentos["parte"], argumentos["cnpjs"], argumentos.get("ibge"),
+                                      argumentos.get("depois_de"), argumentos.get("limite"))
     if op == "contratos.contar_por_fonte":
         # Só lê, uma fatia da chave por pedido: quem pede repete com depois_de igual à proxima, até ela voltar nula.
         if not set(argumentos) <= {"fonte", "depois_de", "limite"}:

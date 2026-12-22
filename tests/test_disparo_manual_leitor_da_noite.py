@@ -1,0 +1,139 @@
+"""O disparo à mão do leitor da noite (scripts/aws/dispara_leitor_da_noite.py, o workflow leitor-da-noite-manual.yml e a política
+disparo-manual de infra/github/main.tf). O aws é um objeto de mentira que responde no formato real. Nenhum teste usa rede nem a AWS."""
+import datetime as dt
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("dispara", RAIZ / "scripts" / "aws" / "dispara_leitor_da_noite.py")
+dispara = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dispara)
+
+FLUXO = (RAIZ / ".github" / "workflows" / "leitor-da-noite-manual.yml").read_text(encoding="utf-8")
+MAIN_TF = (RAIZ / "infra" / "github" / "main.tf").read_text(encoding="utf-8")
+DEFINICAO = "arn:aws:ecs:us-east-1:111122223333:task-definition/carga-mapa-compras-leitura-imagem:7"
+REDE = {"Subnets": ["subnet-a", "subnet-b"], "SecurityGroups": ["sg-1"], "AssignPublicIp": "ENABLED"}
+TAREFA = "arn:aws:ecs:us-east-1:111122223333:task/carga-mapa/abc"
+
+
+def hora(h: int, m: int) -> dt.datetime:   # horário de Brasília (UTC-3 o ano todo desde 2019)
+    return dt.datetime(2026, 12, 22, h, m, tzinfo=dispara.FUSO)
+
+
+class AwsDeMentira:
+    def __init__(self, rodando=None, estados=None, falha_na_subida=False):
+        self.chamadas, self.rodando = [], rodando or []
+        self.estados = list(estados or [{"lastStatus": "STOPPED", "stopCode": "EssentialContainerExited", "containers": [{"exitCode": 0}]}])
+        self.falha_na_subida = falha_na_subida
+
+    def __call__(self, args):
+        self.chamadas.append(args)
+        if args[:2] == ["scheduler", "get-schedule"]:
+            return {"ScheduleExpression": "cron(30 0 * * ? *)", "Target": {"EcsParameters": {"TaskDefinitionArn": DEFINICAO, "LaunchType": "FARGATE",
+                                                 "NetworkConfiguration": {"awsvpcConfiguration": REDE}}}}
+        if args[:2] == ["ecs", "list-tasks"]:
+            return {"taskArns": self.rodando}
+        if args[:2] == ["ecs", "run-task"]:
+            return {"tasks": [], "failures": [{"reason": "x"}]} if self.falha_na_subida else {"tasks": [{"taskArn": TAREFA}], "failures": []}
+        if args[:2] == ["ecs", "describe-tasks"]:
+            return {"tasks": [self.estados.pop(0) if len(self.estados) > 1 else self.estados[0]]}
+        raise AssertionError(args)
+
+    def subidas(self):
+        return [c for c in self.chamadas if c[:2] == ["ecs", "run-task"]]
+
+
+def roda(aws, agora):
+    return dispara.disparar(aws, agora, "manual-1", dormir=lambda s: None)
+
+
+@pytest.mark.parametrize("h,m,recusa", [
+    (22, 29, False), (22, 30, True), (23, 59, True), (0, 0, True), (0, 14, True), (0, 15, True), (0, 30, True), (1, 29, True),
+    (1, 30, True), (1, 31, False), (12, 0, False), (22, 0, False)])
+def test_a_janela_de_recusa_vai_de_2_horas_antes_a_1_hora_depois_do_inicio_das_0030(h, m, recusa):
+    assert dispara.na_janela_da_rodada(hora(h, m)) is recusa
+
+
+def test_recusa_na_janela_sem_tocar_na_aws():
+    aws = AwsDeMentira()
+    with pytest.raises(dispara.Recusa, match="22:30 a 01:30"):
+        roda(aws, hora(0, 40))
+    assert aws.chamadas == []
+
+
+def test_o_horario_de_brasilia_vale_mesmo_com_a_hora_em_utc():
+    utc = dt.datetime(2026, 12, 22, 3, 40, tzinfo=dt.UTC)   # 00:40 em Brasília
+    assert dispara.na_janela_da_rodada(utc) is True
+
+
+def test_sobe_uma_tarefa_so_com_a_definicao_e_a_rede_do_agendamento():
+    aws = AwsDeMentira()
+    assert roda(aws, hora(12, 0)) == 0
+    (sobe,) = aws.subidas()
+    assert sobe[sobe.index("--task-definition") + 1] == DEFINICAO
+    assert sobe[sobe.index("--count") + 1] == "1"
+    assert sobe[sobe.index("--network-configuration") + 1] == \
+        "awsvpcConfiguration={subnets=[subnet-a,subnet-b],securityGroups=[sg-1],assignPublicIp=ENABLED}"
+    assert "--overrides" not in sobe   # nenhuma variável de ambiente é trocada: valem as da definição, as das 00:30
+
+
+def test_recusa_com_tarefa_do_leitor_rodando():
+    aws = AwsDeMentira(rodando=[TAREFA])
+    with pytest.raises(dispara.Recusa, match="já existe tarefa"):
+        roda(aws, hora(12, 0))
+    assert aws.subidas() == []
+
+
+def test_saida_diferente_de_zero_do_conteiner_falha_o_disparo():
+    aws = AwsDeMentira(estados=[{"lastStatus": "RUNNING"}, {"lastStatus": "STOPPED", "containers": [{"exitCode": 1}]}])
+    assert roda(aws, hora(12, 0)) == 1
+
+
+def test_falha_do_ecs_ao_subir_nao_acompanha_nada():
+    aws = AwsDeMentira(falha_na_subida=True)
+    with pytest.raises(RuntimeError, match="não subiu"):
+        roda(aws, hora(12, 0))
+    assert not [c for c in aws.chamadas if c[1] == "describe-tasks"]
+
+
+def test_agendamento_sem_rede_recusa_sem_subir():
+    class SemRede(AwsDeMentira):
+        def __call__(self, args):
+            if args[:2] == ["scheduler", "get-schedule"]:
+                return {"ScheduleExpression": "cron(30 0 * * ? *)", "Target": {"EcsParameters": {}}}
+            return super().__call__(args)
+    aws = SemRede()
+    with pytest.raises(dispara.Recusa):
+        roda(aws, hora(12, 0))
+    assert aws.subidas() == []
+
+
+def test_o_workflow_so_dispara_a_mao_na_main_com_uma_execucao_por_vez():
+    assert re.search(r"^on:\n  workflow_dispatch:\n\nconcurrency:", FLUXO, re.MULTILINE)
+    assert "group: leitor-da-noite-manual" in FLUXO and "cancel-in-progress: false" in FLUXO
+    assert "if: github.ref == 'refs/heads/main'" in FLUXO
+    assert "push:" not in FLUXO and "schedule:" not in FLUXO and "pull_request" not in FLUXO
+    assert "vars.AWS_PAPEL_PUBLICACAO" in FLUXO and "id-token: write" in FLUXO
+    assert "scripts/aws/dispara_leitor_da_noite.py" in FLUXO
+
+
+def test_a_politica_so_sobe_essa_definicao_e_so_entrega_os_dois_papeis_dela():
+    bloco = MAIN_TF[MAIN_TF.index('"disparo-manual" = ['):]
+    bloco = bloco[:bloco.index("# O banco do piloto de compras")]
+    assert bloco.count('Action = "ecs:RunTask"') == 1 and bloco.count('Action = "iam:PassRole"') == 1
+    assert 'task-definition/${var.prefixo}-compras-leitura-imagem:*"' in bloco
+    assert 'role/${var.prefixo}-fontes-execucao"' in bloco and 'role/${var.prefixo}-compras-leitura-imagem"' in bloco
+    assert "role/${var.prefixo}-*" not in bloco and 'Resource = "*"' not in bloco
+    assert '"iam:PassedToService" = "ecs-tasks.amazonaws.com"' in bloco
+    sobe = bloco[:bloco.index("EntregaSoOsPapeisDaTarefaDoLeitor")]
+    assert 'Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${local.rc}:cluster/${var.prefixo}" } }' in sobe
+
+
+def test_a_definicao_e_a_familia_do_script_sao_as_da_tarefa_da_noite():
+    tf = (RAIZ / "carga_mapa" / "terraform" / "compras_leitura_de_imagem.tf").read_text(encoding="utf-8")
+    assert '"${var.prefixo}-compras-leitura-imagem"' in tf
+    assert dispara.AGENDAMENTO == dispara.FAMILIA == "carga-mapa-compras-leitura-imagem"
+    assert 'command   = ["python", "-m", "contato.leitor_da_noite"]' in tf

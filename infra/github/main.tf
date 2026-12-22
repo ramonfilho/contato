@@ -148,8 +148,8 @@ resource "aws_iam_role" "github" {
 
 # ---------- as permissões do papel ----------
 # A regra das três políticas: o papel lê o que o terraform plan precisa ler, escreve só no que uma publicação muda
-# (recurso com o nome carga-mapa-*), e não apaga nada, fora a revisão antiga da definição de tarefa e a trava do
-# estado. Rede (grupo de segurança), configuração de bucket e de repositório de imagem ficam só de leitura: mudança
+# (recurso com o nome carga-mapa-*), e não apaga nada, fora a revisão antiga da definição de tarefa, a trava do
+# estado e, desde 21/12/2026, o relógio carga-mapa-* que a trava libera quando o apagamento está declarado. Rede (grupo de segurança), configuração de bucket e de repositório de imagem ficam só de leitura: mudança
 # nelas falha no apply com acesso negado, até um administrador ampliar esta pasta.
 
 locals {
@@ -209,7 +209,8 @@ locals {
       },
     ]
 
-    # O que uma publicação muda. Nenhuma ação apaga recurso, fora a revisão antiga da definição de tarefa.
+    # O que uma publicação muda. Nenhuma ação apaga recurso, fora a revisão antiga da definição de tarefa e o relógio
+    # da carga (regra ApagaRelogio).
     "escrita" = [
       {
         Sid = "FuncoesDaCarga", Effect = "Allow",
@@ -267,6 +268,13 @@ locals {
       { Sid = "TopicoDeAlerta", Effect = "Allow", Action = ["sns:SetTopicAttributes", "sns:TagResource"], Resource = local.topicos },
       {
         Sid      = "Relogio", Effect = "Allow", Action = ["scheduler:UpdateSchedule", "scheduler:CreateSchedule"],
+        Resource = "arn:aws:scheduler:${local.rc}:schedule/default/${var.prefixo}-*"
+      },
+      # Apagar relógio da carga (21/12/2026). A trava (scripts/aws/trava_destruicao.py) libera o apagamento declarado em
+      # carga_mapa/terraform/apagamentos_declarados.toml, e sem esta ação o apply liberado parava com acesso negado. Só
+      # relógio com o nome carga-mapa-*, o mesmo recorte da regra Relogio. O teto da publicação já deixa.
+      {
+        Sid      = "ApagaRelogio", Effect = "Allow", Action = "scheduler:DeleteSchedule",
         Resource = "arn:aws:scheduler:${local.rc}:schedule/default/${var.prefixo}-*"
       },
       {
@@ -379,6 +387,25 @@ locals {
         Resource = "arn:aws:ecr:${local.rc}:repository/${var.prefixo}-*"
       },
       { Sid = "JobNovoDoGlue", Effect = "Allow", Action = "glue:CreateJob", Resource = local.jobs_glue },
+    ]
+
+    # O disparo à mão do leitor da noite (21/12/2026, .github/workflows/leitor-da-noite-manual.yml): subir UMA tarefa da definição
+    # carga-mapa-compras-leitura-imagem (qualquer revisão) e entregar a ela só os dois papéis dela, o de execução da carga e o da tarefa,
+    # e só ao ECS. Nada mais: não registra definição nem muda o relógio por esta política. Aplicada pela própria publicação.
+    "disparo-manual" = [
+      {
+        Sid       = "SobeATarefaDoLeitorDaNoite", Effect = "Allow", Action = "ecs:RunTask",
+        Resource  = "arn:aws:ecs:${local.rc}:task-definition/${var.prefixo}-compras-leitura-imagem:*"
+        Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${local.rc}:cluster/${var.prefixo}" } }
+      },
+      {
+        Sid = "EntregaSoOsPapeisDaTarefaDoLeitor", Effect = "Allow", Action = "iam:PassRole",
+        Resource = [
+          "arn:aws:iam::${local.conta}:role/${var.prefixo}-fontes-execucao",
+          "arn:aws:iam::${local.conta}:role/${var.prefixo}-compras-leitura-imagem",
+        ]
+        Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+      },
     ]
 
     # O banco do piloto de compras de Contagem (18/12/2026, opção B do Ramon: a publicação cria e muda o banco). Entra

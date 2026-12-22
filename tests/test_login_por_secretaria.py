@@ -1,6 +1,6 @@
 """A prova do login por secretaria (item 0.4 do fluxo da compra): cada secretaria lê e altera só o processo dela, e o setor central
 vê e altera todos. Tudo passa pela função do banco com o usuário restrito, como na nuvem, e cada pessoa entra com e-mail e senha.
-As 29 secretarias do cadastro são cruzadas duas a duas, e depois de cada tentativa o banco é comparado com o de antes."""
+As 31 secretarias do cadastro são cruzadas duas a duas, e depois de cada tentativa o banco é comparado com o de antes."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -70,9 +70,9 @@ def montar(piloto, monkeypatch, secretarias):  # noqa: F811
 
 @pytest.fixture
 def cidade(piloto, monkeypatch):  # noqa: F811
-    """As 29 secretarias do cadastro."""
+    """As 31 secretarias do cadastro."""
     secretarias = [s["slug"] for s in acesso.carregar_cadastro()["secretarias"]]
-    assert len(secretarias) == 29
+    assert len(secretarias) == 31
     c = montar(piloto, monkeypatch, secretarias)
     yield c
     c.dono.close()
@@ -183,7 +183,7 @@ def test_sem_usuario_na_sessao_o_usuario_restrito_nao_le_nem_grava_processo(duas
 
 def test_o_setor_central_ve_e_altera_o_processo_de_todas(cidade):
     lista = certo("acesso.processos", usuario_id=cidade.central, sistema=SISTEMA)["processos"]
-    assert {p["secretaria_slug"]: p["id"] for p in lista} == cidade.processos and len(lista) == 29
+    assert {p["secretaria_slug"]: p["id"] for p in lista} == cidade.processos and len(lista) == 31
     for s, processo in cidade.processos.items():
         certo("processo.devolver", usuario_id=cidade.central, processo_id=processo, para_etapa="pedido", motivo=f"Falta algo em {s}.")
         # a secretaria lê, no processo dela, a devolução que o central fez

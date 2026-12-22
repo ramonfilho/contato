@@ -43,7 +43,7 @@ variable "usuario_app_compras_piloto" {
 }
 
 variable "horario_rotinas_compras" {
-  description = "O horário do relógio das rotinas do piloto, na hora de Brasília. Fica às 23:50, a hora de corte da cópia: a captação carrega a noite inteira (o laço do PNCP roda a cada 15 minutos), então a cópia roda o mais perto possível do leitor único das 00:30, e o tempo-limite da função da cópia é de 420 s (7 minutos), então no pior caso ela termina às 23:57, 33 minutos antes do leitor único. O que a captação lê depois do corte da cópia entra na noite seguinte. As compras do portal (22:30 e 23:15) não dependem da cópia e rodam antes."
+  description = "O horário do relógio das rotinas do piloto, na hora de Brasília. Fica às 23:50, a hora de corte da cópia: a captação carrega a noite inteira (o laço do PNCP roda a cada 15 minutos), então a cópia roda o mais perto possível do leitor único das 00:30, e o tempo-limite da função da cópia é de 600 s (10 minutos, desde que ela leu também as compras da lista da captação, item 0.1.14), então no pior caso ela termina às 00:00, 30 minutos antes do leitor único. O que a captação lê depois do corte da cópia entra na noite seguinte. As compras do portal (22:30 e 23:15) não dependem da cópia e rodam antes."
   type        = string
   default     = "cron(50 23 * * ? *)"
 }

@@ -1,4 +1,4 @@
--- Migração 0030 (21/12/2026): a raridade das palavras do objeto, que a ANALYZE guarda para o índice da 0028, passa a ser lida
+-- Migração 0031 (21/12/2026, renumerada de 0030 na publicação de 22/12/2026): a raridade das palavras do objeto, que a ANALYZE guarda para o índice da 0028, passa a ser lida
 -- também pelo usuário restrito da função do banco, por uma função que roda com os direitos do dono.
 --
 -- O problema medido no ar em 21/12/2026: a busca de compra parecida (contato/compra_parecida_na_captacao.py, _frequencias) lia as

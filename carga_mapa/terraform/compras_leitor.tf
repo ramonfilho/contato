@@ -4,30 +4,21 @@
 # do piloto. O que acontece: a função do banco do piloto vive na rede privada e não alcança a internet, e endpoint de VPC e NAT
 # são recurso pago e não entram. Por isso esta função fica FORA da rede privada, sem banco e sem segredo: lê o portal e grava
 # chamando a carga-mapa-compras-banco, como a cópia noturna (compras_copia.tf). O papel dela só tem InvokeFunction nessa função,
-# mais o log. Três relógios chamam esta função (a entrada de cada um é a mesma do disparo simulado, no comentário de cada um):
-#   compras  todo dia às 22:30 de Brasília (não depende da cópia dos contratos, que roda por último, às 23:50), e a continuação às 23:15
+# mais o log. Desde 20/12/2026 (item 0.1.14) as compras dos órgãos NÃO têm mais relógio aqui: a cópia noturna das 23:50
+# (compras_copia.tf) traz as compras que a captação já lê do Brasil inteiro, filtradas pelos órgãos da lista do cliente. A
+# operação compras.ler continua na função, para disparo à mão (refazer um ciclo), mas nenhum relógio a chama. Três relógios
+# chamam esta função (a entrada de cada um é a mesma do disparo simulado, no comentário de cada um):
+#   pagamentos todo dia às 05:00 de Brasília
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
 # Os arquivos e o texto das compras novas não têm relógio aqui desde 20/12/2026 (item 0.1.15): o leitor único da noite, às 00:30
-# (compras_leitura_de_imagem.tf), lê tudo isso depois das compras (22:30 e 23:15) e depois faz a leitura de imagem. A compra que a leitura do portal das 22:30 ou das 23:15 pega é lida às 00:30 da mesma noite. A compra que aparece no portal depois das 23:15 só é pega pela leitura das 22:30 do dia seguinte e lida às 00:30 que vem depois, umas 25 horas depois.
+# (compras_leitura_de_imagem.tf), lê tudo isso depois da cópia das compras (23:50) e depois faz a leitura de imagem.
 # Os pagamentos (05:00) e o plano usam a mesma trava do leitor e rodam depois dele.
 # Os três relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
 # nome de política, só o Resource mudou).
 
 locals {
   nome_compras_leitor = "${var.prefixo}-compras-leitor"
-}
-
-variable "horario_leitor_compras" {
-  description = "O relógio diário da leitura das compras do órgão no portal federal, na hora de Brasília."
-  type        = string
-  default     = "cron(30 22 * * ? *)"
-}
-
-variable "horario_leitor_compras_continuacao" {
-  description = "A segunda passada diária da leitura das compras, 45 minutos depois da primeira: a leitura do município inteiro (todas as modalidades, em janelas de um ano) pode não caber nos 900 s de uma chamada, e quem já terminou no dia só confere e sai."
-  type        = string
-  default     = "cron(15 23 * * ? *)"
 }
 
 variable "horario_leitor_pagamentos" {
@@ -49,7 +40,7 @@ variable "horario_leitor_plano_anual" {
 }
 
 variable "leitor_compras_ligado" {
-  description = "Liga os três relógios dos leitores do portal federal (carga-mapa-compras-leitor)."
+  description = "Liga os relógios dos leitores do portal federal (carga-mapa-compras-leitor)."
   type        = bool
   default     = true
 }
@@ -106,55 +97,7 @@ resource "aws_lambda_function" "compras_leitor" {
   depends_on = [aws_cloudwatch_log_group.compras_leitor, aws_iam_role_policy.compras_leitor]
 }
 
-# ---------- os relógios (o das compras tem duas passadas por dia) ----------
-
-resource "aws_scheduler_schedule" "compras_leitor_compras" {
-  name                         = "${local.nome_compras_leitor}-compras"
-  description                  = "Lê as compras do órgão no portal federal todo dia. Disparo simulado: aws lambda invoke com {\"op\": \"compras.ler\"}"
-  schedule_expression          = var.horario_leitor_compras
-  schedule_expression_timezone = "America/Sao_Paulo"
-  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = aws_lambda_function.compras_leitor.arn
-    role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "compras.ler" })
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.compras_relogio]
-}
-
-resource "aws_scheduler_schedule" "compras_leitor_compras_continuacao" {
-  name                         = "${local.nome_compras_leitor}-compras-continuacao"
-  description                  = "Segunda passada diária da leitura das compras (retoma de onde a primeira parou, e não faz nada se ela terminou). Disparo simulado: aws lambda invoke com {\"op\": \"compras.ler\"}"
-  schedule_expression          = var.horario_leitor_compras_continuacao
-  schedule_expression_timezone = "America/Sao_Paulo"
-  state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = aws_lambda_function.compras_leitor.arn
-    role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "compras.ler" })
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.compras_relogio]
-}
+# ---------- os relógios (as compras do órgão não têm mais relógio aqui: item 0.1.14, a cópia das 23:50 traz as compras da lista da captação) ----------
 
 resource "aws_scheduler_schedule" "compras_leitor_pagamentos" {
   name                         = "${local.nome_compras_leitor}-pagamentos"

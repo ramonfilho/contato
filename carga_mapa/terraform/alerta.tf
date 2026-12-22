@@ -32,6 +32,14 @@
 #    modelo, a da migração, a do banco da venda e a da porta. Cada um liga com 1 erro da função em 1 hora. Com eles
 #    a pasta passa a ter 14 alarmes, 4 acima da faixa gratuita de 10, a US$ 0,10 por alarme por mês.
 #
+# 7- alarme em todo programa agendado (22/12/2026, Decisão 80 do chat do Escritório, registro 1179): a cópia noturna
+#    falhou nas noites de 18 a 21/12 sem avisar ninguém, porque não tinha alarme. Entram no mesmo bloco do item 6 as
+#    quatro funções do piloto de compras que um relógio chama e que não tinham alarme (o catálogo, o leitor de
+#    pagamentos e dos planos, a tela e o banco do piloto), e o leitor lento dos contratos ganha o dele ao lado da função
+#    (leitor_lento.tf). O leitor da noite das 00:30 é um contêiner do cluster da carga, e a regra 1 deste arquivo já
+#    avisa quando ele para com erro. O teste tests/test_alarmes.py falha quando um relógio novo chama uma função sem
+#    alarme. São 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês.
+#
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
 # clique no link que a AWS manda para o endereço ("AWS Notification - Subscription Confirmation").
@@ -306,7 +314,7 @@ resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
 # sem erro, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
 # porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
 #
-# As quatro funções: a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
+# As funções (quatro até 21/12/2026, e a cópia noturna das compras é a quinta): a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
 # da venda (var.funcao_banco, chamada todo dia às 06:50 pelo batimento e por todos os leitores) e a da porta
 # (var.funcao_porta) nascem fora dela, e por isso entram pelo nome.
 
@@ -316,6 +324,15 @@ locals {
     migracao    = { funcao = local.nome_migracao, alarme = "${local.nome_migracao}-com-erro" }
     banco       = { funcao = var.funcao_banco, alarme = "${var.prefixo}-${var.funcao_banco}-com-erro" }
     porta       = { funcao = var.funcao_porta, alarme = "${var.prefixo}-${var.funcao_porta}-com-erro" }
+    # a cópia noturna das compras (21/12/2026): repete uma vez, e a primeira falha já avisa por e-mail
+    compras_copia = { funcao = local.nome_compras_copia, alarme = "${local.nome_compras_copia}-com-erro" }
+    # as funções do piloto de compras que um relógio chama (22/12/2026, item 7 do cabeçalho): o catálogo federal
+    # (sábado e domingo), o leitor de pagamentos e dos planos mensal e anual, e a tela e o banco do piloto, que o
+    # toque de 5 em 5 minutos chama e que respondem às pessoas na tela
+    compras_catalogo = { funcao = local.nome_compras_catalogo, alarme = "${local.nome_compras_catalogo}-com-erro" }
+    compras_leitor   = { funcao = local.nome_compras_leitor, alarme = "${local.nome_compras_leitor}-com-erro" }
+    compras_tela     = { funcao = local.nome_compras_tela, alarme = "${local.nome_compras_tela}-com-erro" }
+    compras_banco    = { funcao = local.nome_compras_banco, alarme = "${local.nome_compras_banco}-com-erro" }
   }
 }
 
