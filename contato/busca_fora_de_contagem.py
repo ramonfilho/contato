@@ -28,7 +28,7 @@ Processamento:
 4- Cada etapa: o portal só aceita as palavras em AND, então o banco devolve as palavras do pedido da mais rara para a mais comum (pelos pesos
    da base de leitura) e a busca pede as 3 mais raras, depois 2, depois 1, até o portal devolver compra. Duas páginas de 50, pela relevância do
    portal. O banco mede a semelhança do objeto de cada candidata pela medida da base de leitura. Ficam as de semelhança igual ou maior que
-   LIMIAR_DE_COMPRA_PARECIDA, de órgão que não é da lista do cliente, não cancelada e de 2024 em diante, em ordem de semelhança e, a igual,
+   LIMIAR_DA_COBERTURA (a cobertura sem a regra do assunto), de órgão que não é da lista do cliente, não cancelada e de 2024 em diante, em ordem de semelhança e, a igual,
    da publicação mais recente (ORDEM_DA_ESCOLHA, pergunta aberta na devolução do PR).
 5- Para cada candidata, em ordem, até MAXIMO_DE_COMPRAS_TENTADAS: se o banco já a tem, usa o que ele tem (nenhum pedido ao portal). Senão
    pede a lista de arquivos e baixa os do tipo pedido no portal (estudo técnico: 7 e 30, termo de referência: 4, 31, 6 e 32, edital: 2) e, depois deles, o arquivo do edital (o termo e o estudo costumam ir dentro dele),
@@ -58,7 +58,7 @@ from typing import Any
 from contato import documentos_da_compra_leitor as leitor
 from contato import partes_do_documento_da_compra as partes
 from contato import referencia_ao_plano
-from contato.base_de_leitura import LIMIAR_DE_COMPRA_PARECIDA
+from contato.base_de_leitura import LIMIAR_DA_COBERTURA
 
 HOST = "https://www.pncp.gov.br"
 URL_BUSCA = HOST + "/api/search/"
@@ -240,7 +240,7 @@ def _etapa(ctx: Contexto, objeto: str, tipo: str, palavras: list[dict], filtros:
         {"chave_compra": c["chave_origem"], "objeto": c["objeto"] or "", "cnpj_orgao": c["cnpj_orgao"]} for c in candidatas[:200]]})["candidatas"]
     por_chave = {m["chave_compra"]: m for m in medidas}
     serve = [c for c in candidatas if c["chave_origem"] in por_chave and not por_chave[c["chave_origem"]]["de_contagem"]
-             and por_chave[c["chave_origem"]]["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
+             and por_chave[c["chave_origem"]]["semelhanca"] >= LIMIAR_DA_COBERTURA]
     serve.sort(key=lambda c: (-por_chave[c["chave_origem"]]["semelhanca"], _de_cabeca_para_baixo(c.get("publicada_em")), c["chave_origem"]))
     guardadas = ctx.banco(OP_GUARDADAS, {"chaves": [c["chave_origem"] for c in serve]})["guardadas"]
     for compra in serve:

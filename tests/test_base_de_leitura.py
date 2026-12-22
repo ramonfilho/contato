@@ -196,12 +196,16 @@ def test_radical_sozinho_conta_so_a_fracao_e_a_mesma_forma_conta_inteiro(con):
 
 def test_usina_nuclear_nao_e_parecida_com_asfalto_usinado(con, usuario, monkeypatch):
     """O caso da conferência de 20/12/2026: "construção de usina nuclear" só tem o radical "usin" em comum com a manutenção de vias
-    (concreto betuminoso usinado a quente). Com o radical inteiro, a semelhança passava do limiar. Com a fração, fica abaixo."""
+    (concreto betuminoso usinado a quente). Com o radical inteiro, a semelhança passava do limiar. Com a fração, fica abaixo. A regra do
+    assunto (22/12/2026) fica desligada na primeira parte, com o limiar da cobertura, para a regra do radical ser medida sozinha, e na
+    segunda parte ela zera a semelhança, porque "usin" é a única palavra de assunto em comum."""
     vias = _compra_com_partes(con, MUNICIPIO, 90, "Manutenção de vias com concreto betuminoso usinado a quente",
                               _parte(TR, 1, [_texto(90, com="construcao de obras com concreto usinado")]))
     for numero, objeto in enumerate(("Aquisição de café torrado", "Aquisição de açúcar cristal", "Locação de ambulância",
                                      "Aquisição de papel A4", "Serviço de vigilância"), start=91):
         _compra_com_partes(con, MUNICIPIO, numero, objeto, _parte(TR, 1, [_texto(numero, com="construcao de obras")]))
+    monkeypatch.setattr(base_de_leitura, "PALAVRAS_DE_ASSUNTO_EM_COMUM", 0)
+    monkeypatch.setattr(base_de_leitura, "LIMIAR_DE_COMPRA_PARECIDA", base_de_leitura.LIMIAR_DA_COBERTURA)
     r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="construção de usina nuclear")
     assert r["sinal"]["compra_mais_parecida"]["chave_compra"] == vias
     assert r["sinal"]["contagem_tem_compra_parecida"] is False and r["compras_parecidas"] == []
@@ -209,6 +213,73 @@ def test_usina_nuclear_nao_e_parecida_com_asfalto_usinado(con, usuario, monkeypa
     antes = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="construção de usina nuclear")
     assert antes["sinal"]["contagem_tem_compra_parecida"] is True
     assert r["sinal"]["semelhanca_da_mais_parecida"] == pytest.approx(0.5 * antes["sinal"]["semelhanca_da_mais_parecida"], abs=1e-4)
+    monkeypatch.undo()
+    com_a_regra = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="construção de usina nuclear")
+    assert com_a_regra["sinal"]["semelhanca_da_mais_parecida"] == 0.0 and com_a_regra["sinal"]["contagem_tem_compra_parecida"] is False
+
+
+def _seis_compras_de_fundo(con, inicio: int) -> None:
+    """Seis compras de assuntos diferentes, para cada palavra de um objeto só ficar abaixo dos 20% de objetos (palavra de assunto)."""
+    for numero, objeto in enumerate(("Aquisição de café torrado", "Aquisição de açúcar cristal", "Locação de ambulância",
+                                     "Aquisição de papel A4", "Serviço de vigilância armada", "Aquisição de pneus"), start=inicio):
+        _compra_com_partes(con, MUNICIPIO, numero, objeto, _parte(TR, 1, [_texto(numero)]))
+
+
+def test_uma_palavra_de_assunto_so_em_comum_nao_faz_compra_parecida(con, usuario):
+    """Parte a da regra do assunto: o seguro de vida dos estagiários só tem "estagiários" em comum com o agente de integração, e "vida"
+    e "seguro" não estão em objeto nenhum. A compra fica com semelhança 0, e a mesma conta sem a regra passava do limiar antigo."""
+    agente = _compra_com_partes(con, MUNICIPIO, 300, "Contratação de agente de integração para estagiários", _parte(TR, 1, [_texto(300)]))
+    _seis_compras_de_fundo(con, 301)
+    pedido = "Seguro de vida para os estagiários"
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto=pedido)
+    assert r["sinal"]["contagem_tem_compra_parecida"] is False and r["sinal"]["semelhanca_da_mais_parecida"] == 0.0
+    pedido_p = base_de_leitura.palavras_do_pedido(con, pedido)
+    de_contagem = [c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]]
+    peso, _ = base_de_leitura.peso_do_pedido(con, pedido_p, de_contagem)
+    compra = next(c for c in de_contagem if c["chave_compra"] == agente)
+    assert base_de_leitura.cobertura(pedido_p, compra["palavras"], peso) > base_de_leitura.LIMIAR_DA_COBERTURA
+    genericas = base_de_leitura.palavras_genericas(de_contagem)
+    cabeca = base_de_leitura.cabeca_do_pedido(base_de_leitura.ordem_do_pedido(con, pedido), genericas)
+    (segur,) = base_de_leitura.palavras(con, ["seguro"])[0]
+    assert cabeca == segur and not base_de_leitura.passa_nas_palavras_em_comum(pedido_p, compra["palavras"], genericas, cabeca)
+    # com a cabeça do pedido em comum, uma palavra só basta: "aquisição de pneus" acha a compra dos pneus
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="Aquisição de pneus para a frota da guarda")
+    assert r["sinal"]["contagem_tem_compra_parecida"] is True
+
+
+def test_palavra_depois_do_assunto_do_objeto_nao_pesa(con, usuario):
+    """Parte b da regra do assunto: "imóveis ocupados" aparece no objeto da portaria depois de mais de dez palavras de assunto, e o
+    pedido de avaliação de imóvel ocupado não acha ali compra parecida. Com o objeto curto, as mesmas duas palavras pesam."""
+    longo = ("Contratação de portaria e vigia desarmado, recepção, zeladoria, jardinagem, copeiragem, telefonia, brigada, bombeiro civil, "
+             "monitoramento eletrônico e controle de acesso para imóveis ocupados pela administração")
+    portaria = _compra_com_partes(con, MUNICIPIO, 310, longo, _parte(TR, 1, [_texto(310)]))
+    _seis_compras_de_fundo(con, 311)
+    pedido = "Avaliação do valor de um imóvel ocupado pelo órgão"
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto=pedido)
+    assert r["sinal"]["contagem_tem_compra_parecida"] is False
+    assert r["sinal"]["semelhanca_da_mais_parecida"] < base_de_leitura.LIMIAR_DE_COMPRA_PARECIDA
+    (ordem,) = base_de_leitura.palavras_em_ordem(con, [longo])
+    genericas = base_de_leitura.palavras_genericas([c for c in base_de_leitura.compras_da_base(con) if c["de_contagem"]])
+    janela = base_de_leitura.assunto_do_objeto(ordem, genericas)
+    (imovel_ocupado,) = base_de_leitura.palavras(con, ["imóveis ocupados"])
+    assert len(janela) == base_de_leitura.JANELA_DO_ASSUNTO_DO_OBJETO and not imovel_ocupado & janela
+    con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Portaria para imóveis ocupados pela administração' WHERE chave_origem = %s",
+                (portaria,))
+    curto = base_de_leitura.buscar(con, usuario, tipo=TR, objeto=pedido)
+    assert curto["sinal"]["compra_mais_parecida"]["chave_compra"] == portaria
+    assert curto["sinal"]["semelhanca_da_mais_parecida"] > r["sinal"]["semelhanca_da_mais_parecida"]
+
+
+def test_palavras_em_ordem_seguem_o_texto_e_a_parafrase_com_assunto_em_comum_continua_achada(con, usuario):
+    (ordem,) = base_de_leitura.palavras_em_ordem(con, ["Locação de imóvel para o Conselho Tutelar, imóvel com 5 salas"])
+    assert ordem == [p for p in dict.fromkeys(ordem)]          # cada palavra uma vez, na primeira vez que aparece
+    assert set(ordem) == base_de_leitura.palavras(con, ["Locação de imóvel para o Conselho Tutelar, imóvel com 5 salas"])[0]
+    (imovel,), (salas,) = base_de_leitura.palavras(con, ["imóvel", "salas"])
+    assert ordem.index(imovel) < ordem.index(salas)
+    chave = _compra_com_partes(con, MUNICIPIO, 320, "Locação de imóvel para funcionamento do Conselho Tutelar", _parte(TR, 1, [_texto(320)]))
+    _seis_compras_de_fundo(con, 321)
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="Aluguel de imóvel para o Conselho Tutelar")
+    assert r["sinal"]["contagem_tem_compra_parecida"] is True and r["compras_parecidas"][0]["chave_compra"] == chave
 
 
 def test_sem_texto_dos_documentos_o_peso_volta_aos_objetos(con, usuario):
