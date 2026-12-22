@@ -177,6 +177,7 @@ def test_sonda_grava_codigo_bytes_titulo_e_borda_de_cada_endereco_sem_levantar()
     assert pausas == [doc.PAUSA] * 3   # 3 s entre um endereço e o seguinte, nada antes do primeiro
 
 
-def test_os_enderecos_oficiais_sao_os_cinco_do_tce_mg_e_todos_em_https():
-    assert [n for n, _ in doc.ENDERECOS_OFICIAIS] == ["etce", "dadosabertos", "tcjuris", "www", "mapjuris"]
-    assert all(u.startswith("https://") and u.endswith(".tce.mg.gov.br/") for _, u in doc.ENDERECOS_OFICIAIS)
+def test_os_enderecos_oficiais_sao_do_tce_mg_e_todos_em_https():
+    assert [n for n, _ in doc.ENDERECOS_OFICIAIS] == ["etce", "dadosabertos", "tcjuris", "www", "mapjuris", "pauta do dia",
+                                                      "ficha do processo", "tcnotas, PDF do acordao"]
+    assert all(u.startswith("https://") and u.split("/")[2].endswith(".tce.mg.gov.br") for _, u in doc.ENDERECOS_OFICIAIS)

@@ -859,7 +859,7 @@ def test_ecr_guarda_10_imagens_com_etiqueta_e_apaga_a_parte_sem_etiqueta_em_1_di
     assert [numero for numero, _ in regras] == ["1", "2"]
     com_etiqueta, sem_etiqueta = (selecao for _, selecao in regras)
     assert 'tagStatus = "tagged"' in com_etiqueta and 'countType = "imageCountMoreThan"' in com_etiqueta
-    assert re.search(r"countNumber = 10\b", com_etiqueta)
+    assert re.search(r'countNumber = each\.key == "sentido" \? 3 : 10\b', com_etiqueta)  # a do modelo de sentido passa de 1 GB
     assert 'tagStatus = "untagged"' in sem_etiqueta and 'countType = "sinceImagePushed"' in sem_etiqueta
     assert 'countUnit = "days"' in sem_etiqueta and re.search(r"countNumber = 1\b", sem_etiqueta)
     assert bloco.count('type = "expire"') == 2

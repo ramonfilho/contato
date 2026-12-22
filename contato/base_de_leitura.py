@@ -49,7 +49,7 @@ Processamento:
    conta caber em uma chamada). A parte repetida não vira trecho: a origem dela entra em `repetido_em` do trecho que ficou, e a compra
    cujas partes do tipo são todas repetidas sai da lista e entra em `mesmo_texto_em` da compra que ficou.
 9- A busca por sentido (22/12/2026, Decisão 91): quem chama pode mandar o vetor de sentido do objeto (vetor_do_pedido, calculado fora
-   da rede privada pelo Titan V2, contato/vetor_de_sentido.py). Cada compra com vetor guardado (vetor_de_sentido_da_compra, migração
+   da rede privada pelo modelo aberto da Decisão 118, contato/vetor_de_sentido.py). Cada compra com vetor guardado (vetor_de_sentido_da_compra, migração
    0038) ganha a semelhança de sentido, o cosseno entre os dois vetores. Com LIMIAR_DE_SENTIDO calibrado, a compra é parecida quando as
    palavras passam de LIMIAR_DE_COMPRA_PARECIDA ou o sentido passa de LIMIAR_DE_SENTIDO, e a ordem das compras passa a ser a do sentido.
    Enquanto o limiar é None, o sentido só sai na resposta (sinal.sentido, e "sentido" em cada compra e em cada trecho).

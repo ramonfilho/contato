@@ -176,7 +176,7 @@ resource "aws_iam_role_policy" "compras_relogio" {
       Effect = "Allow"
       Action = "lambda:InvokeFunction"
       Resource = [aws_lambda_function.compras_copia.arn, aws_lambda_function.compras_leitor.arn, aws_lambda_function.compras_catalogo.arn,
-      aws_lambda_function.compras_tela.arn, aws_lambda_function.compras_banco.arn]
+      aws_lambda_function.compras_tela.arn, aws_lambda_function.compras_banco.arn, aws_lambda_function.compras_sentido.arn]
     }]
   })
 }

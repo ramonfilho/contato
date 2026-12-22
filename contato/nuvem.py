@@ -135,7 +135,8 @@ def _conexao_viva(host: str) -> http.client.HTTPSConnection:
     return con
 
 
-def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = None) -> tuple[bytes, bool] | None:
+def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = None,
+                  leitura_s: float = TEMPO_LEITURA_S) -> tuple[bytes, bool] | None:
     """A chamada RequestResponse à API da Lambda sem o boto3, que numa função de 256 MB leva de 4 a 7 segundos só para ser importado
     e iniciado (medido nos registros da tela em 18/12 e 20/12/2026). Devolve (corpo, a função falhou), ou None quando esse caminho
     não vale (fora da Lambda, sem chave no ambiente, nome de função fora do padrão, ou a AWS recusou a assinatura) e o boto3 assume."""
@@ -152,6 +153,7 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
                    dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"})
     try:
         con = _conexao_viva(host)
+        con.sock.settimeout(leitura_s)  # a conexão é a mesma para todas as funções, e cada chamada diz quanto espera
         con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
         resposta = con.getresponse()
         dados = resposta.read()
@@ -170,14 +172,15 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     return dados, bool(resposta.getheader("x-amz-function-error"))
 
 
-def invocar(funcao: str, evento: dict, *, api: Any = None) -> Any:
+def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TEMPO_LEITURA_S) -> Any:
     """Invoca a Lambda e espera a resposta (RequestResponse). Erro da função vira NuvemErro com o tipo e a mensagem.
-    Dentro de uma Lambda e sem `api`, a chamada vai pela API direto (_invocar_leve), com a conexão reaproveitada."""
+    Dentro de uma Lambda e sem `api`, a chamada vai pela API direto (_invocar_leve), com a conexão reaproveitada.
+    leitura_s é quanto essa chamada direta espera a resposta (o boto3 espera sempre TEMPO_LEITURA_S)."""
     try:
         carga = json.dumps(evento).encode("utf-8")
     except (TypeError, ValueError) as erro:
         raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
-    pronta = _invocar_leve(funcao, carga) if api is None else None
+    pronta = _invocar_leve(funcao, carga, leitura_s=leitura_s) if api is None else None
     if pronta is not None:
         corpo, falhou = pronta
         resposta: dict[str, Any] = {"FunctionError": "Unhandled" if falhou else None}

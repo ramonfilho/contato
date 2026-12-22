@@ -109,3 +109,22 @@ def test_o_workflow_usa_a_etiqueta_do_conteudo_e_nao_monta_a_imagem_que_ja_esta_
     assert "runs-on: ubuntu-24.04-arm" in trabalho and "binfmt" not in workflow
     # depois do apply a definição de tarefa tem de apontar para a imagem desta etiqueta, montada agora ou antes
     assert workflow.index("terraform apply -input=false") < workflow.index("não aponta para a imagem das fontes")
+
+
+def test_a_etiqueta_do_modelo_de_sentido_so_depende_da_pasta_dele(tmp_path):
+    pasta = _repositorio(tmp_path)
+    _muda(pasta, "carga_mapa/sentido/sentido.py", "x = 1\n")
+    fontes, sentido = etiqueta_fontes.etiqueta(pasta), etiqueta_fontes.etiqueta(pasta, etiqueta_fontes.ENTRADAS_SENTIDO)
+    assert _muda(pasta, "carga_mapa/sentido/sentido.py", "x = 2\n") == fontes  # a imagem das fontes não é montada por causa do modelo
+    outra = etiqueta_fontes.etiqueta(pasta, etiqueta_fontes.ENTRADAS_SENTIDO)
+    assert outra != sentido
+    _muda(pasta, "contato/__init__.py", "mudou\n")
+    assert etiqueta_fontes.etiqueta(pasta, etiqueta_fontes.ENTRADAS_SENTIDO) == outra
+
+
+def test_a_imagem_do_modelo_de_sentido_prova_um_vetor_antes_de_ir_ao_ecr():
+    workflow = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    passo = workflow[workflow.index("- name: imagem do modelo de sentido no ECR"):workflow.index("- uses: actions/setup-python")]
+    ordem = ["RepositoryNotFoundException", "aws ecr describe-images", "docker buildx build", "sentido.handler", "docker push"]
+    assert [passo.index(p) for p in ordem] == sorted(passo.index(p) for p in ordem)
+    assert '-var "imagem_sentido_uri=${{ steps.sentido.outputs.imagem }}"' in workflow
