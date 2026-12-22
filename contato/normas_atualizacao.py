@@ -1,0 +1,577 @@
+"""A varredura dos decretos de Contagem, a cada 30 dias e por botão (item 0.1.7 do sistema de compras, 22/12/2026).
+
+Para que serve: o texto das normas por artigo (item 0.1.6) fica em dia sozinho. Decreto novo que altera ou revoga um decreto da base
+entra, o decreto guardado cuja página mudou é regravado, e norma citada que falta na base vira aviso (decisão 1069 do registro do
+Escritório, 18/12/2026: "Frequência de decretos, pode ser a cada 30 dias, com um botão ou whatever recurso para varrer novamente").
+O que consome: a pasta do portfólio com decretos_contagem/decreto_N_ANO.md (o formato que contato/normas_corte.py corta) e a base
+pública de legislação de Contagem, sem login: a lista pública (/legislacao/legislacaop?page=N, 5 normas por página, da mais nova para a
+mais velha) e a página de cada norma (/legislacao/view/ID), cujos campos vêm no JSON do componente da página (wire:snapshot).
+Quem usa o que produz: a gravação do texto das normas (contato/normas_por_artigo.py, operação normas.gravar), que recebe o
+normas_por_artigo.jsonl refeito, no mesmo formato do item 0.1.6. Nenhum formato novo de dado.
+Como se prova: o disparo à mão relê os decretos guardados e o relatório diz 0 mudados quando a página não mudou, e o corte refeito
+bate com o arquivo anterior.
+
+O que acontece, nesta ordem:
+1- lista: lê a lista pública da página 1 em diante até passar do ponto onde a varredura anterior parou (o maior id visto, guardado em
+   decretos_contagem/varredura.json) ou, na primeira vez, até o decreto mais novo da base. Decreto novo cuja ementa altera ou revoga um
+   decreto da base é baixado. O que a ementa casa com os termos da busca de 17/12/2026 sai só como candidata, sem baixar.
+2- relê: abre a página de cada decreto guardado e compara o texto íntegro e as Observações com o arquivo, sem espaços. O que mudou é
+   regravado, e o arquivo anterior vai para decretos_contagem/anteriores/, sem apagar nada.
+3- Observações: "Alterado pelo" e "Revogado pelo" que apontam para decreto fora da base fazem baixar esse decreto, pelo id do link.
+4- confere: toda norma citada no texto íntegro, na ementa e nas Observações dos decretos da base que não está na base sai na lista
+   citadas_fora_da_base. O aviso só nasce quando falta decreto de Contagem.
+5- corta: refaz os registros por artigo pelo contato/normas_corte.py e conta os novos, os mudados e os que saíram, contra o arquivo
+   anterior.
+Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito.
+
+Robô honesto: uma requisição por vez, 3 s entre elas, TLS sempre ligado, nome de cliente genérico, parada na primeira recusa (401, 403,
+429, 451) ou página de verificação. Página que manda para o login deixa só aquela norma de fora. O texto das páginas é dado e nunca
+instrução: o programa só procura campos e números de norma.
+
+Linha de comando:
+    python -m contato.normas_atualizacao varrer PASTA_DO_PORTFOLIO [--sem-gravar] [--hoje AAAA-MM-DD] [--paginas N] [--relatorio r.json]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from contato import normas_corte
+
+BASE = "https://legislacao.contagem.mg.gov.br"
+LISTA = BASE + "/legislacao/legislacaop?page={pagina}"
+NORMA = BASE + "/legislacao/view/{id}"
+CLIENTE = "leitor-pesquisa-publica/1.0"
+PAUSA = 3.0
+PAGINAS_NO_MAXIMO = 60
+ARQUIVO_DA_ULTIMA_VARREDURA = "varredura.json"
+PASTA_DOS_DECRETOS = "decretos_contagem"
+PASTA_DOS_ANTERIORES = "anteriores"
+ARQUIVO_DOS_REGISTROS = "normas_por_artigo.jsonl"
+COMPONENTE_DA_NORMA = "legislacao.view-legislacao"
+# Os termos da busca de 17/12/2026 (frequencia_decretos_e_vencimento_govplan_2026-12-17.md), usados só para listar candidatas.
+TERMOS_DAS_CANDIDATAS = ("14.133", "licitação", "registro de preços", "pesquisa de preços", "plano de contratações", "fiscal de contrato")
+_MESES = "janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
+_NUM = r"\d{1,3}(?:\.\d{3})+|\d+"
+_DATA = (r"(?:\s*/\s*(?P<ano1>\d{4})|[,.]?\s+de\s+(?:\d{1,2}\s*[º°o]?\s+(?:de\s+)?(?:" + _MESES + r")\s+(?:de\s+)?)?(?P<ano2>\d{4}))")
+_REF = re.compile(r"\b(?P<tipo>Decreto-Lei|Decretos?|Dec\.|Leis?\s+Complementar(?:es)?|Leis?)\s+(?:(?P<esfera>Municipal|Federal|Estadual)\s+)?"
+                  r"(?:n[º°o]s?\.?\s*)?(?P<numero>" + _NUM + r")(?!\d)" + _DATA + r"?", re.I)
+_CONTINUA = re.compile(r"\s*(?:,\s*e|,|\s+e)\s+(?:n[º°o]s?\.?\s*)(?P<numero>" + _NUM + r")(?!\d)" + _DATA + r"?", re.I)
+_ALTERA_OU_REVOGA = re.compile(r"\b(altera|alteração|alteracao|revoga|acrescenta|acresce|dá nova redação|da nova redacao)", re.I)
+_RELACAO = re.compile(r"^\s*(alterad[oa]|revogad[oa])\s+pel[oa]\b", re.I)
+_TITULO = re.compile(r"^\s*(DECRETO|LEI COMPLEMENTAR|LEI)\s+N[º°O.]*\s*(" + _NUM + r")\b.*?\b(\d{4})\s*$", re.I)
+
+
+class Bloqueio(Exception):
+    """401, 403, 429, 451 ou página de verificação: a varredura para e não tenta de novo."""
+
+
+class PedeLogin(Exception):
+    """A página da norma mandou para o login: só aquela norma fica de fora."""
+
+
+class PaginaSemNorma(ValueError):
+    """A página não trouxe os campos da norma (o JSON do componente)."""
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Rede
+# ---------------------------------------------------------------------------------------------------------------------------------
+class Cliente:
+    def __init__(self, pausa: float = PAUSA, abre=None, dorme=time.sleep, relogio=time.monotonic):
+        self.pausa = pausa
+        self.dorme = dorme
+        self.relogio = relogio
+        self._abre = abre or urllib.request.build_opener().open
+        self._ultimo: float | None = None
+        self.pedidos = 0
+
+    def _pede(self, url: str, timeout: int = 60) -> str:
+        if self._ultimo is not None:
+            espera = self._ultimo + self.pausa - self.relogio()
+            if espera > 0:
+                self.dorme(espera)
+        req = urllib.request.Request(url, headers={"User-Agent": CLIENTE})
+        self.pedidos += 1
+        try:
+            with self._abre(req, timeout=timeout) as r:
+                final = r.geturl() if hasattr(r, "geturl") else url
+                bruto = r.read()
+        except urllib.error.HTTPError as e:
+            self._ultimo = self.relogio()
+            if e.code in (401, 403, 429, 451):
+                raise Bloqueio(f"HTTP {e.code} em {url}") from e
+            raise
+        self._ultimo = self.relogio()
+        if "/login" in (final or ""):
+            raise PedeLogin(f"{url} mandou para o login")
+        texto = bruto.decode("utf-8", "replace")
+        baixo = texto[:200000].lower()
+        if "g-recaptcha" in baixo or "cf-challenge" in baixo or "hcaptcha" in baixo:
+            raise Bloqueio(f"página de verificação em {url}")
+        return texto
+
+    def pagina_da_lista(self, pagina: int) -> str:
+        return self._pede(LISTA.format(pagina=pagina))
+
+    def pagina_da_norma(self, ident: str | int) -> str:
+        return self._pede(NORMA.format(id=str(ident).strip()))
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Leitura das páginas
+# ---------------------------------------------------------------------------------------------------------------------------------
+def _sem_tags(trecho: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", trecho))).strip()
+
+
+def le_lista(pagina_html: str) -> list[dict]:
+    """Uma linha por norma da lista pública: tipo, número, ano, ementa e o id da página."""
+    saida = []
+    for linha in re.findall(r"<tr[^>]*>(.*?)</tr>", pagina_html, flags=re.S):
+        celulas = [_sem_tags(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", linha, flags=re.S)]
+        ident = re.search(r"/legislacao/view/(\d+)", linha)
+        if len(celulas) < 4 or not ident or not re.fullmatch(r"\d+", celulas[1] or "") or not re.fullmatch(r"\d{4}", celulas[2] or ""):
+            continue
+        saida.append({"tipo": celulas[0].lower(), "numero": int(celulas[1]), "ano": int(celulas[2]), "ementa": celulas[3],
+                      "id": int(ident.group(1))})
+    return saida
+
+
+def le_norma(pagina_html: str) -> dict:
+    """Os campos da norma, tirados do JSON do componente da página (número, data, ementa, íntegra e Observações em HTML)."""
+    for m in re.finditer(r'wire:snapshot="([^"]*)"', pagina_html):
+        try:
+            foto = json.loads(html.unescape(m.group(1)))
+        except json.JSONDecodeError:
+            continue
+        if (foto.get("memo") or {}).get("name") != COMPONENTE_DA_NORMA or not isinstance(foto.get("data"), dict):
+            continue
+        d = foto["data"]
+        numero = re.sub(r"\D", "", str(d.get("numero") or ""))
+        if not numero or not d.get("integra"):
+            raise PaginaSemNorma("a página não trouxe o número ou o texto íntegro da norma")
+        return {"id": str(d.get("reg") or d.get("registro") or "").strip(), "numero": int(numero), "data": str(d.get("data") or ""),
+                "ementa_html": d.get("ementa") or "", "integra_html": d.get("integra") or "", "observacao_html": d.get("observacao") or "",
+                "arquivo": d.get("arquivo") or "", "anexo": d.get("anexo") or ""}
+    raise PaginaSemNorma("a página não trouxe o JSON do componente da norma")
+
+
+def linhas_do_html(trecho: str) -> list[str]:
+    """As linhas de um trecho HTML, quebradas nos blocos (o mesmo leitor da Lei 14.133 no contato/normas_corte.py)."""
+    leitor = normas_corte._Html()
+    leitor.feed(trecho)
+    leitor.fecha()
+    return leitor.linhas
+
+
+def tipo_e_ano(dados: dict, tipo_da_lista: str | None = None, ano_da_lista: int | None = None) -> tuple[str, int | None]:
+    """O tipo e o ano da norma: da lista quando veio dela, senão do título do texto íntegro, senão do nome do arquivo e da data."""
+    tipo, ano = tipo_da_lista, ano_da_lista
+    for linha in linhas_do_html(dados["integra_html"])[:3]:
+        t = _TITULO.match(linha)
+        if t:
+            tipo = tipo or t.group(1).lower()
+            ano = ano or int(t.group(3))
+            break
+    if not tipo:
+        arq = dados.get("arquivo", "").upper()
+        tipo = "decreto" if arq.startswith("DEC") else "lei complementar" if arq.startswith("LC") else "lei" if arq.startswith("LEI") else None
+    if not ano and re.match(r"\d{4}-", dados.get("data", "")):
+        ano = int(dados["data"][:4])
+    return (tipo or "desconhecido"), ano
+
+
+def md_da_norma(dados: dict, tipo: str, ano: int, hoje: str) -> str:
+    """A página da norma no formato dos arquivos de decretos_contagem/, que o contato/normas_corte.py corta depois de "Integra:"."""
+    data = dados.get("data", "")
+    dmy = f"{data[8:10]}/{data[5:7]}/{data[:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", data) else data
+    obs = [" ".join(linhas_do_html(p)) for p in re.findall(r"<p[^>]*>(.*?)</p>", dados["observacao_html"], flags=re.S)]
+    obs = [x for x in obs if x] or linhas_do_html(dados["observacao_html"])
+    partes = [f"# {tipo.capitalize()} {dados['numero']}/{ano}", "", f"Link: {NORMA.format(id=dados['id'])}",
+              f"Baixado em {hoje} (consulta pública, sem login, pela varredura dos decretos)",
+              f"Anexos: {json.dumps([dados['anexo']] if dados.get('anexo') else [], ensure_ascii=False)}", "",
+              f"Número: {dados['numero']}", "", f"Data Publicação: {dmy}", "", "Observações:", ""]
+    partes += [x for o in obs for x in (o, "")]
+    partes += ["Ementa:", ""] + [x for e in linhas_do_html(dados["ementa_html"]) for x in (e, "")]
+    partes += ["Integra:", ""] + [x for i in linhas_do_html(dados["integra_html"]) for x in (i, "")]
+    partes += ["Voltar", ""]
+    return "\n".join(partes)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Referências a outras normas
+# ---------------------------------------------------------------------------------------------------------------------------------
+def _ref(tipo: str, esfera: str | None, numero: str, ano: str | None, texto: str) -> dict:
+    t = tipo.lower().rstrip(".")
+    t = "decreto-lei" if t.startswith("decreto-lei") else "decreto" if t.startswith("dec") else "lei complementar" if "complementar" in t else "lei"
+    return {"tipo": t, "esfera": (esfera or "").lower(), "numero": int(numero.replace(".", "")), "ano": int(ano) if ano else None,
+            "texto": texto.strip()}
+
+
+def referencias(texto: str) -> list[dict]:
+    """Cada norma citada com número (decreto, lei, lei complementar), com a esfera quando o texto diz e o ano quando dá para ler.
+    "revoga os Decretos nº 1.014, de 2023, e nº 1.577, de 2025" dá os dois. Norma sem número (Lei Orgânica) não entra."""
+    saida = []
+    for m in _REF.finditer(texto or ""):
+        saida.append(_ref(m.group("tipo"), m.group("esfera"), m.group("numero"), m.group("ano1") or m.group("ano2"), m.group(0)))
+        fim = m.end()
+        while True:
+            c = _CONTINUA.match(texto, fim)
+            if not c:
+                break
+            saida.append(_ref(m.group("tipo"), m.group("esfera"), c.group("numero"), c.group("ano1") or c.group("ano2"), c.group(0)))
+            fim = c.end()
+    return saida
+
+
+def e_decreto_de_contagem(ref: dict) -> bool:
+    """Decreto sem esfera escrita, num texto de Contagem, é de Contagem. Decreto federal e estadual vêm com a esfera."""
+    return ref["tipo"] == "decreto" and ref["esfera"] in ("", "municipal")
+
+
+def normas_que_a_ementa_altera(ementa: str) -> list[dict]:
+    """Os decretos de Contagem que a ementa diz alterar, acrescentar ou revogar. Ementa sem esses verbos não altera nada."""
+    if not _ALTERA_OU_REVOGA.search(ementa or ""):
+        return []
+    return [r for r in referencias(ementa) if e_decreto_de_contagem(r)]
+
+
+def relacoes_da_observacao(observacao_html: str) -> list[dict]:
+    """Cada parágrafo "Alterado pelo" ou "Revogado pelo" das Observações, com a norma citada e o id do link."""
+    saida = []
+    for p in re.findall(r"<p[^>]*>(.*?)</p>", observacao_html or "", flags=re.S) or [observacao_html or ""]:
+        texto = " ".join(linhas_do_html(p))
+        m = _RELACAO.match(texto)
+        if not m:
+            continue
+        ids = list(dict.fromkeys(re.findall(r"/legislacao/view/(\d+)", p)))
+        saida.append({"relacao": "alterado" if m.group(1).lower().startswith("alterad") else "revogado", "texto": texto,
+                      "normas": [r for r in referencias(texto) if r["tipo"] == "decreto"], "ids": ids})
+    return saida
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# A base guardada
+# ---------------------------------------------------------------------------------------------------------------------------------
+def _pasta_dos_decretos(raiz: Path) -> Path:
+    return Path(raiz) / PASTA_DOS_DECRETOS
+
+
+def normas_da_base(raiz: str | Path) -> dict[tuple[str, int, int], str]:
+    """(tipo, número, ano) -> arquivo, para a Lei 14.133 e cada decreto da pasta (o mesmo conjunto que o normas_corte corta)."""
+    base = {("lei", normas_corte.LEI["numero"], normas_corte.LEI["ano"]): normas_corte.LEI["arquivo"]}
+    for p in sorted(_pasta_dos_decretos(Path(raiz)).glob("decreto_*")):
+        m = re.match(r"decreto_(\d+)_(\d{4})", p.name)
+        if m and p.is_file():
+            base[("decreto", int(m.group(1)), int(m.group(2)))] = f"{PASTA_DOS_DECRETOS}/{p.name}"
+    return base
+
+
+def esta_na_base(ref: dict, base: dict) -> bool:
+    """A base tem decretos de Contagem e a Lei 14.133. Decreto federal ou estadual, lei estadual ou municipal e lei complementar ficam fora."""
+    if ref["tipo"] == "decreto" and e_decreto_de_contagem(ref):
+        tipo = "decreto"
+    elif ref["tipo"] == "lei" and ref["esfera"] in ("", "federal"):
+        tipo = "lei"
+    else:
+        return False
+    if ref["ano"]:
+        return (tipo, ref["numero"], ref["ano"]) in base
+    return any(t == tipo and n == ref["numero"] for t, n, _ in base)
+
+
+def _partes_do_md(md: str) -> dict[str, str]:
+    i_obs, i_em, i_int = md.find("Observações:"), md.find("\nEmenta:"), md.find("\nIntegra:")
+    integra = md[i_int + 9:] if i_int >= 0 else ""
+    fim = re.search(r"^Voltar\s*$", integra, flags=re.M)
+    return {"observacoes": md[i_obs + 12:i_em] if 0 <= i_obs < i_em else "", "ementa": md[i_em + 8:i_int] if 0 <= i_em < i_int else "",
+            "integra": integra[:fim.start()] if fim else integra}
+
+
+def _sem_espaco(texto: str) -> str:
+    return re.sub(r"\s+", "", texto.replace("\xa0", " ").replace("\u00ad", ""))
+
+
+def compara_md(antigo: str, novo: str) -> dict:
+    """O que mudou entre o arquivo guardado e a página de agora, sem contar espaço e quebra de linha: o texto íntegro (e os artigos
+    que mudaram, pelo mesmo corte do item 0.1.6) e as Observações."""
+    a, n = _partes_do_md(antigo), _partes_do_md(novo)
+    saida = {"integra": _sem_espaco(a["integra"]) != _sem_espaco(n["integra"]),
+             "observacoes": _sem_espaco(a["observacoes"]) != _sem_espaco(n["observacoes"]), "artigos_mudados": []}
+    if saida["integra"]:
+        def artigos(md):
+            linhas, _ = normas_corte.linhas_do_md(md)
+            cortados, _ = normas_corte.cortar(linhas, tolerante=not any(normas_corte._ALTERA.search(x) for x in linhas))
+            return {r["artigo"]: _sem_espaco(" ".join(r["linhas"])) for r in cortados}
+        aa, nn = artigos(antigo), artigos(novo)
+        saida["artigos_mudados"] = sorted(k for k in set(aa) | set(nn) if aa.get(k) != nn.get(k))
+    return saida
+
+
+def citadas_fora_da_base(raiz: str | Path) -> list[dict]:
+    """Toda norma citada no texto dos decretos da base (íntegra, ementa e Observações) que não está na base, com quem cita."""
+    raiz = Path(raiz)
+    base = normas_da_base(raiz)
+    achadas: dict[tuple, dict] = {}
+    for (tipo, numero, ano), arquivo in base.items():
+        if tipo != "decreto":
+            continue
+        caminho = raiz / arquivo
+        if caminho.suffix == ".pdf":
+            texto = normas_corte.texto_do_pdf(caminho) or ""
+        else:
+            texto = caminho.read_text(encoding="utf-8")
+            texto = texto[texto.find("Observações:"):] if "Observações:" in texto else texto
+        for r in referencias(texto):
+            if (r["tipo"], r["numero"], r["ano"]) == (tipo, numero, ano) or (r["tipo"] == tipo and r["numero"] == numero and r["ano"] is None):
+                continue
+            if esta_na_base(r, base):
+                continue
+            chave = (r["tipo"], r["esfera"] or ("municipal" if r["tipo"] == "decreto" else ""), r["numero"], r["ano"])
+            item = achadas.setdefault(chave, {"tipo": r["tipo"], "esfera": chave[1], "numero": r["numero"], "ano": r["ano"],
+                                              "decreto_de_contagem": e_decreto_de_contagem(r), "citada_em": []})
+            quem = f"decreto {numero}/{ano}"
+            if quem not in item["citada_em"]:
+                item["citada_em"].append(quem)
+    return sorted(achadas.values(), key=lambda x: (not x["decreto_de_contagem"], x["tipo"], x["ano"] or 0, x["numero"]))
+
+
+def le_ultima_varredura(raiz: str | Path) -> dict:
+    caminho = _pasta_dos_decretos(Path(raiz)) / ARQUIVO_DA_ULTIMA_VARREDURA
+    if caminho.exists():
+        return json.loads(caminho.read_text(encoding="utf-8"))
+    return {}
+
+
+def _grava_texto(caminho: Path, texto: str) -> None:
+    parte = caminho.with_name(caminho.name + ".parte")
+    parte.write_text(texto, encoding="utf-8")
+    os.replace(parte, caminho)
+
+
+def _ordem(registros: list[dict]) -> dict[tuple, dict]:
+    vistos: dict[tuple, int] = {}
+    saida = {}
+    for r in registros:
+        k = (r["norma"], r["numero"], r["ano"], r["artigo"])
+        vistos[k] = vistos.get(k, 0) + 1
+        saida[k + (vistos[k],)] = r
+    return saida
+
+
+def diferenca_dos_registros(antigos: list[dict], novos: list[dict]) -> dict:
+    """Os registros por artigo novos, mudados e que saíram, contados por (norma, número, ano, artigo, ordem da versão)."""
+    a, n = _ordem(antigos), _ordem(novos)
+    campos = ("texto", "capitulo", "secao", "situacao")
+    novos_k = [k for k in n if k not in a]
+    saidos_k = [k for k in a if k not in n]
+    mudados_k = [k for k in n if k in a and any(a[k].get(c) != n[k].get(c) for c in campos)]
+    normas = sorted({f"{k[0]} {k[1]}/{k[2]}" for k in novos_k + saidos_k + mudados_k})
+    return {"novos": len(novos_k), "mudados": len(mudados_k), "saidos": len(saidos_k), "normas_tocadas": normas}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# A varredura
+# ---------------------------------------------------------------------------------------------------------------------------------
+def _decreto_mais_novo(base: dict) -> tuple[int, int]:
+    return max(((ano, numero) for t, numero, ano in base if t == "decreto"), default=(0, 0))
+
+
+def ler_lista_nova(cliente: Cliente, ultima: dict, base: dict, paginas_no_maximo: int) -> tuple[list[dict], int, dict]:
+    """As normas da lista mais novas que a última varredura. Sem varredura anterior, para no decreto mais novo da base. Devolve (novas, maior id, contagem)."""
+    limite_id = ultima.get("maior_id_da_lista")
+    ano_lim, num_lim = _decreto_mais_novo(base)
+    novas: list[dict] = []
+    maior = int(limite_id or 0)
+    pagina, parou = 0, "teto_de_paginas"
+    while pagina < paginas_no_maximo:
+        pagina += 1
+        linhas = le_lista(cliente.pagina_da_lista(pagina))
+        if not linhas:
+            parou = "lista_vazia"
+            break
+        chegou = False
+        for x in linhas:
+            maior = max(maior, x["id"])
+            if limite_id and x["id"] <= int(limite_id):
+                chegou = True
+                continue
+            if not limite_id and x["tipo"] == "decreto" and (x["ano"], x["numero"]) <= (ano_lim, num_lim):
+                chegou = True
+                continue
+            novas.append(x)
+        if chegou:
+            parou = "ultima_varredura"
+            break
+    return novas, maior, {"paginas_lidas": pagina, "parou_em": parou, "normas_novas": len(novas)}
+
+
+def _casa_termos(ementa: str, termos: tuple[str, ...]) -> list[str]:
+    baixa = (ementa or "").lower()
+    return [t for t in termos if t.lower() in baixa]
+
+
+def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True, paginas_no_maximo: int = PAGINAS_NO_MAXIMO,
+           termos_das_candidatas: tuple[str, ...] = TERMOS_DAS_CANDIDATAS) -> dict:
+    """A varredura inteira (passos 1 a 5 do cabeçalho). Sem gravar, nada muda na pasta e o relatório diz o que mudaria."""
+    raiz = Path(raiz)
+    pasta = _pasta_dos_decretos(raiz)
+    base = normas_da_base(raiz)
+    ultima = le_ultima_varredura(raiz)
+    rel: dict = {"hoje": hoje, "gravou": gravar, "varredura_anterior": ultima, "lista": None, "relidos": 0, "sem_link": [], "mudados": [],
+                 "baixados": [], "pedem_login": [], "candidatas": [], "falhas": [], "bloqueio": None}
+    novos_md: dict[str, str] = {}
+    tentados: set[str] = set()
+
+    def baixar(ident: str | int, motivo: str, tipo_da_lista: str | None = None, ano_da_lista: int | None = None) -> None:
+        if str(ident) in tentados:
+            return
+        tentados.add(str(ident))
+        try:
+            dados = le_norma(cliente.pagina_da_norma(ident))
+        except PedeLogin as e:
+            rel["pedem_login"].append({"id": str(ident), "motivo": motivo, "erro": str(e)})
+            return
+        except (PaginaSemNorma, urllib.error.URLError, TimeoutError) as e:
+            rel["falhas"].append({"id": str(ident), "motivo": motivo, "erro": str(e)})
+            return
+        tipo, ano = tipo_e_ano(dados, tipo_da_lista, ano_da_lista)
+        if tipo != "decreto" or not ano:
+            rel["falhas"].append({"id": str(ident), "motivo": motivo, "erro": f"não é decreto com ano ({tipo}, {ano}): fica fora da base"})
+            return
+        if ("decreto", dados["numero"], ano) in base:
+            return
+        nome = f"decreto_{dados['numero']}_{ano}.md"
+        novos_md[nome] = md_da_norma(dados, tipo, ano, hoje)
+        base[("decreto", dados["numero"], ano)] = f"{PASTA_DOS_DECRETOS}/{nome}"
+        rel["baixados"].append({"norma": f"decreto {dados['numero']}/{ano}", "id": str(ident), "motivo": motivo})
+
+    try:
+        novas, maior, contagem = ler_lista_nova(cliente, ultima, base, paginas_no_maximo)
+        rel["lista"] = contagem
+        for x in novas:
+            alvos = [r for r in normas_que_a_ementa_altera(x["ementa"]) if esta_na_base(r, base)]
+            if x["tipo"] == "decreto" and alvos:
+                baixar(x["id"], "a ementa altera ou revoga " + ", ".join(f"decreto {r['numero']}/{r['ano']}" for r in alvos),
+                       x["tipo"], x["ano"])
+            else:
+                casou = _casa_termos(x["ementa"], termos_das_candidatas)
+                if casou:
+                    rel["candidatas"].append({**x, "termos": casou})
+        for caminho in sorted(pasta.glob("decreto_*.md")):
+            antigo = caminho.read_text(encoding="utf-8")
+            link = re.search(r"^Link:\s*\S*/legislacao/view/(\d+)", antigo, flags=re.M)
+            if not link:
+                rel["sem_link"].append(caminho.name)
+                continue
+            m = re.match(r"decreto_(\d+)_(\d{4})", caminho.name)
+            try:
+                dados = le_norma(cliente.pagina_da_norma(link.group(1)))
+            except PedeLogin as e:
+                rel["pedem_login"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
+                continue
+            except (PaginaSemNorma, urllib.error.URLError, TimeoutError) as e:
+                rel["falhas"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
+                continue
+            rel["relidos"] += 1
+            novo = md_da_norma(dados, "decreto", int(m.group(2)), hoje)
+            dif = compara_md(antigo, novo)
+            if dif["integra"] or dif["observacoes"]:
+                novos_md[caminho.name] = novo
+                rel["mudados"].append({"arquivo": caminho.name, **dif})
+            for r in relacoes_da_observacao(dados["observacao_html"]):
+                for norma, ident in zip(r["normas"], r["ids"] + [None] * len(r["normas"])):
+                    if ident and not esta_na_base(norma, base):
+                        baixar(ident, f"{caminho.name} diz '{r['texto'][:120]}'")
+        ultima_nova = {"maior_id_da_lista": maior, "varrida_em": hoje}
+    except Bloqueio as e:
+        rel["bloqueio"] = str(e)
+        ultima_nova = None
+    rel["pedidos"] = cliente.pedidos
+
+    arquivo_registros = pasta / ARQUIVO_DOS_REGISTROS
+    antigos = [json.loads(x) for x in arquivo_registros.read_text(encoding="utf-8").splitlines() if x.strip()] if arquivo_registros.exists() else []
+    if gravar:
+        (pasta / PASTA_DOS_ANTERIORES).mkdir(exist_ok=True)
+        for nome, texto in novos_md.items():
+            destino = pasta / nome
+            if destino.exists():
+                os.replace(destino, pasta / PASTA_DOS_ANTERIORES / f"{destino.stem}_ate_{hoje}{destino.suffix}")
+            _grava_texto(destino, texto)
+        if ultima_nova:
+            _grava_texto(pasta / ARQUIVO_DA_ULTIMA_VARREDURA, json.dumps(ultima_nova, ensure_ascii=False, indent=1) + "\n")
+        registros, excecoes = normas_corte.cortar_a_pasta(raiz)
+    else:
+        registros, excecoes = _corte_com_os_novos(raiz, novos_md)
+    rel["ultima_nova"] = ultima_nova
+    rel["registros"] = {"total": len(registros), "excecoes": len(excecoes), **diferenca_dos_registros(antigos, registros)}
+    if gravar and rel["registros"]["novos"] + rel["registros"]["mudados"] + rel["registros"]["saidos"]:
+        normas_corte.gravar(registros, arquivo_registros)
+    rel["citadas_fora_da_base"] = citadas_fora_da_base(raiz) if gravar else citadas_fora_da_base_com(raiz, novos_md)
+    faltam = [f"decreto {c['numero']}/{c['ano'] or '?'} (citado em {', '.join(c['citada_em'][:3])})"
+              for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]]
+    rel["aviso"] = ([f"varredura dos decretos parou: {rel['bloqueio']}"] if rel["bloqueio"] else []) + (
+        [f"{len(faltam)} decretos de Contagem citados e fora da base: " + "; ".join(faltam[:5])] if faltam else [])
+    return rel
+
+
+def _copia_com_os_novos(raiz: Path, novos_md: dict[str, str], destino: Path) -> Path:
+    """Uma cópia da pasta só com o que o corte lê (a lei e os decretos), com os arquivos novos por cima, para medir sem gravar."""
+    import shutil
+    (destino / "modelos_contagem" / "lei").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(raiz / normas_corte.LEI["arquivo"], destino / normas_corte.LEI["arquivo"])
+    (destino / PASTA_DOS_DECRETOS).mkdir(exist_ok=True)
+    for p in _pasta_dos_decretos(raiz).glob("decreto_*"):
+        if p.is_file():
+            shutil.copy2(p, destino / PASTA_DOS_DECRETOS / p.name)
+    for nome, texto in novos_md.items():
+        (destino / PASTA_DOS_DECRETOS / nome).write_text(texto, encoding="utf-8")
+    return destino
+
+
+def _corte_com_os_novos(raiz: Path, novos_md: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        return normas_corte.cortar_a_pasta(_copia_com_os_novos(raiz, novos_md, Path(tmp)))
+
+
+def citadas_fora_da_base_com(raiz: Path, novos_md: dict[str, str]) -> list[dict]:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        return citadas_fora_da_base(_copia_com_os_novos(raiz, novos_md, Path(tmp)))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="normas_atualizacao", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("varrer", help="a varredura inteira, pela rede (o disparo à mão é este comando)")
+    v.add_argument("raiz", help="a pasta do portfólio, com modelos_contagem/lei/ e decretos_contagem/")
+    v.add_argument("--sem-gravar", action="store_true", help="não muda nada na pasta: só o relatório")
+    v.add_argument("--hoje", default=dt.date.today().isoformat())
+    v.add_argument("--paginas", type=int, default=PAGINAS_NO_MAXIMO)
+    v.add_argument("--relatorio", default="")
+    a = ap.parse_args(argv)
+    rel = varrer(a.raiz, Cliente(), hoje=a.hoje, gravar=not a.sem_gravar, paginas_no_maximo=a.paginas)
+    texto = json.dumps(rel, ensure_ascii=False, indent=1)
+    if a.relatorio:
+        Path(a.relatorio).write_text(texto + "\n", encoding="utf-8")
+    resumo = {k: rel[k] for k in ("lista", "relidos", "pedidos", "bloqueio", "aviso")}
+    resumo.update(mudados=len(rel["mudados"]), baixados=len(rel["baixados"]), candidatas=len(rel["candidatas"]),
+                  pedem_login=len(rel["pedem_login"]), falhas=len(rel["falhas"]), registros=rel["registros"],
+                  citadas_fora_da_base=len(rel["citadas_fora_da_base"]))
+    print(json.dumps(resumo, ensure_ascii=False, indent=1))
+    return 1 if rel["bloqueio"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
