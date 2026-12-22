@@ -281,8 +281,11 @@ locals {
         Sid      = "Alarme", Effect = "Allow", Action = ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"],
         Resource = "arn:aws:cloudwatch:${local.rc}:alarm:${var.prefixo}-*"
       },
+      # O filtro que conta linhas do registro de uma função da carga (22/12/2026, Decisão 122): o alarme da conexão
+      # recusada do banco do piloto lê o registro da função, porque ela devolve a falha como resposta. O teto já deixa.
       {
-        Sid      = "GruposDeLog", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource"],
+        Sid      = "GruposDeLog", Effect = "Allow",
+        Action   = ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource", "logs:PutMetricFilter"],
         Resource = "arn:aws:logs:${local.rc}:log-group:*${var.prefixo}*"
       },
       { Sid = "JobDoGlue", Effect = "Allow", Action = ["glue:UpdateJob", "glue:TagResource"], Resource = local.jobs_glue },

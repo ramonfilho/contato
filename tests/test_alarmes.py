@@ -120,11 +120,13 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # o bloco funcao_com_erro, que cria 4 alarmes de uma vez (lote do modelo, migração, banco da venda e porta): são
     # 14 alarmes, 4 acima da faixa gratuita, a US$ 0,10 por alarme por mês. Alarme novo além destes muda esta conta. Em 21/12/2026 entrou o da cópia noturna das compras (15 alarmes, 5 acima da faixa gratuita).
     # Em 22/12/2026 (Decisão 80, registro 1179) entraram os das quatro funções do piloto que um relógio chama e o do
-    # leitor lento: 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês.
-    assert len(achados) == 12 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # leitor lento: 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês. Em 22/12/2026 (Decisão 122)
+    # entrou o da conexão recusada do banco do piloto, que lê o registro da função: 21 alarmes, 11 acima da faixa
+    # gratuita, cerca de US$ 1,10 por mês, e a métrica dele é a única métrica própria da conta (faixa gratuita de 10).
+    assert len(achados) == 13 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 20
+    assert len(achados) - 1 + funcoes.count("funcao = ") == 21
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():
@@ -191,6 +193,54 @@ def test_todo_alarme_que_liga_com_um_erro_so_olha_janelas_de_5_minutos():
     for nome in ("laco_com_erro", "reserva_com_erro", "historico_com_erro", "leitor_lento_com_erro",
                  "outras_modalidades_com_erro"):
         assert numero(achados[nome], "period") == 3600 and numero(achados[nome], "datapoints_to_alarm") == 2
+
+
+def test_a_conexao_recusada_do_banco_do_piloto_acende_o_alarme_pelo_registro_da_funcao():
+    """Decisão 122 (22/12/2026): a função do banco do piloto devolve a falha como resposta e não termina com erro, então
+    o alarme de erros não via a conexão recusada (as 25 recusas de 21/12/2026). Um filtro conta no registro dela as
+    linhas da conexão que não abre, e um alarme de 5 minutos manda e-mail quando a contagem passa de zero."""
+    tf = (TERRAFORM / "alerta.tf").read_text(encoding="utf-8")
+    filtro = re.search(r'resource "aws_cloudwatch_log_metric_filter" "compras_banco_conexao_recusada" \{(.+?)\n\}', tf,
+                       re.DOTALL).group(1)
+    alarme = alarmes()["compras_banco_conexao_recusada"]
+    assert "log_group_name = aws_cloudwatch_log_group.compras_banco.name" in filtro
+    assert "pattern        = local.padrao_da_conexao_recusada" in filtro
+    assert 'value         = "1"' in filtro and 'default_value = "0"' in filtro  # 0 nas horas sem recusa: volta ao normal
+    for campo in ("name", "namespace"):
+        local = re.search(rf"\b{campo}\s*=\s*local\.(\w+)", filtro).group(1)
+        no_alarme = "metric_name" if campo == "name" else "namespace"
+        assert re.search(rf"\b{no_alarme}\s*=\s*local\.{local}\b", alarme)  # o alarme lê a métrica que o filtro escreve
+    assert [numero(alarme, "period"), numero(alarme, "evaluation_periods"), numero(alarme, "threshold")] == [300, 1, 1]
+    assert 'statistic           = "Sum"' in alarme and 'treat_missing_data  = "notBreaching"' in alarme
+    assert 'alarm_name          = "${local.nome_compras_banco}-conexao-recusada"' in alarme  # começa por carga-mapa-
+    # O padrão do filtro: três termos entre aspas, todos obrigatórios na mesma linha (sintaxe do CloudWatch Logs).
+    padrao = re.search(r'padrao_da_conexao_recusada = "(.+)"\n', tf).group(1).replace('\\"', '"')
+    termos = re.findall(r'"([^"]+)"', padrao)
+    assert termos == ["[compras-banco]", "OperationalError", "nao deu para abrir"]
+    # E o publicador pode criar o filtro no grupo de log da carga.
+    main = (TERRAFORM.parent.parent / "infra" / "github" / "main.tf").read_text(encoding="utf-8")
+    grupos = re.search(r'Sid\s*=\s*"GruposDeLog".+?Resource = "([^"]+)"', main, re.DOTALL)
+    assert '"logs:PutMetricFilter"' in grupos.group(0) and grupos.group(1).endswith("log-group:*${var.prefixo}*")
+
+
+def test_a_linha_que_a_funcao_do_banco_do_piloto_escreve_na_recusa_tem_os_termos_do_filtro(monkeypatch, capsys):
+    """A linha de verdade: a função do banco do piloto tenta abrir um banco que recusa a conexão (a porta 1 do próprio
+    Mac), devolve a falha como resposta e escreve no registro a linha que o filtro da Decisão 122 conta, sem a senha."""
+    from contato import db
+    from contato.lambdas import compras_banco
+
+    destino = "postgresql://usuario:senha-de-teste@127.0.0.1:1/compras"
+    monkeypatch.setenv("CONTATO_INSTANCIA", compras_banco.INSTANCIA)
+    monkeypatch.setattr(compras_banco, "_abrir", lambda instancia: db.abrir(destino))
+    resposta = compras_banco.handler({"op": "rotinas"})
+    assert resposta["ok"] is False and resposta["op"] == "rotinas"  # a função não termina com erro: o alarme de erros não vê
+    linha = [l for l in capsys.readouterr().err.splitlines() if l.startswith("[compras-banco]")]
+    assert len(linha) == 1
+    tf = (TERRAFORM / "alerta.tf").read_text(encoding="utf-8")
+    padrao = re.search(r'padrao_da_conexao_recusada = "(.+)"\n', tf).group(1).replace('\\"', '"')
+    for termo in re.findall(r'"([^"]+)"', padrao):
+        assert termo in linha[0], f"a linha da recusa não tem {termo!r}: {linha[0]}"
+    assert "senha-de-teste" not in linha[0]
 
 
 def test_os_agentes_so_forcam_o_estado_dos_alarmes_do_projeto():
