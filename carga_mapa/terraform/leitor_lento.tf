@@ -78,3 +78,29 @@ resource "aws_scheduler_schedule" "leitor_lento" {
 
   depends_on = [aws_iam_role_policy.relogio]
 }
+
+# O alarme do leitor lento (22/12/2026, Decisão 80 do chat do Escritório, registro 1179: alarme em todo programa
+# agendado). Entrada: a métrica Errors que a Lambda publica de graça. O que acontece: o leitor roda de hora em hora e
+# para na primeira recusa do Portal, e a queda do Portal de 14 e 15/12 durou uns 40 minutos. Por isso o alarme liga
+# com 2 das últimas 3 rodadas com erro, e uma queda isolada do Portal não manda e-mail. Saída: e-mail pelo tópico do
+# alerta (alerta.tf).
+
+resource "aws_cloudwatch_metric_alarm" "leitor_lento_com_erro" {
+  count               = local.com_laco ? 1 : 0
+  alarm_name          = "${local.nome_leitor_lento}-com-erro"
+  alarm_description   = "O leitor lento dos contratos antigos terminou com erro em 2 das ultimas 3 rodadas de hora em hora"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    FunctionName = aws_lambda_function.leitor_lento[0].function_name
+  }
+}

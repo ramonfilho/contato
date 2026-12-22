@@ -375,7 +375,12 @@ def test_o_terraform_cria_o_leitor_lento_com_relogio_proprio_e_chave():
     assert 'state               = local.leitor_lento_ligado ? "ENABLED" : "DISABLED"' in relogio
     assert "maximum_retry_attempts = 0" in relogio
     assert "leitor_lento_ligado = var.leitor_lento_contratos_ligado && var.grava_contratos" in lento_tf
-    assert "aws_cloudwatch_metric_alarm" not in lento_tf  # alarme novo custa, e o resumo da rodada já vai ao log
+    # 22/12/2026 (Decisão 80, registro 1179): todo programa agendado tem alarme, e o leitor lento ganhou o dele, que
+    # liga com 2 das últimas 3 rodadas com erro. Antes ele ficava sem alarme porque o resumo da rodada já ia ao log.
+    alarme = re.search(r'resource "aws_cloudwatch_metric_alarm" "leitor_lento_com_erro" \{(.+?)\n\}', lento_tf,
+                       re.DOTALL).group(1)
+    assert "FunctionName = aws_lambda_function.leitor_lento[0].function_name" in alarme
+    assert re.search(r"evaluation_periods\s*=\s*3\b", alarme) and re.search(r"datapoints_to_alarm\s*=\s*2\b", alarme)
     variaveis = (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
     assert re.search(r'variable "leitor_lento_contratos_ligado" \{[^}]*type\s*=\s*bool', variaveis, re.DOTALL)
     assert re.search(r'variable "horario_leitor_lento_contratos" \{[^}]*default\s*=\s*"rate\(1 hour\)"', variaveis,
