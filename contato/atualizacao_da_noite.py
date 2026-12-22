@@ -16,7 +16,8 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
 O que acontece, nesta ordem:
 1- estado: baixa o pacote do S3 para uma pasta temporária. Na primeira vez (o objeto não existe) a pasta nasce da semente que vai na
    imagem: contato/dados/base_dos_decretos (a Lei 14.133, os 34 decretos de Contagem e o normas_por_artigo.jsonl do item 0.1.6) e
-   contato/dados/atualizacao_das_decisoes (as leituras de pessoa e os processos com ementa da rodada de 22/12/2026).
+   contato/dados/atualizacao_das_decisoes (as leituras de pessoa e os processos com ementa da rodada de 22/12/2026). Nas outras noites,
+   o decreto que a semente tem e o estado não tem é copiado para o estado (semente_nova no relatório), e a varredura o grava.
 2- decretos (contato/normas_atualizacao.varrer): roda quando nunca rodou, quando a última varredura tem 30 dias ou mais (a cadência da
    entrada 1069 do registro de decisões) ou quando o botão pediu. Os registros por artigo das normas que mudaram vão ao banco inteiros,
    em lotes de até 200 linhas que nunca partem um artigo (a gravação classifica as versões de um artigo dentro do lote).
@@ -98,6 +99,24 @@ def semeia(pasta: Path) -> None:
     """A primeira noite: a pasta do estado nasce da semente que vai na imagem."""
     shutil.copytree(SEMENTE_DOS_DECRETOS, pasta / PASTA_DOS_DECRETOS, dirs_exist_ok=True)
     shutil.copytree(SEMENTE_DAS_DECISOES, pasta / PASTA_DAS_DECISOES, dirs_exist_ok=True)
+
+
+def semeia_o_que_falta(pasta: Path) -> list[str]:
+    """As noites com estado no S3: o decreto que entrou na semente depois da primeira noite (um arquivo decreto_* da semente que o
+    estado não tem) é copiado para o estado, e a varredura seguinte o corta e grava no banco como norma nova. Foi assim que os decretos
+    de Contagem citados pelos da base entraram (Decisão 108, 22/12/2026). Nada que o estado já tem é sobrescrito, porque a cópia do
+    estado é a que a varredura mantém em dia."""
+    origem = SEMENTE_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
+    destino = pasta / PASTA_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
+    if not origem.is_dir() or not destino.is_dir():
+        return []
+    tem = {p.name for p in destino.glob("decreto_*")}
+    copiados = []
+    for p in sorted(origem.glob("decreto_*")):
+        if p.is_file() and p.name not in tem:
+            shutil.copy2(p, destino / p.name)
+            copiados.append(p.name)
+    return copiados
 
 
 def _fora_do_pacote(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
@@ -297,6 +316,7 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
         if not achou:
             semeia(pasta)
         r["estado"] = "do S3" if achou else "da semente (primeira noite)"
+        r["semente_nova"] = semeia_o_que_falta(pasta) if achou else []
         _guarda_copia(pasta / PASTA_DOS_DECRETOS, copias / PASTA_DOS_DECRETOS)
         _guarda_copia(pasta / PASTA_DAS_DECISOES, copias / PASTA_DAS_DECISOES)
         try:
