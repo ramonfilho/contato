@@ -347,6 +347,53 @@ def contar(con: db.Conexao) -> dict:
                                           "sem_duplicado_com_secretaria", "com_chave_da_compra")}, "copias": int(copias["copias"])}
 
 
+def por_secretaria(con: db.Conexao, usuario_id: int, dono: str | None = None) -> dict:
+    """Só lê (22/12/2026, Decisão 102): quantos contratos o piloto tem de cada secretaria ou fundo, pelo nome original que o contrato traz.
+    Entrada: o usuário em cujo nome a leitura roda (a central enxerga o cadastro inteiro, uma secretaria só o dela) e, se quiser,
+    o slug de uma secretaria em `dono`. Processamento: cada nome distinto de secretaria da visão contrato_do_cliente_sem_duplicado
+    é ligado ao cadastro pelo mesmo caminho da busca (plano_pdf.no_cadastro, nome ou apelido sem acento e sem maiúscula). Saída:
+    por_nome (nome original, quantos contratos, slug do dono ou nulo), por_dono (slug e quantos), sem_dono (contratos cujo nome o
+    cadastro não reconhece), sem_secretaria, total e o_usuario_ve, que é a soma dos donos desse usuário (o total, se for a
+    central). Com `dono`, vem também chaves: fonte, chave e nome original de cada contrato desse dono."""
+    from contato import acesso_do_piloto, plano_pdf
+
+    quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if quem is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        cadastro = [{"slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
+                    for l in v.execute("SELECT slug, nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
+    linhas = con.execute("SELECT secretaria, COUNT(*) AS n FROM contrato_do_cliente_sem_duplicado GROUP BY secretaria").fetchall()
+    por_nome: list[dict] = []
+    por_dono: dict[str, int] = {}
+    sem_dono = sem_secretaria = 0
+    dono_do_nome: dict[str | None, str | None] = {}
+    for l in linhas:
+        nome, n = l["secretaria"], int(l["n"])
+        achada = plano_pdf.no_cadastro(nome, cadastro) if nome else None
+        slug = achada["slug"] if achada else None
+        dono_do_nome[nome] = slug
+        por_nome.append({"secretaria": nome, "contratos": n, "dono": slug})
+        if not nome:
+            sem_secretaria += n
+        elif slug is None:
+            sem_dono += n
+        else:
+            por_dono[slug] = por_dono.get(slug, 0) + n
+    por_nome.sort(key=lambda x: (-x["contratos"], x["secretaria"] or ""))
+    total = sum(x["contratos"] for x in por_nome)
+    saida: dict[str, Any] = {
+        "papel": quem.papel, "secretarias_do_usuario": [c["slug"] for c in cadastro], "por_nome": por_nome,
+        "por_dono": dict(sorted(por_dono.items())), "sem_dono": sem_dono, "sem_secretaria": sem_secretaria, "total": total,
+        "o_usuario_ve": total if quem.papel == "central" else sum(por_dono.get(c["slug"], 0) for c in cadastro)}
+    if dono is not None:
+        nomes = [n for n, s in dono_do_nome.items() if s == dono and n]
+        saida["chaves"] = [[l["fonte"], l["chave_origem"], l["secretaria"]] for l in con.execute(
+            "SELECT fonte, chave_origem, secretaria FROM contrato_do_cliente_sem_duplicado WHERE secretaria = ANY(%s) "
+            "ORDER BY fonte, chave_origem", (nomes,)).fetchall()]
+    return saida
+
+
 def _gravar_contrato(con: db.Conexao, fonte: str, chave: str, linha: Mapping[str, Any], agora: str) -> None:
     colunas = ("fonte", "chave_origem", *COLUNAS_DO_CONTRATO, "copiado_em", "atualizado_em")
     atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_DO_CONTRATO, "atualizado_em"))
