@@ -212,6 +212,11 @@ REVOGADOS_INTEIROS = {
     844: ("Decreto 861/2023, art. 7º", "O campo Observações do 844/2023 diz 'Revogado pelo Decreto nº 861, de 2023', e o art. 7º do 861/2023 diz 'Fica revogado o Decreto nº 844, de 24 de março de 2023'."),
     1014: (_REVOGA_1014, "O campo Observações do 1.014/2023 diz 'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056/2026 revoga os decretos 1.014 e 1.577."),
     1577: (_REVOGA_1014, "O campo Observações do 1.577/2025 diz 'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056/2026 revoga os decretos 1.014 e 1.577."),
+    # Os decretos citados pelos da base e baixados em 22/12/2026 (Decisão 108). A norma que revoga cada um já está na base e foi lida.
+    11172: ("Decreto 527/2022, art. 23", "O campo Observações do 11.172/2003 diz 'Revogado pelo Decreto nº 527/2022', e o art. 23 do 527/2022 diz 'Fica revogado o Decreto nº 11.172, de 8 de maio de 2003'."),
+    1478: ("Decreto 361/2021, art. 5º", "O campo Observações do 1.478/2010 diz 'Revogado pelo Decreto nº 361/2021', e o art. 5º, I, do 361/2021 revoga 'o Decreto nº 1.478, de 23 de novembro de 2010'."),
+    1573: ("Decreto 361/2021, art. 5º", "O campo Observações do 1.573/2011 diz 'Revogado pelo Decreto 361/2021', e o art. 5º, II, do 361/2021 revoga 'o Decreto nº 1.573, de 27 de abril de 2011'."),
+    1160: ("Decreto 1.379/2024, art. 3º", "O campo Observações do 1.160/2019 diz 'Revogado pelo Decreto nº 1379, de 25 de outubro de 2024', e o art. 3º do 1.379/2024 diz 'Revoga-se o Decreto nº 1160, de 08 de agosto de 2019'."),
 }
 
 
@@ -224,12 +229,14 @@ def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
             return decisao
         return Decisao("a_conferir", f"A tabela de decisões esperava '{decisao.marca}' neste texto e o arquivo mudou: conferir no original.",
                        decisao.por_norma)
-    if versoes > 1:
-        return Decisao("a_conferir", f"O arquivo traz {versoes} versões deste artigo e nenhuma decisão cobre a ordem {ordem}: conferir no original.")
     no_arquivo = linha["situacao"]
+    # O decreto revogado inteiro não tem versão em vigor, então todas as versões de todos os artigos dele ficam revogadas, mesmo
+    # quando o artigo aparece repetido no arquivo (o 1.478/2010 traz o art. 2º duas vezes).
     if no_arquivo == "revogado" and linha["norma"] == "decreto" and linha["numero"] in REVOGADOS_INTEIROS:
         por, como = REVOGADOS_INTEIROS[linha["numero"]]
         return Decisao("revogada", como, por)
+    if versoes > 1:
+        return Decisao("a_conferir", f"O arquivo traz {versoes} versões deste artigo e nenhuma decisão cobre a ordem {ordem}: conferir no original.")
     if no_arquivo == "revogado":
         return Decisao("a_conferir", "O arquivo diz 'revogado' e nenhuma norma revogadora foi lida: conferir no original.")
     if no_arquivo == "vetado":
