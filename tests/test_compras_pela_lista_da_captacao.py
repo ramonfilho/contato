@@ -461,7 +461,9 @@ def test_a_copia_noturna_ganhou_tempo_e_o_leitor_das_compras_perdeu_os_relogios(
     assert "compras.ler_do_cliente" in copia and "compras_do_cliente.gravar" in copia
     # a política da cópia continua só com InvokeFunction nas duas funções que ela já chamava
     politica = copia.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
-    assert politica.count('"lambda:InvokeFunction"') == 2 and "lambda:*" not in politica
+    # e na do modelo aberto da busca por sentido (22/12/2026, Decisão 118)
+    assert "[local.arn_compras_sentido]" in politica
+    assert politica.count('"lambda:InvokeFunction"') == 3 and "lambda:*" not in politica
 
 
 def test_a_reserva_diaria_recebe_no_terraform_a_funcao_do_banco_e_as_chaves_que_ligam_a_gravacao():
