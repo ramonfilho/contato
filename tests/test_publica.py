@@ -103,12 +103,15 @@ class Mundo:
 
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
                  registro=None, estados=None, sessoes=None, arquivos=None, publicando=None, relogios=None,
-                 leitores=None, arvore=None, laco="ENABLED"):
+                 leitores=None, arvore=None, laco="ENABLED", corpo="Item do checklist: nenhum", quadro=None):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
                    "files": [{"path": c, "additions": 1, "deletions": 0}
-                             for c in (["carga_mapa/terraform/variables.tf"] if arquivos is None else arquivos)]}
+                             for c in (["carga_mapa/terraform/variables.tf"] if arquivos is None else arquivos)],
+                   "body": corpo}
+        # O script do quadro de mentira: cada chamada anda uma casa. Uma exceção na lista vira erro ao rodar o comando.
+        self.quadro = list(quadro if quadro is not None else [Resposta("ITEM https://trello.com/c/x | item | complete\n")])
         # O que o porteiro lê: as publicações em andamento, os relógios ligados e o registro de cada leitor. O padrão
         # é o caminho livre: nada publicando, e a última rodada do leitor de 15 minutos terminada há 5 minutos.
         self.publicando = list(publicando if publicando is not None else [[]])
@@ -133,6 +136,11 @@ class Mundo:
         self.chamadas.append(args)
         if args[:3] == ["gh", "pr", "view"]:
             return Resposta(json.dumps(self.pr))
+        if len(args) > 1 and args[1] == publica.SCRIPT_DO_QUADRO:
+            resposta = self._proxima(self.quadro)
+            if isinstance(resposta, Exception):
+                raise resposta
+            return resposta
         if "espera_ci.py" in args[1]:
             return Resposta("CI da PR #60 verde e terminada: o merge pode sair.\n" if self.ci == 0 else "", self.ci)
         if args[:3] == ["gh", "pr", "merge"]:
@@ -828,3 +836,99 @@ def test_espera_o_leitor_obriga_a_esperar_mesmo_com_o_laco_pausado():
     mundo = Mundo(laco="DISABLED", registro=[eventos(falhas=2)])
     assert mundo.roda_o_programa("--espera-o-leitor") == publica.FALHOU
     assert leu_o_registro_do_leitor(mundo) != []
+
+
+# ---------------------------------------------------------------- o item do checklist no quadro (22/12/2026)
+
+CARTAO_PRECOS = "https://trello.com/c/uaGkuEaF"
+COM_ITEM = f"Muda a busca.\n\n- **Item do checklist:** {CARTAO_PRECOS} | Busca no Catálogo Federal\n"
+
+
+def chamadas_ao_quadro(mundo):
+    return [c for c in mundo.chamadas if len(c) > 1 and c[1] == publica.SCRIPT_DO_QUADRO]
+
+
+@pytest.mark.parametrize("corpo, trecho", [
+    ("Muda a busca, sem a linha.", "não tem a linha 'Item do checklist:'"),
+    (None, "não tem a linha 'Item do checklist:'"),
+    (f"Item do checklist: {CARTAO_PRECOS}", "não traz o nome do item depois da barra"),
+    ("Item do checklist: https://trello.com/c/AbCd1234 | Outro cartão", "não é um dos cartões do sistema de compras"),
+    ("Item do checklist: Cartão que não existe | Item", "não é um dos cartões do sistema de compras"),
+    (f"Item do checklist: nenhum\nItem do checklist: {CARTAO_PRECOS} | X", "Deixe só um dos dois"),
+])
+def test_sem_a_linha_do_item_o_programa_nao_comeca_e_diz_o_que_falta(corpo, trecho):
+    mundo = Mundo(corpo=corpo)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.chamadas == [["gh", "pr", "view", "60", "--repo", publica.REPO, "--json", "body"]]
+    assert mundo.texto.startswith("A publicação não começou.")
+    assert trecho in mundo.texto
+    assert chamadas_ao_quadro(mundo) == []
+
+
+def test_prova_que_passa_fecha_o_item_no_quadro_e_escreve_o_nome():
+    mundo = Mundo(corpo=COM_ITEM)
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert chamadas_ao_quadro(mundo) == [["/usr/bin/python3", publica.SCRIPT_DO_QUADRO, "checklist-item", "--cartao",
+                                          CARTAO_PRECOS, "--item", "Busca no Catálogo Federal", "--marca"]]
+    # O quadro só muda depois da última conferência, a das tabelas.
+    assert mundo.chamadas[-1][1] == publica.SCRIPT_DO_QUADRO
+    assert mundo.saida[-1] == ("O item do checklist 'Busca no Catálogo Federal' do cartão 2 - Pesquisa de preços foi "
+                               "fechado no quadro.")
+
+
+def test_varios_itens_pelo_nome_do_cartao_fecham_um_a_um():
+    corpo = ("Item do checklist: 1 - Redação e tramitação | Minuta do edital\n"
+             "* Item do checklist: 3 - pos-compra | `Aviso de entrega`\n"
+             "Item do checklist: 1 - Redação e tramitação | Minuta do edital\n")
+    mundo = Mundo(corpo=corpo, quadro=[Resposta("ITEM x | complete\n"), Resposta("JA ESTA x | complete\n")])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert [(c[4], c[6]) for c in chamadas_ao_quadro(mundo)] == [
+        ("https://trello.com/c/1POaKXvR", "Minuta do edital"), ("https://trello.com/c/H1bzPJMN", "Aviso de entrega")]
+    assert "'Minuta do edital' do cartão 1 - Redação e tramitação foi fechado no quadro." in mundo.texto
+    assert "'Aviso de entrega' do cartão 3 - Pós-compra já estava fechado no quadro." in mundo.texto
+
+
+def test_pr_que_nao_fecha_item_nao_chama_o_quadro():
+    mundo = Mundo()
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert chamadas_ao_quadro(mundo) == []
+    assert mundo.saida[-1] == "A PR não fecha item de checklist, e o quadro não foi mexido."
+
+
+@pytest.mark.parametrize("opcoes", [
+    {"rodadas": [rodadas_gh(conclusao="failure")]},
+    {"ci": 1},
+    {"texto_do_log": log(destroi=2)},
+    {"estados": [ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 1}}]},
+    {"registro": [[], eventos(falhas=3)]},
+])
+def test_prova_que_falha_ou_publicacao_que_para_nao_fecha_nada(opcoes):
+    mundo = Mundo(corpo=COM_ITEM, **opcoes)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert chamadas_ao_quadro(mundo) == []
+    assert "Nenhum item do checklist foi fechado no quadro" in mundo.texto
+
+
+def test_conferencia_na_nuvem_sem_fazer_deixa_o_item_aberto():
+    mundo = Mundo(corpo=COM_ITEM, sessao=False)
+    assert mundo.roda_o_programa() == publica.SEM_NUVEM
+    assert chamadas_ao_quadro(mundo) == []
+    assert "O item do checklist fica aberto no quadro" in mundo.texto
+
+
+@pytest.mark.parametrize("falha", [
+    Resposta("", 3, "FALHA: https://api.trello.com/1/cards/x?key=abc123&token=" + "f" * 64 + " respondeu 500"),
+    Resposta("", 3, "FALHA: o Trello respondeu 401 com token=ATTA" + "9" * 64),
+    Resposta("", 2, "RECUSADO: o item 'Busca no Catálogo Federal' não está em nenhuma checklist do cartão"),
+    FileNotFoundError("/usr/bin/python3"),
+])
+def test_trello_que_falha_nao_desfaz_a_publicacao_e_mostra_o_comando(falha):
+    mundo = Mundo(corpo=COM_ITEM, quadro=[falha])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+    assert mundo.chamadas[-1][1] == publica.SCRIPT_DO_QUADRO  # nada roda depois: nada é desfeito
+    assert "ficou aberto no quadro" in mundo.texto
+    assert ("Para tentar de novo: /usr/bin/python3 " + publica.SCRIPT_DO_QUADRO + " checklist-item --cartao "
+            f"{CARTAO_PRECOS} --item 'Busca no Catálogo Federal' --marca") in mundo.texto
+    for segredo in ("abc123", "f" * 64, "9" * 64, "api.trello.com"):
+        assert segredo not in mundo.texto
