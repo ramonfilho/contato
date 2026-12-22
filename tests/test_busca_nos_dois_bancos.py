@@ -7,8 +7,9 @@ Nenhum teste chama o portal ou a AWS. A captação é o banco de teste, pela ope
 Cobre: as duas consultas saem juntas, a de fora lenta não segura a página e a rota da parte de fora reaproveita a consulta em voo, a de fora
 tem teto próprio, uma caída não derruba a outra (a tela mostra o que veio e diz o que faltou), o aviso da baixa com o motivo e os alvos que o
 navegador baixa, o contrato do Tribunal de Contas de Minas sem baixa, a fila da noite só com os dois bancos vazios, o contrato da captação, a
-rota que recebe o texto do navegador (sessão, JSON do próprio site, bilhete, teto de tamanho) e o caminho de ponta a ponta até o próximo
-servidor receber o texto guardado. As regras do texto guardado no banco estão em tests/test_texto_de_fora.py."""
+rota que recebe o texto do navegador (sessão, JSON do próprio site, bilhete do arquivo, teto de tamanho) e o caminho de ponta a ponta, em
+que o texto do navegador só volta ao servidor que o mandou e o texto da noite chega a todos (conferência de 21/12/2026). As regras do texto
+guardado no banco estão em tests/test_texto_de_fora.py."""
 from __future__ import annotations
 
 import base64
@@ -264,11 +265,12 @@ def test_a_mais_parecida_sem_arquivo_vira_alvo_do_navegador_e_a_tela_mostra_o_av
         "link": f"https://pncp.gov.br/app/editais/{OUTRO}/2026/1"}
     # a busca não chama nada além do banco do piloto e da captação: nenhuma função de leitura, nenhuma trava, nenhuma pausa
     assert piloto.ops() == [dois.OP_DE_DENTRO, dois.OP_ESTADO]
+    assert piloto.chamadas[1][1]["usuario_id"] == 1   # o estado sabe quem pergunta: o texto do navegador de outro servidor não conta
     html = pagina(r)
     assert 'class="baixando" role="status" aria-live="polite" hidden data-alvos=' in html   # nasce escondido: sem o script, nada baixa
     assert f'data-envio="{BASE}/compras-parecidas/texto"' in html and "/static/pdf.min.mjs?v=" in html and "/static/pdf.worker.min.mjs?v=" in html
     assert [a["chave"] for a in _alvos_da_pagina(html)] == chaves
-    assert set(_alvos_da_pagina(html)[0]) == {"chave", "lista", "tipos", "contrato", "bilhete"}
+    assert set(_alvos_da_pagina(html)[0]) == {"chave", "lista", "tipos", "contrato", "bilhetes"}
     assert html.count('<p class="sub baixando-a-compra">O seu navegador está baixando o arquivo do portal federal.</p>') == 3
     assert "Tentar de novo" in html and "30 min" not in html and "aguarde" not in html.lower()
 
@@ -448,9 +450,11 @@ def envio(sessao: str | None, dados: dict | str, *, tipo: str = "application/jso
 
 
 def texto_enviado(chave: str, sessao: str | None, **troca) -> dict:
+    """O envio do arquivo, com o bilhete daquele arquivo (o do sequencial_documento do envio, 1 quando o teste não troca)."""
+    sequencial = troca.get("sequencial_documento", 1)
     return {"chave_compra": chave, "sequencial_documento": 1, "tipo_documento_id": 4, "tipo_documento_nome": "Termo de Referência",
             "titulo": "TR da piscina", "paginas": 2, "bytes_do_arquivo": 123456, "texto": TEXTO,
-            "bilhete": tela.bilhete_do_texto(SEGREDO, sessao, chave), **troca}
+            "bilhete": tela.bilhete_do_texto(SEGREDO, sessao, chave, sequencial), **troca}
 
 
 def test_as_rotas_da_compra_parecida_pedem_login(piloto):
@@ -462,7 +466,7 @@ def test_as_rotas_da_compra_parecida_pedem_login(piloto):
     assert tela.tratar(evento("/compras-parecidas/texto"), fonte, SEGREDO, BASE)["statusCode"] == 405   # a rota do texto só recebe POST
 
 
-def test_a_rota_do_texto_so_aceita_o_json_do_proprio_site_com_o_bilhete_da_compra_e_nunca_grava_por_cima(piloto, usuario, capsys):
+def test_a_rota_do_texto_so_aceita_o_json_do_proprio_site_com_o_bilhete_do_arquivo_e_nunca_grava_por_cima(piloto, usuario, capsys):
     fonte = tela.fonte_direta(piloto)
     sessao = tela.abrir_sessao(SEGREDO, usuario)
     chave = f"{OUTRO}-1-000001/2026"
@@ -475,9 +479,10 @@ def test_a_rota_do_texto_so_aceita_o_json_do_proprio_site_com_o_bilhete_da_compr
                  envio(sessao, texto_enviado(chave, sessao), site="cross-site"),
                  envio(sessao, texto_enviado(chave, sessao), site="same-site"),
                  envio(sessao, texto_enviado(chave, sessao, bilhete=None)),
-                 envio(sessao, texto_enviado(chave, sessao, bilhete=tela.bilhete_do_texto(SEGREDO, sessao, f"{OUTRO}-1-000002/2026"))),
+                 envio(sessao, texto_enviado(chave, sessao, bilhete=tela.bilhete_do_texto(SEGREDO, sessao, f"{OUTRO}-1-000002/2026", 1))),
                  envio(sessao, texto_enviado(chave, "a-sessao-de-outra-pessoa"))]
     assert [manda(e)[0] for e in recusados] == [403] * 6
+    assert piloto.execute("SELECT count(*) AS n FROM texto_da_compra_de_fora").fetchone()["n"] == 0
     invalidos = [envio(sessao, "{isto não é json"), envio(sessao, "[1, 2]"), envio(sessao, texto_enviado("123-1-1/2026", sessao)),
                  envio(sessao, texto_enviado(chave, sessao, paginas=0)), envio(sessao, texto_enviado(chave, sessao, sequencial_documento="1")),
                  envio(sessao, texto_enviado(chave, sessao, texto="x" * (dois.TEXTO_MAXIMO_DO_NAVEGADOR + 1)))]
@@ -514,9 +519,11 @@ def test_o_texto_grande_demais_para_a_chamada_nao_vai_ao_banco():
     assert dois.guardar_texto(dois.Bancos(nao_chama, None), usuario_id=1, campos=campos) == {"gravou": False, "motivo": "grande_demais"}
 
 
-def test_da_busca_na_tela_ao_texto_guardado_para_o_proximo_servidor(piloto, usuario, captacao, capsys):
+def test_da_busca_na_tela_ao_texto_guardado_que_so_volta_a_quem_o_mandou(piloto, usuario, captacao, capsys):
     """A pessoa busca, a tela mostra Contagem e as compras de fora, com o aviso e os alvos que o navegador baixa. O navegador (aqui, o teste)
-    manda o texto com o bilhete que a página deu, e a busca seguinte, de outro servidor, já recebe o começo do texto sem baixar nada."""
+    manda o texto com o bilhete que a página deu àquele arquivo. A busca seguinte do mesmo servidor já recebe o começo do texto sem baixar
+    nada, e a de outro servidor não recebe o texto dele: a página do outro traz os alvos da baixa. Depois que a noite lê o mesmo arquivo, o
+    texto chega aos dois, sem a nota do navegador (conferência de 21/12/2026)."""
     for seq, cnpj, uf, esfera, municipio in ((113, OUTRO, "MG", "M", "Patos de Minas"), (114, BRASIL, "SP", "M", "Ouroeste"),
                                              (115, UNIAO, "DF", "F", "Brasília")):
         _publicacao(captacao, f"{cnpj}-1-{seq:06d}/2026", "Contratação de empresa para limpeza e manutenção de piscina", cnpj=cnpj, uf=uf,
@@ -532,7 +539,8 @@ def test_da_busca_na_tela_ao_texto_guardado_para_o_proximo_servidor(piloto, usua
     assert "Escreva de 3 a 2.000 letras" in curta["body"]
     assert tela.tratar(evento("/compras-parecidas", "", sessao, "POST"), fonte, SEGREDO, BASE, bancos=bancos)["statusCode"] == 405
 
-    busca = evento("/compras-parecidas", "q=limpeza+de+piscina&tipo=termo_de_referencia&esperar=1", sessao)
+    consulta = "q=limpeza+de+piscina&tipo=termo_de_referencia&esperar=1"
+    busca = evento("/compras-parecidas", consulta, sessao)
     r = tela.tratar(busca, fonte, SEGREDO, BASE, bancos=bancos)
     assert r["statusCode"] == 200
     politica = r["headers"]["content-security-policy"]
@@ -544,33 +552,87 @@ def test_da_busca_na_tela_ao_texto_guardado_para_o_proximo_servidor(piloto, usua
     assert "Contagem ainda não fez essa compra" in html and 'class="baixando"' in html
     alvos = _alvos_da_pagina(html)
     assert {a["chave"] for a in alvos} == {f"{OUTRO}-1-000113/2026", f"{BRASIL}-1-000114/2026", f"{UNIAO}-1-000115/2026"}
-    assert all(a["bilhete"] == tela.bilhete_do_texto(SEGREDO, sessao, a["chave"]) for a in alvos)
+    # um bilhete por arquivo, do 1 ao teto, amarrado à sessão, à compra e ao número do arquivo
+    assert all(a["bilhetes"] == [tela.bilhete_do_texto(SEGREDO, sessao, a["chave"], n) for n in range(1, tela.SEQUENCIAIS_COM_BILHETE + 1)]
+               for a in alvos)
+    assert len({b for a in alvos for b in a["bilhetes"]}) == 3 * tela.SEQUENCIAIS_COM_BILHETE
     registro = capsys.readouterr().err
     assert "[tela-do-piloto] /compras-parecidas: dentro" in registro and "pagina" in registro and "baixa no navegador de 3" in registro
 
     mais_parecida = alvos[0]
-    manda = envio(sessao, {**texto_enviado(mais_parecida["chave"], sessao), "bilhete": mais_parecida["bilhete"]})
+    manda = envio(sessao, {**texto_enviado(mais_parecida["chave"], sessao), "bilhete": mais_parecida["bilhetes"][0]})
     assert json.loads(tela.tratar(manda, fonte, SEGREDO, BASE, bancos=bancos)["body"]) == {"gravou": True, "motivo": None}
 
+    # o mesmo servidor, de novo: o texto que ele mandou sai na página, com a nota do navegador, sem baixar nada
     dois._em_voo.clear()
-    outro_servidor = acesso.criar_usuario(piloto, prefeitura="contagem", email="outro@teste.invalid", nome="Outro", papel="central",
-                                          senha_clara="o" * 20)
-    busca["cookies"] = [f"{tela.COOKIE}={tela.abrir_sessao(SEGREDO, outro_servidor)}"]
     de_novo = tela.tratar(busca, fonte, SEGREDO, BASE, bancos=bancos)["body"]
     assert "Começo do documento da compra mais parecida" in de_novo and "Termo de referência para contratação" in de_novo
     assert visual.DO_NAVEGADOR in de_novo and "data-alvos" not in de_novo and "Arquivo já lido no sistema." in de_novo
     assert f"texto guardado de {mais_parecida['chave']}" in capsys.readouterr().err
-
     parte = json.loads(tela.tratar(evento("/compras-parecidas/de-fora", "q=limpeza+de+piscina&tipo=termo_de_referencia&dentro_vazio=1",
                                           sessao), fonte, SEGREDO, BASE, bancos=bancos)["body"])
     assert parte["veio"] is True and "Começo do documento da compra mais parecida" in parte["html"]
+    capsys.readouterr()
 
-    # a noite lê o mesmo arquivo e grava por cima: o texto deixa de levar a nota do navegador
-    da_noite = {k: v for k, v in texto_enviado(mais_parecida["chave"], None).items() if k != "bilhete"}
-    assert compras_banco.executar(piloto, "texto_de_fora.gravar_da_noite", {**da_noite, "metodo": "pdftotext"})["gravou"] is True
+    # outro servidor, na mesma busca: o texto do primeiro não chega a ele, nem na página nem na rota de fora, e o navegador dele baixa
     dois._em_voo.clear()
-    conferido = tela.tratar(busca, fonte, SEGREDO, BASE, bancos=bancos)["body"]
-    assert "Começo do documento da compra mais parecida" in conferido and visual.DO_NAVEGADOR not in conferido
+    outro_servidor = acesso.criar_usuario(piloto, prefeitura="contagem", email="outro@teste.invalid", nome="Outro", papel="central",
+                                          senha_clara="o" * 20)
+    sessao_do_outro = tela.abrir_sessao(SEGREDO, outro_servidor)
+    do_outro = tela.tratar(evento("/compras-parecidas", consulta, sessao_do_outro), fonte, SEGREDO, BASE, bancos=bancos)["body"]
+    assert "Termo de referência para contratação" not in do_outro and "Começo do documento" not in do_outro
+    assert visual.DO_NAVEGADOR not in do_outro and "data-alvos" in do_outro and "Arquivo já lido no sistema." not in do_outro
+    assert {a["chave"] for a in _alvos_da_pagina(do_outro)} == {a["chave"] for a in alvos}
+    assert "texto guardado de" not in capsys.readouterr().err
+    parte_do_outro = json.loads(tela.tratar(evento("/compras-parecidas/de-fora",
+                                                   "q=limpeza+de+piscina&tipo=termo_de_referencia&dentro_vazio=1", sessao_do_outro),
+                                            fonte, SEGREDO, BASE, bancos=bancos)["body"])
+    assert "Termo de referência para contratação" not in parte_do_outro["html"] and "data-alvos" in parte_do_outro["html"]
+    # o bilhete do primeiro não serve ao outro, e o outro guarda o próprio texto do mesmo arquivo, que também só volta a ele
+    alheio = envio(sessao_do_outro, {**texto_enviado(mais_parecida["chave"], sessao_do_outro), "bilhete": mais_parecida["bilhetes"][0]})
+    assert tela.tratar(alheio, fonte, SEGREDO, BASE, bancos=bancos)["statusCode"] == 403
+    proprio = envio(sessao_do_outro, texto_enviado(mais_parecida["chave"], sessao_do_outro, texto="Texto inventado pelo outro servidor. " * 20))
+    assert json.loads(tela.tratar(proprio, fonte, SEGREDO, BASE, bancos=bancos)["body"]) == {"gravou": True, "motivo": None}
+    dois._em_voo.clear()
+    assert "Texto inventado pelo outro servidor" not in tela.tratar(busca, fonte, SEGREDO, BASE, bancos=bancos)["body"]
+
+    # a noite lê o mesmo arquivo: o texto dela chega aos dois servidores, sem a nota do navegador e sem baixa
+    da_noite = {k: v for k, v in texto_enviado(mais_parecida["chave"], None, texto="Texto lido pela noite no portal. " * 20).items()
+                if k != "bilhete"}
+    assert compras_banco.executar(piloto, "texto_de_fora.gravar_da_noite", {**da_noite, "metodo": "pdftotext"})["gravou"] is True
+    for cada in (sessao, sessao_do_outro):
+        dois._em_voo.clear()
+        conferido = tela.tratar(evento("/compras-parecidas", consulta, cada), fonte, SEGREDO, BASE, bancos=bancos)["body"]
+        assert "Começo do documento da compra mais parecida" in conferido and "Texto lido pela noite no portal." in conferido
+        assert visual.DO_NAVEGADOR not in conferido and "Texto inventado pelo outro servidor" not in conferido
+        assert "Termo de referência para contratação" not in conferido
+    # e o navegador não grava mais aquele arquivo, que a noite já leu
+    terceiro = envio(sessao_do_outro, texto_enviado(mais_parecida["chave"], sessao_do_outro, sequencial_documento=1))
+    assert json.loads(tela.tratar(terceiro, fonte, SEGREDO, BASE, bancos=bancos)["body"]) == {"gravou": False, "motivo": "lido_pela_noite"}
+
+
+def test_o_bilhete_de_um_arquivo_nao_serve_para_outro(piloto, usuario):
+    """O bilhete fica amarrado ao arquivo da lista do portal (conferência de 21/12/2026): o do arquivo 1 não grava o arquivo 2, o do 2 não
+    grava o 1, e cada um grava o próprio arquivo."""
+    fonte = tela.fonte_direta(piloto)
+    sessao = tela.abrir_sessao(SEGREDO, usuario)
+    chave = f"{OUTRO}-1-000001/2026"
+
+    def manda(dados: dict) -> tuple[int, dict]:
+        r = tela.tratar(envio(sessao, dados), fonte, SEGREDO, BASE)
+        return r["statusCode"], json.loads(r["body"])
+
+    do_1, do_2 = tela.bilhete_do_texto(SEGREDO, sessao, chave, 1), tela.bilhete_do_texto(SEGREDO, sessao, chave, 2)
+    assert do_1 != do_2 and len(do_1) == 32
+    assert manda(texto_enviado(chave, sessao, sequencial_documento=2, bilhete=do_1))[0] == 403
+    assert manda(texto_enviado(chave, sessao, sequencial_documento=1, bilhete=do_2))[0] == 403
+    acima = tela.bilhete_do_texto(SEGREDO, sessao, chave, tela.SEQUENCIAIS_COM_BILHETE)
+    assert manda(texto_enviado(chave, sessao, sequencial_documento=tela.SEQUENCIAIS_COM_BILHETE + 1, bilhete=acima))[0] == 403
+    assert piloto.execute("SELECT count(*) AS n FROM texto_da_compra_de_fora").fetchone()["n"] == 0
+    assert manda(texto_enviado(chave, sessao, sequencial_documento=2, bilhete=do_2)) == (200, {"gravou": True, "motivo": None})
+    assert manda(texto_enviado(chave, sessao, sequencial_documento=1, bilhete=do_1)) == (200, {"gravou": True, "motivo": None})
+    assert [r["sequencial_documento"] for r in piloto.execute(
+        "SELECT sequencial_documento FROM texto_da_compra_de_fora ORDER BY sequencial_documento").fetchall()] == [1, 2]
 
 
 def test_o_handler_monta_os_dois_bancos_pelas_variaveis_e_a_tela_sem_elas_diz_o_que_falta(piloto):

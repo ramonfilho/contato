@@ -28,14 +28,17 @@ CREATE UNIQUE INDEX pedido_sem_compra_parecida_pendente ON pedido_sem_compra_par
 
 -- 2. O texto do documento da compra de outro órgão (Decisão 66, 21/12/2026: o servidor nunca espera o portal).
 -- Para que serve: a compra parecida de outro órgão que ainda não tem arquivo lido tem o arquivo baixado pelo navegador do servidor, direto
--- do portal federal, e o texto que o navegador tirou do PDF fica aqui para o próximo servidor. A rodada da noite grava aqui o texto que ela
--- mesma leu. Quem grava é só contato/texto_de_fora.py (operações texto_de_fora.* da função do banco), e compra_de_fora.estado lê.
+-- do portal federal, e o texto que o navegador tirou do PDF fica aqui. A rodada da noite grava aqui o texto que ela mesma leu. Quem grava é
+-- só contato/texto_de_fora.py (operações texto_de_fora.* da função do banco), e quem lê também passa por ele.
 -- Entrada: a chave da compra no portal (CNPJ-1-SEQUENCIAL/ANO, ou CNPJ-2- no contrato), o número do arquivo na lista do portal, o tipo e o
 -- título que o portal deu ao arquivo, o texto com as páginas separadas por \f, o número de páginas e o tamanho do PDF.
--- O que acontece: o navegador nunca grava por cima de linha nenhuma (o texto dele é dado de fora, e fica registrado quem mandou em
--- enviado_por). A noite grava por cima da linha do navegador sempre, e da própria quando o texto mudou.
--- Saída: uma linha por arquivo lido. Nada é apagado aqui.
+-- O que acontece: a linha da noite (origem noite) é uma por arquivo e vale para todos. A linha do navegador (origem navegador) é uma por
+-- arquivo e por usuário, porque o texto dele é dado de fora: só quem mandou (enviado_por) volta a recebê-la, e a noite e o redator nunca a
+-- leem como texto conferido. O navegador nunca grava por cima de linha nenhuma, e não grava o arquivo que a noite já leu. A noite grava
+-- por cima da própria linha quando o texto mudou.
+-- Saída: as linhas da noite e as do navegador de cada usuário. Nada é apagado aqui.
 CREATE TABLE texto_da_compra_de_fora (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   chave_compra TEXT NOT NULL CHECK (chave_compra ~ '^[0-9]{14}-[12]-[0-9]{6}/[0-9]{4}$'),
   sequencial_documento INTEGER NOT NULL CHECK (sequencial_documento BETWEEN 1 AND 9999),
   tipo_documento_id INTEGER CHECK (tipo_documento_id BETWEEN 1 AND 9999),
@@ -48,8 +51,12 @@ CREATE TABLE texto_da_compra_de_fora (
   metodo TEXT CHECK (length(metodo) BETWEEN 1 AND 40),
   enviado_por INTEGER REFERENCES usuario (id),
   gravado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (chave_compra, sequencial_documento),
   CHECK ((origem = 'navegador') = (enviado_por IS NOT NULL))
 );
--- o limite por usuário conta as gravações da última hora de cada um
+-- uma linha da noite por arquivo, e uma linha do navegador por arquivo e por usuário
+CREATE UNIQUE INDEX texto_da_compra_de_fora_da_noite ON texto_da_compra_de_fora (chave_compra, sequencial_documento) WHERE origem = 'noite';
+CREATE UNIQUE INDEX texto_da_compra_de_fora_do_navegador ON texto_da_compra_de_fora (chave_compra, sequencial_documento, enviado_por)
+  WHERE origem = 'navegador';
+-- a tela e a noite procuram pela chave, e o limite por usuário conta as gravações da última hora de cada um
+CREATE INDEX texto_da_compra_de_fora_por_chave ON texto_da_compra_de_fora (chave_compra);
 CREATE INDEX texto_da_compra_de_fora_por_usuario ON texto_da_compra_de_fora (enviado_por, gravado_em) WHERE enviado_por IS NOT NULL;

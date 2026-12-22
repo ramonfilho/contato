@@ -133,15 +133,17 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
 20- as duas da tela que busca nos dois bancos (20/12/2026, item 0.1.13, migração 0036, contato/busca_nos_dois_bancos.py).
-   compra_de_fora.estado recebe compras (chave e cnpj de cada compra que a busca da captação achou) e, se quiser, tipo e com_trecho, e
-   devolve se cada uma é de órgão de Contagem, se o banco já a guarda, se já tem arquivo lido e, com com_trecho, o começo do texto da
-   primeira que tem. fila_da_noite.guardar recebe usuario_id, tipo e objeto e guarda o pedido que não achou compra parecida em nenhum
+   compra_de_fora.estado recebe compras (chave e cnpj de cada compra que a busca da captação achou) e, se quiser, tipo, com_trecho e
+   usuario_id, e devolve se cada uma é de órgão de Contagem, se o banco já a guarda, se já tem arquivo lido e, com com_trecho, o começo do
+   texto da primeira que tem. Do texto guardado pela Decisão 66 conta o da noite e o que o navegador do próprio usuario_id mandou. fila_da_noite.guardar recebe usuario_id, tipo e objeto e guarda o pedido que não achou compra parecida em nenhum
    dos dois bancos (contato/fila_da_noite.py), somando em vezes quando o mesmo pedido volta.
 21- as três do texto da compra de fora (21/12/2026, Decisão 66, migração 0036, contato/texto_de_fora.py). texto_de_fora.gravar_do_navegador
    recebe usuario_id e os campos do arquivo (chave_compra, sequencial_documento, tipo_documento_id, tipo_documento_nome, titulo, paginas,
-   bytes_do_arquivo e texto) e guarda o texto que o navegador do servidor baixou do portal, sem gravar por cima de linha nenhuma e com
-   limite por usuário. texto_de_fora.gravar_da_noite recebe os mesmos campos com metodo no lugar de usuario_id e grava por cima da linha
-   do navegador. texto_de_fora.quais_tem recebe chaves (até 200) e devolve as que já têm texto, com a origem e os arquivos.
+   bytes_do_arquivo e texto) e guarda o texto que o navegador do servidor baixou do portal, como linha daquele usuário (só ele a recebe de
+   volta), sem gravar por cima de linha nenhuma, sem gravar o arquivo que a noite já leu e com limite por usuário.
+   texto_de_fora.gravar_da_noite recebe os mesmos campos com metodo no lugar de usuario_id e grava o texto que vale para todos e passa na
+   frente do texto do navegador. texto_de_fora.quais_tem recebe chaves (até 200) e devolve em "tem" as que já têm texto lido pela noite e
+   em "pedidas" as que só têm texto de navegador (ainda sem texto conferido), com quantos usuários pediram.
 """
 from __future__ import annotations
 
@@ -688,11 +690,11 @@ def catalogo_federal_executar(con: db.Conexao, op: str, argumentos: dict) -> dic
 def compra_de_fora_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     if op == "compra_de_fora.estado":
         # 20/12/2026, item 0.1.13: a tela pergunta se a compra de fora é de Contagem, se já tem arquivo lido e, depois da baixa, o trecho
-        if not {"compras"} <= set(argumentos) <= {"compras", "tipo", "com_trecho"}:
-            raise EventoInvalido("compra_de_fora.estado recebe compras e, se quiser, tipo e com_trecho")
+        if not {"compras"} <= set(argumentos) <= {"compras", "tipo", "com_trecho", "usuario_id"}:
+            raise EventoInvalido("compra_de_fora.estado recebe compras e, se quiser, tipo, com_trecho e usuario_id")
         try:
             return compra_de_fora.estado(con, compras=argumentos["compras"], tipo=argumentos.get("tipo"),
-                                         com_trecho=argumentos.get("com_trecho", False))
+                                         com_trecho=argumentos.get("com_trecho", False), usuario_id=argumentos.get("usuario_id"))
         except compra_de_fora.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
     campos = {"compra_de_fora.gravar": {"compra"}, "compra_de_fora.semelhanca": {"objeto", "candidatas"}, "compra_de_fora.guardadas": {"chaves"}}[op]

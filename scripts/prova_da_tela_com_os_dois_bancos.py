@@ -11,8 +11,10 @@ O que é medido e o que é montado:
   novo e descartado, nada vai para a frente da tela). O script da página baixa do portal federal de verdade a lista de arquivos e o PDF das
   compras dadas, tira o texto com o pdf.js e manda ao banco do piloto. O tempo sai das marcas que o script deixa (inicio, lista, arquivo,
   texto, envio). Entre dois pedidos ao portal a prova segura 3 s (regra de quem usa o portal a partir do Mac, que o servidor não tem), e
-  essa espera sai da conta. A prova para no primeiro 429. Depois a mesma busca, por outro servidor, mostra o texto guardado sem pedir nada
-  ao portal, e com o portal fora do ar (pedido abortado pela prova) a tela diz o motivo e mostra o botão de tentar de novo.
+  essa espera sai da conta. A prova para no primeiro 429. Depois a mesma busca, pelo mesmo servidor numa janela nova, mostra o texto
+  guardado sem pedir nada ao portal, e a mesma busca por outro servidor não recebe esse texto (o texto do navegador só volta a quem o
+  mandou, conferência de 21/12/2026): a página dele traz os alvos da baixa, e com o portal fora do ar (pedido abortado pela prova) a tela
+  diz o motivo e mostra o botão de tentar de novo.
 - MONTADO: os dois bancos, em dois esquemas novos do Postgres local de teste (scripts/postgres_teste.sh iniciar), que somem no fim. O piloto
   leva o cadastro, um usuário e 10 compras de Contagem com o termo de referência cortado em partes. A captação leva --linhas linhas sintéticas
   na tabela publicacao (padrão 300.000, contra 3,39 milhões no ar) e o índice da migração 0028, montado depois da carga, como no ar.
@@ -368,27 +370,25 @@ def medir_no_navegador(url_piloto: str, usuario: int, chaves: list[str]) -> None
             pagina.unroute_all(behavior="ignoreErrors")
             contexto.close()
 
-            # 2- o segundo servidor, na mesma busca: o texto guardado sai na página, sem pedido ao portal
+            # 2- o mesmo servidor, numa janela nova e na mesma busca: o texto que ele mandou sai na página, sem pedido ao portal
             antes = len(portal["pedidos"])
             dois._em_voo.clear()
             contexto = chromium.new_context()
-            contexto.add_cookies([{"name": tela.COOKIE, "value": tela.abrir_sessao(SEGREDO, segundo), "url": origem}])
+            contexto.add_cookies([{"name": tela.COOKIE, "value": tela.abrir_sessao(SEGREDO, usuario), "url": origem}])
             pagina = contexto.new_page()
             pagina.route("https://www.pncp.gov.br/**", um_por_vez)
             inicio = time.perf_counter()
             pagina.goto(endereco)
             pagina.wait_for_load_state("load")
             guardado = pagina.locator("section.texto-de-fora[aria-label='Texto guardado']").count() == 1
-            print(f"  segundo servidor: texto guardado na página {guardado}, em {(time.perf_counter() - inicio) * 1000:.0f} ms na parede, com "
+            print(f"  mesmo servidor de novo: texto guardado na página {guardado}, em {(time.perf_counter() - inicio) * 1000:.0f} ms na parede, com "
                   f"{len(portal['pedidos']) - antes} pedidos ao portal", flush=True)
             pagina.unroute_all(behavior="ignoreErrors")
             contexto.close()
 
-            # 3- o portal fora do ar (a prova aborta o pedido): a tela diz o motivo e mostra o botão, sem pausa
+            # 3- o outro servidor, com o portal fora do ar (a prova aborta o pedido): o texto do primeiro não chega a ele, a página traz os
+            # alvos da baixa, e a tela diz o motivo e mostra o botão, sem pausa
             dois._em_voo.clear()
-            piloto_con = db.conectar("compras", url_piloto, migrar_ao_abrir=False, pasta_migracoes=compras_banco.PASTA)
-            piloto_con.execute("DELETE FROM texto_da_compra_de_fora")
-            piloto_con.close()
             contexto = chromium.new_context()
             contexto.add_cookies([{"name": tela.COOKIE, "value": tela.abrir_sessao(SEGREDO, segundo), "url": origem}])
             pagina = contexto.new_page()
@@ -397,6 +397,9 @@ def medir_no_navegador(url_piloto: str, usuario: int, chaves: list[str]) -> None
             pagina.wait_for_selector(".baixando.sem-texto .tentar-de-novo:not([hidden])", timeout=30_000)
             m = marcas(pagina)
             aviso = pagina.locator(".texto-do-aviso").inner_text()
+            alheio = pagina.locator("section.texto-de-fora[aria-label='Texto guardado']").count() == 1
+            print(f"  outro servidor: texto do primeiro na página {alheio}, alvos da baixa na página "
+                  f"{pagina.locator('[data-alvos]').count() == 1}", flush=True)
             falha_ms = pagina.evaluate("performance.now()") - m["inicio"]
             print(f"  portal fora do ar: o aviso mudou em até {falha_ms:.0f} ms depois do início da baixa: {aviso!r}", flush=True)
             pagina.unroute_all(behavior="ignoreErrors")

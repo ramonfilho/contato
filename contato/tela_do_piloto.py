@@ -27,7 +27,8 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /compras-parecidas?q=&tipo=  a compra parecida nos dois bancos ao mesmo tempo, Contagem e o país inteiro (contato/busca_nos_dois_bancos.py,
                           item 0.1.13). A página sai quando a de Contagem chega. Com ?esperar=1 (o caminho sem script) ela espera a de fora inteira
   GET  /compras-parecidas/de-fora   a parte de fora, em JSON com o HTML pronto, que o script da tela pede quando a página saiu antes dela
-  GET  /compras-parecidas/texto     se o texto baixado na hora já chegou, em JSON, para o script trocar o aviso pelo começo do texto
+  POST /compras-parecidas/texto     o texto que o navegador do servidor tirou do PDF do portal, em JSON, com o bilhete daquele arquivo. Fica
+                          guardado só para o usuário que o mandou (contato/texto_de_fora.py), e responde em JSON se gravou
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
 O handler da função só atende pedido que traz o cabeçalho x-repasse-bring com o segredo do repasse (CONTATO_TELA_REPASSE), que o site
 das prefeituras acrescenta ao repassar o caminho. Sem o cabeçalho, ou com a variável vazia, responde 403.
@@ -824,16 +825,23 @@ def registro_da_busca(rota: str, resultado: dict) -> str:
     return f"[tela-do-piloto] {rota}: " + ", ".join(partes)
 
 
-def bilhete_do_texto(segredo: str, sessao: str | None, chave: str) -> str:
-    """O bilhete que a página dá ao navegador para cada compra que ele vai baixar: a assinatura (HMAC-SHA256, com o segredo da sessão) do
-    cookie da sessão e da chave da compra. O envio do texto só passa com ele, então a tela só aceita o texto da compra que ela mesma mandou
-    baixar, nesta sessão, e um site de fora não monta o envio."""
-    return _assinar(segredo, f"texto-de-fora|{sessao or ''}|{chave}")
+SEQUENCIAIS_COM_BILHETE = 30   # arquivos de 1 a 30 na lista do portal de cada compra (teto escolhido: o edital e o termo vêm nos primeiros)
+
+
+def bilhete_do_texto(segredo: str, sessao: str | None, chave: str, sequencial: int) -> str:
+    """O bilhete de um arquivo: a assinatura (HMAC-SHA256 com o segredo da sessão, cortada em 32 caracteres) do cookie da sessão, da chave da
+    compra e do número do arquivo na lista do portal. O envio do texto só passa com o bilhete do mesmo arquivo, então a tela só aceita o texto
+    da compra que ela mesma mandou baixar, nesta sessão e naquele arquivo, e um site de fora não monta o envio (conferência de 21/12/2026: o
+    bilhete da compra inteira deixava o mesmo bilhete servir a qualquer arquivo dela)."""
+    return _assinar(segredo, f"texto-de-fora|{sessao or ''}|{chave}|{sequencial}")[:32]
 
 
 def _com_bilhetes(resultado: dict | None, segredo: str, sessao: str | None) -> dict | None:
+    """Cada compra que o navegador vai baixar leva os bilhetes dos arquivos de 1 a SEQUENCIAIS_COM_BILHETE, na ordem: o servidor não sabe
+    quais arquivos o portal tem (é o navegador que baixa a lista), e o script usa o bilhete do arquivo que escolheu."""
     if resultado and resultado.get("baixando"):
-        alvos = [{**a, "bilhete": bilhete_do_texto(segredo, sessao, a["chave"])} for a in resultado["baixando"]["alvos"]]
+        alvos = [{**a, "bilhetes": [bilhete_do_texto(segredo, sessao, a["chave"], n) for n in range(1, SEQUENCIAIS_COM_BILHETE + 1)]}
+                 for a in resultado["baixando"]["alvos"]]
         resultado = {**resultado, "baixando": {**resultado["baixando"], "alvos": alvos}}
     return resultado
 
@@ -844,8 +852,9 @@ TAMANHO_MAXIMO_DO_TEXTO_ENVIADO = 4_000_000   # bytes do corpo do envio: 1,5 mil
 def _texto_do_navegador(evento: dict, bancos: dois_bancos.Bancos, usuario_id: int | None, sessao: str | None, segredo: str,
                         metodo: str) -> dict:
     """POST /compras-parecidas/texto (Decisão 66, 21/12/2026): o texto que o navegador do servidor tirou do PDF baixado do portal. O envio é
-    dado de fora: só passa com a sessão, o JSON do próprio site, o bilhete da compra e o tamanho dentro do teto, e o banco guarda quem mandou
-    e nunca grava por cima de texto que já existe."""
+    dado de fora: só passa com a sessão, o JSON do próprio site, o bilhete daquele arquivo e o tamanho dentro do teto. O banco guarda o texto
+    como linha de quem mandou, que só esse usuário recebe de volta, nunca grava por cima de texto que já existe e não grava o arquivo que a
+    leitura da noite já leu."""
     if metodo != "POST":
         return _json(405, {"erro": "Esta rota só recebe o texto baixado."})
     if usuario_id is None:
@@ -866,7 +875,8 @@ def _texto_do_navegador(evento: dict, bancos: dois_bancos.Bancos, usuario_id: in
     except ValueError as erro:
         return _json(400, {"erro": str(erro)[:200]})
     bilhete = dados.get("bilhete")
-    if not isinstance(bilhete, str) or not hmac.compare_digest(bilhete.encode(), bilhete_do_texto(segredo, sessao, campos["chave_compra"]).encode()):
+    esperado = bilhete_do_texto(segredo, sessao, campos["chave_compra"], campos["sequencial_documento"])
+    if not isinstance(bilhete, str) or not hmac.compare_digest(bilhete.encode(), esperado.encode()):
         return _json(403, {"erro": "Envio recusado."})
     try:
         r = dois_bancos.guardar_texto(bancos, usuario_id=usuario_id, campos=campos)

@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from contato import base_de_leitura, db
+from contato import base_de_leitura, db, texto_de_fora
 from contato.base_de_leitura import cobertura, palavras
 
 ESFERAS = ("municipal", "estadual", "federal", "distrital")
@@ -153,11 +153,14 @@ MAXIMO_DO_ESTADO = 60
 TAMANHO_DO_TRECHO = 1200
 
 
-def estado(con: db.Conexao, *, compras: list[dict[str, Any]], tipo: str | None = None, com_trecho: bool = False) -> dict[str, Any]:
+def estado(con: db.Conexao, *, compras: list[dict[str, Any]], tipo: str | None = None, com_trecho: bool = False,
+           usuario_id: int | None = None) -> dict[str, Any]:
     """Para a tela que busca nos dois bancos (item 0.1.13): se cada compra de fora é de órgão de Contagem, se o banco já a guarda e se já tem
     arquivo lido. Arquivo lido é a parte vigente da busca fora de Contagem (parte_do_documento_da_compra) ou o texto guardado pela Decisão 66
-    (texto_da_compra_de_fora, contato/texto_de_fora.py: o que o navegador de um servidor baixou ou o que a noite leu). Com com_trecho, o
-    começo (TAMANHO_DO_TRECHO caracteres) do texto da primeira compra da lista que tem arquivo lido, das partes ou do texto guardado."""
+    (texto_da_compra_de_fora, contato/texto_de_fora.py). Do texto guardado conta o que a noite leu, que vale para todos, e o que o navegador
+    do próprio usuario_id mandou: o texto que o navegador de outro servidor mandou não chega a este, e o navegador deste baixa o arquivo do
+    portal por conta própria (conferência de 21/12/2026). Com com_trecho, o começo (TAMANHO_DO_TRECHO caracteres) do texto da primeira
+    compra da lista que tem arquivo lido, das partes ou do texto guardado, com o da noite na frente."""
     if not isinstance(compras, list) or len(compras) > MAXIMO_DO_ESTADO or not all(
             isinstance(c, dict) and set(c) == {"chave", "cnpj"} and isinstance(c["chave"], str) and 1 <= len(c["chave"]) <= 80
             and (c["cnpj"] is None or (isinstance(c["cnpj"], str) and re.fullmatch(r"\d{14}", c["cnpj"]))) for c in compras):
@@ -166,6 +169,8 @@ def estado(con: db.Conexao, *, compras: list[dict[str, Any]], tipo: str | None =
         raise EntradaInvalida(f"tipo tem de ser um de {list(base_de_leitura.TIPOS_DA_REDACAO)}")
     if not isinstance(com_trecho, bool):
         raise EntradaInvalida("com_trecho tem de ser verdadeiro ou falso")
+    if usuario_id is not None and (isinstance(usuario_id, bool) or not isinstance(usuario_id, int)):
+        raise EntradaInvalida("usuario_id tem de ser um inteiro ou nulo")
     chaves = [c["chave"] for c in compras]
     de_contagem = {r["cnpj"] for r in con.execute("SELECT cnpj FROM orgao_do_cliente WHERE situacao = 'incluido' AND cnpj = ANY(%s)",
                                                   ([c["cnpj"] for c in compras if c["cnpj"]],)).fetchall()}
@@ -174,8 +179,7 @@ def estado(con: db.Conexao, *, compras: list[dict[str, Any]], tipo: str | None =
     partes = {r["chave_compra"]: r for r in con.execute(
         "SELECT chave_compra, count(*) AS partes, array_agg(DISTINCT tipo) FILTER (WHERE separacao = 'segura') AS tipos "
         "FROM parte_do_documento_da_compra WHERE vigente AND chave_compra = ANY(%s) GROUP BY chave_compra", (chaves,)).fetchall()}
-    textos = {r["chave_compra"] for r in con.execute(
-        "SELECT DISTINCT chave_compra FROM texto_da_compra_de_fora WHERE chave_compra = ANY(%s)", (chaves,)).fetchall()}
+    textos = texto_de_fora.chaves_com_texto(con, chaves=chaves, usuario_id=usuario_id)
     saida = {c["chave"]: {"de_contagem": c["cnpj"] in de_contagem, "guardada": c["chave"] in guardadas,
                           "tem_arquivo_lido": c["chave"] in partes or c["chave"] in textos,
                           "tipos_seguros": sorted(t for t in (partes[c["chave"]]["tipos"] or []) if t) if c["chave"] in partes else []}
@@ -193,12 +197,6 @@ def estado(con: db.Conexao, *, compras: list[dict[str, Any]], tipo: str | None =
                   "paginas": [linha["pagina_inicial"], linha["pagina_final"]], "texto": " ".join((linha["texto"] or "").split()),
                   "origem": "partes"}
     elif com_trecho and primeira is not None:
-        # o texto que a noite leu antes do que veio de navegador, e o primeiro arquivo da lista do portal
-        linha = con.execute(
-            "SELECT chave_compra, tipo_documento_nome, titulo, paginas, origem, left(texto, %s) AS texto FROM texto_da_compra_de_fora "
-            "WHERE chave_compra = %s ORDER BY (origem = 'noite') DESC, sequencial_documento LIMIT 1", (TAMANHO_DO_TRECHO, primeira)).fetchone()
-        trecho = {"chave_compra": linha["chave_compra"], "tipo": None,
-                  "titulo": " · ".join(x for x in (linha["tipo_documento_nome"], linha["titulo"]) if x) or None,
-                  "paginas": None, "paginas_do_arquivo": linha["paginas"], "texto": " ".join((linha["texto"] or "").split()),
-                  "origem": linha["origem"]}
+        # o texto que a noite leu antes do que veio do navegador deste usuário, e o primeiro arquivo da lista do portal
+        trecho = texto_de_fora.trecho_da_tela(con, chave_compra=primeira, usuario_id=usuario_id, tamanho=TAMANHO_DO_TRECHO)
     return {"compras": saida, "trecho": trecho}

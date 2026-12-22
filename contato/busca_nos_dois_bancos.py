@@ -20,14 +20,15 @@ O que acontece:
    chegou até lá (ou até ESPERA_DE_FORA_NA_PAGINA_S). Quando a de fora ainda está vindo, a página diz isso e o script da tela pede a parte de
    fora à rota /compras-parecidas/de-fora, que reaproveita a consulta que já saiu (a reserva em voo, por objeto, dura VIDA_NA_RESERVA_S).
    Uma consulta lenta ou caída não derruba a outra: a tela mostra o que chegou e diz o que faltou, com o motivo.
-2- Das compras de fora, sai a de órgão de Contagem (ela já está na lista de dentro). O banco do piloto diz quais já têm arquivo lido e devolve
-   o começo do texto da primeira que tem, que a tela mostra na hora.
+2- Das compras de fora, sai a de órgão de Contagem (ela já está na lista de dentro). O banco do piloto diz quais já têm arquivo lido para
+   este usuário (o da noite ou o que o navegador dele mesmo mandou) e devolve o começo do texto da primeira que tem, que a tela mostra na hora.
 3- Quando a compra de fora mais parecida não tem arquivo lido, a página leva os endereços do portal das COMPRAS_BAIXADAS mais parecidas que
    têm arquivo no portal e ainda não foram lidas, e o navegador do servidor baixa a lista de arquivos e o PDF direto do portal federal, tira
    o texto e o mostra (contato/tela_estatica/tela.js). O servidor não espera nada do sistema: a lista e os links já estão na página, e o
    portal recusando ou fora só faz o aviso virar o motivo com o botão de tentar de novo, sem pausa nenhuma. O texto vai depois à rota POST
-   /compras-parecidas/texto, que o guarda para o próximo servidor (contato/texto_de_fora.py). O contrato do Tribunal de Contas de Minas não
-   tem arquivo no portal federal (`baixar` nulo na captação): a tela diz isso na própria compra e não o conta na baixa.
+   /compras-parecidas/texto, com o bilhete daquele arquivo, e o banco o guarda só para o usuário que o mandou (contato/texto_de_fora.py): o
+   texto que veio do navegador de um servidor nunca chega a outro, e só o que a leitura da noite leu vale para todos. O contrato do Tribunal
+   de Contas de Minas não tem arquivo no portal federal (`baixar` nulo na captação): a tela diz isso na própria compra e não o conta na baixa.
 4- O pedido sem compra parecida em nenhum dos dois bancos vai à fila da noite (fila_da_noite.guardar), e só quando os dois responderam.
 Saída: {"dentro": {...}, "fora": {...}, "baixando": {...} ou nulo, "trecho": {...} ou nulo, "fila_da_noite": bool, "tempos_ms": {...}}.
 """
@@ -53,7 +54,7 @@ OP_ESTADO = "compra_de_fora.estado"
 OP_FILA = "fila_da_noite.guardar"
 OP_TEXTO = "texto_de_fora.gravar_do_navegador"   # contato/texto_de_fora.py, no banco do piloto
 PRAZO_DE_DENTRO_S = 1.5
-PRAZO_DE_FORA_S = 9.0                     # a consulta da captação é cancelada no banco aos 8 s (TEMPO_MAXIMO_DA_CONSULTA_MS)
+PRAZO_DE_FORA_S = 3.0                     # o teto da parte de fora, com ?esperar=1 e na rota do script ("3 segundos é até aceitável")
 ESPERA_DE_FORA_NA_PAGINA_S = 0.5          # a página espera a de fora no máximo até aqui, se a de dentro chegou antes (sobra folga para o 1 s)
 VIDA_NA_RESERVA_S = 30.0
 COMPRAS_POR_GRUPO = 5
@@ -245,7 +246,7 @@ def _completar_de_fora(bancos: Bancos, usuario_id: int, tipo: str, objeto: str, 
                 consulta.setdefault(c["alvo"]["chave"], c["alvo"]["cnpj"])
         try:
             estado = bancos.piloto(OP_ESTADO, {"compras": [{"chave": k, "cnpj": v} for k, v in consulta.items() if 1 <= len(k) <= 80][:60],
-                                               "tipo": tipo, "com_trecho": True})
+                                               "tipo": tipo, "com_trecho": True, "usuario_id": usuario_id})
         except Exception as erro:  # noqa: BLE001 - o banco do piloto caiu: a lista de fora sai assim mesmo, sem baixa e sem fila
             for c in compras:
                 c["de_contagem"], c["arquivo_lido"], c["baixando"] = False, None, False
@@ -317,8 +318,9 @@ def texto_do_navegador(dados: Any) -> dict[str, Any]:
 
 
 def guardar_texto(bancos: Bancos, *, usuario_id: int, campos: dict[str, Any]) -> dict[str, Any]:
-    """Leva ao banco do piloto o texto que o navegador baixou. O banco recusa (gravou falso, com o motivo) o texto curto, o da chave que já
-    tem texto e o do usuário que passou do limite por hora."""
+    """Leva ao banco do piloto o texto que o navegador baixou, como linha do usuário que o mandou. O banco recusa (gravou falso, com o motivo)
+    o texto curto, o arquivo que o mesmo usuário já mandou, o arquivo que a leitura da noite já leu e o do usuário que passou do limite por
+    hora."""
     carga = {"usuario_id": usuario_id, **campos}
     if len(json.dumps(carga)) > CARGA_MAXIMA_DA_CHAMADA:
         return {"gravou": False, "motivo": "grande_demais"}

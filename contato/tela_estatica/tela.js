@@ -63,8 +63,10 @@
   }
 
   // A baixa no navegador (Decisão 66, 21/12/2026): o servidor nunca espera o portal. O navegador baixa a lista de arquivos e o PDF da compra
-  // mais parecida direto do portal federal, tira o texto com o pdf.js e mostra o começo dele. Depois manda o texto inteiro ao sistema, que o
-  // guarda para o próximo servidor. Portal recusando ou fora: o aviso diz o motivo e o botão tenta de novo, sem pausa nenhuma.
+  // mais parecida direto do portal federal, tira o texto com o pdf.js e mostra o começo dele. Depois manda o texto inteiro ao sistema, com o
+  // bilhete daquele arquivo, e o sistema o guarda só para este servidor (os outros baixam o arquivo por conta própria, até a leitura da noite
+  // conferir). Arquivo sem bilhete (número acima do teto da página) é mostrado e não é enviado. Portal recusando ou fora: o aviso diz o
+  // motivo e o botão tenta de novo, sem pausa nenhuma.
   var LISTA_MAX = 2 * 1024 * 1024, ARQUIVO_MAX = 20 * 1024 * 1024, TEXTO_MAX = 1500000, TRECHO = 1200, TEXTO_MIN = 200;
   var PRAZO_LISTA_MS = 10000, PRAZO_ARQUIVO_MS = 30000, ARQUIVOS_POR_COMPRA = 3;
   var pdfjsPronto = null;
@@ -140,7 +142,7 @@
       }
       return seguinte(1).then(function (proxima) {
         var resto = [];
-        // a página que não abre vira texto vazio: o começo já está na tela, e o resto do texto ainda serve ao próximo servidor
+        // a página que não abre vira texto vazio: o começo já está na tela, e o resto do texto ainda serve à próxima busca deste servidor
         for (var n = proxima || doc.numPages + 1; n <= doc.numPages; n++) resto.push(textoDaPagina(doc, n).catch(function () { return ''; }));
         return Promise.all(resto);
       }).then(function (outras) {
@@ -164,12 +166,14 @@
     lugar.hidden = false;
   }
   function enviar(el, alvo, arquivo, tamanho, lido) {
+    var bilhete = Array.isArray(alvo.bilhetes) ? alvo.bilhetes[arquivo.sequencialDocumento - 1] : null;
+    if (typeof bilhete !== 'string') return Promise.resolve(null);
     return fetch(el.getAttribute('data-envio'), {
       method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ chave_compra: alvo.chave, sequencial_documento: arquivo.sequencialDocumento,
                              tipo_documento_id: typeof arquivo.tipoDocumentoId === 'number' ? arquivo.tipoDocumentoId : null,
                              tipo_documento_nome: arquivo.tipoDocumentoNome || null, titulo: arquivo.titulo || null, paginas: lido.paginas,
-                             bytes_do_arquivo: tamanho || null, texto: lido.texto, bilhete: alvo.bilhete })
+                             bytes_do_arquivo: tamanho || null, texto: lido.texto, bilhete: bilhete })
     }).then(function (r) { marca('envio'); return r.json(); }).catch(function () { return null; });
   }
   function baixarNoNavegador(el) {

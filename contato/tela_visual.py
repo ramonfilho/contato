@@ -697,7 +697,7 @@ def paginacao_simples(total: int, pagina: int, p: dict, base: str, rota: str) ->
 TIPOS_DO_DOCUMENTO = (("termo_de_referencia", "Termo de referência"), ("estudo_tecnico", "Estudo técnico preliminar"), ("edital", "Edital"),
                       ("contrato", "Contrato (só de órgão federal)"))
 SEM_ARQUIVO_NO_PORTAL = ("Contrato do Tribunal de Contas de Minas: o arquivo dele não está no portal federal, então não há download na hora.")
-DO_NAVEGADOR = "Texto baixado do portal pelo navegador de um servidor, e a leitura da noite ainda não o conferiu."
+DO_NAVEGADOR = "Texto que o seu navegador baixou do portal. Só você o vê, até a leitura da noite conferir o arquivo."
 
 
 def _data_iso_br(texto: Any) -> str | None:
@@ -752,10 +752,11 @@ def _compras_de_contagem(dentro: dict) -> str:
 
 def aviso_da_baixa(base: str, baixando: dict) -> str:
     """O aviso enquanto o navegador do servidor baixa o arquivo do portal (Decisão 66, 21/12/2026). O script da tela lê os alvos (data-alvos:
-    a chave, a lista de arquivos no portal, os tipos aceitos e o bilhete de cada compra), baixa a lista e o PDF, tira o texto com o pdf.js,
+    a chave, a lista de arquivos no portal, os tipos aceitos e os bilhetes dos arquivos de cada compra), baixa a lista e o PDF, tira o texto
+    com o pdf.js,
     põe o começo dele no lugar do aviso e manda o texto à rota do envio (data-envio). O aviso nasce escondido: sem o script, nada é baixado
     e as compras seguem com o link do portal."""
-    alvos = json.dumps([{k: a.get(k) for k in ("chave", "lista", "tipos", "contrato", "bilhete")} for a in baixando["alvos"]],
+    alvos = json.dumps([{k: a.get(k) for k in ("chave", "lista", "tipos", "contrato", "bilhetes")} for a in baixando["alvos"]],
                        ensure_ascii=False, separators=(",", ":"))
     return (f'<div class="baixando" role="status" aria-live="polite" hidden data-alvos="{_e(alvos)}" '
             f'data-envio="{_e(base)}/{COMPRAS_PARECIDAS}/texto" data-pdfjs="{estatico(base, "pdf.min.mjs")}" '
