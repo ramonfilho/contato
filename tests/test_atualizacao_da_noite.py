@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
-import shutil
 import tarfile
 import urllib.error
 
@@ -316,14 +315,13 @@ def test_a_semente_de_verdade_tem_a_base_dos_decretos_e_as_leituras():
     base = an.SEMENTE_DOS_DECRETOS
     assert (base / "modelos_contagem" / "lei" / "l14133.htm").exists()
     decretos = sorted(p.name for p in (base / na.PASTA_DOS_DECRETOS).glob("decreto_*"))
-    assert len(decretos) == 47 and sum(1 for n in decretos if n.endswith(".md")) == 46   # 46 em texto (12 citados, Decisão 108) e o 969/2023 em PDF
+    assert len(decretos) == 47 and all(n.endswith(".md") for n in decretos)   # todos em texto, e por isso todos relidos (Decisão 105)
     assert (base / na.PASTA_DOS_DECRETOS / na.ARQUIVO_DOS_REGISTROS).exists()
     assert not (base / na.PASTA_DOS_DECRETOS / na.ARQUIVO_DA_ULTIMA_VARREDURA).exists()   # a primeira noite varre
     assert len((an.SEMENTE_DAS_DECISOES / an.LEITURAS_DO_TCE_MG).read_text(encoding="utf-8").splitlines()) == 365
     assert json.loads((an.SEMENTE_DAS_DECISOES / an.PASTA_DO_DIARIO / da.ARQUIVO_DOS_PROCESSOS).read_text(encoding="utf-8"))
 
 
-@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="o corte do decreto em PDF precisa do pdftotext")
 def test_o_corte_da_semente_bate_com_o_arquivo_guardado():
     from contato import normas_corte
     registros, _ = normas_corte.cortar_a_pasta(an.SEMENTE_DOS_DECRETOS)

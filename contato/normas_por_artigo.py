@@ -181,6 +181,17 @@ DECISOES.update(_par(
     "decreto", 861, 2023, "6", "Decreto 976/2023, art. 2º", "A partir de 15 de setembro de 2023", "A partir dos prazos estabelecidos",
     "A linha começa em 'A partir de 15 de setembro de 2023' e não está no Decreto 976/2023, cujo art. 2º reescreve o art. 6º.",
     "A linha começa em 'A partir dos prazos estabelecidos' e é igual ao art. 6º que o art. 2º do Decreto 976/2023 escreve."))
+DECISOES.update(_par(
+    "decreto", 969, 2023, "16", "Decreto 1.797/2025, art. 1º", "será o Secretário de Tecnologia da Informação",
+    "será nomeado formalmente por Portaria conjunta",
+    "A linha dá o cargo de Encarregado ao Secretário de Tecnologia da Informação e não está no Decreto 1.797/2025, cujo art. 1º reescreve o "
+    "art. 16 do 969/2023.",
+    "A linha manda nomear o Encarregado por Portaria conjunta, com a marca 'Alterado pelo Decreto nº 1797/2025', e é igual ao art. 16 que o "
+    "art. 1º do Decreto 1.797/2025 escreve."))
+for _art in ("17", "19"):
+    DECISOES[("decreto", 969, 2023, _art, 1)] = Decisao(
+        "revogada", "A linha traz a marca '(Revogado pelo Decreto nº 1797/2025)', e o art. 2º do Decreto 1.797/2025 diz 'Ficam revogados os "
+        "arts. 17 e 19 do Decreto nº 969, de 2023'.", "Decreto 1.797/2025, art. 2º", marca="Revogado pelo Decreto nº 1797/2025")
 _1091 = "Decreto 1.091/2023, art. 1º"
 for _art in ("2", "3"):
     DECISOES[("decreto", 861, 2023, _art, 1)] = Decisao(
