@@ -335,6 +335,15 @@ def medir_no_navegador(url_piloto: str, usuario: int, chaves: list[str]) -> None
         return {m["name"].split(":")[-1]: m["startTime"] for m in pagina.evaluate(
             "performance.getEntriesByType('mark').map(m => ({name: m.name, startTime: m.startTime}))")}
 
+    def espera_a_marca(pagina, nome: str, prazo_s: float) -> None:
+        # o wait_for_function do Playwright monta a função com eval dentro da página, e a CSP da tela (sem unsafe-eval) o recusa. O evaluate
+        # vai pelo protocolo do navegador, fora da CSP. O tempo medido sai das marcas da página, então a volta de 20 ms não entra na conta.
+        fim = time.monotonic() + prazo_s
+        while nome not in marcas(pagina):
+            if time.monotonic() > fim:
+                raise TimeoutError(f"a marca {nome} não apareceu em {prazo_s:.0f} s")
+            time.sleep(0.02)
+
     with sync_playwright() as p:
         chromium = p.chromium.launch(headless=True)
         try:
@@ -350,7 +359,7 @@ def medir_no_navegador(url_piloto: str, usuario: int, chaves: list[str]) -> None
             parede_s = time.perf_counter() - inicio
             veio = pagina.locator("section.texto-de-fora:not([hidden]) h3").count() == 1
             if veio:
-                pagina.wait_for_function("performance.getEntriesByType('mark').some(m => m.name === 'compra-parecida:envio')", timeout=60_000)
+                espera_a_marca(pagina, "envio", 60)
             m = marcas(pagina)
             carga = pagina.evaluate("performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd")
             print(f"navegador: {len(portal['pedidos'])} pedidos ao portal {portal['pedidos']}, espera da prova entre eles "
