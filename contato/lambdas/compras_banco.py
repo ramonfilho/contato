@@ -57,7 +57,11 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023", "decreto
    estadual 48779/2024", "lei complementar municipal 192/2015"), artigo ("37",
    "4-A") e palavras, mais incluir_antigas (padrão falso) e limite (1 a 100, padrão 20). Devolve {"artigos": [...]} com a redação vigente e o artigo a conferir (campo aviso), e
-   as outras (substituída, revogada, vetada) só quando incluir_antigas é verdadeiro. Só leitura.
+   as outras (substituída, revogada, vetada) só quando incluir_antigas é verdadeiro. Cada artigo traz também situacao_da_norma, a
+   situação da norma inteira no catálogo (vigente, revogada ou revogada_em_parte, migração 0041). Só leitura.
+   normas.estado recebe só usuario_id e devolve o catálogo das normas guardadas (tabela norma, migração 0041): as contagens de normas e
+   de artigos por esfera e situação, e a lista das normas com nome, artigos, versões, situação, revogada_por e mudou_em. Só leitura.
+   normas.gravar refaz, na mesma transação, a linha do catálogo de cada norma do lote, e devolve também normas_do_catalogo.
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
@@ -199,7 +203,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -316,7 +320,17 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
     except normas_por_artigo.ArquivoInvalido as erro:
         raise EventoInvalido(f"normas.gravar: {erro}") from None
     r = normas_por_artigo.gravar(con, conferidas)
-    return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao}
+    return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao,
+            "normas_do_catalogo": r.normas_do_catalogo}
+
+
+def normas_estado(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"usuario_id"}:
+        raise EventoInvalido("normas.estado recebe só usuario_id")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    with leitura_do_piloto.transacao_so_leitura(con):
+        return normas_por_artigo.estado_do_catalogo(con)
 
 
 def normas_buscar(con: db.Conexao, argumentos: dict) -> dict:
@@ -855,6 +869,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return normas_gravar(con, argumentos)
     if op == "normas.buscar":
         return normas_buscar(con, argumentos)
+    if op == "normas.estado":
+        return normas_estado(con, argumentos)
     if op == "decisoes.gravar":
         return decisoes_gravar(con, argumentos)
     if op == "decisoes.buscar":
