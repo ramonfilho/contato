@@ -32,6 +32,8 @@ def ao_piloto_de(piloto, gravar=None):
             return {"orgaos_novos": 0}
         if op == "compras_do_cliente.gravar":
             return {"novas": 0, "mudadas": 0, "iguais": 0, "de_fora_mudadas": 0}
+        if op == "copia.conferir":  # a conferência de verdade, no banco do piloto de teste (item 0.1.19)
+            return compras_banco.executar(piloto, op, argumentos)
         if gravar:
             gravar()
         return compras_contratos.gravar_lidos(piloto, argumentos["contratos"], argumentos["ligacoes"])
@@ -433,8 +435,9 @@ def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_pil
         pedidos.append(op)
         return ao_piloto_de(piloto)(op, argumentos)
     resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
-    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "orgaos_do_cliente.classificar"]
+    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "copia.conferir", "orgaos_do_cliente.classificar"]
     assert resultado["contratos_novos"] == 1 and resultado["compras"]["compras_lidas"] == 0
+    assert resultado["conferencia"]["contratos"] == {"enviadas": 1, "no_piloto": 1, "faltam": [], "total_que_falta": 0}
     assert total(piloto, "contrato_do_cliente") == 1
 
 
@@ -524,6 +527,22 @@ def test_erro_na_comparacao_nao_derruba_a_copia(captacao, piloto):
         pedir_ao_piloto=ao_piloto_de(piloto))
     assert resultado["comparacao"]["completa"] is False and "recusou" in resultado["comparacao"]["motivo"]
     assert resultado["contratos_novos"] == 1
+
+
+
+def test_o_contrato_que_nao_chegou_ao_piloto_faz_a_rotina_falhar_com_a_chave_dele(captacao, piloto):
+    """Item 0.1.19: a cópia confere no piloto cada contrato que mandou gravar, e a falta vira falha da rodada com a chave."""
+    contrato(captacao, A, "1")
+    contrato(captacao, A, "2", valor=2000.0, objeto="OUTRO OBJETO")
+
+    def ao_piloto(op, argumentos):
+        if op == "copia.conferir":  # a cópia do contrato 2 some do piloto entre a gravação e a conferência
+            with db.escrever(piloto):
+                piloto.execute("DELETE FROM copia_do_contrato_do_cliente WHERE fonte = %s AND chave_origem = '2'", (A,))
+        return ao_piloto_de(piloto)(op, argumentos)
+    with pytest.raises(compras_contratos.CopiaFalhou, match=f"contratos: faltam 1 de 2 contratos no piloto \\({A}/2\\)"):
+        compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
+    assert total(piloto, "contrato_do_cliente") == 2  # a gravação aconteceu, e só a conferência acusou a falta
 
 
 def test_pedido_grande_demais_nao_grava_nada(captacao, monkeypatch):

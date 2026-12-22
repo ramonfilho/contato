@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import compras_da_copia, config, db, nuvem
+from contato import compras_da_copia, conferencia_da_copia, config, db, nuvem
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
@@ -374,7 +374,11 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
 
     Desde 20/12/2026 (item 0.1.14) a mesma rotina traz também as compras dos órgãos da lista, tiradas da lista que a captação
     já lê do Brasil inteiro (contato/compras_da_copia.py), na chave "compras" do resultado. As duas partes são independentes: a
-    que falhar não impede a outra de gravar, e a rotina levanta o erro no fim, para a invocação ficar marcada como falha."""
+    que falhar não impede a outra de gravar, e a rotina levanta o erro no fim, para a invocação ficar marcada como falha.
+
+    Desde 22/12/2026 (item 0.1.19) cada parte, depois de gravar, pede ao piloto a operação copia.conferir com as chaves que mandou
+    (contato/conferencia_da_copia.py). A chave que não está no piloto vira erro da parte, com até 50 chaves no texto, e o resultado
+    traz as contagens em resultado["conferencia"] (a dos contratos) e em resultado["compras"]["conferencia"] (a das compras)."""
     cfg = config.carregar(instancia)
     funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
     if not funcao:
@@ -396,6 +400,12 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
         if tamanho > LIMITE_DO_PEDIDO_BYTES:
             raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
         resultado.update({**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao})
+        if lidos:  # item 0.1.19: todo contrato lido tem de estar no piloto depois da gravação
+            conferencia = ao_piloto(conferencia_da_copia.OP, {"contratos": [[c["fonte"], c["chave_origem"]] for c in lidos]})
+            resultado["conferencia"] = conferencia
+            falta = conferencia_da_copia.faltas(conferencia)
+            if falta:
+                raise CopiaFalhou(falta)
     except Exception as erro:  # noqa: BLE001 - a das compras ainda roda, e o erro sobe no fim
         erros.append(f"contratos: {erro}")
     try:

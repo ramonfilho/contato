@@ -17,6 +17,8 @@ O que acontece:
    número que o órgão deu e a hora de atualização no portal vêm das colunas novas da migração 0030 da captação.
 3- manda as compras e as de órgão de fora à operação compras_do_cliente.gravar do banco do piloto, que grava só o que mudou, sem
    apagar nada, e na mesma noite pede à operação orgaos_do_cliente.classificar para pôr em dúvida o órgão novo que apareceu.
+4- pede à operação copia.conferir do piloto (contato/conferencia_da_copia.py, item 0.1.19) para procurar cada chave mandada, e a
+   chave que não está lá faz a rodada falhar com até 50 chaves no texto.
 Saída: as contagens da rodada. A segunda rodada seguida, sem mudança na captação, grava 0 compras.
 
 A compra que a captação ainda não tem com o número ou com a hora de atualização (as que foram lidas antes da migração 0030) chega
@@ -33,7 +35,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import compras_do_cliente, compras_do_orgao, orgaos_do_cliente
+from contato import compras_do_cliente, compras_do_orgao, conferencia_da_copia, orgaos_do_cliente
 
 OP_DE_LEITURA = "compras.ler_do_cliente"
 OP_DE_GRAVACAO = "compras_do_cliente.gravar"
@@ -135,4 +137,11 @@ def copiar(pedir: Pedir, ao_piloto: Pedir, cnpjs: Sequence[str], ibge: str, *, d
         for campo in ("novas", "mudadas", "iguais", "de_fora_mudadas"):
             soma[campo] += int(r.get(campo) or 0)
     soma["orgaos"] = ao_piloto(OP_DE_CLASSIFICACAO, {"ciclo": ciclo, **({"cidade": cidade} if cidade else {})})
+    if compras or de_fora:  # item 0.1.19: depois da classificação, para o órgão novo entrar em dúvida mesmo quando falta compra
+        conferencia = ao_piloto(conferencia_da_copia.OP, {"compras": [c["chave_origem"] for c in compras],
+                                                          "de_fora": [c["chave_origem"] for c in de_fora]})
+        soma["conferencia"] = conferencia
+        falta = conferencia_da_copia.faltas(conferencia)
+        if falta:
+            raise CopiaDeComprasFalhou(falta)
     return soma
