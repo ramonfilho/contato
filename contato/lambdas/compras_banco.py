@@ -128,6 +128,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
+21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
 20- dado_de_teste.apagar (22/12/2026, migração 0037, Decisão 84): não recebe campo e apaga só o dado com o marcador de teste (usuario.email terminado em
    @teste.invalid, processo.referencia e compra_publicada_do_orgao.chave_origem começando com TESTE-), devolvendo as linhas apagadas por tabela. Recusa, sem apagar,
    o teste ligado a dado real. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
@@ -163,6 +164,7 @@ from contato import (
     compras_contratos,
     config,
     cotacao_dolar,
+    dado_de_teste,
     db,
     decisoes_no_banco,
     documentos_da_compra,
@@ -193,7 +195,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "dado_de_teste.apagar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -880,6 +882,13 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return partes_executar(con, op, argumentos)
     if op.startswith("compra_de_fora."):
         return compra_de_fora_executar(con, op, argumentos)
+    if op == "dado_de_teste.gravar_compra":
+        if not {"chave_origem"} <= set(argumentos) <= {"chave_origem", "objeto"}:
+            raise EventoInvalido("dado_de_teste.gravar_compra recebe chave_origem (comecando com TESTE-) e, se quiser, objeto")
+        try:
+            return dado_de_teste.gravar_compra(con, argumentos["chave_origem"], *([argumentos["objeto"]] if "objeto" in argumentos else []))
+        except dado_de_teste.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "dado_de_teste.apagar":
         _sem_argumentos(op, argumentos)
         try:  # apaga só o que traz o marcador de teste (migração 0037) e conta o que apagou
