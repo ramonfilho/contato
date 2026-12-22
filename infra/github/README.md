@@ -32,8 +32,9 @@ Quem publica na branch principal roda, portanto, código com o usuário dono do 
 migração na publicação. Desde 18/12/2026 o papel chama também as duas funções do banco do piloto de compras e cria o
 endereço da tela do piloto (seção "As funções do piloto de compras", no fim).
 
-O papel não apaga recurso. As duas exceções são a revisão antiga da definição de tarefa do ECS e o objeto da trava
-do estado. Ele também não muda rede (grupo de segurança), configuração de bucket nem de repositório de imagem, e não
+O papel não apaga recurso. As exceções são a revisão antiga da definição de tarefa do ECS, o objeto da trava do
+estado e, desde 21/12/2026, o relógio `carga-mapa-*` (regra `ApagaRelogio`, `scheduler:DeleteSchedule`), que a trava
+da publicação deixa apagar quando o endereço está declarado em `carga_mapa/terraform/apagamentos_declarados.toml`. Ele também não muda rede (grupo de segurança), configuração de bucket nem de repositório de imagem, e não
 alcança o banco por fora da função da migração, o próprio papel, o provedor OIDC nem o estado desta pasta. Uma mudança dessas no
 `carga_mapa/terraform` falha no apply do GitHub com acesso negado, e sai do Mac, com login.
 

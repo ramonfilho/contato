@@ -550,5 +550,5 @@ def test_os_alarmes_de_erro_voltam_ao_normal_em_1_hora_e_as_quatro_funcoes_sem_a
     for funcao in ("local.nome_lote_modelo", "local.nome_migracao", "var.funcao_banco", "var.funcao_porta"):
         assert f"funcao = {funcao}," in funcoes
     # O nome de todo alarme começa pelo prefixo, que é o que a política do tópico e o papel da publicação aceitam.
-    assert funcoes.count('alarme = "${local.nome_') == 2 and funcoes.count('alarme = "${var.prefixo}-') == 2
+    assert funcoes.count('alarme = "${local.nome_') == 3 and funcoes.count('alarme = "${var.prefixo}-') == 2
     assert re.search(r'variable "funcao_porta" \{[^}]*default\s*=\s*"contato-venda-porta"', VARIAVEIS, re.DOTALL)

@@ -306,7 +306,7 @@ resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
 # sem erro, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
 # porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
 #
-# As quatro funções: a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
+# As funções (quatro até 21/12/2026, e a cópia noturna das compras é a quinta): a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
 # da venda (var.funcao_banco, chamada todo dia às 06:50 pelo batimento e por todos os leitores) e a da porta
 # (var.funcao_porta) nascem fora dela, e por isso entram pelo nome.
 
@@ -316,6 +316,8 @@ locals {
     migracao    = { funcao = local.nome_migracao, alarme = "${local.nome_migracao}-com-erro" }
     banco       = { funcao = var.funcao_banco, alarme = "${var.prefixo}-${var.funcao_banco}-com-erro" }
     porta       = { funcao = var.funcao_porta, alarme = "${var.prefixo}-${var.funcao_porta}-com-erro" }
+    # a cópia noturna das compras (21/12/2026): repete uma vez, e a primeira falha já avisa por e-mail
+    compras_copia = { funcao = local.nome_compras_copia, alarme = "${local.nome_compras_copia}-com-erro" }
   }
 }
 

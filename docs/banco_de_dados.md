@@ -433,6 +433,8 @@ As compras do PNCP lidas de 16/11 a 10/12/2026 ficam aqui, com a etapa `compra`.
 | `aditivos` | INTEGER | Quantos termos a fonte listou para o contrato (aditivo, apostilamento e rescisão) | `1` | número inteiro de zero para cima, ou vazio no contrato nunca relido |
 | `rescindido` | INTEGER | Se a fonte lista um termo de rescisão do contrato | `0` | `0` (não) ou `1` (sim), ou vazio no contrato nunca relido |
 | `rescindido_em` | TEXT | A data da rescisão do contrato, escrita pela ligação dos termos (`termo_do_contrato`) | `2026-09-15` | data, ou vazio no contrato sem termo de rescisão com data |
+| `numero_da_compra` | TEXT | O número da compra no órgão, como o portal escreve (migração 0030, 20/12/2026). O piloto de compras usa na busca por número | `90015/2026` | texto, ou vazio na linha que não é compra ou lida antes da migração |
+| `atualizada_no_portal_em` | TEXT | A hora da última atualização da compra no portal (migração 0030). O piloto de compras usa para reler os documentos só da compra que mudou | `2026-12-09T09:10:00-03:00` | data e hora, ou vazio na linha que não é compra ou lida antes da migração |
 | `ano_do_exercicio` | INTEGER | O ano do exercício em que a fonte entregou o contrato (migração 0025). Só a fonte que entrega por ano preenche | `2026` | ano entre 2000 e 2100, ou vazio na fonte que não traz |
 | `chave_do_orgao_na_fonte` | TEXT | A chave que a fonte dá ao órgão no cadastro dela (migração 0025). No arquivo do Tribunal de Contas de Minas é o `numero_sequencial_do_orgao` | `4321` | texto não vazio, ou vazio na fonte que não traz |
 | `natureza_do_objeto` | TEXT | A natureza do objeto nas palavras da fonte (migração 0025) | `2 - COMPRAS E SERVIÇOS` | texto, ou vazio na fonte que não traz |

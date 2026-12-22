@@ -124,7 +124,7 @@ def test_a_linha_do_contrato_leva_orgao_fornecedor_valor_vigencia_link_e_a_compr
     assert (linha["tipo"], linha["plataforma"]) == ("Contrato (termo inicial)", "Sistema de Contratos Exemplo")
     # a lista de contratos não traz modalidade, base legal, situação nem endereço de documento
     vazias = ("modalidade", "modalidade_nome", "modo_disputa", "amparo_legal", "registro_preco", "permite_adesao",
-              "situacao", "abre_em", "encerra_em", "link_origem", "documento_url")
+              "situacao", "abre_em", "encerra_em", "link_origem", "documento_url", "numero_da_compra", "atualizada_no_portal_em")
     assert all(linha[coluna] is None for coluna in vazias) and linha["cancelada"] == 0
 
 

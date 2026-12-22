@@ -118,8 +118,8 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
     # A faixa gratuita do CloudWatch cobre 10 alarmes, e até 13/12/2026 a pasta tinha exatamente 10. Nesse dia entrou
     # o bloco funcao_com_erro, que cria 4 alarmes de uma vez (lote do modelo, migração, banco da venda e porta): são
-    # 14 alarmes, 4 acima da faixa gratuita, a US$ 0,10 por alarme por mês. Alarme novo além destes muda esta conta.
+    # 14 alarmes, 4 acima da faixa gratuita, a US$ 0,10 por alarme por mês. Alarme novo além destes muda esta conta. Em 21/12/2026 entrou o da cópia noturna das compras (15 alarmes, 5 acima da faixa gratuita).
     assert len(achados) == 11 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 14
+    assert len(achados) - 1 + funcoes.count("funcao = ") == 15

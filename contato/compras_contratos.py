@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import config, db, nuvem
+from contato import compras_da_copia, config, db, nuvem
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
@@ -370,7 +370,11 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
     """A rotina do relógio diário do piloto (23:50 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
     comparação entre fontes dos contratos do cliente (comparar_antes, com limite de tempo), depois lê o que a captação
     tem e manda para a função do banco do piloto gravar. O resultado traz a chave "comparacao", que diz se ela ficou
-    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração."""
+    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração.
+
+    Desde 20/12/2026 (item 0.1.14) a mesma rotina traz também as compras dos órgãos da lista, tiradas da lista que a captação
+    já lê do Brasil inteiro (contato/compras_da_copia.py), na chave "compras" do resultado. As duas partes são independentes: a
+    que falhar não impede a outra de gravar, e a rotina levanta o erro no fim, para a invocação ficar marcada como falha."""
     cfg = config.carregar(instancia)
     funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
     if not funcao:
@@ -382,13 +386,27 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
     if not cnpjs:
         raise CopiaFalhou("o banco do piloto nao tem nenhum orgao incluido em orgao_do_cliente")
     cliente = {**cliente, "cnpjs": cnpjs}
-    comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
-    lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
-    lidos, ligacoes = enxugar(lidos, ligacoes)
-    tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
-    if tamanho > LIMITE_DO_PEDIDO_BYTES:
-        raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
-    return {**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao}
+    resultado: dict[str, Any] = {}
+    erros: list[str] = []
+    try:
+        comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
+        lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
+        lidos, ligacoes = enxugar(lidos, ligacoes)
+        tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
+        if tamanho > LIMITE_DO_PEDIDO_BYTES:
+            raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
+        resultado.update({**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao})
+    except Exception as erro:  # noqa: BLE001 - a das compras ainda roda, e o erro sobe no fim
+        erros.append(f"contratos: {erro}")
+    try:
+        resultado["compras"] = compras_da_copia.copiar(
+            pedir_a_captacao, ao_piloto, cnpjs, cliente["ibge"], desde=(cfg.dados.get("leitor") or {}).get("compras_desde"),
+            cidade=(cfg.dados.get("cliente") or {}).get("nome"), relogio=relogio)
+    except Exception as erro:  # noqa: BLE001 - os contratos já gravaram, e o erro sobe no fim
+        erros.append(f"compras: {erro}")
+    if erros:
+        raise CopiaFalhou(" | ".join(erros))
+    return resultado
 
 
 def _pedir_a(funcao: str) -> Pedir:

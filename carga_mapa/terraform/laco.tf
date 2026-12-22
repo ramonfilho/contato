@@ -156,8 +156,13 @@ resource "aws_lambda_function" "reserva" {
     variables = {
       CARGA_BALDE           = aws_s3_bucket.dados.bucket
       CARGA_BARRAMENTO      = aws_cloudwatch_event_bus.captacao.name
-      CARGA_MODALIDADES     = var.modalidades_pncp
+      CARGA_MODALIDADES     = var.modalidades_reserva
       CARGA_PAGINAS_MAX_DIA = "250"
+      # A reserva grava na tabela publicacao o que lê pela rota atualizacao (20/12/2026), para a hora de atualização da
+      # compra antiga chegar à cópia do piloto de compras. A mesma Lambda banco e a mesma permissão do laço.
+      CARGA_FUNCAO_BANCO     = var.funcao_banco
+      CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
+      CARGA_GRAVA_MARCA      = var.grava_marca ? "1" : "0"
     }
   }
 
@@ -265,6 +270,36 @@ resource "aws_scheduler_schedule" "reserva" {
     arn      = aws_lambda_function.reserva[0].arn
     role_arn = aws_iam_role.relogio[0].arn
     input    = "{}"
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.relogio]
+}
+
+# ---------- a reserva da noite: o dia de hoje, para a compra atualizada chegar antes da cópia das 23:50 ----------
+# Sem o leitor próprio de compras do portal, a compra atualizada só chegaria ao piloto depois da reserva da manhã seguinte
+# (cerca de 48 horas). Estas 4 chamadas (16:20, 18:20, 20:20 e 22:20, var.horarios_reserva_da_noite) levam {"hoje": true}:
+# leem a lista de hoje até onde ela está e guardam o cursor sem fechar o dia, e a chamada da manhã continua dali e fecha.
+# A atualização das 22:30 de um dia chega à cópia das 23:50 do dia seguinte, cerca de 26 horas, como era com o leitor.
+resource "aws_scheduler_schedule" "reserva_da_noite" {
+  count                        = local.com_laco ? 1 : 0
+  name                         = "${local.nome_reserva}-noite"
+  description                  = "Chama a reserva do PNCP a noite para o dia de hoje, antes da copia das 23:50"
+  schedule_expression          = var.horarios_reserva_da_noite
+  schedule_expression_timezone = "America/Sao_Paulo"
+  state                        = var.laco_ligado ? "ENABLED" : "DISABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.reserva[0].arn
+    role_arn = aws_iam_role.relogio[0].arn
+    input    = jsonencode({ hoje = true })
 
     retry_policy {
       maximum_retry_attempts = 0
