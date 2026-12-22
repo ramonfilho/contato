@@ -7,7 +7,8 @@
 #
 # O nome da função é fixo. A permissão da publicação (infra/github, regra EnderecoDaTelaDoPiloto) só cria o endereço para
 # carga-mapa-compras-tela. A função fica FORA da rede privada: dentro dela não haveria saída para a API da Lambda, e a tela
-# precisa chamar a função do banco. Ela chama só a carga-mapa-compras-banco (a regra do papel abaixo), nunca abre o banco.
+# precisa chamar a função do banco. Ela chama só a carga-mapa-compras-banco (a regra do papel abaixo), nunca abre o banco. Desde
+# 22/12/2026 ela chama também o modelo de vetores do Bedrock, só na operação direta da busca por sentido.
 #
 # O endereço abre sem login da AWS. Quem protege é o cabeçalho x-repasse-bring: o site o acrescenta ao repassar, a tela
 # compara com CONTATO_TELA_REPASSE e responde 403 a quem não o traz. O Terraform não lê parâmetro do SSM e nenhum segredo
@@ -16,6 +17,9 @@
 locals {
   nome_compras_tela          = "${var.prefixo}-compras-tela"
   nome_compras_banco_da_tela = "${var.prefixo}-compras-banco"
+  # O modelo de vetores da busca por sentido (contato/vetor_de_sentido.py, MODELO), o mesmo nas duas funções que o chamam: a tela, para o
+  # pedido, e a cópia noturna (compras_copia.tf), para as compras. Modelo de base da Amazon: o ARN não tem conta.
+  arn_modelo_de_sentido = "arn:aws:bedrock:${var.regiao}::foundation-model/amazon.titan-embed-text-v2:0"
 }
 
 variable "pacote_tela_zip" {
@@ -55,6 +59,13 @@ data "aws_iam_policy_document" "compras_tela" {
     sid       = "ChamaSoAFuncaoDoBancoDoPiloto"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}"]
+  }
+  # A busca por sentido (item 0.1.4, Decisão 91 de 22/12/2026): a operação direta base_de_leitura.buscar (contato/tela_do_piloto.py), que
+  # só a API da Lambda alcança, com a permissão do IAM, calcula o vetor do pedido antes de chamar o banco. Só o InvokeModel e só esse modelo.
+  statement {
+    sid       = "VetorDeSentidoDoPedido"
+    actions   = ["bedrock:InvokeModel"]
+    resources = [local.arn_modelo_de_sentido]
   }
 }
 

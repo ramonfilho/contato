@@ -183,6 +183,7 @@ from contato import (
     processo_da_compra,
     secretaria_do_plano,
     trava_do_leitor,
+    vetor_de_sentido,
 )
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
@@ -199,7 +200,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -650,12 +651,28 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 
 
 def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
-    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - {"usuario_id", "tipo", "objeto", "limite"}:
-        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite")
+    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - {"usuario_id", "tipo", "objeto", "limite", "vetor_do_pedido"}:
+        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite e vetor_do_pedido (base64)")
     try:
         return base_de_leitura.buscar(con, _inteiro(argumentos, "usuario_id", 1), tipo=argumentos["tipo"], objeto=argumentos["objeto"],
-                                      limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS))
+                                      limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS),
+                                      vetor_do_pedido=argumentos.get("vetor_do_pedido"))
     except base_de_leitura.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def vetor_de_sentido_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """Os vetores de sentido das compras (migração 0038). Esta função fica na rede privada, sem internet, e por isso só lê e grava: quem
+    calcula o vetor pelo Titan V2 é a cópia noturna, fora da rede privada (contato/vetor_de_sentido.py, preencher)."""
+    try:
+        if op == "vetor_de_sentido.pendentes":
+            if set(argumentos) - {"limite", "depois_de"}:
+                raise EventoInvalido("vetor_de_sentido.pendentes recebe, se quiser, limite e depois_de")
+            return vetor_de_sentido.pendentes(con, argumentos.get("limite", vetor_de_sentido.COMPRAS_POR_PAGINA), argumentos.get("depois_de"))
+        if set(argumentos) != {"modelo", "dimensoes", "vetores"}:
+            raise EventoInvalido("vetor_de_sentido.gravar recebe so modelo, dimensoes e vetores")
+        return vetor_de_sentido.gravar(con, argumentos["modelo"], argumentos["dimensoes"], argumentos["vetores"])
+    except vetor_de_sentido.VetorInvalido as erro:
         raise EventoInvalido(str(erro)) from None
 
 
@@ -908,6 +925,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op.startswith("vetor_de_sentido."):
+        return vetor_de_sentido_executar(con, op, argumentos)
     if op == "processo.listar":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("processo.listar recebe so usuario_id")
