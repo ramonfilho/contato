@@ -257,6 +257,58 @@ def test_a_segunda_noite_nao_repete_o_registro_do_orgao_de_fora(captacao, piloto
     assert copiar(captacao, piloto)["de_fora_mudadas"] == 0
 
 
+
+# ---------- item 0.1.19: a comparação de contagem depois da cópia ----------
+
+def test_a_compra_que_nao_chegou_ao_piloto_faz_a_rodada_falhar_com_a_chave_dela(captacao, piloto):
+    itens = itens_do_portal()
+    de_outro = json.loads(json.dumps(itens[0]))
+    de_outro["orgaoEntidade"] = {"cnpj": OUTRO, "razaoSocial": "FUNDO MUNICIPAL DE TESTE", "esferaId": "M", "poderId": "E"}
+    de_outro["numeroControlePNCP"] = f"{OUTRO}-1-000001/2026"
+    guardar_na_captacao(captacao, [*itens, de_outro])
+    r = copiar(captacao, piloto)
+    assert r["conferencia"]["compras"] == {"enviadas": 50, "no_piloto": 50, "faltam": [], "total_que_falta": 0}
+    assert r["conferencia"]["de_fora"] == {"enviadas": 1, "no_piloto": 1, "faltam": [], "total_que_falta": 0}
+    apagada = sorted(compras_do_piloto(piloto))[7]
+
+    def ao_piloto(op, argumentos):
+        if op == "copia.conferir":  # a compra some do piloto entre a gravação e a conferência
+            with db.escrever(piloto):
+                piloto.execute("DELETE FROM compra_publicada_do_orgao WHERE chave_origem = %s", (apagada,))
+        return compras_banco.executar(piloto, op, argumentos)
+    cnpjs = orgaos_do_cliente.listar(piloto)["cnpjs"]
+    with pytest.raises(compras_da_copia.CopiaDeComprasFalhou, match=f"faltam 1 de 50 compras no piloto \\({apagada}\\)"):
+        compras_da_copia.copiar(da_captacao(captacao), ao_piloto, cnpjs, IBGE, hoje=CICLO)
+
+
+def test_a_rotina_da_noite_levanta_a_falta_da_compra_e_os_contratos_seguem(captacao, piloto, monkeypatch):
+    guardar_na_captacao(captacao, itens_do_portal())
+
+    def ao_piloto(op, argumentos):
+        if op == "contratos_do_cliente.gravar":
+            return {"contratos_lidos": 0}
+        if op == "copia.conferir":
+            return {"compras": {"enviadas": 50, "no_piloto": 49, "faltam": ["x-1-000009/2026"], "total_que_falta": 1}}
+        return compras_banco.executar(piloto, op, argumentos)
+    monkeypatch.setattr(compras_contratos, "comparar_antes", lambda *a, **k: {"completa": True, "comparadas": 0})
+    with pytest.raises(compras_contratos.CopiaFalhou, match="compras: faltam 1 de 50 compras no piloto \\(x-1-000009/2026\\)"):
+        compras_contratos.rotina("compras", pedir=da_captacao(captacao), pedir_ao_piloto=ao_piloto, par=("a", "b"))
+
+
+def test_a_conferencia_so_le_e_recusa_pedido_fora_do_formato(piloto):
+    for pedido in ({}, {"outra": []}, {"compras": "x"}, {"compras": [1]}, {"de_fora": [""]}, {"contratos": [["a"]]},
+                   {"contratos": [["a", 1]]}, {"compras": ["a"] * 20_001}):
+        with pytest.raises(EventoInvalido):
+            compras_banco.executar(piloto, "copia.conferir", pedido)
+    assert compras_banco.executar(piloto, "copia.conferir", {"compras": [], "de_fora": ["nao-existe"]}) == {
+        "compras": {"enviadas": 0, "no_piloto": 0, "faltam": [], "total_que_falta": 0},
+        "de_fora": {"enviadas": 1, "no_piloto": 0, "faltam": ["nao-existe"], "total_que_falta": 1}}
+    assert "copia.conferir" in compras_banco.OPERACOES
+    fonte = Path(compras_banco.__file__).read_text()  # a operação roda numa transação só de leitura
+    trecho = fonte[fonte.index("if op == conferencia_da_copia.OP:"):]
+    assert "transacao_so_leitura" in trecho[:400]
+
+
 # ---------- a leitura na captação ----------
 
 def test_a_leitura_so_traz_compra_do_pncp_e_nao_traz_contrato_nem_ata(captacao):
@@ -346,7 +398,9 @@ def test_a_rotina_da_noite_copia_as_compras_e_o_resultado_traz_a_chave_compras(c
     monkeypatch.setattr(compras_contratos, "comparar_antes", lambda *a, **k: {"completa": True, "comparadas": 0})
     resultado = compras_contratos.rotina("compras", pedir=da_captacao(captacao), pedir_ao_piloto=ao_piloto, par=("a", "b"))
     assert resultado["compras"]["novas"] == 50 and resultado["compras"]["compras_lidas"] == 50
-    assert chamadas == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "compras_do_cliente.gravar", "orgaos_do_cliente.classificar"]
+    assert chamadas == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "compras_do_cliente.gravar", "orgaos_do_cliente.classificar",
+                        "copia.conferir"]
+    assert resultado["compras"]["conferencia"]["compras"]["no_piloto"] == resultado["compras"]["conferencia"]["compras"]["enviadas"] == 50
     assert len(compras_do_piloto(piloto)) == 50
 
 
