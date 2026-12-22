@@ -1,16 +1,17 @@
-"""A busca por sentido da base de leitura do redator (contato/vetor_de_sentido.py, migração 0038, Decisão 91 de 22/12/2026).
+"""A busca por sentido da base de leitura do redator (contato/vetor_de_sentido.py, migração 0038, Decisões 91 e 118 de 22/12/2026).
 
-O que se prova aqui, sem chamar o Bedrock (o modelo é sempre um falso que devolve vetores fixos):
+O que se prova aqui, sem chamar a nuvem (o modelo é sempre um falso que devolve vetores fixos):
 - a chamada leve ao Bedrock assina igual ao botocore (a referência foi tirada do botocore do AWS CLI com chave falsa) e cai no boto3
-  quando a assinatura ou a permissão é recusada;
-- o vetor vai e volta em base64 com 1.024 números, norma 1, e o vetor fora do formato é recusado;
-- a cópia noturna calcula só o que falta, página por página, pula a compra que falha e para no tempo máximo;
+  quando a assinatura ou a permissão é recusada (a peça de nuvem.py continua, mesmo sem o Titan na busca);
+- o vetor vai e volta em base64 com 768 números, norma 1, e o vetor fora do formato é recusado;
+- a chamada à função do modelo aberto manda o tipo e os textos limpos, e a resposta fora do contrato é recusada;
+- a cópia noturna calcula só o que falta, página por página, em lotes, pula a compra que falha, para no tempo máximo e no limite;
 - a função do banco lista as compras sem vetor, grava, e deixa de fora o vetor de objeto que mudou;
 - a base de leitura, com o vetor do pedido, dá a semelhança de sentido a cada compra. Sem limiar calibrado o sinal e a ordem continuam
   pelas palavras, e com limiar a compra entra pelo sentido e a ordem passa a ser a do sentido;
 - a tela calcula o vetor do pedido na operação direta, que o endereço público nunca alcança, e cai na busca por palavras se o modelo
   falhar;
-- o Terraform dá às duas funções só o InvokeModel do Titan V2.
+- o Terraform dá às duas funções só a chamada à função do modelo, e nenhuma ação do Bedrock.
 """
 from __future__ import annotations
 
@@ -29,10 +30,11 @@ from tests.test_base_de_leitura import MUNICIPIO, TR, _compra_com_partes, _parte
 from tests.test_tela_velocidade import _Resposta, _com_resposta, na_lambda  # noqa: F401
 
 TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
+TITAN = "amazon.titan-embed-text-v2:0"  # só para a peça do Bedrock em nuvem.py, que a busca deixou de usar (Decisão 118)
 
 
 def _unitario(*posicoes: tuple[int, float]) -> list[float]:
-    """Um vetor de 1.024 números com valor só nas posições dadas, levado a norma 1."""
+    """Um vetor de 768 números com valor só nas posições dadas, levado a norma 1."""
     v = [0.0] * vs.DIMENSOES
     for i, x in posicoes:
         v[i] = x
@@ -40,27 +42,29 @@ def _unitario(*posicoes: tuple[int, float]) -> list[float]:
     return [x / norma for x in v]
 
 
-class _Titan:
-    """O modelo falso: cada texto tem um vetor fixo por palavra-chave, e conta 7 tokens por chamada."""
-    def __init__(self, mapa: dict[str, list[float]], falha_em: str | None = None):
-        self.mapa, self.falha_em, self.pedidos = mapa, falha_em, []
+class _Modelo:
+    """A função do modelo falsa: cada texto tem um vetor fixo por palavra-chave, e cada chamada diz que levou 50 ms."""
+    def __init__(self, mapa: dict[str, list[float]], falha_em: str | None = None, limite_na: int | None = None):
+        self.mapa, self.falha_em, self.limite_na, self.pedidos = mapa, falha_em, limite_na, []
 
-    def __call__(self, modelo, pedido):
-        self.pedidos.append((modelo, pedido))
-        texto = pedido["inputText"]
-        if self.falha_em and self.falha_em in texto:
+    def __call__(self, funcao, evento):
+        self.pedidos.append((funcao, evento))
+        if self.limite_na is not None and len(self.pedidos) >= self.limite_na:
+            raise nuvem.LimiteDoModelo("HTTP 429")
+        if self.falha_em and any(self.falha_em in t for t in evento["textos"]):
             raise nuvem.NuvemErro("modelo recusou")
-        for chave, vetor in self.mapa.items():
-            if chave in texto:
-                return {"embedding": vetor, "inputTextTokenCount": 7}
-        return {"embedding": _unitario((1023, 1.0)), "inputTextTokenCount": 7}
+        saida = []
+        for texto in evento["textos"]:
+            vetor = next((v for chave, v in self.mapa.items() if chave in texto), _unitario((vs.DIMENSOES - 1, 1.0)))
+            saida.append(vs.para_base64(vetor))
+        return {"ok": True, "modelo": vs.MODELO, "dimensoes": vs.DIMENSOES, "vetores": saida, "ms": 50.0}
 
 
 # ------------------------------------------------------------------------------------------------------- a chamada ao Bedrock
 
 def test_a_assinatura_do_bedrock_e_a_mesma_do_botocore():
     # referência: botocore do AWS CLI 2.39.4, SigV4Auth("bedrock", "us-east-1"), chave falsa, POST do InvokeModel do Titan V2
-    caminho, assinado = nuvem.caminho_do_modelo("amazon.titan-embed-text-v2:0")
+    caminho, assinado = nuvem.caminho_do_modelo(TITAN)
     assert caminho == "/model/amazon.titan-embed-text-v2%3A0/invoke" and assinado == "/model/amazon.titan-embed-text-v2%253A0/invoke"
     cab = nuvem._assinar("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "tok", "us-east-1",
                          "bedrock-runtime.us-east-1.amazonaws.com", assinado, b'{"inputText": "x"}',
@@ -75,7 +79,7 @@ def test_dentro_da_lambda_o_modelo_e_chamado_sem_o_boto3(na_lambda, monkeypatch)
     monkeypatch.setattr(nuvem, "_modelo_leve_desligado", False)
     con_falsa = _com_resposta(monkeypatch, _Resposta(200, json.dumps({"embedding": [0.1], "inputTextTokenCount": 3}).encode()))
     monkeypatch.setattr(nuvem, "cliente", lambda *a, **k: pytest.fail("o boto3 não pode ser iniciado"))
-    assert nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"}) == {"embedding": [0.1], "inputTextTokenCount": 3}
+    assert nuvem.invocar_modelo(TITAN, {"inputText": "x"}) == {"embedding": [0.1], "inputTextTokenCount": 3}
     metodo, caminho, corpo, cab = con_falsa.pedidos[0]
     assert (metodo, caminho) == ("POST", "/model/amazon.titan-embed-text-v2%3A0/invoke")
     assert json.loads(corpo) == {"inputText": "x"} and cab["content-type"] == "application/json"
@@ -97,13 +101,13 @@ def test_recusa_da_assinatura_cai_no_boto3_e_recusa_do_pedido_vira_erro(na_lambd
 
     _com_resposta(monkeypatch, _Resposta(403, b'{"message": "assinatura"}'))
     monkeypatch.setattr(nuvem, "cliente", lambda *a, **k: Runtime())
-    assert nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"})["inputTextTokenCount"] == 1
-    assert chamadas[0]["modelId"] == vs.MODELO and nuvem._modelo_leve_desligado is True
+    assert nuvem.invocar_modelo(TITAN, {"inputText": "x"})["inputTextTokenCount"] == 1
+    assert chamadas[0]["modelId"] == TITAN and nuvem._modelo_leve_desligado is True
     assert nuvem._leve_desligado is False  # a chamada leve da Lambda continua ligada
     monkeypatch.setattr(nuvem, "_modelo_leve_desligado", False)
     _com_resposta(monkeypatch, _Resposta(400, b'{"message": "texto grande demais"}'))
     with pytest.raises(nuvem.NuvemErro, match="HTTP 400"):
-        nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"})
+        nuvem.invocar_modelo(TITAN, {"inputText": "x"})
     assert len(chamadas) == 1  # o pedido recusado por conteúdo não é repetido pelo boto3
 
 
@@ -114,13 +118,13 @@ def test_o_vetor_vai_e_volta_em_base64_com_norma_1():
     cru[0], cru[1] = 3.0, 4.0
     volta = vs.de_base64(vs.para_base64(cru))
     assert len(volta) == vs.DIMENSOES and volta[0] == pytest.approx(0.6) and volta[1] == pytest.approx(0.8)
-    assert len(base64.b64decode(vs.para_base64(cru))) == 4096
+    assert len(base64.b64decode(vs.para_base64(cru))) == 3072
     assert vs.cosseno(volta, volta) == pytest.approx(1.0, abs=1e-6)
     assert vs.cosseno(vs.de_base64(vs.para_base64(_unitario((0, 1.0)))), vs.de_base64(vs.para_base64(_unitario((1, 1.0))))) == 0
 
 
 @pytest.mark.parametrize("ruim", [None, 3, "nao e base64!", base64.b64encode(b"\0" * 400).decode(),
-                                  base64.b64encode(b"\0" * 4096).decode(), "A" * 9000])
+                                  base64.b64encode(b"\0" * 3072).decode(), base64.b64encode(b"\0" * 4096).decode(), "A" * 9000])
 def test_vetor_fora_do_formato_e_recusado(ruim):
     with pytest.raises(vs.VetorInvalido):
         vs.de_base64(ruim)
@@ -133,23 +137,44 @@ def test_numero_que_nao_e_finito_e_recusado():
         vs.empacotar(v)
 
 
-def test_calcular_manda_o_texto_limpo_ao_titan_com_1024_numeros_e_conta_o_custo():
-    titan = _Titan({"frigobar": _unitario((0, 1.0))})
-    r = vs.calcular(["  frigobar   para   a sede  ", "outra coisa"], invocar=titan)
-    assert [p for _, p in titan.pedidos] == [{"inputText": "frigobar para a sede", "dimensions": 1024, "normalize": True},
-                                             {"inputText": "outra coisa", "dimensions": 1024, "normalize": True}]
-    assert all(m == "amazon.titan-embed-text-v2:0" for m, _ in titan.pedidos)
-    assert r["tokens"] == 14 and r["custo_usd"] == pytest.approx(14 * 0.02 / 1e6) and len(r["vetores"]) == 2
-    assert vs.de_base64(r["vetores"][0])[0] == pytest.approx(1.0)
+def test_calcular_manda_o_tipo_e_o_texto_limpo_a_funcao_do_modelo_e_estima_o_custo(monkeypatch):
+    monkeypatch.delenv(vs.VARIAVEL_DA_FUNCAO, raising=False)
+    modelo = _Modelo({"frigobar": _unitario((0, 1.0))})
+    r = vs.calcular(["  frigobar   para   a sede  ", "outra coisa"], invocar=modelo)
+    assert modelo.pedidos == [("carga-mapa-compras-sentido", {"op": "vetores", "tipo": "query",
+                                                             "textos": ["frigobar para a sede", "outra coisa"]})]
+    assert r["custo_usd"] == pytest.approx(0.05 * 2.0 * 0.0000133334 + 0.0000002, abs=1e-9) and r["ms_do_modelo"] == 50.0
+    assert len(r["vetores"]) == 2 and vs.de_base64(r["vetores"][0])[0] == pytest.approx(1.0) and r["tipo"] == "query"
+    vs.calcular(["cafe"], invocar=modelo, tipo=vs.TIPO_COMPRA)
+    assert modelo.pedidos[-1][1]["tipo"] == "passage"
+    monkeypatch.setenv(vs.VARIAVEL_DA_FUNCAO, "outra-funcao")
+    vs.calcular(["cafe"], invocar=modelo)
+    assert modelo.pedidos[-1][0] == "outra-funcao"
     longo = vs.texto_do_vetor("a " * 9000)
     assert len(longo) == vs.TAMANHO_MAXIMO_DO_TEXTO
     for ruim in ([], ["   "], ["x"] * (vs.TEXTOS_POR_CHAMADA + 1), "texto"):
         with pytest.raises(vs.VetorInvalido):
-            vs.calcular(ruim, invocar=titan)
+            vs.calcular(ruim, invocar=modelo)
+    with pytest.raises(vs.VetorInvalido, match="tipo"):
+        vs.calcular(["cafe"], invocar=modelo, tipo="documento")
 
 
-def test_preencher_vai_de_pagina_em_pagina_pula_a_compra_que_falha_e_para_no_tempo(monkeypatch):
+@pytest.mark.parametrize("resposta", [
+    {"ok": False, "erro": "textos e uma lista"},
+    {"ok": True, "modelo": "amazon.titan-embed-text-v2:0", "dimensoes": 768, "vetores": ["x"], "ms": 1},
+    {"ok": True, "modelo": "intfloat/multilingual-e5-base", "dimensoes": 1024, "vetores": ["x"], "ms": 1},
+    {"ok": True, "modelo": "intfloat/multilingual-e5-base", "dimensoes": 768, "vetores": [], "ms": 1},
+    {"ok": True, "modelo": "intfloat/multilingual-e5-base", "dimensoes": 768, "vetores": ["nao e base64!"], "ms": 1},
+    None,
+])
+def test_a_resposta_fora_do_contrato_da_funcao_do_modelo_e_recusada(resposta):
+    with pytest.raises(vs.VetorInvalido):
+        vs.calcular_um("cafe", invocar=lambda funcao, evento: resposta)
+
+
+def test_preencher_vai_de_pagina_em_pagina_em_lotes_pula_a_compra_que_falha_e_para_no_tempo(monkeypatch):
     monkeypatch.setattr(vs, "COMPRAS_POR_PAGINA", 2)
+    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 2)
     compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(5)]
     gravados, paginas = [], []
 
@@ -159,18 +184,39 @@ def test_preencher_vai_de_pagina_em_pagina_pula_a_compra_que_falha_e_para_no_tem
             depois = argumentos.get("depois_de", "")
             resto = [c for c in compras if c["chave_compra"] > depois and c["chave_compra"] not in gravados]
             return {"compras": resto[:argumentos["limite"]], "faltam": len([c for c in compras if c["chave_compra"] not in gravados])}
-        assert op == vs.OP_GRAVAR and argumentos["modelo"] == vs.MODELO and argumentos["dimensoes"] == 1024
+        assert op == vs.OP_GRAVAR and argumentos["modelo"] == vs.MODELO and argumentos["dimensoes"] == 768
         gravados.extend(v["chave_compra"] for v in argumentos["vetores"])
         return {"gravados": len(argumentos["vetores"])}
 
-    r = vs.preencher(pedir, invocar=_Titan({}, falha_em="objeto 2"))
+    modelo = _Modelo({}, falha_em="objeto 2")
+    r = vs.preencher(pedir, invocar=modelo)
     assert gravados == ["c0", "c1", "c3", "c4"] and r["gravados"] == 4 and r["falhas"] == 1 and "c2" in r["falhas_exemplos"][0]
-    assert r["faltavam"] == 5 and r["faltam"] == 1 and r["parou_pelo_tempo"] is False and r["tokens"] == 28
+    assert r["faltavam"] == 5 and r["faltam"] == 1 and r["parou_pelo_tempo"] is False and r["modelo"] == vs.MODELO
+    assert all(e["tipo"] == "passage" for _, e in modelo.pedidos)  # o objeto da compra vai sempre como passage
+    # o lote c0 e c1 numa chamada; o c2 e c3 falha junto e cada um vai sozinho; o c4 numa chamada
+    assert [e["textos"] for _, e in modelo.pedidos] == [["objeto 0", "objeto 1"], ["objeto 2", "objeto 3"], ["objeto 2"], ["objeto 3"],
+                                                       ["objeto 4"]]
+    assert r["custo_usd"] == pytest.approx(3 * vs.custo_em_dolar(50), abs=1e-9)
     assert [p.get("depois_de") for p in paginas] == [None, "c1", "c3"]  # a página seguinte começa depois da última lida, mesmo a que falhou
-    relogio = iter([0.0, 0.0, 999.0, 999.0, 999.0])  # início, c0 dentro do tempo, c1 já fora
+    relogio = iter([0.0, 0.0, 999.0, 999.0, 999.0, 999.0])  # início, o primeiro lote dentro do tempo, o segundo já fora
     gravados.clear()
-    r = vs.preencher(pedir, invocar=_Titan({}), relogio=lambda: next(relogio), tempo_maximo_s=10)
-    assert r["parou_pelo_tempo"] is True and gravados == ["c0"]
+    r = vs.preencher(pedir, invocar=_Modelo({}), relogio=lambda: next(relogio), tempo_maximo_s=10)
+    assert r["parou_pelo_tempo"] is True and gravados == ["c0", "c1"]
+
+
+def test_preencher_para_no_primeiro_limite_e_grava_o_que_ja_calculou(monkeypatch):
+    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 2)
+    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(5)]
+    gravados = []
+
+    def pedir(op, argumentos):
+        if op == vs.OP_PENDENTES:
+            return {"compras": [c for c in compras if c["chave_compra"] > argumentos.get("depois_de", "")], "faltam": 5}
+        gravados.extend(v["chave_compra"] for v in argumentos["vetores"])
+        return {"gravados": len(argumentos["vetores"])}
+
+    r = vs.preencher(pedir, invocar=_Modelo({}, limite_na=2))
+    assert gravados == ["c0", "c1"] and r["parou_pelo_limite"] is True and "c2" in r["limite_recusou"] and r["faltam"] == 3
 
 
 # --------------------------------------------------------------------------------------------------------- a função do banco
@@ -284,7 +330,7 @@ def test_evento_do_endereco_ou_forjado_nao_e_operacao_direta(evento):
 
 
 def test_a_tela_calcula_o_vetor_do_pedido_e_chama_o_banco_com_ele(monkeypatch):
-    titan = _Titan({"frigobar": _unitario((0, 1.0))})
+    modelo = _Modelo({"frigobar": _unitario((0, 1.0))})
     chamadas = []
 
     def banco(funcao, evento):
@@ -292,12 +338,13 @@ def test_a_tela_calcula_o_vetor_do_pedido_e_chama_o_banco_com_ele(monkeypatch):
         return {"ok": True, "op": evento["op"], "resultado": {"sinal": {}}}
 
     r = tela_do_piloto.buscar_com_sentido({"op": "base_de_leitura.buscar", "usuario_id": 1, "tipo": TR, "objeto": "frigobar"}, "f",
-                                          invocar_banco=banco, invocar_modelo=titan)
+                                          invocar_banco=banco, invocar_modelo=modelo)
     funcao, evento = chamadas[0]
     assert funcao == "f" and evento["op"] == "base_de_leitura.buscar" and evento["objeto"] == "frigobar"
     assert vs.de_base64(evento["vetor_do_pedido"])[0] == pytest.approx(1.0)
     medida = r["resultado"]["sentido_do_pedido"]
-    assert medida["tokens"] == 7 and medida["modelo"] == vs.MODELO and medida["ms_total"] >= medida["ms_do_vetor"] >= 0
+    assert medida["ms_do_modelo"] == 50.0 and medida["custo_usd"] == pytest.approx(vs.custo_em_dolar(50), abs=1e-9) and medida["modelo"] == vs.MODELO
+    assert medida["ms_total"] >= medida["ms_do_vetor"] >= 0 and modelo.pedidos[0][1]["tipo"] == "query"
 
 
 def test_se_o_modelo_falha_a_tela_busca_so_pelas_palavras_e_diz_o_erro(monkeypatch):
@@ -305,7 +352,7 @@ def test_se_o_modelo_falha_a_tela_busca_so_pelas_palavras_e_diz_o_erro(monkeypat
     r = tela_do_piloto.buscar_com_sentido(
         {"op": "base_de_leitura.buscar", "usuario_id": 1, "tipo": TR, "objeto": "frigobar"}, "f",
         invocar_banco=lambda f, e: chamadas.append(e) or {"ok": True, "op": e["op"], "resultado": {}},
-        invocar_modelo=_Titan({}, falha_em="frigobar"))
+        invocar_modelo=_Modelo({}, falha_em="frigobar"))
     assert "vetor_do_pedido" not in chamadas[0] and "NuvemErro" in r["resultado"]["sentido_do_pedido"]["erro"]
 
 
@@ -322,9 +369,10 @@ def test_o_handler_da_tela_atende_a_operacao_direta_sem_repasse_e_sem_cookie(mon
 
 def test_a_copia_calcula_vetores_a_mao_e_preenche_a_mao(monkeypatch):
     from contato.lambdas import compras_copia
-    monkeypatch.setattr(vs, "calcular", lambda textos: {"vetores": textos})
+    monkeypatch.setattr(vs, "calcular", lambda textos, tipo: {"vetores": textos, "tipo": tipo})
     assert compras_copia.handler({"op": "vetor_de_sentido.calcular", "textos": ["a"]}) == {
-        "ok": True, "op": "vetor_de_sentido.calcular", "resultado": {"vetores": ["a"]}}
+        "ok": True, "op": "vetor_de_sentido.calcular", "resultado": {"vetores": ["a"], "tipo": "query"}}
+    assert compras_copia.handler({"op": "vetor_de_sentido.calcular", "textos": ["a"], "tipo": "passage"})["resultado"]["tipo"] == "passage"
     assert compras_copia.handler({"op": "vetor_de_sentido.calcular", "textos": ["a"], "x": 1})["ok"] is False
     monkeypatch.setattr(compras_copia, "_ao_piloto", lambda: "pedir")
     monkeypatch.setattr(vs, "preencher", lambda pedir: {"gravados": 1, "pedir": pedir})
@@ -334,13 +382,26 @@ def test_a_copia_calcula_vetores_a_mao_e_preenche_a_mao(monkeypatch):
 
 # ------------------------------------------------------------------------------------------------------------------ a nuvem
 
-def test_as_duas_funcoes_so_chamam_o_titan_v2_e_so_pelo_invokemodel():
-    tela = (TF / "compras_tela.tf").read_text(encoding="utf-8")
-    copia = (TF / "compras_copia.tf").read_text(encoding="utf-8")
-    arn = re.search(r'arn_modelo_de_sentido\s*=\s*"([^"]+)"', tela).group(1)
-    assert arn == "arn:aws:bedrock:${var.regiao}::foundation-model/" + vs.MODELO
+def test_as_duas_funcoes_chamam_so_a_funcao_do_modelo_e_nada_do_bedrock():
+    tela, copia, sentido, toque = ((TF / f"compras_{n}.tf").read_text(encoding="utf-8") for n in ("tela", "copia", "sentido", "toque"))
+    assert '"${var.prefixo}-compras-sentido"' in sentido and vs.FUNCAO_DO_MODELO == "carga-mapa-compras-sentido"
     for texto, sid in ((tela, "VetorDeSentidoDoPedido"), (copia, "VetorDeSentidoDasCompras")):
         bloco = re.search(rf'sid\s*=\s*"{sid}"(.*?)\n\s*\}}', texto, re.DOTALL).group(1)
-        assert re.search(r'actions\s*=\s*\["bedrock:InvokeModel"\]', bloco) and "local.arn_modelo_de_sentido" in bloco
-        assert "*" not in bloco
-    assert sum(t.count('"bedrock:') for t in (tela, copia)) == 2  # nenhuma outra ação do Bedrock nas duas funções
+        assert re.search(r'actions\s*=\s*\["lambda:InvokeFunction"\]', bloco) and "[local.arn_compras_sentido]" in bloco
+        assert '"bedrock:' not in texto and re.search(rf"{vs.VARIAVEL_DA_FUNCAO}\s*= local.nome_compras_sentido", texto)
+    assert re.search(rf"memory_size\s*= {int(vs.MEMORIA_DA_FUNCAO_GB * 1024)}\b", sentido)  # o custo estimado usa a memória da função
+    assert 'evento = { toque = "sentido" }' in toque
+
+
+def test_o_pedido_espera_pouco_para_a_tela_nao_morrer_com_o_modelo_frio(monkeypatch):
+    esperas = []
+
+    def invocar(funcao, evento, *, leitura_s):
+        esperas.append(leitura_s)
+        return _Modelo({})(funcao, evento)
+
+    monkeypatch.setattr(nuvem, "invocar", invocar)
+    vs.calcular(["cafe"])
+    vs.calcular(["cafe"], tipo=vs.TIPO_COMPRA)
+    limite_da_tela = int(re.search(r"timeout\s*= (\d+)", (TF / "compras_tela.tf").read_text(encoding="utf-8")).group(1))
+    assert esperas[0] * 2 < limite_da_tela < esperas[1]

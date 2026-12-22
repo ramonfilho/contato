@@ -8,7 +8,7 @@
 # O nome da função é fixo. A permissão da publicação (infra/github, regra EnderecoDaTelaDoPiloto) só cria o endereço para
 # carga-mapa-compras-tela. A função fica FORA da rede privada: dentro dela não haveria saída para a API da Lambda, e a tela
 # precisa chamar a função do banco. Ela chama só a carga-mapa-compras-banco (a regra do papel abaixo), nunca abre o banco. Desde
-# 22/12/2026 ela chama também o modelo de vetores do Bedrock, só na operação direta da busca por sentido, e o juiz dessa busca (Decisão 110),
+# 22/12/2026 ela chama também a função do modelo de vetores (compras_sentido.tf, Decisão 118), só na operação direta da busca por sentido, e o juiz dessa busca (Decisão 110),
 # o Claude Haiku 5.5 pela API da Anthropic, com a chave lida do parâmetro cifrado da leitura diária (o mesmo da leitura_do_modelo.tf).
 #
 # O endereço abre sem login da AWS. Quem protege é o cabeçalho x-repasse-bring: o site o acrescenta ao repassar, a tela
@@ -18,9 +18,6 @@
 locals {
   nome_compras_tela          = "${var.prefixo}-compras-tela"
   nome_compras_banco_da_tela = "${var.prefixo}-compras-banco"
-  # O modelo de vetores da busca por sentido (contato/vetor_de_sentido.py, MODELO), o mesmo nas duas funções que o chamam: a tela, para o
-  # pedido, e a cópia noturna (compras_copia.tf), para as compras. Modelo de base da Amazon: o ARN não tem conta.
-  arn_modelo_de_sentido = "arn:aws:bedrock:${var.regiao}::foundation-model/amazon.titan-embed-text-v2:0"
 }
 
 variable "pacote_tela_zip" {
@@ -62,11 +59,11 @@ data "aws_iam_policy_document" "compras_tela" {
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}"]
   }
   # A busca por sentido (item 0.1.4, Decisão 91 de 22/12/2026): a operação direta base_de_leitura.buscar (contato/tela_do_piloto.py), que
-  # só a API da Lambda alcança, com a permissão do IAM, calcula o vetor do pedido antes de chamar o banco. Só o InvokeModel e só esse modelo.
+  # só a API da Lambda alcança, com a permissão do IAM, calcula o vetor do pedido antes de chamar o banco, na função do modelo aberto (compras_sentido.tf, Decisão 118). Só essa função.
   statement {
     sid       = "VetorDeSentidoDoPedido"
-    actions   = ["bedrock:InvokeModel"]
-    resources = [local.arn_modelo_de_sentido]
+    actions   = ["lambda:InvokeFunction"]
+    resources = [local.arn_compras_sentido]
   }
   # O juiz da busca (contato/juiz_da_base_de_leitura.py, Decisão 110 de 22/12/2026): a tela lê só este parâmetro cifrado, e só lê. O
   # Terraform passa o nome à função (CONTATO_TELA_PARAMETRO_DO_JUIZ) e nunca o valor.
@@ -112,6 +109,7 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_REPASSE      = sensitive(var.tela_segredo_do_repasse)
       CONTATO_TELA_BASE         = var.tela_caminho_base
       CONTATO_TELA_FUNCAO_BANCO = local.nome_compras_banco_da_tela
+      CONTATO_FUNCAO_DO_SENTIDO = local.nome_compras_sentido
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
     }

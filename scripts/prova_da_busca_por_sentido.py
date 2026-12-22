@@ -2,9 +2,10 @@
 
 Entrada:
 - um esquema do Postgres de teste já carregado com a base de Contagem (scripts/prova_da_base_de_leitura.py --etapa carregar --manter);
-- os vetores, que o Mac não consegue calcular (o perfil dele não tem a permissão do Bedrock): o script pede à cópia noturna na nuvem
-  (carga-mapa-compras-copia, operação à mão vetor_de_sentido.calcular, pelo AWS CLI com o perfil agentes), em lotes de 200 textos, e
-  guarda cada vetor num arquivo de cache (--cache), para nenhum texto ser pago duas vezes;
+- os vetores, que saem do modelo da nuvem (desde a Decisão 118, o modelo aberto da função carga-mapa-compras-sentido): o script pede à
+  cópia noturna (carga-mapa-compras-copia, operação à mão vetor_de_sentido.calcular, pelo AWS CLI com o perfil agentes), em lotes de
+  vs.TEXTOS_POR_CHAMADA textos, o objeto da compra com o tipo "passage" e o pedido com o tipo "query", e guarda cada vetor num arquivo
+  de cache (--cache), com o modelo e o tipo na chave, para nenhum texto ser calculado duas vezes;
 - o conjunto novo de 22/12/2026 (--conjunto-novo: 20 compras feitas e 20 nunca compradas, cada uma no texto do portal e em paráfrase).
 O que acontece:
 1- --etapa vetores: calcula o vetor de cada compra do esquema e de cada pedido das listas abaixo, e grava os das compras na tabela
@@ -16,7 +17,7 @@ O que acontece:
 3- --etapa provar --limiar L: com o limiar congelado, roda a busca uma vez no conjunto novo (achadas no portal, achadas em paráfrase,
    falsas) e, para ver se alguma compra deixa de ser achada, nos 52 pedidos, nas 46 formas do gabarito novo e na armadilha da usina.
    Achada é "tem compra parecida" com a compra do topo entre as aceitas. Falsa é "tem" num pedido de coisa que Contagem nunca comprou.
-Saída: o relatório no terminal e um JSON com cada pedido (--saida). O custo é o dos tokens que o próprio Bedrock contou.
+Saída: o relatório no terminal e um JSON com cada pedido (--saida). O custo é o estimado pelo tempo da função do modelo.
 
 Uso: ~/.venvs/contato/bin/python scripts/prova_da_busca_por_sentido.py --esquema base_leitura_N --etapa vetores|calibrar|provar
      [--limiar L] [--conjunto-novo ARQUIVO] [--cache ARQUIVO] [--saida ARQUIVO]
@@ -51,26 +52,26 @@ CONJUNTO_PADRAO = Path.home() / "Desktop/empregabilidade/estrategia/escritorio_2
 LOTE = vs.TEXTOS_POR_CHAMADA
 
 
-def _chave(texto: str) -> str:
-    return hashlib.sha256(vs.texto_do_vetor(texto).encode("utf-8")).hexdigest()
+def _chave(texto: str, tipo: str = vs.TIPO_PEDIDO) -> str:
+    return hashlib.sha256(f"{vs.MODELO}|{tipo}|{vs.texto_do_vetor(texto)}".encode("utf-8")).hexdigest()
 
 
 class Vetores:
-    """Os vetores do cache e os que faltam, pedidos à cópia na nuvem. Soma os tokens e o custo do que foi pago nesta rodada."""
+    """Os vetores do cache e os que faltam, pedidos à cópia na nuvem. Soma o custo do que foi calculado nesta rodada."""
     def __init__(self, cache: Path):
         self.cache = cache
         self.dados = json.loads(cache.read_text()) if cache.exists() else {}
-        self.tokens = 0
         self.custo = 0.0
         self.chamadas = 0
 
-    def pedir(self, textos: list[str]) -> None:
-        faltam = sorted({_chave(t): t for t in textos if _chave(t) not in self.dados}.items())
+    def pedir(self, textos: list[str], tipo: str = vs.TIPO_PEDIDO) -> None:
+        faltam = sorted({_chave(t, tipo): t for t in textos if _chave(t, tipo) not in self.dados}.items())
         for i in range(0, len(faltam), LOTE):
             lote = faltam[i:i + LOTE]
             with tempfile.TemporaryDirectory() as pasta:
                 carga, saida = Path(pasta) / "carga.json", Path(pasta) / "saida.json"
-                carga.write_text(json.dumps({"op": "vetor_de_sentido.calcular", "textos": [t for _, t in lote]}, ensure_ascii=False))
+                carga.write_text(json.dumps({"op": "vetor_de_sentido.calcular", "textos": [t for _, t in lote], "tipo": tipo},
+                                            ensure_ascii=False))
                 subprocess.run(["aws", "lambda", "invoke", "--profile", PERFIL, "--region", REGIAO, "--function-name", FUNCAO,
                                 "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "300", "--payload", f"fileb://{carga}",
                                 str(saida)], check=True, capture_output=True, timeout=330)
@@ -78,17 +79,16 @@ class Vetores:
             if not resposta.get("ok"):
                 raise SystemExit(f"a cópia recusou o cálculo: {str(resposta)[:300]}")
             r = resposta["resultado"]
-            self.tokens += r["tokens"]
             self.custo += r["custo_usd"]
             self.chamadas += len(lote)
             for (chave, _), vetor in zip(lote, r["vetores"], strict=True):
                 self.dados[chave] = vetor
             self.cache.parent.mkdir(parents=True, exist_ok=True)
             self.cache.write_text(json.dumps(self.dados))
-            print(f"   {len(lote)} vetores pagos ({r['tokens']} tokens, US$ {r['custo_usd']:.6f}, {r['ms']:.0f} ms na nuvem)", flush=True)
+            print(f"   {len(lote)} vetores ({tipo}, US$ {r['custo_usd']:.6f}, {r['ms']:.0f} ms na nuvem)", flush=True)
 
-    def de(self, texto: str) -> str:
-        return self.dados[_chave(texto)]
+    def de(self, texto: str, tipo: str = vs.TIPO_PEDIDO) -> str:
+        return self.dados[_chave(texto, tipo)]
 
 
 def formas_da_calibracao() -> list[tuple[str, bool]]:
@@ -126,13 +126,14 @@ def etapa_vetores(con: db.Conexao, vetores: Vetores, arquivo: Path) -> None:
         depois = pagina["compras"][-1]["chave_compra"]
     print(f"compras sem vetor no esquema: {len(compras)}", flush=True)
     textos = todos_os_textos(arquivo)
-    vetores.pedir([c["texto"] for c in compras] + textos)
+    vetores.pedir([c["texto"] for c in compras], vs.TIPO_COMPRA)
+    vetores.pedir(textos, vs.TIPO_PEDIDO)
     for i in range(0, len(compras), vs.COMPRAS_POR_PAGINA):
         lote = compras[i:i + vs.COMPRAS_POR_PAGINA]
         vs.gravar(con, vs.MODELO, vs.DIMENSOES, [{"chave_compra": c["chave_compra"], "hash_do_texto": c["hash_do_texto"],
-                                                  "vetor": vetores.de(c["texto"])} for c in lote])
+                                                  "vetor": vetores.de(c["texto"], vs.TIPO_COMPRA)} for c in lote])
     print(f"gravados: {len(compras)} vetores de compra. Pedidos: {len(set(map(_chave, textos)))} textos diferentes. "
-          f"Pago nesta rodada: {vetores.chamadas} vetores, {vetores.tokens} tokens, US$ {vetores.custo:.6f}", flush=True)
+          f"Calculado nesta rodada: {vetores.chamadas} vetores, US$ {vetores.custo:.6f}", flush=True)
 
 
 def _buscar(con: db.Conexao, usuario: int, texto: str, vetores: Vetores) -> dict:

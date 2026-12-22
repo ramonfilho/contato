@@ -32,7 +32,8 @@ Tudo o mais responde 404, e página que exige login sem sessão leva a /entrar. 
 Fora do endereço, a função atende duas chamadas da própria nuvem, que só chegam pela API da Lambda, com a permissão do IAM: o toque do
 agendador ({"toque": "compras"}, que só mantém a função acordada) e, desde 22/12/2026 (item 0.1.4, Decisão 91), a operação direta
 {"op": "base_de_leitura.buscar", "usuario_id", "tipo", "objeto", "limite"}: a busca da base de leitura do redator com o vetor de sentido
-do pedido, que a tela calcula pelo Titan V2 (contato/vetor_de_sentido.py), porque a função do banco fica na rede privada, sem internet.
+do pedido, que a tela pede à função do modelo aberto carga-mapa-compras-sentido (contato/vetor_de_sentido.py, Decisão 118), porque a
+função do banco fica na rede privada, sem internet.
 Desde a Decisão 110 (22/12/2026) a mesma operação passa pelo juiz (contato/juiz_da_base_de_leitura.py): o modelo barato lê as 10
 compras de Contagem mais perto do pedido e escolhe a que compra a mesma coisa, ou "nenhuma", e a escolha dele manda no sinal. O evento
 pode trazer "juiz": false para a busca sair sem ele (a comparação da prova cega).
@@ -774,8 +775,9 @@ def e_toque(evento: object) -> bool:
 
 
 OPERACOES_DIRETAS = ("base_de_leitura.buscar",)
-# Depois de um HTTP 429 do Titan V2 (a cota da conta está em zero desde 22/12/2026), a tela deixa de pedir o vetor por 10 minutos: cada
-# pedido recusado custava uma chamada a mais antes da busca. O relógio é do container, e um container novo tenta de novo na primeira busca.
+# Depois de um limite de chamadas (nuvem.LimiteDoModelo), a tela deixa de pedir o vetor por 10 minutos: cada pedido recusado custaria uma
+# chamada a mais antes da busca. Nasceu com o HTTP 429 do Titan V2 (cota 0 desde 22/12/2026) e continua valendo para a função do modelo
+# aberto (Decisão 118). O relógio é do container, e um container novo tenta de novo na primeira busca.
 PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S = 600
 _sentido_parado_ate = 0.0
 CAMPOS_DO_ENDERECO = ("requestContext", "rawPath", "headers", "body", "routeKey", "version")
@@ -794,10 +796,11 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
                        julgar: Callable[[str, list[dict]], dict] | None = None, parametro_do_juiz: str | None = None,
                        relogio: Callable[[], float] = time.monotonic) -> dict:
     """A busca da base de leitura do redator com o vetor de sentido do pedido (Decisão 91, 22/12/2026). Entrada: os argumentos da
-    operação base_de_leitura.buscar da função do banco (usuario_id, tipo, objeto e, se quiser, limite). Processamento: o Titan V2 dá o
-    vetor do objeto, e a função do banco recebe o pedido com vetor_do_pedido. Se o modelo falhar, a busca sai só pelas palavras e a
-    resposta diz o erro, sem segredo. Saída: a resposta da função do banco, com "sentido_do_pedido" no resultado (modelo, tokens, custo
-    em dólar e o tempo de cada etapa, em milissegundos, medido aqui).
+    operação base_de_leitura.buscar da função do banco (usuario_id, tipo, objeto e, se quiser, limite). Processamento: a função do
+    modelo aberto (carga-mapa-compras-sentido, Decisão 118) dá o vetor do objeto, e a função do banco recebe o pedido com vetor_do_pedido.
+    Se o modelo falhar, a busca sai só pelas palavras e a resposta diz o erro, sem segredo. Saída: a resposta da função do banco, com
+    "sentido_do_pedido" no resultado (modelo, o tempo que a função do modelo mediu, o custo estimado em dólar e o tempo de cada etapa, em
+    milissegundos, medido aqui).
 
     O juiz (Decisão 110): com o nome do parâmetro da chave no ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ) e sem "juiz": false no evento,
     a primeira chamada ao banco pede também as candidatas do juiz. O juiz lê as candidatas e escolhe. Quando a escolha dele é a mesma da
@@ -817,9 +820,9 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
             medida["erro"] = f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"
         else:
             try:
-                vetor, tokens = vetor_de_sentido.calcular_um(objeto, invocar_modelo or nuvem.invocar_modelo)
+                vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
                 argumentos["vetor_do_pedido"] = vetor_de_sentido.para_base64(vetor)
-                medida.update({"tokens": tokens, "custo_usd": round(vetor_de_sentido.custo_em_dolar(tokens), 8)})
+                medida.update(gasto)
             except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
                 if isinstance(erro, nuvem.LimiteDoModelo):
                     _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S

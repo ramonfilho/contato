@@ -691,7 +691,7 @@ def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
 
 def vetor_de_sentido_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     """Os vetores de sentido das compras (migração 0038). Esta função fica na rede privada, sem internet, e por isso só lê e grava: quem
-    calcula o vetor pelo Titan V2 é a cópia noturna, fora da rede privada (contato/vetor_de_sentido.py, preencher)."""
+    calcula o vetor pelo modelo aberto (Decisão 118) é a cópia noturna, fora da rede privada (contato/vetor_de_sentido.py, preencher)."""
     try:
         if op == "vetor_de_sentido.pendentes":
             if set(argumentos) - {"limite", "depois_de"}:

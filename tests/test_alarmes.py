@@ -120,11 +120,11 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # o bloco funcao_com_erro, que cria 4 alarmes de uma vez (lote do modelo, migração, banco da venda e porta): são
     # 14 alarmes, 4 acima da faixa gratuita, a US$ 0,10 por alarme por mês. Alarme novo além destes muda esta conta. Em 21/12/2026 entrou o da cópia noturna das compras (15 alarmes, 5 acima da faixa gratuita).
     # Em 22/12/2026 (Decisão 80, registro 1179) entraram os das quatro funções do piloto que um relógio chama e o do
-    # leitor lento: 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês.
+    # leitor lento: 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês. Com o do modelo da busca por sentido (Decisão 118) são 21.
     assert len(achados) == 12 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 20
+    assert len(achados) - 1 + funcoes.count("funcao = ") == 21
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():

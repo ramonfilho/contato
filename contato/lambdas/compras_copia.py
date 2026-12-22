@@ -9,13 +9,14 @@ instancias/compras.toml ([cliente], [captacao] e [piloto]), e os CNPJs dos órg�
 essas duas funções. Desde 20/12/2026 (item 0.1.14) ela copia também as compras dos órgãos da lista (contato/compras_da_copia.py), lidas
 da mesma lista da captação, e o leitor de compras do portal federal deixou de ter relógio. Se a leitura passar do tempo ou o pedido não couber no limite de uma Lambda, nada é gravado e a noite
 seguinte tenta de novo.
-Desde 22/12/2026 (item 0.1.4, Decisão 91) a mesma noite calcula o vetor de sentido de cada compra nova ou mudada, pelo Titan V2 no
-Bedrock (contato/vetor_de_sentido.py, preencher), e manda gravar na função do banco. Essa parte roda mesmo quando a cópia falha, e o erro
-dela sobe junto no fim. O papel da função pode chamar só esse modelo no Bedrock (compras_copia.tf). Duas operações à mão, pela API da
-Lambda com a permissão do IAM (nenhuma tem endereço público):
+Desde 22/12/2026 (item 0.1.4, Decisão 91) a mesma noite calcula o vetor de sentido de cada compra nova ou mudada (contato/vetor_de_sentido.py,
+preencher), e manda gravar na função do banco. Desde a Decisão 118 o vetor sai do modelo aberto da função carga-mapa-compras-sentido, que
+o papel desta função pode chamar (compras_copia.tf), em vez do Titan V2 do Bedrock, que tinha cota 0. Essa parte roda mesmo quando a cópia
+falha, e o erro dela sobe junto no fim. Duas operações à mão, pela API da Lambda com a permissão do IAM (nenhuma tem endereço público):
 - {"op": "vetor_de_sentido.preencher"}: só a parte dos vetores, para a primeira carga e para refazer depois de uma falha;
-- {"op": "vetor_de_sentido.calcular", "textos": [...]}: os vetores de até 200 textos, sem gravar nada, para a prova no Mac, que não tem
-  a permissão do Bedrock (scripts/prova_da_busca_por_sentido.py).
+- {"op": "vetor_de_sentido.calcular", "textos": [...], "tipo": "query" ou "passage"}: os vetores de até 64 textos, sem gravar nada, para
+  a prova no Mac (scripts/prova_da_busca_por_sentido.py). O tipo é opcional: "query" (o padrão) para o pedido e "passage" para o objeto
+  da compra.
 Saída: {"ok": true, "op": "copiar", "resultado": {as contagens da rodada, e "vetores"}}. Quando falha, a função levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo. As operações à mão devolvem {"ok": ..., "op", "resultado"}.
 """
@@ -44,9 +45,9 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     op = evento.get("op") if isinstance(evento, dict) else None
     if op == OP_CALCULAR:
         try:
-            if set(evento) != {"op", "textos"}:
-                raise vetor_de_sentido.VetorInvalido(f"{OP_CALCULAR} recebe so textos")
-            return ok(op, vetor_de_sentido.calcular(evento["textos"]))
+            if not {"op", "textos"} <= set(evento) <= {"op", "textos", "tipo"}:
+                raise vetor_de_sentido.VetorInvalido(f"{OP_CALCULAR} recebe textos e, se quiser, tipo")
+            return ok(op, vetor_de_sentido.calcular(evento["textos"], tipo=evento.get("tipo", vetor_de_sentido.TIPO_PEDIDO)))
         except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
             return falha(op, erro)
     if op == OP_PREENCHER:
