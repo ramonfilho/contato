@@ -338,7 +338,7 @@ roda só a conferência, num comando, de dentro da pasta do repositório:
 python3 scripts/publica.py <número da PR>
 ```
 
-A descrição da PR precisa da linha `Item do checklist: <link do cartão> | <nome exato do item>`, ou `Item do checklist: nenhum`. Sem ela o comando não começa e diz o que falta.
+A descrição da PR precisa da linha `Item do checklist: <link do cartão> | <nome exato do item>`, ou `Item do checklist: nenhum`. Sem ela o comando não começa e diz o que falta. Antes da AWS e do merge ele também lê o cartão no quadro (só leitura) e para quando o item não existe com esse nome, mostrando os nomes parecidos do cartão.
 
 Nenhum passo desse comando pede login. O perfil padrão é o `agentes` (o usuário `agentes-captacao`), que lê a chave
 no Keychain do Mac a cada comando e por isso não vence. O login do administrador (o perfil `ramon-admin`) vence em 12

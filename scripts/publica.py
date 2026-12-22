@@ -11,6 +11,9 @@ O que acontece, nesta ordem:
      de compras a PR fecha no quadro Gestão Empresarial, no formato "Item do checklist: <link do cartão> | <nome exato
      do item>" (uma linha por item, e o cartão também pode vir pelo nome), ou "Item do checklist: nenhum". Sem a linha,
      com o cartão fora dos quatro do sistema de compras ou sem o nome do item, o programa não começa e diz o que falta.
+     Em seguida ele lê o cartão pelo script do quadro (checklist-ler, só leitura) e confere que o item existe com esse
+     nome, uma vez só. Item que não existe para e mostra os nomes parecidos do cartão, item já fechado segue com aviso,
+     e a leitura do Trello que falha para com o motivo, sem endereço, key nem token. A linha "nenhum" não chama o Trello.
   1. Confere se o perfil da AWS responde e, respondendo, lê quantas linhas cada tabela tem antes (operação estado da
      função da migração, que só lê). O perfil padrão é o agentes, o usuário agentes-captacao, que tem chave própria
      no Keychain do Mac e não vence. Quando o perfil pedido em --perfil está com a sessão vencida, a conferência
@@ -62,12 +65,14 @@ Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil
       A descrição da PR precisa da linha "Item do checklist:" (passo 0).
 """
 import argparse
+import difflib
 import importlib.util
 import json
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 from datetime import datetime, timezone
@@ -374,6 +379,65 @@ def comando_do_item(curto, item):
             "--item", item, "--marca"]
 
 
+def _sem_credencial(texto):
+    return _CREDENCIAL.sub("[oculto]", sem_segredo(texto))[:300] or "sem mensagem"
+
+
+def le_itens_do_cartao(curto, roda):
+    """Os itens das checklists do cartão, lidos pelo script do quadro (checklist-ler, que só lê), cada um com nome e
+    estado. A leitura que falha sobe Falha com o motivo, sem endereço nem credencial."""
+    cartao = CARTOES_DO_QUADRO[curto]
+    with tempfile.TemporaryDirectory() as pasta:
+        arquivo = Path(pasta) / "checklists.json"
+        comando = [PYTHON_DO_QUADRO, SCRIPT_DO_QUADRO, "checklist-ler", "--cartao", f"https://trello.com/c/{curto}",
+                   "--saida", str(arquivo)]
+        try:
+            r = roda(comando)
+            codigo, erro = r.returncode, r.stderr or ""
+        except Exception as e:  # noqa: BLE001 - qualquer erro ao rodar o script vira o motivo da parada
+            codigo, erro = None, str(e)
+        dados = None
+        if codigo == 0:
+            try:
+                dados = json.loads(arquivo.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as e:
+                erro = f"o script do quadro não deixou as checklists em JSON ({type(e).__name__})"
+        elif codigo is not None:
+            erro = f"o script do quadro saiu com {codigo}: {erro}"
+    if not isinstance(dados, dict):
+        raise Falha(f"A leitura do cartão {cartao} no quadro falhou ({_sem_credencial(erro)}), e o item da linha "
+                    f"'{ROTULO_DO_ITEM}:' não pôde ser conferido. Rode de novo quando o quadro responder.")
+    return [i for cl in dados.get("checklists") or [] if isinstance(cl, dict)
+            for i in cl.get("itens") or [] if isinstance(i, dict)]
+
+
+def confere_os_itens(itens, roda, escreve):
+    """Antes da AWS e do merge: cada item da PR existe no cartão com esse nome, uma vez só, na mesma comparação que o
+    script do quadro usa para marcar (sem acento, caixa e espaço repetido). Item que não existe para com os nomes
+    parecidos do cartão, item já fechado segue com aviso, e a leitura que falha para. Sem item, o Trello não é chamado."""
+    lidos = {}
+    for curto, item in itens:
+        cartao = CARTOES_DO_QUADRO[curto]
+        if curto not in lidos:
+            lidos[curto] = le_itens_do_cartao(curto, roda)
+        achados = [i for i in lidos[curto] if _normaliza(i.get("nome")) == _normaliza(item)]
+        if not achados:
+            nomes = {_normaliza(i.get("nome")): str(i.get("nome")) for i in lidos[curto]}
+            parecidos = [nomes[n] for n in difflib.get_close_matches(_normaliza(item), list(nomes), n=5, cutoff=0.5)]
+            lista = (", ".join(f"'{n}'" for n in parecidos) if parecidos
+                     else f"nenhum, entre os {len(nomes)} itens do cartão")
+            raise Falha(f"O item '{item}' não existe no cartão {cartao}. Nomes parecidos no cartão: {lista}. Corrija a "
+                        f"linha '{ROTULO_DO_ITEM}:' com o nome exato do item e rode de novo.")
+        if len(achados) > 1:
+            raise Falha(f"O item '{item}' aparece {len(achados)} vezes nas checklists do cartão {cartao}, e o script do "
+                        "quadro não sabe qual fechar. Deixe um nome só no cartão e rode de novo.")
+        if achados[0].get("estado") == "complete":
+            escreve(f"O item do checklist '{item}' do cartão {cartao} já está fechado no quadro. A publicação segue.")
+        else:
+            escreve(f"O item do checklist '{item}' existe no cartão {cartao} e está aberto. Ele fecha no quadro "
+                    "depois da prova final.")
+
+
 def fecha_os_itens(itens, roda, escreve):
     """Marca no quadro os itens da PR, pelo script do quadro, depois da prova final. A falha de um item não desfaz
     nada: a publicação já está no ar e conferida, e a saída diz que o item ficou aberto e como tentar de novo. Devolve
@@ -394,7 +458,7 @@ def fecha_os_itens(itens, roda, escreve):
             escreve(f"O item do checklist '{item}' do cartão {cartao} {fez} no quadro.")
             continue
         abertos.append(item)
-        motivo = _CREDENCIAL.sub("[oculto]", sem_segredo(erro))[:300] or "sem mensagem"
+        motivo = _sem_credencial(erro)
         escreve(f"A publicação está no ar e conferida, mas o item do checklist '{item}' do cartão {cartao} ficou "
                 f"aberto no quadro ({motivo}). Para tentar de novo: {shlex.join(comando)}")
     return abertos
@@ -597,6 +661,7 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     escreve = escreve or (lambda s: print(s, flush=True))
     try:
         itens = le_itens_da_pr(a.pr, a.repo, roda)
+        confere_os_itens(itens, roda, escreve)
     except Falha as e:
         escreve(f"A publicação não começou. {e}")
         return FALHOU
