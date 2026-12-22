@@ -33,6 +33,9 @@ Fora do endereço, a função atende duas chamadas da própria nuvem, que só ch
 agendador ({"toque": "compras"}, que só mantém a função acordada) e, desde 22/12/2026 (item 0.1.4, Decisão 91), a operação direta
 {"op": "base_de_leitura.buscar", "usuario_id", "tipo", "objeto", "limite"}: a busca da base de leitura do redator com o vetor de sentido
 do pedido, que a tela calcula pelo Titan V2 (contato/vetor_de_sentido.py), porque a função do banco fica na rede privada, sem internet.
+Desde a Decisão 110 (22/12/2026) a mesma operação passa pelo juiz (contato/juiz_da_base_de_leitura.py): o modelo barato lê as 10
+compras de Contagem mais perto do pedido e escolhe a que compra a mesma coisa, ou "nenhuma", e a escolha dele manda no sinal. O evento
+pode trazer "juiz": false para a busca sair sem ele (a comparação da prova cega).
 O evento do endereço traz sempre requestContext e rawPath, e por isso quem chega pela internet nunca monta nenhuma das duas.
 """
 from __future__ import annotations
@@ -771,6 +774,10 @@ def e_toque(evento: object) -> bool:
 
 
 OPERACOES_DIRETAS = ("base_de_leitura.buscar",)
+# Depois de um HTTP 429 do Titan V2 (a cota da conta está em zero desde 22/12/2026), a tela deixa de pedir o vetor por 10 minutos: cada
+# pedido recusado custava uma chamada a mais antes da busca. O relógio é do container, e um container novo tenta de novo na primeira busca.
+PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S = 600
+_sentido_parado_ate = 0.0
 CAMPOS_DO_ENDERECO = ("requestContext", "rawPath", "headers", "body", "routeKey", "version")
 
 
@@ -783,35 +790,101 @@ def operacao_direta(evento: object) -> str | None:
 
 
 def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, dict], Any] | None = None,
-                       invocar_modelo: Callable[[str, dict], dict] | None = None) -> dict:
+                       invocar_modelo: Callable[[str, dict], dict] | None = None,
+                       julgar: Callable[[str, list[dict]], dict] | None = None, parametro_do_juiz: str | None = None,
+                       relogio: Callable[[], float] = time.monotonic) -> dict:
     """A busca da base de leitura do redator com o vetor de sentido do pedido (Decisão 91, 22/12/2026). Entrada: os argumentos da
     operação base_de_leitura.buscar da função do banco (usuario_id, tipo, objeto e, se quiser, limite). Processamento: o Titan V2 dá o
     vetor do objeto, e a função do banco recebe o pedido com vetor_do_pedido. Se o modelo falhar, a busca sai só pelas palavras e a
     resposta diz o erro, sem segredo. Saída: a resposta da função do banco, com "sentido_do_pedido" no resultado (modelo, tokens, custo
-    em dólar e o tempo de cada etapa, em milissegundos, medido aqui)."""
-    from contato import vetor_de_sentido  # só aqui: o resto da tela nunca paga a importação
+    em dólar e o tempo de cada etapa, em milissegundos, medido aqui).
+
+    O juiz (Decisão 110): com o nome do parâmetro da chave no ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ) e sem "juiz": false no evento,
+    a primeira chamada ao banco pede também as candidatas do juiz. O juiz lê as candidatas e escolhe. Quando a escolha dele é a mesma da
+    busca pelas palavras (a mesma primeira compra parecida, ou nenhuma), a resposta fica como veio. Quando é outra, a tela chama o banco
+    de novo com escolha_do_juiz, e a resposta passa a ser essa. Se o juiz falhar (chave, erro, tempo, recusa), a resposta é a das palavras
+    e "juiz" diz o erro. Em "juiz" vão as candidatas, a escolha, a frase do modelo, os tokens, o custo e o tempo."""
+    global _sentido_parado_ate
+    from contato import juiz_da_base_de_leitura as juiz, vetor_de_sentido  # só aqui: o resto da tela nunca paga a importação
     inicio = time.perf_counter()
-    argumentos = {k: v for k, v in evento.items() if k != "op"}
+    argumentos = {k: v for k, v in evento.items() if k not in ("op", "juiz")}
+    parametro = parametro_do_juiz if parametro_do_juiz is not None else os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    com_juiz = evento.get("juiz") is not False and bool(parametro or julgar)
     objeto = argumentos.get("objeto")
     medida: dict[str, Any] = {"modelo": vetor_de_sentido.MODELO}
     if isinstance(objeto, str) and objeto.strip() and "vetor_do_pedido" not in argumentos:
-        try:
-            vetor, tokens = vetor_de_sentido.calcular_um(objeto, invocar_modelo or nuvem.invocar_modelo)
-            argumentos["vetor_do_pedido"] = vetor_de_sentido.para_base64(vetor)
-            medida.update({"tokens": tokens, "custo_usd": round(vetor_de_sentido.custo_em_dolar(tokens), 8)})
-        except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
-            medida["erro"] = f"{type(erro).__name__}: {str(erro)[:200]}"
+        if relogio() < _sentido_parado_ate:
+            medida["erro"] = f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"
+        else:
+            try:
+                vetor, tokens = vetor_de_sentido.calcular_um(objeto, invocar_modelo or nuvem.invocar_modelo)
+                argumentos["vetor_do_pedido"] = vetor_de_sentido.para_base64(vetor)
+                medida.update({"tokens": tokens, "custo_usd": round(vetor_de_sentido.custo_em_dolar(tokens), 8)})
+            except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
+                if isinstance(erro, nuvem.LimiteDoModelo):
+                    _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
+                medida["erro"] = f"{type(erro).__name__}: {str(erro)[:200]}"
     t_vetor = time.perf_counter()
+    banco = invocar_banco or nuvem.invocar
     try:
-        resposta = (invocar_banco or nuvem.invocar)(funcao, {"op": "base_de_leitura.buscar", **argumentos})
+        resposta = banco(funcao, {"op": "base_de_leitura.buscar", **argumentos, **({"candidatas_do_juiz": True} if com_juiz else {})})
     except nuvem.NuvemErro as erro:
         return {"ok": False, "op": "base_de_leitura.buscar", "erro": f"NuvemErro: {str(erro)[:300]}"}
     fim = time.perf_counter()
-    if isinstance(resposta, dict) and resposta.get("ok") is True and isinstance(resposta.get("resultado"), dict):
-        medida.update({"ms_do_vetor": round((t_vetor - inicio) * 1000, 1), "ms_da_funcao_do_banco": round((fim - t_vetor) * 1000, 1),
-                       "ms_total": round((fim - inicio) * 1000, 1)})
-        resposta["resultado"]["sentido_do_pedido"] = medida
-    return resposta
+    if not (isinstance(resposta, dict) and resposta.get("ok") is True and isinstance(resposta.get("resultado"), dict)):
+        return resposta
+    medida.update({"ms_do_vetor": round((t_vetor - inicio) * 1000, 1), "ms_da_funcao_do_banco": round((fim - t_vetor) * 1000, 1),
+                   "ms_total": round((fim - inicio) * 1000, 1)})
+    resposta["resultado"]["sentido_do_pedido"] = medida
+    if not com_juiz:
+        return resposta
+    return _com_juiz(resposta, argumentos, funcao, banco, julgar, parametro, inicio)
+
+
+def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[str, dict], Any],
+              julgar: Callable[[str, list[dict]], dict] | None, parametro: str, inicio: float) -> dict:
+    """O segundo passo da busca (Decisão 110): o juiz escolhe entre as candidatas, e a escolha que difere da busca pelas palavras vai ao
+    banco numa segunda chamada. Qualquer falha devolve a resposta das palavras, com o erro em "juiz"."""
+    from contato import juiz_da_base_de_leitura as juiz
+    resultado = resposta["resultado"]
+    bloco = resultado.get("juiz") if isinstance(resultado.get("juiz"), dict) else {}
+    candidatas = bloco.get("candidatas") or []
+    info: dict[str, Any] = {"modelo": juiz.MODELO, "decidiu": False}
+    try:
+        if julgar is not None:
+            decisao = julgar(argumentos["objeto"], candidatas)
+        else:
+            decisao = juiz.julgar(argumentos["objeto"], candidatas, juiz.chave_do_parametro(parametro))
+    except juiz.ErroDoJuiz as erro:
+        resultado["juiz"] = {**bloco, **info, "erro": f"ErroDoJuiz: {str(erro)[:200]}",
+                             "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
+        return resposta
+    info.update(decisao)
+    escolha = decisao["escolha"]
+    sem_juiz = {"contagem_tem_compra_parecida": resultado.get("sinal", {}).get("contagem_tem_compra_parecida"),
+                "primeira_parecida": bloco.get("primeira_parecida_sem_juiz")}
+    if escolha == bloco.get("primeira_parecida_sem_juiz"):
+        if isinstance(resultado.get("sinal"), dict):
+            resultado["sinal"]["escolha_do_juiz"] = escolha or juiz.NENHUMA
+        resultado["juiz"] = {**bloco, **info, "decidiu": True, "segunda_chamada": False, "sem_juiz": sem_juiz,
+                             "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
+        return resposta
+    t_segunda = time.perf_counter()
+    try:
+        segunda = banco(funcao, {"op": "base_de_leitura.buscar", **argumentos, "escolha_do_juiz": escolha or juiz.NENHUMA})
+    except nuvem.NuvemErro as erro:
+        segunda = {"ok": False, "erro": f"NuvemErro: {str(erro)[:200]}"}
+    if not (isinstance(segunda, dict) and segunda.get("ok") is True and isinstance(segunda.get("resultado"), dict)):
+        erro = segunda.get("erro") if isinstance(segunda, dict) else type(segunda).__name__
+        resultado["juiz"] = {**bloco, **info, "erro": f"segunda chamada ao banco: {str(erro)[:200]}",
+                             "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
+        return resposta
+    fim = time.perf_counter()
+    segunda["resultado"]["sentido_do_pedido"] = resultado["sentido_do_pedido"]
+    segunda["resultado"]["juiz"] = {**bloco, **info, "decidiu": True, "segunda_chamada": True, "sem_juiz": sem_juiz,
+                                    "ms_da_segunda_chamada": round((fim - t_segunda) * 1000, 1),
+                                    "ms_total_da_tela": round((fim - inicio) * 1000, 1)}
+    return segunda
 
 
 def handler(evento: object, contexto: object = None) -> dict:

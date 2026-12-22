@@ -1,0 +1,355 @@
+"""O juiz da base de leitura do redator (contato/juiz_da_base_de_leitura.py, Decisão 110 de 22/12/2026) e o conserto da cópia noturna
+que para no primeiro HTTP 429 do Titan V2.
+
+O que se prova aqui, sem rede (a Anthropic e o Titan são sempre falsos):
+- o pedido ao modelo é o da prova de 22/12/2026 (a versão que pede uma frase de motivo), com o Haiku 5.5 e sem pensamento, e a chave
+  nunca aparece em erro;
+- a escolha sai da última linha: o número de uma candidata, ou nenhuma;
+- a função do banco devolve as 10 candidatas (pelas palavras sem vetor, pelo sentido com vetor) e obedece à escolha do juiz no sinal e
+  na ordem da leitura;
+- a tela chama o banco uma vez quando o juiz concorda com as palavras, duas quando discorda, e cai nas palavras quando o juiz falha;
+- a tela para de pedir o vetor por 10 minutos depois de um HTTP 429;
+- a cópia noturna para na primeira recusa pelo limite e grava o que já tinha calculado;
+- o Terraform dá à tela só a leitura do parâmetro da chave, e passa só o nome dele.
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from contato import base_de_leitura, juiz_da_base_de_leitura as juiz, nuvem, tela_do_piloto, vetor_de_sentido as vs
+from contato.lambdas import EventoInvalido, compras_banco
+from tests.test_base_de_leitura import TR, base, con, usuario  # noqa: F401
+from tests.test_tela_velocidade import _Resposta, _com_resposta, na_lambda  # noqa: F401
+from tests.test_vetor_de_sentido import _grava_vetores, _Titan, _unitario
+
+TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
+CHAVE_FALSA = "chave-falsa-de-teste-123"
+CANDIDATAS = [{"numero": 1, "chave_compra": "a", "objeto": "Aquisição de café   torrado"},
+              {"numero": 2, "chave_compra": "b", "objeto": "Locação de ambulância"},
+              {"numero": 3, "chave_compra": "c", "objeto": "Aquisição de açúcar"}]
+
+
+def _resposta_do_modelo(texto: str, parada: str = "end_turn", entrada: int = 2750, saida: int = 50) -> dict:
+    return {"model": juiz.MODELO, "stop_reason": parada, "content": [{"type": "text", "text": texto}],
+            "usage": {"input_tokens": entrada, "output_tokens": saida, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
+
+
+# --------------------------------------------------------------------------------------------------------------- o pedido ao modelo
+
+def test_o_pedido_e_o_da_prova_com_o_haiku_e_sem_pensamento():
+    c = juiz.corpo("  frigobar   para a sala ", CANDIDATAS)
+    assert c["model"] == "claude-haiku-5-5" and c["thinking"] == {"type": "disabled"} and c["max_tokens"] == juiz.MAX_TOKENS
+    assert "temperature" not in c and "output_config" not in c
+    assert c["system"].startswith("Você compara o pedido de compra") and "uma frase curta com o motivo" in c["system"]
+    assert "só a palavra nenhuma" in c["system"]
+    assert c["messages"] == [{"role": "user", "content": "Pedido: frigobar para a sala\n\nCandidatas:\n1. Aquisição de café torrado\n"
+                                                        "2. Locação de ambulância\n3. Aquisição de açúcar\n\nResposta:"}]
+
+
+@pytest.mark.parametrize(("texto", "numero"), [
+    ("O pedido é de café, como a candidata 1.\n1", 1),
+    ("A ambulância é o mesmo serviço.\n\n2  \n", 2),
+    ("Nenhuma compra é de frigobar.\nnenhuma", None),
+    ("A candidata 3 parece, mas não é.\nNenhuma", None),
+    ("Motivo.\n7", None),                  # fora das candidatas
+    ("Motivo sem número na última linha", None),
+    ("", None),
+])
+def test_a_escolha_sai_da_ultima_linha(texto, numero):
+    achada = juiz.escolha(texto, CANDIDATAS)
+    assert (achada["numero"] if achada else None) == numero
+
+
+def test_julgar_devolve_a_chave_a_frase_os_tokens_e_o_custo():
+    pedidos = []
+    r = juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda chave, corpo: pedidos.append((chave, corpo)) or
+                    _resposta_do_modelo("É café.\n1"))
+    assert r["escolha"] == "a" and r["numero"] == 1 and r["resposta"] == "É café.\n1" and r["modelo"] == juiz.MODELO
+    assert r["tokens_de_entrada"] == 2750 and r["tokens_de_saida"] == 50
+    assert r["custo_usd"] == pytest.approx((2750 * 0.10 + 50 * 0.50) / 1e6)  # uns US$ 0,0003, como na prova
+    assert pedidos[0][0] == CHAVE_FALSA and r["ms"] >= 0
+    assert juiz.julgar("x", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: _resposta_do_modelo("Nada.\nnenhuma"))["escolha"] is None
+
+
+@pytest.mark.parametrize("resposta", [_resposta_do_modelo("1", parada="max_tokens"), _resposta_do_modelo("", parada="refusal"),
+                                      _resposta_do_modelo("   ")])
+def test_resposta_cortada_recusada_ou_vazia_vira_erro(resposta):
+    with pytest.raises(juiz.ErroDoJuiz):
+        juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: resposta)
+    with pytest.raises(juiz.ErroDoJuiz, match="sem candidatas"):
+        juiz.julgar("café", [], CHAVE_FALSA, chamada=lambda c, b: pytest.fail("sem candidatas o modelo não é chamado"))
+
+
+def test_a_chamada_manda_a_chave_no_cabecalho_e_nunca_no_erro():
+    vistos = []
+
+    class Aberta(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def abre(requisicao, timeout):
+        vistos.append((requisicao, timeout))
+        return Aberta(json.dumps(_resposta_do_modelo("1")).encode())
+
+    assert juiz.chamar(CHAVE_FALSA, {"x": 1}, abre=abre)["stop_reason"] == "end_turn"
+    requisicao, tempo = vistos[0]
+    assert requisicao.full_url == "https://api.anthropic.com/v1/messages" and tempo == juiz.TEMPO_DA_CHAMADA_S
+    assert requisicao.get_header("X-api-key") == CHAVE_FALSA and requisicao.get_header("Anthropic-version") == "2023-06-01"
+
+    def recusa(requisicao, timeout):
+        corpo = json.dumps({"error": {"type": "authentication_error", "message": f"chave {CHAVE_FALSA} invalida"}}).encode()
+        raise urllib.error.HTTPError(juiz.URL, 401, "x", {}, io.BytesIO(corpo))
+
+    with pytest.raises(juiz.ErroDoJuiz) as erro:
+        juiz.chamar(CHAVE_FALSA, {}, abre=recusa)
+    assert "HTTP 401" in str(erro.value) and CHAVE_FALSA not in str(erro.value) and "[oculto]" in str(erro.value)
+    with pytest.raises(juiz.ErroDoJuiz, match="TimeoutError"):
+        juiz.chamar(CHAVE_FALSA, {}, abre=lambda r, timeout: (_ for _ in ()).throw(TimeoutError("lento")))
+    with pytest.raises(juiz.ErroDoJuiz, match="vazia"):
+        juiz.chamar("", {})
+
+
+def test_a_chave_e_lida_cifrada_uma_vez_por_container(monkeypatch):
+    monkeypatch.setattr(juiz, "_chave", {})
+    lidas = []
+    ler = lambda nome, decifrar: lidas.append((nome, decifrar)) or CHAVE_FALSA  # noqa: E731
+    assert juiz.chave_do_parametro("/contato/venda/x", ler) == CHAVE_FALSA
+    assert juiz.chave_do_parametro("/contato/venda/x", ler) == CHAVE_FALSA and lidas == [("/contato/venda/x", True)]
+
+    def falha(nome, decifrar):
+        raise nuvem.NuvemErro("parametro /contato/venda/y nao lido: AccessDenied")
+
+    with pytest.raises(juiz.ErroDoJuiz, match="AccessDenied"):
+        juiz.chave_do_parametro("/contato/venda/y", falha)
+
+
+# ------------------------------------------------------------------------------------------------------------ a função do banco
+
+def test_as_candidatas_sao_as_compras_de_contagem_pelas_palavras(con, usuario, base, monkeypatch):
+    monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 2)
+    r = compras_banco.executar(con, "base_de_leitura.buscar", {"usuario_id": usuario, "tipo": TR, "objeto": "café torrado e moído",
+                                                               "candidatas_do_juiz": True})
+    candidatas = r["juiz"]["candidatas"]
+    assert [c["numero"] for c in candidatas] == [1, 2] and candidatas[0]["chave_compra"] == base["cafe"]
+    assert candidatas[0]["objeto"] == "Aquisição de café torrado e moído para as secretarias" and candidatas[0]["sentido"] is None
+    assert r["juiz"]["primeira_parecida_sem_juiz"] == base["cafe"] and r["sinal"]["escolha_do_juiz"] is None
+    sem = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído")
+    assert "juiz" not in sem and sem["compras_parecidas"] == r["compras_parecidas"]  # pedir as candidatas não muda a busca
+    longe = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="frigobar para a sala", candidatas_do_juiz=True)
+    assert longe["juiz"]["primeira_parecida_sem_juiz"] is None and len(longe["juiz"]["candidatas"]) == 2
+
+
+def test_com_vetor_as_candidatas_vem_tambem_pelo_sentido(con, usuario, base, monkeypatch):
+    monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 2)
+    monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
+    _grava_vetores(con, {base["acucar"]: _unitario((1, 1.0)), base["ambulancia"]: _unitario((2, 1.0))})
+    pedido = vs.para_base64(_unitario((2, 1.0), (1, 0.2)))
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", vetor_do_pedido=pedido, candidatas_do_juiz=True)
+    # a primeira pelas palavras (café, sem vetor) e a mais perto no sentido (ambulância), listadas pelo sentido: a sem vetor por último
+    assert [c["chave_compra"] for c in r["juiz"]["candidatas"]] == [base["ambulancia"], base["cafe"]]
+    assert r["juiz"]["candidatas"][0]["sentido"] == pytest.approx(0.98, abs=0.01) and r["juiz"]["candidatas"][1]["sentido"] is None
+
+
+def test_nenhuma_tira_a_compra_parecida(con, usuario, base):
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", escolha_do_juiz=base_de_leitura.NENHUMA)
+    assert r["sinal"]["contagem_tem_compra_parecida"] is False and r["compras_parecidas"] == [] and r["trechos"] == []
+    assert r["sinal"]["escolha_do_juiz"] == "nenhuma" and r["sinal"]["compra_mais_parecida"]["chave_compra"] == base["cafe"]
+    assert juiz.NENHUMA == base_de_leitura.NENHUMA
+
+
+def test_a_chave_escolhida_vira_a_mais_parecida_e_a_primeira_da_leitura(con, usuario, base):
+    # "adoçante" não tem palavra de nenhum objeto: pelas palavras Contagem não teria compra parecida
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="adoçante refinado em pacotes", escolha_do_juiz=base["acucar"])
+    assert r["sinal"]["contagem_tem_compra_parecida"] is True and r["sinal"]["compra_mais_parecida"]["chave_compra"] == base["acucar"]
+    assert [c["chave_compra"] for c in r["compras_parecidas"]] == [base["acucar"]] and r["trechos"][0]["chave_compra"] == base["acucar"]
+    # com o café passando pelas palavras, a escolhida vem antes e o café continua depois dela
+    r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", escolha_do_juiz=base["acucar"])
+    assert [c["chave_compra"] for c in r["compras_parecidas"]] == [base["acucar"], base["cafe"]]
+    assert r["trechos"][0]["chave_compra"] == base["acucar"] and r["sinal"]["semelhanca_da_mais_parecida"] == 0
+
+
+@pytest.mark.parametrize("argumentos", [{"escolha_do_juiz": "nao-existe"}, {"escolha_do_juiz": 3}, {"candidatas_do_juiz": "sim"}])
+def test_escolha_ou_pedido_fora_do_formato_e_recusado(con, usuario, base, argumentos):
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, "base_de_leitura.buscar", {"usuario_id": usuario, "tipo": TR, "objeto": "café", **argumentos})
+
+
+# ------------------------------------------------------------------------------------------------------------------- a tela
+
+class _Banco:
+    """A função do banco falsa: devolve a primeira parecida dada e guarda os pedidos."""
+    def __init__(self, primeira: str | None, falha_na_segunda: bool = False):
+        self.primeira, self.falha_na_segunda, self.pedidos = primeira, falha_na_segunda, []
+
+    def __call__(self, funcao, evento):
+        self.pedidos.append(evento)
+        if "escolha_do_juiz" in evento:
+            if self.falha_na_segunda:
+                raise nuvem.NuvemErro("tempo esgotado")
+            tem = evento["escolha_do_juiz"] != "nenhuma"
+            return {"ok": True, "op": evento["op"], "resultado": {"sinal": {"contagem_tem_compra_parecida": tem,
+                                                                            "escolha_do_juiz": evento["escolha_do_juiz"]}}}
+        resultado = {"sinal": {"contagem_tem_compra_parecida": self.primeira is not None, "escolha_do_juiz": None}}
+        if evento.get("candidatas_do_juiz"):
+            resultado["juiz"] = {"candidatas": CANDIDATAS, "primeira_parecida_sem_juiz": self.primeira}
+        return {"ok": True, "op": evento["op"], "resultado": resultado}
+
+
+def _decisao(chave):
+    return lambda objeto, candidatas: {"escolha": chave, "numero": None, "resposta": "motivo", "tokens_de_entrada": 1,
+                                       "tokens_de_saida": 1, "custo_usd": 0.0, "ms": 1.0}
+
+
+EVENTO = {"op": "base_de_leitura.buscar", "usuario_id": 1, "tipo": TR, "objeto": "frigobar"}
+
+
+@pytest.fixture
+def sem_pausa(monkeypatch):
+    monkeypatch.setattr(tela_do_piloto, "_sentido_parado_ate", 0.0)
+
+
+def test_quando_o_juiz_concorda_a_tela_chama_o_banco_uma_vez(sem_pausa):
+    banco = _Banco("a")
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}), julgar=_decisao("a"))
+    assert len(banco.pedidos) == 1 and banco.pedidos[0]["candidatas_do_juiz"] is True
+    j = r["resultado"]["juiz"]
+    assert j["decidiu"] is True and j["segunda_chamada"] is False and j["escolha"] == "a" and j["candidatas"] == CANDIDATAS
+    assert r["resultado"]["sinal"]["escolha_do_juiz"] == "a" and j["ms_total_da_tela"] >= 0
+    banco = _Banco(None)
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}), julgar=_decisao(None))
+    assert len(banco.pedidos) == 1 and r["resultado"]["sinal"]["escolha_do_juiz"] == "nenhuma"
+
+
+@pytest.mark.parametrize(("primeira", "escolha", "mandada"), [("a", None, "nenhuma"), (None, "c", "c"), ("a", "b", "b")])
+def test_quando_o_juiz_discorda_a_tela_chama_o_banco_de_novo_com_a_escolha(sem_pausa, primeira, escolha, mandada):
+    banco = _Banco(primeira)
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({"frigobar": _unitario((0, 1.0))}),
+                                          julgar=_decisao(escolha))
+    assert len(banco.pedidos) == 2 and banco.pedidos[1]["escolha_do_juiz"] == mandada and "candidatas_do_juiz" not in banco.pedidos[1]
+    assert banco.pedidos[1]["vetor_do_pedido"] == banco.pedidos[0]["vetor_do_pedido"]  # o vetor não é calculado duas vezes
+    assert r["resultado"]["sinal"]["escolha_do_juiz"] == mandada and r["resultado"]["sinal"]["contagem_tem_compra_parecida"] is (escolha is not None)
+    j = r["resultado"]["juiz"]
+    assert j["decidiu"] is True and j["segunda_chamada"] is True and j["sem_juiz"]["primeira_parecida"] == primeira
+    assert r["resultado"]["sentido_do_pedido"]["tokens"] == 7
+
+
+def test_se_o_juiz_ou_a_segunda_chamada_falha_a_resposta_e_a_das_palavras(sem_pausa):
+    def quebra(objeto, candidatas):
+        raise juiz.ErroDoJuiz("HTTP 529 overloaded_error: x")
+
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco("a"), invocar_modelo=_Titan({}), julgar=quebra)
+    assert r["resultado"]["juiz"]["decidiu"] is False and "overloaded" in r["resultado"]["juiz"]["erro"]
+    assert r["resultado"]["sinal"]["contagem_tem_compra_parecida"] is True
+    banco = _Banco("a", falha_na_segunda=True)
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}), julgar=_decisao(None))
+    assert len(banco.pedidos) == 2 and r["resultado"]["juiz"]["decidiu"] is False and "segunda chamada" in r["resultado"]["juiz"]["erro"]
+    assert r["resultado"]["sinal"]["contagem_tem_compra_parecida"] is True
+
+
+def test_juiz_false_no_evento_ou_sem_parametro_a_busca_sai_sem_juiz(sem_pausa, monkeypatch):
+    banco = _Banco("a")
+    r = tela_do_piloto.buscar_com_sentido({**EVENTO, "juiz": False}, "f", invocar_banco=banco, invocar_modelo=_Titan({}),
+                                          julgar=lambda o, c: pytest.fail("o juiz não pode ser chamado"))
+    assert len(banco.pedidos) == 1 and "candidatas_do_juiz" not in banco.pedidos[0] and "juiz" not in banco.pedidos[0]
+    assert "juiz" not in r["resultado"]
+    monkeypatch.delenv(juiz.VARIAVEL_DO_PARAMETRO, raising=False)
+    banco = _Banco("a")
+    tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}))
+    assert "candidatas_do_juiz" not in banco.pedidos[0]
+
+
+def test_com_o_parametro_no_ambiente_a_tela_le_a_chave_e_chama_o_juiz(sem_pausa, monkeypatch):
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/contato/venda/anthropic_leitura_do_modelo")
+    monkeypatch.setattr(juiz, "_chave", {})
+    monkeypatch.setattr(nuvem, "ler_parametro", lambda nome, decifrar=False: CHAVE_FALSA if decifrar else pytest.fail("sem decifrar"))
+    vistos = []
+    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo: vistos.append(chave) or _resposta_do_modelo("É café.\n1"))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco("a"), invocar_modelo=_Titan({}))
+    assert vistos == [CHAVE_FALSA] and r["resultado"]["juiz"]["escolha"] == "a" and r["resultado"]["juiz"]["decidiu"] is True
+    assert CHAVE_FALSA not in json.dumps(r)
+
+
+def test_depois_de_um_429_a_tela_para_de_pedir_o_vetor_por_10_minutos(sem_pausa):
+    class Limitado:
+        chamadas = 0
+
+        def __call__(self, modelo, pedido):
+            self.chamadas += 1
+            raise nuvem.LimiteDoModelo("modelo x falhou: HTTP 429: Too many requests")
+
+    titan, agora = Limitado(), [1000.0]
+    for _ in range(3):
+        r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco(None), invocar_modelo=titan, relogio=lambda: agora[0])
+    assert titan.chamadas == 1 and "em pausa" in r["resultado"]["sentido_do_pedido"]["erro"]
+    agora[0] += tela_do_piloto.PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S + 1
+    tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco(None), invocar_modelo=titan, relogio=lambda: agora[0])
+    assert titan.chamadas == 2
+
+
+# --------------------------------------------------------------------------------------------------- o limite do Titan (429)
+
+def test_o_429_da_chamada_leve_e_do_boto3_vira_limite_do_modelo(na_lambda, monkeypatch):
+    monkeypatch.setattr(nuvem, "_modelo_leve_desligado", False)
+    _com_resposta(monkeypatch, _Resposta(429, b'{"message": "Too many requests"}'))
+    with pytest.raises(nuvem.LimiteDoModelo, match="HTTP 429"):
+        nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"})
+
+    class Estrangulado(Exception):
+        response = {"Error": {"Code": "ThrottlingException"}}
+
+    class Runtime:
+        def invoke_model(self, **k):
+            raise Estrangulado("Too many requests")
+
+    with pytest.raises(nuvem.LimiteDoModelo):
+        nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"}, api=Runtime())
+    assert issubclass(nuvem.LimiteDoModelo, nuvem.NuvemErro)
+
+
+def test_a_copia_noturna_para_no_primeiro_429_e_grava_o_que_ja_calculou(monkeypatch):
+    monkeypatch.setattr(vs, "COMPRAS_POR_PAGINA", 3)
+    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(6)]
+    gravados, paginas = [], []
+
+    def pedir(op, argumentos):
+        if op == vs.OP_PENDENTES:
+            paginas.append(argumentos)
+            resto = [c for c in compras if c["chave_compra"] > argumentos.get("depois_de", "") and c["chave_compra"] not in gravados]
+            return {"compras": resto[:argumentos["limite"]], "faltam": len(compras) - len(gravados)}
+        gravados.extend(v["chave_compra"] for v in argumentos["vetores"])
+        return {"gravados": len(argumentos["vetores"])}
+
+    class LimitaNoTerceiro:
+        chamadas = 0
+
+        def __call__(self, modelo, pedido):
+            self.chamadas += 1
+            if self.chamadas >= 3:
+                raise nuvem.LimiteDoModelo("modelo x falhou: HTTP 429: Too many requests")
+            return {"embedding": _unitario((0, 1.0)), "inputTextTokenCount": 7}
+
+    titan = LimitaNoTerceiro()
+    r = vs.preencher(pedir, invocar=titan)
+    assert titan.chamadas == 3 and gravados == ["c0", "c1"] and len(paginas) == 1  # nenhuma chamada depois da recusa
+    assert r["parou_pelo_limite"] is True and "c2" in r["limite_recusou"] and "HTTP 429" in r["limite_recusou"]
+    assert r["gravados"] == 2 and r["falhas"] == 0 and r["faltam"] == 4 and r["parou_pelo_tempo"] is False
+
+
+# ------------------------------------------------------------------------------------------------------------------ a nuvem
+
+def test_a_tela_so_le_o_parametro_da_chave_e_recebe_so_o_nome():
+    tela = (TF / "compras_tela.tf").read_text(encoding="utf-8")
+    bloco = re.search(r'sid\s*=\s*"LeAChaveDaAnthropicDoJuiz"(.*?)\n\s*\}', tela, re.DOTALL).group(1)
+    assert re.search(r'actions\s*=\s*\["ssm:GetParameter"\]', bloco)
+    assert "parameter${var.leitura_do_modelo_parametro_da_chave}" in bloco and "*" not in bloco
+    assert re.search(rf"{juiz.VARIAVEL_DO_PARAMETRO}\s*=\s*var\.leitura_do_modelo_parametro_da_chave\n", tela)
+    assert tela.count('"ssm:') == 1
