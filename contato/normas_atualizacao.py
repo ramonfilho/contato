@@ -26,7 +26,9 @@ O que acontece, nesta ordem:
    entra no aviso com aviso_de_norma_de_fora ligado, que fica desligado até o Ramon decidir a Decisão 99.
 5- corta: refaz os registros por artigo pelo contato/normas_corte.py e conta os novos, os mudados e os que saíram, contra o arquivo
    anterior.
-Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito.
+Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito. Desde a migração
+0042 (Decisões 105 e 106) o relatório traz também lidas_no_portal, as normas cujo texto a varredura leu no portal nesse dia (relidas e
+baixadas), que a atualização da noite manda à operação normas.releitura junto com citadas_fora_da_base.
 
 Robô honesto: uma requisição por vez, 3 s entre elas, TLS sempre ligado, nome de cliente genérico, parada na primeira recusa (401, 403,
 429, 451) ou página de verificação. Página que manda para o login deixa só aquela norma de fora. O texto das páginas é dado e nunca
@@ -453,7 +455,8 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     base = normas_da_base(raiz)
     ultima = le_ultima_varredura(raiz)
     rel: dict = {"hoje": hoje, "gravou": gravar, "varredura_anterior": ultima, "lista": None, "relidos": 0, "sem_link": [], "mudados": [],
-                 "baixados": [], "pedem_login": [], "candidatas": [], "decretos_de_compras_novos": [], "falhas": [], "bloqueio": None}
+                 "baixados": [], "pedem_login": [], "candidatas": [], "decretos_de_compras_novos": [], "falhas": [], "bloqueio": None,
+                 "lidas_no_portal": []}
     novos_md: dict[str, str] = {}
     tentados: set[str] = set()
 
@@ -479,6 +482,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
         novos_md[nome] = md_da_norma(dados, tipo, ano, hoje)
         base[("decreto", dados["numero"], ano)] = f"{PASTA_DOS_DECRETOS}/{nome}"
         rel["baixados"].append({"norma": f"decreto {dados['numero']}/{ano}", "id": str(ident), "motivo": motivo})
+        rel["lidas_no_portal"].append({"esfera": "municipal", "tipo": "decreto", "numero": dados["numero"], "ano": ano})
 
     try:
         novas, maior, contagem = ler_lista_nova(cliente, ultima, base, paginas_no_maximo)
@@ -517,6 +521,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                 rel["falhas"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
                 continue
             rel["relidos"] += 1
+            rel["lidas_no_portal"].append({"esfera": "municipal", "tipo": m.group(1), "numero": int(m.group(2)), "ano": int(m.group(3))})
             novo = md_da_norma(dados, m.group(1).replace("_", " "), int(m.group(3)), hoje)
             dif = compara_md(antigo, novo)
             if dif["integra"] or dif["observacoes"]:

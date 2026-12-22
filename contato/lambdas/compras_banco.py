@@ -62,6 +62,15 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    normas.estado recebe só usuario_id e devolve o catálogo das normas guardadas (tabela norma, migração 0041): as contagens de normas e
    de artigos por esfera e situação, e a lista das normas com nome, artigos, versões, situação, revogada_por e mudou_em. Só leitura.
    normas.gravar refaz, na mesma transação, a linha do catálogo de cada norma do lote, e devolve também normas_do_catalogo.
+   Desde a migração 0042 (Decisões 104, 105 e 106): normas.gravar guarda na norma_artigo_anterior a linha de um artigo antes de
+   trocá-la, com vista_desde e substituida_em. normas.buscar com incluir_antigas traz também anteriores (esses textos trocados), e a
+   busca por uma norma que não está guardada traz citada_nao_guardada (a norma citada nos decretos, com quem cita), quando há. normas.estado traz
+   conferida_em em cada norma e citadas_nao_guardadas. normas.releitura recebe dia (AAAA-MM-DD), relidas (até 500 normas, cada uma com
+   esfera, tipo, numero e ano) e citadas (até 500, cada uma com esfera, que pode ser vazia, tipo, numero, ano, que pode ser nulo, e
+   citada_em), grava conferida_em = dia nas relidas e a lista das citadas, e devolve as contagens e as relidas fora do catálogo. A
+   varredura mensal dos decretos (contato/atualizacao_da_noite.py) chama essa operação. prova.versoes_das_normas recebe usuario_id,
+   norma e artigo, grava um texto de prova no artigo vigente numa transação que termina sempre desfeita, e devolve cada passo com o
+   esperado, o visto e se bateu (normas_por_artigo.prova_de_versao).
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
@@ -203,7 +212,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -351,7 +360,38 @@ def normas_buscar(con: db.Conexao, argumentos: dict) -> dict:
             incluir_antigas=antigas, limite=argumentos.get("limite", normas_por_artigo.LIMITE_PADRAO))
     except normas_por_artigo.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
-    return {"artigos": achados}
+    saida: dict = {"artigos": achados}
+    if antigas:
+        saida["anteriores"] = normas_por_artigo.anteriores_de(con, achados)
+    if argumentos.get("norma") and not achados:
+        esfera, tipo, numero, ano = normas_por_artigo.ler_norma_com_esfera(argumentos["norma"])
+        citadas = normas_por_artigo.citadas_nao_guardadas(con, esfera=esfera, tipo=tipo, numero=numero, ano=ano)
+        if citadas:
+            saida["citada_nao_guardada"] = citadas
+    return saida
+
+
+def normas_releitura(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"dia", "relidas", "citadas"}:
+        raise EventoInvalido("normas.releitura recebe so dia, relidas e citadas")
+    try:
+        return normas_por_artigo.gravar_releitura(con, argumentos["dia"], argumentos["relidas"], argumentos["citadas"])
+    except normas_por_artigo.BuscaInvalida as erro:
+        raise EventoInvalido(f"normas.releitura: {erro}") from None
+
+
+def prova_versoes_das_normas(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"usuario_id", "norma", "artigo"}:
+        raise EventoInvalido("prova.versoes_das_normas recebe so usuario_id, norma e artigo")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    for campo in ("norma", "artigo"):
+        if not isinstance(argumentos[campo], str):
+            raise EventoInvalido(f"{campo} tem de ser um texto")
+    try:
+        return normas_por_artigo.prova_de_versao(con, norma=argumentos["norma"], artigo=argumentos["artigo"])
+    except normas_por_artigo.BuscaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
 
 
 LIMITE_DE_LINHAS_DE_DECISOES = 200
@@ -871,6 +911,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return normas_buscar(con, argumentos)
     if op == "normas.estado":
         return normas_estado(con, argumentos)
+    if op == "normas.releitura":
+        return normas_releitura(con, argumentos)
+    if op == "prova.versoes_das_normas":
+        return prova_versoes_das_normas(con, argumentos)
     if op == "decisoes.gravar":
         return decisoes_gravar(con, argumentos)
     if op == "decisoes.buscar":

@@ -374,6 +374,24 @@ _UPSERT = (
     "(EXCLUDED.texto, EXCLUDED.capitulo, EXCLUDED.secao, EXCLUDED.situacao, EXCLUDED.situacao_no_arquivo, EXCLUDED.por_norma, "
     "EXCLUDED.como_soube, EXCLUDED.arquivo_origem) RETURNING (xmax = 0) AS nova"
 )
+# Versões por data (migração 0042, Decisão 104, pacote 3 de 3): a linha como estava antes de o _UPSERT trocá-la vai para a
+# norma_artigo_anterior no mesmo comando. As partes do WITH enxergam o banco de antes do comando, então "antes" é a linha antiga.
+_ANTES = ("SELECT esfera, tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, por_norma, como_soube, "
+          "arquivo_origem, carregado_em FROM norma_artigo WHERE (esfera, tipo, numero, ano, artigo, ordem) = (%s, %s, %s, %s, %s, %s)")
+_GRAVA_VERSAO = (
+    f"WITH antes AS ({_ANTES}), gravada AS ({_UPSERT}), guardada AS ("
+    "INSERT INTO norma_artigo_anterior (esfera, tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, "
+    "por_norma, como_soube, arquivo_origem, vista_desde, substituida_em) "
+    "SELECT antes.*, %s FROM antes WHERE EXISTS (SELECT 1 FROM gravada WHERE NOT gravada.nova) RETURNING id) "
+    "SELECT nova FROM gravada"
+)
+
+
+def _gravar_versao(con: db.Conexao, valores: tuple, dia: str) -> bool | None:
+    """Grava uma linha da norma_artigo (os 15 valores do _UPSERT). Devolve None quando nada mudou, True quando a linha nasceu e False
+    quando ela mudou, e nesse caso a linha antiga ficou na norma_artigo_anterior com substituida_em = dia."""
+    linha = con.execute(_GRAVA_VERSAO, (*valores[:6], *valores, dia)).fetchone()
+    return None if linha is None else bool(linha["nova"])
 
 
 def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rotulo: str = "lote") -> ResultadoDaCarga:
@@ -387,12 +405,12 @@ def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rot
     with db.escrever(con):
         for x in sorted(classificadas, key=lambda y: y["decisao"].situacao == "vigente"):
             d = x["decisao"]
-            cursor = con.execute(_UPSERT, (x["esfera"], x["norma"], x["numero"], x["ano"], x["artigo"].strip(), x["ordem"], x["texto"], x["capitulo"],
-                                           x["secao"], d.situacao, x["situacao"], d.por_norma, d.como, x["arquivo_origem"], dia))
-            linha = cursor.fetchone()
-            if linha is None:
+            nova = _gravar_versao(con, (x["esfera"], x["norma"], x["numero"], x["ano"], x["artigo"].strip(), x["ordem"], x["texto"],
+                                        x["capitulo"], x["secao"], d.situacao, x["situacao"], d.por_norma, d.como, x["arquivo_origem"],
+                                        dia), dia)
+            if nova is None:
                 resultado.iguais += 1
-            elif linha["nova"]:
+            elif nova:
                 resultado.novas += 1
             else:
                 resultado.mudadas += 1
@@ -438,15 +456,188 @@ def refazer_catalogo(con: db.Conexao, normas: set[tuple[str, str, int, int]]) ->
 
 
 def estado_do_catalogo(con: db.Conexao) -> dict:
-    """Quantas normas e artigos o catálogo tem por esfera e situação, e a lista das normas com nome, situação e o dia em que mudaram."""
+    """Quantas normas e artigos o catálogo tem por esfera e situação, a lista das normas com nome, situação, o dia em que mudaram e o
+    dia da última releitura no portal (conferida_em, migração 0042), e as normas citadas e não guardadas que a última varredura achou."""
     grupos = con.execute("SELECT esfera, situacao, count(*) AS normas, sum(artigos)::int AS artigos FROM norma "
                          "GROUP BY esfera, situacao ORDER BY esfera, situacao").fetchall()
-    normas = con.execute("SELECT esfera, tipo, numero, ano, artigos, versoes, situacao, revogada_por, mudou_em FROM norma "
+    normas = con.execute("SELECT esfera, tipo, numero, ano, artigos, versoes, situacao, revogada_por, mudou_em, conferida_em FROM norma "
                          "ORDER BY esfera, tipo, ano, numero").fetchall()
     return {
         "por_esfera_e_situacao": [dict(x) for x in grupos],
         "normas": [{"norma": nome_da_norma(x["tipo"], x["numero"], x["ano"], x["esfera"]), **dict(x)} for x in normas],
+        "citadas_nao_guardadas": citadas_nao_guardadas(con),
     }
+
+
+# ---------- versões por data, releitura e normas citadas (migração 0042, Decisões 104, 105 e 106) ----------
+
+LIMITE_DA_RELEITURA = 500   # o máximo de normas relidas e de normas citadas numa chamada de normas.releitura
+
+
+def nome_da_citada(tipo: str, numero: int, ano: int, esfera: str) -> str:
+    """O nome de uma norma citada: como nome_da_norma, sem o ano quando a citação não diz (ano 0) e sem a esfera quando ela é vazia."""
+    nome = nome_da_norma(tipo, numero, ano or 1, esfera or None)
+    return nome.rsplit("/", 1)[0] if not ano else nome
+
+
+def _chave_da_norma(item: Any, rotulo: str, *, citada: bool) -> tuple[str, str, int, int]:
+    if not isinstance(item, dict):
+        raise BuscaInvalida(f"{rotulo}: cada norma é um objeto com esfera, tipo, numero e ano")
+    esfera, tipo, numero, ano = item.get("esfera"), item.get("tipo"), item.get("numero"), item.get("ano")
+    if esfera not in ESFERAS and not (citada and esfera == ""):
+        raise BuscaInvalida(f"{rotulo}: esfera {esfera!r} fora de {ESFERAS}" + (" ou vazia" if citada else ""))
+    if tipo not in TIPOS:
+        raise BuscaInvalida(f"{rotulo}: tipo {tipo!r} fora de {TIPOS}")
+    if not isinstance(numero, int) or isinstance(numero, bool) or numero < 1:
+        raise BuscaInvalida(f"{rotulo}: numero tem de ser um inteiro positivo")
+    if citada and ano is None:
+        ano = 0
+    if not isinstance(ano, int) or isinstance(ano, bool) or not (ano == 0 and citada or 1800 <= ano <= 2100):
+        raise BuscaInvalida(f"{rotulo}: ano {ano!r} inválido")
+    return esfera, tipo, numero, ano
+
+
+def gravar_releitura(con: db.Conexao, dia: str, relidas: list, citadas: list) -> dict:
+    """O que a varredura mensal achou (Decisões 105 e 106), numa transação só. relidas: as normas cujo texto a varredura leu no portal
+    nesse dia, que ganham conferida_em = dia no catálogo. citadas: as normas citadas nos decretos guardados e fora da base, cada uma com
+    citada_em (quem cita), que entram ou mudam na norma_citada com vista_em = dia. Repetir não muda nada."""
+    if not (isinstance(dia, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", dia)):
+        raise BuscaInvalida("dia tem de ser AAAA-MM-DD")
+    try:
+        dt.date.fromisoformat(dia)
+    except ValueError:
+        raise BuscaInvalida("dia tem de ser AAAA-MM-DD") from None
+    for nome, lista in (("relidas", relidas), ("citadas", citadas)):
+        if not isinstance(lista, list) or len(lista) > LIMITE_DA_RELEITURA:
+            raise BuscaInvalida(f"{nome} tem de ser uma lista de até {LIMITE_DA_RELEITURA} normas")
+    chaves = sorted({_chave_da_norma(x, f"relida {i}", citada=False) for i, x in enumerate(relidas, 1)})
+    linhas_citadas = []
+    for i, x in enumerate(citadas, 1):
+        chave = _chave_da_norma(x, f"citada {i}", citada=True)
+        quem = x.get("citada_em")
+        if not isinstance(quem, list) or not quem or not all(isinstance(q, str) and q.strip() for q in quem):
+            raise BuscaInvalida(f"citada {i}: citada_em tem de ser uma lista de textos")
+        linhas_citadas.append((*chave, " | ".join(q.strip() for q in quem), dia))
+    saida = {"relidas": len(chaves), "conferidas": 0, "fora_do_catalogo": [], "citadas": len(linhas_citadas), "citadas_novas": 0,
+             "citadas_mudadas": 0}
+    with db.escrever(con):
+        if chaves:
+            esferas, tipos, numeros, anos = (list(x) for x in zip(*chaves))
+            achadas = {tuple(dict(x).values()) for x in con.execute(
+                "SELECT esfera, tipo, numero, ano FROM norma WHERE (esfera, tipo, numero, ano) IN "
+                "(SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[]))", (esferas, tipos, numeros, anos)).fetchall()}
+            saida["fora_do_catalogo"] = [nome_da_norma(t, n, a, e) for e, t, n, a in chaves if (e, t, n, a) not in achadas]
+            saida["conferidas"] = len(con.execute(
+                "UPDATE norma SET conferida_em = %s WHERE (esfera, tipo, numero, ano) IN "
+                "(SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[])) AND conferida_em IS DISTINCT FROM %s RETURNING id",
+                (dia, esferas, tipos, numeros, anos, dia)).fetchall())
+        for linha in linhas_citadas:
+            r = con.execute(
+                "INSERT INTO norma_citada (esfera, tipo, numero, ano, citada_em, vista_em) VALUES (%s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (esfera, tipo, numero, ano) DO UPDATE SET citada_em = EXCLUDED.citada_em, vista_em = EXCLUDED.vista_em "
+                "WHERE (norma_citada.citada_em, norma_citada.vista_em) IS DISTINCT FROM (EXCLUDED.citada_em, EXCLUDED.vista_em) "
+                "RETURNING (xmax = 0) AS nova", linha).fetchone()
+            if r is not None:
+                saida["citadas_novas" if r["nova"] else "citadas_mudadas"] += 1
+    return saida
+
+
+def citadas_nao_guardadas(con: db.Conexao, *, esfera: str | None = None, tipo: str | None = None, numero: int | None = None,
+                          ano: int | None = None) -> list[dict]:
+    """As normas citadas e fora da base que a última varredura achou (a de vista_em mais recente), com quem cita. Com os filtros, só
+    as que casam com a norma pedida (a citação sem ano ou sem esfera casa com qualquer ano ou esfera)."""
+    onde = ["vista_em = (SELECT max(vista_em) FROM norma_citada)"]
+    valores: list[Any] = []
+    if numero is not None:
+        onde.append("numero = %s")
+        valores.append(numero)
+    if esfera:
+        onde.append("esfera IN (%s, '')")
+        valores.append(esfera)
+    if tipo:
+        onde.append("tipo = %s")
+        valores.append(tipo)
+    if ano:
+        onde.append("ano IN (%s, 0)")
+        valores.append(ano)
+    linhas = con.execute(f"SELECT esfera, tipo, numero, ano, citada_em, vista_em FROM norma_citada WHERE {' AND '.join(onde)} "
+                         "ORDER BY esfera, tipo, ano, numero", valores).fetchall()
+    return [{"norma": nome_da_citada(x["tipo"], x["numero"], x["ano"], x["esfera"]), "esfera": x["esfera"], "tipo": x["tipo"],
+             "numero": x["numero"], "ano": x["ano"] or None, "citada_em": x["citada_em"].split(" | "), "vista_em": x["vista_em"]}
+            for x in linhas]
+
+
+def anteriores_de(con: db.Conexao, artigos: list[dict]) -> list[dict]:
+    """Os textos anteriores (norma_artigo_anterior) dos artigos achados pela busca, do mais antigo ao mais novo, cada um com o dia em
+    que entrou na base (vista_desde) e o dia em que foi trocado (substituida_em)."""
+    chaves = sorted({(x["esfera"], x["tipo"], x["numero"], x["ano"], x["artigo"]) for x in artigos})
+    if not chaves:
+        return []
+    esferas, tipos, numeros, anos, arts = (list(x) for x in zip(*chaves))
+    linhas = con.execute(
+        "SELECT esfera, tipo, numero, ano, artigo, ordem, situacao, por_norma, texto, vista_desde, substituida_em FROM norma_artigo_anterior "
+        "WHERE (esfera, tipo, numero, ano, artigo) IN (SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[], %s::text[])) "
+        "ORDER BY esfera, tipo, ano, numero, artigo, ordem, substituida_em, id", (esferas, tipos, numeros, anos, arts)).fetchall()
+    return [{"norma": nome_da_norma(x["tipo"], x["numero"], x["ano"], x["esfera"]), **dict(x)} for x in linhas]
+
+
+def prova_de_versao(con: db.Conexao, *, norma: str, artigo: str) -> dict:
+    """Prova no banco do ar que a gravação guarda o texto anterior com as datas, sem deixar linha nenhuma (o mesmo jeito de
+    processo_da_compra.prova). Numa transação só, que termina em ROLLBACK em todo caminho: grava a versão vigente do artigo pedido
+    com o texto acrescido de " [prova]" e o dia 2099-01-01, confere a linha nova, o texto anterior com vista_desde e substituida_em,
+    o catálogo e a busca, e depois do ROLLBACK confere que o texto e os anteriores voltaram ao que eram. Devolve cada passo com o
+    esperado, o visto e se bateu."""
+    if con.in_transaction:
+        raise RuntimeError("a prova abre a propria transacao")
+    esfera, tipo, numero, ano = ler_norma_com_esfera(norma)
+    art = ler_artigo(artigo)
+    onde = ("numero = %s AND artigo = %s AND situacao = 'vigente'" + (" AND esfera = %s" if esfera else "") + (" AND tipo = %s" if tipo else "")
+            + (" AND ano = %s" if ano else ""))
+    valores = [numero, art] + [v for v in (esfera, tipo, ano) if v]
+    dia = "2099-01-01"
+    passos: list[dict[str, Any]] = []
+
+    def anotar(passo: str, esperado: Any, visto: Any) -> None:
+        passos.append({"passo": passo, "esperado": esperado, "visto": visto, "certo": esperado == visto})
+
+    def quantos_anteriores(chave: tuple) -> int:
+        return con.execute("SELECT count(*) AS n FROM norma_artigo_anterior WHERE (esfera, tipo, numero, ano, artigo, ordem) = "
+                           "(%s, %s, %s, %s, %s, %s)", chave).fetchone()["n"]
+
+    con.execute("BEGIN")
+    try:
+        con.execute(db.SQL_TRAVA)
+        achadas = con.execute(f"SELECT * FROM norma_artigo WHERE {onde}", valores).fetchall()
+        if len(achadas) != 1:
+            raise BuscaInvalida(f"a prova precisa de um só artigo vigente e achou {len(achadas)}")
+        v = achadas[0]
+        chave = (v["esfera"], v["tipo"], v["numero"], v["ano"], v["artigo"], v["ordem"])
+        antes = quantos_anteriores(chave)
+        texto_novo = v["texto"] + " [prova]"
+        nova = _gravar_versao(con, (*chave, texto_novo, v["capitulo"], v["secao"], v["situacao"], v["situacao_no_arquivo"], v["por_norma"],
+                                    v["como_soube"], v["arquivo_origem"], dia), dia)
+        anotar("a gravação troca a linha que já existia", False, nova)
+        agora = con.execute("SELECT texto, carregado_em FROM norma_artigo WHERE (esfera, tipo, numero, ano, artigo, ordem) = "
+                            "(%s, %s, %s, %s, %s, %s)", chave).fetchone()
+        anotar("a linha vigente tem o texto novo e o dia da gravação", [texto_novo, dia], [agora["texto"], agora["carregado_em"]])
+        guardada = con.execute("SELECT texto, situacao, vista_desde, substituida_em FROM norma_artigo_anterior WHERE "
+                               "(esfera, tipo, numero, ano, artigo, ordem) = (%s, %s, %s, %s, %s, %s) ORDER BY id DESC LIMIT 1",
+                               chave).fetchone()
+        anotar("o texto anterior ficou com as duas datas", [v["texto"], v["situacao"], v["carregado_em"], dia],
+               guardada and [guardada["texto"], guardada["situacao"], guardada["vista_desde"], guardada["substituida_em"]])
+        anotar("o catálogo marca o dia da mudança", 1, refazer_catalogo(con, {chave[:4]}))
+        achados = buscar(con, norma=f"{v['tipo'].replace('_', ' ')} {v['esfera']} {v['numero']}/{v['ano']}", artigo=art,
+                         incluir_antigas=True)
+        anotar("a busca acha o texto anterior", True, any(x["texto"] == v["texto"] and x["substituida_em"] == dia
+                                                          for x in anteriores_de(con, achados)))
+    finally:
+        con.execute("ROLLBACK")
+    depois = con.execute("SELECT texto, carregado_em FROM norma_artigo WHERE (esfera, tipo, numero, ano, artigo, ordem) = "
+                         "(%s, %s, %s, %s, %s, %s)", chave).fetchone()
+    anotar("depois do ROLLBACK o texto e o dia voltaram", [v["texto"], v["carregado_em"]], [depois["texto"], depois["carregado_em"]])
+    anotar("depois do ROLLBACK nenhum texto anterior ficou", antes, quantos_anteriores(chave))
+    return {"norma": nome_da_norma(v["tipo"], v["numero"], v["ano"], v["esfera"]), "artigo": art, "passos": passos,
+            "tudo_certo": all(x["certo"] for x in passos)}
 
 
 def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) -> ResultadoDaCarga:
