@@ -219,6 +219,41 @@ def test_recusa_do_diario_so_sai_do_alarme_com_a_chave_e_as_outras_falhas_contin
     assert [a.split(":")[0] for a in r["aviso"]] == ["informativo do TCU falhou"] and len(r["nota"]) == 1
 
 
+
+def test_recusa_do_diario_pede_os_outros_enderecos_e_poe_o_codigo_na_nota_sem_aviso(semente):
+    chamadas = []
+
+    def sonda():
+        chamadas.append(1)
+        return [{"nome": "etce", "url": "https://etce.tce.mg.gov.br/", "codigo": 200, "bytes": 3230, "titulo": "e-TCE", "borda_f5": False,
+                 "erro": ""},
+                {"nome": "www", "url": "https://www.tce.mg.gov.br/", "codigo": 403, "bytes": 0, "titulo": "", "borda_f5": True, "erro": ""},
+                {"nome": "tcjuris", "url": "https://tcjuris.tce.mg.gov.br/", "codigo": 0, "bytes": 0, "titulo": "", "borda_f5": False,
+                 "erro": "URLError: tempo"}]
+
+    def com(diario_, sonda_):
+        return an.rodar(Banco(), {**AMBIENTE, an.CHAVE_DIARIO_SEM_ALARME: "1"}, hoje=HOJE, s3=S3Falso(),
+                        cliente_dos_decretos=cliente(paginas_do_portal()), cliente_do_diario=diario_, abre_csv=CsvFalso(),
+                        sonda_dos_enderecos=sonda_)
+    r = com(DiarioQueRecusa(), sonda)
+    assert r["aviso"] == [] and len(chamadas) == 1
+    assert r["nota"][1] == ("outros endereços do TCE-MG pela nuvem: etce HTTP 200 (3230 bytes), www HTTP 403 (0 bytes, borda F5), "
+                            "tcjuris sem resposta (URLError: tempo)")
+    assert [e["codigo"] for e in r["decisoes"]["tce_mg"]["outros_enderecos"]] == [200, 403, 0]
+    # o diário que aceita não chama a sonda
+    r = com(diario(), sonda)
+    assert len(chamadas) == 1 and "outros_enderecos" not in r["decisoes"]["tce_mg"] and r["nota"] == []
+
+    def sonda_que_cai():
+        raise RuntimeError("quebrou")
+    r = com(DiarioQueRecusa(), sonda_que_cai)   # a sonda que cai vira um item com o erro, e nada vai ao aviso
+    assert r["aviso"] == [] and r["nota"][1] == "outros endereços do TCE-MG pela nuvem: sonda sem resposta (RuntimeError: quebrou)"
+
+
+def test_a_nuvem_passa_a_sonda_de_verdade():
+    import inspect
+    assert "sonda_dos_enderecos=doc.sonda_enderecos" in inspect.getsource(an.rodar_na_nuvem)
+
 def test_falha_na_gravacao_das_normas_volta_os_decretos(semente):
     banco, s3 = Banco(falha_em="normas.gravar"), S3Falso()
     r = noite(banco, s3)

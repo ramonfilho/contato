@@ -18,6 +18,10 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
   22/12/2026, e a Decisão 113 do Ramon (22/12/2026, às 16:33:11: "Sim, pode testar SP.") aprovou testar a região de São Paulo e tirar o
   e-mail de alarme dessa leitura até ela funcionar. A falha do diário que não é recusa (extrator, rede), a do TCU, a dos decretos e a
   da gravação continuam no aviso. O pedido de cada noite continua, então a leitura volta sozinha no dia em que o diário aceitar.
+  Enquanto o diário recusar, a noite na nuvem também pede uma vez cada um dos outros endereços oficiais do TCE-MG
+  (contato/decisoes_doc_tce_mg.sonda_enderecos: etce, dadosabertos, tcjuris, www e mapjuris) e põe o código de resposta de cada um
+  na nota e em decisoes.tce_mg.outros_enderecos. O Ramon descartou a leitura pelo Mac (22/12/2026, às 17:25:32: "Não. Solução online
+  é o desejado aqui."), e a sonda mede qual endereço aceita a nuvem. Ela só lê a página inicial e nunca muda o aviso.
 O que acontece, nesta ordem:
 1- estado: baixa o pacote do S3 para uma pasta temporária. Na primeira vez (o objeto não existe) a pasta nasce da semente que vai na
    imagem: contato/dados/base_dos_decretos (a Lei 14.133, os 34 decretos de Contagem e o normas_por_artigo.jsonl do item 0.1.6) e
@@ -260,11 +264,28 @@ def grava_releitura(pedir: Pedir, hoje: dt.date, rel: dict, tamanho: int = LOTE_
 # ---------------------------------------------------------------------------------------------------------------------------------
 # As decisões
 # ---------------------------------------------------------------------------------------------------------------------------------
+def _sonda_sem_erro(sonda: Callable[[], list[dict]]) -> list[dict]:
+    """A sonda dos outros endereços nunca derruba a noite: a falha dela vira um item com o erro."""
+    try:
+        return sonda()
+    except Exception as erro:  # noqa: BLE001
+        return [{"nome": "sonda", "url": "", "codigo": 0, "bytes": 0, "titulo": "", "borda_f5": False,
+                 "erro": f"{type(erro).__name__}: {str(erro)[:120]}"}]
+
+
+def _resumo_do_endereco(e: dict) -> str:
+    """Uma linha por endereço: etce HTTP 200 (3230 bytes), www HTTP 403 (0 bytes, borda F5) ou tcjuris sem resposta (URLError)."""
+    if not e.get("codigo"):
+        return f"{e.get('nome')} sem resposta ({e.get('erro')})"
+    return f"{e['nome']} HTTP {e['codigo']} ({e.get('bytes', 0)} bytes{', borda F5' if e.get('borda_f5') else ''})"
+
+
 def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.Cliente, abre_csv=None, modo: str,
                       chave_do_modelo: Callable[[], str], abre_modelo=None, limite_s: float = da.LIMITE_S,
-                      recusa_do_diario_sem_alarme: bool = False) -> dict:
+                      recusa_do_diario_sem_alarme: bool = False, sonda: Callable[[], list[dict]] | None = None) -> dict:
     """O TCE-MG e o TCU contra as chaves do banco, a classificação das novas e a gravação. Devolve o relatório curto, o aviso e a
-    nota. Com recusa_do_diario_sem_alarme, a recusa do diário do TCE-MG vai para a nota (Decisão 113), e o resto continua no aviso."""
+    nota. Com recusa_do_diario_sem_alarme, a recusa do diário do TCE-MG vai para a nota (Decisão 113), e o resto continua no aviso.
+    Com sonda, a recusa do diário também pede os outros endereços oficiais do TCE-MG e põe o código de cada um na nota."""
     aviso: list[str] = []
     nota: list[str] = []
     guardadas = pedir("decisoes.chaves", {})["decisoes"]
@@ -286,6 +307,9 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
                 nota.append(f"diário do TCE-MG recusou: {t['bloqueio']} (sem alarme, pela chave {CHAVE_DIARIO_SEM_ALARME})")
             else:
                 aviso.append(f"diário do TCE-MG parou: {t['bloqueio']}")
+            if sonda is not None:
+                rel["tce_mg"]["outros_enderecos"] = enderecos = _sonda_sem_erro(sonda)
+                nota.append("outros endereços do TCE-MG pela nuvem: " + ", ".join(_resumo_do_endereco(e) for e in enderecos))
     except Exception as erro:  # noqa: BLE001 - o diário caiu (extrator, rede): o TCU segue
         rel["tce_mg"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
         aviso.append(f"diário do TCE-MG falhou: {rel['tce_mg']['erro']}")
@@ -330,8 +354,10 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
 # ---------------------------------------------------------------------------------------------------------------------------------
 def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=None, tempo_s: float = TEMPO_S,
           relogio: Callable[[], float] = time.monotonic, cliente_dos_decretos: na.Cliente | None = None,
-          cliente_do_diario: doc.Cliente | None = None, abre_csv=None, abre_modelo=None) -> dict:
-    """Uma noite da atualização das fontes: estado, decretos, decisões e estado de volta. A falha de uma parte não apaga a outra."""
+          cliente_do_diario: doc.Cliente | None = None, abre_csv=None, abre_modelo=None,
+          sonda_dos_enderecos: Callable[[], list[dict]] | None = None) -> dict:
+    """Uma noite da atualização das fontes: estado, decretos, decisões e estado de volta. A falha de uma parte não apaga a outra.
+    A sonda dos outros endereços do TCE-MG só roda quando vem (a nuvem passa a de verdade, e o teste passa uma falsa ou nenhuma)."""
     inicio = relogio()
     if tempo_s < 60:
         return {"situacao": "sem_tempo", "aviso": [], "motivo": f"a etapa recebeu {tempo_s:.0f} s, e a varredura precisa de minutos"}
@@ -374,7 +400,7 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
                     pedir, pasta / PASTA_DAS_DECISOES, hoje, cliente=cliente_do_diario or doc.Cliente(), abre_csv=abre_csv, modo=modo,
                     chave_do_modelo=lambda: classificador.chave_do_parametro(ssm), abre_modelo=abre_modelo,
                     limite_s=max(60.0, min(da.LIMITE_S, sobra - 120)),
-                    recusa_do_diario_sem_alarme=ambiente.get(CHAVE_DIARIO_SEM_ALARME) == "1")
+                    recusa_do_diario_sem_alarme=ambiente.get(CHAVE_DIARIO_SEM_ALARME) == "1", sonda=sonda_dos_enderecos)
                 r["aviso"] += r["decisoes"].pop("aviso")
                 r["nota"] += r["decisoes"].pop("nota")
             except Exception as erro:  # noqa: BLE001
@@ -397,4 +423,4 @@ def rodar_na_nuvem(pedir: Pedir, ambiente: Mapping[str, str], tempo_s: float = T
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     regiao = ambiente.get("AWS_REGION") or os.environ.get("AWS_REGION")
     return rodar(pedir, ambiente, hoje=hoje, s3=boto3.client("s3", region_name=regiao), ssm=boto3.client("ssm", region_name=regiao),
-                 tempo_s=tempo_s)
+                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos)
