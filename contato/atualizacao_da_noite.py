@@ -13,6 +13,11 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
 - LEITOR_DA_NOITE_DECRETOS_AGORA=1: o botão dos decretos (o disparo à mão com o campo decretos), que varre sem esperar os 30 dias.
 - CLASSIFICACAO_DAS_DECISOES: desligada, regra ou regra_e_modelo (contato/classificador_das_decisoes.py, Decisão 101).
 - AVISO_DE_NORMA_DE_FORA=1: a norma citada fora da base que não é decreto de Contagem também avisa (Decisão 99, desligada).
+- DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME=1: a recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do
+  aviso, e a noite não sai com o código 3 por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 na prova de
+  22/12/2026, e a Decisão 113 do Ramon (22/12/2026, às 16:33:11: "Sim, pode testar SP.") aprovou testar a região de São Paulo e tirar o
+  e-mail de alarme dessa leitura até ela funcionar. A falha do diário que não é recusa (extrator, rede), a do TCU, a dos decretos e a
+  da gravação continuam no aviso. O pedido de cada noite continua, então a leitura volta sozinha no dia em que o diário aceitar.
 O que acontece, nesta ordem:
 1- estado: baixa o pacote do S3 para uma pasta temporária. Na primeira vez (o objeto não existe) a pasta nasce da semente que vai na
    imagem: contato/dados/base_dos_decretos (a Lei 14.133, os 34 decretos de Contagem e o normas_por_artigo.jsonl do item 0.1.6) e
@@ -24,7 +29,7 @@ O que acontece, nesta ordem:
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas.
 4- o estado volta ao S3. A parte cuja gravação no banco falhou volta ao que era antes, para a próxima noite tentar de novo.
-Saída: o relatório (dict) com decretos, decisoes, aviso (lista de textos) e segundos. Nenhuma senha ou chave entra nele.
+Saída: o relatório (dict) com decretos, decisoes, aviso (lista de textos), nota (o que não pede alarme) e segundos. Nenhuma senha ou chave entra nele.
 Robô honesto: os leitores de cada portal fazem uma requisição por vez, com 3 s entre elas, TLS ligado, e param na primeira recusa.
 """
 from __future__ import annotations
@@ -51,6 +56,7 @@ CHAVE_BALDE = "ATUALIZACAO_BALDE"
 CHAVE_DECRETOS_AGORA = "LEITOR_DA_NOITE_DECRETOS_AGORA"
 CHAVE_CLASSIFICACAO = "CLASSIFICACAO_DAS_DECISOES"
 CHAVE_AVISO_DE_FORA = "AVISO_DE_NORMA_DE_FORA"
+CHAVE_DIARIO_SEM_ALARME = "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME"
 OBJETO_DO_ESTADO = "atualizacao_das_fontes/estado.tar.gz"
 DIAS_DOS_DECRETOS = 30            # entrada 1069 do registro: "pode ser a cada 30 dias, com um botão"
 TEMPO_S = 900.0                   # 15 minutos: a varredura dos decretos leva uns 3 e o diário de uma semana uns 2
@@ -212,9 +218,12 @@ def atualiza_decretos(pedir: Pedir, raiz: Path, hoje: dt.date, *, botao: bool, c
 # As decisões
 # ---------------------------------------------------------------------------------------------------------------------------------
 def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.Cliente, abre_csv=None, modo: str,
-                      chave_do_modelo: Callable[[], str], abre_modelo=None, limite_s: float = da.LIMITE_S) -> dict:
-    """O TCE-MG e o TCU contra as chaves do banco, a classificação das novas e a gravação. Devolve o relatório curto e o aviso."""
+                      chave_do_modelo: Callable[[], str], abre_modelo=None, limite_s: float = da.LIMITE_S,
+                      recusa_do_diario_sem_alarme: bool = False) -> dict:
+    """O TCE-MG e o TCU contra as chaves do banco, a classificação das novas e a gravação. Devolve o relatório curto, o aviso e a
+    nota. Com recusa_do_diario_sem_alarme, a recusa do diário do TCE-MG vai para a nota (Decisão 113), e o resto continua no aviso."""
     aviso: list[str] = []
+    nota: list[str] = []
     guardadas = pedir("decisoes.chaves", {})["decisoes"]
     rel: dict[str, Any] = {"guardadas": len(guardadas), "tce_mg": None, "tcu": None, "classificacao": None, "gravacao": None}
     novas: list[dict] = []
@@ -230,7 +239,10 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
         rel["tce_mg"]["edicoes_lidas"] = len(list((trabalho / "txt").glob("*.txt"))) if (trabalho / "txt").exists() else 0
         novas += t.get("novas_inteiras", [])
         if t.get("bloqueio"):
-            aviso.append(f"diário do TCE-MG parou: {t['bloqueio']}")
+            if recusa_do_diario_sem_alarme:
+                nota.append(f"diário do TCE-MG recusou: {t['bloqueio']} (sem alarme, pela chave {CHAVE_DIARIO_SEM_ALARME})")
+            else:
+                aviso.append(f"diário do TCE-MG parou: {t['bloqueio']}")
     except Exception as erro:  # noqa: BLE001 - o diário caiu (extrator, rede): o TCU segue
         rel["tce_mg"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
         aviso.append(f"diário do TCE-MG falhou: {rel['tce_mg']['erro']}")
@@ -266,6 +278,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     if estado_tcu_novo is not None:
         _grava_json(pasta / ARQUIVO_DO_ETAG, estado_tcu_novo)
     rel["aviso"] = aviso
+    rel["nota"] = nota
     return rel
 
 
@@ -285,7 +298,7 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
     modo = ambiente.get(CHAVE_CLASSIFICACAO, "desligada")
     if modo not in classificador.MODOS:
         modo = "desligada"
-    r: dict[str, Any] = {"situacao": "rodou", "estado": None, "decretos": None, "decisoes": None, "aviso": []}
+    r: dict[str, Any] = {"situacao": "rodou", "estado": None, "decretos": None, "decisoes": None, "aviso": [], "nota": []}
     with tempfile.TemporaryDirectory(prefix="atualizacao_das_fontes_") as tmp:
         pasta, copias = Path(tmp) / "estado", Path(tmp) / "antes"
         pasta.mkdir()
@@ -316,8 +329,10 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
                 r["decisoes"] = atualiza_decisoes(
                     pedir, pasta / PASTA_DAS_DECISOES, hoje, cliente=cliente_do_diario or doc.Cliente(), abre_csv=abre_csv, modo=modo,
                     chave_do_modelo=lambda: classificador.chave_do_parametro(ssm), abre_modelo=abre_modelo,
-                    limite_s=max(60.0, min(da.LIMITE_S, sobra - 120)))
+                    limite_s=max(60.0, min(da.LIMITE_S, sobra - 120)),
+                    recusa_do_diario_sem_alarme=ambiente.get(CHAVE_DIARIO_SEM_ALARME) == "1")
                 r["aviso"] += r["decisoes"].pop("aviso")
+                r["nota"] += r["decisoes"].pop("nota")
             except Exception as erro:  # noqa: BLE001
                 _volta_copia(copias / PASTA_DAS_DECISOES, pasta / PASTA_DAS_DECISOES)
                 r["decisoes"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
