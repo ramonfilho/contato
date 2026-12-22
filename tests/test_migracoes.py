@@ -1191,3 +1191,20 @@ def test_migracao_0026_vai_e_volta_e_so_cria_o_indice_da_busca_por_cidade_e_forn
         assert _indices_da_publicacao(con) == antes
     finally:
         con.close()
+
+
+def test_migracao_0032_grava_no_banco_o_registro_das_consultas_lentas(banco_url):
+    """A 0032 grava no próprio banco o registro de toda consulta acima de 1 s e de toda espera longa por trava, e a conexão
+    aberta depois dela já nasce com os dois valores, sem reiniciar o Postgres. A volta não roda aqui, porque o valor vale
+    para o banco contato_teste inteiro e os outros trabalhadores do pytest o leem ao mesmo tempo."""
+    con = db.conectar("venda", banco_url)
+    try:
+        valores = con.execute(
+            "SELECT s.setconfig FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase "
+            "WHERE d.datname = current_database() AND s.setrole = 0").fetchone()[0]
+        assert {"log_min_duration_statement=1000", "log_lock_waits=on"} <= set(valores)
+    finally:
+        con.close()
+    with psycopg.connect(banco_url) as nova:
+        assert nova.execute("SHOW log_min_duration_statement").fetchone()[0] == "1s"
+        assert nova.execute("SHOW log_lock_waits").fetchone()[0] == "on"

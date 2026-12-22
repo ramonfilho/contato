@@ -77,7 +77,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "dados" {
 # ---------- as imagens Docker ----------
 
 resource "aws_ecr_repository" "imagem" {
-  for_each             = toset(["laco", "fontes"])
+  for_each             = toset(["laco", "fontes", "sentido"]) # sentido: o modelo aberto da busca (Decisão 118)
   name                 = "${var.prefixo}-${each.key}"
   image_tag_mutability = "IMMUTABLE"
 
@@ -93,7 +93,8 @@ resource "aws_ecr_repository" "imagem" {
 # ("If an image is referenced by a manifest list, it cannot be expired or archived without the manifest list being
 # deleted or archived first", docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html, lida em
 # 16/11/2026), então ela só leva as partes de uma versão que já expirou. O ECR cobra US$ 0,10 por GB por mês, e 10
-# imagens de uns 190 MB custam perto de US$ 0,19 por mês em cada repositório.
+# imagens de uns 190 MB custam perto de US$ 0,19 por mês em cada repositório. O repositório sentido guarda só 3, porque
+# a imagem dele leva o modelo dentro e tem mais de 1 GB.
 resource "aws_ecr_lifecycle_policy" "imagem" {
   for_each   = aws_ecr_repository.imagem
   repository = each.value.name
@@ -101,8 +102,8 @@ resource "aws_ecr_lifecycle_policy" "imagem" {
     rules = [
       {
         rulePriority = 1
-        description  = "guarda as 10 imagens mais novas"
-        selection    = { tagStatus = "tagged", tagPatternList = ["*"], countType = "imageCountMoreThan", countNumber = 10 }
+        description  = "guarda as ${each.key == "sentido" ? 3 : 10} imagens mais novas"
+        selection    = { tagStatus = "tagged", tagPatternList = ["*"], countType = "imageCountMoreThan", countNumber = each.key == "sentido" ? 3 : 10 }
         action       = { type = "expire" }
       },
       {

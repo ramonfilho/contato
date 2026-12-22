@@ -92,6 +92,12 @@ variable "imagem_fontes_uri" {
   default     = ""
 }
 
+variable "imagem_sentido_uri" {
+  description = "O endereço da imagem Docker do modelo aberto da busca por sentido no ECR (pasta carga_mapa/sentido, Decisão 118). Vazio na primeira aplicação, porque o repositório nasce antes da imagem."
+  type        = string
+  default     = ""
+}
+
 variable "dias_de_log" {
   description = "Quantos dias o CloudWatch guarda cada log."
   type        = number
