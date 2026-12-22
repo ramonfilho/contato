@@ -157,7 +157,9 @@ resource "aws_scheduler_schedule" "leitura_do_modelo" {
 # o limite da rodada, o trabalho do lote morreu ou os pares esperam juntar há dias). O relógio não repete a chamada que falha, então 1
 # erro já liga o alarme. A janela é de 1 hora desde 13/12/2026: com a janela de 24 horas o alarme ligou às 15:12 de
 # 13/12/2026 e ficaria ligado até as 15:12 do dia seguinte, e alarme que já está ligado não manda e-mail de um erro
-# novo. Com 1 hora ele volta ao normal na hora seguinte sem erro e avisa de novo no erro seguinte.
+# novo. Desde 22/12/2026 (Decisão 95) a janela é de 5 minutos: com 1 hora, um erro só prendia o alarme umas 3 horas (a
+# explicação e a medida estão em alerta.tf, no alarme funcao_com_erro), e com 5 minutos ele volta ao normal uns 15
+# minutos depois e avisa de novo no erro seguinte.
 resource "aws_cloudwatch_metric_alarm" "leitura_do_modelo_com_erro" {
   count               = local.com_leitura_do_modelo ? 1 : 0
   alarm_name          = "${local.nome_leitura_do_modelo}-com-erro"
@@ -165,7 +167,7 @@ resource "aws_cloudwatch_metric_alarm" "leitura_do_modelo_com_erro" {
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   statistic           = "Sum"
-  period              = 3600
+  period              = 300
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"

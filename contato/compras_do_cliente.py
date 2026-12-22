@@ -11,8 +11,8 @@ Entrada: parte ("compras" ou "de_fora"), cnpjs (lista de 1 a 200 CNPJs de 14 dí
 O que acontece: na parte "compras" o pedido lê as compras da fonte pncp (etapa compra) cujo órgão está na lista de CNPJs, com os
 campos que a tabela de compras do piloto guarda. Na parte "de_fora" lê as compras da mesma fonte que a cidade do ibge publicou
 por órgão que NÃO está na lista, com o órgão, a esfera, o poder, a unidade e o texto da compra: é o que a rotina da noite usa
-para achar o órgão que faltava (contato/orgaos_do_cliente.py). As duas andam pela chave primária e só leem: nenhuma linha é
-gravada ou apagada.
+para achar o órgão que faltava (contato/orgaos_do_cliente.py). As duas juntam primeiro as chaves pelo índice do órgão ou da cidade,
+andam a página pela posição nessa lista e só leem: nenhuma linha é gravada ou apagada.
 Saída: {"parte": ..., "compras": [...], "proxima": ...}, com proxima nula quando a parte chegou ao fim. Quem pede repete com
 depois_de igual à proxima até ela voltar nula.
 """
@@ -40,13 +40,24 @@ COLUNAS_DA_COMPRA = (
 )
 COLUNAS_DE_FORA = ("chave_origem", "cnpj_orgao", "orgao", "esfera", "poder", "unidade", "objeto", "modalidade_nome", "publicada_em")
 _SO_A_PNCP = f"fonte = '{FONTE}' AND etapa = '{ETAPA}'"
+# Desde 22/12/2026 (Decisão 95) as duas partes seguem o molde da leitura dos contratos (contato/contratos_do_cliente.py): primeiro a
+# lista das chaves, pelo índice do órgão (idx_publicacao_orgao) na parte "compras" e pelo índice da cidade (idx_publicacao_ibge) na
+# parte "de_fora", que o banco monta uma vez, depois a página pela posição nessa lista, e só então as colunas pela chave primária.
+# Antes era a ordem de chave_origem com LIMIT direto na publicacao, com a fonte fixa: é a mesma ordem da chave primária
+# (fonte, chave_origem), e o banco podia andar todas as compras do portal pela chave e filtrar o órgão linha a linha, o formato que fez
+# a página dos contratos passar dos 5 s do banco nas noites de 19 a 21/12/2026.
+_PAGINA_PELA_LISTA = (
+    " FROM (SELECT chave_origem FROM chaves k WHERE TRUE {depois} ORDER BY chave_origem LIMIT %(limite)s::integer) pagina "
+    "JOIN publicacao p ON p.fonte = '" + FONTE + "' AND p.chave_origem = pagina.chave_origem ORDER BY p.chave_origem"
+)
 _CONSULTAS = {
-    COMPRAS: ("SELECT " + ", ".join(COLUNAS_DA_COMPRA) + f" FROM publicacao WHERE {_SO_A_PNCP} AND cnpj_orgao = ANY(%(cnpjs)s::text[]) "
-              "{depois} ORDER BY chave_origem LIMIT %(limite)s::integer"),
+    COMPRAS: ("WITH chaves AS MATERIALIZED (SELECT chave_origem FROM publicacao WHERE cnpj_orgao = ANY(%(cnpjs)s::text[]) "
+              "AND " + _SO_A_PNCP + ") "
+              "SELECT " + ", ".join(f"p.{c}" for c in COLUNAS_DA_COMPRA) + _PAGINA_PELA_LISTA),
     # o CNPJ de 14 dígitos só, porque é o que a tabela de órgãos fora da lista do piloto aceita
-    DE_FORA: ("SELECT " + ", ".join(COLUNAS_DE_FORA) + f" FROM publicacao WHERE {_SO_A_PNCP} AND ibge = %(ibge)s::text "
-              "AND cnpj_orgao ~ '^[0-9]{{14}}$' AND NOT (cnpj_orgao = ANY(%(cnpjs)s::text[])) {depois} "
-              "ORDER BY chave_origem LIMIT %(limite)s::integer"),
+    DE_FORA: ("WITH chaves AS MATERIALIZED (SELECT chave_origem FROM publicacao WHERE ibge = %(ibge)s::text AND " + _SO_A_PNCP + " "
+              "AND cnpj_orgao ~ '^[0-9]{{14}}$' AND NOT (cnpj_orgao = ANY(%(cnpjs)s::text[]))) "
+              "SELECT " + ", ".join(f"p.{c}" for c in COLUNAS_DE_FORA) + _PAGINA_PELA_LISTA),
 }
 
 
@@ -78,7 +89,7 @@ def ler(con: db.Conexao, parte: Any, cnpjs: Any, ibge: Any = None, depois_de: An
     parte, cnpjs, ibge, limite = conferir(parte, cnpjs, ibge, limite)
     posicao = contagem_em_fatias.posicao_do_pedido(depois_de, CHAVE)
     parametros = {"cnpjs": cnpjs, "ibge": ibge, "limite": limite, **contagem_em_fatias.valores_da_posicao("depois", posicao)}
-    depois = ("AND " + contagem_em_fatias.depois_da_posicao(CHAVE)) if posicao is not None else ""
+    depois = ("AND " + contagem_em_fatias.depois_da_posicao(CHAVE, "k.")) if posicao is not None else ""
     linhas = contagem_em_fatias.Fatia(con, limite, relogio).ler(_CONSULTAS[parte].format(depois=depois), parametros)
     proxima = None if len(linhas) < limite else {"chave_origem": linhas[-1]["chave_origem"]}
     return {"parte": parte, "compras": [dict(linha) for linha in linhas], "proxima": proxima}
