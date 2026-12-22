@@ -310,8 +310,8 @@ resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
 
 # ---------- 6. as funções que não tinham alarme ----------
 # Entrada: a métrica Errors que a Lambda já publica de graça para cada função (a chamada que termina com exceção ou
-# passa do tempo). O que acontece: um alarme por função liga com 1 erro em 1 hora e volta ao normal na hora seguinte
-# sem erro, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
+# passa do tempo). O que acontece: um alarme por função liga com 1 erro em 5 minutos e volta ao normal uns 15 minutos
+# depois, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
 # porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
 #
 # As funções (quatro até 21/12/2026, e a cópia noturna das compras é a quinta): a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
@@ -336,6 +336,13 @@ locals {
   }
 }
 
+# A janela é de 5 minutos desde 22/12/2026 (Decisão 95 do chat do Escritório). Com a janela de 1 hora, um erro só
+# deixava o alarme ligado umas 3 horas, porque a métrica Errors só existe na hora em que houve chamada e o CloudWatch
+# continua olhando o último ponto que existe por 3 períodos. Medido em 22/12/2026: o alarme do catálogo voltou a
+# ligar às 15:57 pelo ponto das 13:09 e só voltou ao normal sozinho às 16:11. Nesse tempo, uma falha nova não manda
+# e-mail, porque alarme já ligado não avisa de novo. Com 5 minutos o mesmo erro prende o alarme uns 15 minutos. O preço
+# é o mesmo (alarme de resolução padrão, US$ 0,10 por mês acima da faixa gratuita), e o erro continua sendo visto,
+# porque a soma de 5 minutos conta toda chamada que terminou com erro.
 resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   for_each            = local.funcoes_com_alarme_de_erro
   alarm_name          = each.value.alarme
@@ -343,7 +350,7 @@ resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   statistic           = "Sum"
-  period              = 3600
+  period              = 300
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
