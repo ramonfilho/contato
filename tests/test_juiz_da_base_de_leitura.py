@@ -190,9 +190,22 @@ def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
     linhas = [dict(x, sentido=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
     c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
-    # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra
-    assert [x["chave_compra"] for x in c] == ["x-000300", "x-000037", "x-000200"]
-    assert c[1]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"]
+    # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
+    # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)
+    assert [x["chave_compra"] for x in c] == ["x-000037", "x-000300", "x-000200"]
+    assert c[0]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"] and c[0]["sentido"] == 0.9
+
+
+def test_a_compra_entra_pela_melhor_nota_de_sentido_entre_as_linhas_dela(monkeypatch):
+    monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 2)
+    monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
+    cafe, outra = _linha("x-000001", 1.0, "1", "1", "Aquisição de café", 0.1), _linha("x-000002", 0.5, "2", "2", "Aquisição de chá", 0.6)
+    primeira, segunda = _linha("x-000037", 0.3, "8", "40", MOTOBOY, None), _linha("x-000105", 0.2, "8", "40", MOTOBOY, 0.7)
+    linhas = [cafe, outra, primeira, segunda]
+    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    # a compra das duas linhas entra com a chave da primeira pelas palavras, mesmo com a nota de sentido vindo da outra linha
+    assert [(x["chave_compra"], x["sentido"]) for x in c] == [("x-000037", 0.7), ("x-000001", 0.1)]
+    assert primeira["sentido"] is None and segunda["sentido"] == 0.7  # as linhas da busca ficam como estavam
 
 
 def test_a_tela_devolve_as_linhas_da_compra_escolhida(sem_pausa):
