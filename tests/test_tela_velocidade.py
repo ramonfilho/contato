@@ -59,7 +59,11 @@ class _Resposta:
 
 class _Conexao:
     def __init__(self, resposta):
-        self.resposta, self.pedidos = resposta, []
+        self.resposta, self.pedidos, self.esperas = resposta, [], []
+        self.sock = self
+
+    def settimeout(self, segundos):
+        self.esperas.append(segundos)
 
     def request(self, metodo, caminho, body=None, headers=None):
         self.pedidos.append((metodo, caminho, body, headers))
@@ -94,6 +98,13 @@ def test_dentro_da_lambda_a_chamada_vai_pela_api_sem_o_boto3(na_lambda, monkeypa
     assert json.loads(corpo) == {"op": "ping"}
     assert cab["x-amz-invocation-type"] == "RequestResponse" and cab["x-amz-security-token"] == "token-de-teste"
     assert "segredo-de-teste" not in json.dumps(cab)
+
+
+def test_cada_chamada_diz_quanto_espera_a_resposta(na_lambda, monkeypatch):
+    con = _com_resposta(monkeypatch, _Resposta(200, b'{"ok": true}'))
+    nuvem.invocar("f", {}, leitura_s=8)
+    nuvem.invocar("f", {})  # a mesma conexão volta à espera de sempre
+    assert con.esperas == [8, nuvem.TEMPO_LEITURA_S]
 
 
 def test_erro_da_funcao_vira_nuvemerro_com_o_tipo_e_a_mensagem(na_lambda, monkeypatch):

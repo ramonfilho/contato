@@ -38,7 +38,7 @@
 #    pagamentos e dos planos, a tela e o banco do piloto), e o leitor lento dos contratos ganha o dele ao lado da função
 #    (leitor_lento.tf). O leitor da noite das 00:30 é um contêiner do cluster da carga, e a regra 1 deste arquivo já
 #    avisa quando ele para com erro. O teste tests/test_alarmes.py falha quando um relógio novo chama uma função sem
-#    alarme. São 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês.
+#    alarme. São 21 alarmes com o do modelo da busca por sentido (Decisão 118), 11 acima da faixa gratuita, cerca de US$ 1,10 por mês.
 #
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
@@ -333,6 +333,8 @@ locals {
     compras_leitor   = { funcao = local.nome_compras_leitor, alarme = "${local.nome_compras_leitor}-com-erro" }
     compras_tela     = { funcao = local.nome_compras_tela, alarme = "${local.nome_compras_tela}-com-erro" }
     compras_banco    = { funcao = local.nome_compras_banco, alarme = "${local.nome_compras_banco}-com-erro" }
+    # o modelo aberto da busca por sentido (Decisão 118), que o mesmo toque chama
+    compras_sentido = { funcao = local.nome_compras_sentido, alarme = "${local.nome_compras_sentido}-com-erro" }
   }
 }
 
