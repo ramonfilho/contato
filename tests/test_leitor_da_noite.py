@@ -258,12 +258,73 @@ def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_
     assert "aws_scheduler_schedule" in LEITURA_TF and 'resource "aws_scheduler_schedule" "compras_leitor_documentos"' not in LEITOR_TF
 
 
-def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_continua_so_chamando_o_banco():
+def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_chama_o_banco_e_so_o_prefixo_do_estado():
     total = LEITURA_TF.split('variable "leitor_da_noite_tempo_s"')[1].split("\n}\n")[0]
     assert f"default     = {int(noite.TEMPO_TOTAL_S)}" in total
     assert noite.TEMPO_DOS_ARQUIVOS_S + noite.TEMPO_DA_FILA_S + li.TEMPO_MAXIMO_S == noite.TEMPO_TOTAL_S
     assert 'tostring(var.leitor_da_noite_tempo_s)' in LEITURA_TF and 'var.leitor_da_noite_ligado ? "1" : "0"' in LEITURA_TF
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
     assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    # desde 22/12/2026 (a atualização das fontes): só o prefixo atualizacao_das_fontes/ do balde, e a chave do modelo só com ele ligado
+    assert re.findall(r'"arn:aws:s3:::[^"]*"', papel) == ['"arn:aws:s3:::${local.balde}/atualizacao_das_fontes/*"', '"arn:aws:s3:::${local.balde}"']
+    assert '"atualizacao_das_fontes/*"' in papel and "s3:DeleteObject" not in papel
+    assert 'var.classificacao_das_decisoes == "regra_e_modelo" ? [1] : []' in papel
     agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
     assert "var.leitor_da_noite_ligado" in agenda and "maximum_retry_attempts = 0" in agenda
+
+
+
+# ---------- a etapa 0: a atualização das fontes (22/12/2026, Decisões 97 e 98) ----------
+
+def test_a_atualizacao_das_fontes_vem_primeiro_e_recebe_o_teto_dela(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo)
+    recebido = []
+
+    def fontes(segundos):
+        recebido.append(segundos)
+        visto["ordem"].append("fontes")
+        return {"situacao": "rodou", "aviso": []}
+
+    r = roda(mundo, atualizar_fontes=fontes)
+    assert visto["ordem"][0] == "fontes" and visto["ordem"][-1] == "imagem" and recebido == [noite.TEMPO_DAS_FONTES_S]
+    assert r["fontes"]["situacao"] == "rodou" and r["arquivos"]["compras_lidas"] == 4
+    assert roda(Mundo(chaves(1)))["fontes"] == {"situacao": "desligada"}
+
+
+def test_a_queda_da_atualizacao_das_fontes_vira_aviso_e_a_noite_segue(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo)
+
+    def fontes(segundos):
+        raise RuntimeError("o S3 não respondeu")
+
+    r = roda(mundo, atualizar_fontes=fontes)
+    assert r["fontes"]["situacao"] == "erro" and r["fontes"]["aviso"] and visto["ordem"] == ["texto"] * 4 + ["imagem"]
+
+
+def test_o_aviso_das_fontes_sai_com_codigo_3(monkeypatch, capsys):
+    from contato import atualizacao_da_noite, compras_leitor, config
+    monkeypatch.setattr(config, "carregar", lambda instancia: None)
+    monkeypatch.setattr(compras_leitor, "cliente_da_config", lambda cfg: {"funcao_do_banco": "f"})
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao: "pedir")
+    pedidos = {}
+
+    def rodar(pedir, cliente, **kw):
+        pedidos.update(kw)
+        return {"fontes": kw["atualizar_fontes"](900.0) if kw["atualizar_fontes"] else None, "recusa": False}
+
+    monkeypatch.setattr(noite, "rodar", rodar)
+    monkeypatch.setattr(atualizacao_da_noite, "rodar_na_nuvem", lambda pedir, ambiente, tempo_s: {"aviso": ["decreto novo"], "tempo": tempo_s})
+    ambiente = {noite.CHAVE_LIGADO: "1", li.CHAVE_LIGADA: "0", atualizacao_da_noite.CHAVE_LIGADA: "1"}
+    assert noite.main([], ambiente) == noite.SAIDA_COM_AVISO
+    monkeypatch.setattr(atualizacao_da_noite, "rodar_na_nuvem", lambda pedir, ambiente, tempo_s: {"aviso": []})
+    assert noite.main([], ambiente) == 0
+    assert noite.main([], {noite.CHAVE_LIGADO: "1", li.CHAVE_LIGADA: "0"}) == 0 and pedidos["atualizar_fontes"] is None
+
+
+def test_o_terraform_liga_a_atualizacao_das_fontes_com_a_classificacao_pela_regra():
+    container = LEITURA_TF.split("container_definitions")[1]
+    for nome in ("ATUALIZACAO_DAS_FONTES_LIGADA", "ATUALIZACAO_BALDE", "CLASSIFICACAO_DAS_DECISOES", "AVISO_DE_NORMA_DE_FORA"):
+        assert f'name = "{nome}"' in container
+    assert 'default     = "regra"' in LEITURA_TF.split('variable "classificacao_das_decisoes"')[1].split("\n}\n")[0]
+    assert "default     = false" in LEITURA_TF.split('variable "aviso_de_norma_de_fora"')[1].split("\n}\n")[0]
+    assert "default     = true" in LEITURA_TF.split('variable "atualizacao_das_fontes_ligada"')[1].split("\n}\n")[0]

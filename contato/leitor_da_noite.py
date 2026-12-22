@@ -2,7 +2,12 @@
 
 Entrada: o relógio das 00:30 de Brasília (carga_mapa/terraform/compras_leitura_de_imagem.tf) sobe o contêiner das fontes com
 `python -m contato.leitor_da_noite`. Ele fala com o banco do piloto pela função carga-mapa-compras-banco e com o portal federal.
-O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 6.300 s) que cobre as três etapas:
+O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 6.300 s) que cobre todas as etapas:
+0- A atualização das fontes (contato/atualizacao_da_noite.py, com a chave ATUALIZACAO_DAS_FONTES_LIGADA e teto de 900 s): os decretos de
+   Contagem a cada 30 dias e pelo botão (item 0.1.7) e as decisões novas do TCE-MG e do TCU toda noite (item 0.1.11), pelas Decisões 97
+   e 98 do Ramon (22/12/2026: "Decisão 97 roda dentro da leitura da meia-noite e meia." e "Decisão 98, também dentro da leitura da
+   meia-noite e meia."). Ela fala com outros portais (a legislação de Contagem, o diário do TCE-MG e o CSV do TCU), então um bloqueio
+   lá vira aviso e não para as etapas do portal federal.
 1- Os arquivos das compras de Contagem: a leitura de texto que a função dos leitores fazia às 05:30 (contato/documentos_da_compra_leitor.py).
    Pede ao banco as compras sem leitura, lê uma por uma e, no fim, mede os textos antigos com o tempo que sobra. Uma compra que falha
    (erro do banco, resposta estranha do portal) é anotada e a fila segue na próxima. Só a recusa do portal (401, 403, 429, 451, 5xx ou
@@ -15,7 +20,9 @@ Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai
 (a que falhou sem resposta volta sem espera), mas ela é descartada. A etapa 2 recebe a mesma lista. A leitura de imagem tem a lista dela
 de arquivos. Uma rodada por vez: a etapa 1 usa a trava "leitor" do banco (a mesma da função dos leitores) e a etapa 3 usa a dela.
 Saída: um JSON no log com a contagem de cada etapa. O código de saída é 1 quando o portal recusou o robô, 2 quando falta programa da
-leitura de imagem (as etapas 1 e 2 já rodaram), e 0 no resto.
+leitura de imagem (as etapas 1 e 2 já rodaram), 3 quando a atualização das fontes deixou aviso (decreto novo de compras que entrou,
+decreto de Contagem citado e fora da base, bloqueio ou falha de gravação), e 0 no resto. O alarme da tarefa parada com código diferente
+de 0 (carga_mapa/terraform/alerta.tf) é o que leva o aviso por e-mail.
 
 Rodar à mão (no contêiner): python -m contato.leitor_da_noite, com LEITOR_DA_NOITE_LIGADO=1
 """
@@ -39,6 +46,8 @@ CHAVE_TEMPO_DOS_ARQUIVOS = "LEITOR_DA_NOITE_ARQUIVOS_S"
 TEMPO_TOTAL_S = 6300.0            # 105 minutos: 45 dos arquivos, 5 da fila e 55 da leitura de imagem
 TEMPO_DOS_ARQUIVOS_S = 2700.0     # o teto da etapa 1
 TEMPO_DA_FILA_S = 300.0           # o teto da etapa 2
+TEMPO_DAS_FONTES_S = 900.0        # o teto da etapa 0 (contato/atualizacao_da_noite.TEMPO_S)
+SAIDA_COM_AVISO = 3
 RESERVA_DA_IMAGEM_S = 600.0       # as etapas 1 e 2 nunca comem os últimos 10 minutos: a leitura de imagem sempre tem a vez dela
 NOME_DA_TRAVA = "leitor"          # a mesma da função dos leitores (contato/lambdas/compras_leitor.py)
 SEGUNDOS_DA_TRAVA = 1200          # o máximo que a trava do banco aceita
@@ -48,6 +57,7 @@ MAXIMO_DO_LOTE = leitor.LIMITE_MAXIMO_DE_COMPRAS
 LOTE_DE_COMPRAS = 50
 Pedir = Callable[[str, dict], Any]
 AtenderFila = Callable[[Pedir, Prazo, set], dict]
+AtualizarFontes = Callable[[float], dict]
 
 FALTA_DA_FILA = ("a tabela e a operacao da fila da noite do item 0.1.13 ainda nao estao na main: quando entrarem, "
                  "passar `atender_fila` a `rodar` (contato/leitor_da_noite.py)")
@@ -143,13 +153,15 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
           dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
           tempo_s: float = TEMPO_TOTAL_S, tempo_dos_arquivos_s: float = TEMPO_DOS_ARQUIVOS_S, tempo_da_fila_s: float = TEMPO_DA_FILA_S,
           tempo_da_imagem_s: float = leitura_de_imagem.TEMPO_MAXIMO_S, teto_de_paginas: int = leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR,
-          com_imagem: bool = True, atender_fila: AtenderFila = fila_nao_ligada, dono: str | None = None) -> dict:
-    """Uma noite: arquivos, fila e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não apaga as outras."""
+          com_imagem: bool = True, atender_fila: AtenderFila = fila_nao_ligada, dono: str | None = None,
+          atualizar_fontes: AtualizarFontes | None = None, tempo_das_fontes_s: float = TEMPO_DAS_FONTES_S) -> dict:
+    """Uma noite: fontes, arquivos, fila e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não
+    apaga as outras. `atualizar_fontes` recebe os segundos que a etapa 0 pode usar."""
     inicio = relogio()
     fim = inicio + tempo_s
     dono = dono or f"leitor-da-noite-{os.getpid()}-{time.time_ns()}"
     vistas: set[str] = set()
-    r: dict[str, Any] = {"arquivos": None, "fila": None, "imagem": None, "recusa": False}
+    r: dict[str, Any] = {"fontes": None, "arquivos": None, "fila": None, "imagem": None, "recusa": False}
 
     def sobra() -> float:
         return fim - relogio()
@@ -157,6 +169,15 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
     def prazo_ate(teto_s: float) -> Prazo:
         """O prazo de uma etapa: o teto dela, e nunca além do que sobra do total menos a reserva da leitura de imagem."""
         return Prazo(max(0.0, min(teto_s, sobra() - (RESERVA_DA_IMAGEM_S if com_imagem else 0.0))), relogio)
+
+    if atualizar_fontes is None:
+        r["fontes"] = {"situacao": "desligada"}
+    else:
+        try:
+            r["fontes"] = atualizar_fontes(max(0.0, min(tempo_das_fontes_s, sobra() - (RESERVA_DA_IMAGEM_S if com_imagem else 0.0))))
+        except Exception as erro:  # noqa: BLE001 - a etapa 0 caiu inteira: as do portal federal seguem
+            texto = f"{type(erro).__name__}: {str(erro)[:200]}"
+            r["fontes"] = {"situacao": "erro", "erro": texto, "aviso": [f"a atualização das fontes caiu: {texto}"]}
 
     trava = _Trava(pedir, dono, relogio)
     try:
@@ -220,7 +241,12 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
     pedir = compras_leitor.pedir_ao_piloto(cliente["funcao_do_banco"])
     com_imagem = leitura_de_imagem.ligada(ambiente)
     faltam = [p for p in leitura_de_imagem.PROGRAMAS if shutil.which(p) is None] if com_imagem else []
-    r = rodar(pedir, cliente, com_imagem=com_imagem and not faltam,
+    atualizar_fontes = None
+    from contato import atualizacao_da_noite  # só com o leitor ligado: ela traz o boto3 e os leitores dos portais
+    if atualizacao_da_noite.ligada(ambiente):
+        def atualizar_fontes(segundos: float) -> dict:
+            return atualizacao_da_noite.rodar_na_nuvem(pedir, ambiente, tempo_s=segundos)
+    r = rodar(pedir, cliente, com_imagem=com_imagem and not faltam, atualizar_fontes=atualizar_fontes,
               tempo_s=float(ambiente.get(CHAVE_TEMPO) or TEMPO_TOTAL_S),
               tempo_dos_arquivos_s=float(ambiente.get(CHAVE_TEMPO_DOS_ARQUIVOS) or TEMPO_DOS_ARQUIVOS_S),
               tempo_da_imagem_s=float(ambiente.get(leitura_de_imagem.CHAVE_TEMPO) or leitura_de_imagem.TEMPO_MAXIMO_S),
@@ -230,7 +256,9 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
     print(json.dumps({"leitor_da_noite": r}, ensure_ascii=False), flush=True)
     if r["recusa"]:
         return 1
-    return 2 if faltam else 0
+    if faltam:
+        return 2
+    return SAIDA_COM_AVISO if (r.get("fontes") or {}).get("aviso") else 0
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@
 # A rede: a mesma do contêiner da varredura (VPC padrão, IP público, o grupo de segurança fontes, que só tem saída). A publicação
 # não cria grupo de segurança (o teto dela só tem ec2:Describe*), e o contêiner não fala com banco nenhum: grava pela função do
 # banco do piloto, como a função dos leitores. O papel de execução é o da varredura (puxa a imagem e escreve o log). O papel da
-# tarefa é novo e só chama a carga-mapa-compras-banco. O relógio usa o papel compras_relogio, que ganhou uma segunda política
+# tarefa chama a carga-mapa-compras-banco e, desde 22/12/2026, lê e escreve só o prefixo atualizacao_das_fontes/ do balde. O relógio usa o papel compras_relogio, que ganhou uma segunda política
 # (sobe esta tarefa e entrega os dois papéis só ao ECS).
 
 locals {
@@ -36,6 +36,33 @@ variable "leitor_da_noite_ligado" {
   description = "Liga o relógio das 00:30 e a leitura dos arquivos das compras. A leitura de imagem tem a chave dela (leitura_de_imagem_ligada)."
   type        = bool
   default     = true
+}
+
+# A atualização das fontes (22/12/2026): os decretos de Contagem (item 0.1.7) e as decisões dos tribunais (item 0.1.11) rodam dentro
+# do leitor da noite, como etapa 0, pelas Decisões 97 e 98 do Ramon ("Decisão 97 roda dentro da leitura da meia-noite e meia." e
+# "Decisão 98, também dentro da leitura da meia-noite e meia."). O estado delas (a base dos decretos, o dia lido do diário e o ETag do
+# CSV do TCU) mora em s3://<balde>/atualizacao_das_fontes/estado.tar.gz, e só esse prefixo é lido e escrito pelo papel da tarefa.
+variable "atualizacao_das_fontes_ligada" {
+  description = "Liga a etapa 0 do leitor da noite: decretos de Contagem a cada 30 dias e pelo botão, e as decisões novas do TCE-MG e do TCU toda noite (contato/atualizacao_da_noite.py)."
+  type        = bool
+  default     = true
+}
+
+variable "classificacao_das_decisoes" {
+  description = "Como as decisões novas dos tribunais são classificadas (contato/classificador_das_decisoes.py, Decisão 101): desligada, regra ou regra_e_modelo. A medida de 22/12/2026 deu 96,1% de rótulo igual na regra e 62,6% no modelo, contra a régua de 9 em 10, então a parte do modelo fica desligada."
+  type        = string
+  default     = "regra"
+
+  validation {
+    condition     = contains(["desligada", "regra", "regra_e_modelo"], var.classificacao_das_decisoes)
+    error_message = "classificacao_das_decisoes tem de ser desligada, regra ou regra_e_modelo."
+  }
+}
+
+variable "aviso_de_norma_de_fora" {
+  description = "A norma citada e fora da base que não é decreto de Contagem também entra no aviso dos decretos (Decisão 99, ainda sem decisão do Ramon: desligada)."
+  type        = bool
+  default     = false
 }
 
 variable "leitor_da_noite_tempo_s" {
@@ -66,6 +93,35 @@ data "aws_iam_policy_document" "leitura_de_imagem" {
     sid       = "ChamaOBancoDoPiloto"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"]
+  }
+
+  # O estado da atualização das fontes: só o prefixo atualizacao_das_fontes/ do balde. A listagem com o mesmo prefixo faz o S3
+  # responder "não existe" (e não "acesso negado") na primeira noite, quando o pacote ainda não foi criado.
+  statement {
+    sid       = "EstadoDaAtualizacaoDasFontes"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${local.balde}/atualizacao_das_fontes/*"]
+  }
+
+  statement {
+    sid       = "ListaOEstadoDaAtualizacaoDasFontes"
+    actions   = ["s3:ListBucket"]
+    resources = ["arn:aws:s3:::${local.balde}"]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["atualizacao_das_fontes/*"]
+    }
+  }
+
+  # A chave do modelo barato só entra quando a classificação das decisões usa o modelo (hoje não usa).
+  dynamic "statement" {
+    for_each = var.classificacao_das_decisoes == "regra_e_modelo" ? [1] : []
+    content {
+      sid       = "LeAChaveDoModeloBarato"
+      actions   = ["ssm:GetParameter"]
+      resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
+    }
   }
 }
 
@@ -108,7 +164,11 @@ resource "aws_ecs_task_definition" "leitura_de_imagem" {
       { name = "LEITOR_DA_NOITE_TEMPO_S", value = tostring(var.leitor_da_noite_tempo_s) },
       { name = "LEITURA_DE_IMAGEM_LIGADA", value = var.leitura_de_imagem_ligada ? "1" : "0" },
       { name = "LEITURA_DE_IMAGEM_TEMPO_S", value = tostring(var.leitura_de_imagem_tempo_s) },
-      { name = "LEITURA_DE_IMAGEM_TETO_PAGINAS", value = tostring(var.leitura_de_imagem_teto_de_paginas) }
+      { name = "LEITURA_DE_IMAGEM_TETO_PAGINAS", value = tostring(var.leitura_de_imagem_teto_de_paginas) },
+      { name = "ATUALIZACAO_DAS_FONTES_LIGADA", value = var.atualizacao_das_fontes_ligada ? "1" : "0" },
+      { name = "ATUALIZACAO_BALDE", value = local.balde },
+      { name = "CLASSIFICACAO_DAS_DECISOES", value = var.classificacao_das_decisoes },
+      { name = "AVISO_DE_NORMA_DE_FORA", value = var.aviso_de_norma_de_fora ? "1" : "0" }
     ]
     logConfiguration = {
       logDriver = "awslogs"

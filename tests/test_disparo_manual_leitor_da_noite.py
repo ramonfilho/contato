@@ -2,6 +2,7 @@
 disparo-manual de infra/github/main.tf). O aws é um objeto de mentira que responde no formato real. Nenhum teste usa rede nem a AWS."""
 import datetime as dt
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def test_agendamento_sem_rede_recusa_sem_subir():
 
 
 def test_o_workflow_so_dispara_a_mao_na_main_com_uma_execucao_por_vez():
-    assert re.search(r"^on:\n  workflow_dispatch:\n\nconcurrency:", FLUXO, re.MULTILINE)
+    assert re.search(r"^on:\n  workflow_dispatch:\n(    .*\n)*\nconcurrency:", FLUXO, re.MULTILINE)
     assert "group: leitor-da-noite-manual" in FLUXO and "cancel-in-progress: false" in FLUXO
     assert "if: github.ref == 'refs/heads/main'" in FLUXO
     assert "push:" not in FLUXO and "schedule:" not in FLUXO and "pull_request" not in FLUXO
@@ -137,3 +138,33 @@ def test_a_definicao_e_a_familia_do_script_sao_as_da_tarefa_da_noite():
     assert '"${var.prefixo}-compras-leitura-imagem"' in tf
     assert dispara.AGENDAMENTO == dispara.FAMILIA == "carga-mapa-compras-leitura-imagem"
     assert 'command   = ["python", "-m", "contato.leitor_da_noite"]' in tf
+
+
+def test_o_botao_dos_decretos_troca_so_a_variavel_dos_decretos():
+    """O campo decretos do workflow (item 0.1.7, 22/12/2026) sobe a tarefa com LEITOR_DA_NOITE_DECRETOS_AGORA=1 e nada mais."""
+    aws = AwsDeMentira()
+    assert dispara.disparar(aws, hora(12, 0), "manual-1", dormir=lambda s: None, decretos=True) == 0
+    (sobe,) = aws.subidas()
+    sobre = json.loads(sobe[sobe.index("--overrides") + 1])
+    assert sobre == {"containerOverrides": [{"name": "leitura-de-imagem", "environment": [{"name": "LEITOR_DA_NOITE_DECRETOS_AGORA", "value": "1"}]}]}
+    assert '"leitura-de-imagem"' in (RAIZ / "carga_mapa" / "terraform" / "compras_leitura_de_imagem.tf").read_text(encoding="utf-8")
+    assert "decretos:" in FLUXO and "type: boolean" in FLUXO and "--decretos" in FLUXO
+
+
+def test_saida_3_e_o_aviso_da_atualizacao_das_fontes_e_o_disparo_passa():
+    aws = AwsDeMentira(estados=[{"lastStatus": "STOPPED", "containers": [{"exitCode": 3}]}])
+    assert roda(aws, hora(12, 0)) == 0
+    aws = AwsDeMentira(estados=[{"lastStatus": "STOPPED", "containers": [{"exitCode": 2}]}])
+    assert roda(aws, hora(12, 0)) == 1
+
+
+def test_a_linha_de_comando_le_o_campo_dos_decretos(monkeypatch):
+    visto = {}
+
+    def disparar(aws, agora, quem, decretos=False, **kw):
+        visto.update(quem=quem, decretos=decretos)
+        return 0
+
+    monkeypatch.setattr(dispara, "disparar", disparar)
+    assert dispara.main(["manual-9", "--decretos"]) == 0 and visto == {"quem": "manual-9", "decretos": True}
+    assert dispara.main(["manual-10"]) == 0 and visto == {"quem": "manual-10", "decretos": False}
