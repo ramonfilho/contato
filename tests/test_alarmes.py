@@ -172,3 +172,14 @@ def test_todo_relogio_chama_programa_que_tem_alarme():
                       re.DOTALL).group(1)
     assert contenedores >= 1 and "clusterArn = [aws_ecs_cluster.carga.arn]" in regra
     assert pelo_arn >= 1 and "banco       = { funcao = var.funcao_banco" in bloco
+
+
+def test_os_agentes_so_forcam_o_estado_dos_alarmes_do_projeto():
+    """Decisão 94 (22/12/2026): o perfil agentes põe um alarme em ALARM e de volta em OK para provar o e-mail, e nada mais."""
+    tf = (TERRAFORM.parent.parent / "infra" / "github" / "agentes.tf").read_text(encoding="utf-8")
+    politica = re.search(r'resource "aws_iam_policy" "agentes_prova_de_alarme" \{(.+?)\n\}\n', tf, re.DOTALL).group(1)
+    assert re.findall(r'Action\s*=\s*(\[[^\]]*\])', politica) == ['["cloudwatch:SetAlarmState"]']
+    assert re.findall(r'Resource\s*=\s*"([^"]+)"', politica) == ["arn:aws:cloudwatch:${local.rc}:alarm:${var.prefixo}-*"]
+    assert 'policy_arn = aws_iam_policy.agentes_prova_de_alarme.arn' in tf
+    codigo = "\n".join(l for l in tf.splitlines() if not l.lstrip().startswith("#"))
+    assert codigo.count("SetAlarmState") == 1  # nenhuma outra política do usuário dá a ação
