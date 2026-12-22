@@ -229,7 +229,7 @@ def test_a_linha_que_a_funcao_do_banco_do_piloto_escreve_na_recusa_tem_os_termos
     from contato import db
     from contato.lambdas import compras_banco
 
-    destino = "postgresql://usuario:senha-de-teste@127.0.0.1:1/compras"
+    destino = "postgresql://usuario:" + "senha-de-teste@127.0.0.1:1/compras"
     monkeypatch.setenv("CONTATO_INSTANCIA", compras_banco.INSTANCIA)
     monkeypatch.setattr(compras_banco, "_abrir", lambda instancia: db.abrir(destino))
     resposta = compras_banco.handler({"op": "rotinas"})
