@@ -1,0 +1,139 @@
+"""O juiz da base de leitura do redator (item 0.1.4 do fluxo da compra, Decisão 110 de 22/12/2026).
+
+Para que serve: a busca da base de leitura (contato/base_de_leitura.py) acha a compra parecida pelas palavras do objeto. Quando o
+servidor escreve o pedido com outras palavras (paráfrase), a compra certa fica abaixo do limiar, e quando o pedido tem palavras de uma
+compra de outro assunto, a busca diz que Contagem tem compra parecida sem ter. O juiz é o segundo passo: um modelo barato lê as 10
+compras de Contagem mais perto do pedido e escolhe a que compra a mesma coisa, ou responde "nenhuma". Na prova de 22/12/2026, com as
+candidatas pelas palavras, a paráfrase achada foi de 8 para 16 em 20, o texto do portal ficou em 19 de 20 (eram 20), e as compras
+falsas (pedido de algo que Contagem nunca comprou que sai com compra parecida) foram de 9 para 2 em 40. O tempo mediano da chamada foi
+1,9 s (p90 2,6 s), e o custo, uns US$ 0,0003 por pedido.
+O que consome: as candidatas que a função do banco devolve com candidatas_do_juiz (regra 10 de contato/base_de_leitura.py) e a chave
+da Anthropic, num parâmetro cifrado do SSM cujo nome vem do ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ). O Terraform só passa o nome.
+Quem usa: a tela do piloto, na operação direta base_de_leitura.buscar (contato/tela_do_piloto.py, buscar_com_sentido).
+Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sempre um falso), e a prova cega no ar, feita por um
+agente que não construiu a peça.
+
+Entrada: o objeto do pedido e a lista de candidatas ({"numero", "chave_compra", "objeto"}, numeradas de 1 em diante).
+Processamento: Claude Haiku 5.5 pela Messages API, por urllib e sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
+carga_mapa/rota_do_modelo.py). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
+número da candidata ou só "nenhuma"), que acertou 58 das 64 formas da calibração (a versão que pedia só o número acertou 54). O
+pensamento fica desligado (thinking disabled, que o Haiku 5.5 aceita no esforço padrão, medium), porque a resposta é uma frase e o
+tempo conta. A escolha sai da última linha que tem texto: um número de 1 ao total de candidatas, e a palavra "nenhuma" ausente. Linha
+sem número válido vale "nenhuma", como na prova.
+Saída: {"modelo", "escolha" (a chave ou None), "numero" (ou None), "resposta" (até 300 caracteres), "tokens_de_entrada",
+"tokens_de_saida", "custo_usd", "ms"}, ou ErroDoJuiz, sem a chave na mensagem.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+MODELO = "claude-haiku-5-5"
+URL = "https://api.anthropic.com/v1/messages"
+VERSAO_DA_API = "2023-06-01"
+VARIAVEL_DO_PARAMETRO = "CONTATO_TELA_PARAMETRO_DO_JUIZ"
+NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra parecida (o mesmo valor de contato/base_de_leitura.py)
+MAX_TOKENS = 300                # a resposta é uma frase e um número (na prova, uns 50 tokens)
+TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 30 s para tudo
+SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "
+           "uma frase curta com o motivo e, na última linha, só o número da candidata que compra a mesma coisa do pedido (o mesmo assunto, "
+           "mesmo com outras palavras), ou só a palavra nenhuma quando nenhuma candidata compra a mesma coisa.")
+PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
+NUMERO = re.compile(r"\b(\d{1,2})\b")
+
+_chave: dict[str, str] = {}     # a chave lida uma vez por container, só na memória, nunca em saída
+
+
+class ErroDoJuiz(RuntimeError):
+    """O juiz não respondeu (sem chave, erro da Anthropic, tempo esgotado, recusa ou resposta cortada). A mensagem nunca traz a chave."""
+
+
+def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
+    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só."""
+    linhas = [f"{c['numero']}. {' '.join(str(c['objeto'] or '').split())}" for c in candidatas]
+    return f"Pedido: {' '.join(objeto.split())}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
+
+
+def corpo(objeto: str, candidatas: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"model": MODELO, "max_tokens": MAX_TOKENS, "system": SISTEMA, "thinking": {"type": "disabled"},
+            "messages": [{"role": "user", "content": pergunta(objeto, candidatas)}]}
+
+
+def escolha(resposta: str, candidatas: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A candidata escolhida, pela última linha com texto, ou None ("nenhuma", ou nenhum número de 1 ao total)."""
+    final = ([linha for linha in resposta.splitlines() if linha.strip()] or [""])[-1]
+    achado = NUMERO.search(final)
+    if achado is None or "nenhuma" in final.lower():
+        return None
+    return next((c for c in candidatas if c["numero"] == int(achado.group(1))), None)
+
+
+def custo_em_dolar(uso: dict[str, Any]) -> float:
+    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do Haiku 5.5 (contato/precos_modelo.json)."""
+    faixa = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"][MODELO]["faixas"][0]
+    criado = uso.get("cache_creation") or {}
+    soma = (uso.get("input_tokens", 0) * faixa["entrada"] + uso.get("cache_read_input_tokens", 0) * faixa["cache_leitura"]
+            + criado.get("ephemeral_5m_input_tokens", 0) * faixa["cache_escrita_5m"]
+            + criado.get("ephemeral_1h_input_tokens", 0) * faixa["cache_escrita_1h"] + uso.get("output_tokens", 0) * faixa["saida"])
+    return soma / 1e6
+
+
+def chamar(chave: str, pedido: dict[str, Any], abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
+    """Uma chamada à Messages API. O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
+    if not chave:
+        raise ErroDoJuiz("a chave veio vazia do parametro")
+    requisicao = urllib.request.Request(URL, data=json.dumps(pedido, ensure_ascii=False).encode("utf-8"), method="POST",
+                                        headers={"x-api-key": chave, "anthropic-version": VERSAO_DA_API, "content-type": "application/json"})
+    try:
+        with abre(requisicao, timeout=tempo) as resposta:
+            dado = json.loads(resposta.read())
+    except urllib.error.HTTPError as erro:
+        try:
+            dito = (json.loads(erro.read()) or {}).get("error") or {}
+        except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
+            dito = {}
+        raise ErroDoJuiz(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}"[:300].replace(chave, "[oculto]")) from None
+    except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
+        raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
+    if not isinstance(dado, dict):
+        raise ErroDoJuiz("a resposta nao e um objeto JSON")
+    return dado
+
+
+def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
+    """A chave da Anthropic, lida do SSM uma vez por container e guardada só na memória."""
+    if nome not in _chave:
+        if ler is None:
+            from contato import nuvem  # só aqui: o teste passa um leitor falso
+            ler = nuvem.ler_parametro
+        try:
+            _chave[nome] = ler(nome, decifrar=True)
+        except Exception as erro:  # noqa: BLE001 - a mensagem do leitor já vem sem o valor
+            raise ErroDoJuiz(f"chave nao lida: {str(erro)[:200]}") from None
+    return _chave[nome]
+
+
+def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
+    """A escolha do juiz para um pedido. Levanta ErroDoJuiz quando o modelo não deu uma resposta inteira."""
+    if not candidatas:
+        raise ErroDoJuiz("sem candidatas")
+    inicio = time.perf_counter()
+    dado = (chamada or chamar)(chave, corpo(objeto, candidatas))
+    ms = round((time.perf_counter() - inicio) * 1000, 1)
+    if dado.get("stop_reason") != "end_turn":
+        raise ErroDoJuiz(f"o modelo parou por {dado.get('stop_reason')!r}")
+    texto = "".join(b.get("text", "") for b in dado.get("content") or [] if isinstance(b, dict) and b.get("type") == "text").strip()
+    if not texto:
+        raise ErroDoJuiz("o modelo respondeu sem texto")
+    uso = dado.get("usage") or {}
+    escolhida = escolha(texto, candidatas)
+    return {"modelo": dado.get("model", MODELO), "escolha": escolhida["chave_compra"] if escolhida else None,
+            "numero": escolhida["numero"] if escolhida else None, "resposta": texto[:300],
+            "tokens_de_entrada": uso.get("input_tokens", 0) + uso.get("cache_read_input_tokens", 0) + uso.get("cache_creation_input_tokens", 0),
+            "tokens_de_saida": uso.get("output_tokens", 0), "custo_usd": round(custo_em_dolar(uso), 8), "ms": ms}

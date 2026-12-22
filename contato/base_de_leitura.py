@@ -53,6 +53,13 @@ Processamento:
    0038) ganha a semelhança de sentido, o cosseno entre os dois vetores. Com LIMIAR_DE_SENTIDO calibrado, a compra é parecida quando as
    palavras passam de LIMIAR_DE_COMPRA_PARECIDA ou o sentido passa de LIMIAR_DE_SENTIDO, e a ordem das compras passa a ser a do sentido.
    Enquanto o limiar é None, o sentido só sai na resposta (sinal.sentido, e "sentido" em cada compra e em cada trecho).
+10- O segundo passo, o juiz (22/12/2026, Decisão 110): quem chama pode pedir as candidatas do juiz (candidatas_do_juiz) e depois mandar
+   a escolha dele (escolha_do_juiz). As candidatas são as CANDIDATAS_DO_JUIZ (10) compras de Contagem mais perto do pedido: sem vetor,
+   as 10 primeiras pelas palavras. Com vetor, as PELAS_PALAVRAS_DO_JUIZ (3) primeiras pelas palavras e o resto pelo sentido (a compra
+   sem vetor vem depois das que têm, pelas palavras), listadas pelo sentido. O objeto de cada uma vai cortado em CORTE_DO_OBJETO_DO_JUIZ
+   (400) caracteres. Quem lê as candidatas e escolhe é o modelo barato, fora da rede privada (contato/juiz_da_base_de_leitura.py, pela
+   tela). A escolha manda no sinal: "nenhuma" deixa Contagem sem compra parecida, e a chave de uma candidata põe essa compra como a mais
+   parecida e a primeira da leitura, seguida das outras que passaram do limiar das palavras.
 Saída: {"tipo", "objeto", "sinal", "compras_parecidas", "trechos", "outra_esfera": {"aviso", "compras_parecidas", "trechos"}, "repetidos"}.
 Cada trecho traz o número da compra, o órgão e a esfera, o documento (sequencial, título e tipo no portal), a parte (ordem, tipo, título e
 páginas), a página, as duas semelhanças e o texto da página. A parte inteira sai pela operação partes_do_documento_da_compra.buscar, com
@@ -97,6 +104,12 @@ FRACAO_DO_SO_RADICAL = 0.5
 # mesmas 64 formas da calibração, pelo mesmo método (scripts/prova_da_busca_por_sentido.py), depois que as compras têm vetor. Enquanto
 # ele é None, o sentido só sai na resposta: o sinal e a ordem continuam pelas palavras.
 LIMIAR_DE_SENTIDO: float | None = None
+# O juiz (Decisão 110 de 22/12/2026): as candidatas que o modelo barato lê, na mesma conta da prova de 22/12/2026 (16 das 20 paráfrases
+# e 19 dos 20 textos do portal achados, 2 falsas em 40 pedidos de compra que Contagem nunca fez, com as candidatas pelas palavras).
+CANDIDATAS_DO_JUIZ = 10
+PELAS_PALAVRAS_DO_JUIZ = 3
+CORTE_DO_OBJETO_DO_JUIZ = 400
+NENHUMA = "nenhuma"
 MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
 LIMITE_MAXIMO_DE_TRECHOS = 40
@@ -444,15 +457,43 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
 
 # -------------------------------------------------------------------------------------------------------------------- busca
 
+def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool) -> list[dict[str, Any]]:
+    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado."""
+    pelas_palavras = sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"]))
+    if not com_vetor:
+        escolhidas = pelas_palavras[:CANDIDATAS_DO_JUIZ]
+    else:
+        pelo_sentido = sorted(de_contagem, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
+        escolhidas = pelas_palavras[:PELAS_PALAVRAS_DO_JUIZ]
+        chaves = {c["chave_compra"] for c in escolhidas}
+        for compra in pelo_sentido:
+            if len(escolhidas) >= CANDIDATAS_DO_JUIZ:
+                break
+            if compra["chave_compra"] not in chaves:
+                escolhidas.append(compra)
+                chaves.add(compra["chave_compra"])
+        escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
+    return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": " ".join((c["objeto"] or "").split())[:CORTE_DO_OBJETO_DO_JUIZ],
+             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido"))} for i, c in enumerate(escolhidas, 1)]
+
+
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,
-           vetor_do_pedido: str | None = None) -> dict[str, Any]:
+           vetor_do_pedido: str | None = None, candidatas_do_juiz: bool = False,
+           escolha_do_juiz: str | None = None) -> dict[str, Any]:
     """Os trechos das compras de Contagem mais parecidas com o objeto, do tipo de documento que vai ser escrito, e o sinal de quando
     Contagem não tem compra parecida. O material de outra esfera sai separado, com o aviso.
 
     `vetor_do_pedido` (22/12/2026, Decisão 91) é o vetor de sentido do objeto, em base64, que quem chama calculou fora da rede privada
     (contato/vetor_de_sentido.py). Com ele, cada compra ganha a semelhança de sentido, e com LIMIAR_DE_SENTIDO calibrado a compra entra
-    como parecida pelas palavras ou pelo sentido, e a ordem passa a ser a do sentido. Sem ele, a busca é a de sempre."""
+    como parecida pelas palavras ou pelo sentido, e a ordem passa a ser a do sentido. Sem ele, a busca é a de sempre.
+
+    `candidatas_do_juiz` (Decisão 110) acrescenta à resposta as compras que o juiz lê ("juiz": candidatas e a primeira parecida da busca
+    sem juiz), e `escolha_do_juiz` é a resposta dele: NENHUMA ou a chave de uma compra de Contagem da base (regra 10)."""
     inicio = time.perf_counter()
+    if not isinstance(candidatas_do_juiz, bool):
+        raise EntradaInvalida("candidatas_do_juiz tem de ser verdadeiro ou falso")
+    if escolha_do_juiz is not None and (not isinstance(escolha_do_juiz, str) or not 1 <= len(escolha_do_juiz) <= 200):
+        raise EntradaInvalida(f"escolha_do_juiz tem de ser {NENHUMA!r} ou a chave de uma compra de Contagem")
     vetor = None
     if vetor_do_pedido is not None:
         try:
@@ -492,13 +533,26 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
         for posicao, compra in enumerate(lista):
             compra["posicao"] = posicao
     parecidas = [c for c in de_contagem if _e_parecida(c, usa_sentido)]
+    primeira_sem_juiz = parecidas[0]["chave_compra"] if parecidas else None
+    candidatas = _candidatas_do_juiz(de_contagem, vetor is not None) if candidatas_do_juiz else None
+    mais = de_contagem[0] if de_contagem else None
+    if escolha_do_juiz is not None:
+        if escolha_do_juiz == NENHUMA:
+            parecidas = []
+        else:
+            escolhida = next((c for c in de_contagem if c["chave_compra"] == escolha_do_juiz), None)
+            if escolhida is None:
+                raise EntradaInvalida("escolha_do_juiz nao e uma compra de Contagem da base")
+            parecidas = [escolhida, *(c for c in parecidas if c is not escolhida)]
+            mais = escolhida
+        for posicao, compra in enumerate(parecidas):  # a ordem da leitura (e dos trechos) passa a ser a do juiz
+            compra["posicao"] = posicao
     t_nota = time.perf_counter()
     outras_parecidas = _com_parte_segura_do_tipo(con, [c for c in de_outra if _e_parecida(c, usa_sentido)], tipo)
     compras_da_resposta, partes, repetidas, vistas = _escolher(con, parecidas, tipo, [])
     outras_da_resposta, partes_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, vistas)
     trechos = _trechos(con, partes, pedido, peso, limite)
     trechos_de_outra = _trechos(con, partes_de_outra, pedido, peso, limite)
-    mais = de_contagem[0] if de_contagem else None
     sentidos = [c["sentido"] for c in de_contagem if c["sentido"] is not None]
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
@@ -511,6 +565,8 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
                   "tem_documento_do_tipo": any(c["tem_documento_do_tipo"] for c in compras_da_resposta),
                   "compras_de_contagem_na_base": len(de_contagem),
                   "medida": medida,
+                  # o juiz (Decisão 110): None quando a busca veio sem a escolha dele, e a escolha (NENHUMA ou a chave) quando veio
+                  "escolha_do_juiz": escolha_do_juiz,
                   # a busca por sentido: None quando o pedido veio sem vetor. A maior nota de cada medida serve à calibração e à prova.
                   "sentido": None if vetor is None else {
                       "vale_no_sinal": usa_sentido, "limiar": LIMIAR_DE_SENTIDO, "medida": MEDIDA_DE_SENTIDO,
@@ -519,6 +575,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
                       "maior_semelhanca_em_contagem": _arredonda(max((c["semelhanca"] for c in de_contagem), default=None)),
                       "compras_de_contagem_sem_vetor": len(de_contagem) - len(sentidos)}},
         "compras_parecidas": compras_da_resposta,
+        **({"juiz": {"candidatas": candidatas, "primeira_parecida_sem_juiz": primeira_sem_juiz}} if candidatas is not None else {}),
         "trechos": trechos,
         "outra_esfera": {"aviso": AVISO_DE_OUTRA_ESFERA, "compras_parecidas": outras_da_resposta, "trechos": trechos_de_outra},
         "repetidos": {"partes_juntadas": repetidas + repetidas_de_outra,
