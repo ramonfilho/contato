@@ -12,15 +12,14 @@ O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 
    Pede ao banco as compras sem leitura, lê uma por uma e, no fim, mede os textos antigos com o tempo que sobra. Uma compra que falha
    (erro do banco, resposta estranha do portal) é anotada e a fila segue na próxima. Só a recusa do portal (401, 403, 429, 451, 5xx ou
    página de verificação) para tudo, e nenhuma etapa seguinte baixa nada, porque o robô é honesto.
-2- A fila dos pedidos sem nada parecido em lugar nenhum (item 0.1.13): procura no portal e lê o que achar. A tabela e a operação dessa
-   fila ainda não existem na main. O ponto de entrada é `atender_fila`, que recebe a função do banco, o prazo da etapa e a lista das
-   compras já lidas na noite. Sem ele, a etapa sai com "nao_ligada" e diz o que falta.
-3- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA).
+2- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA).
+A etapa da fila dos pedidos sem nada parecido (item 0.1.13), que estava desligada, saiu em 22/12/2026, porque o Ramon recusou a
+arquitetura ("Fila de pedidos: eu nunca aceitei essa arquitetura.", 15:33:01): o servidor não espera a noite pela resposta do pedido.
 Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai para a lista `vistas`, e o banco pode devolvê-la de novo
-(a que falhou sem resposta volta sem espera), mas ela é descartada. A etapa 2 recebe a mesma lista. A leitura de imagem tem a lista dela
-de arquivos. Uma rodada por vez: a etapa 1 usa a trava "leitor" do banco (a mesma da função dos leitores) e a etapa 3 usa a dela.
+(a que falhou sem resposta volta sem espera), mas ela é descartada. A leitura de imagem tem a lista dela de arquivos. Uma rodada por
+vez: a etapa 1 usa a trava "leitor" do banco (a mesma da função dos leitores) e a etapa 2 usa a dela.
 Saída: um JSON no log com a contagem de cada etapa. O código de saída é 1 quando o portal recusou o robô, 2 quando falta programa da
-leitura de imagem (as etapas 1 e 2 já rodaram), 3 quando a atualização das fontes deixou aviso (decreto novo de compras que entrou,
+leitura de imagem (a etapa 1 já rodou), 3 quando a atualização das fontes deixou aviso (decreto novo de compras que entrou,
 decreto de Contagem citado e fora da base, bloqueio ou falha de gravação), e 0 no resto. O alarme da tarefa parada com código diferente
 de 0 (carga_mapa/terraform/alerta.tf) é o que leva o aviso por e-mail.
 
@@ -43,12 +42,11 @@ from contato.compras_leitor import Prazo
 CHAVE_LIGADO = "LEITOR_DA_NOITE_LIGADO"
 CHAVE_TEMPO = "LEITOR_DA_NOITE_TEMPO_S"
 CHAVE_TEMPO_DOS_ARQUIVOS = "LEITOR_DA_NOITE_ARQUIVOS_S"
-TEMPO_TOTAL_S = 6300.0            # 105 minutos: 45 dos arquivos, 5 da fila e 55 da leitura de imagem
+TEMPO_TOTAL_S = 6300.0            # 105 minutos, o default do Terraform: 45 dos arquivos, 55 da leitura de imagem e 5 de folga (eram da fila)
 TEMPO_DOS_ARQUIVOS_S = 2700.0     # o teto da etapa 1
-TEMPO_DA_FILA_S = 300.0           # o teto da etapa 2
 TEMPO_DAS_FONTES_S = 900.0        # o teto da etapa 0 (contato/atualizacao_da_noite.TEMPO_S)
 SAIDA_COM_AVISO = 3
-RESERVA_DA_IMAGEM_S = 600.0       # as etapas 1 e 2 nunca comem os últimos 10 minutos: a leitura de imagem sempre tem a vez dela
+RESERVA_DA_IMAGEM_S = 600.0       # as etapas 0 e 1 nunca comem os últimos 10 minutos: a leitura de imagem sempre tem a vez dela
 NOME_DA_TRAVA = "leitor"          # a mesma da função dos leitores (contato/lambdas/compras_leitor.py)
 SEGUNDOS_DA_TRAVA = 1200          # o máximo que a trava do banco aceita
 RESERVA_DA_TRAVA_S = 240.0
@@ -56,16 +54,7 @@ FALHAS_SEGUIDAS_PARA_PARAR = 5    # o banco fora do ar falha em todas: parar pou
 MAXIMO_DO_LOTE = leitor.LIMITE_MAXIMO_DE_COMPRAS
 LOTE_DE_COMPRAS = 50
 Pedir = Callable[[str, dict], Any]
-AtenderFila = Callable[[Pedir, Prazo, set], dict]
 AtualizarFontes = Callable[[float], dict]
-
-FALTA_DA_FILA = ("a tabela e a operacao da fila da noite do item 0.1.13 ainda nao estao na main: quando entrarem, "
-                 "passar `atender_fila` a `rodar` (contato/leitor_da_noite.py)")
-
-
-def fila_nao_ligada(pedir: Pedir, prazo: Prazo, vistas: set) -> dict:
-    return {"situacao": "nao_ligada", "falta": FALTA_DA_FILA}
-
 
 class _Trava:
     """A trava "leitor" do banco: vale até 1200 s e é renovada (soltar e pegar de novo) entre compras."""
@@ -151,17 +140,17 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
 
 def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | None = None, roda: leitura_de_imagem.Roda | None = None,
           dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
-          tempo_s: float = TEMPO_TOTAL_S, tempo_dos_arquivos_s: float = TEMPO_DOS_ARQUIVOS_S, tempo_da_fila_s: float = TEMPO_DA_FILA_S,
+          tempo_s: float = TEMPO_TOTAL_S, tempo_dos_arquivos_s: float = TEMPO_DOS_ARQUIVOS_S,
           tempo_da_imagem_s: float = leitura_de_imagem.TEMPO_MAXIMO_S, teto_de_paginas: int = leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR,
-          com_imagem: bool = True, atender_fila: AtenderFila = fila_nao_ligada, dono: str | None = None,
+          com_imagem: bool = True, dono: str | None = None,
           atualizar_fontes: AtualizarFontes | None = None, tempo_das_fontes_s: float = TEMPO_DAS_FONTES_S) -> dict:
-    """Uma noite: fontes, arquivos, fila e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não
+    """Uma noite: fontes, arquivos e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não
     apaga as outras. `atualizar_fontes` recebe os segundos que a etapa 0 pode usar."""
     inicio = relogio()
     fim = inicio + tempo_s
     dono = dono or f"leitor-da-noite-{os.getpid()}-{time.time_ns()}"
     vistas: set[str] = set()
-    r: dict[str, Any] = {"fontes": None, "arquivos": None, "fila": None, "imagem": None, "recusa": False}
+    r: dict[str, Any] = {"fontes": None, "arquivos": None, "imagem": None, "recusa": False}
 
     def sobra() -> float:
         return fim - relogio()
@@ -183,7 +172,6 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
     try:
         if not trava.pegar():
             r["arquivos"] = {"parou_por": "trava"}
-            r["fila"] = {"situacao": "nao_rodou", "motivo": "trava"}
         else:
             try:
                 r["arquivos"] = ler_arquivos(pedir, cliente, prazo_ate(tempo_dos_arquivos_s), vistas, buscar=buscar, dormir=dormir,
@@ -192,15 +180,6 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
                 r["arquivos"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
             if (r["arquivos"] or {}).get("parou_por") == "recusa":
                 r["recusa"] = True
-                r["fila"] = {"situacao": "nao_rodou", "motivo": "recusa"}
-            else:
-                try:
-                    r["fila"] = atender_fila(pedir, prazo_ate(tempo_da_fila_s), vistas)
-                except leitor.FonteRecusou as erro:
-                    r["recusa"] = True
-                    r["fila"] = {"situacao": "recusa", "recusa": str(erro)[:300]}
-                except Exception as erro:  # noqa: BLE001
-                    r["fila"] = {"situacao": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
     finally:
         try:
             trava.soltar()

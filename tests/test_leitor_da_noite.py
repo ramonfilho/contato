@@ -111,11 +111,11 @@ def test_o_banco_fora_do_ar_para_depois_de_cinco_falhas_seguidas_e_a_imagem_aind
     assert visto["ordem"][-1] == "imagem"
 
 
-def test_a_recusa_do_portal_para_a_fila_e_a_leitura_de_imagem(monkeypatch, mundo):
+def test_a_recusa_do_portal_para_a_leitura_de_imagem(monkeypatch, mundo):
     visto = liga(monkeypatch, mundo, recusa_em=chaves(4)[1])
     r = roda(mundo)
     assert visto["lidas"] == chaves(4)[:2] and r["recusa"] is True and visto["imagem"] == []
-    assert r["arquivos"]["parou_por"] == "recusa" and r["fila"]["motivo"] == "recusa" and r["imagem"]["motivo"] == "recusa"
+    assert r["arquivos"]["parou_por"] == "recusa" and r["imagem"]["motivo"] == "recusa"
     assert mundo.trava_livre
 
 
@@ -137,33 +137,15 @@ def test_o_lote_pedido_cresce_com_as_compras_ja_vistas(monkeypatch, mundo):
     assert pedidos == [noite.LOTE_DE_COMPRAS, noite.LOTE_DE_COMPRAS + 4]
 
 
-def test_a_fila_da_noite_recebe_a_lista_das_compras_ja_lidas(monkeypatch, mundo):
-    liga(monkeypatch, mundo)
-    recebido: dict = {}
-
-    def fila(pedir, prazo, vistas):
-        recebido["vistas"] = set(vistas)
-        recebido["cabe"] = prazo.cabe(10)
-        return {"situacao": "ok", "pedidos_atendidos": 2}
-
-    r = roda(mundo, atender_fila=fila)
-    assert recebido["vistas"] == set(chaves(4)) and recebido["cabe"] and r["fila"]["pedidos_atendidos"] == 2
-
-
-def test_sem_a_fila_do_item_0_1_13_a_etapa_diz_o_que_falta(monkeypatch, mundo):
-    liga(monkeypatch, mundo)
-    r = roda(mundo)
-    assert r["fila"]["situacao"] == "nao_ligada" and "item 0.1.13" in r["fila"]["falta"]
-
-
-def test_a_falha_da_fila_nao_apaga_a_leitura_de_imagem(monkeypatch, mundo):
+def test_a_etapa_da_fila_saiu_da_noite(monkeypatch, mundo):
+    """A fila dos pedidos sem nada parecido (item 0.1.13) saiu em 22/12/2026 ("Fila de pedidos: eu nunca aceitei essa arquitetura.")."""
     visto = liga(monkeypatch, mundo)
-
-    def fila(pedir, prazo, vistas):
-        raise RuntimeError("o portal mudou")
-
-    r = roda(mundo, atender_fila=fila)
-    assert r["fila"]["situacao"] == "erro" and visto["ordem"][-1] == "imagem"
+    r = roda(mundo)
+    assert "fila" not in r and visto["ordem"][-1] == "imagem"
+    for nome in ("TEMPO_DA_FILA_S", "FALTA_DA_FILA", "fila_nao_ligada", "AtenderFila"):
+        assert not hasattr(noite, nome), nome
+    with pytest.raises(TypeError):
+        roda(mundo, atender_fila=lambda pedir, prazo, vistas: {})
 
 
 def test_o_tempo_limite_cobre_as_duas_etapas(monkeypatch):
@@ -261,7 +243,8 @@ def test_toda_entrada_de_compras_roda_antes_do_leitor_da_noite_com_folga_para_o_
 def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_chama_o_banco_e_so_o_prefixo_do_estado():
     total = LEITURA_TF.split('variable "leitor_da_noite_tempo_s"')[1].split("\n}\n")[0]
     assert f"default     = {int(noite.TEMPO_TOTAL_S)}" in total
-    assert noite.TEMPO_DOS_ARQUIVOS_S + noite.TEMPO_DA_FILA_S + li.TEMPO_MAXIMO_S == noite.TEMPO_TOTAL_S
+    # 45 min dos arquivos e 55 da leitura de imagem cabem no total, e os 5 que eram da fila (saiu em 22/12/2026) ficam de folga
+    assert noite.TEMPO_DOS_ARQUIVOS_S + li.TEMPO_MAXIMO_S + 300 == noite.TEMPO_TOTAL_S
     assert 'tostring(var.leitor_da_noite_tempo_s)' in LEITURA_TF and 'var.leitor_da_noite_ligado ? "1" : "0"' in LEITURA_TF
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
     assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
