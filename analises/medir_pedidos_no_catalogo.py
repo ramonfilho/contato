@@ -4,7 +4,7 @@ Para que serve: o teste final do encaixe é de outro agente, que monta os pedido
 conhece o item certo: ele só devolve, para cada pedido, o que o sistema faria, e quem mede compara.
 
 Entrada: um arquivo com um pedido por linha, em texto puro ou em JSON com o campo "texto" (e, opcional, "id", que volta igual), e a
-URL de um banco do piloto com o catálogo inteiro e a migração 0036 aplicada.
+URL de um banco do piloto com o catálogo inteiro e a migração 0037 aplicada.
 Processamento: roda contato.encaixe_no_catalogo.encaixar em cada pedido, com a escolha pelo modelo sempre DESLIGADA (o comando tira a
 chave ENCAIXE_ESCOLHA_PELO_MODELO do ambiente, porque a chamada é paga), e mede o tempo de cada um.
 Saída: uma linha JSON por pedido, em stdout ou no --saida: id, texto, escolhido (o item que o sistema escolhe), tela (o escolhido e as
@@ -63,7 +63,7 @@ def medir(con, pedidos: list[dict]) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     pai = argparse.ArgumentParser(prog="python analises/medir_pedidos_no_catalogo.py")
-    pai.add_argument("--banco", required=True, help="banco do piloto com o catálogo inteiro e a migração 0036")
+    pai.add_argument("--banco", required=True, help="banco do piloto com o catálogo inteiro e a migração 0037")
     pai.add_argument("--saida", help="arquivo JSONL de saída (sem ele, stdout)")
     pai.add_argument("pedidos", type=Path)
     args = pai.parse_args(argv)

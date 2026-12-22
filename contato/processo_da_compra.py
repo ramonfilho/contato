@@ -234,7 +234,7 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
     catálogo federal. A referência é gerada (PED, o ano e seis caracteres sorteados), porque o servidor não a digita."""
     conferidos = _itens_do_pedido(itens)
     trocas = [_troca(item) for item in itens]
-    grava_trocas = catalogo_federal.tem_a_estrutura_do_encaixe(con)   # sem a migração 0036 no banco, o pedido abre sem o registro
+    grava_trocas = catalogo_federal.tem_a_estrutura_do_encaixe(con)   # sem a migração 0037 no banco, o pedido abre sem o registro
     achados = {(l["tipo"], l["codigo"]): l for l in con.execute(
         "SELECT tipo, codigo, descricao, situacao, fora_do_arquivo_em FROM item_do_catalogo_federal "
         "WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",

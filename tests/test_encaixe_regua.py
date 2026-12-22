@@ -1,4 +1,4 @@
-"""As três peças do encaixe do texto livre de 21/12/2026: o número e a unidade do mesmo jeito nos dois lados (migração 0036), a tabela de
+"""As três peças do encaixe do texto livre de 21/12/2026: o número e a unidade do mesmo jeito nos dois lados (migração 0037), a tabela de
 sinônimos e a escolha pelo modelo entre os 10 candidatos, DESLIGADA e com volta para a busca depois de 1,5 s.
 
 Nenhum teste chama o modelo: a escolha é uma função simulada, e a ligação com o gateway (contato/modelo.py) é conferida com o gateway

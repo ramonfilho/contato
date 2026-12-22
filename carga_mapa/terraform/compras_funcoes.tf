@@ -109,7 +109,7 @@ resource "aws_lambda_function" "compras_migracao" {
   handler       = "contato.lambdas.compras_migracao.handler"
   architectures = ["arm64"]
   memory_size   = 256
-  timeout       = 300
+  timeout       = 900
 
   filename         = var.pacote_compras_zip
   source_code_hash = filebase64sha256(var.pacote_compras_zip)

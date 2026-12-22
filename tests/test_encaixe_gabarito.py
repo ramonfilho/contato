@@ -6,7 +6,7 @@ encaixe só usa a própria linha, o recorte dá o mesmo resultado do catálogo i
 catálogo inteiro e regrava o recorte. Os números abaixo são o piso medido, e o teste falha quando o encaixe piora.
 
 Os padrões conferem o item, e não só o nome do produto (segunda conferência, 20/12/2026). Os seis pedidos do gabarito que o encaixe ainda
-erra, e por quê (em 21/12/2026 a amoxicilina saiu da lista, com o número e a unidade escritos do mesmo jeito dos dois lados, migração 0036,
+erra, e por quê (em 21/12/2026 a amoxicilina saiu da lista, com o número e a unidade escritos do mesmo jeito dos dois lados, migração 0037,
 e a resma de sulfite também, porque a tela passou de cinco para dez opções, as mesmas dez que o modelo recebe):
 1- "pintura de parede" e "fornecimento de alimentação escolar": o catálogo não tem o serviço (13455 "PEQUENAS OBRAS / PINTURA EM GERAL" só
    tem "pintura" depois da barra, e nenhum serviço fala em alimentação escolar ou merenda).

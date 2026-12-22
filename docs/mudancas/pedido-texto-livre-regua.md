@@ -1,7 +1,7 @@
 ## Sem tag, 21/12/2026 (branch pedido-texto-livre-regua)
 
 - O encaixe do texto livre do pedido no Catálogo Federal escreve número e unidade do mesmo jeito no catálogo e no pedido. A migração
-  0036 do banco do piloto cria `normaliza_numero_do_catalogo` (a unidade colada se separa e o ponto de milhar sai) e recria a coluna
+  0037 do banco do piloto cria `normaliza_numero_do_catalogo` (a unidade colada se separa e o ponto de milhar sai) e recria a coluna
   `busca` por ela, e `contato/encaixe_no_catalogo.py` e `contato/catalogo_federal.py` passam o pedido pela mesma regra. "amoxicilina
   500mg" e "ar condicionado split 12000 BTUs" passam a escolher o item certo, e o gabarito foi de 44 para 45 acertos no item.
 - A tabela `sinonimo_do_catalogo` (mesma migração) e o carregador `contato/sinonimos_do_catalogo.py`: com a confiança baixa, o encaixe

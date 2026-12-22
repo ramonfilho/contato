@@ -23,7 +23,7 @@ LIMITE_DA_AWS = 6144
 # lambda:InvokeFunctionUrl é a ação da aws_lambda_permission do endereço da tela (compras_tela.tf), que vale na política da função e não no papel dela.
 NAO_SAO_ACAO = {"iam:PolicyARN", "iam:PassedToService", "iam:PermissionsBoundary", "bedrock:InferenceProfileArn",
                 "servicequotas:service", "s3:prefix", "lambda:InvokeFunctionUrl", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity",
-                "kms:ViaService"}
+                "kms:ViaService", "ecs:cluster"}
 
 
 def teto(nome: str) -> dict:

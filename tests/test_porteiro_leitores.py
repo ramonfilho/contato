@@ -312,3 +312,49 @@ def test_na_duvida_sobre_a_lista_de_arquivos_o_porteiro_espera(arquivos):
     espera, frase = porteiro.muda_o_formato_do_banco(arquivos)
     assert espera is True
     assert frase.startswith("O porteiro espera como antes, na dúvida: ")
+
+
+# ---------------------------------------------------------------- os dois toques do piloto não contam (21/12/2026)
+
+
+def _relogios_lidos(nomes):
+    """O que relogios_ligados devolve quando a lista da AWS traz estes nomes, e os nomes que o get-schedule leu."""
+    lidos = []
+
+    def roda(args):
+        if args[:3] == ["aws", "scheduler", "list-schedules"]:
+            assert "--name-prefix" in args and args[args.index("--name-prefix") + 1] == "carga-mapa"
+            return Resposta(json.dumps(nomes))
+        assert args[:3] == ["aws", "scheduler", "get-schedule"]
+        nome = args[args.index("--name") + 1]
+        lidos.append(nome)
+        return Resposta(json.dumps({"expressao": "rate(5 minutes)", "fuso": None,
+                                    "alvo": f"arn:aws:lambda:us-east-1:123456789012:function:{nome}"}))
+
+    return [r["nome"] for r in porteiro.relogios_ligados("agentes", "us-east-1", roda)], sorted(lidos)
+
+
+def test_a_lista_dos_toques_e_fechada_e_tem_so_os_dois_nomes_do_piloto():
+    assert porteiro.RELOGIOS_DE_TOQUE == frozenset({"carga-mapa-compras-toque-tela", "carga-mapa-compras-toque-banco"})
+    texto = (RAIZ / "carga_mapa" / "terraform" / "compras_toque.tf").read_text(encoding="utf-8")
+    assert '"${var.prefixo}-compras-toque-${each.key}"' in texto and "tela" in texto and "banco" in texto
+
+
+def test_os_dois_toques_ficam_fora_e_nao_sao_nem_lidos():
+    nomes = ["carga-mapa-compras-toque-banco", "carga-mapa-laco-pncp", "carga-mapa-compras-toque-tela"]
+    contados, lidos = _relogios_lidos(nomes)
+    assert contados == ["carga-mapa-laco-pncp"] and lidos == ["carga-mapa-laco-pncp"]
+
+
+@pytest.mark.parametrize("nome", [
+    "carga-mapa-laco-pncp", "carga-mapa-reserva-pncp", "carga-mapa-leitor-pregao-concorrencia-inexigibilidade",
+    "carga-mapa-leitor-lento-contratos", "carga-mapa-comparacao-tce-mg", "carga-mapa-conferencia-prorrogacao",
+    "carga-mapa-leitura-do-modelo", "carga-mapa-historico-contratos", "carga-mapa-compras-leitor-compras",
+    "carga-mapa-compras-rotinas", "carga-mapa-compras-leitura-imagem",
+    # nomes parecidos com os dois toques: só o nome exato fica de fora
+    "carga-mapa-compras-toque-tela-2", "carga-mapa-compras-toque-outro", "carga-mapa-compras-toque",
+    "carga-mapa-toque-tela", "carga-mapa-compras-toque-banco-copia", "Carga-Mapa-Compras-Toque-Tela",
+])
+def test_qualquer_outro_relogio_da_carga_ligado_continua_contando(nome):
+    contados, lidos = _relogios_lidos([nome, "carga-mapa-compras-toque-tela"])
+    assert contados == [nome] and lidos == [nome]

@@ -1,4 +1,4 @@
-"""A carga dos sinônimos dos nomes do Catálogo Federal na tabela sinonimo_do_catalogo (migração 0036 do banco do piloto, 21/12/2026).
+"""A carga dos sinônimos dos nomes do Catálogo Federal na tabela sinonimo_do_catalogo (migração 0037 do banco do piloto, 21/12/2026).
 
 Para que serve: o servidor escreve "soro fisiológico" e o catálogo escreve "CLORETO DE SÓDIO". O encaixe do pedido
 (contato/encaixe_no_catalogo.py) procura nesta tabela um jeito de escrever que esteja inteiro no pedido e busca de novo pelo nome do
@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     pai = argparse.ArgumentParser(prog="python -m contato.sinonimos_do_catalogo")
     sub = pai.add_subparsers(dest="comando", required=True)
     c = sub.add_parser("carregar", help="carrega arquivos JSONL de sinônimos")
-    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0036 aplicada")
+    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0037 aplicada")
     c.add_argument("arquivos", nargs="+")
     args = pai.parse_args(argv)
     con = catalogo_federal._abrir(args.banco)

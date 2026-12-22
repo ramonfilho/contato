@@ -24,7 +24,7 @@ variable "intervalo_pncp_minutos" {
 variable "laco_ligado" {
   description = "false cria o relógio desligado, para ligar depois."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "modalidades_pncp" {
@@ -214,7 +214,7 @@ variable "paginas_historico_contratos" {
 variable "conferencia_prorrogacao_ligada" {
   description = "Liga a conferência de prorrogação (a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia). Ela relê no Portal os contratos marcados com produto que estão perto do fim da vigência. Só vale com a grava_publicacao ligada. Desligada, o relógio para e a função continua existindo."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "duvidas_da_classificacao_ligadas" {
@@ -238,7 +238,7 @@ variable "horario_conferencia_prorrogacao" {
 variable "leitor_pregao_concorrencia_inexigibilidade_ligado" {
   description = "Liga o leitor de pregão, concorrência e inexigibilidade (a função carga-mapa-leitor-pregao-concorrencia-inexigibilidade, chamada uma vez por hora). Só vale com a grava_publicacao ligada. Desligada, o relógio para e a função continua existindo."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "modalidades_pregao_concorrencia_inexigibilidade" {
@@ -262,7 +262,7 @@ variable "horario_pregao_concorrencia_inexigibilidade" {
 variable "comparacao_tce_mg_ligada" {
   description = "Liga o relógio da comparação entre fontes (aws_scheduler_schedule.comparacao_tce_mg, em tce_mg.tf), que chama a função do banco com a operação contratos.comparar_entre_fontes e compara os contratos suspeitos de produto nosso de todos os pares da lista. Ligado de novo em 15/12/2026 por ordem do Ramon (\"ligar\"), porque o suspeito passou a esperar a comparação antes de ir ao modelo. Desligada, o relógio para, e a tabela e a função continuam como estão."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "ritmo_comparacao_tce_mg" {
@@ -303,7 +303,7 @@ variable "fluxo_fontes_fechadas_ligado" {
 variable "leitura_do_modelo_ligada" {
   description = "Liga a leitura diária dos contratos suspeitos pelo modelo da nuvem (leitura_do_modelo.tf): o relógio dela e a rodada do relógio na função. Ligada por padrão desde 13/12/2026 (decisão do Ramon: hoje e depois todo dia, pelo Fable direto), no modo direto pela rota anthropic. Desligada, o relógio fica parado, a função recusa a rodada do relógio, e só o teste de 100 contratos chamado à mão roda. Ligar vem depois do aviso ao Ramon."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "horario_leitura_do_modelo" {
@@ -379,7 +379,7 @@ variable "orgaos_so_com_contrato_ou_compra" {
 variable "leitor_lento_contratos_ligado" {
   description = "A chave do leitor lento dos contratos antigos (a função carga-mapa-leitor-lento-contratos, uma rodada por hora). Ele lê a lista de contratos do Portal de 01/01/2022 até a véspera da janela de 365 dias do leitor de 15 minutos, um dia por vez, e nunca pede enquanto outro leitor do Portal está pedindo. Com false o relógio para e a função recusa a rodada, mesmo chamada à mão. Quando o período termina ele para de pedir sozinho, e uma PR põe false aqui para o relógio parar de chamar a função vazia."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "paginas_leitor_lento_contratos" {
@@ -403,5 +403,5 @@ variable "horas_paradas_leitor_lento_contratos" {
 variable "toque_compras_ligado" {
   description = "Liga o toque a cada 5 minutos nas funções da tela e do banco do piloto de compras (compras_toque.tf), que as mantém acordadas."
   type        = bool
-  default     = false
+  default     = true
 }

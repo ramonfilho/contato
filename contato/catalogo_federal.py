@@ -182,7 +182,7 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
             return [_como_dicionario(linha, 1.0 if com_nota else None) for linha in achados]
     # O hífen do pedido ("ar-condicionado") vira espaço, porque a descrição do catálogo escreve "AR CONDICIONADO" e o pedido com hífen
     # geraria uma palavra composta que não existe no texto indexado.
-    # O número e a unidade passam pela regra da coluna busca (normaliza_numero_do_catalogo, migração 0036): "500mg" vira "500 mg". Sem a
+    # O número e a unidade passam pela regra da coluna busca (normaliza_numero_do_catalogo, migração 0037): "500mg" vira "500 mg". Sem a
     # função no banco (o intervalo da publicação descrito em tem_a_estrutura_do_encaixe), a consulta segue a regra de antes.
     texto_da_consulta = f"translate(lower(%s), '{ACENTOS}-', '{SEM_ACENTOS} ')"
     if tem_a_estrutura_do_encaixe(con):
@@ -201,7 +201,7 @@ def buscar(con: db.Conexao, consulta: str, tipo: str | None = None, limite: int 
     return [_como_dicionario(linha, float(linha["nota"]) if com_nota else None) for linha in achados]
 
 
-# A migração 0036 do piloto cria, numa transação só, a função normaliza_numero_do_catalogo, a tabela sinonimo_do_catalogo e a
+# A migração 0037 do piloto cria, numa transação só, a função normaliza_numero_do_catalogo, a tabela sinonimo_do_catalogo e a
 # troca_no_encaixe. Na publicação (.github/workflows/publica.yml), o terraform apply troca o código das funções do piloto antes de a
 # função carga-mapa-compras-migracao aplicar a migração, e nesse intervalo o código novo encontra o banco sem as três. Sem elas, a busca
 # segue a regra antiga, o encaixe não procura sinônimo e o pedido abre sem gravar a troca. A resposta positiva fica guardada na conexão,

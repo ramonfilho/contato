@@ -6,7 +6,7 @@ Processamento:
    em quase toda descrição ("material", "uso", "tipo"), a embalagem ("resma", "pacote", e "caixa" ou "rolo" logo depois de um número) e
    as palavras que só dizem que o pedido é serviço ("serviço", "contratação", "empresa"), que viram um sinal de serviço. "500mg" vira
    "500" e "mg", "12.000" vira "12000" e "btus" vira "btu": o catálogo passa pela mesma regra na coluna busca (função
-   normaliza_numero_do_catalogo da migração 0036), e "500MG" do catálogo também vira "500" e "mg".
+   normaliza_numero_do_catalogo da migração 0037), e "500MG" do catálogo também vira "500" e "mg".
 2- A palavra principal é a primeira que sobrou, sem número e com três letras ou mais: em português o pedido começa pela coisa ("papel"
    sulfite, "manutenção" de ar condicionado). A busca só olha os itens ativos que têm a palavra principal, e cada item ganha pontos:
    3 pela principal, 1 por outra palavra, 0,5 por número ou palavra curta ("a4", "500", "mg"), 0,5 quando a principal está no nome do
@@ -76,7 +76,7 @@ UNIDADES = frozenset("litro litros metro metros quilo quilos grama gramas milili
 UNIDADE_NO_SINGULAR = {"btus": "btu"}
 _PALAVRA = re.compile(r"[a-z0-9]+")
 _NUMERO_E_UNIDADE = re.compile(r"(\d+)([a-z]+)")
-_PONTO_DE_MILHAR = re.compile(r"(\d)\.(\d{3})(?!\d)")  # a mesma regra de normaliza_numero_do_catalogo, na migração 0036
+_PONTO_DE_MILHAR = re.compile(r"(\d)\.(\d{3})(?!\d)")  # a mesma regra de normaliza_numero_do_catalogo, na migração 0037
 _SEM_ACENTO_SQL = f"'{catalogo_federal.ACENTOS}', '{catalogo_federal.SEM_ACENTOS}'"
 # O nome do item: o PDM do material (ou o texto antes da primeira vírgula, quando não há PDM) e, no serviço, as duas primeiras partes da
 # descrição ("AR CONDICIONADO - MANUTENCAO DE SISTEMAS / LIMPEZA"), porque o serviço não tem PDM e a classe dele é larga demais.

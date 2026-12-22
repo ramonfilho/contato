@@ -1,5 +1,5 @@
 -- Migração do banco do piloto de compras (21/12/2026): o número e a unidade escritos do mesmo jeito no catálogo e no pedido, a tabela
--- de sinônimos dos nomes do catálogo e a das trocas que o servidor faz no item sugerido. AVISO DE NÚMERO: escrita como 0036, a seguinte à última da main (a 0035). A fila renumera se outro
+-- de sinônimos dos nomes do catálogo e a das trocas que o servidor faz no item sugerido. AVISO DE NÚMERO: escrita como 0037, a seguinte à última da main (a 0036). A fila renumera se outro
 -- pacote entrar antes, e nada no conteúdo depende do número.
 --
 -- 1- Número e unidade. O catálogo grava "500MG" colado e "12.000 BTU" com ponto de milhar, e o servidor escreve "500 mg", "500mg" ou
