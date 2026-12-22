@@ -33,6 +33,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    iguais e de_fora_mudadas.
 8- contratos_do_cliente.contar: sem argumento, só leitura. Devolve quantos contratos a cópia deixou no banco, quantos estão
    absorvidos como cópia de outro, quantos a visão sem duplicado mostra, quantos têm secretaria e quantas cópias há.
+8.01- contratos_do_cliente.por_secretaria (Decisão 102, 22/12/2026): recebe usuario_id e, se quiser, dono (o slug de uma secretaria). Só leitura. Devolve
+   quantos contratos há de cada secretaria ou fundo pelo nome original, o dono que o cadastro dá a cada nome, o total por dono, quantos o
+   usuário enxerga e, com dono, a fonte e a chave de cada contrato dele (contato/compras_contratos.py, por_secretaria).
 8.1- copia.conferir (item 0.1.19, 22/12/2026): recebe pelo menos uma entre contratos ([fonte, chave_origem] de cada contrato), compras
    e de_fora (chave_origem de cada compra), as chaves que a cópia noturna acabou de mandar gravar, e devolve, para cada lista, quantas
    foram enviadas, quantas estão no piloto e até 50 das que faltam (contato/conferencia_da_copia.py). Só leitura.
@@ -192,7 +195,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
@@ -867,6 +870,13 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "contratos_do_cliente.contar":
         _sem_argumentos(op, argumentos)
         return compras_contratos.contar(con)
+    if op == "contratos_do_cliente.por_secretaria":
+        if not set(argumentos) <= {"usuario_id", "dono"} or "usuario_id" not in argumentos:
+            raise EventoInvalido("contratos_do_cliente.por_secretaria pede usuario_id e aceita dono")
+        try:
+            return compras_contratos.por_secretaria(con, argumentos["usuario_id"], argumentos.get("dono"))
+        except acesso_do_piloto.AcessoNegado as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == conferencia_da_copia.OP:
         try:
             listas = conferencia_da_copia.validar(argumentos)
