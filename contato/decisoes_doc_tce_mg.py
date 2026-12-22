@@ -116,6 +116,11 @@ ENDERECOS_OFICIAIS = (
     ("tcjuris", "https://tcjuris.tce.mg.gov.br/"),
     ("www", "https://www.tce.mg.gov.br/"),
     ("mapjuris", "https://mapjuris.tce.mg.gov.br/"),
+    # O portal www aceitou a nuvem em 22/12/2026 as 18:40. Os tres abaixo sao o caminho que ele abre para o texto das decisoes: a pauta
+    # do dia, a ficha do processo (que lista o acordao) e o PDF do acordao, do processo 1174205, ja guardado, para comparar o tamanho.
+    ("pauta do dia", "https://www.tce.mg.gov.br/Pauta/Resultado/?dia=20261201&tipo=1&cod="),
+    ("ficha do processo", "https://www.tce.mg.gov.br/pesquisa_processo.asp?cod_processo=1174205"),
+    ("tcnotas, PDF do acordao", "https://tcnotas.tce.mg.gov.br/tcjuris/Nota/BuscarArquivo/4860687"),
 )
 LIMITE_DA_SONDA = 2_000_000       # bytes lidos de cada pagina, o bastante para o titulo e o tamanho
 
