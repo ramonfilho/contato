@@ -88,8 +88,9 @@ resource "aws_scheduler_schedule" "prorrogacao" {
 # O molde é o alarme do leitor (laco.tf), que roda de 15 em 15 minutos e espera 3 erros em 1 hora. A conferência roda
 # uma vez por dia e o relógio não repete a rodada que falha, então 1 erro já liga o alarme. A janela é de 1 hora desde
 # 13/12/2026: com a janela de 24 horas, a rodada que falha dois dias seguidos deixava o alarme ligado sem voltar ao
-# normal, e o segundo dia não mandava e-mail. É este alarme que avisa do arquivo de respostas recusado e da rodada das
-# dúvidas que não gravou arquivo (carga_mapa/duvidas.py).
+# normal, e o segundo dia não mandava e-mail. A janela é de 5 minutos desde 22/12/2026 (Decisão 95): com 1 hora, um erro
+# só prendia o alarme umas 3 horas (a explicação e a medida estão em alerta.tf, no alarme funcao_com_erro). É este
+# alarme que avisa do arquivo de respostas recusado e da rodada das dúvidas que não gravou arquivo (carga_mapa/duvidas.py).
 
 resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" {
   count               = local.com_laco ? 1 : 0
@@ -98,7 +99,7 @@ resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" {
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   statistic           = "Sum"
-  period              = 3600
+  period              = 300
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"

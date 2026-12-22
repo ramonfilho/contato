@@ -174,6 +174,25 @@ def test_todo_relogio_chama_programa_que_tem_alarme():
     assert pelo_arn >= 1 and "banco       = { funcao = var.funcao_banco" in bloco
 
 
+def test_todo_alarme_que_liga_com_um_erro_so_olha_janelas_de_5_minutos():
+    """Decisão 95 (22/12/2026): o alarme que liga com 1 erro numa janela só (threshold 1, evaluation_periods 1) olha
+    janelas de 5 minutos. Com a janela de 1 hora, a métrica Errors, que só existe na hora em que houve chamada, deixava
+    o último ponto valendo por umas 3 horas: o alarme do catálogo ligou pelo erro das 13:09 e só voltou ao normal
+    sozinho às 16:11, e nesse tempo uma falha nova não mandava e-mail. Os alarmes que pedem 2 pontos (laço, reserva,
+    histórico, leitor lento e outras modalidades) continuam com 1 hora."""
+    achados = alarmes()
+    de_um_erro = {nome: corpo for nome, corpo in achados.items()
+                  if 'metric_name         = "Errors"' in corpo and numero(corpo, "threshold") == 1
+                  and numero(corpo, "evaluation_periods") == 1}
+    assert {"funcao_com_erro", "prorrogacao_com_erro", "leitura_do_modelo_com_erro"} <= set(de_um_erro)
+    for nome, corpo in de_um_erro.items():
+        assert numero(corpo, "period") == 300, f"o alarme {nome} prende o disparo por horas depois de um erro só"
+        assert 'treat_missing_data  = "notBreaching"' in corpo and 'statistic           = "Sum"' in corpo
+    for nome in ("laco_com_erro", "reserva_com_erro", "historico_com_erro", "leitor_lento_com_erro",
+                 "outras_modalidades_com_erro"):
+        assert numero(achados[nome], "period") == 3600 and numero(achados[nome], "datapoints_to_alarm") == 2
+
+
 def test_os_agentes_so_forcam_o_estado_dos_alarmes_do_projeto():
     """Decisão 94 (22/12/2026): o perfil agentes põe um alarme em ALARM e de volta em OK para provar o e-mail, e nada mais."""
     tf = (TERRAFORM.parent.parent / "infra" / "github" / "agentes.tf").read_text(encoding="utf-8")
