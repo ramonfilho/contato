@@ -1,6 +1,7 @@
 """O pouco de AWS que o pacote usa quando roda numa Lambda (tarefa 3 da captação, plano de 06/11/2026).
 
-Entrada: o nome de um parâmetro do Parameter Store ou de uma Lambda, e um evento em JSON.
+Entrada: o nome de um parâmetro do Parameter Store, de uma Lambda ou de um modelo do Bedrock (desde 22/12/2026, o modelo de vetores
+da busca por sentido, contato/vetor_de_sentido.py), e um evento em JSON.
 O que acontece: o boto3 só é importado aqui dentro, na hora da chamada, e por isso o Mac e a CI rodam os testes sem
 ele instalado. O cliente tem tempo curto e nenhuma nova tentativa automática, porque repetir a invocação de uma
 gravação poderia somar o mesmo custo duas vezes em historico_de_execucao_dos_programas_com_custo_e_erro.
@@ -21,6 +22,7 @@ import os
 import re
 import select
 import ssl
+import urllib.parse
 from typing import Any
 
 VARIAVEL_LAMBDA = "AWS_LAMBDA_FUNCTION_NAME"  # a própria Lambda define esta variável em toda execução
@@ -191,4 +193,80 @@ def invocar(funcao: str, evento: dict, *, api: Any = None) -> Any:
         tipo = dados.get("errorType") if isinstance(dados, dict) else None
         mensagem = dados.get("errorMessage") if isinstance(dados, dict) else dados
         raise NuvemErro(f"{funcao} falhou: {tipo}: {str(mensagem)[:300]}")
+    return dados
+
+
+# ------------------------------------------------------------------------------------------- modelo do Bedrock (22/12/2026)
+
+_modelo_leve_desligado = False  # vira True quando o Bedrock recusa a assinatura ou a permissão da chamada leve: dali em diante só o boto3
+PADRAO_MODELO = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def caminho_do_modelo(modelo: str) -> tuple[str, str]:
+    """O caminho do InvokeModel do Bedrock: o que vai no pedido (o nome do modelo codificado uma vez, "titan-embed-text-v2%3A0") e o
+    que entra na assinatura (codificado duas vezes, "%253A"), porque a assinatura V4 codifica de novo cada pedaço do caminho em todo
+    serviço que não é o S3. Conferido contra o botocore em 22/12/2026 (tests/test_vetor_de_sentido.py)."""
+    um = urllib.parse.quote(modelo, safe="")
+    return f"/model/{um}/invoke", f"/model/{urllib.parse.quote(um, safe='')}/invoke"
+
+
+def _invocar_modelo_leve(modelo: str, corpo: bytes, ambiente: dict[str, str] | None = None) -> bytes | None:
+    """O InvokeModel do Bedrock sem o boto3, pela mesma assinatura e pela mesma conexão reaproveitada da chamada leve da Lambda. Devolve o
+    corpo da resposta, ou None quando esse caminho não vale (fora da Lambda, sem chave no ambiente, nome de modelo fora do padrão, ou o
+    Bedrock recusou a assinatura ou a permissão) e o boto3 assume. Pedido recusado por conteúdo (400) vira NuvemErro, sem repetir."""
+    global _modelo_leve_desligado
+    env = os.environ if ambiente is None else ambiente
+    if _modelo_leve_desligado or not env.get(VARIAVEL_LAMBDA) or not all(env.get(v) for v in VARIAVEIS_DA_CHAVE) or not PADRAO_MODELO.match(modelo):
+        return None
+    regiao = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
+    if not regiao:
+        return None
+    host = f"bedrock-runtime.{regiao}.amazonaws.com"
+    caminho, assinado = caminho_do_modelo(modelo)
+    extras = {"content-type": "application/json", "accept": "application/json"}
+    cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, assinado, corpo,
+                   dt.datetime.now(dt.timezone.utc), extras, servico="bedrock")
+    try:
+        con = _conexao_viva(host)
+        con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
+        resposta = con.getresponse()
+        dados = resposta.read()
+        if resposta.getheader("connection", "").lower() == "close":
+            con.close()
+    except Exception as erro:  # noqa: BLE001 - qualquer falha da rede vira o mesmo erro, e a conexão quebrada sai da reserva
+        antiga = _conexoes.pop(host, None)
+        if antiga is not None:
+            antiga.close()
+        raise NuvemErro(f"modelo {modelo} falhou: {type(erro).__name__}: {erro}") from None
+    if resposta.status in (401, 403):
+        _modelo_leve_desligado = True  # o modelo não rodou (a recusa é da assinatura ou da permissão): repetir pelo boto3 não cobra duas vezes
+        return None
+    if resposta.status != 200:
+        raise NuvemErro(f"modelo {modelo} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+    return dados
+
+
+def invocar_modelo(modelo: str, pedido: dict, *, api: Any = None) -> dict:
+    """Chama um modelo do Bedrock (InvokeModel) e devolve o JSON da resposta. Dentro de uma Lambda e sem `api`, a chamada vai pela API
+    direto (_invocar_modelo_leve), sem importar o boto3, que numa função pequena leva segundos para subir. Fora dela vai pelo boto3."""
+    try:
+        carga = json.dumps(pedido).encode("utf-8")
+    except (TypeError, ValueError) as erro:
+        raise NuvemErro(f"modelo {modelo} falhou: {type(erro).__name__}: {erro}") from None
+    corpo = _invocar_modelo_leve(modelo, carga) if api is None else None
+    if corpo is None:
+        try:
+            runtime = api if api is not None else cliente("bedrock-runtime")
+            resposta = runtime.invoke_model(modelId=modelo, body=carga, contentType="application/json", accept="application/json")
+            corpo = resposta["body"].read()
+        except NuvemErro:
+            raise
+        except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
+            raise NuvemErro(f"modelo {modelo} falhou: {type(erro).__name__}: {str(erro)[:300]}") from None
+    try:
+        dados = json.loads(corpo)
+    except json.JSONDecodeError:
+        raise NuvemErro(f"modelo {modelo} devolveu algo que nao e JSON: {corpo[:200]!r}") from None
+    if not isinstance(dados, dict):
+        raise NuvemErro(f"modelo {modelo} devolveu {type(dados).__name__} em vez de um objeto")
     return dados

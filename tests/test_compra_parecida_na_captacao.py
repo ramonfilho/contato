@@ -30,11 +30,13 @@ def con(banco_url):
     conexao.close()
 
 
-def _desfaz_a_versao_29_e_a_30(con):
-    """O migrar só aplica o que passa da versão atual, e desde o PR 229 a 0030 vem logo depois da 0029: para refazer a 0029 o teste
-    tira a 0030 também (a volta dela tira as duas colunas) e as duas versões do registro."""
+def _desfaz_as_versoes_29_a_31(con):
+    """O migrar só aplica o que passa da versão atual, e desde o PR 229 a 0030 vem logo depois da 0029 (e desde o PR 251 a 0031 logo
+    depois dela): para refazer a 0029 o teste tira a 0031 e a 0030 também, pelas voltas (a da 0031 tira a função da raridade, a da 0030
+    tira as duas colunas), e as três versões do registro."""
+    con.execute((db.PASTA_MIGRACOES / "volta" / "0031_frequencias_das_palavras_para_o_usuario_restrito.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0030_numero_e_atualizacao_da_compra_na_publicacao.sql").read_text())
-    con.execute("DELETE FROM schema_version WHERE versao IN (29, 30)")
+    con.execute("DELETE FROM schema_version WHERE versao IN (29, 30, 31)")
 
 
 def _publicacao(con, chave, objeto, *, fonte="pncp", etapa="compra", esfera="M", uf="MG", municipio="Contagem", cancelada=0,
@@ -294,7 +296,7 @@ def test_o_preenchimento_da_0029_grava_na_ordem_da_data_e_a_rodada_que_caiu_reto
     dias = [f"20{sorteio.randint(22, 26)}-{sorteio.randint(1, 12):02d}-{sorteio.randint(1, 28):02d}" for _ in range(300)]
     for n, dia in enumerate(dias):
         _publicacao(con, f"k{n:03d}", f"Aquisição de pneus lote {n % 7} e câmaras", data=dia, esfera="ME"[n % 2], cancelada=int(n % 11 == 0))
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31]
     assert con.execute("SELECT obj_description('palavras_da_publicacao'::regclass, 'pg_class') AS c").fetchone()["c"] == \
         parecida.PALAVRAS_PRONTAS
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
@@ -313,15 +315,15 @@ def test_o_preenchimento_da_0029_grava_na_ordem_da_data_e_a_rodada_que_caiu_reto
                 "ORDER BY data NULLS FIRST, fonte, chave_origem")
     con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem > 'k150'")
     con.execute("UPDATE publicacao SET objeto = 'Recapagem de pneus' WHERE chave_origem = 'k002'")
-    _desfaz_a_versao_29_e_a_30(con)
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30]
+    _desfaz_as_versoes_29_a_31(con)
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31]
     assert con.execute(diferentes).fetchone()["n"] == 0
     assert _linha_das_palavras(con, "k002")["vetor"] == _vetor_esperado(con, "Recapagem de pneus")
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
     # Terminado, rodar de novo não refaz o preenchimento: a cópia de trabalho nasce vazia e some.
-    _desfaz_a_versao_29_e_a_30(con)
+    _desfaz_as_versoes_29_a_31(con)
     con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem = 'k004'")
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31]
     assert _linha_das_palavras(con, "k004") is None
     con.close()
 
@@ -373,6 +375,54 @@ def test_o_tempo_vale_para_a_busca_inteira_e_nao_para_cada_consulta(con, monkeyp
     with parecida._so_pelo_indice(con, prazo):
         resta = int(con.execute("SHOW statement_timeout").fetchone()[0].removesuffix("ms"))
     assert 0 < resta <= 200
+
+
+def test_o_usuario_restrito_le_a_raridade_das_palavras_pela_funcao_da_0031_e_nao_conta_nenhuma_palavra_comum(con, monkeypatch):
+    """No ar a busca roda com o usuário restrito, e a pg_stats só mostra a estatística do índice da 0028 ao dono dele. Em 21/12/2026 o
+    restrito lia zero linhas, contava cada palavra pela publicacao inteira e a busca caía no teto de 8 s. Pela função da 0031 ele lê as
+    mesmas palavras e frações que o dono, e a palavra comum sai da estatística sem nenhuma contagem."""
+    import uuid
+
+    from psycopg import sql
+    for n in range(300):
+        _publicacao(con, f"{n:014d}-1-{n:06d}/2026", "Limpeza de piscina" if n % 3 == 0 else "Limpeza da praça")
+    con.execute("ANALYZE publicacao")
+    pedido = sorted(leitura.palavras_do_pedido(con, "limpeza de piscina e da praça"))
+    n = con.execute("SELECT count(*) AS n FROM publicacao").fetchone()["n"]
+    do_dono = parecida._frequencias(con, pedido, n)
+    assert do_dono == {"limpez": 300, "piscin": 100, "prac": 200}
+    funcao = con.execute("SELECT prosecdef, proconfig FROM pg_proc WHERE proname = 'palavras_comuns_do_objeto' "
+                         "AND pronamespace = current_schema()::regnamespace").fetchone()
+    esquema = con.execute("SELECT current_schema() AS e").fetchone()["e"]
+    assert funcao["prosecdef"] is True and funcao["proconfig"] == [f"search_path={esquema}, pg_temp"]
+    restrito = f"t_restrito_{uuid.uuid4().hex[:12]}"
+    con.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(restrito)))
+    try:
+        con.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(esquema), sql.Identifier(restrito)))
+        con.execute(sql.SQL("GRANT SELECT ON publicacao TO {}").format(sql.Identifier(restrito)))
+        con.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(restrito)))
+        try:
+            # A armadilha: a leitura direta, a de antes, não acha a estatística do índice.
+            assert con.execute("SELECT count(*) AS n FROM pg_stats WHERE schemaname = current_schema() "
+                               "AND tablename = 'idx_publicacao_palavras_do_objeto'").fetchone()["n"] == 0
+
+            def sem_contagem(*args, **kwargs):
+                raise AssertionError("o restrito contou palavra que a estatística já tinha")
+
+            monkeypatch.setattr(parecida, "_so_pelo_indice", sem_contagem)
+            assert parecida._frequencias(con, pedido, n) == do_dono
+        finally:
+            con.execute("RESET ROLE")
+    finally:
+        con.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(restrito)))
+        con.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(restrito)))
+
+
+def test_a_volta_da_0031_tira_a_funcao_e_deixa_o_resto(con):
+    volta = next((db.PASTA_MIGRACOES / "volta").glob("0031_*.sql"))
+    con.execute(volta.read_text(encoding="utf-8"))
+    assert con.execute("SELECT to_regprocedure('palavras_comuns_do_objeto()') AS f").fetchone()["f"] is None
+    assert con.execute("SELECT to_regclass('idx_publicacao_palavras_do_objeto') AS r").fetchone()["r"] is not None
 
 
 def test_a_passada_unica_das_formas_da_o_mesmo_que_as_seis_expressoes_uma_a_uma():
@@ -435,7 +485,7 @@ def test_a_0029_confere_a_cobertura_e_para_sem_gravar_a_versao_quando_a_copia_de
     con = db.conectar("venda", banco_url, pasta_migracoes=_ate_a(tmp_path / "ate_a_28", 28))
     for n in range(200):
         _publicacao(con, f"k{n:03d}", f"Aquisição de pneus lote {n % 7}", data=f"2025-{n % 12 + 1:02d}-{n % 28 + 1:02d}")
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31]
     assert parecida._palavras_guardadas_prontas(con) is True
     assert "CREATE UNLOGGED" not in (db.PASTA_MIGRACOES / "0029_palavras_da_publicacao_guardadas_para_a_busca.sql").read_text()
     # A rodada que caiu depois do passo 1, e o banco reiniciou: a cópia existe e está vazia, a tabela das palavras tem só metade das
@@ -443,7 +493,7 @@ def test_a_0029_confere_a_cobertura_e_para_sem_gravar_a_versao_quando_a_copia_de
     con.execute("COMMENT ON TABLE palavras_da_publicacao IS NULL")
     con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem >= 'k100'")
     con.execute("CREATE TABLE palavras_da_publicacao_ordenada AS SELECT fonte, chave_origem, data, vetor FROM palavras_da_publicacao WHERE false")
-    _desfaz_a_versao_29_e_a_30(con)
+    _desfaz_as_versoes_29_a_31(con)
     with pytest.raises(psycopg.errors.RaiseException, match="faltam 100 linhas da publicacao"):
         db.migrar(con, db.PASTA_MIGRACOES)
     assert db.versao_atual(con) == 28
@@ -451,7 +501,7 @@ def test_a_0029_confere_a_cobertura_e_para_sem_gravar_a_versao_quando_a_copia_de
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
     assert parecida._palavras_guardadas_prontas(con) is False
     # A rodada seguinte refaz a cópia e completa a tabela.
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31]
     faltam = con.execute("SELECT count(*) AS n FROM publicacao p LEFT JOIN palavras_da_publicacao s USING (fonte, chave_origem) "
                          "WHERE s.fonte IS NULL").fetchone()["n"]
     assert faltam == 0 and parecida._palavras_guardadas_prontas(con) is True
@@ -526,7 +576,7 @@ def test_o_preenchimento_da_0029_aguenta_gravacao_ao_mesmo_tempo_sem_impasse(ban
     for gravador in gravadores:
         gravador.start()
     try:
-        assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30]
+        assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31]
     finally:
         parar.set()
         for gravador in gravadores:

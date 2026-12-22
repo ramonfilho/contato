@@ -8,7 +8,8 @@
 # compras.ler_do_cliente, só leitura, em páginas) e grava pela carga-mapa-compras-banco (operações contratos_do_cliente.gravar e
 # compras_do_cliente.gravar). O relógio das 23:50 de
 # Brasília (compras_funcoes.tf, aws_scheduler_schedule.compras_rotinas) chama esta função. Às 23:50 fica o corte: o que a captação lê depois dele entra na noite seguinte. Saída: a função carga-mapa-compras-copia,
-# o papel dela e o grupo de log. O papel só tem InvokeFunction nessas duas funções, mais o log. Nada muda no banco contato-venda
+# o papel dela e o grupo de log. O papel só tem InvokeFunction nessas duas funções, mais o log e, desde 22/12/2026, o
+# InvokeModel do modelo de vetores da busca por sentido (Titan Text Embeddings V2), que a mesma noite chama para as compras novas. Nada muda no banco contato-venda
 # nem nos recursos de Terraform dele: a função da captação só é nomeada aqui.
 
 locals {
@@ -37,6 +38,14 @@ data "aws_iam_policy_document" "compras_copia" {
       actions   = ["lambda:InvokeFunction"]
       resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${statement.value}"]
     }
+  }
+
+  # O vetor de sentido de cada compra nova (item 0.1.4, Decisão 91 de 22/12/2026, contato/vetor_de_sentido.py): só o InvokeModel e só o
+  # modelo de vetores da Amazon (local.arn_modelo_de_sentido, em compras_tela.tf). O teto dos serviços já libera bedrock:InvokeModel*.
+  statement {
+    sid       = "VetorDeSentidoDasCompras"
+    actions   = ["bedrock:InvokeModel"]
+    resources = [local.arn_modelo_de_sentido]
   }
 }
 

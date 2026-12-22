@@ -403,10 +403,11 @@ def test_palavras_guardadas_acompanham_o_objeto_quando_ele_muda_e_tem_indice(con
 def test_a_resposta_traz_o_tempo_de_cada_etapa_em_milissegundos(con, usuario, base):
     r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído")
     tempos = r["tempos_ms"]
-    assert set(tempos) == {"montagem_do_pedido", "consulta_ao_banco", "nota_de_parecenca", "leitura_das_partes", "total"}
+    # leitura_dos_vetores (22/12/2026) é a leitura dos vetores de sentido das compras, que só acontece quando o pedido traz o vetor
+    assert set(tempos) == {"montagem_do_pedido", "consulta_ao_banco", "leitura_dos_vetores", "nota_de_parecenca", "leitura_das_partes", "total"}
     assert all(isinstance(v, float) and v >= 0 for v in tempos.values())
     etapas = sum(v for k, v in tempos.items() if k != "total")
-    assert abs(tempos["total"] - etapas) <= 0.5 + 0.01 * tempos["total"]   # as quatro etapas fecham o total (arredondamento de 0,1 ms por etapa)
+    assert abs(tempos["total"] - etapas) <= 0.6 + 0.01 * tempos["total"]   # as cinco etapas fecham o total (arredondamento de 0,1 ms por etapa)
     assert tempos["total"] > 0
 
 

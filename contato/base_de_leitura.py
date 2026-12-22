@@ -48,11 +48,16 @@ Processamento:
    texto quando as sequências de cinco palavras que as duas têm coincidem em 90% ou mais (uma amostra fixa de 1 em 8 sequências, para a
    conta caber em uma chamada). A parte repetida não vira trecho: a origem dela entra em `repetido_em` do trecho que ficou, e a compra
    cujas partes do tipo são todas repetidas sai da lista e entra em `mesmo_texto_em` da compra que ficou.
+9- A busca por sentido (22/12/2026, Decisão 91): quem chama pode mandar o vetor de sentido do objeto (vetor_do_pedido, calculado fora
+   da rede privada pelo Titan V2, contato/vetor_de_sentido.py). Cada compra com vetor guardado (vetor_de_sentido_da_compra, migração
+   0038) ganha a semelhança de sentido, o cosseno entre os dois vetores. Com LIMIAR_DE_SENTIDO calibrado, a compra é parecida quando as
+   palavras passam de LIMIAR_DE_COMPRA_PARECIDA ou o sentido passa de LIMIAR_DE_SENTIDO, e a ordem das compras passa a ser a do sentido.
+   Enquanto o limiar é None, o sentido só sai na resposta (sinal.sentido, e "sentido" em cada compra e em cada trecho).
 Saída: {"tipo", "objeto", "sinal", "compras_parecidas", "trechos", "outra_esfera": {"aviso", "compras_parecidas", "trechos"}, "repetidos"}.
 Cada trecho traz o número da compra, o órgão e a esfera, o documento (sequencial, título e tipo no portal), a parte (ordem, tipo, título e
 páginas), a página, as duas semelhanças e o texto da página. A parte inteira sai pela operação partes_do_documento_da_compra.buscar, com
-a chave da compra, o sequencial do documento e o tipo. Nada aqui chama modelo de IA nem serviço pago, e nada conhece a cidade: o órgão e
-a esfera são dados das tabelas.
+a chave da compra, o sequencial do documento e o tipo. Nada aqui chama modelo de IA nem serviço pago (o vetor do pedido chega pronto, e o
+das compras já está no banco), e nada conhece a cidade: o órgão e a esfera são dados das tabelas.
 """
 from __future__ import annotations
 
@@ -65,7 +70,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from contato import acesso_do_piloto, db
+from contato import acesso_do_piloto, db, vetor_de_sentido
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
 TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
@@ -87,6 +92,12 @@ LIMIAR_DE_COMPRA_PARECIDA = 0.300
 # 1 (49 e 34), e só a armadilha "construção de usina nuclear" muda, de 0,519 com a manutenção de vias (tem parecida) para 0,260 (não
 # tem). A regra escrita antes manda a de 0,5 no empate, por mudar menos. Vale só para a semelhança das compras, não das páginas.
 FRACAO_DO_SO_RADICAL = 0.5
+# A busca por sentido (contato/vetor_de_sentido.py, Decisão 91 de 22/12/2026): quando quem chama manda o vetor do pedido, cada compra ganha
+# também a semelhança de sentido (o cosseno entre o vetor do pedido e o da compra, de 0 a 1 na prática). O limiar dela é calibrado nas
+# mesmas 64 formas da calibração, pelo mesmo método (scripts/prova_da_busca_por_sentido.py), depois que as compras têm vetor. Enquanto
+# ele é None, o sentido só sai na resposta: o sinal e a ordem continuam pelas palavras.
+LIMIAR_DE_SENTIDO: float | None = None
+MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
 LIMITE_MAXIMO_DE_TRECHOS = 40
 COMPRAS_NA_RESPOSTA = 5                  # quantas compras parecidas (sem contar as repetidas) a resposta lista e lê
@@ -352,7 +363,8 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
             dona_na_resposta = next((c for c in compras_da_resposta if c["chave_compra"] == dona["chave_compra"]), None)
             if dona_na_resposta is not None:
                 dona_na_resposta["mesmo_texto_em"].append({"chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra),
-                                                           "orgao": compra["orgao"], "semelhanca": round(compra["semelhanca"], CASAS)})
+                                                           "orgao": compra["orgao"], "semelhanca": round(compra["semelhanca"], CASAS),
+                                                           "sentido": _arredonda(compra.get("sentido"))})
                 continue
             # a dona é da outra lista (Contagem): a compra fica, sem trecho, dizendo de quem é o texto
             repete = {"chave_compra": dona["chave_compra"], "numero_da_compra": _numero(dona), "orgao": dona["orgao"]}
@@ -360,7 +372,8 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
             "chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
             "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "origem": compra["origem"],
             "municipio": compra["municipio"], "uf": compra["uf"], "objeto": compra["objeto"],
-            "semelhanca": round(compra["semelhanca"], CASAS), "tem_documento_do_tipo": bool(partes), "partes_do_tipo": len(partes),
+            "semelhanca": round(compra["semelhanca"], CASAS), "sentido": _arredonda(compra.get("sentido")),
+            "tem_documento_do_tipo": bool(partes), "partes_do_tipo": len(partes),
             **resumo.get(compra["chave_compra"], {"tipos_seguros": [], "partes_duvidosas_do_tipo": 0, "partes_fora_por_duvida": 0}),
             "mesmo_texto_em": [], "repete_o_texto_de": repete})
     na_resposta = {c["chave_compra"] for c in compras_da_resposta}
@@ -368,15 +381,33 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
     return compras_da_resposta, novas_partes, repetidas, ficaram
 
 
+def _arredonda(valor: float | None) -> float | None:
+    return None if valor is None else round(valor, CASAS)
+
+
+def _ordem_das_compras(usa_sentido: bool) -> Callable[[dict[str, Any]], tuple]:
+    """A ordem das compras: pela semelhança das palavras, ou, com o limiar de sentido calibrado e o vetor do pedido, pela semelhança de
+    sentido (a compra sem vetor vai para o fim) e depois pelas palavras. A chave da compra desempata."""
+    if usa_sentido:
+        return lambda c: (-(c["sentido"] if c.get("sentido") is not None else -2.0), -c["semelhanca"], c["chave_compra"])
+    return lambda c: (-c["semelhanca"], c["chave_compra"])
+
+
+def _e_parecida(compra: dict[str, Any], usa_sentido: bool) -> bool:
+    """A compra é parecida quando as palavras passam do limiar delas, ou quando o sentido passa do dele (só com o limiar calibrado)."""
+    if compra["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA:
+        return True
+    return usa_sentido and compra.get("sentido") is not None and compra["sentido"] >= LIMIAR_DE_SENTIDO
+
+
 def _paginas_que_podem_sair(paginas: list[tuple[dict[str, Any], int, str]], limite: int) -> list[tuple[dict[str, Any], int, str]]:
-    """Só as páginas das compras que ainda podem entrar nos `limite` trechos. A ordem final põe primeiro a nota da compra e a chave da
-    compra, e só depois a nota da página: quando as compras que vêm antes já somam `limite` páginas, as das compras seguintes nunca saem,
+    """Só as páginas das compras que ainda podem entrar nos `limite` trechos. A ordem final põe primeiro a posição da compra (a ordem da
+    busca) e só depois a nota da página: quando as compras que vêm antes já somam `limite` páginas, as das compras seguintes nunca saem,
     e o banco não precisa tirar as palavras delas (a conta que custava até 90% da leitura das partes). A compra que completa o limite
     entra inteira, porque a nota da página decide quais das suas páginas ficam."""
-    por_compra: dict[tuple[float, str], list[tuple[dict[str, Any], int, str]]] = {}
+    por_compra: dict[int, list[tuple[dict[str, Any], int, str]]] = {}
     for item in paginas:
-        compra = item[0]["compra"]
-        por_compra.setdefault((-round(compra["semelhanca"], CASAS), compra["chave_compra"]), []).append(item)
+        por_compra.setdefault(item[0]["compra"]["posicao"], []).append(item)
     ficam: list[tuple[dict[str, Any], int, str]] = []
     for chave in sorted(por_compra):
         ficam.extend(por_compra[chave])
@@ -395,27 +426,39 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
     for (parte, indice, texto), conjunto in zip(paginas, palavras(con, [t for _, _, t in paginas]), strict=True):
         compra = parte["compra"]
         pagina = parte["pagina_inicial"] + indice
-        trechos.append({
+        trechos.append((compra["posicao"], {
             **_origem(compra, parte, pagina), "titulo_do_documento": parte["titulo_do_documento"], "tipo_no_portal": parte["tipo_nome"],
             "tipo_da_parte": parte["tipo"], "titulo_da_parte": parte["titulo"], "paginas_da_parte": [parte["pagina_inicial"], parte["pagina_final"]],
-            "semelhanca_da_compra": round(compra["semelhanca"], CASAS), "semelhanca_da_pagina": round(cobertura(pedido, conjunto, peso), CASAS),
+            "semelhanca_da_compra": round(compra["semelhanca"], CASAS), "sentido_da_compra": _arredonda(compra.get("sentido")),
+            "semelhanca_da_pagina": round(cobertura(pedido, conjunto, peso), CASAS),
             "texto": texto.strip()[:TAMANHO_MAXIMO_DO_TRECHO],
             "repetido_em": [{**r, "pagina": (r["paginas"][0] + indice) if r["mesmas_paginas"] else None}
-                            for r in parte["repetido_em"]]})
-    for t in trechos:
+                            for r in parte["repetido_em"]]}))
+    for _, t in trechos:
         for r in t["repetido_em"]:
             r.pop("mesmas_paginas", None)
-    trechos.sort(key=lambda t: (-t["semelhanca_da_compra"], t["chave_compra"], -t["semelhanca_da_pagina"], t["sequencial_documento"],
-                                t["ordem_da_parte"], t["pagina"]))
-    return trechos[:limite]
+    # a posição da compra é a ordem da busca (palavras, ou sentido quando ele vale), e dentro da compra a página mais parecida vem antes
+    trechos.sort(key=lambda pt: (pt[0], -pt[1]["semelhanca_da_pagina"], pt[1]["sequencial_documento"], pt[1]["ordem_da_parte"], pt[1]["pagina"]))
+    return [t for _, t in trechos[:limite]]
 
 
 # -------------------------------------------------------------------------------------------------------------------- busca
 
-def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS) -> dict[str, Any]:
+def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,
+           vetor_do_pedido: str | None = None) -> dict[str, Any]:
     """Os trechos das compras de Contagem mais parecidas com o objeto, do tipo de documento que vai ser escrito, e o sinal de quando
-    Contagem não tem compra parecida. O material de outra esfera sai separado, com o aviso."""
+    Contagem não tem compra parecida. O material de outra esfera sai separado, com o aviso.
+
+    `vetor_do_pedido` (22/12/2026, Decisão 91) é o vetor de sentido do objeto, em base64, que quem chama calculou fora da rede privada
+    (contato/vetor_de_sentido.py). Com ele, cada compra ganha a semelhança de sentido, e com LIMIAR_DE_SENTIDO calibrado a compra entra
+    como parecida pelas palavras ou pelo sentido, e a ordem passa a ser a do sentido. Sem ele, a busca é a de sempre."""
     inicio = time.perf_counter()
+    vetor = None
+    if vetor_do_pedido is not None:
+        try:
+            vetor = vetor_de_sentido.de_base64(vetor_do_pedido)
+        except vetor_de_sentido.VetorInvalido as erro:
+            raise EntradaInvalida(f"vetor_do_pedido: {erro}") from None
     if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
         raise EntradaInvalida("usuario fora do cadastro")
     if tipo not in TIPOS_DA_REDACAO:
@@ -434,20 +477,29 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     de_contagem = [c for c in compras if c["de_contagem"]]
     peso, medida = peso_do_pedido(con, pedido, de_contagem)
     t_consulta = time.perf_counter()
+    vetores = vetor_de_sentido.vetores_das_compras(con) if vetor is not None else {}
+    t_vetores = time.perf_counter()
     for compra in compras:
         compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
                                          formas_do_outro=compra["formas"])
-    ordem = lambda c: (-c["semelhanca"], c["chave_compra"])
+        guardado = vetores.get(compra["chave_compra"])
+        compra["sentido"] = vetor_de_sentido.cosseno(vetor, guardado) if guardado is not None else None
+    usa_sentido = vetor is not None and LIMIAR_DE_SENTIDO is not None
+    ordem = _ordem_das_compras(usa_sentido)
     de_contagem.sort(key=ordem)
     de_outra = sorted((c for c in compras if not c["de_contagem"]), key=ordem)
-    parecidas = [c for c in de_contagem if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA]
+    for lista in (de_contagem, de_outra):
+        for posicao, compra in enumerate(lista):
+            compra["posicao"] = posicao
+    parecidas = [c for c in de_contagem if _e_parecida(c, usa_sentido)]
     t_nota = time.perf_counter()
-    outras_parecidas = _com_parte_segura_do_tipo(con, [c for c in de_outra if c["semelhanca"] >= LIMIAR_DE_COMPRA_PARECIDA], tipo)
+    outras_parecidas = _com_parte_segura_do_tipo(con, [c for c in de_outra if _e_parecida(c, usa_sentido)], tipo)
     compras_da_resposta, partes, repetidas, vistas = _escolher(con, parecidas, tipo, [])
     outras_da_resposta, partes_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, vistas)
     trechos = _trechos(con, partes, pedido, peso, limite)
     trechos_de_outra = _trechos(con, partes_de_outra, pedido, peso, limite)
     mais = de_contagem[0] if de_contagem else None
+    sentidos = [c["sentido"] for c in de_contagem if c["sentido"] is not None]
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {
@@ -458,7 +510,14 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
                   "limiar": LIMIAR_DE_COMPRA_PARECIDA,
                   "tem_documento_do_tipo": any(c["tem_documento_do_tipo"] for c in compras_da_resposta),
                   "compras_de_contagem_na_base": len(de_contagem),
-                  "medida": medida},
+                  "medida": medida,
+                  # a busca por sentido: None quando o pedido veio sem vetor. A maior nota de cada medida serve à calibração e à prova.
+                  "sentido": None if vetor is None else {
+                      "vale_no_sinal": usa_sentido, "limiar": LIMIAR_DE_SENTIDO, "medida": MEDIDA_DE_SENTIDO,
+                      "da_mais_parecida": _arredonda(mais["sentido"]) if mais else None,
+                      "maior_em_contagem": _arredonda(max(sentidos)) if sentidos else None,
+                      "maior_semelhanca_em_contagem": _arredonda(max((c["semelhanca"] for c in de_contagem), default=None)),
+                      "compras_de_contagem_sem_vetor": len(de_contagem) - len(sentidos)}},
         "compras_parecidas": compras_da_resposta,
         "trechos": trechos,
         "outra_esfera": {"aviso": AVISO_DE_OUTRA_ESFERA, "compras_parecidas": outras_da_resposta, "trechos": trechos_de_outra},
@@ -466,6 +525,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
                       "compras_juntadas": sum(len(c["mesmo_texto_em"]) for c in compras_da_resposta + outras_da_resposta)},
         # o tempo de cada etapa dentro da função, em milissegundos, para a medida no ar não depender do relógio de quem chama
         "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": ms(t_montagem, t_consulta),
-                      "nota_de_parecenca": ms(t_consulta, t_nota), "leitura_das_partes": ms(t_nota, fim), "total": ms(inicio, fim)},
+                      "leitura_dos_vetores": ms(t_consulta, t_vetores), "nota_de_parecenca": ms(t_vetores, t_nota),
+                      "leitura_das_partes": ms(t_nota, fim), "total": ms(inicio, fim)},
     }
 
