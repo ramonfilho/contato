@@ -119,7 +119,9 @@ def semeia_o_que_falta(pasta: Path) -> list[str]:
     """As noites com estado no S3: a norma que entrou na semente depois da primeira noite (um arquivo decreto_*, lei_* ou
     lei_complementar_* da semente que o estado não tem) é copiada para o estado, e a varredura seguinte a corta e grava no banco como norma
     nova. Foi assim que os decretos de Contagem citados pelos da base entraram (Decisão 108, 22/12/2026), e as leis municipais citadas por
-    eles (Decisão 107, 22/12/2026). Nada que o estado já tem é sobrescrito, porque a cópia do estado é a que a varredura mantém em dia."""
+    eles (Decisão 107, 22/12/2026). Nada que o estado já tem é sobrescrito, porque a cópia do estado é a que a varredura mantém em dia.
+    Quando a semente traz em texto (.md) a norma que o estado guarda em PDF, o PDF vai para anteriores/, porque a varredura só relê o texto
+    e a mesma norma em dois arquivos seria cortada duas vezes. É o caso do Decreto 969/2023 (Decisão 105, 22/12/2026)."""
     origem = SEMENTE_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
     destino = pasta / PASTA_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
     if not origem.is_dir() or not destino.is_dir():
@@ -130,6 +132,12 @@ def semeia_o_que_falta(pasta: Path) -> list[str]:
         if p.name not in tem:
             shutil.copy2(p, destino / p.name)
             copiados.append(p.name)
+            if p.suffix == ".md":
+                norma = normas_corte.ARQUIVO_DA_NORMA.match(p.name).groups()[:3]
+                for velho in normas_corte.arquivos_das_normas(destino):
+                    if velho.suffix == ".pdf" and normas_corte.ARQUIVO_DA_NORMA.match(velho.name).groups()[:3] == norma:
+                        (destino / na.PASTA_DOS_ANTERIORES).mkdir(exist_ok=True)
+                        os.replace(velho, destino / na.PASTA_DOS_ANTERIORES / velho.name)
     return copiados
 
 

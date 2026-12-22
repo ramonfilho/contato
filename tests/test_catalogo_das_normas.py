@@ -50,15 +50,15 @@ def test_a_base_inteira_vira_53_normas_e_a_segunda_gravacao_nao_muda_o_catalogo(
     assert estado["por_esfera_e_situacao"] == [
         {"esfera": "federal", "situacao": "vigente", "normas": 1, "artigos": 196},
         {"esfera": "municipal", "situacao": "revogada", "normas": 8, "artigos": 117},
-        {"esfera": "municipal", "situacao": "revogada_em_parte", "normas": 1, "artigos": 48},
-        {"esfera": "municipal", "situacao": "vigente", "normas": 43, "artigos": 769},
+        {"esfera": "municipal", "situacao": "revogada_em_parte", "normas": 2, "artigos": 72},
+        {"esfera": "municipal", "situacao": "vigente", "normas": 42, "artigos": 745},
     ]
     revogadas = {x["norma"]: x["revogada_por"] for x in estado["normas"] if x["situacao"] == "revogada"}
     assert revogadas["Decreto 11.172/2003"] == "Decreto 527/2022, art. 23"
     assert revogadas["Decreto 1.160/2019"] == "Decreto 1.379/2024, art. 3º"
     assert revogadas["Lei Complementar Municipal 247/2017"] == "Lei Complementar 380/2025, art. 76"
     em_parte = [x["norma"] for x in estado["normas"] if x["situacao"] == "revogada_em_parte"]
-    assert em_parte == ["Lei Complementar Municipal 192/2015"]
+    assert em_parte == ["Decreto 969/2023", "Lei Complementar Municipal 192/2015"]
     lei = next(x for x in estado["normas"] if x["norma"] == "Lei 14.133/2021")
     assert (lei["artigos"], lei["versoes"], lei["mudou_em"]) == (196, 199, "2026-12-22")
     segunda = npa.gravar(con, _base(), hoje=dt.date(2026, 12, 23))
