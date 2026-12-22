@@ -381,6 +381,25 @@ locals {
       { Sid = "JobNovoDoGlue", Effect = "Allow", Action = "glue:CreateJob", Resource = local.jobs_glue },
     ]
 
+    # O disparo à mão do leitor da noite (21/12/2026, .github/workflows/leitor-da-noite-manual.yml): subir UMA tarefa da definição
+    # carga-mapa-compras-leitura-imagem (qualquer revisão) e entregar a ela só os dois papéis dela, o de execução da carga e o da tarefa,
+    # e só ao ECS. Nada mais: não registra definição nem muda o relógio por esta política. Aplicada pela própria publicação.
+    "disparo-manual" = [
+      {
+        Sid       = "SobeATarefaDoLeitorDaNoite", Effect = "Allow", Action = "ecs:RunTask",
+        Resource  = "arn:aws:ecs:${local.rc}:task-definition/${var.prefixo}-compras-leitura-imagem:*"
+        Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${local.rc}:cluster/${var.prefixo}" } }
+      },
+      {
+        Sid = "EntregaSoOsPapeisDaTarefaDoLeitor", Effect = "Allow", Action = "iam:PassRole",
+        Resource = [
+          "arn:aws:iam::${local.conta}:role/${var.prefixo}-fontes-execucao",
+          "arn:aws:iam::${local.conta}:role/${var.prefixo}-compras-leitura-imagem",
+        ]
+        Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+      },
+    ]
+
     # O banco do piloto de compras de Contagem (18/12/2026, opção B do Ramon: a publicação cria e muda o banco). Entra
     # o aws_db_instance compras-piloto do carga_mapa/terraform: a publicação lê a descrição das instâncias, cria e muda
     # só a compras-piloto, e usa a chave padrão do RDS só pelo próprio RDS (disco cifrado). Fora daqui ficam apagar

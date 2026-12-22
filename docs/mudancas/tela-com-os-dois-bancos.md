@@ -1,11 +1,11 @@
 ## Sem tag, 21/12/2026 (branch tela-com-os-dois-bancos)
 
 - A página Compras parecidas da tela do piloto procura nos dois bancos ao mesmo tempo, o do piloto (Contagem) e o da captação (o Brasil
-  inteiro). O pedido que não acha nada nos dois entra na fila da noite (tabela pedido_sem_compra_parecida, migração 0036 do piloto).
+  inteiro). O pedido que não acha nada nos dois entra na fila da noite (tabela pedido_sem_compra_parecida, migração 0037 do piloto).
 - Decisão 66: quando a compra parecida de fora ainda não tem texto, o navegador do servidor baixa a lista de arquivos e o PDF direto do portal
   federal, tira o texto com o pdf.js 4.10.38 (contato/tela_estatica/) e manda à rota POST compras-parecidas/texto, que só aceita com a sessão,
   o JSON do próprio site e o bilhete daquele arquivo (assinado com a sessão, a compra e o número do arquivo). O banco guarda o texto em
-  texto_da_compra_de_fora (migração 0036) como linha de quem mandou, até 60 por hora de cada usuário, nunca por cima de texto que já existe e
+  texto_da_compra_de_fora (migração 0037) como linha de quem mandou, até 60 por hora de cada usuário, nunca por cima de texto que já existe e
   nunca no arquivo que a noite já leu. O texto do navegador só volta ao servidor que o mandou, e o texto que a noite leu vale para todos e
   passa na frente (texto_de_fora.gravar_da_noite). A noite conta como lida só a chave que ela mesma leu, e a que só tem texto de navegador
   aparece como pedida (texto_de_fora.quais_tem). O redator e qualquer leitor futuro leem só por texto_de_fora.texto_conferido, que devolve

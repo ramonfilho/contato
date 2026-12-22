@@ -132,12 +132,12 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sem duplicar e recusando órgão da lista do cliente. compra_de_fora.semelhanca recebe objeto e candidatas (chave_compra, objeto, cnpj_orgao) e
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
-20- as duas da tela que busca nos dois bancos (20/12/2026, item 0.1.13, migração 0036, contato/busca_nos_dois_bancos.py).
+20- as duas da tela que busca nos dois bancos (20/12/2026, item 0.1.13, migração 0037, contato/busca_nos_dois_bancos.py).
    compra_de_fora.estado recebe compras (chave e cnpj de cada compra que a busca da captação achou) e, se quiser, tipo, com_trecho e
    usuario_id, e devolve se cada uma é de órgão de Contagem, se o banco já a guarda, se já tem arquivo lido e, com com_trecho, o começo do
    texto da primeira que tem. Do texto guardado pela Decisão 66 conta o da noite e o que o navegador do próprio usuario_id mandou. fila_da_noite.guardar recebe usuario_id, tipo e objeto e guarda o pedido que não achou compra parecida em nenhum
    dos dois bancos (contato/fila_da_noite.py), somando em vezes quando o mesmo pedido volta.
-21- as três do texto da compra de fora (21/12/2026, Decisão 66, migração 0036, contato/texto_de_fora.py). texto_de_fora.gravar_do_navegador
+21- as três do texto da compra de fora (21/12/2026, Decisão 66, migração 0037, contato/texto_de_fora.py). texto_de_fora.gravar_do_navegador
    recebe usuario_id e os campos do arquivo (chave_compra, sequencial_documento, tipo_documento_id, tipo_documento_nome, titulo, paginas,
    bytes_do_arquivo e texto) e guarda o texto que o navegador do servidor baixou do portal, como linha daquele usuário (só ele a recebe de
    volta), sem gravar por cima de linha nenhuma, sem gravar o arquivo que a noite já leu e com limite por usuário.

@@ -1,11 +1,11 @@
-"""O texto do documento da compra de outro órgão, guardado no banco do piloto (Decisão 66, 21/12/2026, migração 0036).
+"""O texto do documento da compra de outro órgão, guardado no banco do piloto (Decisão 66, 21/12/2026, migração 0037).
 
 Critério do Ramon, 21/12/2026: "Servidor não pode esperar 90 segundos, muito menos 30 minutos, para conseguir uma resposta do nosso sistema,
 em hipótese alguma." e "dependendo do pedido do servidor, 3 segundos é até aceitável. 1 é o máximo ideal".
 
 Para que serve: quando a compra parecida de outro órgão ainda não tem arquivo lido, o navegador do servidor baixa a lista de arquivos e o PDF
 direto do portal federal, tira o texto e o entrega à tela, que o guarda aqui. A rodada da noite grava aqui o texto que ela mesma leu.
-O que consome: a tabela texto_da_compra_de_fora (migração 0036) e o cadastro de usuários (tabela usuario).
+O que consome: a tabela texto_da_compra_de_fora (migração 0037) e o cadastro de usuários (tabela usuario).
 Quem usa: a tela (contato/tela_do_piloto.py, POST /compras-parecidas/texto, pela operação texto_de_fora.gravar_do_navegador), a rodada da
 noite (texto_de_fora.gravar_da_noite e texto_de_fora.quais_tem) e compra_de_fora.estado, que lê o começo do texto para a tela.
 Como se prova: tests/test_texto_de_fora.py. O contrato entre a tela e a noite está escrito no PR 234.

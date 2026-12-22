@@ -1,5 +1,5 @@
 """A busca de compra parecida nos dois bancos (contato/busca_nos_dois_bancos.py), a baixa no navegador do servidor (Decisão 66, 21/12/2026),
-a fila da noite (contato/fila_da_noite.py, migração 0036 do piloto) e as rotas da tela (contato/tela_do_piloto.py), item 0.1.13.
+a fila da noite (contato/fila_da_noite.py, migração 0037 do piloto) e as rotas da tela (contato/tela_do_piloto.py), item 0.1.13.
 
 Nenhum teste chama o portal ou a AWS. A captação é o banco de teste, pela operação compras_parecidas.buscar da função contato-venda-banco
 (ou uma função falsa, quando o teste segura ou derruba a consulta), e o texto que o navegador mandaria é escrito no teste.

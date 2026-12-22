@@ -21,7 +21,7 @@ do merge.
 O que acontece, nesta ordem, e de novo a cada espera:
   1. O gh lista as rodadas do workflow Publicação. Com alguma que não terminou, o porteiro espera.
   2. O aws lista os relógios ligados da carga (EventBridge Scheduler, prefixo carga-mapa), com a expressão, o fuso e a
-     função que cada um chama.
+     função que cada um chama. Os dois toques do piloto de compras (RELOGIOS_DE_TOQUE) ficam de fora.
   3. O aws lê, no registro de cada função, o começo e o fim das rodadas recentes (linhas START e REPORT). Rodada com
      começo e sem fim é rodada em andamento, e o porteiro espera ela terminar.
   4. O porteiro prevê as próximas rodadas: no relógio de ritmo fixo (rate), o último começo lido no registro mais o
@@ -54,6 +54,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "aws"))
 from etiqueta_fontes import ENTRADAS  # noqa: E402
 
 PREFIXO_DOS_RELOGIOS = "carga-mapa"
+# Os dois toques do piloto de compras (compras_toque.tf, rate de 5 minutos) que o porteiro não conta como leitura. A lista é
+# explícita e fechada: cada nome responde {"toque": ...} antes de abrir o banco ou gravar (e_toque em contato/tela_do_piloto.py e
+# em contato/lambdas/compras_banco.py), e a janela de 60 a 350 s da troca do código sempre pegava um deles, o que fez a
+# publicação do PR 240 desistir depois de 904 s em 21/12/2026. Relógio com outro nome, mesmo parecido, continua contando.
+RELOGIOS_DE_TOQUE = frozenset({"carga-mapa-compras-toque-tela", "carga-mapa-compras-toque-banco"})
 WORKFLOW = "publica.yml"
 FILTRO = '?"START RequestId" ?"REPORT RequestId"'
 # O trecho da troca do código, em segundos depois do merge. Sem imagem das fontes para montar, o medido foi de 91 a
@@ -239,7 +244,7 @@ def relogios_ligados(perfil, regiao, roda):
         return {"nome": nome, "expressao": str(dado.get("expressao") or ""), "fuso": dado.get("fuso") or "UTC",
                 "funcao": funcao}
 
-    return _juntas(le, sorted(str(n) for n in nomes))
+    return _juntas(le, sorted(str(n) for n in nomes if str(n) not in RELOGIOS_DE_TOQUE))
 
 
 def _juntas(funcao, itens):

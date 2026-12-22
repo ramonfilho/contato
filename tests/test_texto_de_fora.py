@@ -1,4 +1,4 @@
-"""O texto da compra de fora guardado no banco do piloto (contato/texto_de_fora.py, migração 0036 do piloto, Decisão 66 de 21/12/2026).
+"""O texto da compra de fora guardado no banco do piloto (contato/texto_de_fora.py, migração 0037 do piloto, Decisão 66 de 21/12/2026).
 
 Cobre as três operações da função do banco do piloto (texto_de_fora.gravar_do_navegador, texto_de_fora.gravar_da_noite e
 texto_de_fora.quais_tem), a limpeza do texto que vem do navegador, o limite por usuário, as checagens da tabela e quem lê o quê (conferência

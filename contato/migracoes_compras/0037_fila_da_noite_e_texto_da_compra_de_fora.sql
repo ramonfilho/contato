@@ -1,8 +1,8 @@
 -- Migração do banco do piloto de compras (20/12/2026, refeita em 21/12/2026 pela Decisão 66): a fila da noite do pedido que não achou
 -- compra parecida em nenhum dos dois bancos, e o texto do documento da compra de outro órgão (item 0.1.13 do fluxo da compra, a tela que
 -- busca nos dois bancos).
--- AVISO DE NÚMERO: escrita como 0036, a seguinte à última da main (a 0035, itens do pedido). A fila renumera se outro pacote entrar antes, e
--- nada no conteúdo depende do número.
+-- AVISO DE NÚMERO: escrita como 0036 e renumerada para 0037 em 22/12/2026, porque o PR 239 entrou antes com a 0036 (secretarias e fundos
+-- de Contagem). Quem entrar depois renumera de novo, e nada no conteúdo depende do número.
 
 -- 1. A fila da noite.
 -- Para que serve: quando o servidor busca uma compra parecida, a tela pergunta ao banco do piloto (as compras de Contagem) e ao banco da
