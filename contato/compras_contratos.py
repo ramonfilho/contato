@@ -394,6 +394,55 @@ def por_secretaria(con: db.Conexao, usuario_id: int, dono: str | None = None) ->
     return saida
 
 
+def compras_por_secretaria(con: db.Conexao, usuario_id: int, origem: str) -> dict:
+    """Só lê (22/12/2026, Decisão 102, acréscimo): quantas compras da cidade (a `origem` que o chamador diz) o piloto tem de cada secretaria ou fundo, e quantas cada
+    usuário enxerga. Entrada: o usuário em cujo nome a leitura roda e a origem das compras. Processamento: a unidade que a compra traz é ligada ao cadastro
+    pelo mesmo caminho da busca (plano_pdf.no_cadastro), e a compra também fica visível à secretaria cujo item do plano anual está
+    ligado a ela com situação certa (a regra de busca_do_piloto.buscar). Saída: por_unidade (nome original, compras, dono),
+    por_dono (slug e quantas compras trazem a unidade dele), pelo_plano (slug e quantas compras ele vê só pela ligação do plano),
+    sem_dono, total e o_usuario_ve (as compras distintas que a regra de busca mostra a esse usuário, todas se for a central)."""
+    from contato import acesso_do_piloto, plano_pdf
+
+    quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if quem is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        cadastro = [{"id": int(l["id"]), "slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
+                    for l in v.execute("SELECT id, slug, nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
+    ids = [c["id"] for c in cadastro]
+    linhas = con.execute("SELECT unidade, COUNT(*) AS n FROM compra_publicada_do_orgao WHERE origem = %s GROUP BY unidade", (origem,)).fetchall()
+    por_unidade: list[dict] = []
+    por_dono: dict[str, int] = {}
+    sem_dono = 0
+    for l in linhas:
+        achada = plano_pdf.no_cadastro(l["unidade"], cadastro) if l["unidade"] else None
+        slug = achada["slug"] if achada else None
+        por_unidade.append({"unidade": l["unidade"], "compras": int(l["n"]), "dono": slug})
+        if slug is None:
+            sem_dono += int(l["n"])
+        else:
+            por_dono[slug] = por_dono.get(slug, 0) + int(l["n"])
+    por_unidade.sort(key=lambda x: (-x["compras"], x["unidade"] or ""))
+    total = sum(x["compras"] for x in por_unidade)
+    pelo_plano = {r["slug"]: int(r["n"]) for r in con.execute(
+        "SELECT sec.slug, COUNT(DISTINCT c.chave_origem) AS n FROM compra_publicada_do_orgao c "
+        "JOIN ligacao_do_plano_anual l ON l.chave_alvo = c.chave_origem AND l.tipo_alvo = 'compra' AND l.situacao = 'certa' "
+        "JOIN secretaria_do_item_do_plano s ON s.id_pca = l.id_pca AND s.numero_item = l.numero_item "
+        "JOIN secretaria sec ON sec.id = s.secretaria_id WHERE c.origem = %s GROUP BY sec.slug", (origem,)).fetchall()}
+    if quem.papel == "central":
+        ve = total
+    else:
+        ve = int(con.execute(
+            "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c WHERE c.origem = %s AND (c.unidade = ANY(%s::text[]) "
+            "OR c.chave_origem IN (SELECT l.chave_alvo FROM ligacao_do_plano_anual l JOIN secretaria_do_item_do_plano s "
+            "ON s.id_pca = l.id_pca AND s.numero_item = l.numero_item WHERE l.tipo_alvo = 'compra' AND l.situacao = 'certa' "
+            "AND s.secretaria_id = ANY(%s::int[])))",
+            (origem, [u["unidade"] for u in por_unidade if u["dono"] and u["unidade"]], ids)).fetchone()["n"])
+    return {"papel": quem.papel, "secretarias_do_usuario": [c["slug"] for c in cadastro], "por_unidade": por_unidade,
+            "por_dono": dict(sorted(por_dono.items())), "pelo_plano": dict(sorted(pelo_plano.items())), "sem_dono": sem_dono,
+            "total": total, "o_usuario_ve": ve}
+
+
 def _gravar_contrato(con: db.Conexao, fonte: str, chave: str, linha: Mapping[str, Any], agora: str) -> None:
     colunas = ("fonte", "chave_origem", *COLUNAS_DO_CONTRATO, "copiado_em", "atualizado_em")
     atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_DO_CONTRATO, "atualizado_em"))
