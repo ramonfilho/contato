@@ -79,3 +79,24 @@ def test_a_operacao_so_le_e_recusa_pedido_mal_feito(banco):
     for pedido in ({}, {"usuario_id": _uid(banco, "central"), "x": 1}, {"usuario_id": 999999}):
         with pytest.raises(EventoInvalido):
             compras_banco.executar(banco, "contratos_do_cliente.por_secretaria", pedido)
+
+
+def _compra(con, chave, unidade):
+    con.execute(
+        "INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, unidade, ano_da_compra, numero_da_compra, objeto, situacao, "
+        "publicada_em, link_do_portal, lido_em, atualizado_em, origem, esfera, uf) "
+        "VALUES (%s, %s, %s, 2026, '0', 'compra de teste', 'Divulgada', '2026-12-22', 'https://portal.invalid/teste', %s, %s, "
+        "'contagem', 'municipal', 'MG')", (chave, ORGAO, unidade, AGORA, AGORA))
+
+
+def test_compras_por_secretaria_central_ve_todas_e_cada_uma_so_as_dela(banco):
+    with db.escrever(banco):
+        for i, u in enumerate(["Secretaria Municipal de Saúde"] * 2 + ["FME   FUNDO MUNICIPAL DE EDUCAÇÃO"] + ["Unidade Única"] * 2):
+            _compra(banco, f"K-{i}", u)
+    cen = compras_banco.executar(banco, "compras_do_orgao.por_secretaria", {"usuario_id": _uid(banco, "central")})
+    assert cen["total"] == 5 and cen["o_usuario_ve"] == 5 and cen["por_dono"] == {"educacao": 1, "saude": 2} and cen["sem_dono"] == 2
+    sau = compras_banco.executar(banco, "compras_do_orgao.por_secretaria", {"usuario_id": _uid(banco, "saude")})
+    edu = compras_banco.executar(banco, "compras_do_orgao.por_secretaria", {"usuario_id": _uid(banco, "educacao")})
+    assert sau["o_usuario_ve"] == 2 and edu["o_usuario_ve"] == 1
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(banco, "compras_do_orgao.por_secretaria", {})
