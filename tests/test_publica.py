@@ -128,7 +128,7 @@ class Mundo:
     def _proxima(lista):
         return lista.pop(0) if len(lista) > 1 else lista[0]
 
-    def __call__(self, args):
+    def __call__(self, args, limite_s=None):
         args = [str(a) for a in args]
         self.chamadas.append(args)
         if args[:3] == ["gh", "pr", "view"]:
@@ -746,7 +746,7 @@ def test_git_que_nao_acha_o_commit_espera_a_rodada_na_duvida():
 
 
 def test_espera_o_leitor_obriga_a_esperar_a_rodada():
-    mundo = Mundo(arquivos=["docs/x.md"], registro=[eventos(falhas=2)])
+    mundo = Mundo(arquivos=["scripts/outro.py"], registro=[eventos(falhas=2)])
     assert mundo.roda_o_programa("--espera-o-leitor") == publica.FALHOU
     assert leu_o_registro_do_leitor(mundo) != []
     assert "porque o --espera-o-leitor pediu" in mundo.texto
@@ -754,19 +754,19 @@ def test_espera_o_leitor_obriga_a_esperar_a_rodada():
 
 
 def test_pr_fora_do_caminho_que_perde_linhas_continua_falhando():
-    mundo = Mundo(arquivos=["docs/x.md"], estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 100}}])
+    mundo = Mundo(arquivos=["scripts/outro.py"], estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 100}}])
     assert mundo.roda_o_programa() == publica.FALHOU
     assert "A tabela publicacao perdeu linhas" in mundo.texto
 
 
 def test_pr_fora_do_caminho_com_recurso_destruido_continua_falhando():
-    mundo = Mundo(arquivos=["docs/x.md"], texto_do_log=log(cria=1, muda=2, destroi=1))
+    mundo = Mundo(arquivos=["scripts/outro.py"], texto_do_log=log(cria=1, muda=2, destroi=1))
     assert mundo.roda_o_programa() == publica.FALHOU
     assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
 
 
 def test_pr_ja_fundida_decide_pela_lista_de_arquivos_dela():
-    mundo = Mundo(pr_estado="MERGED", arquivos=["docs/x.md"])
+    mundo = Mundo(pr_estado="MERGED", arquivos=["scripts/outro.py"])
     assert mundo.roda_o_programa("--sem-merge") == publica.CERTO
     assert leu_o_registro_do_leitor(mundo) == []
     assert "A conferência não espera a rodada do leitor" in mundo.texto
@@ -813,3 +813,53 @@ def test_espera_o_leitor_obriga_a_esperar_mesmo_com_o_laco_pausado():
     mundo = Mundo(laco="DISABLED", registro=[eventos(falhas=2)])
     assert mundo.roda_o_programa("--espera-o-leitor") == publica.FALHOU
     assert leu_o_registro_do_leitor(mundo) != []
+
+
+# ---------------------------------------------------------------- estado com limite e PR sem rodada (22/12/2026)
+
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+
+@pytest.mark.parametrize("arquivos, espera", [
+    (["tests/test_x.py"], True), (["docs/a/b.txt", "README.md", "tests/a/b.py"], True), (["notas.md"], True),
+    (["tests/test_x.py", "scripts/publica.py"], False), (["carga_mapa/terraform/variables.tf"], False),
+    (["testsx/a.py"], False), ([], False), (None, False),
+])
+def test_pr_so_com_arquivo_do_paths_ignore_nao_gera_rodada(arquivos, espera):
+    padroes = publica.paths_ignore()
+    assert padroes == ["**.md", "docs/**", "tests/**"]  # lidos do .github/workflows/publica.yml de verdade
+    lista = None if arquivos is None else [{"path": c} for c in arquivos]
+    assert publica.pr_sem_rodada_de_publicacao(lista, padroes) is espera
+
+
+def test_na_duvida_a_pr_espera_a_rodada():
+    cem = [{"path": f"tests/t{i}.py"} for i in range(100)]
+    assert publica.pr_sem_rodada_de_publicacao(cem, ["tests/**"]) is False
+    assert publica.pr_sem_rodada_de_publicacao([{"path": "tests/a.py"}], []) is False
+
+
+def test_pr_so_de_teste_sai_com_0_sem_esperar_rodada_nem_ler_o_plano():
+    mundo = Mundo(arquivos=["tests/test_x.py"], rodadas=[[]])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "Esta PR não publica" in mundo.texto
+    assert mundo.chamou("gh", "run", "list", "--repo") == [] or all("--commit" not in c for c in mundo.chamou("gh", "run", "list"))
+    assert mundo.chamou("gh", "run", "view") == []
+
+
+def test_estado_que_nao_responde_no_limite_falha_com_mensagem_clara_em_vez_de_segurar():
+    def roda(args, limite_s=None):
+        assert limite_s == publica.LIMITE_DO_ESTADO_S == 60
+        return subprocess.CompletedProcess(args, publica.SAIDA_POR_LIMITE, "", "sem resposta")
+
+    with pytest.raises(publica.Falha) as f:
+        publica.le_estado("agentes", "us-east-1", roda)
+    assert "não respondeu à operação estado em 60 s" in str(f.value) and "caffeinate -i" in str(f.value)
+
+
+def test_o_limite_vale_no_relogio_da_parede_e_mata_o_comando_parado():
+    inicio = time.time()
+    r = publica.roda_de_verdade(["sleep", "30"], limite_s=3)
+    assert r.returncode == publica.SAIDA_POR_LIMITE and time.time() - inicio < 10
+    ok = publica.roda_de_verdade(["echo", "oi"], limite_s=5)
+    assert ok.returncode == 0 and ok.stdout.strip() == "oi"

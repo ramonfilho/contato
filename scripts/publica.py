@@ -97,6 +97,34 @@ TETO_DA_PUBLICACAO_SEM_ARQUIVO_S = 45 * 60 + FOLGA_DA_PUBLICACAO_S
 _TIMEOUT_DO_TRABALHO = re.compile(r"^  publica:\n(?:(?!^  \S).*\n)*?    timeout-minutes: (\d+)", re.MULTILINE)
 
 
+def paths_ignore(arquivo=None):
+    """Os padrões do paths-ignore do gatilho push do workflow da publicação. Vazio quando o arquivo não pode ser lido."""
+    try:
+        texto = (arquivo or WORKFLOW_ARQUIVO).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    bloco = re.search(r"^    paths-ignore:\n((?:      - .*\n|\s*#.*\n)+)", texto, re.MULTILINE)
+    return [m.strip().strip('"').strip("'") for m in re.findall(r"^      - (.*)$", bloco.group(1), re.MULTILINE)] if bloco else []
+
+
+def _casa(padrao, caminho_do_arquivo):
+    """O glob do GitHub Actions: ** passa por barras, * não."""
+    regex = "".join(".*" if t == "**" else "[^/]*" if t == "*" else re.escape(t) for t in re.split(r"(\*\*|\*)", padrao))
+    return re.fullmatch(regex, caminho_do_arquivo) is not None
+
+
+def pr_sem_rodada_de_publicacao(arquivos, padroes):
+    """Verdadeiro quando TODO arquivo da PR casa com um paths-ignore: o GitHub não abre rodada para o commit. Na dúvida
+    (lista ausente, vazia, com 100 arquivos ou mais, sem padrões) devolve falso, e o comando espera como antes."""
+    try:
+        caminhos = [str(a["path"]) for a in arquivos or []]
+    except (KeyError, TypeError):
+        return False
+    if not caminhos or len(caminhos) >= 100 or not padroes:
+        return False
+    return all(any(_casa(p, c) for p in padroes) for c in caminhos)
+
+
 def teto_da_publicacao(arquivo=None):
     """Quantos segundos o comando espera a rodada da publicação: o timeout-minutes do trabalho `publica` do workflow mais
     5 minutos de folga. Em 20/12/2026 o limite do trabalho foi de 30 para 45 minutos, e o teto fixo de 900 s fazia o
@@ -134,8 +162,28 @@ class Falha(RuntimeError):
     """Um passo não passou. O texto é a frase que vai para o resumo."""
 
 
-def roda_de_verdade(args):
-    return subprocess.run([str(a) for a in args], capture_output=True, text=True)
+LIMITE_DO_ESTADO_S = 60  # a operação estado leva de 10 a 28 s (count de duas tabelas de 3,4 milhões de linhas)
+SAIDA_POR_LIMITE = 124   # o código que o comando devolve quando o limite de tempo o interrompe
+
+
+def roda_de_verdade(args, limite_s=None):
+    """Roda o comando. Com limite_s, o comando é interrompido depois desse tempo no RELÓGIO DA PAREDE e devolve 124. O
+    subprocess.run(timeout=) conta com time.monotonic, que não anda com o Mac dormindo: em 21/12/2026 o filho aws lambda
+    invoke da operação estado ficou 85 minutos parado nos ciclos de sono, com a função já respondida em 28 s."""
+    argv = [str(a) for a in args]
+    if limite_s is None:
+        return subprocess.run(argv, capture_output=True, text=True)
+    fim = time.time() + limite_s
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as filho:
+        while True:
+            try:
+                saida, erro = filho.communicate(timeout=2)
+                return subprocess.CompletedProcess(argv, filho.returncode, saida, erro)
+            except subprocess.TimeoutExpired:
+                if time.time() >= fim:
+                    filho.kill()
+                    filho.communicate()
+                    return subprocess.CompletedProcess(argv, SAIDA_POR_LIMITE, "", f"sem resposta em {limite_s} s")
 
 
 def sem_segredo(texto):
@@ -292,7 +340,11 @@ def le_estado(perfil, regiao, roda):
     """A versão do banco e as linhas das tabelas da base de contratos, pela operação estado, que só lê."""
     r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
               "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "60",
-              "--payload", json.dumps({"op": "estado"}), "/dev/stdout"])
+              "--payload", json.dumps({"op": "estado"}), "/dev/stdout"], limite_s=LIMITE_DO_ESTADO_S)
+    if r.returncode == SAIDA_POR_LIMITE:
+        raise Falha(f"A função {FUNCAO_MIGRACAO} não respondeu à operação estado em {LIMITE_DO_ESTADO_S} s, e o comando "
+                    "parou de esperar. A função leva de 10 a 28 s: confira a rede e se o Mac dormiu (rode com "
+                    "caffeinate -i na frente), e rode de novo.")
     if r.returncode != 0:
         raise Falha(f"A função {FUNCAO_MIGRACAO} não respondeu à operação estado: {sem_segredo(r.stderr)[:300]}")
     resposta = next((d for d in documentos_json(r.stdout) if isinstance(d, dict) and "ok" in d), None)
@@ -519,6 +571,10 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         if not commit:
             raise Falha(f"O GitHub não informou o commit da PR {a.pr} na linha principal.")
 
+        if pr_sem_rodada_de_publicacao(pr.get("files"), paths_ignore()):
+            escreve(f"Esta PR não publica: todos os arquivos dela casam com o paths-ignore de {WORKFLOW}, o GitHub não abre "
+                    "rodada de publicação para o commit e o comando não espera nenhuma.")
+            return CERTO
         rodada = espera_publicacao(commit, a.repo, a.teto_publicacao, min(a.intervalo, INTERVALO_DA_PUBLICACAO_S),
                                    roda, agora, dorme, escreve)
         link = rodada.get("url")
