@@ -51,6 +51,7 @@ from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
+from contato import normas_corte
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -108,18 +109,18 @@ def semeia(pasta: Path) -> None:
 
 
 def semeia_o_que_falta(pasta: Path) -> list[str]:
-    """As noites com estado no S3: o decreto que entrou na semente depois da primeira noite (um arquivo decreto_* da semente que o
-    estado não tem) é copiado para o estado, e a varredura seguinte o corta e grava no banco como norma nova. Foi assim que os decretos
-    de Contagem citados pelos da base entraram (Decisão 108, 22/12/2026). Nada que o estado já tem é sobrescrito, porque a cópia do
-    estado é a que a varredura mantém em dia."""
+    """As noites com estado no S3: a norma que entrou na semente depois da primeira noite (um arquivo decreto_*, lei_* ou
+    lei_complementar_* da semente que o estado não tem) é copiada para o estado, e a varredura seguinte a corta e grava no banco como norma
+    nova. Foi assim que os decretos de Contagem citados pelos da base entraram (Decisão 108, 22/12/2026), e as leis municipais citadas por
+    eles (Decisão 107, 22/12/2026). Nada que o estado já tem é sobrescrito, porque a cópia do estado é a que a varredura mantém em dia."""
     origem = SEMENTE_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
     destino = pasta / PASTA_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
     if not origem.is_dir() or not destino.is_dir():
         return []
-    tem = {p.name for p in destino.glob("decreto_*")}
+    tem = {p.name for p in destino.iterdir()}
     copiados = []
-    for p in sorted(origem.glob("decreto_*")):
-        if p.is_file() and p.name not in tem:
+    for p in normas_corte.arquivos_das_normas(origem):
+        if p.name not in tem:
             shutil.copy2(p, destino / p.name)
             copiados.append(p.name)
     return copiados
@@ -172,7 +173,7 @@ def lotes_por_artigo(registros: list[dict], tamanho: int = LOTE) -> list[list[di
     """Lotes de até `tamanho` linhas, na ordem do arquivo, sem partir as versões de um artigo entre dois lotes."""
     grupos: dict[tuple, list[dict]] = {}
     for r in registros:
-        grupos.setdefault((r["norma"], r["numero"], r["ano"], r["artigo"]), []).append(r)
+        grupos.setdefault((r["norma"], r.get("esfera"), r["numero"], r["ano"], r["artigo"]), []).append(r)
     lotes: list[list[dict]] = []
     atual: list[dict] = []
     for grupo in grupos.values():

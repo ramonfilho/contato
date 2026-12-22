@@ -225,14 +225,50 @@ REVOGADOS_INTEIROS = {
     1160: ("Decreto 1.379/2024, art. 3º", "O campo Observações do 1.160/2019 diz 'Revogado pelo Decreto nº 1379, de 25 de outubro de 2024', e o art. 3º do 1.379/2024 diz 'Revoga-se o Decreto nº 1160, de 08 de agosto de 2019'."),
 }
 
+# As leis municipais de Contagem citadas pelos decretos da base (Decisão 107, 22/12/2026), com esfera municipal. Têm tabela própria porque
+# a tabela DECISOES vale só na esfera de sempre de cada tipo, e a lei sem esfera é a federal. A situação sai da norma que alterou, lida
+# inteira no portal de Contagem.
+_LC_318 = "Lei Complementar 318/2022"
+_CAPITULO_IV_DA_192 = ("A página da Lei Complementar 192/2015 traz o Capítulo IV original (arts. 18 a 25), terminado por '(Revogados pela "
+                       "Lei Complementar nº 318/2022)', e logo depois o Capítulo IV de novo. O art. 1º da Lei Complementar 318/2022 diz 'Fica "
+                       "alterado o Capítulo IV - Do Acesso aos Mercados - da Lei Complementar nº 192, de 9 de janeiro de 2015, alterando os "
+                       "arts. 18 a 25 e incluindo os arts. 25-A e 25-B'.")
+DECISOES_DAS_LEIS_MUNICIPAIS: dict[tuple, Decisao] = {}
+for _artigo, _antiga, _nova in (
+        ("18", "do tratamento diferenciado e simplificado para as", "do tratamento diferenciado e simplificado para os"),
+        ("19", "Para a ampliação da participação das MPE nas licit", "Para a ampliação da participação de microempreende"),
+        ("20", "As microempresas e empresas de pequeno porte, por", "Os microempreendedores individuais, as microempres"),
+        ("21", "será assegurado, como critério de desempate, prefe", "será assegurado, como critério de desempate, a pre"),
+        ("22", "Ocorrendo o empate citado nos §§ 1º e 2º do artigo", "Ocorrendo a situação descrita no art. 21, o proced"),
+        ("23", "Para o cumprimento do disposto no art. 24 desta Le", "A Administração Pública poderá, justificadamente,"),
+        ("25", "Para contribuir para a ampla participação nos proc", "Para contribuir com a ampla participação nos proce")):
+    DECISOES_DAS_LEIS_MUNICIPAIS.update(_par(
+        "lei_complementar", 192, 2015, _artigo, f"{_LC_318}, art. 1º", _antiga, _nova,
+        f"{_CAPITULO_IV_DA_192} Esta é a versão do Capítulo IV original.",
+        f"{_CAPITULO_IV_DA_192} Esta é a versão do Capítulo IV na redação da {_LC_318}."))
+DECISOES_DAS_LEIS_MUNICIPAIS[("lei_complementar", 192, 2015, "24", 1)] = Decisao(
+    "revogada", "O art. 2º da Lei Complementar 318/2022 diz 'Fica revogado o art. 24 da Lei Complementar nº 192, de 2015', e o Capítulo IV "
+    "na redação dela vai do art. 23 ao art. 25.", f"{_LC_318}, art. 2º", marca="Não se aplica o disposto no artigo 23 desta Lei Co")
+
+# Leis municipais revogadas inteiras: o campo situacao do arquivo diz 'revogado', e a norma que revoga foi lida.
+LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS = {
+    ("lei_complementar", 247, 2017): (
+        "Lei Complementar 380/2025, art. 76", "O campo Observações da Lei Complementar 247/2017 diz 'Revogada pela Lei Complementar, nº "
+        "380/2025', e o art. 76, I, da Lei Complementar 380/2025 revoga 'a Lei Complementar nº 247, de 29 de dezembro de 2017'."),
+}
+
 
 def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
     """A situação de uma versão: a decisão da tabela quando o texto bate com a marca, a do arquivo quando o artigo tem uma só versão."""
     chave = (linha["norma"], linha["numero"], linha["ano"], linha["artigo"], ordem)
     # A tabela de decisões e os revogados inteiros foram feitos lendo a Lei 14.133 e os decretos de Contagem, então só valem na esfera
-    # de sempre de cada tipo. Um decreto estadual de mesmo número e ano não herda a decisão do decreto de Contagem.
-    da_base = linha.get("esfera", ESFERA_PADRAO.get(linha["norma"])) == ESFERA_PADRAO.get(linha["norma"])
-    decisao = DECISOES.get(chave) if da_base else None
+    # de sempre de cada tipo. Um decreto estadual de mesmo número e ano não herda a decisão do decreto de Contagem. A lei municipal de
+    # Contagem tem a tabela dela (Decisão 107).
+    esfera = linha.get("esfera", ESFERA_PADRAO.get(linha["norma"]))
+    da_base = esfera == ESFERA_PADRAO.get(linha["norma"])
+    lei_municipal = esfera == "municipal" and linha["norma"] in ("lei", "lei_complementar")
+    tabela = DECISOES if da_base else DECISOES_DAS_LEIS_MUNICIPAIS if lei_municipal else {}
+    decisao = tabela.get(chave)
     if decisao is not None:
         if decisao.marca in linha["texto"] and (not decisao.sem or decisao.sem not in linha["texto"]):
             return decisao
@@ -243,6 +279,9 @@ def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
     # quando o artigo aparece repetido no arquivo (o 1.478/2010 traz o art. 2º duas vezes).
     if no_arquivo == "revogado" and linha["norma"] == "decreto" and da_base and linha["numero"] in REVOGADOS_INTEIROS:
         por, como = REVOGADOS_INTEIROS[linha["numero"]]
+        return Decisao("revogada", como, por)
+    if no_arquivo == "revogado" and lei_municipal and (linha["norma"], linha["numero"], linha["ano"]) in LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS:
+        por, como = LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS[(linha["norma"], linha["numero"], linha["ano"])]
         return Decisao("revogada", como, por)
     if versoes > 1:
         return Decisao("a_conferir", f"O arquivo traz {versoes} versões deste artigo e nenhuma decisão cobre a ordem {ordem}: conferir no original.")

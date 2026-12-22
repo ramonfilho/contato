@@ -18,7 +18,8 @@ O que acontece, nesta ordem:
    guardado também é baixado inteiro e entra no aviso (Decisão 100 do Ramon, 22/12/2026: "Decisão 100 sim, ele entra."). Lei que casa
    com os termos sai só como candidata, sem baixar.
 2- relê: abre a página de cada decreto guardado e compara o texto íntegro e as Observações com o arquivo, sem espaços. O que mudou é
-   regravado, e o arquivo anterior vai para decretos_contagem/anteriores/, sem apagar nada.
+   regravado, e o arquivo anterior vai para decretos_contagem/anteriores/, sem apagar nada. Desde 22/12/2026 (Decisão 107) a pasta guarda
+   também as leis municipais de Contagem citadas pelos decretos (lei_N_ANO.md e lei_complementar_N_ANO.md), relidas do mesmo jeito.
 3- Observações: "Alterado pelo" e "Revogado pelo" que apontam para decreto fora da base fazem baixar esse decreto, pelo id do link.
 4- confere: toda norma citada no texto íntegro, na ementa e nas Observações dos decretos da base que não está na base sai na lista
    citadas_fora_da_base. O aviso nasce quando falta decreto de Contagem. A norma citada de fora (lei, decreto federal ou estadual) só
@@ -271,26 +272,36 @@ def _pasta_dos_decretos(raiz: Path) -> Path:
 
 
 def normas_da_base(raiz: str | Path) -> dict[tuple[str, int, int], str]:
-    """(tipo, número, ano) -> arquivo, para a Lei 14.133 e cada decreto da pasta (o mesmo conjunto que o normas_corte corta)."""
+    """(tipo, número, ano) -> arquivo, para a Lei 14.133 e cada norma de Contagem da pasta, decretos e leis municipais (o mesmo conjunto
+    que o normas_corte corta). O tipo é o da tabela das normas: decreto, lei ou lei_complementar."""
     base = {("lei", normas_corte.LEI["numero"], normas_corte.LEI["ano"]): normas_corte.LEI["arquivo"]}
-    for p in sorted(_pasta_dos_decretos(Path(raiz)).glob("decreto_*")):
-        m = re.match(r"decreto_(\d+)_(\d{4})", p.name)
-        if m and p.is_file():
-            base[("decreto", int(m.group(1)), int(m.group(2)))] = f"{PASTA_DOS_DECRETOS}/{p.name}"
+    for p in normas_corte.arquivos_das_normas(_pasta_dos_decretos(Path(raiz))):
+        m = normas_corte.ARQUIVO_DA_NORMA.match(p.name)
+        base[(m.group(1), int(m.group(2)), int(m.group(3)))] = f"{PASTA_DOS_DECRETOS}/{p.name}"
     return base
 
 
+def _municipal(arquivo: str) -> bool:
+    return arquivo.startswith(PASTA_DOS_DECRETOS + "/")
+
+
 def esta_na_base(ref: dict, base: dict) -> bool:
-    """A base tem decretos de Contagem e a Lei 14.133. Decreto federal ou estadual, lei estadual ou municipal e lei complementar ficam fora."""
+    """A base tem decretos de Contagem, as leis municipais de Contagem citadas por eles (Decisão 107) e a Lei 14.133. Decreto federal ou
+    estadual, lei estadual e lei complementar federal ficam fora. Lei sem esfera escrita vale para a federal e para a municipal guardada."""
     if ref["tipo"] == "decreto" and e_decreto_de_contagem(ref):
         tipo = "decreto"
-    elif ref["tipo"] == "lei" and ref["esfera"] in ("", "federal"):
+    elif ref["tipo"] == "lei" and ref["esfera"] in ("", "federal", "municipal"):
         tipo = "lei"
+    elif ref["tipo"] == "lei complementar" and ref["esfera"] in ("", "municipal"):
+        tipo = "lei_complementar"
     else:
         return False
-    if ref["ano"]:
-        return (tipo, ref["numero"], ref["ano"]) in base
-    return any(t == tipo and n == ref["numero"] for t, n, _ in base)
+    for (t, n, a), arquivo in base.items():
+        if t != tipo or n != ref["numero"] or (ref["ano"] and a != ref["ano"]):
+            continue
+        if ref["esfera"] == "" or (ref["esfera"] == "municipal") == _municipal(arquivo):
+            return True
+    return False
 
 
 def _partes_do_md(md: str) -> dict[str, str]:
@@ -362,24 +373,31 @@ def _grava_texto(caminho: Path, texto: str) -> None:
     os.replace(parte, caminho)
 
 
+def nome_do_registro(r: dict) -> str:
+    """O nome da norma de um registro por artigo: "decreto 875/2023" e "lei 14133/2021" como sempre, e a esfera no meio quando o
+    registro a diz ("lei_complementar municipal 192/2015")."""
+    esfera = f" {r['esfera']}" if r.get("esfera") else ""
+    return f"{r['norma']}{esfera} {r['numero']}/{r['ano']}"
+
+
 def _ordem(registros: list[dict]) -> dict[tuple, dict]:
     vistos: dict[tuple, int] = {}
     saida = {}
     for r in registros:
-        k = (r["norma"], r["numero"], r["ano"], r["artigo"])
+        k = (nome_do_registro(r), r["artigo"])
         vistos[k] = vistos.get(k, 0) + 1
         saida[k + (vistos[k],)] = r
     return saida
 
 
 def diferenca_dos_registros(antigos: list[dict], novos: list[dict]) -> dict:
-    """Os registros por artigo novos, mudados e que saíram, contados por (norma, número, ano, artigo, ordem da versão)."""
+    """Os registros por artigo novos, mudados e que saíram, contados por (norma, artigo, ordem da versão)."""
     a, n = _ordem(antigos), _ordem(novos)
     campos = ("texto", "capitulo", "secao", "situacao")
     novos_k = [k for k in n if k not in a]
     saidos_k = [k for k in a if k not in n]
     mudados_k = [k for k in n if k in a and any(a[k].get(c) != n[k].get(c) for c in campos)]
-    normas = sorted({f"{k[0]} {k[1]}/{k[2]}" for k in novos_k + saidos_k + mudados_k})
+    normas = sorted({k[0] for k in novos_k + saidos_k + mudados_k})
     return {"novos": len(novos_k), "mudados": len(mudados_k), "saidos": len(saidos_k), "normas_tocadas": normas}
 
 
@@ -481,13 +499,15 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                         rel["decretos_de_compras_novos"].append({**x, "termos": casou})
                 if casou and not baixou:   # a lei, e o decreto que não baixou (a falha fica em falhas ou pedem_login)
                     rel["candidatas"].append({**x, "termos": casou})
-        for caminho in sorted(pasta.glob("decreto_*.md")):
+        for caminho in normas_corte.arquivos_das_normas(pasta):
+            if caminho.suffix != ".md":
+                continue
             antigo = caminho.read_text(encoding="utf-8")
             link = re.search(r"^Link:\s*\S*/legislacao/view/(\d+)", antigo, flags=re.M)
             if not link:
                 rel["sem_link"].append(caminho.name)
                 continue
-            m = re.match(r"decreto_(\d+)_(\d{4})", caminho.name)
+            m = normas_corte.ARQUIVO_DA_NORMA.match(caminho.name)
             try:
                 dados = le_norma(cliente.pagina_da_norma(link.group(1)))
             except PedeLogin as e:
@@ -497,7 +517,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                 rel["falhas"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
                 continue
             rel["relidos"] += 1
-            novo = md_da_norma(dados, "decreto", int(m.group(2)), hoje)
+            novo = md_da_norma(dados, m.group(1).replace("_", " "), int(m.group(3)), hoje)
             dif = compara_md(antigo, novo)
             if dif["integra"] or dif["observacoes"]:
                 novos_md[caminho.name] = novo
@@ -546,18 +566,18 @@ def registros_das_normas(registros: list[dict], normas: list[str]) -> list[dict]
     """Todos os registros por artigo das normas tocadas ("decreto 875/2023", como em diferenca_dos_registros), na ordem do arquivo.
     A gravação no banco (contato.normas_por_artigo.gravar) classifica as versões dentro do lote, então cada norma vai inteira."""
     alvo = set(normas)
-    return [r for r in registros if f"{r['norma']} {r['numero']}/{r['ano']}" in alvo]
+    return [r for r in registros if nome_do_registro(r) in alvo]
 
 
 def _copia_com_os_novos(raiz: Path, novos_md: dict[str, str], destino: Path) -> Path:
-    """Uma cópia da pasta só com o que o corte lê (a lei e os decretos), com os arquivos novos por cima, para medir sem gravar."""
+    """Uma cópia da pasta só com o que o corte lê (a lei, os decretos e as leis municipais), com os arquivos novos por cima, para medir sem
+    gravar."""
     import shutil
     (destino / "modelos_contagem" / "lei").mkdir(parents=True, exist_ok=True)
     shutil.copy2(raiz / normas_corte.LEI["arquivo"], destino / normas_corte.LEI["arquivo"])
     (destino / PASTA_DOS_DECRETOS).mkdir(exist_ok=True)
-    for p in _pasta_dos_decretos(raiz).glob("decreto_*"):
-        if p.is_file():
-            shutil.copy2(p, destino / PASTA_DOS_DECRETOS / p.name)
+    for p in normas_corte.arquivos_das_normas(_pasta_dos_decretos(raiz)):
+        shutil.copy2(p, destino / PASTA_DOS_DECRETOS / p.name)
     for nome, texto in novos_md.items():
         (destino / PASTA_DOS_DECRETOS / nome).write_text(texto, encoding="utf-8")
     return destino

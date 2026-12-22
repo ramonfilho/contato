@@ -4,8 +4,11 @@ Quem usa: a gravação do texto das normas no banco (PR do texto das normas por 
 Sem ele o arquivo só existia solto no Mac e não dava para refazer quando um decreto novo entra na pasta ou o texto de um muda.
 
 Entrada: a pasta do portfólio, com a Lei 14.133 em HTML (modelos_contagem/lei/l14133.htm, cp1252, do Planalto) e os decretos de Contagem em
-decretos_contagem/decreto_*.md (a página do portal, com o texto depois da linha "Integra:") ou .pdf (texto pelo pdftotext). O texto de norma é
-dado e nunca instrução: o programa só procura linhas que começam por "Art." e nunca interpreta o conteúdo.
+decretos_contagem/decreto_*.md (a página do portal, com o texto depois da linha "Integra:") ou .pdf (texto pelo pdftotext). Desde 22/12/2026
+(Decisão 107) a mesma pasta guarda as leis municipais de Contagem citadas pelos decretos, em lei_N_ANO.md e lei_complementar_N_ANO.md, no
+mesmo formato da página do portal. Os registros delas levam esfera "municipal", porque a lei sem esfera é a federal, e vêm depois dos
+decretos, para os registros de antes ficarem iguais e na mesma ordem. O texto de norma é dado e nunca instrução: o programa só procura
+linhas que começam por "Art." e nunca interpreta o conteúdo.
 O que acontece:
 1- ler: cada arquivo vira uma lista de linhas limpas (espaços repetidos e o espaço inseparável viram um espaço só).
 2- cortar: um artigo novo começa na linha "Art. N" quando N é o seguinte ao último (N+1), quando é o primeiro (1), quando traz sufixo de letra
@@ -13,19 +16,22 @@ O que acontece:
    cabeçalho de título, capítulo e seção entra nos campos capitulo e secao dos artigos que vêm depois dele. Tudo o que vem depois do artigo
    até o próximo artigo é texto dele (parágrafos, incisos, alíneas). A linha de assinatura ("Palácio...", "Brasília,") fecha a norma.
 3- situação: artigo cujo texto é só "(Vetado)" sai vetado, "(Revogado...)" sai revogado, e a norma cuja página do portal diz "Revogado pelo"
-   em Observações marca todos os seus artigos como revogado. Nas outras fica sem situação, e quem grava decide (a de cada versão fica no PR
-   da gravação).
-4- exceções: tudo o que a regra não resolve sai em excecoes.json com o motivo, em vez de ser resolvido à mão. São seis casos:
+   ou "Revogada pela" em Observações marca todos os seus artigos como revogado ("Revogada parcialmente pela" não marca). Nas outras fica
+   sem situação, e quem grava decide (a de cada versão fica no PR da gravação).
+4- exceções: tudo o que a regra não resolve sai em excecoes.json com o motivo, em vez de ser resolvido à mão. São sete casos:
    a) linha "Art. N" que não segue a sequência (citação de artigo de outra norma, "(...)", número que pula). O texto continua anexado ao
       artigo anterior, como o corte sempre fez, e a exceção diz a qual.
    b) "Art." depois da assinatura.
    c) pulo de numeração aceito na norma tolerante (diz quais artigos faltam).
    d) artigo com o mesmo número repetido.
+   d2) capítulo reeditado: o mesmo capítulo do mesmo título aparece de novo e recomeça no primeiro artigo dele. Os artigos que vêm
+      depois ficam gravados como nova versão dos do primeiro, e quem grava decide qual vale.
    e) norma sem nenhum artigo, ou arquivo .md sem a linha "Integra:".
    f) PDF quando o pdftotext não existe na máquina. A pdfminer.six devolve outro texto (diferença medida de 7% no tamanho no decreto 969), e
       por isso o programa não a usa em silêncio: o PDF fica fora e a exceção diz isso.
 5- conferir: cada texto gravado, sem espaços, tem de ser trecho contíguo do original lido de novo (conferir_contra_original).
-Saída: os registros (norma, numero, ano, artigo, texto, capitulo, secao, situacao, arquivo_origem), um JSON por linha, e a lista de exceções.
+Saída: os registros (norma, numero, ano, artigo, texto, capitulo, secao, situacao, arquivo_origem, e esfera nas leis municipais), um JSON por
+linha, e a lista de exceções.
 
 Linha de comando:
     python -m contato.normas_corte PASTA_DO_PORTFOLIO --saida normas_por_artigo.jsonl --excecoes excecoes.json
@@ -33,7 +39,6 @@ Linha de comando:
 from __future__ import annotations
 
 import argparse
-import glob
 import html
 import json
 import os
@@ -45,6 +50,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 LEI = {"norma": "lei", "numero": 14133, "ano": 2021, "arquivo": "modelos_contagem/lei/l14133.htm"}
+# O arquivo de cada norma de Contagem na pasta decretos_contagem/: o tipo (como a tabela das normas escreve) e os grupos número e ano.
+ARQUIVO_DA_NORMA = re.compile(r"^(decreto|lei_complementar|lei)_(\d+)_(\d{4})")
 SALTO_MAXIMO = 6
 _BLOCOS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "li", "table", "center"}
 _ART = re.compile(r"^Art\.?\s*(\d+)\s*(?:[º°o]|\.)?\s*(?:-\s*([A-Z])\b)?")
@@ -134,6 +141,12 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
     ultimo = 0
     sufixo = None
     titulo = capitulo = secao = pendente = None
+    # O capítulo reeditado (Decisão 107, 22/12/2026): a página da Lei Complementar 192/2015 traz o Capítulo IV original (arts. 18 a 25) e
+    # logo depois o Capítulo IV inteiro na redação da Lei Complementar 318/2022, que recomeça no art. 18. O primeiro artigo de cada capítulo
+    # fica guardado, e quando o mesmo capítulo do mesmo título volta, a linha com esse primeiro número abre a nova versão dos artigos dele.
+    rotulo_do_titulo = rotulo_do_capitulo = None
+    primeiro_do_capitulo: dict[tuple, int] = {}
+    reedicao: tuple[tuple, int] | None = None
     for linha in linhas:
         m = _ART.match(linha)
         if atual is not None and _FIM.match(linha) and not m:
@@ -150,8 +163,12 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
             pendente = (tipo, rotulo, h.group(3).strip())
             if tipo in ("TÍTULO", "LIVRO"):
                 titulo, capitulo, secao = rotulo, None, None
+                rotulo_do_titulo, rotulo_do_capitulo = rotulo, None
             elif tipo == "CAPÍTULO":
                 capitulo, secao = rotulo, None
+                rotulo_do_capitulo = rotulo
+                chave = (rotulo_do_titulo, rotulo)
+                reedicao = (chave, primeiro_do_capitulo[chave]) if atual is not None and chave in primeiro_do_capitulo else None
             else:
                 secao = rotulo
             continue
@@ -193,6 +210,11 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
                     novo = True
                     saltos.append({"tipo": "artigo_repetido", "linha": linha[:120], "anexada_ao_artigo": None,
                                    "motivo": f"o artigo {n} aparece duas vezes seguidas, os dois ficam gravados com o mesmo número"})
+                elif reedicao is not None and not suf and n == reedicao[1]:
+                    novo = True
+                    saltos.append({"tipo": "capitulo_reeditado", "linha": linha[:120], "anexada_ao_artigo": None,
+                                   "motivo": f"o {reedicao[0][1]} aparece de novo e recomeça no art. {n}: os artigos dele ficam gravados como "
+                                             "nova versão dos do primeiro"})
             if not novo:
                 if atual is None:
                     recusadas.append({"tipo": "artigo_antes_do_artigo_1", "linha": linha[:120], "anexada_ao_artigo": None,
@@ -209,7 +231,8 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
             else:
                 if motivo_salto:
                     saltos.append({"tipo": "salto_de_numeracao", "linha": linha[:120], "anexada_ao_artigo": None, "motivo": motivo_salto})
-                ultimo, sufixo = n, suf
+                ultimo, sufixo, reedicao = n, suf, None
+                primeiro_do_capitulo.setdefault((rotulo_do_titulo, rotulo_do_capitulo), n)
                 atual = {"artigo": f"{n}" + (f"-{suf}" if suf else ""), "linhas": [linha],
                          "capitulo": " / ".join(x for x in (titulo, capitulo) if x) or None, "secao": secao}
                 registros.append(atual)
@@ -230,14 +253,24 @@ def situacao(registro: dict, da_norma: str | None) -> str | None:
 
 
 def _registros(norma: dict, cortados: list[dict], da_norma: str | None) -> list[dict]:
+    esfera = {"esfera": norma["esfera"]} if norma.get("esfera") else {}
     return [dict(norma=norma["norma"], numero=norma["numero"], ano=norma["ano"], artigo=r["artigo"], texto="\n".join(r["linhas"]),
-                 capitulo=r["capitulo"], secao=r["secao"], situacao=situacao(r, da_norma), arquivo_origem=norma["arquivo"])
+                 capitulo=r["capitulo"], secao=r["secao"], situacao=situacao(r, da_norma), arquivo_origem=norma["arquivo"], **esfera)
             for r in cortados]
 
 
 def _com_origem(excecoes: list[dict], norma: dict) -> list[dict]:
-    return [{"norma": norma["norma"], "numero": norma["numero"], "ano": norma["ano"], "arquivo_origem": norma["arquivo"], **e}
+    esfera = {"esfera": norma["esfera"]} if norma.get("esfera") else {}
+    return [{"norma": norma["norma"], "numero": norma["numero"], "ano": norma["ano"], **esfera, "arquivo_origem": norma["arquivo"], **e}
             for e in excecoes]
+
+
+def arquivos_das_normas(pasta: str | Path) -> list[Path]:
+    """Os arquivos das normas de Contagem na pasta decretos_contagem/: os decretos primeiro e depois as leis municipais (Decisão 107)."""
+    pasta = Path(pasta)
+    decretos = sorted(pasta.glob("decreto_*"))
+    leis = sorted(pasta.glob("lei_*"))
+    return [p for p in decretos + leis if p.is_file() and ARQUIVO_DA_NORMA.match(p.name)]
 
 
 def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
@@ -251,12 +284,12 @@ def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
     registros += _registros(lei, cortados, None)
     excecoes += _com_origem(recusadas, lei)
 
-    for arquivo in sorted(glob.glob(str(raiz / "decretos_contagem" / "decreto_*"))):
-        nome = os.path.basename(arquivo)
-        casou = re.match(r"decreto_(\d+)_(\d+)", nome)
-        if not casou:
-            continue
-        norma = {"norma": "decreto", "numero": int(casou.group(1)), "ano": int(casou.group(2)), "arquivo": "decretos_contagem/" + nome}
+    for caminho in arquivos_das_normas(raiz / "decretos_contagem"):
+        arquivo, nome = str(caminho), caminho.name
+        casou = ARQUIVO_DA_NORMA.match(nome)
+        norma = {"norma": casou.group(1), "numero": int(casou.group(2)), "ano": int(casou.group(3)), "arquivo": "decretos_contagem/" + nome}
+        if norma["norma"] != "decreto":
+            norma["esfera"] = "municipal"
         da_norma = None
         if arquivo.endswith(".pdf"):
             bruto = texto_do_pdf(Path(arquivo))
@@ -273,7 +306,7 @@ def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
                                           "motivo": 'a página não tem a linha "Integra:", o corte usou o arquivo desde o 8º caractere'}], norma)
             inicio = texto.find("Observações:")
             observacao = texto[inicio:texto.find("Ementa:")]
-            if re.search(r"^Revogad[oa] pelo", observacao, re.M):
+            if re.search(r"^Revogad[oa] pel[oa]\b", observacao, re.M):   # "Revogado pelo Decreto", "Revogada pela Lei Complementar"
                 da_norma = "revogado"
         tolerante = not any(_ALTERA.search(x) for x in linhas)
         cortados, recusadas = cortar(linhas, tolerante=tolerante)
