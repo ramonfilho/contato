@@ -41,7 +41,7 @@ def test_a_migracao_preenche_a_esfera_das_linhas_que_ja_estavam_no_banco(banco_u
     antes = tmp_path / "migracoes"
     antes.mkdir()
     for arquivo in sorted(compras_banco.PASTA.glob("*.sql")):
-        if arquivo.name != MIGRACAO:
+        if arquivo.name < MIGRACAO:  # as migrações de antes da 0040, sem salto na numeração
             shutil.copy(arquivo, antes / arquivo.name)
     velho = db.conectar("compras", banco_url, pasta_migracoes=antes)
     with db.escrever(velho):
