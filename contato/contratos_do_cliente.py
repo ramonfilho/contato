@@ -42,22 +42,36 @@ DO_CLIENTE = "(p.cnpj_orgao = ANY(%(cnpjs)s::text[]) OR (p.cnpj_orgao IS NULL AN
 # chave primária e filtrar, e a página que caía no fim da ordem (fonte tce_mg) passava dos 10 s e a de 4,4 a 6,2 s dos contratos do
 # Município de Contagem passava dos 5 s do banco, e a cópia noturna caía todo dia desde 19/12/2026. As duas partes da lista não se
 # cruzam (uma tem cnpj_orgao, a outra não), então a união dá as mesmas linhas do OR, na mesma ordem.
-_CONTRATOS = (
-    "WITH do_cliente AS MATERIALIZED ("
+_CHAVES_DO_CLIENTE = (
+    "do_cliente AS MATERIALIZED ("
     "SELECT fonte, chave_origem FROM publicacao WHERE etapa = 'contrato' AND cnpj_orgao = ANY(%(cnpjs)s::text[]) "
     "UNION ALL "
-    "SELECT fonte, chave_origem FROM publicacao WHERE etapa = 'contrato' AND cnpj_orgao IS NULL AND ibge = %(ibge)s::text) "
+    "SELECT fonte, chave_origem FROM publicacao WHERE etapa = 'contrato' AND cnpj_orgao IS NULL AND ibge = %(ibge)s::text)"
+)
+_CONTRATOS = (
+    "WITH " + _CHAVES_DO_CLIENTE + " "
     "SELECT " + ", ".join(f"p.{c}" for c in COLUNAS_DO_CONTRATO) + " FROM ("
     "SELECT fonte, chave_origem FROM do_cliente k WHERE TRUE {depois} ORDER BY fonte, chave_origem LIMIT %(limite)s::integer) pagina "
     "JOIN publicacao p ON p.fonte = pagina.fonte AND p.chave_origem = pagina.chave_origem ORDER BY p.fonte, p.chave_origem"
 )
+# As ligações seguem o mesmo molde desde 22/12/2026 (Decisão 95): primeiro a mesma lista das chaves dos contratos do cliente, depois as
+# ligações dela pela chave primária da comparação (fonte, chave_origem, outra_fonte), e só então a página e as colunas. Antes a página
+# andava a comparação inteira (266.740 linhas em 22/12/2026) na ordem da chave com LIMIT e filtrava o cliente pelo OR na publicacao, o
+# mesmo formato que fez a página dos contratos passar dos 5 s do banco nas noites de 19 a 21/12/2026.
 _LIGACOES = (
+    "WITH " + _CHAVES_DO_CLIENTE + ", "
+    "ligadas AS MATERIALIZED ("
+    f"SELECT v.fonte, v.chave_origem, v.outra_fonte FROM do_cliente d JOIN {contrato_entre_fontes.TABELA} v "
+    "ON v.fonte = d.fonte AND v.chave_origem = d.chave_origem "
+    f"WHERE v.resultado = '{contrato_entre_fontes.TEM}' AND v.chave_origem_na_outra_fonte IS NOT NULL) "
     "SELECT v.fonte, v.chave_origem, v.outra_fonte, v.chave_origem_na_outra_fonte, "
-    "COALESCE(o.link_fonte, o.link_origem) AS link_da_outra_fonte "
-    f"FROM {contrato_entre_fontes.TABELA} v JOIN publicacao p ON p.fonte = v.fonte AND p.chave_origem = v.chave_origem "
+    "COALESCE(o.link_fonte, o.link_origem) AS link_da_outra_fonte FROM ("
+    "SELECT fonte, chave_origem, outra_fonte FROM ligadas k WHERE TRUE {depois} "
+    "ORDER BY fonte, chave_origem, outra_fonte LIMIT %(limite)s::integer) pagina "
+    f"JOIN {contrato_entre_fontes.TABELA} v "
+    "ON v.fonte = pagina.fonte AND v.chave_origem = pagina.chave_origem AND v.outra_fonte = pagina.outra_fonte "
     "LEFT JOIN publicacao o ON o.fonte = v.outra_fonte AND o.chave_origem = v.chave_origem_na_outra_fonte "
-    f"WHERE v.resultado = '{contrato_entre_fontes.TEM}' AND v.chave_origem_na_outra_fonte IS NOT NULL AND p.etapa = 'contrato' "
-    "AND " + DO_CLIENTE + " {depois} ORDER BY v.fonte, v.chave_origem, v.outra_fonte LIMIT %(limite)s::integer"
+    "ORDER BY v.fonte, v.chave_origem, v.outra_fonte"
 )
 
 
@@ -96,7 +110,7 @@ def ler(con: db.Conexao, cnpjs: Any, ibge: Any = None, depois_de: Any = None, li
             **contagem_em_fatias.valores_da_posicao("depois", posicao)}
     fatia = contagem_em_fatias.Fatia(con, limite, relogio)
     linhas = fatia.ler((_CONTRATOS if parte == CONTRATOS else _LIGACOES).format(
-        depois=_depois(CHAVES[parte], posicao is not None, "k." if parte == CONTRATOS else "v.")), base)
+        depois=_depois(CHAVES[parte], posicao is not None, "k.")), base)
     contratos = [dict(linha) for linha in linhas] if parte == CONTRATOS else []
     ligacoes = [dict(linha) for linha in linhas] if parte == LIGACOES else []
     chegou_ao_fim = len(linhas) < limite
