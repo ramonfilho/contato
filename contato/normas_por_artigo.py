@@ -78,6 +78,7 @@ class ResultadoDaCarga:
     mudadas: int = 0
     iguais: int = 0
     por_situacao: dict[str, int] = field(default_factory=dict)
+    normas_do_catalogo: int = 0      # linhas do catálogo (tabela norma, migração 0041) que nasceram ou mudaram nesta gravação
 
     def __str__(self) -> str:
         situacoes = ", ".join(f"{k} {v}" for k, v in sorted(self.por_situacao.items()))
@@ -395,7 +396,57 @@ def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rot
                 resultado.novas += 1
             else:
                 resultado.mudadas += 1
+        resultado.normas_do_catalogo = refazer_catalogo(con, {(x["esfera"], x["norma"], x["numero"], x["ano"]) for x in classificadas})
     return resultado
+
+
+# ---------- o catálogo das normas (migração 0041, Decisão 104, pacote 2 de 3) ----------
+# A mesma regra do preenchimento da migração 0041: cada artigo vale pela melhor versão dele, e a norma fica revogada quando nenhum
+# artigo está vigente nem a conferir e pelo menos um está revogado, revogada em parte quando tem artigo revogado e artigo vigente ou a
+# conferir, e vigente nos outros casos.
+
+_POR_ARTIGO = (
+    "SELECT esfera, tipo, numero, ano, artigo, count(*) AS versoes, max(carregado_em) AS mudou_em, "
+    "CASE WHEN bool_or(situacao = 'vigente') THEN 'vigente' WHEN bool_or(situacao = 'a_conferir') THEN 'a_conferir' "
+    "WHEN bool_or(situacao = 'revogada') THEN 'revogada' WHEN bool_or(situacao = 'vetada') THEN 'vetada' ELSE 'substituida' END AS estado, "
+    "max(por_norma) FILTER (WHERE situacao = 'revogada') AS revogada_por "
+    "FROM norma_artigo WHERE (esfera, tipo, numero, ano) IN (SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[])) "
+    "GROUP BY esfera, tipo, numero, ano, artigo"
+)
+_REFAZ_CATALOGO = (
+    "INSERT INTO norma (esfera, tipo, numero, ano, artigos, versoes, situacao, revogada_por, mudou_em) "
+    "SELECT esfera, tipo, numero, ano, count(*), sum(versoes), "
+    "CASE WHEN bool_and(estado IN ('revogada', 'vetada')) AND bool_or(estado = 'revogada') THEN 'revogada' "
+    "WHEN bool_or(estado = 'revogada') THEN 'revogada_em_parte' ELSE 'vigente' END, "
+    "CASE WHEN bool_and(estado IN ('revogada', 'vetada')) AND bool_or(estado = 'revogada') AND count(DISTINCT revogada_por) = 1 "
+    "THEN min(revogada_por) END, max(mudou_em) "
+    f"FROM ({_POR_ARTIGO}) AS por_artigo GROUP BY esfera, tipo, numero, ano "
+    "ON CONFLICT (esfera, tipo, numero, ano) DO UPDATE SET artigos = EXCLUDED.artigos, versoes = EXCLUDED.versoes, "
+    "situacao = EXCLUDED.situacao, revogada_por = EXCLUDED.revogada_por, mudou_em = EXCLUDED.mudou_em "
+    "WHERE (norma.artigos, norma.versoes, norma.situacao, norma.revogada_por, norma.mudou_em) IS DISTINCT FROM "
+    "(EXCLUDED.artigos, EXCLUDED.versoes, EXCLUDED.situacao, EXCLUDED.revogada_por, EXCLUDED.mudou_em) RETURNING id"
+)
+
+
+def refazer_catalogo(con: db.Conexao, normas: set[tuple[str, str, int, int]]) -> int:
+    """Refaz, pelo que está na norma_artigo, a linha do catálogo de cada norma dada (esfera, tipo, numero, ano). Roda dentro da
+    transação de quem chama. Devolve quantas linhas do catálogo nasceram ou mudaram."""
+    if not normas:
+        return 0
+    esferas, tipos, numeros, anos = (list(x) for x in zip(*sorted(normas)))
+    return len(con.execute(_REFAZ_CATALOGO, (esferas, tipos, numeros, anos)).fetchall())
+
+
+def estado_do_catalogo(con: db.Conexao) -> dict:
+    """Quantas normas e artigos o catálogo tem por esfera e situação, e a lista das normas com nome, situação e o dia em que mudaram."""
+    grupos = con.execute("SELECT esfera, situacao, count(*) AS normas, sum(artigos)::int AS artigos FROM norma "
+                         "GROUP BY esfera, situacao ORDER BY esfera, situacao").fetchall()
+    normas = con.execute("SELECT esfera, tipo, numero, ano, artigos, versoes, situacao, revogada_por, mudou_em FROM norma "
+                         "ORDER BY esfera, tipo, ano, numero").fetchall()
+    return {
+        "por_esfera_e_situacao": [dict(x) for x in grupos],
+        "normas": [{"norma": nome_da_norma(x["tipo"], x["numero"], x["ano"], x["esfera"]), **dict(x)} for x in normas],
+    }
 
 
 def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) -> ResultadoDaCarga:
@@ -486,13 +537,15 @@ def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = No
         valores_do_rank.append(palavras)
     if not incluir_antigas:
         onde.append("situacao IN ('vigente', 'a_conferir')")
-    sql = (f"SELECT {', '.join(_COLUNAS)}, {rank} AS pontos FROM norma_artigo WHERE {' AND '.join(onde)} "
+    da_norma = ("(SELECT n.situacao FROM norma n WHERE (n.esfera, n.tipo, n.numero, n.ano) = "
+                "(norma_artigo.esfera, norma_artigo.tipo, norma_artigo.numero, norma_artigo.ano)) AS situacao_da_norma")
+    sql = (f"SELECT {', '.join(_COLUNAS)}, {da_norma}, {rank} AS pontos FROM norma_artigo WHERE {' AND '.join(onde)} "
            "ORDER BY pontos DESC, esfera, tipo, ano, numero, NULLIF(regexp_replace(artigo, '\\D.*$', ''), '')::int, artigo, ordem LIMIT %s")
     # o rank vem antes do WHERE no SQL e por isso seus valores vêm primeiro
     achados = con.execute(sql, (*valores_do_rank, *valores, limite)).fetchall()
     saida = []
     for linha in achados:
-        item = {c: linha[c] for c in _COLUNAS}
+        item = {c: linha[c] for c in (*_COLUNAS, "situacao_da_norma")}
         item["norma"] = nome_da_norma(item["tipo"], item["numero"], item["ano"], item["esfera"])
         item["aviso"] = aviso_de(item) if item["situacao"] == "a_conferir" else None
         saida.append(item)

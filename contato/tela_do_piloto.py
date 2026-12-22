@@ -861,6 +861,9 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
         return resposta
     info.update(decisao)
     escolha = decisao["escolha"]
+    # a compra escolhida, e não só a linha: as chaves de todas as linhas dela (a republicação no portal é outra linha, regra 10)
+    info["linhas_da_escolha"] = next((c.get("linhas_da_mesma_compra") or [escolha] for c in candidatas if c.get("chave_compra") == escolha),
+                                     [escolha] if escolha else [])
     sem_juiz = {"contagem_tem_compra_parecida": resultado.get("sinal", {}).get("contagem_tem_compra_parecida"),
                 "primeira_parecida": bloco.get("primeira_parecida_sem_juiz")}
     if escolha == bloco.get("primeira_parecida_sem_juiz"):

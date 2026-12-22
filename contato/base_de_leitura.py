@@ -60,6 +60,10 @@ Processamento:
    (400) caracteres. Quem lê as candidatas e escolhe é o modelo barato, fora da rede privada (contato/juiz_da_base_de_leitura.py, pela
    tela). A escolha manda no sinal: "nenhuma" deixa Contagem sem compra parecida, e a chave de uma candidata põe essa compra como a mais
    parecida e a primeira da leitura, seguida das outras que passaram do limiar das palavras.
+   As 10 candidatas são compras distintas (conserto de 22/12/2026, depois da prova cega no ar): a republicação no portal entra como
+   outra linha, com o mesmo órgão, ano, número, processo e objeto (a compra 8 da Saúde, processo 40, está em 000037, 000105 "008-
+   Republicação" e 000159, que só perde a etiqueta "[Portal de Compras Públicas] -" do objeto). Essas linhas viram uma candidata só, a
+   primeira delas na ordem da busca, e a candidata leva em `linhas_da_mesma_compra` as chaves de todas, para a resposta apontar a compra.
 Saída: {"tipo", "objeto", "sinal", "compras_parecidas", "trechos", "outra_esfera": {"aviso", "compras_parecidas", "trechos"}, "repetidos"}.
 Cada trecho traz o número da compra, o órgão e a esfera, o documento (sequencial, título e tipo no portal), a parte (ordem, tipo, título e
 páginas), a página, as duas semelhanças e o texto da página. A parte inteira sai pela operação partes_do_documento_da_compra.buscar, com
@@ -275,7 +279,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     """As compras que têm ao menos uma parte vigente, com o órgão, a esfera dos documentos e as palavras do objeto. `de_contagem` é
     verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
     linhas = con.execute(
-        "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
+        "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.processo, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
         "c.origem, c.municipio, c.uf, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
         "coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
@@ -457,14 +461,40 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
 
 # -------------------------------------------------------------------------------------------------------------------- busca
 
+_ETIQUETA_DO_OBJETO = re.compile(r"^\[[^\]]*\]\s*-\s*")  # "[Portal de Compras Públicas] - ", que a republicação às vezes perde
+
+
+def _numero_sem_enfeite(valor: Any) -> str:
+    """O número da compra ou do processo sem zero à esquerda nem sufixo: "008-Republicação", "8" e "0008" dão "8", "063/2026" dá "63".
+    Sem algarismo no começo, o texto inteiro, sem caixa e com os espaços juntados."""
+    texto = " ".join(str(valor or "").split()).casefold()
+    achado = re.match(r"0*(\d+)", texto)
+    return achado.group(1) if achado else texto
+
+
+def _mesma_compra(compra: dict[str, Any]) -> tuple:
+    """A identidade da compra para o juiz (regra 10): órgão, ano, número, processo e objeto, sem os enfeites da republicação."""
+    objeto = _ETIQUETA_DO_OBJETO.sub("", " ".join((compra.get("objeto") or "").split()).casefold())
+    return (compra.get("cnpj_orgao"), compra.get("ano_da_compra"), _numero_sem_enfeite(compra.get("numero_da_compra")),
+            _numero_sem_enfeite(compra.get("processo")), objeto)
+
+
 def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool) -> list[dict[str, Any]]:
-    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado."""
+    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. As linhas da
+    mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em `linhas_da_mesma_compra`."""
     pelas_palavras = sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"]))
+    linhas: dict[tuple, list[str]] = {}
+    primeira: dict[tuple, dict[str, Any]] = {}
+    for compra in pelas_palavras:
+        identidade = _mesma_compra(compra)
+        linhas.setdefault(identidade, []).append(compra["chave_compra"])
+        primeira.setdefault(identidade, compra)
+    distintas = [c for c in pelas_palavras if primeira[_mesma_compra(c)] is c]
     if not com_vetor:
-        escolhidas = pelas_palavras[:CANDIDATAS_DO_JUIZ]
+        escolhidas = distintas[:CANDIDATAS_DO_JUIZ]
     else:
-        pelo_sentido = sorted(de_contagem, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
-        escolhidas = pelas_palavras[:PELAS_PALAVRAS_DO_JUIZ]
+        pelo_sentido = sorted(distintas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
+        escolhidas = distintas[:PELAS_PALAVRAS_DO_JUIZ]
         chaves = {c["chave_compra"] for c in escolhidas}
         for compra in pelo_sentido:
             if len(escolhidas) >= CANDIDATAS_DO_JUIZ:
@@ -474,7 +504,8 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool) -> l
                 chaves.add(compra["chave_compra"])
         escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
     return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": " ".join((c["objeto"] or "").split())[:CORTE_DO_OBJETO_DO_JUIZ],
-             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido"))} for i, c in enumerate(escolhidas, 1)]
+             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido")),
+             "linhas_da_mesma_compra": linhas[_mesma_compra(c)]} for i, c in enumerate(escolhidas, 1)]
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,
