@@ -159,6 +159,60 @@ def test_com_vetor_as_candidatas_vem_tambem_pelo_sentido(con, usuario, base, mon
     assert r["juiz"]["candidatas"][0]["sentido"] == pytest.approx(0.98, abs=0.01) and r["juiz"]["candidatas"][1]["sentido"] is None
 
 
+def _linha(chave, semelhanca, numero, processo, objeto, sentido=None, cnpj="18715508000131"):
+    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
+            "numero_da_compra": numero, "processo": processo, "objeto": objeto}
+
+
+MOTOBOY = "CONTRATAÇÃO DE PESSOA JURÍDICA  ESPECIALIZADA NA PRESTAÇÃO DE SERVIÇOS DE MOTOBOY"
+REPUBLICADA = [  # as três linhas da compra 8 da Saúde no portal (22/12/2026), e duas compras que só parecem a mesma
+    _linha("x-000037", 1.0, "8", "40", f"[Portal de Compras Públicas] - {MOTOBOY}"),
+    _linha("x-000105", 1.0, "008-Republicação", "40 -Republicação", f"[Portal de Compras Públicas] - {MOTOBOY}"),
+    _linha("x-000159", 0.96, "8", "40/2026", MOTOBOY),
+    _linha("x-000200", 0.95, "9", "40/2026", MOTOBOY),                 # outro número: outra compra
+    _linha("x-000201", 0.94, "8", "40", MOTOBOY, cnpj="11111111000111"),  # outro órgão: outra compra
+    _linha("x-000300", 0.10, "1", "1/2026", "Aquisição de café"),
+]
+
+
+def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):
+    monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
+    c = base_de_leitura._candidatas_do_juiz([dict(x) for x in REPUBLICADA], com_vetor=False)
+    assert [x["chave_compra"] for x in c] == ["x-000037", "x-000200", "x-000201"] and [x["numero"] for x in c] == [1, 2, 3]
+    assert c[0]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"]
+    assert c[1]["linhas_da_mesma_compra"] == ["x-000200"] and c[2]["linhas_da_mesma_compra"] == ["x-000201"]
+    assert base_de_leitura._numero_sem_enfeite("008-Republicação") == "8" and base_de_leitura._numero_sem_enfeite("063/2026") == "63"
+    assert base_de_leitura._numero_sem_enfeite(None) == "" and base_de_leitura._numero_sem_enfeite(" PE  12 ") == "pe 12"
+
+
+def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
+    monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
+    monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
+    linhas = [dict(x, sentido=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
+    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra
+    assert [x["chave_compra"] for x in c] == ["x-000300", "x-000037", "x-000200"]
+    assert c[1]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"]
+
+
+def test_a_tela_devolve_as_linhas_da_compra_escolhida(sem_pausa):
+    candidatas = [{**CANDIDATAS[0], "linhas_da_mesma_compra": ["a", "a2"]}, *CANDIDATAS[1:]]
+
+    class _BancoComLinhas(_Banco):
+        def __call__(self, funcao, evento):
+            r = super().__call__(funcao, evento)
+            if evento.get("candidatas_do_juiz"):
+                r["resultado"]["juiz"]["candidatas"] = candidatas
+            return r
+
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Titan({}), julgar=_decisao("a"))
+    assert r["resultado"]["juiz"]["linhas_da_escolha"] == ["a", "a2"]
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Titan({}), julgar=_decisao("b"))
+    assert r["resultado"]["juiz"]["linhas_da_escolha"] == ["b"]  # candidata sem a lista (formato antigo): a própria chave
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Titan({}), julgar=_decisao(None))
+    assert r["resultado"]["juiz"]["linhas_da_escolha"] == []
+
+
 def test_nenhuma_tira_a_compra_parecida(con, usuario, base):
     r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído", escolha_do_juiz=base_de_leitura.NENHUMA)
     assert r["sinal"]["contagem_tem_compra_parecida"] is False and r["compras_parecidas"] == [] and r["trechos"] == []
