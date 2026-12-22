@@ -183,6 +183,35 @@ def test_falha_na_gravacao_das_decisoes_volta_o_estado_e_avisa(semente):
     assert "decretos/decretos_contagem/varredura.json" in nomes   # a parte dos decretos gravou e fica
 
 
+class DiarioQueRecusa:
+    """O diário do TCE-MG que recusa já no primeiro pedido, como recusou a nuvem dos Estados Unidos em 22/12/2026."""
+
+    def busca(self, termo, inicio, fim):
+        raise an.doc.Bloqueio("HTTP 403 em https://doc.tce.mg.gov.br/")
+        yield  # pragma: no cover - gerador, como o de verdade
+
+
+def _csv_que_cai(req, timeout=0):
+    raise OSError("rede caiu")
+
+
+def test_recusa_do_diario_so_sai_do_alarme_com_a_chave_e_as_outras_falhas_continuam(semente):
+    def com(ambiente, csv=None):
+        s3 = S3Falso()
+        r = an.rodar(Banco(), ambiente, hoje=HOJE, s3=s3, cliente_dos_decretos=cliente(paginas_do_portal()),
+                     cliente_do_diario=DiarioQueRecusa(), abre_csv=csv or CsvFalso())
+        return r, s3
+    r, _ = com(AMBIENTE)
+    assert r["aviso"] == ["diário do TCE-MG parou: HTTP 403 em https://doc.tce.mg.gov.br/"] and r["nota"] == []
+    r, s3 = com({**AMBIENTE, an.CHAVE_DIARIO_SEM_ALARME: "1"})
+    assert r["aviso"] == []
+    assert r["nota"] == [f"diário do TCE-MG recusou: HTTP 403 em https://doc.tce.mg.gov.br/ (sem alarme, pela chave {an.CHAVE_DIARIO_SEM_ALARME})"]
+    assert r["decisoes"]["tcu"]["novas"] == 2 and r["decisoes"]["tce_mg"]["bloqueio"].startswith("HTTP 403")
+    assert "decisoes/lido_ate.json" not in s3.nomes()   # o dia não anda: a noite seguinte relê a mesma janela
+    r, _ = com({**AMBIENTE, an.CHAVE_DIARIO_SEM_ALARME: "1"}, csv=_csv_que_cai)
+    assert [a.split(":")[0] for a in r["aviso"]] == ["informativo do TCU falhou"] and len(r["nota"]) == 1
+
+
 def test_falha_na_gravacao_das_normas_volta_os_decretos(semente):
     banco, s3 = Banco(falha_em="normas.gravar"), S3Falso()
     r = noite(banco, s3)

@@ -40,6 +40,11 @@ class NuvemErro(RuntimeError):
     """Falha ao falar com a AWS. A mensagem nunca traz o valor de um segredo."""
 
 
+class LimiteDoModelo(NuvemErro):
+    """O Bedrock recusou a chamada pelo limite de chamadas da conta (HTTP 429, ThrottlingException). Quem chama em série para na primeira
+    (contato/vetor_de_sentido.py, preencher): com a cota em zero, cada chamada seguinte também falharia."""
+
+
 def na_lambda(ambiente: dict[str, str] | None = None) -> bool:
     """True quando o código roda dentro de uma Lambda."""
     return bool((os.environ if ambiente is None else ambiente).get(VARIAVEL_LAMBDA))
@@ -241,6 +246,8 @@ def _invocar_modelo_leve(modelo: str, corpo: bytes, ambiente: dict[str, str] | N
     if resposta.status in (401, 403):
         _modelo_leve_desligado = True  # o modelo não rodou (a recusa é da assinatura ou da permissão): repetir pelo boto3 não cobra duas vezes
         return None
+    if resposta.status == 429:
+        raise LimiteDoModelo(f"modelo {modelo} falhou: HTTP 429: {dados[:200]!r}")
     if resposta.status != 200:
         raise NuvemErro(f"modelo {modelo} falhou: HTTP {resposta.status}: {dados[:200]!r}")
     return dados
@@ -262,7 +269,9 @@ def invocar_modelo(modelo: str, pedido: dict, *, api: Any = None) -> dict:
         except NuvemErro:
             raise
         except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
-            raise NuvemErro(f"modelo {modelo} falhou: {type(erro).__name__}: {str(erro)[:300]}") from None
+            codigo = str(((getattr(erro, "response", None) or {}).get("Error") or {}).get("Code", ""))
+            classe = LimiteDoModelo if codigo in ("ThrottlingException", "TooManyRequestsException") else NuvemErro
+            raise classe(f"modelo {modelo} falhou: {type(erro).__name__}: {str(erro)[:300]}") from None
     try:
         dados = json.loads(corpo)
     except json.JSONDecodeError:

@@ -153,12 +153,16 @@ def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[]
               tempo_maximo_s: float = TEMPO_MAXIMO_DO_PREENCHIMENTO_S) -> dict:
     """Calcula o vetor das compras que ainda não têm (ou cujo objeto mudou) e manda gravar, página por página, até acabar ou até o
     tempo máximo. A compra cujo vetor falha fica para a noite seguinte, e a página seguinte começa depois dela, para nada repetir sem
-    fim. Devolve quantas foram gravadas, quantas falharam, quantas faltam, os tokens e o custo."""
+    fim. O limite de chamadas da conta (HTTP 429, nuvem.LimiteDoModelo) para tudo na primeira recusa (22/12/2026, Decisão 110): com a
+    cota do Titan V2 em zero, a noite de 22/12 fez 294 chamadas e as 294 voltaram com 429. O que já foi calculado na página é gravado
+    antes de parar. Devolve quantas foram gravadas, quantas falharam, quantas faltam, se parou pelo tempo ou pelo limite, os tokens e o
+    custo."""
     inicio = relogio()
     depois_de: str | None = None
     gravadas, falhas, tokens = 0, [], 0
     faltam = None
     parou_pelo_tempo = False
+    parou_pelo_limite: str | None = None
     while True:
         pagina = pedir(OP_PENDENTES, {"limite": COMPRAS_POR_PAGINA, **({"depois_de": depois_de} if depois_de else {})})
         compras = pagina.get("compras") or []
@@ -174,6 +178,9 @@ def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[]
             depois_de = compra["chave_compra"]
             try:
                 vetor, n = calcular_um(compra["texto"], invocar)
+            except nuvem.LimiteDoModelo as erro:
+                parou_pelo_limite = f"{compra['chave_compra']}: {str(erro)[:120]}"
+                break
             except (VetorInvalido, nuvem.NuvemErro) as erro:
                 falhas.append(f"{compra['chave_compra']}: {str(erro)[:120]}")
                 continue
@@ -181,10 +188,11 @@ def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[]
             lote.append({"chave_compra": compra["chave_compra"], "hash_do_texto": compra["hash_do_texto"], "vetor": para_base64(vetor)})
         if lote:
             gravadas += int(pedir(OP_GRAVAR, {"modelo": MODELO, "dimensoes": DIMENSOES, "vetores": lote}).get("gravados", 0))
-        if parou_pelo_tempo or len(compras) < COMPRAS_POR_PAGINA:
+        if parou_pelo_tempo or parou_pelo_limite or len(compras) < COMPRAS_POR_PAGINA:
             break
     return {"gravados": gravadas, "falhas": len(falhas), "falhas_exemplos": falhas[:10], "faltavam": faltam or 0,
-            "faltam": max(0, (faltam or 0) - gravadas), "parou_pelo_tempo": parou_pelo_tempo, "tokens": tokens,
+            "faltam": max(0, (faltam or 0) - gravadas), "parou_pelo_tempo": parou_pelo_tempo,
+            "parou_pelo_limite": parou_pelo_limite is not None, "limite_recusou": parou_pelo_limite, "tokens": tokens,
             "custo_usd": round(custo_em_dolar(tokens), 8), "s": round(relogio() - inicio, 1)}
 
 

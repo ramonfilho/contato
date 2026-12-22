@@ -661,12 +661,16 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 
 
 def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
-    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - {"usuario_id", "tipo", "objeto", "limite", "vetor_do_pedido"}:
-        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite e vetor_do_pedido (base64)")
+    aceitos = {"usuario_id", "tipo", "objeto", "limite", "vetor_do_pedido", "candidatas_do_juiz", "escolha_do_juiz"}
+    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - aceitos:
+        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite, vetor_do_pedido (base64), "
+                             "candidatas_do_juiz e escolha_do_juiz")
     try:
         return base_de_leitura.buscar(con, _inteiro(argumentos, "usuario_id", 1), tipo=argumentos["tipo"], objeto=argumentos["objeto"],
                                       limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS),
-                                      vetor_do_pedido=argumentos.get("vetor_do_pedido"))
+                                      vetor_do_pedido=argumentos.get("vetor_do_pedido"),
+                                      candidatas_do_juiz=argumentos.get("candidatas_do_juiz", False),
+                                      escolha_do_juiz=argumentos.get("escolha_do_juiz"))
     except base_de_leitura.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
