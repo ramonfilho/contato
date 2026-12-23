@@ -189,6 +189,59 @@ def test_cursor_depois_do_fim_da_lista_recua_em_vez_de_travar():
     assert lido["novos"] == [] and lido["cursor"]["pagina"] == 2 and lido["fim"]
 
 
+def _lista_que_encolheu(sobram: int, novas: int) -> tuple[FonteFalsa, dict, list[str]]:
+    """O dia lido até o fim em 25 páginas. Depois só sobram as últimas compras, e entram compras novas no fim."""
+    fonte = FonteFalsa([compra(n) for n in range(1230)])
+    cursor = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, None, paginas_max=30)["cursor"]
+    assert cursor["pagina"] == 25
+    del fonte.itens[:-sobram]  # as outras foram atualizadas no dia seguinte e saíram da lista deste dia
+    fonte.itens += [compra(n) for n in range(1230, 1230 + novas)]
+    fonte.urls.clear()
+    return fonte, cursor, [f"objeto {n}" for n in range(1230, 1230 + novas)]
+
+
+def test_lista_que_encolheu_mais_paginas_que_o_lote_pula_para_a_ultima_pagina():
+    # O caso de 23/12/2026: o cursor na página 105 e a lista com 86, e as 10 páginas do lote vinham todas vazias.
+    fonte, cursor, esperadas = _lista_que_encolheu(sobram=300, novas=70)
+    lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA, parcial=True)
+    assert [i["objetoCompra"] for i in lido["novos"]] == esperadas
+    assert (lido["total"], lido["fim"], lido["cursor"]["pagina"]) == (370, True, 8)
+    assert lido["paginas"] == len(fonte.urls) <= 5  # a do cursor, a 1, a última e o recuo até o piso
+
+
+def test_recuo_da_lista_que_encolheu_nao_pula_item_quando_passa_do_lote():
+    fonte, cursor, esperadas = _lista_que_encolheu(sobram=100, novas=700)  # 14 páginas novas, mais que o lote de 10
+    cliente, lidas = cliente_de(fonte), []
+    for _ in range(20):
+        lido = laco.ler_novos(cliente, laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA, parcial=True)
+        lidas += [i["objetoCompra"] for i in lido["novos"]]
+        cursor = lido["cursor"]
+        if lido["fim"]:
+            break
+    assert lidas == esperadas and lido["fim"]
+
+
+def test_recuo_da_lista_que_encolheu_sem_tempo_deixa_o_cursor_onde_estava():
+    fonte, cursor, _ = _lista_que_encolheu(sobram=100, novas=700)
+    lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA,
+                          tem_tempo=lambda: len(fonte.urls) < 6, parcial=True)
+    assert (lido["novos"], lido["cursor"], lido["fim"], lido["total"]) == ([], cursor, False, 800)
+
+
+def test_reserva_fecha_o_dia_que_encolheu_depois_da_chamada_da_noite(tmp_path):
+    fonte = FonteFalsa([compra(n) for n in range(1230)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    cfg = laco.Config(paginas_max=250)
+    noite, manha = datetime(2026, 11, 13, 22, 20), datetime(2026, 11, 14, 6, 0)
+    laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, noite, registrar=lambda linha: None, hoje=True)
+    del fonte.itens[:900]
+    fonte.itens += [compra(n) for n in range(1230, 1240)]
+    resultado = laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, manha, registrar=lambda linha: None)
+    dia = resultado["modalidades"][0]["dias"][0]
+    assert (dia["dia"], dia["da_pagina"], dia["pagina"], dia["itens"], dia["fim"], dia["erro"]) == (DIA, 25, 7, 10, True, None)
+    assert laco.falha_da_reserva(resultado) is None
+
+
 # ---------- o evento ----------
 
 def test_aberta_e_so_a_compra_com_encerramento_no_futuro():
@@ -859,7 +912,7 @@ def test_ecr_guarda_10_imagens_com_etiqueta_e_apaga_a_parte_sem_etiqueta_em_1_di
     assert [numero for numero, _ in regras] == ["1", "2"]
     com_etiqueta, sem_etiqueta = (selecao for _, selecao in regras)
     assert 'tagStatus = "tagged"' in com_etiqueta and 'countType = "imageCountMoreThan"' in com_etiqueta
-    assert re.search(r"countNumber = 10\b", com_etiqueta)
+    assert re.search(r'countNumber = each\.key == "sentido" \? 3 : 10\b', com_etiqueta)  # a do modelo de sentido passa de 1 GB
     assert 'tagStatus = "untagged"' in sem_etiqueta and 'countType = "sinceImagePushed"' in sem_etiqueta
     assert 'countUnit = "days"' in sem_etiqueta and re.search(r"countNumber = 1\b", sem_etiqueta)
     assert bloco.count('type = "expire"') == 2

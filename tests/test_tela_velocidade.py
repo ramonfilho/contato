@@ -59,7 +59,11 @@ class _Resposta:
 
 class _Conexao:
     def __init__(self, resposta):
-        self.resposta, self.pedidos = resposta, []
+        self.resposta, self.pedidos, self.esperas = resposta, [], []
+        self.sock = self
+
+    def settimeout(self, segundos):
+        self.esperas.append(segundos)
 
     def request(self, metodo, caminho, body=None, headers=None):
         self.pedidos.append((metodo, caminho, body, headers))
@@ -94,6 +98,23 @@ def test_dentro_da_lambda_a_chamada_vai_pela_api_sem_o_boto3(na_lambda, monkeypa
     assert json.loads(corpo) == {"op": "ping"}
     assert cab["x-amz-invocation-type"] == "RequestResponse" and cab["x-amz-security-token"] == "token-de-teste"
     assert "segredo-de-teste" not in json.dumps(cab)
+
+
+def test_cada_chamada_diz_quanto_espera_a_resposta(na_lambda, monkeypatch):
+    con = _com_resposta(monkeypatch, _Resposta(200, b'{"ok": true}'))
+    nuvem.invocar("f", {}, leitura_s=8)
+    nuvem.invocar("f", {})  # a mesma conexão volta à espera de sempre
+    assert con.esperas == [8, nuvem.TEMPO_LEITURA_S]
+
+
+def test_disparar_pede_a_execucao_e_nao_espera_o_resultado(na_lambda, monkeypatch):
+    con_falsa = _com_resposta(monkeypatch, _Resposta(202, b""))
+    monkeypatch.setattr(nuvem, "cliente", lambda *a, **k: pytest.fail("o boto3 não pode ser iniciado"))
+    assert nuvem.disparar("f", {"op": "x"}) is None
+    assert con_falsa.pedidos[0][3]["x-amz-invocation-type"] == "Event" and json.loads(con_falsa.pedidos[0][2]) == {"op": "x"}
+    _com_resposta(monkeypatch, _Resposta(500, b"x"))
+    with pytest.raises(nuvem.NuvemErro, match="HTTP 500"):
+        nuvem.disparar("f", {})
 
 
 def test_erro_da_funcao_vira_nuvemerro_com_o_tipo_e_a_mensagem(na_lambda, monkeypatch):
@@ -260,7 +281,7 @@ def test_sair_e_esquecer_descartam_a_cascata_guardada(con):
     contador = Contador(con)
     guardada = tela.Fonte(contador, 60)
     _, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
-    tratar(guardada, "/sair", "POST", sessao=sessao)
+    tratar(guardada, "/sair", "POST", {"token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     tratar(guardada, "/", sessao=sessao)  # a sessão ainda é válida (o cookie é só assinatura), e a cascata sai do banco de novo
     assert contador.chamadas == ["acesso.entrar", "acesso.cascata", "processo.listar"]
     guardada.esquecer_cascata()
@@ -394,7 +415,8 @@ def test_criar_usuario_descarta_a_cascata_guardada_de_quem_criou(con):
     assert guardada._cascatas != {}
     novo = "Senha-nova-de-teste-9"
     r = tratar(guardada, "/usuarios", "POST", {"nome": "Maria da Educacao", "email": "maria@teste.invalid", "papel": "secretaria",
-                                               "secretaria": "educacao", "senha": novo, "senha2": novo}, sessao=sessao)
+                                               "secretaria": "educacao", "senha": novo, "senha2": novo,
+                                               "token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     assert r["statusCode"] == 303 and guardada._cascatas == {}
     antes = len(contador.chamadas)
     tratar(guardada, "/usuarios", sessao=sessao)

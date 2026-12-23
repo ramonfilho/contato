@@ -279,6 +279,46 @@ def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim
     return resposta
 
 
+# O número que o órgão deu à compra e a hora de atualização no portal: a lista da captação só os guarda desde a migração 0030 dela.
+# Quando a captação manda um dos dois vazio, a gravação mantém o que o piloto já tinha (a cópia nunca apaga dado).
+CAMPOS_QUE_A_CAPTACAO_PODE_NAO_TER = ("numero_da_compra", "atualizada_no_portal_em")
+
+
+def gravar_compras_da_lista(con: db.Conexao, linhas: list[dict], *, de_fora: list[dict] | None = None, ciclo: str,
+                            agora: str | None = None) -> dict:
+    """Grava as compras que a cópia noturna trouxe da lista da captação (item 0.1.14), numa transação só, e as compras de órgão
+    fora da lista (compra_de_orgao_fora_da_lista). Só escreve a linha que é nova ou mudou, então repetir o pedido grava 0, e nada é
+    apagado. Escreve as mesmas colunas que gravar_pagina_de_compras (COLUNAS_COMPRA). Não mexe em progresso_da_leitura_de_compras
+    nem em leitura_do_portal_por_orgao, que são o estado do leitor do portal e não existem para a cópia."""
+    agora = agora or agora_iso()
+    with db.escrever(con):
+        fora = orgaos_do_cliente.registrar_compras_de_fora(con, de_fora, ciclo) if de_fora else 0
+        existentes = {
+            l["chave_origem"]: {c: l[c] for c in COLUNAS_COMPRA}
+            for l in con.execute(
+                f"SELECT {', '.join(COLUNAS_COMPRA)} FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)",
+                ([l["chave_origem"] for l in linhas],)).fetchall()
+        }
+        novas = mudadas = 0
+        colunas = (*COLUNAS_COMPRA, "lido_em", "atualizado_em")
+        atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_COMPRA[1:], "atualizado_em"))
+        for linha in linhas:
+            antes = existentes.get(linha["chave_origem"])
+            nova = {c: linha[c] for c in COLUNAS_COMPRA}
+            if antes is not None:
+                for campo in CAMPOS_QUE_A_CAPTACAO_PODE_NAO_TER:
+                    if nova[campo] is None:
+                        nova[campo] = antes[campo]
+            if antes is not None and antes == nova:
+                continue
+            novas += antes is None
+            mudadas += antes is not None
+            con.execute(
+                f"INSERT INTO compra_publicada_do_orgao ({', '.join(colunas)}) VALUES ({', '.join(['%s'] * len(colunas))}) "
+                f"ON CONFLICT (chave_origem) DO UPDATE SET {atualiza}", (*(nova[c] for c in COLUNAS_COMPRA), agora, agora))
+    return {"novas": novas, "mudadas": mudadas, "iguais": len(linhas) - novas - mudadas, "de_fora_mudadas": fora}
+
+
 def contar_plano(con: db.Conexao) -> dict:
     """Só lê: quantos planos e quantas linhas ativas o banco tem, e quantas dessas linhas já trazem o código do grupo."""
     l = con.execute(

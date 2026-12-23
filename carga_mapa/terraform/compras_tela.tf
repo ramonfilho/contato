@@ -7,7 +7,9 @@
 #
 # O nome da função é fixo. A permissão da publicação (infra/github, regra EnderecoDaTelaDoPiloto) só cria o endereço para
 # carga-mapa-compras-tela. A função fica FORA da rede privada: dentro dela não haveria saída para a API da Lambda, e a tela
-# precisa chamar a função do banco. Ela chama só a carga-mapa-compras-banco (a regra do papel abaixo), nunca abre o banco.
+# precisa chamar a função do banco. Ela chama só a carga-mapa-compras-banco (a regra do papel abaixo), nunca abre o banco. Desde
+# 22/12/2026 ela chama também a função do modelo de vetores (compras_sentido.tf, Decisão 118), só na operação direta da busca por sentido, e o juiz dessa busca (Decisão 110),
+# o Claude Haiku 5.5 pela API da Anthropic, com a chave lida do parâmetro cifrado da leitura diária (o mesmo da leitura_do_modelo.tf).
 #
 # O endereço abre sem login da AWS. Quem protege é o cabeçalho x-repasse-bring: o site o acrescenta ao repassar, a tela
 # compara com CONTATO_TELA_REPASSE e responde 403 a quem não o traz. O Terraform não lê parâmetro do SSM e nenhum segredo
@@ -56,6 +58,20 @@ data "aws_iam_policy_document" "compras_tela" {
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}"]
   }
+  # A busca por sentido (item 0.1.4, Decisão 91 de 22/12/2026): a operação direta base_de_leitura.buscar (contato/tela_do_piloto.py), que
+  # só a API da Lambda alcança, com a permissão do IAM, calcula o vetor do pedido antes de chamar o banco, na função do modelo aberto (compras_sentido.tf, Decisão 118). Só essa função.
+  statement {
+    sid       = "VetorDeSentidoDoPedido"
+    actions   = ["lambda:InvokeFunction"]
+    resources = [local.arn_compras_sentido]
+  }
+  # O juiz da busca (contato/juiz_da_base_de_leitura.py, Decisão 110 de 22/12/2026): a tela lê só este parâmetro cifrado, e só lê. O
+  # Terraform passa o nome à função (CONTATO_TELA_PARAMETRO_DO_JUIZ) e nunca o valor.
+  statement {
+    sid       = "LeAChaveDaAnthropicDoJuiz"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
+  }
 }
 
 resource "aws_iam_role" "compras_tela" {
@@ -81,7 +97,7 @@ resource "aws_lambda_function" "compras_tela" {
   runtime       = "python3.13"
   handler       = "contato.tela_do_piloto.handler"
   architectures = ["arm64"]
-  memory_size   = 256
+  memory_size   = 1024 # era 256: o scrypt do login e a partida pesam em CPU, e a CPU da Lambda cresce com a memória (20/12/2026)
   timeout       = 30
 
   filename         = var.pacote_tela_zip
@@ -93,6 +109,9 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_REPASSE      = sensitive(var.tela_segredo_do_repasse)
       CONTATO_TELA_BASE         = var.tela_caminho_base
       CONTATO_TELA_FUNCAO_BANCO = local.nome_compras_banco_da_tela
+      CONTATO_FUNCAO_DO_SENTIDO = local.nome_compras_sentido
+      # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
+      CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
     }
   }
 

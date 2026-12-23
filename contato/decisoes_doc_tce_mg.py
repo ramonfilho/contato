@@ -106,6 +106,59 @@ class Cliente:
         return bruto
 
 
+# Os outros enderecos oficiais do TCE-MG, levantados em 22/12/2026 quando o diario recusou a nuvem dos Estados Unidos com HTTP 403. O
+# Ramon respondeu no mesmo dia que a leitura pelo Mac nao serve ("Nao. Solucao online e o desejado aqui."), entao a leitura da noite
+# pede cada um destes uma vez, enquanto o diario recusar, so para gravar o codigo de resposta de cada um a partir da nuvem. Nada e
+# lido deles ainda.
+ENDERECOS_OFICIAIS = (
+    ("etce", "https://etce.tce.mg.gov.br/"),
+    ("dadosabertos", "https://dadosabertos.tce.mg.gov.br/"),
+    ("tcjuris", "https://tcjuris.tce.mg.gov.br/"),
+    ("www", "https://www.tce.mg.gov.br/"),
+    ("mapjuris", "https://mapjuris.tce.mg.gov.br/"),
+    # O portal www aceitou a nuvem em 22/12/2026 as 18:40. Os tres abaixo sao o caminho que ele abre para o texto das decisoes: a pauta
+    # do dia, a ficha do processo (que lista o acordao) e o PDF do acordao, do processo 1174205, ja guardado, para comparar o tamanho.
+    ("pauta do dia", "https://www.tce.mg.gov.br/Pauta/Resultado/?dia=20261201&tipo=1&cod="),
+    ("ficha do processo", "https://www.tce.mg.gov.br/pesquisa_processo.asp?cod_processo=1174205"),
+    ("tcnotas, PDF do acordao", "https://tcnotas.tce.mg.gov.br/tcjuris/Nota/BuscarArquivo/4860687"),
+)
+LIMITE_DA_SONDA = 2_000_000       # bytes lidos de cada pagina, o bastante para o titulo e o tamanho
+
+
+def sonda_enderecos(enderecos=ENDERECOS_OFICIAIS, abre=None, dorme=time.sleep, pausa: float = PAUSA,
+                    timeout: int = 20) -> list[dict]:
+    """Um GET em cada endereco, com TLS ligado, o mesmo cliente do diario e 3 s entre eles. Devolve, de cada um: nome, url, codigo
+    (o HTTP, ou 0 quando a conexao nem respondeu), bytes, titulo da pagina (ate 80 caracteres, para comparar com a resposta vista do
+    Mac), borda_f5 (a resposta trouxe o cabecalho x-volterra-location, da borda que fica na frente do diario) e erro. Nunca levanta."""
+    abre = abre or urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())).open
+    saida = []
+    for i, (nome, url) in enumerate(enderecos):
+        if i:
+            dorme(pausa)
+        item = {"nome": nome, "url": url, "codigo": 0, "bytes": 0, "titulo": "", "borda_f5": False, "erro": ""}
+        req = urllib.request.Request(url, headers={"User-Agent": CLIENTE})
+        bruto, cabecalhos = b"", None
+        try:
+            with abre(req, timeout=timeout) as r:
+                bruto = r.read(LIMITE_DA_SONDA)
+                item["codigo"] = int(getattr(r, "status", 0) or r.getcode())
+                cabecalhos = r.headers
+        except urllib.error.HTTPError as e:
+            item["codigo"], cabecalhos = e.code, e.headers
+            try:
+                bruto = e.read(LIMITE_DA_SONDA)
+            except Exception:  # noqa: BLE001 - o corpo do erro e so informacao
+                bruto = b""
+        except Exception as e:  # noqa: BLE001 - rede, TLS ou tempo: vira o erro do item
+            item["erro"] = f"{type(e).__name__}: {str(e)[:120]}"
+        item["bytes"] = len(bruto)
+        titulo = re.search(rb"<title[^>]*>(.*?)</title>", bruto, flags=re.DOTALL | re.IGNORECASE)
+        item["titulo"] = _tira_tags(titulo.group(1).decode("utf-8", "replace"))[:80] if titulo else ""
+        item["borda_f5"] = bool(cabecalhos is not None and cabecalhos.get("x-volterra-location"))
+        saida.append(item)
+    return saida
+
+
 def colhe_registros(cliente: Cliente, termo: str, inicio: str, fim: str, saida: str,
                     limite_s: float = 540.0) -> dict:
     """Grava os registros da busca em jsonl, pagina a pagina, e retoma de onde parou.

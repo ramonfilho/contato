@@ -1,0 +1,63 @@
+# Disparo à mão do leitor da noite (item 0.1.15, 21/12/2026), sem o login de administrador do dono.
+#
+# Para que serve: rodar UMA vez, fora do relógio das 00:30, a mesma tarefa que o agendamento carga-mapa-compras-leitura-imagem
+# sobe (python -m contato.leitor_da_noite: lê os arquivos das compras de Contagem, atende a fila e lê o que veio escaneado).
+# Entrada: o botão "Run workflow" da aba Actions (gh workflow run leitor-da-noite-manual.yml), com um campo só: "decretos" (desde
+# 22/12/2026, o botão do item 0.1.7), que faz a atualização das fontes varrer os decretos de Contagem nesta rodada, sem esperar os
+# 30 dias (gh workflow run leitor-da-noite-manual.yml -f decretos=true).
+# O que acontece: o papel github-publica-captacao (OIDC, só na main) lê o agendamento, copia dele a definição de tarefa e a rede
+# (as variáveis do leitor moram na definição, então são as mesmas das 00:30), sobe uma tarefa e acompanha até ela parar.
+# A permissão que isso exige (ecs:RunTask só nessa definição e nesse cluster, e iam:PassRole só nos dois papéis dela) está na política
+# "disparo-manual" de infra/github/main.tf, aplicada pela própria publicação (passo "apply do vínculo e das permissões").
+# Travas: concurrency (uma execução à mão por vez), recusa de 22:30 a 01:30 de Brasília (2 horas antes do início das 00:30 e 1 hora depois) e recusa com tarefa do leitor já rodando
+# (scripts/aws/dispara_leitor_da_noite.py). Sem mudança de estrutura do banco. Saída: a tarefa terminou com código 0 (ou 3, o aviso da
+# atualização das fontes, que o alarme da tarefa parada manda por e-mail), ou o workflow falha.
+name: Leitor da noite (disparo manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      decretos:
+        description: "Varrer os decretos de Contagem nesta rodada, sem esperar os 30 dias (item 0.1.7)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: leitor-da-noite-manual
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  dispara:
+    name: sobe uma tarefa do leitor da noite
+    # O papel da AWS só aceita a main. Em outra branch o trabalho para aqui, antes de pedir a credencial.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: credencial temporária da AWS (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: leitor-da-noite-${{ github.run_id }}
+
+      - name: sobe uma tarefa e acompanha até ela parar
+        env:
+          DECRETOS: ${{ inputs.decretos }}
+        run: |
+          if [ "$DECRETOS" = "true" ]; then
+            python3 scripts/aws/dispara_leitor_da_noite.py "manual-${{ github.run_id }}" --decretos
+          else
+            python3 scripts/aws/dispara_leitor_da_noite.py "manual-${{ github.run_id }}"
+          fi

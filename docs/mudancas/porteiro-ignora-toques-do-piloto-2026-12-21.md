@@ -1,0 +1,4 @@
+## Sem tag, 21/12/2026 (branch porteiro-ignora-toques-do-piloto-2026-12-21)
+
+- O porteiro da publicação (`scripts/porteiro_leitores.py`) deixa de contar como leitura os dois toques do piloto de compras, `carga-mapa-compras-toque-tela` e `carga-mapa-compras-toque-banco`. Eles rodam de 5 em 5 minutos e a janela da troca do código (de 60 a 350 s depois do merge) sempre pegava um deles, e por isso a publicação do PR 240 desistiu depois de 904 s em 21/12/2026. Os dois só respondem `ok` antes de abrir o banco ou gravar (`e_toque` em `contato/tela_do_piloto.py` e em `contato/lambdas/compras_banco.py`).
+- A lista é a constante `RELOGIOS_DE_TOQUE`, fechada e de nomes exatos. Qualquer outro relógio `carga-mapa-*` ligado, inclusive os outros do piloto de compras e nomes parecidos com os dois, continua contando. Testes novos em `tests/test_porteiro_leitores.py` provam a lista, a exclusão e os 17 nomes que continuam contando.

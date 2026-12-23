@@ -1,0 +1,11 @@
+{
+ "grupos": {
+  "edital": {
+   "licitacao": ["Concorrência - Eletrônica", "Concorrência - Presencial", "Pregão - Eletrônico", "Pregão - Presencial"],
+   "dispensa": ["Dispensa"],
+   "credenciamento": ["Credenciamento"]
+  }
+ },
+ "decidida_em": "23/12/2026",
+ "de_onde_veio": "Decisão 143 do Ramon ('143, 144 e 145: sim'): documento de dispensa não serve para licitação vale só para o edital contra o aviso, e o termo de referência, o contrato e o estudo técnico servem entre formas. Os grupos saem da medida de 464 documentos de 178 compras de Contagem (forma_muda_estrutura_2026-12-23.txt), lida pela Decisão 144. Forma fora dos grupos (inexigibilidade, leilão e outras) ficou sem decidir e nunca é excluída."
+}

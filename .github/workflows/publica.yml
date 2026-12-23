@@ -15,7 +15,9 @@
 #   3b. A pasta infra/github (o papel desta publicação, a política dos agentes e os tetos) passa por plano, trava e
 #      apply, antes da carga. O papel só muda a própria política e a dos agentes, por baixo do teto.
 #   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
-#   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso.
+#   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso. Desde
+#      21/12/2026 o apagamento declarado no apagamentos_declarados.toml da pasta do plano passa, e recurso que guarda
+#      dado para sempre.
 #   6. terraform apply do mesmo plano que a trava leu. O apply também põe o zip novo na função da migração.
 #   7. A função da migração (carga-mapa-migracao, dentro da rede privada) aplica no banco as migrações que faltam, com
 #      o usuário dono, e concede as permissões da carga ao usuário restrito. Resposta com ok falso para a publicação.
@@ -76,7 +78,9 @@ jobs:
     # 12/12/2026 que a montaram. Na rodada de medição 49138132605, numa máquina arm64 e sem emulação, a montagem levou
     # 50 s, e a máquina trouxe o aws, o docker com buildx, o zip das funções e o terraform init das duas pastas.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    # 45 minutos desde 20/12/2026 (eram 30): a migração pode levar até os 15 minutos do limite da função, e o resto da publicação
+    # leva outros 10 a 15.
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
@@ -116,7 +120,10 @@ jobs:
           echo "imagem das fontes que estava no ar antes desta publicação: ${no_ar}"
           etiqueta_fontes="$(python3 scripts/aws/etiqueta_fontes.py)"
           echo "etiqueta da imagem das fontes para o conteúdo deste commit: ${etiqueta_fontes}"
+          etiqueta_sentido="$(python3 scripts/aws/etiqueta_fontes.py --sentido)"
+          echo "etiqueta da imagem do modelo de sentido para o conteúdo deste commit: ${etiqueta_sentido}"
           {
+            echo "etiqueta_sentido=${etiqueta_sentido}"
             echo "registro=${registro}"
             echo "balde_estado=captacao-terraform-estado-${conta}"
             echo "imagem_laco=${registro}/${PREFIXO}-laco:${{ steps.etiqueta.outputs.valor }}"
@@ -184,6 +191,38 @@ jobs:
           docker run --rm --platform linux/arm64 "${{ steps.conta.outputs.imagem_fontes }}" python -c \
             "import carga_mapa.fontes, contato.jobs.carga_fontes; from contato.fontes import sapl; print('a imagem das fontes importa a carga, com', sapl.LOTE_DA_TRANSACAO, 'vereadores por transacao do SAPL')"
 
+      # A imagem do modelo aberto da busca por sentido (Decisão 118 de 22/12/2026, pasta carga_mapa/sentido). Ela tem
+      # mais de 1 GB, com o modelo dentro, e só é montada quando a pasta muda. O repositório nasce no apply da publicação
+      # que o cria, depois deste passo, então nela o endereço sai vazio e a imagem é montada na publicação seguinte. Só a
+      # resposta RepositoryNotFoundException conta como repositório que não existe: qualquer outro erro para a publicação.
+      # Antes de ir ao ECR a imagem calcula um vetor de verdade, e a que não calcula não sai desta máquina.
+      - name: imagem do modelo de sentido no ECR, só quando a pasta dela mudou (arm64)
+        id: sentido
+        shell: bash
+        run: |
+          repositorio="${PREFIXO}-sentido"
+          imagem="${{ steps.conta.outputs.registro }}/${repositorio}:${{ steps.conta.outputs.etiqueta_sentido }}"
+          if ! erro="$(aws ecr describe-repositories --repository-names "$repositorio" 2>&1 > /dev/null)"; then
+            case "$erro" in
+              *RepositoryNotFoundException*)
+                echo "O repositório ${repositorio} ainda não existe: ele nasce no apply desta publicação."
+                echo "imagem=" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              *) echo "$erro"; exit 1 ;;
+            esac
+          fi
+          echo "imagem=${imagem}" >> "$GITHUB_OUTPUT"
+          if aws ecr describe-images --repository-name "$repositorio" --image-ids imageTag="${{ steps.conta.outputs.etiqueta_sentido }}" > /dev/null 2> /dev/null; then
+            echo "A etiqueta ${{ steps.conta.outputs.etiqueta_sentido }} já está no ECR, e a imagem do modelo não é montada outra vez."
+            exit 0
+          fi
+          docker buildx build --platform linux/arm64 --provenance=false --load --tag "$imagem" carga_mapa/sentido
+          docker run --rm --platform linux/arm64 --entrypoint python "$imagem" -c \
+            "import sentido; r = sentido.handler({'op': 'vetores', 'tipo': 'query', 'textos': ['teste da orelhinha']}, None); assert r['ok'], r; print('a imagem calcula o vetor de', r['dimensoes'], 'numeros em', r['ms'], 'ms')"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${{ steps.conta.outputs.registro }}"
+          docker push "$imagem"
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -199,6 +238,10 @@ jobs:
       # O zip da tela do piloto de compras (função carga-mapa-compras-tela). O Terraform o lê no plano.
       - name: zip arm64 da tela do piloto de compras
         run: bash scripts/aws/montar_pacote_lambda.sh tela
+
+      # O zip da entrega do edital de outro órgão ao redator (função carga-mapa-compras-edital-de-fora). O Terraform o lê no plano.
+      - name: zip arm64 da entrega do edital de outro órgão
+        run: bash scripts/aws/montar_pacote_lambda.sh edital
 
       - uses: hashicorp/setup-terraform@v4
         with:
@@ -246,6 +289,7 @@ jobs:
           terraform plan -input=false -lock-timeout=120s -out=plano.tfplan \
             -var "imagem_laco_uri=${{ steps.conta.outputs.imagem_laco }}" \
             -var "imagem_fontes_uri=${{ steps.conta.outputs.imagem_fontes }}" \
+            -var "imagem_sentido_uri=${{ steps.sentido.outputs.imagem }}" \
             -var "email_das_duvidas=${EMAIL_DAS_DUVIDAS}"
           terraform show -json plano.tfplan > plano.json
 
@@ -277,12 +321,14 @@ jobs:
           esac
 
       # A função responde {"ok": true|false, ...} e nunca levanta exceção, então quem para a publicação é a conferência
-      # do campo ok. A resposta não traz senha nem endereço do banco, e vai inteira para o resumo.
+      # do campo ok. A resposta não traz senha nem endereço do banco, e vai inteira para o resumo. A espera da CLI é de 930 s
+      # desde 20/12/2026, 30 s acima do limite de 900 s da função (carga_mapa/terraform/migracao.tf), para a migração longa
+      # (0028 e 0029, índice e tabela sobre a publicacao inteira) responder numa chamada só, sem a CLI desistir antes.
       - name: migração do banco (função na rede privada, com o usuário dono)
         shell: bash
         run: |
           aws lambda invoke --function-name "${PREFIXO}-migracao" --cli-binary-format raw-in-base64-out \
-            --cli-read-timeout 330 --payload '{"op": "migrar"}' resposta_migracao.json \
+            --cli-read-timeout 930 --payload '{"op": "migrar"}' resposta_migracao.json \
             --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json
           python3 - <<'PY'
           import json

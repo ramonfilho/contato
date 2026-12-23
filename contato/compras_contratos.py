@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import config, db, nuvem
+from contato import compras_da_copia, conferencia_da_copia, config, db, nuvem
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
@@ -347,6 +347,102 @@ def contar(con: db.Conexao) -> dict:
                                           "sem_duplicado_com_secretaria", "com_chave_da_compra")}, "copias": int(copias["copias"])}
 
 
+def por_secretaria(con: db.Conexao, usuario_id: int, dono: str | None = None) -> dict:
+    """Só lê (22/12/2026, Decisão 102): quantos contratos o piloto tem de cada secretaria ou fundo, pelo nome original que o contrato traz.
+    Entrada: o usuário em cujo nome a leitura roda (a central enxerga o cadastro inteiro, uma secretaria só o dela) e, se quiser,
+    o slug de uma secretaria em `dono`. Processamento: cada nome distinto de secretaria da visão contrato_do_cliente_sem_duplicado
+    é ligado ao cadastro pelo mesmo caminho da busca (plano_pdf.no_cadastro, nome ou apelido sem acento e sem maiúscula). Saída:
+    por_nome (nome original, quantos contratos, slug do dono ou nulo), por_dono (slug e quantos), sem_dono (contratos cujo nome o
+    cadastro não reconhece), sem_secretaria, total e o_usuario_ve, que é a soma dos donos desse usuário (o total, se for a
+    central). Com `dono`, vem também chaves: fonte, chave e nome original de cada contrato desse dono."""
+    from contato import acesso_do_piloto, plano_pdf
+
+    quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if quem is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        cadastro = [{"slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
+                    for l in v.execute("SELECT slug, nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
+    linhas = con.execute("SELECT secretaria, COUNT(*) AS n FROM contrato_do_cliente_sem_duplicado GROUP BY secretaria").fetchall()
+    por_nome: list[dict] = []
+    por_dono: dict[str, int] = {}
+    sem_dono = sem_secretaria = 0
+    dono_do_nome: dict[str | None, str | None] = {}
+    for l in linhas:
+        nome, n = l["secretaria"], int(l["n"])
+        achada = plano_pdf.no_cadastro(nome, cadastro) if nome else None
+        slug = achada["slug"] if achada else None
+        dono_do_nome[nome] = slug
+        por_nome.append({"secretaria": nome, "contratos": n, "dono": slug})
+        if not nome:
+            sem_secretaria += n
+        elif slug is None:
+            sem_dono += n
+        else:
+            por_dono[slug] = por_dono.get(slug, 0) + n
+    por_nome.sort(key=lambda x: (-x["contratos"], x["secretaria"] or ""))
+    total = sum(x["contratos"] for x in por_nome)
+    saida: dict[str, Any] = {
+        "papel": quem.papel, "secretarias_do_usuario": [c["slug"] for c in cadastro], "por_nome": por_nome,
+        "por_dono": dict(sorted(por_dono.items())), "sem_dono": sem_dono, "sem_secretaria": sem_secretaria, "total": total,
+        "o_usuario_ve": total if quem.papel == "central" else sum(por_dono.get(c["slug"], 0) for c in cadastro)}
+    if dono is not None:
+        nomes = [n for n, s in dono_do_nome.items() if s == dono and n]
+        saida["chaves"] = [[l["fonte"], l["chave_origem"], l["secretaria"]] for l in con.execute(
+            "SELECT fonte, chave_origem, secretaria FROM contrato_do_cliente_sem_duplicado WHERE secretaria = ANY(%s) "
+            "ORDER BY fonte, chave_origem", (nomes,)).fetchall()]
+    return saida
+
+
+def compras_por_secretaria(con: db.Conexao, usuario_id: int, origem: str) -> dict:
+    """Só lê (22/12/2026, Decisão 102, acréscimo): quantas compras da cidade (a `origem` que o chamador diz) o piloto tem de cada secretaria ou fundo, e quantas cada
+    usuário enxerga. Entrada: o usuário em cujo nome a leitura roda e a origem das compras. Processamento: a unidade que a compra traz é ligada ao cadastro
+    pelo mesmo caminho da busca (plano_pdf.no_cadastro), e a compra também fica visível à secretaria cujo item do plano anual está
+    ligado a ela com situação certa (a regra de busca_do_piloto.buscar). Saída: por_unidade (nome original, compras, dono),
+    por_dono (slug e quantas compras trazem a unidade dele), pelo_plano (slug e quantas compras ele vê só pela ligação do plano),
+    sem_dono, total e o_usuario_ve (as compras distintas que a regra de busca mostra a esse usuário, todas se for a central)."""
+    from contato import acesso_do_piloto, plano_pdf
+
+    quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if quem is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        cadastro = [{"id": int(l["id"]), "slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
+                    for l in v.execute("SELECT id, slug, nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
+    ids = [c["id"] for c in cadastro]
+    linhas = con.execute("SELECT unidade, COUNT(*) AS n FROM compra_publicada_do_orgao WHERE origem = %s GROUP BY unidade", (origem,)).fetchall()
+    por_unidade: list[dict] = []
+    por_dono: dict[str, int] = {}
+    sem_dono = 0
+    for l in linhas:
+        achada = plano_pdf.no_cadastro(l["unidade"], cadastro) if l["unidade"] else None
+        slug = achada["slug"] if achada else None
+        por_unidade.append({"unidade": l["unidade"], "compras": int(l["n"]), "dono": slug})
+        if slug is None:
+            sem_dono += int(l["n"])
+        else:
+            por_dono[slug] = por_dono.get(slug, 0) + int(l["n"])
+    por_unidade.sort(key=lambda x: (-x["compras"], x["unidade"] or ""))
+    total = sum(x["compras"] for x in por_unidade)
+    pelo_plano = {r["slug"]: int(r["n"]) for r in con.execute(
+        "SELECT sec.slug, COUNT(DISTINCT c.chave_origem) AS n FROM compra_publicada_do_orgao c "
+        "JOIN ligacao_do_plano_anual l ON l.chave_alvo = c.chave_origem AND l.tipo_alvo = 'compra' AND l.situacao = 'certa' "
+        "JOIN secretaria_do_item_do_plano s ON s.id_pca = l.id_pca AND s.numero_item = l.numero_item "
+        "JOIN secretaria sec ON sec.id = s.secretaria_id WHERE c.origem = %s GROUP BY sec.slug", (origem,)).fetchall()}
+    if quem.papel == "central":
+        ve = total
+    else:
+        ve = int(con.execute(
+            "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c WHERE c.origem = %s AND (c.unidade = ANY(%s::text[]) "
+            "OR c.chave_origem IN (SELECT l.chave_alvo FROM ligacao_do_plano_anual l JOIN secretaria_do_item_do_plano s "
+            "ON s.id_pca = l.id_pca AND s.numero_item = l.numero_item WHERE l.tipo_alvo = 'compra' AND l.situacao = 'certa' "
+            "AND s.secretaria_id = ANY(%s::int[])))",
+            (origem, [u["unidade"] for u in por_unidade if u["dono"] and u["unidade"]], ids)).fetchone()["n"])
+    return {"papel": quem.papel, "secretarias_do_usuario": [c["slug"] for c in cadastro], "por_unidade": por_unidade,
+            "por_dono": dict(sorted(por_dono.items())), "pelo_plano": dict(sorted(pelo_plano.items())), "sem_dono": sem_dono,
+            "total": total, "o_usuario_ve": ve}
+
+
 def _gravar_contrato(con: db.Conexao, fonte: str, chave: str, linha: Mapping[str, Any], agora: str) -> None:
     colunas = ("fonte", "chave_origem", *COLUNAS_DO_CONTRATO, "copiado_em", "atualizado_em")
     atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_DO_CONTRATO, "atualizado_em"))
@@ -367,10 +463,18 @@ def _gravar_copia(con: db.Conexao, fonte: str, chave: str, copia: Mapping[str, A
 
 def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_piloto: Pedir | None = None,
            relogio: Callable[[], float] = time.monotonic, par: tuple[str, str] | None = None) -> dict:
-    """A rotina do relógio diário do piloto (03:00 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
+    """A rotina do relógio diário do piloto (23:50 de Brasília), que roda FORA da rede privada: primeiro pede à captação a
     comparação entre fontes dos contratos do cliente (comparar_antes, com limite de tempo), depois lê o que a captação
     tem e manda para a função do banco do piloto gravar. O resultado traz a chave "comparacao", que diz se ela ficou
-    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração."""
+    completa. O cliente, o par de fontes e os nomes das duas funções vêm da configuração.
+
+    Desde 20/12/2026 (item 0.1.14) a mesma rotina traz também as compras dos órgãos da lista, tiradas da lista que a captação
+    já lê do Brasil inteiro (contato/compras_da_copia.py), na chave "compras" do resultado. As duas partes são independentes: a
+    que falhar não impede a outra de gravar, e a rotina levanta o erro no fim, para a invocação ficar marcada como falha.
+
+    Desde 22/12/2026 (item 0.1.19) cada parte, depois de gravar, pede ao piloto a operação copia.conferir com as chaves que mandou
+    (contato/conferencia_da_copia.py). A chave que não está no piloto vira erro da parte, com até 50 chaves no texto, e o resultado
+    traz as contagens em resultado["conferencia"] (a dos contratos) e em resultado["compras"]["conferencia"] (a das compras)."""
     cfg = config.carregar(instancia)
     funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
     if not funcao:
@@ -382,13 +486,33 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
     if not cnpjs:
         raise CopiaFalhou("o banco do piloto nao tem nenhum orgao incluido em orgao_do_cliente")
     cliente = {**cliente, "cnpjs": cnpjs}
-    comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
-    lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
-    lidos, ligacoes = enxugar(lidos, ligacoes)
-    tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
-    if tamanho > LIMITE_DO_PEDIDO_BYTES:
-        raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
-    return {**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao}
+    resultado: dict[str, Any] = {}
+    erros: list[str] = []
+    try:
+        comparacao = comparar_antes(pedir_a_captacao, cliente, par or par_da_config(cfg), relogio=relogio)
+        lidos, ligacoes = ler_da_captacao(pedir_a_captacao, cliente, relogio=relogio)
+        lidos, ligacoes = enxugar(lidos, ligacoes)
+        tamanho = len(json.dumps({"contratos": lidos, "ligacoes": ligacoes}, ensure_ascii=False).encode("utf-8"))
+        if tamanho > LIMITE_DO_PEDIDO_BYTES:
+            raise CopiaFalhou(f"o que a captacao devolveu ({tamanho} bytes) nao cabe num pedido so a funcao do banco do piloto, e nada foi gravado")
+        resultado.update({**ao_piloto(OP_DE_GRAVACAO, {"contratos": lidos, "ligacoes": ligacoes}), "comparacao": comparacao})
+        if lidos:  # item 0.1.19: todo contrato lido tem de estar no piloto depois da gravação
+            conferencia = ao_piloto(conferencia_da_copia.OP, {"contratos": [[c["fonte"], c["chave_origem"]] for c in lidos]})
+            resultado["conferencia"] = conferencia
+            falta = conferencia_da_copia.faltas(conferencia)
+            if falta:
+                raise CopiaFalhou(falta)
+    except Exception as erro:  # noqa: BLE001 - a das compras ainda roda, e o erro sobe no fim
+        erros.append(f"contratos: {erro}")
+    try:
+        resultado["compras"] = compras_da_copia.copiar(
+            pedir_a_captacao, ao_piloto, cnpjs, cliente["ibge"], desde=(cfg.dados.get("leitor") or {}).get("compras_desde"),
+            cidade=(cfg.dados.get("cliente") or {}).get("nome"), relogio=relogio)
+    except Exception as erro:  # noqa: BLE001 - os contratos já gravaram, e o erro sobe no fim
+        erros.append(f"compras: {erro}")
+    if erros:
+        raise CopiaFalhou(" | ".join(erros))
+    return resultado
 
 
 def _pedir_a(funcao: str) -> Pedir:

@@ -32,6 +32,14 @@
 #    modelo, a da migração, a do banco da venda e a da porta. Cada um liga com 1 erro da função em 1 hora. Com eles
 #    a pasta passa a ter 14 alarmes, 4 acima da faixa gratuita de 10, a US$ 0,10 por alarme por mês.
 #
+# 7- alarme em todo programa agendado (22/12/2026, Decisão 80 do chat do Escritório, registro 1179): a cópia noturna
+#    falhou nas noites de 18 a 21/12 sem avisar ninguém, porque não tinha alarme. Entram no mesmo bloco do item 6 as
+#    quatro funções do piloto de compras que um relógio chama e que não tinham alarme (o catálogo, o leitor de
+#    pagamentos e dos planos, a tela e o banco do piloto), e o leitor lento dos contratos ganha o dele ao lado da função
+#    (leitor_lento.tf). O leitor da noite das 00:30 é um contêiner do cluster da carga, e a regra 1 deste arquivo já
+#    avisa quando ele para com erro. O teste tests/test_alarmes.py falha quando um relógio novo chama uma função sem
+#    alarme. São 22 alarmes com o do modelo da busca por sentido (Decisão 118) e o da seção 7 (Decisão 122), 12 acima da faixa gratuita, cerca de US$ 1,20 por mês.
+#
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
 # clique no link que a AWS manda para o endereço ("AWS Notification - Subscription Confirmation").
@@ -302,11 +310,11 @@ resource "aws_cloudwatch_event_target" "arquivo_atrasado" {
 
 # ---------- 6. as funções que não tinham alarme ----------
 # Entrada: a métrica Errors que a Lambda já publica de graça para cada função (a chamada que termina com exceção ou
-# passa do tempo). O que acontece: um alarme por função liga com 1 erro em 1 hora e volta ao normal na hora seguinte
-# sem erro, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
+# passa do tempo). O que acontece: um alarme por função liga com 1 erro em 5 minutos e volta ao normal uns 15 minutos
+# depois, para o erro seguinte avisar de novo. Saída: e-mail pelo tópico do alerta. O nome começa por var.prefixo
 # porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
 #
-# As quatro funções: a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
+# As funções (quatro até 21/12/2026, e a cópia noturna das compras é a quinta): a do lote do modelo (lote_modelo.tf) e a da migração (migracao.tf) nascem nesta pasta. A do banco
 # da venda (var.funcao_banco, chamada todo dia às 06:50 pelo batimento e por todos os leitores) e a da porta
 # (var.funcao_porta) nascem fora dela, e por isso entram pelo nome.
 
@@ -316,9 +324,27 @@ locals {
     migracao    = { funcao = local.nome_migracao, alarme = "${local.nome_migracao}-com-erro" }
     banco       = { funcao = var.funcao_banco, alarme = "${var.prefixo}-${var.funcao_banco}-com-erro" }
     porta       = { funcao = var.funcao_porta, alarme = "${var.prefixo}-${var.funcao_porta}-com-erro" }
+    # a cópia noturna das compras (21/12/2026): repete uma vez, e a primeira falha já avisa por e-mail
+    compras_copia = { funcao = local.nome_compras_copia, alarme = "${local.nome_compras_copia}-com-erro" }
+    # as funções do piloto de compras que um relógio chama (22/12/2026, item 7 do cabeçalho): o catálogo federal
+    # (sábado e domingo), o leitor de pagamentos e dos planos mensal e anual, e a tela e o banco do piloto, que o
+    # toque de 5 em 5 minutos chama e que respondem às pessoas na tela
+    compras_catalogo = { funcao = local.nome_compras_catalogo, alarme = "${local.nome_compras_catalogo}-com-erro" }
+    compras_leitor   = { funcao = local.nome_compras_leitor, alarme = "${local.nome_compras_leitor}-com-erro" }
+    compras_tela     = { funcao = local.nome_compras_tela, alarme = "${local.nome_compras_tela}-com-erro" }
+    compras_banco    = { funcao = local.nome_compras_banco, alarme = "${local.nome_compras_banco}-com-erro" }
+    # o modelo aberto da busca por sentido (Decisão 118), que o mesmo toque chama
+    compras_sentido = { funcao = local.nome_compras_sentido, alarme = "${local.nome_compras_sentido}-com-erro" }
   }
 }
 
+# A janela é de 5 minutos desde 22/12/2026 (Decisão 95 do chat do Escritório). Com a janela de 1 hora, um erro só
+# deixava o alarme ligado umas 3 horas, porque a métrica Errors só existe na hora em que houve chamada e o CloudWatch
+# continua olhando o último ponto que existe por 3 períodos. Medido em 22/12/2026: o alarme do catálogo voltou a
+# ligar às 15:57 pelo ponto das 13:09 e só voltou ao normal sozinho às 16:11. Nesse tempo, uma falha nova não manda
+# e-mail, porque alarme já ligado não avisa de novo. Com 5 minutos o mesmo erro prende o alarme uns 15 minutos. O preço
+# é o mesmo (alarme de resolução padrão, US$ 0,10 por mês acima da faixa gratuita), e o erro continua sendo visto,
+# porque a soma de 5 minutos conta toda chamada que terminou com erro.
 resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   for_each            = local.funcoes_com_alarme_de_erro
   alarm_name          = each.value.alarme
@@ -326,7 +352,7 @@ resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   statistic           = "Sum"
-  period              = 3600
+  period              = 300
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
@@ -336,4 +362,50 @@ resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   dimensions = {
     FunctionName = each.value.funcao
   }
+}
+
+# ---------- 7. a conexão que não abre no banco do piloto (22/12/2026, Decisão 122 do chat do Escritório) ----------
+# Entrada: o registro (log) da função do banco do piloto (carga-mapa-compras-banco). A função devolve toda falha como
+# resposta, sem terminar com erro, então a métrica Errors do alarme funcao_com_erro não vê a conexão recusada: as 25
+# recusas de 21/12/2026 às 19h ("too many connections for role") não acenderam nada. Cada falha escreve no registro a
+# linha "[compras-banco] <op>: OperationalError: nao deu para abrir <destino sem senha>: <motivo>" (o texto vem de
+# contato/db.py, função abrir). O que acontece: o filtro conta essas linhas numa métrica própria, e o alarme liga com
+# 1 linha em 5 minutos. Nas outras horas o filtro publica 0, porque a função escreve no registro a cada toque de 5 em
+# 5 minutos, e o alarme volta ao normal no período seguinte sem recusa. Saída: e-mail pelo tópico do alerta. O código
+# da função não muda. A tela do piloto lê pelo banco, então a recusa que derruba a tela aparece neste mesmo registro.
+# Custo: a métrica entra na faixa gratuita de 10 métricas próprias (a conta não tinha nenhuma em 22/12/2026), e o
+# alarme custa US$ 0,10 por mês acima da faixa gratuita de alarmes.
+locals {
+  alerta_namespace           = "carga-mapa/alerta"
+  alerta_conexao_recusada    = "compras-banco-conexao-recusada"
+  padrao_da_conexao_recusada = "\"[compras-banco]\" \"OperationalError\" \"nao deu para abrir\""
+}
+
+resource "aws_cloudwatch_log_metric_filter" "compras_banco_conexao_recusada" {
+  name           = "${local.nome_compras_banco}-conexao-recusada"
+  log_group_name = aws_cloudwatch_log_group.compras_banco.name
+  pattern        = local.padrao_da_conexao_recusada
+
+  metric_transformation {
+    name          = local.alerta_conexao_recusada
+    namespace     = local.alerta_namespace
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "compras_banco_conexao_recusada" {
+  alarm_name          = "${local.nome_compras_banco}-conexao-recusada"
+  alarm_description   = "A funcao ${local.nome_compras_banco} nao conseguiu abrir a conexao com o banco do piloto"
+  namespace           = local.alerta_namespace
+  metric_name         = local.alerta_conexao_recusada
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  depends_on = [aws_cloudwatch_log_metric_filter.compras_banco_conexao_recusada]
 }

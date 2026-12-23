@@ -5,7 +5,7 @@
 --
 -- Entrada: decisao_do_tribunal (migração 0027), com as 2.359 decisões do TCE-MG carregadas em 19/12/2026.
 -- O que acontece: o separador de ementas (contato/decisoes_tribunais.py) passou a cortar a ementa no começo do item seguinte.
--- Três das quatro só eram compra por causa da cauda colada (1, 2 e 3). A quarta sai pela leitura de pessoa:
+-- Três das quatro só eram compra por causa da cauda colada (1, 2 e 3). A quarta sai pela leitura de modelo:
 -- 1- Representação 1110009, edição 27590 (Lambari, conciliações bancárias e empenhos): a cauda colada era uma súmula sobre quarteirização.
 -- 2- Denúncia 1092234, edição 27639 (Câmara de Piranga, débito previdenciário e prescrição): a cauda era uma errata com "edital de licitação".
 -- 3- Representação 1107595, edição 28219 (Pains, honorários advocatícios pagos com recursos do Fundef): a cauda era outro item, de inexigibilidade.

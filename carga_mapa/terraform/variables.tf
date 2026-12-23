@@ -27,6 +27,12 @@ variable "laco_ligado" {
   default     = true
 }
 
+variable "modalidades_reserva" {
+  description = "Os códigos de modalidade que a reserva lê pela rota atualizacao e grava na publicacao (Decisão 50, 21/12/2026, e as 13 desde o conserto do mesmo dia, porque sem o leitor próprio de compras do portal só a reserva leva ao piloto a compra atualizada e a das modalidades raras): 8 dispensa, 6 pregão eletrônico, 7 pregão presencial, 4 concorrência eletrônica, 5 concorrência presencial, 9 inexigibilidade, 12 credenciamento, 3 concurso, 1 leilão eletrônico, 2 diálogo competitivo, 10 manifestação de interesse, 11 pré-qualificação e 13 leilão presencial. O evento compra.aberta sai só da dispensa. O laço de 15 minutos continua com var.modalidades_pncp."
+  type        = string
+  default     = "8,6,7,4,5,9,12,3,1,2,10,11,13"
+}
+
 variable "modalidades_pncp" {
   description = "Os códigos de modalidade que o laço lê, separados por vírgula. 8 é dispensa."
   type        = string
@@ -82,6 +88,12 @@ variable "imagem_laco_uri" {
 
 variable "imagem_fontes_uri" {
   description = "O endereço da imagem Docker da varredura (pacote contato, carga_mapa e dbt) no ECR. Vazio na primeira aplicação."
+  type        = string
+  default     = ""
+}
+
+variable "imagem_sentido_uri" {
+  description = "O endereço da imagem Docker do modelo aberto da busca por sentido no ECR (pasta carga_mapa/sentido, Decisão 118). Vazio na primeira aplicação, porque o repositório nasce antes da imagem."
   type        = string
   default     = ""
 }
@@ -191,6 +203,12 @@ variable "teto_tse_horas" {
   description = "O tempo máximo, em horas, do comando do TSE no fluxo mensal. Em 16/11/2026 o TSE das 27 UFs levou uns 6 minutos."
   type        = number
   default     = 1
+}
+
+variable "horarios_reserva_da_noite" {
+  description = "As chamadas da reserva que leem o dia de hoje (payload {\"hoje\": true}), na hora de Brasília: às 16:20, 18:20, 20:20 e 22:20. A última sai 90 minutos antes da cópia das 23:50 e termina em até 15 minutos. Com elas a compra atualizada à tarde chega à publicacao antes da cópia, e o documento é lido às 00:30 da mesma noite."
+  type        = string
+  default     = "cron(20 16,18,20,22 * * ? *)"
 }
 
 variable "horarios_reserva" {
@@ -398,4 +416,10 @@ variable "horas_paradas_leitor_lento_contratos" {
   description = "As horas de Brasília em que o leitor lento não pede nada, no formato inicio-fim (CARGA_LENTO_HORAS_PARADAS). 6-12 cobre o fluxo diário das 06:00, a reserva das 6 às 11 e a conferência de prorrogação das 08:45. Vazio tira a parada."
   type        = string
   default     = "6-12"
+}
+
+variable "toque_compras_ligado" {
+  description = "Liga o toque a cada 5 minutos nas funções da tela e do banco do piloto de compras (compras_toque.tf), que as mantém acordadas."
+  type        = bool
+  default     = true
 }

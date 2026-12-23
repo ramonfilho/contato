@@ -453,7 +453,7 @@ def causa_da_decisao(r: dict, ementa: str) -> dict:
     como = "regra"
     so_na_tese = False
     if not achadas and r["tese"]:
-        # A classe achada so no texto da tese nao vale: numa amostra de 40 decisoes lidas a mao, 9 de 11 desse tipo estavam erradas.
+        # A classe achada so no texto da tese nao vale: numa amostra de 40 decisoes lidas por modelo (Sonnet 5.5), 9 de 11 desse tipo estavam erradas.
         for frase in re.split(r"(?<=\.)\s+", r["tese"]):
             if acha_causa(frase):
                 so_na_tese = True
@@ -660,7 +660,7 @@ def linha_da_decisao(d: dict) -> dict:
 
 
 def aplica_leituras(decisoes: list[dict], leituras: list[dict]) -> tuple[list[dict], int]:
-    """Troca o que a regra achou pelo que uma pessoa leu. A leitura diz o processo, a edicao, o comeco da ementa (para distinguir duas
+    """Troca o que a regra achou pelo que o modelo leu (Sonnet 5.5, em 19 e 20/12/2026). A leitura diz o processo, a edicao, o comeco da ementa (para distinguir duas
     decisoes do mesmo processo na mesma edicao) e os campos novos. O trecho tem de ser copia literal da ementa. Devolve (decisoes, trocadas)."""
     trocadas = 0
     for lei in leituras:
@@ -676,7 +676,7 @@ def aplica_leituras(decisoes: list[dict], leituras: list[dict]) -> tuple[list[di
             if campo in lei:
                 d[campo] = lei[campo]
         d["como_causa"] = "leitura" if d.get("causa_id") else d["como_causa"]
-        d["lida_por_pessoa"] = True
+        d["lida_por_modelo"] = True
         trocadas += 1
     return decisoes, trocadas
 
@@ -746,7 +746,7 @@ def corrida(pasta_txt: str, datas: dict[int, str], leituras: list[dict] | None =
     linhas: list[dict] = []
     fora_de_compra = 0
     for d in decisoes:
-        if d.get("lida_por_pessoa") and d["grupo"] == "fora_de_compra":
+        if d.get("lida_por_modelo") and d["grupo"] == "fora_de_compra":
             fora_de_compra += 1
         elif d["grupo"] == "fora_de_compra":
             fora_de_compra += 1

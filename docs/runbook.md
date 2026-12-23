@@ -338,6 +338,8 @@ roda só a conferência, num comando, de dentro da pasta do repositório:
 python3 scripts/publica.py <número da PR>
 ```
 
+A descrição da PR precisa da linha `Item do checklist: <link do cartão> | <nome exato do item>`, ou `Item do checklist: nenhum`. Sem ela o comando não começa e diz o que falta. Antes da AWS e do merge ele também lê o cartão no quadro (só leitura) e para quando o item não existe com esse nome, mostrando os nomes parecidos do cartão.
+
 Nenhum passo desse comando pede login. O perfil padrão é o `agentes` (o usuário `agentes-captacao`), que lê a chave
 no Keychain do Mac a cada comando e por isso não vence. O login do administrador (o perfil `ramon-admin`) vence em 12
 horas e saiu do programa em 11/12/2026, depois de parar a conferência da PR 76.
@@ -348,6 +350,7 @@ horas e saiu do programa em 11/12/2026, depois de parar a conferência da PR 76.
 | Imagens, `terraform apply` e mudança de banco | o papel `github-publica-captacao`, dentro do GitHub | não |
 | Linhas das tabelas antes e depois (operação `estado` da função `carga-mapa-migracao`, que só lê) | o perfil `agentes` | não |
 | Primeira rodada do leitor depois da publicação (registro `/aws/lambda/carga-mapa-laco-pncp`) | o perfil `agentes` | não |
+| Marca no quadro Gestão Empresarial o item da linha `Item do checklist:` da descrição da PR, depois da prova final (desde 22/12/2026) | o script do quadro, com a chave dele | não |
 
 O programa saiu com 2: nenhum perfil respondeu. Rode `aws sts get-caller-identity --profile agentes`. Se ele falhar,
 o Keychain do Mac está bloqueado ou o item `aws-agentes` sumiu, e `aws login` não resolve. Depois rode de novo com

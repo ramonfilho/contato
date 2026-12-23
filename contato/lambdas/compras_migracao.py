@@ -18,7 +18,8 @@ O que acontece:
           secretarias de contato/dados/cadastro_do_piloto_de_compras.json), a lista de exigências da lei e dos decretos
           (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl), a das decisões dos tribunais
           (contato/dados/exigencias_das_decisoes.jsonl) e o modelo de documento de Contagem
-          (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Rodar de novo não muda nada, fora
+          (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Troca também o rótulo antigo das
+          decisões relidas pelo modelo forte (contato/rotulos_das_decisoes.py), uma vez por decisão. Rodar de novo não muda nada, fora
           a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
 endereço do banco.
@@ -30,7 +31,7 @@ from pathlib import Path
 
 from psycopg import sql
 
-from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento
+from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento, rotulos_das_decisoes
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -82,6 +83,8 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
                 .format(schema, nome))
     con.execute(sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA {} GRANT USAGE, SELECT ON SEQUENCES TO {}")
                 .format(schema, nome))
+    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_dado_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
+        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste() TO {}").format(nome))  # migração 0037: só apaga o que traz o marcador de teste
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))
@@ -147,6 +150,7 @@ def migrar(instancia: str) -> dict:
             con, exigencias_da_compra.carregar_decisoes(), exigencias_da_compra.CAMPOS_DECISAO,
             exigencias_da_compra.NORMAS_DAS_DECISOES)
         modelo = modelo_de_documento.gravar(con, modelo_de_documento.carregar())
+        rotulos = rotulos_das_decisoes.gravar(con, rotulos_das_decisoes.carregar())
         return {
             "versao_antes": antes,
             "versao": db.versao_atual(con),
@@ -159,6 +163,7 @@ def migrar(instancia: str) -> dict:
             "exigencias": exigencias,
             "exigencias_das_decisoes": das_decisoes,
             "modelo_de_documento": modelo,
+            "rotulos_das_decisoes": rotulos,
             "tabelas": db.tabelas(con),
         }
     finally:
@@ -183,7 +188,8 @@ def handler(evento: object, contexto: object = None) -> dict:
         resultado = migrar(instancia)
         print(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
               f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}, "
-              f"exigencias {resultado['exigencias']}, modelo de documento {resultado['modelo_de_documento']}", flush=True)
+              f"exigencias {resultado['exigencias']}, modelo de documento {resultado['modelo_de_documento']}, "
+              f"rotulos das decisoes {resultado['rotulos_das_decisoes']}", flush=True)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)

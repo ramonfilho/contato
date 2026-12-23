@@ -34,7 +34,10 @@ from typing import Any
 
 from contato import db
 
-TIPOS = ("lei", "decreto")
+TIPOS = ("lei", "lei_complementar", "decreto", "decreto_lei")
+# A esfera de cada norma (migração 0040, Decisão 104). A linha que não diz a esfera é da base de hoje: decreto de Contagem e a Lei 14.133.
+ESFERAS = ("municipal", "estadual", "federal")
+ESFERA_PADRAO = {"decreto": "municipal", "lei": "federal", "decreto_lei": "federal"}
 SITUACOES = ("vigente", "substituida", "revogada", "vetada", "a_conferir")
 CAMPOS_DO_ARQUIVO = ("norma", "numero", "ano", "artigo", "texto", "capitulo", "secao", "situacao", "arquivo_origem")
 # As mesmas listas da coluna busca da migração: a consulta passa pelo mesmo translate, e por isso acha o que a coluna guardou.
@@ -43,7 +46,10 @@ SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
 LIMITE_PADRAO = 20
 LIMITE_MAXIMO = 100
 _ARTIGO = re.compile(r"^\s*(?:art(?:igo)?\.?\s*)?(\d+)\s*[º°o]?\s*(?:-\s*([A-Za-z]))?\s*\.?\s*$", re.IGNORECASE)
-_NORMA = re.compile(r"^\s*(lei|decreto)?\s*(?:n[º°o.]*\s*)?(\d[\d.]*)\s*(?:(?:/|,?\s*de\s+)\s*(\d{4}))?\s*$", re.IGNORECASE)
+_NORMA = re.compile(r"^\s*(lei\s+complementar|decreto[-\s]lei|lei|decreto)?\s*(municipal|estadual|federal)?\s*(?:n[º°o.]*\s*)?(\d[\d.]*)"
+                    r"\s*(?:(?:/|,?\s*de\s+)\s*(\d{4}))?\s*$", re.IGNORECASE)
+_TIPO_ESCRITO = {"lei": "lei", "decreto": "decreto", "lei complementar": "lei_complementar", "decreto lei": "decreto_lei"}
+_NOME_DO_TIPO = {"lei": "Lei", "lei_complementar": "Lei Complementar", "decreto": "Decreto", "decreto_lei": "Decreto-Lei"}
 
 
 class ArquivoInvalido(ValueError):
@@ -72,6 +78,7 @@ class ResultadoDaCarga:
     mudadas: int = 0
     iguais: int = 0
     por_situacao: dict[str, int] = field(default_factory=dict)
+    normas_do_catalogo: int = 0      # linhas do catálogo (tabela norma, migração 0041) que nasceram ou mudaram nesta gravação
 
     def __str__(self) -> str:
         situacoes = ", ".join(f"{k} {v}" for k, v in sorted(self.por_situacao.items()))
@@ -174,6 +181,17 @@ DECISOES.update(_par(
     "decreto", 861, 2023, "6", "Decreto 976/2023, art. 2º", "A partir de 15 de setembro de 2023", "A partir dos prazos estabelecidos",
     "A linha começa em 'A partir de 15 de setembro de 2023' e não está no Decreto 976/2023, cujo art. 2º reescreve o art. 6º.",
     "A linha começa em 'A partir dos prazos estabelecidos' e é igual ao art. 6º que o art. 2º do Decreto 976/2023 escreve."))
+DECISOES.update(_par(
+    "decreto", 969, 2023, "16", "Decreto 1.797/2025, art. 1º", "será o Secretário de Tecnologia da Informação",
+    "será nomeado formalmente por Portaria conjunta",
+    "A linha dá o cargo de Encarregado ao Secretário de Tecnologia da Informação e não está no Decreto 1.797/2025, cujo art. 1º reescreve o "
+    "art. 16 do 969/2023.",
+    "A linha manda nomear o Encarregado por Portaria conjunta, com a marca 'Alterado pelo Decreto nº 1797/2025', e é igual ao art. 16 que o "
+    "art. 1º do Decreto 1.797/2025 escreve."))
+for _art in ("17", "19"):
+    DECISOES[("decreto", 969, 2023, _art, 1)] = Decisao(
+        "revogada", "A linha traz a marca '(Revogado pelo Decreto nº 1797/2025)', e o art. 2º do Decreto 1.797/2025 diz 'Ficam revogados os "
+        "arts. 17 e 19 do Decreto nº 969, de 2023'.", "Decreto 1.797/2025, art. 2º", marca="Revogado pelo Decreto nº 1797/2025")
 _1091 = "Decreto 1.091/2023, art. 1º"
 for _art in ("2", "3"):
     DECISOES[("decreto", 861, 2023, _art, 1)] = Decisao(
@@ -212,28 +230,110 @@ REVOGADOS_INTEIROS = {
     844: ("Decreto 861/2023, art. 7º", "O campo Observações do 844/2023 diz 'Revogado pelo Decreto nº 861, de 2023', e o art. 7º do 861/2023 diz 'Fica revogado o Decreto nº 844, de 24 de março de 2023'."),
     1014: (_REVOGA_1014, "O campo Observações do 1.014/2023 diz 'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056/2026 revoga os decretos 1.014 e 1.577."),
     1577: (_REVOGA_1014, "O campo Observações do 1.577/2025 diz 'Revogado pelo Decreto Nº 2.056, de 9 setembro de 2026', e o art. 7º do 2.056/2026 revoga os decretos 1.014 e 1.577."),
+    # Os decretos citados pelos da base e baixados em 22/12/2026 (Decisão 108). A norma que revoga cada um já está na base e foi lida.
+    11172: ("Decreto 527/2022, art. 23", "O campo Observações do 11.172/2003 diz 'Revogado pelo Decreto nº 527/2022', e o art. 23 do 527/2022 diz 'Fica revogado o Decreto nº 11.172, de 8 de maio de 2003'."),
+    1478: ("Decreto 361/2021, art. 5º", "O campo Observações do 1.478/2010 diz 'Revogado pelo Decreto nº 361/2021', e o art. 5º, I, do 361/2021 revoga 'o Decreto nº 1.478, de 23 de novembro de 2010'."),
+    1573: ("Decreto 361/2021, art. 5º", "O campo Observações do 1.573/2011 diz 'Revogado pelo Decreto 361/2021', e o art. 5º, II, do 361/2021 revoga 'o Decreto nº 1.573, de 27 de abril de 2011'."),
+    1160: ("Decreto 1.379/2024, art. 3º", "O campo Observações do 1.160/2019 diz 'Revogado pelo Decreto nº 1379, de 25 de outubro de 2024', e o art. 3º do 1.379/2024 diz 'Revoga-se o Decreto nº 1160, de 08 de agosto de 2019'."),
 }
+
+# As leis municipais de Contagem citadas pelos decretos da base (Decisão 107, 22/12/2026), com esfera municipal. Têm tabela própria porque
+# a tabela DECISOES vale só na esfera de sempre de cada tipo, e a lei sem esfera é a federal. A situação sai da norma que alterou, lida
+# inteira no portal de Contagem.
+_LC_318 = "Lei Complementar 318/2022"
+_CAPITULO_IV_DA_192 = ("A página da Lei Complementar 192/2015 traz o Capítulo IV original (arts. 18 a 25), terminado por '(Revogados pela "
+                       "Lei Complementar nº 318/2022)', e logo depois o Capítulo IV de novo. O art. 1º da Lei Complementar 318/2022 diz 'Fica "
+                       "alterado o Capítulo IV - Do Acesso aos Mercados - da Lei Complementar nº 192, de 9 de janeiro de 2015, alterando os "
+                       "arts. 18 a 25 e incluindo os arts. 25-A e 25-B'.")
+DECISOES_DAS_LEIS_MUNICIPAIS: dict[tuple, Decisao] = {}
+for _artigo, _antiga, _nova in (
+        ("18", "do tratamento diferenciado e simplificado para as", "do tratamento diferenciado e simplificado para os"),
+        ("19", "Para a ampliação da participação das MPE nas licit", "Para a ampliação da participação de microempreende"),
+        ("20", "As microempresas e empresas de pequeno porte, por", "Os microempreendedores individuais, as microempres"),
+        ("21", "será assegurado, como critério de desempate, prefe", "será assegurado, como critério de desempate, a pre"),
+        ("22", "Ocorrendo o empate citado nos §§ 1º e 2º do artigo", "Ocorrendo a situação descrita no art. 21, o proced"),
+        ("23", "Para o cumprimento do disposto no art. 24 desta Le", "A Administração Pública poderá, justificadamente,"),
+        ("25", "Para contribuir para a ampla participação nos proc", "Para contribuir com a ampla participação nos proce")):
+    DECISOES_DAS_LEIS_MUNICIPAIS.update(_par(
+        "lei_complementar", 192, 2015, _artigo, f"{_LC_318}, art. 1º", _antiga, _nova,
+        f"{_CAPITULO_IV_DA_192} Esta é a versão do Capítulo IV original.",
+        f"{_CAPITULO_IV_DA_192} Esta é a versão do Capítulo IV na redação da {_LC_318}."))
+DECISOES_DAS_LEIS_MUNICIPAIS[("lei_complementar", 192, 2015, "24", 1)] = Decisao(
+    "revogada", "O art. 2º da Lei Complementar 318/2022 diz 'Fica revogado o art. 24 da Lei Complementar nº 192, de 2015', e o Capítulo IV "
+    "na redação dela vai do art. 23 ao art. 25.", f"{_LC_318}, art. 2º", marca="Não se aplica o disposto no artigo 23 desta Lei Co")
+
+# Leis municipais revogadas inteiras: o campo situacao do arquivo diz 'revogado', e a norma que revoga foi lida.
+LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS = {
+    ("lei_complementar", 247, 2017): (
+        "Lei Complementar 380/2025, art. 76", "O campo Observações da Lei Complementar 247/2017 diz 'Revogada pela Lei Complementar, nº "
+        "380/2025', e o art. 76, I, da Lei Complementar 380/2025 revoga 'a Lei Complementar nº 247, de 29 de dezembro de 2017'."),
+}
+
+
+# As normas federais de compras guardadas pela página da Câmara (Decisões 106 e 126, 23/12/2026). A norma revogada inteira tem a revogação
+# lida no art. 193 da Lei 14.133 guardada. Nas outras, a nota do próprio artigo na página da Câmara diz quem revogou.
+_ART_193 = "Lei 14.133/2021, art. 193"
+NORMAS_FEDERAIS_REVOGADAS_INTEIRAS = {
+    ("lei", 8666, 1993): (_ART_193, "A página da Câmara diz 'Revogada em 30/12/2023 pela Lei nº 14.133', e o art. 193 da Lei 14.133 revoga "
+                          "os arts. 89 a 108 na publicação dela (inciso I) e a Lei nº 8.666 inteira em 30 de dezembro de 2023 (inciso II, a)."),
+    ("lei", 10520, 2002): (_ART_193, "A página da Câmara diz 'Revogada em 30/12/2023 pela Lei nº 14.133', e o art. 193, II, b, da Lei 14.133 "
+                           "revoga a Lei nº 10.520 em 30 de dezembro de 2023."),
+}
+_PASTA_FEDERAL = "leis_federais/"
+_NOTA_DE_REVOGACAO = re.compile(r"\brevogad[oa]s?\b[^()]*?\bpel[oa]\s+(Lei Complementar|Lei|Decreto|Medida Provisória)\s+n[º°]\s*"
+                                r"([\d.]+),\s*de\s+[^,()]*?(\d{4})", re.IGNORECASE)
+
+
+def _decidir_federal(linha: dict, versoes: int) -> Decisao | None:
+    """A situação do artigo de uma norma federal da Câmara, ou None quando a regra geral resolve."""
+    inteira = NORMAS_FEDERAIS_REVOGADAS_INTEIRAS.get((linha["norma"], linha["numero"], linha["ano"]))
+    if linha["situacao"] != "revogado" or (versoes > 1 and not inteira):
+        return None
+    if inteira:
+        return Decisao("revogada", inteira[1], inteira[0])
+    nota = _NOTA_DE_REVOGACAO.search(linha["texto"])
+    if nota:
+        por = f"{nota.group(1)} {nota.group(2)}/{nota.group(3)}"
+        return Decisao("revogada", f"A nota do artigo na página da Câmara dos Deputados diz que ele foi revogado pela norma {por}.", por)
+    return Decisao("revogada", "A página da Câmara dos Deputados traz '(REVOGADO)' no lugar do artigo, sem dizer a norma que revogou.")
 
 
 def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
     """A situação de uma versão: a decisão da tabela quando o texto bate com a marca, a do arquivo quando o artigo tem uma só versão."""
     chave = (linha["norma"], linha["numero"], linha["ano"], linha["artigo"], ordem)
-    decisao = DECISOES.get(chave)
+    # A tabela de decisões e os revogados inteiros foram feitos lendo a Lei 14.133 e os decretos de Contagem, então só valem na esfera
+    # de sempre de cada tipo. Um decreto estadual de mesmo número e ano não herda a decisão do decreto de Contagem. A lei municipal de
+    # Contagem tem a tabela dela (Decisão 107).
+    esfera = linha.get("esfera", ESFERA_PADRAO.get(linha["norma"]))
+    da_base = esfera == ESFERA_PADRAO.get(linha["norma"])
+    lei_municipal = esfera == "municipal" and linha["norma"] in ("lei", "lei_complementar")
+    tabela = DECISOES if da_base else DECISOES_DAS_LEIS_MUNICIPAIS if lei_municipal else {}
+    decisao = tabela.get(chave)
     if decisao is not None:
         if decisao.marca in linha["texto"] and (not decisao.sem or decisao.sem not in linha["texto"]):
             return decisao
         return Decisao("a_conferir", f"A tabela de decisões esperava '{decisao.marca}' neste texto e o arquivo mudou: conferir no original.",
                        decisao.por_norma)
-    if versoes > 1:
-        return Decisao("a_conferir", f"O arquivo traz {versoes} versões deste artigo e nenhuma decisão cobre a ordem {ordem}: conferir no original.")
     no_arquivo = linha["situacao"]
-    if no_arquivo == "revogado" and linha["norma"] == "decreto" and linha["numero"] in REVOGADOS_INTEIROS:
+    if esfera == "federal" and (linha.get("arquivo_origem") or "").startswith(_PASTA_FEDERAL):
+        federal = _decidir_federal(linha, versoes)
+        if federal is not None:
+            return federal
+    # O decreto revogado inteiro não tem versão em vigor, então todas as versões de todos os artigos dele ficam revogadas, mesmo
+    # quando o artigo aparece repetido no arquivo (o 1.478/2010 traz o art. 2º duas vezes).
+    if no_arquivo == "revogado" and linha["norma"] == "decreto" and da_base and linha["numero"] in REVOGADOS_INTEIROS:
         por, como = REVOGADOS_INTEIROS[linha["numero"]]
         return Decisao("revogada", como, por)
+    if no_arquivo == "revogado" and lei_municipal and (linha["norma"], linha["numero"], linha["ano"]) in LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS:
+        por, como = LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS[(linha["norma"], linha["numero"], linha["ano"])]
+        return Decisao("revogada", como, por)
+    if versoes > 1:
+        return Decisao("a_conferir", f"O arquivo traz {versoes} versões deste artigo e nenhuma decisão cobre a ordem {ordem}: conferir no original.")
     if no_arquivo == "revogado":
         return Decisao("a_conferir", "O arquivo diz 'revogado' e nenhuma norma revogadora foi lida: conferir no original.")
     if no_arquivo == "vetado":
-        return Decisao("vetada", "O texto do artigo no Planalto é '(VETADO)'.")
+        return Decisao("vetada", "O texto do artigo na página da norma é '(VETADO)'." if (linha.get("arquivo_origem") or "").startswith(
+            _PASTA_FEDERAL) else "O texto do artigo no Planalto é '(VETADO)'.")
     if no_arquivo is None:
         return Decisao("vigente", "Uma só versão no arquivo, sem marca de revogação, de veto ou de substituição.")
     return Decisao("a_conferir", f"Situação '{no_arquivo}' no arquivo não é conhecida: conferir no original.")
@@ -246,7 +346,11 @@ def conferir_linha(linha: Any, rotulo: str) -> dict:
     if not isinstance(linha, dict) or not set(CAMPOS_DO_ARQUIVO) <= set(linha):
         raise ArquivoInvalido(f"{rotulo}: faltam campos entre {', '.join(CAMPOS_DO_ARQUIVO)}")
     if linha["norma"] not in TIPOS:
-        raise ArquivoInvalido(f"{rotulo}: norma '{linha['norma']}' não é lei nem decreto")
+        raise ArquivoInvalido(f"{rotulo}: norma '{linha['norma']}' não é lei, lei complementar, decreto-lei nem decreto")
+    esfera = linha.get("esfera") or ESFERA_PADRAO.get(linha["norma"])
+    if esfera not in ESFERAS:
+        raise ArquivoInvalido(f"{rotulo}: esfera '{linha.get('esfera')}' não é municipal, estadual nem federal (a lei complementar "
+                              "tem de dizer a esfera)")
     if not (all(isinstance(linha[c], int) and not isinstance(linha[c], bool) for c in ("numero", "ano")) and linha["numero"] > 0 and linha["ano"] > 0):
         raise ArquivoInvalido(f"{rotulo}: numero e ano têm de ser inteiros")
     if not (isinstance(linha["artigo"], str) and linha["artigo"].strip() and isinstance(linha["texto"], str) and linha["texto"].strip()):
@@ -256,7 +360,7 @@ def conferir_linha(linha: Any, rotulo: str) -> dict:
     for campo in ("capitulo", "secao", "arquivo_origem"):
         if linha[campo] is not None and not isinstance(linha[campo], str):
             raise ArquivoInvalido(f"{rotulo}: {campo} tem de ser texto ou vazio")
-    return {c: linha[c] for c in CAMPOS_DO_ARQUIVO}
+    return {**{c: linha[c] for c in CAMPOS_DO_ARQUIVO}, "esfera": esfera}
 
 
 def ler_arquivo(caminho: str | Path) -> list[dict]:
@@ -281,7 +385,8 @@ def _com_acrescimos(linhas: list[dict]) -> list[dict]:
     saida = list(linhas)
     for extra in ACRESCIMOS:
         chave = (extra["norma"], extra["numero"], extra["ano"], extra["artigo"])
-        posicoes = [i for i, x in enumerate(saida) if (x["norma"], x["numero"], x["ano"], x["artigo"]) == chave]
+        posicoes = [i for i, x in enumerate(saida) if (x["norma"], x["numero"], x["ano"], x["artigo"]) == chave
+                    and x.get("esfera", ESFERA_PADRAO.get(x["norma"])) == ESFERA_PADRAO.get(x["norma"])]
         if posicoes and not any(saida[i]["texto"] == extra["texto"] for i in posicoes):
             saida.insert(posicoes[-1] + 1, dict(extra))
     return saida
@@ -289,12 +394,12 @@ def _com_acrescimos(linhas: list[dict]) -> list[dict]:
 
 def classificar(linhas: list[dict]) -> list[dict]:
     """Põe em cada linha a ordem da versão e a decisão. A ordem é a posição entre as linhas do mesmo artigo, na ordem do arquivo."""
-    linhas = _com_acrescimos(linhas)
-    por_artigo = Counter((x["norma"], x["numero"], x["ano"], x["artigo"]) for x in linhas)
+    linhas = [{**x, "esfera": x.get("esfera") or ESFERA_PADRAO[x["norma"]]} for x in _com_acrescimos(linhas)]
+    por_artigo = Counter((x["esfera"], x["norma"], x["numero"], x["ano"], x["artigo"]) for x in linhas)
     visto: Counter = Counter()
     saida = []
     for x in linhas:
-        chave = (x["norma"], x["numero"], x["ano"], x["artigo"])
+        chave = (x["esfera"], x["norma"], x["numero"], x["ano"], x["artigo"])
         visto[chave] += 1
         decisao = decidir(x, visto[chave], por_artigo[chave])
         saida.append({**x, "ordem": visto[chave], "decisao": decisao})
@@ -302,9 +407,9 @@ def classificar(linhas: list[dict]) -> list[dict]:
 
 
 _UPSERT = (
-    "INSERT INTO norma_artigo (tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, por_norma, "
-    "como_soube, arquivo_origem, carregado_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-    "ON CONFLICT (tipo, numero, ano, artigo, ordem) DO UPDATE SET texto = EXCLUDED.texto, capitulo = EXCLUDED.capitulo, "
+    "INSERT INTO norma_artigo (esfera, tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, "
+    "por_norma, como_soube, arquivo_origem, carregado_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "ON CONFLICT (esfera, tipo, numero, ano, artigo, ordem) DO UPDATE SET texto = EXCLUDED.texto, capitulo = EXCLUDED.capitulo, "
     "secao = EXCLUDED.secao, situacao = EXCLUDED.situacao, situacao_no_arquivo = EXCLUDED.situacao_no_arquivo, "
     "por_norma = EXCLUDED.por_norma, como_soube = EXCLUDED.como_soube, arquivo_origem = EXCLUDED.arquivo_origem, "
     "carregado_em = EXCLUDED.carregado_em "
@@ -313,6 +418,24 @@ _UPSERT = (
     "(EXCLUDED.texto, EXCLUDED.capitulo, EXCLUDED.secao, EXCLUDED.situacao, EXCLUDED.situacao_no_arquivo, EXCLUDED.por_norma, "
     "EXCLUDED.como_soube, EXCLUDED.arquivo_origem) RETURNING (xmax = 0) AS nova"
 )
+# Versões por data (migração 0042, Decisão 104, pacote 3 de 3): a linha como estava antes de o _UPSERT trocá-la vai para a
+# norma_artigo_anterior no mesmo comando. As partes do WITH enxergam o banco de antes do comando, então "antes" é a linha antiga.
+_ANTES = ("SELECT esfera, tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, por_norma, como_soube, "
+          "arquivo_origem, carregado_em FROM norma_artigo WHERE (esfera, tipo, numero, ano, artigo, ordem) = (%s, %s, %s, %s, %s, %s)")
+_GRAVA_VERSAO = (
+    f"WITH antes AS ({_ANTES}), gravada AS ({_UPSERT}), guardada AS ("
+    "INSERT INTO norma_artigo_anterior (esfera, tipo, numero, ano, artigo, ordem, texto, capitulo, secao, situacao, situacao_no_arquivo, "
+    "por_norma, como_soube, arquivo_origem, vista_desde, substituida_em) "
+    "SELECT antes.*, %s FROM antes WHERE EXISTS (SELECT 1 FROM gravada WHERE NOT gravada.nova) RETURNING id) "
+    "SELECT nova FROM gravada"
+)
+
+
+def _gravar_versao(con: db.Conexao, valores: tuple, dia: str) -> bool | None:
+    """Grava uma linha da norma_artigo (os 15 valores do _UPSERT). Devolve None quando nada mudou, True quando a linha nasceu e False
+    quando ela mudou, e nesse caso a linha antiga ficou na norma_artigo_anterior com substituida_em = dia."""
+    linha = con.execute(_GRAVA_VERSAO, (*valores[:6], *valores, dia)).fetchone()
+    return None if linha is None else bool(linha["nova"])
 
 
 def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rotulo: str = "lote") -> ResultadoDaCarga:
@@ -326,16 +449,239 @@ def gravar(con: db.Conexao, linhas: list[dict], hoje: dt.date | None = None, rot
     with db.escrever(con):
         for x in sorted(classificadas, key=lambda y: y["decisao"].situacao == "vigente"):
             d = x["decisao"]
-            cursor = con.execute(_UPSERT, (x["norma"], x["numero"], x["ano"], x["artigo"].strip(), x["ordem"], x["texto"], x["capitulo"],
-                                           x["secao"], d.situacao, x["situacao"], d.por_norma, d.como, x["arquivo_origem"], dia))
-            linha = cursor.fetchone()
-            if linha is None:
+            nova = _gravar_versao(con, (x["esfera"], x["norma"], x["numero"], x["ano"], x["artigo"].strip(), x["ordem"], x["texto"],
+                                        x["capitulo"], x["secao"], d.situacao, x["situacao"], d.por_norma, d.como, x["arquivo_origem"],
+                                        dia), dia)
+            if nova is None:
                 resultado.iguais += 1
-            elif linha["nova"]:
+            elif nova:
                 resultado.novas += 1
             else:
                 resultado.mudadas += 1
+        resultado.normas_do_catalogo = refazer_catalogo(con, {(x["esfera"], x["norma"], x["numero"], x["ano"]) for x in classificadas})
     return resultado
+
+
+# ---------- o catálogo das normas (migração 0041, Decisão 104, pacote 2 de 3) ----------
+# A mesma regra do preenchimento da migração 0041: cada artigo vale pela melhor versão dele, e a norma fica revogada quando nenhum
+# artigo está vigente nem a conferir e pelo menos um está revogado, revogada em parte quando tem artigo revogado e artigo vigente ou a
+# conferir, e vigente nos outros casos.
+
+_POR_ARTIGO = (
+    "SELECT esfera, tipo, numero, ano, artigo, count(*) AS versoes, max(carregado_em) AS mudou_em, "
+    "CASE WHEN bool_or(situacao = 'vigente') THEN 'vigente' WHEN bool_or(situacao = 'a_conferir') THEN 'a_conferir' "
+    "WHEN bool_or(situacao = 'revogada') THEN 'revogada' WHEN bool_or(situacao = 'vetada') THEN 'vetada' ELSE 'substituida' END AS estado, "
+    "max(por_norma) FILTER (WHERE situacao = 'revogada') AS revogada_por "
+    "FROM norma_artigo WHERE (esfera, tipo, numero, ano) IN (SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[])) "
+    "GROUP BY esfera, tipo, numero, ano, artigo"
+)
+_REFAZ_CATALOGO = (
+    "INSERT INTO norma (esfera, tipo, numero, ano, artigos, versoes, situacao, revogada_por, mudou_em) "
+    "SELECT esfera, tipo, numero, ano, count(*), sum(versoes), "
+    "CASE WHEN bool_and(estado IN ('revogada', 'vetada')) AND bool_or(estado = 'revogada') THEN 'revogada' "
+    "WHEN bool_or(estado = 'revogada') THEN 'revogada_em_parte' ELSE 'vigente' END, "
+    "CASE WHEN bool_and(estado IN ('revogada', 'vetada')) AND bool_or(estado = 'revogada') AND count(DISTINCT revogada_por) = 1 "
+    "THEN min(revogada_por) END, max(mudou_em) "
+    f"FROM ({_POR_ARTIGO}) AS por_artigo GROUP BY esfera, tipo, numero, ano "
+    "ON CONFLICT (esfera, tipo, numero, ano) DO UPDATE SET artigos = EXCLUDED.artigos, versoes = EXCLUDED.versoes, "
+    "situacao = EXCLUDED.situacao, revogada_por = EXCLUDED.revogada_por, mudou_em = EXCLUDED.mudou_em "
+    "WHERE (norma.artigos, norma.versoes, norma.situacao, norma.revogada_por, norma.mudou_em) IS DISTINCT FROM "
+    "(EXCLUDED.artigos, EXCLUDED.versoes, EXCLUDED.situacao, EXCLUDED.revogada_por, EXCLUDED.mudou_em) RETURNING id"
+)
+
+
+def refazer_catalogo(con: db.Conexao, normas: set[tuple[str, str, int, int]]) -> int:
+    """Refaz, pelo que está na norma_artigo, a linha do catálogo de cada norma dada (esfera, tipo, numero, ano). Roda dentro da
+    transação de quem chama. Devolve quantas linhas do catálogo nasceram ou mudaram."""
+    if not normas:
+        return 0
+    esferas, tipos, numeros, anos = (list(x) for x in zip(*sorted(normas)))
+    return len(con.execute(_REFAZ_CATALOGO, (esferas, tipos, numeros, anos)).fetchall())
+
+
+def estado_do_catalogo(con: db.Conexao) -> dict:
+    """Quantas normas e artigos o catálogo tem por esfera e situação, a lista das normas com nome, situação, o dia em que mudaram e o
+    dia da última releitura no portal (conferida_em, migração 0042), e as normas citadas e não guardadas que a última varredura achou."""
+    grupos = con.execute("SELECT esfera, situacao, count(*) AS normas, sum(artigos)::int AS artigos FROM norma "
+                         "GROUP BY esfera, situacao ORDER BY esfera, situacao").fetchall()
+    normas = con.execute("SELECT esfera, tipo, numero, ano, artigos, versoes, situacao, revogada_por, mudou_em, conferida_em FROM norma "
+                         "ORDER BY esfera, tipo, ano, numero").fetchall()
+    return {
+        "por_esfera_e_situacao": [dict(x) for x in grupos],
+        "normas": [{"norma": nome_da_norma(x["tipo"], x["numero"], x["ano"], x["esfera"]), **dict(x)} for x in normas],
+        "citadas_nao_guardadas": citadas_nao_guardadas(con),
+    }
+
+
+# ---------- versões por data, releitura e normas citadas (migração 0042, Decisões 104, 105 e 106) ----------
+
+LIMITE_DA_RELEITURA = 500   # o máximo de normas relidas e de normas citadas numa chamada de normas.releitura
+
+
+def nome_da_citada(tipo: str, numero: int, ano: int, esfera: str) -> str:
+    """O nome de uma norma citada: como nome_da_norma, sem o ano quando a citação não diz (ano 0) e sem a esfera quando ela é vazia."""
+    nome = nome_da_norma(tipo, numero, ano or 1, esfera or None)
+    return nome.rsplit("/", 1)[0] if not ano else nome
+
+
+def _chave_da_norma(item: Any, rotulo: str, *, citada: bool) -> tuple[str, str, int, int]:
+    if not isinstance(item, dict):
+        raise BuscaInvalida(f"{rotulo}: cada norma é um objeto com esfera, tipo, numero e ano")
+    esfera, tipo, numero, ano = item.get("esfera"), item.get("tipo"), item.get("numero"), item.get("ano")
+    if esfera not in ESFERAS and not (citada and esfera == ""):
+        raise BuscaInvalida(f"{rotulo}: esfera {esfera!r} fora de {ESFERAS}" + (" ou vazia" if citada else ""))
+    if tipo not in TIPOS:
+        raise BuscaInvalida(f"{rotulo}: tipo {tipo!r} fora de {TIPOS}")
+    if not isinstance(numero, int) or isinstance(numero, bool) or numero < 1:
+        raise BuscaInvalida(f"{rotulo}: numero tem de ser um inteiro positivo")
+    if citada and ano is None:
+        ano = 0
+    if not isinstance(ano, int) or isinstance(ano, bool) or not (ano == 0 and citada or 1800 <= ano <= 2100):
+        raise BuscaInvalida(f"{rotulo}: ano {ano!r} inválido")
+    return esfera, tipo, numero, ano
+
+
+def gravar_releitura(con: db.Conexao, dia: str, relidas: list, citadas: list) -> dict:
+    """O que a varredura mensal achou (Decisões 105 e 106), numa transação só. relidas: as normas cujo texto a varredura leu no portal
+    nesse dia, que ganham conferida_em = dia no catálogo. citadas: as normas citadas nos decretos guardados e fora da base, cada uma com
+    citada_em (quem cita), que entram ou mudam na norma_citada com vista_em = dia. Repetir não muda nada."""
+    if not (isinstance(dia, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", dia)):
+        raise BuscaInvalida("dia tem de ser AAAA-MM-DD")
+    try:
+        dt.date.fromisoformat(dia)
+    except ValueError:
+        raise BuscaInvalida("dia tem de ser AAAA-MM-DD") from None
+    for nome, lista in (("relidas", relidas), ("citadas", citadas)):
+        if not isinstance(lista, list) or len(lista) > LIMITE_DA_RELEITURA:
+            raise BuscaInvalida(f"{nome} tem de ser uma lista de até {LIMITE_DA_RELEITURA} normas")
+    chaves = sorted({_chave_da_norma(x, f"relida {i}", citada=False) for i, x in enumerate(relidas, 1)})
+    linhas_citadas = []
+    for i, x in enumerate(citadas, 1):
+        chave = _chave_da_norma(x, f"citada {i}", citada=True)
+        quem = x.get("citada_em")
+        if not isinstance(quem, list) or not quem or not all(isinstance(q, str) and q.strip() for q in quem):
+            raise BuscaInvalida(f"citada {i}: citada_em tem de ser uma lista de textos")
+        linhas_citadas.append((*chave, " | ".join(q.strip() for q in quem), dia))
+    saida = {"relidas": len(chaves), "conferidas": 0, "fora_do_catalogo": [], "citadas": len(linhas_citadas), "citadas_novas": 0,
+             "citadas_mudadas": 0}
+    with db.escrever(con):
+        if chaves:
+            esferas, tipos, numeros, anos = (list(x) for x in zip(*chaves))
+            achadas = {tuple(dict(x).values()) for x in con.execute(
+                "SELECT esfera, tipo, numero, ano FROM norma WHERE (esfera, tipo, numero, ano) IN "
+                "(SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[]))", (esferas, tipos, numeros, anos)).fetchall()}
+            saida["fora_do_catalogo"] = [nome_da_norma(t, n, a, e) for e, t, n, a in chaves if (e, t, n, a) not in achadas]
+            saida["conferidas"] = len(con.execute(
+                "UPDATE norma SET conferida_em = %s WHERE (esfera, tipo, numero, ano) IN "
+                "(SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[])) AND conferida_em IS DISTINCT FROM %s RETURNING id",
+                (dia, esferas, tipos, numeros, anos, dia)).fetchall())
+        for linha in linhas_citadas:
+            r = con.execute(
+                "INSERT INTO norma_citada (esfera, tipo, numero, ano, citada_em, vista_em) VALUES (%s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (esfera, tipo, numero, ano) DO UPDATE SET citada_em = EXCLUDED.citada_em, vista_em = EXCLUDED.vista_em "
+                "WHERE (norma_citada.citada_em, norma_citada.vista_em) IS DISTINCT FROM (EXCLUDED.citada_em, EXCLUDED.vista_em) "
+                "RETURNING (xmax = 0) AS nova", linha).fetchone()
+            if r is not None:
+                saida["citadas_novas" if r["nova"] else "citadas_mudadas"] += 1
+    return saida
+
+
+def citadas_nao_guardadas(con: db.Conexao, *, esfera: str | None = None, tipo: str | None = None, numero: int | None = None,
+                          ano: int | None = None) -> list[dict]:
+    """As normas citadas e fora da base que a última varredura achou (a de vista_em mais recente), com quem cita. Com os filtros, só
+    as que casam com a norma pedida (a citação sem ano ou sem esfera casa com qualquer ano ou esfera)."""
+    onde = ["vista_em = (SELECT max(vista_em) FROM norma_citada)"]
+    valores: list[Any] = []
+    if numero is not None:
+        onde.append("numero = %s")
+        valores.append(numero)
+    if esfera:
+        onde.append("esfera IN (%s, '')")
+        valores.append(esfera)
+    if tipo:
+        onde.append("tipo = %s")
+        valores.append(tipo)
+    if ano:
+        onde.append("ano IN (%s, 0)")
+        valores.append(ano)
+    linhas = con.execute(f"SELECT esfera, tipo, numero, ano, citada_em, vista_em FROM norma_citada WHERE {' AND '.join(onde)} "
+                         "ORDER BY esfera, tipo, ano, numero", valores).fetchall()
+    return [{"norma": nome_da_citada(x["tipo"], x["numero"], x["ano"], x["esfera"]), "esfera": x["esfera"], "tipo": x["tipo"],
+             "numero": x["numero"], "ano": x["ano"] or None, "citada_em": x["citada_em"].split(" | "), "vista_em": x["vista_em"]}
+            for x in linhas]
+
+
+def anteriores_de(con: db.Conexao, artigos: list[dict]) -> list[dict]:
+    """Os textos anteriores (norma_artigo_anterior) dos artigos achados pela busca, do mais antigo ao mais novo, cada um com o dia em
+    que entrou na base (vista_desde) e o dia em que foi trocado (substituida_em)."""
+    chaves = sorted({(x["esfera"], x["tipo"], x["numero"], x["ano"], x["artigo"]) for x in artigos})
+    if not chaves:
+        return []
+    esferas, tipos, numeros, anos, arts = (list(x) for x in zip(*chaves))
+    linhas = con.execute(
+        "SELECT esfera, tipo, numero, ano, artigo, ordem, situacao, por_norma, texto, vista_desde, substituida_em FROM norma_artigo_anterior "
+        "WHERE (esfera, tipo, numero, ano, artigo) IN (SELECT * FROM unnest(%s::text[], %s::text[], %s::int[], %s::int[], %s::text[])) "
+        "ORDER BY esfera, tipo, ano, numero, artigo, ordem, substituida_em, id", (esferas, tipos, numeros, anos, arts)).fetchall()
+    return [{"norma": nome_da_norma(x["tipo"], x["numero"], x["ano"], x["esfera"]), **dict(x)} for x in linhas]
+
+
+def prova_de_versao(con: db.Conexao, *, norma: str, artigo: str) -> dict:
+    """Prova no banco do ar que a gravação guarda o texto anterior com as datas, sem deixar linha nenhuma (o mesmo jeito de
+    processo_da_compra.prova). Numa transação só, que termina em ROLLBACK em todo caminho: grava a versão vigente do artigo pedido
+    com o texto acrescido de " [prova]" e o dia 2099-01-01, confere a linha nova, o texto anterior com vista_desde e substituida_em,
+    o catálogo e a busca, e depois do ROLLBACK confere que o texto e os anteriores voltaram ao que eram. Devolve cada passo com o
+    esperado, o visto e se bateu."""
+    if con.in_transaction:
+        raise RuntimeError("a prova abre a propria transacao")
+    esfera, tipo, numero, ano = ler_norma_com_esfera(norma)
+    art = ler_artigo(artigo)
+    onde = ("numero = %s AND artigo = %s AND situacao = 'vigente'" + (" AND esfera = %s" if esfera else "") + (" AND tipo = %s" if tipo else "")
+            + (" AND ano = %s" if ano else ""))
+    valores = [numero, art] + [v for v in (esfera, tipo, ano) if v]
+    dia = "2099-01-01"
+    passos: list[dict[str, Any]] = []
+
+    def anotar(passo: str, esperado: Any, visto: Any) -> None:
+        passos.append({"passo": passo, "esperado": esperado, "visto": visto, "certo": esperado == visto})
+
+    def quantos_anteriores(chave: tuple) -> int:
+        return con.execute("SELECT count(*) AS n FROM norma_artigo_anterior WHERE (esfera, tipo, numero, ano, artigo, ordem) = "
+                           "(%s, %s, %s, %s, %s, %s)", chave).fetchone()["n"]
+
+    con.execute("BEGIN")
+    try:
+        con.execute(db.SQL_TRAVA)
+        achadas = con.execute(f"SELECT * FROM norma_artigo WHERE {onde}", valores).fetchall()
+        if len(achadas) != 1:
+            raise BuscaInvalida(f"a prova precisa de um só artigo vigente e achou {len(achadas)}")
+        v = achadas[0]
+        chave = (v["esfera"], v["tipo"], v["numero"], v["ano"], v["artigo"], v["ordem"])
+        antes = quantos_anteriores(chave)
+        texto_novo = v["texto"] + " [prova]"
+        nova = _gravar_versao(con, (*chave, texto_novo, v["capitulo"], v["secao"], v["situacao"], v["situacao_no_arquivo"], v["por_norma"],
+                                    v["como_soube"], v["arquivo_origem"], dia), dia)
+        anotar("a gravação troca a linha que já existia", False, nova)
+        agora = con.execute("SELECT texto, carregado_em FROM norma_artigo WHERE (esfera, tipo, numero, ano, artigo, ordem) = "
+                            "(%s, %s, %s, %s, %s, %s)", chave).fetchone()
+        anotar("a linha vigente tem o texto novo e o dia da gravação", [texto_novo, dia], [agora["texto"], agora["carregado_em"]])
+        guardada = con.execute("SELECT texto, situacao, vista_desde, substituida_em FROM norma_artigo_anterior WHERE "
+                               "(esfera, tipo, numero, ano, artigo, ordem) = (%s, %s, %s, %s, %s, %s) ORDER BY id DESC LIMIT 1",
+                               chave).fetchone()
+        anotar("o texto anterior ficou com as duas datas", [v["texto"], v["situacao"], v["carregado_em"], dia],
+               guardada and [guardada["texto"], guardada["situacao"], guardada["vista_desde"], guardada["substituida_em"]])
+        anotar("o catálogo marca o dia da mudança", 1, refazer_catalogo(con, {chave[:4]}))
+        achados = buscar(con, norma=f"{v['tipo'].replace('_', ' ')} {v['esfera']} {v['numero']}/{v['ano']}", artigo=art,
+                         incluir_antigas=True)
+        anotar("a busca acha o texto anterior", True, any(x["texto"] == v["texto"] and x["substituida_em"] == dia
+                                                          for x in anteriores_de(con, achados)))
+    finally:
+        con.execute("ROLLBACK")
+    depois = con.execute("SELECT texto, carregado_em FROM norma_artigo WHERE (esfera, tipo, numero, ano, artigo, ordem) = "
+                         "(%s, %s, %s, %s, %s, %s)", chave).fetchone()
+    anotar("depois do ROLLBACK o texto e o dia voltaram", [v["texto"], v["carregado_em"]], [depois["texto"], depois["carregado_em"]])
+    anotar("depois do ROLLBACK nenhum texto anterior ficou", antes, quantos_anteriores(chave))
+    return {"norma": nome_da_norma(v["tipo"], v["numero"], v["ano"], v["esfera"]), "artigo": art, "passos": passos,
+            "tudo_certo": all(x["certo"] for x in passos)}
 
 
 def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) -> ResultadoDaCarga:
@@ -345,13 +691,22 @@ def carregar(con: db.Conexao, caminho: str | Path, hoje: dt.date | None = None) 
 
 # ---------- a busca ----------
 
-def ler_norma(texto: str) -> tuple[str | None, int, int | None]:
-    """'lei 14133', 'Lei 14.133/2021', 'decreto nº 855, de 2023' viram (tipo, numero, ano). Tipo e ano são opcionais."""
+def ler_norma_com_esfera(texto: str) -> tuple[str | None, str | None, int, int | None]:
+    """'decreto estadual 48779/2024', 'lei federal 8.666', 'lei complementar municipal 192/2015' viram (esfera, tipo, numero, ano).
+    Esfera, tipo e ano são opcionais: 'decreto 855/2023' acha o decreto de qualquer esfera com esse número e ano."""
     casou = _NORMA.match(texto or "")
     if not casou:
-        raise BuscaInvalida(f"não entendi a norma '{texto}': use por exemplo 'lei 14133', 'decreto 855/2023' ou '855'")
-    numero = int(casou.group(2).replace(".", "") or 0)
-    return (casou.group(1).lower() if casou.group(1) else None, numero, int(casou.group(3)) if casou.group(3) else None)
+        raise BuscaInvalida(f"não entendi a norma '{texto}': use por exemplo 'lei 14133', 'decreto 855/2023', 'decreto estadual "
+                            "48779/2024' ou '855'")
+    tipo = _TIPO_ESCRITO[re.sub(r"[-\s]+", " ", casou.group(1).lower())] if casou.group(1) else None
+    numero = int(casou.group(3).replace(".", "") or 0)
+    return (casou.group(2).lower() if casou.group(2) else None, tipo, numero, int(casou.group(4)) if casou.group(4) else None)
+
+
+def ler_norma(texto: str) -> tuple[str | None, int, int | None]:
+    """'lei 14133', 'Lei 14.133/2021', 'decreto nº 855, de 2023' viram (tipo, numero, ano). Tipo e ano são opcionais."""
+    _, tipo, numero, ano = ler_norma_com_esfera(texto)
+    return tipo, numero, ano
 
 
 def ler_artigo(texto: str) -> str:
@@ -362,11 +717,15 @@ def ler_artigo(texto: str) -> str:
     return casou.group(1) + (f"-{casou.group(2).upper()}" if casou.group(2) else "")
 
 
-def nome_da_norma(tipo: str, numero: int, ano: int) -> str:
-    return f"{'Lei' if tipo == 'lei' else 'Decreto'} {numero:,}/{ano}".replace(",", ".")
+def nome_da_norma(tipo: str, numero: int, ano: int, esfera: str | None = None) -> str:
+    """'Decreto 855/2023' e 'Lei 14.133/2021' como antes da 0040, porque a esfera deles é a de sempre (decreto de Contagem, lei federal).
+    A esfera entra no nome só quando foge dessa, como em 'Decreto Estadual 48.779/2024', e sempre na lei complementar."""
+    mostra = esfera and esfera != ESFERA_PADRAO.get(tipo)
+    rotulo = _NOME_DO_TIPO[tipo] + (f" {esfera.capitalize()}" if mostra else "")
+    return f"{rotulo} {numero:,}/{ano}".replace(",", ".")
 
 
-_COLUNAS = ("tipo", "numero", "ano", "artigo", "ordem", "situacao", "por_norma", "como_soube", "capitulo", "secao", "texto")
+_COLUNAS = ("esfera", "tipo", "numero", "ano", "artigo", "ordem", "situacao", "por_norma", "como_soube", "capitulo", "secao", "texto")
 
 
 def aviso_de(item: dict) -> str:
@@ -386,9 +745,12 @@ def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = No
     onde: list[str] = []
     valores: list[Any] = []
     if norma:
-        tipo, numero, ano = ler_norma(norma)
+        esfera, tipo, numero, ano = ler_norma_com_esfera(norma)
         onde.append("numero = %s")
         valores.append(numero)
+        if esfera:
+            onde.append("esfera = %s")
+            valores.append(esfera)
         if tipo:
             onde.append("tipo = %s")
             valores.append(tipo)
@@ -410,14 +772,16 @@ def buscar(con: db.Conexao, *, norma: str | None = None, artigo: str | None = No
         valores_do_rank.append(palavras)
     if not incluir_antigas:
         onde.append("situacao IN ('vigente', 'a_conferir')")
-    sql = (f"SELECT {', '.join(_COLUNAS)}, {rank} AS pontos FROM norma_artigo WHERE {' AND '.join(onde)} "
-           "ORDER BY pontos DESC, tipo, ano, numero, NULLIF(regexp_replace(artigo, '\\D.*$', ''), '')::int, artigo, ordem LIMIT %s")
+    da_norma = ("(SELECT n.situacao FROM norma n WHERE (n.esfera, n.tipo, n.numero, n.ano) = "
+                "(norma_artigo.esfera, norma_artigo.tipo, norma_artigo.numero, norma_artigo.ano)) AS situacao_da_norma")
+    sql = (f"SELECT {', '.join(_COLUNAS)}, {da_norma}, {rank} AS pontos FROM norma_artigo WHERE {' AND '.join(onde)} "
+           "ORDER BY pontos DESC, esfera, tipo, ano, numero, NULLIF(regexp_replace(artigo, '\\D.*$', ''), '')::int, artigo, ordem LIMIT %s")
     # o rank vem antes do WHERE no SQL e por isso seus valores vêm primeiro
     achados = con.execute(sql, (*valores_do_rank, *valores, limite)).fetchall()
     saida = []
     for linha in achados:
-        item = {c: linha[c] for c in _COLUNAS}
-        item["norma"] = nome_da_norma(item["tipo"], item["numero"], item["ano"])
+        item = {c: linha[c] for c in (*_COLUNAS, "situacao_da_norma")}
+        item["norma"] = nome_da_norma(item["tipo"], item["numero"], item["ano"], item["esfera"])
         item["aviso"] = aviso_de(item) if item["situacao"] == "a_conferir" else None
         saida.append(item)
     return saida

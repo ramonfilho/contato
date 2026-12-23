@@ -9,6 +9,8 @@ O que acontece: esta função não tem rede privada, banco nem segredo. Pede ao 
 orgao_do_cliente) no começo de cada chamada, e na leitura do município grava também as compras de órgão fora da lista e, no
 fim, pede a classificação (inclui sozinha o órgão municipal do Poder Executivo, manda o resto à lista de dúvida). Lê o portal (contato/compras_leitor.py) e grava
 chamando a carga-mapa-compras-banco, a única que abre o banco do piloto. O papel dela só pode chamar essa função.
+Desde 23/12/2026 a rodada diária dos pagamentos que termina pela metade também levanta erro, depois de gravar os meses que leu: é o que
+acende o alarme de erro desta função. A leitura do passado (com "desde") volta incompleta sem erro, porque quem chamou lê a resposta.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
 """
@@ -54,6 +56,11 @@ def handler(evento: object, contexto: object = None) -> dict:
                 print(f"[compras-leitor] a trava nao foi solta ({type(erro).__name__}): vence sozinha", file=sys.stderr, flush=True)
         if not resultado["completo"]:
             print(f"[compras-leitor] {op} ficou pela metade, faltam {len(resultado['pendentes'])}: a proxima chamada continua", file=sys.stderr, flush=True)
+            if op == "pagamentos.ler":
+                motivo = " | ".join(resultado["pendentes"])
+                print(f"[compras-leitor] pagamentos.ler, o que faltou: {motivo}", file=sys.stderr, flush=True)
+                if "desde" not in argumentos:
+                    raise RuntimeError(f"a leitura diaria dos pagamentos ficou pela metade: {motivo}")
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)

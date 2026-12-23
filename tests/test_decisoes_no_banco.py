@@ -152,25 +152,25 @@ def test_operacoes_recusam_lote_ruim_usuario_desconhecido_e_campo_a_mais(con):
             compras_banco.executar(con, "decisoes.buscar", ruim)
 
 
-def test_buscar_so_as_decisoes_com_causa_lida_por_pessoa(con, tmp_path):
+def test_buscar_so_as_decisoes_com_a_causa_dada_por_modelo(con, tmp_path):
     dnb.carregar(con, _arquivo(tmp_path, varias()))
-    lidas = dnb.buscar(con, tribunal="TCU", so_lidas_por_pessoa=True)
+    lidas = dnb.buscar(con, tribunal="TCU", so_rotuladas_por_modelo=True)
     assert [d["numero"] for d in lidas] == ["Acórdão 100/2025-Plenário"] and lidas[0]["como_causa"] == "leitura"
-    assert dnb.buscar(con, tribunal="TCE-MG", so_lidas_por_pessoa=True) == []
+    assert dnb.buscar(con, tribunal="TCE-MG", so_rotuladas_por_modelo=True) == []
     assert len(dnb.buscar(con, tribunal="TCE-MG")) == 3
     assert {d["como_causa"] for d in dnb.buscar(con, tribunal="TCE-MG", limite=10)} == {"regra", ""}
-    assert len(dnb.buscar(con, so_lidas_por_pessoa=True)) == 1
+    assert len(dnb.buscar(con, so_rotuladas_por_modelo=True)) == 1
 
 
-def test_operacao_buscar_aceita_so_lidas_por_pessoa_e_recusa_valor_que_nao_e_booleano(con):
+def test_operacao_buscar_aceita_so_rotuladas_por_modelo_e_recusa_valor_que_nao_e_booleano(con):
     uid = _usuario(con)
     compras_banco.executar(con, "decisoes.gravar", {"linhas": varias()})
-    achadas = compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "so_lidas_por_pessoa": True})["decisoes"]
+    achadas = compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "so_rotuladas_por_modelo": True})["decisoes"]
     assert [d["tribunal"] for d in achadas] == ["TCU"] and achadas[0]["como_causa"] == "leitura"
     sem = compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "tribunal": "TCE-MG"})["decisoes"]
     assert any(d["como_causa"] == "regra" for d in sem)
     with pytest.raises(compras_banco.EventoInvalido):
-        compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "causa": "x", "so_lidas_por_pessoa": "sim"})
+        compras_banco.executar(con, "decisoes.buscar", {"usuario_id": uid, "causa": "x", "so_rotuladas_por_modelo": "sim"})
 
 
 def test_estado_conta_por_tribunal_grupo_origem_e_contagem(con):
@@ -182,9 +182,9 @@ def test_estado_conta_por_tribunal_grupo_origem_e_contagem(con):
     assert e["total"] == 4 and e["ultima_gravacao"] == db.agora_iso()[:10]
     mg, tcu = e["por_tribunal"]["TCE-MG"], e["por_tribunal"]["TCU"]
     assert mg["total"] == 3 and mg["por_grupo"] == {"com_causa": 2, "sem_causa_escrita": 1}
-    assert (mg["com_causa_lida_por_pessoa"], mg["com_causa_por_regra"]) == (0, 2)
+    assert (mg["com_causa_por_modelo"], mg["com_causa_por_regra"]) == (0, 2)
     assert mg["de_contagem"] == {"total": 2, "por_grupo": {"com_causa": 1, "sem_causa_escrita": 1}}
-    assert tcu["total"] == 1 and (tcu["com_causa_lida_por_pessoa"], tcu["com_causa_por_regra"]) == (1, 0) and tcu["de_contagem"]["total"] == 0
+    assert tcu["total"] == 1 and (tcu["com_causa_por_modelo"], tcu["com_causa_por_regra"]) == (1, 0) and tcu["de_contagem"]["total"] == 0
     antes = _contar(con)
     assert compras_banco.executar(con, "decisoes.estado", {"usuario_id": uid}) == e and _contar(con) == antes
 
@@ -197,3 +197,37 @@ def test_estado_recusa_usuario_fora_do_cadastro_e_argumento_a_mais(con):
     for ruim in ({}, {"usuario_id": uid, "limite": 1}, {"usuario_id": "1"}, {"usuario_id": 0}):
         with pytest.raises((compras_banco.EventoInvalido, acesso.AcessoNegado)):
             compras_banco.executar(con, "decisoes.estado", ruim)
+
+
+def test_chaves_devolve_so_o_que_a_atualizacao_da_noite_precisa(con):
+    """decisoes.chaves (22/12/2026): só leitura, sem argumento, com a chave, a data, a decisão e o resultado de cada linha."""
+    assert "decisoes.chaves" in compras_banco.OPERACOES
+    assert compras_banco.executar(con, "decisoes.chaves", {}) == {"decisoes": []}
+    compras_banco.executar(con, "decisoes.gravar", {"linhas": varias()})
+    antes = _contar(con)
+    r = compras_banco.executar(con, "decisoes.chaves", {})["decisoes"]
+    assert len(r) == 4 and all(set(x) == {"tribunal", "numero", "chave", "data", "decisao", "resultado"} for x in r)
+    assert ("TCU", "Acórdão 100/2025-Plenário", "info-123-2") in {(x["tribunal"], x["numero"], x["chave"]) for x in r}
+    assert _contar(con) == antes
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "decisoes.chaves", {"limite": 1})
+
+
+def test_causa_do_modelo_e_linha_aguardando_classificacao_entram(con):
+    """A migração 0039 aceita como_causa "modelo", e a linha aguardando classificação entra como a_ler, sem causa."""
+    modelo = linha(numero="Denúncia 1300000", chave="29000", como_causa="modelo")
+    espera = linha(numero="Denúncia 1300001", chave="29001", grupo="a_ler", resultado="aguardando classificação (procedente)", causa="",
+                   causa_id="", causas=[], documento="", artigo="", trecho="", como_causa="")
+    r = compras_banco.executar(con, "decisoes.gravar", {"linhas": [modelo, espera]})
+    assert r["novas"] == 2 and r["por_grupo"] == {"com_causa": 1, "a_ler": 1}
+    achadas = {x["numero"]: x for x in con.execute("SELECT numero, grupo, como_causa, resultado FROM decisao_do_tribunal").fetchall()}
+    assert achadas["Denúncia 1300000"]["como_causa"] == "modelo"
+    assert achadas["Denúncia 1300001"]["grupo"] == "a_ler" and achadas["Denúncia 1300001"]["resultado"].startswith("aguardando classificação")
+    discorda = linha(numero="Denúncia 1300002", chave="29002", grupo="a_ler", resultado="sem classe: os dois modelos discordam (procedente)",
+                     causa="", causa_id="", causas=[], documento="", artigo="", trecho="", como_causa="")
+    compras_banco.executar(con, "decisoes.gravar", {"linhas": [discorda]})
+    mg = dnb.estado(con)["por_tribunal"]["TCE-MG"]
+    assert (mg["com_causa_por_modelo"], mg["sem_classe"], mg["aguardando"]) == (1, 1, 1)
+    assert [x["numero"] for x in dnb.buscar(con, so_rotuladas_por_modelo=True)] == ["Denúncia 1300000"]
+    with pytest.raises(Exception):
+        con.execute("UPDATE decisao_do_tribunal SET como_causa = 'chute' WHERE numero = 'Denúncia 1300000'")

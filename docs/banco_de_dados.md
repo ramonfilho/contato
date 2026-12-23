@@ -433,6 +433,8 @@ As compras do PNCP lidas de 16/11 a 10/12/2026 ficam aqui, com a etapa `compra`.
 | `aditivos` | INTEGER | Quantos termos a fonte listou para o contrato (aditivo, apostilamento e rescisão) | `1` | número inteiro de zero para cima, ou vazio no contrato nunca relido |
 | `rescindido` | INTEGER | Se a fonte lista um termo de rescisão do contrato | `0` | `0` (não) ou `1` (sim), ou vazio no contrato nunca relido |
 | `rescindido_em` | TEXT | A data da rescisão do contrato, escrita pela ligação dos termos (`termo_do_contrato`) | `2026-09-15` | data, ou vazio no contrato sem termo de rescisão com data |
+| `numero_da_compra` | TEXT | O número da compra no órgão, como o portal escreve (migração 0030, 20/12/2026). O piloto de compras usa na busca por número | `90015/2026` | texto, ou vazio na linha que não é compra ou lida antes da migração |
+| `atualizada_no_portal_em` | TEXT | A hora da última atualização da compra no portal (migração 0030). O piloto de compras usa para reler os documentos só da compra que mudou | `2026-12-09T09:10:00-03:00` | data e hora, ou vazio na linha que não é compra ou lida antes da migração |
 | `ano_do_exercicio` | INTEGER | O ano do exercício em que a fonte entregou o contrato (migração 0025). Só a fonte que entrega por ano preenche | `2026` | ano entre 2000 e 2100, ou vazio na fonte que não traz |
 | `chave_do_orgao_na_fonte` | TEXT | A chave que a fonte dá ao órgão no cadastro dela (migração 0025). No arquivo do Tribunal de Contas de Minas é o `numero_sequencial_do_orgao` | `4321` | texto não vazio, ou vazio na fonte que não traz |
 | `natureza_do_objeto` | TEXT | A natureza do objeto nas palavras da fonte (migração 0025) | `2 - COMPRAS E SERVIÇOS` | texto, ou vazio na fonte que não traz |
@@ -710,6 +712,33 @@ SELECT t.tipo, t.chave_origem, t.ano_do_arquivo, t.novo_fim_da_vigencia, t.resci
   FROM termo_do_contrato t
   LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato
  WHERE t.fonte = 'tce_mg' AND t.chave_origem_do_contrato = '4026477';
+```
+
+### `palavras_da_publicacao`
+
+**O que guarda:** as palavras do objeto de cada publicação, já normalizadas, para a busca de compra e contrato parecidos (`contato/compra_parecida_na_captacao.py`, operação `compras_parecidas.buscar` da Lambda banco) achar as candidatas sem refazer a normalização do objeto e sem ler a linha larga da `publicacao`. Nasceu na migração 0029, em 20/12/2026, com o critério do Ramon do mesmo dia: "uma busca deve levar até 2 segundos. Preferencialmente menos de 1 segundo." Nas 3,4 milhões de linhas de teste, os 9 casos do gabarito da busca de fora levaram de 26 a 352 ms com ela, contra 53 a 3.014 ms lendo a `publicacao` pelo índice da 0028.
+
+- **Chave:** `fonte` e `chave_origem` (PK), as mesmas da `publicacao`. Uma linha por publicação.
+- **Só a linha que a busca pode devolver tem vetor:** a publicação não cancelada de município (`esfera` M), federal (F) ou do Tribunal de Contas de Minas leva `data` e `vetor`. As outras ficam só com a chave, para o gatilho e o preenchimento da migração nunca brigarem pela mesma linha.
+- **Gravada na ordem da data:** o preenchimento da migração grava da data mais antiga para a mais nova, e a publicação nova entra no fim. A busca lê as candidatas da mais nova para a mais velha, e com as datas vizinhas lado a lado no disco essa leitura anda em sequência.
+- **O sinal de pronta:** o comentário da tabela. A migração grava `preenchida e conferida pela migração 0029` depois de conferir que toda linha da `publicacao` tem a sua linha aqui, e o texto final (`PALAVRAS_PRONTAS`) depois dos dois índices. Com outro comentário, ou sem a tabela, a busca lê a `publicacao` pelo índice da 0028, com o mesmo resultado, e devolve `palavras_guardadas` falso.
+- **Escreve:** só os três gatilhos da `publicacao` (inserir e apagar, mudar o objeto, a data, o cancelamento, a esfera ou a chave, e esvaziar), com os direitos do dono do banco. O reenvio sem mudança não chama o gatilho. Ninguém grava aqui direto. **Lê:** a busca de compra parecida, com o usuário restrito (`carga_mapa/permissoes.py`, lista `LEITURA`).
+- **Índices:** o GIN do `vetor` e o da `data` (decrescente, com a `chave_origem`), os dois só nas linhas com vetor.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte da publicação, como na `publicacao` | `pncp` | obrigatório |
+| `chave_origem` | TEXT | A chave da publicação dentro da fonte, como na `publicacao` | `18715508000131-1-000052/2026` | obrigatório |
+| `data` | TEXT | A data da busca: a da publicação, ou a da assinatura quando não há publicação | `2026-06-01T10:00:00-03:00` | data, ou nulo na linha que a busca não devolve |
+| `vetor` | TSVECTOR | As palavras do objeto no radical do dicionário português, sem as posições: `strip(to_tsvector('portuguese', normaliza_busca(objeto)))` | `'limpez' 'piscin'` | vetor, ou nulo na linha que a busca não devolve |
+
+```sql
+-- As publicações mais novas que têm limpeza e piscina no objeto, pela tabela das palavras, com o objeto ao lado.
+SELECT p.fonte, p.chave_origem, s.data, p.objeto
+  FROM palavras_da_publicacao s
+  JOIN publicacao p ON p.fonte = s.fonte AND p.chave_origem = s.chave_origem
+ WHERE s.vetor @@ to_tsquery('portuguese', 'limpeza & piscina')
+ ORDER BY s.data DESC LIMIT 20;
 ```
 
 ## 4. As visões

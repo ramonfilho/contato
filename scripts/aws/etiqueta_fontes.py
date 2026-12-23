@@ -13,7 +13,10 @@ de novo, com emulação de arm64, e levava uns 6 minutos a mais. Com a etiqueta 
 mexe em nenhum desses arquivos acha a etiqueta no ECR, não monta nada, e a definição de tarefa continua na mesma
 imagem. A publicação que mexe em algum deles ganha etiqueta nova e monta a imagem.
 
-Uso:  python3 scripts/aws/etiqueta_fontes.py [pasta do repositório]
+Desde 22/12/2026 (Decisão 118) o mesmo cálculo dá a etiqueta da imagem do modelo de sentido (carga-mapa-sentido), com
+--sentido: ela só depende da pasta carga_mapa/sentido, que não entra na conta da imagem das fontes.
+
+Uso:  python3 scripts/aws/etiqueta_fontes.py [--sentido] [pasta do repositório]
 """
 import hashlib
 import subprocess
@@ -23,6 +26,7 @@ from pathlib import Path
 # O (glob) faz o asterisco parar na barra: só os programas soltos na pasta carga_mapa, sem a pasta terraform.
 ENTRADAS = ("carga_mapa/Dockerfile", ":(glob)carga_mapa/*.py", "carga_mapa/dbt", "contato", "instancias",
             "scripts/aws/requisitos_lambda.txt")
+ENTRADAS_SENTIDO = ("carga_mapa/sentido",)
 PREFIXO = "entradas-"
 
 
@@ -38,21 +42,25 @@ def arquivos(raiz):
     return sorted(linha for linha in _git(raiz, "ls-files", "--", *ENTRADAS).splitlines() if linha)
 
 
-def etiqueta(raiz):
+def etiqueta(raiz, entradas=ENTRADAS):
     """A etiqueta da imagem para o conteúdo versionado de agora. Sem nenhum arquivo, levanta erro."""
-    lista = _git(raiz, "ls-files", "-s", "--", *ENTRADAS)
+    lista = _git(raiz, "ls-files", "-s", "--", *entradas)
     if not lista.strip():
-        raise RuntimeError("nenhum arquivo versionado nos caminhos de que a imagem das fontes depende")
+        raise RuntimeError("nenhum arquivo versionado nos caminhos de que a imagem depende")
     linhas = sorted(linha for linha in lista.splitlines() if linha)
     resumo = hashlib.sha256("\n".join(linhas).encode("utf-8")).hexdigest()
     return PREFIXO + resumo[:16]
 
 
 def main(argv=None):
-    argumentos = sys.argv[1:] if argv is None else argv
+    argumentos = list(sys.argv[1:] if argv is None else argv)
+    entradas = ENTRADAS
+    if "--sentido" in argumentos:
+        argumentos.remove("--sentido")
+        entradas = ENTRADAS_SENTIDO
     raiz = Path(argumentos[0]) if argumentos else Path(__file__).resolve().parent.parent.parent
     try:
-        print(etiqueta(raiz))
+        print(etiqueta(raiz, entradas))
     except RuntimeError as erro:
         print(str(erro), file=sys.stderr)
         return 1

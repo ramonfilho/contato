@@ -301,9 +301,14 @@ def test_o_relogio_chama_so_a_copia_noturna_e_os_leitores_com_papel_proprio():
     relogio = FUNCOES_TF.split('resource "aws_iam_role_policy" "compras_relogio"')[1].split('resource "aws_scheduler_schedule"')[0]
     assert "aws_lambda_function.compras_copia.arn" in relogio and "aws_lambda_function.compras_leitor.arn" in relogio
     assert "aws_lambda_function.compras_catalogo.arn" in relogio  # a recarga semanal do catálogo federal (19/12/2026)
-    assert relogio.count(".arn") == 3 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
+    # o toque de 5 em 5 minutos (compras_toque.tf, 20/12/2026) chama a tela e o banco com o mesmo papel, e só essas duas ganharam lugar na lista
+    assert "aws_lambda_function.compras_tela.arn" in relogio and "aws_lambda_function.compras_banco.arn" in relogio
+    assert set(re.findall(r"aws_lambda_function\.(\w+)\.arn", relogio)) == {"compras_copia", "compras_leitor", "compras_catalogo", "compras_tela", "compras_banco",
+                                                                           "compras_sentido"}  # o modelo da busca por sentido (22/12/2026, Decisão 118)
+    assert relogio.count(".arn") == 6 and 'name = "chama-a-funcao-do-banco-do-piloto"' in relogio and "lambda:InvokeFunction" in relogio
+    assert "lambda:InvokeFunction" in relogio and relogio.count("Action") == 1  # nenhuma outra ação entra nessa política
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
-    assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(0 3 * * ? *)' in FUNCOES_TF
+    assert "aws_lambda_function.compras_copia.arn" in agenda and 'cron(50 23 * * ? *)' in FUNCOES_TF
     assert 'schedule_expression_timezone = "America/Sao_Paulo"' in agenda
     assert "maximum_retry_attempts = 0" in agenda
 
@@ -347,7 +352,8 @@ def test_a_funcao_da_copia_fica_fora_da_rede_privada_e_sem_segredo():
 
 def test_o_papel_da_copia_so_chama_a_captacao_e_o_banco_do_piloto():
     politica = COPIA_TF.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
-    assert politica.count('"lambda:InvokeFunction"') == 2
+    assert politica.count('"lambda:InvokeFunction"') == 3  # a terceira é o modelo da busca por sentido (22/12/2026, Decisão 118)
+    assert "[local.arn_compras_sentido]" in politica
     assert "function:${local.nome_compras_banco}" in politica and "function:${statement.value}" in politica
     assert "lambda:*" not in politica and '"*"' not in politica.replace('"ec2:', "")
     assert "permissions_boundary = local.teto_dos_servicos" in COPIA_TF
@@ -379,7 +385,7 @@ def test_a_prova_da_copia_so_le_configuracao_e_nao_chama_a_funcao():
 
 
 def test_o_relogio_das_3_horas_chama_a_copia():
-    assert 'default     = "cron(0 3 * * ? *)"' in FUNCOES_TF
+    assert 'default     = "cron(50 23 * * ? *)"' in FUNCOES_TF
     agenda = FUNCOES_TF.split('resource "aws_scheduler_schedule" "compras_rotinas"')[1]
     assert "aws_lambda_function.compras_copia.arn" in agenda
 
@@ -399,11 +405,11 @@ def test_a_migracao_grava_o_cadastro_do_piloto_e_nenhum_usuario(piloto):
     dono, _ = piloto
     resposta = compras_migracao.handler({"op": "migrar"})
     assert resposta["ok"] is True, resposta
-    assert resposta["resultado"]["cadastro"] == {"prefeitura": "contagem", "sistemas": 4, "secretarias": 29}
+    assert resposta["resultado"]["cadastro"] == {"prefeitura": "contagem", "sistemas": 4, "secretarias": 31}
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     try:
         assert [l["slug"] for l in con.execute("SELECT slug FROM prefeitura").fetchall()] == ["contagem"]
-        assert len(secretaria_do_plano.cadastro_da_prefeitura(con, "contagem")) == 29
+        assert len(secretaria_do_plano.cadastro_da_prefeitura(con, "contagem")) == 31
         assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 0
     finally:
         con.close()
@@ -421,7 +427,7 @@ def test_a_segunda_migracao_deixa_o_cadastro_igual(piloto):
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     try:
         assert _foto_do_cadastro(con) == antes
-        assert len(antes["secretaria"]) == 29
+        assert len(antes["secretaria"]) == 31
     finally:
         con.close()
 

@@ -238,3 +238,37 @@ resource "aws_iam_user_policy_attachment" "agentes_envio_de_fonte_fechada" {
   user       = var.usuario_agentes
   policy_arn = aws_iam_policy.agentes_envio_de_fonte_fechada.arn
 }
+
+# A prova de disparo dos alarmes (Decisão 94 do Ramon, 22/12/2026, perto das 15:45: "Decisão 94: sim", à pergunta "dou
+# aos agentes a permissão de forçar um alarme para o estado de disparo, só em teste, para provar que o e-mail chega?").
+# Entrada: o prefixo dos alarmes do projeto (carga-mapa). Saída: uma política gerenciada, anexada ao usuário dos
+# agentes, com uma ação só, cloudwatch:SetAlarmState, e só nos alarmes cujo nome começa pelo prefixo.
+#
+# O que a ação faz: põe um alarme em ALARM ou OK na hora, sem mudar a métrica, a regra nem a função. O alarme em ALARM
+# manda o e-mail pelo tópico carga-mapa-alerta como num erro de verdade, e na avaliação seguinte o CloudWatch o devolve
+# ao estado que a métrica mostra. Por que existe: em 22/12/2026 três dos cinco alarmes novos (a tela e o banco do piloto
+# e o leitor lento dos contratos) não tinham como disparar sem efeito no sistema, e nenhum agente tinha esta ação.
+#
+# Por que é política gerenciada: a soma das políticas em linha do usuário tem teto de 2.048 caracteres na AWS, e a
+# agentes-leitura-da-carga já ocupa quase tudo (comentário da agentes-modelo-de-linguagem, acima).
+resource "aws_iam_policy" "agentes_prova_de_alarme" {
+  name        = "agentes-prova-de-alarme"
+  description = "O perfil agentes forca o estado de um alarme do projeto, so para provar que o e-mail de alerta chega."
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Pôr em ALARM e voltar para OK, só nos alarmes do projeto.
+        Sid      = "ForcaOEstadoDoAlarmeEmTeste", Effect = "Allow",
+        Action   = ["cloudwatch:SetAlarmState"],
+        Resource = "arn:aws:cloudwatch:${local.rc}:alarm:${var.prefixo}-*"
+      },
+    ]
+  })
+}
+
+resource "aws_iam_user_policy_attachment" "agentes_prova_de_alarme" {
+  user       = var.usuario_agentes
+  policy_arn = aws_iam_policy.agentes_prova_de_alarme.arn
+}

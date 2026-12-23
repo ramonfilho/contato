@@ -134,3 +134,50 @@ def test_edicoes_dos_registros_filtra_por_secao(tmp_path):
         {"termo": "t", "data": "02/12/2026", "edicao": 2, "secao": "Secretaria da 1ª Câmara"},
         {"_fim_da_pagina": 1}]), encoding="utf-8")
     assert doc.edicoes_dos_registros([str(arq)], ("Coordenadoria de Registro",)) == {1: "01/12/2026"}
+
+
+class RespostaComCabecalho(Resposta):
+    def __init__(self, corpo: bytes, status: int = 200, cabecalhos: dict | None = None):
+        super().__init__(corpo)
+        self.status, self.headers = status, cabecalhos or {}
+
+    def getcode(self):
+        return self.status
+
+
+def test_sonda_grava_codigo_bytes_titulo_e_borda_de_cada_endereco_sem_levantar():
+    import email.message
+
+    def cab(**kw):
+        m = email.message.Message()
+        for k, v in kw.items():
+            m[k.replace("_", "-")] = v
+        return m
+
+    pedidos, pausas = [], []
+
+    def abre(req, timeout=0):
+        pedidos.append((req.full_url, req.get_header("User-agent"), timeout))
+        if "etce" in req.full_url:
+            return RespostaComCabecalho(b"<html><head><title> e-TCE \n Acompanhamento </title></head></html>")
+        if "dadosabertos" in req.full_url:
+            raise urllib.error.URLError("tempo esgotado")
+        if "tcjuris" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", cab(x_volterra_location="sp4-sao"), io.BytesIO(b"<title>Recusado</title>"))
+        raise ValueError("qualquer outra falha")
+
+    r = doc.sonda_enderecos(doc.ENDERECOS_OFICIAIS[:4], abre=abre, dorme=pausas.append)
+    assert [x["nome"] for x in r] == ["etce", "dadosabertos", "tcjuris", "www"]
+    assert r[0] == {"nome": "etce", "url": "https://etce.tce.mg.gov.br/", "codigo": 200, "bytes": 65, "titulo": "e-TCE Acompanhamento",
+                    "borda_f5": False, "erro": ""}
+    assert r[1]["codigo"] == 0 and r[1]["erro"].startswith("URLError")
+    assert r[2]["codigo"] == 403 and r[2]["borda_f5"] is True and r[2]["titulo"] == "Recusado" and r[2]["erro"] == ""
+    assert r[3]["codigo"] == 0 and r[3]["erro"] == "ValueError: qualquer outra falha"
+    assert all(u.startswith("https://") and ua == doc.CLIENTE and t == 20 for u, ua, t in pedidos)   # TLS e o cliente do diário
+    assert pausas == [doc.PAUSA] * 3   # 3 s entre um endereço e o seguinte, nada antes do primeiro
+
+
+def test_os_enderecos_oficiais_sao_do_tce_mg_e_todos_em_https():
+    assert [n for n, _ in doc.ENDERECOS_OFICIAIS] == ["etce", "dadosabertos", "tcjuris", "www", "mapjuris", "pauta do dia",
+                                                      "ficha do processo", "tcnotas, PDF do acordao"]
+    assert all(u.startswith("https://") and u.split("/")[2].endswith(".tce.mg.gov.br") for _, u in doc.ENDERECOS_OFICIAIS)

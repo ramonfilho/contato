@@ -8,6 +8,7 @@ import base64
 import datetime as dt
 import html
 import json
+import re
 import urllib.error
 from pathlib import Path
 
@@ -23,12 +24,18 @@ HOJE = dt.date(2026, 12, 18)
 PMMG = "16695025000197"
 
 
+def csv_do(texto: str, mes: str) -> str:
+    """O CSV gravado, com a data da liberação no mês pedido, como o portal de verdade devolve."""
+    return re.sub(r'"(\d{2})/01/2025"(?=\r?$)', rf'"\g<1>/{mes}"', texto, flags=re.M)
+
+
 class Livewire:
     """O portal de mentira: abre a página, aceita 'pesquisar' e entrega o CSV em 'exportarCsv'. Guarda o que recebeu."""
 
     def __init__(self, csv_do_mes: str = CSV, recusa_na_pagina: int | None = None, desafio: bool = False) -> None:
         self.csv, self.recusa, self.desafio = csv_do_mes, recusa_na_pagina, desafio
         self.pedidos: list = []
+        self.mes = "01/2025"
         self.snapshot = json.dumps({"data": {"anoPagementoDespesa": None}, "memo": {"name": "pagamentos"}})
 
     def __call__(self, pedido) -> bytes:
@@ -46,10 +53,12 @@ class Livewire:
         chamada = componente["calls"][0]["method"]
         assert corpo["_token"] == "TOKEN" and pedido.get_header("User-agent") == pm.AGENTE
         if chamada == "pesquisar":
+            ano, mes, _ = componente["updates"]["dataInicialPagementoDespesa"].split("-")
+            self.mes = f"{mes}/{ano}"
             return json.dumps({"components": [{"snapshot": '{"depois":"pesquisar"}', "effects": {"html": "ok"}}]}).encode()
         assert componente["snapshot"] == '{"depois":"pesquisar"}'
         return json.dumps({"components": [{"snapshot": "{}", "effects": {"download": {
-            "content": base64.b64encode(self.csv.encode()).decode()}}}]}).encode()
+            "content": base64.b64encode(csv_do(self.csv, self.mes).encode()).decode()}}}]}).encode()
 
 
 def portal(**kw) -> tuple[pm.Portal, Livewire, list]:
@@ -77,7 +86,7 @@ def pedir(con):
 def test_o_csv_gravado_vira_pagamentos_e_so_o_credor_publico_fica():
     linhas = pm.ler_csv(CSV)
     assert linhas[0] == {"credor": "POLÍCIA MILITAR DE MINAS GERAIS", "nap": "44874", "tipo": "Restos a Pagar", "data": "20/12/2024",
-                         "centavos": 12244897}
+                         "liberacao": "15/01/2025", "centavos": 12244897}
     por_credor = {a["credor"]: a for a in pm.agregar(linhas, 2025, 1)}
     assert por_credor["POLÍCIA MILITAR DE MINAS GERAIS"]["pagamentos"] == 3
     assert por_credor["POLÍCIA MILITAR DE MINAS GERAIS"]["naps"].split(",")[0] == "44874"
@@ -273,3 +282,99 @@ def test_desde_le_o_passado_uma_vez_e_o_prazo_curto_para_dizendo_de_onde_continu
     curto = compras_leitor.Prazo(30)  # menos que a folga de um mes: nao comeca nenhum e diz de onde continuar
     r = compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", "desde": "2025-01"}, CLIENTE, pedir, prazo=curto, portal_de_pagamentos=p)
     assert r["completo"] is False and "desde=2025-01" in r["pendentes"][0] and r["meses"] == []
+
+
+# ---------- a rodada das 05:00 que parava pela metade (23/12/2026) ----------
+
+class PortalQueCai:
+    """O portal que não responde nas primeiras chamadas de um mês. `quedas` diz quantas por mês."""
+
+    def __init__(self, quedas: dict, erro=pm.PortalForaDoAr) -> None:
+        self.quedas, self.erro, self.pedidos, self.pausas = dict(quedas), erro, [], []
+        self.dormir = self.pausas.append
+
+    def ler_mes(self, ano, mes):
+        self.pedidos.append((ano, mes))
+        if self.quedas.get((ano, mes), 0) > 0:
+            self.quedas[(ano, mes)] -= 1
+            raise self.erro("o portal respondeu 504 a update")
+        return csv_do(CSV, f"{mes:02d}/{ano}")
+
+
+def _rodar(p, pedir, prazo=SEM_LIMITE, **argumentos):
+    return compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", **argumentos}, CLIENTE, pedir, prazo=prazo, portal_de_pagamentos=p)
+
+
+def test_o_mes_que_caiu_uma_vez_e_pedido_de_novo_e_a_rodada_fecha_completa(pedir):
+    p = PortalQueCai({(2026, 11): 1})
+    r = _rodar(p, pedir)
+    assert r["completo"] and r["recusa"] is None and [m["mes"] for m in r["meses"]] == ["2026-11", "2026-12"]
+    assert p.pedidos == [(2026, 11), (2026, 11), (2026, 12)] and p.pausas == [pm.ESPERAS_S[0]]
+
+
+def test_o_mes_que_nao_veio_nao_impede_o_seguinte_e_o_motivo_volta_escrito(pedir):
+    p = PortalQueCai({(2026, 11): 99})
+    r = _rodar(p, pedir)
+    assert not r["completo"] and [m["mes"] for m in r["meses"]] == ["2026-12"]
+    assert r["pendentes"] == ["2026-11: o portal respondeu 504 a update, em 3 tentativa(s)"] and p.pausas == list(pm.ESPERAS_S)
+    r = _rodar(PortalQueCai({(2026, 11): 99, (2026, 12): 99}), pedir)
+    assert len(r["pendentes"]) == 2 and r["meses"] == []
+
+
+def test_a_recusa_nao_e_tentada_de_novo_nem_pede_o_mes_seguinte(pedir):
+    p = PortalQueCai({(2026, 11): 99}, erro=pm.PortalRecusou)
+    r = _rodar(p, pedir)
+    assert p.pedidos == [(2026, 11)] and p.pausas == [] and len(r["pendentes"]) == 1
+
+
+def test_sem_tempo_para_a_espera_o_mes_fica_pendente_sem_dormir(pedir):
+    p = PortalQueCai({(2026, 11): 99})
+    r = _rodar(p, pedir, prazo=compras_leitor.Prazo(90))  # cabe um mês, não cabe a espera de 60 s mais outro mês
+    assert p.pausas == [] and "em 1 tentativa(s)" in r["pendentes"][0]
+
+
+@pytest.mark.parametrize("codigo,classe", [(502, True), (504, True), (403, False), (429, False)])
+def test_so_o_erro_do_servidor_conta_como_portal_fora_do_ar(codigo, classe):
+    p = pm.Portal("https://portal.exemplo", "1")
+    p._opener.open = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("u", codigo, "x", {}, None))  # type: ignore[method-assign]
+    with pytest.raises(pm.PortalRecusou) as erro:
+        p.ler_mes(2025, 1)
+    assert isinstance(erro.value, pm.PortalForaDoAr) is classe
+
+
+def test_a_lambda_termina_com_erro_quando_a_rodada_diaria_fica_pela_metade(monkeypatch, capsys):
+    """O alarme desta função olha a métrica Errors. Antes a rodada incompleta voltava ok e nenhum alarme acendia."""
+    from contato.lambdas import compras_leitor as lambda_leitor
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: lambda op, argumentos: {"pegou": True, "dono": "x"})
+    monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente, pedir: cliente)
+    monkeypatch.setattr(compras_leitor, "rodar", lambda *a, **k: {"completo": False, "pendentes": ["2026-11: o portal respondeu 504 a update"]})
+    with pytest.raises(RuntimeError, match="pela metade.*504"):
+        lambda_leitor.handler({"op": "pagamentos.ler"})
+    assert "o que faltou: 2026-11" in capsys.readouterr().err
+    assert lambda_leitor.handler({"op": "pagamentos.ler", "desde": "2025-01"})["ok"]  # a leitura do passado continua na chamada seguinte
+    assert lambda_leitor.handler({"op": "compras.ler"})["ok"]
+
+
+def test_o_que_o_banco_guardou_por_mes_sai_em_paginas_so_de_leitura(pedir):
+    _rodar(portal()[0], pedir)
+    linhas, depois = [], None
+    while True:
+        r = pedir("leitura.pagina", {"conjunto": "pagamentos_a_credor", "limite": 2, **({"depois_de": depois} if depois else {})})
+        linhas, depois = linhas + r["linhas"], r["proxima"]
+        if depois is None:
+            break
+    assert len(linhas) == 10 and len({(l["ano"], l["mes"], l["credor"]) for l in linhas}) == 10
+    assert [(l["mes"], l["pagamentos"], l["valor_centavos"]) for l in linhas if l["credor"] == "CAMARA MUNICIPAL DE CONTAGEM"] == [(11, 1, 753785013), (12, 1, 753785013)]
+
+
+def test_a_linha_que_o_portal_mistura_de_outro_mes_nao_entra_na_soma(pedir):
+    """Em 18/12/2026 o arquivo de agosto de 2025 trouxe a parcela da Câmara de agosto de 2026 (NAP 27468), e o banco somou uma a mais."""
+    cabecalho = CSV.splitlines()[0]
+    linha = '"CAMARA MUNICIPAL DE CONTAGEM","{}","4","Despesa Extraorçamentária","{}","01500000","{}","R${}","R$0,00","{}"'
+    csv = "\n".join([cabecalho, linha.format("26079", "05/08/2025", "05/08/2025", "7.537.850,13", "05/08/2025"),
+                     linha.format("27468", "16/08/2026", "16/08/2026", "8.448.679,37", "19/08/2026"),
+                     linha.format("30001", "20/08/2025", "20/08/2025", "1,00", ""), linha.format("30002", "20/09/2025", "20/09/2025", "2,00", "")])
+    r = pm.ler_e_gravar(portal(csv_do_mes=csv)[0], pedir, HOJE, meses=[(2025, 8)])
+    assert r["meses"][0]["de_outro_mes"] == 2 and r["meses"][0]["linhas"] == 2
+    guardado = pedir("leitura.pagina", {"conjunto": "pagamentos_a_credor"})["linhas"]
+    assert [(l["credor"], l["pagamentos"], l["valor_centavos"], l["naps"]) for l in guardado] == [("CAMARA MUNICIPAL DE CONTAGEM", 2, 753785113, "26079,30001")]

@@ -31,7 +31,12 @@ from contato import db
 
 TRIBUNAIS = ("TCE-MG", "TCU")
 GRUPOS = ("com_causa", "sem_causa_escrita", "improcedente", "a_ler", "sanada_pela_administracao")
-COMO_CAUSA = ("", "regra", "regra (texto da tese)", "regra (frase confirmada sem classe)", "leitura")
+# "modelo" (migração 0039, 22/12/2026): a causa em que os dois modelos do classificador das decisões novas concordaram
+# (contato/classificador_das_decisoes.py, Decisões 101 e 120). "leitura": a causa que o Sonnet 5.5 deu sozinho na carga do item 0.1.8
+# (19 e 20/12/2026). "modelo (Fable 5.2, ...)": o rótulo que o modelo forte deu às decisões que o Sonnet tinha rotulado (migração 0043,
+# contato/rotulos_das_decisoes.py), escrito em toda linha relida, com causa ou sem. As outras origens são da regra escrita. Nenhuma causa foi dada por pessoa.
+ORIGENS_DO_MODELO_FORTE = ("modelo (Fable 5.2, três leituras)", "modelo (Fable 5.2, quarta leitura)")
+COMO_CAUSA = ("", "regra", "regra (texto da tese)", "regra (frase confirmada sem classe)", "leitura", "modelo", *ORIGENS_DO_MODELO_FORTE)
 CAMPOS_DO_ARQUIVO = ("tribunal", "numero", "chave", "data", "link", "orgao", "municipio", "de_contagem", "natureza", "grupo", "resultado",
                      "decisao", "causa", "causa_id", "causas", "documento", "artigo", "trecho", "como_causa")
 _TEXTOS = ("orgao", "municipio", "natureza", "resultado", "causa", "causa_id", "documento", "artigo", "trecho")
@@ -39,6 +44,7 @@ ACENTOS = "áàâãäéèêëíìîïóòôõöúùûüçñ"
 SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
 LIMITE_PADRAO = 20
 LIMITE_MAXIMO = 100
+ORIGENS_DE_MODELO = ("leitura", "modelo", *ORIGENS_DO_MODELO_FORTE)
 _DATA = re.compile(r"^\d{4}(-\d{2}-\d{2})?$")
 
 
@@ -155,9 +161,9 @@ _COLUNAS = ("tribunal", "numero", "data", "link", "orgao", "municipio", "de_cont
 
 def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = None, municipio: str | None = None,
            documento: str | None = None, artigo: str | None = None, so_contagem: bool = False, palavras: str | None = None,
-           so_lidas_por_pessoa: bool = False, limite: int = LIMITE_PADRAO) -> list[dict]:
-    """As decisões que casam com todos os filtros dados (causa_id, tribunal, município, documento, artigo, só Contagem, palavras, só lidas por pessoa)."""
-    if not (causa or tribunal or municipio or documento or artigo or so_contagem or palavras or so_lidas_por_pessoa):
+           so_rotuladas_por_modelo: bool = False, limite: int = LIMITE_PADRAO) -> list[dict]:
+    """As decisões que casam com todos os filtros dados (causa_id, tribunal, município, documento, artigo, só Contagem, palavras, só com o rótulo dado por modelo)."""
+    if not (causa or tribunal or municipio or documento or artigo or so_contagem or palavras or so_rotuladas_por_modelo):
         raise BuscaInvalida("dê pelo menos um filtro: causa, tribunal, município, documento, artigo, contagem ou palavras")
     if not isinstance(limite, int) or isinstance(limite, bool) or not 1 <= limite <= LIMITE_MAXIMO:
         raise BuscaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO}")
@@ -180,8 +186,9 @@ def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = 
             valores.append("%" + limpo + "%")
     if so_contagem:
         onde.append("de_contagem")
-    if so_lidas_por_pessoa:
-        onde.append("como_causa = 'leitura'")  # como_causa 'leitura' = a causa foi lida por pessoa. As outras origens começam com 'regra'.
+    if so_rotuladas_por_modelo:
+        onde.append("como_causa = ANY(%s)")
+        valores.append(list(ORIGENS_DE_MODELO))
     rank = "0"
     valores_do_rank: list[Any] = []
     if palavras:
@@ -198,21 +205,35 @@ def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = 
     return [{c: linha[c] for c in _COLUNAS} for linha in achadas]
 
 
+_COLUNAS_DAS_CHAVES = ("tribunal", "numero", "chave", "data", "decisao", "resultado")
+
+
+def chaves(con: db.Conexao) -> list[dict]:
+    """Só leitura: a chave de cada decisão gravada (tribunal, numero, chave), com a data, a decisão e o resultado. É o que a atualização
+    das decisões no leitor da noite (contato/atualizacao_da_noite.py) precisa para saber o que já está guardado, sem o texto inteiro."""
+    linhas = con.execute(f"SELECT {', '.join(_COLUNAS_DAS_CHAVES)} FROM decisao_do_tribunal ORDER BY tribunal, numero, chave").fetchall()
+    return [{c: x[c] for c in _COLUNAS_DAS_CHAVES} for x in linhas]
+
+
 def estado(con: db.Conexao) -> dict:
-    """Contagem do que está gravado, só leitura. Por tribunal: total, linhas por grupo, com causa lida por pessoa (como_causa = leitura) e por
-    regra (as outras origens), as de Contagem (total e por grupo) e o dia da última carga que mudou alguma linha (carregado_em, AAAA-MM-DD)."""
+    """Contagem do que está gravado, só leitura. Por tribunal: total, linhas por grupo, com causa dada por modelo (ORIGENS_DE_MODELO) e por
+    regra (as outras origens), sem classe porque os dois modelos discordaram, aguardando classificação, as de Contagem (total e por grupo) e o dia da última carga que mudou alguma linha (carregado_em, AAAA-MM-DD)."""
     linhas = con.execute(
-        "SELECT tribunal, grupo, (como_causa = 'leitura') AS por_pessoa, de_contagem, count(*) AS n, max(carregado_em) AS ultima "
-        "FROM decisao_do_tribunal GROUP BY tribunal, grupo, por_pessoa, de_contagem").fetchall()
+        "SELECT tribunal, grupo, (como_causa = ANY(%s)) AS por_modelo, (grupo = 'a_ler' AND resultado LIKE 'sem classe:%%') AS sem_classe, "
+        "de_contagem, count(*) AS n, max(carregado_em) AS ultima "
+        "FROM decisao_do_tribunal GROUP BY tribunal, grupo, por_modelo, sem_classe, de_contagem", (list(ORIGENS_DE_MODELO),)).fetchall()
     por_tribunal: dict[str, dict] = {}
     for x in linhas:
-        t = por_tribunal.setdefault(x["tribunal"], {"total": 0, "por_grupo": {}, "com_causa_lida_por_pessoa": 0, "com_causa_por_regra": 0,
+        t = por_tribunal.setdefault(x["tribunal"], {"total": 0, "por_grupo": {}, "com_causa_por_modelo": 0, "com_causa_por_regra": 0,
+                                                    "sem_classe": 0, "aguardando": 0,
                                                     "de_contagem": {"total": 0, "por_grupo": {}}, "ultima_gravacao": ""})
         n = x["n"]
         t["total"] += n
         t["por_grupo"][x["grupo"]] = t["por_grupo"].get(x["grupo"], 0) + n
         if x["grupo"] == "com_causa":
-            t["com_causa_lida_por_pessoa" if x["por_pessoa"] else "com_causa_por_regra"] += n
+            t["com_causa_por_modelo" if x["por_modelo"] else "com_causa_por_regra"] += n
+        if x["grupo"] == "a_ler":
+            t["sem_classe" if x["sem_classe"] else "aguardando"] += n
         if x["de_contagem"]:
             t["de_contagem"]["total"] += n
             t["de_contagem"]["por_grupo"][x["grupo"]] = t["de_contagem"]["por_grupo"].get(x["grupo"], 0) + n

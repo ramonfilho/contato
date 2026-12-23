@@ -2,6 +2,7 @@
 plano do Terraform e conferência da primeira rodada do leitor depois dela. O gh e o aws são um objeto de mentira que
 responde a cada comando no formato real (copiado da publicação da PR 60, em 09/12/2026). Nenhum teste usa rede."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -12,6 +13,13 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 import publica  # noqa: E402
 
 COMMIT = "9270a1c" + "0" * 33
+
+
+@pytest.fixture(autouse=True)
+def _vez_da_contagem_do_teste(tmp_path, monkeypatch):
+    monkeypatch.setattr(publica, "VEZ_DA_CONTAGEM", tmp_path / "vez" / "contagem.vez")
+
+
 LINK = "https://github.com/ramonfilho/contato/actions/runs/48266727504"
 FIM_DA_PUBLICACAO = "2026-12-09T09:05:10Z"
 T0 = publica.ms_de(FIM_DA_PUBLICACAO)
@@ -91,6 +99,16 @@ def eventos(falhas=0, erro=None, duracao_ms=436414.88, marca=MARCA_BOA, com_fim=
     return linhas
 
 
+# As checklists dos cartões no quadro de mentira, pelo código curto do link: o que o checklist-ler do script do quadro
+# grava no arquivo do --saida. Uma Resposta ou uma exceção no lugar da lista é a leitura que falha.
+CHECKLISTS_DO_QUADRO = {
+    "uaGkuEaF": [{"nome": "Busca no Catálogo Federal", "estado": "incomplete"},
+                 {"nome": "Tela de compras parecidas", "estado": "complete"}],
+    "1POaKXvR": [{"nome": "Minuta do edital", "estado": "incomplete"}],
+    "H1bzPJMN": [{"nome": "Aviso de entrega", "estado": "complete"}],
+}
+
+
 class Resposta:
     def __init__(self, stdout="", returncode=0, stderr=""):
         self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
@@ -102,12 +120,17 @@ class Mundo:
 
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
                  registro=None, estados=None, sessoes=None, arquivos=None, publicando=None, relogios=None,
-                 leitores=None, arvore=None):
+                 leitores=None, arvore=None, laco="ENABLED", corpo="Item do checklist: nenhum", quadro=None,
+                 checklists=None, contagens=None):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
                    "files": [{"path": c, "additions": 1, "deletions": 0}
-                             for c in (["carga_mapa/terraform/variables.tf"] if arquivos is None else arquivos)]}
+                             for c in (["carga_mapa/terraform/variables.tf"] if arquivos is None else arquivos)],
+                   "body": corpo}
+        # O script do quadro de mentira: cada chamada anda uma casa. Uma exceção na lista vira erro ao rodar o comando.
+        self.checklists = CHECKLISTS_DO_QUADRO if checklists is None else checklists
+        self.quadro = list(quadro if quadro is not None else [Resposta("ITEM https://trello.com/c/x | item | complete\n")])
         # O que o porteiro lê: as publicações em andamento, os relógios ligados e o registro de cada leitor. O padrão
         # é o caminho livre: nada publicando, e a última rodada do leitor de 15 minutos terminada há 5 minutos.
         self.publicando = list(publicando if publicando is not None else [[]])
@@ -120,7 +143,9 @@ class Mundo:
         self.registro = list(registro if registro is not None else [[], eventos(com_fim=False), eventos()])
         self.estados = list(estados if estados is not None else [ANTES, DEPOIS])
         self.arvore = arvore  # None: o teste não espera nenhum comando do git
+        self.laco = laco  # o estado do relógio do leitor: "ENABLED", "DISABLED", ou "erro" (a leitura falha)
         self.chamadas, self.relogio, self.saida = [], 0.0, []
+        self.contagens = list(contagens if contagens is not None else [[]])  # o registro da função da migração
 
     @staticmethod
     def _proxima(lista):
@@ -131,6 +156,20 @@ class Mundo:
         self.chamadas.append(args)
         if args[:3] == ["gh", "pr", "view"]:
             return Resposta(json.dumps(self.pr))
+        if len(args) > 2 and args[1] == publica.SCRIPT_DO_QUADRO and args[2] == "checklist-ler":
+            lido = self.checklists.get(args[args.index("--cartao") + 1].rsplit("/", 1)[-1], [])
+            if isinstance(lido, Exception):
+                raise lido
+            if isinstance(lido, Resposta):
+                return lido
+            Path(args[args.index("--saida") + 1]).write_text(
+                json.dumps({"cartao": {}, "checklists": [{"nome": "Entrega", "itens": lido}]}), encoding="utf-8")
+            return Resposta("Entrega\n")
+        if len(args) > 1 and args[1] == publica.SCRIPT_DO_QUADRO:
+            resposta = self._proxima(self.quadro)
+            if isinstance(resposta, Exception):
+                raise resposta
+            return resposta
         if "espera_ci.py" in args[1]:
             return Resposta("CI da PR #60 verde e terminada: o merge pode sair.\n" if self.ci == 0 else "", self.ci)
         if args[:3] == ["gh", "pr", "merge"]:
@@ -143,6 +182,8 @@ class Mundo:
             return Resposta(json.dumps(self._proxima(self.rodadas)))
         if args[:3] == ["aws", "scheduler", "list-schedules"]:
             return Resposta(json.dumps(sorted(self.relogios)))
+        if args[:3] == ["aws", "scheduler", "get-schedule"] and args[args.index("--query") + 1] == "State":
+            return Resposta("", 255, "AccessDenied") if self.laco == "erro" else Resposta(json.dumps(self.laco))
         if args[:3] == ["aws", "scheduler", "get-schedule"]:
             return Resposta(json.dumps(self.relogios[args[args.index("--name") + 1]]))
         if args[:2] == ["aws", "logs"] and publica.porteiro.FILTRO in args:
@@ -157,6 +198,8 @@ class Mundo:
         if args[:2] == ["aws", "lambda"]:
             resposta = {"ok": True, "op": "estado", "resultado": {**self._proxima(self.estados), "usuario": "dono"}}
             return Resposta(json.dumps(resposta) + json.dumps({"StatusCode": 200, "ExecutedVersion": "$LATEST"}))
+        if args[:2] == ["aws", "logs"] and publica.GRUPO_DA_MIGRACAO in args:
+            return Resposta(json.dumps(self._proxima(self.contagens)))
         if args[:2] == ["aws", "logs"]:
             return Resposta(json.dumps(self._proxima(self.registro)))
         if args[:2] == ["git", "-C"] and self.arvore is not None:
@@ -357,7 +400,38 @@ def test_prazo_da_publicacao_estourado():
     mundo = Mundo(rodadas=[rodadas_gh("in_progress")])
     assert mundo.roda_o_programa("--teto-publicacao", "100") == publica.FALHOU
     assert "A publicação passou de 100 s sem terminar." in mundo.texto
+    assert "nada foi cancelado nem solto" in mundo.texto
     assert LINK in mundo.texto
+
+
+def test_o_teto_da_espera_cobre_o_limite_do_trabalho_da_publicacao_com_folga():
+    """O workflow mata o trabalho no timeout-minutes, e o comando tem de esperar mais que isso. Lê os dois do disco."""
+    yml = (publica.RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    minutos = int(re.search(r"^  publica:\n(?:(?!^  \S).*\n)*?    timeout-minutes: (\d+)", yml, re.MULTILINE).group(1))
+    assert publica.teto_da_publicacao() == minutos * 60 + publica.FOLGA_DA_PUBLICACAO_S
+    assert publica.teto_da_publicacao() >= minutos * 60 + 300
+    tf = (publica.RAIZ / "carga_mapa" / "terraform" / "migracao.tf").read_text(encoding="utf-8")
+    limite_da_funcao = int(re.search(r"^  timeout = (\d+)", tf, re.MULTILINE).group(1))
+    assert minutos * 60 >= limite_da_funcao + 600  # a migração mais o resto da publicação (10 a 15 min)
+
+
+def test_sem_arquivo_ou_sem_o_numero_o_teto_e_o_de_45_minutos_mais_folga(tmp_path):
+    assert publica.teto_da_publicacao(tmp_path / "nao_existe.yml") == 3000
+    vazio = tmp_path / "x.yml"
+    vazio.write_text("jobs:\n  outro:\n    timeout-minutes: 5\n", encoding="utf-8")
+    assert publica.teto_da_publicacao(vazio) == 3000
+
+
+def test_o_padrao_do_comando_usa_o_teto_do_workflow(monkeypatch):
+    visto = {}
+
+    def espera(commit, repo, teto, *args, **kwargs):
+        visto["teto"] = teto
+        raise publica.Falha("para aqui")
+
+    monkeypatch.setattr(publica, "espera_publicacao", espera)
+    Mundo(rodadas=[rodadas_gh("in_progress")]).roda_o_programa()
+    assert visto["teto"] == publica.teto_da_publicacao() >= 3000
 
 
 def test_nenhuma_rodada_de_publicacao_no_prazo():
@@ -491,8 +565,29 @@ def test_a_revisao_nova_da_definicao_de_tarefa_das_fontes_nao_conta_como_destrui
     assert "destruiu 1 recursos, e o esperado era 0" in outro_recurso.texto
 
 
+def test_o_apagamento_declarado_nao_conta_como_destruicao_e_o_nao_declarado_conta():
+    """Os dois relógios do leitor próprio das compras (PR 229) estão em carga_mapa/terraform/apagamentos_declarados.toml.
+    A trava deixou passar, e a conferência depois da publicação não os conta como destruição acima do esperado."""
+    linhas = [f"publica\tterraform plan\t2026-12-21T10:00:00Z {ESC}[1m  # aws_scheduler_schedule.{nome}{ESC}[0m "
+              "will be destroyed" for nome in ("compras_leitor_compras", "compras_leitor_compras_continuacao")]
+    mundo = Mundo(texto_do_log="\n".join(linhas) + "\n" + log(cria=0, muda=2, destroi=2))
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert "destruiu 0" in mundo.texto
+    nao_declarado = (f"publica\tterraform plan\t2026-12-21T10:00:00Z {ESC}[1m  # aws_lambda_function.outra{ESC}[0m "
+                     "will be destroyed")
+    mundo = Mundo(texto_do_log="\n".join(linhas + [nao_declarado]) + "\n" + log(cria=0, muda=2, destroi=3))
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "destruiu 1 recursos, e o esperado era 0" in mundo.texto
+
+
 # ---------------------------------------------------------------- o porteiro antes do merge (13/12/2026)
 # Desde 14/12/2026 o porteiro só espera na PR que muda o formato do banco, então os testes da espera levam a MIGRACAO.
+
+
+def relogios_lidos_pelo_porteiro(mundo):
+    """As leituras de relógio do porteiro. A leitura do estado do laço (--query State), da conferência da rodada, não
+    conta: ela só acontece depois do merge, e o porteiro não participa dela."""
+    return [c for c in mundo.chamou("aws", "scheduler") if c[c.index("--query") + 1] != "State"]
 
 
 def ordem(mundo, *comeco):
@@ -565,14 +660,14 @@ def test_sem_perfil_da_aws_o_porteiro_nao_le_e_o_merge_nao_sai():
 def test_sem_porteiro_faz_o_merge_sem_ler_os_relogios():
     mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], arquivos=[MIGRACAO])
     assert mundo.roda_o_programa("--sem-porteiro") == publica.CERTO
-    assert mundo.chamou("aws", "scheduler") == []
+    assert relogios_lidos_pelo_porteiro(mundo) == []
     assert "O porteiro foi dispensado pelo --sem-porteiro" in mundo.texto
 
 
 def test_pr_que_ja_entrou_nao_passa_pelo_porteiro():
     mundo = Mundo(pr_estado="MERGED", arquivos=[MIGRACAO])
     assert mundo.roda_o_programa() == publica.CERTO
-    assert mundo.chamou("aws", "scheduler") == []
+    assert relogios_lidos_pelo_porteiro(mundo) == []
     assert "O código novo está no ar" not in mundo.texto
 
 
@@ -598,7 +693,7 @@ def test_pr_que_nao_muda_o_formato_do_banco_segue_direto_para_o_merge():
     mundo = Mundo(leitores=[rodada_do_leitor(3, duracao_s=None)], publicando=[OUTRA_PUBLICACAO],
                   arquivos=["carga_mapa/leitura_do_modelo.py", "contato/lambdas/banco.py", "tests/test_banco.py"])
     assert mundo.roda_o_programa() == publica.CERTO
-    assert mundo.chamou("aws", "scheduler") == []
+    assert relogios_lidos_pelo_porteiro(mundo) == []
     assert [c for c in mundo.chamou("aws", "logs") if publica.porteiro.FILTRO in c] == []
     assert [c for c in mundo.chamou("gh", "run", "list") if "--commit" not in c] == []
     assert len(mundo.chamou("gh", "pr", "merge")) == 1
@@ -729,3 +824,219 @@ def test_pr_ja_fundida_decide_pela_lista_de_arquivos_dela():
     assert mundo.roda_o_programa("--sem-merge") == publica.CERTO
     assert leu_o_registro_do_leitor(mundo) == []
     assert "A conferência não espera a rodada do leitor" in mundo.texto
+
+
+# ---------------------------------------------------------------- o laço pausado de propósito (21/12/2026)
+
+
+def test_laco_ligado_espera_a_rodada_como_antes():
+    mundo = Mundo(laco="ENABLED")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert "terminou em 436 s" in mundo.texto
+    assert "pausado de propósito" not in mundo.texto
+
+
+def test_laco_pausado_pula_a_espera_da_rodada_e_diz_por_que():
+    # O registro traz uma rodada ruim e nenhuma boa: com a espera, a publicação falharia ou ficaria 1.800 s parada.
+    mundo = Mundo(laco="DISABLED", registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) == []
+    assert ("A conferência não espera a rodada do leitor carga-mapa-laco-pncp: o relógio dele está DISABLED, pausado de "
+            "propósito. A conferência da primeira rodada fica para a publicação que religa.") in mundo.texto
+    assert "A tabela publicacao tinha 70230 linhas antes e tem 76081 depois." in mundo.texto
+    assert "A publicação do commit 9270a1c foi conferida" in mundo.texto
+    assert mundo.relogio == 5  # só a espera da publicação
+
+
+def test_erro_ao_ler_o_estado_do_relogio_espera_a_rodada_como_antes():
+    mundo = Mundo(laco="erro")
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert leu_o_registro_do_leitor(mundo) != []
+    assert "pausado de propósito" not in mundo.texto
+
+
+def test_laco_pausado_nao_muda_o_porteiro_nem_as_outras_conferencias():
+    mundo = Mundo(laco="DISABLED", arquivos=[MIGRACAO], estados=[ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 1}}])
+    assert mundo.roda_o_programa() == publica.FALHOU  # a tabela que encolheu continua reprovando
+    assert "O porteiro" in mundo.texto
+    assert "perdeu linhas" in mundo.texto
+
+
+def test_espera_o_leitor_obriga_a_esperar_mesmo_com_o_laco_pausado():
+    mundo = Mundo(laco="DISABLED", registro=[eventos(falhas=2)])
+    assert mundo.roda_o_programa("--espera-o-leitor") == publica.FALHOU
+    assert leu_o_registro_do_leitor(mundo) != []
+
+
+# ---------------------------------------------------------------- o item do checklist no quadro (22/12/2026)
+
+CARTAO_PRECOS = "https://trello.com/c/uaGkuEaF"
+COM_ITEM = f"Muda a busca.\n\n- **Item do checklist:** {CARTAO_PRECOS} | Busca no Catálogo Federal\n"
+
+
+def chamadas_ao_quadro(mundo, comando="checklist-item"):
+    return [c for c in mundo.chamadas
+            if len(c) > 2 and c[1] == publica.SCRIPT_DO_QUADRO and comando in (None, c[2])]
+
+
+@pytest.mark.parametrize("corpo, trecho", [
+    ("Muda a busca, sem a linha.", "não tem a linha 'Item do checklist:'"),
+    (None, "não tem a linha 'Item do checklist:'"),
+    (f"Item do checklist: {CARTAO_PRECOS}", "não traz o nome do item depois da barra"),
+    ("Item do checklist: https://trello.com/c/AbCd1234 | Outro cartão", "não é um dos cartões do sistema de compras"),
+    ("Item do checklist: Cartão que não existe | Item", "não é um dos cartões do sistema de compras"),
+    (f"Item do checklist: nenhum\nItem do checklist: {CARTAO_PRECOS} | X", "Deixe só um dos dois"),
+])
+def test_sem_a_linha_do_item_o_programa_nao_comeca_e_diz_o_que_falta(corpo, trecho):
+    mundo = Mundo(corpo=corpo)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.chamadas == [["gh", "pr", "view", "60", "--repo", publica.REPO, "--json", "body"]]
+    assert mundo.texto.startswith("A publicação não começou.")
+    assert trecho in mundo.texto
+    assert chamadas_ao_quadro(mundo) == []
+
+
+def test_prova_que_passa_fecha_o_item_no_quadro_e_escreve_o_nome():
+    mundo = Mundo(corpo=COM_ITEM)
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert chamadas_ao_quadro(mundo) == [["/usr/bin/python3", publica.SCRIPT_DO_QUADRO, "checklist-item", "--cartao",
+                                          CARTAO_PRECOS, "--item", "Busca no Catálogo Federal", "--marca"]]
+    # O quadro só muda depois da última conferência, a das tabelas.
+    assert mundo.chamadas[-1][1] == publica.SCRIPT_DO_QUADRO
+    assert mundo.saida[-1] == ("O item do checklist 'Busca no Catálogo Federal' do cartão 2 - Pesquisa de preços foi "
+                               "fechado no quadro.")
+
+
+def test_varios_itens_pelo_nome_do_cartao_fecham_um_a_um():
+    corpo = ("Item do checklist: 1 - Redação e tramitação | Minuta do edital\n"
+             "* Item do checklist: 3 - pos-compra | `Aviso de entrega`\n"
+             "Item do checklist: 1 - Redação e tramitação | Minuta do edital\n")
+    mundo = Mundo(corpo=corpo, quadro=[Resposta("ITEM x | complete\n"), Resposta("JA ESTA x | complete\n")])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert len(chamadas_ao_quadro(mundo, "checklist-ler")) == 2  # um cartão é lido uma vez só
+    assert "'Aviso de entrega' do cartão 3 - Pós-compra já está fechado no quadro. A publicação segue." in mundo.texto
+    assert [(c[4], c[6]) for c in chamadas_ao_quadro(mundo)] == [
+        ("https://trello.com/c/1POaKXvR", "Minuta do edital"), ("https://trello.com/c/H1bzPJMN", "Aviso de entrega")]
+    assert "'Minuta do edital' do cartão 1 - Redação e tramitação foi fechado no quadro." in mundo.texto
+    assert "'Aviso de entrega' do cartão 3 - Pós-compra já estava fechado no quadro." in mundo.texto
+
+
+def test_pr_que_nao_fecha_item_nao_chama_o_quadro():
+    mundo = Mundo()
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert chamadas_ao_quadro(mundo, None) == []
+    assert mundo.saida[-1] == "A PR não fecha item de checklist, e o quadro não foi mexido."
+
+
+@pytest.mark.parametrize("opcoes", [
+    {"rodadas": [rodadas_gh(conclusao="failure")]},
+    {"ci": 1},
+    {"texto_do_log": log(destroi=2)},
+    {"estados": [ANTES, {**DEPOIS, "linhas": {**DEPOIS["linhas"], "publicacao": 1}}]},
+    {"registro": [[], eventos(falhas=3)]},
+])
+def test_prova_que_falha_ou_publicacao_que_para_nao_fecha_nada(opcoes):
+    mundo = Mundo(corpo=COM_ITEM, **opcoes)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert chamadas_ao_quadro(mundo) == []
+    assert "Nenhum item do checklist foi fechado no quadro" in mundo.texto
+
+
+def test_conferencia_na_nuvem_sem_fazer_deixa_o_item_aberto():
+    mundo = Mundo(corpo=COM_ITEM, sessao=False)
+    assert mundo.roda_o_programa() == publica.SEM_NUVEM
+    assert chamadas_ao_quadro(mundo) == []
+    assert "O item do checklist fica aberto no quadro" in mundo.texto
+
+
+@pytest.mark.parametrize("falha", [
+    Resposta("", 3, "FALHA: https://api.trello.com/1/cards/x?key=abc123&token=" + "f" * 64 + " respondeu 500"),
+    Resposta("", 3, "FALHA: o Trello respondeu 401 com token=ATTA" + "9" * 64),
+    Resposta("", 2, "RECUSADO: o item 'Busca no Catálogo Federal' não está em nenhuma checklist do cartão"),
+    FileNotFoundError("/usr/bin/python3"),
+])
+def test_trello_que_falha_nao_desfaz_a_publicacao_e_mostra_o_comando(falha):
+    mundo = Mundo(corpo=COM_ITEM, quadro=[falha])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+    assert mundo.chamadas[-1][1] == publica.SCRIPT_DO_QUADRO  # nada roda depois: nada é desfeito
+    assert "ficou aberto no quadro" in mundo.texto
+    assert ("Para tentar de novo: /usr/bin/python3 " + publica.SCRIPT_DO_QUADRO + " checklist-item --cartao "
+            f"{CARTAO_PRECOS} --item 'Busca no Catálogo Federal' --marca") in mundo.texto
+    for segredo in ("abc123", "f" * 64, "9" * 64, "api.trello.com"):
+        assert segredo not in mundo.texto
+
+
+# A conferência do item no cartão, antes da AWS e do merge (22/12/2026).
+
+
+def indice_da_primeira(mundo, comeco):
+    return next(n for n, c in enumerate(mundo.chamadas) if c[:len(comeco)] == comeco)
+
+
+def test_a_conferencia_le_o_cartao_antes_da_aws_e_do_merge():
+    mundo = Mundo(corpo=COM_ITEM)
+    assert mundo.roda_o_programa() == publica.CERTO
+    leitura = chamadas_ao_quadro(mundo, "checklist-ler")
+    assert len(leitura) == 1 and leitura[0][4] == CARTAO_PRECOS
+    posicao = mundo.chamadas.index(leitura[0])
+    assert posicao < indice_da_primeira(mundo, ["aws"]) and posicao < indice_da_primeira(mundo, ["gh", "pr", "merge"])
+    assert "'Busca no Catálogo Federal' existe no cartão 2 - Pesquisa de preços e está aberto" in mundo.texto
+
+
+@pytest.mark.parametrize("item, trecho", [
+    ("Busca no Catálogo Estadual", "Nomes parecidos no cartão: 'Busca no Catálogo Federal'."),
+    ("Algo sem relação nenhuma", "Nomes parecidos no cartão: nenhum, entre os 2 itens do cartão."),
+])
+def test_item_que_nao_existe_no_cartao_para_e_mostra_os_nomes_parecidos(item, trecho):
+    mundo = Mundo(corpo=f"Item do checklist: {CARTAO_PRECOS} | {item}")
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert [c[:3] for c in mundo.chamadas] == [["gh", "pr", "view"],
+                                               ["/usr/bin/python3", publica.SCRIPT_DO_QUADRO, "checklist-ler"]]
+    assert mundo.texto.startswith(f"A publicação não começou. O item '{item}' não existe no cartão 2 - Pesquisa de "
+                                  "preços.")
+    assert trecho in mundo.texto
+
+
+def test_item_repetido_no_cartao_para():
+    repetido = {"uaGkuEaF": [{"nome": "Busca no Catálogo Federal", "estado": "incomplete"},
+                             {"nome": "busca no catalogo federal", "estado": "incomplete"}]}
+    mundo = Mundo(corpo=COM_ITEM, checklists=repetido)
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert "aparece 2 vezes nas checklists do cartão 2 - Pesquisa de preços" in mundo.texto
+    assert mundo.chamou("gh", "pr", "merge") == [] and chamadas_ao_quadro(mundo) == []
+
+
+def test_item_ja_fechado_segue_e_avisa():
+    fechado = {"uaGkuEaF": [{"nome": "Busca no Catálogo Federal", "estado": "complete"}]}
+    mundo = Mundo(corpo=COM_ITEM, checklists=fechado, quadro=[Resposta("JA ESTA x | complete\n")])
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert ("O item do checklist 'Busca no Catálogo Federal' do cartão 2 - Pesquisa de preços já está fechado no "
+            "quadro. A publicação segue.") in mundo.texto
+    assert len(mundo.chamou("gh", "pr", "merge")) == 1
+
+
+@pytest.mark.parametrize("leitura, trecho", [
+    (Resposta("", 3, "FALHA: https://api.trello.com/1/cards/x?key=abc123&token=" + "f" * 64 + " respondeu 500"),
+     "o script do quadro saiu com 3"),
+    (Resposta("", 3, "FALHA: o Trello respondeu 401 com key=abc123 token=ATTA" + "9" * 64), "[oculto]"),
+    (Resposta("", 2, "RECUSADO: o cartão https://trello.com/c/uaGkuEaF está arquivado"), "está arquivado"),
+    (Resposta("Entrega\n", 0), "não deixou as checklists em JSON"),
+    (FileNotFoundError("/usr/bin/python3"), "/usr/bin/python3"),
+])
+def test_leitura_do_trello_que_falha_para_e_diz_o_motivo_sem_credencial(leitura, trecho):
+    mundo = Mundo(corpo=COM_ITEM, checklists={"uaGkuEaF": leitura})
+    assert mundo.roda_o_programa() == publica.FALHOU
+    assert mundo.texto.startswith("A publicação não começou. A leitura do cartão 2 - Pesquisa de preços no quadro "
+                                  "falhou (")
+    assert trecho in mundo.texto
+    assert [c[0] for c in mundo.chamadas] == ["gh", "/usr/bin/python3"]  # nada da AWS e nada de merge
+    for segredo in ("abc123", "f" * 64, "9" * 64, "api.trello.com"):
+        assert segredo not in mundo.texto
+
+
+def test_linha_nenhum_nao_chama_o_trello_nem_para_conferir():
+    mundo = Mundo()
+    assert mundo.roda_o_programa() == publica.CERTO
+    assert chamadas_ao_quadro(mundo, None) == []

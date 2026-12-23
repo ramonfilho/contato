@@ -26,8 +26,22 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
+7.1- compras_do_cliente.gravar: {"compras": [...], "de_fora": [...], "ciclo": "AAAA-MM-DD"}, o que a cópia noturna leu da lista
+   da captação (contato/compras_da_copia.py, item 0.1.14, 20/12/2026). compras são as compras dos órgãos incluídos, nas 22 colunas de
+   compra_publicada_do_orgao, e de_fora as da cidade que são de órgão fora da lista. Grava só o que mudou, numa transação só, sem apagar
+   nada, e o número da compra e a hora de atualização que a captação mandou vazios ficam como o piloto já tinha. Devolve novas, mudadas,
+   iguais e de_fora_mudadas.
 8- contratos_do_cliente.contar: sem argumento, só leitura. Devolve quantos contratos a cópia deixou no banco, quantos estão
    absorvidos como cópia de outro, quantos a visão sem duplicado mostra, quantos têm secretaria e quantas cópias há.
+8.01- contratos_do_cliente.por_secretaria (Decisão 102, 22/12/2026): recebe usuario_id e, se quiser, dono (o slug de uma secretaria). Só leitura. Devolve
+   quantos contratos há de cada secretaria ou fundo pelo nome original, o dono que o cadastro dá a cada nome, o total por dono, quantos o
+   usuário enxerga e, com dono, a fonte e a chave de cada contrato dele (contato/compras_contratos.py, por_secretaria).
+8.02- compras_do_orgao.por_secretaria (Decisão 102, 22/12/2026): recebe usuario_id. Só leitura. Devolve quantas compras de Contagem há de cada
+   unidade (nome original) e o dono que o cadastro dá a ela, o total por dono, quantas compras cada secretaria vê só pela ligação do plano
+   anual, o total e quantas o usuário enxerga pela mesma regra da busca (contato/compras_contratos.py, compras_por_secretaria).
+8.1- copia.conferir (item 0.1.19, 22/12/2026): recebe pelo menos uma entre contratos ([fonte, chave_origem] de cada contrato), compras
+   e de_fora (chave_origem de cada compra), as chaves que a cópia noturna acabou de mandar gravar, e devolve, para cada lista, quantas
+   foram enviadas, quantas estão no piloto e até 50 das que faltam (contato/conferencia_da_copia.py). Só leitura.
 9- as três da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
    rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
    (contato/banco_do_piloto.py, gravar_plano). compras_do_orgao.estado recebe cnpj, ano e ciclo e devolve onde a leitura parou em
@@ -36,20 +50,37 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
 9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0016, contato/normas_por_artigo.py).
    normas.gravar recebe linhas (até 200 por chamada, cada uma no formato de normas_por_artigo.jsonl: norma, numero, ano, artigo, texto,
-   capitulo, secao, situacao, arquivo_origem) e grava as versões de artigo, decidindo a situação de cada uma (vigente, substituída,
+   capitulo, secao, situacao, arquivo_origem, e esfera opcional desde a migração 0040: municipal, estadual ou federal, com o decreto
+   municipal e a lei federal quando a linha não diz) e grava as versões de artigo, decidindo a situação de cada uma (vigente, substituída,
    revogada, vetada ou a conferir). Chamar de novo com as mesmas linhas não duplica nada. Todas as versões de um mesmo artigo vão no
    mesmo lote. Devolve linhas, novas, mudadas, iguais e por_situacao.
-   normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023"), artigo ("37",
+   normas.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre norma ("lei 14133", "decreto 855/2023", "decreto
+   estadual 48779/2024", "lei complementar municipal 192/2015"), artigo ("37",
    "4-A") e palavras, mais incluir_antigas (padrão falso) e limite (1 a 100, padrão 20). Devolve {"artigos": [...]} com a redação vigente e o artigo a conferir (campo aviso), e
-   as outras (substituída, revogada, vetada) só quando incluir_antigas é verdadeiro. Só leitura.
+   as outras (substituída, revogada, vetada) só quando incluir_antigas é verdadeiro. Cada artigo traz também situacao_da_norma, a
+   situação da norma inteira no catálogo (vigente, revogada ou revogada_em_parte, migração 0041). Só leitura.
+   normas.estado recebe só usuario_id e devolve o catálogo das normas guardadas (tabela norma, migração 0041): as contagens de normas e
+   de artigos por esfera e situação, e a lista das normas com nome, artigos, versões, situação, revogada_por e mudou_em. Só leitura.
+   normas.gravar refaz, na mesma transação, a linha do catálogo de cada norma do lote, e devolve também normas_do_catalogo.
+   Desde a migração 0042 (Decisões 104, 105 e 106): normas.gravar guarda na norma_artigo_anterior a linha de um artigo antes de
+   trocá-la, com vista_desde e substituida_em. normas.buscar com incluir_antigas traz também anteriores (esses textos trocados), e a
+   busca por uma norma que não está guardada traz citada_nao_guardada (a norma citada nos decretos, com quem cita), quando há. normas.estado traz
+   conferida_em em cada norma e citadas_nao_guardadas. normas.releitura recebe dia (AAAA-MM-DD), relidas (até 500 normas, cada uma com
+   esfera, tipo, numero e ano) e citadas (até 500, cada uma com esfera, que pode ser vazia, tipo, numero, ano, que pode ser nulo, e
+   citada_em), grava conferida_em = dia nas relidas e a lista das citadas, e devolve as contagens e as relidas fora do catálogo. A
+   varredura mensal dos decretos (contato/atualizacao_da_noite.py) chama essa operação. prova.versoes_das_normas recebe usuario_id,
+   norma e artigo, grava um texto de prova no artigo vigente numa transação que termina sempre desfeita, e devolve cada passo com o
+   esperado, o visto e se bateu (normas_por_artigo.prova_de_versao).
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
-   so_contagem, so_lidas_por_pessoa (só as decisões cuja causa uma pessoa leu, como_causa = leitura) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   so_contagem, so_rotuladas_por_modelo (só as decisões rotuladas por modelo, como_causa = leitura, modelo ou modelo (Fable 5.2, ...)) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
    decisoes.estado recebe só usuario_id (de quem existe no cadastro) e conta o que está gravado: por tribunal, o total, as linhas por grupo, as com causa
-   lidas por pessoa e por regra, as de Contagem e o dia da última carga que mudou linha. Só leitura.
+   com causa dada por modelo e por regra, as sem classe (os dois modelos discordaram), as que aguardam, as de Contagem e o dia da última carga que mudou linha. Só leitura.
+   decisoes.chaves (não recebe campo, só leitura, 22/12/2026): a chave de cada decisão gravada (tribunal, numero, chave), com data, decisao
+   e resultado, para a atualização das decisões no leitor da noite (contato/atualizacao_da_noite.py) saber o que já está guardado.
 9.4- exigencias.contar (item 0.1.5, só leitura, não recebe campo): conta as exigências em vigor da tabela exigencia_do_documento_da_compra, numa
    transação só de leitura, sem devolver texto de exigência. Devolve {"total", "retiradas", "por_tribunal" (TCE-MG, TCU e sem_tribunal, que é a lei
    e os decretos), "por_documento", "por_norma" (lei, decreto, decisao_tce_mg, decisao_tcu)}. A soma de por_tribunal fecha com o total.
@@ -72,7 +103,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    hoje, as linhas das substituídas, os textos sem parte vigente (textos_sem_partes) e os textos cortados no teto (textos_truncados). documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
-   guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
+   guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes, contratos e pagamentos_a_credor (23/12/2026). Roda numa transação SET TRANSACTION READ ONLY, com
    colunas escritas à mão e sem tabela de usuário, senha ou sessão. Serve para o Mac medir a ligação do plano sem ler o portal nem abrir o banco.
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
@@ -123,6 +154,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
+21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
+20- dado_de_teste.apagar (22/12/2026, migração 0037, Decisão 84): não recebe campo e apaga só o dado com o marcador de teste (usuario.email terminado em
+   @teste.invalid, processo.referencia e compra_publicada_do_orgao.chave_origem começando com TESTE-), devolvendo as linhas apagadas por tabela. Recusa, sem apagar,
+   o teste ligado a dado real. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
 19- a da base de leitura do redator (19/12/2026, migração 0024, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
    (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
    o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
@@ -138,20 +173,26 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sys
+
+import psycopg
 from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
+    encaixe_no_catalogo,
     compra_de_fora,
     busca_do_piloto,
     catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
     compras_contratos,
+    compras_para_escolher,
+    conferencia_da_copia,
     config,
     cotacao_dolar,
+    dado_de_teste,
     db,
     decisoes_no_banco,
     documentos_da_compra,
@@ -166,13 +207,14 @@ from contato import (
     processo_da_compra,
     secretaria_do_plano,
     trava_do_leitor,
+    vetor_de_sentido,
 )
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "exigencias.contar", "modelo_de_documento.contar",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
@@ -181,8 +223,8 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.candidatas", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("fornecedores.listar",)  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -254,6 +296,27 @@ def contratos_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
     return compras_contratos.gravar_lidos(con, contratos, ligacoes)
 
 
+def compras_do_cliente_gravar(con: db.Conexao, argumentos: dict) -> dict:
+    """A cópia noturna das compras (item 0.1.14): as compras da lista da captação cujo órgão está incluído, e as de órgão fora dela."""
+    if set(argumentos) != {"compras", "de_fora", "ciclo"}:
+        raise EventoInvalido("compras_do_cliente.gravar recebe so compras, de_fora e ciclo")
+    ciclo = _dia(argumentos, "ciclo").isoformat()
+    compras, de_fora = argumentos["compras"], argumentos["de_fora"]
+    if not isinstance(compras, list) or not all(
+            isinstance(l, dict) and set(banco_do_piloto.COLUNAS_COMPRA) <= set(l) and isinstance(l["chave_origem"], str) and l["chave_origem"]
+            for l in compras):
+        raise EventoInvalido("compras tem de ser uma lista de compras com " + ", ".join(banco_do_piloto.COLUNAS_COMPRA))
+    if not isinstance(de_fora, list) or not all(
+            isinstance(c, dict) and set(c) == set(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA) and isinstance(c["chave_origem"], str)
+            and isinstance(c["cnpj_orgao"], str) and re.fullmatch(r"[0-9]{14}", c["cnpj_orgao"]) for c in de_fora):
+        raise EventoInvalido("de_fora tem de ser uma lista de compras com " + ", ".join(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA))
+    # a lista de órgãos é a do próprio banco, e não a que veio no pedido: compra de órgão que não está incluído não entra
+    incluidos = set(orgaos_do_cliente.listar(con)["cnpjs"])
+    if not all(l.get("cnpj_orgao") in incluidos for l in compras):
+        raise EventoInvalido("toda compra tem de ser de um orgao incluido em orgao_do_cliente")
+    return banco_do_piloto.gravar_compras_da_lista(con, compras, de_fora=de_fora, ciclo=ciclo)
+
+
 LIMITE_DE_LINHAS_DE_NORMAS = 200
 
 
@@ -268,7 +331,17 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
     except normas_por_artigo.ArquivoInvalido as erro:
         raise EventoInvalido(f"normas.gravar: {erro}") from None
     r = normas_por_artigo.gravar(con, conferidas)
-    return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao}
+    return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao,
+            "normas_do_catalogo": r.normas_do_catalogo}
+
+
+def normas_estado(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"usuario_id"}:
+        raise EventoInvalido("normas.estado recebe só usuario_id")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    with leitura_do_piloto.transacao_so_leitura(con):
+        return normas_por_artigo.estado_do_catalogo(con)
 
 
 def normas_buscar(con: db.Conexao, argumentos: dict) -> dict:
@@ -289,7 +362,38 @@ def normas_buscar(con: db.Conexao, argumentos: dict) -> dict:
             incluir_antigas=antigas, limite=argumentos.get("limite", normas_por_artigo.LIMITE_PADRAO))
     except normas_por_artigo.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
-    return {"artigos": achados}
+    saida: dict = {"artigos": achados}
+    if antigas:
+        saida["anteriores"] = normas_por_artigo.anteriores_de(con, achados)
+    if argumentos.get("norma") and not achados:
+        esfera, tipo, numero, ano = normas_por_artigo.ler_norma_com_esfera(argumentos["norma"])
+        citadas = normas_por_artigo.citadas_nao_guardadas(con, esfera=esfera, tipo=tipo, numero=numero, ano=ano)
+        if citadas:
+            saida["citada_nao_guardada"] = citadas
+    return saida
+
+
+def normas_releitura(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"dia", "relidas", "citadas"}:
+        raise EventoInvalido("normas.releitura recebe so dia, relidas e citadas")
+    try:
+        return normas_por_artigo.gravar_releitura(con, argumentos["dia"], argumentos["relidas"], argumentos["citadas"])
+    except normas_por_artigo.BuscaInvalida as erro:
+        raise EventoInvalido(f"normas.releitura: {erro}") from None
+
+
+def prova_versoes_das_normas(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"usuario_id", "norma", "artigo"}:
+        raise EventoInvalido("prova.versoes_das_normas recebe so usuario_id, norma e artigo")
+    if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    for campo in ("norma", "artigo"):
+        if not isinstance(argumentos[campo], str):
+            raise EventoInvalido(f"{campo} tem de ser um texto")
+    try:
+        return normas_por_artigo.prova_de_versao(con, norma=argumentos["norma"], artigo=argumentos["artigo"])
+    except normas_por_artigo.BuscaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
 
 
 LIMITE_DE_LINHAS_DE_DECISOES = 200
@@ -310,22 +414,22 @@ def decisoes_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 
 def decisoes_buscar(con: db.Conexao, argumentos: dict) -> dict:
-    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "so_lidas_por_pessoa", "palavras", "limite"}
+    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "so_rotuladas_por_modelo", "palavras", "limite"}
     if extras or "usuario_id" not in argumentos:
-        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, so_lidas_por_pessoa, palavras e limite")
+        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, so_rotuladas_por_modelo, palavras e limite")
     if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
     for campo in ("causa", "tribunal", "municipio", "documento", "artigo", "palavras"):
         if campo in argumentos and not isinstance(argumentos[campo], str):
             raise EventoInvalido(f"{campo} tem de ser um texto")
     so_contagem = argumentos.get("so_contagem", False)
-    so_lidas = argumentos.get("so_lidas_por_pessoa", False)
+    so_lidas = argumentos.get("so_rotuladas_por_modelo", False)
     if not isinstance(so_contagem, bool) or not isinstance(so_lidas, bool):
-        raise EventoInvalido("so_contagem e so_lidas_por_pessoa têm de ser verdadeiro ou falso")
+        raise EventoInvalido("so_contagem e so_rotuladas_por_modelo têm de ser verdadeiro ou falso")
     try:
         achadas = decisoes_no_banco.buscar(
             con, causa=argumentos.get("causa"), tribunal=argumentos.get("tribunal"), municipio=argumentos.get("municipio"),
-            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem, so_lidas_por_pessoa=so_lidas,
+            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem, so_rotuladas_por_modelo=so_lidas,
             palavras=argumentos.get("palavras"), limite=argumentos.get("limite", decisoes_no_banco.LIMITE_PADRAO))
     except decisoes_no_banco.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
@@ -612,13 +716,61 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
+    "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria"}),
+    "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
+                                       {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
+    "compras_para_escolher.modelo": ({"usuario_id", "processo_id", "tipo"}, {"com_texto", "forma"}),
+}
+
+
+def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)} e, se quiser, {sorted(opcionais)}")
+    resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id")}
+    usuario = _inteiro(argumentos, "usuario_id", 1)
+    try:
+        if op == "compras_para_escolher.candidatas":
+            return compras_para_escolher.candidatas(con, usuario, **resto)
+        processo = _inteiro(argumentos, "processo_id", 1)
+        if op == "compras_para_escolher.pedido":
+            return compras_para_escolher.pedido(con, usuario, processo, **resto)
+        if op == "compras_para_escolher.modelo":
+            return compras_para_escolher.modelo(con, usuario, processo, **resto)
+        return compras_para_escolher.escolher(con, usuario, processo, **resto)
+    except (compras_para_escolher.EntradaInvalida, base_de_leitura.EntradaInvalida) as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
-    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - {"usuario_id", "tipo", "objeto", "limite"}:
-        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite")
+    aceitos = {"usuario_id", "tipo", "objeto", "limite", "vetor_do_pedido", "candidatas_do_juiz", "escolha_do_juiz"}
+    if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - aceitos:
+        raise EventoInvalido("base_de_leitura.buscar recebe usuario_id, tipo e objeto e, se quiser, limite, vetor_do_pedido (base64), "
+                             "candidatas_do_juiz e escolha_do_juiz")
     try:
         return base_de_leitura.buscar(con, _inteiro(argumentos, "usuario_id", 1), tipo=argumentos["tipo"], objeto=argumentos["objeto"],
-                                      limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS))
+                                      limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS),
+                                      vetor_do_pedido=argumentos.get("vetor_do_pedido"),
+                                      candidatas_do_juiz=argumentos.get("candidatas_do_juiz", False),
+                                      escolha_do_juiz=argumentos.get("escolha_do_juiz"))
     except base_de_leitura.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def vetor_de_sentido_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """Os vetores de sentido das compras (migração 0038). Esta função fica na rede privada, sem internet, e por isso só lê e grava: quem
+    calcula o vetor pelo modelo aberto (Decisão 118) é a cópia noturna, fora da rede privada (contato/vetor_de_sentido.py, preencher)."""
+    try:
+        if op == "vetor_de_sentido.pendentes":
+            if set(argumentos) - {"limite", "depois_de"}:
+                raise EventoInvalido("vetor_de_sentido.pendentes recebe, se quiser, limite e depois_de")
+            return vetor_de_sentido.pendentes(con, argumentos.get("limite", vetor_de_sentido.COMPRAS_POR_PAGINA), argumentos.get("depois_de"))
+        if set(argumentos) != {"modelo", "dimensoes", "vetores"}:
+            raise EventoInvalido("vetor_de_sentido.gravar recebe so modelo, dimensoes e vetores")
+        return vetor_de_sentido.gravar(con, argumentos["modelo"], argumentos["dimensoes"], argumentos["vetores"])
+    except vetor_de_sentido.VetorInvalido as erro:
         raise EventoInvalido(str(erro)) from None
 
 
@@ -787,12 +939,21 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return normas_gravar(con, argumentos)
     if op == "normas.buscar":
         return normas_buscar(con, argumentos)
+    if op == "normas.estado":
+        return normas_estado(con, argumentos)
+    if op == "normas.releitura":
+        return normas_releitura(con, argumentos)
+    if op == "prova.versoes_das_normas":
+        return prova_versoes_das_normas(con, argumentos)
     if op == "decisoes.gravar":
         return decisoes_gravar(con, argumentos)
     if op == "decisoes.buscar":
         return decisoes_buscar(con, argumentos)
     if op == "decisoes.estado":
         return decisoes_estado(con, argumentos)
+    if op == "decisoes.chaves":
+        _sem_argumentos(op, argumentos)
+        return {"decisoes": decisoes_no_banco.chaves(con)}
     if op == "exigencias.contar":
         _sem_argumentos(op, argumentos)
         with leitura_do_piloto.transacao_so_leitura(con):
@@ -803,9 +964,32 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return modelo_de_documento.contar(con)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
+    if op == "compras_do_cliente.gravar":
+        return compras_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
         _sem_argumentos(op, argumentos)
         return compras_contratos.contar(con)
+    if op == "contratos_do_cliente.por_secretaria":
+        if not set(argumentos) <= {"usuario_id", "dono"} or "usuario_id" not in argumentos:
+            raise EventoInvalido("contratos_do_cliente.por_secretaria pede usuario_id e aceita dono")
+        try:
+            return compras_contratos.por_secretaria(con, argumentos["usuario_id"], argumentos.get("dono"))
+        except acesso_do_piloto.AcessoNegado as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "compras_do_orgao.por_secretaria":
+        if set(argumentos) != {"usuario_id"}:
+            raise EventoInvalido("compras_do_orgao.por_secretaria pede so usuario_id")
+        try:
+            return compras_contratos.compras_por_secretaria(con, argumentos["usuario_id"], "contagem")
+        except acesso_do_piloto.AcessoNegado as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == conferencia_da_copia.OP:
+        try:
+            listas = conferencia_da_copia.validar(argumentos)
+        except conferencia_da_copia.PedidoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
+        with leitura_do_piloto.transacao_so_leitura(con):
+            return conferencia_da_copia.conferir(con, listas)
     if op == "secretaria_do_plano.gravar":
         return secretaria_do_plano_gravar(con, argumentos)
     if op == "plano_anual.gravar":
@@ -847,12 +1031,43 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return partes_executar(con, op, argumentos)
     if op.startswith("compra_de_fora."):
         return compra_de_fora_executar(con, op, argumentos)
+    if op == "dado_de_teste.gravar_compra":
+        if not {"chave_origem"} <= set(argumentos) <= {"chave_origem", "objeto"}:
+            raise EventoInvalido("dado_de_teste.gravar_compra recebe chave_origem (comecando com TESTE-) e, se quiser, objeto")
+        try:
+            return dado_de_teste.gravar_compra(con, argumentos["chave_origem"], *([argumentos["objeto"]] if "objeto" in argumentos else []))
+        except dado_de_teste.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "dado_de_teste.apagar":
+        _sem_argumentos(op, argumentos)
+        try:  # apaga só o que traz o marcador de teste (migração 0037) e conta o que apagou
+            return con.execute("SELECT apagar_dado_de_teste() AS apagou").fetchone()["apagou"]
+        except psycopg.errors.RaiseException as erro:
+            raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op.startswith("compras_para_escolher."):
+        return compras_para_escolher_executar(con, op, argumentos)
+    if op.startswith("vetor_de_sentido."):
+        return vetor_de_sentido_executar(con, op, argumentos)
     if op == "processo.listar":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("processo.listar recebe so usuario_id")
         return {"processos": processo_da_compra.listar(con, _inteiro(argumentos, "usuario_id", 1))}
+    if op == "pedido.encaixar":
+        textos = argumentos.get("textos")
+        if set(argumentos) != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
+                isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
+            raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
+        return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+    if op == "pedido.abrir":
+        if set(argumentos) != {"usuario_id", "secretaria", "itens"}:
+            raise EventoInvalido("pedido.abrir recebe so usuario_id, secretaria e itens (lista de tipo, codigo e quantidade)")
+        try:
+            return {"aberto": True, **processo_da_compra.abrir_pedido(
+                con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"])}
+        except processo_da_compra.ProcessoInvalido as erro:
+            return {"aberto": False, "texto": str(erro)}
     if op == "processo.abrir_pela_tela":
         # como processo.abrir, mas a recusa de regra volta como resposta (a tela mostra o texto) e não como erro da operação
         try:
@@ -919,7 +1134,14 @@ def _descartar_se_quebrada() -> None:
         _conexao = None
 
 
+def e_toque(evento: object) -> bool:
+    """O toque do agendador (compras_toque.tf): `{"op": "toque"}` e mais nada. Mantém a função acordada, sem abrir o banco."""
+    return isinstance(evento, dict) and evento == {"op": "toque"}
+
+
 def handler(evento: object, contexto: object = None) -> dict:
+    if e_toque(evento):
+        return ok("toque", None)
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
         instancia = instancia_do_ambiente()

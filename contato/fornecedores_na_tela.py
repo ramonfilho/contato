@@ -3,8 +3,8 @@
 Entrada: a string de consulta do pedido (q, ordem, pagina) e a resposta da operação fornecedores.listar da função do banco
 (contato/fornecedores_do_piloto.py).
 Processamento: limpa os três parâmetros e monta o HTML com a casca da tela (contato/tela_visual.py). Esta peça não abre o banco e
-não importa o psycopg, porque a partida a frio da tela não paga esse custo. O que cada pessoa vê vem pronto da função do banco.
-Saída: a página em /fornecedores, com os totais do que a pessoa vê, a busca por nome ou CNPJ (formulário GET, que não grava nada),
+não importa o psycopg, porque a partida a frio da tela não paga esse custo. Todo usuário logado recebe a mesma página (decisão 1088).
+Saída: a página em /fornecedores, com os totais, quantos contratos ficaram fora por falta de CNPJ, a busca por nome ou CNPJ (formulário GET, que não grava nada),
 a lista de empresas e, dentro de cada uma, os contratos. Não há rota que grave: POST em /fornecedores recebe 405 da própria tela.
 """
 from __future__ import annotations
@@ -59,23 +59,23 @@ def _situacao(c: dict) -> str:
     return ", ".join(rotulos) or "sem situação"
 
 
-def _contrato(c: dict, central: bool) -> str:
+def _contrato(c: dict) -> str:
     e = visual._e
     objeto = (f'<a href="{e(c["link"])}" rel="noopener" target="_blank">{e(c["objeto"])}{visual.icone("external", "ic mini")}</a>'
               if c.get("link") else e(c["objeto"]))
     return (f'<tr><td>{objeto}<br><span class="ajuda">Contrato {e(c["numero"])}</span></td>'
-            + (f'<td>{e(c["secretaria"] or "Sem secretaria identificada")}</td>' if central else "")
-            + f'<td class="num">{e(_reais(c["valor"]))}</td><td>{e(_dia(c["assinado_em"]))}</td><td>{e(_dia(c["vigencia_fim"]))}</td>'
-              f'<td>{e(_situacao(c))}</td></tr>')
+            f'<td>{e(c["secretaria"] or "Sem secretaria identificada")}</td>'
+            f'<td class="num">{e(_reais(c["valor"]))}</td><td>{e(_dia(c["assinado_em"]))}</td><td>{e(_dia(c["vigencia_fim"]))}</td>'
+            f'<td>{e(_situacao(c))}</td></tr>')
 
 
-def _empresa(emp: dict, central: bool) -> str:
+def _empresa(emp: dict) -> str:
     e = visual._e
-    cabeca = ('<th scope="col">Objeto</th>' + ('<th scope="col">Secretaria</th>' if central else "")
-              + '<th scope="col" class="num">Valor</th><th scope="col">Assinado em</th><th scope="col">Vigência até</th><th scope="col">Situação</th>')
+    cabeca = ('<th scope="col">Objeto</th><th scope="col">Secretaria</th>'
+              '<th scope="col" class="num">Valor</th><th scope="col">Assinado em</th><th scope="col">Vigência até</th><th scope="col">Situação</th>')
     contratos = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" '
                  f'aria-label="Contratos de {e(emp["nome"])}"><table><thead><tr>{cabeca}</tr></thead><tbody>'
-                 + "".join(_contrato(c, central) for c in emp["itens"]) + '</tbody></table></div></div>')
+                 + "".join(_contrato(c) for c in emp["itens"]) + '</tbody></table></div></div>')
     n = emp["contratos"]
     return (f'<li class="br-card resultado"><span class="titulo">{e(emp["nome"])}</span>'
             f'<p>CNPJ {e(_cnpj(emp["cnpj"]))} · {visual.numero_br(n)} contrato{"" if n == 1 else "s"} · {e(_reais(emp["valor"]))} · '
@@ -102,8 +102,10 @@ def _paginacao(dados: dict, p: dict, base: str) -> str:
 
 def pagina(*, base: str, cascata: dict, p: dict, dados: dict) -> str:
     e = visual._e
-    central, r = dados["central"], dados["resumo"]
-    escopo = "" if central else " Você vê só os contratos da sua secretaria."
+    r = dados["resumo"]
+    um = r["fora"] == 1
+    fora = (f'<p class="sub">{visual.numero_br(r["fora"])} contrato{"" if um else "s"} {"ficou" if um else "ficaram"} fora desta lista, '
+            f'porque o registro {"dele" if um else "deles"} não traz o CNPJ da empresa.</p>\n' if r["fora"] else "")
     resumos = (f'<section class="resumos" aria-label="Totais">'
                f'<div class="resumo"><p class="rotulo">Empresas</p><p class="grande">{visual.numero_br(r["empresas"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Contratos</p><p class="grande">{visual.numero_br(r["contratos"])}</p></div>'
@@ -115,15 +117,15 @@ def pagina(*, base: str, cascata: dict, p: dict, dados: dict) -> str:
                f'<div class="acoes"><button class="br-button primary" type="submit">Buscar</button>'
                f'<a class="br-button secondary" href="{e(base)}/{ROTA}">Limpar</a></div></form>')
     if not dados["empresas"]:
-        area = (visual.estado_vazio("Nenhuma empresa encontrada.", f"Nenhum fornecedor bate com “{p['q']}” nos contratos que você vê.",
+        area = (visual.estado_vazio("Nenhuma empresa encontrada.", f"Nenhum fornecedor bate com “{p['q']}”.",
                                     f'<a class="br-button secondary" href="{e(base)}/{ROTA}">Limpar a busca</a>') if p["q"] else
                 visual.estado_vazio("Ainda não há contratos de fornecedores.", "Quando a cópia noturna trouxer os contratos, as empresas aparecem aqui."))
     else:
-        lista = "".join(_empresa(emp, central) for emp in dados["empresas"])
+        lista = "".join(_empresa(emp) for emp in dados["empresas"])
         area = f'<ul class="resultados">{lista}</ul>{_paginacao(dados, p, base)}'
     corpo = (f'<div class="titulo-pagina"><h1>Fornecedores</h1></div>\n'
-             f'<p class="sub">As empresas que já venderam para a prefeitura, com os contratos de cada uma.{escopo}</p>\n'
-             f'{resumos}\n{filtros}\n<section class="area-tabela" aria-labelledby="h-f"><div class="barra-tabela">'
+             f'<p class="sub">As empresas que já venderam para a prefeitura, com os contratos de cada uma.</p>\n'
+             f'{resumos}\n{fora}{filtros}\n<section class="area-tabela" aria-labelledby="h-f"><div class="barra-tabela">'
              f'<h2 id="h-f">Empresas ({visual.numero_br(dados["total"])})</h2></div>{area}</section>')
     return visual.pagina_com_casca("Fornecedores", corpo, base=base, cascata=cascata, ativo=ROTA,
                                    migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Fornecedores", None)])

@@ -1,7 +1,7 @@
 """A aba de fornecedores da tela do piloto (item 4.3 do cartão "Pesquisa de preços", pacote fornecedores-de-contagem).
 
-Banco de teste com dados inventados e três papéis: o setor central (vê todas as empresas), a secretaria de Saúde e a de Educação
-(cada uma vê só as empresas dos contratos dela). Cobre a leitura (contato/fornecedores_do_piloto.py), a operação da função do banco
+Banco de teste com dados inventados e três usuários: o setor central, a secretaria de Saúde e a de Educação. Os três veem a mesma lista
+(decisão 1088). Cobre a leitura (contato/fornecedores_do_piloto.py), a operação da função do banco
 e a página (contato/fornecedores_na_tela.py) pela tela."""
 import base64
 from urllib.parse import urlencode
@@ -73,8 +73,9 @@ def _por_cnpj(r):
 
 def test_o_setor_central_ve_todas_as_empresas_com_todos_os_contratos(con):
     r = fornecedores_do_piloto.listar(con, _id(con, "central@teste.invalid"))
-    assert r["central"] is True
-    assert r["resumo"] == {"empresas": 4, "contratos": 9, "valor": 400000 + 100000 + 50000 + 300000 + 1000 + 2000 + 10 + 20 + 30}
+    assert r["resumo"] == {"empresas": 4, "contratos": 9, "valor": 400000 + 100000 + 50000 + 300000 + 1000 + 2000 + 10 + 20 + 30, "fora": 2, "copias": 1}
+    # a conta da prova no ar: o que a aba mostra, o que ficou fora e as cópias somam a tabela inteira
+    assert sum(r["resumo"][c] for c in ("contratos", "fora", "copias")) == con.execute("SELECT count(*) AS n FROM contrato_do_cliente").fetchone()["n"]
     assert r["total"] == 4 and r["pagina"] == 1 and r["paginas"] == 1
     por = _por_cnpj(r)
     assert set(por) == {ALFA, BETA, GAMA, DELTA}
@@ -92,30 +93,40 @@ def test_contrato_absorvido_cpf_e_contrato_sem_cnpj_nunca_entram(con):
         assert not numeros & {"CT-ABS", "CT-CPF", "CT-SEMCNPJ"}
 
 
-def test_cada_secretaria_ve_so_as_empresas_dos_contratos_dela(con):
-    saude = fornecedores_do_piloto.listar(con, _id(con, "saude@teste.invalid"))
-    educacao = fornecedores_do_piloto.listar(con, _id(con, "educacao@teste.invalid"))
-    assert saude["central"] is False and educacao["central"] is False
-    assert set(_por_cnpj(saude)) == {ALFA, DELTA} and set(_por_cnpj(educacao)) == {ALFA, BETA}
-    # a empresa que vende às duas aparece nas duas, e cada uma conta só os contratos dela
-    assert sorted(c["numero"] for c in _por_cnpj(saude)[ALFA]["itens"]) == ["CT-A1", "CT-A2"]
-    assert _por_cnpj(saude)[ALFA]["contratos"] == 2 and _por_cnpj(saude)[ALFA]["valor"] == 500000
-    assert [c["numero"] for c in _por_cnpj(educacao)[ALFA]["itens"]] == ["CT-A3"] and _por_cnpj(educacao)[ALFA]["valor"] == 50000
-    assert saude["resumo"] == {"empresas": 2, "contratos": 5, "valor": 500060} and educacao["resumo"] == {"empresas": 2, "contratos": 2, "valor": 350000}
-    # nada da Educação, do que não tem secretaria nem do nome que o cadastro não reconhece chega à Saúde
-    assert GAMA not in _por_cnpj(saude) and BETA not in _por_cnpj(saude) and GAMA not in _por_cnpj(educacao)
-    assert all(c["secretaria"] == SAUDE for e in saude["empresas"] for c in e["itens"])
+def test_a_secretaria_e_o_setor_central_recebem_a_mesma_lista(con):
+    central = _id(con, "central@teste.invalid")
+    for email in ("saude@teste.invalid", "educacao@teste.invalid"):
+        for pedido in ({}, {"ordem": "valor"}, {"ordem": "contratos"}, {"q": "cantina"}, {"q": "77888999"}):
+            assert fornecedores_do_piloto.listar(con, _id(con, email), **pedido) == fornecedores_do_piloto.listar(con, central, **pedido), (email, pedido)
+    # o nome da secretaria sai o do cadastro também para quem é de outra secretaria
+    with db.escrever(con):
+        con.execute("UPDATE contrato_do_cliente SET secretaria = 'SECRETARIA MUNICIPAL DE EDUCACAO' WHERE chave_origem = 'CT-B1'")
+    [beta] = fornecedores_do_piloto.listar(con, _id(con, "saude@teste.invalid"), "cantina")["empresas"]
+    assert beta["itens"][0]["secretaria"] == EDUCACAO
 
 
-def test_busca_por_nome_sem_acento_e_por_cnpj_so_no_que_o_usuario_ve(con):
-    central, saude = _id(con, "central@teste.invalid"), _id(con, "saude@teste.invalid")
+def test_o_cpf_escrito_no_nome_e_no_objeto_nao_sai_nem_e_achado_pela_busca(fonte, con):
+    with db.escrever(con):   # 52998224725 é o CPF de exemplo dos geradores: os dígitos conferem e não é de ninguém daqui
+        _contrato(con, "CT-M1", SAUDE, "Joana de Teste 52998224725", "21222324000125", 1, objeto="Oficina com 529.982.247-25, processo 12345678900")
+        _contrato(con, "CT-M2", SAUDE, "Pedro de Teste 529.982.247-25", "31323334000135", 1)
+        _contrato(con, "CT-M3", SAUDE, "11.222.333 Rosa de Teste", "41424344000145", 1)
+    central = _id(con, "central@teste.invalid")
+    por = _por_cnpj(fornecedores_do_piloto.listar(con, central, "de teste"))
+    assert [por[c]["nome"] for c in ("21222324000125", "31323334000135", "41424344000145")] == ["Joana de Teste", "Pedro de Teste", "11.222.333 Rosa de Teste"]
+    assert por["21222324000125"]["itens"][0]["objeto"] == "Oficina com [CPF oculto], processo 12345678900"
+    for texto in ("52998224725", "529.982", "5299822"):
+        assert fornecedores_do_piloto.listar(con, central, texto)["total"] == 0, texto
+    corpo = tela.tratar(_pedido("/fornecedores", _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)), fonte, SEGREDO, BASE)["body"]
+    assert "Joana de Teste" in corpo and "52998224725" not in corpo and "529.982.247-25" not in corpo
+
+
+def test_busca_por_nome_sem_acento_e_por_cnpj(con):
+    central = _id(con, "central@teste.invalid")
     assert set(_por_cnpj(fornecedores_do_piloto.listar(con, central, "FARMACIA alfa"))) == {ALFA}
     assert set(_por_cnpj(fornecedores_do_piloto.listar(con, central, "11.222.333"))) == {ALFA}
     assert set(_por_cnpj(fornecedores_do_piloto.listar(con, central, "ltda"))) == {ALFA, BETA, DELTA}
     achada = fornecedores_do_piloto.listar(con, central, "delta antiga")   # o nome antigo acha a empresa, com todos os contratos dela
     assert set(_por_cnpj(achada)) == {DELTA} and achada["empresas"][0]["contratos"] == 3
-    for texto in ("cantina", "44555666", "gama", "77888999"):               # empresas que a Saúde não vê, nem pelo nome nem pelo CNPJ
-        assert fornecedores_do_piloto.listar(con, saude, texto)["total"] == 0, texto
     for curinga in ("%%", "__", "%", "'; DROP TABLE usuario; --"):
         assert fornecedores_do_piloto.listar(con, central, curinga)["total"] == 0, curinga
     assert con.execute("SELECT count(*) AS n FROM usuario").fetchone()["n"] == 3
@@ -176,18 +187,18 @@ def _sessao(fonte, email, chave):
     return next(c for c in r["cookies"] if c.startswith(tela.COOKIE + "=")).split(";")[0].split("=", 1)[1]
 
 
-def test_a_tela_mostra_a_aba_e_cada_papel_so_ve_as_suas_empresas(fonte):
+def test_a_tela_mostra_a_mesma_aba_a_cada_papel(fonte):
     central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     saude = _sessao(fonte, "saude@teste.invalid", CHAVE_SAUDE)
     c = tela.tratar(_pedido("/fornecedores", central), fonte, SEGREDO, BASE)
     s = tela.tratar(_pedido("/fornecedores", saude), fonte, SEGREDO, BASE)
     assert c["statusCode"] == 200 and s["statusCode"] == 200
-    assert "Empresas (4)" in c["body"] and "Empresas (2)" in s["body"]
+    assert c["body"].split("<h1>")[1] == s["body"].split("<h1>")[1]   # do título para baixo, a página é a mesma
+    assert "Empresas (4)" in c["body"]
     for texto in ("Farmácia Alfa Ltda", "Cantina Beta Ltda", "Distribuidora Gama SA", "11.222.333/0001-81", "3 contratos", "Sem secretaria identificada"):
         assert texto in c["body"], texto
-    assert "Cantina Beta" not in s["body"] and "Distribuidora Gama" not in s["body"] and "Sem secretaria identificada" not in s["body"]
-    assert "Você vê só os contratos da sua secretaria." in s["body"] and "Você vê só" not in c["body"]
-    assert "2 contratos" in s["body"] and '<th scope="col">Secretaria</th>' not in s["body"]
+    assert "2 contratos ficaram fora desta lista, porque o registro deles não traz o CNPJ da empresa." in s["body"]
+    assert "Pessoa Física" not in s["body"] and "12345678901" not in s["body"] and '<th scope="col">Secretaria</th>' in s["body"]
     assert 'href="https://tribunal.invalid/CT-A1"' in s["body"] and 'rel="noopener"' in s["body"]
     assert f'href="{BASE}/fornecedores"' in s["body"] and 'aria-current="page"' in s["body"]
     assert "Dados de exemplo" not in c["body"]
@@ -199,8 +210,8 @@ def test_a_tela_busca_por_get_e_nao_tem_formulario_que_grave(fonte, con):
     r = tela.tratar(_pedido("/fornecedores", central, urlencode({"q": "cantina", "ordem": "valor"})), fonte, SEGREDO, BASE)["body"]
     assert "Empresas (1)" in r and "Cantina Beta" in r and "Farmácia Alfa" not in r
     assert 'method="get" action="/prefeituras/compras/fornecedores"' in r and 'method="post"' not in r.split("<main")[1]
-    vazio = tela.tratar(_pedido("/fornecedores", saude, "q=cantina"), fonte, SEGREDO, BASE)["body"]
-    assert "Nenhuma empresa encontrada." in vazio and "Cantina Beta Ltda" not in vazio
+    vazio = tela.tratar(_pedido("/fornecedores", saude, "q=nenhuma-com-este-nome"), fonte, SEGREDO, BASE)["body"]
+    assert "Nenhuma empresa encontrada." in vazio
     # POST na aba é recusado, com e sem sessão, e nada é gravado
     antes = con.execute("SELECT count(*) AS n FROM contrato_do_cliente").fetchone()["n"]
     for sessao in (central, saude, None):

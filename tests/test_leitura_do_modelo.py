@@ -535,20 +535,27 @@ def test_o_pedido_diz_que_o_texto_do_contrato_e_dado_e_tira_as_etiquetas_que_vem
     assert leitura.AVISO_DE_DADO in json.dumps(direto, ensure_ascii=False)
 
 
-def test_os_alarmes_de_erro_voltam_ao_normal_em_1_hora_e_as_quatro_funcoes_sem_alarme_ganharam_um():
+def test_os_alarmes_de_erro_voltam_ao_normal_em_minutos_e_as_quatro_funcoes_sem_alarme_ganharam_um():
+    """A janela de 1 hora (13/12/2026) virou 5 minutos em 22/12/2026 (Decisão 95): com 1 hora, um erro só prendia o
+    alarme umas 3 horas, e nesse tempo uma falha nova não mandava e-mail."""
     pasta = RAIZ / "carga_mapa" / "terraform"
     for arquivo, nome in (("leitura_do_modelo.tf", "leitura_do_modelo_com_erro"), ("prorrogacao.tf", "prorrogacao_com_erro")):
         alarme = re.search(rf'resource "aws_cloudwatch_metric_alarm" "{nome}" \{{(.+?)\n\}}',
                            (pasta / arquivo).read_text(encoding="utf-8"), re.DOTALL).group(1)
-        assert re.search(r"period\s*= 3600\b", alarme) and re.search(r"threshold\s*= 1\b", alarme)
+        assert re.search(r"period\s*= 300\b", alarme) and re.search(r"threshold\s*= 1\b", alarme)
         assert re.search(r"evaluation_periods\s*= 1\b", alarme) and 'treat_missing_data  = "notBreaching"' in alarme
     alerta = (pasta / "alerta.tf").read_text(encoding="utf-8")
     novo = re.search(r'resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" \{(.+?)\n\}', alerta, re.DOTALL).group(1)
     assert "for_each            = local.funcoes_com_alarme_de_erro" in novo and 'metric_name         = "Errors"' in novo
-    assert re.search(r"period\s*= 3600\b", novo) and "alarm_actions       = [aws_sns_topic.alerta.arn]" in novo
+    assert re.search(r"period\s*= 300\b", novo) and "alarm_actions       = [aws_sns_topic.alerta.arn]" in novo
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", alerta, re.DOTALL).group(1)
     for funcao in ("local.nome_lote_modelo", "local.nome_migracao", "var.funcao_banco", "var.funcao_porta"):
         assert f"funcao = {funcao}," in funcoes
     # O nome de todo alarme começa pelo prefixo, que é o que a política do tópico e o papel da publicação aceitam.
-    assert funcoes.count('alarme = "${local.nome_') == 2 and funcoes.count('alarme = "${var.prefixo}-') == 2
+    # Nome local: lote do modelo, migração e cópia noturna (21/12/2026), mais as quatro funções do piloto que um relógio
+    # chama, catálogo, leitor, tela e banco (22/12/2026, Decisão 80, registro 1179). Nome pelo prefixo: banco e porta.
+    # E o do modelo aberto da busca por sentido (22/12/2026, Decisão 118).
+    assert funcoes.count('alarme = "${local.nome_') == 8 and funcoes.count('alarme = "${var.prefixo}-') == 2
+    for funcao in ("compras_copia", "compras_catalogo", "compras_leitor", "compras_tela", "compras_banco"):
+        assert f'funcao = local.nome_{funcao}, alarme = "${{local.nome_{funcao}}}-com-erro" }}' in funcoes
     assert re.search(r'variable "funcao_porta" \{[^}]*default\s*=\s*"contato-venda-porta"', VARIAVEIS, re.DOTALL)

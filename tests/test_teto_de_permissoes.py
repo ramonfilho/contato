@@ -23,7 +23,7 @@ LIMITE_DA_AWS = 6144
 # lambda:InvokeFunctionUrl é a ação da aws_lambda_permission do endereço da tela (compras_tela.tf), que vale na política da função e não no papel dela.
 NAO_SAO_ACAO = {"iam:PolicyARN", "iam:PassedToService", "iam:PermissionsBoundary", "bedrock:InferenceProfileArn",
                 "servicequotas:service", "s3:prefix", "lambda:InvokeFunctionUrl", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity",
-                "kms:ViaService"}
+                "kms:ViaService", "ecs:cluster"}
 
 
 def teto(nome: str) -> dict:
@@ -214,7 +214,9 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
     # e o dos leitores do portal federal (compras_leitor.tf, terceiro pacote, 18/12/2026)
     # e o da recarga semanal do catálogo federal (compras_catalogo.tf, 19/12/2026)
     # e o da leitura de imagem dos documentos das compras, no Fargate (compras_leitura_de_imagem.tf, 19/12/2026)
-    assert papeis == 17
+    # e o do modelo aberto da busca por sentido (compras_sentido.tf, 22/12/2026, Decisão 118)
+    # e o da entrega do edital de outro órgão ao redator (compras_edital_de_fora.tf, 23/12/2026)
+    assert papeis == 19
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")

@@ -1,32 +1,72 @@
-"""A Lambda carga-mapa-compras-copia: a cópia noturna dos contratos do cliente, FORA da rede privada (18/12/2026).
+"""A Lambda carga-mapa-compras-copia: a cópia noturna dos contratos e das compras do cliente, FORA da rede privada (18/12/2026).
 
-Entrada: o relógio das 03:00 de Brasília chama com qualquer evento (o conteúdo é ignorado).
+Entrada: o relógio das 23:50 de Brasília chama com {"op": "copiar"} (o conteúdo é ignorado, salvo as duas operações à mão abaixo).
 O que acontece: a função do banco do piloto e a da captação ficam as duas na rede privada e uma não alcança a outra
 (endpoint de VPC e NAT são recurso pago). Esta função não tem rede privada e não abre banco nenhum. Ela lê da
 contato-venda-banco, em páginas pequenas, a operação contratos.ler_do_cliente (só leitura), e manda tudo o que leu à
 carga-mapa-compras-banco, na operação contratos_do_cliente.gravar, que grava só o que mudou. A cidade e o nome das duas funções vêm de
 instancias/compras.toml ([cliente], [captacao] e [piloto]), e os CNPJs dos órgãos vêm do banco do piloto (orgaos_do_cliente.listar). O papel dela só pode chamar
-essas duas funções. Se a leitura passar do tempo ou o pedido não couber no limite de uma Lambda, nada é gravado e a noite
+essas duas funções. Desde 20/12/2026 (item 0.1.14) ela copia também as compras dos órgãos da lista (contato/compras_da_copia.py), lidas
+da mesma lista da captação, e o leitor de compras do portal federal deixou de ter relógio. Se a leitura passar do tempo ou o pedido não couber no limite de uma Lambda, nada é gravado e a noite
 seguinte tenta de novo.
-Saída: {"ok": true, "op": "copiar", "resultado": {as contagens da rodada}}. Quando falha, a função levanta o erro (a invocação
-fica marcada como falha no CloudWatch), com o motivo sem segredo.
+Desde 22/12/2026 (item 0.1.4, Decisão 91) a mesma noite calcula o vetor de sentido de cada compra nova ou mudada (contato/vetor_de_sentido.py,
+preencher), e manda gravar na função do banco. Desde a Decisão 118 o vetor sai do modelo aberto da função carga-mapa-compras-sentido, que
+o papel desta função pode chamar (compras_copia.tf), em vez do Titan V2 do Bedrock, que tinha cota 0. Essa parte roda mesmo quando a cópia
+falha, e o erro dela sobe junto no fim. Duas operações à mão, pela API da Lambda com a permissão do IAM (nenhuma tem endereço público):
+- {"op": "vetor_de_sentido.preencher"}: só a parte dos vetores, para a primeira carga e para refazer depois de uma falha;
+- {"op": "vetor_de_sentido.calcular", "textos": [...], "tipo": "query" ou "passage"}: os vetores de até 64 textos, sem gravar nada, para
+  a prova no Mac (scripts/prova_da_busca_por_sentido.py). O tipo é opcional: "query" (o padrão) para o pedido e "passage" para o objeto
+  da compra.
+Saída: {"ok": true, "op": "copiar", "resultado": {as contagens da rodada, e "vetores"}}. Quando falha, a função levanta o erro (a
+invocação fica marcada como falha no CloudWatch), com o motivo sem segredo. As operações à mão devolvem {"ok": ..., "op", "resultado"}.
 """
 from __future__ import annotations
 
 import os
 import sys
 
-from contato import compras_contratos
+from contato import compras_contratos, config, nuvem, vetor_de_sentido
 from contato.lambdas import falha, ok
 
 INSTANCIA = "compras"
+OP_PREENCHER = "vetor_de_sentido.preencher"
+OP_CALCULAR = "vetor_de_sentido.calcular"
+
+
+def _ao_piloto() -> compras_contratos.Pedir:
+    funcao = (config.carregar(INSTANCIA).dados.get("piloto") or {}).get("funcao_do_banco")
+    if not funcao:
+        raise compras_contratos.CopiaFalhou(f"a configuracao da instancia {INSTANCIA} nao tem [piloto].funcao_do_banco")
+    return compras_contratos._pedir_a(funcao)
 
 
 def handler(evento: object = None, contexto: object = None) -> dict:
+    os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
+    op = evento.get("op") if isinstance(evento, dict) else None
+    if op == OP_CALCULAR:
+        try:
+            if not {"op", "textos"} <= set(evento) <= {"op", "textos", "tipo"}:
+                raise vetor_de_sentido.VetorInvalido(f"{OP_CALCULAR} recebe textos e, se quiser, tipo")
+            return ok(op, vetor_de_sentido.calcular(evento["textos"], tipo=evento.get("tipo", vetor_de_sentido.TIPO_PEDIDO)))
+        except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
+            return falha(op, erro)
+    if op == OP_PREENCHER:
+        try:
+            return ok(op, vetor_de_sentido.preencher(_ao_piloto()))
+        except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
+            return falha(op, erro)
+    erros: list[str] = []
+    resultado: dict = {}
     try:
-        os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
-        return ok("copiar", compras_contratos.rotina(INSTANCIA))
-    except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
-        resposta = falha("copiar", erro)
-        print(f"[compras-copia] {resposta['erro']}", file=sys.stderr, flush=True)
-        raise RuntimeError(resposta["erro"]) from None
+        resultado = compras_contratos.rotina(INSTANCIA)
+    except Exception as erro:  # noqa: BLE001 - os vetores ainda rodam, e o erro sobe no fim
+        erros.append(falha("copiar", erro)["erro"])
+    try:
+        resultado["vetores"] = vetor_de_sentido.preencher(_ao_piloto())
+    except Exception as erro:  # noqa: BLE001 - o erro sobe no fim, junto com o da cópia
+        erros.append(f"vetores: {falha(OP_PREENCHER, erro)['erro']}")
+    if erros:
+        motivo = " | ".join(erros)
+        print(f"[compras-copia] {motivo}", file=sys.stderr, flush=True)
+        raise RuntimeError(motivo)
+    return ok("copiar", resultado)
