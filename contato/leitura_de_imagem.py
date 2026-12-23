@@ -21,7 +21,9 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
 2.2- A segunda leitura só dos números (23/12/2026, Decisão 190): com o texto do arquivo pronto, cada página que passou pelo OCR é desenhada de
    novo em 300 pontos, sem as bordas das tabelas, e lida outra vez (contato/conferencia_dos_numeros.py). O texto não muda. O número em que as
    duas leituras discordam vai ao banco ao lado do texto. Ela só começa depois da primeira leitura do arquivo inteiro e para quando o tempo da
-   rodada acaba: a página que ficou sem ela vai anotada, e o arquivo é gravado do mesmo jeito.
+   rodada acaba: o arquivo é gravado do mesmo jeito, com a página que faltou anotada como pendente. Depois da fila do dia, com o tempo que
+   sobra, a rodada retoma as pendentes das outras noites, até a última ser conferida. As páginas lidas antes de 23/12/2026 não têm essa
+   anotação e nunca são retomadas (Decisão 186).
 3- Manda o texto ao banco (documentos_da_compra.gravar_texto, com o método), e o banco só guarda se o texto for bom e não for pior
    que o guardado. O texto guardado passa por contato/depois_do_texto_novo.py. A fila recebe o resultado (lido, ilegivel,
    sem_leitor ou falhou), as páginas, as páginas que passaram pelo OCR e os segundos.
@@ -37,6 +39,7 @@ Rodar à mão (no contêiner): python -m contato.leitura_de_imagem
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -95,6 +98,10 @@ METODO_DOC = "catdoc_doc"   # o Mac lê o .doc pelo textutil ("textutil_doc"), q
 OP_PENDENTES = "leitura_de_imagem.pendentes"
 OP_CONCLUIR = "leitura_de_imagem.concluir"
 OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
+OP_NUMEROS_PENDENTES = "leitura_de_imagem.numeros_pendentes"
+OP_PAGINAS_PENDENTES = "leitura_de_imagem.paginas_pendentes"
+OP_COMPLETAR = "leitura_de_imagem.completar_numeros"
+PAGINAS_POR_GRAVACAO = 20         # a retomada grava de 20 em 20 páginas: a tarefa que cai no meio não perde as já conferidas
 
 Pedir = Callable[[str, dict], Any]
 Roda = Callable[[list[str]], subprocess.CompletedProcess]
@@ -160,6 +167,7 @@ class PaginaDeImagem:
     pdf: Path
     no_pdf: int   # a página dentro do PDF (outra, no arquivo de dentro do ZIP)
     giro: int     # o giro da primeira leitura
+    dentro: tuple[str, ...] = ()   # os nomes de dentro do ZIP ou do RAR até o PDF. É dado para achar o arquivo, nunca caminho no disco
 
 
 @dataclass
@@ -216,63 +224,92 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda, giro_do_texto: dic
     return melhor.strip(), giros
 
 
+class SegundaLeituraFalhou(RuntimeError):
+    """Um programa falhou ou demorou demais na segunda leitura. A página fica pendente e é tentada noutra noite."""
+
+
 def segunda_leitura(pagina: PaginaDeImagem, pasta: Path, roda: Roda) -> str | None:
-    """A página em 300 pontos, no giro da primeira leitura e sem as bordas das tabelas, lida de novo. None quando a imagem não saiu, não
-    abre ou é grande demais."""
+    """A página em 300 pontos, no giro da primeira leitura e sem as bordas das tabelas, lida de novo. None quando ela é grande demais."""
     base = pasta / "segunda"
     imagem = pasta / "segunda.pgm"
     try:
         roda(["pdftoppm", "-r", conferencia.RESOLUCAO, "-gray", "-f", str(pagina.no_pdf), "-l", str(pagina.no_pdf), "-singlefile",
               str(pagina.pdf), str(base)])
-        if not imagem.exists() or imagem.stat().st_size > conferencia.MAXIMO_DE_PONTOS:   # um byte por ponto
+        if not imagem.exists():
+            raise SegundaLeituraFalhou("a imagem da pagina nao saiu")
+        if imagem.stat().st_size > conferencia.MAXIMO_DE_PONTOS:   # um byte por ponto
             return None
         pgm = imagem.read_bytes()
-        try:
-            imagem.write_bytes(conferencia.apagar_bordas(girar(pgm, pagina.giro) if pagina.giro else pgm))
-        except ValueError:
-            return None
+        imagem.write_bytes(conferencia.apagar_bordas(girar(pgm, pagina.giro) if pagina.giro else pgm))
         lida = roda(["tesseract", str(imagem), "-", "-l", "por", "--psm", "3", "--dpi", conferencia.RESOLUCAO])
-        return lida.stdout.strip() if lida.returncode == 0 else None
-    except subprocess.TimeoutExpired:
-        return None
+        if lida.returncode != 0:
+            raise SegundaLeituraFalhou(f"o tesseract saiu com o codigo {lida.returncode}")
+        return lida.stdout.strip()
+    except (subprocess.TimeoutExpired, ValueError) as erro:
+        raise SegundaLeituraFalhou(type(erro).__name__) from None
     finally:
         imagem.unlink(missing_ok=True)
 
 
+@dataclass
+class Conferidas:
+    """O resultado da segunda leitura de um grupo de páginas."""
+    conferidas: list[dict] = field(default_factory=list)
+    numeros: list[dict] = field(default_factory=list)
+    grandes: list[int] = field(default_factory=list)      # não dá para conferir
+    falharam: list[int] = field(default_factory=list)
+    sem_tempo: list[int] = field(default_factory=list)    # nem começaram: ficam para outra noite sem contar tentativa
+
+
+def _conferir_paginas(alvos: list[tuple[PaginaDeImagem, str, int]], pasta: Path, roda: Roda, vigia: Callable[[], None]) -> Conferidas:
+    """A segunda leitura de cada página, com o texto da primeira e a posição onde ele começa no texto do arquivo."""
+    c = Conferidas()
+    for ordem, (alvo, texto, inicio) in enumerate(alvos):
+        try:
+            vigia()
+        except TempoAcabou:
+            c.sem_tempo = [a.pagina for a, _, _ in alvos[ordem:]]
+            break
+        try:
+            segunda = segunda_leitura(alvo, pasta, roda)
+            achados = [] if segunda is None else conferencia.divergencias(texto, segunda)
+        except Exception as erro:  # noqa: BLE001 - a segunda leitura nunca derruba a primeira nem as outras páginas
+            print(f"[leitura-de-imagem] a segunda leitura falhou ({type(erro).__name__}: {str(erro)[:120]})", file=sys.stderr, flush=True)
+            c.falharam.append(alvo.pagina)
+            continue
+        if segunda is None:
+            c.grandes.append(alvo.pagina)
+            continue
+        c.conferidas.append({"pagina": alvo.pagina, "inicio": inicio, "fim": inicio + len(texto)})
+        c.numeros += [{"pagina": alvo.pagina, **a, **({} if a["inicio"] is None else {"inicio": inicio + a["inicio"], "fim": inicio + a["fim"]})}
+                      for a in achados]
+    return c
+
+
 def conferir_numeros(texto: str, de_imagem: list[PaginaDeImagem], pasta: Path, roda: Roda, vigia: Callable[[], None],
-                     cortado: bool = False) -> dict | None:
+                     cortado: bool = False, sha: str = "") -> dict | None:
     """A conferência que vai ao banco com o texto (o formato está na migração 0046). None quando nenhuma página dele veio do OCR.
 
-    O tempo acabar não perde o texto: as páginas que faltam ficam em paginas_sem_conferencia. A última página do texto cortado no teto
-    também fica, porque a segunda leitura acharia nela os números que o corte tirou."""
+    A página em que o tempo acabou ou a leitura falhou vai para paginas_pendentes, com o caminho da imagem dela, e uma das noites seguintes
+    a retoma. Não tem conferência, e não volta, a folha grande demais e a última página do texto cortado no teto, em que a segunda
+    leitura acharia os números que o corte tirou."""
     paginas = texto.split("\f")
     inicios = [0]
     for p in paginas:
         inicios.append(inicios[-1] + len(p) + 1)
-    conferidas, faltam, numeros = [], [], []
-    acabou = False
-    for alvo in sorted(de_imagem, key=lambda x: x.pagina):
-        if alvo.pagina > len(paginas):
-            continue
-        if not acabou:
-            try:
-                vigia()
-            except TempoAcabou:
-                acabou = True
-        segunda = None
-        if not acabou and not (cortado and alvo.pagina == len(paginas)):
-            segunda = segunda_leitura(alvo, pasta, roda)
-        achados = [] if segunda is None else conferencia.divergencias(paginas[alvo.pagina - 1], segunda)
-        if segunda is None or len(numeros) + len(achados) > conferencia.MAXIMO_DE_NUMEROS:
-            faltam.append(alvo.pagina)
-            continue
-        inicio = inicios[alvo.pagina - 1]
-        conferidas.append({"pagina": alvo.pagina, "inicio": inicio, "fim": inicio + len(paginas[alvo.pagina - 1])})
-        numeros += [{"pagina": alvo.pagina, **a, **({} if a["inicio"] is None else {"inicio": inicio + a["inicio"], "fim": inicio + a["fim"]})}
-                    for a in achados]
-    if not conferidas and not faltam:
+    alvos = {a.pagina: a for a in sorted(de_imagem, key=lambda x: x.pagina) if a.pagina <= len(paginas)}
+    if not alvos:
         return None
-    return {"paginas_conferidas": conferidas, "paginas_sem_conferencia": faltam, "numeros": numeros}
+    sem = [len(paginas)] if cortado and alvos.pop(len(paginas), None) else []
+    c = _conferir_paginas([(a, paginas[p - 1], inicios[p - 1]) for p, a in alvos.items()], pasta, roda, vigia)
+    if len(c.numeros) > conferencia.MAXIMO_DE_NUMEROS:   # o que passa do teto do pedido sai, com as páginas dele
+        corte = c.numeros[conferencia.MAXIMO_DE_NUMEROS]["pagina"]
+        sem += [p["pagina"] for p in c.conferidas if p["pagina"] >= corte]
+        c.conferidas = [p for p in c.conferidas if p["pagina"] < corte]
+        c.numeros = [n for n in c.numeros if n["pagina"] < corte]
+    return {"arquivo_sha256": sha, "paginas_conferidas": c.conferidas, "paginas_sem_conferencia": sorted(sem + c.grandes), "numeros": c.numeros,
+            "paginas_pendentes": [{"pagina": p, "no_pdf": alvos[p].no_pdf, "giro": alvos[p].giro, "dentro": list(alvos[p].dentro),
+                                   "tentativas": int(p in c.falharam)} for p in sorted(c.falharam + c.sem_tempo)]}
 
 
 def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
@@ -382,6 +419,7 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         pasta_de_dentro = pasta / f"z{numero}"
         pasta_de_dentro.mkdir()
         parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia, resta)
+        parte.de_imagem = [replace(x, dentro=(nome, *x.dentro)) for x in parte.de_imagem]
         sobra -= parte.paginas_com_ocr
         partes.append(parte)
         cortado = cortado or parte.cortado
@@ -506,7 +544,8 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
             feitas += 1
             if len(re.sub(r"\s", "", nova)) > len(re.sub(r"\s", "", paginas[p.pagina - 1])) and qualidade.lixo(nova) <= qualidade.LIXO_MAXIMO:
                 paginas[p.pagina - 1] = nova
-                de_imagem.append(PaginaDeImagem(p.pagina, pdf, p.pagina_de_dentro or p.pagina, giro_do_texto.get(nova, 0)))
+                de_imagem.append(PaginaDeImagem(p.pagina, pdf, p.pagina_de_dentro or p.pagina, giro_do_texto.get(nova, 0),
+                                                () if p.de_dentro is None else (p.de_dentro,)))
     finally:
         if not any(x.pdf == pdf for x in de_imagem):
             pdf.unlink(missing_ok=True)
@@ -605,11 +644,7 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         texto = limpo[:MAXIMO_DO_TEXTO]
         cortado = lida.cortado or len(limpo) > len(texto)
         if lida.de_imagem and qualidade.nota(texto).bom:   # o texto ruim não entra no banco, e a segunda leitura dele seria tempo à toa
-            try:
-                numeros = conferir_numeros(texto, lida.de_imagem, Path(tmp), roda, vigia, cortado)
-            except Exception as erro:  # noqa: BLE001 - a segunda leitura nunca derruba a primeira: o texto segue sem a conferência
-                r["falhas_na_segunda_leitura"] += 1
-                print(f"[leitura-de-imagem] a segunda leitura falhou ({type(erro).__name__})", file=sys.stderr, flush=True)
+            numeros = conferir_numeros(texto, lida.de_imagem, Path(tmp), roda, vigia, cortado, hashlib.sha256(corpo).hexdigest())
     segundos = round(relogio() - inicio, 1)
     r["paginas"] += lida.paginas
     r["paginas_com_ocr"] += lida.paginas_com_ocr
@@ -619,6 +654,7 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
     if numeros is not None:
         r["paginas_conferidas"] += len(numeros["paginas_conferidas"])
         r["paginas_sem_conferencia"] += len(numeros["paginas_sem_conferencia"])
+        r["paginas_pendentes"] += len(numeros["paginas_pendentes"])
         r["numeros_em_duvida"] += len(numeros["numeros"])
     if not texto.strip():
         _concluir(pedir, doc, "ilegivel", "nenhum texto saiu do arquivo", **medidas)
@@ -643,6 +679,118 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         r["ilegiveis"] += 1
 
 
+def _pdf_de_dentro(corpo: bytes, dentro: list[str], pasta: Path, roda: Roda) -> bytes | None:
+    """O PDF que está no caminho de nomes de dentro do ZIP ou do RAR. None quando ele não está mais lá."""
+    for nome in dentro:
+        if corpo[:4] == b"PK\x03\x04":
+            with zipfile.ZipFile(io.BytesIO(corpo)) as arquivo:
+                if nome not in arquivo.namelist():
+                    return None
+                corpo = arquivo.read(nome)
+        elif corpo[:4] == b"Rar!":
+            rar, tar = pasta / "retomada.rar", pasta / "retomada.tar"
+            rar.write_bytes(corpo)
+            try:
+                if roda(["bsdtar", "--format", "pax", "-cf", str(tar), f"@{rar}"]).returncode != 0:
+                    return None
+                with tarfile.open(tar) as arquivo:
+                    membro = next((m for m in arquivo.getmembers() if m.isfile() and m.name == nome), None)
+                    if membro is None:
+                        return None
+                    corpo = arquivo.extractfile(membro).read()
+            finally:
+                rar.unlink(missing_ok=True)
+                tar.unlink(missing_ok=True)
+        else:
+            return None
+    return corpo if corpo[:4] == b"%PDF" else None
+
+
+def _retomar_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Roda, vigia: Callable[[], None],
+                r: dict) -> bool:
+    """A segunda leitura das páginas pendentes de um arquivo já lido. O texto guardado não muda. Devolve False quando o tempo acabou."""
+    quem = {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"]}
+    falta = pedir(OP_PAGINAS_PENDENTES, quem)
+    paginas = falta["paginas"]
+
+    def gravar(c: Conferidas) -> None:
+        g = pedir(OP_COMPLETAR, {**quem, "md5_do_texto": falta["md5_do_texto"], "paginas_conferidas": c.conferidas, "numeros": c.numeros,
+                                 "paginas_sem_conferencia": c.grandes, "paginas_que_falharam": c.falharam})
+        if g["gravado"]:
+            r["retomadas"] += len(c.conferidas)
+            r["numeros_em_duvida"] += len(c.numeros)
+            r["falhas_na_retomada"] += len(c.falharam)
+
+    todas = [p["pagina"] for p in paginas]
+    no_portal = compra_no_portal(doc["chave_compra"])
+    if not paginas or no_portal is None:
+        return True
+    cnpj, sequencial, ano = no_portal
+    ritmo.esperar()
+    r["pedidos"] += 1
+    try:
+        codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, doc["sequencial_documento"]), MAXIMO_DO_ARQUIVO_BYTES)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        ritmo.respondeu()
+        gravar(Conferidas(falharam=todas))
+        return True
+    ritmo.respondeu()
+    leitor._conferir("um arquivo da compra", codigo, corpo)   # recusa e captcha param a rodada inteira
+    if codigo != 200 or grande:
+        gravar(Conferidas(falharam=todas))
+        return True
+    r["bytes_baixados"] += len(corpo)
+    if hashlib.sha256(corpo).hexdigest() != falta["arquivo_sha256"]:   # o portal trocou o arquivo: a imagem de hoje não é a do texto guardado
+        gravar(Conferidas(grandes=todas))
+        return True
+    with tempfile.TemporaryDirectory(prefix="segunda-leitura-") as tmp:
+        pdfs: dict[tuple[str, ...], Path | None] = {}
+        for i in range(0, len(paginas), PAGINAS_POR_GRAVACAO):
+            alvos, sumiram = [], []
+            for p in paginas[i:i + PAGINAS_POR_GRAVACAO]:
+                dentro = tuple(p["dentro"])
+                if dentro not in pdfs:
+                    try:
+                        pdf = _pdf_de_dentro(corpo, p["dentro"], Path(tmp), roda)
+                    except (zipfile.BadZipFile, tarfile.TarError, subprocess.TimeoutExpired, OSError):
+                        pdf = None
+                    pdfs[dentro] = None if pdf is None else Path(tmp) / f"r{len(pdfs)}.pdf"
+                    if pdf is not None:
+                        pdfs[dentro].write_bytes(pdf)
+                if pdfs[dentro] is None:
+                    sumiram.append(p["pagina"])
+                else:
+                    alvos.append((PaginaDeImagem(p["pagina"], pdfs[dentro], p["no_pdf"], p["giro"]), p["texto"], p["inicio"]))
+            c = _conferir_paginas(alvos, Path(tmp), roda, vigia)
+            c.falharam += sumiram
+            gravar(c)
+            if c.sem_tempo:
+                return False
+    return True
+
+
+def _retomar(pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Roda, vigia: Callable[[], None], cabe: Callable[[], bool],
+             lidos_hoje: set[tuple[str, int]], r: dict) -> None:
+    """Depois da fila do dia, com o tempo que sobra: as páginas que ficaram sem a segunda leitura noutra noite, do texto mais antigo ao mais
+    novo. A página de antes da migração 0046 não está nessa lista (Decisão 186). A que falhou hoje espera a noite seguinte."""
+    for doc in pedir(OP_NUMEROS_PENDENTES, {})["documentos"]:
+        if (doc["chave_compra"], doc["sequencial_documento"]) in lidos_hoje:
+            continue
+        if not cabe():
+            break
+        try:
+            vigia()
+            if not _retomar_um(doc, pedir, buscar, ritmo, roda, vigia, r):
+                break
+        except TempoAcabou:
+            break
+        except leitor.FonteRecusou:
+            raise
+        except Exception as erro:  # noqa: BLE001 - a retomada de um arquivo não para a dos outros
+            r["falhas_na_retomada"] += 1
+            print(f"[leitura-de-imagem] a retomada falhou ({type(erro).__name__}: {str(erro)[:120]})", file=sys.stderr, flush=True)
+
+
 def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = roda_de_verdade, dormir: Callable[[float], None] = time.sleep,
           relogio: Callable[[], float] = time.monotonic, tempo_s: float = TEMPO_MAXIMO_S, teto_de_paginas: int = TETO_DE_PAGINAS_COM_OCR,
           dono: str | None = None) -> dict:
@@ -652,7 +800,8 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
     fim = relogio() + tempo_s
     r: dict[str, Any] = {"pendentes_no_inicio": None, "documentos": 0, "lidos": 0, "ilegiveis": 0, "sem_leitor": 0, "falhas": 0,
                          "pedidos": 0, "bytes_baixados": 0, "paginas": 0, "paginas_com_ocr": 0, "giros": 0, "segundos_de_leitura": 0.0,
-                         "paginas_conferidas": 0, "paginas_sem_conferencia": 0, "numeros_em_duvida": 0, "falhas_na_segunda_leitura": 0,
+                         "paginas_conferidas": 0, "paginas_sem_conferencia": 0, "numeros_em_duvida": 0, "paginas_pendentes": 0,
+                         "retomadas": 0, "falhas_na_retomada": 0,
                          "falhas_depois_do_texto": 0, "parou_por": None}
     trava = Trava(pedir, dono or f"leitura-de-imagem-{os.getpid()}-{time.time_ns()}", relogio)
     if not trava.pegar():
@@ -700,6 +849,8 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
                         continue
                     r["parou_por"] = "teto_de_paginas"
                     break
+        if r["parou_por"] != "tempo":
+            _retomar(pedir, buscar, ritmo, roda, vigia, lambda: relogio() + MARGEM_DO_ARQUIVO_S < fim, vistos, r)
     except leitor.FonteRecusou as erro:
         r["parou_por"] = "recusa"
         r["recusa"] = str(erro)[:300]

@@ -14,6 +14,8 @@ import pytest
 from contato import busca_do_piloto, documentos_da_compra
 from contato import conferencia_dos_numeros as c
 from contato import leitura_de_imagem as li
+from contato import numeros_em_duvida as no_banco
+from contato.lambdas import EventoInvalido
 from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
 from tests.test_documentos_da_compra import CNPJ, chave, sem_espera
 from tests.test_documentos_diarios_na_nuvem import (BOM, TEM_PROGRAMAS, Programas, Relogio, _real, _zip, con, documento, linha_do_texto,  # noqa: F401
@@ -121,25 +123,29 @@ def test_o_tempo_que_acaba_na_segunda_leitura_nao_perde_o_texto(tmp_path):
     programas = DuasLeituras([UM, DOIS, UM], [CERTO, DOIS, CERTO])
     paginas = [li.PaginaDeImagem(n, tmp_path / "a.pdf", n, 0) for n in (1, 2, 3)]
     r = li.conferir_numeros("\f".join([UM, DOIS, UM]), paginas, tmp_path, programas, vigia)
-    assert [p["pagina"] for p in r["paginas_conferidas"]] == [1] and r["paginas_sem_conferencia"] == [2, 3] and len(r["numeros"]) == 1
+    assert [p["pagina"] for p in r["paginas_conferidas"]] == [1] and len(r["numeros"]) == 1 and r["paginas_sem_conferencia"] == []
+    assert [(p["pagina"], p["tentativas"]) for p in r["paginas_pendentes"]] == [(2, 0), (3, 0)]
     assert not list(tmp_path.glob("*.pgm"))
 
 
-def test_a_segunda_leitura_que_falha_deixa_a_pagina_sem_conferencia(tmp_path):
+def test_a_segunda_leitura_que_falha_deixa_a_pagina_pendente_com_uma_tentativa(tmp_path):
     def demora(comando):
         raise subprocess.TimeoutExpired(comando, 300)
     pagina = [li.PaginaDeImagem(1, tmp_path / "a.pdf", 1, 0)]
     r = li.conferir_numeros(UM, pagina, tmp_path, demora, nada)
-    assert r == {"paginas_conferidas": [], "paginas_sem_conferencia": [1], "numeros": []}
-    # a última página do texto cortado no teto também: a segunda leitura acharia nela os números que o corte tirou
-    assert li.conferir_numeros(UM, pagina, tmp_path, DuasLeituras([UM], [CERTO]), nada, cortado=True)["paginas_sem_conferencia"] == [1]
+    assert r == {"arquivo_sha256": "", "paginas_conferidas": [], "paginas_sem_conferencia": [], "numeros": [],
+                 "paginas_pendentes": [{"pagina": 1, "no_pdf": 1, "giro": 0, "dentro": [], "tentativas": 1}]}
+    # a última página do texto cortado no teto não volta: a segunda leitura acharia nela os números que o corte tirou
+    r = li.conferir_numeros(UM, pagina, tmp_path, DuasLeituras([UM], [CERTO]), nada, cortado=True)
+    assert (r["paginas_sem_conferencia"], r["paginas_pendentes"]) == ([1], [])
 
 
 def test_a_falha_na_comparacao_nao_derruba_o_texto(con, pedir, monkeypatch):  # noqa: F811
     documento(con, 1, 1, situacao="escaneado")
-    monkeypatch.setattr(li, "conferir_numeros", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(c, "divergencias", lambda *a: 1 / 0)
     r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste")
-    assert (r["lidos"], r["falhas"], r["falhas_na_segunda_leitura"]) == (1, 0, 1) and numeros_em_duvida(con, [(chave(1), 1)]) == {}
+    guardada = numeros_em_duvida(con, [(chave(1), 1)])[(chave(1), 1)]
+    assert (r["lidos"], r["falhas"]) == (1, 0) and guardada["paginas_conferidas"] == [] and guardada["paginas_pendentes"][0]["tentativas"] == 1
 
 
 def test_a_folha_grande_demais_nao_e_conferida(tmp_path, monkeypatch):
@@ -161,10 +167,122 @@ def test_o_pdf_digital_nao_tem_segunda_leitura(con, pedir):  # noqa: F811
     assert programas.segundas_leituras() == 0 and numeros_em_duvida(con, [(chave(1), 1)]) == {}
 
 
+# ---------- 3.1- a retomada nas noites seguintes
+
+class Noite:
+    """Uma noite com o relógio de mentira: cada leitura do tesseract leva um minuto."""
+
+    def __init__(self, programas):
+        self.programas, self.agora = programas, 0.0
+
+    def roda(self, comando):
+        self.agora += 60 if comando[0] == "tesseract" else 0
+        return self.programas(comando)
+
+    def rodar(self, pedir, portal, tempo_s=3300.0):  # noqa: F811
+        return li.rodar(pedir, buscar=portal, roda=self.roda, dormir=sem_espera, relogio=lambda: self.agora, tempo_s=tempo_s, dono="teste")
+
+
+def guardada_de(con, n=1):  # noqa: F811
+    return numeros_em_duvida(con, [(chave(n), 1)])[(chave(n), 1)]
+
+
+def noite_curta(con, pedir, portal, paginas, segundas):  # noqa: F811
+    """A primeira noite acaba depois da primeira leitura de tudo e da segunda leitura de uma página."""
+    documento(con, 1, 1, situacao="escaneado")
+    return Noite(DuasLeituras(paginas, segundas)).rodar(pedir, portal, tempo_s=60.0 * len(paginas) + 60)
+
+
+def test_a_pagina_que_ficou_sem_a_segunda_leitura_e_conferida_na_noite_seguinte(con, pedir):  # noqa: F811
+    portal, paginas, segundas = portal_de_pdfs(1, 1), [DOIS, UM, UM.replace("24905207", "24905208")], [DOIS, CERTO, CERTO]
+    noite_curta(con, pedir, portal, paginas, segundas)
+    antes = linha_do_texto(con, 1)["texto"]
+    assert len(guardada_de(con)["paginas_conferidas"]) == 1
+    segunda = DuasLeituras(paginas, segundas)
+    r = Noite(segunda).rodar(pedir, portal)
+    depois = guardada_de(con)
+    assert (segunda.leituras(), segunda.segundas_leituras(), r["retomadas"]) == (0, 2, 2)   # a primeira leitura não se repete
+    assert [p["pagina"] for p in depois["paginas_conferidas"]] == [1, 2, 3] and depois["paginas_pendentes"] == []
+    assert linha_do_texto(con, 1)["texto"] == antes
+    assert [(n["pagina"], antes[n["inicio"]:n["fim"]], n["segunda"]) for n in depois["numeros"]] == [(2, "24905207", "44905207"), (3, "24905208", "44905207")]
+    portal.urls.clear()                                       # na terceira noite não há o que retomar, e nada é baixado
+    assert Noite(segunda).rodar(pedir, portal)["pedidos"] == 0 and portal.arquivos_pedidos() == []
+
+
+def test_a_retomada_que_nao_cabe_na_noite_continua_na_outra(con, pedir, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(li, "MARGEM_DO_ARQUIVO_S", 0.0)
+    portal, paginas = portal_de_pdfs(1, 1), [UM.replace("24905207", str(24905200 + n)) for n in range(5)]
+    noite_curta(con, pedir, portal, paginas, [CERTO] * 5)
+    pendentes = []
+    for _ in range(3):
+        pendentes.append([p["pagina"] for p in guardada_de(con)["paginas_pendentes"]])
+        Noite(DuasLeituras(paginas, [CERTO] * 5)).rodar(pedir, portal, tempo_s=120.0)
+    assert pendentes == [[2, 3, 4, 5], [4, 5], []] and all(p["tentativas"] == 0 for p in guardada_de(con)["paginas_pendentes"])
+
+
+def test_a_pagina_antiga_nunca_e_retomada(con, pedir):  # noqa: F811
+    # o texto de página escaneada de antes da migração 0046 tem a coluna nula: Decisão 186, "Não reler"
+    documento(con, 1, 1)
+    documentos_da_compra.gravar_texto(con, chave_compra=chave(1), sequencial_documento=1, texto=UM, metodo=li.METODO_OCR)
+    portal = portal_de_pdfs(1, 1)
+    programas = DuasLeituras([UM], [CERTO])
+    r = Noite(programas).rodar(pedir, portal)
+    assert (r["pedidos"], programas.comandos, no_banco.pendentes(con)) == (0, [], {"documentos": []})
+    assert numeros_em_duvida(con, [(chave(1), 1)]) == {}
+
+
+def test_a_retomada_acha_a_pagina_dentro_do_zip(con, pedir):  # noqa: F811
+    portal = portal_de_pdfs(1, 1)
+    portal.corpo(1, 1, _zip(**{"a.pdf": b"%PDF-1.4 a", "b.pdf": b"%PDF-1.4 b"}))
+    documento(con, 1, 1, situacao="escaneado")
+    primeira = DuasLeituras([UM], [CERTO])
+    Noite(primeira).rodar(pedir, portal, tempo_s=180.0)
+    assert [(p["pagina"], p["dentro"], p["no_pdf"]) for p in guardada_de(con)["paginas_pendentes"]] == [(2, ["b.pdf"], 1)]
+    Noite(DuasLeituras([UM], [CERTO])).rodar(pedir, portal)
+    assert guardada_de(con)["paginas_pendentes"] == [] and len(guardada_de(con)["numeros"]) == 2
+
+
+def test_o_arquivo_trocado_no_portal_encerra_a_retomada_sem_misturar_as_imagens(con, pedir):  # noqa: F811
+    noite_curta(con, pedir, portal_de_pdfs(1, 1), [UM, DOIS], [CERTO, DOIS])
+    outro = portal_de_pdfs(1, 1)
+    outro.corpo(1, 1, b"%PDF-1.4 outro")
+    programas = DuasLeituras([UM, DOIS], [CERTO, DOIS])
+    Noite(programas).rodar(pedir, outro)
+    assert programas.segundas_leituras() == 0 and guardada_de(con)["paginas_sem_conferencia"] == [2]
+
+
+def test_tres_falhas_encerram_a_retomada_da_pagina(con, pedir):  # noqa: F811
+    portal = portal_de_pdfs(1, 1)
+    noite_curta(con, pedir, portal, [UM, DOIS], [CERTO, DOIS])
+
+    class Quebrado(DuasLeituras):
+        def __call__(self, comando):
+            feito = super().__call__(comando)
+            return subprocess.CompletedProcess(comando, 1, "", "erro") if "--dpi" in comando else feito
+    for tentativas in (1, 2):
+        Noite(Quebrado([UM, DOIS], [CERTO, DOIS])).rodar(pedir, portal)
+        assert guardada_de(con)["paginas_pendentes"][0]["tentativas"] == tentativas
+    Noite(Quebrado([UM, DOIS], [CERTO, DOIS])).rodar(pedir, portal)
+    assert (guardada_de(con)["paginas_pendentes"], guardada_de(con)["paginas_sem_conferencia"]) == ([], [2])
+
+
+def test_completar_so_aceita_pagina_pendente_do_mesmo_texto(con, pedir):  # noqa: F811
+    noite_curta(con, pedir, portal_de_pdfs(1, 1), [UM, DOIS], [CERTO, DOIS])
+    quem = {"chave_compra": chave(1), "sequencial_documento": 1}
+    falta = pedir("leitura_de_imagem.paginas_pendentes", quem)
+    nada_novo = {"paginas_conferidas": [], "paginas_sem_conferencia": [], "paginas_que_falharam": [], "numeros": []}
+    with pytest.raises(EventoInvalido):
+        pedir("leitura_de_imagem.completar_numeros", {**quem, **nada_novo, "md5_do_texto": falta["md5_do_texto"], "paginas_sem_conferencia": [1]})
+    antes = guardada_de(con)
+    r = pedir("leitura_de_imagem.completar_numeros", {**quem, **nada_novo, "md5_do_texto": "0" * 32, "paginas_sem_conferencia": [2]})
+    assert r["gravado"] is False and guardada_de(con) == antes
+
+
 # ---------- 4- o banco, a busca e a base de leitura
 
 def _conferencia(texto: str, *numeros: dict) -> dict:
-    return {"paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": len(texto)}], "paginas_sem_conferencia": [], "numeros": list(numeros)}
+    return {"arquivo_sha256": "0" * 64, "paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": len(texto)}], "paginas_pendentes": [],
+            "paginas_sem_conferencia": [], "numeros": list(numeros)}
 
 
 def _numero(texto: str, primeira: str, segunda: str | None) -> dict:
@@ -187,6 +305,8 @@ def test_a_conferencia_fica_com_o_texto_dela(con):  # noqa: F811
 @pytest.mark.parametrize("estraga", [
     lambda x: x.pop("numeros"), lambda x: x["numeros"][0].update(inicio=0), lambda x: x["numeros"][0].update(primeira=None),
     lambda x: x["paginas_conferidas"][0].update(fim=10**6), lambda x: x.update(numeros=x["numeros"] * 3001),
+    lambda x: x.update(paginas_sem_conferencia=[1]), lambda x: x.update(arquivo_sha256="abc"),
+    lambda x: x.update(paginas_pendentes=[{"pagina": 2, "no_pdf": 1, "giro": 45, "dentro": [], "tentativas": 0}]),
     lambda x: x["numeros"][0].update(primeira=None, segunda=None, inicio=None, fim=None)])
 def test_a_conferencia_fora_do_formato_e_recusada(con, estraga):  # noqa: F811
     documento(con, 1, 1, situacao="escaneado")
@@ -194,7 +314,7 @@ def test_a_conferencia_fora_do_formato_e_recusada(con, estraga):  # noqa: F811
     estraga(conferencia)
     with pytest.raises(documentos_da_compra.EntradaInvalida):
         documentos_da_compra.gravar_texto(con, chave_compra=chave(1), sequencial_documento=1, texto=UM, conferencia_dos_numeros=conferencia)
-    assert documentos_da_compra.MAXIMO_DE_NUMEROS_EM_DUVIDA == c.MAXIMO_DE_NUMEROS
+    assert no_banco.MAXIMO_DE_NUMEROS == c.MAXIMO_DE_NUMEROS
 
 
 def test_pagina_sem_conferencia_nao_e_pagina_sem_erro():
@@ -228,3 +348,16 @@ def test_os_codigos_errados_e_a_coluna_perdida_saem_sinalizados(tmp_path, n, cer
     r = li.conferir_numeros(texto, [li.PaginaDeImagem(1, pdf, 2, giro[texto])], tmp_path, li.roda_de_verdade, nada)
     segundas = [x["segunda"] for x in r["numeros"]]
     assert all(segundas.count(certo) >= certos.count(certo) for certo in certos) and not re.search(r"\b132/2026", texto)
+
+
+@pytest.mark.skipif(not (TEM_PROGRAMAS and _real(CNPJ, 2026, 175, 1).exists()), reason="o PDF da compra 175/2026 ou o tesseract não estão nesta máquina")
+def test_a_retomada_do_pdf_misto_de_verdade_sinaliza_os_codigos_na_noite_seguinte(con, pedir):  # noqa: F811
+    # a noite 1 acaba depois da primeira leitura das páginas 2, 3 e 4, e a noite 2 confere as três na imagem certa
+    documento(con, 1, 1, situacao="escaneado")
+    portal = portal_de_pdfs(1, 1)
+    portal.corpo(1, 1, _real(CNPJ, 2026, 175, 1).read_bytes())
+    Noite(li.roda_de_verdade).rodar(pedir, portal, tempo_s=180.0)
+    assert [p["pagina"] for p in guardada_de(con)["paginas_pendentes"]] == [2, 3, 4]
+    Noite(li.roda_de_verdade).rodar(pedir, portal)
+    r = guardada_de(con)
+    assert r["paginas_pendentes"] == [] and {"33903900", "44905200"} <= {n["segunda"] for n in r["numeros"] if n["pagina"] == 2}

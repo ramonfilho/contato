@@ -48,6 +48,7 @@ from psycopg.types.json import Jsonb
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
+from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
                                          SITUACOES_DO_ARQUIVO, pagina_tem_texto)
 
@@ -300,41 +301,6 @@ def _falta_ler(texto: str, paginas_sem_texto: list[int] | None) -> bool:
     return any(p > len(paginas) or not pagina_tem_texto(paginas[p - 1]) for p in paginas_sem_texto)
 
 
-MAXIMO_DE_NUMEROS_EM_DUVIDA = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
-MAXIMO_DO_NUMERO = 200
-MAXIMO_DO_TRECHO = 400
-_CAMPOS_DO_NUMERO = {"pagina", "primeira", "segunda", "inicio", "fim", "trecho"}
-
-
-def _inteiro(valor: Any, minimo: int = 0) -> bool:
-    return isinstance(valor, int) and not isinstance(valor, bool) and valor >= minimo
-
-
-def _conferir_o_formato(conferencia: Any, texto: str) -> None:
-    """A conferência dos números no formato da migração 0046, com cada posição apontando no texto o número que ela diz."""
-    erro = EntradaInvalida("conferencia_dos_numeros fora do formato: paginas_conferidas, paginas_sem_conferencia e numeros")
-    if not isinstance(conferencia, dict) or set(conferencia) != {"paginas_conferidas", "paginas_sem_conferencia", "numeros"} \
-            or not all(isinstance(v, list) for v in conferencia.values()) or len(conferencia["numeros"]) > MAXIMO_DE_NUMEROS_EM_DUVIDA:
-        raise erro
-    for p in conferencia["paginas_conferidas"]:
-        if not isinstance(p, dict) or set(p) != {"pagina", "inicio", "fim"} or not _inteiro(p["pagina"], 1) \
-                or not _inteiro(p["inicio"]) or not _inteiro(p["fim"], p["inicio"]) or p["fim"] > len(texto):
-            raise erro
-    if not all(_inteiro(p, 1) for p in conferencia["paginas_sem_conferencia"]):
-        raise erro
-    for n in conferencia["numeros"]:
-        if not isinstance(n, dict) or set(n) != _CAMPOS_DO_NUMERO or not _inteiro(n["pagina"], 1) \
-                or (n["primeira"] is None and n["segunda"] is None) \
-                or any(n[c] is not None and (not isinstance(n[c], str) or len(n[c]) > teto)
-                       for c, teto in (("primeira", MAXIMO_DO_NUMERO), ("segunda", MAXIMO_DO_NUMERO), ("trecho", MAXIMO_DO_TRECHO))):
-            raise erro
-        if n["primeira"] is None:
-            if n["inicio"] is not None or n["fim"] is not None:
-                raise erro
-        elif not _inteiro(n["inicio"]) or not _inteiro(n["fim"]) or texto[n["inicio"]:n["fim"]] != n["primeira"]:
-            raise erro
-
-
 def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str, metodo: str | None = None,
                  cortado_na_leitura: bool = False, paginas_sem_texto: list[int] | None = None,
                  conferencia_dos_numeros: dict | None = None) -> dict:
@@ -371,7 +337,10 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
         raise EntradaInvalida("o arquivo nao tem texto para guardar")
     guardado = texto_guardado(texto)
     if conferencia_dos_numeros is not None:
-        _conferir_o_formato(conferencia_dos_numeros, guardado)
+        try:
+            conferir_o_formato(conferencia_dos_numeros, guardado)
+        except ForaDoFormato as erro:
+            raise EntradaInvalida(str(erro)) from None
     conferida = None if conferencia_dos_numeros is None else Jsonb(conferencia_dos_numeros)
     truncado = len(limpo) > len(guardado) or cortado_na_leitura
     n = qualidade.nota(guardado)

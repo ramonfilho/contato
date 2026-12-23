@@ -4,9 +4,12 @@
 -- leitura só dos números, e o número em que as duas discordam fica sinalizado?".
 -- Para que serve: o texto guardado é o da primeira leitura, sem mudança. A coluna diz, na mesma linha, quais números dele estão em dúvida.
 -- É coluna, e não tabela, porque a conferência é do texto que está na linha: quando o texto troca, ela troca junto.
--- Nula: ninguém conferiu (o texto digital, e todo texto de antes desta migração: a Decisão 186 é não reler as páginas antigas).
--- {"paginas_conferidas":     [{"pagina": 2, "inicio": 2210, "fim": 5683}],   as páginas lidas duas vezes e onde cada uma está no texto
---  "paginas_sem_conferencia": [3],                                           as escaneadas em que a segunda leitura não rodou
+-- Nula: nunca foi conferida e assim fica (o texto digital, o que o Mac mandar e toda página de antes desta migração: a Decisão 186 é não
+-- reler as antigas). A página nova que espera a segunda leitura está em paginas_pendentes, e só ela é retomada nas noites seguintes.
+-- {"arquivo_sha256": "...",                                                 o arquivo lido: se o portal o trocar, a página não é retomada
+--  "paginas_conferidas":     [{"pagina": 2, "inicio": 2210, "fim": 5683}],   as páginas lidas duas vezes e onde cada uma está no texto
+--  "paginas_pendentes": [{"pagina": 4, "no_pdf": 2, "giro": 0, "dentro": ["edital.pdf"], "tentativas": 0}],   faltou tempo ou falhou
+--  "paginas_sem_conferencia": [3],                                           não dá para conferir (folha maior que A2, corte, 3 falhas)
 --  "numeros": [{"pagina": 2, "primeira": "24905207", "segunda": "44905207", "inicio": 2805, "fim": 2813, "trecho": null},
 --              {"pagina": 2, "primeira": null, "segunda": "132/2026", "inicio": null, "fim": null, "trecho": "FURLAN 132/2026"}]}
 -- primeira nula: só a segunda achou (não está no texto, e o trecho é o da segunda leitura). segunda nula: só a primeira achou. As posições

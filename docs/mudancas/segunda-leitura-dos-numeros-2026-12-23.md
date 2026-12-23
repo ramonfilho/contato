@@ -7,8 +7,10 @@
 - Medido dentro da imagem da nuvem (tesseract 5.5.0): os 5 códigos de despesa errados das compras 9, 107 e 175 de 2026 saem sinalizados, e os
   9 termos da coluna que faltava também. Em 47 páginas o texto da primeira leitura saiu idêntico ao de antes. Em 40 páginas sorteadas, com
   1.022 números, 14 números certos foram sinalizados à toa.
-- A segunda leitura custa 1,5 vez o tempo da primeira (mediana). Ela só começa com o texto do arquivo inteiro pronto, e o tempo que acaba deixa as páginas que faltam
-  em `paginas_sem_conferencia` em vez de perder o arquivo.
+- A segunda leitura custa 1,5 vez o tempo da primeira (mediana). Ela só começa com o texto do arquivo inteiro pronto. Quando
+  o tempo da rodada acaba, o texto é gravado e as páginas que faltam ficam em `paginas_pendentes`.
+- A retomada: depois da fila do dia, com o tempo que sobra, cada noite baixa de novo o arquivo com página pendente e faz só a segunda leitura
+  dela, até a última ser conferida. A segunda leitura que falha é tentada em até três noites. O arquivo que o portal trocou não é retomado.
 - Migração 0046: a coluna `conferencia_dos_numeros` em `texto_do_documento_da_compra`. Não há tabela nova. A função do banco e a imagem do
   contêiner sobem juntas, porque a função antiga recusa o campo novo.
 - A busca da tela e a base de leitura do redator devolvem `numeros_em_duvida` em cada trecho. A tela não mostra nada novo.
