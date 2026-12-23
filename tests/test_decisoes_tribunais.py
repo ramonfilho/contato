@@ -412,6 +412,7 @@ def test_multa_que_a_ementa_nega_nao_entra_no_resumo(frase):
 @pytest.mark.parametrize("frase", [
     "MULTA.", "APLICAÇÃO DE MULTA.", "MULTA AFASTADA. SOBREPREÇO. PROCEDÊNCIA. APLICAÇÃO DE MULTA.", "PROCEDÊNCIA. MULTA. FRAUDE. MULTA AFASTADA.",
     "APLICAÇÃO DE MULTA AO RESPONSÁVEL. RENOVAÇÃO DA DILIGÊNCIA SOB PENA DE APLICAÇÃO DE MULTA DIÁRIA.", "APLICAÇÃO DE MULTA-COERÇÃO.",
+    "MULTA DANO AO ERÁRIO AFASTADO.",
     "MULTA POR DESCUMPRIMENTO DE ORDEM DO RELATOR.", "1. Impõe-se a aplicação de multa coercitiva a agentes públicos.",
 ])
 def test_multa_aplicada_continua_no_resumo(frase):

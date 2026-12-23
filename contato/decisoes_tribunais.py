@@ -462,7 +462,7 @@ def e_de_contagem(campos: dict) -> bool:
 # explicacao de quando a multa cabe.
 _MULTA_APLICADA = re.compile(
     r"(?:^|\.\s*|\bprocedencia\s+)(?:aplicacao de |imposicao de )?multas?(?:[- ]coercao|[- ]coercitiva)?"
-    r"(?=\s*\.(?!\s*desnecessidade)|\s*$|\s+(?:aos?|as?|por|dano)\b)(?![^.]*\b(?:afastad|prescrit|inaplic|descab|indevid))|"
+    r"(?=\s*\.(?!\s*desnecessidade)|\s*$|\s+(?:aos?|as?|por|dano)\b)(?!(?!\s*dano)[^.]*\b(?:afastad|prescrit|inaplic|descab|indevid))|"
     r"\bimpoe-se a aplicacao de multa coercitiva\b|\bpela aplicacao de multa\b|\bcom aplicacao de multa\b")
 
 
