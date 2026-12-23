@@ -107,6 +107,28 @@ def test_cada_chamada_diz_quanto_espera_a_resposta(na_lambda, monkeypatch):
     assert con.esperas == [8, nuvem.TEMPO_LEITURA_S]
 
 
+def test_a_chave_do_parametro_e_lida_sem_o_boto3(na_lambda, monkeypatch):
+    """A cópia nova da tela lia a chave da Anthropic pelo boto3 antes da primeira pergunta ao modelo."""
+    con_falsa = _com_resposta(monkeypatch, _Resposta(200, json.dumps({"Parameter": {"Value": "valor-de-teste"}}).encode()))
+    monkeypatch.setattr(nuvem, "cliente", lambda *a, **k: pytest.fail("o boto3 não pode ser iniciado"))
+    assert nuvem.ler_parametro("/contato/x/chave", decifrar=True) == "valor-de-teste"
+    metodo, caminho, corpo, cab = con_falsa.pedidos[0]
+    assert (metodo, caminho, json.loads(corpo)) == ("POST", "/", {"Name": "/contato/x/chave", "WithDecryption": True})
+    assert cab["x-amz-target"] == "AmazonSSM.GetParameter" and "/us-east-1/ssm/aws4_request" in cab["authorization"]
+    assert cab["content-type"] == "application/x-amz-json-1.1" and "x-amz-target" in cab["authorization"]
+
+
+@pytest.mark.parametrize("resposta", [_Resposta(400, b'{"__type": "AccessDeniedException"}'), _Resposta(200, b"nao e json"), _Resposta(500, b"")])
+def test_a_leitura_leve_que_falha_cai_no_boto3(na_lambda, monkeypatch, resposta):
+    _com_resposta(monkeypatch, resposta)
+
+    class Ssm:
+        def get_parameter(self, Name, WithDecryption):  # noqa: N803 - os nomes do boto3
+            return {"Parameter": {"Value": f"{Name} {WithDecryption}"}}
+    monkeypatch.setattr(nuvem, "cliente", lambda servico: Ssm())
+    assert nuvem.ler_parametro("/a", decifrar=True) == "/a True"
+
+
 def test_disparar_pede_a_execucao_e_nao_espera_o_resultado(na_lambda, monkeypatch):
     con_falsa = _com_resposta(monkeypatch, _Resposta(202, b""))
     monkeypatch.setattr(nuvem, "cliente", lambda *a, **k: pytest.fail("o boto3 não pode ser iniciado"))

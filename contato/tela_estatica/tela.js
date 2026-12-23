@@ -133,6 +133,21 @@
     });
   }
 
+  // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
+  todos('[data-volta]').forEach(function (bloco) {
+    var inicio = Date.now(), frase = $('.espera span', bloco);
+    setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+    function outraVez() { setTimeout(perguntar, Date.now() - inicio < 60000 ? 3000 : 10000); }
+    function perguntar() {
+      var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 30000);
+      fetch(bloco.getAttribute('data-verifica'), { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) {
+        clearTimeout(corte);
+        if (r.status >= 500) outraVez(); else location.replace(bloco.getAttribute('data-volta'));
+      }).catch(function () { clearTimeout(corte); outraVez(); });
+    }
+    outraVez();
+  });
+
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');
   function gaveta(abre) {
