@@ -12,6 +12,7 @@ import http.server
 import io
 import json
 import re
+import tarfile
 import threading
 import urllib.error
 import urllib.parse
@@ -24,7 +25,7 @@ from contato import atualizacao_da_noite as an
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import repasse_do_diario as rd
-from tests.test_atualizacao_da_noite import AMBIENTE, HOJE, Banco, CsvFalso, S3Falso, semente  # noqa: F401 - semente é a fixture
+from tests.test_atualizacao_da_noite import AMBIENTE, BALDE, HOJE, Banco, CsvFalso, S3Falso, semente  # noqa: F401 - semente é a fixture
 from tests.test_decisoes_atualizacao import AMOSTRA
 from tests.test_normas_atualizacao import cliente as cliente_dos_decretos
 from tests.test_normas_atualizacao import paginas_do_portal
@@ -42,6 +43,7 @@ class Site(http.server.ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), _Pagina)
         self.pdfs: dict[str, bytes] = {"28010": b"%PDF-1.7 " + bytes(range(256)) * 40}
+        self.fora_da_janela: dict[str, bytes] = {}      # edições que o site ainda entrega, mas a busca não traz mais
         self.recusa: str | None = None
         self.destino_do_redirecionamento = "/"
         self.pedidos: list[tuple[str, str, str]] = []
@@ -79,7 +81,7 @@ class _Pagina(http.server.BaseHTTPRequestHandler):
                             "<h3>Coordenadoria de Registro</h3><p>Denúncia</p></li>" for e in site.pdfs)
             return self._responde(200, f"<ul>{itens}</ul>Total de registros: {len(site.pdfs)}<br />Páginas: 1".encode())
         if caminho.startswith("/Busca/ViewDiario/"):
-            return self._responde(200, site.pdfs[caminho.rsplit("/", 1)[1]], ("Content-Type", "application/pdf"))
+            return self._responde(200, {**site.pdfs, **site.fora_da_janela}[caminho.rsplit("/", 1)[1]], ("Content-Type", "application/pdf"))
         return self._responde(404, b"")
 
     do_GET = do_POST = _atende
@@ -256,27 +258,65 @@ def test_a_noite_le_por_sao_paulo_grava_e_o_dia_lido_anda(semente, site, monkeyp
     banco, s3 = Banco(), S3Falso()
     r = noite(site, monkeypatch, s3, banco)
     t = r["decisoes"]["tce_mg"]
-    assert r["aviso"] == [] and t["bloqueio"] is None and t["edicoes_lidas"] == 1 and t["edicoes_sem_pdf"] == 0 and t["novas"] >= 1
+    assert r["aviso"] == [] and t["bloqueio"] is None and t["edicoes_lidas"] == 1 and t["edicoes_sem_leitura"] == [] and t["novas"] >= 1
     assert "decisoes/lido_ate.json" in s3.nomes() and any(x["tribunal"] == "TCE-MG" for x in banco.decisoes)
 
 
-def test_a_noite_com_pdf_grande_avisa_grava_so_a_edicao_inteira_e_o_dia_nao_anda(semente, site, monkeypatch):  # noqa: F811
-    site.pdfs["28011"] = b"%PDF" + b"x" * rd.LIMITE_DO_CORPO
+def estado_do_diario(s3) -> dict:
+    with tarfile.open(fileobj=io.BytesIO(s3.objetos[(BALDE, an.OBJETO_DO_ESTADO)]), mode="r:gz") as pacote:
+        return json.load(pacote.extractfile(f"{an.PASTA_DAS_DECISOES}/{an.ARQUIVO_DO_LIDO_ATE}"))
+
+
+def pdfs_pedidos(site) -> list[str]:
+    return [p.rsplit("/", 1)[1] for _, p, _ in site.pedidos if "/ViewDiario/" in p]
+
+
+def test_a_edicao_perdida_e_pedida_de_novo_fora_da_janela_ate_ser_lida(semente, site, monkeypatch):  # noqa: F811
+    grande = b"%PDF" + b"x" * rd.LIMITE_DO_CORPO
+    site.pdfs["28011"] = grande
     banco, s3 = Banco(), S3Falso()
     r = noite(site, monkeypatch, s3, banco)
-    assert len(r["aviso"]) == 1 and "1 edição(ões) sem leitura" in r["aviso"][0] and "edição 28011" in r["aviso"][0]
-    assert "passa do limite" in r["aviso"][0] and r["decisoes"]["tce_mg"]["edicoes_sem_pdf"] == 1
+    # a noite 1: a edição inteira entra, a grande não grava nada, e o aviso diz o número, a data e o motivo
+    assert len(r["aviso"]) == 1 and "1 edição(ões) sem leitura" in r["aviso"][0] and "edição 28011, de 21/12/2026" in r["aviso"][0]
+    assert "passa do limite" in r["aviso"][0] and "toda noite, sem limite" in r["aviso"][0]
     links = [x["link"] for x in banco.decisoes if x["tribunal"] == "TCE-MG"]
     assert links and not any("28011" in x for x in links)
-    assert "decisoes/lido_ate.json" not in s3.nomes()
-    # na noite seguinte o PDF coube: a edição que faltava é lida, e o dia anda
-    site.pdfs["28011"] = b"%PDF menor"
+    assert not any("28011" in n for n in s3.nomes())
+    assert estado_do_diario(s3) == {"tce_mg": HOJE.isoformat(), an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}}
+    # as noites 2 e 3: a busca não traz mais a edição, e ela é pedida mesmo assim, com um aviso a cada noite
+    del site.pdfs["28011"]
+    site.fora_da_janela = {"28011": grande}
+    for _ in range(2):
+        site.pedidos.clear()
+        r = noite(site, monkeypatch, s3, banco)
+        assert "28011" in pdfs_pedidos(site) and len(r["aviso"]) == 1 and "edição 28011" in r["aviso"][0]
+    # a noite 4: o PDF veio, as decisões dela entram, e ela sai da lista
+    site.fora_da_janela = {"28011": b"%PDF menor"}
     r = noite(site, monkeypatch, s3, banco)
-    assert r["aviso"] == [] and r["decisoes"]["tce_mg"]["edicoes_lidas"] == 2 and "decisoes/lido_ate.json" in s3.nomes()
+    assert r["aviso"] == [] and r["decisoes"]["tce_mg"]["edicoes_lidas"] == 2
+    assert estado_do_diario(s3) == {"tce_mg": HOJE.isoformat()}
+    # a noite 5: ela não é pedida de novo
+    site.pedidos.clear()
+    noite(site, monkeypatch, s3, banco)
+    assert pdfs_pedidos(site) == ["28010"]
 
 
-def test_a_edicao_que_o_tempo_nao_alcancou_tambem_avisa():
-    assert "o tempo da etapa acabou" in an._aviso_das_edicoes_sem_pdf({"faltam": 2, "falhas": []})
+def test_a_recusa_no_meio_dos_pdfs_guarda_as_que_faltaram_e_o_dia_nao_anda(semente, site, monkeypatch):  # noqa: F811
+    site.pdfs["28011"] = b"%PDF outro"
+    site.recusa = "/Busca/ViewDiario/28011"
+    s3, banco = S3Falso(), Banco()
+    r = noite(site, monkeypatch, s3, banco)
+    assert len(r["aviso"]) == 1 and "HTTP 403" in r["aviso"][0]
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}}
+    # a recusa já na busca não apaga a lista
+    site.recusa = "/"
+    noite(site, monkeypatch, s3, banco)
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}}
+
+
+def test_a_edicao_que_o_tempo_nao_alcancou_tambem_avisa_e_fica_na_lista():
+    aviso = an._aviso_das_edicoes_sem_leitura({28012: "21/12/2026"}, {"falhas": []})
+    assert "edição 28012, de 21/12/2026: o tempo da etapa acabou antes do download" in aviso
 
 
 def test_a_noite_em_que_a_funcao_caiu_avisa_e_o_tcu_segue(semente, monkeypatch):  # noqa: F811

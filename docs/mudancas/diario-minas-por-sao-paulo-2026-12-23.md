@@ -9,7 +9,9 @@
 - A função `carga-mapa-compras-diario-de-minas` nasce em sa-east-1 com 256 MB e um papel sem permissão. Não há programa agendado novo,
   banco nem tabela.
 - A resposta acima de 4.600.000 bytes não cabe no limite de 6 MB da AWS. Ela não viaja, e nada dela é gravado.
-- A edição cujo PDF não veio (tamanho, rede ou tempo) passa a sair no aviso, e o dia lido não anda. Antes ela sumia sem aviso.
+- A edição cujo PDF não veio (tamanho, rede ou tempo) passa a sair no aviso, com o número, a data e o motivo. Antes ela sumia sem aviso.
+- O número dela fica no `lido_ate.json`, no estado que a leitura já guarda, e ela é pedida de novo toda noite, mesmo fora da janela, até
+  ser lida. Não há limite de noites, e o aviso sai em cada uma. O dia lido anda, porque a lista já segura a edição.
 - A chave `diario_do_tce_mg_bloqueado_sem_alarme` passa a nascer desligada: a recusa do diário volta ao aviso e ao e-mail.
 - O papel da publicação passa a ler, criar e trocar só esta função em sa-east-1. O teto já aceitava.
 - Para voltar ao pedido direto, uma PR põe `diario_do_tce_mg_por_sao_paulo` em `false`.
