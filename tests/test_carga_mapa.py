@@ -805,8 +805,9 @@ def test_o_arquivo_da_busca_de_fora_e_montado_no_fluxo_diario_sem_esperar_ningue
     entrega_tf = (PASTA / "terraform" / "compras_edital_de_fora.tf").read_text(encoding="utf-8")
     assert all('Resource = "${aws_s3_bucket.dados.arn}/indice_de_fora/*"' in t or 'resources = ["${aws_s3_bucket.dados.arn}/indice_de_fora/*"]' in t
                for t in (fontes_tf, entrega_tf))
-    # as duas chaves nascem desligadas: a busca só muda depois do primeiro arquivo, e o relógio novo depende de escolha
-    assert entrega_tf.count("default     = false") == 2
+    # as Decisões 155 e 164 (23/12/2026) ligaram as duas chaves: a busca lê o arquivo, e o toque segura a função acordada
+    for chave in ("busca_de_fora_no_arquivo", "toque_do_edital_de_fora_ligado"):
+        assert re.search(rf'variable "{chave}" \{{[^}}]*default\s*=\s*true', entrega_tf), chave
 
 
 def test_fluxo_diario_roda_o_leitor_do_pncp_depois_do_dom_amm_e_deixa_o_do_portal_fora():

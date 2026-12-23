@@ -132,7 +132,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 18- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0023). documentos_da_compra.gravar_texto aceita também metodo
    (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...) e, desde 20/12/2026, cortado_na_leitura (opcional, verdadeiro quando
    quem leu já cortou o texto no teto, e a linha grava truncado) e, desde 23/12/2026, paginas_sem_texto (opcional, os números das
-   páginas escaneadas do arquivo misto, que entra na fila enquanto elas estiverem vazias no texto guardado), só grava o texto bom e não pior que o guardado
+   páginas escaneadas do arquivo misto, que entra na fila enquanto elas estiverem vazias no texto guardado) e conferencia_dos_numeros (opcional, os números em que as duas
+   leituras da página escaneada discordam, no formato da migração 0046), só grava o texto bom e não pior que o guardado
    (contato/qualidade_do_texto.py, o mesmo código do script do Mac), guarda a medida na linha do texto e devolve gravado, a medida e o
    motivo. documentos_da_compra.medir_textos recebe limite (1 a 200) e mede os textos que ainda não têm medida.
    documentos_da_compra.gravar_medidas recebe medidas (lista de 1 a 500, cada uma com chave_compra, sequencial_documento, metodo, md5,
@@ -140,6 +141,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
    chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
    paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
+   leitura_de_imagem.numeros_pendentes não recebe campo e lista os arquivos com página escaneada que ficou sem a segunda leitura dos
+   números. leitura_de_imagem.paginas_pendentes recebe chave_compra e sequencial_documento e devolve essas páginas com o texto.
+   leitura_de_imagem.completar_numeros grava o resultado delas (contato/numeros_em_duvida.py).
    leitura_de_imagem.saidas recebe desde (data e hora ISO) e limite (1 a 500, padrão 100), os dois opcionais, e só lê, numa transação
    SET TRANSACTION READ ONLY: cada arquivo que a leitura de imagem já tentou, com o motivo de entrada, a situação, o motivo da saída,
    as páginas lidas e as do OCR, e o md5, os caracteres e o método do texto que ficou no banco.
@@ -204,6 +208,7 @@ from contato import (
     leitura_do_piloto,
     modelo_de_documento,
     normas_por_artigo,
+    numeros_em_duvida,
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
@@ -221,6 +226,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
+             "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "orgaos_do_cliente.pendentes_de_confirmacao",
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
@@ -569,15 +575,16 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
     obrigatorios = {"chave_compra", "sequencial_documento", "texto"}
-    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura", "paginas_sem_texto"}:
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura", "paginas_sem_texto", "conferencia_dos_numeros"}:
         raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo, "
-                             "cortado_na_leitura e paginas_sem_texto")
+                             "cortado_na_leitura, paginas_sem_texto e conferencia_dos_numeros")
     try:
         return documentos_da_compra.gravar_texto(con, chave_compra=argumentos["chave_compra"],
                                                  sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"],
                                                  metodo=argumentos.get("metodo"),
                                                  cortado_na_leitura=argumentos.get("cortado_na_leitura", False),
-                                                 paginas_sem_texto=argumentos.get("paginas_sem_texto"))
+                                                 paginas_sem_texto=argumentos.get("paginas_sem_texto"),
+                                                 conferencia_dos_numeros=argumentos.get("conferencia_dos_numeros"))
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
@@ -608,6 +615,17 @@ def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> di
                 raise EventoInvalido("leitura_de_imagem.concluir recebe chave_compra, sequencial_documento e situacao e, se quiser, "
                                      + ", ".join(sorted(CAMPOS_DA_CONCLUSAO - {"chave_compra", "sequencial_documento", "situacao"})))
             return fila_da_leitura_de_imagem.concluir(con, **argumentos)
+        if op == "leitura_de_imagem.numeros_pendentes":
+            _sem_argumentos(op, argumentos)
+            return numeros_em_duvida.pendentes(con)
+        if op in ("leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros"):
+            campos = {"chave_compra", "sequencial_documento"}
+            if op == "leitura_de_imagem.completar_numeros":
+                campos |= {"md5_do_texto", "paginas_conferidas", "paginas_sem_conferencia", "paginas_que_falharam", "numeros"}
+            if set(argumentos) != campos:
+                raise EventoInvalido(f"{op} recebe " + ", ".join(sorted(campos)))
+            faz = numeros_em_duvida.completar if op == "leitura_de_imagem.completar_numeros" else numeros_em_duvida.paginas_pendentes
+            return faz(con, **argumentos)
         if op == "leitura_de_imagem.saidas":
             if not set(argumentos) <= {"desde", "limite"}:
                 raise EventoInvalido("leitura_de_imagem.saidas recebe so desde e limite, os dois opcionais")
@@ -616,7 +634,7 @@ def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> di
                 return fila_da_leitura_de_imagem.saidas(con, argumentos.get("desde"), limite)
         _sem_argumentos(op, argumentos)
         return fila_da_leitura_de_imagem.contar(con)
-    except (documentos_da_compra.EntradaInvalida, fila_da_leitura_de_imagem.EntradaInvalida) as erro:
+    except (documentos_da_compra.EntradaInvalida, fila_da_leitura_de_imagem.EntradaInvalida, numeros_em_duvida.ForaDoFormato) as erro:
         raise EventoInvalido(str(erro)) from None
 
 
@@ -724,7 +742,7 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 
 CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
     "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
-    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria"}),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma"}),
     "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
                                        {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
     "compras_para_escolher.modelo": ({"usuario_id", "processo_id", "tipo"}, {"com_texto", "forma"}),

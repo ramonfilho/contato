@@ -1,13 +1,13 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
 # Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de três pedidos: edital_de_fora.sugerir (o objeto), edital_de_fora.adiantar (as 3 chaves) e
 # edital_de_fora.texto (a chave).
-# O que acontece: no primeiro, a função pergunta à contato-venda-banco as compras parecidas de outros órgãos, o Haiku escolhe uma das 10
+# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 10
 # primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
 # o texto na mesma resposta (contato/entrega_do_edital_de_fora.py). O adiantar baixa antes do clique e
 # guarda por 1 dia numa pasta do balde de dados.
 # Saída: a função carga-mapa-compras-edital-de-fora, o papel e o grupo de log. Ela fica FORA da rede privada, porque fala com o portal e com
-# a API da Anthropic. Não tem endereço público, relógio nem segredo próprio, e não grava em banco (os textos ficam 1 dia numa pasta do balde de dados): só responde a quem a chama pela API da
-# Lambda com permissão do IAM. Parada, não custa nada.
+# a API da Anthropic. Não tem endereço público nem segredo próprio, um relógio a chama a cada 5 minutos só para ela ficar acordada, e não grava em banco (os textos ficam 1 dia numa pasta do balde de dados): só responde a quem a chama pela API da
+# Lambda com permissão do IAM. O toque custa cerca de US$ 0,01 por mês, e o alarme de erro US$ 0,10.
 
 locals {
   nome_compras_edital_de_fora = "${var.prefixo}-compras-edital-de-fora"
@@ -20,15 +20,15 @@ variable "pacote_edital_zip" {
 }
 
 variable "busca_de_fora_no_arquivo" {
-  description = "A busca de compras de outros órgãos lê o arquivo do dia (contato/indice_de_fora.py) em vez do banco da captação. Só liga depois de a tarefa indice_de_fora ter montado o primeiro arquivo: sem ele a função responde busca_falhou."
+  description = "A busca de compras de outros órgãos lê o arquivo do dia (contato/indice_de_fora.py) em vez do banco da captação. Só liga depois de a tarefa indice_de_fora ter montado o primeiro arquivo: sem ele a função responde busca_falhou. Ligada pelas Decisões 155 e 164 (23/12/2026)."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "toque_do_edital_de_fora_ligado" {
-  description = "Cria um relógio que chama a função a cada 5 minutos, para a primeira busca não esperar a partida fria. Desligado, o relógio não existe."
+  description = "Cria um relógio que chama a função a cada 5 minutos, para a primeira busca não esperar a partida fria. Desligado, o relógio não existe. Ligado pela Decisão 164 (23/12/2026)."
   type        = bool
-  default     = false
+  default     = true
 }
 
 data "aws_iam_policy_document" "compras_edital_de_fora" {
@@ -143,7 +143,8 @@ resource "aws_iam_role_policy" "compras_tela_chama_o_edital_de_fora" {
   })
 }
 
-# O toque que mantém a função acordada, com o arquivo da busca já aberto. Ele só nasce com a variável ligada (a escolha é do dono do sistema).
+# O toque que mantém a função acordada, com o arquivo da busca já aberto. Ele segura um ambiente só: com a função ocupada
+# por outra chamada (o adiantar leva uns 22 s), a busca seguinte ainda pega a partida fria.
 resource "aws_iam_role_policy" "compras_relogio_toca_o_edital_de_fora" {
   count = var.toque_do_edital_de_fora_ligado ? 1 : 0
   name  = "toca-a-entrega-do-edital-de-fora"
