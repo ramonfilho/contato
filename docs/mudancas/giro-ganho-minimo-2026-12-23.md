@@ -5,6 +5,7 @@
 - Medido em 295 páginas escaneadas de Contagem, em 150 pontos: a regra antiga trocava 42 páginas em pé por leitura pior, e com 0,04 são 14.
   Nas duas páginas do caso (compras 9/2026 e 8/2026 do CNPJ 16694465000120), relidas com o código novo, fica a leitura em pé.
   O preço é uma página virada a mais sem conserto, com uns 100 caracteres.
-- O script do Mac (`scripts/texto_do_portal.py`) continua com a regra antiga. O texto que já está no banco não muda.
+- O script do Mac (`scripts/texto_do_portal.py`) segue a mesma regra, com a mesma constante. A prova da busca fora de Contagem o chama, e o
+  comando `envia` dele grava texto no banco. O texto que já está no banco não muda.
 - Não cria banco nem tabela: muda só a escolha entre leituras da mesma página.
-- Testes: `tests/test_documentos_diarios_na_nuvem.py`.
+- Testes: `tests/test_documentos_diarios_na_nuvem.py` e `tests/test_texto_do_portal.py`.
