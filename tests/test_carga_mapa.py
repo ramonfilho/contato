@@ -786,13 +786,22 @@ def test_fluxo_diario_nao_baixa_a_tabela_de_municipios_do_ibge():
     tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
     assert sorted(tarefas) == sorted(["sapl_norte_1", "sapl_norte_2", "sapl_nordeste_1", "sapl_nordeste_2", "sapl_sudeste",
                                       "sapl_sul", "sapl_centro_oeste", "dom_amm", "carga_pncp_assinatura", "reserva_pncp",
-                                      "dbt"])
+                                      "dbt", "indice_da_busca"])
     for nome, tarefa in tarefas.items():
         comando = (tarefa.get("overrides") or {}).get("containerOverrides", [{}])[0].get("command", [])
         assert "ibge" not in comando, nome
         if comando[:3] == ["python", "-m", "carga_mapa.fontes"] and comando[3] in fontes.FONTES:
             ufs = tuple(comando[5].split(",")) if "--ufs" in comando else None
             assert all("contato.fontes.ibge" not in c for c in fontes.comandos(comando[3], "/d", date(2026, 12, 14), ufs)), nome
+
+
+def test_fluxo_diario_poe_o_indice_da_busca_em_dia_com_teto_menor_que_a_hora_do_servico():
+    from contato.jobs import indice_da_busca
+
+    tarefa = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]["indice_da_busca"]
+    assert tarefa["overrides"]["containerOverrides"][0]["command"] == ["python", "-m", "contato.jobs.indice_da_busca", "--instancia", "venda"]
+    assert "dependencies" not in tarefa   # a falha de uma fonte não deixa o índice velho
+    assert indice_da_busca.MINUTOS < 60
 
 
 def test_fluxo_diario_roda_o_leitor_do_pncp_depois_do_dom_amm_e_deixa_o_do_portal_fora():

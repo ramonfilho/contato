@@ -10,6 +10,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from carga_mapa.permissoes import INDICE_DA_BUSCA
+
 from contato import comparacao_entre_fontes, db, tce_mg
 
 ESCRITOR = r"""
@@ -35,7 +37,8 @@ def _ate_a_27(aplicadas: list[int]) -> list[int]:
     return [numero for numero in aplicadas if numero <= 27]
 
 
-TABELAS_DA_0028_EM_DIANTE = {"palavras_da_publicacao"}  # a 0029 tem o teste dela (tests/test_compra_parecida_na_captacao.py)
+# a 0029 e a 0033 têm o teste delas (tests/test_compra_parecida_na_captacao.py e tests/test_indice_da_busca.py)
+TABELAS_DA_0028_EM_DIANTE = {"palavras_da_publicacao", *INDICE_DA_BUSCA}
 
 
 def _tabelas(con) -> list[str]:

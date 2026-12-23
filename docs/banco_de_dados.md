@@ -741,6 +741,20 @@ SELECT p.fonte, p.chave_origem, s.data, p.objeto
  ORDER BY s.data DESC LIMIT 20;
 ```
 
+### As tabelas `indice_da_busca_*` (migração 0033, reserva)
+
+**O que guardam:** o índice próprio da busca de compra parecida (`contato/indice_da_busca.py`). Tudo se monta de novo a partir da `publicacao`. A
+base fica no lado 1 ou 2, as mudanças desde a montagem no 3 ou 4, e o número no fim do nome da tabela é o lado.
+
+- `indice_da_busca_controle`: uma linha, com o lado em uso da base e das novidades. Com `base` vazia a busca usa o caminho da migração 0029.
+- `indice_da_busca_fila`: a publicação que mudou desde a última rodada, anotada pelos gatilhos da `publicacao`.
+- `indice_da_busca_palavra_N`: para cada palavra e bloco de dias, as posições das publicações que a têm.
+- `indice_da_busca_bloco_N`: os dias do bloco e, por posição, o grupo, o momento e a chave resumida.
+- `indice_da_busca_posicao_N`: a fonte, a chave e a compra de cada posição.
+- `indice_da_busca_compra_N`: onde estão as publicações de cada compra.
+- `indice_da_busca_raridade_N`: quantas publicações têm cada palavra.
+- `indice_da_busca_trocada_3` e `_4`: as posições da base que a novidade substituiu.
+
 ## 4. As visões
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das cinco visões de nome antigo, no fim desta seção, que repassam a gravação para a tabela de nome novo.

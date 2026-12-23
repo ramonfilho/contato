@@ -30,6 +30,9 @@
 # regiões (a mesma leitura saindo da Virgínia e de São Paulo). O job continua na imagem e roda à mão. Ele volta para
 # cá com --instancia venda --uf MG --max-orgaos 600 (100 prefeituras em 183 s na prova, então 600 levam perto de 18
 # minutos) depois que a prova disser de onde o pedido deve sair.
+# O índice da busca de compra parecida (contato/jobs/indice_da_busca.py) entrou em 23/12/2026. Ele só lê e grava no banco, então não espera
+# tarefa nenhuma. No dia comum junta as novidades em poucos minutos. Na primeira rodada, e quando mais de 150 mil publicações mudam de uma vez, ele monta a
+# base inteira, com freio de 4 MB por segundo de disco e teto próprio de 50 minutos, menor que a hora que o serviço dá.
 carga_mapa_diaria:
   dag_id: carga_mapa_diaria
   schedule: cron(0 ${hora_utc} * * ? *)
@@ -194,3 +197,18 @@ carga_mapa_diaria:
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
       dependencies: [dom_amm]
+    indice_da_busca:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      retries: 1
+      overrides:
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "contato.jobs.indice_da_busca", "--instancia", "venda"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED
