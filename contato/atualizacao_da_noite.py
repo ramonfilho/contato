@@ -22,6 +22,9 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
   (contato/decisoes_doc_tce_mg.sonda_enderecos: etce, dadosabertos, tcjuris, www e mapjuris) e põe o código de resposta de cada um
   na nota e em decisoes.tce_mg.outros_enderecos. O Ramon descartou a leitura pelo Mac (22/12/2026, às 17:25:32: "Não. Solução online
   é o desejado aqui."), e a sonda mede qual endereço aceita a nuvem. Ela só lê a página inicial e nunca muda o aviso.
+- DIARIO_DO_TCE_MG_POR_SAO_PAULO: o ARN da função que repassa cada pedido ao diário a partir de São Paulo (contato/repasse_do_diario.py,
+  Decisão 174, 23/12/2026: "174: sim"). Vazia, o pedido sai direto do contêiner. Com ela no ar, a chave do item anterior nasce desligada, e a
+  recusa volta ao aviso e ao e-mail.
 O que acontece, nesta ordem:
 1- estado: baixa o pacote do S3 para uma pasta temporária. Na primeira vez (o objeto não existe) a pasta nasce da semente que vai na
    imagem: contato/dados/base_dos_decretos (a Lei 14.133, os 34 decretos de Contagem e o normas_por_artigo.jsonl do item 0.1.6) e
@@ -36,7 +39,8 @@ O que acontece, nesta ordem:
    (contato/valores_da_lei.py, Decisão 152). A leitura mora nesta etapa e não tem agendamento próprio.
 3- decisões: pede ao banco as chaves guardadas (decisoes.chaves) e roda o diário do TCE-MG (a janela vai da última decisão guardada, ou
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
-   As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas.
+   As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
+   da função de São Paulo, falha de rede ou falta de tempo) sai no aviso com o número e o motivo, nada dela é gravado, e o dia lido não anda.
 4- o estado volta ao S3. A parte cuja gravação no banco falhou volta ao que era antes, para a próxima noite tentar de novo.
 Saída: o relatório (dict) com decretos, decisoes, aviso (lista de textos), nota (o que não pede alarme) e segundos. Nenhuma senha ou chave entra nele.
 Robô honesto: os leitores de cada portal fazem uma requisição por vez, com 3 s entre elas, TLS ligado, e param na primeira recusa.
@@ -59,7 +63,7 @@ from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
-from contato import normas_corte, valores_da_lei
+from contato import normas_corte, repasse_do_diario, valores_da_lei
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -307,6 +311,12 @@ def _resumo_do_endereco(e: dict) -> str:
     return f"{e['nome']} HTTP {e['codigo']} ({e.get('bytes', 0)} bytes{', borda F5' if e.get('borda_f5') else ''})"
 
 
+def _aviso_das_edicoes_sem_pdf(textos: dict) -> str:
+    falhas = ", ".join(f"edição {f['edicao']}: {f['erro']}" for f in textos["falhas"][:5])
+    return (f"diário do TCE-MG: {textos['faltam']} edição(ões) sem leitura, e nada delas foi gravado "
+            f"({falhas or 'o tempo da etapa acabou antes do download'})")
+
+
 def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.Cliente, abre_csv=None, modo: str,
                       chave_do_modelo: Callable[[], str], abre_modelo=None, limite_s: float = da.LIMITE_S,
                       recusa_do_diario_sem_alarme: bool = False, sonda: Callable[[], list[dict]] | None = None) -> dict:
@@ -329,6 +339,10 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
                                                  "bloqueio")}
         rel["tce_mg"]["edicoes_lidas"] = len(list((trabalho / "txt").glob("*.txt"))) if (trabalho / "txt").exists() else 0
         novas += t.get("novas_inteiras", [])
+        textos = t.get("textos") or {}
+        rel["tce_mg"]["edicoes_sem_pdf"] = textos.get("faltam", 0)
+        if textos.get("faltam") and not t.get("bloqueio"):
+            aviso.append(_aviso_das_edicoes_sem_pdf(textos))
         if t.get("bloqueio"):
             if recusa_do_diario_sem_alarme:
                 nota.append(f"diário do TCE-MG recusou: {t['bloqueio']} (sem alarme, pela chave {CHAVE_DIARIO_SEM_ALARME})")
@@ -367,7 +381,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
         respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
         rel["gravacao"] = {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}
     # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco
-    if rel["tce_mg"] and "erro" not in rel["tce_mg"] and not rel["tce_mg"].get("bloqueio"):
+    if rel["tce_mg"] and "erro" not in rel["tce_mg"] and not rel["tce_mg"].get("bloqueio") and not rel["tce_mg"]["edicoes_sem_pdf"]:
         _grava_json(pasta / ARQUIVO_DO_LIDO_ATE, {**lido, "tce_mg": hoje.isoformat()})
     if estado_tcu_novo is not None:
         _grava_json(pasta / ARQUIVO_DO_ETAG, estado_tcu_novo)
@@ -458,4 +472,4 @@ def rodar_na_nuvem(pedir: Pedir, ambiente: Mapping[str, str], tempo_s: float = T
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     regiao = ambiente.get("AWS_REGION") or os.environ.get("AWS_REGION")
     return rodar(pedir, ambiente, hoje=hoje, s3=boto3.client("s3", region_name=regiao), ssm=boto3.client("ssm", region_name=regiao),
-                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos)
+                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos, cliente_do_diario=repasse_do_diario.cliente_do_diario(ambiente))

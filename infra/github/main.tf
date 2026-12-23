@@ -418,6 +418,19 @@ locals {
         Action   = ["lambda:CreateFunction", "lambda:GetFunction", "lambda:InvokeFunction", "lambda:DeleteFunction"],
         Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-teste-diario-tce-mg"
       },
+      # A função que repassa o pedido ao diário do TCE-MG a partir de São Paulo (23/12/2026, Decisão 174,
+      # carga_mapa/terraform/compras_diario_de_minas.tf): a publicação lê, cria e troca o código dela. Não chama e não apaga.
+      {
+        Sid      = "LeFuncaoEmSaoPaulo", Effect = "Allow", Action = ["lambda:Get*", "lambda:List*"],
+        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-*"
+      },
+      {
+        Sid = "PublicaFuncaoEmSaoPaulo", Effect = "Allow",
+        Action = [
+          "lambda:CreateFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:TagResource",
+        ],
+        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-*"
+      },
     ]
 
     # O banco do piloto de compras de Contagem (18/12/2026, opção B do Ramon: a publicação cria e muda o banco). Entra
