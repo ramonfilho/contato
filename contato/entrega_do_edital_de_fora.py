@@ -19,7 +19,8 @@ também as 10 primeiras)}.
 1- Uma busca só devolve as compras parecidas em ordem, só com o registro que tem o documento pedido: a compra (também a que a captação só
    conhece pelo contrato, com a chave da compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
    que a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a
-   resposta diz isso em regra_da_forma. Ficam as 10 primeiras.
+   resposta diz isso em regra_da_forma. Ficam as 10 primeiras, com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
+   uma consulta anterior já olhou leva tem_o_documento, verdadeiro ou falso, e a página avisa no cartão quando é falso.
 2- O juiz escolhe a primeira das 3 entre as 10, ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
    para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026 o juiz recusou uma lista cuja primeira servia. Se o juiz falha também não sai, porque a primeira
    da busca erra 5 em cada 16 (22/12/2026).
@@ -93,6 +94,7 @@ FORMAS = {1: "leilao_eletronico", 2: "dialogo_competitivo", 3: "concurso", 4: "c
           11: "pre_qualificacao", 12: "credenciamento", 13: "leilao_presencial"}
 CHAVE = re.compile(r"^([0-9A-Z]{14})-([12])-(\d+)/(\d{4})$")   # 1 é a compra e 2 é o contrato
 REGISTRO_DE_PRECOS = "_registro_de_precos"
+LICITACAO = {"pregao_eletronico", "pregao_presencial", "concorrencia_eletronica", "concorrencia_presencial"}
 ARQUIVO_DA_REGRA = Path(__file__).resolve().parent / "formas_que_servem.json"
 
 # A interface da busca: recebe o objeto e o registro do portal que serve (COMPRA ou CONTRATO) e devolve só esse registro, de outros órgãos, do
@@ -204,6 +206,25 @@ def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | Non
     aplicada = exclui and forma is not None
     ficam = [c for c in de_fora if not aplicada or serve_a_forma(regra, forma, c.get("forma"))]
     return ficam[:CANDIDATAS_DO_JUIZ], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
+
+
+def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: dict[str, bool]) -> int:
+    """O lugar da compra na ordem: 0 é a que uma consulta anterior abriu, e 4 a que se sabe que não tem (Decisão 203, 23/12/2026).
+    Sem consulta anterior, no edital vale a forma: a licitação publica o edital, e a contratação direta quase nunca. Só muda a ordem de quem
+    pede licitação ou não disse a forma. Quem pede dispensa ou credenciamento fica com a ordem da busca, para não perder as dele."""
+    visto = vistos.get(compra["chave"])
+    if visto is not None:
+        return 0 if visto else 4
+    if documento != EDITAL or (forma is not None and forma.removesuffix(REGISTRO_DE_PRECOS) not in LICITACAO):
+        return 2
+    da_compra = compra.get("forma")
+    return 2 if da_compra is None else 1 if da_compra.removesuffix(REGISTRO_DE_PRECOS) in LICITACAO else 3
+
+
+def com_o_documento_na_frente(primeiras: list[dict[str, Any]], documento: str, forma: str | None, vistos: dict[str, bool]) -> list[dict[str, Any]]:
+    """As mesmas compras, com as que têm o documento na frente. Quem entra nas 10 não muda, e entre iguais vale a ordem da busca."""
+    marcadas = [{**c, "tem_o_documento": vistos[c["chave"]]} if c["chave"] in vistos else c for c in primeiras]
+    return sorted(marcadas, key=lambda c: _posto(c, documento, forma, vistos))
 
 
 # ---------- o portal e o texto ----------
@@ -318,7 +339,8 @@ def _confere_o_documento(documento: Any) -> None:
 
 def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any = False, *, buscar: Buscar | None = None,
             julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None,
-            regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+            regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter,
+            ja_vistos: Callable[[list[str], str], dict[str, bool]] | None = None) -> dict[str, Any]:
     """Até 3 compras de outros órgãos, de uma busca só: a que o juiz escolheu e as 2 seguintes da busca."""
     if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
         raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
@@ -344,6 +366,12 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         return fecha("busca_falhou", motivo=str(erro))
     tempos["busca"] = (relogio() - inicio) * 1000
     primeiras, r["regra_da_forma"] = as_primeiras(achadas, documento, forma, regra())
+    vistos: dict[str, bool] = {}
+    if ja_vistos and primeiras:
+        t = relogio()
+        vistos = ja_vistos([c["chave"] for c in primeiras], documento)
+        tempos["ja_vistos"] = (relogio() - t) * 1000
+    primeiras = com_o_documento_na_frente(primeiras, documento, forma, vistos)
     if prova:
         r["prova"] = {"achadas_pela_busca": len(achadas), "primeiras": [{"numero": i, **c} for i, c in enumerate(primeiras, 1)]}
     if not primeiras:
@@ -447,7 +475,9 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     try:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:
-            resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False))
+            deposito = _deposito()
+            resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False),
+                                ja_vistos=deposito.vistos if deposito is not None else None)
             chaves = [c["chave"] for c in resultado["compras"]]
         elif op == OP_TEXTO:
             chaves = [evento.get("chave")]

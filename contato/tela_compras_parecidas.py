@@ -135,7 +135,8 @@ def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
     return {"chave_compra": c["chave"], "linhas_da_mesma_compra": [c["chave"]], "objeto": str(c["objeto"]), "orgao": str(c.get("orgao") or ""),
             "onde": " - ".join(str(c[k]) for k in ("municipio", "uf") if c.get(k)), "ano_da_compra": int(chave[3]),
             "modalidade_nome": NOME_DA_FORMA.get(nome.removesuffix(REGISTRO_DE_PRECOS)), "registro_preco": int(nome.endswith(REGISTRO_DE_PRECOS)),
-            "valor_estimado": c.get("valor"), "link_do_portal": f"https://pncp.gov.br/app/editais/{chave[1]}/{chave[3]}/{int(chave[2])}", "documentos": None}
+            "valor_estimado": c.get("valor"), "link_do_portal": f"https://pncp.gov.br/app/editais/{chave[1]}/{chave[3]}/{int(chave[2])}", "documentos": None,
+            "sem_o_documento": c.get("tem_o_documento") is False}
 
 
 def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
@@ -331,9 +332,9 @@ def _dia(texto: Any) -> str | None:
 
 
 def _etiquetas(c: dict[str, Any], tipo: str) -> str:
-    if c["documentos"] is None:
-        return ""
     etiqueta = lambda classe, ic, texto: f'<span class="br-tag sit {classe}">{icone(ic, "ic mini")}<span>{_e(texto)}</span></span>'  # noqa: E731
+    if c["documentos"] is None:      # de outro órgão: o aviso só sai quando uma consulta anterior não achou o documento (Decisão 203)
+        return f'<p class="documentos">{etiqueta("warn", "info", f"Sem {TIPOS[tipo].lower()} que sirva de modelo")}</p>' if c.get("sem_o_documento") else ""
     falta = "" if tipo in c["documentos"] else etiqueta("warn", "info", f"Sem {TIPOS[tipo].lower()}")
     return f'<p class="documentos">{falta}{"".join(etiqueta("ok" if t == tipo else "mute", "check", n) for t, n in TIPOS.items() if t in c["documentos"])}</p>'
 

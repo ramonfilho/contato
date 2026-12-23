@@ -124,7 +124,7 @@ PREGAO, DISPENSA = "pregao_eletronico", "dispensa"
 def sequenciais(**mais) -> list[int]:
     compras = [compra(1, forma=DISPENSA), compra(2, forma=None), compra(3, forma=PREGAO + "_registro_de_precos"), compra(4, forma="credenciamento"),
                compra(5, forma="concorrencia_eletronica"), compra(6, forma="inexigibilidade"), compra(7, forma=PREGAO)]
-    return [numero_de(c) for c in pedir(compras=compras, prova=True, **mais)["prova"]["primeiras"]]
+    return sorted(numero_de(c) for c in pedir(compras=compras, prova=True, **mais)["prova"]["primeiras"])   # quem fica, e não a ordem
 
 
 def test_o_pedido_de_contrato_vai_ao_registro_do_contrato():
@@ -148,6 +148,29 @@ def test_a_regra_da_forma_que_o_ramon_decidiu():
     assert pedir()["regra_da_forma"] == {"a_forma_exclui": True, "aplicada": False, "tiradas": 0}
     assert pedir(compras=[compra(1, forma=DISPENSA), compra(2)], forma=PREGAO)["regra_da_forma"] == {
         "a_forma_exclui": True, "aplicada": True, "tiradas": 1}
+
+
+def test_no_edital_a_licitacao_vem_na_frente_e_a_dispensa_fica_na_dela():
+    """Decisão 203 (23/12/2026): primeiro as compras com edital que o sistema abre. A forma diz quase tudo: na amostra de 23/12/2026 o pregão e
+    a concorrência abriram em 9 de 11, e a contratação direta em 5 de 28."""
+    lista = [compra(1, forma="dispensa"), compra(2, forma=None), compra(3, forma="pregao_eletronico_registro_de_precos"),
+             compra(4, forma="inexigibilidade"), compra(5, forma="concorrencia_eletronica")]
+    ordem = lambda **mais: [numero_de(c) for c in pedir(compras=lista, numero=1, prova=True, **mais)["prova"]["primeiras"]]  # noqa: E731
+    assert ordem() == [3, 5, 2, 1, 4]                                   # sem a forma do pedido
+    assert ordem(forma="pregao_eletronico") == [3, 5, 2, 4]             # a dispensa já saía pela regra da forma
+    assert ordem(forma="dispensa") == [1, 2, 4]                         # quem pede dispensa fica com a ordem da busca, e a licitação já saía
+    assert ordem(documento="termo_de_referencia") == [1, 2, 3, 4, 5]    # a medida é do edital, e os outros documentos seguem como estavam
+    onze = [compra(n, forma=None) for n in range(1, 11)] + [compra(11)]
+    assert 11 not in [numero_de(c) for c in pedir(compras=onze, prova=True)["prova"]["primeiras"]]   # a ordem muda dentro das 10, e não quem entra nelas
+
+
+def test_o_que_uma_consulta_descobriu_vale_na_seguinte():
+    lista = [compra(1), compra(2), compra(3, forma=None), compra(4)]
+    vistos = {lista[0]["chave"]: False, lista[2]["chave"]: True}
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista, julgar=escolhe(1), ja_vistos=lambda chaves, documento: vistos)
+    assert [(numero_de(c), c.get("tem_o_documento")) for c in r["compras"]] == [(3, True), (2, None), (4, None)]
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista[:2], julgar=escolhe(None), ja_vistos=lambda chaves, documento: vistos)
+    assert [(numero_de(c), c.get("tem_o_documento")) for c in r["recusadas_pelo_juiz"]] == [(2, None), (1, False)]
 
 
 def test_nome_errado_na_regra_para_na_leitura(tmp_path):

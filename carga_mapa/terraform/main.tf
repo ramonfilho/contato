@@ -87,6 +87,20 @@ resource "aws_s3_bucket_lifecycle_configuration" "dados" {
       days = 1
     }
   }
+
+  # Se cada compra de outro órgão já consultada tem o documento que o sistema abre (contato/deposito_de_um_dia.py, Decisão 203 de 23/12/2026).
+  rule {
+    id     = "apaga-o-que-se-viu-dos-editais-de-fora-depois-de-30-dias"
+    status = "Enabled"
+
+    filter {
+      prefix = "editais_vistos/"
+    }
+
+    expiration {
+      days = 30
+    }
+  }
 }
 
 # ---------- as imagens Docker ----------

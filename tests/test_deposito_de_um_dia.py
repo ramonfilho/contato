@@ -151,6 +151,35 @@ def test_o_pedido_da_pagina_chega_no_adiantar_e_o_log_nao_leva_texto(monkeypatch
     assert entrega.handler({"op": "edital_de_fora.adiantar", "chaves": CHAVES, "chave_compra": "x"})["ok"] is False
 
 
+def test_guarda_por_30_dias_se_a_compra_tem_o_documento_que_o_sistema_abre(s3, deposito):
+    com, sem = Portal([arquivo(1)], pdf(TEXTO)), Portal([arquivo(1, tipo=16, titulo="Ata")])
+    adiantar(deposito, com, CHAVES[:1])
+    adiantar(deposito, sem, CHAVES[1:2])
+    adiantar(deposito, Portal([arquivo(1)], codigo=404), CHAVES[2:])       # a falha passageira não diz nada sobre a compra
+    assert deposito.vistos(CHAVES, "edital") == {CHAVES[0]: True, CHAVES[1]: False}
+    assert deposito.vistos(CHAVES, "termo_de_referencia") == {}
+    s3.envelhece(dep.VISTOS + "edital/18457226000181-1-000002-2026.json", dep.VALIDADE_DO_VISTO_S + 1)
+    assert deposito.vistos(CHAVES, "edital") == {CHAVES[0]: True}
+    s3.fora = True
+    assert deposito.vistos(CHAVES, "edital") == {}                         # sem o S3 a busca segue sem saber
+
+
+def test_o_que_foi_visto_demora_e_a_busca_nao_espera(deposito, monkeypatch):
+    import time
+    monkeypatch.setattr(dep, "ESPERA_DOS_VISTOS_S", 0.05)
+    monkeypatch.setattr(deposito, "_visto", lambda chave, documento: time.sleep(0.4) or True)
+    inicio = time.perf_counter()
+    assert deposito.vistos(CHAVES, "edital") == {} and time.perf_counter() - inicio < 0.3
+
+
+def test_a_funcao_le_e_grava_a_pasta_do_que_ja_viu_e_o_balde_a_limpa_em_30_dias():
+    principal = (RAIZ / "carga_mapa/terraform/main.tf").read_text(encoding="utf-8")
+    regra = principal[principal.index('"apaga-o-que-se-viu-dos-editais-de-fora-depois-de-30-dias"'):][:300]
+    assert f'prefix = "{dep.VISTOS}"' in regra and "days = 30\n" in regra and dep.VALIDADE_DO_VISTO_S == 30 * 24 * 3600
+    funcao = (RAIZ / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    assert '"${aws_s3_bucket.dados.arn}/editais_vistos/*"' in funcao and '"editais_vistos/*"' in funcao
+
+
 def test_a_nuvem_apaga_a_pasta_em_um_dia_e_nao_repete_a_preparacao():
     principal = (RAIZ / "carga_mapa/terraform/main.tf").read_text(encoding="utf-8")
     regra = principal[principal.index('"apaga-os-textos-de-fora-depois-de-1-dia"'):][:300]
