@@ -1,31 +1,38 @@
 """A entrega, na hora, do edital parecido de outro órgão ao redator (item 0.1.9 do fluxo da compra, Decisões 121, 123 e 124, 23/12/2026).
 
-Para que serve: o redator (o programa que escreve o documento da compra) precisa do texto de um edital parecido como modelo. Esta função
-recebe o objeto do pedido e devolve o texto inteiro do edital de outro órgão que compra a mesma coisa, ou "nenhum", na mesma chamada. Nada
-fica em fila e nada é gravado em banco. Frases do Ramon, 22/12/2026: "desde que o texto seja imediatamente disponibilizado para o redator
-utilizar. Adicionar no banco de dados por adicionar não faz sentido." (16:07:01) e "Se não é entregue documento lixo nada a ver e,
-consequentemente, o redator usa o lixo para redigir." (16:11:17).
+Para que serve: quando Contagem não tem compra parecida, o servidor vê até 3 compras de outros órgãos e escolhe uma, e o texto do edital dela
+vai na hora ao redator (o programa que escreve o documento) como modelo. Nada fica em fila e nada é gravado em banco. Frases do Ramon:
+"desde que o texto seja imediatamente disponibilizado para o redator utilizar. Adicionar no banco de dados por adicionar não faz sentido."
+(22/12/2026, 16:07:01), "Se não é entregue documento lixo nada a ver e, consequentemente, o redator usa o lixo para redigir." (22/12/2026,
+16:11:17) e "Se as três compras de outros órgãos gastarem os mesmos oito segundos para vir, está tudo bem" (23/12/2026).
 O que consome: a busca de compras de outros órgãos (atrás de uma interface, ver Buscar), o juiz de contato/juiz_da_base_de_leitura.py
 (Haiku 5.5) e o portal nacional (a lista de arquivos da compra escolhida e o arquivo).
-Quem usa: por enquanto a chamada direta pela API da Lambda. A ligação ao redator é do passo 3.
+Quem usa: a página das 3 compras, só quando Contagem não tem compra parecida, e o redator. As duas pela chamada direta da API da Lambda.
 Como se prova: tests/test_entrega_do_edital_de_fora.py (sem rede) e scripts/prova_da_entrega_do_edital_de_fora.py (no ar, com o modo de
-prova, que grava as 10 primeiras, a escolha e o texto de cada pedido para outro modelo julgar).
+prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para outro modelo julgar).
 
-Entrada: {"op": "edital_de_fora.entregar", "objeto", "forma" (opcional, a forma do pedido, uma das chaves de FORMAS, com o fim
-"_registro_de_precos" quando for registro de preços), "prova" (opcional, verdadeiro devolve também as 10 primeiras)}.
-O que acontece:
-1- A busca devolve as compras parecidas em ordem. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as que
-   a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só, hoje sem valor: nada sai por ela). Ficam as 10 primeiras.
-2- O juiz escolhe uma das 10 ou "nenhuma". Se o juiz falha, nada é entregue, porque a primeira da lista erra 5 em cada 16 (22/12/2026).
-3- A função pede ao portal a lista de arquivos da compra escolhida, pega o edital (edital_da_lista) e baixa o arquivo. O robô é o de sempre: identificado, 3 s entre dois pedidos e parada na recusa.
-4- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro. O escaneado e o texto ilegível não são entregues.
-Saída: {"situacao": uma de SITUACOES, "compra", "documento", "texto", "juiz", "custo_do_modelo_usd", "tempos_ms", "regra_da_forma"}. Só a
-situação "entregue" traz texto.
+São duas operações:
+edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, uma das chaves de FORMAS, com o fim "_registro_de_precos"
+quando for registro de preços), "prova" (opcional, verdadeiro devolve também as 10 primeiras)}.
+1- Uma busca só devolve as compras parecidas em ordem. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
+   que a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só, hoje sem valor: nada sai por ela). Ficam as 10 primeiras.
+2- O juiz escolhe a primeira das 3 entre as 10, ou "nenhuma", e aí não sai compra nenhuma. Se o juiz falha também não sai, porque a primeira
+   da busca erra 5 em cada 16 (22/12/2026).
+3- A busca completa com as 2 seguintes, na ordem dela. O juiz não conferiu essas 2, e escolhida_pelo_juiz diz qual é qual.
+Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", "compras" (de 0 a 3), "juiz", "custo_do_modelo_usd",
+"tempos_ms", "regra_da_forma"}. Não vai ao portal.
+
+edital_de_fora.texto. Entrada: {"chave_compra"} da compra que o servidor escolheu.
+1- Pede ao portal a lista de arquivos da compra, pega o edital (edital_da_lista) e baixa o arquivo. O robô é o de sempre: identificado, 3 s
+   entre dois pedidos e parada na recusa.
+2- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro. O escaneado e o texto ilegível não são entregues.
+Saída: {"situacao": uma de SITUACOES_DO_TEXTO, "chave_compra", "documento", "texto", "tempos_ms"}. Só a "entregue" traz texto.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -38,11 +45,14 @@ from contato import nuvem
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
 
-OP = "edital_de_fora.entregar"
+OP_SUGERIR = "edital_de_fora.sugerir"
+OP_TEXTO = "edital_de_fora.texto"
+CAMPOS = {OP_SUGERIR: {"objeto", "forma", "prova"}, OP_TEXTO: {"chave_compra"}}
 OP_DA_BUSCA = "compras_parecidas.buscar"
 VARIAVEL_FUNCAO_DA_BUSCA = "CONTATO_ENTREGA_FUNCAO_DA_BUSCA"
 VARIAVEL_PARAMETRO_DO_JUIZ = "CONTATO_ENTREGA_PARAMETRO_DO_JUIZ"
 CANDIDATAS_DO_JUIZ = 10
+QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
 TAMANHO_DO_OBJETO = (3, 2000)
@@ -51,11 +61,13 @@ TIPO_EDITAL = 2                   # o tipoDocumentoId do edital no portal
 MAXIMO_DO_ARQUIVO_BYTES = 30 * 1024 * 1024
 MAXIMO_DE_PAGINAS = 1000
 MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra.py: a resposta cabe nos 6 MB da Lambda
-SITUACOES = ("entregue", "nenhum", "busca_falhou", "juiz_falhou", "portal_recusou", "portal_falhou", "sem_edital", "grande_demais", "sem_texto")
+SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
+SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_edital", "grande_demais", "sem_texto")
 # A modalidade no portal (codigoModalidadeContratacao) e o nome que a regra da forma usa
 FORMAS = {1: "leilao_eletronico", 2: "dialogo_competitivo", 3: "concurso", 4: "concorrencia_eletronica", 5: "concorrencia_presencial",
           6: "pregao_eletronico", 7: "pregao_presencial", 8: "dispensa", 9: "inexigibilidade", 10: "manifestacao_de_interesse",
           11: "pre_qualificacao", 12: "credenciamento", 13: "leilao_presencial"}
+CHAVE_DA_COMPRA = re.compile(r"^([0-9A-Z]{14})-1-(\d+)/(\d{4})$")
 REGISTRO_DE_PRECOS = "_registro_de_precos"
 ARQUIVO_DA_REGRA = Path(__file__).resolve().parent / "formas_que_servem.json"
 
@@ -171,9 +183,9 @@ def edital_da_lista(lista: Any) -> dict[str, Any] | None:
     return (com_nome or achados or [None])[-1]
 
 
-def buscar_o_texto(compra: dict[str, Any], baixar: Baixar | None, dormir: Callable[[float], None],
+def _do_portal(onde: tuple[str, int, int], baixar: Baixar | None, dormir: Callable[[float], None],
                    relogio: Callable[[], float]) -> tuple[str, dict[str, Any], str, dict[str, float]]:
-    """(situação, documento, texto, tempos) da compra escolhida: dois pedidos ao portal, a lista e o arquivo."""
+    """(situação, documento, texto, tempos) da compra (CNPJ, ano, sequencial): dois pedidos ao portal, a lista e o arquivo."""
     from contato import documentos_da_compra_leitor as leitor
     baixar = baixar or leitor.buscar_do_portal
     ritmo = leitor.Ritmo(dormir, relogio)
@@ -190,7 +202,6 @@ def buscar_o_texto(compra: dict[str, Any], baixar: Baixar | None, dormir: Callab
             ritmo.respondeu()
             tempos[nome] = (relogio() - t) * 1000
 
-    onde = (compra["cnpj"], compra["ano"], compra["sequencial"])
     documento: dict[str, Any] = {}
     try:
         codigo, corpo, _ = pede("lista_de_arquivos", leitor.URL_COMPRA.format(cnpj=onde[0], ano=onde[1], seq=onde[2]) + "/arquivos",
@@ -232,12 +243,12 @@ def buscar_o_texto(compra: dict[str, Any], baixar: Baixar | None, dormir: Callab
     return "entregue", documento, guardado, tempos
 
 
-# ---------- a entrega ----------
+# ---------- as duas operações ----------
 
-def entregar(objeto: Any, forma: Any = None, prova: Any = False, *, buscar: Buscar | None = None,
-             julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None, baixar: Baixar | None = None,
-             regra: dict[str, list[str]] | None | Callable[[], Any] = ler_regra, dormir: Callable[[float], None] = time.sleep,
-             relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+def sugerir(objeto: Any, forma: Any = None, prova: Any = False, *, buscar: Buscar | None = None,
+            julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None,
+            regra: dict[str, list[str]] | None | Callable[[], Any] = ler_regra, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+    """Até 3 compras de outros órgãos, de uma busca só: a que o juiz escolheu e as 2 seguintes da busca."""
     if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
         raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
     if forma is not None and forma not in _formas_validas():
@@ -247,7 +258,7 @@ def entregar(objeto: Any, forma: Any = None, prova: Any = False, *, buscar: Busc
     objeto = objeto.strip()
     inicio = relogio()
     tempos: dict[str, float] = {}
-    r: dict[str, Any] = {"situacao": "nenhum", "compra": None, "documento": None, "texto": None, "juiz": None, "custo_do_modelo_usd": 0.0}
+    r: dict[str, Any] = {"situacao": "nenhuma", "compras": [], "juiz": None, "custo_do_modelo_usd": 0.0}
 
     def fecha(situacao: str, **mais: Any) -> dict[str, Any]:
         tempos["total"] = (relogio() - inicio) * 1000
@@ -265,7 +276,7 @@ def entregar(objeto: Any, forma: Any = None, prova: Any = False, *, buscar: Busc
     if prova:
         r["prova"] = {"achadas_pela_busca": len(achadas), "primeiras": [{"numero": i, **c} for i, c in enumerate(primeiras, 1)]}
     if not primeiras:
-        return fecha("nenhum", motivo="a busca nao trouxe compra de outro orgao que possa servir")
+        return fecha("nenhuma", motivo="a busca nao trouxe compra de outro orgao que possa servir")
     numeradas = [{"numero": i, "chave_compra": c["chave_compra"], "objeto": c["objeto"]} for i, c in enumerate(primeiras, 1)]
     t = relogio()
     try:
@@ -278,24 +289,40 @@ def entregar(objeto: Any, forma: Any = None, prova: Any = False, *, buscar: Busc
     r["juiz"] = decisao
     r["custo_do_modelo_usd"] = decisao.get("custo_usd", 0.0)
     if decisao["escolha"] is None:
-        return fecha("nenhum", motivo="o juiz nao achou, nas primeiras, compra da mesma coisa")
-    compra = primeiras[decisao["numero"] - 1]
-    situacao, documento, texto, do_portal = buscar_o_texto(compra, baixar, dormir, relogio)
-    tempos.update(do_portal)
-    return fecha(situacao, compra=compra, documento=documento, texto=texto or None)
+        return fecha("nenhuma", motivo="o juiz nao achou, nas primeiras, compra da mesma coisa")
+    escolhida = primeiras[decisao["numero"] - 1]
+    outras = [c for c in primeiras if c is not escolhida][:QUANTAS_DEVOLVE - 1]
+    return fecha("encontradas", compras=[{**c, "escolhida_pelo_juiz": c is escolhida} for c in (escolhida, *outras)])
+
+
+def texto(chave_compra: Any, *, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
+          relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+    """O texto inteiro do edital da compra que o servidor escolheu, para o redator."""
+    achou = CHAVE_DA_COMPRA.match(chave_compra) if isinstance(chave_compra, str) else None
+    if not achou:
+        raise EntradaInvalida("chave_compra tem de ser a chave da compra no portal (CNPJ-1-SEQUENCIAL/ANO)")
+    inicio = relogio()
+    situacao, documento, lido, tempos = _do_portal((achou[1], int(achou[3]), int(achou[2])), baixar, dormir, relogio)
+    tempos["total"] = (relogio() - inicio) * 1000
+    return {"situacao": situacao, "chave_compra": chave_compra, "documento": documento, "texto": lido or None,
+            "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}}
 
 
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     """A chamada direta pela API da Lambda. A função não tem endereço público: quem chama precisa da permissão do IAM."""
-    if not isinstance(evento, dict) or evento.get("op") != OP or set(evento) - {"op", "objeto", "forma", "prova"}:
-        return {"ok": False, "op": OP, "erro": f"EntradaInvalida: o pedido e {{op: {OP}, objeto, forma, prova}}"}
+    op = evento.get("op") if isinstance(evento, dict) else None
+    if op not in CAMPOS or set(evento) - {"op"} - CAMPOS[op]:
+        return {"ok": False, "op": op if isinstance(op, str) else None,
+                "erro": f"EntradaInvalida: o pedido e {OP_SUGERIR} (objeto, forma, prova) ou {OP_TEXTO} (chave_compra)"}
     try:
-        resultado = entregar(evento.get("objeto"), evento.get("forma"), evento.get("prova", False))
+        resultado = (sugerir(evento.get("objeto"), evento.get("forma"), evento.get("prova", False)) if op == OP_SUGERIR
+                     else texto(evento.get("chave_compra")))
     except EntradaInvalida as erro:
-        return {"ok": False, "op": OP, "erro": f"EntradaInvalida: {erro}"}
-    print(json.dumps({"edital_de_fora": {k: resultado.get(k) for k in ("situacao", "motivo", "custo_do_modelo_usd", "tempos_ms")},
-                      "chave_compra": (resultado["compra"] or {}).get("chave_compra")}, ensure_ascii=False), file=sys.stderr, flush=True)
-    return {"ok": True, "op": OP, "resultado": resultado}
+        return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
+    chaves = [c["chave_compra"] for c in resultado["compras"]] if op == OP_SUGERIR else [resultado["chave_compra"]]
+    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "tempos_ms") if k in resultado}},
+                     ensure_ascii=False), file=sys.stderr, flush=True)
+    return {"ok": True, "op": op, "resultado": resultado}
 
 
 if nuvem.na_lambda():   # na partida do contêiner, fora do tempo do pedido

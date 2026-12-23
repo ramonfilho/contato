@@ -1,7 +1,8 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
-# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e o pedido {"op": "edital_de_fora.entregar", "objeto"}.
-# O que acontece: a função pergunta à contato-venda-banco as compras parecidas de outros órgãos, o Haiku escolhe uma das 10 primeiras ou
-# nenhuma, e ela baixa o edital do portal nacional e devolve o texto na mesma resposta (contato/entrega_do_edital_de_fora.py).
+# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de dois pedidos: edital_de_fora.sugerir (o objeto) e edital_de_fora.texto (a chave).
+# O que acontece: no primeiro, a função pergunta à contato-venda-banco as compras parecidas de outros órgãos, o Haiku escolhe uma das 10
+# primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
+# o texto na mesma resposta (contato/entrega_do_edital_de_fora.py).
 # Saída: a função carga-mapa-compras-edital-de-fora, o papel e o grupo de log. Ela fica FORA da rede privada, porque fala com o portal e com
 # a API da Anthropic. Não tem endereço público, relógio nem segredo próprio, e não grava em banco: só responde a quem a chama pela API da
 # Lambda com permissão do IAM. Parada, não custa nada.
@@ -73,4 +74,19 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_edital_de_fora, aws_iam_role_policy.compras_edital_de_fora]
+}
+
+# A tela (a página das 3 compras) chama as duas operações desta função, e só esta função.
+resource "aws_iam_role_policy" "compras_tela_chama_o_edital_de_fora" {
+  name = "chama-a-entrega-do-edital-de-fora"
+  role = aws_iam_role.compras_tela.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "ChamaAEntregaDoEditalDeFora"
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_function.compras_edital_de_fora.arn
+    }]
+  })
 }

@@ -57,52 +57,61 @@ def escolhe(numero):
     return julgar
 
 
-def pedir(compras=None, numero=1, portal=None, **mais):
-    esperas = []
-    r = entrega.entregar(OBJETO, buscar=lambda objeto: compras if compras is not None else [compra(1), compra(2)], julgar=mais.pop("julgar", escolhe(numero)),
-                         baixar=portal or Portal([arquivo(1)], pdf(TEXTO)), dormir=esperas.append, **{"regra": None, **mais})
-    r["esperas"] = esperas
-    return r
+CHAVE = "18457226000181-1-000002/2026"
 
 
-def test_entrega_o_texto_do_edital_da_compra_escolhida_com_a_pausa_do_robo():
-    portal = Portal([arquivo(1)], pdf(TEXTO))
-    r = pedir(numero=2, portal=portal)
-    assert r["situacao"] == "entregue" and "material de limpeza" in r["texto"]
-    assert r["compra"]["sequencial"] == 2 and r["documento"]["sequencial"] == 1 and r["custo_do_modelo_usd"] == 0.0004
-    assert [u.split("/compras/")[1] for u in portal.pedidos] == ["2026/2/arquivos", "2026/2/arquivos/1"]
-    assert len(r["esperas"]) == 1 and 2.5 < r["esperas"][0] <= 3   # 3 s entre os dois pedidos ao portal
-    assert set(r["tempos_ms"]) == {"busca", "juiz", "lista_de_arquivos", "arquivo", "espera_entre_pedidos", "texto", "total"}
-    assert "prova" not in r
+def pedir(compras=None, numero=1, **mais):
+    return entrega.sugerir(OBJETO, buscar=lambda objeto: compras if compras is not None else [compra(n) for n in range(1, 6)],
+                           julgar=mais.pop("julgar", escolhe(numero)), **{"regra": None, **mais})
 
 
-def test_nenhum_nao_vai_ao_portal_e_nao_traz_texto():
-    portal = Portal([arquivo(1)])
-    r = pedir(numero=None, portal=portal)
-    assert (r["situacao"], r["texto"], r["compra"], portal.pedidos) == ("nenhum", None, None, [])
+def test_uma_busca_so_da_as_3_com_a_do_juiz_na_frente():
+    buscas = []
+
+    def buscar(objeto):
+        buscas.append(objeto)
+        return [compra(n) for n in range(1, 6)]
+    r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(4), regra=None)
+    assert buscas == [OBJETO] and r["situacao"] == "encontradas" and r["custo_do_modelo_usd"] == 0.0004
+    assert [(c["sequencial"], c["escolhida_pelo_juiz"]) for c in r["compras"]] == [(4, True), (1, False), (2, False)]
+    assert set(r["tempos_ms"]) == {"busca", "juiz", "total"} and "prova" not in r
+    assert [c["sequencial"] for c in pedir(compras=[compra(1), compra(2)], numero=1)["compras"]] == [1, 2]   # menos de 3 na busca
+
+
+def test_nenhuma_do_juiz_ou_da_busca_nao_devolve_compra():
+    r = pedir(numero=None)
+    assert (r["situacao"], r["compras"]) == ("nenhuma", [])
     vazio = pedir(compras=[], julgar=None)   # sem candidata o juiz nem é chamado
-    assert vazio["situacao"] == "nenhum" and vazio["juiz"] is None
+    assert (vazio["situacao"], vazio["compras"], vazio["juiz"]) == ("nenhuma", [], None)
 
 
 def test_o_juiz_le_so_as_10_primeiras_de_fora_da_cidade_e_o_modo_de_prova_as_devolve():
     julgar = escolhe(10)
-    compras = [compra(0, municipio="Contagem"), *[compra(n) for n in range(1, 15)]]
-    r = pedir(compras=compras, julgar=julgar, prova=True)
+    r = pedir(compras=[compra(0, municipio="Contagem"), *[compra(n) for n in range(1, 15)]], julgar=julgar, prova=True)
     assert [c["numero"] for c in julgar.viu] == list(range(1, 11)) and julgar.viu[0]["objeto"] == "material 1"
     assert [c["sequencial"] for c in r["prova"]["primeiras"]] == list(range(1, 11)) and r["prova"]["achadas_pela_busca"] == 15
-    assert r["compra"]["sequencial"] == 10
+    assert [c["sequencial"] for c in r["compras"]] == [10, 1, 2]
 
 
-def test_a_falha_do_juiz_ou_da_busca_nunca_entrega_texto():
+def test_a_falha_do_juiz_ou_da_busca_nunca_devolve_compra():
     def quebra(*_):
         raise juiz.ErroDoJuiz("HTTP 529")
     r = pedir(julgar=quebra)
-    assert (r["situacao"], r["texto"]) == ("juiz_falhou", None)
+    assert (r["situacao"], r["compras"]) == ("juiz_falhou", [])
 
     def sem_busca(objeto):
         raise entrega.BuscaFalhou("passou de 8000 ms")
-    r = entrega.entregar(OBJETO, buscar=sem_busca, regra=None)
-    assert (r["situacao"], r["texto"], r["motivo"]) == ("busca_falhou", None, "passou de 8000 ms")
+    r = entrega.sugerir(OBJETO, buscar=sem_busca, regra=None)
+    assert (r["situacao"], r["compras"], r["motivo"]) == ("busca_falhou", [], "passou de 8000 ms")
+
+
+def test_o_texto_da_compra_que_o_servidor_escolheu_sai_com_a_pausa_do_robo():
+    portal, esperas = Portal([arquivo(1)], pdf(TEXTO)), []
+    r = entrega.texto(CHAVE, baixar=portal, dormir=esperas.append)
+    assert r["situacao"] == "entregue" and "material de limpeza" in r["texto"] and r["documento"]["sequencial"] == 1
+    assert [u.split("/compras/")[1] for u in portal.pedidos] == ["2026/2/arquivos", "2026/2/arquivos/1"]
+    assert len(esperas) == 1 and 2.5 < esperas[0] <= 3   # 3 s entre os dois pedidos ao portal
+    assert set(r["tempos_ms"]) == {"lista_de_arquivos", "arquivo", "espera_entre_pedidos", "texto", "total"}
 
 
 def test_a_regra_da_forma_e_um_parametro_so():
@@ -154,15 +163,15 @@ def _zip(**dentro) -> bytes:
     (Portal([arquivo(1)], b"\xd0\xcf\x11\xe0 doc antigo"), "sem_texto"), (Portal([arquivo(1)], b"%PDF-1.4 quebrado"), "sem_texto"),
     (Portal([arquivo(1)], pdf("")), "sem_texto")])
 def test_cada_fim_do_portal_tem_uma_situacao_e_so_a_entrega_traz_texto(portal, situacao):
-    r = pedir(portal=portal)
-    assert r["situacao"] == situacao and situacao in entrega.SITUACOES and bool(r["texto"]) == (situacao == "entregue")
-    assert r["compra"]["sequencial"] == 1
+    r = entrega.texto(CHAVE, baixar=portal, dormir=lambda s: None)
+    assert r["situacao"] == situacao and situacao in entrega.SITUACOES_DO_TEXTO and bool(r["texto"]) == (situacao == "entregue")
+    assert r["chave_compra"] == CHAVE
 
 
 def test_o_portal_fora_do_ar_vira_situacao():
     def sem_rede(url, maximo):
         raise urllib.error.URLError("sem rede")
-    assert pedir(portal=sem_rede)["situacao"] == "portal_falhou"
+    assert entrega.texto(CHAVE, baixar=sem_rede, dormir=lambda s: None)["situacao"] == "portal_falhou"
 
 
 def test_a_busca_de_hoje_segue_a_interface():
@@ -184,18 +193,20 @@ def test_a_busca_de_hoje_segue_a_interface():
             entrega.busca_na_captacao(OBJETO, invocar=ruim, funcao="x")
 
 
-@pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": entrega.OP}, {"op": entrega.OP, "objeto": "ab"},
-                                    {"op": entrega.OP, "objeto": OBJETO, "forma": "pregao"}, {"op": entrega.OP, "objeto": OBJETO, "prova": 1},
-                                    {"op": entrega.OP, "objeto": OBJETO, "headers": {}}])
+S, T = entrega.OP_SUGERIR, entrega.OP_TEXTO
+
+
+@pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": S}, {"op": S, "objeto": "ab"}, {"op": S, "objeto": OBJETO, "forma": "pregao"},
+                                    {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
+                                    {"op": T, "chave_compra": "18457226000181-2-000002/2026"}, {"op": T, "chave_compra": CHAVE, "objeto": OBJETO}])
 def test_o_pedido_fora_do_formato_e_recusado(evento):
     r = entrega.handler(evento)
     assert r["ok"] is False and r["erro"].startswith("EntradaInvalida")
 
 
 def test_a_resposta_da_funcao_cabe_nos_6_mb_e_o_log_nao_leva_o_texto(monkeypatch, capsys):
-    monkeypatch.setattr(entrega, "entregar", lambda *a: {"situacao": "entregue", "compra": compra(1), "texto": "ã" * entrega.MAXIMO_DO_TEXTO,
-                                                         "custo_do_modelo_usd": 0.0, "tempos_ms": {}})
-    r = entrega.handler({"op": entrega.OP, "objeto": OBJETO})
+    monkeypatch.setattr(entrega, "texto", lambda chave: {"situacao": "entregue", "chave_compra": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
+    r = entrega.handler({"op": T, "chave_compra": CHAVE})
     assert len(json.dumps(r, ensure_ascii=False).encode()) < 6_000_000 and "ã" not in capsys.readouterr().err
 
 
@@ -213,14 +224,18 @@ def test_o_modo_de_prova_grava_cada_pedido_e_refaz_so_o_que_a_busca_perdeu(tmp_p
     spec.loader.exec_module(prova)
     pedidos, saida = tmp_path / "p.jsonl", tmp_path / "s.jsonl"
     pedidos.write_text('{"id": 1, "objeto": "limpeza"}\n{"id": 2, "objeto": "obra", "forma": "dispensa"}\n')
-    vistos, situacoes = [], iter(["entregue", "busca_falhou", "nenhum"])
+    vistos, situacoes = [], iter(["encontradas", "busca_falhou", "nenhuma"])
 
     def chamada(pedido, perfil):
         vistos.append(pedido)
-        return {"ok": True, "resultado": {"situacao": next(situacoes), "texto": "ç", "prova": {"primeiras": []}}}
-    argumentos = ["--pedidos", str(pedidos), "--saida", str(saida)]
+        if pedido["op"] == T:
+            return {"ok": True, "resultado": {"situacao": "entregue", "texto": "ç"}}
+        s = next(situacoes)
+        return {"ok": True, "resultado": {"situacao": s, "compras": [{"chave_compra": f"c{n}"} for n in range(3)] if s == "encontradas" else [], "prova": {}}}
+    argumentos = ["--pedidos", str(pedidos), "--saida", str(saida), "--textos", "2"]
     for _ in range(2):
         assert prova.main(argumentos, chamada, lambda s: None) == 0
-    assert [p["objeto"] for p in vistos] == ["limpeza", "obra", "obra"] and vistos[1]["forma"] == "dispensa" and vistos[0]["prova"] is True
+    assert [p.get("objeto") or p["chave_compra"] for p in vistos] == ["limpeza", "c0", "c1", "obra", "obra"]
+    assert vistos[3]["forma"] == "dispensa" and vistos[0]["prova"] is True
     linhas = [json.loads(x) for x in saida.read_text().splitlines()]
-    assert [(x["id"], x["resposta"]["resultado"]["situacao"]) for x in linhas] == [(1, "entregue"), (2, "nenhum")]
+    assert [(x["id"], x["resposta"]["resultado"]["situacao"], len(x["textos"])) for x in linhas] == [(1, "encontradas", 2), (2, "nenhuma", 0)]
