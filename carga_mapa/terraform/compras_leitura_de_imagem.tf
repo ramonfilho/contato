@@ -49,13 +49,13 @@ variable "atualizacao_das_fontes_ligada" {
 }
 
 variable "classificacao_das_decisoes" {
-  description = "Como as decisões novas dos tribunais são classificadas (contato/classificador_das_decisoes.py, Decisão 101): desligada, regra ou regra_e_modelo. A medida de 22/12/2026 deu 96,1% de rótulo igual na regra e 62,6% no modelo, contra a régua de 9 em 10, então a parte do modelo fica desligada."
+  description = "Como as decisões novas dos tribunais são classificadas (contato/classificador_das_decisoes.py, Decisões 101 e 120): desligada, regra ou regra_e_par. No par, o Haiku 5.5 e o Sonnet 5.5 leem a decisão que a regra não rotula, e o rótulo só vale quando os dois concordam (custo medido em 23/12/2026: US$ 0,0022 por decisão)."
   type        = string
-  default     = "regra"
+  default     = "regra_e_par"
 
   validation {
-    condition     = contains(["desligada", "regra", "regra_e_modelo"], var.classificacao_das_decisoes)
-    error_message = "classificacao_das_decisoes tem de ser desligada, regra ou regra_e_modelo."
+    condition     = contains(["desligada", "regra", "regra_e_par"], var.classificacao_das_decisoes)
+    error_message = "classificacao_das_decisoes tem de ser desligada, regra ou regra_e_par."
   }
 }
 
@@ -120,9 +120,9 @@ data "aws_iam_policy_document" "leitura_de_imagem" {
     }
   }
 
-  # A chave do modelo barato só entra quando a classificação das decisões usa o modelo (hoje não usa).
+  # A chave dos dois modelos só entra quando a classificação das decisões usa o par.
   dynamic "statement" {
-    for_each = var.classificacao_das_decisoes == "regra_e_modelo" ? [1] : []
+    for_each = var.classificacao_das_decisoes == "regra_e_par" ? [1] : []
     content {
       sid       = "LeAChaveDoModeloBarato"
       actions   = ["ssm:GetParameter"]

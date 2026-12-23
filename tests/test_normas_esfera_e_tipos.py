@@ -60,14 +60,15 @@ def test_a_migracao_preenche_a_esfera_das_linhas_que_ja_estavam_no_banco(banco_u
 
 def test_regravar_a_base_inteira_nao_muda_nada_e_a_busca_devolve_o_mesmo_texto_e_o_mesmo_nome(con):
     base = [json.loads(x) for x in BASE.read_text(encoding="utf-8").splitlines() if x.strip()]
-    assert len(base) == 1175   # 978 da lei e dos decretos e 197 das 5 leis municipais (Decisão 107)
+    assert len(base) == 1637   # 978 da lei e dos decretos, 197 das 5 leis municipais (Decisão 107) e 462 das 6 normas federais (Decisão 106)
     primeira = npa.gravar(con, [npa.conferir_linha(x, "base") for x in base])
-    assert primeira.novas == 1177  # as 1175 do arquivo e os 2 acréscimos do 861/2023
+    assert primeira.novas == 1639  # as 1637 do arquivo e os 2 acréscimos do 861/2023
     segunda = npa.gravar(con, [npa.conferir_linha(x, "base") for x in base])
-    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 1177)
+    assert (segunda.novas, segunda.mudadas, segunda.iguais) == (0, 0, 1639)
     esferas = con.execute("SELECT tipo, esfera, count(*) AS n FROM norma_artigo GROUP BY tipo, esfera ORDER BY tipo, esfera").fetchall()
     assert [(x["tipo"], x["esfera"], x["n"]) for x in esferas] == [
-        ("decreto", "municipal", 781), ("lei", "federal", 199), ("lei", "municipal", 18), ("lei_complementar", "municipal", 179)]
+        ("decreto", "federal", 8), ("decreto", "municipal", 781), ("lei", "federal", 513), ("lei", "municipal", 18),
+        ("lei_complementar", "federal", 140), ("lei_complementar", "municipal", 179)]
 
     decreto = npa.buscar(con, norma="decreto 855/2023", artigo="3")
     assert [x["norma"] for x in decreto] == ["Decreto 855/2023"]
