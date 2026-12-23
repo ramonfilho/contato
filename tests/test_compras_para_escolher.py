@@ -368,7 +368,7 @@ def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, proc
 def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con, compras, site, processo):
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
-    assert "Não encontramos compras parecidas em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
+    assert "Não encontramos uma compra igual em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
     assert "As mais próximas em Contagem" in corpo and _marcada(corpo) == [] and site.pedidos == []   # a página não espera a busca de fora
     r = site.enviar(corpo, acao="de_fora", pedaco="1")
     assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
@@ -381,6 +381,18 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert site.enviar(pedaco, acao="escolher", escolha=_mostradas(pedaco)[1])["statusCode"] == 303
     linha = dict(con.execute("SELECT * FROM escolha_da_compra_parecida").fetchone())
     assert (linha["origem"], linha["vale_para"], linha["orgao"]) == ("outro_orgao", "compra", "MUNICIPIO DE ITUIUTABA")
+
+
+def test_o_aviso_de_nenhuma_so_diz_que_nao_ha_parecida_quando_a_lista_vem_vazia(compras, site, processo, monkeypatch):
+    """Decisão 179: com compras abaixo, o aviso diz que não há uma igual e aponta para elas. Sem nenhuma abaixo, ele diz que não há parecidas."""
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    aviso = " ".join(re.sub(r"<[^>]+>", " ", corpo).split())
+    assert "Não encontramos uma compra igual em Contagem. As mais próximas estão abaixo." in aviso
+    assert len(_mostradas(corpo)) > 0 and "Não encontramos compras parecidas em Contagem" not in corpo
+    monkeypatch.setattr(pagina, "as_tres", lambda candidatas, escolha: [])
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    assert _mostradas(corpo) == [] and "Não encontramos compras parecidas em Contagem." in corpo
+    assert "uma compra igual" not in corpo and "estão abaixo" not in corpo
 
 
 def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):
