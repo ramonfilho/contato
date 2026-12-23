@@ -121,7 +121,7 @@
     window.addEventListener('pageshow', function (e) { if (e.persisted) esperando(false); });
   }
 
-  // O sistema não respondeu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
+  // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
   todos('[data-volta]').forEach(function (bloco) {
     var inicio = Date.now(), frase = $('.espera span', bloco);
     setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
