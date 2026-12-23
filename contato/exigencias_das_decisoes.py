@@ -5,6 +5,11 @@ Para que serve: dizer, em uma frase por decisão, o erro que o tribunal apontou 
 Entrada: analises/dados/exigencias_das_decisoes/decisoes_rotuladas_por_modelo.jsonl, as decisões do TCE-MG e do TCU cuja
 causa o modelo deu (Sonnet 5.5, em 19 e 20/12/2026) e que viraram exigência (as que saíram estão em decisoes_fora_da_lista.jsonl, com o motivo), tiradas da tabela decisao_do_tribunal (item 0.1.8). A decisão que teve a causa dada por regra fica de fora.
 As frases e o documento de cada causa estão em contato/frases_das_decisoes.py, escritos um a um no código por modelo.
+Regra de 23/12/2026 (Decisão 165 do Ramon): a lista segue o texto da decisão. Sai a exigência cujo ponto o tribunal julgou improcedente, conferido
+no texto completo. A de defeito que a prefeitura corrigiu antes do julgamento fica (Decisão 168: "168 SIM"). O documento vem do defeito de que
+a frase fala. Por isso causa_id da entrada continua a classe antiga e pode diferir da que
+contato/rotulos_das_decisoes.py grava no banco: aquela é a classe da decisão, e uma decisão trata de vários pontos. A classe da entrada só
+escolhe o documento, e não vai para a lista nem para o banco.
 O que acontece: monta uma linha por decisão com o trecho literal da ementa ou do enunciado (até três passagens, separadas por "(...)", cada uma copiada da ementa), o link da decisão e o tribunal. O artigo só
 entra quando a decisão o cita, copiado como ela cita, e o que é da Lei 8.666/1993 sai marcado como lei antiga.
 Saída: contato/dados/exigencias_das_decisoes.jsonl, que o carregador (contato/exigencias_da_compra.py) grava no banco.

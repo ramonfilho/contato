@@ -113,7 +113,7 @@ def test_o_script_do_mac_usa_as_funcoes_deste_modulo():
     # rodam o mesmo código, e não uma cópia que pode se afastar
     mac = _script_do_mac()
     for nome in ("legibilidade", "lixo", "pagina_ruim", "medida", "deve_enviar", "PALAVRAS_COMUNS", "LEGIBILIDADE_MINIMA", "QUEDA_ACEITA",
-                 "ENCOLHIMENTO_ACEITO", "LIXO_MAXIMO", "GIROS"):
+                 "ENCOLHIMENTO_ACEITO", "LIXO_MAXIMO", "GIROS", "GANHO_MINIMO_DO_GIRO"):
         assert getattr(mac, nome) is getattr(q, nome), nome
     assert "def legibilidade" not in SCRIPT_DO_MAC.read_text(encoding="utf-8")
 

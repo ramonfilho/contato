@@ -15,11 +15,11 @@ from contato.lambdas import compras_banco
 
 DECISOES = gerador.ler_decisoes()
 EXIGENCIAS = lista.carregar_decisoes()
-POR_TRIBUNAL = {"TCE-MG": 119, "TCU": 42}
+POR_TRIBUNAL = {"TCE-MG": 117, "TCU": 41}
 POR_CAUSA = {
     "julgamento_habilitacao_desclassificacao": 25, "contrato_alteracao_execucao": 18, "planejamento_termo_de_referencia": 17,
-    "restricao_de_competitividade_generica": 13, "qualificacao_tecnica": 13, "registro_de_precos_inadequado": 11,
-    "pesquisa_de_precos_e_orcamento": 11, "contratacao_direta_sem_requisito": 10, "documentos_de_habilitacao": 7,
+    "restricao_de_competitividade_generica": 12, "qualificacao_tecnica": 12, "registro_de_precos_inadequado": 11,
+    "pesquisa_de_precos_e_orcamento": 11, "contratacao_direta_sem_requisito": 10, "documentos_de_habilitacao": 6,
     "parcelamento_do_objeto": 7, "publicidade_e_prazos": 6, "direcionamento_ou_fraude": 6, "marca_amostra_exigencia": 5,
     "pagamento_ordem_cronologica": 4, "modalidade_ou_criterio_de_julgamento": 4, "qualificacao_economica": 2,
     "restricao_geografica": 1, "fracionamento_de_despesa": 1,
@@ -29,6 +29,7 @@ MOTIVOS_DA_SAIDA = {
     "vaga sem trecho melhor", "processual", "cópia", "errada sem conserto",
     "revisão: a ementa não traz o ponto", "revisão: ponto improcedente", "revisão: desfecho incerto na ementa",
     "revisão: a ementa não dá o conteúdo específico",
+    "releitura: ponto improcedente",
 }
 SEPARADOR = " (...) "
 TERMOS_DE_MODALIDADE = ("pregão eletrônico", "pregão presencial", "tomada de preços", "registro de preço", "credenciamento",
@@ -58,6 +59,23 @@ def test_as_decisoes_que_sairam_ficam_registradas_com_o_motivo_e_nao_viram_exige
     assert not saidas.intersection(entradas)
     assert {f["causa_id"] for f in FORA if f["motivo"] == "processual"} == {"descumprimento_de_determinacao"}
     assert "descumprimento_de_determinacao" not in {d["causa_id"] for d in DECISOES}
+
+
+def test_a_lista_segue_o_texto_da_decisao_como_na_decisao_165():
+    """23/12/2026: saem os 3 pontos que o tribunal julgou improcedentes, ficam os 4 que ele confirmou, e 6 mudam de documento.
+    Os 2 de defeito corrigido pela prefeitura ficam (Decisão 168)."""
+    da_releitura = [f for f in FORA if f["motivo"].startswith("releitura:")]
+    assert {f["numero"] for f in da_releitura} == {"Denúncia 1156671", "Denúncia 1157142", "Acórdão 1153/2024 Plenário"}
+    assert all(f["detalhe"].strip() for f in da_releitura)
+    documento = {(e["tribunal"], e["numero"], e["ano"]) if e["tribunal"] == "TCU" else e["numero"]: e["documento"] for e in EXIGENCIAS}
+    assert (documento[1153907], documento[1114666]) == ("edital", "processo")
+    assert (documento["TCU", 2666, 2025], documento["TCU", 3332, 2024]) == ("termo_de_referencia", "contrato")
+    assert {n: documento[n] for n in (1160275, 1161109, 1167029, 1101701, 1119850, 1120000)} == {
+        1160275: "edital", 1161109: "termo_de_referencia", 1167029: "termo_de_referencia", 1101701: "termo_de_referencia",
+        1119850: "contrato", 1120000: "pesquisa_de_precos"}
+    assert (documento[1144902], documento[1199776]) == ("edital", "processo")
+    # a classe da entrada só escolhe o documento: ela pode diferir da que o banco guarda na decisão, e não vai para a lista
+    assert not [e for e in EXIGENCIAS if "causa_id" in e]
 
 
 def test_cada_passagem_do_trecho_do_tce_mg_e_copia_literal_da_ementa():
