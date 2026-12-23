@@ -28,7 +28,7 @@ Saída: as compras e os contratos parecidos em três grupos, nesta ordem: Minas 
 o resto do país (municípios) e os órgãos federais. Dentro do grupo, a nota maior vem primeiro e a data só desempata (Decisão 26). Os
 contratos da mesma compra viram uma linha só. Cada linha traz o objeto, o órgão, a cidade, o valor, a data, a nota e a chave para baixar os
 arquivos no portal na hora (`baixar`, no formato do endereço do portal: CNPJ do órgão, ano e sequencial da compra, e do contrato quando é
-contrato). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
+contrato), e a modalidade e o registro de preços como o portal os escreveu (nulos na linha que só tem o contrato). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
 tempo de cada etapa em milissegundos. Só lê. Nada aqui depende da modalidade da compra: o índice e a busca olham só o objeto.
 Como se prova: tests/test_compra_parecida_na_captacao.py e scripts/prova_da_busca_na_captacao.py.
 """
@@ -376,7 +376,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         if pedacos and not prontas:
             linhas = con.execute(
                 "SELECT fonte, etapa, chave_origem, chave_compra, cnpj_orgao, orgao, municipio, uf, esfera, objeto, valor_estimado, "
-                "valor_final, publicada_em, assinada_em, situacao "
+                "valor_final, publicada_em, assinada_em, situacao, modalidade, registro_preco "
                 f"FROM publicacao WHERE {EXPRESSAO} @@ %s::tsquery AND cancelada = 0 AND (esfera IN ('M', 'F') OR fonte = 'tce_mg') "
                 "AND coalesce(publicada_em, assinada_em) >= %s AND coalesce(publicada_em, assinada_em) < %s "
                 "ORDER BY coalesce(publicada_em, assinada_em) DESC, chave_origem LIMIT %s",
@@ -384,7 +384,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         else:
             linhas = [] if not pedacos else con.execute(
                 "SELECT p.fonte, p.etapa, p.chave_origem, p.chave_compra, p.cnpj_orgao, p.orgao, p.municipio, p.uf, p.esfera, p.objeto, "
-                "p.valor_estimado, p.valor_final, p.publicada_em, p.assinada_em, p.situacao "
+                "p.valor_estimado, p.valor_final, p.publicada_em, p.assinada_em, p.situacao, p.modalidade, p.registro_preco "
                 "FROM (SELECT s.fonte, s.chave_origem, s.data FROM palavras_da_publicacao s "
                 f"WHERE s.vetor IS NOT NULL AND ({' OR '.join(['s.vetor @@ %s::tsquery'] * len(pedacos))}) AND s.data >= %s AND s.data < %s "
                 "ORDER BY s.data DESC, s.chave_origem LIMIT %s) AS c "
@@ -429,7 +429,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
             "chave_origem": linha["chave_origem"], "objeto": linha["objeto"], "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
             "municipio": linha["municipio"], "uf": linha["uf"], "esfera": linha["esfera"],
             "valor": linha["valor_final"] if linha["valor_final"] is not None else linha["valor_estimado"], "data": data[:10] if data else None,
-            "situacao": linha["situacao"], "contratos_da_compra": contratos,
+            "situacao": linha["situacao"], "modalidade": linha["modalidade"], "registro_preco": linha["registro_preco"], "contratos_da_compra": contratos,
             "baixar": _chave_para_baixar(chave_compra, linha["chave_origem"] if e_contrato else None) if linha["fonte"] == "pncp" else None}
     ordem = lambda c: (-c["semelhanca"], _de_cabeca_para_baixo(c["data"]), c["chave_origem"])  # noqa: E731
     compras: list[dict[str, Any]] = []

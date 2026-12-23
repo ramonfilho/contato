@@ -215,7 +215,8 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
     # e o da recarga semanal do catálogo federal (compras_catalogo.tf, 19/12/2026)
     # e o da leitura de imagem dos documentos das compras, no Fargate (compras_leitura_de_imagem.tf, 19/12/2026)
     # e o do modelo aberto da busca por sentido (compras_sentido.tf, 22/12/2026, Decisão 118)
-    assert papeis == 18
+    # e o da entrega do edital de outro órgão ao redator (compras_edital_de_fora.tf, 23/12/2026)
+    assert papeis == 19
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")

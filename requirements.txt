@@ -63,3 +63,6 @@ charset-normalizer==3.5.3
 cryptography==51.0.1
 cffi==2.1.1
 pycparser==3.12
+# O pypdfium2 entrou em 23/12/2026 com a entrega do edital de outro órgão ao redator (contato/entrega_do_edital_de_fora.py). A versão é a de
+# scripts/aws/requisitos_edital.txt.
+pypdfium2==5.16.0

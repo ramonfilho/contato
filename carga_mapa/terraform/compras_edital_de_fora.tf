@@ -1,0 +1,76 @@
+# A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
+# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e o pedido {"op": "edital_de_fora.entregar", "objeto"}.
+# O que acontece: a função pergunta à contato-venda-banco as compras parecidas de outros órgãos, o Haiku escolhe uma das 10 primeiras ou
+# nenhuma, e ela baixa o edital do portal nacional e devolve o texto na mesma resposta (contato/entrega_do_edital_de_fora.py).
+# Saída: a função carga-mapa-compras-edital-de-fora, o papel e o grupo de log. Ela fica FORA da rede privada, porque fala com o portal e com
+# a API da Anthropic. Não tem endereço público, relógio nem segredo próprio, e não grava em banco: só responde a quem a chama pela API da
+# Lambda com permissão do IAM. Parada, não custa nada.
+
+locals {
+  nome_compras_edital_de_fora = "${var.prefixo}-compras-edital-de-fora"
+}
+
+variable "pacote_edital_zip" {
+  description = "O caminho do zip da entrega do edital de outro órgão (scripts/aws/montar_pacote_lambda.sh edital), visto da pasta em que o terraform roda. O zip precisa existir antes do plano."
+  type        = string
+  default     = "../../dist/contato_lambda_edital_arm64.zip"
+}
+
+data "aws_iam_policy_document" "compras_edital_de_fora" {
+  statement {
+    sid       = "Log"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.compras_edital_de_fora.arn}:*"]
+  }
+  statement {
+    sid       = "ChamaABuscaNosOutrosOrgaos"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${var.funcao_banco}"]
+  }
+  # O juiz é o mesmo da tela (contato/juiz_da_base_de_leitura.py), com o mesmo parâmetro cifrado. O Terraform só passa o nome.
+  statement {
+    sid       = "LeAChaveDaAnthropicDoJuiz"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
+  }
+}
+
+resource "aws_iam_role" "compras_edital_de_fora" {
+  name                 = local.nome_compras_edital_de_fora
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume.json
+  permissions_boundary = local.teto_dos_servicos
+}
+
+resource "aws_iam_role_policy" "compras_edital_de_fora" {
+  name   = "busca-escolhe-e-grava-o-proprio-log"
+  role   = aws_iam_role.compras_edital_de_fora.id
+  policy = data.aws_iam_policy_document.compras_edital_de_fora.json
+}
+
+resource "aws_cloudwatch_log_group" "compras_edital_de_fora" {
+  name              = "/aws/lambda/${local.nome_compras_edital_de_fora}"
+  retention_in_days = var.dias_de_log
+}
+
+resource "aws_lambda_function" "compras_edital_de_fora" {
+  function_name = local.nome_compras_edital_de_fora
+  role          = aws_iam_role.compras_edital_de_fora.arn
+  runtime       = "python3.13"
+  handler       = "contato.entrega_do_edital_de_fora.handler"
+  architectures = ["arm64"]
+  memory_size   = 1769 # a memória que dá um processador inteiro à função: o texto do PDF pesa em CPU
+  timeout       = 90   # a busca (até 20 s), o juiz (8 s), a lista, os 3 s entre os dois pedidos e o arquivo
+
+  filename         = var.pacote_edital_zip
+  source_code_hash = filebase64sha256(var.pacote_edital_zip)
+
+  environment {
+    variables = {
+      CONTATO_ENTREGA_FUNCAO_DA_BUSCA = var.funcao_banco
+      # o nome do parâmetro da chave do juiz, nunca o valor
+      CONTATO_ENTREGA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.compras_edital_de_fora, aws_iam_role_policy.compras_edital_de_fora]
+}

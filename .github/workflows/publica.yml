@@ -239,6 +239,10 @@ jobs:
       - name: zip arm64 da tela do piloto de compras
         run: bash scripts/aws/montar_pacote_lambda.sh tela
 
+      # O zip da entrega do edital de outro órgão ao redator (função carga-mapa-compras-edital-de-fora). O Terraform o lê no plano.
+      - name: zip arm64 da entrega do edital de outro órgão
+        run: bash scripts/aws/montar_pacote_lambda.sh edital
+
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.16.3"
