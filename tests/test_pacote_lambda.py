@@ -95,6 +95,23 @@ def test_o_zip_da_tela_leva_a_tela_e_os_arquivos_estaticos_e_nenhum_toml(tmp_pat
     assert not any(n.startswith("instancias/") for n in nomes)
 
 
+def test_o_zip_do_edital_leva_o_pdfium_o_cliente_do_portal_e_nenhum_toml(tmp_path):
+    pip, anotacoes = pip_falso(tmp_path, pacotes=("psycopg", "boto3", "pypdfium2"))
+    saida = tmp_path / "dist"
+    r = montar(tmp_path, pip, "edital", str(saida))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["handlers"] == ["contato.entrega_do_edital_de_fora.handler"]
+    with zipfile.ZipFile(saida / "contato_lambda_edital_arm64.zip") as z:
+        nomes = set(z.namelist())
+    assert {"contato/entrega_do_edital_de_fora.py", "contato/formas_que_servem.json", "carga_mapa/pncp.py", "pypdfium2/__init__.py"} <= nomes
+    assert not any(n.startswith("instancias/") for n in nomes)
+    instalar = json.loads(anotacoes.read_text(encoding="utf-8").splitlines()[0])
+    assert instalar[instalar.index("-r") + 1] == str(RAIZ / "scripts" / "aws" / "requisitos_edital.txt")
+    fixadas = {n: {x.split("==")[0]: x for x in (RAIZ / "scripts" / "aws" / f"requisitos_{n}.txt").read_text(encoding="utf-8").splitlines()
+                   if "==" in x and not x.startswith("#")} for n in ("lambda", "edital")}
+    assert {k: v for k, v in fixadas["edital"].items() if k != "pypdfium2"}.items() <= fixadas["lambda"].items()
+
+
 def test_o_pip_baixa_para_linux_arm64_e_python_3_13_so_em_roda(tmp_path):
     pip, anotacoes = pip_falso(tmp_path)
     assert montar(tmp_path, pip, "venda", str(tmp_path / "dist")).returncode == 0

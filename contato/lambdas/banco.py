@@ -438,8 +438,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("consorcios.gravar_cidades recebe so o campo linhas")
         return cidades_do_consorcio.gravar(con, argumentos["linhas"])
     if op == "compras_parecidas.buscar":
-        if "objeto" not in argumentos or not set(argumentos) <= {"objeto", "limite", "primeiro_ano"}:
-            raise EventoInvalido("compras_parecidas.buscar recebe objeto e, se quiser, limite e primeiro_ano")
+        if "objeto" not in argumentos or not set(argumentos) <= {"objeto", "limite", "primeiro_ano", "registro"}:
+            raise EventoInvalido("compras_parecidas.buscar recebe objeto e, se quiser, limite, primeiro_ano e registro")
         try:
             return compra_parecida_na_captacao.buscar(con, **argumentos)
         except (compra_parecida_na_captacao.EntradaInvalida, compra_parecida_na_captacao.BuscaMuitoLonga) as erro:
