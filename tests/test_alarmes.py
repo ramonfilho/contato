@@ -124,8 +124,8 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # sentido (Decisão 118) são 21. No mesmo dia (Decisão 122) entrou o da conexão recusada do banco do piloto, que lê o
     # registro da função: 22 alarmes, 12 acima da faixa gratuita, cerca de US$ 1,20 por mês, e a métrica dele é a única
     # métrica própria da conta (faixa gratuita de 10).
-    # Em 23/12/2026 entrou o da função das 3 compras de outros órgãos, que só nasce com o toque dela ligado (padrão desligado): 23 declarados e
-    # 22 na conta.
+    # Em 23/12/2026 entrou o da função das 3 compras de outros órgãos, que nasce com o toque dela. O toque foi ligado no mesmo dia (Decisão 164):
+    # 23 alarmes, 13 acima da faixa gratuita, cerca de US$ 1,30 por mês.
     assert 'count               = var.toque_do_edital_de_fora_ligado ? 1 : 0' in achados["compras_edital_de_fora_com_erro"]
     assert len(achados) == 14 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
