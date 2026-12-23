@@ -35,10 +35,12 @@ def _desfaz_as_versoes_29_a_31(con):
     depois dela): para refazer a 0029 o teste tira a 0031 e a 0030 também, pelas voltas (a da 0031 tira a função da raridade, a da 0030
     tira as duas colunas), e as três versões do registro. Desde 22/12/2026 sai também o registro da 0032, sem a volta dela: a 0032 só
     grava no banco o registro das consultas lentas, o migrar a aplica de novo com os mesmos valores, e a volta mexeria no banco
-    contato_teste inteiro, que os outros trabalhadores do pytest leem ao mesmo tempo."""
+    contato_teste inteiro, que os outros trabalhadores do pytest leem ao mesmo tempo. Desde
+    23/12/2026 sai também a 0033, a da apostila, pela volta dela."""
+    con.execute((db.PASTA_MIGRACOES / "volta" / "0033_apostila_como_terceiro_tipo_de_termo.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0031_frequencias_das_palavras_para_o_usuario_restrito.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0030_numero_e_atualizacao_da_compra_na_publicacao.sql").read_text())
-    con.execute("DELETE FROM schema_version WHERE versao IN (29, 30, 31, 32)")
+    con.execute("DELETE FROM schema_version WHERE versao IN (29, 30, 31, 32, 33)")
 
 
 def _publicacao(con, chave, objeto, *, fonte="pncp", etapa="compra", esfera="M", uf="MG", municipio="Contagem", cancelada=0,
