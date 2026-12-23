@@ -23,7 +23,8 @@ O que acontece:
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
    contato/formas_do_documento.py) e o processo não guarda a forma. Sem resposta, nada sai, e o cartão mostra a forma de cada compra.
 5- A escolha vai ao banco assinada: a lista mostrada volta no formulário com uma assinatura, e chave fora dela é recusada.
-6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Nada na página diz que a
+6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Passando
+   disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página diz que a
    busca falhou nem pede para tentar de novo ("Um aviso de tente novamente é inaceitável"). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
    tela.js pede a lista e a põe no lugar. Sem JavaScript, a página abre com um botão que faz a mesma busca.
 Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
@@ -57,9 +58,6 @@ TEMPO_DA_BUSCA_DE_FORA_S = 25.0          # a função da tela para aos 30 s
 QUANTAS = 3
 PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
 PRAZO_MINIMO_DO_MODELO_S = 1.0
-# O que a página faz quando o prazo acaba sem a busca completa (Decisão 193, aberta). True mostra as 3 achadas só pelas palavras, sem aviso
-# nenhum. False não mostra compra de Contagem e deixa a busca em outros órgãos.
-MOSTRAR_SO_PELAS_PALAVRAS = True
 # As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.
 FRASES_DA_ESPERA = (
     (0, "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."),
@@ -248,10 +246,8 @@ class _Pagina:
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         cartoes = self.formulario_da_lista(lista, "contagem", self.falta_na_escolhida) if lista["compras"] else ""
         topo = ""
-        if not MOSTRAR_SO_PELAS_PALAVRAS and "erro_do_vetor" in lista["medida"]:
-            return self.procura_de_fora("sem_parecida", True) if tem_de_fora else ""
         if self.falta_na_escolhida:
-            topo += _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
+            topo = _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
                           f'Escolha outra só para esse documento. A escolhida continua valendo para os outros: {_objeto(self.p["estado"]["escolha"])[:160]}')
         if lista["modelo_disse"] == "nenhuma":
             fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""

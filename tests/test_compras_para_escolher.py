@@ -384,9 +384,6 @@ def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, p
     assert r["statusCode"] == 200 and len(_mostradas(r["body"])) == 3
     lista = r["body"].split('<div id="lista">')[1]
     assert "br-message" not in lista and _marcada(lista) == [compras["leite"]]
-    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {"erro": "x"}))
-    monkeypatch.setattr(pagina, "MOSTRAR_SO_PELAS_PALAVRAS", False)      # a chave da Decisão 193: sem compra de Contagem
-    assert _mostradas(site.abrir(f"processo={processo}&tipo={TR}")["body"]) == []
     assert "TimeoutError" in medida["erro_do_vetor"] and 250 <= medida["ms_do_vetor"] < 1500
 
 
