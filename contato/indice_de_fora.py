@@ -62,6 +62,8 @@ PEDACO_DA_PARTE_FIXA = 4 * 1024 * 1024
 CONFERE_O_PONTEIRO_A_CADA_S = 600.0
 TEMPO_DE_CADA_LEITURA_S = 5.0
 FOLGA = 1e-12
+LEVAS_DE_TEXTO = 4
+MINAS = busca.GRUPOS.index("minas") + 1
 Trecho = tuple[str, int, int]              # objeto, primeiro byte e fim (sem incluir)
 
 
@@ -348,9 +350,37 @@ def _notas(d: np.ndarray, palavras: list[str], peso: dict[str, float], total: fl
     return nota / total
 
 
+def _aponta_a_compra(linha: dict[str, Any]) -> bool:
+    """Se a linha leva a uma compra do portal: a própria compra, ou o contrato que diz a chave dela. O contrato do Tribunal de Minas não diz."""
+    chave = linha["chave_compra"] if linha["etapa"] == "contrato" else linha["chave_origem"]
+    casou = busca.PADRAO_DA_CHAVE.match(chave or "") if linha["fonte"] == "pncp" else None
+    return casou is not None and casou[2] == "1"
+
+
+def _so_as_que_apontam_a_compra(ix: Indice, do_grupo: dict[int, list[list[Any]]], limite: int) -> dict[int, list[tuple[list[Any], dict[str, Any]]]]:
+    """As primeiras de cada grupo que levam a uma compra do portal, com o texto. Só o texto diz se o contrato traz a chave da compra, então a
+    leitura vai por levas, no máximo LEVAS_DE_TEXTO. Em Minas cada leva é o dobro do que falta, por causa dos contratos do Tribunal de Contas."""
+    ficam: dict[int, list[tuple[list[Any], dict[str, Any]]]] = {g: [] for g in do_grupo}
+    lidas = dict.fromkeys(do_grupo, 0)
+    for _ in range(LEVAS_DE_TEXTO):
+        leva = {g: todas[lidas[g]:lidas[g] + (2 if g == MINAS or lidas[g] > len(ficam[g]) else 1) * (limite - len(ficam[g]))]
+                for g, todas in do_grupo.items() if len(ficam[g]) < limite}
+        if not any(leva.values()):
+            break
+        textos = ix.textos([a[1] for parte in leva.values() for a in parte])
+        for g, parte in leva.items():
+            lidas[g] += len(parte)
+            ficam[g] += [(a, textos[a[1]]) for a in parte if _aponta_a_compra(textos[a[1]])]
+    return {g: pares[:limite] for g, pares in ficam.items()}
+
+
 def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = busca.PRIMEIRO_ANO,
-           registro: Any = None) -> dict[str, Any]:
-    """A mesma entrada e a mesma lista de contato/compra_parecida_na_captacao.buscar."""
+           registro: Any = None, compra_pelo_contrato: bool = False) -> dict[str, Any]:
+    """A mesma entrada e a mesma lista de contato/compra_parecida_na_captacao.buscar.
+    Com registro "compra" e compra_pelo_contrato, entra também a compra que a captação só conhece pelo contrato, com o objeto e o órgão do
+    contrato e a chave da compra em baixar. A captação guarda a linha da compra desde 09/11/2026 e a do contrato desde 2024: no arquivo de
+    23/12/2026 eram 147.021 compras com linha própria e 704.754 só pelo contrato. A compra com linha própria sai como sem a opção, com o
+    objeto, a nota e a forma dela, mesmo quando um contrato dela é mais parecido."""
     busca.confere_a_entrada(objeto, limite, primeiro_ano, registro)
     if primeiro_ano < ix.ponteiro["primeiro_ano"]:
         raise busca.EntradaInvalida(f"o indice so tem publicacoes de {ix.ponteiro['primeiro_ano']} em diante")
@@ -378,7 +408,7 @@ def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRU
     d, cortada = _candidatas(ix, fichas, conjuntos, ix.antes_do_ano(primeiro_ano)) if conjuntos else (np.empty(0, np.int64), False)
     bits = ix.grupo[d]
     fica = bits % 4 > 0
-    if registro is not None:
+    if registro is not None and not compra_pelo_contrato:
         fica &= np.bitwise_and(bits, E_CONTRATO if registro == "contrato" else E_COMPRA) > 0
     d = d[fica]
     lidas = len(d)
@@ -390,22 +420,24 @@ def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRU
     for doc, valor, compra, g in zip(d.tolist(), nota.tolist(), ix.compra[d].tolist(), ix.grupo[d].tolist()):
         atual = por_compra.get(compra)
         contratos = (atual[3] if atual else 0) + (1 if g & E_CONTRATO else 0)
-        if atual is not None and valor <= atual[0] + FOLGA:
+        propria = compra_pelo_contrato and g & E_COMPRA > 0
+        if atual is not None and (atual[4] > propria or (atual[4] == propria and valor <= atual[0] + FOLGA)):
             atual[3] = contratos
             continue
-        por_compra[compra] = [round(valor, leitura.CASAS), doc, g % 4, contratos]
+        por_compra[compra] = [round(valor, leitura.CASAS), doc, g % 4, contratos, propria]
     achadas = list(por_compra.values())
     docs = np.array([a[1] for a in achadas], np.int64)
     dias, vezes = (ix.dia(docs).tolist(), ix.vez[docs].tolist()) if achadas else ([], [])
-    quantas, escolhidas = [0] * 4, []
-    for i in sorted(range(len(achadas)), key=lambda i: (achadas[i][2], -achadas[i][0], -dias[i], vezes[i])):
-        g = achadas[i][2]
-        if quantas[g] < limite:
-            quantas[g] += 1
-            escolhidas.append(achadas[i])
+    do_grupo: dict[int, list[list[Any]]] = {g: [] for g in range(1, len(busca.GRUPOS) + 1)}
+    for i in sorted(range(len(achadas)), key=lambda i: (-achadas[i][0], -dias[i], vezes[i])):
+        do_grupo[achadas[i][2]].append(achadas[i])
     t_nota = time.perf_counter()
-    textos = ix.textos([a[1] for a in escolhidas])
-    compras = [busca.linha_da_resposta(textos[doc], busca.GRUPOS[g - 1], valor, contratos) for valor, doc, g, contratos in escolhidas]
+    if compra_pelo_contrato:
+        por_grupo = _so_as_que_apontam_a_compra(ix, do_grupo, limite)
+    else:
+        textos = ix.textos([a[1] for todas in do_grupo.values() for a in todas[:limite]])
+        por_grupo = {g: [(a, textos[a[1]]) for a in todas[:limite]] for g, todas in do_grupo.items()}
+    compras = [busca.linha_da_resposta(texto_, busca.GRUPOS[g - 1], a[0], a[3]) for g, pares in por_grupo.items() for a, texto_ in pares]
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {"objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,

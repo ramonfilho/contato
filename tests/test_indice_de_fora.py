@@ -266,6 +266,51 @@ def test_a_entrega_usa_o_arquivo_pela_interface_dela(montado):
     assert entrega.busca_no_arquivo("manutenção predial", "contrato", indice=lambda: ix) == []
 
 
+def _contrato(n, objeto, compra, **mais):
+    return {"etapa": "contrato", "chave_origem": f"33000000000133-2-{n:06d}/2025", "chave_compra": compra, "objeto": objeto, "modalidade": None,
+            "registro_preco": None, "publicada_em": "2025-03-01T10:00:00-03:00", **mais}
+
+
+def test_o_pedido_de_edital_traz_a_compra_que_so_aparece_pelo_contrato_com_a_chave_da_compra(con, cru, tmp_path):
+    so_no_contrato, com_linha = "33000000000133-1-000007/2025", "18457226000181-1-000001/2026"
+    _grava(con, [
+        {"objeto": "manutenção de chafariz da praça", "chave_origem": com_linha},
+        _contrato(1, "manutenção de chafariz", so_no_contrato), _contrato(2, "manutenção de chafariz e fonte", so_no_contrato),
+        _contrato(3, "manutenção de chafariz", com_linha),
+        _contrato(4, "manutenção de chafariz", None),                                             # o contrato não diz a compra
+        _contrato(5, "manutenção de chafariz", None, fonte="tce_mg", chave_origem="4055"),        # o do Tribunal de Minas também não
+    ])
+    ix, _ = _monta(cru, tmp_path)
+    achadas = entrega.busca_no_arquivo("manutenção de chafariz", indice=lambda: ix)
+    assert {c["chave"]: c["forma"] for c in achadas} == {so_no_contrato: None, com_linha: "pregao_eletronico_registro_de_precos"}
+    assert next(c for c in achadas if c["chave"] == com_linha)["objeto"] == "manutenção de chafariz da praça"   # a linha da compra vale mais
+    contratos = entrega.busca_no_arquivo("manutenção de chafariz", "contrato", indice=lambda: ix)
+    assert contratos and all(c["chave"][14:17] == "-2-" for c in contratos)      # o pedido de contrato continua com o contrato
+
+
+def test_o_contrato_que_nao_diz_a_compra_nao_toma_lugar_na_lista(con, cru, tmp_path):
+    tribunal = [_contrato(n, "manutenção de chafariz", None, fonte="tce_mg", chave_origem=str(4000 + n), publicada_em="2026-08-01T00:00:00-03:00")
+                for n in range(60)]
+    _grava(con, [*tribunal, *(_contrato(100 + n, "manutenção de chafariz", f"33000000000133-1-{n:06d}/2025") for n in range(30))])
+    ix, _ = _monta(cru, tmp_path)
+    achadas = entrega.busca_no_arquivo("manutenção de chafariz", indice=lambda: ix)
+    assert len({c["chave"] for c in achadas}) == len(achadas) == entrega.LIMITE_POR_GRUPO
+
+
+def test_a_compra_com_linha_propria_sai_como_antes(con, cru, tmp_path):
+    _grava(con, _sorteadas(900, 21))
+    ix, _ = _monta(cru, tmp_path)
+    comparadas = 0
+    for objeto in ("limpeza de piscina escolar", "serviço de transporte", "vigilância armada predial", "aquisição de café gourmet"):
+        antes = {c["chave_origem"]: c for c in ind.buscar(ix, objeto=objeto, limite=20, registro="compra")["compras"] if c["baixar"]}
+        depois = {c["chave_origem"]: c for c in ind.buscar(ix, objeto=objeto, limite=20, registro="compra", compra_pelo_contrato=True)["compras"]}
+        for chave in antes.keys() & depois.keys():
+            assert {**depois[chave], "contratos_da_compra": 0} == {**antes[chave], "contratos_da_compra": 0}
+            comparadas += 1
+        assert all(c["baixar"]["compra"]["chave"][14:17] == "-1-" for c in depois.values()) and len(depois) >= len(antes)
+    assert comparadas > 20
+
+
 def test_sem_o_arquivo_a_entrega_diz_que_a_busca_falhou(tmp_path):
     r = entrega.sugerir("manutenção predial", buscar=lambda o, reg: entrega.busca_no_arquivo(o, reg, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path))))
     assert r["situacao"] == "busca_falhou" and r["compras"] == [] and "indice" in r["motivo"]
