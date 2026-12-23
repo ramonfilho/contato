@@ -2,9 +2,9 @@
 
 Para que serve: dizer, em uma frase por decisão, o erro que o tribunal apontou e que o documento da compra precisa evitar. Quem usa
 é a conferência dos documentos (item 6.1), que mostra o erro com a decisão que o apontou, ao lado das exigências da lei e dos decretos.
-Entrada: analises/dados/exigencias_das_decisoes/decisoes_lidas_por_pessoa.jsonl, as decisões do TCE-MG e do TCU cuja
-causa uma pessoa leu e que viraram exigência (as que saíram estão em decisoes_fora_da_lista.jsonl, com o motivo), tiradas da tabela decisao_do_tribunal (item 0.1.8). A decisão que teve a causa dada por regra fica de fora.
-As frases e o documento de cada causa estão em contato/frases_das_decisoes.py, escolhidos à mão.
+Entrada: analises/dados/exigencias_das_decisoes/decisoes_rotuladas_por_modelo.jsonl, as decisões do TCE-MG e do TCU cuja
+causa o modelo deu (Sonnet 5.5, em 19 e 20/12/2026) e que viraram exigência (as que saíram estão em decisoes_fora_da_lista.jsonl, com o motivo), tiradas da tabela decisao_do_tribunal (item 0.1.8). A decisão que teve a causa dada por regra fica de fora.
+As frases e o documento de cada causa estão em contato/frases_das_decisoes.py, escritos um a um no código por modelo.
 O que acontece: monta uma linha por decisão com o trecho literal da ementa ou do enunciado (até três passagens, separadas por "(...)", cada uma copiada da ementa), o link da decisão e o tribunal. O artigo só
 entra quando a decisão o cita, copiado como ela cita, e o que é da Lei 8.666/1993 sai marcado como lei antiga.
 Saída: contato/dados/exigencias_das_decisoes.jsonl, que o carregador (contato/exigencias_da_compra.py) grava no banco.
@@ -22,7 +22,7 @@ from typing import Any
 
 from contato.frases_das_decisoes import CLASSE_DOCUMENTO, DOCUMENTO_DA_DECISAO, FRASES
 
-DECISOES = Path(__file__).parent.parent / "analises" / "dados" / "exigencias_das_decisoes" / "decisoes_lidas_por_pessoa.jsonl"
+DECISOES = Path(__file__).parent.parent / "analises" / "dados" / "exigencias_das_decisoes" / "decisoes_rotuladas_por_modelo.jsonl"
 FORA = DECISOES.parent / "decisoes_fora_da_lista.jsonl"
 LISTA = Path(__file__).parent / "dados" / "exigencias_das_decisoes.jsonl"
 NAO_CITADO = "não citado"

@@ -251,7 +251,7 @@ def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_chama_o_banco_e_so_o
     # desde 22/12/2026 (a atualização das fontes): só o prefixo atualizacao_das_fontes/ do balde, e a chave do modelo só com ele ligado
     assert re.findall(r'"arn:aws:s3:::[^"]*"', papel) == ['"arn:aws:s3:::${local.balde}/atualizacao_das_fontes/*"', '"arn:aws:s3:::${local.balde}"']
     assert '"atualizacao_das_fontes/*"' in papel and "s3:DeleteObject" not in papel
-    assert 'var.classificacao_das_decisoes == "regra_e_modelo" ? [1] : []' in papel
+    assert 'var.classificacao_das_decisoes == "regra_e_par" ? [1] : []' in papel
     agenda = LEITURA_TF.split('resource "aws_scheduler_schedule" "compras_leitura_de_imagem"')[1].split("\n}\n")[0]
     assert "var.leitor_da_noite_ligado" in agenda and "maximum_retry_attempts = 0" in agenda
 
@@ -308,12 +308,12 @@ def test_o_aviso_das_fontes_sai_com_codigo_3(monkeypatch, capsys):
     assert noite.main([], {noite.CHAVE_LIGADO: "1", li.CHAVE_LIGADA: "0"}) == 0 and pedidos["atualizar_fontes"] is None
 
 
-def test_o_terraform_liga_a_atualizacao_das_fontes_com_a_classificacao_pela_regra():
+def test_o_terraform_liga_a_atualizacao_das_fontes_com_a_classificacao_pela_regra_e_pelo_par():
     container = LEITURA_TF.split("container_definitions")[1]
     for nome in ("ATUALIZACAO_DAS_FONTES_LIGADA", "ATUALIZACAO_BALDE", "CLASSIFICACAO_DAS_DECISOES", "AVISO_DE_NORMA_DE_FORA",
                  "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME"):
         assert f'name = "{nome}"' in container
     assert "default     = true" in LEITURA_TF.split('variable "diario_do_tce_mg_bloqueado_sem_alarme"')[1].split("\n}\n")[0]
-    assert 'default     = "regra"' in LEITURA_TF.split('variable "classificacao_das_decisoes"')[1].split("\n}\n")[0]
+    assert 'default     = "regra_e_par"' in LEITURA_TF.split('variable "classificacao_das_decisoes"')[1].split("\n}\n")[0]
     assert "default     = false" in LEITURA_TF.split('variable "aviso_de_norma_de_fora"')[1].split("\n}\n")[0]
     assert "default     = true" in LEITURA_TF.split('variable "atualizacao_das_fontes_ligada"')[1].split("\n}\n")[0]
