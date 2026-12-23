@@ -136,8 +136,8 @@ def _conexao_viva(host: str) -> http.client.HTTPSConnection:
 
 
 def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = None,
-                  leitura_s: float = TEMPO_LEITURA_S) -> tuple[bytes, bool] | None:
-    """A chamada RequestResponse à API da Lambda sem o boto3, que numa função de 256 MB leva de 4 a 7 segundos só para ser importado
+                  leitura_s: float = TEMPO_LEITURA_S, tipo: str = "RequestResponse") -> tuple[bytes, bool] | None:
+    """A chamada à API da Lambda sem o boto3, que numa função de 256 MB leva de 4 a 7 segundos só para ser importado
     e iniciado (medido nos registros da tela em 18/12 e 20/12/2026). Devolve (corpo, a função falhou), ou None quando esse caminho
     não vale (fora da Lambda, sem chave no ambiente, nome de função fora do padrão, ou a AWS recusou a assinatura) e o boto3 assume."""
     global _leve_desligado
@@ -150,7 +150,7 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     host = f"lambda.{regiao}.amazonaws.com"
     caminho = f"/2015-03-31/functions/{funcao}/invocations"
     cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
-                   dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"})
+                   dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": tipo})
     try:
         con = _conexao_viva(host)
         con.sock.settimeout(leitura_s)  # a conexão é a mesma para todas as funções, e cada chamada diz quanto espera
@@ -167,7 +167,7 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     if resposta.status in (400, 401, 403):
         _leve_desligado = True  # a função não rodou (a recusa é da assinatura ou da permissão), então repetir pelo boto3 não duplica nada
         return None
-    if resposta.status != 200:
+    if resposta.status != (202 if tipo == "Event" else 200):
         raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {dados[:200]!r}")
     return dados, bool(resposta.getheader("x-amz-function-error"))
 
@@ -202,6 +202,20 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
         mensagem = dados.get("errorMessage") if isinstance(dados, dict) else dados
         raise NuvemErro(f"{funcao} falhou: {tipo}: {str(mensagem)[:300]}")
     return dados
+
+
+def disparar(funcao: str, evento: dict, *, api: Any = None) -> None:
+    """Pede a execução da Lambda e volta sem esperar o resultado (InvocationType Event, a AWS responde 202 ao receber). Só o pedido que a AWS
+    não aceita vira NuvemErro: o erro da própria função fica no log dela."""
+    carga = json.dumps(evento).encode("utf-8")
+    if api is None and _invocar_leve(funcao, carga, tipo="Event") is not None:
+        return
+    try:
+        (api if api is not None else cliente("lambda")).invoke(FunctionName=funcao, InvocationType="Event", Payload=carga)
+    except NuvemErro:
+        raise
+    except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
+        raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
 
 
 # ------------------------------------------------------------------------------------------- modelo do Bedrock (22/12/2026)

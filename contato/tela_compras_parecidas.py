@@ -15,7 +15,9 @@ O que acontece:
    seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma" ou com o modelo fora do ar,
    nenhuma vem selecionada.
 2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem, diz que está procurando em outros órgãos e faz
-   essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo.
+   essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
+   também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Ao mostrar os cartões de fora, a página
+   manda baixar o texto das 3, para o redator não esperar a escolha (Decisão 149, forma A).
 3- Quando Contagem tem compra parecida mas nenhuma das 3 tem o documento da vez, ou a escolhida não tem, a página oferece a mesma busca
    (Decisão 16, 19/12/2026: "Decisão 16: busca fora."). A escolha de fora vale então só para esse documento, e a de Contagem segue valendo.
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
@@ -44,6 +46,9 @@ from contato.tela_visual import _e, icone
 ROTA = "/compras-parecidas"
 VARIAVEL_FUNCAO_DE_FORA = "CONTATO_TELA_FUNCAO_EDITAL_DE_FORA"   # vazia: a busca em outros órgãos ainda não está ligada, e a página não a oferece
 OP_DE_FORA = "edital_de_fora.sugerir"
+OP_ADIANTAR = "edital_de_fora.adiantar"
+# a função dos outros órgãos recebe uma modalidade: qualquer uma das licitações dá no mesmo, porque elas servem entre si (Decisão 143)
+FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dispensa", "credenciamento": "credenciamento"}
 TEMPO_DA_BUSCA_DE_FORA_S = 25.0          # a função da tela para aos 30 s
 QUANTAS = 3
 TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
@@ -100,32 +105,44 @@ def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: 
                        **({"erro_do_modelo": decisao["erro"]} if "erro" in decisao else {})}}
 
 
+def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
+    chave, nome = CHAVE_DA_COMPRA.match(c["chave"]), str(c.get("forma") or "")
+    if chave is None:
+        raise ValueError("chave fora do padrao do portal")
+    return {"chave_compra": c["chave"], "linhas_da_mesma_compra": [c["chave"]], "objeto": str(c["objeto"]), "orgao": str(c.get("orgao") or ""),
+            "onde": " - ".join(str(c[k]) for k in ("municipio", "uf") if c.get(k)), "ano_da_compra": int(chave[3]),
+            "modalidade_nome": NOME_DA_FORMA.get(nome.removesuffix(REGISTRO_DE_PRECOS)), "registro_preco": int(nome.endswith(REGISTRO_DE_PRECOS)),
+            "valor_estimado": c.get("valor"), "link_do_portal": f"https://pncp.gov.br/app/editais/{chave[1]}/{chave[3]}/{int(chave[2])}", "documentos": None}
+
+
 def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """As até 3 compras de outros órgãos, de uma busca só. Interface: {"op": "edital_de_fora.sugerir", "objeto"} devolve {"ok", "resultado":
-    {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras": [{chave_compra, objeto, orgao, municipio, uf, forma,
-    escolhida_pelo_juiz}, ...]}}. Qualquer falha vira falhou, e a página diz que a busca não respondeu."""
+    """As até 3 compras de outros órgãos, de uma busca só. Interface: {"op": "edital_de_fora.sugerir", "objeto", "documento", "forma"} devolve
+    {"ok", "resultado": {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras": [{chave, objeto, orgao, municipio, uf, forma,
+    escolhida_pelo_juiz}, ...], "recusadas_pelo_juiz": [as 3 primeiras da busca, quando o modelo disse nenhuma]}}. As recusadas aparecem com o
+    aviso de que são só as mais próximas (Decisão 147: "147: SIM"), e nenhuma vem selecionada. Qualquer falha vira falhou."""
+    pedido = {"op": OP_DE_FORA, "objeto": objeto, "documento": tipo, **({"forma": FORMA_PARA_A_BUSCA_DE_FORA[forma]} if forma else {})}
     try:
-        r = (invocar or nuvem.invocar)(funcao, {"op": OP_DE_FORA, "objeto": objeto}, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
+        r = (invocar or nuvem.invocar)(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
         resultado = r["resultado"] if r["ok"] is True else {"situacao": "busca_falhou"}
         if resultado["situacao"] not in ("encontradas", "nenhuma"):
-            return {"situacao": "falhou", "compras": [], "sugerida": None}
-        compras = []
-        for c in resultado["compras"][:QUANTAS]:
-            chave = CHAVE_DA_COMPRA.match(c["chave_compra"])
-            nome = str(c.get("forma") or "")
-            if not chave or not formas_do_documento.serve(tipo, forma, nome):
-                continue
-            compras.append({"chave_compra": c["chave_compra"], "linhas_da_mesma_compra": [c["chave_compra"]], "objeto": str(c["objeto"]),
-                            "orgao": str(c.get("orgao") or ""), "onde": " - ".join(str(c[k]) for k in ("municipio", "uf") if c.get(k)),
-                            "ano_da_compra": int(chave[3]), "modalidade_nome": NOME_DA_FORMA.get(nome.removesuffix(REGISTRO_DE_PRECOS)),
-                            "registro_preco": int(nome.endswith(REGISTRO_DE_PRECOS)), "valor_estimado": c.get("valor"),
-                            "link_do_portal": f"https://pncp.gov.br/app/editais/{chave[1]}/{chave[3]}/{int(chave[2])}",
-                            "documentos": None, "escolhida": c.get("escolhida_pelo_juiz") is True})
-        return {"situacao": "encontradas" if compras else "nenhuma", "compras": compras,
-                "sugerida": next((c["chave_compra"] for c in compras if c["escolhida"]), None)}
-    except (nuvem.NuvemErro, KeyError, TypeError, ValueError) as erro:
-        print(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}", file=sys.stderr, flush=True)
-        return {"situacao": "falhou", "compras": [], "sugerida": None}
+            raise ValueError(f"situacao {resultado['situacao']}")
+        so_proximas = resultado["situacao"] == "nenhuma"
+        achadas = [c for c in (resultado.get("recusadas_pelo_juiz") or [] if so_proximas else resultado["compras"])[:QUANTAS]
+                   if formas_do_documento.serve(tipo, forma, c.get("forma"))]
+        return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
+                "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}
+    except (nuvem.NuvemErro, KeyError, TypeError, ValueError, AttributeError) as erro:
+        print(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}: {str(erro)[:200]}", file=sys.stderr, flush=True)
+        return {"situacao": "falhou", "compras": [], "sugerida": None, "so_proximas": False}
+
+
+def adiantar_os_textos(funcao: str, chaves: list[str], tipo: str) -> None:
+    """Pede à função dos outros órgãos que comece a baixar o documento das compras mostradas, na ordem dos cartões, enquanto a pessoa os lê
+    (Decisão 149, forma A). A página não espera: se o pedido falhar, o texto da escolhida é baixado na hora, como antes."""
+    try:
+        nuvem.disparar(funcao, {"op": OP_ADIANTAR, "chaves": chaves, "documento": tipo})
+    except nuvem.NuvemErro as erro:
+        print(f"[tela-do-piloto] adiantar os textos: {str(erro)[:200]}", file=sys.stderr, flush=True)
 
 
 # ---------- a lista assinada que volta no formulário ----------
@@ -195,7 +212,10 @@ class _Pagina:
             return de_novo.replace('<p class="espera"', aviso + '<p class="espera"', 1)
         if not achadas["compras"]:
             return f'<section id="de-fora" class="de-fora">{_aviso("Também não encontramos compras parecidas em outros órgãos.")}</section>'
-        return ('<section id="de-fora" class="de-fora" aria-labelledby="h-fora"><h2 id="h-fora" class="h-mini">Compras parecidas de outros órgãos</h2>'
+        aviso, titulo = "", "Compras parecidas de outros órgãos"
+        if achadas["so_proximas"]:
+            aviso, titulo = _aviso("Também não encontramos compras parecidas em outros órgãos.", "As compras abaixo são só as mais próximas."), "As mais próximas em outros órgãos"
+        return (f'<section id="de-fora" class="de-fora" aria-labelledby="h-fora">{aviso}<h2 id="h-fora" class="h-mini">{titulo}</h2>'
                 + self.formulario_da_lista(achadas, "outro_orgao", motivo == "falta_o_documento") + "</section>")
 
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
@@ -360,7 +380,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
-        pedaco = pg.pedaco_de_fora(motivo, buscar_de_fora(pg.texto, funcao_de_fora, pg.tipo, forma))
+        achadas = buscar_de_fora(pg.texto, funcao_de_fora, pg.tipo, forma)
+        if achadas["compras"]:
+            adiantar_os_textos(funcao_de_fora, [c["chave_compra"] for c in achadas["compras"]], pg.tipo)
+        pedaco = pg.pedaco_de_fora(motivo, achadas)
         # o tela.js pede só o pedaço. Sem JavaScript, a página inteira volta com ele.
         return tela._resposta(200, pedaco if campos.get("pedaco") == "1" else pg.inteira(pedaco))
     if metodo == "GET" and p["estado"]["situacao"] != "perguntar" and consulta.get("trocar") != "1":

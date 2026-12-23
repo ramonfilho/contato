@@ -33,7 +33,6 @@ from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
 CONTAGEM, OUTRO_ORGAO, SEM_MODELO = "contagem", "outro_orgao", "sem_modelo"
-DOCUMENTOS_DE_OUTRO_ORGAO = (EDITAL,)     # o que a função carga-mapa-compras-edital-de-fora entrega
 PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e o edital o 8: a etapa do meio olha para o próximo documento
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
@@ -92,7 +91,7 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
     if vigente["origem"] == SEM_MODELO:
         return {"situacao": "sem_modelo", "motivo": None, "escolha": vigente, "tem_o_documento": False}
     if vigente["origem"] == OUTRO_ORGAO:
-        tem = tipo in DOCUMENTOS_DE_OUTRO_ORGAO
+        tem = True   # edital_de_fora.texto busca qualquer um dos três no portal, e só na hora se sabe se o órgão publicou
     else:
         tem = any(tipo in d for d in _documentos(con, vigente["linhas_da_mesma_compra"]).values())
         if tem and forma is not None and vigente["tipo"] != tipo:
