@@ -16,7 +16,7 @@ LINHAS = rt.carregar()
 MUDAM = {
     "27828-7ce9e02c": {"grupo": "a_ler", "resultado": "aguardando classificação (a ler)", "decisao": "a ler, arquivamento"},
     "28066-301e93cd": {"grupo": "a_ler", "resultado": "aguardando classificação (parcialmente procedente)",
-                       "decisao": "parcialmente procedente, multa, arquivamento, sem sanção por ausência de dolo ou erro grosseiro"},
+                       "decisao": "parcialmente procedente, arquivamento, sem sanção por ausência de dolo ou erro grosseiro"},
     "28191-0b508a96": {"decisao": "extinto sem mérito (perda de objeto ou semelhante), multa, determinação, arquivamento"},
     "28313-1b432776": {"decisao": "parcialmente procedente, recomendação, arquivamento"},
 }
