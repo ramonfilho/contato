@@ -89,7 +89,7 @@ def test_so_uma_preparacao_tem_a_vez_e_a_vez_esquecida_vence(s3, deposito):
 
 def test_o_clique_usa_o_texto_preparado_sem_ir_ao_portal(deposito):
     portal, esperas = Portal([arquivo(1)], pdf(TEXTO)), []
-    r = adiantar(deposito, portal, dormir=esperas.append)
+    r = adiantar(deposito, portal, dormir=esperas.append, relogio=lambda: 0.0)   # relógio parado: a máquina lenta não encurta a pausa medida
     assert r == {"situacao": "preparadas", "feitas": dict.fromkeys(CHAVES, "entregue")}
     assert len(portal.pedidos) == 6 and len(esperas) == 5 and min(esperas) > 2   # 3 s entre todos os pedidos, e não só dentro de cada compra
     clique = entrega.texto(CHAVES[1], deposito=deposito, baixar=None)
