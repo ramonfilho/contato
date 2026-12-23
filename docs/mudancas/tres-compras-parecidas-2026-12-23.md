@@ -1,5 +1,3 @@
-# As 3 compras parecidas para o servidor escolher
-
 ## Sem tag, 23/12/2026 (branch tres-compras-parecidas-2026-12-23)
 
 - Página `/compras-parecidas?processo=<n>` na tela do piloto (Decisões 138, 140 e 141): 3 compras de Contagem, a que o modelo escolheu na
