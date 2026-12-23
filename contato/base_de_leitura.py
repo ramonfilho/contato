@@ -82,6 +82,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db, vetor_de_sentido
+from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
 TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
@@ -439,6 +440,7 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
     Contagem já ter as repetições achadas no material de outra esfera."""
     paginas = [(parte, indice, texto) for parte in novas_partes for indice, texto in enumerate(paginas_do_texto(parte["texto"])) if texto.strip()]
     paginas = _paginas_que_podem_sair(paginas, limite)
+    conferidos = numeros_em_duvida(con, sorted({(p["compra"]["chave_compra"], int(p["sequencial_documento"])) for p, _, _ in paginas}))
     trechos = []
     for (parte, indice, texto), conjunto in zip(paginas, palavras(con, [t for _, _, t in paginas]), strict=True):
         compra = parte["compra"]
@@ -449,6 +451,8 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
             "semelhanca_da_compra": round(compra["semelhanca"], CASAS), "sentido_da_compra": _arredonda(compra.get("sentido")),
             "semelhanca_da_pagina": round(cobertura(pedido, conjunto, peso), CASAS),
             "texto": texto.strip()[:TAMANHO_MAXIMO_DO_TRECHO],
+            # 23/12/2026, Decisão 190: os números em que as duas leituras da página escaneada discordam. None: a página não foi conferida
+            "numeros_em_duvida": numeros_da_pagina(conferidos.get((compra["chave_compra"], int(parte["sequencial_documento"]))), pagina),
             "repetido_em": [{**r, "pagina": (r["paginas"][0] + indice) if r["mesmas_paginas"] else None}
                             for r in parte["repetido_em"]]}))
     for _, t in trechos:

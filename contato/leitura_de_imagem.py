@@ -16,6 +16,10 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
    copia para um .tar, e os PDFs, DOCX e DOC de dentro são lidos como os do ZIP (19/12/2026).
 2.1- O arquivo misto (23/12/2026, páginas de texto e páginas escaneadas, no PDF ou no ZIP) entra na fila como "escaneado", e aqui só as
    páginas sem texto vão ao OCR. O texto das outras é o da pdfminer, letra por letra, o mesmo que a função dos leitores já gravou.
+2.2- A segunda leitura só dos números (23/12/2026, Decisão 190): com o texto do arquivo pronto, cada página que passou pelo OCR é desenhada de
+   novo em 300 pontos, sem as bordas das tabelas, e lida outra vez (contato/conferencia_dos_numeros.py). O texto não muda. O número em que as
+   duas leituras discordam vai ao banco ao lado do texto. Ela só começa depois da primeira leitura do arquivo inteiro e para quando o tempo da
+   rodada acaba: a página que ficou sem ela vai anotada, e o arquivo é gravado do mesmo jeito.
 3- Manda o texto ao banco (documentos_da_compra.gravar_texto, com o método), e o banco só guarda se o texto for bom e não for pior
    que o guardado. O texto guardado passa por contato/depois_do_texto_novo.py. A fila recebe o resultado (lido, ilegivel,
    sem_leitor ou falhou), as páginas, as páginas que passaram pelo OCR e os segundos.
@@ -46,10 +50,11 @@ import time
 import urllib.error
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from contato import conferencia_dos_numeros as conferencia
 from contato import depois_do_texto_novo
 from contato import documentos_da_compra_leitor as leitor
 from contato import qualidade_do_texto as qualidade
@@ -146,6 +151,15 @@ def girar(pgm: bytes, graus: int) -> bytes:
 
 # ---------- o texto do PDF ----------
 
+@dataclass(frozen=True)
+class PaginaDeImagem:
+    """Uma página do texto que veio do OCR, para a segunda leitura achar a imagem dela."""
+    pagina: int   # a posição no texto da leitura, a partir de 1
+    pdf: Path
+    no_pdf: int   # a página dentro do PDF (outra, no arquivo de dentro do ZIP)
+    giro: int     # o giro da primeira leitura
+
+
 @dataclass
 class Leitura:
     texto: str
@@ -154,6 +168,7 @@ class Leitura:
     paginas_com_ocr: int
     giros: int = 0   # leituras a mais por causa do giro
     cortado: bool = False   # a leitura parou no teto do texto (MAXIMO_DO_TEXTO), e o resto do arquivo ficou sem ler
+    de_imagem: list[PaginaDeImagem] = field(default_factory=list)   # as páginas em que o texto é o do OCR
 
 
 def _teto(teto_do_texto: int | None) -> int:
@@ -167,14 +182,19 @@ def paginas_do_pdf(pdf: Path, roda: Roda) -> int:
     return max(1, roda(["pdftotext", "-layout", str(pdf), "-"]).stdout.count("\f"))
 
 
-def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda) -> tuple[str, int]:
-    """OCR de uma página em 150 dpi. Com menos de 0,25 de legibilidade, tenta 180, 90 e 270 graus e fica com a mais legível."""
+def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda, giro_do_texto: dict[str, int] | None = None) -> tuple[str, int]:
+    """OCR de uma página em 150 dpi. Com menos de 0,25 de legibilidade, tenta 180, 90 e 270 graus e fica com a mais legível.
+
+    giro_do_texto, quando vem, recebe o giro de cada texto lido, para a segunda leitura usar o mesmo."""
     base = pasta / f"p{p}"
     roda(["pdftoppm", "-r", RESOLUCAO, "-gray", "-f", str(p), "-l", str(p), "-singlefile", str(pdf), str(base)])
     imagem = pasta / f"p{p}.pgm"
 
     def le(caminho: Path) -> str:
-        return roda(["tesseract", str(caminho), "-", "-l", "por", "--psm", "3"]).stdout
+        lido = roda(["tesseract", str(caminho), "-", "-l", "por", "--psm", "3"]).stdout
+        if giro_do_texto is not None:
+            giro_do_texto.setdefault(lido.strip(), int(caminho.stem.partition("_")[2] or 0))
+        return lido
 
     melhor, giros = le(imagem), 0
     if not imagem.exists():
@@ -191,6 +211,65 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda) -> tuple[str, int]
             melhor = lida
     imagem.unlink(missing_ok=True)
     return melhor.strip(), giros
+
+
+def segunda_leitura(pagina: PaginaDeImagem, pasta: Path, roda: Roda) -> str | None:
+    """A página em 300 pontos, no giro da primeira leitura e sem as bordas das tabelas, lida de novo. None quando a imagem não saiu, não
+    abre ou é grande demais."""
+    base = pasta / "segunda"
+    imagem = pasta / "segunda.pgm"
+    try:
+        roda(["pdftoppm", "-r", conferencia.RESOLUCAO, "-gray", "-f", str(pagina.no_pdf), "-l", str(pagina.no_pdf), "-singlefile",
+              str(pagina.pdf), str(base)])
+        if not imagem.exists() or imagem.stat().st_size > conferencia.MAXIMO_DE_PONTOS:   # um byte por ponto
+            return None
+        pgm = imagem.read_bytes()
+        try:
+            imagem.write_bytes(conferencia.apagar_bordas(girar(pgm, pagina.giro) if pagina.giro else pgm))
+        except ValueError:
+            return None
+        lida = roda(["tesseract", str(imagem), "-", "-l", "por", "--psm", "3", "--dpi", conferencia.RESOLUCAO])
+        return lida.stdout.strip() if lida.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return None
+    finally:
+        imagem.unlink(missing_ok=True)
+
+
+def conferir_numeros(texto: str, de_imagem: list[PaginaDeImagem], pasta: Path, roda: Roda, vigia: Callable[[], None],
+                     cortado: bool = False) -> dict | None:
+    """A conferência que vai ao banco com o texto (o formato está na migração 0046). None quando nenhuma página dele veio do OCR.
+
+    O tempo acabar não perde o texto: as páginas que faltam ficam em paginas_sem_conferencia. A última página do texto cortado no teto
+    também fica, porque a segunda leitura acharia nela os números que o corte tirou."""
+    paginas = texto.split("\f")
+    inicios = [0]
+    for p in paginas:
+        inicios.append(inicios[-1] + len(p) + 1)
+    conferidas, faltam, numeros = [], [], []
+    acabou = False
+    for alvo in sorted(de_imagem, key=lambda x: x.pagina):
+        if alvo.pagina > len(paginas):
+            continue
+        if not acabou:
+            try:
+                vigia()
+            except TempoAcabou:
+                acabou = True
+        segunda = None
+        if not acabou and not (cortado and alvo.pagina == len(paginas)):
+            segunda = segunda_leitura(alvo, pasta, roda)
+        achados = [] if segunda is None else conferencia.divergencias(paginas[alvo.pagina - 1], segunda)
+        if segunda is None or len(numeros) + len(achados) > conferencia.MAXIMO_DE_NUMEROS:
+            faltam.append(alvo.pagina)
+            continue
+        inicio = inicios[alvo.pagina - 1]
+        conferidas.append({"pagina": alvo.pagina, "inicio": inicio, "fim": inicio + len(paginas[alvo.pagina - 1])})
+        numeros += [{"pagina": alvo.pagina, **a, **({} if a["inicio"] is None else {"inicio": inicio + a["inicio"], "fim": inicio + a["fim"]})}
+                    for a in achados]
+    if not conferidas and not faltam:
+        return None
+    return {"paginas_conferidas": conferidas, "paginas_sem_conferencia": faltam, "numeros": numeros}
 
 
 def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
@@ -216,6 +295,7 @@ def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia
         if len(ruins) > teto_de_paginas:
             raise TetoDePaginas(f"{len(ruins)} paginas para o OCR")
         giros, feitas, cortado = 0, 0, False
+        de_imagem: list[PaginaDeImagem] = []
         inicio, contadas = 0, 0   # inicio: onde a página i começa no texto juntado, com as páginas de antes já trocadas pelo OCR
         for i in ruins:
             inicio += sum(len(p) + 1 for p in paginas[contadas:i])
@@ -224,26 +304,31 @@ def texto_do_pdf(pdf: Path, pasta: Path, roda: Roda, teto_de_paginas: int, vigia
                 cortado = True
                 break
             vigia()
-            nova, g = ocr_da_pagina(pdf, i + 1, pasta, roda)
+            giro_do_texto: dict[str, int] = {}
+            nova, g = ocr_da_pagina(pdf, i + 1, pasta, roda, giro_do_texto)
             giros += g
             feitas += 1
             if qualidade.legibilidade(nova) > qualidade.legibilidade(paginas[i]) + 0.02 \
                     or qualidade.lixo(nova) < qualidade.lixo(paginas[i]) - 0.1:
                 paginas[i] = nova
-        return Leitura("\f".join(paginas), METODO_PDFTOTEXT_COM_OCR, len(paginas), feitas, giros, cortado)
+                de_imagem.append(PaginaDeImagem(i + 1, pdf, i + 1, giro_do_texto.get(nova, 0)))
+        return Leitura("\f".join(paginas), METODO_PDFTOTEXT_COM_OCR, len(paginas), feitas, giros, cortado, de_imagem)
     if n > teto_de_paginas:
         raise TetoDePaginas(f"{n} paginas para o OCR")
     lidas, giros, tamanho, cortado = [], 0, 0, False   # tamanho: o do texto juntado até aqui
+    de_imagem = []
     for p in range(1, n + 1):
         if tamanho >= teto:
             cortado = True
             break
         vigia()
-        texto, g = ocr_da_pagina(pdf, p, pasta, roda)
+        giro_do_texto = {}
+        texto, g = ocr_da_pagina(pdf, p, pasta, roda, giro_do_texto)
+        de_imagem.append(PaginaDeImagem(p, pdf, p, giro_do_texto.get(texto, 0)))
         tamanho += len(texto) + (1 if lidas else 0)
         lidas.append(texto)
         giros += g
-    return Leitura("\f".join(lidas), METODO_OCR, len(lidas), len(lidas), giros, cortado)
+    return Leitura("\f".join(lidas), METODO_OCR, len(lidas), len(lidas), giros, cortado, de_imagem)
 
 
 # um arquivo de dentro do ZIP ou do RAR: o nome de dentro, o tamanho aberto e como ler os bytes
@@ -300,8 +385,12 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         if parte.texto.strip():
             juntado += len(parte.texto) + (1 if juntado else 0)
     com_texto = [p for p in partes if p.texto.strip()]
+    de_imagem, antes = [], 0   # antes: as páginas dos arquivos de dentro que vêm antes no texto juntado
+    for parte in com_texto:
+        de_imagem += [replace(x, pagina=x.pagina + antes) for x in parte.de_imagem]
+        antes += parte.texto.count("\f") + 1
     return Leitura("\f".join(p.texto for p in com_texto), METODO_ZIP,
-                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado)
+                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado, de_imagem)
 
 
 def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
@@ -349,10 +438,13 @@ def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int
     if corpo[:4] == b"%PDF":
         pdf = pasta / "arquivo.pdf"
         pdf.write_bytes(corpo)
+        lida = None
         try:
-            return texto_do_pdf(pdf, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
+            lida = texto_do_pdf(pdf, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
+            return lida
         finally:
-            pdf.unlink(missing_ok=True)
+            if lida is None or not lida.de_imagem:   # com página de imagem o PDF fica para a segunda leitura, e a pasta do arquivo o leva
+                pdf.unlink(missing_ok=True)
     if corpo[:4] == b"PK\x03\x04":
         try:
             arquivo = zipfile.ZipFile(io.BytesIO(corpo))
@@ -387,6 +479,7 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
         raise TetoDePaginas(f"{len(lido.paginas_sem_texto)} paginas para o OCR")
     paginas = lido.texto.split("\f")
     pdf, aberto = pasta / "misto.pdf", None   # o nome de dentro do ZIP nunca vira caminho no disco
+    de_imagem: list[PaginaDeImagem] = []
     feitas, giros, cortado = 0, 0, False
     try:
         for p in lido.paginas_sem_texto:
@@ -395,20 +488,26 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
                 break
             vigia()
             if feitas == 0 or aberto != p.de_dentro:
+                if not any(x.pdf == pdf for x in de_imagem):   # o PDF com página de imagem fica para a segunda leitura
+                    pdf.unlink(missing_ok=True)
+                pdf = pasta / f"misto_{feitas}.pdf"
                 if p.de_dentro is None:
                     pdf.write_bytes(corpo)
                 else:
                     with zipfile.ZipFile(io.BytesIO(corpo)) as arquivo:
                         pdf.write_bytes(arquivo.read(p.de_dentro))
                 aberto = p.de_dentro
-            nova, g = ocr_da_pagina(pdf, p.pagina_de_dentro or p.pagina, pasta, roda)
+            giro_do_texto: dict[str, int] = {}
+            nova, g = ocr_da_pagina(pdf, p.pagina_de_dentro or p.pagina, pasta, roda, giro_do_texto)
             giros += g
             feitas += 1
             if len(re.sub(r"\s", "", nova)) > len(re.sub(r"\s", "", paginas[p.pagina - 1])) and qualidade.lixo(nova) <= qualidade.LIXO_MAXIMO:
                 paginas[p.pagina - 1] = nova
+                de_imagem.append(PaginaDeImagem(p.pagina, pdf, p.pagina_de_dentro or p.pagina, giro_do_texto.get(nova, 0)))
     finally:
-        pdf.unlink(missing_ok=True)
-    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado)
+        if not any(x.pdf == pdf for x in de_imagem):
+            pdf.unlink(missing_ok=True)
+    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado, de_imagem)
 
 
 # ---------- a rodada ----------
@@ -478,6 +577,7 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         return
     r["bytes_baixados"] += len(corpo)
     inicio = relogio()
+    numeros = None
     with tempfile.TemporaryDirectory(prefix="leitura-de-imagem-") as tmp:
         try:
             lida = texto_do_misto(corpo, Path(tmp), roda, teto_de_paginas, vigia) if doc.get("motivo") == regra.ESCANEADO else None
@@ -497,23 +597,34 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
             _concluir(pedir, doc, "falhou", f"a leitura falhou ({type(erro).__name__})")
             r["falhas"] += 1
             return
+        # 20/12/2026: o corte daqui (ou a leitura que parou no teto) vai ao banco, que grava truncado, em vez de sumir
+        limpo = lida.texto.replace("\x00", "")
+        texto = limpo[:MAXIMO_DO_TEXTO]
+        cortado = lida.cortado or len(limpo) > len(texto)
+        if lida.de_imagem and qualidade.nota(texto).bom:   # o texto ruim não entra no banco, e a segunda leitura dele seria tempo à toa
+            try:
+                numeros = conferir_numeros(texto, lida.de_imagem, Path(tmp), roda, vigia, cortado)
+            except Exception as erro:  # noqa: BLE001 - a segunda leitura nunca derruba a primeira: o texto segue sem a conferência
+                r["falhas_na_segunda_leitura"] += 1
+                print(f"[leitura-de-imagem] a segunda leitura falhou ({type(erro).__name__})", file=sys.stderr, flush=True)
     segundos = round(relogio() - inicio, 1)
     r["paginas"] += lida.paginas
     r["paginas_com_ocr"] += lida.paginas_com_ocr
     r["giros"] += lida.giros
     r["segundos_de_leitura"] = round(r["segundos_de_leitura"] + segundos, 1)
     medidas = {"metodo": lida.metodo, "paginas": lida.paginas, "paginas_com_ocr": lida.paginas_com_ocr, "segundos": segundos}
-    limpo = lida.texto.replace("\x00", "")
-    texto = limpo[:MAXIMO_DO_TEXTO]
+    if numeros is not None:
+        r["paginas_conferidas"] += len(numeros["paginas_conferidas"])
+        r["paginas_sem_conferencia"] += len(numeros["paginas_sem_conferencia"])
+        r["numeros_em_duvida"] += len(numeros["numeros"])
     if not texto.strip():
         _concluir(pedir, doc, "ilegivel", "nenhum texto saiu do arquivo", **medidas)
         r["ilegiveis"] += 1
         return
-    # 20/12/2026: o corte daqui (ou a leitura que parou no teto) vai ao banco, que grava truncado, em vez de sumir. A chave só vai
-    # quando houve corte, e o pedido sem corte fica igual ao de antes.
-    cortado = lida.cortado or len(limpo) > len(texto)
+    # as chaves cortado_na_leitura e conferencia_dos_numeros só vão quando existem, e o pedido sem elas fica igual ao de antes
     g = pedir(OP_GRAVAR_TEXTO, {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"],
-                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado else {})})
+                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado else {}),
+                                **({} if numeros is None else {"conferencia_dos_numeros": numeros})})
     medidas["legibilidade"] = g.get("legibilidade")
     if g.get("gravado"):
         falhas = depois_do_texto_novo.rodar(pedir, doc["chave_compra"], doc["sequencial_documento"], texto)["falhas"]
@@ -538,6 +649,7 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
     fim = relogio() + tempo_s
     r: dict[str, Any] = {"pendentes_no_inicio": None, "documentos": 0, "lidos": 0, "ilegiveis": 0, "sem_leitor": 0, "falhas": 0,
                          "pedidos": 0, "bytes_baixados": 0, "paginas": 0, "paginas_com_ocr": 0, "giros": 0, "segundos_de_leitura": 0.0,
+                         "paginas_conferidas": 0, "paginas_sem_conferencia": 0, "numeros_em_duvida": 0, "falhas_na_segunda_leitura": 0,
                          "falhas_depois_do_texto": 0, "parou_por": None}
     trava = Trava(pedir, dono or f"leitura-de-imagem-{os.getpid()}-{time.time_ns()}", relogio)
     if not trava.pegar():

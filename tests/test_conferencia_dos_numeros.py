@@ -1,0 +1,230 @@
+"""A segunda leitura só dos números da página escaneada (Decisão 190, 23/12/2026, migração 0046).
+
+Quatro partes. 1- A comparação das duas leituras (contato/conferencia_dos_numeros.py). 2- A imagem sem as bordas. 3- A leitura de imagem com
+programas de mentira: a primeira leitura não muda, o giro é o mesmo, a página de dentro do ZIP, o tempo que acaba e a falha. 4- O banco, a
+busca e a base de leitura. A prova com as páginas reais das compras 9, 107 e 175 de 2026 é pulada na máquina que não tem os PDFs."""
+from __future__ import annotations
+
+import re
+import subprocess
+
+import numpy as np
+import pytest
+
+from contato import busca_do_piloto, documentos_da_compra
+from contato import conferencia_dos_numeros as c
+from contato import leitura_de_imagem as li
+from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
+from tests.test_documentos_da_compra import CNPJ, chave, sem_espera
+from tests.test_documentos_diarios_na_nuvem import (BOM, TEM_PROGRAMAS, Programas, Relogio, _real, _zip, con, documento, linha_do_texto,  # noqa: F401
+                                                    nada, pedir, portal_de_pdfs)
+
+
+def pares(primeira: str, segunda: str) -> list[tuple]:
+    return [(d["primeira"], d["segunda"]) for d in c.divergencias(primeira, segunda)]
+
+
+# ---------- 1- a comparação
+
+def test_o_digito_trocado_vem_com_as_duas_leituras_e_a_posicao_na_primeira():
+    primeira = "Elemento da Despesa\n[24905207\nBase Legal: artigo 74 da Lei 14.133/2021"
+    d = c.divergencias(primeira, "Elemento da Despesa\n44905207\nBase Legal: artigo 74 da Lei 14.133/2021")
+    assert d == [{"primeira": "24905207", "segunda": "44905207", "inicio": 21, "fim": 29, "trecho": None}]
+    assert primeira[21:29] == "24905207"
+
+
+def test_o_numero_que_so_uma_leitura_achou_vem_com_a_outra_nula():
+    so_a_segunda = c.divergencias("FULANO DE TAL", "FULANO DE TAL 132/2026")
+    assert so_a_segunda == [{"primeira": None, "segunda": "132/2026", "inicio": None, "fim": None, "trecho": "FULANO DE TAL 132/2026"}]
+    assert pares("matrícula 1594686 do servidor", "matrícula do servidor") == [("1594686", None)]
+
+
+def test_o_que_nao_e_divergencia():
+    assert pares("CNPJ 45.955.633/0001-91", "CNPJ 45.955 .633/0001-91") == []   # o mesmo número partido por um espaço
+    assert pares("CNPJ 45.955 .633/0001-91", "CNPJ 45.955.633/0001-91") == []
+    assert pares("a 10 b 20 c 30", "c 30 a 10 b 20") == []                      # as colunas em outra ordem
+    assert pares("R$ 1.500,00", "R$ 1.500.00") == []                            # os mesmos algarismos
+    assert pares("sem número", "nem aqui") == []
+
+
+def test_o_numero_repetido_sinaliza_so_a_vez_que_saiu_errada():
+    primeira = "Dotação 33904099 da Saúde. Dotação 53904099 da Educação."
+    assert pares(primeira, "Dotação 33904099 da Saúde. Dotação 33904099 da Educação.") == [("53904099", "33904099")]
+    # quando um lado tem uma vez a mais, sobra a de vizinhança que o outro não tem
+    d = c.divergencias("prazo de 30 dias. multa de 30 por cento", "multa de 30 por cento")
+    assert [(x["primeira"], x["inicio"]) for x in d] == [("30", 9)]
+
+
+# ---------- 2- a imagem sem as bordas
+
+def test_apagar_bordas_tira_a_linha_comprida_e_deixa_o_traco_curto():
+    folha = np.full((400, 600), 255, dtype=np.uint8)
+    folha[100:103, 50:550] = 0      # a borda deitada
+    folha[50:350, 200:203] = 0      # a borda em pé
+    folha[200:230, 210:214] = 0     # o traço de um dígito, de 30 pontos
+    saida = c.apagar_bordas(b"P5\n600 400\n255\n" + folha.tobytes())
+    lida = np.frombuffer(saida[-600 * 400:], dtype=np.uint8).reshape(400, 600)
+    assert (lida[200:230, 210:214] == 0).all() and (lida == 0).sum() == 30 * 4
+    with pytest.raises(ValueError):
+        c.apagar_bordas(b"P6\n1 1\n255\nabc")
+
+
+# ---------- 3- a leitura de imagem
+
+class DuasLeituras(Programas):
+    """Os programas de mentira com a segunda leitura (a que informa a resolução) devolvendo o texto de `segundas`, por página."""
+
+    def __init__(self, paginas, segundas, **kw):
+        super().__init__(paginas, **kw)
+        self.segundas = segundas
+
+    def __call__(self, comando):
+        feito = super().__call__(comando)
+        if comando[0] == "tesseract" and "--dpi" in comando and feito.stdout in self.paginas:
+            return subprocess.CompletedProcess(comando, 0, self.segundas[self.paginas.index(feito.stdout)], "")
+        return feito
+
+
+UM, DOIS = BOM.strip() + "\nCódigo 24905207", BOM.strip() + "\nCódigo 33903900"
+CERTO = BOM.strip() + "\nCódigo 44905207"
+
+
+def test_o_texto_guardado_e_o_da_primeira_leitura_com_o_numero_sinalizado_ao_lado(con, pedir):  # noqa: F811
+    documento(con, 1, 1, situacao="escaneado")
+    programas = DuasLeituras([UM, DOIS], [CERTO, DOIS], giros=[180, 0])
+    r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=programas, dormir=sem_espera, relogio=Relogio(), dono="teste")
+    texto = linha_do_texto(con, 1)["texto"]
+    assert texto == UM + "\f" + DOIS and (r["lidos"], r["paginas_conferidas"], r["numeros_em_duvida"]) == (1, 2, 1)
+    assert (programas.leituras(), programas.segundas_leituras()) == (3, 2)   # a página virada: a segunda leitura usa o giro que valeu
+    conferencia = numeros_em_duvida(con, [(chave(1), 1)])[(chave(1), 1)]
+    n = conferencia["numeros"][0]
+    assert (n["pagina"], n["primeira"], n["segunda"]) == (1, "24905207", "44905207") and texto[n["inicio"]:n["fim"]] == "24905207"
+    assert [texto[p["inicio"]:p["fim"]] for p in conferencia["paginas_conferidas"]] == [UM, DOIS]
+
+
+def test_a_segunda_leitura_informa_a_resolucao_e_so_comeca_depois_da_primeira_do_arquivo_inteiro(con, pedir):  # noqa: F811
+    documento(con, 1, 1, situacao="escaneado")
+    programas = DuasLeituras([UM, DOIS], [UM, DOIS])
+    li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=programas, dormir=sem_espera, relogio=Relogio(), dono="teste")
+    leituras = [cmd for cmd in programas.comandos if cmd[0] == "tesseract"]
+    assert ["--dpi" in cmd for cmd in leituras] == [False, False, True, True] and leituras[2][-1] == "300"
+    assert [cmd[2] for cmd in programas.comandos if cmd[0] == "pdftoppm"] == ["150", "150", "300", "300"]
+
+
+def test_o_tempo_que_acaba_na_segunda_leitura_nao_perde_o_texto(tmp_path):
+    chamadas = iter([None, li.TempoAcabou("fim")])
+
+    def vigia():
+        erro = next(chamadas)
+        if erro:
+            raise erro
+    programas = DuasLeituras([UM, DOIS, UM], [CERTO, DOIS, CERTO])
+    paginas = [li.PaginaDeImagem(n, tmp_path / "a.pdf", n, 0) for n in (1, 2, 3)]
+    r = li.conferir_numeros("\f".join([UM, DOIS, UM]), paginas, tmp_path, programas, vigia)
+    assert [p["pagina"] for p in r["paginas_conferidas"]] == [1] and r["paginas_sem_conferencia"] == [2, 3] and len(r["numeros"]) == 1
+    assert not list(tmp_path.glob("*.pgm"))
+
+
+def test_a_segunda_leitura_que_falha_deixa_a_pagina_sem_conferencia(tmp_path):
+    def demora(comando):
+        raise subprocess.TimeoutExpired(comando, 300)
+    pagina = [li.PaginaDeImagem(1, tmp_path / "a.pdf", 1, 0)]
+    r = li.conferir_numeros(UM, pagina, tmp_path, demora, nada)
+    assert r == {"paginas_conferidas": [], "paginas_sem_conferencia": [1], "numeros": []}
+    # a última página do texto cortado no teto também: a segunda leitura acharia nela os números que o corte tirou
+    assert li.conferir_numeros(UM, pagina, tmp_path, DuasLeituras([UM], [CERTO]), nada, cortado=True)["paginas_sem_conferencia"] == [1]
+
+
+def test_a_falha_na_comparacao_nao_derruba_o_texto(con, pedir, monkeypatch):  # noqa: F811
+    documento(con, 1, 1, situacao="escaneado")
+    monkeypatch.setattr(li, "conferir_numeros", lambda *a, **k: 1 / 0)
+    r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["falhas"], r["falhas_na_segunda_leitura"]) == (1, 0, 1) and numeros_em_duvida(con, [(chave(1), 1)]) == {}
+
+
+def test_a_folha_grande_demais_nao_e_conferida(tmp_path, monkeypatch):
+    monkeypatch.setattr(c, "MAXIMO_DE_PONTOS", 3)
+    assert li.segunda_leitura(li.PaginaDeImagem(1, tmp_path / "a.pdf", 1, 0), tmp_path, Programas([UM])) is None
+
+
+def test_no_zip_a_pagina_conta_no_texto_juntado_e_a_imagem_sai_do_pdf_de_dentro(tmp_path):
+    corpo = _zip(**{"a.pdf": b"%PDF-1.4 a", "b.pdf": b"%PDF-1.4 b"})
+    lida = li.texto_do_arquivo(corpo, tmp_path, Programas([UM, DOIS]), 100, nada)
+    assert [(p.pagina, p.no_pdf, p.pdf.parent.name) for p in lida.de_imagem] == [(1, 1, "z0"), (2, 2, "z0"), (3, 1, "z1"), (4, 2, "z1")]
+    assert all(p.pdf.exists() for p in lida.de_imagem)
+
+
+def test_o_pdf_digital_nao_tem_segunda_leitura(con, pedir):  # noqa: F811
+    documento(con, 1, 1, situacao="escaneado")
+    programas = Programas([BOM], pdftotext=[BOM])
+    li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=programas, dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert programas.segundas_leituras() == 0 and numeros_em_duvida(con, [(chave(1), 1)]) == {}
+
+
+# ---------- 4- o banco, a busca e a base de leitura
+
+def _conferencia(texto: str, *numeros: dict) -> dict:
+    return {"paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": len(texto)}], "paginas_sem_conferencia": [], "numeros": list(numeros)}
+
+
+def _numero(texto: str, primeira: str, segunda: str | None) -> dict:
+    i = texto.index(primeira)
+    return {"pagina": 1, "primeira": primeira, "segunda": segunda, "inicio": i, "fim": i + len(primeira), "trecho": None}
+
+
+def test_a_conferencia_fica_com_o_texto_dela(con):  # noqa: F811
+    documento(con, 1, 1, situacao="escaneado")
+    gravar = lambda texto, **k: documentos_da_compra.gravar_texto(con, chave_compra=chave(1), sequencial_documento=1, texto=texto, **k)  # noqa: E731
+    conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"))
+    assert gravar(UM)["gravado"] and numeros_em_duvida(con, [(chave(1), 1)]) == {}
+    gravar(UM, conferencia_dos_numeros=conferencia)                      # o mesmo texto de novo, agora conferido
+    assert numeros_em_duvida(con, [(chave(1), 1)]) == {(chave(1), 1): conferencia}
+    gravar("xyz 123", conferencia_dos_numeros=_conferencia("xyz 123"))   # o texto recusado não troca a conferência do guardado
+    assert numeros_em_duvida(con, [(chave(1), 1)]) == {(chave(1), 1): conferencia}
+    assert gravar(UM + " " + BOM)["gravado"] and numeros_em_duvida(con, [(chave(1), 1)]) == {}   # o texto novo não herda a do antigo
+
+
+@pytest.mark.parametrize("estraga", [
+    lambda x: x.pop("numeros"), lambda x: x["numeros"][0].update(inicio=0), lambda x: x["numeros"][0].update(primeira=None),
+    lambda x: x["paginas_conferidas"][0].update(fim=10**6), lambda x: x.update(numeros=x["numeros"] * 3001),
+    lambda x: x["numeros"][0].update(primeira=None, segunda=None, inicio=None, fim=None)])
+def test_a_conferencia_fora_do_formato_e_recusada(con, estraga):  # noqa: F811
+    documento(con, 1, 1, situacao="escaneado")
+    conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"))
+    estraga(conferencia)
+    with pytest.raises(documentos_da_compra.EntradaInvalida):
+        documentos_da_compra.gravar_texto(con, chave_compra=chave(1), sequencial_documento=1, texto=UM, conferencia_dos_numeros=conferencia)
+    assert documentos_da_compra.MAXIMO_DE_NUMEROS_EM_DUVIDA == c.MAXIMO_DE_NUMEROS
+
+
+def test_pagina_sem_conferencia_nao_e_pagina_sem_erro():
+    conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"))
+    assert numeros_da_pagina(conferencia, 1) == [{"primeira": "24905207", "segunda": "44905207", "trecho": None}]
+    assert numeros_da_pagina(_conferencia(UM), 1) == [] and numeros_da_pagina(conferencia, 2) is None and numeros_da_pagina(None, 1) is None
+
+
+def test_a_busca_diz_os_numeros_da_pagina_do_trecho_e_quais_estao_nele():
+    so_da_segunda = {"pagina": 1, "primeira": None, "segunda": "132/2026", "inicio": None, "fim": None, "trecho": "x"}
+    conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"), so_da_segunda)
+    i = UM.index("24905207")
+    esperado = [{"pagina": 1, "primeira": "24905207", "segunda": "44905207", "no_trecho": True},
+                {"pagina": 1, "primeira": None, "segunda": "132/2026", "no_trecho": False}]
+    assert busca_do_piloto._numeros_em_duvida(conferencia, i - 5, i + 20) == esperado
+    assert [n["no_trecho"] for n in busca_do_piloto._numeros_em_duvida(conferencia, 0, 5)] == [False, False]
+    assert busca_do_piloto._numeros_em_duvida(conferencia, len(UM) + 1, len(UM) + 9) is None and busca_do_piloto._numeros_em_duvida(None, 0, 5) is None
+
+
+# ---------- a prova com as páginas reais: os códigos que a primeira leitura troca e a coluna que ela perde
+
+REAIS = {9: ["33904099", "33904099"], 175: ["33903900", "44905200"], 107: ["44905207", *(f"{n}/2026" for n in range(132, 141))]}
+
+
+@pytest.mark.skipif(not (TEM_PROGRAMAS and all(_real(CNPJ, 2026, n, 1).exists() for n in REAIS)), reason="os PDFs ou o tesseract não estão nesta máquina")
+@pytest.mark.parametrize("n, certos", REAIS.items())
+def test_os_codigos_errados_e_a_coluna_perdida_saem_sinalizados(tmp_path, n, certos):
+    giro: dict[str, int] = {}
+    pdf = _real(CNPJ, 2026, n, 1)
+    texto, _ = li.ocr_da_pagina(pdf, 2, tmp_path, li.roda_de_verdade, giro)
+    r = li.conferir_numeros(texto, [li.PaginaDeImagem(1, pdf, 2, giro[texto])], tmp_path, li.roda_de_verdade, nada)
+    segundas = [x["segunda"] for x in r["numeros"]]
+    assert all(segundas.count(certo) >= certos.count(certo) for certo in certos) and not re.search(r"\b132/2026", texto)

@@ -43,6 +43,8 @@ import re
 import string
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
@@ -298,8 +300,44 @@ def _falta_ler(texto: str, paginas_sem_texto: list[int] | None) -> bool:
     return any(p > len(paginas) or not pagina_tem_texto(paginas[p - 1]) for p in paginas_sem_texto)
 
 
+MAXIMO_DE_NUMEROS_EM_DUVIDA = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
+MAXIMO_DO_NUMERO = 200
+MAXIMO_DO_TRECHO = 400
+_CAMPOS_DO_NUMERO = {"pagina", "primeira", "segunda", "inicio", "fim", "trecho"}
+
+
+def _inteiro(valor: Any, minimo: int = 0) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool) and valor >= minimo
+
+
+def _conferir_o_formato(conferencia: Any, texto: str) -> None:
+    """A conferência dos números no formato da migração 0046, com cada posição apontando no texto o número que ela diz."""
+    erro = EntradaInvalida("conferencia_dos_numeros fora do formato: paginas_conferidas, paginas_sem_conferencia e numeros")
+    if not isinstance(conferencia, dict) or set(conferencia) != {"paginas_conferidas", "paginas_sem_conferencia", "numeros"} \
+            or not all(isinstance(v, list) for v in conferencia.values()) or len(conferencia["numeros"]) > MAXIMO_DE_NUMEROS_EM_DUVIDA:
+        raise erro
+    for p in conferencia["paginas_conferidas"]:
+        if not isinstance(p, dict) or set(p) != {"pagina", "inicio", "fim"} or not _inteiro(p["pagina"], 1) \
+                or not _inteiro(p["inicio"]) or not _inteiro(p["fim"], p["inicio"]) or p["fim"] > len(texto):
+            raise erro
+    if not all(_inteiro(p, 1) for p in conferencia["paginas_sem_conferencia"]):
+        raise erro
+    for n in conferencia["numeros"]:
+        if not isinstance(n, dict) or set(n) != _CAMPOS_DO_NUMERO or not _inteiro(n["pagina"], 1) \
+                or (n["primeira"] is None and n["segunda"] is None) \
+                or any(n[c] is not None and (not isinstance(n[c], str) or len(n[c]) > teto)
+                       for c, teto in (("primeira", MAXIMO_DO_NUMERO), ("segunda", MAXIMO_DO_NUMERO), ("trecho", MAXIMO_DO_TRECHO))):
+            raise erro
+        if n["primeira"] is None:
+            if n["inicio"] is not None or n["fim"] is not None:
+                raise erro
+        elif not _inteiro(n["inicio"]) or not _inteiro(n["fim"]) or texto[n["inicio"]:n["fim"]] != n["primeira"]:
+            raise erro
+
+
 def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str, metodo: str | None = None,
-                 cortado_na_leitura: bool = False, paginas_sem_texto: list[int] | None = None) -> dict:
+                 cortado_na_leitura: bool = False, paginas_sem_texto: list[int] | None = None,
+                 conferencia_dos_numeros: dict | None = None) -> dict:
     """Guarda o texto de um arquivo que o `gravar` já registrou, para a busca da tela, se ele passar pela guarda (qualidade_do_texto).
 
     O texto que não é bom não entra e põe o arquivo na fila da leitura de imagem, quando o banco ainda não tem texto bom dele. O texto
@@ -310,7 +348,11 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
     texto de novo com o aviso marca truncado na linha que já existe.
 
     paginas_sem_texto (23/12/2026): as páginas escaneadas do arquivo misto, a partir de 1. Com o texto bom guardado e alguma delas ainda
-    vazia nele, o arquivo entra na fila da leitura de imagem, e na_fila volta verdadeiro."""
+    vazia nele, o arquivo entra na fila da leitura de imagem, e na_fila volta verdadeiro.
+
+    conferencia_dos_numeros (23/12/2026, Decisão 190): os números em que as duas leituras da página escaneada discordam (migração 0046).
+    Fica na linha do texto e só entra com ele: a conferência de um texto recusado não vale para o guardado. O texto novo sem ela deixa a
+    coluna nula."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
     if isinstance(sequencial_documento, bool) or not isinstance(sequencial_documento, int):
@@ -328,6 +370,9 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
     if not limpo.strip():
         raise EntradaInvalida("o arquivo nao tem texto para guardar")
     guardado = texto_guardado(texto)
+    if conferencia_dos_numeros is not None:
+        _conferir_o_formato(conferencia_dos_numeros, guardado)
+    conferida = None if conferencia_dos_numeros is None else Jsonb(conferencia_dos_numeros)
     truncado = len(limpo) > len(guardado) or cortado_na_leitura
     n = qualidade.nota(guardado)
     resposta = {"chave_compra": chave_compra, "sequencial_documento": sequencial_documento, "gravado": False, "metodo": metodo,
@@ -345,6 +390,9 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
         if not trocar:
             if antigo == guardado:   # a mesma leitura de novo: não regrava o texto, só deixa a medida com o método
                 _gravar_medida(con, chave_compra, sequencial_documento, metodo, n)
+                if conferida is not None:
+                    con.execute("UPDATE texto_do_documento_da_compra SET conferencia_dos_numeros = %s WHERE chave_compra = %s "
+                                "AND sequencial_documento = %s", (conferida, chave_compra, sequencial_documento))
                 if truncado:
                     con.execute("UPDATE texto_do_documento_da_compra SET truncado = TRUE WHERE chave_compra = %s "
                                 "AND sequencial_documento = %s AND NOT truncado", (chave_compra, sequencial_documento))
@@ -359,14 +407,14 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
         # o texto novo leva a medida e o método dele, mesmo nulo: o método do texto antigo não vale para o novo
         con.execute(
             "INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, truncado, gravado_em, metodo, "
-            "legibilidade, lixo, paginas, paginas_ruins, ilegivel, fonte_quebrada, medido_em) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET "
+            "legibilidade, lixo, paginas, paginas_ruins, ilegivel, fonte_quebrada, medido_em, conferencia_dos_numeros) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (chave_compra, sequencial_documento) DO UPDATE SET "
             "texto = EXCLUDED.texto, caracteres = EXCLUDED.caracteres, truncado = EXCLUDED.truncado, gravado_em = EXCLUDED.gravado_em, "
             "metodo = EXCLUDED.metodo, legibilidade = EXCLUDED.legibilidade, lixo = EXCLUDED.lixo, paginas = EXCLUDED.paginas, "
             "paginas_ruins = EXCLUDED.paginas_ruins, ilegivel = EXCLUDED.ilegivel, fonte_quebrada = EXCLUDED.fonte_quebrada, "
-            "medido_em = EXCLUDED.medido_em",
+            "medido_em = EXCLUDED.medido_em, conferencia_dos_numeros = EXCLUDED.conferencia_dos_numeros",
             (chave_compra, sequencial_documento, guardado, len(limpo), truncado, agora, metodo, *_valores_da_medida(n),
-             agora))
+             agora, conferida))
         con.execute("INSERT INTO palavra_dos_documentos (palavra) SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING", (palavras,))
         # o texto bom resolve a fila quando o problema era o texto, ou quando veio de outro método que não o do leitor (o OCR da
         # leitura de imagem ou o texto do Mac). O escaneado que a pdfminer leu só pela capa continua esperando o OCR.

@@ -132,7 +132,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 18- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0023). documentos_da_compra.gravar_texto aceita também metodo
    (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...) e, desde 20/12/2026, cortado_na_leitura (opcional, verdadeiro quando
    quem leu já cortou o texto no teto, e a linha grava truncado) e, desde 23/12/2026, paginas_sem_texto (opcional, os números das
-   páginas escaneadas do arquivo misto, que entra na fila enquanto elas estiverem vazias no texto guardado), só grava o texto bom e não pior que o guardado
+   páginas escaneadas do arquivo misto, que entra na fila enquanto elas estiverem vazias no texto guardado) e conferencia_dos_numeros (opcional, os números em que as duas
+   leituras da página escaneada discordam, no formato da migração 0046), só grava o texto bom e não pior que o guardado
    (contato/qualidade_do_texto.py, o mesmo código do script do Mac), guarda a medida na linha do texto e devolve gravado, a medida e o
    motivo. documentos_da_compra.medir_textos recebe limite (1 a 200) e mede os textos que ainda não têm medida.
    documentos_da_compra.gravar_medidas recebe medidas (lista de 1 a 500, cada uma com chave_compra, sequencial_documento, metodo, md5,
@@ -569,15 +570,16 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
     obrigatorios = {"chave_compra", "sequencial_documento", "texto"}
-    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura", "paginas_sem_texto"}:
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura", "paginas_sem_texto", "conferencia_dos_numeros"}:
         raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo, "
-                             "cortado_na_leitura e paginas_sem_texto")
+                             "cortado_na_leitura, paginas_sem_texto e conferencia_dos_numeros")
     try:
         return documentos_da_compra.gravar_texto(con, chave_compra=argumentos["chave_compra"],
                                                  sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"],
                                                  metodo=argumentos.get("metodo"),
                                                  cortado_na_leitura=argumentos.get("cortado_na_leitura", False),
-                                                 paginas_sem_texto=argumentos.get("paginas_sem_texto"))
+                                                 paginas_sem_texto=argumentos.get("paginas_sem_texto"),
+                                                 conferencia_dos_numeros=argumentos.get("conferencia_dos_numeros"))
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 

@@ -525,7 +525,7 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "texto_do_documento_da_compra"
-para_que = "O texto de cada arquivo, com a medida da qualidade."
+para_que = "O texto de cada arquivo, com a medida da qualidade e os números em que as duas leituras da página escaneada discordam."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/documentos_da_compra.py"]

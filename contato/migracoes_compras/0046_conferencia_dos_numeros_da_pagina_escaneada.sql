@@ -1,0 +1,14 @@
+-- Migração do banco do piloto de compras (23/12/2026): os números em que as duas leituras da página escaneada discordam.
+-- AVISO DE NÚMERO: é a 0046, a primeira livre depois da 0045. Nada no conteúdo depende do número.
+-- Decisão 190 do Ramon, 23/12/2026 às 15:20:10 ("Cento e noventa, sim."), à pergunta "o texto lido de página escaneada recebe uma segunda
+-- leitura só dos números, e o número em que as duas discordam fica sinalizado?".
+-- Para que serve: o texto guardado é o da primeira leitura, sem mudança. A coluna diz, na mesma linha, quais números dele estão em dúvida.
+-- É coluna, e não tabela, porque a conferência é do texto que está na linha: quando o texto troca, ela troca junto.
+-- Nula: ninguém conferiu (o texto digital, e todo texto de antes desta migração: a Decisão 186 é não reler as páginas antigas).
+-- {"paginas_conferidas":     [{"pagina": 2, "inicio": 2210, "fim": 5683}],   as páginas lidas duas vezes e onde cada uma está no texto
+--  "paginas_sem_conferencia": [3],                                           as escaneadas em que a segunda leitura não rodou
+--  "numeros": [{"pagina": 2, "primeira": "24905207", "segunda": "44905207", "inicio": 2805, "fim": 2813, "trecho": null},
+--              {"pagina": 2, "primeira": null, "segunda": "132/2026", "inicio": null, "fim": null, "trecho": "FURLAN 132/2026"}]}
+-- primeira nula: só a segunda achou (não está no texto, e o trecho é o da segunda leitura). segunda nula: só a primeira achou. As posições
+-- contam em caracteres a partir de 0, no texto guardado.
+ALTER TABLE texto_do_documento_da_compra ADD COLUMN conferencia_dos_numeros JSONB;
