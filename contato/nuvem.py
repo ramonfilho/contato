@@ -71,8 +71,41 @@ def cliente(servico: str, regiao: str | None = None) -> Any:
     return boto3.client(servico, config=opcoes, region_name=regiao)
 
 
+def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
+    """O GetParameter sem o boto3, pela mesma assinatura e conexão da chamada leve da Lambda. Uma cópia nova da tela esperava o boto3 ser importado
+    antes da primeira pergunta ao modelo (na prova de 23/12/2026, a etapa do modelo levou de 2,1 a 2,4 s nas cópias novas, contra 0,7 a 1,2 s).
+    Devolve None em qualquer falha, e o boto3 assume: é só leitura, e repetir não grava nada."""
+    regiao = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    if not na_lambda() or not regiao or not all(os.environ.get(v) for v in VARIAVEIS_DA_CHAVE):
+        return None
+    host = f"ssm.{regiao}.amazonaws.com"
+    corpo = json.dumps({"Name": nome, "WithDecryption": decifrar}).encode("utf-8")
+    try:
+        cab = _assinar(os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ.get("AWS_SESSION_TOKEN"), regiao, host, "/", corpo,
+                       dt.datetime.now(dt.timezone.utc), {"content-type": "application/x-amz-json-1.1", "x-amz-target": "AmazonSSM.GetParameter"},
+                       servico="ssm")
+        con = _conexao_viva(host)
+        con.sock.settimeout(TEMPO_CONEXAO_S)
+        con.request("POST", "/", body=corpo, headers={**cab, "content-length": str(len(corpo))})
+        resposta = con.getresponse()
+        dados = resposta.read()
+        if resposta.getheader("connection", "").lower() == "close":
+            con.close()
+        return str(json.loads(dados)["Parameter"]["Value"]) if resposta.status == 200 else None
+    except Exception:  # noqa: BLE001 - a conexão quebrada sai da reserva, e nada da resposta (que pode ter o segredo) vira mensagem
+        antiga = _conexoes.pop(host, None)
+        if antiga is not None:
+            antiga.close()
+        return None
+
+
 def ler_parametro(nome: str, *, decifrar: bool = False, ssm: Any = None) -> str:
-    """O valor de um parâmetro do Parameter Store. Levanta NuvemErro sem o valor na mensagem."""
+    """O valor de um parâmetro do Parameter Store. Levanta NuvemErro sem o valor na mensagem. Dentro de uma Lambda e sem `ssm`, a leitura vai
+    direto (_ler_parametro_leve), e o boto3 só entra se ela falhar."""
+    if ssm is None:
+        valor = _ler_parametro_leve(nome, decifrar)
+        if valor is not None:
+            return valor
     try:
         api = ssm if ssm is not None else cliente("ssm")
         resposta = api.get_parameter(Name=nome, WithDecryption=decifrar)

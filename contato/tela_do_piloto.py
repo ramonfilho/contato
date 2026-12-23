@@ -59,7 +59,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode
 
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
@@ -147,6 +147,10 @@ class Fonte:
             self._cascatas.clear()
         else:
             self._cascatas.pop(usuario_id, None)
+
+    def no_ar(self) -> None:
+        """Levanta FonteIndisponivel quando a função do banco ou o banco não respondem."""
+        self._chamar("ping", {})
 
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
@@ -471,6 +475,9 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
 
     if rota.startswith("/static/"):
         return _estatico(rota[len("/static/"):], "v" in _consulta(evento)) if metodo == "GET" else _resposta(405, "")
+    if rota == "/no-ar" and metodo == "GET":    # a página que espera o sistema voltar pergunta aqui
+        fonte.no_ar()
+        return _resposta(200, "ok", extra={"content-type": "text/plain; charset=utf-8"})
     if rota == "/entrar":
         if metodo == "GET":
             return _resposta(200, visual.pagina_de_entrada(base), extra={"cache-control": "public, max-age=300"})  # sem dado de ninguém: o navegador reaproveita
@@ -547,7 +554,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:
         todos = plano.itens(cascata["secretarias"])
-    except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra o aviso com "Tentar de novo" e nada do erro vaza
+    except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra que está abrindo, volta sozinha, e nada do erro vaza
         print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
         p = parametros_do_painel(consulta, cascata)
         return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
@@ -590,7 +597,7 @@ def _cascata(fonte: Fonte, usuario_id: int, segredo: str, sessao: str | None) ->
 
 
 def _envio_recusado(base: str, cascata: dict | None) -> dict:
-    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão. Abra a página de novo e envie outra vez.",
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão, e nada foi gravado.",
                                                 base, cascata))
 
 
@@ -952,6 +959,26 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
     return segunda
 
 
+VOLTA_DO_ENVIO = {"/pedido": "/processos", "/entrar": "/entrar", "/sair": "/entrar"}    # os outros envios voltam para a própria página
+
+
+def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
+    """(o endereço que a página abre quando o sistema voltar, o que ela pergunta enquanto espera, se o que caiu era um envio). A leitura volta
+    para o mesmo endereço. O envio nunca é refeito: ele leva à página que mostra o que ficou gravado. A página de entrada abre sem banco, e
+    por isso quem estava entrando ou saindo pergunta por /no-ar."""
+    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
+    rota = "/" + re.sub(r"[^!-~]", "", str(evento.get("rawPath") or "/")).removeprefix(base).strip("/")
+    if metodo == "GET":
+        consulta = re.sub(r"[^!-~]", "", str(evento.get("rawQueryString") or ""))      # vai a um cabeçalho: só caractere visível
+        return f"{base}{rota}{'?' + consulta if consulta else ''}", None, False
+    destino = VOLTA_DO_ENVIO.get(rota, rota)
+    if rota == "/compras-parecidas":
+        campos = _formulario(evento)
+        guardados = {k: campos[k] for k in ("processo", "tipo", "forma") if re.fullmatch(r"[a-z0-9_]{1,40}", campos.get(k, ""))}
+        destino += "?" + urlencode(guardados) if guardados else ""
+    return base + destino, f"{base}/no-ar" if destino == "/entrar" else None, rota not in ("/entrar", "/sair")
+
+
 def handler(evento: object, contexto: object = None) -> dict:
     if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
         return {"toque": "ok"}
@@ -966,7 +993,9 @@ def handler(evento: object, contexto: object = None) -> dict:
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")
     if len(segredo) < 32 or not funcao:
         print("[tela-do-piloto] configuracao incompleta", file=sys.stderr, flush=True)
-        return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        # sem configuração nem o tela.js abre, então quem recarrega a página é o cabeçalho
+        destino = _para_onde_volta(evento if isinstance(evento, dict) else {}, base)[0]
+        return _resposta(503, visual.pagina_que_volta(base, destino, fora=True), extra={"refresh": f"10;url={destino}"})
     # O endereço da função abre sem login da AWS. Quem não vem pelo site (sem o cabeçalho combinado) leva 403 antes de qualquer outra coisa.
     if not repasse_confere(evento if isinstance(evento, dict) else {}, os.environ.get(VARIAVEL_REPASSE, "")):
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
@@ -975,4 +1004,4 @@ def handler(evento: object, contexto: object = None) -> dict:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
-        return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        return _resposta(502, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))
