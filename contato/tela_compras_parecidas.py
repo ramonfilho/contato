@@ -12,10 +12,11 @@ Como se prova: tests/test_compras_para_escolher.py.
 Entrada: o processo, o documento da vez e o texto do pedido, que a pessoa pode trocar.
 O que acontece:
 1- O banco dá as 20 candidatas de Contagem, já sem as formas que não servem (Decisão 188). O modelo barato responde 3 vezes ao mesmo tempo
-   qual é a mesma compra, ou "nenhuma", e vale a maioria (Decisão 182). A escolhida vem primeiro e já selecionada, e as 2
-   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma", sem maioria ou com o modelo fora do ar,
+   qual compra a mesma coisa, qual é só parecida, ou "nenhuma" (Decisão 191), e vale a maioria (Decisão 182). A só parecida vem primeiro, sem
+   vir selecionada, com o aviso de que não há uma igual e de que as mais próximas estão abaixo (Decisão 179). A escolhida vem primeiro e já selecionada, e as 2
+   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma" ou com o modelo fora do ar,
    nenhuma vem selecionada.
-2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem, diz que está procurando em outros órgãos e faz
+2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem. Com "nenhuma" ou só parecida, ela diz que está procurando em outros órgãos e faz
    essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
    também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Ao mostrar os cartões de fora, a página
    manda baixar o texto das 3, para o redator não esperar a escolha (Decisão 149, forma A).
@@ -76,7 +77,8 @@ def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[
 def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]],
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, e `julgar` é o juiz da base de leitura.
-    Saída: {"compras", "sugerida", "modelo_disse": escolheu, nenhuma ou falhou (fora do ar ou sem maioria), "medida"}."""
+    Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "medida"}. A parecida vem
+    primeiro nas "compras", e só a mesma coisa vem em "sugerida"."""
     from contato import juiz_da_base_de_leitura as juiz
     inicio = time.perf_counter()
     pronto, medida = vetor(objeto)
@@ -91,13 +93,13 @@ def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: 
         try:
             decisao = julgar(objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto_para_o_juiz"]}
                                       for n, c in enumerate(candidatas, 1)])
-            disse = "escolheu" if decisao["escolha"] else "nenhuma"
+            disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
         except juiz.ErroDoJuiz as erro:
             disse = "falhou"
             decisao = {"erro": str(erro)[:200]}
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
-    return {"compras": as_tres(candidatas, decisao.get("escolha")), "sugerida": decisao.get("escolha"), "modelo_disse": disse,
+    return {"compras": as_tres(candidatas, decisao.get("escolha") or decisao.get("parecida")), "sugerida": decisao.get("escolha"), "modelo_disse": disse,
             "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
                        "ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
@@ -224,10 +226,10 @@ class _Pagina:
         if self.falta_na_escolhida:
             topo = _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
                           f'Escolha outra só para esse documento. A escolhida continua valendo para os outros: {_objeto(self.p["estado"]["escolha"])[:160]}')
-        if lista["modelo_disse"] == "nenhuma":
+        if lista["modelo_disse"] in ("parecida", "nenhuma"):
             fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""
             perto = f'<section aria-labelledby="h-perto"><h2 id="h-perto" class="h-mini">As mais próximas em Contagem</h2>{cartoes}</section>' if cartoes else ""
-            aviso = (_aviso("Não encontramos uma compra igual em Contagem.", "As mais próximas estão abaixo.") if perto
+            aviso = (_aviso("Não encontramos uma compra igual em Contagem.", "As mais próximas estão abaixo.") if lista["modelo_disse"] == "parecida"
                      else _aviso("Não encontramos compras parecidas em Contagem."))
             return topo + aviso + fora + perto
         if lista["modelo_disse"] == "falhou":

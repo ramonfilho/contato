@@ -368,7 +368,7 @@ def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, proc
 def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con, compras, site, processo):
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
-    assert "Não encontramos uma compra igual em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
+    assert "Não encontramos compras parecidas em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
     assert "As mais próximas em Contagem" in corpo and _marcada(corpo) == [] and site.pedidos == []   # a página não espera a busca de fora
     r = site.enviar(corpo, acao="de_fora", pedaco="1")
     assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
@@ -383,16 +383,16 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert (linha["origem"], linha["vale_para"], linha["orgao"]) == ("outro_orgao", "compra", "MUNICIPIO DE ITUIUTABA")
 
 
-def test_o_aviso_de_nenhuma_so_diz_que_nao_ha_parecida_quando_a_lista_vem_vazia(compras, site, processo, monkeypatch):
-    """Decisão 179: com compras abaixo, o aviso diz que não há uma igual e aponta para elas. Sem nenhuma abaixo, ele diz que não há parecidas."""
+def test_o_aviso_das_mais_proximas_so_sai_com_compra_parecida(compras, site, processo, monkeypatch):
+    """Decisões 179 e 191: "parecida" traz o aviso que aponta para as de baixo, com ela na frente e nenhuma selecionada. "Nenhuma" não traz."""
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "parecida": compras["leite"], "custo_usd": 0.0002})
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
     aviso = " ".join(re.sub(r"<[^>]+>", " ", corpo).split())
     assert "Não encontramos uma compra igual em Contagem. As mais próximas estão abaixo." in aviso
-    assert len(_mostradas(corpo)) > 0 and "Não encontramos compras parecidas em Contagem" not in corpo
-    monkeypatch.setattr(pagina, "as_tres", lambda candidatas, escolha: [])
+    assert _mostradas(corpo)[0] == compras["leite"] and _marcada(corpo) == [] and "Não encontramos compras parecidas em Contagem" not in corpo
+    site.juiz(None)
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
-    assert _mostradas(corpo) == [] and "Não encontramos compras parecidas em Contagem." in corpo
-    assert "uma compra igual" not in corpo and "estão abaixo" not in corpo
+    assert "Não encontramos compras parecidas em Contagem." in corpo and "uma compra igual" not in corpo and "estão abaixo" not in corpo
 
 
 def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):
@@ -485,11 +485,15 @@ def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, 
     monkeypatch.setattr(tela, "julgar_candidatas", JUIZ_DE_VERDADE)
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x/chave")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
-    respostas = [None, compras["leite"], compras["leite"]]
-    monkeypatch.setattr(juiz, "julgar", lambda *a: {"escolha": respostas.pop(0), "custo_usd": 0.0002})
+    respostas = [("nenhuma", None), ("igual", compras["leite"]), ("igual", compras["leite"])]
+
+    def julgar(*a, com_parecida):
+        qual, chave = respostas.pop(0)
+        return {"modelo": "m", "veredito": qual, "escolha": chave, "parecida": None, "custo_usd": 0.0002}
+    monkeypatch.setattr(juiz, "julgar", julgar)
     r = site.fonte.tres_compras(usuarios["saude"], TR, "café")
     assert r["modelo_disse"] == "escolheu" and r["compras"][0]["chave_compra"] == compras["leite"] and respostas == []
-    assert r["medida"]["custo_usd"] == 0.0006 and r["medida"]["votos"].count(compras["leite"]) == 2   # a que disse nenhuma pode chegar depois
+    assert r["medida"]["custo_usd"] == 0.0006 and r["medida"]["votos"].count("igual " + compras["leite"]) == 2   # a que disse nenhuma pode chegar depois
 
 
 def test_a_lista_mexida_de_outra_sessao_ou_sem_token_nao_grava(con, compras, site, processo):
