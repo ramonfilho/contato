@@ -13,6 +13,13 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 import publica  # noqa: E402
 
 COMMIT = "9270a1c" + "0" * 33
+
+
+@pytest.fixture(autouse=True)
+def _vez_da_contagem_do_teste(tmp_path, monkeypatch):
+    monkeypatch.setattr(publica, "VEZ_DA_CONTAGEM", tmp_path / "vez" / "contagem.vez")
+
+
 LINK = "https://github.com/ramonfilho/contato/actions/runs/48266727504"
 FIM_DA_PUBLICACAO = "2026-12-09T09:05:10Z"
 T0 = publica.ms_de(FIM_DA_PUBLICACAO)
@@ -114,7 +121,7 @@ class Mundo:
     def __init__(self, pr_estado="OPEN", rascunho=False, sessao=True, ci=0, rodadas=None, texto_do_log=None,
                  registro=None, estados=None, sessoes=None, arquivos=None, publicando=None, relogios=None,
                  leitores=None, arvore=None, laco="ENABLED", corpo="Item do checklist: nenhum", quadro=None,
-                 checklists=None):
+                 checklists=None, contagens=None):
         fundida = pr_estado == "MERGED"
         self.pr = {"state": pr_estado, "isDraft": rascunho, "mergeCommit": {"oid": COMMIT} if fundida else None,
                    "url": "https://github.com/ramonfilho/contato/pull/60", "title": "PR de teste",
@@ -138,6 +145,7 @@ class Mundo:
         self.arvore = arvore  # None: o teste não espera nenhum comando do git
         self.laco = laco  # o estado do relógio do leitor: "ENABLED", "DISABLED", ou "erro" (a leitura falha)
         self.chamadas, self.relogio, self.saida = [], 0.0, []
+        self.contagens = list(contagens if contagens is not None else [[]])  # o registro da função da migração
 
     @staticmethod
     def _proxima(lista):
@@ -190,6 +198,8 @@ class Mundo:
         if args[:2] == ["aws", "lambda"]:
             resposta = {"ok": True, "op": "estado", "resultado": {**self._proxima(self.estados), "usuario": "dono"}}
             return Resposta(json.dumps(resposta) + json.dumps({"StatusCode": 200, "ExecutedVersion": "$LATEST"}))
+        if args[:2] == ["aws", "logs"] and publica.GRUPO_DA_MIGRACAO in args:
+            return Resposta(json.dumps(self._proxima(self.contagens)))
         if args[:2] == ["aws", "logs"]:
             return Resposta(json.dumps(self._proxima(self.registro)))
         if args[:2] == ["git", "-C"] and self.arvore is not None:
