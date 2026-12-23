@@ -8,7 +8,9 @@ Fonte: o portal Contas Públicas da prefeitura, relatório "Pagamento de despesa
 atualiza todo dia e que o robô lê uma vez por dia. O portal é um formulário Livewire (o mesmo que uma pessoa preenche): o robô abre a página,
 preenche ano, datas e grupo de unidade gestora, pesquisa e pede "Exportar para CSV", com 3 s entre pedidos e a identificação honesta
 `carga-mapa/1.0`. O robots.txt do portal não proíbe nada. Se o portal recusar (403, 429, captcha, página de desafio), a leitura para na
-hora e não tenta outro caminho. O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
+hora e não tenta outro caminho. Se ele não responder (erro 5xx, tempo esgotado ou conexão caída), o mês é pedido de novo até
+TENTATIVAS vezes, com ESPERAS_S de pausa, e o mês que não veio não impede a leitura do seguinte (23/12/2026: das 05:00 de 19 a 23/12
+cada rodada parou no primeiro mês que falhou, sem dizer o motivo). O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
 Entrada: o mês (ano e mês), o grupo de unidade gestora (GRUPO_UG, o do Poder Executivo mais a Câmara: 1, "MUNICIPIO") e, na ligação, o banco do piloto.
 O que acontece:
 1- ler_mes baixa o CSV do mês e devolve uma linha por pagamento (credor, número da NAP, tipo, data, valor líquido).
@@ -74,6 +76,10 @@ class PagamentosInvalidos(ValueError):
 
 class PortalRecusou(RuntimeError):
     """O portal respondeu com recusa, desafio ou erro. A leitura para na hora e não tenta outro caminho."""
+
+
+class PortalForaDoAr(PortalRecusou):
+    """O portal não respondeu ou respondeu 5xx: não é recusa, e pedir de novo mais tarde é permitido."""
 
 
 def sem_acento(texto: str) -> str:
@@ -167,9 +173,10 @@ class Portal:
         try:
             return self._opener.open(pedido, timeout=TEMPO_DO_PEDIDO_S).read()
         except urllib.error.HTTPError as erro:
-            raise PortalRecusou(f"o portal respondeu {erro.code} a {pedido.full_url.rsplit('/', 1)[-1]}") from None
+            falha = PortalForaDoAr if erro.code >= 500 else PortalRecusou
+            raise falha(f"o portal respondeu {erro.code} a {pedido.full_url.rsplit('/', 1)[-1]}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as erro:
-            raise PortalRecusou(f"o portal nao respondeu ({type(erro).__name__})") from None
+            raise PortalForaDoAr(f"o portal nao respondeu ({type(erro).__name__})") from None
 
     def _post(self, csrf: str, componente: dict) -> dict:
         corpo = json.dumps({"_token": csrf, "components": [componente]}).encode()
@@ -226,21 +233,41 @@ def meses_desde(ano: int, mes: int, hoje: dt.date) -> list[tuple[int, int]]:
     return [(n // 12, n % 12 + 1) for n in range(inicio, fim + 1)]
 
 
+TENTATIVAS = 3
+ESPERAS_S = (60.0, 180.0)  # a pausa antes da segunda e da terceira tentativa do mesmo mês
 MARGEM_DO_MES_S = 60  # um mês leva uns 15 s com as três pausas. Sem esta folga no prazo da função, a rodada para e diz o que faltou
+
+
+def _ler_mes_com_repeticao(portal: Portal, ano: int, mes: int, prazo: Any) -> str:
+    """O CSV do mês. Só a falta de resposta do portal é tentada de novo. A recusa sobe na primeira vez."""
+    for tentativa in range(1, TENTATIVAS + 1):
+        try:
+            return portal.ler_mes(ano, mes)
+        except PortalForaDoAr as erro:
+            espera = ESPERAS_S[tentativa - 1] if tentativa < TENTATIVAS else 0.0
+            if tentativa == TENTATIVAS or (prazo is not None and not prazo.cabe(espera + MARGEM_DO_MES_S)):
+                raise PortalForaDoAr(f"{erro}, em {tentativa} tentativa(s)") from None
+            portal.dormir(espera)
+    raise AssertionError("inalcancavel")
 
 
 def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.date, meses: Sequence[tuple[int, int]] | None = None, *,
                  prazo: Any = None) -> dict:
-    """A rodada diária: lê os meses, grava o que é de órgão público e pede a ligação. Recusa do portal para tudo e volta com o motivo."""
+    """A rodada diária: lê os meses, grava o que é de órgão público e pede a ligação. Recusa do portal para tudo. O mês em que o
+    portal não respondeu fica em `pendentes`, com o motivo, e a leitura segue para o mês seguinte."""
     r: dict[str, Any] = {"meses": [], "credores_publicos": 0, "linhas_lidas": 0, "recusa": None}
+    pendentes: list[str] = []
     for ano, mes in (meses or meses_da_rodada(hoje)):
         if prazo is not None and not prazo.cabe(MARGEM_DO_MES_S):
-            r["recusa"] = f"{ano}-{mes:02d}: o prazo da funcao acabou, a proxima rodada continua daqui (passe desde={ano}-{mes:02d})"
+            pendentes.append(f"{ano}-{mes:02d}: o prazo da funcao acabou, a proxima rodada continua daqui (passe desde={ano}-{mes:02d})")
             break
         try:
-            texto = portal.ler_mes(ano, mes)
+            texto = _ler_mes_com_repeticao(portal, ano, mes, prazo)
+        except PortalForaDoAr as erro:
+            pendentes.append(f"{ano}-{mes:02d}: {erro}")
+            continue
         except PortalRecusou as erro:
-            r["recusa"] = f"{ano}-{mes:02d}: {erro}"
+            pendentes.append(f"{ano}-{mes:02d}: {erro}, e os meses seguintes nao foram pedidos")
             break
         linhas = ler_csv(texto) if texto else []
         agregados = agregar(linhas, ano, mes)
@@ -250,8 +277,9 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
         r["linhas_lidas"] += len(linhas)
         r["credores_publicos"] += len(agregados)
     r["ligacao"] = pedir("pagamentos_do_municipio.ligar", {"dia": hoje.isoformat()})
-    r["completo"] = r["recusa"] is None
-    r["pendentes"] = [] if r["completo"] else [r["recusa"]]
+    r["recusa"] = " | ".join(pendentes) or None
+    r["completo"] = not pendentes
+    r["pendentes"] = pendentes
     return r
 
 

@@ -65,6 +65,10 @@ CONJUNTOS: dict[str, dict[str, Any]] = {
                    "cancelada, absorvido_por_fonte, absorvido_por_chave, copiado_em, atualizado_em",
         "de": "contrato_do_cliente", "chave": [("fonte", "text"), ("chave_origem", "text")],
     },
+    "pagamentos_a_credor": {  # 23/12/2026: compara mês a mês o que o banco guardou com o portal da prefeitura
+        "colunas": "ano, mes, credor, pagamentos, valor_centavos, naps, lido_em",
+        "de": "pagamento_a_credor", "chave": [("ano", "integer"), ("mes", "integer"), ("credor", "text")],
+    },
 }
 
 
@@ -117,7 +121,7 @@ def pagina(con: db.Conexao, conjunto: str, depois_de: Any = None, limite: Any = 
     if marca is not None:
         condicoes.append("(" + ", ".join(c for c, _ in chave) + ") > (" + ", ".join(f"%s::{t}" for _, t in chave) + ")")
         params += marca
-    if orgao is not None and conjunto != "documentos" and conjunto != "leituras_de_documentos" and conjunto != "citacoes":
+    if orgao is not None and conjunto not in ("documentos", "leituras_de_documentos", "citacoes", "pagamentos_a_credor"):
         condicoes.append(f"{prefixo}cnpj_orgao = %s")
         params.append(orgao)
     onde = (" WHERE " + " AND ".join(condicoes)) if condicoes else ""
