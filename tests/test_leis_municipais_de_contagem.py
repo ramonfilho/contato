@@ -57,7 +57,7 @@ def test_as_5_leis_estao_na_semente_com_a_contagem_de_artigos_e_a_esfera_municip
     assert Counter((r["norma"], r["numero"], r["ano"]) for r in leis) == LEIS and len(leis) == 197
     assert {r.get("esfera") for r in leis} == {"municipal"}
     # os registros de antes não ganham esfera e vêm primeiro, na mesma ordem: a lei federal e os decretos
-    assert len(registros) == 1175 and all("esfera" not in r for r in registros[:978]) and registros[978:] == leis
+    assert len(registros) == 1209 and all("esfera" not in r for r in registros[:1012]) and registros[1012:] == leis
 
 
 def test_o_corte_da_semente_bate_com_o_arquivo_e_a_lei_cortada_e_trecho_do_original():

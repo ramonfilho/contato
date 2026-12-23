@@ -149,7 +149,8 @@ resource "aws_iam_role" "github" {
 # ---------- as permissões do papel ----------
 # A regra das três políticas: o papel lê o que o terraform plan precisa ler, escreve só no que uma publicação muda
 # (recurso com o nome carga-mapa-*), e não apaga nada, fora a revisão antiga da definição de tarefa, a trava do
-# estado e, desde 21/12/2026, o relógio carga-mapa-* que a trava libera quando o apagamento está declarado. Rede (grupo de segurança), configuração de bucket e de repositório de imagem ficam só de leitura: mudança
+# estado, desde 21/12/2026, o relógio carga-mapa-* que a trava libera quando o apagamento está declarado,
+# e, desde 23/12/2026, a função do teste de São Paulo, que o próprio teste cria (regra TesteDeSaoPaulo). Rede (grupo de segurança), configuração de bucket e de repositório de imagem ficam só de leitura: mudança
 # nelas falha no apply com acesso negado, até um administrador ampliar esta pasta.
 
 locals {
@@ -408,6 +409,14 @@ locals {
           "arn:aws:iam::${local.conta}:role/${var.prefixo}-compras-leitura-imagem",
         ]
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+      },
+      # O teste à mão do diário do TCE-MG a partir de São Paulo (23/12/2026, .github/workflows/teste-sao-paulo.yml). Só esta função, que
+      # nasce e é apagada na mesma rodada. É a única função que este papel apaga. O papel que ela recebe passa pela regra
+      # EntregaOsPapeisAosServicos, e o teto da publicação aceita carga-mapa-* em sa-east-1 desde a PR 288.
+      {
+        Sid      = "TesteDeSaoPaulo", Effect = "Allow",
+        Action   = ["lambda:CreateFunction", "lambda:GetFunction", "lambda:InvokeFunction", "lambda:DeleteFunction"],
+        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-teste-diario-tce-mg"
       },
     ]
 
