@@ -316,7 +316,7 @@ def test_a_semente_de_verdade_tem_a_base_dos_decretos_e_as_leituras():
     base = an.SEMENTE_DOS_DECRETOS
     assert (base / "modelos_contagem" / "lei" / "l14133.htm").exists()
     decretos = sorted(p.name for p in (base / na.PASTA_DOS_DECRETOS).glob("decreto_*"))
-    assert len(decretos) == 47 and all(n.endswith(".md") for n in decretos)   # todos em texto, e por isso todos relidos (Decisão 105)
+    assert len(decretos) == 58 and all(n.endswith(".md") for n in decretos)   # todos em texto, e por isso todos relidos (Decisão 105)
     assert (base / na.PASTA_DOS_DECRETOS / na.ARQUIVO_DOS_REGISTROS).exists()
     assert not (base / na.PASTA_DOS_DECRETOS / na.ARQUIVO_DA_ULTIMA_VARREDURA).exists()   # a primeira noite varre
     assert len((an.SEMENTE_DAS_DECISOES / an.LEITURAS_DO_TCE_MG).read_text(encoding="utf-8").splitlines()) == 365

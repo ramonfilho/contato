@@ -74,7 +74,7 @@ def test_as_6_normas_estao_na_semente_com_a_contagem_do_corte_e_a_esfera_federal
     registros = _registros()
     federais = [r for r in registros if r.get("esfera") == "federal"]
     assert Counter((r["norma"], r["numero"], r["ano"]) for r in federais) == FEDERAIS and len(federais) == 462
-    assert registros[1175:] == federais and len(registros) == 1637   # as de antes ficam iguais e na mesma ordem
+    assert registros[1209:] == federais and len(registros) == 1671   # as de antes ficam iguais e na mesma ordem
     assert {p.name for p in normas_corte.arquivos_federais(SEMENTE)} == {f"{t}_{n}_{a}.md" for t, n, a in normas_da_camara.PAGINAS}
 
 
