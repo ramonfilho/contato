@@ -16,8 +16,8 @@ São três operações:
 edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos"
 quando for registro de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "prova" (opcional, verdadeiro devolve
 também as 10 primeiras)}.
-1- Uma busca só devolve as compras parecidas em ordem, só com o registro que tem o documento pedido: a compra, ou o contrato quando o
-   documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
+1- Uma busca só devolve as compras parecidas em ordem, só com o registro que tem o documento pedido: a compra (também a que a captação só
+   conhece pelo contrato, com a chave da compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
    que a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a
    resposta diz isso em regra_da_forma. Ficam as 10 primeiras.
 2- O juiz escolhe a primeira das 3 entre as 10, ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
@@ -182,10 +182,11 @@ def _indice_do_arquivo() -> Any:
 
 def busca_no_arquivo(objeto: str, registro: str = COMPRA, *, indice: Callable[[], Any] = _indice_do_arquivo) -> list[dict[str, Any]]:
     """A mesma busca lida do arquivo que o programa das 06:00 monta (contato/indice_de_fora.py), dentro desta função e sem banco. Ela só vê o que
-    estava no banco da captação quando o arquivo foi montado."""
+    estava no banco da captação quando o arquivo foi montado. No pedido de compra entra também a que só aparece pelo contrato. O edital mora na
+    compra, e por isso a chave que sai é a dela. A forma sai desconhecida, porque a linha do contrato não a traz, e a regra da forma não a tira."""
     from contato import compra_parecida_na_captacao, indice_de_fora
     try:
-        r = indice_de_fora.buscar(indice(), objeto=objeto, limite=LIMITE_POR_GRUPO, registro=registro)
+        r = indice_de_fora.buscar(indice(), objeto=objeto, limite=LIMITE_POR_GRUPO, registro=registro, compra_pelo_contrato=registro == COMPRA)
     except compra_parecida_na_captacao.EntradaInvalida as erro:
         raise BuscaFalhou(str(erro)[:300]) from None
     except indice_de_fora.IndiceAusente as erro:
