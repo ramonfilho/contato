@@ -403,5 +403,6 @@ def test_o_pedido_espera_pouco_para_a_tela_nao_morrer_com_o_modelo_frio(monkeypa
     monkeypatch.setattr(nuvem, "invocar", invocar)
     vs.calcular(["cafe"])
     vs.calcular(["cafe"], tipo=vs.TIPO_COMPRA)
+    vs.calcular(["cafe", "acucar"])      # o lote da prova à mão não tem servidor esperando
     limite_da_tela = int(re.search(r"timeout\s*= (\d+)", (TF / "compras_tela.tf").read_text(encoding="utf-8")).group(1))
-    assert esperas[0] * 2 < limite_da_tela < esperas[1]
+    assert esperas[0] == 1 and limite_da_tela < esperas[1] == esperas[2]
