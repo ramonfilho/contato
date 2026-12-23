@@ -44,6 +44,13 @@ def _dia(texto: str | None) -> str:
     return f"{t[8:10]}/{t[5:7]}/{t[0:4]}" if len(t) == 10 and t[4] == "-" and t[7] == "-" else (texto or "")
 
 
+def _atualizado(texto: str | None) -> str:
+    """A linha com o dia e a hora da última cópia boa dos contratos. Sem a marca no banco, a página não diz nada."""
+    if not texto or len(texto) < 16:
+        return ""
+    return f'<p class="sub">Última atualização dos contratos: {visual._e(_dia(texto))}, às {visual._e(texto[11:16])}.</p>\n'
+
+
 def _reais(valor) -> str:
     return visual.reais(Decimal(str(valor))) if valor is not None else "sem valor"
 
@@ -125,6 +132,7 @@ def pagina(*, base: str, cascata: dict, p: dict, dados: dict) -> str:
         area = f'<ul class="resultados">{lista}</ul>{_paginacao(dados, p, base)}'
     corpo = (f'<div class="titulo-pagina"><h1>Fornecedores</h1></div>\n'
              f'<p class="sub">As empresas que já venderam para a prefeitura, com os contratos de cada uma.</p>\n'
+             f'{_atualizado(dados.get("atualizado_em"))}'
              f'{resumos}\n{fora}{filtros}\n<section class="area-tabela" aria-labelledby="h-f"><div class="barra-tabela">'
              f'<h2 id="h-f">Empresas ({visual.numero_br(dados["total"])})</h2></div>{area}</section>')
     return visual.pagina_com_casca("Fornecedores", corpo, base=base, cascata=cascata, ativo=ROTA,

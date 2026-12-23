@@ -32,7 +32,7 @@ def ao_piloto_de(piloto, gravar=None):
             return {"orgaos_novos": 0}
         if op == "compras_do_cliente.gravar":
             return {"novas": 0, "mudadas": 0, "iguais": 0, "de_fora_mudadas": 0}
-        if op == "copia.conferir":  # a conferência de verdade, no banco do piloto de teste (item 0.1.19)
+        if op in ("copia.conferir", "contratos_do_cliente.marcar_copia"):  # as duas de verdade, no banco do piloto de teste
             return compras_banco.executar(piloto, op, argumentos)
         if gravar:
             gravar()
@@ -435,10 +435,39 @@ def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_pil
         pedidos.append(op)
         return ao_piloto_de(piloto)(op, argumentos)
     resultado = compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
-    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "copia.conferir", "orgaos_do_cliente.classificar"]
+    assert pedidos == ["orgaos_do_cliente.listar", "contratos_do_cliente.gravar", "copia.conferir", "contratos_do_cliente.marcar_copia",
+                       "orgaos_do_cliente.classificar"]
+    assert resultado["ultima_copia"] == compras_contratos.ultima_copia(piloto)
     assert resultado["contratos_novos"] == 1 and resultado["compras"]["compras_lidas"] == 0
     assert resultado["conferencia"]["contratos"] == {"enviadas": 1, "no_piloto": 1, "faltam": [], "total_que_falta": 0}
     assert total(piloto, "contrato_do_cliente") == 1
+
+
+def test_so_a_copia_gravada_e_conferida_muda_a_data_da_ultima_copia_boa(captacao, piloto, monkeypatch):
+    contrato(captacao, A, "1")
+    rodar = lambda ao_piloto: compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))  # noqa: E731
+    normal = ao_piloto_de(piloto)
+    assert compras_contratos.ultima_copia(piloto) is None
+    monkeypatch.setattr(db, "agora_iso", lambda *a, **k: "2026-12-21T23:52:00-03:00")
+    rodar(normal)
+    assert compras_contratos.ultima_copia(piloto) == "2026-12-21T23:52:00-03:00"
+
+    def sem_gravar(op, argumentos):
+        if op == "contratos_do_cliente.gravar":
+            raise compras_contratos.CopiaFalhou("o banco recusou")
+        return normal(op, argumentos)
+
+    def conferencia_com_falta(op, argumentos):
+        if op == "copia.conferir" and "contratos" in argumentos:
+            return {"contratos": {"enviadas": 1, "no_piloto": 0, "faltam": [[A, "1"]], "total_que_falta": 1}}
+        return normal(op, argumentos)
+    monkeypatch.setattr(db, "agora_iso", lambda *a, **k: "2026-12-22T23:52:00-03:00")
+    for quebrada in (sem_gravar, conferencia_com_falta):
+        with pytest.raises(compras_contratos.CopiaFalhou, match="contratos: "):
+            rodar(quebrada)
+        assert compras_contratos.ultima_copia(piloto) == "2026-12-21T23:52:00-03:00"
+    assert rodar(normal)["contratos_novos"] == 0   # a noite sem contrato novo também renova a data
+    assert compras_contratos.ultima_copia(piloto) == "2026-12-22T23:52:00-03:00"
 
 
 def test_a_rotina_compara_antes_de_ler_e_a_ligacao_entra_na_mesma_noite(captacao, piloto):
