@@ -10,15 +10,15 @@ import psycopg
 import pytest
 
 from contato import db, exigencias_das_decisoes as gerador, exigencias_da_compra as lista
-from contato.frases_das_decisoes import CLASSE_DOCUMENTO, SANADAS, SANADAS_SAEM
+from contato.frases_das_decisoes import CLASSE_DOCUMENTO
 from contato.lambdas import compras_banco
 
 DECISOES = gerador.ler_decisoes()
 EXIGENCIAS = lista.carregar_decisoes()
-POR_TRIBUNAL = {"TCE-MG": 117 - 2 * SANADAS_SAEM, "TCU": 41}
+POR_TRIBUNAL = {"TCE-MG": 117, "TCU": 41}
 POR_CAUSA = {
-    "julgamento_habilitacao_desclassificacao": 25, "contrato_alteracao_execucao": 18 - SANADAS_SAEM, "planejamento_termo_de_referencia": 17,
-    "restricao_de_competitividade_generica": 12 - SANADAS_SAEM, "qualificacao_tecnica": 12, "registro_de_precos_inadequado": 11,
+    "julgamento_habilitacao_desclassificacao": 25, "contrato_alteracao_execucao": 18, "planejamento_termo_de_referencia": 17,
+    "restricao_de_competitividade_generica": 12, "qualificacao_tecnica": 12, "registro_de_precos_inadequado": 11,
     "pesquisa_de_precos_e_orcamento": 11, "contratacao_direta_sem_requisito": 10, "documentos_de_habilitacao": 6,
     "parcelamento_do_objeto": 7, "publicidade_e_prazos": 6, "direcionamento_ou_fraude": 6, "marca_amostra_exigencia": 5,
     "pagamento_ordem_cronologica": 4, "modalidade_ou_criterio_de_julgamento": 4, "qualificacao_economica": 2,
@@ -63,7 +63,7 @@ def test_as_decisoes_que_sairam_ficam_registradas_com_o_motivo_e_nao_viram_exige
 
 def test_a_lista_segue_o_texto_da_decisao_como_na_decisao_165():
     """23/12/2026: saem os 3 pontos que o tribunal julgou improcedentes, ficam os 4 que ele confirmou, e 6 mudam de documento.
-    Os 2 de defeito sanado ficam até a Decisão 168, e SANADAS_SAEM os tira."""
+    Os 2 de defeito corrigido pela prefeitura ficam (Decisão 168)."""
     da_releitura = [f for f in FORA if f["motivo"].startswith("releitura:")]
     assert {f["numero"] for f in da_releitura} == {"Denúncia 1156671", "Denúncia 1157142", "Acórdão 1153/2024 Plenário"}
     assert all(f["detalhe"].strip() for f in da_releitura)
@@ -73,8 +73,7 @@ def test_a_lista_segue_o_texto_da_decisao_como_na_decisao_165():
     assert {n: documento[n] for n in (1160275, 1161109, 1167029, 1101701, 1119850, 1120000)} == {
         1160275: "edital", 1161109: "termo_de_referencia", 1167029: "termo_de_referencia", 1101701: "termo_de_referencia",
         1119850: "contrato", 1120000: "pesquisa_de_precos"}
-    assert [k[1] for k in SANADAS] == ["Denúncia 1144902", "Representação 1199776"]
-    assert {1144902, 1199776}.isdisjoint(documento) if SANADAS_SAEM else {1144902, 1199776} <= set(documento)
+    assert (documento[1144902], documento[1199776]) == ("edital", "processo")
     # a classe da entrada só escolhe o documento: ela pode diferir da que o banco guarda na decisão, e não vai para a lista
     assert not [e for e in EXIGENCIAS if "causa_id" in e]
 

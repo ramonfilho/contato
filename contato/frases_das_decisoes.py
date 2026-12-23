@@ -228,11 +228,3 @@ DOCUMENTO_DA_DECISAO = {
     ('TCU', 'Acórdão 3332/2024 Segunda Câmara', 'INFORMATIVO-LC-13745-2'): 'contrato',
     ('TCU', 'Acórdão 6389/2025 Segunda Câmara', 'INFORMATIVO-LC-16065-2'): 'processo',
 }
-
-# As duas em que o defeito existiu e a prefeitura o corrigiu antes do julgamento. Elas ficam na lista até o Ramon responder a Decisão 168.
-# Se ele mandar tirar: trocar SANADAS_SAEM para True e rodar python -m contato.exigencias_das_decisoes. O motivo de cada saída está aqui.
-SANADAS_SAEM = False
-SANADAS = {
-    ('TCE-MG', 'Denúncia 1144902', '27593-43f72cc8'): 'A prefeitura retificou o edital, e o tribunal deu a irregularidade por sanada e julgou a denúncia improcedente.',
-    ('TCE-MG', 'Representação 1199776', '28756-9d9c2455'): 'A prefeitura descontou depois o ISSQN não retido, e o tribunal arquivou o processo com recomendação.',
-}
