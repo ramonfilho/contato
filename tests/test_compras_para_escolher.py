@@ -22,7 +22,7 @@ from tests.test_tela_do_piloto import SEGREDO, consultar, entrar, tratar
 CHAVE = "senha-de-teste-0001"
 ETP, TR, EDITAL = "estudo_tecnico", "termo_de_referencia", "edital"
 DE_FORA = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [
-    {"chave_compra": f"20669834000100-1-00004{n}/2026", "objeto": f"Aquisição de café de fora {n}", "orgao": "MUNICIPIO DE ITUIUTABA", "municipio": "Ituiutaba",
+    {"chave": f"20669834000100-1-00004{n}/2026", "objeto": f"Aquisição de café de fora {n}", "orgao": "MUNICIPIO DE ITUIUTABA", "municipio": "Ituiutaba",
      "uf": "MG", "forma": "pregao_eletronico_registro_de_precos", "escolhida_pelo_juiz": n == 1} for n in (1, 2, 3)]}}
 
 
@@ -84,7 +84,7 @@ def site(con, usuarios, monkeypatch):
             raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
 
     class Site:
-        fonte, pedidos, resposta = tela.Fonte(chamar), [], DE_FORA
+        fonte, pedidos, resposta, adiantados = tela.Fonte(chamar), [], DE_FORA, []
 
         def juiz(self, escolha):
             monkeypatch.setattr(tela, "julgar_candidatas", _juiz(escolha))
@@ -98,6 +98,7 @@ def site(con, usuarios, monkeypatch):
                     raise self.resposta
                 return self.resposta
             monkeypatch.setattr(nuvem, "invocar", invocar)
+            monkeypatch.setattr(nuvem, "disparar", lambda funcao, evento: self.adiantados.append((funcao, evento)))
 
         def entrar(self, quem="saude"):
             self.sessao = entrar(self.fonte, f"{quem}@teste.invalid", CHAVE)[1]
@@ -168,6 +169,43 @@ def test_a_republicacao_da_mesma_compra_soma_os_documentos_das_linhas(con, usuar
     assert c["linhas_da_mesma_compra"] == [a, b] and c["documentos"] == {EDITAL: 2, TR: 2} and c["comeco"].startswith("COMEÇO termo_de_referencia 2")
 
 
+def _republicada(con, chave, numero="59", processo="189", **mais):
+    campos = {"numero_da_compra": numero, "processo": processo, "registro_preco": 1, **mais}
+    con.execute(f"UPDATE compra_publicada_do_orgao SET {', '.join(k + ' = %s' for k in campos)} WHERE chave_origem = %s", (*campos.values(), chave))
+
+
+def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documento(con, site, usuarios, processo):
+    objeto = "Registro de preços para aquisição de café torrado e moído"
+    a, b = _compra(con, 1, objeto, tipos=(EDITAL,)), _compra(con, 2, objeto.replace("para aquisição", "paraaquisição") + ".", tipos=(ETP, TR), valor=2.0)
+    _republicada(con, a)
+    _republicada(con, b, processo="189/2025", ano_da_compra=2025)
+    outras = {_compra(con, n, f"Café para a escola número {n}") for n in (3, 4, 5)}
+    for tipo, aberta in ((EDITAL, a), (TR, b), (ETP, b)):
+        lista = escolher.candidatas(con, usuarios["saude"], tipo=tipo, objeto="café torrado")["candidatas"]
+        [c] = [c for c in lista if c["publicacoes"] > 1]
+        assert c["chave_compra"] == aberta and set(c["linhas_da_mesma_compra"]) == {a, b} and set(c["documentos"]) == {ETP, TR, EDITAL}
+        assert c["comeco"].startswith(f"COMEÇO {tipo}") and len(lista) == 4
+    site.juiz(b)
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert len(_mostradas(corpo)) == 3 and _marcada(corpo) == [b] and a not in _mostradas(corpo) and len(outras.intersection(_mostradas(corpo))) == 2
+    assert corpo.count("Esta compra tem 2 publicações no portal.") == 1 and "R$ 2,00 (estimado)" in corpo
+    assert site.enviar(corpo, acao="escolher", escolha=b)["statusCode"] == 303
+    for tipo, de_onde in ((TR, b), (EDITAL, a)):   # o redator acha cada documento na publicação que o tem
+        assert {p["chave_compra"] for p in escolher.modelo(con, usuarios["saude"], processo, tipo=tipo)["partes"]} == {de_onde}
+
+
+def test_a_compra_que_e_so_parecida_nao_conta_como_repetida():
+    base = {"cnpj_orgao": "1", "processo": "189", "numero_da_compra": "59", "modalidade_nome": "Pregão - Eletrônico", "registro_preco": 1,
+            "objeto": "[Portal de Compras Públicas] - Aquisição de seringa hipodérmica 1 ml para insulina, com agulha, para a rede do município, lote 1"}
+    igual = lambda **m: escolher.mesma_compra(base, {**base, **m})  # noqa: E731
+    assert igual(processo="0189/2025", numero_da_compra="059-Republicação") and igual(objeto=base["objeto"][31:].upper().replace("HIPODÉRMICA 1", "HIPODERMICA1"))
+    assert not escolher.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
+    for troca in ({"cnpj_orgao": "2"}, {"processo": "190"}, {"numero_da_compra": "60"}, {"modalidade_nome": "Dispensa"}, {"registro_preco": 0},
+                  {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": base["objeto"].replace("insulina", "vacinação")}, {"objeto": None}):
+        assert not igual(**troca), troca
+    assert not escolher.mesma_compra({**base, "processo": None}, {**base, "processo": None})
+
+
 # ---------- as três regras da escolha ----------
 
 def _gravar(con, usuario, processo, tipo, chave=None, **mais):
@@ -207,11 +245,12 @@ def test_no_edital_a_escolhida_de_outra_forma_conta_como_sem_o_documento(con, co
     assert escolher.modelo(con, u, processo, tipo=TR, forma="licitacao")["situacao"] == "escolhida"
 
 
-def test_a_de_outro_orgao_responde_so_pelo_edital(con, usuarios, processo):
+def test_a_de_outro_orgao_responde_por_todos_os_documentos(con, usuarios, processo):
     u, chave = usuarios["saude"], "20669834000100-1-000045/2026"
     escolher.escolher(con, u, processo, tipo=ETP, origem="outro_orgao", chave_compra=chave, mostradas=[chave], texto_buscado="café", objeto="x", orgao="y")
-    assert escolher.modelo(con, u, processo, tipo=EDITAL)["tem_o_documento"] is True
-    assert escolher.modelo(con, u, processo, tipo=TR)["motivo"] == "falta_o_documento"
+    for tipo in escolher.TIPOS:
+        r = escolher.modelo(con, u, processo, tipo=tipo)
+        assert (r["situacao"], r["tem_o_documento"], r["escolha"]["chave_compra"], r["partes"]) == ("escolhida", True, chave, [])
 
 
 def test_entrada_errada_e_processo_de_outra_secretaria_sao_recusados(con, compras, usuarios, processo):
@@ -282,8 +321,9 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert "Não encontramos compras parecidas em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
     assert "As mais próximas em Contagem" in corpo and _marcada(corpo) == [] and site.pedidos == []   # a página não espera a busca de fora
     r = site.enviar(corpo, acao="de_fora", pedaco="1")
-    assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café"})]
+    assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
     pedaco = r["body"]
+    assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": _mostradas(pedaco), "documento": EDITAL})]
     assert pedaco.startswith('<section id="de-fora"') and len(_mostradas(pedaco)) == 3 and _marcada(pedaco) == [_mostradas(pedaco)[0]]
     assert "MUNICIPIO DE ITUIUTABA - Ituiutaba - MG" in pedaco and "Pregão eletrônico, registro de preços" in pedaco
     assert "https://pncp.gov.br/app/editais/20669834000100/2026/41" in pedaco
@@ -293,13 +333,43 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert (linha["origem"], linha["vale_para"], linha["orgao"]) == ("outro_orgao", "compra", "MUNICIPIO DE ITUIUTABA")
 
 
+def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):
+    """Decisão 147: as 3 primeiras da busca aparecem com o aviso, e nenhuma vem selecionada."""
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    recusadas = [{**c, "escolhida_pelo_juiz": False} for c in DE_FORA["resultado"]["compras"]]
+    site.resposta = {"ok": True, "resultado": {"situacao": "nenhuma", "compras": [], "recusadas_pelo_juiz": recusadas}}
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert "Também não encontramos compras parecidas em outros órgãos." in pedaco and "são só as mais próximas" in pedaco
+    assert _mostradas(pedaco) == [c["chave"] for c in recusadas] and _marcada(pedaco) == [] and len(site.adiantados) == 1
+    assert site.enviar(pedaco, acao="escolher", escolha=recusadas[1]["chave"])["statusCode"] == 303
+    linha = dict(con.execute("SELECT * FROM escolha_da_compra_parecida").fetchone())
+    assert (linha["chave_compra"], linha["sugerida"]) == (recusadas[1]["chave"], None)
+    site.resposta, site.adiantados[:] = {"ok": True, "resultado": {"situacao": "nenhuma", "compras": []}}, []   # a busca não trouxe nada
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert "Também não encontramos" in pedaco and _mostradas(pedaco) == [] and site.adiantados == []
+
+
+def test_a_busca_de_fora_leva_a_forma_e_o_adiantamento_que_falha_nao_derruba_a_pagina(compras, site, processo, monkeypatch):
+    site.ligar_a_busca_de_fora()
+
+    def falha(funcao, evento):
+        raise nuvem.NuvemErro("sem permissao")
+    monkeypatch.setattr(nuvem, "disparar", falha)
+    corpo = site.enviar(site.abrir(f"processo={processo}&tipo={EDITAL}")["body"], acao="buscar", texto="café", forma="licitacao")["body"]
+    r = site.enviar(corpo, acao="de_fora", pedaco="1")
+    assert r["statusCode"] == 200 and len(_mostradas(r["body"])) == 3 and site.pedidos[-1][1]["forma"] == "pregao_eletronico"
+    assert set(pagina.FORMA_PARA_A_BUSCA_DE_FORA) == set(formas_do_documento.GRUPOS)
+    assert all(formas_do_documento.serve(EDITAL, g, m) for g, m in pagina.FORMA_PARA_A_BUSCA_DE_FORA.items())
+
+
 @pytest.mark.parametrize("resposta", [nuvem.NuvemErro("tempo"), {"ok": False, "erro": "x"}, {"ok": True, "resultado": {"situacao": "busca_falhou", "compras": []}},
                                       {"ok": True, "resultado": {}}, {"ok": True, "resultado": {"situacao": "encontradas", "compras": [{}]}}])
 def test_a_busca_de_fora_que_falha_deixa_tentar_de_novo(compras, site, processo, resposta):
     site.ligar_a_busca_de_fora()
     site.resposta = resposta
     pedaco = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="de_fora", pedaco="1")["body"]
-    assert "não respondeu" in pedaco and 'id="de-fora"' in pedaco and 'data-de-fora="clique"' in pedaco
+    assert site.adiantados == [] and "não respondeu" in pedaco and 'id="de-fora"' in pedaco and 'data-de-fora="clique"' in pedaco
 
 
 def test_nenhuma_das_3_com_o_documento_oferece_a_busca_de_fora_so_para_ele(con, compras, site, processo):
