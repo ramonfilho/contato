@@ -15,21 +15,21 @@ from contato.lambdas import compras_banco
 
 DECISOES = gerador.ler_decisoes()
 EXIGENCIAS = lista.carregar_decisoes()
-POR_TRIBUNAL = {"TCE-MG": 130, "TCU": 47}
+POR_TRIBUNAL = {"TCE-MG": 130, "TCU": 46}
 POR_CAUSA = {
     "julgamento_habilitacao_desclassificacao": 28, "contrato_alteracao_execucao": 19, "planejamento_termo_de_referencia": 20,
     "restricao_de_competitividade_generica": 12, "qualificacao_tecnica": 14, "registro_de_precos_inadequado": 13,
     "pesquisa_de_precos_e_orcamento": 12, "contratacao_direta_sem_requisito": 10, "documentos_de_habilitacao": 6,
     "parcelamento_do_objeto": 9, "publicidade_e_prazos": 7, "direcionamento_ou_fraude": 6, "marca_amostra_exigencia": 5,
     "pagamento_ordem_cronologica": 4, "modalidade_ou_criterio_de_julgamento": 5, "qualificacao_economica": 2,
-    "restricao_geografica": 2, "fracionamento_de_despesa": 1, "plataforma_eletronica": 1, "tratamento_me_epp": 1,
+    "restricao_geografica": 1, "fracionamento_de_despesa": 1, "plataforma_eletronica": 1, "tratamento_me_epp": 1,
 }
 FORA = gerador.ler_decisoes(gerador.FORA)
 MOTIVOS_DA_SAIDA = {
     "vaga sem trecho melhor", "processual", "cópia", "errada sem conserto",
     "revisão: a ementa não traz o ponto", "revisão: ponto improcedente", "revisão: desfecho incerto na ementa",
     "revisão: a ementa não dá o conteúdo específico",
-    "releitura: ponto improcedente",
+    "releitura: ponto improcedente", "não se aplica à prefeitura",
 }
 SEPARADOR = " (...) "
 TERMOS_DE_MODALIDADE = ("pregão eletrônico", "pregão presencial", "tomada de preços", "registro de preço", "credenciamento",
@@ -78,7 +78,7 @@ def test_a_lista_segue_o_texto_da_decisao_como_na_decisao_165():
     assert not [e for e in EXIGENCIAS if "causa_id" in e]
 
 
-# As 19 que entraram em 23/12/2026 (Decisão 192 do Ramon), conferidas uma a uma no texto completo da decisão, e o documento de cada uma
+# As 18 que entraram em 23/12/2026 (Decisão 192 do Ramon), conferidas uma a uma no texto completo da decisão, e o documento de cada uma
 ENTRARAM_PELO_TEXTO_COMPLETO = {
     ("TCE-MG", "Denúncia 1092356"): "termo_de_referencia",
     ("TCE-MG", "Denúncia 1102212"): "ata_da_sessao",
@@ -94,7 +94,6 @@ ENTRARAM_PELO_TEXTO_COMPLETO = {
     ("TCE-MG", "Denúncia 1127995"): "edital",
     ("TCE-MG", "Denúncia 1157157"): "contrato",
     ("TCU", "Acórdão 1589/2024 Plenário"): "edital",
-    ("TCU", "Acórdão 1733/2025 Plenário"): "edital",
     ("TCU", "Acórdão 799/2026 Plenário"): "ata_da_sessao",
     ("TCU", "Acórdão 818/2025 Segunda Câmara"): "edital",
     ("TCU", "Acórdão 2009/2025 Plenário"): "ata_da_sessao",
@@ -102,7 +101,7 @@ ENTRARAM_PELO_TEXTO_COMPLETO = {
 }
 
 
-def test_as_19_conferidas_no_texto_completo_entram_com_a_prova_e_a_observacao_guardadas_na_entrada():
+def test_as_18_conferidas_no_texto_completo_entram_com_a_prova_e_a_observacao_guardadas_na_entrada():
     novas = {(d["tribunal"], d["numero"]): d for d in DECISOES if "trecho_do_texto_completo" in d}
     assert set(novas) == set(ENTRARAM_PELO_TEXTO_COMPLETO)
     assert all(d["trecho_do_texto_completo"].strip() and d["detalhe"].strip() for d in novas.values())
@@ -115,7 +114,10 @@ def test_as_19_conferidas_no_texto_completo_entram_com_a_prova_e_a_observacao_gu
 def test_as_que_nao_passaram_ficam_fora_da_lista():
     # 1107547: o tribunal só viu indício. 1112554: a classe descumprimento_de_determinacao é proibida na lista.
     # 1093/2026: o tribunal julgou regular o que o edital fazia, e a Decisão 165 deixa fora o ponto que o tribunal não confirmou.
-    assert {d["numero"] for d in DECISOES}.isdisjoint({"Representação 1107547", "Representação 1112554", "Acórdão 1093/2026 Plenário"})
+    # 1733/2025: só vale em licitação federal (Decisão 194), e está em decisoes_fora_da_lista.jsonl.
+    assert {d["numero"] for d in DECISOES}.isdisjoint({"Representação 1107547", "Representação 1112554", "Acórdão 1093/2026 Plenário",
+                                                       "Acórdão 1733/2025 Plenário"})
+    assert [f["numero"] for f in FORA if f["motivo"] == "não se aplica à prefeitura"] == ["Acórdão 1733/2025 Plenário"]
 
 
 def test_cada_passagem_do_trecho_do_tce_mg_e_copia_literal_da_ementa():

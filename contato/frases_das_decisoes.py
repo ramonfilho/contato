@@ -1,6 +1,6 @@
 """As escolhas feitas à mão para as exigências que vêm de decisões dos tribunais (item 0.1.5): documento de cada causa e frase de cada decisão.
 
-A frase diz só o que o trecho da decisão sustenta, e nas 19 de 23/12/2026 o que o texto completo dela sustenta (trecho_do_texto_completo, na entrada). Quando o trecho é só o título do apontamento ("INOBSERVÂNCIA."), a frase diz
+A frase diz só o que o trecho da decisão sustenta, e nas 18 de 23/12/2026 o que o texto completo dela sustenta (trecho_do_texto_completo, na entrada). Quando o trecho é só o título do apontamento ("INOBSERVÂNCIA."), a frase diz
 "evita o que o tribunal apontou", sem inventar o que faltou. quando_se_aplica e condicao usam o vocabulário da lista da lei e dos decretos:
 "sempre" só quando o erro vale para qualquer compra, e "modalidade", "objeto" ou "situacao" com a condição quando ele só existe em um tipo.
 Chave: (tribunal, numero, chave) da decisão no banco (tabela decisao_do_tribunal).
@@ -175,7 +175,6 @@ FRASES = {
     ('TCU', 'Acórdão 1564/2025 Plenário', 'INFORMATIVO-LC-15505-0'): ('Em registro de preços com cotação parcial, não desclassifica licitante que ofertou preço abaixo do menor preço por cotar quantitativo menor que o máximo do edital.', 'modalidade', 'licitação para registro de preços com cotação parcial'),
     ('TCU', 'Acórdão 1589/2024 Plenário', 'INFORMATIVO-LC-14025-1'): ('Pede atestado de que a empresa sabe administrar mão de obra, e não de que já fez um serviço idêntico, salvo com motivo técnico escrito.', 'objeto', 'serviço contínuo com funcionários dedicados só ao contrato'),
     ('TCU', 'Acórdão 1712/2025 Plenário', 'INFORMATIVO-LC-15585-1'): ('Só exige normas técnicas, declarações de qualidade, certificações, laudos e certificados de conformidade com a essencialidade comprovada.', 'sempre', None),
-    ('TCU', 'Acórdão 1733/2025 Plenário', 'INFORMATIVO-LC-15585-0'): ('Não usa a preferência por empresa do próprio estado para desempatar propostas quando quem licita é órgão ou entidade federal.', 'situacao', 'desempate de propostas em licitação feita por órgão ou entidade federal'),
     ('TCU', 'Acórdão 1753/2026 Plenário', 'INFORMATIVO-LC-16985-0'): ('Não adita contrato de supervisão, fiscalização ou gerenciamento de obra além do limite legal de 25%, nem quando o aumento vem de prorrogação, salvo desvantajosidade comprovada e justificada, e adota medidas tempestivas para nova contratação.', 'objeto', 'contrato de supervisão, fiscalização ou gerenciamento de obras e serviços de engenharia'),
     ('TCU', 'Acórdão 1784/2024 Plenário', 'INFORMATIVO-LC-14165-0'): ('Em terceirização, não desclassifica licitante por não incluir na planilha benefícios previstos em convenção coletiva e exclusivos de outros empregados.', 'objeto', 'serviços terceirizados'),
     ('TCU', 'Acórdão 1802/2026 Plenário', 'INFORMATIVO-LC-16985-1'): ('Não exige comprovação de cota de aprendizes como requisito de habilitação.', 'sempre', None),
