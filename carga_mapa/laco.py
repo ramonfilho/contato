@@ -179,12 +179,24 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
 
     inicio = int(cursor.get("pagina") or 1) if mesmo_dia else 1
     pagina = pega(inicio)
-    if pagina.total_paginas and inicio > pagina.total_paginas:  # a lista encolheu
-        inicio = pagina.total_paginas
+    ultima = pagina.total_paginas
+    if not pagina.itens and inicio > 1 and len(lidas) + 2 <= paginas_max and tem_tempo():
+        # O 204 não diz o tamanho da lista, e a página 1 diz. Em 23/12/2026 a lista de atualizações da dispensa de 22/12
+        # tinha encolhido de 105 para 86 páginas (a compra atualizada de novo passa para o dia novo), e o recuo página
+        # por página gastava o lote de 10 em páginas vazias a cada chamada, sem nunca chegar na 86.
+        ultima = pega(1).total_paginas
+    encolheu = bool(ultima) and inicio > ultima
+    if encolheu:
+        inicio = ultima
         pagina = pega(inicio)
-    while inicio > 1 and pode_mais() and precisa_recuar(pagina):
+    # Depois do salto para a última página, o recuo até o piso só para no fim do tempo: parar no teto de páginas
+    # pularia item que ainda não foi lido.
+    while inicio > 1 and precisa_recuar(pagina) and (tem_tempo() if encolheu else pode_mais()):
         inicio -= 1
         pagina = pega(inicio)
+    if encolheu and inicio > 1 and precisa_recuar(pagina):  # sem tempo de achar o piso: a chamada seguinte recomeça do cursor
+        return {"novos": [], "cursor": dict(cursor or {}), "fim": False, "paginas": len(lidas), "mais_nova": None,
+                "total": max(lida.total_registros for lida in lidas.values()), "erro": None}
 
     novos: list[dict] = []
     desta_rodada: set[tuple[str, str]] = set()
