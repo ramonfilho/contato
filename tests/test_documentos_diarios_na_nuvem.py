@@ -671,7 +671,11 @@ class Programas:
         return subprocess.CompletedProcess(comando, 0, saida, "")
 
     def leituras(self) -> int:
-        return sum(c[0] == "tesseract" for c in self.comandos)
+        """As da primeira leitura. A segunda, a dos números, é a única que informa a resolução."""
+        return sum(c[0] == "tesseract" and "--dpi" not in c for c in self.comandos)
+
+    def segundas_leituras(self) -> int:
+        return sum(c[0] == "tesseract" and "--dpi" in c for c in self.comandos)
 
 
 def nada():
