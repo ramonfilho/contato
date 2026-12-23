@@ -52,8 +52,15 @@ O que acontece, nesta ordem:
      não fecham nada. A falha do Trello não desfaz a publicação: a saída continua 0, diz que o item ficou aberto e
      mostra o comando que tenta de novo. A chave do Trello fica com o script do quadro, e este programa nunca a lê.
 
-Saída: 0 com tudo conferido, 1 com qualquer falha (com o link da rodada e o caminho para desligar a chave), e 2 quando
-nenhum perfil da AWS responde: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer.
+Saída: 0 com tudo conferido, 1 com qualquer falha (com o link da rodada e o caminho para desligar a chave), 2 quando
+nenhum perfil da AWS responde: a parte do GitHub foi feita e a conferência na nuvem ficou sem fazer, e 130 com Ctrl+C.
+
+O que a tela mostra fica gravado, desde 23/12/2026: cada rodada tem um arquivo em PASTA_DAS_RODADAS, com o número da PR, a
+data e a hora no nome, escrito linha por linha na hora e com a hora em cada linha. Pasta que não se grava vira um aviso, e
+a publicação segue. O arquivo passa por sem_credencial_no_arquivo, que tira senha, chave e token.
+Enquanto espera a CI, o porteiro, a contagem das tabelas (a dele ou a de outra publicação), a rodada de publicação, o log
+dela ou a rodada do leitor, o programa escreve o que está esperando e quanto falta, a cada AVISO_A_CADA_S segundos. O
+Ctrl+C escreve em uma frase o que continua na nuvem e o comando que retoma.
 
 Nenhum passo daqui usa o login do administrador (perfil ramon-admin, que vence em 12 horas). Em 11/12/2026 o padrão
 do --perfil era esse login, e a conferência da PR 76 parou nele. Tudo o que o programa lê na nuvem (a identidade, a
@@ -79,7 +86,9 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,7 +97,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import caminho_do_leitor as caminho  # noqa: E402
 import porteiro_leitores as porteiro  # noqa: E402
 
-CERTO, FALHOU, SEM_NUVEM = 0, 1, 2
+CERTO, FALHOU, SEM_NUVEM, INTERROMPIDO = 0, 1, 2, 130
 REPO = "ramonfilho/contato"
 WORKFLOW = "publica.yml"
 # O perfil da conferência. O tests/test_perfil_aws.py reprova o programa de scripts/ que volte a ter o login do
@@ -109,6 +118,12 @@ INTERVALO_DA_CONTAGEM_S = 15
 # O arquivo que dá a vez entre os publica.py deste Mac, de qualquer cópia do repositório. Ele guarda a hora da última
 # contagem chamada que ficou sem resposta.
 VEZ_DA_CONTAGEM = Path.home() / ".cache" / "contato" / "contagem_das_tabelas.vez"
+# Onde fica o arquivo de cada rodada do programa. É a pasta que as sessões leem para saber o que apareceu no terminal.
+PASTA_DAS_RODADAS = Path("/Users/ramonmoreira/Desktop/empregabilidade/estrategia/escritorio_2026-10/dados/publicacoes")
+# O programa nunca passa de 30 s calado enquanto espera. O aviso sai antes disso, para caber a demora da própria escrita.
+AVISO_A_CADA_S = 25
+# Quanto levou a última contagem e a última publicação, para o aviso dizer quanto falta de verdade, além do limite.
+DURACOES = Path.home() / ".cache" / "contato" / "duracoes_da_publicacao.json"
 # A espera pela rodada de publicação consulta o gh de 5 em 5 s. Com os 20 s do --intervalo, o programa demorava até
 # 20 s para ver que a publicação tinha terminado. O --intervalo continua valendo para a espera da rodada do leitor.
 INTERVALO_DA_PUBLICACAO_S = 5
@@ -173,6 +188,157 @@ class Falha(RuntimeError):
     """Um passo não passou. O texto é a frase que vai para o resumo."""
 
 
+class InterrompidaNaContagem(KeyboardInterrupt):
+    """Ctrl+C com a contagem das tabelas chamada: a função continua na nuvem depois que o programa para."""
+
+
+# ---------------------------------------------------------------- a tela, o arquivo da rodada e os avisos de espera
+
+# O que nunca vai para o arquivo da rodada. O link do GitHub fica, porque quem lê o arquivo precisa dele.
+_SEGREDOS = (
+    (re.compile(r"([a-z][a-z0-9+.-]*://)[^\s/@]+@", re.IGNORECASE), r"\1[oculto]@"),
+    (re.compile(r"\bpostgres(?:ql)?://\S+", re.IGNORECASE), "[oculto]"),
+    (re.compile(r"\b(bearer|basic)\s+[\w.~+/=-]{8,}", re.IGNORECASE), r"\1 [oculto]"),
+    (re.compile(r"""([\w-]*(?:password|passwd|pwd|senha|secret|token|api_?key|access_?key(?:_?id)?|\bkey)["']?\s*[:=]\s*)"""
+                r"""("[^"]*"|'[^']*'|[^\s&,}]+)""", re.IGNORECASE), r"\1[oculto]"),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{12,}|\bgh[pousr]_\w+|\bgithub_pat_\w+|\bsk-[\w-]{16,}|\beyJ[\w-]+\.[\w.-]+"),
+     "[oculto]"),
+    (re.compile(r"\b[0-9A-Za-z]{32,}\b"), "[oculto]"),
+)
+_NOME_DE_SEGREDO = re.compile(r"password|passwd|senha|secret|token|key", re.IGNORECASE)
+
+
+def sem_credencial_no_arquivo(texto):
+    """O texto sem senha, chave nem token: pela forma, e pelo valor das variáveis de ambiente que guardam segredo."""
+    texto = str(texto)
+    for nome, valor in os.environ.items():
+        if _NOME_DE_SEGREDO.search(nome) and len(valor) >= 8:
+            texto = texto.replace(valor, "[oculto]")
+    for padrao, troca in _SEGREDOS:
+        texto = padrao.sub(troca, texto)
+    return texto
+
+
+class Registro:
+    """Escreve na tela e, na mesma hora, no arquivo da rodada, com a hora em cada linha. Um problema com o arquivo vira um
+    aviso na tela e nunca para a publicação."""
+
+    def __init__(self, pr):
+        self._trava, self._arquivo, self.caminho = threading.RLock(), None, None
+        nome = f"pacote-{re.sub(r'[^0-9A-Za-z]+', '-', str(pr)).strip('-')}_{datetime.now():%Y-%m-%d_%H-%M-%S}"
+        try:
+            PASTA_DAS_RODADAS.mkdir(parents=True, exist_ok=True)
+            for n in range(1, 100):
+                caminho_do_arquivo = PASTA_DAS_RODADAS / f"{nome}{'' if n == 1 else f'-{n}'}.txt"
+                try:
+                    self._arquivo = caminho_do_arquivo.open("x", encoding="utf-8")
+                except FileExistsError:
+                    continue
+                self.caminho = caminho_do_arquivo
+                break
+        except OSError as e:
+            self._avisa_que_parou(e)
+
+    def _avisa_que_parou(self, erro):
+        self._arquivo = None
+        print(f"O arquivo desta rodada não pôde ser gravado em {PASTA_DAS_RODADAS} ({erro.strerror or type(erro).__name__}). A "
+              "publicação segue, e o que aparecer daqui em diante fica só na tela.", flush=True)
+
+    def so_no_arquivo(self, texto):
+        with self._trava:
+            if self._arquivo is None:
+                return
+            hora = datetime.now().strftime("%H:%M:%S")
+            try:
+                for linha in sem_credencial_no_arquivo(texto).splitlines() or [""]:
+                    self._arquivo.write(f"{hora} {linha}\n")
+                self._arquivo.flush()
+            except OSError as e:
+                self._avisa_que_parou(e)
+
+    def escreve(self, texto):
+        with self._trava:
+            print(texto, flush=True)
+            self.so_no_arquivo(texto)
+
+    def fecha(self):
+        with self._trava:
+            if self._arquivo is not None:
+                with contextlib.suppress(OSError):
+                    self._arquivo.close()
+                self._arquivo = None
+
+
+def por_extenso(segundos):
+    """90 vira '1 min 30 s'."""
+    minutos, resto = divmod(max(0, int(segundos)), 60)
+    return f"{resto} s" if not minutos else f"{minutos} min" + (f" {resto} s" if resto else "")
+
+
+def _duracoes():
+    try:
+        dados = json.loads(DURACOES.read_text(encoding="utf-8"))
+        return {k: float(v) for k, v in dados.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _guarda_duracao(nome, segundos):
+    with contextlib.suppress(OSError):
+        DURACOES.parent.mkdir(parents=True, exist_ok=True)
+        DURACOES.write_text(json.dumps({**_duracoes(), nome: round(segundos)}), encoding="utf-8")
+
+
+def frase_da_espera(o_que, esperou_s, limite_s, ultima_s=None):
+    frase = f"Esperando {o_que}, há {por_extenso(esperou_s)}."
+    no_maximo = f"no máximo {por_extenso(limite_s - esperou_s)} até o limite"
+    if ultima_s and ultima_s > esperou_s:
+        return (f"{frase} Da última vez levou {por_extenso(ultima_s)}, então falta mais ou menos "
+                f"{por_extenso(ultima_s - esperou_s)}, e {no_maximo}.")
+    if ultima_s:
+        return f"{frase} Da última vez levou {por_extenso(ultima_s)}, e agora está demorando mais. Falta {no_maximo}."
+    return f"{frase} Falta {no_maximo}."
+
+
+@contextlib.contextmanager
+def avisa_enquanto_espera(o_que, limite_s, escreve, duracao=None):
+    """Enquanto o bloco roda, escreve a cada AVISO_A_CADA_S o que está esperando e quanto falta. O aviso sai de outra linha
+    de execução, porque o bloco pode estar parado num comando que só responde no fim. Com o nome em `duracao`, o tempo do
+    bloco fica guardado e vira a estimativa da próxima vez, a não ser que o bloco marque vale = False no que recebe."""
+    comeco, acabou = time.monotonic(), threading.Event()
+    ultima = _duracoes().get(duracao) if duracao else None
+
+    def avisa():
+        while not acabou.wait(AVISO_A_CADA_S):
+            escreve(frase_da_espera(o_que, time.monotonic() - comeco, limite_s, ultima))
+
+    fio = threading.Thread(target=avisa, daemon=True)
+    fio.start()
+    medida = {"vale": True}
+    try:
+        yield medida
+    finally:
+        acabou.set()
+        fio.join()
+    levou = time.monotonic() - comeco
+    if duracao and medida["vale"] and levou >= 1:
+        _guarda_duracao(duracao, levou)
+
+
+def frase_da_interrupcao(pr, andamento, na_contagem, comando):
+    """O que o Ctrl+C deixou na nuvem e o comando que retoma, em uma frase."""
+    ficou = {
+        "comeco": f"este comando ainda não tinha pedido o merge da PR {pr} e não publicou nada",
+        "ci": f"os testes da PR {pr} continuam no GitHub, ela não entrou na linha principal e nada foi publicado",
+        "merge": f"o pedido de merge da PR {pr} já tinha saído, e se ele entrou a publicação está rodando no GitHub",
+        "publicacao": f"a PR {pr} já entrou na linha principal e a publicação dela continua rodando no GitHub",
+        "no_ar": f"o código da PR {pr} já está no ar e faltou só terminar a conferência",
+    }[andamento["fase"]]
+    if na_contagem:
+        ficou += (f", a contagem das tabelas, que só lê, continua na nuvem por até {por_extenso(LIMITE_DA_CONTAGEM_S)}")
+    return f"O programa parou com o Ctrl+C: {ficou}, e o mesmo comando retoma: {comando}"
+
+
 def roda_de_verdade(args):
     """Roda o comando. A chamada de uma função da nuvem sai uma vez só: por padrão o aws repete sozinho até 3 vezes quando
     a resposta demora, e a execução anterior continua rodando na nuvem."""
@@ -227,7 +393,8 @@ def le_pr(pr, repo, roda):
 def faz_o_merge(pr, repo, teto_ci, intervalo, roda, dorme, escreve, antes_do_merge=None):
     """CI verde pelo scripts/espera_ci.py e squash merge, os dois últimos passos do scripts/feature-finish.sh. O
     antes_do_merge roda entre a CI verde e o merge: é onde o porteiro espera, e a falha dele segura o merge."""
-    r = roda([sys.executable, ESPERA_CI, pr, "--repo", repo, "--workflow", "CI", "--teto", teto_ci])
+    with avisa_enquanto_espera(f"os testes da PR {pr} no GitHub", teto_ci, escreve):
+        r = roda([sys.executable, ESPERA_CI, pr, "--repo", repo, "--workflow", "CI", "--teto", teto_ci])
     for linha in (r.stdout or "").splitlines():
         escreve(linha)
     if r.returncode != 0:
@@ -513,18 +680,19 @@ def vez_da_contagem(dorme, relogio, escreve):
     VEZ_DA_CONTAGEM.parent.mkdir(parents=True, exist_ok=True)
     with VEZ_DA_CONTAGEM.open("a+", encoding="utf-8") as arquivo:
         comeco, avisou = relogio(), False
-        while True:
-            try:
-                fcntl.flock(arquivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if relogio() - comeco >= TETO_DA_VEZ_S:
-                    raise Falha(f"Outro publica.py deste Mac segura a contagem das tabelas há {TETO_DA_VEZ_S} s. Nenhuma "
-                                "contagem foi chamada.") from None
-                if not avisou:
-                    escreve("Outro publica.py deste Mac está contando as tabelas. O programa espera a vez.")
-                    avisou = True
-                dorme(INTERVALO_DA_CONTAGEM_S)
+        with avisa_enquanto_espera("a contagem de outro publica.py deste Mac terminar", TETO_DA_VEZ_S, escreve):
+            while True:
+                try:
+                    fcntl.flock(arquivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if relogio() - comeco >= TETO_DA_VEZ_S:
+                        raise Falha(f"Outro publica.py deste Mac segura a contagem das tabelas há {TETO_DA_VEZ_S} s. Nenhuma "
+                                    "contagem foi chamada.") from None
+                    if not avisou:
+                        escreve("Outro publica.py deste Mac está contando as tabelas. O programa espera a vez.")
+                        avisou = True
+                    dorme(INTERVALO_DA_CONTAGEM_S)
         yield arquivo
 
 
@@ -588,12 +756,20 @@ def le_estado(perfil, regiao, roda, dorme=time.sleep, relogio=time.time, escreve
     """A versão do banco e as linhas das tabelas da base de contratos, pela operação estado, que só lê. Há uma contagem por
     vez, chamada uma vez só, e o programa espera a resposta até o limite da função."""
     with vez_da_contagem(dorme, relogio, escreve) as arquivo:
-        espera_a_funcao(arquivo, perfil, regiao, roda, dorme, relogio, escreve)
+        with avisa_enquanto_espera("a contagem que já está rodando na nuvem terminar", TETO_DA_VEZ_S, escreve):
+            espera_a_funcao(arquivo, perfil, regiao, roda, dorme, relogio, escreve)
         _anota(arquivo, str(relogio()))
-        r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
-                  "--cli-binary-format", "raw-in-base64-out",
-                  "--cli-read-timeout", str(LIMITE_DA_CONTAGEM_S + FOLGA_DA_CONTAGEM_S),
-                  "--payload", json.dumps({"op": "estado"}), "/dev/stdout"])
+        escreve("O programa está contando as linhas das tabelas na nuvem.")
+        try:
+            with avisa_enquanto_espera("a contagem das tabelas na nuvem", LIMITE_DA_CONTAGEM_S + FOLGA_DA_CONTAGEM_S, escreve,
+                                       duracao="contagem") as medida:
+                r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
+                          "--cli-binary-format", "raw-in-base64-out",
+                          "--cli-read-timeout", str(LIMITE_DA_CONTAGEM_S + FOLGA_DA_CONTAGEM_S),
+                          "--payload", json.dumps({"op": "estado"}), "/dev/stdout"])
+                medida["vale"] = r.returncode == 0 and "errorMessage" not in (r.stdout or "")
+        except KeyboardInterrupt:
+            raise InterrompidaNaContagem from None
         if r.returncode == 0 or "TooManyRequestsException" in (r.stderr or ""):
             _anota(arquivo, "")   # a função respondeu, ou recusou sem começar
     erro_da_funcao = " ".join(str(d.get("errorMessage")) for d in documentos_json(r.stdout)
@@ -746,9 +922,7 @@ def compara_tabelas(antes, depois):
 # ---------------------------------------------------------------- o comando
 
 
-def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sleep, escreve=None, relogio=time.time):
-    """O programa inteiro. Devolve o código de saída. O agora mede intervalos, e o relogio são os segundos desde
-    1970, que o porteiro compara com a hora das linhas do registro dos leitores."""
+def le_opcoes(argv):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("pr")
     p.add_argument("--repo", default=REPO)
@@ -769,7 +943,42 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
     a = p.parse_args(argv)
     if a.teto_publicacao is None:
         a.teto_publicacao = teto_da_publicacao()
-    escreve = escreve or (lambda s: print(s, flush=True))
+    return a
+
+
+def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sleep, escreve=None, relogio=time.time):
+    """O programa inteiro. Devolve o código de saída. O agora mede intervalos, e o relogio são os segundos desde
+    1970, que o porteiro compara com a hora das linhas do registro dos leitores. Sem o escreve, o que sai na tela também
+    vai para o arquivo da rodada."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    a = le_opcoes(argv)
+    comando = shlex.join(["python3", str(Path(__file__).resolve()), *argv])
+    registro = Registro(a.pr) if escreve is None else None
+    if registro:
+        escreve = registro.escreve
+        registro.so_no_arquivo(f"Rodada de {datetime.now():%d/%m/%Y}, processo {os.getpid()}, comando: {comando}")
+        if registro.caminho:
+            escreve(f"O que aparecer aqui também fica gravado em {registro.caminho}")
+    andamento, saida = {"fase": "comeco"}, None
+    try:
+        saida = _publica(a, roda, agora, dorme, escreve, relogio, andamento)
+    except KeyboardInterrupt as e:
+        escreve(frase_da_interrupcao(a.pr, andamento, isinstance(e, InterrompidaNaContagem), comando))
+        saida = INTERROMPIDO
+    except Exception:
+        if registro:
+            registro.so_no_arquivo(traceback.format_exc())
+        raise
+    finally:
+        if registro:
+            registro.so_no_arquivo("O programa caiu com o erro acima." if saida is None
+                                   else f"O programa terminou com a saída {saida}.")
+            registro.fecha()
+    return saida
+
+
+def _publica(a, roda, agora, dorme, escreve, relogio, andamento):
+    """Os passos 0 a 7. O andamento guarda a fase, para o Ctrl+C dizer o que ficou na nuvem."""
     try:
         itens = le_itens_da_pr(a.pr, a.repo, roda)
         confere_os_itens(itens, roda, escreve)
@@ -807,9 +1016,15 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
             com_imagem = porteiro.muda_a_imagem_das_fontes(
                 [f.get("path") for f in pr.get("files") or [] if isinstance(f, dict)])
             antes_da_ci = agora()
+            andamento["fase"] = "ci"
 
             def antes_do_merge():
                 tempos["ci"] = agora() - antes_da_ci
+                andamento["fase"] = "comeco"
+                libera_o_merge()
+                andamento["fase"] = "merge"
+
+            def libera_o_merge():
                 if a.sem_porteiro:
                     escreve("O porteiro foi dispensado pelo --sem-porteiro: a janela entre as leituras do Portal fica "
                             "por conta de quem rodou o comando.")
@@ -822,8 +1037,10 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
                     escreve("A PR mexe em arquivo que entra na imagem das fontes. A publicação monta a imagem, e o "
                             f"porteiro conta o trecho da troca do código até {fim} s depois do merge.")
                 try:
-                    tempos["porteiro"] = porteiro.espera_caminho_livre(perfil, a.regiao, a.repo, fim, a.teto_porteiro,
-                                                                       roda, relogio, dorme, escreve)
+                    with avisa_enquanto_espera("o porteiro liberar o merge, entre as rodadas dos leitores do Portal",
+                                               a.teto_porteiro, escreve):
+                        tempos["porteiro"] = porteiro.espera_caminho_livre(perfil, a.regiao, a.repo, fim, a.teto_porteiro,
+                                                                           roda, relogio, dorme, escreve)
                 except porteiro.Travado as e:
                     raise Falha(str(e)) from e
 
@@ -834,15 +1051,22 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         if not commit:
             raise Falha(f"O GitHub não informou o commit da PR {a.pr} na linha principal.")
 
-        rodada = espera_publicacao(commit, a.repo, a.teto_publicacao, min(a.intervalo, INTERVALO_DA_PUBLICACAO_S),
-                                   roda, agora, dorme, escreve)
+        andamento["fase"] = "publicacao"
+        # Só a publicação esperada desde o merge vira a estimativa da próxima: a retomada pega a rodada no meio.
+        with avisa_enquanto_espera("a publicação no GitHub terminar", a.teto_publicacao, escreve,
+                                   duracao="publicacao" if fez_o_merge else None) as medida:
+            rodada = espera_publicacao(commit, a.repo, a.teto_publicacao, min(a.intervalo, INTERVALO_DA_PUBLICACAO_S),
+                                       roda, agora, dorme, escreve)
+            medida["vale"] = rodada.get("conclusion") == "success"
         link = rodada.get("url")
         if rodada.get("conclusion") != "success":
             raise Falha(f"A publicação do commit {commit[:7]} terminou em {rodada.get('conclusion')}.")
+        andamento["fase"] = "no_ar"
         if fez_o_merge:
             escreve(f"O código novo está no ar: do comando ao fim da publicação foram {agora() - comeco:.0f} s, dos "
                     f"quais {tempos['ci']:.0f} s de espera da CI e {tempos['porteiro']:.0f} s de espera do porteiro.")
-        plano = le_plano(rodada.get("databaseId"), a.repo, roda, dorme)
+        with avisa_enquanto_espera("o log da publicação ficar pronto no GitHub", TENTATIVAS_DO_LOG * ESPERA_DO_LOG_S, escreve):
+            plano = le_plano(rodada.get("databaseId"), a.repo, roda, dorme)
         if plano["sem_mudanca"]:
             escreve("O Terraform não achou nada para mudar.")
         else:
@@ -876,8 +1100,10 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
                         "pausado de propósito. A conferência da primeira rodada fica para a publicação que religa.")
         do_leitor, problemas = None, []
         if espera_o_leitor:
-            do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
-                                      roda, agora, dorme, escreve)
+            with avisa_enquanto_espera("a rodada do leitor do Portal, que começa a cada 15 minutos, terminar", a.teto_rodada,
+                                       escreve):
+                do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
+                                          roda, agora, dorme, escreve)
             problemas = confere_rodada(do_leitor)
         depois = le_estado(perfil, a.regiao, roda, dorme, relogio, escreve)
         frases, encolheram = compara_tabelas(antes, depois)

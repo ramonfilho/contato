@@ -163,10 +163,28 @@ def test_as_candidatas_trazem_o_cartao_a_secretaria_e_o_comeco_do_documento(con,
     por = {c["chave_compra"]: c for c in r["candidatas"]}
     cha, obra = por[compras["cha"]], por[compras["obra"]]
     assert cha["mesma_secretaria"] and not obra["mesma_secretaria"] and "Educação" in cha["secretaria"]
-    assert por[compras["cafe"]]["secretaria"] == "Unidade Única"      # nome que o cadastro não reconhece fica como o portal escreveu
+    assert por[compras["cafe"]]["secretaria"] == escolher.SECRETARIA_NAO_INFORMADA and por[compras["cafe"]]["unidade"] == "Unidade Única"
     assert cha["documentos"] == {TR: 2, EDITAL: 2} and cha["comeco"].startswith("COMEÇO termo_de_referencia 2")
     assert obra["documentos"] == {ETP: 2, EDITAL: 2} and obra["comeco"] is None
     assert len(cha["comeco"]) <= escolher.TAMANHO_DO_COMECO and cha["modalidade_nome"] == "Pregão - Eletrônico"
+
+
+@pytest.mark.parametrize("unidade, no_cartao", [
+    # os 8 nomes que o portal trouxe nos 96 cartões da prova de 23/12/2026: os dois primeiros (27 cartões) não dizem a secretaria
+    ("Unidade Única", None), ("Prefeitura Municipal de Contagem", None),
+    ("Secretaria Municipal de Saúde", "Secretaria Municipal de Saúde"), ("FUNDO MUNICIPAL DE SAúDE", "Secretaria Municipal de Saúde"),
+    ("SECRETARIA MUNICIPAL DE OBRAS E SERVIÇOS URBANOS", "Secretaria Municipal de Obras"),
+    ("SEC MUN DE OBRAS E SERVICOS URBANOS", "Secretaria Municipal de Obras"),
+    ("AUTARQUIA MUNICIPAL DE TRÂNSITO E TRANSPORTE DE CONTAGEM", "Transcon"),
+    ("AUTARQUIA MUNICIPAL DE PARQUES E PRAÇAS CONTAGEM - PARC", "Autarquia Municipal de Parques e Praças de Contagem"),
+    # outras grafias do mesmo vazio, e nomes que só começam parecido e dizem a unidade
+    (None, None), ("  ", None), ("UNIDADE UNICA", None), ("PREFEITURA MUNICIPAL DE CONTAGEM - MG", None), ("Município de Contagem", None),
+    ("Prefeitura Municipal de Contagem - Defesa Civil", "Prefeitura Municipal de Contagem - Defesa Civil"),
+    ("Unidade de Pronto Atendimento", "Unidade de Pronto Atendimento")])
+def test_o_cartao_diz_quando_o_portal_nao_informa_a_secretaria(con, usuarios, unidade, no_cartao):
+    _compra(con, 1, "Aquisição de café", unidade=unidade)
+    [c] = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café", secretaria="saude")["candidatas"]
+    assert c["secretaria"] == (no_cartao or "Secretaria não informada no portal")
 
 
 def test_a_republicacao_da_mesma_compra_soma_os_documentos_das_linhas(con, usuarios):
@@ -297,7 +315,7 @@ def test_a_pagina_mostra_as_3_com_a_do_modelo_selecionada_e_grava_a_escolha(con,
     corpo = r["body"]
     assert r["statusCode"] == 200 and len(_mostradas(corpo)) == 3 and _mostradas(corpo)[0] == compras["cafe"] and _marcada(corpo) == [compras["cafe"]]
     assert "[Portal" not in corpo and "Dispensa" in corpo and "Valor não informado" in corpo and "R$ 1.000,00 (estimado)" in corpo
-    assert "Unidade Única" in corpo and "Seguir sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
+    assert "Secretaria não informada no portal" in corpo and "Unidade Única" not in corpo and "Seguir sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
     assert "https://pncp.gov.br/app/editais/x" in corpo and "outros órgãos" not in corpo and "cp-forma" not in corpo
     r = site.enviar(corpo, acao="escolher", escolha=compras["cafe"], seguir_com=_mostradas(corpo)[1])   # o botão da compra aberta ganha da marcada
     assert r["statusCode"] == 303
