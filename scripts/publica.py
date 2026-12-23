@@ -45,6 +45,11 @@ O que acontece, nesta ordem:
      caminhos a PR tomou e por quê. Desde 21/12/2026, quando o relógio do leitor está DISABLED na hora da conferência
      (pausa de propósito para uma migração), o passo não espera uma rodada que não virá, e a saída diz isso. Falha ao
      ler o estado do relógio conta como ligado e espera como antes. O --espera-o-leitor continua obrigando a esperar.
+     Desde 23/12/2026 o programa chama essa rodada ele mesmo assim que a publicação termina, e confere a que ele chamou.
+     Ele só chama com espaço livre (motivo_para_nao_chamar): ele parado, a rodada cabendo antes da do
+     relógio, e o leitor lento dos contratos antigos parado até lá, porque a rodada a mais muda a hora que ele lê para
+     se afastar do leitor de 15 minutos (carga_mapa/vez.py). A chamada não prova o relógio, então ele lê antes se o relógio
+     segue ligado e chama a função certa, e a PR que mexe no relógio ou no papel dele espera a rodada do relógio. Sem espaço, ou com a chamada que falha, espera o relógio.
   6. Lê as contagens das tabelas de novo e mostra o antes e o depois. Este passo roda em toda publicação, com ou sem a
      espera do passo 5.
   7. Com tudo conferido, marca no quadro o item ou os itens da linha do passo 0, pelo script do quadro, e escreve o
@@ -75,6 +80,7 @@ Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil
       A descrição da PR precisa da linha "Item do checklist:" (passo 0).
 """
 import argparse
+import base64
 import contextlib
 import difflib
 import fcntl
@@ -107,6 +113,11 @@ FUNCAO_LEITOR = "carga-mapa-laco-pncp"
 FUNCAO_MIGRACAO = "carga-mapa-migracao"
 GRUPO_DO_LEITOR = f"/aws/lambda/{FUNCAO_LEITOR}"
 LIMITE_DA_RODADA_MS = 600_000
+# O único leitor do Portal que se afasta do leitor de 15 minutos. Os outros já rodam ao mesmo tempo que ele todo dia.
+LEITOR_LENTO = "carga-mapa-leitor-lento-contratos"
+FOLGA_ATE_O_RELOGIO_S = 60        # com menos que isso até a rodada do relógio, esperar por ela é mais curto e mais seguro
+FOLGA_DO_LEITOR_LENTO_S = 90      # a mesma FOLGA_S do carga_mapa/leitor_lento.py
+INTERVALO_DA_RODADA_CHAMADA_S = 5
 # A contagem das tabelas (operação estado). O limite é o timeout da função em carga_mapa/terraform/migracao.tf, e um
 # teste confere que os dois números são o mesmo.
 GRUPO_DA_MIGRACAO = f"/aws/lambda/{FUNCAO_MIGRACAO}"
@@ -336,6 +347,8 @@ def frase_da_interrupcao(pr, andamento, na_contagem, comando):
     }[andamento["fase"]]
     if na_contagem:
         ficou += (f", a contagem das tabelas, que só lê, continua na nuvem por até {por_extenso(LIMITE_DA_CONTAGEM_S)}")
+    if andamento.get("chamou_o_leitor"):
+        ficou += ", a rodada do leitor do Portal que ele chamou continua na nuvem por até 10 min"
     return f"O programa parou com o Ctrl+C: {ficou}, e o mesmo comando retoma: {comando}"
 
 
@@ -802,11 +815,12 @@ def le_eventos(desde_ms, perfil, regiao, roda):
     return [(int(ts), str(mensagem)) for ts, mensagem in dados]
 
 
-def acha_rodada(eventos, depois_ms):
-    """A primeira rodada do leitor que começou depois do instante dado, ou None quando nenhuma começou ainda."""
+def acha_rodada(eventos, depois_ms, pedido=None):
+    """A primeira rodada do leitor que começou depois do instante dado, ou None quando nenhuma começou ainda. Com o
+    pedido (o RequestId), só a rodada dele serve."""
     eventos = sorted(eventos, key=lambda e: e[0])
     comeco = next(((ts, m.group(1)) for ts, texto in eventos
-                   if ts >= depois_ms and (m := _START.match(texto.strip()))), None)
+                   if ts >= depois_ms and (m := _START.match(texto.strip())) and pedido in (None, m.group(1))), None)
     if comeco is None:
         return None
     ts0, pedido = comeco
@@ -844,12 +858,97 @@ def laco_pausado(perfil, regiao, roda):
         return False
 
 
-def espera_rodada(depois_ms, perfil, regiao, teto, intervalo, roda, agora, dorme, escreve):
+def motivo_para_nao_chamar(depois_ms, arquivos, perfil, regiao, roda, agora_s):
+    """Por que a rodada do leitor não pode ser chamada agora, ou None com o espaço livre. Quem prevê as rodadas é o
+    porteiro, com os relógios ligados e o registro de cada função.
+
+    Duas rodadas do leitor ao mesmo tempo não perdem compra (o cursor velho só faz ler de novo), mas dobram os pedidos ao
+    Portal, que responde 429 em rajada, e repetem o aviso de compra aberta. E a rodada a mais grava a hora dela na vez do
+    Portal: até a rodada seguinte do relógio, o leitor lento calcula errado quando se afastar. A recusa dobra a pausa dele,
+    que não cai sozinha."""
+    if acha_rodada(le_eventos(depois_ms, perfil, regiao, roda), depois_ms):
+        return "ela já começou depois da publicação"
+    if caminho.muda_o_relogio(arquivos):
+        return "a PR pode mudar o relógio dele ou a permissão do relógio, e só a rodada do relógio prova os dois"
+    relogios = [r for r in porteiro.relogios_ligados(perfil, regiao, roda)
+                if r["nome"] in (FUNCAO_LEITOR, LEITOR_LENTO)]
+    leitor = next((r for r in relogios if r["nome"] == FUNCAO_LEITOR), None)
+    if leitor is None:
+        return "o relógio dele não está ligado"
+    if leitor["funcao"] != FUNCAO_LEITOR:
+        raise Falha(f"O relógio {FUNCAO_LEITOR} está ligado, mas não chama a função do leitor (ele chama "
+                    f"{leitor['funcao'] or 'outra coisa'}). O leitor do Portal vai parar.")
+    observado = dict(zip((r["nome"] for r in relogios), porteiro._juntas(
+        lambda r: porteiro.le_rodadas(r["funcao"], agora_s - porteiro.olha_para_tras_s(r), perfil, regiao, roda), relogios)))
+    rodadas, maior = observado[FUNCAO_LEITOR]
+    if not rodadas or maior is None:
+        return "o registro dele não mostra nenhuma rodada recente"
+    dura = max(FOLGA_ATE_O_RELOGIO_S, maior * porteiro.FOLGA_DA_DURACAO)
+    periodo = porteiro.periodo_s(leitor["expressao"])
+    if not periodo:
+        return "o relógio dele não tem intervalo fixo"
+    proxima = porteiro.inicios_previstos(leitor["expressao"], leitor["fuso"], rodadas[-1]["inicio_s"], agora_s,
+                                         agora_s + periodo)[0]
+    for r in relogios:
+        ate = max(dura, proxima - agora_s + FOLGA_DO_LEITOR_LENTO_S) if r["nome"] == LEITOR_LENTO else dura
+        if porteiro.bloqueios([r], observado, agora_s, 0, ate):
+            return f"o relógio {r['nome']} tem uma rodada em andamento ou perto demais"
+    return None
+
+
+def chama_o_leitor(perfil, regiao, roda, escreve):
+    """Chama uma rodada do leitor e espera a resposta. Devolve o RequestId dela, ou None quando a chamada falhou ou não disse
+    qual foi. A rodada que terminou com erro também tem RequestId, e quem a reprova é a conferência."""
+    r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_LEITOR,
+              "--cli-binary-format", "raw-in-base64-out",
+              "--cli-read-timeout", str(LIMITE_DA_RODADA_MS // 1000 + FOLGA_DA_CONTAGEM_S),
+              "--log-type", "Tail", "--payload", "{}", "/dev/stdout"])
+    if r.returncode != 0:
+        escreve(f"A chamada do leitor {FUNCAO_LEITOR} falhou, e o programa espera a rodada do relógio, como antes: "
+                f"{sem_segredo(r.stderr)[:200] or 'sem mensagem'}")
+        return None
+    cauda = next((d["LogResult"] for d in documentos_json(r.stdout) if isinstance(d, dict) and d.get("LogResult")), "")
+    try:
+        linhas = base64.b64decode(cauda).decode("utf-8", "replace").splitlines()
+    except ValueError:
+        linhas = []
+    pedido = next((m.group(1) for linha in reversed(linhas) if (m := _REPORT.match(linha.strip()))), None)
+    if pedido is None:
+        escreve("A chamada do leitor respondeu sem dizer qual foi a rodada, e o programa confere a primeira rodada depois da "
+                "publicação, como antes.")
+    return pedido
+
+
+def rodada_para_conferir(depois_ms, arquivos, perfil, a, roda, agora, dorme, escreve, relogio, andamento):
+    """A rodada do leitor que a conferência lê: a que já começou depois da publicação, a que o programa chama, ou a do
+    relógio quando não dá para chamar."""
+    pedido, motivo = None, None
+    try:
+        motivo = motivo_para_nao_chamar(depois_ms, arquivos, perfil, a.regiao, roda, relogio())
+        if motivo is None:
+            escreve(f"O relógio do leitor segue ligado e chama a função {FUNCAO_LEITOR}.")
+            escreve(f"O programa chama agora uma rodada do leitor {FUNCAO_LEITOR}, em vez de esperar a do relógio.")
+            andamento["chamou_o_leitor"] = True
+            with avisa_enquanto_espera("a rodada do leitor do Portal que o programa chamou", LIMITE_DA_RODADA_MS // 1000, escreve):
+                pedido = chama_o_leitor(perfil, a.regiao, roda, escreve)
+            andamento["chamou_o_leitor"] = False
+    except porteiro.Travado as e:
+        motivo = str(e).rstrip(".")
+    if motivo:
+        escreve(f"O programa não chama a rodada do leitor e espera a do relógio, porque {motivo}.")
+    o_que = ("o registro da rodada que o programa chamou" if pedido
+             else "a rodada do leitor do Portal, que começa a cada 15 minutos, terminar")
+    with avisa_enquanto_espera(o_que, a.teto_rodada, escreve):
+        return espera_rodada(depois_ms, perfil, a.regiao, a.teto_rodada,
+                             INTERVALO_DA_RODADA_CHAMADA_S if pedido else a.intervalo, roda, agora, dorme, escreve, pedido)
+
+
+def espera_rodada(depois_ms, perfil, regiao, teto, intervalo, roda, agora, dorme, escreve, pedido=None):
     inicio = agora()
     avisou = False
     while True:
-        rodada = acha_rodada(le_eventos(depois_ms, perfil, regiao, roda), depois_ms)
-        if rodada and not avisou:
+        rodada = acha_rodada(le_eventos(depois_ms, perfil, regiao, roda), depois_ms, pedido)
+        if rodada and not avisou and not pedido:
             escreve("A primeira rodada do leitor depois da publicação começou, e o programa espera ela terminar.")
             avisou = True
         if rodada and rodada["terminou"]:
@@ -1100,10 +1199,8 @@ def _publica(a, roda, agora, dorme, escreve, relogio, andamento):
                         "pausado de propósito. A conferência da primeira rodada fica para a publicação que religa.")
         do_leitor, problemas = None, []
         if espera_o_leitor:
-            with avisa_enquanto_espera("a rodada do leitor do Portal, que começa a cada 15 minutos, terminar", a.teto_rodada,
-                                       escreve):
-                do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
-                                          roda, agora, dorme, escreve)
+            do_leitor = rodada_para_conferir(ms_de(rodada["updatedAt"]), pr.get("files"), perfil, a, roda, agora, dorme, escreve,
+                                             relogio, andamento)
             problemas = confere_rodada(do_leitor)
         depois = le_estado(perfil, a.regiao, roda, dorme, relogio, escreve)
         frases, encolheram = compara_tabelas(antes, depois)
