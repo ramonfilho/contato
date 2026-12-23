@@ -8,6 +8,7 @@ import base64
 import datetime as dt
 import html
 import json
+import re
 import urllib.error
 from pathlib import Path
 
@@ -23,12 +24,18 @@ HOJE = dt.date(2026, 12, 18)
 PMMG = "16695025000197"
 
 
+def csv_do(texto: str, mes: str) -> str:
+    """O CSV gravado, com a data da liberação no mês pedido, como o portal de verdade devolve."""
+    return re.sub(r'"(\d{2})/01/2025"(?=\r?$)', rf'"\g<1>/{mes}"', texto, flags=re.M)
+
+
 class Livewire:
     """O portal de mentira: abre a página, aceita 'pesquisar' e entrega o CSV em 'exportarCsv'. Guarda o que recebeu."""
 
     def __init__(self, csv_do_mes: str = CSV, recusa_na_pagina: int | None = None, desafio: bool = False) -> None:
         self.csv, self.recusa, self.desafio = csv_do_mes, recusa_na_pagina, desafio
         self.pedidos: list = []
+        self.mes = "01/2025"
         self.snapshot = json.dumps({"data": {"anoPagementoDespesa": None}, "memo": {"name": "pagamentos"}})
 
     def __call__(self, pedido) -> bytes:
@@ -46,10 +53,12 @@ class Livewire:
         chamada = componente["calls"][0]["method"]
         assert corpo["_token"] == "TOKEN" and pedido.get_header("User-agent") == pm.AGENTE
         if chamada == "pesquisar":
+            ano, mes, _ = componente["updates"]["dataInicialPagementoDespesa"].split("-")
+            self.mes = f"{mes}/{ano}"
             return json.dumps({"components": [{"snapshot": '{"depois":"pesquisar"}', "effects": {"html": "ok"}}]}).encode()
         assert componente["snapshot"] == '{"depois":"pesquisar"}'
         return json.dumps({"components": [{"snapshot": "{}", "effects": {"download": {
-            "content": base64.b64encode(self.csv.encode()).decode()}}}]}).encode()
+            "content": base64.b64encode(csv_do(self.csv, self.mes).encode()).decode()}}}]}).encode()
 
 
 def portal(**kw) -> tuple[pm.Portal, Livewire, list]:
@@ -77,7 +86,7 @@ def pedir(con):
 def test_o_csv_gravado_vira_pagamentos_e_so_o_credor_publico_fica():
     linhas = pm.ler_csv(CSV)
     assert linhas[0] == {"credor": "POLÍCIA MILITAR DE MINAS GERAIS", "nap": "44874", "tipo": "Restos a Pagar", "data": "20/12/2024",
-                         "centavos": 12244897}
+                         "liberacao": "15/01/2025", "centavos": 12244897}
     por_credor = {a["credor"]: a for a in pm.agregar(linhas, 2025, 1)}
     assert por_credor["POLÍCIA MILITAR DE MINAS GERAIS"]["pagamentos"] == 3
     assert por_credor["POLÍCIA MILITAR DE MINAS GERAIS"]["naps"].split(",")[0] == "44874"
@@ -289,7 +298,7 @@ class PortalQueCai:
         if self.quedas.get((ano, mes), 0) > 0:
             self.quedas[(ano, mes)] -= 1
             raise self.erro("o portal respondeu 504 a update")
-        return CSV
+        return csv_do(CSV, f"{mes:02d}/{ano}")
 
 
 def _rodar(p, pedir, prazo=SEM_LIMITE, **argumentos):
@@ -356,3 +365,16 @@ def test_o_que_o_banco_guardou_por_mes_sai_em_paginas_so_de_leitura(pedir):
             break
     assert len(linhas) == 10 and len({(l["ano"], l["mes"], l["credor"]) for l in linhas}) == 10
     assert [(l["mes"], l["pagamentos"], l["valor_centavos"]) for l in linhas if l["credor"] == "CAMARA MUNICIPAL DE CONTAGEM"] == [(11, 1, 753785013), (12, 1, 753785013)]
+
+
+def test_a_linha_que_o_portal_mistura_de_outro_mes_nao_entra_na_soma(pedir):
+    """Em 18/12/2026 o arquivo de agosto de 2025 trouxe a parcela da Câmara de agosto de 2026 (NAP 27468), e o banco somou uma a mais."""
+    cabecalho = CSV.splitlines()[0]
+    linha = '"CAMARA MUNICIPAL DE CONTAGEM","{}","4","Despesa Extraorçamentária","{}","01500000","{}","R${}","R$0,00","{}"'
+    csv = "\n".join([cabecalho, linha.format("26079", "05/08/2025", "05/08/2025", "7.537.850,13", "05/08/2025"),
+                     linha.format("27468", "16/08/2026", "16/08/2026", "8.448.679,37", "19/08/2026"),
+                     linha.format("30001", "20/08/2025", "20/08/2025", "1,00", ""), linha.format("30002", "20/09/2025", "20/09/2025", "2,00", "")])
+    r = pm.ler_e_gravar(portal(csv_do_mes=csv)[0], pedir, HOJE, meses=[(2025, 8)])
+    assert r["meses"][0]["de_outro_mes"] == 2 and r["meses"][0]["linhas"] == 2
+    guardado = pedir("leitura.pagina", {"conjunto": "pagamentos_a_credor"})["linhas"]
+    assert [(l["credor"], l["pagamentos"], l["valor_centavos"], l["naps"]) for l in guardado] == [("CAMARA MUNICIPAL DE CONTAGEM", 2, 753785113, "26079,30001")]
