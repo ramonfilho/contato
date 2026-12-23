@@ -173,8 +173,9 @@ def avisa_atraso(con: db.Conexao, eventos: Any, barramento: str, qual: fonte_fec
         return "ja_avisado"
     _publica(eventos, barramento, qual, visita, downloads, assunto="o Mac está há dias sem entrar no site.",
              motivo=motivo_do_atraso(visita, recusados), o_que_fazer=(
-                 "quando o motivo é o teste de robô do site, resolver o quadro na aba parada do Safari do Mac. Nos outros "
-                 "casos, deixar o Mac ligado com o Safari aberto e ler o log da tarefa, em ~/sistemas/venda/logs/."))
+                 "quando o motivo é o teste de robô do site, resolver o quadro na aba parada do Safari do Mac. Quando "
+                 "a caixa do teste abriu vazia, nada: o Mac abre o site de novo na primeira rodada do dia seguinte. Nos "
+                 "outros casos, deixar o Mac ligado com o Safari aberto e ler o log da tarefa, em ~/sistemas/venda/logs/."))
     with db.escrever(con):
         con.execute(_GUARDAR, (chave, ultima_visita))
     return "avisado"
