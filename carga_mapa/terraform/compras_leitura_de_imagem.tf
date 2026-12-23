@@ -66,9 +66,9 @@ variable "aviso_de_norma_de_fora" {
 }
 
 variable "diario_do_tce_mg_bloqueado_sem_alarme" {
-  description = "A recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do aviso, e a noite não sai com código 3 nem manda e-mail por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 em 22/12/2026, e a Decisão 113 do Ramon (\"Sim, pode testar SP.\") tirou o alarme dessa leitura até ela funcionar. As outras falhas continuam no aviso."
+  description = "A recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do aviso, e a noite não sai com código 3 nem manda e-mail por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 em 22/12/2026, e a Decisão 113 do Ramon (\"Sim, pode testar SP.\") tirou o alarme dessa leitura até ela funcionar. Desligada desde 23/12/2026, no pacote que passou o pedido por São Paulo (compras_diario_de_minas.tf): a recusa volta a avisar. As outras falhas continuam no aviso."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "leitor_da_noite_tempo_s" {
@@ -99,6 +99,13 @@ data "aws_iam_policy_document" "leitura_de_imagem" {
     sid       = "ChamaOBancoDoPiloto"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"]
+  }
+
+  # Cada pedido ao diário do TCE-MG sai pela função de São Paulo (compras_diario_de_minas.tf), e só ela.
+  statement {
+    sid       = "ChamaORepasseDoDiarioDeMinas"
+    actions   = ["lambda:InvokeFunction"]
+    resources = [local.arn_diario_de_minas]
   }
 
   # O estado da atualização das fontes: só o prefixo atualizacao_das_fontes/ do balde. A listagem com o mesmo prefixo faz o S3
@@ -175,7 +182,8 @@ resource "aws_ecs_task_definition" "leitura_de_imagem" {
       { name = "ATUALIZACAO_BALDE", value = local.balde },
       { name = "CLASSIFICACAO_DAS_DECISOES", value = var.classificacao_das_decisoes },
       { name = "AVISO_DE_NORMA_DE_FORA", value = var.aviso_de_norma_de_fora ? "1" : "0" },
-      { name = "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME", value = var.diario_do_tce_mg_bloqueado_sem_alarme ? "1" : "0" }
+      { name = "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME", value = var.diario_do_tce_mg_bloqueado_sem_alarme ? "1" : "0" },
+      { name = "DIARIO_DO_TCE_MG_POR_SAO_PAULO", value = var.diario_do_tce_mg_por_sao_paulo ? local.arn_diario_de_minas : "" }
     ]
     logConfiguration = {
       logDriver = "awslogs"

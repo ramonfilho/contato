@@ -1098,11 +1098,12 @@ def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
     assert 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF
     assert '"python", "-m", "contato.leitor_da_noite"' in LEITURA_TF
     # nada novo de rede, nada pago além do Fargate e do log, e o papel da tarefa só chama a função do banco
+    # e, desde 23/12/2026, a que repassa o pedido ao diário do TCE-MG por São Paulo (Decisão 174)
     for proibido in ('resource "aws_security_group"', "aws_nat_gateway", "aws_vpc_endpoint", 'resource "aws_ecr_repository"'):
         assert proibido not in LEITURA_TF
     assert "textract" not in LEITURA_TF.lower()
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    assert papel.count('"lambda:InvokeFunction"') == 2 and "local.nome_compras_banco" in papel and "[local.arn_diario_de_minas]" in papel
     assert LEITURA_TF.count("permissions_boundary = local.teto_dos_servicos") == 1
 
 
