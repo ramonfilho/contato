@@ -13,7 +13,9 @@ TENTATIVAS vezes, com ESPERAS_S de pausa, e o mês que não veio não impede a l
 cada rodada parou no primeiro mês que falhou, sem dizer o motivo). O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
 Entrada: o mês (ano e mês), o grupo de unidade gestora (GRUPO_UG, o do Poder Executivo mais a Câmara: 1, "MUNICIPIO") e, na ligação, o banco do piloto.
 O que acontece:
-1- ler_mes baixa o CSV do mês e devolve uma linha por pagamento (credor, número da NAP, tipo, data, valor líquido).
+1- ler_mes baixa o CSV do mês e devolve uma linha por pagamento (credor, número da NAP, tipo, data, valor líquido, liberação). O portal às
+   vezes mistura no arquivo linhas de outro mês (em 18/12/2026 o de agosto de 2025 trouxe um pagamento de agosto de 2026), e
+   so_do_mes tira essas linhas pela data da liberação antes da soma.
 2- agregar soma por credor (pagamentos, valor em centavos, até 3 números de NAP) e guarda só o credor com cara de órgão público
    (e_orgao_publico). Empresa privada e pessoa física ficam fora, como o critério pede.
 3- gravar escreve uma linha por (ano, mês, credor) em pagamento_a_credor. Repetir o mês não duplica.
@@ -53,7 +55,7 @@ TEMPO_DO_PEDIDO_S = 90
 MAXIMO_DE_NAPS = 3
 RELATORIO = "/relatorio/pagamentosDespesas"
 MARCA_DO_COMPONENTE = "anoPagementoDespesa"  # o nome que o portal deu à propriedade (com o erro de grafia dele)
-COLUNAS = ("Nome do credor", "Número da NAP / Liquidação", "Tipo de NAP", "Data da NAP / Liquidação", "Valor líquido")
+COLUNAS = ("Nome do credor", "Número da NAP / Liquidação", "Tipo de NAP", "Data da NAP / Liquidação", "Valor líquido", "Data da liberação")
 LIMITE_DE_CREDORES_SEM_CNPJ = 200
 
 # O que faz um credor parecer órgão público. A lista é deliberadamente larga, porque o critério é "sem falta", e quem sobra sem CNPJ
@@ -138,7 +140,23 @@ def ler_csv(texto: str) -> list[dict]:
         raise PagamentosInvalidos(f"o CSV do portal mudou, faltam as colunas {faltam}")
     return [{"credor": (r["Nome do credor"] or "").strip(), "nap": (r["Número da NAP / Liquidação"] or "").strip(),
              "tipo": (r["Tipo de NAP"] or "").strip(), "data": (r["Data da NAP / Liquidação"] or "").strip(),
-             "centavos": _centavos(r["Valor líquido"] or "0")} for r in leitor if (r["Nome do credor"] or "").strip()]
+             "liberacao": (r["Data da liberação"] or "").strip(), "centavos": _centavos(r["Valor líquido"] or "0")} for r in leitor if (r["Nome do credor"] or "").strip()]
+
+
+def _mes_da_data(data: str) -> tuple[int, int] | None:
+    achou = re.fullmatch(r"\d{2}/(\d{2})/(\d{4})", data)
+    return (int(achou.group(2)), int(achou.group(1))) if achou else None
+
+
+def so_do_mes(linhas: Sequence[Mapping[str, Any]], ano: int, mes: int) -> list[Mapping[str, Any]]:
+    """As linhas do mês pedido. O portal escolhe pelo dia da liberação, então a linha liberada em outro mês é mistura dele e sai. A
+    linha ainda sem liberação fica, a não ser que a NAP seja de um mês depois do pedido."""
+    ficam = []
+    for l in linhas:
+        liberada, da_nap = _mes_da_data(l["liberacao"]), _mes_da_data(l["data"])
+        if liberada == (ano, mes) or (liberada is None and (da_nap is None or da_nap <= (ano, mes))):
+            ficam.append(l)
+    return ficam
 
 
 def agregar(linhas: Sequence[Mapping[str, Any]], ano: int, mes: int) -> list[dict]:
@@ -269,11 +287,13 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
         except PortalRecusou as erro:
             pendentes.append(f"{ano}-{mes:02d}: {erro}, e os meses seguintes nao foram pedidos")
             break
-        linhas = ler_csv(texto) if texto else []
+        lidas = ler_csv(texto) if texto else []
+        linhas = so_do_mes(lidas, ano, mes)
         agregados = agregar(linhas, ano, mes)
         gravado = pedir("pagamentos_do_municipio.gravar", {"ano": ano, "mes": mes, "hoje": hoje.isoformat(), "credores": agregados,
                                                           "linhas_lidas": len(linhas)})
-        r["meses"].append({"mes": f"{ano}-{mes:02d}", "linhas": len(linhas), "credores_publicos": len(agregados), **gravado})
+        r["meses"].append({"mes": f"{ano}-{mes:02d}", "linhas": len(linhas), "de_outro_mes": len(lidas) - len(linhas),
+                           "credores_publicos": len(agregados), **gravado})
         r["linhas_lidas"] += len(linhas)
         r["credores_publicos"] += len(agregados)
     r["ligacao"] = pedir("pagamentos_do_municipio.ligar", {"dia": hoje.isoformat()})
@@ -287,9 +307,11 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
 
 def gravar(con: db.Conexao, ano: int, mes: int, dia: str, credores: Sequence[Mapping[str, Any]], linhas_lidas: int,
            fonte: str) -> dict:
-    """Uma linha por (ano, mês, credor). O mês lido de novo troca os números da linha (o portal corrige NAP), e o credor que
-    sumiu do mês continua gravado: nada é apagado."""
-    novos = mudados = 0
+    """Uma linha por (ano, mês, credor). O mês lido de novo troca os números da linha (o portal corrige NAP). O credor que
+    sumiu do mês fica com 0 pagamento e valor 0, sem a linha ser apagada, e a coluna naps passa a dizer o dia em que foi zerado e o que
+    havia antes (Decisão 148 do Ramon, 23/12/2026). Se ele voltar ao portal, a linha volta a ter os números. Mês sem nenhuma linha
+    lida não zera ninguém: pode ser falha do portal, e falha de leitura não é sumiço."""
+    novos = mudados = zerados = 0
     with db.escrever(con):
         for c in credores:
             cursor = con.execute(
@@ -303,7 +325,13 @@ def gravar(con: db.Conexao, ano: int, mes: int, dia: str, credores: Sequence[Map
             if linha is not None:
                 novos += 1 if linha["novo"] else 0
                 mudados += 0 if linha["novo"] else 1
-    return {"novos": novos, "mudados": mudados, "iguais": len(credores) - novos - mudados, "linhas_lidas": linhas_lidas}
+        if linhas_lidas > 0:
+            zerados = len(con.execute(
+                "UPDATE pagamento_a_credor SET naps = 'zerado em ' || %s || ', antes ' || pagamentos || ' pagamento(s), ' || valor_centavos "
+                "|| ' centavos, NAP ' || naps, pagamentos = 0, valor_centavos = 0, lido_em = %s "
+                "WHERE ano = %s AND mes = %s AND pagamentos > 0 AND NOT (credor = ANY(%s)) RETURNING credor",
+                (dia, dia, ano, mes, [c["credor"] for c in credores])).fetchall())
+    return {"novos": novos, "mudados": mudados, "iguais": len(credores) - novos - mudados, "zerados": zerados, "linhas_lidas": linhas_lidas}
 
 
 def _prova(credor: str, soma: Mapping[str, Any], fonte: str) -> str:
@@ -317,8 +345,10 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
     com a prova do pagamento, e espera uma pessoa. Quem já estava incluído ou em dúvida ganha o pagamento na prova e não muda de
     situação. Quem não casa fica em credor_publico_sem_cnpj. Quem uma pessoa decidiu (origem 'pessoa') não muda."""
     somas = con.execute(
-        "SELECT credor, sum(pagamentos) AS pagamentos, sum(valor_centavos) AS centavos, min(ano * 100 + mes) AS de, max(ano * 100 + mes) AS ate, "
-        "string_agg(naps, ',' ORDER BY ano, mes) AS naps FROM pagamento_a_credor GROUP BY credor ORDER BY credor").fetchall()
+        "SELECT credor, sum(pagamentos) AS pagamentos, sum(valor_centavos) AS centavos, "
+        "coalesce(min(ano * 100 + mes) FILTER (WHERE pagamentos > 0), min(ano * 100 + mes)) AS de, "
+        "coalesce(max(ano * 100 + mes) FILTER (WHERE pagamentos > 0), max(ano * 100 + mes)) AS ate, "
+        "coalesce(string_agg(naps, ',' ORDER BY ano, mes) FILTER (WHERE pagamentos > 0), '') AS naps FROM pagamento_a_credor GROUP BY credor ORDER BY credor").fetchall()
     conhecidos = [(l["cnpj"], l["nome"]) for l in con.execute("SELECT cnpj, nome FROM orgao_do_cliente WHERE nome IS NOT NULL").fetchall()]
     conhecidos += [(l["cnpj_orgao"], l["orgao"]) for l in con.execute(
         "SELECT DISTINCT cnpj_orgao, orgao FROM compra_de_orgao_fora_da_lista WHERE orgao IS NOT NULL").fetchall()]
@@ -328,6 +358,10 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
         for s in somas:
             soma = {"pagamentos": int(s["pagamentos"]), "centavos": int(s["centavos"]), "naps": ",".join(str(s["naps"]).split(",")[:MAXIMO_DE_NAPS]),
                     "de": f"{str(s['de'])[:4]}-{str(s['de'])[4:]}", "ate": f"{str(s['ate'])[:4]}-{str(s['ate'])[4:]}"}
+            if soma["pagamentos"] == 0:  # zerado em todos os meses: não prova nada, e a linha sem CNPJ dele acompanha a soma
+                con.execute("UPDATE credor_publico_sem_cnpj SET pagamentos = 0, valor_centavos = 0, naps = '', visto_em = %s "
+                            "WHERE credor = %s AND pagamentos > 0", (dia, s["credor"]))
+                continue
             candidatos = sorted({c for c, n in conhecidos if nomes_casam(s["credor"], n)})
             parecidos = sorted({c for c, n in conhecidos if comparar_nomes(s["credor"], n) == "parecido"} - set(candidatos))
             if len(candidatos) == 1:
