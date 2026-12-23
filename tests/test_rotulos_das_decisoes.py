@@ -7,8 +7,10 @@ from collections import Counter
 import pytest
 
 from contato import classificador_das_decisoes as cl
+from contato import db
 from contato import decisoes_no_banco as dnb
 from contato import rotulos_das_decisoes as rd
+from contato.lambdas import compras_banco
 from tests.test_decisoes_no_banco import con, linha  # noqa: F401 - con é o banco de teste com as migrações do piloto
 
 ROTULOS = rd.carregar()
@@ -22,13 +24,13 @@ def antiga(rotulo: dict, **mudar) -> dict:
 
 def test_o_arquivo_tem_as_365_com_a_origem_e_sem_as_duas_de_mesma_ementa():
     assert len(ROTULOS) == 365 and Counter(x["tribunal"] for x in ROTULOS) == {"TCE-MG": 272, "TCU": 93}
-    assert Counter(x["como_causa"] for x in ROTULOS) == {dnb.ORIGENS_DO_MODELO_FORTE[0]: 333, dnb.ORIGENS_DO_MODELO_FORTE[1]: 32}
+    assert Counter(x["como_causa"] for x in ROTULOS) == {dnb.ORIGENS_DO_MODELO_FORTE[0]: 331, dnb.ORIGENS_DO_MODELO_FORTE[1]: 34}
     assert not [x for x in ROTULOS if "1153865" in x["numero"] or "1179334" in x["numero"]]
 
 
 def test_so_ha_classe_da_tabela_ou_o_id_que_o_codigo_ja_tinha_para_o_defeito_sem_classe():
     ids = Counter(x["causa_id"] for x in ROTULOS if x["causa_id"])
-    assert set(ids) - set(cl.CAUSAS) == {"outra_causa_na_ementa"} and ids["outra_causa_na_ementa"] == 20
+    assert set(ids) - set(cl.CAUSAS) == {"outra_causa_na_ementa"} and ids["outra_causa_na_ementa"] == 19
     assert all(len(x["trecho"]) <= 280 for x in ROTULOS)
 
 
@@ -72,3 +74,38 @@ def test_linha_fora_do_formato_recusa_o_arquivo(mudanca):
     ruim.update(mudanca)
     with pytest.raises(rd.RotuloInvalido):
         rd._confere(ruim, 1)
+
+
+# ---------------------------------------------------------------------------
+# A 0045: as 11 decisões de Minas relidas com o texto inteiro, 7 delas com alguma mudança
+# ---------------------------------------------------------------------------
+
+SQL_0045 = (compras_banco.PASTA / "0045_rotulos_das_decisoes_de_texto_completado.sql").read_text(encoding="utf-8")
+CHAVES_0045 = {"27836-1327bb43", "27711-271af78d", "27729-6b4aefd8", "28050-1fa51ac1", "27703-ac72765d", "28090-25833cff", "28213-13d7ebe0"}
+DAS_SETE = [x for x in ROTULOS if x["chave"] in CHAVES_0045]
+
+
+def _gravadas(con) -> dict:  # noqa: F811
+    linhas = con.execute(f"SELECT chave, {', '.join(rd.ROTULO)} FROM decisao_do_tribunal").fetchall()  # noqa: S608
+    return {x["chave"]: {c: x[c] for c in rd.ROTULO} for x in linhas}
+
+
+def test_a_0045_corrige_o_rotulo_da_manha_e_deixa_igual_ao_arquivo(con):  # noqa: F811
+    assert len(DAS_SETE) == 7
+    outra = antiga(next(x for x in ROTULOS if x["chave"] not in CHAVES_0045), como_causa=dnb.ORIGENS_DO_MODELO_FORTE[0])
+    dnb.gravar(con, [antiga(x, como_causa=dnb.ORIGENS_DO_MODELO_FORTE[0]) for x in DAS_SETE] + [outra])
+    with db.escrever(con):
+        assert con.execute(SQL_0045).rowcount == 7
+    gravadas = _gravadas(con)
+    assert {x["chave"]: gravadas[x["chave"]] for x in DAS_SETE} == {x["chave"]: {c: x[c] for c in rd.ROTULO} for x in DAS_SETE}
+    assert gravadas[outra["chave"]] == {c: outra[c] for c in rd.ROTULO}
+    assert rd.gravar(con, ROTULOS)["mudadas"] == 0
+
+
+def test_sem_os_rotulos_da_manha_a_0045_nao_muda_nada_e_o_modulo_grava_o_certo(con):  # noqa: F811
+    dnb.gravar(con, [antiga(DAS_SETE[0]), antiga(DAS_SETE[1], como_causa="regra")])
+    with db.escrever(con):
+        assert con.execute(SQL_0045).rowcount == 0
+    assert rd.gravar(con, ROTULOS)["mudadas"] == 1
+    assert _gravadas(con)[DAS_SETE[0]["chave"]] == {c: DAS_SETE[0][c] for c in rd.ROTULO}
+    assert _gravadas(con)[DAS_SETE[1]["chave"]]["como_causa"] == "regra"

@@ -7,7 +7,9 @@ Quem usa: a função da migração do banco do piloto (contato/lambdas/compras_m
 
 Entrada: contato/dados/rotulos_das_decisoes_do_modelo_forte.jsonl, 365 linhas com a chave da decisão, o grupo, a causa, o trecho que a
 prova e a origem do rótulo. Ficam de fora as Representações 1153865 e 1179334, que têm a mesma ementa e receberam classes diferentes.
-Vinte linhas têm um defeito confirmado que nenhuma das 21 classes descreve: elas usam o id que o código já tinha para esse caso,
+Onze das 365 foram relidas depois com o texto inteiro, porque a ementa guardada estava cortada, e a migração 0045 corrige as que já estavam no
+banco com o rótulo do texto cortado.
+Dezenove linhas têm um defeito confirmado que nenhuma das 21 classes descreve: elas usam o id que o código já tinha para esse caso,
 outra_causa_na_ementa (contato/decisoes_tribunais.py, causa_da_decisao), com o trecho no lugar da frase da classe.
 O que acontece: troca os campos do rótulo da linha que ainda tem a origem antiga (ORIGENS_TROCADAS). A linha que já tem o rótulo novo, ou
 que ganhar outra origem depois, não é tocada, então rodar de novo não muda nada e não desfaz correção futura. Nenhuma linha nasce ou é
