@@ -290,8 +290,9 @@ def test_modelo_ligado_le_a_chave_uma_vez_e_classifica_as_novas(semente):
                  "usage": {"input_tokens": 10, "output_tokens": 5}}
         return _Corpo(json.dumps(corpo).encode())
 
-    r = noite(banco, s3, ambiente={**AMBIENTE, an.CHAVE_CLASSIFICACAO: "regra_e_modelo"}, ssm=Ssm(), abre_modelo=abre_modelo)
-    assert chamadas == [(cl.PARAMETRO_DA_CHAVE, True)] and r["decisoes"]["classificacao"]["chamadas"] >= 2
+    r = noite(banco, s3, ambiente={**AMBIENTE, an.CHAVE_CLASSIFICACAO: "regra_e_par"}, ssm=Ssm(), abre_modelo=abre_modelo)
+    assert chamadas == [(cl.PARAMETRO_DA_CHAVE, True)] and r["decisoes"]["classificacao"]["chamadas"] >= 4
+    assert r["decisoes"]["classificacao"]["chamadas"] == 2 * r["decisoes"]["classificacao"]["lidas_pelo_par"]
     assert all(x["grupo"] == "sem_causa_escrita" for x in banco.decisoes if x["tribunal"] == "TCU")
 
 

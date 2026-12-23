@@ -77,8 +77,8 @@ def test_a_modalidade_da_condicao_aparece_no_trecho_da_decisao():
     assert sem == []
 
 
-def test_cada_decisao_da_entrada_foi_lida_por_pessoa_e_nenhuma_veio_de_regra():
-    # a entrada só tem decisão com como_causa = leitura: o arquivo é o que a tabela devolve com so_lidas_por_pessoa
+def test_cada_decisao_da_entrada_foi_rotulada_por_modelo_e_nenhuma_veio_de_regra():
+    # a entrada só tem decisão com como_causa = leitura: o arquivo é o que a tabela devolve com so_rotuladas_por_modelo
     assert all(d["causa"].strip() and d["causa_id"] for d in DECISOES)
     assert len({(d["tribunal"], d["numero"], d["chave"]) for d in DECISOES}) == len(DECISOES)
     assert all(e["conferencia"] == "pessoa" for e in EXIGENCIAS)

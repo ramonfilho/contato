@@ -197,7 +197,7 @@ def test_ranking_conta_so_com_causa():
 
 
 def test_classe_achada_so_no_texto_da_tese_nao_vale():
-    """Em 40 decisoes lidas a mao, 9 de 11 com a classe vinda so da tese estavam erradas: a decisao vai para sem_causa_escrita."""
+    """Em 40 decisoes lidas por modelo, 9 de 11 com a classe vinda so da tese estavam erradas: a decisao vai para sem_causa_escrita."""
     ementa = ("DENÚNCIA. PREGÃO ELETRÔNICO. REGISTRO DE PREÇOS. PROCEDÊNCIA PARCIAL. RECOMENDAÇÃO. ARQUIVAMENTO. "
               "1. É irregular a exigência de atestado de capacidade técnica sem justificativa.")
     r = dt.resultado_e_causas(ementa)
