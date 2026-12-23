@@ -70,11 +70,9 @@ FRASES = {
     ('TCE-MG', 'Denúncia 1149435', '28329-9e559477'): ('Justifica na fase interna a limitação geográfica, com base nas particularidades do objeto, na pertinência técnica e na razoabilidade.', 'situacao', 'dispensa eletrônica'),
     ('TCE-MG', 'Denúncia 1153240', '28441-5aa42f7c'): ('Confere a veracidade das informações do licitante, como a declaração de enquadramento em empresa de pequeno porte, que o tribunal tratou como fraude ao certame.', 'sempre', None),
     ('TCE-MG', 'Denúncia 1153907', '27832-7775a6e2'): ('Na aquisição de drone, exige a homologação do produto na Anatel, requisito obrigatório de segurança.', 'objeto', 'aquisição de drone'),
-    ('TCE-MG', 'Denúncia 1156671', '27850-0b8d1806'): ('Garante a natureza pré-paga do benefício com depósito prévio de recursos à contratada e disponibilização antecipada de créditos em cartão eletrônico.', 'objeto', 'vale-alimentação e benefícios pré-pagos'),
     ('TCE-MG', 'Denúncia 1156901', '28533-4e74a79d'): ('Não aceita alteração de proposta depois do fim da fase competitiva.', 'modalidade', 'pregão eletrônico'),
     ('TCE-MG', 'Denúncia 1156932', '28483-1ea2c57e'): ('Define a fórmula das notas comerciais de modo que o preço continue influindo na classificação final.', 'modalidade', 'julgamento por técnica e preço'),
     ('TCE-MG', 'Denúncia 1156936', '28080-918b7cfa'): ('Não impede de participar o licitante suspenso por outro ente, porque a suspensão de licitar vale só para o ente que a aplicou.', 'sempre', None),
-    ('TCE-MG', 'Denúncia 1157142', '28521-384cbf7c'): ('Na aquisição de pneus, exige o Certificado Ambiental de Fabricação ou o Certificado de Regularidade (CR) dos pneumáticos.', 'objeto', 'aquisição de pneus'),
     ('TCE-MG', 'Denúncia 1157259', '28229-9d47146a'): ('Cita, na inabilitação, o documento que faltou.', 'sempre', None),
     ('TCE-MG', 'Denúncia 1157443', '27827-fb0fd6e1'): ('Evita exigir certificação de regularidade no Ibama em nome do fabricante.', 'modalidade', 'licitação para registro de preços'),
     ('TCE-MG', 'Denúncia 1160275', '28138-7e8fea9a'): ('Abre os envelopes de habilitação com os licitantes presentes.', 'modalidade', 'tomada de preços com envelopes'),
@@ -151,7 +149,6 @@ FRASES = {
     ('TCE-MG', 'Tomada De Contas Especial 1120136', '27953-067151a3'): ('Elabora o projeto básico com os requisitos da Orientação Técnica Ibraop OT-IBR n. 7/2018 e da Lei 14.133/2021.', 'objeto', 'obras e serviços de engenharia'),
     ('TCU', 'Acórdão 1002/2026 Plenário', 'INFORMATIVO-LC-16625-0'): ('Em licitação por itens ou lotes, não soma a qualificação técnico-operacional pela quantidade de itens ou lotes vencidos sem proporção com a dimensão e a complexidade de cada um.', 'situacao', 'licitação por itens ou lotes'),
     ('TCU', 'Acórdão 1151/2024 Plenário', 'INFORMATIVO-LC-13745-0'): ('Reequilibra o contrato em favor da Administração quando a contratada usa metodologia construtiva mais econômica que a do projeto básico, se este prevê método ineficiente, antieconômico ou contrário à boa técnica de engenharia.', 'objeto', 'obras e serviços de engenharia'),
-    ('TCU', 'Acórdão 1153/2024 Plenário', 'INFORMATIVO-LC-13745-1'): ('Só veda a soma de atestados de capacidade técnico-operacional quando o aumento de quantitativos eleva, sem dúvida, a complexidade técnica do objeto ou cria desproporção entre quantidades e prazos que exige maior capacidade operativa e gerencial, e justifica a restrição técnica e detalhadamente no processo.', 'sempre', None),
     ('TCU', 'Acórdão 117/2024 Plenário', 'INFORMATIVO-LC-13105-0'): ('Não inabilita o licitante que apresenta certidão positiva com efeitos de negativa em vez da certidão negativa de tributos federais e dívida ativa da União.', 'sempre', None),
     ('TCU', 'Acórdão 1201/2025 Segunda Câmara', 'INFORMATIVO-LC-14805-0'): ('Reabre os prazos iniciais quando retifica o edital e altera substancialmente a documentação de habilitação.', 'sempre', None),
     ('TCU', 'Acórdão 1207/2024 Plenário', 'INFORMATIVO-LC-13805-0'): ('Em serviço terceirizado com dedicação exclusiva de mão de obra, não determina no edital a convenção ou o acordo coletivo que as propostas usam, mas pode aceitar só propostas com salário e auxílio-alimentação iguais ou superiores ao orçado.', 'objeto', 'serviços terceirizados com dedicação exclusiva de mão de obra'),
@@ -193,15 +190,19 @@ FRASES = {
     ('TCU', 'Acórdão 733/2026 Plenário', 'INFORMATIVO-LC-16486-1'): ('Em serviço continuado, fundamenta no estudo técnico preliminar a exigência de tempo mínimo de experiência.', 'objeto', 'serviços continuados'),
 }
 
-# O documento que difere do da causa (CLASSE_DOCUMENTO), decisão por decisão
+# O documento que difere do da causa (CLASSE_DOCUMENTO), decisão por decisão. Seis entraram em 23/12/2026, pela releitura da frase
+# contra o texto da decisão: Denúncias 1160275, 1161109 e 1167029, Representações 1101701 e 1119850 e Tomada de Contas Especial 1120000.
 DOCUMENTO_DA_DECISAO = {
     ('TCE-MG', 'Denúncia 1088863', '27675-69d9c682'): 'processo',
     ('TCE-MG', 'Denúncia 1114518', '28431-ddff1bd1'): 'edital',
     ('TCE-MG', 'Denúncia 1114767', '28515-d5126a9c'): 'edital',
     ('TCE-MG', 'Denúncia 1156936', '28080-918b7cfa'): 'edital',
+    ('TCE-MG', 'Denúncia 1160275', '28138-7e8fea9a'): 'edital',
     ('TCE-MG', 'Denúncia 1160912', '28090-201085a7'): 'ata_da_sessao',
+    ('TCE-MG', 'Denúncia 1161109', '27832-f40af012'): 'termo_de_referencia',
     ('TCE-MG', 'Denúncia 1164150', '28487-cbab472c'): 'ata_da_sessao',
     ('TCE-MG', 'Denúncia 1167028', '27669-81352cea'): 'edital',
+    ('TCE-MG', 'Denúncia 1167029', '28317-013505b0'): 'termo_de_referencia',
     ('TCE-MG', 'Denúncia 1168229', '27765-81e07daf'): 'edital',
     ('TCE-MG', 'Denúncia 1170947', '28575-70134c2e'): 'edital',
     ('TCE-MG', 'Denúncia 1170997', '27769-d47163f9'): 'edital',
@@ -210,17 +211,28 @@ DOCUMENTO_DA_DECISAO = {
     ('TCE-MG', 'Denúncia 1192106', '28720-b6d85f28'): 'ata_da_sessao',
     ('TCE-MG', 'Denúncia 1192311', '28221-c254e5ce'): 'ata_da_sessao',
     ('TCE-MG', 'Denúncia 1217970', '28888-7d9d928f'): 'ata_de_registro_de_precos',
+    ('TCE-MG', 'Representação 1101701', '27636-2b93a671'): 'termo_de_referencia',
     ('TCE-MG', 'Representação 1102138', '27642-ccc4084b'): 'processo',
     ('TCE-MG', 'Representação 1114434', '28098-6381999a'): 'processo',
     ('TCE-MG', 'Representação 1114666', '27989-43e4870f'): 'processo',
+    ('TCE-MG', 'Representação 1119850', '27989-02c9ebec'): 'contrato',
     ('TCE-MG', 'Representação 1127107', '28211-18dcbdf3'): 'processo',
     ('TCE-MG', 'Representação 1144626', '27825-8cafafc6'): 'processo',
     ('TCE-MG', 'Representação 1149007', '28431-5239813d'): 'processo',
     ('TCE-MG', 'Representação 1164279', '28012-a48a3b97'): 'estudo_tecnico',
     ('TCE-MG', 'Representação 1199776', '28756-9d9c2455'): 'processo',
     ('TCE-MG', 'Representação 1221310', '28932-9b89b884'): 'edital',
+    ('TCE-MG', 'Tomada De Contas Especial 1120000', '28467-1af4e3dc'): 'pesquisa_de_precos',
     ('TCU', 'Acórdão 1151/2024 Plenário', 'INFORMATIVO-LC-13745-0'): 'contrato',
     ('TCU', 'Acórdão 2357/2026 Primeira Câmara', 'INFORMATIVO-LC-16765-0'): 'edital',
     ('TCU', 'Acórdão 3332/2024 Segunda Câmara', 'INFORMATIVO-LC-13745-2'): 'contrato',
     ('TCU', 'Acórdão 6389/2025 Segunda Câmara', 'INFORMATIVO-LC-16065-2'): 'processo',
+}
+
+# As duas em que o defeito existiu e a prefeitura o corrigiu antes do julgamento. Elas ficam na lista até o Ramon responder a Decisão 168.
+# Se ele mandar tirar: trocar SANADAS_SAEM para True e rodar python -m contato.exigencias_das_decisoes. O motivo de cada saída está aqui.
+SANADAS_SAEM = False
+SANADAS = {
+    ('TCE-MG', 'Denúncia 1144902', '27593-43f72cc8'): 'A prefeitura retificou o edital, e o tribunal deu a irregularidade por sanada e julgou a denúncia improcedente.',
+    ('TCE-MG', 'Representação 1199776', '28756-9d9c2455'): 'A prefeitura descontou depois o ISSQN não retido, e o tribunal arquivou o processo com recomendação.',
 }
