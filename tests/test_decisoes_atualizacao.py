@@ -89,6 +89,21 @@ def test_sem_pdftotext_nada_e_lido(tmp_path, monkeypatch):
         da.textos_das_edicoes(DiarioFalso({}), [1], tmp_path)
 
 
+def test_cada_pdf_vira_o_txt_e_o_raw(tmp_path, monkeypatch):
+    def baixa(cliente, edicoes, pasta, limite_s):
+        Path(pasta).mkdir(parents=True, exist_ok=True)
+        (Path(pasta) / "28000.pdf").write_bytes(b"%PDF")
+        return {"baixadas": 1, "bloqueio": None}
+
+    chamadas = []
+    monkeypatch.setattr(da.shutil, "which", lambda nome: "/bin/pdftotext")
+    monkeypatch.setattr(da.doc, "baixa_edicoes", baixa)
+    monkeypatch.setattr(da.subprocess, "run", lambda cmd, **k: chamadas.append(cmd) or type("R", (), {"stdout": "raw" if "-raw" in cmd else "txt"})())
+    assert da.textos_das_edicoes(DiarioFalso({}), [28000], tmp_path)["convertidas"] == 1
+    assert (tmp_path / "txt" / "28000.txt").read_text() == "txt" and (tmp_path / "txt" / "28000.raw").read_text() == "raw"
+    assert [c[1] for c in chamadas] == ["-raw", str(tmp_path / "pdf" / "28000.pdf")]
+
+
 # ---------------------------------------------------------------------------------------------------------------------------------
 # Comparação com o que está guardado
 # ---------------------------------------------------------------------------------------------------------------------------------
