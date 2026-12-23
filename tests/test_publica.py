@@ -20,6 +20,8 @@ def _vez_da_contagem_do_teste(tmp_path, monkeypatch):
     monkeypatch.setattr(publica, "VEZ_DA_CONTAGEM", tmp_path / "vez" / "contagem.vez")
     monkeypatch.setattr(publica, "DURACOES", tmp_path / "duracoes" / "duracoes.json")
     monkeypatch.setattr(publica, "PASTA_DAS_RODADAS", tmp_path / "rodadas")
+    # Os testes daqui são os da espera pelo relógio. A rodada que o programa chama tem os dela em test_publica_leitor.py.
+    monkeypatch.setattr(publica, "motivo_para_nao_chamar", lambda *a: "o teste é o da espera pelo relógio")
 
 
 LINK = "https://github.com/ramonfilho/contato/actions/runs/48266727504"

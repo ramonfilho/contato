@@ -31,9 +31,10 @@ O que acontece, nesta ordem:
      de cima. Módulo que carrega outro pelo nome (importlib) entra com os nomes contato.* escritos no texto dele, e sem
      nenhum nome a resposta é dúvida. A PR que muda um desses módulos espera.
   5. O arquivo de contato/ que não é .py espera em qualquer um destes casos: fica numa pasta que tem um desses módulos
-     (contato/ e contato/lambdas/ hoje), o nome dele aparece no texto de um desses módulos, o nome de uma pasta dele
-     aparece como palavra nesse texto (contato/dados/ hoje), ou um desses módulos lista pasta com rglob, walk ou
-     glob com **. Os módulos leem os arquivos de dados pelo nome escrito (marca.py e classificacao_do_contrato.py) ou
+     (contato/ e contato/lambdas/ hoje), o nome dele aparece no texto de um desses módulos, um desses módulos escreve o
+     caminho de uma pasta dele sem dizer o arquivo (pastas_abertas, contato/migrations/ hoje), ou um desses módulos lista
+     pasta com rglob, walk ou glob com **. Até 23/12/2026 bastava o nome da pasta aparecer como palavra no texto, e todo
+     arquivo novo de contato/dados/ fazia a publicação esperar, como nos lotes 4 e 5 desse dia. Os módulos leem os arquivos de dados pelo nome escrito (marca.py e classificacao_do_contrato.py) ou
      listando uma pasta que eles nomeiam (db.py com contato/migrations/).
   6. O .py que a PR apaga espera quando o nome dele (o do arquivo, ou o do pacote no __init__.py) aparece no texto de
      um desses módulos, porque um import dele teria de escrever esse nome, e a árvore do commit já não tem o arquivo
@@ -57,6 +58,12 @@ PACOTE = "contato"
 # e concede as permissões do usuário restrito a cada publicação.
 RAIZES = ("contato.lambdas.banco", "contato.lambdas.migracao")
 PASTAS_DO_LEITOR = ("carga_mapa/", "contato/migrations/", "scripts/aws/", "infra/")
+# O que decide se o relógio do leitor consegue chamar a função: o relógio e o papel dele (laco.tf), o nome do teto (main.tf) e
+# o teto dos serviços. A rodada chamada à mão não passa por nada disso.
+ARQUIVOS_DO_RELOGIO = ("carga_mapa/terraform/laco.tf", "carga_mapa/terraform/main.tf",
+                       "infra/github/tetos/servicos.json.tftpl")
+# Um nome de arquivo escrito por inteiro, com extensão e sem pedaço a preencher.
+_ARQUIVO_ESCRITO = re.compile(r"^[^*?{}%]+\.\w+$")
 ARQUIVOS_DO_LEITOR = (".github/workflows/publica.yml", "instancias/venda.toml", "instancias/produtos.toml")
 MUITOS_ARQUIVOS = 100  # o gh pr view devolve no máximo 100 arquivos
 CARREGA_PELO_NOME = frozenset({"import_module", "__import__", "spec_from_file_location", "iter_modules",
@@ -185,6 +192,37 @@ def lista_tudo(textos):
     return False
 
 
+def _partes_do_caminho(no):
+    """As partes de um caminho montado com barra (a / "b" / "c.json"), da esquerda para a direita. None é a parte que não é
+    texto escrito."""
+    if isinstance(no, ast.BinOp) and isinstance(no.op, ast.Div):
+        return _partes_do_caminho(no.left) + _partes_do_caminho(no.right)
+    if isinstance(no, ast.Constant) and isinstance(no.value, str):
+        return list(no.value.split("/"))
+    return [None]
+
+
+def pastas_abertas(textos):
+    """Os nomes das pastas que um dos módulos escreve num caminho sem o nome do arquivo no fim, ou com um nome montado na
+    hora: aí qualquer arquivo dela pode ser lido. O caminho que termina no nome de um arquivo só lê esse arquivo."""
+    abertas = set()
+    for caminho, texto in textos.items():
+        arvore = _arvore_do_texto(caminho, texto)
+        dentro = set()  # os pedaços de um caminho maior, que é olhado inteiro, e os textos soltos (docstring)
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.BinOp) and isinstance(no.op, ast.Div):
+                dentro.update((id(no.left), id(no.right)))
+            elif isinstance(no, ast.Expr):
+                dentro.add(id(no.value))
+        for no in ast.walk(arvore):
+            if id(no) in dentro or not isinstance(no, (ast.BinOp, ast.Constant)):
+                continue
+            partes = _partes_do_caminho(no)
+            if not _ARQUIVO_ESCRITO.match(partes[-1] or ""):
+                abertas.update(p for p in partes if p)
+    return abertas
+
+
 def _nome_do_apagado(caminho):
     """O nome que um import do módulo apagado teria de escrever: o do arquivo, ou o do pacote no __init__.py."""
     arquivo = PurePosixPath(caminho)
@@ -195,7 +233,7 @@ def usados_pelas_funcoes(do_pacote, existentes, textos):
     """Os arquivos da PR dentro de contato/ que a função do banco ou a da migração usa."""
     texto_junto = "\n".join(textos.values())
     pastas_dos_modulos = {str(PurePosixPath(c).parent) for c in textos}
-    tudo = lista_tudo(textos)
+    tudo, abertas = lista_tudo(textos), pastas_abertas(textos)
     usados = []
     for caminho in do_pacote:
         if caminho.endswith(".py"):
@@ -204,7 +242,7 @@ def usados_pelas_funcoes(do_pacote, existentes, textos):
             continue
         arquivo = PurePosixPath(caminho)
         if (tudo or str(arquivo.parent) in pastas_dos_modulos or arquivo.name in texto_junto
-                or any(re.search(rf"\b{re.escape(p)}\b", texto_junto) for p in arquivo.parts[1:-1])):
+                or abertas.intersection(arquivo.parts[1:-1])):
             usados.append(caminho)
     return usados
 
@@ -237,6 +275,14 @@ def arvore_do_commit(commit, raiz, roda):
 
 
 # ---------------------------------------------------------------- a decisão
+
+
+def muda_o_relogio(arquivos):
+    """Verdadeiro quando a PR pode mudar o relógio do leitor ou a permissão dele, e na dúvida sobre a lista de arquivos."""
+    try:
+        return any(c in ARQUIVOS_DO_RELOGIO for c in caminhos_da_pr(arquivos))
+    except Duvida:
+        return True
 
 
 def mexe_no_leitor(arquivos, commit, raiz, roda):

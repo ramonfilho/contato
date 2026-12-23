@@ -20,7 +20,7 @@ O que acontece:
           (contato/dados/exigencias_das_decisoes.jsonl) e o modelo de documento de Contagem
           (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Troca também o rótulo antigo das
           decisões relidas pelo modelo forte (contato/rotulos_das_decisoes.py), uma vez por decisão, e o das 18 decisões que a regra tinha lido
-          com o texto cortado (contato/regra_no_texto_completado.py), e conserta o resumo e o artigo de 100 decisões da regra
+          com o texto cortado (contato/regra_no_texto_completado.py), e conserta o resumo e o artigo de 168 decisões
           (contato/resumo_e_artigo_das_decisoes.py). Rodar de novo não muda nada, fora
           a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
