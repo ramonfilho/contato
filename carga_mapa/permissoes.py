@@ -8,8 +8,9 @@ O que acontece: leitura, inserção e atualização nas tabelas que a carga das 
 forma_de_contato e identidade_do_banco_e_ponto_de_parada_de_cada_fonte), na publicacao, na progresso_da_leitura_por_data_e_fonte e na contrato_potencial, que o laço do PNCP grava pela
 Lambda banco com o mesmo usuário, na cidades_que_compoem_cada_consorcio, que as operações consorcios.* da mesma Lambda
 gravam, a leitura da palavras_da_publicacao, que a busca de compra parecida da mesma Lambda lê, e o esquema derivado, onde
-o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nada de apagar linha nem de criar tabela no esquema
-public. Rodar de novo não muda nada.
+o dbt cria as visões, com USAGE e CREATE para o mesmo usuário. Nas tabelas do índice próprio da busca (INDICE_DA_BUSCA) ele
+também apaga e esvazia, porque a rodada refaz o lado parado. Nas outras, nada de apagar linha, e nada de criar tabela no
+esquema public. Rodar de novo não muda nada.
 Saída: a lista do que foi concedido, sem a URL.
 
 O papel da consulta livre (aplicar_consulta, de 11/12/2026): o papel contato_consulta, sem login e sem senha, só com
@@ -54,6 +55,11 @@ ESCRITA = ("municipio", "orgao", "pessoa", "forma_de_contato", "identidade_do_ba
 # compras_parecidas.buscar da Lambda banco lê as candidatas dali. A leitura vem aqui, na mesma rodada da migração, antes de o zip novo
 # entrar na função do banco.
 LEITURA = ("palavras_da_publicacao",)
+# As tabelas do índice próprio da busca de compra parecida (migração 0033, 23/12/2026). Só o que está nelas pode ser apagado, e tudo
+# se monta de novo a partir da publicacao. Quem monta é o job contato/jobs/indice_da_busca.py, no contêiner da carga diária.
+INDICE_DA_BUSCA = ("indice_da_busca_controle", "indice_da_busca_fila",
+                   *(f"indice_da_busca_{t}_{lado}" for t in ("palavra", "posicao", "bloco", "compra", "raridade") for lado in (1, 2, 3, 4)),
+                   *(f"indice_da_busca_trocada_{lado}" for lado in (3, 4)))
 ESQUEMA_DERIVADO = "derivado"
 # O teto de conexões do usuário restrito, no próprio banco (13/12/2026). O usuário é o da função do banco, do contêiner
 # das cargas e do dbt. De 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário
@@ -78,6 +84,10 @@ def aplicar(con, papel: str, esquema: str = "public", derivado: str = ESQUEMA_DE
     for tabela in LEITURA:
         con.execute(sql.SQL("GRANT SELECT ON {}.{} TO {}").format(sql.Identifier(esquema), sql.Identifier(tabela), sql.Identifier(papel)))
         feitos.append(f"SELECT em {esquema}.{tabela}")
+    for tabela in INDICE_DA_BUSCA:
+        con.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON {}.{} TO {}").format(
+            sql.Identifier(esquema), sql.Identifier(tabela), sql.Identifier(papel)))
+        feitos.append(f"SELECT, INSERT, UPDATE, DELETE, TRUNCATE em {esquema}.{tabela}")
     con.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(derivado)))
     con.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA {} TO {}").format(sql.Identifier(derivado), sql.Identifier(papel)))
     feitos.append(f"USAGE, CREATE no esquema {derivado}")

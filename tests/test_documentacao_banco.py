@@ -31,15 +31,16 @@ def test_toda_tabela_visao_e_coluna_esta_documentada(banco):
     secoes = _secoes(DOC.read_text(encoding="utf-8"))
     objetos = db.tabelas(banco) + db.visoes(banco)
     faltam = []
+    familia = lambda nome: re.sub(r"^(indice_da_busca_[a-z]+)_[1-4]$", r"\1", nome)  # noqa: E731 - os lados do índice são iguais, com uma seção só
     for nome in objetos:
-        if nome not in secoes:
+        if familia(nome) not in secoes:
             faltam.append(nome)
             continue
         for coluna in db.colunas(banco, nome):
-            if f"| `{coluna}` |" not in secoes[nome]:
+            if f"| `{coluna}` |" not in secoes[familia(nome)]:
                 faltam.append(f"{nome}.{coluna}")
     assert faltam == []
-    assert set(secoes) == set(objetos)
+    assert set(secoes) == {familia(nome) for nome in objetos}
 
 
 def test_todo_bloco_sql_do_documento_roda(banco):

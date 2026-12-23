@@ -30,7 +30,9 @@ contratos da mesma compra viram uma linha só. Cada linha traz o objeto, o órg�
 arquivos no portal na hora (`baixar`, no formato do endereço do portal: CNPJ do órgão, ano e sequencial da compra, e do contrato quando é
 contrato). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
 tempo de cada etapa em milissegundos. Só lê. Nada aqui depende da modalidade da compra: o índice e a busca olham só o objeto.
-Como se prova: tests/test_compra_parecida_na_captacao.py e scripts/prova_da_busca_na_captacao.py.
+Desde a migração 0033 os passos 3 e 4 são lidos do índice próprio (contato/indice_da_busca.py) quando ele está montado, com a mesma regra. Sem
+ele, ou com o primeiro ano antes de 2024, vale o caminho descrito acima, e a resposta diz qual rodou em `indice_proprio`.
+Como se prova: tests/test_compra_parecida_na_captacao.py, tests/test_indice_da_busca.py e scripts/prova_da_busca_na_captacao.py.
 """
 from __future__ import annotations
 
@@ -45,7 +47,7 @@ from typing import Any
 from psycopg.errors import QueryCanceled
 
 from contato import base_de_leitura as leitura
-from contato import db
+from contato import db, indice_da_busca
 
 
 class EntradaInvalida(ValueError):
@@ -354,8 +356,12 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
     formas_do_pedido = leitura.formas_do_pedido(con, objeto)
     t_montagem = time.perf_counter()
-    prontas = _palavras_guardadas_prontas(con)
     n = _numero_de_linhas(con)
+    pelo_indice = indice_da_busca.buscar(con, pedido=pedido, formas_do_pedido=formas_do_pedido, limite=limite, primeiro_ano=primeiro_ano,
+                                         linhas_na_tabela=n, prazo=prazo)
+    if pelo_indice is not None:
+        return _resposta_do_indice(pelo_indice, objeto, limite, primeiro_ano, n, inicio, t_montagem)
+    prontas = _palavras_guardadas_prontas(con)
     df = _frequencias(con, sorted(pedido), n, prazo)
     peso = {p: math.log((n + 1) / (df.get(p, 0) + 0.5)) for p in pedido}
     # Palavra que nenhuma linha tem (df 0) pesa no total do pedido, mas não pode ajudar nenhuma linha a chegar ao limiar.
@@ -415,7 +421,6 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         e_contrato = linha["etapa"] == "contrato"
         chave_compra = linha["chave_compra"] if e_contrato else linha["chave_origem"]
         identidade = (linha["fonte"], chave_compra or linha["chave_origem"])
-        data = linha["publicada_em"] or linha["assinada_em"]
         atual = por_compra.get(identidade)
         if atual is not None:
             atual["contratos_da_compra"] += 1 if e_contrato else 0
@@ -424,26 +429,55 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
             contratos = atual["contratos_da_compra"]
         else:
             contratos = 1 if e_contrato else 0
-        por_compra[identidade] = {
-            "grupo": grupo, "semelhanca": round(nota, leitura.CASAS), "fonte": linha["fonte"], "etapa": linha["etapa"],
-            "chave_origem": linha["chave_origem"], "objeto": linha["objeto"], "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
-            "municipio": linha["municipio"], "uf": linha["uf"], "esfera": linha["esfera"],
-            "valor": linha["valor_final"] if linha["valor_final"] is not None else linha["valor_estimado"], "data": data[:10] if data else None,
-            "situacao": linha["situacao"], "contratos_da_compra": contratos,
-            "baixar": _chave_para_baixar(chave_compra, linha["chave_origem"] if e_contrato else None) if linha["fonte"] == "pncp" else None}
-    ordem = lambda c: (-c["semelhanca"], _de_cabeca_para_baixo(c["data"]), c["chave_origem"])  # noqa: E731
-    compras: list[dict[str, Any]] = []
-    for grupo in GRUPOS:
-        compras += sorted((c for c in por_compra.values() if c["grupo"] == grupo), key=ordem)[:limite]
+        por_compra[identidade] = _compra_da_resposta(linha, grupo, nota, contratos)
+    compras = _em_grupos(list(por_compra.values()), limite)
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {
         "objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
         "palavras_do_pedido": {p: round(peso[p], leitura.CASAS) for p in sorted(pedido, key=lambda p: -peso[p])},
         "palavras_que_decidem": decisivas, "linhas_na_tabela": n, "candidatas_lidas": lidas, "candidatas_cortadas": cortada,
-        "palavras_guardadas": prontas,
+        "palavras_guardadas": prontas, "indice_proprio": False,
         "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": ms(t_montagem, t_consulta),
                       "radicais_e_formas": ms(t_consulta, t_radicais), "nota_de_parecenca": ms(t_radicais, fim), "total": ms(inicio, fim)}}
+
+
+def _compra_da_resposta(linha: Any, grupo: str, nota: float, contratos: int) -> dict[str, Any]:
+    e_contrato = linha["etapa"] == "contrato"
+    chave_compra = linha["chave_compra"] if e_contrato else linha["chave_origem"]
+    data = linha["publicada_em"] or linha["assinada_em"]
+    return {
+        "grupo": grupo, "semelhanca": round(nota, leitura.CASAS), "fonte": linha["fonte"], "etapa": linha["etapa"],
+        "chave_origem": linha["chave_origem"], "objeto": linha["objeto"], "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
+        "municipio": linha["municipio"], "uf": linha["uf"], "esfera": linha["esfera"],
+        "valor": linha["valor_final"] if linha["valor_final"] is not None else linha["valor_estimado"], "data": data[:10] if data else None,
+        "situacao": linha["situacao"], "contratos_da_compra": contratos,
+        "baixar": _chave_para_baixar(chave_compra, linha["chave_origem"] if e_contrato else None) if linha["fonte"] == "pncp" else None}
+
+
+def _em_grupos(compras: list[dict[str, Any]], limite: int) -> list[dict[str, Any]]:
+    """Minas, resto do Brasil e federal, nesta ordem. Dentro do grupo a nota maior vem primeiro, e a data e a chave só desempatam."""
+    ordem = lambda c: (-c["semelhanca"], _de_cabeca_para_baixo(c["data"]), c["chave_origem"])  # noqa: E731
+    saida: list[dict[str, Any]] = []
+    for grupo in GRUPOS:
+        saida += sorted((c for c in compras if c["grupo"] == grupo), key=ordem)[:limite]
+    return saida
+
+
+def _resposta_do_indice(achado: dict[str, Any], objeto: str, limite: int, primeiro_ano: int, n: int, inicio: float, t_montagem: float) -> dict[str, Any]:
+    """A mesma resposta da busca, montada com o que o índice próprio (contato/indice_da_busca.py) escolheu."""
+    compras = _em_grupos([_compra_da_resposta(c["linha"], c["grupo"], c["semelhanca"], c["contratos_da_compra"]) for c in achado["linhas"]], limite)
+    peso = achado["peso"]
+    total = (time.perf_counter() - inicio) * 1000
+    montagem = (t_montagem - inicio) * 1000
+    return {
+        "objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
+        "palavras_do_pedido": {p: round(peso[p], leitura.CASAS) for p in sorted(peso, key=lambda p: -peso[p])},
+        "palavras_que_decidem": achado["decisivas"], "linhas_na_tabela": n, "candidatas_lidas": achado["lidas"], "candidatas_cortadas": achado["cortada"],
+        "palavras_guardadas": True, "indice_proprio": True, "indice_atualizado_em": achado["indice_de"], "blocos_lidos": achado["blocos"],
+        # As formas e os radicais já vêm prontos do índice, e o tempo deles é zero.
+        "tempos_ms": {"montagem_do_pedido": round(montagem, 1), "consulta_ao_banco": round(achado["ms_no_banco"], 1), "radicais_e_formas": 0.0,
+                      "nota_de_parecenca": round(total - montagem - achado["ms_no_banco"], 1), "total": round(total, 1)}}
 
 
 def _de_cabeca_para_baixo(data: str | None) -> str:

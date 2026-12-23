@@ -741,6 +741,108 @@ SELECT p.fonte, p.chave_origem, s.data, p.objeto
  ORDER BY s.data DESC LIMIT 20;
 ```
 
+### `indice_da_busca_controle`
+
+**O que guarda:** uma linha, com o lado em uso do índice próprio da busca de compra parecida (`contato/indice_da_busca.py`, migração 0033, de 23/12/2026). A base fica no lado 1 ou 2, e o que mudou depois da montagem no 3 ou 4. O número no fim do nome das outras tabelas é o lado. Tudo se monta de novo a partir da `publicacao`.
+
+- **Escreve:** só o job `contato/jobs/indice_da_busca.py`, na carga diária. Com `base` vazia a busca usa o caminho da migração 0029.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `id` | INTEGER | Sempre 1 | `1` | 1 |
+| `base` | INTEGER | O lado da base em uso | `1` | 1, 2 ou nulo (não montada) |
+| `novidade` | INTEGER | O lado das novidades em uso | `3` | 3, 4 ou nulo (nenhuma) |
+| `base_montada_em` | TEXT | Quando a base foi montada | `2026-12-23T06:25:00-03:00` | hora ou nulo |
+| `novidade_em` | TEXT | A última rodada | `2026-12-24T06:03:00-03:00` | hora ou nulo |
+
+### `indice_da_busca_fila`
+
+**O que guarda:** as publicações que mudaram desde a última rodada do índice da busca.
+
+- **Escreve:** os gatilhos da `publicacao`, com os direitos do dono do banco. O job tira a linha que ele leu.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `fonte` | TEXT | A fonte da publicação | `pncp` | obrigatório |
+| `chave_origem` | TEXT | A chave da publicação na fonte | `18715508000131-1-000052/2026` | obrigatório |
+| `vez` | BIGINT | O número da anotação, que troca a cada mudança | `812` | obrigatório |
+
+### `indice_da_busca_palavra`
+
+**O que guarda:** para cada palavra e bloco de dias, as posições das publicações que têm a palavra. São quatro tabelas, uma por lado.
+
+- **Escreve:** só o job, no lado parado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `palavra` | TEXT | A lista e a palavra: `r` escolhe a candidata, `s` e `f` dão a nota | `rpiscin` | obrigatório |
+| `bloco` | INTEGER | O bloco de dias, do mais novo para o mais velho | `0` | 0 em diante |
+| `n` | INTEGER | Quantas posições | `311` | negativo quando a lista é a mesma do radical |
+| `posicoes` | BYTEA | As posições: 4 bytes cada, ou um bit por publicação do bloco | `\x05000000` | bytes |
+
+### `indice_da_busca_bloco`
+
+**O que guarda:** os dados de cada bloco de dias, com um valor por posição nas colunas de bytes. São quatro tabelas, uma por lado.
+
+- **Escreve:** só o job, no lado parado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `bloco` | INTEGER | O número do bloco | `0` | 0 em diante |
+| `n` | INTEGER | Quantas publicações tem | `65210` | 1 em diante |
+| `dias` | INTEGER[] | Os dias do bloco, do mais novo para o mais velho | `{20261222,20261221}` | AAAAMMDD |
+| `inicios` | INTEGER[] | A primeira posição de cada dia | `{0,8179}` | posições |
+| `tipo` | BYTEA | 1 byte por posição: o grupo vezes 2, mais 1 no contrato e mais 8 na que a base já tinha | `\x03` | bytes |
+| `momento` | BYTEA | 8 bytes por posição: a data e a hora como número | `\x00` | bytes |
+| `chave` | BYTEA | 8 bytes por posição: o resumo da fonte e da chave | `\x00` | bytes |
+
+### `indice_da_busca_posicao`
+
+**O que guarda:** qual publicação está em cada posição. São quatro tabelas, uma por lado.
+
+- **Escreve:** só o job, no lado parado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `bloco` | INTEGER | O número do bloco | `0` | 0 em diante |
+| `pos` | INTEGER | A posição no bloco | `5` | 0 em diante |
+| `compra` | BIGINT | O resumo da compra, igual em todos os contratos dela | `2854433907103729698` | obrigatório |
+| `fonte` | TEXT | A fonte da publicação | `pncp` | obrigatório |
+| `chave_origem` | TEXT | A chave da publicação na fonte | `18715508000131-1-000052/2026` | obrigatório |
+
+### `indice_da_busca_compra`
+
+**O que guarda:** onde estão as publicações de cada compra, com umas 80 publicações por linha. São quatro tabelas, uma por lado.
+
+- **Escreve:** só o job, no lado parado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `primeira` | BIGINT | O menor resumo de compra da linha | `-2666376668001902650` | obrigatório |
+| `onde` | BYTEA | 22 bytes por publicação: a compra, o momento, o bloco e a posição | `\x00` | bytes |
+
+### `indice_da_busca_raridade`
+
+**O que guarda:** quantas publicações têm cada palavra. São quatro tabelas, uma por lado, e a das novidades conta só a publicação que a base não tinha.
+
+- **Escreve:** só o job, no lado parado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `palavra` | TEXT | O radical da palavra | `piscin` | obrigatório |
+| `df` | INTEGER | Quantas publicações têm a palavra | `5120` | 1 em diante |
+
+### `indice_da_busca_trocada`
+
+**O que guarda:** as posições da base que a novidade substituiu ou que saíram da busca. São duas tabelas, dos lados 3 e 4.
+
+- **Escreve:** só o job, no lado parado.
+
+| Coluna | Tipo | O que é | Exemplo | Valores possíveis |
+|---|---|---|---|---|
+| `bloco` | INTEGER | O número do bloco da base | `0` | 0 em diante |
+| `mapa` | BYTEA | Um bit por posição do bloco | `\x01` | bytes |
+
 ## 4. As visões
 
 Uma visão é uma consulta guardada com nome de tabela. Ela aparece no DBeaver na pasta "Views", responde a `SELECT` como uma tabela e não guarda dado: toda leitura recalcula das tabelas. Ninguém grava numa visão, com a exceção das cinco visões de nome antigo, no fim desta seção, que repassam a gravação para a tabela de nome novo.

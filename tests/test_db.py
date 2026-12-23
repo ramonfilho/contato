@@ -7,6 +7,8 @@ import shutil
 
 import pytest
 
+from carga_mapa.permissoes import INDICE_DA_BUSCA
+
 from contato import config, db
 
 TABELAS_DO_DESENHO = {
@@ -21,6 +23,7 @@ TABELAS_DO_DESENHO = {
     "termo_do_contrato",  # migração 0024 (15/12/2026): o aditivo e a rescisão de contrato de qualquer fonte
     "comparacao_do_contrato_com_outra_fonte",  # migração 0023 (15/12/2026): a ligação do mesmo contrato lido em duas fontes
     "palavras_da_publicacao",  # migração 0029 (20/12/2026): as palavras do objeto de cada publicação, guardadas para a busca de compra parecida
+    *INDICE_DA_BUSCA,  # migração 0033 (23/12/2026): o índice próprio da mesma busca
 }
 # Os cinco últimos são os nomes antigos das tabelas que a migração 0014 (11/12/2026) renomeou. Eles ficam como visão
 # de uma tabela só até o programa instalado no Mac e os programas de fora do repositório serem trocados.
