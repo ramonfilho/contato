@@ -1,0 +1,40 @@
+# Teste à mão, de uma vez só: o Diário Oficial de Contas do TCE-MG responde a uma máquina da AWS em São Paulo? (23/12/2026, item 0.1.11)
+#
+# Entrada: o botão "Run workflow" da aba Actions (gh workflow run teste-sao-paulo.yml), sem campo nenhum.
+# O que acontece: scripts/aws/testa_sao_paulo.py cria uma função em sa-east-1, chama uma vez, mostra o código de resposta e apaga a função,
+# dê certo ou errado. A permissão (criar, ver, chamar e apagar SÓ essa função) está na regra TesteDeSaoPaulo de infra/github/main.tf.
+# Saída: verde quando mediu (200 ou recusa) e vermelho quando não conseguiu medir ou apagar. Nada muda no banco nem em us-east-1.
+name: Teste de São Paulo (diário do TCE-MG)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: teste-sao-paulo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testa:
+    name: cria a função, chama uma vez e apaga
+    # O papel da AWS só aceita a main. Em outra branch o trabalho para aqui, antes de pedir a credencial.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: credencial temporária da AWS (OIDC, sem chave guardada)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PAPEL_PUBLICACAO }}
+          aws-region: us-east-1
+          role-session-name: teste-sao-paulo-${{ github.run_id }}
+
+      - name: cria, chama uma vez e apaga
+        run: python3 scripts/aws/testa_sao_paulo.py
