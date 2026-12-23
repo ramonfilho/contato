@@ -4,7 +4,8 @@
 # banco (e_toque em contato/tela_do_piloto.py e em contato/lambdas/compras_banco.py). Nada é gravado e o banco não é aberto.
 # Saída: o container de cada função fica vivo entre as visitas, e a partida a frio (cerca de 1,4 s na tela e 1 s no banco, medida
 # nos registros de 20/12/2026) deixa de cair na primeira página depois de um intervalo. Sem instância reservada, sem custo fixo.
-# O modelo (compras_sentido.tf, Decisão 118) responde {"toque": "ok"} com o modelo já carregado na memória, sem calcular vetor.
+# O modelo (compras_sentido.tf, Decisão 118) responde {"toque": "ok"} com o modelo já carregado na memória, sem calcular vetor. O
+# primeiro toque de cada container também lê o arquivo dos pesos inteiro, para a palavra nova do pedido não esperar o disco (sentido.py).
 # A mesma política do relógio (compras_funcoes.tf) deixa o papel chamar as três funções.
 
 locals {
