@@ -11,7 +11,7 @@ Quem usa: a página das 3 compras, só quando Contagem não tem compra parecida,
 Como se prova: tests/test_entrega_do_edital_de_fora.py (sem rede) e scripts/prova_da_entrega_do_edital_de_fora.py (no ar, com o modo de
 prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para outro modelo julgar).
 
-São duas operações:
+São três operações:
 edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos"
 quando for registro de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "prova" (opcional, verdadeiro devolve
 também as 10 primeiras)}.
@@ -31,9 +31,17 @@ edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu e "do
    entre dois pedidos e parada na recusa.
 2- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro. O escaneado e o texto ilegível não são entregues.
 Saída: {"situacao": uma de SITUACOES_DO_TEXTO, "chave", "documento", "texto", "tempos_ms"}. Só a "entregue" traz texto.
+Antes do portal ela olha o depósito de 1 dia (contato/deposito_de_um_dia.py), e "de_onde" diz se o texto veio do "deposito" ou do "portal".
+
+edital_de_fora.preparar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3) e "documento"}. Ninguém de fora precisa chamar: a sugerir a
+dispara sozinha, sem esperar a resposta, com as compras que a página vai mostrar (as 3, ou as recusadas_pelo_juiz, pela Decisão 147).
+Ela baixa o texto de cada compra, na ordem dos cartões, e o deixa no depósito para o clique. Os 3 s entre pedidos valem para todos eles.
+A conta tem 10 vagas de execução, e por isso só uma preparação roda por vez: a que acha outra rodando sai na hora, e aquele servidor
+espera o download no clique, como antes. Ela não começa download novo depois de TEMPO_DA_PREPARACAO_S.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -44,17 +52,22 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from contato import deposito_de_um_dia, nuvem
 from contato import juiz_da_base_de_leitura as juiz
-from contato import nuvem
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
-CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova"}, OP_TEXTO: {"chave", "documento"}}
+OP_PREPARAR = "edital_de_fora.preparar"
+CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova"}, OP_TEXTO: {"chave", "documento"},
+          OP_PREPARAR: {"chaves", "documento"}}
 OP_DA_BUSCA = "compras_parecidas.buscar"
 VARIAVEL_FUNCAO_DA_BUSCA = "CONTATO_ENTREGA_FUNCAO_DA_BUSCA"
 VARIAVEL_PARAMETRO_DO_JUIZ = "CONTATO_ENTREGA_PARAMETRO_DO_JUIZ"
+VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
+TEMPO_DA_PREPARACAO_S = 30.0      # três editais de tamanho comum levam uns 22 s (conta sobre a medida de 23/12/2026)
+PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxima tentativa pode dar certo
 CANDIDATAS_DO_JUIZ = 10
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
@@ -206,12 +219,11 @@ def documento_da_lista(lista: Any, documento: str = EDITAL) -> dict[str, Any] | 
     return achados[-1] if achados else None
 
 
-def _do_portal(base: str, qual: str, baixar: Baixar | None, dormir: Callable[[float], None],
+def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any,
                    relogio: Callable[[], float]) -> tuple[str, dict[str, Any], str, dict[str, float]]:
     """(situação, documento, texto, tempos) do registro que mora no endereço base: dois pedidos ao portal, a lista e o arquivo."""
     from contato import documentos_da_compra_leitor as leitor
     baixar = baixar or leitor.buscar_do_portal
-    ritmo = leitor.Ritmo(dormir, relogio)
     tempos: dict[str, float] = {}
 
     def pede(nome: str, url: str, maximo: int) -> tuple[int, bytes, bool]:
@@ -323,20 +335,82 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     return fecha("encontradas", compras=[{**c, "escolhida_pelo_juiz": c is escolhida} for c in (escolhida, *outras)])
 
 
-def texto(chave: Any, documento: Any = EDITAL, *, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
-          relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
-    """O texto inteiro do edital (ou do outro documento pedido) da compra que o servidor escolheu, para o redator."""
+def _endereco(chave: Any, documento: str) -> str:
     from contato.documentos_da_compra_leitor import URL_COMPRA
-    _confere_o_documento(documento)
     achou = CHAVE.match(chave) if isinstance(chave, str) else None
     if not achou or (achou[2] == "2") != (registro_do(documento) == CONTRATO):
         raise EntradaInvalida("chave tem de ser a da compra no portal (CNPJ-1-SEQUENCIAL/ANO), ou a do contrato (CNPJ-2-...) no pedido de contrato")
-    base = (URL_CONTRATO if achou[2] == "2" else URL_COMPRA).format(cnpj=achou[1], ano=int(achou[4]), seq=int(achou[3]))
+    return (URL_CONTRATO if achou[2] == "2" else URL_COMPRA).format(cnpj=achou[1], ano=int(achou[4]), seq=int(achou[3]))
+
+
+def _baixa_e_guarda(chave: str, documento: str, deposito: Any, baixar: Baixar | None, ritmo: Any, relogio: Callable[[], float]) -> dict[str, Any]:
     inicio = relogio()
-    situacao, arquivo, lido, tempos = _do_portal(base, documento, baixar, dormir, relogio)
+    situacao, arquivo, lido, tempos = _do_portal(_endereco(chave, documento), documento, baixar, ritmo, relogio)
     tempos["total"] = (relogio() - inicio) * 1000
-    return {"situacao": situacao, "chave": chave, "documento": arquivo, "texto": lido or None,
-            "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}}
+    r = {"situacao": situacao, "chave": chave, "documento": arquivo, "texto": lido or None, "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}}
+    if deposito is not None and situacao not in PASSAGEIRAS:
+        deposito.guardar(chave, documento, r)
+    return r
+
+
+def texto(chave: Any, documento: Any = EDITAL, *, deposito: Any = None, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
+          relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+    """O texto inteiro do edital (ou do outro documento pedido) da compra que o servidor escolheu, para o redator."""
+    from contato.documentos_da_compra_leitor import Ritmo
+    _confere_o_documento(documento)
+    _endereco(chave, documento)   # recusa a chave errada antes de qualquer leitura
+    inicio = relogio()
+    guardado = deposito.ler(chave, documento) if deposito is not None else None
+    if guardado is not None:
+        return {**guardado, "de_onde": "deposito", "tempos_ms": {"total": round((relogio() - inicio) * 1000, 1)}}
+    return {**_baixa_e_guarda(chave, documento, deposito, baixar, Ritmo(dormir, relogio), relogio), "de_onde": "portal"}
+
+
+def preparar(chaves: Any, documento: Any = EDITAL, *, deposito: Any, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
+             relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+    """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos."""
+    from contato.documentos_da_compra_leitor import Ritmo
+    _confere_o_documento(documento)
+    if not isinstance(chaves, list) or not 1 <= len(chaves) <= QUANTAS_DEVOLVE:
+        raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {QUANTAS_DEVOLVE}")
+    for chave in chaves:
+        _endereco(chave, documento)
+    if deposito is None or not deposito.pegar_a_vez():
+        return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}
+    inicio, ritmo, feitas = relogio(), Ritmo(dormir, relogio), {}
+    try:
+        for chave in chaves:
+            if relogio() - inicio > TEMPO_DA_PREPARACAO_S:
+                return {"situacao": "tempo", "feitas": feitas}
+            if deposito.ler(chave, documento) is not None:
+                feitas[chave] = "ja_estava"
+                continue
+            feitas[chave] = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio)["situacao"]
+            if feitas[chave] == "portal_recusou":   # o robô para na primeira recusa
+                return {"situacao": "portal_recusou", "feitas": feitas}
+        return {"situacao": "preparadas", "feitas": feitas}
+    finally:
+        deposito.soltar_a_vez()
+
+
+@functools.cache
+def _deposito() -> Any:
+    balde = os.environ.get(VARIAVEL_BALDE, "")
+    return deposito_de_um_dia.Deposito(balde, nuvem.cliente("s3")) if balde else None
+
+
+def _dispara_a_preparacao(chaves: list[str], documento: str, api: Any = None) -> str:
+    """Chama esta mesma função sem esperar a resposta. A falha não atrasa nem derruba as 3 compras: o clique baixa na hora."""
+    funcao = os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+    if not chaves or not funcao or not os.environ.get(VARIAVEL_BALDE):
+        return "nao_disparada"
+    try:
+        (api or nuvem.cliente("lambda")).invoke(FunctionName=funcao, InvocationType="Event",
+                                                Payload=json.dumps({"op": OP_PREPARAR, "chaves": chaves, "documento": documento}).encode())
+        return "disparada"
+    except Exception as erro:  # noqa: BLE001
+        print(f"[edital-de-fora] a preparacao nao saiu: {type(erro).__name__}", file=sys.stderr, flush=True)
+        return "falhou"
 
 
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
@@ -346,12 +420,21 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         return {"ok": False, "op": op if isinstance(op, str) else None,
                 "erro": f"EntradaInvalida: o pedido e {OP_SUGERIR} (objeto, forma, documento, prova) ou {OP_TEXTO} (chave, documento)"}
     try:
-        resultado = (sugerir(evento.get("objeto"), evento.get("forma"), evento.get("documento", EDITAL), evento.get("prova", False)) if op == OP_SUGERIR
-                     else texto(evento.get("chave"), evento.get("documento", EDITAL)))
+        documento = evento.get("documento", EDITAL)
+        if op == OP_SUGERIR:
+            resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False))
+            chaves = [c["chave"] for c in resultado["compras"] or resultado.get("recusadas_pelo_juiz", [])]
+            if evento.get("prova") is not True:   # no modo de prova quem pede os textos é o programa da prova
+                resultado["preparacao"] = _dispara_a_preparacao(chaves, documento)
+        elif op == OP_TEXTO:
+            chaves = [evento.get("chave")]
+            resultado = texto(chaves[0], documento, deposito=_deposito())
+        else:
+            chaves = evento.get("chaves")
+            resultado = preparar(chaves, documento, deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
-    chaves = [c["chave"] for c in resultado["compras"]] if op == OP_SUGERIR else [resultado["chave"]]
-    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "tempos_ms") if k in resultado}},
+    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "preparacao", "de_onde", "feitas", "tempos_ms") if k in resultado}},
                      ensure_ascii=False), file=sys.stderr, flush=True)
     return {"ok": True, "op": op, "resultado": resultado}
 
@@ -360,3 +443,4 @@ if nuvem.na_lambda():   # na partida do contêiner, fora do tempo do pedido
     import pypdfium2  # noqa: F401
 
     from contato import documentos_da_compra_leitor  # noqa: F401
+    _deposito()

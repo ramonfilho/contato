@@ -233,7 +233,7 @@ def test_o_pedido_fora_do_formato_e_recusado(evento):
 
 
 def test_a_resposta_da_funcao_cabe_nos_6_mb_e_o_log_nao_leva_o_texto(monkeypatch, capsys):
-    monkeypatch.setattr(entrega, "texto", lambda chave, documento: {"situacao": "entregue", "chave": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
+    monkeypatch.setattr(entrega, "texto", lambda chave, documento, deposito: {"situacao": "entregue", "chave": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
     r = entrega.handler({"op": T, "chave": CHAVE})
     assert len(json.dumps(r, ensure_ascii=False).encode()) < 6_000_000 and "ã" not in capsys.readouterr().err
 
