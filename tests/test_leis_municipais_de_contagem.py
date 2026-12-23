@@ -53,6 +53,7 @@ def test_as_5_leis_estao_na_semente_com_a_contagem_de_artigos_e_a_esfera_municip
         assert "/legislacao/view/" in md.split("\n")[2]   # o link que a varredura relê
     registros = _registros_da_semente()
     leis = [r for r in registros if r["arquivo_origem"].startswith("decretos_contagem/lei")]
+    registros = [r for r in registros if not r["arquivo_origem"].startswith("leis_federais/")]   # as federais têm teste próprio
     assert Counter((r["norma"], r["numero"], r["ano"]) for r in leis) == LEIS and len(leis) == 197
     assert {r.get("esfera") for r in leis} == {"municipal"}
     # os registros de antes não ganham esfera e vêm primeiro, na mesma ordem: a lei federal e os decretos
@@ -123,7 +124,8 @@ def test_a_lei_municipal_citada_conta_como_guardada_e_a_federal_de_mesmo_numero_
 
     assert guardada("Lei Complementar nº 192, de 9 de janeiro de 2015")
     assert guardada("Lei Municipal nº 4.747, de 2015") and guardada("Lei nº 4.972/2018") and guardada("Lei nº 14.133, de 2021")
-    assert not guardada("Lei Complementar Federal nº 123, de 14 de dezembro de 2006")
+    assert guardada("Lei Complementar Federal nº 123, de 14 de dezembro de 2006")   # guardada desde a Decisão 106
+    assert not guardada("Lei Complementar Municipal nº 123, de 2006")
     assert not guardada("Lei Federal nº 4.747, de 2015") and not guardada("Lei Municipal nº 14.133, de 2021")
 
 

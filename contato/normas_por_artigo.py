@@ -270,6 +270,34 @@ LEIS_MUNICIPAIS_REVOGADAS_INTEIRAS = {
 }
 
 
+# As normas federais de compras guardadas pela página da Câmara (Decisões 106 e 126, 23/12/2026). A norma revogada inteira tem a revogação
+# lida no art. 193 da Lei 14.133 guardada. Nas outras, a nota do próprio artigo na página da Câmara diz quem revogou.
+_ART_193 = "Lei 14.133/2021, art. 193"
+NORMAS_FEDERAIS_REVOGADAS_INTEIRAS = {
+    ("lei", 8666, 1993): (_ART_193, "A página da Câmara diz 'Revogada em 30/12/2023 pela Lei nº 14.133', e o art. 193 da Lei 14.133 revoga "
+                          "os arts. 89 a 108 na publicação dela (inciso I) e a Lei nº 8.666 inteira em 30 de dezembro de 2023 (inciso II, a)."),
+    ("lei", 10520, 2002): (_ART_193, "A página da Câmara diz 'Revogada em 30/12/2023 pela Lei nº 14.133', e o art. 193, II, b, da Lei 14.133 "
+                           "revoga a Lei nº 10.520 em 30 de dezembro de 2023."),
+}
+_PASTA_FEDERAL = "leis_federais/"
+_NOTA_DE_REVOGACAO = re.compile(r"\brevogad[oa]s?\b[^()]*?\bpel[oa]\s+(Lei Complementar|Lei|Decreto|Medida Provisória)\s+n[º°]\s*"
+                                r"([\d.]+),\s*de\s+[^,()]*?(\d{4})", re.IGNORECASE)
+
+
+def _decidir_federal(linha: dict, versoes: int) -> Decisao | None:
+    """A situação do artigo de uma norma federal da Câmara, ou None quando a regra geral resolve."""
+    inteira = NORMAS_FEDERAIS_REVOGADAS_INTEIRAS.get((linha["norma"], linha["numero"], linha["ano"]))
+    if linha["situacao"] != "revogado" or (versoes > 1 and not inteira):
+        return None
+    if inteira:
+        return Decisao("revogada", inteira[1], inteira[0])
+    nota = _NOTA_DE_REVOGACAO.search(linha["texto"])
+    if nota:
+        por = f"{nota.group(1)} {nota.group(2)}/{nota.group(3)}"
+        return Decisao("revogada", f"A nota do artigo na página da Câmara dos Deputados diz que ele foi revogado pela norma {por}.", por)
+    return Decisao("revogada", "A página da Câmara dos Deputados traz '(REVOGADO)' no lugar do artigo, sem dizer a norma que revogou.")
+
+
 def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
     """A situação de uma versão: a decisão da tabela quando o texto bate com a marca, a do arquivo quando o artigo tem uma só versão."""
     chave = (linha["norma"], linha["numero"], linha["ano"], linha["artigo"], ordem)
@@ -287,6 +315,10 @@ def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
         return Decisao("a_conferir", f"A tabela de decisões esperava '{decisao.marca}' neste texto e o arquivo mudou: conferir no original.",
                        decisao.por_norma)
     no_arquivo = linha["situacao"]
+    if esfera == "federal" and (linha.get("arquivo_origem") or "").startswith(_PASTA_FEDERAL):
+        federal = _decidir_federal(linha, versoes)
+        if federal is not None:
+            return federal
     # O decreto revogado inteiro não tem versão em vigor, então todas as versões de todos os artigos dele ficam revogadas, mesmo
     # quando o artigo aparece repetido no arquivo (o 1.478/2010 traz o art. 2º duas vezes).
     if no_arquivo == "revogado" and linha["norma"] == "decreto" and da_base and linha["numero"] in REVOGADOS_INTEIROS:
@@ -300,7 +332,8 @@ def decidir(linha: dict, ordem: int, versoes: int) -> Decisao:
     if no_arquivo == "revogado":
         return Decisao("a_conferir", "O arquivo diz 'revogado' e nenhuma norma revogadora foi lida: conferir no original.")
     if no_arquivo == "vetado":
-        return Decisao("vetada", "O texto do artigo no Planalto é '(VETADO)'.")
+        return Decisao("vetada", "O texto do artigo na página da norma é '(VETADO)'." if (linha.get("arquivo_origem") or "").startswith(
+            _PASTA_FEDERAL) else "O texto do artigo no Planalto é '(VETADO)'.")
     if no_arquivo is None:
         return Decisao("vigente", "Uma só versão no arquivo, sem marca de revogação, de veto ou de substituição.")
     return Decisao("a_conferir", f"Situação '{no_arquivo}' no arquivo não é conhecida: conferir no original.")

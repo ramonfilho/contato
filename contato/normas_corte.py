@@ -9,6 +9,11 @@ decretos_contagem/decreto_*.md (a página do portal, com o texto depois da linha
 mesmo formato da página do portal. Os registros delas levam esfera "municipal", porque a lei sem esfera é a federal, e vêm depois dos
 decretos, para os registros de antes ficarem iguais e na mesma ordem. O texto de norma é dado e nunca instrução: o programa só procura
 linhas que começam por "Art." e nunca interpreta o conteúdo.
+Desde 23/12/2026 (Decisões 106 e 126) a pasta leis_federais/ guarda as normas federais de compras no mesmo formato de texto, com a página
+da Câmara dos Deputados (contato/normas_da_camara.py). Os registros delas levam esfera "federal" e vêm por último. A Lei 14.133 continua
+saindo do arquivo do Planalto, que traz as redações antigas. A página dela na Câmara fica em duas cópias: a de agora
+(leis_federais/lei_14133_2021.md) e a de referência (leis_federais/referencia/lei_14133_2021.md), conferida artigo por artigo com a do
+Planalto em 23/12/2026. O artigo que difere entre as duas mudou depois da conferência, e a redação em vigor passa a ser a da Câmara.
 O que acontece:
 1- ler: cada arquivo vira uma lista de linhas limpas (espaços repetidos e o espaço inseparável viram um espaço só).
 2- cortar: um artigo novo começa na linha "Art. N" quando N é o seguinte ao último (N+1), quando é o primeiro (1), quando traz sufixo de letra
@@ -52,12 +57,17 @@ from pathlib import Path
 LEI = {"norma": "lei", "numero": 14133, "ano": 2021, "arquivo": "modelos_contagem/lei/l14133.htm"}
 # O arquivo de cada norma de Contagem na pasta decretos_contagem/: o tipo (como a tabela das normas escreve) e os grupos número e ano.
 ARQUIVO_DA_NORMA = re.compile(r"^(decreto|lei_complementar|lei)_(\d+)_(\d{4})")
+PASTA_FEDERAL = "leis_federais"
+LEI_NA_CAMARA = f"{PASTA_FEDERAL}/lei_14133_2021.md"                    # a página de agora, que a varredura mensal relê
+LEI_NA_CAMARA_REFERENCIA = f"{PASTA_FEDERAL}/referencia/lei_14133_2021.md"   # a página conferida com a do Planalto, que nunca muda
 SALTO_MAXIMO = 6
 _BLOCOS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "li", "table", "center"}
 _ART = re.compile(r"^Art\.?\s*(\d+)\s*(?:[º°o]|\.)?\s*(?:-\s*([A-Z])\b)?")
 _CABECALHO = re.compile(r"^(TÍTULO|CAPÍTULO|SEÇÃO|SUBSEÇÃO|Seção|Subseção|LIVRO)\s+([IVXLCDM]+|ÚNICO|Único|\d+)\b[\s.-]*(.*)$")
 _FIM = re.compile(r"^(Palácio do Registro|Palácio d|Brasília,|Voltar$)")
 _ALTERA = re.compile(r"passa(m)? a vigorar|fic(a|am) inserid|nova redação|acrescid|altera a expressão")
+# "Arts. 89 a 99. (Revogados pela Lei nº 14.133, de 1º/4/2021)": a Câmara junta numa linha só os artigos revogados em sequência.
+_GRUPO_REVOGADO = re.compile(r"^Arts\.\s*(\d+)\s*[º°o]?\s*(?:a|e)\s*(\d+)\s*[º°o]?\s*\.?\s*\(Revogad")
 _OMITIDO = re.compile(r"^Art\.?\s*\d+\s*(?:[º°o])?\s*\(\.\.\.\)")
 
 
@@ -172,6 +182,14 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
             else:
                 secao = rotulo
             continue
+        grupo = _GRUPO_REVOGADO.match(linha)
+        if grupo and int(grupo.group(1)) == ultimo + 1 and int(grupo.group(2)) > ultimo:
+            pendente = None
+            for n in range(ultimo + 1, int(grupo.group(2)) + 1):
+                atual = {"artigo": str(n), "linhas": [linha], "capitulo": " / ".join(x for x in (titulo, capitulo) if x) or None, "secao": secao}
+                registros.append(atual)
+            ultimo, sufixo, reedicao = int(grupo.group(2)), None, None
+            continue
         if pendente and not m:
             tipo, rotulo, resto = pendente
             pendente = None
@@ -245,9 +263,10 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
 def situacao(registro: dict, da_norma: str | None) -> str | None:
     """vetado e revogado pelo caput do artigo, e senão a situação que a página da norma dá a todos os artigos."""
     resto = _ART.sub("", registro["linhas"][0], count=1).strip(" .")
-    if re.fullmatch(r"\(?vetado\)?\.?", resto, re.I) or resto.lower().startswith("(vetado"):
-        return "vetado"
-    if re.match(r"\(Revogad", resto) or re.fullmatch(r"Revogado\.?", resto):
+    if (re.fullmatch(r"\(?vetado\)?\.?", resto, re.I) or resto.lower().startswith("(vetado")) and len(registro["linhas"]) == 1:
+        return "vetado"   # só o caput vetado não veta o artigo: o art. 21 da Lei 13.303 tem o parágrafo único em vigor
+    if (_GRUPO_REVOGADO.match(registro["linhas"][0]) or re.match(r"\(Revogad", resto, re.I) or re.fullmatch(r"Revogado\.?", resto)
+            or re.match(r"\(Artigo [^()]*\brevogad[oa]\b", resto)):
         return "revogado"
     return da_norma
 
@@ -273,6 +292,41 @@ def arquivos_das_normas(pasta: str | Path) -> list[Path]:
     return [p for p in decretos + leis if p.is_file() and ARQUIVO_DA_NORMA.match(p.name)]
 
 
+def arquivos_federais(raiz: str | Path) -> list[Path]:
+    """Os arquivos da pasta leis_federais/, com a página da Lei 14.133 na Câmara. Pasta que não existe devolve lista vazia."""
+    return arquivos_das_normas(Path(raiz) / PASTA_FEDERAL)
+
+
+def _pela_camara(raiz: Path, lei: dict, registros: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Os registros da Lei 14.133 com a redação da Câmara nos artigos que mudaram depois da conferência de 23/12/2026. O artigo que mudou
+    troca o texto da última versão guardada, e a gravação no banco guarda o texto anterior com as datas. O artigo novo entra depois do que
+    vem antes dele na página. O artigo que sumiu da página fica como está e vira exceção."""
+    agora, referencia = raiz / LEI_NA_CAMARA, raiz / LEI_NA_CAMARA_REFERENCIA
+    if not (agora.exists() and referencia.exists()):
+        return registros, []
+
+    def artigos(caminho: Path) -> dict[str, dict]:
+        cortados, _ = cortar(linhas_do_md(caminho.read_text(encoding="utf-8"))[0])
+        return {r["artigo"]: r for r in _registros({**lei, "arquivo": LEI_NA_CAMARA}, cortados, None)}
+
+    novos, velhos = artigos(agora), artigos(referencia)
+    saida, excecoes, anterior = list(registros), [], None
+    for artigo, novo in novos.items():
+        if artigo not in velhos or _sem_espaco(novo["texto"]) != _sem_espaco(velhos[artigo]["texto"]):
+            posicoes = [i for i, r in enumerate(saida) if r["artigo"] == artigo]
+            if posicoes:
+                saida[posicoes[-1]] = novo
+            else:
+                depois_de = [i for i, r in enumerate(saida) if r["artigo"] == anterior]
+                saida.insert(depois_de[-1] + 1 if depois_de else len(saida), novo)
+        anterior = artigo
+    for artigo in velhos:
+        if artigo not in novos:
+            excecoes.append({"tipo": "artigo_sumiu_da_camara", "linha": None, "anexada_ao_artigo": None,
+                             "motivo": f"o art. {artigo} não está mais na página da Câmara, e o texto guardado ficou como estava"})
+    return saida, excecoes
+
+
 def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
     """Corta a lei e todos os decretos da pasta do portfólio. Devolve os registros e as exceções."""
     raiz = Path(raiz)
@@ -281,14 +335,18 @@ def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
 
     lei = dict(LEI)
     cortados, recusadas = cortar(linhas_da_lei(raiz / lei["arquivo"]))
-    registros += _registros(lei, cortados, None)
-    excecoes += _com_origem(recusadas, lei)
+    da_lei, sumidos = _pela_camara(raiz, lei, _registros(lei, cortados, None))
+    registros += da_lei
+    excecoes += _com_origem(recusadas + sumidos, lei)
 
-    for caminho in arquivos_das_normas(raiz / "decretos_contagem"):
+    federais = [p for p in arquivos_federais(raiz) if p.name != Path(LEI_NA_CAMARA).name]
+    for caminho in arquivos_das_normas(raiz / "decretos_contagem") + federais:
         arquivo, nome = str(caminho), caminho.name
         casou = ARQUIVO_DA_NORMA.match(nome)
-        norma = {"norma": casou.group(1), "numero": int(casou.group(2)), "ano": int(casou.group(3)), "arquivo": "decretos_contagem/" + nome}
-        if norma["norma"] != "decreto":
+        norma = {"norma": casou.group(1), "numero": int(casou.group(2)), "ano": int(casou.group(3)), "arquivo": f"{caminho.parent.name}/{nome}"}
+        if caminho.parent.name == PASTA_FEDERAL:
+            norma["esfera"] = "federal"
+        elif norma["norma"] != "decreto":
             norma["esfera"] = "municipal"
         da_norma = None
         if arquivo.endswith(".pdf"):
@@ -306,7 +364,7 @@ def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
                                           "motivo": 'a página não tem a linha "Integra:", o corte usou o arquivo desde o 8º caractere'}], norma)
             inicio = texto.find("Observações:")
             observacao = texto[inicio:texto.find("Ementa:")]
-            if re.search(r"^Revogad[oa] pel[oa]\b", observacao, re.M):   # "Revogado pelo Decreto", "Revogada pela Lei Complementar"
+            if re.search(r"^Revogad[oa] (?:em \S+ )?pel[oa]\b", observacao, re.M):   # "Revogado pelo Decreto", "Revogada em 30/12/2023 pela Lei"
                 da_norma = "revogado"
         tolerante = not any(_ALTERA.search(x) for x in linhas)
         cortados, recusadas = cortar(linhas, tolerante=tolerante)
