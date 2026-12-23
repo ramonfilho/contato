@@ -227,7 +227,9 @@ class _Pagina:
         if lista["modelo_disse"] == "nenhuma":
             fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""
             perto = f'<section aria-labelledby="h-perto"><h2 id="h-perto" class="h-mini">As mais próximas em Contagem</h2>{cartoes}</section>' if cartoes else ""
-            return topo + _aviso("Não encontramos compras parecidas em Contagem.") + fora + perto
+            aviso = (_aviso("Não encontramos uma compra igual em Contagem.", "As mais próximas estão abaixo.") if perto
+                     else _aviso("Não encontramos compras parecidas em Contagem."))
+            return topo + aviso + fora + perto
         if lista["modelo_disse"] == "falhou":
             topo += _aviso("Não conseguimos dizer qual é a mais parecida.", "Confira as compras abaixo antes de escolher.")
         fora = ""
