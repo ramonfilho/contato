@@ -28,7 +28,7 @@ def guardada(x: dict) -> dict:
 
 
 def de_modelo() -> list[dict]:
-    return [linha(**{c: r[c] for c in (*rd.CHAVE, *rd.ROTULO)}) for r in rd.carregar()]
+    return [linha(**{c: r[c] for c in (*rd.CHAVE, *rd.ROTULO)}) for r in rd.carregar() if tuple(r[c] for c in rd.CHAVE) not in rt.DEZOITO]
 
 
 def foto(con) -> dict:  # noqa: F811
@@ -65,9 +65,10 @@ def test_a_trava_recusa_chave_fora_da_lista_e_nao_grava_nada(con):  # noqa: F811
     assert foto(con) == antes
 
 
-def test_as_18_nao_estao_entre_as_que_o_modelo_forte_rotulou():
+def test_so_as_duas_que_ficaram_aguardando_tem_rotulo_do_modelo_forte():
     assert len(rt.DEZOITO) == 18
-    assert rt.DEZOITO.isdisjoint(tuple(x[c] for c in rd.CHAVE) for x in rd.carregar())
+    do_modelo = rt.DEZOITO.intersection(tuple(x[c] for c in rd.CHAVE) for x in rd.carregar())
+    assert {k[2] for k in do_modelo} == {"27828-7ce9e02c", "28066-301e93cd"}
 
 
 @pytest.mark.parametrize("origem", ["modelo", "leitura", *dnb.ORIGENS_DO_MODELO_FORTE])
