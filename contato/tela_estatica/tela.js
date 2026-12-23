@@ -73,6 +73,44 @@
   }
   ligarDeFora($('#de-fora'));
 
+  // Compras parecidas de Contagem: a página abre com a mensagem de espera, e a lista entra no lugar quando a busca responde.
+  var espera = $('#carregando');
+  function esperando(sim) {
+    var lista = $('#lista'), frase = $('.espera span', espera);
+    espera.hidden = !sim;
+    frase.textContent = sim ? $('[data-mensagem]', espera).getAttribute('data-mensagem') : '';
+    if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
+  }
+  function procurarLista(form) {
+    esperando(true);
+    var dados = new URLSearchParams(new FormData(form));
+    dados.append('pedaco', '1');
+    fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) throw new Error('resposta ' + r.status);
+      return r.text();
+    }).then(function (html) {
+      var nova = new DOMParser().parseFromString(html, 'text/html').getElementById('lista');
+      if (!nova || $('form[data-lista]', nova)) throw new Error('sem a lista');
+      $('#lista').replaceWith(nova);
+      esperando(false);
+      ligarDeFora($('#de-fora'));
+    }).catch(function () {
+      esperando(false);
+      $('.falha', form).hidden = false;
+      $('button', form).textContent = 'Tentar de novo';
+    });
+  }
+  if (espera) {
+    var porVir = $('form[data-lista]'), outroTexto = $('form.procurar');
+    if (porVir) {
+      porVir.addEventListener('submit', function (e) { e.preventDefault(); procurarLista(porVir); });
+      procurarLista(porVir);
+    }
+    // Procurar de novo troca de página: a mensagem fica na tela até a nova chegar.
+    if (outroTexto) outroTexto.addEventListener('submit', function () { esperando(true); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) esperando(false); });
+  }
+
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');
   function gaveta(abre) {

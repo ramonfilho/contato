@@ -9,12 +9,13 @@ import http.client
 import json
 import re
 import socket
+import threading
 
 import pytest
 
 from contato import acesso_do_piloto as acesso
 from contato import compras_para_escolher as escolher
-from contato import db, formas_do_documento, nuvem
+from contato import db, formas_do_documento, nuvem, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -110,8 +111,13 @@ def site(con, usuarios, monkeypatch):
             self.sessao = entrar(self.fonte, f"{quem}@teste.invalid", CHAVE)[1]
             return self
 
-        def abrir(self, consulta):
+        def so_abrir(self, consulta):
             return consultar(self.fonte, "/compras-parecidas", consulta, self.sessao)
+
+        def abrir(self, consulta):
+            """A página com a lista dentro: quem está sem JavaScript aperta o botão que a página de espera traz."""
+            r = self.so_abrir(consulta)
+            return self.enviar(r["body"], acao="buscar", qual=-1) if "data-lista" in r["body"] else r
 
         def enviar(self, corpo, **campos):
             """Reenvia o formulário da página com a acao pedida, com os campos escondidos que ela trouxe."""
@@ -341,7 +347,9 @@ def test_o_texto_digitado_chega_ao_redator_e_volta_no_trocar(con, compras, site,
 
 
 def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, processo, na_lambda, monkeypatch, capsys):  # noqa: F811
-    """A função do vetor recebe o pedido e não responde. A página desiste em 1 segundo e mostra as compras da busca por palavras."""
+    """A função do vetor recebe o pedido e não responde. A página espera até 10 s ao todo (Decisão 180; aqui, o vetor tem 0,3 s) e mostra as compras da busca por palavras."""
+    assert vetor_de_sentido.ESPERA_S[vetor_de_sentido.TIPO_PEDIDO] == 7.5 and pagina.PRAZO_DA_BUSCA_S == 9.5
+    monkeypatch.setitem(vetor_de_sentido.ESPERA_S, vetor_de_sentido.TIPO_PEDIDO, 0.3)
     with socket.create_server(("127.0.0.1", 0)) as mudo:
         def conexao(host):
             con = http.client.HTTPConnection(*mudo.getsockname(), timeout=5)
@@ -354,7 +362,43 @@ def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, p
         r = site.abrir(f"processo={processo}&tipo={TR}")
     medida = json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])
     assert r["statusCode"] == 200 and len(_mostradas(r["body"])) == 3
-    assert "TimeoutError" in medida["erro_do_vetor"] and 900 <= medida["ms_do_vetor"] < 2000
+    aviso = "A busca saiu incompleta."
+    assert aviso in r["body"] and "Clique em Procurar de novo." in r["body"]
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {"erro": "x"}))
+    monkeypatch.setattr(pagina, "AVISAR_BUSCA_INCOMPLETA", False)      # a chave tira só o aviso
+    assert aviso not in site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
+    monkeypatch.setattr(pagina, "AVISAR_BUSCA_INCOMPLETA", True)
+    assert aviso not in site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "TimeoutError" in medida["erro_do_vetor"] and 250 <= medida["ms_do_vetor"] < 1500
+
+
+def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site, processo, monkeypatch):
+    site.juiz(compras["leite"])
+    listar, chamadas = site.fonte.tres_compras, []
+    monkeypatch.setattr(site.fonte, "tres_compras", lambda *a: chamadas.append(a) or listar(*a))
+    r = site.so_abrir(f"processo={processo}&tipo={TR}")
+    assert r["statusCode"] == 200 and chamadas == [] and "data-lista" in r["body"] and _mostradas(r["body"]) == []
+    assert "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos." in r["body"] and "cartoes-por-vir" in r["body"]
+    pedaco = site.enviar(r["body"], acao="buscar", qual=-1, pedaco="1")
+    assert pedaco["statusCode"] == 200 and pedaco["body"].startswith('<div id="lista">') and "<html" not in pedaco["body"] and len(chamadas) == 1
+    assert _marcada(pedaco["body"]) == [compras["leite"]] and len(_mostradas(pedaco["body"])) == 3
+    # "Procurar de novo" e "Trocar" passam pela mesma espera, e o texto que a busca não entende volta como aviso no lugar da lista
+    assert "cartoes-por-vir" in site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    recusa = site.enviar(r["body"], acao="buscar", pedaco="1", texto="123 456")
+    assert recusa["statusCode"] == 200 and "e não só com números" in recusa["body"] and recusa["body"].startswith('<div id="lista">')
+
+
+def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, processo, monkeypatch):
+    solta = threading.Event()
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})
+    monkeypatch.setattr(pagina, "PRAZO_DA_BUSCA_S", 0.0)
+    monkeypatch.setattr(pagina, "PRAZO_MINIMO_DO_MODELO_S", 0.2)
+    try:
+        corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+        assert not solta.is_set() and "Não conseguimos dizer qual é a mais parecida." in corpo and len(_mostradas(corpo)) == 3
+    finally:
+        solta.set()
 
 
 def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, processo):
