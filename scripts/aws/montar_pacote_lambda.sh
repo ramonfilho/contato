@@ -155,7 +155,8 @@ if instancia == "tela":
 if instancia == "edital":
     obrigatorios = ["contato/entrega_do_edital_de_fora.py", "contato/formas_que_servem.json", "contato/juiz_da_base_de_leitura.py",
                     "contato/precos_modelo.json", "contato/nuvem.py", *(f"carga_mapa/{n}" for n in leitores), "boto3/__init__.py",
-                    "psycopg/__init__.py", "pypdfium2/__init__.py"]
+                    "psycopg/__init__.py", "pypdfium2/__init__.py", "numpy/__init__.py", "snowballstemmer/__init__.py",
+                    "contato/indice_de_fora.py"]
 faltam = [nome for nome in obrigatorios if nome not in nomes]
 outra = [n for n in nomes if n.startswith("instancias/") and (sem_toml or n not in (f"instancias/{instancia}.toml", *da_venda))]
 if faltam or outra:
