@@ -18,6 +18,7 @@ O que acontece:
    23/12/2026 o de abril e o de outubro de 2026 gravaram valor a mais). Por isso `conferir` compara o arquivo com o total que o portal
    mostra na tela, recusa o mês que traz linha de outro mês (so_do_mes) e conta uma vez só o pagamento repetido (sem_repetidas). O mês
    recusado é pedido de novo. Se continuar misturado, nada dele é gravado, o banco fica com a leitura anterior e a rodada levanta erro.
+   A linha sem data de liberação com mais de um mês de atraso fica fora da soma, e a rodada levanta erro com a NAP dela (Decisão 170).
 2- agregar soma por credor (pagamentos, valor em centavos, até 3 números de NAP) e guarda só o credor com cara de órgão público
    (e_orgao_publico). Empresa privada e pessoa física ficam fora, como o critério pede.
 3- gravar escreve uma linha por (ano, mês, credor) em pagamento_a_credor. Repetir o mês não duplica.
@@ -60,9 +61,10 @@ MARCA_DO_COMPONENTE = "anoPagementoDespesa"  # o nome que o portal deu à propri
 COLUNAS = ("Nome do credor", "Número da NAP / Liquidação", "Tipo de NAP", "Data da NAP / Liquidação", "Valor líquido", "Data da liberação")
 LIMITE_DE_CREDORES_SEM_CNPJ = 200
 LINHAS_POR_PAGINA = 10  # com até uma página o portal pode não escrever o total
-# Decisão 170, aberta: recusar a linha sem data de liberação cuja NAP é de mais de um mês antes do mês pedido. Para ligar, trocar por True:
-# a linha passa a contar como linha de outro mês. Desligada, ela entra na soma e a resposta do mês diz quantas são (`sem_liberacao_antigas`).
-RECUSAR_SEM_LIBERACAO_ANTIGA = False
+# Decisão 170 do Ramon, 23/12/2026 ("170 sim"): a linha sem data de liberação cuja NAP é de mais de um mês antes do mês pedido fica fora da
+# soma, e a NAP dela sai escrita no alarme. O resto do mês é gravado. Com False, ela volta a entrar na soma.
+RECUSAR_SEM_LIBERACAO_ANTIGA = True
+MAXIMO_DE_RECUSADAS_NO_ALARME = 20
 
 # O que faz um credor parecer órgão público. A lista é deliberadamente larga, porque o critério é "sem falta", e quem sobra sem CNPJ
 # fica na dúvida para uma pessoa conferir, nunca é jogado fora. Empresa com "ADMINISTRACAO" ou "FUNDO DE INVESTIMENTO" não entra.
@@ -166,12 +168,10 @@ def _sem_liberacao_antiga(linha: Mapping[str, Any], ano: int, mes: int) -> bool:
 
 def so_do_mes(linhas: Sequence[Mapping[str, Any]], ano: int, mes: int) -> list[Mapping[str, Any]]:
     """As linhas do mês pedido. O portal escolhe pelo dia da liberação, então a linha liberada em outro mês é mistura dele e sai. A
-    linha ainda sem liberação fica, a não ser que a NAP seja de um mês depois do pedido (ou antiga, com RECUSAR_SEM_LIBERACAO_ANTIGA)."""
+    linha ainda sem liberação fica, a não ser que a NAP seja de um mês depois do pedido."""
     ficam = []
     for l in linhas:
         liberada, da_nap = _mes_da_data(l["liberacao"]), _mes_da_data(l["data"])
-        if RECUSAR_SEM_LIBERACAO_ANTIGA and _sem_liberacao_antiga(l, ano, mes):
-            continue
         if liberada == (ano, mes) or (liberada is None and (da_nap is None or da_nap <= (ano, mes))):
             ficam.append(l)
     return ficam
@@ -198,9 +198,10 @@ def conferir(texto: str, ano: int, mes: int) -> dict:
     do_mes = so_do_mes(lidas, ano, mes)
     if len(do_mes) != len(lidas):
         raise MesMisturado(f"o arquivo do portal trouxe {len(lidas) - len(do_mes)} linha(s) que nao sao do mes, entre {len(lidas)}")
-    linhas = sem_repetidas(do_mes)
-    return {"linhas": linhas, "repetidas": len(do_mes) - len(linhas),
-            "sem_liberacao_antigas": sum(_sem_liberacao_antiga(l, ano, mes) for l in linhas)}
+    unicas = sem_repetidas(do_mes)
+    recusadas = [l for l in unicas if RECUSAR_SEM_LIBERACAO_ANTIGA and _sem_liberacao_antiga(l, ano, mes)]
+    return {"linhas": [l for l in unicas if l not in recusadas] if recusadas else unicas, "repetidas": len(do_mes) - len(unicas),
+            "recusadas": recusadas}
 
 
 def conferir_total(pagina: str, texto: str) -> None:
@@ -333,8 +334,8 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
                  prazo: Any = None) -> dict:
     """A rodada diária: lê os meses, grava o que é de órgão público e pede a ligação. Recusa do portal para tudo. O mês em que o
     portal não respondeu fica em `pendentes`, com o motivo, e a leitura segue para o mês seguinte. O mês que continuou misturado também, e
-    entra em `misturados`: nada dele é gravado."""
-    r: dict[str, Any] = {"meses": [], "credores_publicos": 0, "linhas_lidas": 0, "recusa": None, "misturados": []}
+    nada dele é gravado. O mês com linha recusada pela Decisão 170 é gravado sem ela. Os dois entram em `com_alarme`."""
+    r: dict[str, Any] = {"meses": [], "credores_publicos": 0, "linhas_lidas": 0, "recusa": None, "com_alarme": []}
     pendentes: list[str] = []
     for ano, mes in (meses or meses_da_rodada(hoje)):
         if prazo is not None and not prazo.cabe(MARGEM_DO_MES_S):
@@ -347,7 +348,7 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
             continue
         except MesMisturado as erro:
             pendentes.append(f"{ano}-{mes:02d}: {erro}, e o mes nao foi gravado")
-            r["misturados"].append(f"{ano}-{mes:02d}")
+            r["com_alarme"].append(f"{ano}-{mes:02d}")
             continue
         except PortalRecusou as erro:
             pendentes.append(f"{ano}-{mes:02d}: {erro}, e os meses seguintes nao foram pedidos")
@@ -357,9 +358,13 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
         gravado = pedir("pagamentos_do_municipio.gravar", {"ano": ano, "mes": mes, "hoje": hoje.isoformat(), "credores": agregados,
                                                           "linhas_lidas": len(linhas)})
         r["meses"].append({"mes": f"{ano}-{mes:02d}", "linhas": len(linhas), "repetidas": lido["repetidas"],
-                           "sem_liberacao_antigas": lido["sem_liberacao_antigas"], "credores_publicos": len(agregados), **gravado})
+                           "recusadas": len(lido["recusadas"]), "credores_publicos": len(agregados), **gravado})
         r["linhas_lidas"] += len(linhas)
         r["credores_publicos"] += len(agregados)
+        if lido["recusadas"]:
+            naps = ", ".join(f"{l['nap']} de {l['data']}" for l in lido["recusadas"][:MAXIMO_DE_RECUSADAS_NO_ALARME])
+            pendentes.append(f"{ano}-{mes:02d}: gravado sem {len(lido['recusadas'])} linha(s) sem data de liberacao e com mais de um mes de atraso, NAP {naps}")
+            r["com_alarme"].append(f"{ano}-{mes:02d}")
     r["ligacao"] = pedir("pagamentos_do_municipio.ligar", {"dia": hoje.isoformat()})
     r["recusa"] = " | ".join(pendentes) or None
     r["completo"] = not pendentes

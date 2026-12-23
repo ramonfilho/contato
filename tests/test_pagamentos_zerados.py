@@ -64,7 +64,7 @@ def test_falha_de_leitura_e_mes_vazio_nao_zeram_ninguem(pedir):  # noqa: F811
         r = ler(falha, pedir, D2)
         assert not r["completo"] and r["meses"] == [] and guardado(pedir) == antes
     r = ler(CSV.replace("/01/2025\"\n", "/01/2024\"\n"), pedir, D2)  # só linha de outro mês: o mês é recusado
-    assert r["misturados"] == ["2025-01"] and r["meses"] == [] and guardado(pedir) == antes
+    assert r["com_alarme"] == ["2025-01"] and r["meses"] == [] and guardado(pedir) == antes
     for vazio in ("", CSV.splitlines()[0] + "\n"):  # sem linha
         assert ler(vazio, pedir, D2)["meses"][0]["zerados"] == 0 and guardado(pedir) == antes
 

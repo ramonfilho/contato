@@ -7,8 +7,8 @@
 - O mês cujo arquivo traz linha de outro mês, ou não fecha com o "Mostrando 1 até 10 de N resultados" da mesma pesquisa, é pedido de novo
   até 3 vezes. Se continuar assim, ele não é gravado, o banco fica com a leitura anterior e o motivo vai em `pendentes`. Antes, a linha
   liberada em outro mês saía da soma e o mês era gravado sem aviso. O portal mostra só a quantidade, e não a soma em reais.
-- `contato/lambdas/compras_leitor.py`: o mês misturado levanta erro também na leitura do passado (`desde`), e o alarme
+- `contato/lambdas/compras_leitor.py`: o mês misturado ou com linha recusada levanta erro também na leitura do passado (`desde`), e o alarme
   `carga-mapa-compras-leitor-com-erro`, que já existe, avisa.
-- `RECUSAR_SEM_LIBERACAO_ANTIGA` nasce desligada e espera a Decisão 170. Ligada, a linha sem liberação com a NAP de mais de um mês antes conta
-  como linha de outro mês. Desligada, ela entra na soma, e a resposta do mês diz quantas são (`sem_liberacao_antigas`).
+- Decisão 170 do Ramon, 23/12/2026 ("170 sim"): a linha sem data de liberação com a NAP de mais de um mês antes do mês pedido fica fora da
+  soma, e o número dela sai no alarme. O resto do mês é gravado. A regra desliga em `RECUSAR_SEM_LIBERACAO_ANTIGA`.
 - Sem migração, sem banco ou tabela nova e sem mudança na nuvem. Testes em `tests/test_pagamentos_do_municipio.py`.

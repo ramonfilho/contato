@@ -412,7 +412,7 @@ def test_o_mes_com_linha_de_outro_mes_e_pedido_de_novo_e_nao_e_gravado(pedir):
     assert antes == {camara: (2, 753785113)}
     for errada in (linha(camara, "27468", "16/08/2026", "8.448.679,37", "19/08/2026"), linha(camara, "30002", "20/09/2025", "2,00", "")):
         r, servidor, pausas = ler(pedir, 2025, 8, [*certa, errada])
-        assert not r["completo"] and r["meses"] == [] and r["misturados"] == ["2025-08"] and guardado(pedir) == antes
+        assert not r["completo"] and r["meses"] == [] and r["com_alarme"] == ["2025-08"] and guardado(pedir) == antes
         assert "1 linha(s) que nao sao do mes, entre 3, em 3 tentativa(s), e o mes nao foi gravado" in r["pendentes"][0]
         assert len(servidor.pedidos) == 9 and [x for x in pausas if x > 3] == list(pm.ESPERAS_S)
 
@@ -424,7 +424,7 @@ def test_o_arquivo_que_vem_limpo_na_segunda_leitura_e_gravado_sem_alarme(pedir):
             return csv_do(CSV, "06/2026" if len(self.pedidos) == 1 else f"{mes:02d}/{ano}")
     p = Alterna({})
     r = _rodar(p, pedir)
-    assert r["completo"] and r["misturados"] == [] and len(r["meses"]) == 2 and p.pausas == [pm.ESPERAS_S[0]]
+    assert r["completo"] and r["com_alarme"] == [] and len(r["meses"]) == 2 and p.pausas == [pm.ESPERAS_S[0]]
 
 
 @pytest.mark.parametrize("total", [5, 10])  # o total da tela sem as repetidas, ou com elas
@@ -442,7 +442,7 @@ def test_o_mesmo_numero_em_outro_ano_ou_de_outro_credor_nao_e_repeticao_e_dois_v
     assert r["completo"] and r["meses"][0]["repetidas"] == 0 and guardado(pedir)[INSS] == (3, 12724720)
     antes = guardado(pedir)
     r, _, _ = ler(pedir, 2026, 10, [*OUTUBRO, linha(INSS, "33440", "05/10/2026", "9,99", "19/10/2026")])
-    assert r["misturados"] == ["2026-10"] and "valores diferentes" in r["pendentes"][0] and guardado(pedir) == antes
+    assert r["com_alarme"] == ["2026-10"] and "valores diferentes" in r["pendentes"][0] and guardado(pedir) == antes
 
 
 def test_abril_de_2026_as_linhas_de_dezembro_nao_fecham_com_o_total_do_portal(pedir):
@@ -450,22 +450,22 @@ def test_abril_de_2026_as_linhas_de_dezembro_nao_fecham_com_o_total_do_portal(pe
     certo = guardado(pedir)
     assert certo == {PREFEITURA: (2, 631751)}
     r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO, total=2)
-    assert r["misturados"] == ["2026-04"] and "mostra 2 resultados e o arquivo trouxe 7 linhas" in r["pendentes"][0] and guardado(pedir) == certo
+    assert r["com_alarme"] == ["2026-04"] and "mostra 2 resultados e o arquivo trouxe 7 linhas" in r["pendentes"][0] and guardado(pedir) == certo
 
 
-def test_a_regra_da_decisao_170_esta_desligada_e_ligada_recusa_as_linhas_de_abril(pedir, monkeypatch):
-    """Se o total da tela vier misturado também, só a regra que espera a Decisão 170 pega as 5 linhas."""
-    assert pm.RECUSAR_SEM_LIBERACAO_ANTIGA is False
-    r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO)
-    assert r["completo"] and r["meses"][0]["sem_liberacao_antigas"] == 5 and guardado(pedir) == {INSS: (1, 953366), PREFEITURA: (6, 1216899)}
+def test_decisao_170_as_5_linhas_de_abril_ficam_de_fora_e_aparecem_no_alarme(pedir, monkeypatch):
+    """O total da tela pode vir misturado também. Aí só a regra da Decisão 170 pega as 5 linhas, e o resto do mês é gravado."""
     ler(pedir, 2026, 4, ABRIL)
-    monkeypatch.setattr(pm, "RECUSAR_SEM_LIBERACAO_ANTIGA", True)
-    antes = guardado(pedir)
+    certo = guardado(pedir)
     r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO)
-    assert r["misturados"] == ["2026-04"] and "5 linha(s)" in r["pendentes"][0] and guardado(pedir) == antes
-    do_mes_anterior = linha(PREFEITURA, "9001", "31/03/2026", "1,00", "")
-    r, _, _ = ler(pedir, 2026, 4, [*ABRIL, do_mes_anterior])
+    assert not r["completo"] and r["com_alarme"] == ["2026-04"] and r["meses"][0]["recusadas"] == 5 and guardado(pedir) == certo
+    assert r["pendentes"] == ["2026-04: gravado sem 5 linha(s) sem data de liberacao e com mais de um mes de atraso, NAP 44382 de 11/12/2025, "
+                              "45312 de 15/12/2025, 45314 de 15/12/2025, 45322 de 15/12/2025, 45324 de 15/12/2025"]
+    r, _, _ = ler(pedir, 2026, 4, [*ABRIL, linha(PREFEITURA, "9001", "31/03/2026", "1,00", "")])
     assert r["completo"] and guardado(pedir)[PREFEITURA] == (3, 631851)  # um mês de atraso continua entrando
+    monkeypatch.setattr(pm, "RECUSAR_SEM_LIBERACAO_ANTIGA", False)
+    r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO)
+    assert r["completo"] and guardado(pedir) == {INSS: (1, 953366), PREFEITURA: (6, 1216899)}  # o erro de 23/12/2026
 
 
 def test_o_total_que_sumiu_da_tela_para_a_leitura_e_o_mes_de_uma_pagina_passa():
@@ -482,7 +482,7 @@ def test_o_mes_misturado_acende_o_alarme_tambem_na_leitura_do_passado(monkeypatc
     from contato.lambdas import compras_leitor as lambda_leitor
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: lambda op, argumentos: {"pegou": True, "dono": "x"})
     monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente, pedir: cliente)
-    monkeypatch.setattr(compras_leitor, "rodar", lambda *a, **k: {"completo": False, "misturados": ["2026-04"], "pendentes": ["2026-04: misturado"]})
+    monkeypatch.setattr(compras_leitor, "rodar", lambda *a, **k: {"completo": False, "com_alarme": ["2026-04"], "pendentes": ["2026-04: misturado"]})
     for evento in ({"op": "pagamentos.ler"}, {"op": "pagamentos.ler", "desde": "2025-01"}):
         with pytest.raises(RuntimeError, match="pela metade.*2026-04"):
             lambda_leitor.handler(evento)
