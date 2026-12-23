@@ -77,10 +77,10 @@ def piloto(novo_banco_url, monkeypatch):
     monkeypatch.setenv("CONTATO_INSTANCIA", "compras")
     monkeypatch.setenv("CONTATO_COMPRAS_BANCO_URL", dono)
     monkeypatch.setenv("CONTATO_COMPRAS_APP_SENHA", SENHA_DE_TESTE)
-    monkeypatch.setattr(compras_banco, "_conexao", None)
+    monkeypatch.setattr(compras_banco, "_guardada", None)
     yield dono, papel
-    if compras_banco._conexao is not None:
-        compras_banco._conexao.close()
+    if compras_banco._guardada is not None:
+        compras_banco._guardada.fechar()
     if admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (papel,)).fetchone():
         admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(papel)))
         admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(papel)))
@@ -96,7 +96,7 @@ def _url_do_app(dono: str, papel: str) -> str:
 
 def _ao_app(monkeypatch, dono, papel):
     monkeypatch.setenv("CONTATO_COMPRAS_BANCO_URL", _url_do_app(dono, papel))
-    monkeypatch.setattr(compras_banco, "_conexao", None)
+    monkeypatch.setattr(compras_banco, "_guardada", None)
 
 
 def test_a_migracao_aplica_a_0001_e_o_estado_mostra_as_tabelas(piloto):
@@ -219,7 +219,7 @@ def test_a_funcao_do_banco_recusa_banco_de_outra_instancia(novo_banco_url, monke
     db.conectar("venda", url).close()
     monkeypatch.setenv("CONTATO_INSTANCIA", "compras")
     monkeypatch.setenv("CONTATO_COMPRAS_BANCO_URL", url)
-    monkeypatch.setattr(compras_banco, "_conexao", None)
+    monkeypatch.setattr(compras_banco, "_guardada", None)
     resposta = compras_banco.handler({"op": "ping"})
     assert resposta["ok"] is False and "pertence a venda" in resposta["erro"]
 

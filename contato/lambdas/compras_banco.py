@@ -217,6 +217,7 @@ from contato import (
     trava_do_leitor,
     vetor_de_sentido,
 )
+from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -243,7 +244,7 @@ LIMITE_MAXIMO_DA_PROVA = 20
 # nome da rotina: função que recebe a conexão e devolve um dicionário. Uma PR por rotina acrescenta a dela aqui.
 ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {}
 
-_conexao: db.Conexao | None = None
+_guardada: ConexaoDaFuncao | None = None
 
 
 def catalogo(con: db.Conexao) -> dict:
@@ -1146,17 +1147,16 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
 
 
 def _abrir(instancia: str) -> db.Conexao:
-    global _conexao
-    if _conexao is None or _conexao.closed or _conexao.broken:
-        cfg = config.carregar(instancia)
-        _conexao = db.conectar_restrito(instancia, db.url_da_config(cfg))
-    return _conexao
+    global _guardada
+    if _guardada is None:
+        _guardada = ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia))))
+    return _guardada.abrir()
 
 
-def _descartar_se_quebrada() -> None:
-    global _conexao
-    if _conexao is not None and (_conexao.closed or _conexao.broken):
-        _conexao = None
+def _soltar() -> None:
+    """Depois de cada operação, com erro ou sem: a conexão quebrada sai, e a boa só fica quando há poucas abertas."""
+    if _guardada is not None:
+        _guardada.soltar()
 
 
 def e_toque(evento: object) -> bool:
@@ -1175,7 +1175,8 @@ def handler(evento: object, contexto: object = None) -> dict:
         op, argumentos = operacao(evento, OPERACOES)
         return ok(op, executar(_abrir(instancia), op, argumentos))
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
-        _descartar_se_quebrada()
         resposta = falha(op, erro)
         print(f"[compras-banco] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
         return resposta
+    finally:
+        _soltar()
