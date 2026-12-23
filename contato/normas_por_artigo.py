@@ -589,8 +589,12 @@ def gravar_releitura(con: db.Conexao, dia: str, relidas: list, citadas: list) ->
 def citadas_nao_guardadas(con: db.Conexao, *, esfera: str | None = None, tipo: str | None = None, numero: int | None = None,
                           ano: int | None = None) -> list[dict]:
     """As normas citadas e fora da base que a última varredura achou (a de vista_em mais recente), com quem cita. Com os filtros, só
-    as que casam com a norma pedida (a citação sem ano ou sem esfera casa com qualquer ano ou esfera)."""
-    onde = ["vista_em = (SELECT max(vista_em) FROM norma_citada)"]
+    as que casam com a norma pedida (a citação sem ano ou sem esfera casa com qualquer ano ou esfera). A norma que já está no catálogo
+    sai da lista: vista_em é só o dia, e a citação da varredura da manhã ficava na lista depois de a norma entrar na da tarde. A
+    citação sem ano ou sem esfera sai quando qualquer norma do mesmo tipo e número está guardada, como em normas_atualizacao.esta_na_base."""
+    onde = ["vista_em = (SELECT max(vista_em) FROM norma_citada)",
+            "NOT EXISTS (SELECT 1 FROM norma n WHERE n.tipo = norma_citada.tipo AND n.numero = norma_citada.numero "
+            "AND norma_citada.ano IN (n.ano, 0) AND norma_citada.esfera IN (n.esfera, ''))"]
     valores: list[Any] = []
     if numero is not None:
         onde.append("numero = %s")
