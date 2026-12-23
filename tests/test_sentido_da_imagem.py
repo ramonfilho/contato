@@ -12,11 +12,16 @@ sentido = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sentido)
 
 
-def test_o_toque_carrega_o_modelo_e_nao_calcula_vetor(monkeypatch):
-    carregou = []
-    monkeypatch.setattr(sentido, "carregar", lambda: carregou.append(1))
-    monkeypatch.setattr(sentido, "vetores", lambda *a, **k: pytest.fail("o toque nao calcula"))
-    assert sentido.handler({"toque": "sentido"}, None)["toque"] == "ok" and carregou == [1]
+def test_o_toque_calcula_segura_a_copia_e_diz_o_nome_dela(monkeypatch):
+    calculou, dormiu = [], []
+    monkeypatch.setattr(sentido, "vetores", lambda textos, tipo: calculou.append((textos, tipo)))
+    monkeypatch.setattr(sentido.time, "sleep", dormiu.append)
+    r = sentido.handler({"toque": "sentido", "segura_ms": 400}, None)
+    assert r["toque"] == "ok" and r["copia"] == sentido._copia and len(r["copia"]) == 12 and calculou == [([sentido.TEXTO_DO_TOQUE], "query")]
+    assert len(dormiu) == 1 and 0.3 < dormiu[0] <= 0.4
+    assert sentido.handler({"toque": "sentido"}, None)["toque"] == "ok" and len(dormiu) == 1      # sem segura_ms, não segura
+    sentido.handler({"toque": "sentido", "segura_ms": 60000}, None)
+    assert len(dormiu) == 1                                                                      # acima do máximo também não
 
 
 @pytest.mark.parametrize("evento", [

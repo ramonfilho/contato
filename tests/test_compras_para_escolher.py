@@ -418,10 +418,28 @@ def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, pr
         solta.set()
 
 
+def test_quando_a_busca_cai_a_pagina_nao_pede_para_tentar_de_novo(compras, site, processo, monkeypatch):
+    """A função do banco não responde. O tela.js recebe 502 e deixa a lista que estava. Sem JavaScript, volta o botão da busca."""
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    vetores = []
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: vetores.append(objeto) or (None, {}))
+    # o último pedido da página sai só pelas palavras, sem chamar o vetor
+    assert len(_mostradas(site.enviar(corpo, acao="buscar", texto="café", refaz="1", so_palavras="1")["body"])) == 3 and vetores == []
+
+    def caiu(*a, **k):
+        raise tela.FonteIndisponivel("compras_para_escolher.candidatas: tempo esgotado")
+    monkeypatch.setattr(site.fonte, "tres_compras", caiu)
+    assert site.enviar(corpo, acao="buscar", texto="café", refaz="1")["statusCode"] == 502
+    sem_script = site.enviar(corpo, acao="buscar", texto="café")
+    assert sem_script["statusCode"] == 200 and "data-lista" in sem_script["body"] and "br-message danger" not in sem_script["body"]
+    assert "Tela indisponível" not in sem_script["body"] and 'maxlength' in sem_script["body"]
+
+
 def test_nada_na_pagina_pede_para_tentar_de_novo():
     """Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"."""
     from pathlib import Path
     script = (Path(tela.__file__).parent / "tela_estatica" / "tela.js").read_text(encoding="utf-8")
+    assert "Tente de novo em alguns minutos" not in Path(tela.__file__).read_text(encoding="utf-8")
     for texto in (script, Path(pagina.__file__).read_text(encoding="utf-8").split('"""', 2)[2]):
         assert not re.search(r"não respondeu|tent(e|ar) de novo|saiu incompleta|não conseguimos", texto, re.I)
 
@@ -461,6 +479,18 @@ def test_o_aviso_das_mais_proximas_so_sai_com_compra_parecida(compras, site, pro
     site.juiz(None)
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
     assert "Não encontramos compras parecidas em Contagem." in corpo and "uma compra igual" not in corpo and "estão abaixo" not in corpo
+
+
+def test_o_cartao_avisa_so_quando_o_sistema_sabe_que_a_compra_de_fora_nao_tem_o_documento(compras, site, processo):
+    """Decisão 203 (23/12/2026, "Decisão 203, sim."): o aviso fica no cartão, e a compra continua podendo ser escolhida."""
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    a, b, c = DE_FORA["resultado"]["compras"]
+    site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [{**a, "tem_o_documento": True}, b, {**c, "tem_o_documento": False}]}}
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    cartoes = pedaco.split('<li class="compra">')[1:]
+    assert ["Sem edital que sirva de modelo" in x for x in cartoes] == [False, False, True]
+    assert site.enviar(pedaco, acao="escolher", escolha=c["chave"])["statusCode"] == 303
 
 
 def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):

@@ -904,13 +904,14 @@ def test_bucket_apaga_a_extracao_mensal_e_o_bruto_da_receita_depois_de_35_dias()
     bloco = bloco[:bloco.index("\n}\n")]
     regras = bloco.split("rule {")[1:]
     # a terceira é a do depósito de 1 dia dos textos de fora (Decisão 149, 23/12/2026), conferida em tests/test_deposito_de_um_dia.py
-    assert len(regras) == 3 and "transition" not in bloco
+    # e a quarta é a do que já se viu dos editais de fora (Decisão 203, 23/12/2026)
+    assert len(regras) == 4 and "transition" not in bloco
     prefixos = [re.search(r'prefix = "([^"]+)"', regra).group(1) for regra in regras]
-    assert prefixos == ["receita/mes=", "bruto/receita/", "textos_de_fora/"]
+    assert prefixos == ["receita/mes=", "bruto/receita/", "textos_de_fora/", "editais_vistos/"]
     # as duas da Receita expiram no mesmo prazo, e os ids não se repetem (o S3 recusa id repetido na mesma configuração)
     assert all("days = var.dias_dos_pedacos_receita" in regra and 'status = "Enabled"' in regra for regra in regras[:2])
     ids = re.findall(r'id\s*=\s*"([^"]+)"', bloco)
-    assert len(ids) == 3 and len(set(ids)) == 3
+    assert len(ids) == 4 and len(set(ids)) == 4
     # o arquivo bruto da Receita é o que a varredura sobe em bruto/<fonte>/dt=<dia>/
     assert fontes.chave_do_arquivo("receita", date(2026, 11, 16), "receita/Empresas0.zip").startswith("bruto/receita/")
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")

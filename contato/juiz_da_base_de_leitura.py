@@ -51,12 +51,19 @@ SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com co
 # A pergunta da página das 3 compras, com a terceira resposta (Decisão 191, 23/12/2026: "191 sim"). O redator e a busca em outros órgãos seguem
 # com SISTEMA, de duas respostas.
 IGUAL, PARECIDA = "igual", "parecida"
+# Com o pensamento desligado, o modelo começava pela resposta e quase nunca dizia parecida (0 de 4 no ar em 23/12/2026). Por isso ele preenche a
+# comparação linha a linha, e o resultado é a última. Medida no Mac em 23/12/2026, com o pensamento desligado: parecida em 11 de 12 pedidos novos, e
+# 1 de 12 com a pergunta de antes.
 SISTEMA_COM_PARECIDA = (
-    "Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva uma frase curta com o motivo e, na "
-    "última linha, só uma destas três respostas. O número da candidata que compra a mesma coisa do pedido (o mesmo assunto, mesmo com outras "
-    "palavras). Ou a palavra parecida e o número da candidata, quando nenhuma compra a mesma coisa, mas uma compra algo tão próximo que o "
-    "documento dela serviria de modelo com poucas trocas. Ser da mesma área ou para o mesmo público não basta. Ou só a palavra nenhuma, quando "
-    "nenhuma compra a mesma coisa nem algo tão próximo assim.")
+    "Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Ache a candidata mais próxima do pedido e "
+    "responda só com estas cinco linhas, curtas:\n"
+    "PEDIDO: o que o pedido quer comprar\nMAIS PRÓXIMA: o número da candidata\nELA COMPRA: o que a candidata comprou\n"
+    "DIFERENÇA: o que o pedido quer e ela não comprou, ou nada\nRESULTADO: igual, parecida ou diferente\n"
+    "Igual: o assunto é o mesmo, ainda que com outras palavras, menos detalhes, outra quantidade ou outra forma de contratar. "
+    "Parecida: é outra coisa do mesmo tipo, e o documento dela serviria de ponto de partida, como um produto que cumpre a mesma função, ou o mesmo "
+    "serviço com outro tema, para outro público ou em outro lugar. "
+    "Diferente: só a área ou o público é o mesmo, ou nem isso.")
+MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 NUMERO = re.compile(r"\b(\d{1,2})\b")
 
@@ -74,7 +81,7 @@ def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
-    return {"model": MODELO, "max_tokens": MAX_TOKENS, "system": sistema, "thinking": {"type": "disabled"},
+    return {"model": MODELO, "max_tokens": MAX_TOKENS_COM_PARECIDA if sistema == SISTEMA_COM_PARECIDA else MAX_TOKENS, "system": sistema, "thinking": {"type": "disabled"},
             "messages": [{"role": "user", "content": pergunta(objeto, candidatas)}]}
 
 
@@ -87,13 +94,22 @@ def escolha(resposta: str, candidatas: list[dict[str, Any]]) -> dict[str, Any] |
     return next((c for c in candidatas if c["numero"] == int(achado.group(1))), None)
 
 
+def _linha(resposta: str, nome: str) -> str:
+    achado = re.search(rf"^\W*{nome}\W+(.*)$", resposta, re.IGNORECASE | re.MULTILINE)
+    return achado[1].strip().lower() if achado else ""
+
+
 def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:
-    """A resposta à pergunta de três respostas: igual ou parecida, com a candidata, ou nenhuma. Parecida sem número válido vale nenhuma."""
-    achada = escolha(resposta, candidatas)
-    if achada is None:
+    """As cinco linhas da pergunta de três respostas: igual ou parecida, com a candidata, ou nenhuma (o "diferente"). Sem o resultado, ou com igual
+    ou parecida sem o número de uma candidata, levanta ErroDoJuiz, porque resposta fora do formato não pode contar como "nenhuma"."""
+    resultado, numero = _linha(resposta, "RESULTADO"), NUMERO.search(_linha(resposta, "MAIS PR[ÓO]XIMA"))
+    if resultado.startswith("diferente"):
         return NENHUMA, None
-    final = [linha for linha in resposta.splitlines() if linha.strip()][-1]
-    return (PARECIDA if PARECIDA in final.lower() else IGUAL), achada
+    achada = next((c for c in candidatas if numero and c["numero"] == int(numero.group(1))), None)
+    qual = next((q for q in (IGUAL, PARECIDA) if resultado.startswith(q)), None)
+    if qual is None or achada is None:
+        raise ErroDoJuiz("a resposta veio fora do formato")
+    return qual, achada
 
 
 def custo_em_dolar(uso: dict[str, Any]) -> float:

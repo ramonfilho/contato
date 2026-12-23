@@ -4,14 +4,15 @@
 # banco (e_toque em contato/tela_do_piloto.py e em contato/lambdas/compras_banco.py). Nada é gravado e o banco não é aberto.
 # Saída: o container de cada função fica vivo entre as visitas, e a partida a frio (cerca de 1,4 s na tela e 1 s no banco, medida
 # nos registros de 20/12/2026) deixa de cair na primeira página depois de um intervalo. Sem instância reservada, sem custo fixo.
-# O modelo (compras_sentido.tf, Decisão 118) responde {"toque": "ok"} com o modelo já carregado na memória, sem calcular vetor.
+# O modelo (compras_sentido.tf, Decisão 118) fica com 5 cópias acordadas (Decisão 202, 23/12/2026). O agendador chama a função da cópia noturna, que
+# manda os 5 toques juntos (contato/copias_do_sentido.py): cinco relógios soltos não sairiam no mesmo instante e cairiam na mesma cópia.
 # A mesma política do relógio (compras_funcoes.tf) deixa o papel chamar as três funções.
 
 locals {
   toques_compras = {
     tela    = { funcao = aws_lambda_function.compras_tela.arn, evento = { toque = "compras" } }
     banco   = { funcao = aws_lambda_function.compras_banco.arn, evento = { op = "toque" } }
-    sentido = { funcao = aws_lambda_function.compras_sentido.arn, evento = { toque = "sentido" } }
+    sentido = { funcao = aws_lambda_function.compras_copia.arn, evento = { op = "copias_do_sentido.acordar" } }
   }
 }
 

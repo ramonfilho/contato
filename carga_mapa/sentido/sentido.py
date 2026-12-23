@@ -8,11 +8,12 @@ _2026-12-22.txt, parte B), com este modelo trazendo 7 das 10 candidatas do juiz:
 2 falsas em 40 pedidos nunca comprados, 17 ms por vetor e 1,14 GB de memória.
 O que consome: os pesos do modelo, baixados na montagem da imagem (carga_mapa/sentido/Dockerfile) na revisão fixa REVISAO, e o torch.
 Quem usa: a tela (contato/tela_do_piloto.py), para o vetor do pedido, e a cópia noturna (contato/lambdas/compras_copia.py), para o das
-compras novas, as duas pelo contato/vetor_de_sentido.py. O agendador chama {"toque": "sentido"} a cada 5 minutos (compras_toque.tf), para
-o modelo ficar carregado.
+compras novas, as duas pelo contato/vetor_de_sentido.py. A cada 5 minutos o contato/copias_do_sentido.py manda 5 toques juntos
+({"toque": "sentido", "segura_ms": 400}), para 5 cópias desta função ficarem acordadas (Decisão 202 de 23/12/2026).
 Como se prova: tests/test_sentido_da_imagem.py (o contrato, sem o modelo) e a fumaça no ar.
 
-Entrada: {"op": "vetores", "tipo": "query" ou "passage", "textos": [de 1 a TEXTOS_POR_CHAMADA textos]}, ou {"toque": "sentido"}.
+Entrada: {"op": "vetores", "tipo": "query" ou "passage", "textos": [de 1 a TEXTOS_POR_CHAMADA textos]}, ou {"toque": "sentido"} com "segura_ms", se quiser.
+O toque devolve {"toque": "ok", "copia", "ms"}, com o nome da cópia que respondeu.
 Processamento: o mesmo da medida (busca_por_sentido_destravar_vetores_locais.py): o texto perde os espaços repetidos e ganha "query: "
 (o pedido) ou "passage: " (o objeto da compra) na frente, como o modelo pede. O tokenizador corta em 512 tokens, o modelo devolve um vetor
 por token, a média dos tokens (sem o enchimento) vira o vetor do texto e ele é levado à norma 1.
@@ -25,6 +26,7 @@ import base64
 import os
 import struct
 import time
+import uuid
 
 MODELO = "intfloat/multilingual-e5-base"
 REVISAO = "d128750597153bb5987e10b1c3493a34e5a4502a"  # a do cache do Mac na medida de 22/12/2026
@@ -35,9 +37,12 @@ TEXTOS_POR_CHAMADA = 64
 TEXTOS_POR_PASSADA = 8           # quantos textos o modelo lê de uma vez: com 512 tokens cada, cabe folgado nos 2 GB da função
 TAMANHO_MAXIMO_DO_TEXTO = 8000   # caracteres, o mesmo corte de contato/vetor_de_sentido.py
 TOKENS_MAXIMOS = 512
+SEGURA_NO_MAXIMO_MS = 2000       # quanto um toque pode segurar a cópia
+TEXTO_DO_TOQUE = "aquisição de material de escritório para as escolas"
 
 _tokenizador = None
 _modelo = None
+_copia = uuid.uuid4().hex[:12]     # uma por container: é como quem toca sabe que acordou cópias diferentes
 
 
 def carregar() -> None:
@@ -90,10 +95,14 @@ def _erro_de_entrada(evento: object) -> str | None:
 
 
 def handler(evento: object = None, contexto: object = None) -> dict:
-    if evento == {"toque": "sentido"}:
+    if isinstance(evento, dict) and evento.get("toque") == "sentido" and set(evento) <= {"toque", "segura_ms"}:
         inicio = time.perf_counter()
-        carregar()
-        return {"toque": "ok", "ms": round((time.perf_counter() - inicio) * 1000, 1)}
+        segura = evento.get("segura_ms", 0)
+        # o cálculo tira os pesos do disco da imagem: a cópia que só carregava o modelo levava até 21,7 s no primeiro pedido (23/12/2026)
+        vetores([TEXTO_DO_TOQUE], "query")
+        if isinstance(segura, int) and 0 < segura <= SEGURA_NO_MAXIMO_MS:
+            time.sleep(max(0.0, segura / 1000 - (time.perf_counter() - inicio)))
+        return {"toque": "ok", "copia": _copia, "ms": round((time.perf_counter() - inicio) * 1000, 1)}
     erro = _erro_de_entrada(evento)
     if erro:
         return {"ok": False, "erro": erro}

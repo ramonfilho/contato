@@ -48,11 +48,11 @@ data "aws_iam_policy_document" "compras_edital_de_fora" {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.dados.arn}/indice_de_fora/*"]
   }
-  # O depósito de 1 dia: só a pasta textos_de_fora/ do balde de dados. Apagar, só o arquivo da vez.
+  # O depósito de 1 dia e o que já se viu de cada compra: só as pastas textos_de_fora/ e editais_vistos/ do balde de dados. Apagar, só o arquivo da vez.
   statement {
     sid       = "TextosDeUmDia"
     actions   = ["s3:GetObject", "s3:PutObject"]
-    resources = ["${aws_s3_bucket.dados.arn}/textos_de_fora/*"]
+    resources = ["${aws_s3_bucket.dados.arn}/textos_de_fora/*", "${aws_s3_bucket.dados.arn}/editais_vistos/*"]
   }
   statement {
     sid       = "SoltaAVez"
@@ -67,7 +67,7 @@ data "aws_iam_policy_document" "compras_edital_de_fora" {
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["textos_de_fora/*"]
+      values   = ["textos_de_fora/*", "editais_vistos/*"]
     }
   }
   # O juiz é o mesmo da tela (contato/juiz_da_base_de_leitura.py), com o mesmo parâmetro cifrado. O Terraform só passa o nome.

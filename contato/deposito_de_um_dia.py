@@ -9,6 +9,9 @@ O que acontece:
 - ler: devolve a resposta guardada, ou None. A resposta com mais de 1 dia conta como ausente, porque a regra do balde só apaga na virada do dia
   seguinte (o S3 arredonda para a meia-noite), e a falha do S3 também: quem chama baixa do portal.
 - guardar: grava a resposta. A falha não derruba a entrega, que já tem o texto na mão.
+- vistos: o que as consultas anteriores descobriram, por 30 dias (Decisão 203, 23/12/2026): se a compra tem o documento que o sistema abre.
+  Cada guardar deixa uma linha na pasta editais_vistos/, sem o texto. É cópia do que o portal respondeu, e por isso não vai para banco: o
+  mapa dos bancos (contato/bancos.toml) não tem tabela de compra de outro órgão no SISC, e o SISC não grava no banco da captação.
 - pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
   trás por queda vence em VALIDADE_DA_VEZ_S.
 """
@@ -17,11 +20,15 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any
 
 PASTA = "textos_de_fora/"
 VEZ = PASTA + "vez.json"
 VALIDADE_S = 24 * 3600
+VISTOS = "editais_vistos/"
+VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
+ESPERA_DOS_VISTOS_S = 0.4              # a busca não espera mais que isto: o que não chegou conta como não sabido
 VALIDADE_DA_VEZ_S = 90   # o tempo máximo da função: depois disso quem pegou a vez não existe mais
 
 
@@ -38,8 +45,8 @@ class Deposito:
         self._balde, self._s3 = balde, s3
 
     @staticmethod
-    def _nome(chave: str, documento: str) -> str:
-        return f"{PASTA}{documento}/{chave.replace('/', '-')}.json"
+    def _nome(chave: str, documento: str, pasta: str = PASTA) -> str:
+        return f"{pasta}{documento}/{chave.replace('/', '-')}.json"
 
     def _idade_s(self, objeto: dict[str, Any]) -> float:
         return (dt.datetime.now(dt.UTC) - objeto["LastModified"]).total_seconds()
@@ -57,10 +64,32 @@ class Deposito:
         try:
             self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento), ContentType="application/json",
                                 Body=json.dumps(resposta, ensure_ascii=False).encode("utf-8"))
+            if "situacao" in resposta:
+                self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS), ContentType="application/json",
+                                    Body=json.dumps({"tem_o_documento": resposta["situacao"] == "entregue"}).encode("utf-8"))
             return True
         except Exception as erro:  # noqa: BLE001 - o texto já está na mão de quem chama
             _aviso("nao guardei", erro)
             return False
+
+    def _visto(self, chave: str, documento: str) -> bool | None:
+        try:
+            objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS))
+            return json.loads(objeto["Body"].read())["tem_o_documento"] is True if self._idade_s(objeto) < VALIDADE_DO_VISTO_S else None
+        except Exception as erro:  # noqa: BLE001 - sem saber, a busca segue pela forma da compra
+            if _codigo(erro) not in ("NoSuchKey", "404"):
+                _aviso("nao li o que ja foi visto", erro)
+            return None
+
+    def vistos(self, chaves: list[str], documento: str) -> dict[str, bool]:
+        """Das compras dadas, as que uma consulta anterior já abriu (True) ou não achou o documento (False). As outras não aparecem."""
+        if not chaves:
+            return {}
+        fila = ThreadPoolExecutor(len(chaves))
+        pedidos = {fila.submit(self._visto, chave, documento): chave for chave in chaves}
+        prontos, _ = wait(pedidos, timeout=ESPERA_DOS_VISTOS_S)
+        fila.shutdown(wait=False)
+        return {pedidos[p]: p.result() for p in prontos if p.result() is not None}
 
     def pegar_a_vez(self) -> bool:
         for _ in range(2):

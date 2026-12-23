@@ -390,7 +390,7 @@ def test_as_duas_funcoes_chamam_so_a_funcao_do_modelo_e_nada_do_bedrock():
         assert re.search(r'actions\s*=\s*\["lambda:InvokeFunction"\]', bloco) and "[local.arn_compras_sentido]" in bloco
         assert '"bedrock:' not in texto and re.search(rf"{vs.VARIAVEL_DA_FUNCAO}\s*= local.nome_compras_sentido", texto)
     assert re.search(rf"memory_size\s*= {int(vs.MEMORIA_DA_FUNCAO_GB * 1024)}\b", sentido)  # o custo estimado usa a memória da função
-    assert 'evento = { toque = "sentido" }' in toque
+    assert 'evento = { op = "copias_do_sentido.acordar" }' in toque
 
 
 def test_o_pedido_espera_pouco_para_a_tela_nao_morrer_com_o_modelo_frio(monkeypatch):

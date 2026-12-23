@@ -126,6 +126,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
     if u.get("ve_custo") is True:
         itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
+    itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>'
     trilha = ""
     if migalhas:
         partes = []
@@ -186,6 +187,29 @@ def pagina_esqueci(base: str) -> str:
             '<h1>Esqueci a senha</h1>\n<p>A senha é trocada pela equipe da Bring Data que acompanha o piloto. '
             'Peça a troca a quem cadastrou o seu acesso.</p>\n'
             f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n</main>\n</body>\n</html>\n')
+
+
+ABRINDO = "Estamos abrindo esta página."
+FORA_DO_AR = "O sistema está fora do ar. Esta página volta sozinha."      # o tela.js troca a frase depois de 1 minuto
+ENVIO_SEM_CONFIRMACAO = "O seu envio não foi confirmado. Quando o sistema voltar, esta página mostra o que ficou gravado."
+
+
+def bloco_que_volta(destino: str, verifica: str | None = None, envio: bool = False, fora: bool = False) -> str:
+    """O que a tela mostra quando o banco não responde. O tela.js pergunta sozinho por `verifica` (ou pelo próprio destino) e abre o destino quando
+    ele responde. Nada aqui pede para a pessoa tentar de novo (Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"). `envio` diz que
+    o pedido que caiu era uma gravação: ela não é refeita, porque pode ter sido gravada antes de a resposta se perder."""
+    return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(FORA_DO_AR)}" aria-busy="true">'
+            f'<p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ABRINDO)}</span></p>'
+            f'{f"<p>{_e(ENVIO_SEM_CONFIRMACAO)}</p>" if envio else ""}'
+            '<div class="barras-da-volta" aria-hidden="true"><i></i><i></i><i></i></div></section>')
+
+
+def pagina_que_volta(base: str, destino: str, verifica: str | None = None, envio: bool = False, fora: bool = False) -> str:
+    """A página inteira do bloco acima. Sem JavaScript, o navegador abre o destino de 10 em 10 segundos."""
+    cabeca = cabecalho_da_pagina("Abrindo", base).replace(
+        "</head>", f'<noscript><meta http-equiv="refresh" content="10;url={_e(destino)}"></noscript>\n</head>')
+    return (cabeca + f'<body class="entrada">\n<main id="conteudo" class="cartao-entrada">{bloco_que_volta(destino, verifica, envio, fora)}</main>\n'
+            '</body>\n</html>\n')
 
 
 def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = None) -> str:
@@ -437,10 +461,7 @@ def estado_vazio(titulo: str, texto: str, acao: str = "") -> str:
 
 
 def estado_de_erro(base: str, p: dict) -> str:
-    return (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
-            f'<span class="message-title">Não foi possível carregar o plano anual.</span>'
-            f'<span class="message-body"> Tente de novo em alguns instantes.</span></div>'
-            f'<div class="acao"><a class="br-button secondary small" href="{_e(base)}/plano-anual{_e(consulta(p))}">{icone("refresh")}Tentar de novo</a></div></div>')
+    return bloco_que_volta(f"{base}/plano-anual{consulta(p)}")
 
 
 def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: list, total_sem_filtro: int, total: int,
