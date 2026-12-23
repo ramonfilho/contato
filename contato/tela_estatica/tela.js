@@ -43,6 +43,36 @@
   }
   todos('[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
 
+  // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera quando responde.
+  function procurarDeFora(form) {
+    var espera = $('.espera', form), botao = $('button', form), aviso = $('.br-message', form);
+    if (aviso) aviso.remove();
+    if (espera) espera.hidden = false;
+    if (botao) botao.hidden = true;
+    form.setAttribute('aria-busy', 'true');
+    var dados = new URLSearchParams(new FormData(form));
+    dados.append('pedaco', '1');
+    fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) throw new Error('resposta ' + r.status);
+      return r.text();
+    }).then(function (html) {
+      var novo = new DOMParser().parseFromString(html, 'text/html').getElementById('de-fora');
+      if (!novo) throw new Error('sem o pedaco');
+      form.replaceWith(novo);
+      ligarDeFora(novo);
+    }).catch(function () {
+      form.removeAttribute('aria-busy');
+      if (espera) espera.textContent = 'A busca em outros órgãos não respondeu.';
+      if (botao) { botao.hidden = false; botao.textContent = 'Tentar de novo'; }
+    });
+  }
+  function ligarDeFora(form) {
+    if (!form || !form.matches('form[data-de-fora]')) return;
+    form.addEventListener('submit', function (e) { e.preventDefault(); procurarDeFora(form); });
+    if (form.getAttribute('data-de-fora') === 'ja') procurarDeFora(form);
+  }
+  ligarDeFora($('#de-fora'));
+
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');
   function gaveta(abre) {

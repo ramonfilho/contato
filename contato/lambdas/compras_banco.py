@@ -76,7 +76,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
-   so_contagem, so_rotuladas_por_modelo (só as decisões cuja causa um modelo deu, como_causa = leitura ou modelo) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   so_contagem, so_rotuladas_por_modelo (só as decisões rotuladas por modelo, como_causa = leitura, modelo ou modelo (Fable 5.2, ...)) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
    decisoes.estado recebe só usuario_id (de quem existe no cadastro) e conta o que está gravado: por tribunal, o total, as linhas por grupo, as com causa
    com causa dada por modelo e por regra, as sem classe (os dois modelos discordaram), as que aguardam, as de Contagem e o dia da última carga que mudou linha. Só leitura.
    decisoes.chaves (não recebe campo, só leitura, 22/12/2026): a chave de cada decisão gravada (tribunal, numero, chave), com data, decisao
@@ -188,6 +188,7 @@ from contato import (
     catalogo_federal_em_lotes,
     chamadas_de_ia,
     compras_contratos,
+    compras_para_escolher,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -223,7 +224,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.candidatas", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
@@ -714,6 +715,34 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
+    "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria"}),
+    "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
+                                       {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
+    "compras_para_escolher.modelo": ({"usuario_id", "processo_id", "tipo"}, {"com_texto", "forma"}),
+}
+
+
+def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)} e, se quiser, {sorted(opcionais)}")
+    resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id")}
+    usuario = _inteiro(argumentos, "usuario_id", 1)
+    try:
+        if op == "compras_para_escolher.candidatas":
+            return compras_para_escolher.candidatas(con, usuario, **resto)
+        processo = _inteiro(argumentos, "processo_id", 1)
+        if op == "compras_para_escolher.pedido":
+            return compras_para_escolher.pedido(con, usuario, processo, **resto)
+        if op == "compras_para_escolher.modelo":
+            return compras_para_escolher.modelo(con, usuario, processo, **resto)
+        return compras_para_escolher.escolher(con, usuario, processo, **resto)
+    except (compras_para_escolher.EntradaInvalida, base_de_leitura.EntradaInvalida) as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
     aceitos = {"usuario_id", "tipo", "objeto", "limite", "vetor_do_pedido", "candidatas_do_juiz", "escolha_do_juiz"}
     if not {"usuario_id", "tipo", "objeto"} <= set(argumentos) or set(argumentos) - aceitos:
@@ -1016,6 +1045,8 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op.startswith("compras_para_escolher."):
+        return compras_para_escolher_executar(con, op, argumentos)
     if op.startswith("vetor_de_sentido."):
         return vetor_de_sentido_executar(con, op, argumentos)
     if op == "processo.listar":

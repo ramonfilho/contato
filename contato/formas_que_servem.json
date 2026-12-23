@@ -1,0 +1,8 @@
+{
+ "documentos_em_que_a_forma_exclui": ["edital"],
+ "servem_entre_si": [
+  ["pregao_eletronico", "pregao_presencial", "concorrencia_eletronica", "concorrencia_presencial"]
+ ],
+ "decidida_em": "23/12/2026",
+ "de_onde_veio": "Decisões 143 e 144 do Ramon ('143, 144 e 145: sim'), sobre a medida de 464 documentos de Contagem: o edital ou aviso de dispensa não serve de modelo para licitação nem o contrário, o credenciamento fica à parte, e pregão, registro de preços e concorrência servem entre si. No termo de referência, no contrato e no estudo técnico a forma não exclui. A forma fora de servem_entre_si só serve para ela mesma. O registro de preços não separa."
+}

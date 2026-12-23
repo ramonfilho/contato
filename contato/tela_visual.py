@@ -205,15 +205,19 @@ def sistemas_para_abrir_processo(c: dict) -> list[dict]:
     return [s for s in c["sistemas"] if s["slug"] != "plano-anual" or "plano-anual" in SISTEMAS_NA_NAVEGACAO]
 
 
-def tabela_de_processos(processos: list, central: bool) -> str:
+def tabela_de_processos(processos: list, central: bool, base: str | None = None) -> str:
+    """Com `base`, cada linha ganha o caminho para a página das compras parecidas do processo."""
     linhas = "".join(
         f'<tr><td>{_e(p["referencia"])}</td><td>{_e(p["titulo"])}</td><td>{_e(p["sistema"])}</td>'
         + (f'<td>{_e(p["secretaria"])}</td>' if central else "")
-        + f'<td>{_e(p["etapa_nome"])}</td></tr>' for p in processos)
+        + f'<td>{_e(p["etapa_nome"])}</td>'
+        + (f'<td><a href="{_e(base)}/compras-parecidas?processo={int(p["id"])}">Compras parecidas</a></td>' if base is not None else "")
+        + "</tr>" for p in processos)
     return ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Processos de compra">'
             '<table><caption>Processos de compra</caption><thead><tr><th scope="col">Referência</th><th scope="col">Título</th>'
             '<th scope="col">Sistema</th>' + ('<th scope="col">Secretaria</th>' if central else "")
-            + f'<th scope="col">Etapa</th></tr></thead><tbody>{linhas}</tbody></table></div></div>')
+            + '<th scope="col">Etapa</th>' + ('<th scope="col">Modelo</th>' if base is not None else "")
+            + f'</tr></thead><tbody>{linhas}</tbody></table></div></div>')
 
 
 def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
@@ -331,7 +335,7 @@ def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict
               f'<div class="br-input"><label for="p-titulo">Título (o que será comprado)</label><input id="p-titulo" name="titulo" type="text" '
               f'maxlength="300" value="{_e(v.get("titulo", ""))}" required></div>'
               '<div class="acoes"><button class="br-button primary" type="submit">Abrir processo</button></div></form>')
-    area = tabela_de_processos(processos, central) if processos else estado_vazio("Nenhum processo de compra aberto.", "Use o formulário acima para abrir o primeiro.")
+    area = tabela_de_processos(processos, central, base) if processos else estado_vazio("Nenhum processo de compra aberto.", "Use o formulário acima para abrir o primeiro.")
     corpo = (f'<div class="titulo-pagina"><h1>Processos de compra</h1></div>\n'
              f'<p class="sub">{"Todos os processos da prefeitura." if central else "Os processos da sua secretaria."}</p>\n{aviso}\n'
              f'<section aria-labelledby="h-abrir"><h2 id="h-abrir" class="h-mini">Abrir processo</h2>{form}</section>\n'

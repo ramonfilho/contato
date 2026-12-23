@@ -107,6 +107,16 @@ def test_cada_chamada_diz_quanto_espera_a_resposta(na_lambda, monkeypatch):
     assert con.esperas == [8, nuvem.TEMPO_LEITURA_S]
 
 
+def test_disparar_pede_a_execucao_e_nao_espera_o_resultado(na_lambda, monkeypatch):
+    con_falsa = _com_resposta(monkeypatch, _Resposta(202, b""))
+    monkeypatch.setattr(nuvem, "cliente", lambda *a, **k: pytest.fail("o boto3 não pode ser iniciado"))
+    assert nuvem.disparar("f", {"op": "x"}) is None
+    assert con_falsa.pedidos[0][3]["x-amz-invocation-type"] == "Event" and json.loads(con_falsa.pedidos[0][2]) == {"op": "x"}
+    _com_resposta(monkeypatch, _Resposta(500, b"x"))
+    with pytest.raises(nuvem.NuvemErro, match="HTTP 500"):
+        nuvem.disparar("f", {})
+
+
 def test_erro_da_funcao_vira_nuvemerro_com_o_tipo_e_a_mensagem(na_lambda, monkeypatch):
     _com_resposta(monkeypatch, _Resposta(200, b'{"errorType": "KeyError", "errorMessage": "faltou"}', {"x-amz-function-error": "Unhandled"}))
     with pytest.raises(nuvem.NuvemErro, match="KeyError: faltou"):
