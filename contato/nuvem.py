@@ -22,6 +22,7 @@ import os
 import re
 import select
 import ssl
+import time
 import urllib.parse
 from typing import Any
 
@@ -202,6 +203,47 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
         mensagem = dados.get("errorMessage") if isinstance(dados, dict) else dados
         raise NuvemErro(f"{funcao} falhou: {tipo}: {str(mensagem)[:300]}")
     return dados
+
+
+def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = TEMPO_LEITURA_S) -> list[Any]:
+    """A mesma chamada `quantas` vezes ao mesmo tempo, cada uma na própria conexão. As conexões abrem antes, os pedidos saem um atrás do outro sem
+    esperar resposta, e só depois as respostas são lidas. Só dentro de uma Lambda. Cada item é a resposta, ou o NuvemErro daquela chamada."""
+    env = os.environ
+    regiao = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
+    if not na_lambda() or not regiao or not all(env.get(v) for v in VARIAVEIS_DA_CHAVE) or not PADRAO_FUNCAO.match(funcao):
+        raise NuvemErro("as chamadas juntas so saem de dentro de uma Lambda")
+    corpo, host = json.dumps(evento).encode("utf-8"), f"lambda.{regiao}.amazonaws.com"
+    caminho = f"/2015-03-31/functions/{funcao}/invocations"
+    conexoes: list[http.client.HTTPSConnection] = []
+    respostas: list[Any] = []
+    try:
+        for _ in range(quantas):
+            con = http.client.HTTPSConnection(host, timeout=TEMPO_CONEXAO_S, context=_contexto_tls())
+            conexoes.append(con)
+            con.connect()
+        cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
+                       dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"})
+        for con in conexoes:
+            con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
+        fim = time.monotonic() + leitura_s          # o prazo é um só para todas
+        for con in conexoes:
+            try:
+                con.sock.settimeout(max(0.05, fim - time.monotonic()))
+                resposta = con.getresponse()
+                dados = resposta.read()
+                if resposta.status != 200 or resposta.getheader("x-amz-function-error"):
+                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+                respostas.append(json.loads(dados))
+            except NuvemErro as erro:
+                respostas.append(erro)
+            except Exception as erro:  # noqa: BLE001 - tempo esgotado ou conexão caída: só esta chamada falhou
+                respostas.append(NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}"))
+        return respostas
+    except OSError as erro:
+        raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}") from None
+    finally:
+        for con in conexoes:
+            con.close()
 
 
 def disparar(funcao: str, evento: dict, *, api: Any = None) -> None:

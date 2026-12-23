@@ -334,8 +334,8 @@ def _relogios_lidos(nomes):
     return [r["nome"] for r in porteiro.relogios_ligados("agentes", "us-east-1", roda)], sorted(lidos)
 
 
-def test_a_lista_dos_toques_e_fechada_e_tem_so_os_dois_nomes_do_piloto():
-    assert porteiro.RELOGIOS_DE_TOQUE == frozenset({"carga-mapa-compras-toque-tela", "carga-mapa-compras-toque-banco"})
+def test_a_lista_dos_toques_e_fechada_e_tem_so_os_tres_nomes_do_piloto():
+    assert porteiro.RELOGIOS_DE_TOQUE == frozenset({"carga-mapa-compras-toque-tela", "carga-mapa-compras-toque-banco", "carga-mapa-compras-toque-sentido"})
     texto = (RAIZ / "carga_mapa" / "terraform" / "compras_toque.tf").read_text(encoding="utf-8")
     assert '"${var.prefixo}-compras-toque-${each.key}"' in texto and "tela" in texto and "banco" in texto
 
