@@ -180,3 +180,23 @@ resource "aws_scheduler_schedule" "compras_toque_do_edital_de_fora" {
 
   depends_on = [aws_iam_role_policy.compras_relogio_toca_o_edital_de_fora]
 }
+
+# Toda função que um relógio chama tem alarme de erro (Decisão 80, tests/test_alarmes.py). Este nasce junto com o toque, a US$ 0,10 por mês.
+resource "aws_cloudwatch_metric_alarm" "compras_edital_de_fora_com_erro" {
+  count               = var.toque_do_edital_de_fora_ligado ? 1 : 0
+  alarm_name          = "${local.nome_compras_edital_de_fora}-erro"
+  alarm_description   = "A função das 3 compras de outros órgãos terminou com erro. O motivo está no registro dela."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    FunctionName = aws_lambda_function.compras_edital_de_fora.function_name
+  }
+}
