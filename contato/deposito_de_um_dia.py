@@ -1,0 +1,87 @@
+"""O depósito temporário dos textos de fora: até 3 editais baixados enquanto o servidor olha os cartões (Decisão 149 do Ramon, 23/12/2026).
+
+Para que serve: o texto baixado antes do clique precisa ficar em algum lugar até o servidor escolher. Fica aqui por 1 dia e some.
+O que consome: a pasta textos_de_fora/ do balde de dados que a captação já tem (carga_mapa/terraform/main.tf). Nenhum banco.
+Quem usa: contato/entrega_do_edital_de_fora.py.
+Como se prova: tests/test_deposito_de_um_dia.py, com um S3 de mentira na memória.
+
+O que acontece:
+- ler: devolve a resposta guardada, ou None. A resposta com mais de 1 dia conta como ausente, porque a regra do balde só apaga na virada do dia
+  seguinte (o S3 arredonda para a meia-noite), e a falha do S3 também: quem chama baixa do portal.
+- guardar: grava a resposta. A falha não derruba a entrega, que já tem o texto na mão.
+- pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
+  trás por queda vence em VALIDADE_DA_VEZ_S.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+from typing import Any
+
+PASTA = "textos_de_fora/"
+VEZ = PASTA + "vez.json"
+VALIDADE_S = 24 * 3600
+VALIDADE_DA_VEZ_S = 90   # o tempo máximo da função: depois disso quem pegou a vez não existe mais
+
+
+def _codigo(erro: Exception) -> str:
+    return str((getattr(erro, "response", None) or {}).get("Error", {}).get("Code", type(erro).__name__))
+
+
+def _aviso(o_que: str, erro: Exception) -> None:
+    print(f"[deposito-de-um-dia] {o_que}: {_codigo(erro)}", file=sys.stderr, flush=True)
+
+
+class Deposito:
+    def __init__(self, balde: str, s3: Any) -> None:
+        self._balde, self._s3 = balde, s3
+
+    @staticmethod
+    def _nome(chave: str, documento: str) -> str:
+        return f"{PASTA}{documento}/{chave.replace('/', '-')}.json"
+
+    def _idade_s(self, objeto: dict[str, Any]) -> float:
+        return (dt.datetime.now(dt.UTC) - objeto["LastModified"]).total_seconds()
+
+    def ler(self, chave: str, documento: str) -> dict[str, Any] | None:
+        try:
+            objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento))
+            return json.loads(objeto["Body"].read()) if self._idade_s(objeto) < VALIDADE_S else None
+        except Exception as erro:  # noqa: BLE001 - sem o guardado, quem chama baixa do portal
+            if _codigo(erro) not in ("NoSuchKey", "404"):
+                _aviso("nao li", erro)
+            return None
+
+    def guardar(self, chave: str, documento: str, resposta: dict[str, Any]) -> bool:
+        try:
+            self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento), ContentType="application/json",
+                                Body=json.dumps(resposta, ensure_ascii=False).encode("utf-8"))
+            return True
+        except Exception as erro:  # noqa: BLE001 - o texto já está na mão de quem chama
+            _aviso("nao guardei", erro)
+            return False
+
+    def pegar_a_vez(self) -> bool:
+        for _ in range(2):
+            try:
+                self._s3.put_object(Bucket=self._balde, Key=VEZ, Body=b"{}", IfNoneMatch="*")
+                return True
+            except Exception as erro:  # noqa: BLE001 - ocupada, ou o S3 falhou: nos dois casos não se prepara nada
+                if _codigo(erro) not in ("PreconditionFailed", "ConditionalRequestConflict", "412", "409"):
+                    _aviso("nao peguei a vez", erro)
+                    return False
+            try:
+                if self._idade_s(self._s3.head_object(Bucket=self._balde, Key=VEZ)) < VALIDADE_DA_VEZ_S:
+                    return False
+                self.soltar_a_vez()   # a vez de uma chamada que caiu
+            except Exception as erro:  # noqa: BLE001 - a vez foi solta entre os dois pedidos: tenta de novo
+                if _codigo(erro) not in ("NoSuchKey", "404"):
+                    return False
+        return False
+
+    def soltar_a_vez(self) -> None:
+        try:
+            self._s3.delete_object(Bucket=self._balde, Key=VEZ)
+        except Exception as erro:  # noqa: BLE001 - ela vence sozinha
+            _aviso("nao soltei a vez", erro)

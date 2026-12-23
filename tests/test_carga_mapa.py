@@ -785,7 +785,7 @@ def test_fluxo_diario_nao_baixa_a_tabela_de_municipios_do_ibge():
     tabela que quase nunca muda. A tarefa saiu do fluxo, e as do SAPL leem os nomes dos municípios no banco."""
     tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
     assert sorted(tarefas) == sorted(["sapl_norte_1", "sapl_norte_2", "sapl_nordeste_1", "sapl_nordeste_2", "sapl_sudeste",
-                                      "sapl_sul", "sapl_centro_oeste", "dom_amm", "carga_pncp_assinatura", "reserva_pncp",
+                                      "sapl_sul", "sapl_centro_oeste", "dom_amm", "carga_pncp_assinatura", "reserva_pncp", "indice_de_fora",
                                       "dbt"])
     for nome, tarefa in tarefas.items():
         comando = (tarefa.get("overrides") or {}).get("containerOverrides", [{}])[0].get("command", [])
@@ -793,6 +793,20 @@ def test_fluxo_diario_nao_baixa_a_tabela_de_municipios_do_ibge():
         if comando[:3] == ["python", "-m", "carga_mapa.fontes"] and comando[3] in fontes.FONTES:
             ufs = tuple(comando[5].split(",")) if "--ufs" in comando else None
             assert all("contato.fontes.ibge" not in c for c in fontes.comandos(comando[3], "/d", date(2026, 12, 14), ufs)), nome
+
+
+def test_o_arquivo_da_busca_de_fora_e_montado_no_fluxo_diario_sem_esperar_ninguem_e_com_4_gb():
+    tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
+    tarefa = tarefas["indice_de_fora"]
+    assert tarefa["overrides"]["containerOverrides"][0]["command"] == ["python", "-m", "contato.montagem_do_indice_de_fora"]
+    assert "dependencies" not in tarefa and tarefa["wait_for_completion"] is False and tarefa["overrides"]["memory"] == "4096"
+    assert not any("indice_de_fora" in t.get("dependencies", []) for t in tarefas.values())
+    fontes_tf = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    entrega_tf = (PASTA / "terraform" / "compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    assert all('Resource = "${aws_s3_bucket.dados.arn}/indice_de_fora/*"' in t or 'resources = ["${aws_s3_bucket.dados.arn}/indice_de_fora/*"]' in t
+               for t in (fontes_tf, entrega_tf))
+    # as duas chaves nascem desligadas: a busca só muda depois do primeiro arquivo, e o relógio novo depende de escolha
+    assert entrega_tf.count("default     = false") == 2
 
 
 def test_fluxo_diario_roda_o_leitor_do_pncp_depois_do_dom_amm_e_deixa_o_do_portal_fora():
@@ -888,13 +902,14 @@ def test_bucket_apaga_a_extracao_mensal_e_o_bruto_da_receita_depois_de_35_dias()
     bloco = principal[principal.index('resource "aws_s3_bucket_lifecycle_configuration" "dados"'):]
     bloco = bloco[:bloco.index("\n}\n")]
     regras = bloco.split("rule {")[1:]
-    assert len(regras) == 2 and "transition" not in bloco
+    # a terceira é a do depósito de 1 dia dos textos de fora (Decisão 149, 23/12/2026), conferida em tests/test_deposito_de_um_dia.py
+    assert len(regras) == 3 and "transition" not in bloco
     prefixos = [re.search(r'prefix = "([^"]+)"', regra).group(1) for regra in regras]
-    assert prefixos == ["receita/mes=", "bruto/receita/"]
-    # as duas expiram no mesmo prazo, e os ids não se repetem (o S3 recusa id repetido na mesma configuração)
-    assert all("days = var.dias_dos_pedacos_receita" in regra and 'status = "Enabled"' in regra for regra in regras)
+    assert prefixos == ["receita/mes=", "bruto/receita/", "textos_de_fora/"]
+    # as duas da Receita expiram no mesmo prazo, e os ids não se repetem (o S3 recusa id repetido na mesma configuração)
+    assert all("days = var.dias_dos_pedacos_receita" in regra and 'status = "Enabled"' in regra for regra in regras[:2])
     ids = re.findall(r'id\s*=\s*"([^"]+)"', bloco)
-    assert len(ids) == 2 and len(set(ids)) == 2
+    assert len(ids) == 3 and len(set(ids)) == 3
     # o arquivo bruto da Receita é o que a varredura sobe em bruto/<fonte>/dt=<dia>/
     assert fontes.chave_do_arquivo("receita", date(2026, 11, 16), "receita/Empresas0.zip").startswith("bruto/receita/")
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")

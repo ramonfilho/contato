@@ -143,15 +143,18 @@ def edicoes_da_janela(cliente: doc.Cliente, inicio: str, fim: str) -> tuple[dict
     return achadas, contagem
 
 
-def texto_do_pdf(caminho: Path) -> str:
+def texto_do_pdf(caminho: Path, na_ordem_do_pdf: bool = False) -> str:
+    """O texto do PDF pelo pdftotext. Com na_ordem_do_pdf, a leitura -raw, que so serve para completar a ementa cortada na virada de coluna."""
     exe = shutil.which("pdftotext")
     if not exe:
         raise SemExtrator("o pdftotext não existe nesta máquina")
-    return subprocess.run([exe, str(caminho), "-"], capture_output=True, text=True, check=True).stdout
+    opcoes = ["-raw"] if na_ordem_do_pdf else []
+    return subprocess.run([exe, *opcoes, str(caminho), "-"], capture_output=True, text=True, check=True).stdout
 
 
 def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, limite_s: float = LIMITE_S) -> dict:
-    """Baixa o PDF de cada edição que falta (contato.decisoes_doc_tce_mg.baixa_edicoes) e grava o N.txt ao lado, pelo pdftotext."""
+    """Baixa o PDF de cada edição que falta (contato.decisoes_doc_tce_mg.baixa_edicoes) e grava o N.txt ao lado, pelo pdftotext, com o
+    N.raw (o mesmo PDF na ordem em que foi escrito, para contato.decisoes_tribunais.completa_ementas). O N.raw nasce antes do N.txt."""
     if not shutil.which("pdftotext"):
         raise SemExtrator("o pdftotext não existe nesta máquina")
     pdfs = pasta / "pdf"
@@ -162,6 +165,7 @@ def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, li
     for e in edicoes:
         pdf, txt = pdfs / f"{e}.pdf", txts / f"{e}.txt"
         if pdf.exists() and not txt.exists():
+            txt.with_suffix(".raw").write_text(texto_do_pdf(pdf, na_ordem_do_pdf=True), encoding="utf-8")
             parte = txt.with_name(txt.name + ".parte")
             parte.write_text(texto_do_pdf(pdf), encoding="utf-8")
             os.replace(parte, txt)

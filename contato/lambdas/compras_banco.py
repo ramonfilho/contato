@@ -93,7 +93,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    Devolve as contagens e a lista de nomes que o cadastro não tem.
 11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou, fora a que nem respondeu, que volta sem espera) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
-   'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. documentos_da_compra.gravar
+   'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. Desde 23/12/2026
+   da_carga conta as compras de antes de 2026 que faltam ler, da_carga_fora_pela_situacao as revogadas, anuladas e suspensas delas, que não
+   são lidas, e com_carga falso (opcional) tira as da carga da lista. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
@@ -129,7 +131,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    registra uma conferência (migração 0021). catalogo.buscar recebe texto e, se quiser, tipo (material, servico ou ambos) e limite, e devolve código, descrição, unidade (vazia), grupo, classe, pdm, situação e nota. A operação catalogo (sem ponto) continua sendo a das tabelas do banco.
 18- a guarda do texto e a fila da leitura de imagem (19/12/2026, migração 0023). documentos_da_compra.gravar_texto aceita também metodo
    (opcional: pdfminer, pdftotext, tesseract_por_0_90_180_270...) e, desde 20/12/2026, cortado_na_leitura (opcional, verdadeiro quando
-   quem leu já cortou o texto no teto, e a linha grava truncado), só grava o texto bom e não pior que o guardado
+   quem leu já cortou o texto no teto, e a linha grava truncado) e, desde 23/12/2026, paginas_sem_texto (opcional, os números das
+   páginas escaneadas do arquivo misto, que entra na fila enquanto elas estiverem vazias no texto guardado), só grava o texto bom e não pior que o guardado
    (contato/qualidade_do_texto.py, o mesmo código do script do Mac), guarda a medida na linha do texto e devolve gravado, a medida e o
    motivo. documentos_da_compra.medir_textos recebe limite (1 a 200) e mede os textos que ainda não têm medida.
    documentos_da_compra.gravar_medidas recebe medidas (lista de 1 a 500, cada uma com chave_compra, sequencial_documento, metodo, md5,
@@ -536,15 +539,18 @@ def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
 
 
 def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
-    if not set(argumentos) <= {"limite", "cnpj", "espera_dias"}:
-        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj e espera_dias")
+    if not set(argumentos) <= {"limite", "cnpj", "espera_dias", "com_carga"}:
+        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj, espera_dias e com_carga")
+    com_carga = argumentos.get("com_carga", True)
+    if not isinstance(com_carga, bool):
+        raise EventoInvalido("com_carga tem de ser verdadeiro ou falso")
     cnpj = argumentos.get("cnpj")
     if cnpj is not None:
         _texto(argumentos, "cnpj")
     espera = argumentos.get("espera_dias", documentos_da_compra.ESPERA_PADRAO_DA_LISTA_DIAS)
     if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
         raise EventoInvalido("espera_dias tem de ser um inteiro de 0 a 365")
-    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera)
+    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera, com_carga)
 
 
 def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
@@ -563,14 +569,15 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
     obrigatorios = {"chave_compra", "sequencial_documento", "texto"}
-    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura"}:
-        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo "
-                             "e cortado_na_leitura")
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"metodo", "cortado_na_leitura", "paginas_sem_texto"}:
+        raise EventoInvalido("documentos_da_compra.gravar_texto recebe so chave_compra, sequencial_documento, texto e, se quiser, metodo, "
+                             "cortado_na_leitura e paginas_sem_texto")
     try:
         return documentos_da_compra.gravar_texto(con, chave_compra=argumentos["chave_compra"],
                                                  sequencial_documento=argumentos["sequencial_documento"], texto=argumentos["texto"],
                                                  metodo=argumentos.get("metodo"),
-                                                 cortado_na_leitura=argumentos.get("cortado_na_leitura", False))
+                                                 cortado_na_leitura=argumentos.get("cortado_na_leitura", False),
+                                                 paginas_sem_texto=argumentos.get("paginas_sem_texto"))
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 

@@ -124,10 +124,13 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # sentido (Decisão 118) são 21. No mesmo dia (Decisão 122) entrou o da conexão recusada do banco do piloto, que lê o
     # registro da função: 22 alarmes, 12 acima da faixa gratuita, cerca de US$ 1,20 por mês, e a métrica dele é a única
     # métrica própria da conta (faixa gratuita de 10).
-    assert len(achados) == 13 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # Em 23/12/2026 entrou o da função das 3 compras de outros órgãos, que só nasce com o toque dela ligado (padrão desligado): 23 declarados e
+    # 22 na conta.
+    assert 'count               = var.toque_do_edital_de_fora_ligado ? 1 : 0' in achados["compras_edital_de_fora_com_erro"]
+    assert len(achados) == 14 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 22
+    assert len(achados) - 1 + funcoes.count("funcao = ") == 23
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():

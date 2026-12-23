@@ -1,0 +1,989 @@
+# O mapa dos bancos de dados dos sistemas (Decisão 162, 23/12/2026).
+#
+# Para que serve: mostrar quais bancos existem, quais são compartilhados entre sistemas e o que cada tabela guarda, para
+# ninguém criar banco repetido nem tabela desnecessária. Leia este arquivo ANTES de criar banco ou tabela.
+#
+# Quem confere: tests/test_mapa_dos_bancos.py. A PR que cria banco ou tabela sem a linha daqui reprova na CI.
+#
+# Tabela nova: acrescente um bloco [[tabela]] no fim da lista do banco dela, na mesma PR da migração, com
+#   banco               o nome de um [[banco]] daqui
+#   nome                o nome da tabela
+#   para_que            o que ela guarda e para que serve, em uma frase
+#   grava, le           as listas dos sistemas que gravam e que leem: captacao, sisc, crm ou testes
+#   codigo              os arquivos que gravam nela
+#   por_que_nova        por que nenhuma tabela existente servia
+#   tabelas_conferidas  as tabelas que você olhou antes de criar esta, no formato "banco.tabela"
+# Tabela lida ou gravada por mais de um sistema é compartilhada, e o banco dela leva compartilhado = true.
+# Tabela apagada por migração sai daqui na mesma PR. Banco novo leva um bloco [[banco]] com os mesmos dois últimos cuidados:
+# por_que_novo e bancos_conferidos.
+#
+# antes_do_mapa = true marca o que já existia em 23/12/2026. O teste só aceita essa marca em tabela criada até a migração
+# 0032 da captação e até a 0042 do SISC.
+#
+# O repositório é público: nada de endereço, usuário, senha nem dado de cliente entra aqui.
+# SISC é o sistema de compras de Contagem. CRM é o quadro dos contatos de venda, que mora em outro repositório.
+
+[[banco]]
+nome = "contato-venda"
+sistema = "captacao"
+para_que = "Guarda as compras, os contratos, os órgãos e os contatos lidos das fontes públicas do Brasil."
+onde = "AWS, RDS Postgres 16, us-east-1"
+grava = ["captacao", "sisc"]
+le = ["captacao", "sisc"]
+compartilhado = true
+criado_por = "scripts/aws/criar_banco_rds.sh"
+migracoes = "contato/migrations"
+instancia = "venda"
+observacao = "O SISC nunca abre este banco. Ele pede à função contato-venda-banco, e a única gravação que dispara é a comparação entre fontes."
+antes_do_mapa = true
+
+[[banco]]
+nome = "compras-piloto"
+sistema = "sisc"
+para_que = "Guarda o plano anual, as compras, os documentos, as normas, os processos e o acesso por secretaria do SISC. Os três sistemas do SISC usam este mesmo banco."
+onde = "AWS, RDS Postgres 16, us-east-1"
+grava = ["sisc"]
+le = ["sisc"]
+compartilhado = false
+criado_por = "carga_mapa/terraform/banco_compras_piloto.tf"
+recurso_terraform = "aws_db_instance.compras_piloto"
+migracoes = "contato/migracoes_compras"
+instancia = "compras"
+antes_do_mapa = true
+
+[[banco]]
+nome = "crm"
+sistema = "crm"
+para_que = "Guarda os contatos de venda, as etapas, as etiquetas e as conversas do CRM."
+onde = "arquivo SQLite na máquina do CRM, na AWS"
+grava = ["crm"]
+le = ["crm"]
+compartilhado = false
+criado_por = "repositório escritorio, sistema/crm_web/src/banco/banco.js"
+observacao = "Mora em outro repositório, então nenhum teste daqui confere as tabelas dele. A lista foi copiada à mão em 23/12/2026."
+antes_do_mapa = true
+
+[[banco]]
+nome = "partido"
+sistema = "partido"
+para_que = "Banco previsto para a instância partido, com o mesmo desenho do contato-venda."
+onde = "não existe na nuvem em 23/12/2026"
+grava = []
+le = []
+compartilhado = false
+criado_por = "instancias/partido.toml"
+instancia = "partido"
+observacao = "Só a configuração existe. As tabelas seriam as mesmas de contato/migrations."
+antes_do_mapa = true
+
+[[banco]]
+nome = "contato_teste"
+sistema = "testes"
+para_que = "Postgres de teste do Mac e da CI. Cada teste cria um esquema e o apaga no fim."
+onde = "Mac, porta 5499, e a CI"
+grava = ["testes"]
+le = ["testes"]
+compartilhado = false
+criado_por = "scripts/postgres_teste.sh"
+observacao = "Na mesma porta há 10 bases de provas avulsas de dezembro de 2026, que o código não cita."
+antes_do_mapa = true
+
+[[banco]]
+nome = "copia_local_de_contratos"
+sistema = "pesquisa"
+para_que = "Cópia parcial de contratos do contato-venda, feita em 23/12/2026 para uma pesquisa de mercado sem consultar a nuvem."
+onde = "Mac, arquivo SQLite"
+grava = ["pesquisa"]
+le = ["pesquisa"]
+compartilhado = false
+criado_por = "feito à mão, fora do repositório"
+observacao = "É cópia. A fonte é o contato-venda."
+antes_do_mapa = true
+
+[[banco]]
+nome = "crm_local"
+sistema = "crm"
+para_que = "O CRM rodando no Mac, para desenvolver."
+onde = "Mac, arquivo SQLite"
+grava = ["crm"]
+le = ["crm"]
+compartilhado = false
+criado_por = "repositório escritorio, sistema/crm_web"
+antes_do_mapa = true
+
+[[banco]]
+nome = "venda_antigo"
+sistema = "captacao"
+para_que = "O banco da captação antes da passagem para o Postgres, parado desde 05/11/2026, e três cópias de 23/10/2026."
+onde = "Mac, arquivos SQLite"
+grava = []
+le = []
+compartilhado = false
+criado_por = "versão antiga do contato/db.py"
+antes_do_mapa = true
+
+# ---- contato-venda, o banco da captação (COMPARTILHADO com o SISC) ----
+
+[[tabela]]
+banco = "contato-venda"
+nome = "publicacao"
+para_que = "Toda compra e todo contrato lidos das fontes, uma linha por publicação, com a fonte na linha."
+grava = ["captacao"]
+le = ["captacao", "sisc"]
+codigo = ["contato/publicacao.py", "contato/tce_mg.py", "contato/termo_do_contrato.py"]
+observacao = "O SISC lê por contratos.ler_do_cliente, compras.ler_do_cliente e compras_parecidas.buscar."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "comparacao_do_contrato_com_outra_fonte"
+para_que = "Diz quando dois contratos de fontes diferentes são o mesmo contrato."
+grava = ["captacao", "sisc"]
+le = ["captacao", "sisc"]
+codigo = ["contato/contrato_entre_fontes.py"]
+observacao = "O SISC lê por contratos.ler_do_cliente e dispara a comparação por contratos.comparar_entre_fontes."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "palavras_da_publicacao"
+para_que = "As palavras do objeto de cada publicação, para achar compras parecidas sem reler o texto."
+grava = ["captacao"]
+le = ["sisc"]
+copia_de = "contato-venda.publicacao"
+observacao = "Quem grava são os gatilhos da migração 0029."
+por_que_nova = "Calcular as palavras na hora, em cima da publicacao, deixava a busca lenta."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "contrato_potencial"
+para_que = "A publicação que cita um produto do catálogo, com o termo que a marcou."
+grava = ["captacao"]
+le = ["captacao", "sisc"]
+codigo = ["contato/marca.py"]
+observacao = "O SISC lê de forma indireta: a comparação entre fontes que ele dispara usa a fila desta tabela."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "classificacao_do_contrato_potencial"
+para_que = "A resposta do modelo ou da pessoa sobre cada contrato potencial."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/classificacao_do_contrato.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "contrato_do_tribunal_de_contas_de_minas"
+para_que = "Os contratos do arquivo do Tribunal de Contas de Minas, como o arquivo os traz."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/tce_mg.py"]
+observacao = "Desde 15/12/2026 cada contrato daqui também vai para a publicacao, com a fonte tce_mg."
+por_que_nova = "A publicacao guardava só o Portal Nacional, com outra chave e com o CNPJ do órgão, que o arquivo do Tribunal não traz."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "termo_do_contrato"
+para_que = "Os aditivos e as rescisões de contrato, de qualquer fonte."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/termo_do_contrato.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "municipio"
+para_que = "As cidades do Brasil, pelo código do IBGE."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/fontes/tse.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "orgao"
+para_que = "Os órgãos públicos, pelo CNPJ, com o tipo e a cidade."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/fontes/receita.py", "contato/orgao_vindo_do_contrato.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "pessoa"
+para_que = "Quem trabalha em cada órgão."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/fontes/tse.py", "contato/fontes/sapl.py", "contato/fontes/portal_prefeitura.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "forma_de_contato"
+para_que = "Cada jeito de falar com um órgão ou com uma pessoa: e-mail, telefone, perfil ou formulário."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/fontes/receita.py", "contato/fontes/portal_prefeitura.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "cidades_que_compoem_cada_consorcio"
+para_que = "As cidades de cada consórcio público."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/cidades_do_consorcio.py"]
+observacao = "As operações de leitura existem (consorcios.*), e nenhum programa as chamava em 23/12/2026."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "progresso_da_leitura_por_data_e_fonte"
+para_que = "Quanto de cada dia de cada fonte já foi lido."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/publicacao.py", "contato/tce_mg.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "historico_de_execucao_dos_programas_com_custo_e_erro"
+para_que = "Uma linha por rodada de programa, com custo e erro."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/registro.py", "contato/jobs/base.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "identidade_do_banco_e_ponto_de_parada_de_cada_fonte"
+para_que = "A instância dona do banco e o ponto em que cada fonte parou."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/db.py"]
+por_que_nova = "Cada banco guarda a ficha dele. É a mesma tabela nos dois bancos, com dados separados."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "contato-venda"
+nome = "schema_version"
+para_que = "As migrações já aplicadas neste banco."
+grava = ["captacao"]
+le = ["captacao"]
+codigo = ["contato/db.py"]
+por_que_nova = "Cada banco guarda a ficha dele. É a mesma tabela nos dois bancos, com dados separados."
+antes_do_mapa = true
+
+# ---- compras-piloto, o banco do SISC ----
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "schema_version"
+para_que = "As migrações já aplicadas neste banco."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/db.py"]
+por_que_nova = "Cada banco guarda a ficha dele. É a mesma tabela nos dois bancos, com dados separados."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "identidade_do_banco_e_ponto_de_parada_de_cada_fonte"
+para_que = "A instância dona do banco."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/db.py"]
+por_que_nova = "Cada banco guarda a ficha dele. É a mesma tabela nos dois bancos, com dados separados."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "registro_de_prova_da_ligacao"
+para_que = "Linhas de prova de que a função alcança o banco."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/lambdas/compras_banco.py"]
+observacao = "Só as operações prova.gravar e prova.ler usam."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "chamada_de_ia"
+para_que = "Cada chamada de modelo do SISC, com tokens e custo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/chamadas_de_ia.py"]
+observacao = "Na captação, o parente é historico_de_execucao_dos_programas_com_custo_e_erro."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "cotacao_dolar"
+para_que = "A cotação do dólar usada na conta do custo de modelo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/cotacao_dolar.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "compra_publicada_do_orgao"
+para_que = "As compras de Contagem, e as compras de fora que a busca trouxe."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/banco_do_piloto.py", "contato/compra_de_fora.py"]
+copia_de = "contato-venda.publicacao"
+por_que_nova = "O banco do SISC não alcança o da captação sem peça de rede paga, e a regra de acesso por secretaria roda aqui."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "compra_de_orgao_fora_da_lista"
+para_que = "As compras da cidade que são de órgão fora da lista do cliente."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/orgaos_do_cliente.py"]
+copia_de = "contato-venda.publicacao"
+por_que_nova = "O banco do SISC não alcança o da captação sem peça de rede paga, e a regra de acesso por secretaria roda aqui."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "contrato_do_cliente"
+para_que = "Os contratos de Contagem, de qualquer fonte."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_contratos.py"]
+copia_de = "contato-venda.publicacao"
+por_que_nova = "O banco do SISC não alcança o da captação sem peça de rede paga, e a regra de acesso por secretaria roda aqui."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "copia_do_contrato_do_cliente"
+para_que = "Cada cópia do mesmo contrato em outra fonte, com o link."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_contratos.py"]
+copia_de = "contato-venda.comparacao_do_contrato_com_outra_fonte"
+por_que_nova = "O banco do SISC não alcança o da captação sem peça de rede paga, e a regra de acesso por secretaria roda aqui."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "orgao_do_cliente"
+para_que = "Os órgãos de Contagem que o SISC lê, com o motivo de entrar ou de sair."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/orgaos_do_cliente.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "rodada_de_orgaos"
+para_que = "Uma linha por rodada da procura de órgão novo."
+grava = ["sisc"]
+le = []
+codigo = ["contato/orgaos_do_cliente.py"]
+observacao = "Histórico. Nenhuma leitura no código em 23/12/2026."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "plano_anual_de_contratacoes"
+para_que = "O plano anual de cada órgão."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/banco_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "item_do_plano_anual"
+para_que = "As linhas do plano anual."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/banco_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "mudanca_do_plano_anual"
+para_que = "O que mudou em cada linha do plano."
+grava = ["sisc"]
+le = []
+codigo = ["contato/banco_do_piloto.py"]
+observacao = "Histórico. Nenhuma leitura no código em 23/12/2026."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "secretaria_do_item_do_plano"
+para_que = "A secretaria de cada linha do plano."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/secretaria_do_plano.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "ligacao_do_plano_anual"
+para_que = "A ligação da linha do plano com a compra e com o contrato."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/ligacao_do_plano.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "referencia_ao_plano_na_compra"
+para_que = "O trecho do documento em que a compra cita a linha do plano."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "leitura_do_portal_por_orgao"
+para_que = "Quantos registros o portal disse ter e quantos o banco guardou."
+grava = ["sisc"]
+le = []
+codigo = ["contato/banco_do_piloto.py"]
+observacao = "Nenhuma leitura no código em 23/12/2026."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "progresso_da_leitura_de_compras"
+para_que = "A página em que a leitura das compras parou."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/banco_do_piloto.py"]
+observacao = "Só serve à operação compras.ler, que ficou sem relógio e roda à mão."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "trava_do_leitor"
+para_que = "A trava que deixa rodar uma rodada do leitor por vez."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/trava_do_leitor.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "leitura_de_documentos_da_compra"
+para_que = "A situação da leitura dos documentos de cada compra."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "documento_da_compra"
+para_que = "Os arquivos de cada compra."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "texto_do_documento_da_compra"
+para_que = "O texto de cada arquivo, com a medida da qualidade."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "palavra_dos_documentos"
+para_que = "As palavras que aparecem nos documentos, para a busca da tela."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_da_compra.py"]
+copia_de = "compras-piloto.texto_do_documento_da_compra"
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "leitura_de_imagem_do_documento"
+para_que = "A fila dos arquivos escaneados que precisam de leitura por imagem."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_da_compra.py", "contato/fila_da_leitura_de_imagem.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "parte_do_documento_da_compra"
+para_que = "Cada documento separado em partes, para a base de leitura do redator."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/partes_no_banco.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "parte_do_documento_da_compra_substituida"
+para_que = "As partes antigas, guardadas quando o texto muda."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/partes_no_banco.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "vetor_de_sentido_da_compra"
+para_que = "O vetor do objeto de cada compra, para a busca por sentido."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/vetor_de_sentido.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "modelo_de_documento"
+para_que = "O modelo de cada tipo de documento de Contagem."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/modelo_de_documento.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "secao_do_modelo_de_documento"
+para_que = "As seções de cada modelo de documento."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/modelo_de_documento.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "norma"
+para_que = "O catálogo das leis e dos decretos, com a situação de cada um."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/normas_por_artigo.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "norma_artigo"
+para_que = "O texto de cada artigo de norma."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/normas_por_artigo.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "norma_artigo_anterior"
+para_que = "O texto que o artigo tinha antes de ser trocado."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/normas_por_artigo.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "norma_citada"
+para_que = "As normas citadas que ainda não estão guardadas."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/normas_por_artigo.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "decisao_do_tribunal"
+para_que = "As decisões do TCE-MG e do TCU sobre compras."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/decisoes_no_banco.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "exigencia_do_documento_da_compra"
+para_que = "O que a lei, os decretos e os tribunais exigem de cada documento."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/exigencias_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "item_do_catalogo_federal"
+para_que = "Os itens do Catálogo Federal, um código por material ou serviço."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/catalogo_federal_em_lotes.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "carga_do_catalogo_federal"
+para_que = "Cada carga do Catálogo Federal, com as contagens."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/catalogo_federal_em_lotes.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "lote_da_carga_do_catalogo_federal"
+para_que = "Os lotes de cada carga, para continuar a que parou no meio."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/catalogo_federal_em_lotes.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "conferencia_do_catalogo_federal"
+para_que = "Cada conferência da versão do catálogo na fonte."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/catalogo_federal_em_lotes.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "pagamento_a_credor"
+para_que = "Os pagamentos da prefeitura por credor."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/pagamentos_do_municipio.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "credor_publico_sem_cnpj"
+para_que = "Os credores públicos que a fonte traz sem CNPJ."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/pagamentos_do_municipio.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "prefeitura"
+para_que = "A prefeitura cliente."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/acesso_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "sistema"
+para_que = "Os sistemas que a prefeitura usa, para o acesso."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/acesso_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "secretaria"
+para_que = "As secretarias e os fundos da prefeitura."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/acesso_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "setor"
+para_que = "Os setores de cada secretaria."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/acesso_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "usuario"
+para_que = "Quem entra na tela, com a secretaria e o papel."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/acesso_do_piloto.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "processo"
+para_que = "O processo de cada compra, com a etapa em que está."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/processo_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "etapa_do_processo"
+para_que = "A lista das etapas do processo."
+grava = ["sisc"]
+le = ["sisc"]
+observacao = "Preenchida por migração."
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "movimento_do_processo"
+para_que = "O histórico do processo: avanço, devolução e assinatura."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/processo_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "item_do_pedido"
+para_que = "Os itens que o servidor pede em cada processo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/processo_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "compra_publicada_do_processo"
+para_que = "A ligação do processo com a compra publicada no portal."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/processo_da_compra.py"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "escolha_da_compra_parecida"
+para_que = "A compra parecida que o servidor escolheu como modelo para o processo, com as 3 que ele viu. O redator lê daqui qual compra seguir."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_para_escolher.py"]
+por_que_nova = "O pacote 295 não diz o motivo, e ele não foi levantado com o autor. Na conferência da junção do lote 3, compra_publicada_do_processo só aceita compra de Contagem já guardada, e movimento_do_processo só aceita avanço, devolução e assinatura."
+tabelas_conferidas = ["compras-piloto.compra_publicada_do_processo", "compras-piloto.movimento_do_processo"]
+
+# ---- crm, o banco do CRM (outro repositório, copiado à mão) ----
+
+[[tabela]]
+banco = "crm"
+nome = "meta"
+para_que = "Chave e valor do próprio banco."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "usuario"
+para_que = "Quem entra no CRM."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "sessoes_web"
+para_que = "Os logins abertos."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "tentativas"
+para_que = "As tentativas de login."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "etapas"
+para_que = "As etapas do quadro, com o modelo de mensagem."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "toques"
+para_que = "Os dias úteis entre um toque e o seguinte."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "feriados"
+para_que = "Os feriados da conta de dias úteis."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "leads"
+para_que = "Os contatos de venda."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "etiquetas"
+para_que = "As etiquetas."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "lead_etiquetas"
+para_que = "As etiquetas de cada contato."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "mensagens"
+para_que = "As mensagens dos contatos."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "alteracoes"
+para_que = "O histórico do que mudou em cada contato."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "comandos"
+para_que = "Os comandos recebidos por mensagem."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "pedidos_historico"
+para_que = "Os pedidos de histórico de conversa."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "consultas_numero"
+para_que = "As consultas de número de telefone."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "credenciais"
+para_que = "A sessão do WhatsApp."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
+
+[[tabela]]
+banco = "crm"
+nome = "chaves"
+para_que = "As chaves da sessão do WhatsApp."
+grava = ["crm"]
+le = ["crm"]
+por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
+antes_do_mapa = true
