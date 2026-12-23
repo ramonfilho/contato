@@ -43,22 +43,24 @@ def _usuario(con) -> int:
     return con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
 
 
-def test_a_base_inteira_vira_53_normas_e_a_segunda_gravacao_nao_muda_o_catalogo(con):
+def test_a_base_inteira_vira_59_normas_e_a_segunda_gravacao_nao_muda_o_catalogo(con):
     primeira = npa.gravar(con, _base(), hoje=dt.date(2026, 12, 22))
-    assert primeira.normas_do_catalogo == 53
+    assert primeira.normas_do_catalogo == 59
     estado = npa.estado_do_catalogo(con)
     assert estado["por_esfera_e_situacao"] == [
-        {"esfera": "federal", "situacao": "vigente", "normas": 1, "artigos": 196},
+        {"esfera": "federal", "situacao": "revogada", "normas": 2, "artigos": 141},
+        {"esfera": "federal", "situacao": "revogada_em_parte", "normas": 2, "artigos": 215},
+        {"esfera": "federal", "situacao": "vigente", "normas": 3, "artigos": 302},
         {"esfera": "municipal", "situacao": "revogada", "normas": 8, "artigos": 117},
-        {"esfera": "municipal", "situacao": "revogada_em_parte", "normas": 1, "artigos": 48},
-        {"esfera": "municipal", "situacao": "vigente", "normas": 43, "artigos": 769},
+        {"esfera": "municipal", "situacao": "revogada_em_parte", "normas": 2, "artigos": 72},
+        {"esfera": "municipal", "situacao": "vigente", "normas": 42, "artigos": 745},
     ]
     revogadas = {x["norma"]: x["revogada_por"] for x in estado["normas"] if x["situacao"] == "revogada"}
     assert revogadas["Decreto 11.172/2003"] == "Decreto 527/2022, art. 23"
     assert revogadas["Decreto 1.160/2019"] == "Decreto 1.379/2024, art. 3º"
     assert revogadas["Lei Complementar Municipal 247/2017"] == "Lei Complementar 380/2025, art. 76"
     em_parte = [x["norma"] for x in estado["normas"] if x["situacao"] == "revogada_em_parte"]
-    assert em_parte == ["Lei Complementar Municipal 192/2015"]
+    assert em_parte == ["Lei 12.462/2011", "Lei Complementar Federal 123/2006", "Decreto 969/2023", "Lei Complementar Municipal 192/2015"]
     lei = next(x for x in estado["normas"] if x["norma"] == "Lei 14.133/2021")
     assert (lei["artigos"], lei["versoes"], lei["mudou_em"]) == (196, 199, "2026-12-22")
     segunda = npa.gravar(con, _base(), hoje=dt.date(2026, 12, 23))
@@ -72,7 +74,7 @@ def test_o_preenchimento_da_migracao_da_o_mesmo_catalogo_que_a_gravacao(con):
     with db.escrever(con):
         con.execute("DELETE FROM norma")
         con.execute(insercao)
-    assert _catalogo(con) == pela_gravacao and len(pela_gravacao) == 53
+    assert _catalogo(con) == pela_gravacao and len(pela_gravacao) == 59
 
 
 def test_texto_mudado_muda_o_dia_so_da_norma_que_mudou(con):
@@ -111,7 +113,7 @@ def test_normas_estado_e_a_situacao_da_norma_na_busca_pela_funcao_do_banco(con):
     npa.gravar(con, base)
     uid = _usuario(con)
     estado = compras_banco.executar(con, "normas.estado", {"usuario_id": uid})
-    assert sum(x["normas"] for x in estado["por_esfera_e_situacao"]) == 53
+    assert sum(x["normas"] for x in estado["por_esfera_e_situacao"]) == 59
     revogado = compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": "decreto 11172/2003", "artigo": "1",
                                                               "incluir_antigas": True})["artigos"]
     assert [(x["situacao"], x["situacao_da_norma"]) for x in revogado] == [("revogada", "revogada")]

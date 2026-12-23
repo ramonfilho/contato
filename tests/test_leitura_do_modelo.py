@@ -554,7 +554,8 @@ def test_os_alarmes_de_erro_voltam_ao_normal_em_minutos_e_as_quatro_funcoes_sem_
     # O nome de todo alarme começa pelo prefixo, que é o que a política do tópico e o papel da publicação aceitam.
     # Nome local: lote do modelo, migração e cópia noturna (21/12/2026), mais as quatro funções do piloto que um relógio
     # chama, catálogo, leitor, tela e banco (22/12/2026, Decisão 80, registro 1179). Nome pelo prefixo: banco e porta.
-    assert funcoes.count('alarme = "${local.nome_') == 7 and funcoes.count('alarme = "${var.prefixo}-') == 2
+    # E o do modelo aberto da busca por sentido (22/12/2026, Decisão 118).
+    assert funcoes.count('alarme = "${local.nome_') == 8 and funcoes.count('alarme = "${var.prefixo}-') == 2
     for funcao in ("compras_copia", "compras_catalogo", "compras_leitor", "compras_tela", "compras_banco"):
         assert f'funcao = local.nome_{funcao}, alarme = "${{local.nome_{funcao}}}-com-erro" }}' in funcoes
     assert re.search(r'variable "funcao_porta" \{[^}]*default\s*=\s*"contato-venda-porta"', VARIAVEIS, re.DOTALL)

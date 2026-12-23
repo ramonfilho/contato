@@ -116,7 +116,8 @@ def test_norma_que_nao_e_lei_nem_decreto_recusa(con, tmp_path):
 def test_toda_decisao_da_tabela_bate_com_o_texto_da_amostra():
     por_chave: dict[tuple, int] = {}
     achadas = 0
-    for x in _linhas(AMOSTRA):
+    da_semente = Path(npa.__file__).parent / "dados" / "base_dos_decretos" / "decretos_contagem" / "normas_por_artigo.jsonl"
+    for x in _linhas(AMOSTRA) + [r for r in _linhas(da_semente) if r["numero"] == 969]:   # o 969/2023 não está na amostra
         chave = (x["norma"], x["numero"], x["ano"], x["artigo"])
         por_chave[chave] = por_chave.get(chave, 0) + 1
         decisao = npa.DECISOES.get((*chave, por_chave[chave]))

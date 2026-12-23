@@ -26,7 +26,7 @@ from contato import base_de_leitura, juiz_da_base_de_leitura as juiz, nuvem, tel
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_base_de_leitura import TR, base, con, usuario  # noqa: F401
 from tests.test_tela_velocidade import _Resposta, _com_resposta, na_lambda  # noqa: F401
-from tests.test_vetor_de_sentido import _grava_vetores, _Titan, _unitario
+from tests.test_vetor_de_sentido import _grava_vetores, _Modelo, _unitario
 
 TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
 CHAVE_FALSA = "chave-falsa-de-teste-123"
@@ -190,9 +190,22 @@ def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
     linhas = [dict(x, sentido=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
     c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
-    # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra
-    assert [x["chave_compra"] for x in c] == ["x-000300", "x-000037", "x-000200"]
-    assert c[1]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"]
+    # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
+    # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)
+    assert [x["chave_compra"] for x in c] == ["x-000037", "x-000300", "x-000200"]
+    assert c[0]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"] and c[0]["sentido"] == 0.9
+
+
+def test_a_compra_entra_pela_melhor_nota_de_sentido_entre_as_linhas_dela(monkeypatch):
+    monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 2)
+    monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
+    cafe, outra = _linha("x-000001", 1.0, "1", "1", "Aquisição de café", 0.1), _linha("x-000002", 0.5, "2", "2", "Aquisição de chá", 0.6)
+    primeira, segunda = _linha("x-000037", 0.3, "8", "40", MOTOBOY, None), _linha("x-000105", 0.2, "8", "40", MOTOBOY, 0.7)
+    linhas = [cafe, outra, primeira, segunda]
+    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    # a compra das duas linhas entra com a chave da primeira pelas palavras, mesmo com a nota de sentido vindo da outra linha
+    assert [(x["chave_compra"], x["sentido"]) for x in c] == [("x-000037", 0.7), ("x-000001", 0.1)]
+    assert primeira["sentido"] is None and segunda["sentido"] == 0.7  # as linhas da busca ficam como estavam
 
 
 def test_a_tela_devolve_as_linhas_da_compra_escolhida(sem_pausa):
@@ -205,11 +218,11 @@ def test_a_tela_devolve_as_linhas_da_compra_escolhida(sem_pausa):
                 r["resultado"]["juiz"]["candidatas"] = candidatas
             return r
 
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Titan({}), julgar=_decisao("a"))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Modelo({}), julgar=_decisao("a"))
     assert r["resultado"]["juiz"]["linhas_da_escolha"] == ["a", "a2"]
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Titan({}), julgar=_decisao("b"))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Modelo({}), julgar=_decisao("b"))
     assert r["resultado"]["juiz"]["linhas_da_escolha"] == ["b"]  # candidata sem a lista (formato antigo): a própria chave
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Titan({}), julgar=_decisao(None))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_BancoComLinhas("a"), invocar_modelo=_Modelo({}), julgar=_decisao(None))
     assert r["resultado"]["juiz"]["linhas_da_escolha"] == []
 
 
@@ -273,51 +286,51 @@ def sem_pausa(monkeypatch):
 
 def test_quando_o_juiz_concorda_a_tela_chama_o_banco_uma_vez(sem_pausa):
     banco = _Banco("a")
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}), julgar=_decisao("a"))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Modelo({}), julgar=_decisao("a"))
     assert len(banco.pedidos) == 1 and banco.pedidos[0]["candidatas_do_juiz"] is True
     j = r["resultado"]["juiz"]
     assert j["decidiu"] is True and j["segunda_chamada"] is False and j["escolha"] == "a" and j["candidatas"] == CANDIDATAS
     assert r["resultado"]["sinal"]["escolha_do_juiz"] == "a" and j["ms_total_da_tela"] >= 0
     banco = _Banco(None)
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}), julgar=_decisao(None))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Modelo({}), julgar=_decisao(None))
     assert len(banco.pedidos) == 1 and r["resultado"]["sinal"]["escolha_do_juiz"] == "nenhuma"
 
 
 @pytest.mark.parametrize(("primeira", "escolha", "mandada"), [("a", None, "nenhuma"), (None, "c", "c"), ("a", "b", "b")])
 def test_quando_o_juiz_discorda_a_tela_chama_o_banco_de_novo_com_a_escolha(sem_pausa, primeira, escolha, mandada):
     banco = _Banco(primeira)
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({"frigobar": _unitario((0, 1.0))}),
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Modelo({"frigobar": _unitario((0, 1.0))}),
                                           julgar=_decisao(escolha))
     assert len(banco.pedidos) == 2 and banco.pedidos[1]["escolha_do_juiz"] == mandada and "candidatas_do_juiz" not in banco.pedidos[1]
     assert banco.pedidos[1]["vetor_do_pedido"] == banco.pedidos[0]["vetor_do_pedido"]  # o vetor não é calculado duas vezes
     assert r["resultado"]["sinal"]["escolha_do_juiz"] == mandada and r["resultado"]["sinal"]["contagem_tem_compra_parecida"] is (escolha is not None)
     j = r["resultado"]["juiz"]
     assert j["decidiu"] is True and j["segunda_chamada"] is True and j["sem_juiz"]["primeira_parecida"] == primeira
-    assert r["resultado"]["sentido_do_pedido"]["tokens"] == 7
+    assert r["resultado"]["sentido_do_pedido"]["ms_do_modelo"] == 50.0
 
 
 def test_se_o_juiz_ou_a_segunda_chamada_falha_a_resposta_e_a_das_palavras(sem_pausa):
     def quebra(objeto, candidatas):
         raise juiz.ErroDoJuiz("HTTP 529 overloaded_error: x")
 
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco("a"), invocar_modelo=_Titan({}), julgar=quebra)
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco("a"), invocar_modelo=_Modelo({}), julgar=quebra)
     assert r["resultado"]["juiz"]["decidiu"] is False and "overloaded" in r["resultado"]["juiz"]["erro"]
     assert r["resultado"]["sinal"]["contagem_tem_compra_parecida"] is True
     banco = _Banco("a", falha_na_segunda=True)
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}), julgar=_decisao(None))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Modelo({}), julgar=_decisao(None))
     assert len(banco.pedidos) == 2 and r["resultado"]["juiz"]["decidiu"] is False and "segunda chamada" in r["resultado"]["juiz"]["erro"]
     assert r["resultado"]["sinal"]["contagem_tem_compra_parecida"] is True
 
 
 def test_juiz_false_no_evento_ou_sem_parametro_a_busca_sai_sem_juiz(sem_pausa, monkeypatch):
     banco = _Banco("a")
-    r = tela_do_piloto.buscar_com_sentido({**EVENTO, "juiz": False}, "f", invocar_banco=banco, invocar_modelo=_Titan({}),
+    r = tela_do_piloto.buscar_com_sentido({**EVENTO, "juiz": False}, "f", invocar_banco=banco, invocar_modelo=_Modelo({}),
                                           julgar=lambda o, c: pytest.fail("o juiz não pode ser chamado"))
     assert len(banco.pedidos) == 1 and "candidatas_do_juiz" not in banco.pedidos[0] and "juiz" not in banco.pedidos[0]
     assert "juiz" not in r["resultado"]
     monkeypatch.delenv(juiz.VARIAVEL_DO_PARAMETRO, raising=False)
     banco = _Banco("a")
-    tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Titan({}))
+    tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=banco, invocar_modelo=_Modelo({}))
     assert "candidatas_do_juiz" not in banco.pedidos[0]
 
 
@@ -327,7 +340,7 @@ def test_com_o_parametro_no_ambiente_a_tela_le_a_chave_e_chama_o_juiz(sem_pausa,
     monkeypatch.setattr(nuvem, "ler_parametro", lambda nome, decifrar=False: CHAVE_FALSA if decifrar else pytest.fail("sem decifrar"))
     vistos = []
     monkeypatch.setattr(juiz, "chamar", lambda chave, corpo: vistos.append(chave) or _resposta_do_modelo("É café.\n1"))
-    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco("a"), invocar_modelo=_Titan({}))
+    r = tela_do_piloto.buscar_com_sentido(EVENTO, "f", invocar_banco=_Banco("a"), invocar_modelo=_Modelo({}))
     assert vistos == [CHAVE_FALSA] and r["resultado"]["juiz"]["escolha"] == "a" and r["resultado"]["juiz"]["decidiu"] is True
     assert CHAVE_FALSA not in json.dumps(r)
 
@@ -355,7 +368,7 @@ def test_o_429_da_chamada_leve_e_do_boto3_vira_limite_do_modelo(na_lambda, monke
     monkeypatch.setattr(nuvem, "_modelo_leve_desligado", False)
     _com_resposta(monkeypatch, _Resposta(429, b'{"message": "Too many requests"}'))
     with pytest.raises(nuvem.LimiteDoModelo, match="HTTP 429"):
-        nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"})
+        nuvem.invocar_modelo("amazon.titan-embed-text-v2:0", {"inputText": "x"})
 
     class Estrangulado(Exception):
         response = {"Error": {"Code": "ThrottlingException"}}
@@ -365,7 +378,7 @@ def test_o_429_da_chamada_leve_e_do_boto3_vira_limite_do_modelo(na_lambda, monke
             raise Estrangulado("Too many requests")
 
     with pytest.raises(nuvem.LimiteDoModelo):
-        nuvem.invocar_modelo(vs.MODELO, {"inputText": "x"}, api=Runtime())
+        nuvem.invocar_modelo("amazon.titan-embed-text-v2:0", {"inputText": "x"}, api=Runtime())
     assert issubclass(nuvem.LimiteDoModelo, nuvem.NuvemErro)
 
 
@@ -382,18 +395,10 @@ def test_a_copia_noturna_para_no_primeiro_429_e_grava_o_que_ja_calculou(monkeypa
         gravados.extend(v["chave_compra"] for v in argumentos["vetores"])
         return {"gravados": len(argumentos["vetores"])}
 
-    class LimitaNoTerceiro:
-        chamadas = 0
-
-        def __call__(self, modelo, pedido):
-            self.chamadas += 1
-            if self.chamadas >= 3:
-                raise nuvem.LimiteDoModelo("modelo x falhou: HTTP 429: Too many requests")
-            return {"embedding": _unitario((0, 1.0)), "inputTextTokenCount": 7}
-
-    titan = LimitaNoTerceiro()
-    r = vs.preencher(pedir, invocar=titan)
-    assert titan.chamadas == 3 and gravados == ["c0", "c1"] and len(paginas) == 1  # nenhuma chamada depois da recusa
+    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 1)
+    modelo = _Modelo({}, limite_na=3)
+    r = vs.preencher(pedir, invocar=modelo)
+    assert len(modelo.pedidos) == 3 and gravados == ["c0", "c1"] and len(paginas) == 1  # nenhuma chamada depois da recusa
     assert r["parou_pelo_limite"] is True and "c2" in r["limite_recusou"] and "HTTP 429" in r["limite_recusou"]
     assert r["gravados"] == 2 and r["falhas"] == 0 and r["faltam"] == 4 and r["parou_pelo_tempo"] is False
 

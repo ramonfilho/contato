@@ -38,7 +38,7 @@
 #    pagamentos e dos planos, a tela e o banco do piloto), e o leitor lento dos contratos ganha o dele ao lado da função
 #    (leitor_lento.tf). O leitor da noite das 00:30 é um contêiner do cluster da carga, e a regra 1 deste arquivo já
 #    avisa quando ele para com erro. O teste tests/test_alarmes.py falha quando um relógio novo chama uma função sem
-#    alarme. São 20 alarmes, 10 acima da faixa gratuita, cerca de US$ 1,00 por mês.
+#    alarme. São 22 alarmes com o do modelo da busca por sentido (Decisão 118) e o da seção 7 (Decisão 122), 12 acima da faixa gratuita, cerca de US$ 1,20 por mês.
 #
 # Custo: os eventos dos serviços da AWS no barramento padrão não cobram, o SNS dá 1 milhão de publicações e 1.000
 # e-mails por mês sem custo, e a regra e o tópico parados não cobram nada. A inscrição do e-mail só vale depois do
@@ -333,6 +333,8 @@ locals {
     compras_leitor   = { funcao = local.nome_compras_leitor, alarme = "${local.nome_compras_leitor}-com-erro" }
     compras_tela     = { funcao = local.nome_compras_tela, alarme = "${local.nome_compras_tela}-com-erro" }
     compras_banco    = { funcao = local.nome_compras_banco, alarme = "${local.nome_compras_banco}-com-erro" }
+    # o modelo aberto da busca por sentido (Decisão 118), que o mesmo toque chama
+    compras_sentido = { funcao = local.nome_compras_sentido, alarme = "${local.nome_compras_sentido}-com-erro" }
   }
 }
 
@@ -360,4 +362,50 @@ resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   dimensions = {
     FunctionName = each.value.funcao
   }
+}
+
+# ---------- 7. a conexão que não abre no banco do piloto (22/12/2026, Decisão 122 do chat do Escritório) ----------
+# Entrada: o registro (log) da função do banco do piloto (carga-mapa-compras-banco). A função devolve toda falha como
+# resposta, sem terminar com erro, então a métrica Errors do alarme funcao_com_erro não vê a conexão recusada: as 25
+# recusas de 21/12/2026 às 19h ("too many connections for role") não acenderam nada. Cada falha escreve no registro a
+# linha "[compras-banco] <op>: OperationalError: nao deu para abrir <destino sem senha>: <motivo>" (o texto vem de
+# contato/db.py, função abrir). O que acontece: o filtro conta essas linhas numa métrica própria, e o alarme liga com
+# 1 linha em 5 minutos. Nas outras horas o filtro publica 0, porque a função escreve no registro a cada toque de 5 em
+# 5 minutos, e o alarme volta ao normal no período seguinte sem recusa. Saída: e-mail pelo tópico do alerta. O código
+# da função não muda. A tela do piloto lê pelo banco, então a recusa que derruba a tela aparece neste mesmo registro.
+# Custo: a métrica entra na faixa gratuita de 10 métricas próprias (a conta não tinha nenhuma em 22/12/2026), e o
+# alarme custa US$ 0,10 por mês acima da faixa gratuita de alarmes.
+locals {
+  alerta_namespace           = "carga-mapa/alerta"
+  alerta_conexao_recusada    = "compras-banco-conexao-recusada"
+  padrao_da_conexao_recusada = "\"[compras-banco]\" \"OperationalError\" \"nao deu para abrir\""
+}
+
+resource "aws_cloudwatch_log_metric_filter" "compras_banco_conexao_recusada" {
+  name           = "${local.nome_compras_banco}-conexao-recusada"
+  log_group_name = aws_cloudwatch_log_group.compras_banco.name
+  pattern        = local.padrao_da_conexao_recusada
+
+  metric_transformation {
+    name          = local.alerta_conexao_recusada
+    namespace     = local.alerta_namespace
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "compras_banco_conexao_recusada" {
+  alarm_name          = "${local.nome_compras_banco}-conexao-recusada"
+  alarm_description   = "A funcao ${local.nome_compras_banco} nao conseguiu abrir a conexao com o banco do piloto"
+  namespace           = local.alerta_namespace
+  metric_name         = local.alerta_conexao_recusada
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  depends_on = [aws_cloudwatch_log_metric_filter.compras_banco_conexao_recusada]
 }

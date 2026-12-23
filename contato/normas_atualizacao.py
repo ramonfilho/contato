@@ -26,7 +26,11 @@ O que acontece, nesta ordem:
    entra no aviso com aviso_de_norma_de_fora ligado, que fica desligado até o Ramon decidir a Decisão 99.
 5- corta: refaz os registros por artigo pelo contato/normas_corte.py e conta os novos, os mudados e os que saíram, contra o arquivo
    anterior.
-Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito.
+6- normas federais (Decisões 105, 106 e 126, 23/12/2026): depois das de Contagem, relê na página da Câmara dos Deputados cada arquivo de
+   leis_federais/, inclusive a Lei 14.133 (contato/normas_da_camara.py). A recusa da Câmara para só esta parte e vira aviso.
+Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito. Desde a migração
+0042 (Decisões 105 e 106) o relatório traz também lidas_no_portal, as normas cujo texto a varredura leu no portal nesse dia (relidas e
+baixadas), que a atualização da noite manda à operação normas.releitura junto com citadas_fora_da_base.
 
 Robô honesto: uma requisição por vez, 3 s entre elas, TLS sempre ligado, nome de cliente genérico, parada na primeira recusa (401, 403,
 429, 451) ou página de verificação. Página que manda para o login deixa só aquela norma de fora. O texto das páginas é dado e nunca
@@ -49,7 +53,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from contato import normas_corte
+from contato import normas_corte, normas_da_camara
 
 BASE = "https://legislacao.contagem.mg.gov.br"
 LISTA = BASE + "/legislacao/legislacaop?page={pagina}"
@@ -129,6 +133,11 @@ class Cliente:
 
     def pagina_da_norma(self, ident: str | int) -> str:
         return self._pede(NORMA.format(id=str(ident).strip()))
+
+    def pagina_da_camara(self, endereco: str) -> str:
+        if not endereco.startswith(normas_da_camara.BASE):
+            raise ValueError(f"endereço fora da legislação da Câmara: {endereco}")
+        return self._pede(endereco)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -272,12 +281,15 @@ def _pasta_dos_decretos(raiz: Path) -> Path:
 
 
 def normas_da_base(raiz: str | Path) -> dict[tuple[str, int, int], str]:
-    """(tipo, número, ano) -> arquivo, para a Lei 14.133 e cada norma de Contagem da pasta, decretos e leis municipais (o mesmo conjunto
-    que o normas_corte corta). O tipo é o da tabela das normas: decreto, lei ou lei_complementar."""
+    """(tipo, número, ano) -> arquivo, para a Lei 14.133, cada norma de Contagem da pasta, decretos e leis municipais, e cada norma
+    federal de leis_federais/ (o mesmo conjunto que o normas_corte corta). O tipo é o da tabela das normas: decreto, lei ou lei_complementar."""
     base = {("lei", normas_corte.LEI["numero"], normas_corte.LEI["ano"]): normas_corte.LEI["arquivo"]}
     for p in normas_corte.arquivos_das_normas(_pasta_dos_decretos(Path(raiz))):
         m = normas_corte.ARQUIVO_DA_NORMA.match(p.name)
         base[(m.group(1), int(m.group(2)), int(m.group(3)))] = f"{PASTA_DOS_DECRETOS}/{p.name}"
+    for p in normas_corte.arquivos_federais(raiz):
+        m = normas_corte.ARQUIVO_DA_NORMA.match(p.name)
+        base.setdefault((m.group(1), int(m.group(2)), int(m.group(3))), f"{normas_corte.PASTA_FEDERAL}/{p.name}")
     return base
 
 
@@ -286,16 +298,11 @@ def _municipal(arquivo: str) -> bool:
 
 
 def esta_na_base(ref: dict, base: dict) -> bool:
-    """A base tem decretos de Contagem, as leis municipais de Contagem citadas por eles (Decisão 107) e a Lei 14.133. Decreto federal ou
-    estadual, lei estadual e lei complementar federal ficam fora. Lei sem esfera escrita vale para a federal e para a municipal guardada."""
-    if ref["tipo"] == "decreto" and e_decreto_de_contagem(ref):
-        tipo = "decreto"
-    elif ref["tipo"] == "lei" and ref["esfera"] in ("", "federal", "municipal"):
-        tipo = "lei"
-    elif ref["tipo"] == "lei complementar" and ref["esfera"] in ("", "municipal"):
-        tipo = "lei_complementar"
-    else:
+    """A base tem decretos de Contagem, as leis municipais de Contagem citadas por eles (Decisão 107), a Lei 14.133 e as normas federais
+    de compras (Decisão 106). Norma estadual fica fora. A norma sem esfera escrita vale para a federal e para a municipal guardada."""
+    if ref["tipo"] not in ("decreto", "lei", "lei complementar") or ref["esfera"] not in ("", "federal", "municipal"):
         return False
+    tipo = ref["tipo"].replace(" ", "_")
     for (t, n, a), arquivo in base.items():
         if t != tipo or n != ref["numero"] or (ref["ano"] and a != ref["ano"]):
             continue
@@ -338,7 +345,7 @@ def citadas_fora_da_base(raiz: str | Path) -> list[dict]:
     base = normas_da_base(raiz)
     achadas: dict[tuple, dict] = {}
     for (tipo, numero, ano), arquivo in base.items():
-        if tipo != "decreto":
+        if tipo != "decreto" or not _municipal(arquivo):
             continue
         caminho = raiz / arquivo
         if caminho.suffix == ".pdf":
@@ -405,7 +412,7 @@ def diferenca_dos_registros(antigos: list[dict], novos: list[dict]) -> dict:
 # A varredura
 # ---------------------------------------------------------------------------------------------------------------------------------
 def _decreto_mais_novo(base: dict) -> tuple[int, int]:
-    return max(((ano, numero) for t, numero, ano in base if t == "decreto"), default=(0, 0))
+    return max(((ano, numero) for (t, numero, ano), arquivo in base.items() if t == "decreto" and _municipal(arquivo)), default=(0, 0))
 
 
 def ler_lista_nova(cliente: Cliente, ultima: dict, base: dict, paginas_no_maximo: int) -> tuple[list[dict], int, dict]:
@@ -442,6 +449,35 @@ def _casa_termos(ementa: str, termos: tuple[str, ...]) -> list[str]:
     return [t for t in termos if t.lower() in baixa]
 
 
+def _rele_as_federais(raiz: Path, cliente: Cliente, hoje: str, rel: dict) -> dict[str, str]:
+    """Relê na Câmara cada arquivo de leis_federais/ e anota no relatório. Devolve arquivo -> texto novo, só dos que mudaram. A recusa
+    para as que faltam, sem desfazer a varredura das normas de Contagem."""
+    novos: dict[str, str] = {}
+    for caminho in normas_corte.arquivos_federais(raiz):
+        m = normas_corte.ARQUIVO_DA_NORMA.match(caminho.name)
+        norma = (m.group(1), int(m.group(2)), int(m.group(3)))
+        if norma not in normas_da_camara.PAGINAS:
+            rel["sem_link"].append(caminho.name)
+            continue
+        try:
+            novo = normas_da_camara.baixa(cliente, norma, hoje)
+        except Bloqueio as e:
+            rel["bloqueio_da_camara"] = str(e)
+            break
+        except (normas_da_camara.PaginaDaCamaraMudou, PedeLogin, urllib.error.URLError, TimeoutError) as e:
+            rel["falhas"].append({"id": normas_da_camara.PAGINAS[norma][0], "motivo": f"reler {caminho.name}", "erro": str(e)})
+            continue
+        rel["relidos"] += 1
+        rel["lidas_no_portal"].append({"esfera": "federal", "tipo": norma[0], "numero": norma[1], "ano": norma[2]})
+        dif = compara_md(caminho.read_text(encoding="utf-8"), novo)
+        if dif["integra"] or dif["observacoes"]:
+            novos[f"{normas_corte.PASTA_FEDERAL}/{caminho.name}"] = novo
+            rel["mudados"].append({"arquivo": caminho.name, **dif})
+            if dif["observacoes"] and normas_da_camara.PAGINAS[norma][1]:
+                rel["dados_da_norma_mudaram"].append(f"{norma[0].replace('_', ' ')} federal {norma[1]}/{norma[2]}")
+    return novos
+
+
 def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True, paginas_no_maximo: int = PAGINAS_NO_MAXIMO,
            termos_das_candidatas: tuple[str, ...] = TERMOS_DAS_CANDIDATAS, baixar_decreto_de_compras: bool = True,
            aviso_de_norma_de_fora: bool = False) -> dict:
@@ -453,7 +489,8 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     base = normas_da_base(raiz)
     ultima = le_ultima_varredura(raiz)
     rel: dict = {"hoje": hoje, "gravou": gravar, "varredura_anterior": ultima, "lista": None, "relidos": 0, "sem_link": [], "mudados": [],
-                 "baixados": [], "pedem_login": [], "candidatas": [], "decretos_de_compras_novos": [], "falhas": [], "bloqueio": None}
+                 "baixados": [], "pedem_login": [], "candidatas": [], "decretos_de_compras_novos": [], "falhas": [], "bloqueio": None,
+                 "bloqueio_da_camara": None, "dados_da_norma_mudaram": [], "lidas_no_portal": []}
     novos_md: dict[str, str] = {}
     tentados: set[str] = set()
 
@@ -479,6 +516,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
         novos_md[nome] = md_da_norma(dados, tipo, ano, hoje)
         base[("decreto", dados["numero"], ano)] = f"{PASTA_DOS_DECRETOS}/{nome}"
         rel["baixados"].append({"norma": f"decreto {dados['numero']}/{ano}", "id": str(ident), "motivo": motivo})
+        rel["lidas_no_portal"].append({"esfera": "municipal", "tipo": "decreto", "numero": dados["numero"], "ano": ano})
 
     try:
         novas, maior, contagem = ler_lista_nova(cliente, ultima, base, paginas_no_maximo)
@@ -517,6 +555,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                 rel["falhas"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
                 continue
             rel["relidos"] += 1
+            rel["lidas_no_portal"].append({"esfera": "municipal", "tipo": m.group(1), "numero": int(m.group(2)), "ano": int(m.group(3))})
             novo = md_da_norma(dados, m.group(1).replace("_", " "), int(m.group(3)), hoje)
             dif = compara_md(antigo, novo)
             if dif["integra"] or dif["observacoes"]:
@@ -530,6 +569,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     except Bloqueio as e:
         rel["bloqueio"] = str(e)
         ultima_nova = None
+    federais_md = _rele_as_federais(raiz, cliente, hoje, rel)
     rel["pedidos"] = cliente.pedidos
 
     arquivo_registros = pasta / ARQUIVO_DOS_REGISTROS
@@ -541,11 +581,17 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
             if destino.exists():
                 os.replace(destino, pasta / PASTA_DOS_ANTERIORES / f"{destino.stem}_ate_{hoje}{destino.suffix}")
             _grava_texto(destino, texto)
+        for nome, texto in federais_md.items():
+            destino = raiz / nome
+            anteriores = destino.parent / PASTA_DOS_ANTERIORES
+            anteriores.mkdir(exist_ok=True)
+            os.replace(destino, anteriores / f"{destino.stem}_ate_{hoje}{destino.suffix}")
+            _grava_texto(destino, texto)
         if ultima_nova:
             _grava_texto(pasta / ARQUIVO_DA_ULTIMA_VARREDURA, json.dumps(ultima_nova, ensure_ascii=False, indent=1) + "\n")
         registros, excecoes = normas_corte.cortar_a_pasta(raiz)
     else:
-        registros, excecoes = _corte_com_os_novos(raiz, novos_md)
+        registros, excecoes = _corte_com_os_novos(raiz, novos_md, federais_md)
     rel["ultima_nova"] = ultima_nova
     rel["registros"] = {"total": len(registros), "excecoes": len(excecoes), **diferenca_dos_registros(antigos, registros)}
     if gravar and rel["registros"]["novos"] + rel["registros"]["mudados"] + rel["registros"]["saidos"]:
@@ -555,7 +601,12 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
               for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]]
     de_fora = [f"{c['tipo']} {c['numero']}/{c['ano'] or '?'}" for c in rel["citadas_fora_da_base"] if not c["decreto_de_contagem"]]
     compras = [f"decreto {x['numero']}/{x['ano']} ({x['ementa'][:120]})" for x in rel["decretos_de_compras_novos"]]
+    da_camara = [e["motivo"] for e in excecoes if e["tipo"] in ("artigo_mudou_sem_nota_de_lei", "artigo_sumiu_da_camara")]
     rel["aviso"] = ([f"varredura dos decretos parou: {rel['bloqueio']}"] if rel["bloqueio"] else []) + (
+        [f"releitura das normas federais parou: {rel['bloqueio_da_camara']}"] if rel["bloqueio_da_camara"] else []) + (
+        ["a Câmara mudou os dados da norma sem publicar o texto atualizado, conferir: " + ", ".join(rel["dados_da_norma_mudaram"])]
+        if rel["dados_da_norma_mudaram"] else []) + (
+        ["Lei 14.133 na Câmara, conferir: " + " | ".join(da_camara[:5])] if da_camara else []) + (
         [f"{len(compras)} decretos novos de compras entraram na base: " + " | ".join(compras[:5])] if compras else []) + (
         [f"{len(faltam)} decretos de Contagem citados e fora da base: " + " | ".join(faltam[:5])] if faltam else []) + (
         [f"{len(de_fora)} normas de fora citadas e fora da base: " + ", ".join(de_fora[:10])] if de_fora and aviso_de_norma_de_fora else [])
@@ -569,9 +620,9 @@ def registros_das_normas(registros: list[dict], normas: list[str]) -> list[dict]
     return [r for r in registros if nome_do_registro(r) in alvo]
 
 
-def _copia_com_os_novos(raiz: Path, novos_md: dict[str, str], destino: Path) -> Path:
-    """Uma cópia da pasta só com o que o corte lê (a lei, os decretos e as leis municipais), com os arquivos novos por cima, para medir sem
-    gravar."""
+def _copia_com_os_novos(raiz: Path, novos_md: dict[str, str], destino: Path, federais_md: dict[str, str] | None = None) -> Path:
+    """Uma cópia da pasta só com o que o corte lê (a lei, os decretos, as leis municipais e as normas federais), com os arquivos novos
+    por cima, para medir sem gravar."""
     import shutil
     (destino / "modelos_contagem" / "lei").mkdir(parents=True, exist_ok=True)
     shutil.copy2(raiz / normas_corte.LEI["arquivo"], destino / normas_corte.LEI["arquivo"])
@@ -580,13 +631,18 @@ def _copia_com_os_novos(raiz: Path, novos_md: dict[str, str], destino: Path) -> 
         shutil.copy2(p, destino / PASTA_DOS_DECRETOS / p.name)
     for nome, texto in novos_md.items():
         (destino / PASTA_DOS_DECRETOS / nome).write_text(texto, encoding="utf-8")
+    if (raiz / normas_corte.PASTA_FEDERAL).is_dir():
+        shutil.copytree(raiz / normas_corte.PASTA_FEDERAL, destino / normas_corte.PASTA_FEDERAL,
+                        ignore=shutil.ignore_patterns(PASTA_DOS_ANTERIORES))
+    for nome, texto in (federais_md or {}).items():
+        (destino / nome).write_text(texto, encoding="utf-8")
     return destino
 
 
-def _corte_com_os_novos(raiz: Path, novos_md: dict[str, str]) -> tuple[list[dict], list[dict]]:
+def _corte_com_os_novos(raiz: Path, novos_md: dict[str, str], federais_md: dict[str, str]) -> tuple[list[dict], list[dict]]:
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        return normas_corte.cortar_a_pasta(_copia_com_os_novos(raiz, novos_md, Path(tmp)))
+        return normas_corte.cortar_a_pasta(_copia_com_os_novos(raiz, novos_md, Path(tmp), federais_md))
 
 
 def citadas_fora_da_base_com(raiz: Path, novos_md: dict[str, str]) -> list[dict]:
