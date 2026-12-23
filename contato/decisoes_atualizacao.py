@@ -10,10 +10,10 @@ O que consome:
   Coordenadoria de Registro e o Ministério Público, e nas do resto de Minas só a Coordenadoria de Registro). O texto de cada edição sai
   pelo pdftotext sem -layout, o mesmo extrator da carga, porque a chave da decisão é o hash da ementa e outro extrator mudaria a chave.
 - TCU: o CSV do informativo (contato/decisoes_tcu.LINK_DO_CSV), pedido com o ETag da última cópia e só lido quando mudou.
-- O que já está guardado: as linhas do item 0.1.8 (o arquivo jsonl, ou as linhas do banco) e as leituras de pessoa.
+- O que já está guardado: as linhas do item 0.1.8 (o arquivo jsonl, ou as linhas do banco) e as leituras feitas por modelo.
 O que acontece:
 1- TCE-MG: separa e classifica as decisões das edições da janela pelo mesmo código da carga (contato.decisoes_tribunais.corrida), com as
-   leituras de pessoa que tocam essas edições. O item de ata de um processo que já teve decisão com ementa numa edição de antes da
+   leituras de modelo que tocam essas edições. O item de ata de um processo que já teve decisão com ementa numa edição de antes da
    janela é descartado, como a carga faz com o corpus inteiro (a lista dos processos fica em processos_com_ementa.json, na pasta de
    trabalho, e cresce a cada rodada).
 2- compara com o que está guardado. A linha nova tem chave que não existe. A mudada tem a mesma chave e algum campo diferente. A
@@ -182,7 +182,7 @@ def e_item_de_ata(linha: dict) -> bool:
 
 def processos_conhecidos(guardadas: list[dict], leituras: list[dict], pasta_trabalho: Path) -> set[str]:
     """Os processos que já tiveram decisão com ementa antes da janela: os das linhas guardadas que não são de ata, os das leituras de
-    pessoa (a leitura só existe para decisão com ementa) e os que as rodadas anteriores gravaram em processos_com_ementa.json."""
+    modelo (a leitura só existe para decisão com ementa) e os que as rodadas anteriores gravaram em processos_com_ementa.json."""
     saida = {processo_da_linha(x) for x in guardadas if x.get("tribunal") == "TCE-MG" and not e_item_de_ata(x)}
     saida |= {str(x["processo"]) for x in leituras if x.get("processo")}
     estado = pasta_trabalho / ARQUIVO_DOS_PROCESSOS
@@ -213,7 +213,7 @@ def separa_atas_de_processo_conhecido(linhas: list[dict], conhecidos: set[str]) 
 
 
 def leituras_das_edicoes(leituras: list[dict], edicoes: set[int]) -> list[dict]:
-    """Só as leituras de pessoa das edições lidas agora: a que aponta outra edição faria a corrida parar (achei 0 decisões)."""
+    """Só as leituras de modelo das edições lidas agora: a que aponta outra edição faria a corrida parar (achei 0 decisões)."""
     return [x for x in leituras if int(x["edicao"]) in edicoes]
 
 

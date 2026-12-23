@@ -11,7 +11,7 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
 - ATUALIZACAO_DAS_FONTES_LIGADA=1 liga a etapa (desligada, o leitor da noite nem chama esta peça).
 - ATUALIZACAO_BALDE: o nome do balde do estado.
 - LEITOR_DA_NOITE_DECRETOS_AGORA=1: o botão dos decretos (o disparo à mão com o campo decretos), que varre sem esperar os 30 dias.
-- CLASSIFICACAO_DAS_DECISOES: desligada, regra ou regra_e_modelo (contato/classificador_das_decisoes.py, Decisão 101).
+- CLASSIFICACAO_DAS_DECISOES: desligada, regra ou regra_e_par (contato/classificador_das_decisoes.py, Decisões 101 e 120).
 - AVISO_DE_NORMA_DE_FORA=1: a norma citada fora da base que não é decreto de Contagem também avisa (Decisão 99, desligada).
 - DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME=1: a recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do
   aviso, e a noite não sai com o código 3 por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 na prova de
@@ -25,7 +25,7 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
 O que acontece, nesta ordem:
 1- estado: baixa o pacote do S3 para uma pasta temporária. Na primeira vez (o objeto não existe) a pasta nasce da semente que vai na
    imagem: contato/dados/base_dos_decretos (a Lei 14.133, os 34 decretos de Contagem e o normas_por_artigo.jsonl do item 0.1.6) e
-   contato/dados/atualizacao_das_decisoes (as leituras de pessoa e os processos com ementa da rodada de 22/12/2026). Nas outras noites,
+   contato/dados/atualizacao_das_decisoes (as leituras de modelo (Sonnet 5.5) e os processos com ementa da rodada de 22/12/2026). Nas outras noites,
    o decreto que a semente tem e o estado não tem é copiado para o estado (semente_nova no relatório), e a varredura o grava.
 2- decretos (contato/normas_atualizacao.varrer): roda quando nunca rodou, quando a última varredura tem 30 dias ou mais (a cadência da
    entrada 1069 do registro de decisões) ou quando o botão pediu. Os registros por artigo das normas que mudaram vão ao banco inteiros,
@@ -68,7 +68,7 @@ CHAVE_DIARIO_SEM_ALARME = "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME"
 OBJETO_DO_ESTADO = "atualizacao_das_fontes/estado.tar.gz"
 DIAS_DOS_DECRETOS = 30            # entrada 1069 do registro: "pode ser a cada 30 dias, com um botão"
 TEMPO_S = 900.0                   # 15 minutos: a varredura dos decretos leva uns 3 e o diário de uma semana uns 2
-TETO_DE_CHAMADAS_DO_MODELO = 50   # por noite, só com a classificação em regra_e_modelo
+TETO_DE_DECISOES_DO_PAR = 50      # por noite, só com a classificação em regra_e_par (duas chamadas por decisão)
 LOTE = 200                        # o máximo de linhas que normas.gravar e decisoes.gravar aceitam por chamada
 LOTE_DA_RELEITURA = 500           # o máximo de normas de cada lista que normas.releitura aceita por chamada (migração 0042)
 SEMENTE = Path(__file__).resolve().parent / "dados"
@@ -354,12 +354,12 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
         aviso.append(f"informativo do TCU falhou: {rel['tcu']['erro']}")
         estado_tcu_novo = None
     chave = ""
-    if modo == "regra_e_modelo" and any(classificador.precisa_do_modelo(x) for x in novas):
+    if modo == "regra_e_par" and any(classificador.precisa_do_modelo(x) for x in novas):
         chave = chave_do_modelo()
     kwargs = {} if abre_modelo is None else {"abre": abre_modelo}
-    c = classificador.classifica(novas, chave, TETO_DE_CHAMADAS_DO_MODELO, modo=modo, **kwargs)
-    rel["classificacao"] = {"modo": modo, **{k: c[k] for k in ("pela_regra", "chamadas", "classificadas", "aguardando", "motivos",
-                                                                "custo_usd")}}
+    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
+    rel["classificacao"] = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
+                                                                "sem_classe", "aguardando", "motivos", "custo_usd")}}
     linhas = da.para_gravar(c["linhas"])
     if linhas:
         respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
