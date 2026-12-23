@@ -867,6 +867,54 @@ def test_a_rodada_le_a_fila_grava_o_texto_conclui_e_solta_a_trava(con, pedir):
     assert pedir("trava_do_leitor.pegar", {"nome": li.NOME_DA_TRAVA, "dono": "outro", "segundos": 60})["pegou"] is True
 
 
+CHAVE_DE_TESTE = "TESTE-" + chave(1).replace("/", "-")
+TABELAS_DA_COMPRA = {"compra_publicada_do_orgao": "chave_origem", "leitura_de_documentos_da_compra": "chave_compra",
+                     "documento_da_compra": "chave_compra", "leitura_de_imagem_do_documento": "chave_compra",
+                     "texto_do_documento_da_compra": "chave_compra", "parte_do_documento_da_compra": "chave_compra",
+                     "parte_do_documento_da_compra_substituida": "chave_compra"}
+
+
+def linhas_da_compra(con, de_teste: bool) -> dict[str, list[tuple]]:
+    """Tudo o que as tabelas da compra guardam, linha por linha, só das compras de teste ou só das reais."""
+    return {t: [tuple(l) for l in con.execute(f"SELECT * FROM {t} WHERE starts_with({c}, 'TESTE-') = %s ORDER BY 1, 2", (de_teste,)).fetchall()]
+            for t, c in TABELAS_DA_COMPRA.items()}
+
+
+def test_a_compra_de_teste_le_o_arquivo_real_que_ela_aponta_e_a_limpeza_leva_tudo(con, pedir):
+    # a compra real 2 e a de teste, que aponta a real 1, estão na fila da mesma rodada
+    documento(con, 2, 1, situacao="escaneado")
+    assert pedir("dado_de_teste.gravar_compra", {"chave_origem": CHAVE_DE_TESTE})["gravada"] is True
+    pedir("documentos_da_compra.gravar", {"chave_compra": CHAVE_DE_TESTE, "atualizada_no_portal_em": None, "arquivos_na_lista": 1,
+                                          "completa": True, "arquivos": [{"sequencial_documento": 3, "tipo_id": 4, "situacao": "escaneado"}]})
+    baixados = []
+
+    def buscar(url, maximo):
+        baixados.append(url)
+        return 200, b"%PDF-1.4 escaneado", False
+
+    edital = "1. DO OBJETO\n" + BOM + "\n2. DO PRAZO\n" + BOM
+    r = li.rodar(pedir, buscar=buscar, roda=Programas([edital]), dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["sem_leitor"], r["falhas"], r["falhas_depois_do_texto"], r["parou_por"]) == (2, 0, 0, 0, "fila_vazia")
+    real_2 = li.url_arquivo(CNPJ, 2026, 2, 1)
+    assert sorted(baixados) == sorted([li.url_arquivo(CNPJ, 2026, 1, 3), real_2])   # o endereço da compra real não muda
+    gravado = linhas_da_compra(con, de_teste=True)
+    assert all(len(gravado[t]) == 1 for t in list(TABELAS_DA_COMPRA)[:5]) and gravado["parte_do_documento_da_compra"]
+    saida = next(d for d in pedir("leitura_de_imagem.saidas", {})["documentos"] if d["chave_compra"] == CHAVE_DE_TESTE)
+    assert (saida["situacao"], saida["paginas_com_ocr"], saida["texto"]["metodo"]) == ("lido", 1, li.METODO_OCR)
+
+    reais = linhas_da_compra(con, de_teste=False)
+    assert pedir("dado_de_teste.apagar", {})["compra_publicada_do_orgao"] == 1
+    assert not any(linhas_da_compra(con, de_teste=True).values()), "sobrou linha da compra de teste"
+    assert linhas_da_compra(con, de_teste=False) == reais
+
+
+@pytest.mark.parametrize("ruim", ["TESTE-PROVA-9", "TESTE-18715508000131-1-1", "TESTE-18715508000131-2-1-2026", "XTESTE-18715508000131-1-1-2026",
+                                  "18715508000131-1-000001-2026", "TESTE-18715508000131-1-1/2026"])
+def test_a_chave_que_nao_aponta_compra_do_portal_continua_sem_leitor(ruim):
+    assert li.compra_no_portal(ruim) is None
+    assert li.compra_no_portal(chave(1)) == li.compra_no_portal(CHAVE_DE_TESTE) == (CNPJ, 1, 2026)
+
+
 def test_o_texto_cortado_na_leitura_de_imagem_chega_ao_banco_como_truncado(con, pedir, monkeypatch):
     # o teto da leitura de imagem no fim da página 2 de um escaneado de 4 páginas: o OCR para ali e a linha do texto diz truncado
     pagina = len(BOM.strip())
