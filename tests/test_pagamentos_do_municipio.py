@@ -273,3 +273,86 @@ def test_desde_le_o_passado_uma_vez_e_o_prazo_curto_para_dizendo_de_onde_continu
     curto = compras_leitor.Prazo(30)  # menos que a folga de um mes: nao comeca nenhum e diz de onde continuar
     r = compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", "desde": "2025-01"}, CLIENTE, pedir, prazo=curto, portal_de_pagamentos=p)
     assert r["completo"] is False and "desde=2025-01" in r["pendentes"][0] and r["meses"] == []
+
+
+# ---------- a rodada das 05:00 que parava pela metade (23/12/2026) ----------
+
+class PortalQueCai:
+    """O portal que não responde nas primeiras chamadas de um mês. `quedas` diz quantas por mês."""
+
+    def __init__(self, quedas: dict, erro=pm.PortalForaDoAr) -> None:
+        self.quedas, self.erro, self.pedidos, self.pausas = dict(quedas), erro, [], []
+        self.dormir = self.pausas.append
+
+    def ler_mes(self, ano, mes):
+        self.pedidos.append((ano, mes))
+        if self.quedas.get((ano, mes), 0) > 0:
+            self.quedas[(ano, mes)] -= 1
+            raise self.erro("o portal respondeu 504 a update")
+        return CSV
+
+
+def _rodar(p, pedir, prazo=SEM_LIMITE, **argumentos):
+    return compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", **argumentos}, CLIENTE, pedir, prazo=prazo, portal_de_pagamentos=p)
+
+
+def test_o_mes_que_caiu_uma_vez_e_pedido_de_novo_e_a_rodada_fecha_completa(pedir):
+    p = PortalQueCai({(2026, 11): 1})
+    r = _rodar(p, pedir)
+    assert r["completo"] and r["recusa"] is None and [m["mes"] for m in r["meses"]] == ["2026-11", "2026-12"]
+    assert p.pedidos == [(2026, 11), (2026, 11), (2026, 12)] and p.pausas == [pm.ESPERAS_S[0]]
+
+
+def test_o_mes_que_nao_veio_nao_impede_o_seguinte_e_o_motivo_volta_escrito(pedir):
+    p = PortalQueCai({(2026, 11): 99})
+    r = _rodar(p, pedir)
+    assert not r["completo"] and [m["mes"] for m in r["meses"]] == ["2026-12"]
+    assert r["pendentes"] == ["2026-11: o portal respondeu 504 a update, em 3 tentativa(s)"] and p.pausas == list(pm.ESPERAS_S)
+    r = _rodar(PortalQueCai({(2026, 11): 99, (2026, 12): 99}), pedir)
+    assert len(r["pendentes"]) == 2 and r["meses"] == []
+
+
+def test_a_recusa_nao_e_tentada_de_novo_nem_pede_o_mes_seguinte(pedir):
+    p = PortalQueCai({(2026, 11): 99}, erro=pm.PortalRecusou)
+    r = _rodar(p, pedir)
+    assert p.pedidos == [(2026, 11)] and p.pausas == [] and len(r["pendentes"]) == 1
+
+
+def test_sem_tempo_para_a_espera_o_mes_fica_pendente_sem_dormir(pedir):
+    p = PortalQueCai({(2026, 11): 99})
+    r = _rodar(p, pedir, prazo=compras_leitor.Prazo(90))  # cabe um mês, não cabe a espera de 60 s mais outro mês
+    assert p.pausas == [] and "em 1 tentativa(s)" in r["pendentes"][0]
+
+
+@pytest.mark.parametrize("codigo,classe", [(502, True), (504, True), (403, False), (429, False)])
+def test_so_o_erro_do_servidor_conta_como_portal_fora_do_ar(codigo, classe):
+    p = pm.Portal("https://portal.exemplo", "1")
+    p._opener.open = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("u", codigo, "x", {}, None))  # type: ignore[method-assign]
+    with pytest.raises(pm.PortalRecusou) as erro:
+        p.ler_mes(2025, 1)
+    assert isinstance(erro.value, pm.PortalForaDoAr) is classe
+
+
+def test_a_lambda_termina_com_erro_quando_a_rodada_diaria_fica_pela_metade(monkeypatch, capsys):
+    """O alarme desta função olha a métrica Errors. Antes a rodada incompleta voltava ok e nenhum alarme acendia."""
+    from contato.lambdas import compras_leitor as lambda_leitor
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: lambda op, argumentos: {"pegou": True, "dono": "x"})
+    monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente, pedir: cliente)
+    monkeypatch.setattr(compras_leitor, "rodar", lambda *a, **k: {"completo": False, "pendentes": ["2026-11: o portal respondeu 504 a update"]})
+    with pytest.raises(RuntimeError, match="pela metade.*504"):
+        lambda_leitor.handler({"op": "pagamentos.ler"})
+    assert "o que faltou: 2026-11" in capsys.readouterr().err
+    assert lambda_leitor.handler({"op": "pagamentos.ler", "desde": "2025-01"})["ok"]  # a leitura do passado continua na chamada seguinte
+    assert lambda_leitor.handler({"op": "compras.ler"})["ok"]
+
+
+def test_o_que_o_banco_guardou_por_mes_sai_em_paginas_so_de_leitura(pedir):
+    _rodar(portal()[0], pedir)
+    linhas, depois = [], None
+    while True:
+        r = pedir("leitura.pagina", {"conjunto": "pagamentos_a_credor", "limite": 2, **({"depois_de": depois} if depois else {})})
+        linhas, depois = linhas + r["linhas"], r["proxima"]
+        if depois is None:
+            break
+    assert len(linhas) == 10 and len({(l["ano"], l["mes"], l["credor"]) for l in linhas}) == 10
+    assert [(l["mes"], l["pagamentos"], l["valor_centavos"]) for l in linhas if l["credor"] == "CAMARA MUNICIPAL DE CONTAGEM"] == [(11, 1, 753785013), (12, 1, 753785013)]
