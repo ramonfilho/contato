@@ -11,7 +11,7 @@ Como se prova: tests/test_compras_para_escolher.py.
 São quatro operações da função do banco:
 1- pedido: o texto do pedido do processo (o que a secretaria escreveu em cada item, ou o título), o documento da vez, pela etapa, e o que já
    foi escolhido.
-2- candidatas: as 10 candidatas do juiz, com o que o cartão e a compra aberta mostram. Quem escolhe a primeira é o modelo barato, fora da
+2- candidatas: as 20 candidatas do juiz (Decisão 188), já sem as formas que não servem para a compra nova, com o que o cartão e a compra aberta mostram. Quem escolhe a primeira é o modelo barato, fora da
    rede privada, na tela.
 3- escolher: grava a escolha. Uma linha por escolha, sem apagar.
 4- modelo: a compra que o redator lê para um documento, ou o motivo de não haver.
@@ -40,6 +40,7 @@ PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
+CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
 # o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
@@ -176,16 +177,19 @@ def _nome_da_secretaria(unidade: str | None, dona: dict[str, Any] | None) -> str
 
 
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
-               secretaria: str | None = None) -> dict[str, Any]:
-    """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `secretaria` é o slug de quem pede: cada compra
+               secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
+    """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
+    para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
     volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
     SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183)."""
     _tipo(tipo)
+    _forma(forma)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise EntradaInvalida("usuario fora do cadastro")
-    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido)
+    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA,
+                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
     linhas = [k for c in lista for k in c["linhas_da_mesma_compra"]]
     ficha = {l["chave_origem"]: dict(l) for l in con.execute(
         "SELECT chave_origem, cnpj_orgao, objeto, orgao, unidade, numero_da_compra, ano_da_compra, processo, modalidade, modalidade_nome, registro_preco, "

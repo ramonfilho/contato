@@ -25,6 +25,7 @@ from tests.test_tela_do_piloto import SEGREDO, consultar, entrar, tratar
 from tests.test_tela_velocidade import na_lambda  # noqa: F401 - a fixture do ambiente da Lambda
 
 CHAVE = "senha-de-teste-0001"
+JUIZ_DE_VERDADE = tela.julgar_candidatas
 VETOR_DE_VERDADE = tela.vetor_do_pedido      # a fixture site troca a função por uma falsa
 ETP, TR, EDITAL = "estudo_tecnico", "termo_de_referencia", "edital"
 DE_FORA = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [
@@ -400,6 +401,18 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert (linha["origem"], linha["vale_para"], linha["orgao"]) == ("outro_orgao", "compra", "MUNICIPIO DE ITUIUTABA")
 
 
+def test_o_aviso_das_mais_proximas_so_sai_com_compra_parecida(compras, site, processo, monkeypatch):
+    """Decisões 179 e 191: "parecida" traz o aviso que aponta para as de baixo, com ela na frente e nenhuma selecionada. "Nenhuma" não traz."""
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "parecida": compras["leite"], "custo_usd": 0.0002})
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    aviso = " ".join(re.sub(r"<[^>]+>", " ", corpo).split())
+    assert "Não encontramos uma compra igual em Contagem. As mais próximas estão abaixo." in aviso
+    assert _mostradas(corpo)[0] == compras["leite"] and _marcada(corpo) == [] and "Não encontramos compras parecidas em Contagem" not in corpo
+    site.juiz(None)
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    assert "Não encontramos compras parecidas em Contagem." in corpo and "uma compra igual" not in corpo and "estão abaixo" not in corpo
+
+
 def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):
     """Decisão 147: as 3 primeiras da busca aparecem com o aviso, e nenhuma vem selecionada."""
     site.ligar_a_busca_de_fora()
@@ -469,6 +482,36 @@ def test_no_edital_a_forma_informada_tira_as_que_nao_servem(compras, site, proce
     licitacao = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="licitacao")["body"])
     dispensa = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="dispensa")["body"])
     assert compras["cafe"] in todas and compras["cafe"] not in licitacao and len(licitacao) == 3 and dispensa == [compras["cafe"]]
+
+
+def test_o_modelo_le_20_e_a_forma_que_nao_serve_nao_ocupa_lugar(con, usuarios):
+    """O pedido 24 da prova de 23/12/2026: 5 das 10 vagas foram para compras de outra forma, e a certa ficou fora da lista do modelo."""
+    nomes = "abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem xuxu".split()
+    for n, nome in enumerate(nomes, 1):
+        _compra(con, n, f"Aquisição de café e {nome}", "Dispensa", tipos=(EDITAL,))
+    certa = _compra(con, 30, "Aquisição de café e zimbro", tipos=(EDITAL,))
+    def lista(**mais):
+        return [c["chave_compra"] for c in compras_banco.executar(con, "compras_para_escolher.candidatas", {
+            "usuario_id": usuarios["saude"], "tipo": EDITAL, "objeto": "café", **mais})["candidatas"]]
+    assert len(lista()) == 20 and certa not in lista()      # a 21ª pela ordem da chave
+    assert lista(forma="licitacao") == [certa] and len(lista(forma="dispensa")) == 20
+    with pytest.raises(EventoInvalido):
+        lista(forma="outra")
+
+
+def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, usuarios, site, monkeypatch):
+    monkeypatch.setattr(tela, "julgar_candidatas", JUIZ_DE_VERDADE)
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x/chave")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
+    respostas = [("nenhuma", None), ("igual", compras["leite"]), ("igual", compras["leite"])]
+
+    def julgar(*a, com_parecida):
+        qual, chave = respostas.pop(0)
+        return {"modelo": "m", "veredito": qual, "escolha": chave, "parecida": None, "custo_usd": 0.0002}
+    monkeypatch.setattr(juiz, "julgar", julgar)
+    r = site.fonte.tres_compras(usuarios["saude"], TR, "café")
+    assert r["modelo_disse"] == "escolheu" and r["compras"][0]["chave_compra"] == compras["leite"] and respostas == []
+    assert r["medida"]["custo_usd"] == 0.0006 and r["medida"]["votos"].count("igual " + compras["leite"]) == 2   # a que disse nenhuma pode chegar depois
 
 
 def test_a_lista_mexida_de_outra_sessao_ou_sem_token_nao_grava(con, compras, site, processo):
