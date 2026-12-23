@@ -97,7 +97,11 @@ def test_a_0045_corrige_o_rotulo_da_manha_e_deixa_igual_ao_arquivo(con):  # noqa
     with db.escrever(con):
         assert con.execute(SQL_0045).rowcount == 7
     gravadas = _gravadas(con)
-    assert {x["chave"]: gravadas[x["chave"]] for x in DAS_SETE} == {x["chave"]: {c: x[c] for c in rd.ROTULO} for x in DAS_SETE}
+    # o resumo da Denúncia 1114474 foi consertado depois da 0045 (contato/resumo_e_artigo_das_decisoes.py)
+    assert gravadas["28090-25833cff"].pop("decisao").startswith("parcialmente procedente, multa, ")
+    esperadas = {x["chave"]: {c: x[c] for c in rd.ROTULO} for x in DAS_SETE}
+    del esperadas["28090-25833cff"]["decisao"]
+    assert {c: gravadas[c] for c in esperadas} == esperadas
     assert gravadas[outra["chave"]] == {c: outra[c] for c in rd.ROTULO}
     assert rd.gravar(con, ROTULOS)["mudadas"] == 0
 
