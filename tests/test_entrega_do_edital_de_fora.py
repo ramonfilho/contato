@@ -62,7 +62,7 @@ CHAVE = "18457226000181-1-000002/2026"
 
 def pedir(compras=None, numero=1, **mais):
     return entrega.sugerir(OBJETO, buscar=lambda objeto: compras if compras is not None else [compra(n) for n in range(1, 6)],
-                           julgar=mais.pop("julgar", escolhe(numero)), **{"regra": None, **mais})
+                           julgar=mais.pop("julgar", escolhe(numero)), **mais)
 
 
 def test_uma_busca_so_da_as_3_com_a_do_juiz_na_frente():
@@ -71,7 +71,7 @@ def test_uma_busca_so_da_as_3_com_a_do_juiz_na_frente():
     def buscar(objeto):
         buscas.append(objeto)
         return [compra(n) for n in range(1, 6)]
-    r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(4), regra=None)
+    r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(4))
     assert buscas == [OBJETO] and r["situacao"] == "encontradas" and r["custo_do_modelo_usd"] == 0.0004
     assert [(c["sequencial"], c["escolhida_pelo_juiz"]) for c in r["compras"]] == [(4, True), (1, False), (2, False)]
     assert set(r["tempos_ms"]) == {"busca", "juiz", "total"} and "prova" not in r
@@ -101,7 +101,7 @@ def test_a_falha_do_juiz_ou_da_busca_nunca_devolve_compra():
 
     def sem_busca(objeto):
         raise entrega.BuscaFalhou("passou de 8000 ms")
-    r = entrega.sugerir(OBJETO, buscar=sem_busca, regra=None)
+    r = entrega.sugerir(OBJETO, buscar=sem_busca)
     assert (r["situacao"], r["compras"], r["motivo"]) == ("busca_falhou", [], "passou de 8000 ms")
 
 
@@ -114,35 +114,47 @@ def test_o_texto_da_compra_que_o_servidor_escolheu_sai_com_a_pausa_do_robo():
     assert set(r["tempos_ms"]) == {"lista_de_arquivos", "arquivo", "espera_entre_pedidos", "texto", "total"}
 
 
-def test_a_regra_da_forma_e_um_parametro_so():
-    compras = [compra(1, forma="dispensa"), compra(2, forma=None), compra(3, forma="pregao_eletronico_registro_de_precos"), compra(4)]
-    regra = {"pregao_eletronico": ["pregao_eletronico", "pregao_eletronico_registro_de_precos"]}
-    r = pedir(compras=compras, forma="pregao_eletronico", regra=regra, prova=True)
-    assert [c["sequencial"] for c in r["prova"]["primeiras"]] == [3, 4] and r["regra_da_forma"] == {"decidida": True, "aplicada": True, "tiradas": 2}
-    for forma, em_vigor in ((None, regra), ("pregao_eletronico", None)):   # sem a forma do pedido, ou sem a regra decidida, nada sai
-        r = pedir(compras=compras, forma=forma, regra=em_vigor, prova=True)
-        assert len(r["prova"]["primeiras"]) == 4 and r["regra_da_forma"]["aplicada"] is False
-    with pytest.raises(entrega.EntradaInvalida, match="nao diz o que serve"):
-        pedir(compras=compras, forma="dispensa", regra=regra)
+PREGAO, DISPENSA = "pregao_eletronico", "dispensa"
 
 
-def test_o_arquivo_da_regra_abre_e_nome_errado_para_na_leitura(tmp_path):
-    entrega.ler_regra()   # o arquivo que vai no pacote segue o formato, decidido ou não
+def sequenciais(**mais) -> list[int]:
+    compras = [compra(1, forma=DISPENSA), compra(2, forma=None), compra(3, forma=PREGAO + "_registro_de_precos"), compra(4, forma="credenciamento"),
+               compra(5, forma="concorrencia_eletronica"), compra(6, forma="inexigibilidade"), compra(7, forma=PREGAO)]
+    return [c["sequencial"] for c in pedir(compras=compras, prova=True, **mais)["prova"]["primeiras"]]
+
+
+def test_a_regra_da_forma_que_o_ramon_decidiu():
+    # Decisões 143 e 144 (23/12/2026), com o arquivo que vai no pacote
+    for licitacao in (PREGAO, PREGAO + "_registro_de_precos", "concorrencia_presencial"):
+        assert sequenciais(forma=licitacao) == [3, 5, 7]
+    assert sequenciais(forma=DISPENSA) == [1] and sequenciais(forma="credenciamento") == [4] and sequenciais(forma="inexigibilidade") == [6]
+    for documento in ("termo_de_referencia", "minuta_de_contrato", "estudo_tecnico"):   # neles a forma não exclui
+        assert sequenciais(forma=PREGAO, documento=documento) == list(range(1, 8))
+    assert sequenciais() == list(range(1, 8))   # sem a forma do pedido a regra não tem como valer, e a resposta diz
+    assert pedir()["regra_da_forma"] == {"a_forma_exclui": True, "aplicada": False, "tiradas": 0, "tiradas_sem_forma": 0}
+    assert pedir(compras=[compra(1, forma=None), compra(2)], forma=PREGAO)["regra_da_forma"] == {
+        "a_forma_exclui": True, "aplicada": True, "tiradas": 1, "tiradas_sem_forma": 1}
+
+
+def test_nome_errado_na_regra_para_na_leitura(tmp_path):
     ruim = tmp_path / "r.json"
-    ruim.write_text(json.dumps({"serve": {"pregao": ["dispensa"]}}))
+    ruim.write_text(json.dumps({"documentos_em_que_a_forma_exclui": ["edital"], "servem_entre_si": [["pregao", DISPENSA]]}))
     with pytest.raises(ValueError, match="pregao"):
         entrega.ler_regra(ruim)
-    assert entrega.forma_da_compra(6, 1) == "pregao_eletronico_registro_de_precos" and entrega.forma_da_compra(8, 0) == "dispensa"
+    assert entrega.forma_da_compra(6, 1) == PREGAO + "_registro_de_precos" and entrega.forma_da_compra(8, 0) == DISPENSA
     assert entrega.forma_da_compra(None, 1) is None
 
 
-@pytest.mark.parametrize("lista, numero", [
-    ([arquivo(1), arquivo(3, titulo="Edital retificado"), arquivo(4, tipo=4)], 3),
-    ([arquivo(1, titulo="ETP.pdf"), arquivo(2, titulo="Edital"), arquivo(3, titulo="Mapa.pdf")], 2),
-    ([arquivo(1, titulo="PE 071/2026"), arquivo(2, ativo=False)], 1),
-    ([arquivo(1, tipo=4), arquivo(2, tipo=1)], None)])
-def test_o_edital_da_lista(lista, numero):
-    achado = entrega.edital_da_lista(lista)
+@pytest.mark.parametrize("documento, lista, numero", [
+    ("edital", [arquivo(3, titulo="Edital retificado"), arquivo(1), arquivo(4, tipo=4)], 3),
+    ("edital", [arquivo(1, titulo="ETP.pdf"), arquivo(2, titulo="Edital"), arquivo(3, titulo="Mapa.pdf")], 2),
+    ("edital", [arquivo(1, titulo="PE 071/2026"), arquivo(2, ativo=False)], 1),
+    ("edital", [arquivo(1, tipo=1, titulo="Aviso de dispensa"), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], 1),
+    ("edital", [arquivo(1, tipo=4), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], None),
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=4, titulo="TR")], 2), ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=7)], 2),
+    ("minuta_de_contrato", [arquivo(1)], None)])
+def test_o_documento_da_lista(documento, lista, numero):
+    achado = entrega.documento_da_lista(lista, documento)
     assert (achado and achado["sequencialDocumento"]) == numero
 
 
@@ -156,7 +168,7 @@ def _zip(**dentro) -> bytes:
 
 @pytest.mark.parametrize("portal, situacao", [
     (Portal([arquivo(1)], _zip(edital=pdf(TEXTO))), "entregue"),
-    (Portal([arquivo(1, tipo=4)]), "sem_edital"), (Portal([], codigo_da_lista=204), "sem_edital"),
+    (Portal([arquivo(1, tipo=4)]), "sem_documento"), (Portal([], codigo_da_lista=204), "sem_documento"),
     (Portal([arquivo(1)], codigo=429), "portal_recusou"), (Portal([arquivo(1)], codigo_da_lista=503), "portal_recusou"),
     (Portal([arquivo(1)], codigo=404), "portal_falhou"), (Portal([arquivo(1)], codigo_da_lista=404), "portal_falhou"),
     (Portal([arquivo(1)], grande=True), "grande_demais"),
@@ -197,7 +209,7 @@ S, T = entrega.OP_SUGERIR, entrega.OP_TEXTO
 
 
 @pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": S}, {"op": S, "objeto": "ab"}, {"op": S, "objeto": OBJETO, "forma": "pregao"},
-                                    {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
+                                    {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "documento": "ata"}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
                                     {"op": T, "chave_compra": "18457226000181-2-000002/2026"}, {"op": T, "chave_compra": CHAVE, "objeto": OBJETO}])
 def test_o_pedido_fora_do_formato_e_recusado(evento):
     r = entrega.handler(evento)
@@ -205,7 +217,7 @@ def test_o_pedido_fora_do_formato_e_recusado(evento):
 
 
 def test_a_resposta_da_funcao_cabe_nos_6_mb_e_o_log_nao_leva_o_texto(monkeypatch, capsys):
-    monkeypatch.setattr(entrega, "texto", lambda chave: {"situacao": "entregue", "chave_compra": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
+    monkeypatch.setattr(entrega, "texto", lambda chave, documento: {"situacao": "entregue", "chave_compra": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
     r = entrega.handler({"op": T, "chave_compra": CHAVE})
     assert len(json.dumps(r, ensure_ascii=False).encode()) < 6_000_000 and "ã" not in capsys.readouterr().err
 

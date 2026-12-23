@@ -28,7 +28,7 @@ Saída: as compras e os contratos parecidos em três grupos, nesta ordem: Minas 
 o resto do país (municípios) e os órgãos federais. Dentro do grupo, a nota maior vem primeiro e a data só desempata (Decisão 26). Os
 contratos da mesma compra viram uma linha só. Cada linha traz o objeto, o órgão, a cidade, o valor, a data, a nota e a chave para baixar os
 arquivos no portal na hora (`baixar`, no formato do endereço do portal: CNPJ do órgão, ano e sequencial da compra, e do contrato quando é
-contrato), e a modalidade e o registro de preços como o portal os escreveu (nulos na linha que só tem o contrato). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
+contrato), e a modalidade e o registro de preços como o portal os escreveu (a linha do contrato os pega da compra dela, e ficam nulos quando a captação não guarda a compra). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
 tempo de cada etapa em milissegundos. Só lê. Nada aqui depende da modalidade da compra: o índice e a busca olham só o objeto.
 Como se prova: tests/test_compra_parecida_na_captacao.py e scripts/prova_da_busca_na_captacao.py.
 """
@@ -339,6 +339,15 @@ def _pedacos_da_consulta(conjuntos: list[list[str]] | None, decisivas: list[str]
     return pedacos
 
 
+def _forma_da_compra_dos_contratos(con: db.Conexao, compras: list[dict[str, Any]]) -> None:
+    """A linha do contrato não traz a modalidade nem o registro de preços: eles vêm da compra dela, quando a captação a guarda (23/12/2026)."""
+    faltam = {c["baixar"]["compra"]["chave"]: c for c in compras if c["modalidade"] is None and (c["baixar"] or {}).get("compra")}
+    if faltam:
+        for linha in con.execute("SELECT chave_origem, modalidade, registro_preco FROM publicacao WHERE fonte = 'pncp' AND chave_origem = ANY(%s)",
+                                 (list(faltam),)).fetchall():
+            faltam[linha["chave_origem"]].update(modalidade=linha["modalidade"], registro_preco=linha["registro_preco"])
+
+
 def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = PRIMEIRO_ANO) -> dict[str, Any]:
     if not isinstance(objeto, str) or not leitura.TAMANHO_MINIMO_DO_OBJETO <= len(objeto.strip()) <= leitura.TAMANHO_MAXIMO_DO_OBJETO:
         raise EntradaInvalida(f"objeto tem de ser um texto de {leitura.TAMANHO_MINIMO_DO_OBJETO} a {leitura.TAMANHO_MAXIMO_DO_OBJETO} caracteres")
@@ -435,6 +444,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     compras: list[dict[str, Any]] = []
     for grupo in GRUPOS:
         compras += sorted((c for c in por_compra.values() if c["grupo"] == grupo), key=ordem)[:limite]
+    _forma_da_compra_dos_contratos(con, compras)
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {

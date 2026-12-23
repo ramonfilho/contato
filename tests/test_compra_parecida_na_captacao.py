@@ -591,3 +591,13 @@ def test_o_preenchimento_da_0029_aguenta_gravacao_ao_mesmo_tempo_sem_impasse(ban
     assert parecida._palavras_guardadas_prontas(con) is True
     con.close()
 
+
+
+def test_a_forma_do_contrato_vem_da_compra_dele(con):
+    compra, sem_compra = "01165729000180-1-000397/2026", "01165729000180-1-000398/2026"
+    _publicacao(con, compra, "ata de julgamento da sessao")   # a compra não casa com o pedido, só o contrato dela casa
+    con.execute("UPDATE publicacao SET modalidade = 6, registro_preco = 1")
+    _publicacao(con, "01165729000180-2-000010/2026", "chafariz de granito para a praca", etapa="contrato", chave_compra=compra)
+    _publicacao(con, "01165729000180-2-000011/2026", "chafariz de granito para a praca", etapa="contrato", chave_compra=sem_compra)
+    achadas = {c["baixar"]["compra"]["chave"]: (c["modalidade"], c["registro_preco"]) for c in parecida.buscar(con, objeto="chafariz de granito")["compras"]}
+    assert achadas == {compra: (6, 1), sem_compra: (None, None)}
