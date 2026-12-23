@@ -106,7 +106,8 @@
         "lambda:InvokeFunction*", "lambda:AddPermission", "lambda:RemovePermission", "lambda:PublishVersion",
         "lambda:*Alias"
       ],
-      "NotResource": ["arn:aws:lambda:${rc}:function:carga-mapa-*", "arn:aws:lambda:${rc}:function:contato-*"]
+      "NotResource": ["arn:aws:lambda:${rc}:function:carga-mapa-*", "arn:aws:lambda:${rc}:function:contato-*",
+        "arn:aws:lambda:sa-east-1:${conta}:function:carga-mapa-*"]
     },
     {
       "Effect": "Deny",
